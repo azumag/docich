@@ -39,8 +39,8 @@ class EmergencyStorageReclaimWorkflowTests(unittest.TestCase):
 
     def test_epoch_matches_the_current_trigger_value(self):
         # Bumping the epoch changes the emergency-reclaim workflow trigger.
-        # Update this pin in the same PR as the bump (#2820 -> 4, #6851 -> 5, #6877 -> 6).
-        self.assertEqual(EPOCH.read_text(encoding="utf-8"), "6\n")
+        # Update this pin in the same PR as the bump (#2820 -> 4, #6851 -> 5, #6877 -> 6, #6851 devin-overflow -> 7).
+        self.assertEqual(EPOCH.read_text(encoding="utf-8"), "7\n")
 
 
 if __name__ == "__main__":

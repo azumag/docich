@@ -347,11 +347,24 @@ fi
 if should_run sys_tmp_test_artifacts; then
   rc_all=0; reason="none"; found=0; targeted=0
   candidates=()
-  for path in "$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/playwright_chromiumdev_profile-*; do
+  possible=("$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/playwright_chromiumdev_profile-*)
+  for artifact in "$sys_tmp"/devin-overflows-*/*/content.txt; do
+    [[ -f "$artifact" && ! -L "$artifact" ]] || continue
+    size="$(stat -c %s "$artifact" 2>/dev/null || printf '0')"
+    [[ "$size" =~ ^[0-9]+$ ]] || size=0
+    (( size >= 65536 )) || continue
+    possible+=("$(dirname "$artifact")")
+  done
+  for path in "${possible[@]}"; do
     [[ -e "$path" || -L "$path" ]] || continue
     found=1
     base="$(basename "$path")"
-    [[ "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
+    parent="$(basename "$(dirname "$path")")"
+    if [[ "$parent" =~ ^devin-overflows-[A-Za-z0-9_.=-]+$ ]]; then
+      [[ "$base" =~ ^[A-Za-z0-9_.=-]+$ && "$path" == "$sys_tmp/$parent/$base" ]] || continue
+    else
+      [[ "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
+    fi
     if sys_tmp_candidate_idle "$path"; then idle_rc=0; else idle_rc=$?; fi
     if [[ $idle_rc -eq 0 ]]; then
       candidates+=("$path")
