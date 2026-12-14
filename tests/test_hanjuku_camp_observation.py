@@ -3,17 +3,28 @@ from copy import deepcopy
 
 import pytest
 
+from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as p
 from docich.hanjuku_screen import Screen
-from docich.hanjuku.state.regions import flow as _flow, journal as _journal
+from docich.hanjuku.state.regions import flow as _flow, journal as _journal, plan as _plan_region
 
 
 MAP = Screen([], None, '', kind='map', cursor=(120, 100))
 
 
 def memory():
-    return {'chapter': 1, 'tick': 100,
-            'recall': {'stage': 'to_camp', 'steps': 0, 'target': [120, 100]}}
+    mem = {'chapter': 1, 'tick': 100}
+    # No dispatchable orders: under the legacy test chart the base orders
+    # would otherwise arm order_dispatch_starved once the tick advances
+    # past its bound and make camp recall yield (that interplay is pinned
+    # in tests/test_hanjuku_boss_dispatch_starved.py).  Retire them before
+    # setting the legacy top-level 'recall' key, whose region migration
+    # runs inside _plan_region.
+    status = _plan_region(mem).setdefault('orders', {})
+    for order in chart.orders(1):
+        status.setdefault(order['step'], 'done')
+    mem['recall'] = {'stage': 'to_camp', 'steps': 0, 'target': [120, 100]}
+    return mem
 
 
 @pytest.mark.parametrize('frame', [None, object()])
