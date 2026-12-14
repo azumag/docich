@@ -254,6 +254,76 @@ def test_command_open_critical_burst_retries_once_after_the_p90_open_latency():
     assert retry['observed_metric']['evidence'] == 'confirm_wait_expired'
 
 
+def _retreat_open(hp, opened_hp, drop, elapsed=1.0):
+    cur = {'ally': 'リディア', 'enemy': 'カシス', 'ally_hp': hp, 'enemy_hp': 73,
+           'last_ally_hp_drop': drop,
+           'command_open_pending': {'owner': 'retreat', 'waits': 1,
+                                    'issued_at': time.monotonic() - elapsed,
+                                    'ally_hp': opened_hp, 'enemy_hp': 73}}
+    return _wait_mem(), cur
+
+
+def test_retreat_open_uses_critical_melee_on_a_single_lethal_hit():
+    """docich#6882: a hero-retreat open has no egg-priority gate, so lethal
+    damage during the draw window used to leave the general inputless for up
+    to three 5.5s windows; she died with the egg unspent."""
+    mem, cur = _retreat_open(35, 44, 9, elapsed=2.5)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    pending = cur['command_open_pending']
+    assert pending['critical_hp_drop'] == 9
+    assert 'open_retries' not in pending
+    row = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_critical_melee'][-1]
+    assert row['observed_metric']['hp_since_open'] == 9
+    assert row['observed_metric']['critical_hp_drop'] == 9
+
+
+def test_retreat_open_uses_critical_melee_on_cumulative_chip_damage():
+    mem, cur = _retreat_open(40, 44, 4, elapsed=1.0)
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert 'critical_cumulative_drop' not in cur['command_open_pending']
+    cur['ally_hp'] = 36
+    cur['last_ally_hp_drop'] = 4
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    assert cur['command_open_pending']['critical_cumulative_drop'] is True
+    row = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_critical_melee'][-1]
+    assert row['observed_metric']['critical_cumulative_drop'] is True
+    assert row['observed_metric']['hp_since_open'] == 8
+
+
+def test_retreat_open_uses_critical_melee_at_the_immediate_loss_floor():
+    mem, cur = _retreat_open(4, 10, 2, elapsed=1.0)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    row = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_critical_melee'][-1]
+    assert row['observed_metric']['critical_hp_floor'] is True
+
+
+def test_retreat_open_keeps_waiting_for_small_damage():
+    mem, cur = _retreat_open(41, 44, 3, elapsed=2.5)
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert 'critical_hp_drop' not in cur['command_open_pending']
+    assert 'critical_cumulative_drop' not in cur['command_open_pending']
+
+
+def test_retreat_open_critical_melee_is_limited_to_readable_battle_panels():
+    mem, cur = _retreat_open(35, 44, 9, elapsed=1.0)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    assert cur['command_open_pending']['critical_hp_drop'] == 9
+    assert p._command_open_wait(mem, cur, 'unknown') == [{'type': 'wait', 'ms': 50}]
+
+
+def test_retreat_open_critical_burst_retries_once_after_the_p90_open_latency():
+    mem, cur = _retreat_open(8, 17, 9, elapsed=p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_RETRY
+    pending = cur['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True
+    retry = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+
 def test_unreadable_panel_retries_the_open_for_a_dying_egg_holder():
     """docich#6803: a dying egg holder can enter the battle already lethal.
 
