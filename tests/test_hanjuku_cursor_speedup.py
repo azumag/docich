@@ -90,9 +90,11 @@ def test_nav_hold_feedback_button_contract(buttons, ok):
 
 
 def test_jump_hold_frames_mid_range_is_faster_close_range_unchanged():
-    # Close range keeps the careful small steps.
-    assert _jump_hold_frames(10) == 10
-    assert _jump_hold_frames(12) == 12
+    # Close range runs 1.4x so the last pixels land in about two ticks
+    # instead of halving (12 -> 6 -> 3); overshoot is damped by the axis
+    # gain halving in _y_jump_step (test_hanjuku_yjump_damping).
+    assert _jump_hold_frames(10) == 14
+    assert _jump_hold_frames(12) == 17
     # Mid range now approaches faster than the old min(20, size) clamp.
     assert _jump_hold_frames(20) == 32
     assert _jump_hold_frames(24) == 38

@@ -1103,7 +1103,13 @@ def _jump_hold_frames(delta):
     """
     size = abs(delta)
     if size <= 12:
-        return max(1, min(20, round(size)))
+        # At the measured ~0.5 view px/frame the old frames=size rate halved
+        # the remaining distance every tick (12 -> 6 -> 3 -> confirm), which
+        # the owner sees as the G cursor fumbling short of the castle.  1.4x
+        # lands most of the remainder in one tick; a fast cursor overshoots
+        # once, the axis-gain halving above then converges it (damping
+        # tests pin both regimes).
+        return max(1, min(24, round(size * 1.4)))
     if size <= 32:
         return min(48, max(1, round(size * 1.6)))
     return min(56, max(1, round(size * 2)))
