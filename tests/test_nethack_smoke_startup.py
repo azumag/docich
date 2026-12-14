@@ -125,6 +125,20 @@ def test_full_width_initial_welcome_does_not_block_controlled_startup():
     assert result is True
 
 
+def test_wrapped_initial_welcome_does_not_block_controlled_startup():
+    module = _module()
+    banner = "Salutations runner, welcome to NetHack!  You are a chaotic male orcish Barbarian."
+    assert len(banner) > 80
+    rows = gameplay_frame().splitlines()
+    rows[0] = banner[:80]
+    rows[1] = " " * 24 + "---------"
+    frame = "\n".join(rows)
+    obs = module.normalize_tty(frame, cols=80, rows=24)
+    assert obs.prompt == "unknown"
+
+    assert module.gameplay_ready(obs) is True
+
+
 def test_other_unknown_gameplay_prompts_are_not_ready():
     module = _module()
     rows = gameplay_frame().splitlines()
