@@ -33,6 +33,7 @@ from .new_corner_runtime import (
 PORTS = {
     "geography-world": 8811,
     "international-politics": 8812,
+    "engineering": 8814,
 }
 DEFAULT_PORT = 8811
 PAGE_SECONDS = 12
