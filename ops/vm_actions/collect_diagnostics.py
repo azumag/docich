@@ -16606,6 +16606,12 @@ PROGRAM_ADMISSION_OWNERS = {
     'geography-world': 'new_corner',
     'international-politics': 'new_corner',
     'engineering': 'new_corner',
+    'english': 'new_corner',
+    'physics': 'new_corner',
+    'architecture': 'new_corner',
+    'electronics': 'new_corner',
+    'information_engineering': 'new_corner',
+    'mega-infrastructure': 'new_corner',
 }
 PROGRAM_ADMISSION_QUEUE_STATUSES = frozenset({
     'waiting', 'waiting_turn', 'waiting_boundary', 'running', 'done', 'error',
