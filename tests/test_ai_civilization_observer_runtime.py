@@ -392,3 +392,80 @@ def test_runtime_same_tick_introduces_remaining_events_across_reloads():
     topics3 = mod.select_topics(diff3)
     assert topics3 == ()
     assert mod.should_persist(data, loaded3) is False
+
+
+def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    previous = copy.deepcopy(data["previous"])
+    previous["observedAt"] = "2026-10-16T00:00:00+09:00"
+
+    diff = mod.diff_observation(data, previous)
+    assert [entry["tick"] for entry in diff["metricsHistory"]] == [30]
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    assert [entry["tick"] for entry in record["metricsHistory"]] == [30, 42]
+    assert record["metricsHistory"][-1]["populationLiving"] == record["metrics"]["populationLiving"]
+    assert record["metricsHistory"][-1]["births"] == diff["births"]
+
+    same_tick_diff = mod.diff_observation(data, record)
+    same_tick_record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+    )
+    assert [entry["tick"] for entry in same_tick_record["metricsHistory"]] == [30, 42]
+
+
+def test_runtime_metrics_history_is_bounded_and_fail_closed():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    previous = copy.deepcopy(data["previous"])
+    previous["observedAt"] = "2026-10-16T00:00:00+09:00"
+    previous["metricsHistory"] = [
+        {"tick": tick, "observedAt": "2026-10-16T00:00:00+09:00", "populationLiving": 3}
+        for tick in range(1, mod.OBSERVER_METRICS_HISTORY_CAP + 1)
+    ]
+
+    diff = mod.diff_observation(data, previous)
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    assert len(record["metricsHistory"]) == mod.OBSERVER_METRICS_HISTORY_CAP
+    assert record["metricsHistory"][0]["tick"] == 2
+    assert record["metricsHistory"][-1]["tick"] == 42
+
+    malformed = copy.deepcopy(previous)
+    malformed["metricsHistory"] = [
+        {"tick": 2, "observedAt": "2026-10-16T00:00:00+09:00", "populationLiving": 3},
+        {"tick": 2, "observedAt": "2026-10-16T01:00:00+09:00", "populationLiving": 3},
+    ]
+    with pytest.raises(ValueError):
+        mod.diff_observation(data, malformed)
+
+    inconsistent = copy.deepcopy(previous)
+    inconsistent["metricsHistory"] = [
+        {"tick": 1, "observedAt": "2026-10-16T00:00:00+09:00", "populationLiving": 3},
+        {
+            "tick": 2,
+            "observedAt": "2026-10-16T01:00:00+09:00",
+            "populationLiving": 4,
+            "births": 0,
+            "deaths": 0,
+        },
+    ]
+    with pytest.raises(ValueError):
+        mod.diff_observation(data, inconsistent)
+
+    regressed = copy.deepcopy(data)
+    regressed["snapshot"]["tick"] = 1
+    with pytest.raises(ValueError):
+        mod.diff_observation(regressed, previous)
