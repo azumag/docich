@@ -6106,6 +6106,26 @@ def _carry_progress_state(runtime, identity):
     return state
 
 
+def _progress_battle_is_defense(mem, battle):
+    """Whether the live battle is forced defense rather than forward work."""
+    if not isinstance(battle, dict) or not battle:
+        return False
+    if battle.get('side') == 'defense':
+        return True
+    if battle.get('side') == 'attack':
+        return False
+    castle = battle.get('castle')
+    if not isinstance(castle, str) or not castle:
+        return False
+    ownership = mem.get('castle_ownership') if isinstance(mem, dict) else None
+    proof = ownership.get(castle) if isinstance(ownership, dict) else None
+    if (isinstance(proof, dict) and proof.get('owner') == 'own'
+            and proof.get('chapter') == mem.get('chapter')):
+        return True
+    captured = mem.get('captured') if isinstance(mem, dict) else None
+    return isinstance(captured, list) and castle in captured
+
+
 def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
     """Accumulate play time without progress; file one issue at 30 minutes.
 
@@ -6155,6 +6175,7 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
     if key is None:
         return None
     chapter = key[0]
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     advanced = _progress_advance(state, mem, chapter)
     if advanced is not None:
         state['accum'] = 0.0
@@ -6172,7 +6193,13 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         accum = state.get('accum')
         accum = float(accum) if type(accum) in (int, float) and accum >= 0 else 0.0
         gap = float(now) - float(last_at) if type(last_at) in (int, float) else 0.0
-        if 0.0 <= gap <= PROGRESS_STALL_MAX_SAMPLE_GAP:
+        if (0.0 <= gap <= PROGRESS_STALL_MAX_SAMPLE_GAP
+                and not _progress_battle_is_defense(mem, battle)):
+            # Defense is externally imposed occupancy: the bot cannot launch or
+            # move the next attack while the forced fight is open.  Its wins are
+            # intentionally not forward progress, so neither is its elapsed time
+            # idle no-progress time.  Unclassified road/attack battles still
+            # count; otherwise an always-on battle would silence this watchdog.
             accum += gap
         state['accum'] = accum
         state['last_at'] = float(now)
@@ -6182,7 +6209,6 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
     reported = state.get('reported_at')
     cooling = (type(reported) in (int, float)
                and float(now) - float(reported) < PROGRESS_STALL_COOLDOWN_SECONDS)
-    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     if battle:
         # Do not seal a stall incident in the middle of the battle that may
         # itself produce the next castle/chapter progress.  The accumulated

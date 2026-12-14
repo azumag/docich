@@ -257,10 +257,56 @@ def test_chart_step_cycling_does_not_reset_the_timer(tmp_path):
     assert fires == [15]
 
 
+def test_defense_battle_time_does_not_accumulate_no_progress_time(tmp_path):
+    # docich#6866 / g1639 ch12 17-6→17-7: ten battles (mostly castle defense)
+    # occupied the 30-minute window while the month advanced. The bot could not
+    # walk the next sortie during those forced fights, so that occupancy is not
+    # idle no-progress time even though defensive wins do not themselves count
+    # as forward progress.
+    mem = _mem(chapter=12)
+    assert _sample(tmp_path, mem, now=1000.0) is None
+    mem['battle'] = {'enemy': '敵将', 'ally': 'ヘルメス', 'side': 'defense',
+                     'castle': 'アファニア', 'enemy_hp': 30, 'ally_hp': 40}
+    for step in range(1, 20):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert _state(tmp_path)['accum'] == 0.0
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_battle_at_an_owned_castle_is_defense_even_without_a_side(tmp_path):
+    # The measured side can be absent in an unclassified opening, while the
+    # battle's castle is already owned. That is still forced defense; unlike a
+    # road battle on the way to an attack, it cannot be the next capture push.
+    mem = _mem(chapter=12)
+    mem['castle_ownership'] = {'アファニア': {'chapter': 12, 'owner': 'own', 'tick': 10}}
+    assert _sample(tmp_path, mem, now=1000.0) is None
+    mem['battle'] = {'enemy': '敵将', 'ally': 'ヘルメス', 'castle': 'アファニア',
+                     'enemy_hp': 30, 'ally_hp': 40}
+    for step in range(1, 20):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert _state(tmp_path)['accum'] == 0.0
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_positive_attack_side_keeps_the_clock_running_at_an_owned_castle(tmp_path):
+    # Positive attack evidence wins over possibly stale ownership: a retake or
+    # chart attack is forward-work time even if the last roof read still says own.
+    mem = _mem(chapter=12)
+    mem['castle_ownership'] = {'アファニア': {'chapter': 12, 'owner': 'own', 'tick': 10}}
+    assert _sample(tmp_path, mem, now=1000.0) is None
+    mem['battle'] = {'enemy': '敵将', 'ally': 'ヘルメス', 'castle': 'アファニア',
+                     'side': 'attack', 'enemy_hp': 30, 'ally_hp': 40}
+    assert _sample(tmp_path, mem, now=1120.0) is None
+    assert _state(tmp_path)['accum'] == 120.0
+    assert not audit.load_incidents(tmp_path)
+
+
 def test_an_active_battle_defers_the_incident_until_its_outcome(tmp_path):
     # g1546 ch9 2026-12-08: the 30-minute boundary arrived while the decisive
     # オオキク battle was still open; the issue was sealed seconds before the
-    # win moved the chart to ナッテ.  Keep the clock, but wait for the outcome.
+    # win moved the chart to ナッテ.  A non-defense battle (including an
+    # unclassified road battle on an attack march) is still forward-work time,
+    # so the clock keeps moving but the incident waits for the outcome.
     mem = _mem()
     for step in range(15):
         assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None

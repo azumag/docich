@@ -97,6 +97,11 @@ incident の `progress.last_progress` には最後に前進した種別
 - 非プレイの観測では、状態ファイルに `last_at` が残っていれば `last_at=None` へ書き戻す。
   復帰後の最初の観測は起点を取るだけで、停止中・他コーナーの空白は加算しない。
 - 1 観測あたりの加算は最大 300 秒（`PROGRESS_STALL_MAX_SAMPLE_GAP`）。それ以上空いた観測は実プレイとみなさない。
+- 守備戦の観測時間は加算しない。`battle.side == 'defense'`、または戦闘中の城が現章の
+  `castle_ownership` で `own`（所有観測が無い場合は `captured` 所属）と分かる戦闘は、敵の攻勢に
+  占有されている時間であり、次の攻撃や移動を進められない外部要因として扱う。守備勝利は前進にしない
+  まま残し、側面が未分類の路上戦闘や攻撃戦は従来どおり加算して、戦闘が続くだけで監視が無効化される
+  ことを防ぐ。いずれの戦闘中も起票自体は戦闘結果まで待つ従来の境界を維持する。
 - 30 分（`PROGRESS_STALL_ALERT_SECONDS = 1800`）で `_progress_stall_incident` を作り、既存の
   `month_audit.record_incident` / `spawn_issue_filer` 経路で Issue を作る。
 - 署名は `progress_stalled_30m:ch{chapter}`。監視側の再発行 cooldown は 3600 秒
