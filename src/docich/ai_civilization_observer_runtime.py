@@ -41,6 +41,7 @@ OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900
 OBSERVER_MAX_TRACKED_AGENT_IDS = 10000
 OBSERVER_SEEN_EVENT_CAP = 500
 OBSERVER_TOPIC_COUNT = 3
+OBSERVER_METRICS_HISTORY_CAP = 24
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -117,6 +118,71 @@ def _bounded_bytes(payload) -> int:
     return len(json.dumps(payload, ensure_ascii=False).encode("utf-8"))
 
 
+def _bounded_history_text(value) -> bool:
+    return (isinstance(value, str) and 1 <= len(value) <= 64
+            and all(ord(ch) >= 32 and ord(ch) != 127 for ch in value))
+
+
+def _metrics_history_entry(value) -> dict:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("metrics history entries must be objects")
+    if not {"tick", "observedAt", "populationLiving"} <= set(value):
+        raise ObserverRuntimeError("metrics history entries are missing required fields")
+    if not set(value) <= {"tick", "observedAt", "populationLiving", "births", "deaths"}:
+        raise ObserverRuntimeError("metrics history entries carry unknown fields")
+    tick = _as_int(value.get("tick"))
+    population = _as_int(value.get("populationLiving"))
+    if tick is None or tick < 0 or population is None or not 0 <= population <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("metrics history tick/population is invalid")
+    if not _bounded_history_text(value.get("observedAt")):
+        raise ObserverRuntimeError("metrics history observedAt is invalid")
+    entry = {
+        "tick": tick,
+        "observedAt": value["observedAt"],
+        "populationLiving": population,
+    }
+    for key in ("births", "deaths"):
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history birth/death count is invalid")
+            entry[key] = count
+    return entry
+
+
+def validate_metrics_history(value) -> tuple:
+    """Bounded oldest-to-newest population history, or an empty tuple."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_METRICS_HISTORY_CAP:
+        raise ObserverRuntimeError("metrics history exceeds the bounded cap")
+    entries = tuple(_metrics_history_entry(entry) for entry in value)
+    ticks = [entry["tick"] for entry in entries]
+    if ticks != sorted(set(ticks)):
+        raise ObserverRuntimeError("metrics history ticks must be unique and ordered")
+    for previous_entry, entry in zip(entries, entries[1:]):
+        if "births" in entry and "deaths" in entry:
+            expected = previous_entry["populationLiving"] + entry["births"] - entry["deaths"]
+            if entry["populationLiving"] != expected:
+                raise ObserverRuntimeError("metrics history population does not match its window counts")
+    return entries
+
+
+def _seed_metrics_history(previous: dict) -> tuple:
+    """Derive the first historical point from a legacy record without one."""
+
+    metrics = previous.get("metrics") if isinstance(previous.get("metrics"), dict) else {}
+    try:
+        return validate_metrics_history([{
+            "tick": previous.get("tick"),
+            "observedAt": previous.get("observedAt"),
+            "populationLiving": metrics.get("populationLiving"),
+        }])
+    except (ObserverRuntimeError, TypeError):
+        return ()
+
+
 def validate_previous(previous: dict, region_id: str) -> None:
     """A previous record must carry a complete, bounded living-id set.
 
@@ -142,6 +208,10 @@ def validate_previous(previous: dict, region_id: str) -> None:
         raise ObserverRuntimeError(
             "previous single-region population must match the same observation"
         )
+    if "metricsHistory" in previous:
+        if previous["metricsHistory"] is None:
+            raise ObserverRuntimeError("previous metrics history must be a bounded list")
+        validate_metrics_history(previous["metricsHistory"])
 
 
 def validate_observation(data: dict) -> dict:
@@ -278,8 +348,14 @@ def diff_observation(
     unseen = tuple(event for event in current["events"] if event["id"] not in seen)
 
     basis = previous is not None
+    metrics_history = ()
     if basis:
         validate_previous(previous, current["regionId"])
+        metrics_history = validate_metrics_history(previous.get("metricsHistory"))
+        if not metrics_history:
+            metrics_history = _seed_metrics_history(previous)
+        if metrics_history and current["tick"] < metrics_history[-1]["tick"]:
+            raise ObserverRuntimeError("observation tick regressed across the metrics history")
 
     if basis:
         previous_living = set(previous["livingAgentIds"])
@@ -305,6 +381,7 @@ def diff_observation(
         "births": births,
         "deaths": deaths,
         "hasDiffBasis": basis,
+        "metricsHistory": metrics_history,
         "unseenEvents": unseen,
         "seenEventIds": tuple(seen_event_ids),
     }
@@ -461,6 +538,7 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "populationDelta": diff["populationDelta"],
         "births": diff["births"],
         "deaths": diff["deaths"],
+        "metricsHistory": [dict(entry) for entry in diff.get("metricsHistory", ())],
         "topics": [dict(topic) for topic in topics],
         "nextFocus": list(focus),
         "lines": lines,
@@ -485,6 +563,23 @@ def build_record(
     if diff["births"] is not None and diff["deaths"] is not None:
         metrics["births"] = diff["births"]
         metrics["deaths"] = diff["deaths"]
+
+    history = list(validate_metrics_history(diff.get("metricsHistory")))
+    current_point = {
+        "tick": current["tick"],
+        "observedAt": observed_at,
+        "populationLiving": metrics["populationLiving"],
+    }
+    if diff["births"] is not None and diff["deaths"] is not None:
+        current_point["births"] = diff["births"]
+        current_point["deaths"] = diff["deaths"]
+    current_point = _metrics_history_entry(current_point)
+    if not history or current["tick"] > history[-1]["tick"]:
+        history.append(current_point)
+    elif current["tick"] < history[-1]["tick"]:
+        raise ObserverRuntimeError("observation tick regressed across the metrics history")
+    history = history[-OBSERVER_METRICS_HISTORY_CAP:]
+
     return {
         "schemaVersion": RECORD_SCHEMA_VERSION,
         "observedAt": observed_at,
@@ -492,6 +587,7 @@ def build_record(
         "regionId": current["regionId"],
         "tick": current["tick"],
         "metrics": metrics,
+        "metricsHistory": history,
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
         "seenEventIds": list(update_seen_event_ids(seen_event_ids, topics)),
@@ -567,6 +663,7 @@ def render_overlay(draft: dict) -> dict:
         "metrics": dict(draft["metrics"]),
         "previousTick": draft["previousTick"],
         "populationDelta": draft["populationDelta"],
+        "metricsHistory": [dict(entry) for entry in draft.get("metricsHistory", ())],
         "topics": [dict(topic) for topic in draft["topics"]],
         "nextFocus": list(draft["nextFocus"]),
     }
