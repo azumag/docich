@@ -8914,6 +8914,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1962-defense-battle-stall-clock",
             "hanjuku-chart-v1963-ch12-terrain-line-legs",
             "hanjuku-chart-v1964-fort-status-recovery",
+            "hanjuku-chart-v1966-monster-soldier-pool",
             "hanjuku-chart-v1967-normal-sortie-kit",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
@@ -16605,6 +16606,7 @@ PROGRAM_ADMISSION_OWNERS = {
     'communist-law-simulator': 'lawsim_corner',
     'geography-world': 'new_corner',
     'international-politics': 'new_corner',
+    'engineering': 'new_corner',
 }
 PROGRAM_ADMISSION_QUEUE_STATUSES = frozenset({
     'waiting', 'waiting_turn', 'waiting_boundary', 'running', 'done', 'error',
