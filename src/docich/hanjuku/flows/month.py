@@ -1448,6 +1448,8 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
                     return actions
             _defer_recruit_for_egg(mem, shop)
             continue
+        hero_repair = shop.get('hero_repair_reserve', 0)
+        hero_repair_invalid = type(hero_repair) is not int or hero_repair < 0
         if sub == 'egg' and status == 'check':
             # After the soldiers: recover the eggs only from what is left.
             cost = _egg_estimate(shop)
@@ -1458,7 +1460,7 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
             elif any(observed_uses((mem.get('egg_uses') or {}).get(n)) in (0, 1)
                      for n in _egg_recovery_targets(mem)):
                 cost, floor = min(cost, EGG_RECOVER_COST), WAGE_SPEND_HOLD
-            if type(gold) is not int or gold < cost + floor + shop.get('hero_repair_reserve', 0):
+            if type(gold) is not int or hero_repair_invalid or gold < cost + floor + hero_repair:
                 shop[sub] = 'skipped'
                 _record(mem, 'egg_recover_skip', month=shop.get('key'), gold=gold,
                         observed_metric={'cost': cost, 'gold': gold},
@@ -1476,8 +1478,10 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
             if (type(gold) is not int or (not shop.get('recruit_priority') and shop.get('soldiers', 0) < SOLDIER_ENOUGH
                     and not _soldiers_enough(mem, shop, screen.header))
                     or floor is None or gold < floor):
+                house_repair = _house_repair_reserve(shop)
                 if (shop.get('recruit_priority') and type(gold) is int
-                        and gold >= RECRUIT_COST + _house_repair_reserve(shop)
+                        and house_repair is not None
+                        and gold >= RECRUIT_COST + house_repair
                         and shop.get('egg') in ('pending', 'check')):
                     # g498: estimate 150G, actual recovery only 50G; the
                     # early check must not permanently skip recruitment.
@@ -1495,8 +1499,8 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
                                 '必要な兵士の補充と他の必要予約の後に募集費が残っていないため将軍を募集しない'))
                 goals.note_attempt(mem, 'recruit', 'skipped')
                 continue
-        elif (type(gold) is not int or gold < cost + shop.get('hero_repair_reserve', 0)
-              + 0):
+        elif (type(gold) is not int or hero_repair_invalid
+              or gold < cost + hero_repair):
             shop[sub] = 'skipped'
             _record(mem, 'egg_recover_skip', month=shop.get('key'), gold=gold,
                     reason='所持金が卵の回復費に足りないため見送る')

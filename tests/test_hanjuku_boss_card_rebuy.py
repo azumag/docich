@@ -49,6 +49,21 @@ def memory(month=9, **extra):
     return mem
 
 
+def full_army_memory(gold=88, month=9, **extra):
+    """A month whose mandatory soldier refill is already unnecessary."""
+    mem = memory(month=month, soldiers_seen=50, soldiers_seen_key=f'1-{month}', **extra)
+    mem['soldiers_seen_scope'] = deepcopy(
+        economy._soldier_count_scope(mem, screen(gold, month=month).header))
+    return mem
+
+
+def settle_chikujou(mem, gold=88, month=9):
+    """Test shortcut: the mandatory castle row has already finished."""
+    shop = p._plan(mem, screen(gold, month=month).header)
+    shop['chikujou'] = 'done'
+    return shop
+
+
 def open_month(mem, gold, month=9, on='しょうにん'):
     s = screen(gold, on=on, month=month)
     p.observe_events(s, mem)
@@ -65,12 +80,13 @@ def buy(mem, gold, month=9):
     assert p.quantity_step(quote(gold, count=1, cost=24, month=month), mem) == [p.pad('a')]
 
 
-def test_g825_short_boss_card_is_bought_first_and_returns_to_the_boss_kit():
-    mem = memory()
-    assert open_month(mem, 88) == [p.pad('a')]  # the merchant opens first
+def test_g825_short_boss_card_is_bought_after_necessities_and_returns_to_the_boss_kit():
+    mem = full_army_memory()
+    settle_chikujou(mem)
+    assert open_month(mem, 88) == [p.pad('a')]  # soldiers/building are already settled
     shop = mem['shop']
-    assert shop['items'] == [['クースカン', 1], ['イッテツーン', 8]]
-    assert shop['soldiers'] == 50  # target fifty from what the cards leave (no wage hold)
+    assert shop['items'] == [['クースカン', 1], ['ノリウツール', 1], ['イッテツーン', 7]]
+    assert shop['soldiers'] == 0 and shop['soldiers_done'] is True
     plan = records(mem, 'boss_card_rebuy_plan')[0]
     assert plan['plan']['cards'] == [['クースカン', 1]]
     assert plan['observed_metric']['short'] == {'クースカン': 1}
@@ -142,7 +158,9 @@ def test_low_army_refill_is_still_paid_before_the_boss_card():
     for _ in range(2):
         p.observe_events(screen(91, month=8), mem)
     assert shop['soldier_receipt']['status'] == 'paid' and mem['soldiers_seen'] == 50
-    # Settled: the merchant comes next with what the refill left.
+    # Settled: the build row is the remaining mandatory step; once it is done,
+    # the merchant comes next with what the refill left.
+    shop['chikujou'] = 'done'
     assert p.month_step(screen(91, month=8), mem) == [p.pad('a')]
     assert not economy.low_army_first(shop)
     buy(mem, 91, month=8)
