@@ -584,6 +584,20 @@ def test_focus_candidates_attach_a_later_battle_outcome(tmp_path):
     assert order['not_result'] is False
 
 
+def test_castle_capture_focus_does_not_take_an_unrelated_battle_result(tmp_path):
+    runtime = _runtime(tmp_path)
+    _decision(runtime / 'hanjuku_decisions.jsonl',
+              {'decision': 'castle_owned_observed', 'castle': 'ながはま',
+               'at': 100, 'step': 1},
+              {'decision': 'battle_result', 'outcome': 'win', 'ally': 'エピィ',
+               'enemy': 'ヘーゼル', 'castle': 'しまばら', 'side': 'attack',
+               'at': 200, 'step': 2})
+    found = periodic._focus_candidates(runtime, 0, 300)
+    capture = next(fact for _at, fact in found if fact['feature'] == '城の占領')
+    assert 'outcome' not in capture
+    assert capture['not_result'] is False
+
+
 def test_focus_candidates_attach_a_defense_result_by_castle(tmp_path):
     runtime = _runtime(tmp_path)
     _decision(runtime / 'hanjuku_decisions.jsonl',

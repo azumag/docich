@@ -701,6 +701,9 @@ def _focus_fact(record):
 def _focus_outcome(fact, at, records):
     """Attach a later receipt/result so the recap has a landing point."""
     category = fact.get('category')
+    if category == 'sortie' and not (
+            fact.get('general') or fact.get('target') or fact.get('orders')):
+        return None  # a completed castle capture is not evidence for a later unrelated battle
     launched = None
     for other_at, record in records:
         if other_at < at:
@@ -725,7 +728,7 @@ def _focus_outcome(fact, at, records):
                 castle = _name(record.get('castle'))
                 if fact.get('castle') and castle != fact.get('castle'):
                     continue
-                if record.get('side') in {'attack', 'enemy'}:
+                if record.get('side') != 'defense':
                     continue
             if wanted_ally and ally != wanted_ally:
                 continue
