@@ -14,6 +14,7 @@ _REGISTRY = {
     "retroarch": "docich.adapters.retroarch:RetroArchAdapter",
     "cli": "docich.adapters.cli_game:CliGameAdapter",
     "browser": "docich.adapters.browser:BrowserAdapter",
+    "native": "docich.adapters.native_x11:NativeX11Adapter",
 }
 
 # P2: runtime-aware adapters for the GameSwitchCoordinator (design v2 §4).
@@ -21,6 +22,7 @@ _COORDINATOR_REGISTRY = {
     "cli": "docich.adapters.cli_game:CliCoordinatorAdapter",
     "retroarch": "docich.adapters.retroarch:RetroArchCoordinatorAdapter",
     "browser": "docich.adapters.browser:BrowserCoordinatorAdapter",
+    "native": "docich.adapters.native_x11:NativeX11CoordinatorAdapter",
     "soren": "docich.adapters.soren:SorenCoordinatorAdapter",
     "soren91": "docich.adapters.soren91_graceful:Soren91GracefulCoordinatorAdapter",
 }
