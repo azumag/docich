@@ -14551,6 +14551,7 @@ _SPEEDRUN_ARCHIVE_CODES = frozenset({
     "invalid_attempt_id", "gzip_pending", "frames_tar_failed", "internal_error",
     "head_failed", "head_missing", "size_mismatch", "missing_attempt",
     "unsafe_directory", "local_changed", "put_failed", "not_ended", "invalid_attempt",
+    "invalid_snapshot",
     "unconfigured", "invalid_env", "unreadable_env", "insecure_permissions", "invalid_config",
     "invalid_credentials", "missing_host", "file_unreadable", "invalid_endpoint",
     "insecure_endpoint", "invalid_object_key", "invalid_bucket", "network",
