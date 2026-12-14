@@ -342,3 +342,231 @@ def test_missing_cattlemu_redirects_to_visible_favard_in_card_list():
     assert mem['battle']['card_flow']['card'] == CARD
     assert records(mem, 'battle_card_damage_replan')[0]['card'] == CARD
     assert not records(mem, 'battle_card_missing')
+
+
+# ---- 自軍卵あり時の開幕一撃封じ (卵落とし札なし) ------------------------------
+
+def denial(mem, card=CARD):
+    return rules._egg_denial_lethal_conditions(mem, mem['battle'], card=card)
+
+
+def test_denial_lethal_allows_positive_own_egg_and_initial_eggless_override():
+    found = denial(memory(egg=2))
+    assert found['has_egg'] is True and found['own_egg'] == 'observed_positive'
+    assert found['mode'] == 'no_dropper_lethal' and found['lethal'] is True
+    # 卵なしの奪取としては成立しない (拾えないため別経路のまま)
+    assert conditions(memory(egg=2)) is None
+    # 初期データで卵なしの将軍も、正数観測があれば卵ありとして成立する
+    assert denial(memory(ally='トレビス', egg=1)) is not None
+
+
+@pytest.mark.parametrize('extra', [
+    {'own_egg_positive_observed': True}, {'egg_white_seen': True},
+    {'egg_available_unused': True}, {'ally_panel_egg_seen': True},
+])
+def test_denial_lethal_allows_live_egg_flags_with_unread_count(extra):
+    assert denial(memory(egg=None, **extra)) is not None
+
+
+def test_denial_lethal_fails_closed_on_unread_recheck_zero_and_broken():
+    assert denial(memory(egg=None)) is None
+    mem = memory(egg=2)
+    mem['egg_recheck'] = ['ココット']
+    assert denial(mem) is None
+    assert denial(memory(egg=0, egg_white_seen=True)) is None  # 観測0との矛盾
+    assert denial(memory(egg=0)) is None                       # 卵なし (奪取側)
+    mem = memory(egg=2)
+    mem['egg_memory'] = {'ココット': {'broken': True}}
+    assert denial(mem) is None
+
+
+def test_present_and_absent_egg_are_exclusive_for_initially_eggless_general():
+    # 初期卵なし将軍でも白行が見えたら「卵なし」にはならない (両立させない)
+    mem = memory(ally='トレビス', egg=None, egg_white_seen=True)
+    assert rules._own_egg_present(mem, mem['battle']) is True
+    assert rules._own_egg_absent_for_race(mem, mem['battle']) is False
+    assert rules._egg_race_pressure(mem, mem['battle']) is False
+    assert denial(mem) is not None
+    assert conditions(mem) is None
+
+
+@pytest.mark.parametrize('extra', [
+    {'enemy': 'キャラウェイ'}, {'enemy': 'クイーン'}, {'side': 'defense'},
+    {'event_duel': True}, {'enemy_summon_observed': True}, {'egg_battle': True},
+])
+def test_denial_lethal_excludes_eggless_enemy_boss_defense_and_summoned(extra):
+    assert denial(memory(egg=2, **extra)) is None
+
+
+def test_denial_card_is_allowed_at_an_unread_hp_gate():
+    mem = memory(egg=2, enemy_hp=None, ally_hp=None, card_hp_unread=True)
+    gate = rules._card_damage_gate(mem, mem['battle'], CARD)
+    assert gate['allowed'] is True and gate['role'] == 'single_card_lethal'
+    assert gate['egg_denial_lethal']['own_egg'] == 'observed_positive'
+    assert denial(mem) is not None
+
+
+def test_denial_card_is_refused_at_a_non_hp_unclassified_gate():
+    # HP由来でない文脈未分類では開幕封じで迂回しない
+    mem = memory(egg=2, card_context_unclassified=True)
+    gate = rules._card_damage_gate(mem, mem['battle'], CARD)
+    assert gate['allowed'] is False
+    assert gate['role'] == 'damage_or_egg_risk_unclassified'
+
+
+# ---- _egg_plan (卵落とし札との排他) ------------------------------------------
+
+def test_plan_sets_opening_lethal_with_own_egg_when_no_dropper_carried(monkeypatch):
+    kit(monkeypatch, 'クースカン', CARD)
+    mem = memory(egg=2)
+    plan = rules._egg_plan(mem, mem['battle'])
+    assert plan['opening_lethal'] == CARD and plan['capture'] is None
+    assert plan['dropper'] is None and plan['verdict'] != 'capturable'
+    assert plan['opening_lethal_evidence']['own_egg'] == 'observed_positive'
+
+
+def test_plan_prefers_dropper_over_opening_lethal_with_own_egg(monkeypatch):
+    kit(monkeypatch, 'ブラッキー', CARD)
+    mem = memory(egg=2)
+    plan = rules._egg_plan(mem, mem['battle'])
+    assert plan['dropper'] == 'ブラッキー' and plan['opening_lethal'] is None
+    assert plan['capture'] is None
+    stages = [t['stage'] for t in records(mem, 'battle_egg_drop_trace')]
+    assert stages == ['decided']           # preempted_by_capture は記録しない
+
+
+def test_plan_does_not_double_fire_opening_lethal_after_dropper_attempted(monkeypatch):
+    kit(monkeypatch, 'ブラッキー', CARD)
+    for extra in ({'cards_selected': ['ブラッキー']}, {'cards_used': ['ブラッキー']},
+                  {'egg_drop_watch': {'card': 'ブラッキー'}}):
+        mem = memory(egg=2, **extra)
+        assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] is None
+
+
+def test_plan_attempted_dropper_blocks_opening_lethal_even_when_not_in_kit(monkeypatch):
+    # 携行から卵落とし札が抜けた後 (kit_spent等) や不一致でmissingになっても、
+    # 今戦で試行した卵落とし札を「無かったこと」にして重ね撃ちしない。
+    kit(monkeypatch, CARD)
+    for extra in ({'cards_selected': ['ブラッキー']}, {'cards_used': ['ブラッキー']},
+                  {'cards_unclassified': ['ブラッキー']}):
+        mem = memory(egg=2, **extra)
+        assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] is None
+    kit(monkeypatch, 'ブラッキー', CARD)
+    mem = memory(egg=2, cards_missing=['ブラッキー'], cards_selected=['ブラッキー'])
+    assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] is None
+
+
+def test_plan_opening_lethal_fires_when_carried_dropper_does_not_drop_here(monkeypatch):
+    # 卵落とし得る札でも余り条件で落ちない相手には「卵落とし札なし」として扱う
+    kit(monkeypatch, 'ダイチスイム', CARD)   # 卵落1 <= 余り2 (24+26=50)
+    mem = memory(egg=2)
+    plan = rules._egg_plan(mem, mem['battle'])
+    assert plan['droppers'] == [] and plan['dropper'] is None
+    assert plan['opening_lethal'] == CARD
+
+
+def test_plan_falls_back_to_opening_lethal_when_dropper_missing(monkeypatch):
+    kit(monkeypatch, 'ブラッキー', CARD)
+    mem = memory(egg=2, cards_missing=['ブラッキー'])
+    plan = rules._egg_plan(mem, mem['battle'])
+    assert plan['opening_lethal'] == CARD and plan['capture'] is None
+    assert plan['dropper'] is None
+
+
+def test_plan_opening_lethal_fails_closed_without_a_known_kit(monkeypatch):
+    monkeypatch.setattr(rules, '_carried_kit', lambda _mem, _cur: None)
+    mem = memory(egg=2)
+    assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] is None
+
+
+def test_plan_opening_lethal_with_unknown_total_needs_no_possible_dropper(monkeypatch):
+    # 味方最大HP不明 (total不明) では、卵落とし得る札があると確定できない
+    kit(monkeypatch, 'ブラッキー', CARD)
+    mem = memory(ally='みしらぬしょうぐん', egg=2)
+    assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] is None
+    # 携行が卵落とし得ない札だけなら、余りに依らず「なし」と確定できる
+    kit(monkeypatch, CARD)
+    mem = memory(ally='みしらぬしょうぐん', egg=2)
+    assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] == CARD
+
+
+def test_plan_opening_lethal_prefers_cattlemu_over_favard(monkeypatch):
+    kit(monkeypatch, CARD, 'キャトルミュー')
+    mem = memory(egg=2)
+    assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] == 'キャトルミュー'
+
+
+# ---- 開幕フロー (卵あり・卵落とし札なし) --------------------------------------
+
+def test_the_opening_uses_the_denial_card_with_own_egg_and_records_evidence(monkeypatch):
+    kit(monkeypatch, CARD)
+    mem = state(egg=2)
+    assert opening(mem, view()) == [p.pad('b')]
+    flow_state = mem['battle']['card_flow']
+    assert flow_state['card'] == CARD and flow_state['egg_denial_lethal'] is True
+    assert flow_state['tactic_id'].startswith('eggdenial:')
+    assert not flow_state.get('egg_capture')
+    record = records(mem, 'battle_card')[-1]
+    assert record['egg_denial_lethal']['own_egg'] == 'observed_positive'
+    assert 'egg_capture' not in record
+
+
+def test_the_opening_denial_opens_before_a_charted_later_copy(monkeypatch):
+    kit(monkeypatch, 'クースカン', CARD)
+    monkeypatch.setattr(flow, '_tactics', lambda _mem, _step: (
+        {'enemy': 'キッシュ', 'card': 'クースカン', 'open': True, 'step': '1-C2',
+         'tactic_id': 'test:first', 'note': 'テスト札'},
+        {'enemy': 'キッシュ', 'card': CARD, 'after_card': 'クースカン', 'step': '1-C2',
+         'tactic_id': 'test:later', 'note': 'テスト札'}))
+    mem = state(egg=2)
+    assert opening(mem, view()) == [p.pad('b')]
+    flow_state = mem['battle']['card_flow']
+    assert flow_state['card'] == CARD and flow_state['egg_denial_lethal'] is True
+    assert flow_state['tactic_id'].startswith('eggdenial:')
+
+
+def test_the_opening_denial_opens_before_a_retry_override(monkeypatch):
+    kit(monkeypatch, 'クースカン', CARD)
+    mem = state(egg=2, override=['クースカン'])
+    assert opening(mem, view()) == [p.pad('b')]
+    flow_state = mem['battle']['card_flow']
+    assert flow_state['card'] == CARD and flow_state['egg_denial_lethal'] is True
+    assert flow_state['tactic_id'].startswith('eggdenial:')
+
+
+def test_the_opening_denial_yields_to_a_dying_egg_holders_egg(monkeypatch):
+    kit(monkeypatch, CARD)
+    mem = state(egg=2)
+    opening(mem, view(ally_hp=10, enemy_hp=26))       # 倒れかけの卵持ち
+    flow_state = mem['battle'].get('card_flow') or {}
+    assert not flow_state.get('egg_denial_lethal')
+    assert not [r for r in records(mem, 'battle_card') if r.get('egg_denial_lethal')]
+    # 開幕封じを止めただけでなく、実際に卵優先の救済へ譲っていること
+    assert records(mem, 'battle_egg_before_retreat')
+    assert (mem['battle'].get('survival') or {}).get('egg_priority') is True
+
+
+@pytest.mark.parametrize('enemy_hp', [1, rules.EGG_WALL_DAMAGE])
+def test_a_finishing_melee_keeps_the_denial_card(monkeypatch, enemy_hp):
+    kit(monkeypatch, CARD)
+    mem = state(egg=2)
+    opening(mem, view(enemy_hp=enemy_hp, soldiers=(0, 0)))
+    assert mem['battle'].get('card_flow') is None
+    assert not records(mem, 'battle_card')
+
+
+def test_an_open_egg_drop_flow_is_not_redirected_to_denial_card():
+    mem = listing('ブラッキー', egg=2)
+    assert p.card_list_step(cards(['ブラッキー', CARD]), mem) == [p.pad('a')]
+    assert mem['battle']['card_flow']['card'] == 'ブラッキー'
+    assert mem['battle']['cards_selected'] == ['ブラッキー']
+    assert not records(mem, 'battle_card_damage_replan')
+
+
+def test_an_unread_hp_list_keeps_the_denial_card():
+    mem = listing(CARD, egg=2, enemy_hp=None, ally_hp=None, card_hp_unread=True)
+    names = ['マグネガキン', CARD]
+    assert p.card_list_step(cards(names), mem) == [p.pad('down')]
+    assert p.card_list_step(cards(names, 1), mem) == [p.pad('a')]
+    assert mem['battle']['cards_selected'] == [CARD]
+    assert not records(mem, 'battle_card_damage_replan')
