@@ -8924,6 +8924,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1973-okunote-summon-stall",
             "hanjuku-chart-v1974-dying-egg-rescue",
             "hanjuku-chart-v1975-single-digit-eggless-melee",
+            "hanjuku-chart-v1976-yjump-progress-grace",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
