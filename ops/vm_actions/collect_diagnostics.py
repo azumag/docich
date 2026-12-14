@@ -8927,7 +8927,6 @@ def _project_corner_state(data):
             "hanjuku-chart-v1976-yjump-progress-grace",
             "hanjuku-chart-v1977-periodic-war-story",
 
-
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
             "hanjuku-chart-v1830-escape-preempted-terminal",
