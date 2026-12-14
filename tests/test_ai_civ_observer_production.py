@@ -277,6 +277,10 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
         item == "年齢構成: 幼0 / 若0 / 成3 / 老0、最大兄弟グループ0体"
         for item in record["observation"]["currentMetrics"]
     )
+    assert any(
+        "人口3→3" in item and "観測1件" in item
+        for item in record["observation"]["longTermChronicle"]
+    )
     assert record["observation"]["citationKeepUrl"] is True
     assert any("/api/world/snapshot" in url for url in record["observation"]["primarySources"])
 
