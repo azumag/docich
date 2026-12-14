@@ -602,8 +602,12 @@ def _egg_recheck(mem):
         from ..os_layer.roster import dirty_status
         dirty_status(mem, [ally], fields=('egg',))
         pending = mem.setdefault('egg_recheck', [])
+        bounds = mem.setdefault('egg_selection_upper_bounds', {})
         if ally not in pending:
             pending.append(ally)
+            bounds[ally] = 0
+        elif ally not in bounds:
+            bounds[ally] = None
 
 
 def _refresh_egg_priority(mem, shop, header):
