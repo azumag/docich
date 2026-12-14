@@ -186,31 +186,28 @@ def _planned_mem():
             'orders': {'1-B1': 'launched'}}
 
 
-def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
+def test_uncovered_month_defers_spare_cash_cards_until_after_the_build_gate():
     mem = _planned_mem()
-    shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 130})
-    assert shop['items'] == [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]
+    header = {'year': 1, 'month': 7, 'gold': 130}
+    shop = policy._plan(mem, header)
+    assert shop['items'] == []
     assert shop['soldiers'] == 50 and shop['soldiers_done'] is False
     rec = next(r for r in mem['_records'] if r['decision'] == 'month_plan')
     assert rec['strategy_variant'] == 'soldier_refill_only'
     assert rec['deviation_reason'] == 'chart_month_uncovered'
     assert rec['plan'] == {'cards': [], 'soldiers': 50}
+    assert not [r for r in mem['_records'] if r['decision'] == 'bargain_plan']
+
+    # The merchant pass itself is unchanged once the month flow reaches it
+    # after the necessities and ちくじょう (#6945).
+    from docich.hanjuku.strategy import bargains
+    bargains.plan_bargains(mem, shop, header)
+    assert shop['items'] == [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]
     extra = mem['_records'][-1]
     assert extra['strategy_variant'] == 'spare_cash_strong_cards'
     assert extra['plan'] == {'cards': [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]}
     # No gold left: the month closes without opening the refill.
     assert policy._plan({'chapter': 1}, {'year': 1, 'month': 8, 'gold': 0})['soldiers_done'] is True
-    c = Canvas()
-    c.text(48, 15, '1ねん 7のつき 130G')
-    c.text(48, 47, 'しょうにん')
-    c.text(48, 63, 'へいしほじゅう')
-    c.text(128, 95, 'も〜おしまい!')
-    c.hand(26, 41)
-    refill_mem = json.loads(json.dumps(mem))
-    assert policy.month_step(parse(c.frame()), mem)[0]['buttons'] == ['a']
-    # A separately prepared post-merchant state still opens the refill.
-    refill_mem['shop'].update(items=[], merchant_done=True)
-    assert policy.month_step(parse(c.frame()), refill_mem)[0]['buttons'] == ['down']
 
 
 def test_battle_result_uses_only_visible_hp_and_captures_on_attack_win():
@@ -2508,26 +2505,26 @@ def test_spending_month_menu_navigation_that_never_moves_is_bounded_too():
     foreign.hand(180, 191)
     assert not policy._month_menu_hint_only(parse(foreign.frame()))
 
-    blind = ['up'] * 4 + ['left']
+    blind = ['up'] * 4 + ['left', 'down']
     plan = policy.month_step(hint, mem)
     assert [a['buttons'][0] for a in plan if a['type'] == 'pad'] == blind
     assert 'month_blind_opened' not in mem
     assert [r['decision'] for r in mem['_records']][-1] == 'month_blind_nav'
 
     # A fresh frame with the cursor still on another row must keep positioning;
-    # only the exact target row may send the confirmation. The all-16 bargain
-    # policy makes the cheap merchant row the first spending target here.
-    wrong = parse(month_canvas(59, on='へいしほじゅう'))
-    wrong_move = policy._month_menu_move(wrong, mem, 'しょうにん')
+    # only the exact target row may send the confirmation. After #6945 the
+    # pending soldier refill is the first spending target here.
+    wrong = parse(month_canvas(59, on='しょうにん'))
+    wrong_move = policy._month_menu_move(wrong, mem, 'へいしほじゅう')
     assert policy.pad('a') not in wrong_move
 
-    target = parse(month_canvas(59, on='しょうにん'))
-    move = policy._month_menu_move(target, mem, 'しょうにん')
+    target = parse(month_canvas(59, on='へいしほじゅう'))
+    move = policy._month_menu_move(target, mem, 'へいしほじゅう')
     assert move == [policy.pad('a')]
-    assert mem['month_blind_opened'] == 'しょうにん'
+    assert mem['month_blind_opened'] == 'へいしほじゅう'
     assert 'month_blind_nav' not in mem
     assert mem['_records'][-1]['decision'] == 'month_blind_nav_confirmed'
-    assert policy._month_opened(move, mem, 'しょうにん')
+    assert policy._month_opened(move, mem, 'へいしほじゅう')
     assert 'month_blind_opened' not in mem
 
     # A foreground discharge menu must never start the blind month-menu plan.
@@ -4559,7 +4556,9 @@ def test_missing_priority_recruit_menu_has_a_bound_and_keeps_the_fee():
     for _ in range(6):
         assert policy.month_step(sc, mem) == []
     actions = policy.month_step(sc, mem)
-    assert [a['buttons'] for a in actions if a.get('type') == 'pad'] == [['up'], ['a']]
+    # The merchant no longer jumps ahead of the pending soldier refill; the
+    # cursor is already on へいしほじゅう, so the next spending action is A there.
+    assert [a['buttons'] for a in actions if a.get('type') == 'pad'] == [['a']]
     assert mem['shop']['recruit'] == 'unverified'
     assert mem['shop']['recruit_reserve'] == 50
     assert mem['shop']['soldiers'] == 50

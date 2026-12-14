@@ -62,10 +62,10 @@ def test_a_reserve_released_in_the_same_menu_can_still_build():
     assert shop['chikujou_last_eval']['affordable'] is True
 
 
-def test_an_unsettled_reserve_records_the_cause():
+def test_an_unpriced_merchant_card_no_longer_blocks_the_build():
     mem = memory(merchant_done=False, items=[['ふしぎなカード', 2]])
     shop = mem['shop']
-    # main 側の未読待ち設計では、未確定の reserve は skip せず有限回の再観測に入る。
-    result = month_flow._month_chikujou(month(100), mem, shop)
-    assert result in (None, [])
-    assert shop['chikujou'] == 'check'
+    # #6945: merchant rows are after ちくじょう, so their price is not part of
+    # the necessity reserve. Even an unpriced card cannot make the build wait.
+    assert month_flow._month_chikujou(month(100), mem, shop) == [policy.pad('a')]
+    assert shop['chikujou'] == 'opened'

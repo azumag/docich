@@ -21,10 +21,19 @@ TARGETS = sorted(set(b.RICH_MERCHANT_CARDS) | set(b.BARGAIN_TARGETS))
 def memory(stock, gold=9999, month=3):
     # The bounded monthly roster scan is already spent; this test is the
     # merchant decision, not the count visit (matching the other month tests).
-    return {'chapter': 9, 'month': f'1-{month}', 'tick': 1, 'egg_uses': {},
+    key = f'1-{month}'
+    # Merchant-specific cases start after the required monthly spending and
+    # ちくじょう are terminal (#6945); their ordering is covered separately.
+    shop = {'key': key, 'items': [], 'want': None, 'soldiers': 0,
+            'soldiers_done': True, 'merchant_done': False, 'gold_start': gold,
+            'variant': 'soldier_refill_only', 'reserve': 0, 'egg': 'done',
+            'egg_priority': False, 'recruit': 'done', 'recruit_priority': False,
+            'recruit_reserve': 0, 'chikujou': 'done',
+            'general_repair_reserve': 0, 'general_repair_targets': []}
+    return {'chapter': 9, 'month': key, 'tick': 1, 'egg_uses': {},
             'card_stock': dict(stock), 'soldiers_seen': 100,
-            'soldiers_seen_key': f'1-{month}', 'orders': {}, 'picked': [],
-            'recruit_month_scan_attempts': {'scope': [9, f'1-{month}'], 'count': 2}}
+            'soldiers_seen_key': key, 'orders': {}, 'picked': [], 'shop': shop,
+            'recruit_month_scan_attempts': {'scope': [9, key], 'count': 2}}
 
 
 def decisions(state):
@@ -95,6 +104,7 @@ def test_the_listing_pass_replaces_the_provisional_rows():
     mem = memory({'ノリウツール': 98, 'ミックミー': 0, 'イッテツーン': 0, 'グリンボー': 99})
     header = {'year': 1, 'month': 3, 'gold': 9999}
     shop = p._plan(mem, header)
+    b.plan_bargains(mem, shop, header)
     provisional = dict(shop['items'])
     assert set(provisional) == {'ノリウツール', 'ミックミー', 'イッテツーン'}
     assert shop['bargain_cards'] == [name for name, _ in shop['items']]
@@ -111,7 +121,9 @@ def test_unpriced_requested_cards_wait_for_a_readable_listing():
     # フットバース/ピッグローラー carry only an acceptance ceiling, not a shop
     # price: no provisional row is invented for them.
     mem = memory({'フットバース': 0, 'ピッグローラー': 0, 'ノリウツール': 0})
-    shop = p._plan(mem, {'year': 1, 'month': 3, 'gold': 9999})
+    header0 = {'year': 1, 'month': 3, 'gold': 9999}
+    shop = p._plan(mem, header0)
+    b.plan_bargains(mem, shop, header0)
     assert set(dict(shop['items'])) == {'ノリウツール'}
     header = {'year': 1, 'month': 3, 'gold': 9999}
     b.plan_bargains(mem, shop, header, listed={'フットバース': 15, 'ピッグローラー': 12})

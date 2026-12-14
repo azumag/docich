@@ -73,8 +73,11 @@ def test_threshold_is_twenty_soldiers(count, first):
         assert actions == [p.pad('down')]
         assert mem['shop']['soldiers'] == 50 - count
     else:
-        assert actions == [p.pad('a')]  # unchanged order: the chart cards first
+        # No low-army override is needed, but the merchant still waits behind
+        # the egg/recruit necessities and ちくじょう (#6945).
+        assert actions == [p.pad('down')]
         assert mem['shop']['soldiers_done'] is True
+        assert not mem.get('month_merchant_confirm')
 
 
 @pytest.mark.parametrize('gold,repair,expected', [(120, 0, 34), (70, 20, 34), (60, 0, 34),
@@ -109,7 +112,7 @@ def test_editor_pays_the_full_low_army_refill_despite_rearmed_egg_hold_and_cards
     assert mem['shop']['reserve'] == 50  # the egg hold is kept for afterwards
 
 
-def test_paid_refill_hands_the_menu_back_to_cards_then_egg():
+def test_paid_refill_hands_the_menu_back_to_egg_before_cards():
     mem = memory()
     p.month_step(screen(120, on='へいしほじゅう'), mem)
     assert p.quantity_step(editor(34), mem, soldiers=True) == [p.pad('a')]
@@ -117,8 +120,10 @@ def test_paid_refill_hands_the_menu_back_to_cards_then_egg():
         p.observe_events(screen(86), mem)
     assert mem['shop']['soldier_receipt']['status'] == 'paid'
     assert mem['soldiers_seen'] == 50
-    # Settled: the merchant comes next and the egg hold is restored.
-    assert p.month_step(screen(86, on='しょうにん'), mem) == [p.pad('a')]
+    # Settled: the egg necessity is next; the merchant waits behind it and
+    # ちくじょう (#6945).
+    assert p.month_step(screen(86, on='しょうにん'), mem) == [p.pad('down')]
+    assert not mem.get('month_merchant_confirm')
     assert not economy.low_army_first(mem['shop'])
     assert mem['shop']['reserve'] == 50 and mem['shop']['egg'] == 'pending'
     assert sum(r['decision'] == 'soldier_refill_receipt' for r in mem['_records']) == 1

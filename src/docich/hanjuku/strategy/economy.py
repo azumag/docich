@@ -1435,21 +1435,10 @@ def _plan_extras(mem, shop, reserve, recruit):
 
 
 def _plan(mem, header):
-    from .bargains import plan_bargains
-    shop = plan_bargains(mem, _base_month_plan(mem, header), header)
-    if isinstance(shop, dict) and 'merchant_spendable_start' not in shop:
-        # The first plan-time budget is the month-end evidence for the
-        # no-card-purchase alarm. Later frames may already include soldiers,
-        # recruitment or recovery payments and must not replace it.
-        spendable = _merchant_alarm_spendable(mem, shop, header)
-        if type(spendable) is int and spendable >= 0:
-            shop['merchant_spendable_start'] = spendable
-        chart_spendable = _merchant_spendable(mem, shop, header)
-        if type(chart_spendable) is int and chart_spendable >= 0:
-            # Chart/adjusted purchases are allowed to use this raw balance at
-            # payment time; keep it separately from the reserve-net extras budget.
-            shop['merchant_chart_spendable_start'] = chart_spendable
-    return shop
+    # The month-menu merchant is planned only after egg/recruit/soldiers and
+    # ちくじょう have settled (flows/month.py).  Planning or capturing the
+    # merchant budget here would use the pre-build balance.
+    return _base_month_plan(mem, header)
 
 
 def _base_month_plan(mem, header):
@@ -1593,13 +1582,10 @@ def _chikujou_reserve(mem, shop):
         # g684 2-9: deferral zeroed recruit_reserve, so building spent the
         # fee every month while generals stayed short (7 of 13).
         recruit = max(recruit, RECRUIT_COST)
-    bargain_extras = set(shop.get('bargain_cards') or ())
-    cards = ([] if shop.get('merchant_done') else
-             [row for row in (shop.get('items') or []) if row[0] not in bargain_extras])
-    if any(name not in KNOWN_PRICES for name, _ in cards):
-        return None  # an unpriced required purchase is not spare money
-    return (max(WAGE_RESERVE, _egg_recovery_wage_floor(mem)) + egg + repair + recruit + soldiers
-            + sum(KNOWN_PRICES[name] * quantity for name, quantity in cards))
+    # Merchant cards are no longer part of the building reserve: the owner
+    # order is necessities -> ちくじょう -> merchant, so the build may use
+    # money that a later merchant visit would otherwise have spent.
+    return (max(WAGE_RESERVE, _egg_recovery_wage_floor(mem)) + egg + repair + recruit + soldiers)
 
 
 def _chikujou_candidates(mem):
@@ -1666,7 +1652,8 @@ def _merchant_spendable(mem, shop, header):
 
     A chart/adjusted/cached card plan is not authority to spend the wage or
     egg reserve. Unknown/malformed month, money or reserves cannot confirm.
-    Soldier refills remain optional and are recalculated after the merchant.
+    Soldier refills are settled before the merchant in the month menu; this
+    budget is therefore the current post-necessity/post-ちくじょう balance.
     """
     if (not isinstance(header, dict)
             or any(type(header.get(k)) is not int for k in ('year', 'month', 'gold'))

@@ -55,6 +55,24 @@ def open_month(mem, gold, month=9, on='しょうにん'):
     return p.month_step(s, mem)
 
 
+
+
+def settle_necessities_and_chikujou(mem, gold, month=9):
+    """Put a merchant-focused fixture after the required monthly spending.
+
+    #6945 makes 兵士・卵・募集 and ちくじょう precede the merchant.  These
+    rebuy tests are about the card ledger, so they start from the already
+    settled state instead of replaying the whole build flow.
+    """
+    frame = screen(gold, month=month)
+    p._plan(mem, frame.header)
+    shop = mem['shop']
+    shop.update(soldiers=0, soldiers_done=True, egg='done', egg_priority=False,
+                reserve=0, recruit='done', recruit_priority=False, recruit_reserve=0,
+                chikujou='skipped')
+    shop['chikujou_last_eval'] = {'month': shop['key'], 'gold': gold,
+                                  'reserve': 0, 'affordable': False}
+
 def records(mem, kind):
     return [r for r in mem.get('_records', ()) if r['decision'] == kind]
 
@@ -65,12 +83,12 @@ def buy(mem, gold, month=9):
     assert p.quantity_step(quote(gold, count=1, cost=24, month=month), mem) == [p.pad('a')]
 
 
-def test_g825_short_boss_card_is_bought_first_and_returns_to_the_boss_kit():
+def test_g825_short_boss_card_is_bought_after_the_build_gate_and_returns_to_the_boss_kit():
     mem = memory()
-    assert open_month(mem, 88) == [p.pad('a')]  # the merchant opens first
+    settle_necessities_and_chikujou(mem, 88)
+    assert open_month(mem, 88) == [p.pad('a')]
     shop = mem['shop']
-    assert shop['items'] == [['クースカン', 1], ['イッテツーン', 8]]
-    assert shop['soldiers'] == 50  # target fifty from what the cards leave (no wage hold)
+    assert shop['items'] == [['クースカン', 1], ['ノリウツール', 1], ['イッテツーン', 7]]
     plan = records(mem, 'boss_card_rebuy_plan')[0]
     assert plan['plan']['cards'] == [['クースカン', 1]]
     assert plan['observed_metric']['short'] == {'クースカン': 1}
@@ -91,6 +109,7 @@ def test_g825_short_boss_card_is_bought_first_and_returns_to_the_boss_kit():
 
 def test_bought_copy_is_not_bought_again_until_a_panel_reads_it():
     mem = memory()
+    settle_necessities_and_chikujou(mem, 88)
     open_month(mem, 88)
     buy(mem, 88)
     open_month(mem, 90, month=10)
@@ -142,11 +161,12 @@ def test_low_army_refill_is_still_paid_before_the_boss_card():
     for _ in range(2):
         p.observe_events(screen(91, month=8), mem)
     assert shop['soldier_receipt']['status'] == 'paid' and mem['soldiers_seen'] == 50
-    # Settled: the merchant comes next with what the refill left.
-    assert p.month_step(screen(91, month=8), mem) == [p.pad('a')]
+    # Settled refill: ちくじょう is evaluated before the merchant (#6945).
+    actions = p.month_step(screen(91, month=8), mem)
+    assert actions != [p.pad('a')]
+    assert not mem.get('month_merchant_confirm')
     assert not economy.low_army_first(shop)
-    buy(mem, 91, month=8)
-    assert _deploy_cards(BOSS, mem) == ['クースカン', 'ノリウツール']
+    assert shop['items'] == [['クースカン', 1]]
 
 
 def test_refill_leftover_card_money_buys_the_boss_card_same_month():

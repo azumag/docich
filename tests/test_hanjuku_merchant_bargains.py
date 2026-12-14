@@ -87,13 +87,17 @@ def test_empty_plan_buys_a_visible_strong_card_with_spare_cash(ready):
     assert not ready['shop'].get('bought')  # selecting is not payment
 
 
-def test_monthly_plan_opens_merchant_without_a_chart_card_order():
-    mem = {'chapter': 1, 'month': '99-5', 'tick': 1, 'egg_uses': {},
+def test_monthly_plan_defers_the_merchant_until_after_the_build_gate():
+    mem = {'chapter': 1, 'month': '99-7', 'tick': 1, 'egg_uses': {},
            'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
-           'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
-    shop = p._plan(mem, {'year': 99, 'month': 5, 'gold': 500})
-    assert shop['items'] and shop['merchant_done'] is False
-    assert shop['bargain_planned'] is True
+           'orders': {'1-B1': 'launched'},
+           'soldiers_seen': 100, 'soldiers_seen_key': '99-7'}
+    header = {'year': 99, 'month': 7, 'gold': 500}
+    shop = p._plan(mem, header)
+    assert shop['items'] == [] and shop['merchant_done'] is False
+    assert 'bargain_planned' not in shop
+    b.plan_bargains(mem, shop, header)
+    assert shop['items'] and shop['bargain_planned'] is True
     assert all(name in b.BARGAIN_TARGETS for name, _ in shop['items'])
 
 

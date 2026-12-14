@@ -95,12 +95,32 @@ def test_the_dated_gold_header_is_not_a_listed_card():
     assert 'のつき' not in memory['shop']['listed']
 
 
-def test_the_month_plan_captures_the_initial_merchant_budget():
+def test_the_month_plan_does_not_capture_a_pre_build_merchant_budget():
     memory = {'chapter': 1, 'month': '99-5', 'tick': 1, 'egg_uses': {},
               'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
               'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
     row = p._plan(memory, {'year': 99, 'month': 5, 'gold': 1200})
-    assert row['merchant_spendable_start'] == 1200  # no cash buffer/wage hold remains after the budget simplification
+    assert 'merchant_spendable_start' not in row
+    assert 'merchant_gold_start' not in row
+
+
+def test_pre_build_gold_never_triggers_the_no_purchase_alarm():
+    row = shop(gold=1200, merchant_gold_start=999,
+               merchant_spendable_start=999)
+    memory = mem(row, stock={'ノリウツール': 0})
+    month_flow._note_merchant_cards_unbought(memory, row, {'gold': 999})
+    assert records(memory) == []
+
+
+def test_post_build_gold_remains_the_no_purchase_alarm_basis():
+    row = shop(gold=1200, merchant_gold_start=1000,
+               merchant_spendable_start=1000)
+    memory = mem(row, stock={'ノリウツール': 0})
+    month_flow._note_merchant_cards_unbought(memory, row, {'gold': 1000})
+    hit = records(memory)[0]
+    assert hit['observed_metric']['gold'] == 1000
+    assert hit['observed_metric']['gold_start'] == 1200
+    assert hit['observed_metric']['merchant_gold_start'] == 1000
 
 
 def test_a_refusal_inferred_cap_is_not_proof_of_a_full_lineup():

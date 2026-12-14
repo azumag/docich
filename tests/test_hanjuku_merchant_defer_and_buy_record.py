@@ -87,10 +87,10 @@ def test_a_pending_egg_does_not_close_the_merchant():
     mem = month_memory(egg='pending')
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
-    assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
-    deferred = next(r for r in state['_records'] if r['decision'] == 'bargain_deferred')
-    assert deferred['deviation_reason'] == 'necessities_pending'
-    assert deferred['observed_metric']['reason'] == 'necessities_pending'
+    # The merchant is not even planned while egg recovery still owns the
+    # menu; after #6945 its budget is the post-necessity/post-ちくじょう balance.
+    assert 'bargain_planned' not in state['policy']['shop']
+    assert 'bargain_deferred' not in state['policy']['shop']
 
     # The recovery is settled: the same month menu must now plan the known
     # shortage and opens the merchant.
@@ -133,7 +133,9 @@ def test_a_pending_recruit_with_surplus_still_plans_the_merchant():
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
     assert 'bargain_deferred' not in state['policy']['shop']
-    assert state['policy']['shop']['items']
+    # Recruitment is a necessity, so the merchant plan does not exist yet.
+    assert 'bargain_planned' not in state['policy']['shop']
+    assert not state['policy']['shop']['items']
 
     _flow(state['policy']).pop('month_sub', None)
     shop = state['policy']['shop']
@@ -475,7 +477,10 @@ def test_pending_soldier_receipt_defers_without_closing_the_merchant():
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     shop = state['policy']['shop']
     assert shop['merchant_done'] is False
-    assert shop['bargain_deferred'] == 'soldier_receipt_pending'
+    # A pending receipt is before the merchant phase entirely; no provisional
+    # merchant plan or close decision is made from the pre-payment balance.
+    assert 'bargain_planned' not in shop
+    assert 'bargain_deferred' not in shop
     assert 'month_merchant_skipped' not in decisions(state)
     assert actions == []
 

@@ -13,10 +13,10 @@ kit still needs.
 Order of money: a measured army of LOW_ARMY or fewer is still refilled first
 (owner 2026-10-17, v232). ``_low_army_refill``/``_soldier_spendable`` ignore
 unbought cards and the merchant waits for that refill, so a rebuy only uses
-what the refill leaves. Otherwise the rebuy is a necessity like a charted
-card: it is priced after the wage floor, the egg recovery hold and the house
-repair money (``_merchant_spendable``), ahead of the hiring fee and optional
-soldiers, which are planned from what it leaves.
+what the refill leaves. The rebuy row is still priced after the wage floor,
+the egg recovery hold and the house repair money (``_merchant_spendable``);
+after #6945 the merchant visit itself waits behind the month's build decision
+and the real quote is rechecked against the post-build balance.
 """
 from __future__ import annotations
 
