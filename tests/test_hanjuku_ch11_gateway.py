@@ -492,7 +492,8 @@ def test_the_hero_moves_to_the_hub_to_recruit_there():
     from docich.hanjuku.state.regions import world as _world
     mem = {'chapter': 11, 'month': '81-10', 'tick': 100,
            'captured': ['マランマ', 'ゴンダル', 'チリベット', 'タプロベイン', 'ジャンセニア', 'タタール'],
-           'lost': ['ネペンテ'], 'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
+           'lost': ['ネペンテ'],
+           'egg_types': {'g1': 'まねっこ'}, 'egg_uses': {'g1': 4}, 'house_eggs': {}}
     _world(mem)['garrison'] = {'アルマムーン': ['どうし', 'g1', 'g2'], 'タタール': ['h1'],
                                'マランマ': ['m1'], 'ゴンダル': ['k1'], 'チリベット': ['c1'],
                                'タプロベイン': ['t1'], 'ジャンセニア': ['j1']}

@@ -706,18 +706,66 @@ def _staged_army(mem, garrison):
 HERO_MOVE_ESCORT_COUNT = 2
 
 
+def _escort_qualified(mem, general):
+    """先行将軍の資格: 使える卵を持つ、戦える状態の将軍だけ（owner 指示）。
+
+    先に送る将軍は卵持ちで強い将軍でなければならない。卵なし・卵を使い
+    切った（``_boss_companion_unfit``）・実測HP 0 の将軍は先行させない。
+    強さそのものは選出時の強い順（``_strongest_first``）で担保する。
+    """
+    if not isinstance(general, str) or general in (None, NAME, MOVE_ANY_GENERAL):
+        return False
+    if not _holds_egg(mem, general):
+        return False
+    if _boss_companion_unfit(mem, general):
+        return False
+    return _current_hp(mem, general) != 0
+
+
+def _qualified_heading_count(mem, dest):
+    """移動先へ行軍中で、先行資格を持つ非主人公将軍の数。
+
+    ``routes.unconfirmed_move_count`` と同じ未確認転送を数えるが、先行
+    資格のない行軍は先行2名に充てない（既に送った分は止められないため、
+    資格のある分だけを満たしとして不足分を強い卵持ちで補う）。
+    """
+    steps = set()
+    for step, sortie in routes.unread_dispatches(mem, dest):
+        general = sortie.get('general') if isinstance(sortie, dict) else None
+        if _escort_qualified(mem, general):
+            steps.add(step)
+    now = int(mem.get('tick') or 0)
+    for step, sortie in _sorties(mem).items():
+        if not isinstance(sortie, dict) or step in steps:
+            continue
+        if sortie.get('status') != 'launched_unconfirmed':
+            continue
+        if routes._reserved_move_target(mem, step, sortie) != dest:
+            continue
+        order = (_world(mem).get('launched_orders') or {}).get(step) or {}
+        if (order.get('purpose') or sortie.get('purpose')) != 'move':
+            continue
+        tick = sortie.get('tick')
+        if type(tick) is not int or not 0 <= now - tick < SORTIE_BUSY_TICKS:
+            continue
+        if _escort_qualified(mem, sortie.get('general')):
+            steps.add(step)
+    return len(steps)
+
+
 def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_moves):
     """主人公移動より前に、移動先へ向かう追従将軍の移動を並べる。
 
     ``hero_move``（``purpose == 'move'`` かつ ``hero_hub_move``）は、既に
-    行軍中（``routes.unconfirmed_move_count``）の非主人公将軍と
-    ``existing_moves`` にある同宛先の非主人公移動を合わせて
-    ``HERO_MOVE_ESCORT_COUNT`` 名を確保し、不足分を余剰将軍から選んで
+    行軍中の先行資格を持つ将軍と ``existing_moves`` にある同宛先の先行
+    資格を持つ移動を合わせて ``HERO_MOVE_ESCORT_COUNT`` 名を確保し、
+    不足分を卵持ちの余剰将軍から強い順に選んで
     ``[escort_1, escort_2, hero_move, ...残り]`` の順で返す。既存の同宛先
-    移動は重複生成せず先行側へ寄せて ``hero_escort_move`` を付ける。
-    選出は移動元の残留（主人公自身 + ``routes.source_keep``）を侵さず、
-    他城から選ぶ場合も ``source_keep`` を守る。余剰が足りなければ
-    確保できた分だけ先行させ、主人公移動自体は止めない。
+    移動のうち資格のあるものは重複生成せず先行側へ寄せて
+    ``hero_escort_move`` を付ける。選出は移動元の残留（主人公自身 +
+    ``routes.source_keep``）を侵さず、他城から選ぶ場合も ``source_keep``
+    を守る。卵持ちの余剰が足りなければ確保できた分だけ先行させ、
+    主人公移動自体は止めない。
     """
     existing = [o for o in (existing_moves or ()) if isinstance(o, dict)]
     if not isinstance(hero_move, dict):
@@ -740,13 +788,13 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
                 and order.get('target') == dest):
             continue        # 同一の主人公移動は hero_move 側で1件だけ戻す
         if (order.get('target') == dest
-                and order.get('general') not in (None, NAME, MOVE_ANY_GENERAL)
+                and _escort_qualified(mem, order.get('general'))
                 and order.get('purpose') in (None, 'move')):
             same_target.append(order)
     try:
-        heading = routes.unconfirmed_move_count(mem, dest, exclude_hero=True)
+        heading = _qualified_heading_count(mem, dest)
     except Exception:
-        heading = 0
+        heading = routes.unconfirmed_move_count(mem, dest, exclude_hero=True)
     # 既存の同宛先移動で不足分だけを先行2名に充てる（残りは通常の移動として
     # 主人公の後ろに残し、先行枠を際限なく広げない）。
     escorts = same_target[:max(0, HERO_MOVE_ESCORT_COUNT - heading)]
@@ -801,7 +849,9 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
                 room -= 1       # 主人公自身の出発分を残留枠から差し引く
             if room <= 0:
                 continue
-            spares = [g for g in residents if g != NAME and g not in unavailable]
+            spares = _strongest_first(
+                mem, [g for g in residents
+                      if g not in unavailable and _escort_qualified(mem, g)])
             for general in spares[:min(room, need)]:
                 fresh.append({
                     'general': general, 'source': donor, 'target': dest, 'cards': [],

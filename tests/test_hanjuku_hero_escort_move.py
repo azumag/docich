@@ -3,8 +3,9 @@
 主人公（どうし）が別の城へ移る際、奪取直後で駐留が少ない城へ単独先行
 しないよう、移動先への他将軍2名の移動指示を主人公より前に並べる。
 移動元の残留（主人公 + ``routes.source_keep`` 名）は侵さず、既に行軍中・
-計画済みの同宛先移動は不足分に充てる。発進選択でも、先行移動が未発進の
-間は主人公移動を先に出さない。
+計画済みの同宛先移動は不足分に充てる。先行将軍は卵持ち（使える卵を保持）
+でなければならず、新規選出は強い順に行う。発進選択でも、先行移動が
+未発進の間は主人公移動を先に出さない。
 """
 import json
 import sys
@@ -29,12 +30,25 @@ def _mechanical(monkeypatch):
     monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
 
 
-def mem_ch1(garrison, sorties=None):
+def mem_ch1(garrison, sorties=None, egg_holders=None):
+    """卵持ちは既定で在城・行軍中の全員（実名の静的卵判定に依存しないため）。
+
+    ``egg_holders`` を渡した場合はその名前だけを卵持ちとして記録する
+    （実名の静的判定で選びたいテスト用に空集合も渡せる）。
+    """
+    sorties = dict(sorties or {})
+    if egg_holders is None:
+        holders = {name for names in garrison.values() for name in names}
+        holders |= {s.get('general') for s in sorties.values()
+                    if isinstance(s, dict)}
+        holders.discard(HERO)
+        egg_holders = holders
     mem = {'chapter': 1, 'month': '1-1', 'tick': 1000, '_records': [],
            'captured': [HOME, HUB, OTHER], 'lost': [],
-           'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
+           'egg_types': {name: 'まねっこ' for name in egg_holders},
+           'egg_uses': {name: 4 for name in egg_holders}, 'house_eggs': {}}
     _world(mem)['garrison'] = dict(garrison)
-    _world(mem)['sorties'] = dict(sorties or {})
+    _world(mem)['sorties'] = sorties
     return mem
 
 
@@ -113,8 +127,11 @@ def test_two_generals_already_heading_need_no_more_escorts():
 def test_an_existing_same_target_move_fills_the_shortage_once():
     garrison = {HOME: [HERO, 'g1', 'g2', 'g3'], HUB: ['h1'], OTHER: ['k1', 'k2']}
     existing = [move('e1', OTHER, HUB), move('other', HOME, OTHER)]
+    mem = mem_ch1(garrison)
+    mem['egg_types']['e1'] = 'まねっこ'      # 既存移動の将軍も卵持ち
+    mem['egg_uses']['e1'] = 4
     result = replan._prepend_hero_escort_moves(
-        mem_ch1(garrison), {HOME, HUB, OTHER}, garrison, set(), hero_move(), existing)
+        mem, {HOME, HUB, OTHER}, garrison, set(), hero_move(), existing)
     generals = [o['general'] for o in result]
     assert generals.count('e1') == 1                       # 重複生成しない
     assert result[0].get('hero_escort_move') is True        # 既存分を先行へ寄せる
@@ -130,6 +147,41 @@ def test_escort_inherits_stage_first_from_the_hero_move():
         hero_move(stage_first=True), [])
     assert len(result) == 3
     assert all(o.get('stage_first') is True for o in result[:2])
+
+
+def test_escorts_are_egg_holders_picked_strongest_first():
+    # ポセイドン（強いが卵なし）は先行させず、卵持ちの中で強い順に選ぶ。
+    # ゼウス (85,13) > アテナ (66,11) > クミン (27,2)。静的卵判定を使うため
+    # egg_holders は空集合（記録による上書きなし）にする。
+    garrison = {HOME: [HERO, 'クミン', 'ポセイドン', 'ゼウス', 'アテナ'],
+                HUB: ['h1'], OTHER: ['k1']}
+    mem = mem_ch1(garrison, egg_holders=set())
+    assert replan._escort_qualified(mem, 'ゼウス') is True
+    assert replan._escort_qualified(mem, 'ポセイドン') is False
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME, HUB, OTHER}, garrison, set(), hero_move(), [])
+    assert [o['general'] for o in result] == ['ゼウス', 'アテナ', HERO]
+
+
+def test_no_egg_holder_sends_no_escort_but_the_hero_still_moves():
+    # 強い卵なし将軍しかいない場合は先行なしで主人公だけが出る（止めない）。
+    garrison = {HOME: [HERO, 'ポセイドン', 'シナモン'], HUB: ['h1'],
+                OTHER: ['タルタル', 'k2']}
+    mem = mem_ch1(garrison, egg_holders=set())
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME, HUB, OTHER}, garrison, set(), hero_move(), [])
+    assert [o['general'] for o in result] == [HERO]
+
+
+def test_a_spent_egg_general_is_not_an_escort():
+    # 卵を使い切った将軍は卵持ちに数えない。
+    garrison = {HOME: [HERO, 'g1', 'g2', 'g3'], HUB: ['h1'], OTHER: ['k1']}
+    mem = mem_ch1(garrison)
+    mem['egg_uses']['g1'] = 0
+    mem['house_eggs'] = {'g1': {'egg': 'まねっこ', 'uses': 0}}
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME, HUB, OTHER}, garrison, set(), hero_move(), [])
+    assert [o['general'] for o in result] == ['g2', 'g3', HERO]
 
 
 # ------------------------------------------------------- interim candidates
@@ -160,6 +212,8 @@ def test_ch12_staging_puts_the_two_followers_before_the_hero():
     mem = {'chapter': 12, 'tick': 1000, 'month': '50-11', 'gold': 500,
            '_records': [], 'orders': {}, 'world': {'sorties': {}},
            'captured': list(normal), 'garrison': roster,
+           'egg_types': {f'h{i}': 'まねっこ' for i in range(7)},
+           'egg_uses': {f'h{i}': 4 for i in range(7)}, 'house_eggs': {},
            'hero_post': {'castle': home12, 'tick': 900}}
     mem = json.loads(json.dumps(mem))
     cands = list(replan.interim_candidates(mem).values())
