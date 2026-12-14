@@ -14,6 +14,7 @@ from docich.adapters.ai_civ_observer_program import (  # noqa: E402
     finalize_pending,
     pending_path,
 )
+from docich.ai_civ_observer_narration import NarrationResult  # noqa: E402
 from docich.ai_civ_observer_client import (  # noqa: E402
     AiCivObserverFetchError,
     FetchResponse,
@@ -33,21 +34,33 @@ CORNER_ID = "ai-civilization-observer"
 BASE_URL = "https://moyo.bluemoon.works"
 
 
-def _config_text(*, enabled=True):
+def _config_text(*, enabled=True, narration=True):
     return (
         "[ai_civ_observer_corner]\n"
         f"enabled={'true' if enabled else 'false'}\n"
         f"base_url=\"{BASE_URL}\"\n"
         "region_id=\"garden-1\"\n"
-        "[paths]\nstate_dir=\"run\"\n"
+        + ("narration_agents=\"amd-api:DeepSeek-V4-Flash\"\n" if narration else "")
+        + "[paths]\nstate_dir=\"run\"\n"
     )
 
 
-def _global(tmp_path, *, enabled=True):
+def _global(tmp_path, *, enabled=True, narration=True):
     tmp_path.mkdir(parents=True, exist_ok=True)
     config = tmp_path / "docich.toml"
-    config.write_text(_config_text(enabled=enabled), encoding="utf-8")
+    config.write_text(_config_text(enabled=enabled, narration=narration), encoding="utf-8")
     return load_global(tmp_path, config)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_narration(monkeypatch):
+    import docich.adapters.ai_civ_observer_program as program
+
+    monkeypatch.setattr(
+        program,
+        "generate_narration",
+        lambda *args, **kwargs: NarrationResult("generation_failed"),
+    )
 
 
 def _spec(tmp_path, game=VIEW_NAME, *, generation=4, runtime_id="g4-a1b2c3d4"):
@@ -104,6 +117,11 @@ def _transport(calls, *, snapshot=None, health=None):
 def test_production_catalog_registers_ai_civ_observer_manual_only():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
+    from docich.ai_civ_observer_config import load_ai_civ_observer_config
+    from docich.llm.policy import direct_chain
+
+    observer_config = load_ai_civ_observer_config(g)
+    assert direct_chain(observer_config["narration_agents"], {}, max_agents=8) == "amd-api:DeepSeek-V4-Flash"
     assert (row.adapter, row.game) == ("ai_civ_observer", VIEW_NAME)
     assert row.enabled is True and row.manual_only is True
     assert row.live_eligible is False and row.paused is False
@@ -155,6 +173,14 @@ def test_adapter_uses_shared_newcorner_lifecycle_and_config_gate(tmp_path, monke
     assert adapter.eligible() is False
 
 
+def test_missing_narration_chain_is_valid_deterministic_opt_out(tmp_path):
+    from docich.ai_civ_observer_config import ai_civ_observer_enabled, load_ai_civ_observer_config
+
+    g = _global(tmp_path, narration=False)
+    assert ai_civ_observer_enabled(g) is True
+    assert load_ai_civ_observer_config(g).get("narration_agents", "") == ""
+
+
 def test_coordinator_routes_ai_civ_view_to_custom_adapter_before_generic(tmp_path):
     g = _global(tmp_path)
     adapter = make_coordinator_adapter(g, _spec(tmp_path))
@@ -199,6 +225,19 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
         return fetched
 
     monkeypatch.setattr(program, "fetch_observation", fake_fetch)
+
+    def fake_narration(draft, *, agents, env, timeout_sec):
+        assert agents == "amd-api:DeepSeek-V4-Flash"
+        assert env["DOCICH_AI_CIV_NARRATION_ENABLED"] == "1"
+        assert draft["health"]["tickMode"]
+        return NarrationResult("ok", {
+            "summary": "LLM生成の観測概要です。",
+            "whatChanged": ["人口増加を短く説明しました。"],
+            "whyItMatters": "増加の定着を追う必要があります。",
+            "nextFocus": ["新規個体が残るか"],
+        })
+
+    monkeypatch.setattr(program, "generate_narration", fake_narration)
     g = _global(tmp_path)
     adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path, generation=7, runtime_id="g7-b2c3d4e5"))
     payload = adapter.write_session_payload()
@@ -215,7 +254,12 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert record["corner"] == CORNER_ID
     assert record["isSyntheticFixture"] is False
     assert record["production"]["passiveEventsFilter"] is True
+    assert record["production"]["narrationStatus"] == "llm"
     assert record["observation"]["materialContract"]["eventsEndpointUsed"] is False
+    assert record["observation"]["summary"] == "LLM生成の観測概要です。"
+    assert record["observation"]["whatChanged"] == ["人口増加を短く説明しました。"]
+    assert record["observation"]["whyItMatters"] == "増加の定着を追う必要があります。"
+    assert record["observation"]["nextFocus"] == ["新規個体が残るか"]
     assert record["observation"]["citationKeepUrl"] is True
     assert any("/api/world/snapshot" in url for url in record["observation"]["primarySources"])
 
@@ -267,6 +311,7 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
 
     adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path))
     payload = adapter.write_session_payload()
+    assert payload["record"]["production"]["narrationStatus"] == "deterministic-generation_failed"
     topics = payload["record"]["observation"]["topics"]
     assert any("食料不足" in topic for topic in topics)
     assert any("3世代目" in topic for topic in topics)

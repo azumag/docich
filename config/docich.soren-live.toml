@@ -289,10 +289,13 @@ discovery_queries = [
 # AI文明観察日記 (#1705)。base_url は公開 read-only endpoint のみ。
 # /api/events は upstream activity を起こし得るため使わず、snapshot は
 # x-moyo-prefetch: 1 の passive read として取得する。認証・mutation・WS は使わない。
+# narration_agents は direct API chain で、入力は決定論 diff/topic だけ。空ならLLMを呼ばない。
+# 非空は課金LLM実行の合意。失敗・課金ゲート未設定・不正出力では決定論日記へ落ちる。
 [ai_civ_observer_corner]
 enabled = true
 base_url = "https://moyo.bluemoon.works"
 region_id = "garden-1"
+narration_agents = "amd-api:DeepSeek-V4-Flash"
 
 # 時事ニュースコーナーのスライド生成chain。非空のchainが課金LLM実行の合意
 # （呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。失敗時は速報アーカイブだけの
