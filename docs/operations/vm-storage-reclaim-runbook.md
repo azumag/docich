@@ -182,4 +182,4 @@ Phase 1 後に承認済み read-only SSH（補助経路）で root fs 37GB を `
 
 `sys_tmp_test_artifacts` は `/tmp` 直下のテスト生成物 prefix（`vmops-gw-*` / `vmops-config-*` / `playwright_chromiumdev_profile-*`）だけを対象にします。所有者が実行ユーザーである実ディレクトリ、root と全 entry が1日停止、実行中プロセスの argv・cwd・fd 参照ゼロをすべて満たす場合だけ APPLY で削除し、判断できないものは保持します。参照は候補ごとに判定し、参照のない候補だけを削除直前に再検査します。`pytest-of-*` は共有親であり新しい session が途中で作られうるため、この stage では削除せず pytest 自身の保持処理へ任せます。対象外の分析 JSON・証拠・`devin-overflows-*`・venv はこの stage では削除しません。
 
-旧 helper の exit 1 の中断 stage は、この staged enum 行から特定します（raw output / path は公開しません）。
+staged helper は production gateway の `bash -e` 入力でも stage 単位の継続を保つため、先頭で errexit を外して各 command を explicit に判定します。旧 helper の exit 1 の中断 stage は、この staged enum 行から特定します（raw output / path は公開しません）。

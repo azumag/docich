@@ -15,7 +15,7 @@ class StagedTests(unittest.TestCase):
     def run_helper(self, apply=False, stage=None, extra=None, env_override=None):
         env = dict(os.environ)
         env['APPLY'] = '1' if apply else '0'
-        argv = ['bash', str(HELPER)]
+        argv = ['/bin/bash', '--noprofile', '--norc', '-euo', 'pipefail', str(HELPER)]
         if stage:
             argv += ['--stage', stage]
         if not (extra and '--sys-tmp' in extra):
@@ -61,7 +61,7 @@ class StagedTests(unittest.TestCase):
         new.write_text('x')
         old_mtime = time.time() - 10 * 86400
         os.utime(old, (old_mtime, old_mtime))
-        r = self.run_helper(apply=True, extra=['--snap-cache-root', str(p)], env_override={'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SNAP_CACHE_ROOT': '1'})
+        r = self.run_helper(apply=True, stage='snapd_cache', extra=['--snap-cache-root', str(p)], env_override={'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SNAP_CACHE_ROOT': '1'})
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertFalse(old.exists())
         self.assertTrue(new.exists())
@@ -76,6 +76,18 @@ class StagedTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('refusing non-default snap cache root', r.stderr)
 
+    def test_gateway_stdin_errexit_keeps_ineligible_candidates_nonfatal(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        recent = p / 'vmops-gw-recent'
+        recent.mkdir()
+        payload = b'APPLY=0\n' + HELPER.read_bytes()
+        r = subprocess.run(
+            ['/bin/bash', '--noprofile', '--norc', '-euo', 'pipefail', '-s', '--', '--stage', 'sys_tmp_test_artifacts', '--sys-tmp', str(p)],
+            input=payload, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr.decode(errors='replace'))
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=skipped', r.stdout.decode(errors='replace'))
 
     def test_sys_tmp_test_artifacts_apply_removes_only_idle_fixed_prefixes(self):
         tempdir = tempfile.TemporaryDirectory()
