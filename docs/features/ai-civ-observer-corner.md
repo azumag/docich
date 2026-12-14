@@ -18,6 +18,9 @@ record の `production.narrationStatus` に結果を残す。
 同日追記2: snapshot の tiles / structures / living agents から bounded ASCII 地図（最大64x32）を決定論的に描画し、
 `worldMap` frame として表示する。地形を基底、構造物、living agent の順に重ね、座標不正や tile 欠損では fail-closed。
 同日追記3: 位置を持つ今回の topic event を `1`-`3` で同じ地図へ重ね、topics frame の順序と対応づける。position のない event は描画しない。
+同日追記4: 前回観測の machine-readable な注目条件を最大3件 `predictionSeeds` として保存し、次回観測で
+新規個体の残存、消失個体の再出現、人口変化、event kind の続報件数を deterministic に答え合わせする。
+個体追跡 seed の ID は種類ごと最大100件。LLM が文章化する `nextFocus` とは別に、観測条件そのものを facts として保持する。
 未実装/残件: 週次総集編、production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -80,6 +83,7 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 - `OBSERVATION_TOTAL_FETCH_BUDGET_S = 45`（全 GET の合計上限）
 - `OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900` 以降の snapshot は再取得が必要
 - `OBSERVER_MAP_MAX_WIDTH = 64` / `OBSERVER_MAP_MAX_HEIGHT = 32`（ASCII map frame の入力上限。tile は `width * height` を exact cover し、座標は重複なし）
+- `OBSERVER_PREDICTION_SEED_CAP = 3` / `OBSERVER_PREDICTION_AGENT_CAP = 100`（次回答え合わせ用 seed の永続上限）
 - redirect は拒否、固定 host/region allowlist を使う。
 
 ### 入力の正規化（MVP が依存する上流フィールド）

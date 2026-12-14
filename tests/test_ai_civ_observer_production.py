@@ -328,6 +328,10 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     }
     previous["topicSeeds"] = []
     previous["seenEventIds"] = []
+    previous["predictionSeeds"] = [
+        {"kind": "population", "tick": 30, "populationLiving": 3},
+        {"kind": "event_followup", "tick": 30, "eventKind": "resource_gathered"},
+    ]
     Path(g.state_dir).mkdir(parents=True, exist_ok=True)
     (Path(g.state_dir) / "ai_civ_observer_last.json").write_text(json.dumps(previous), encoding="utf-8")
 
@@ -339,6 +343,10 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert payload["record"]["observation"]["worldMap"].startswith("地図:")
     assert "\n~2A~" in payload["record"]["observation"]["worldMap"]
     assert "\n~AC1" in payload["record"]["observation"]["worldMap"]
+    assert payload["record"]["observation"]["predictionReview"] == [
+        "人口は前回注目時の3体から3体（+0）。",
+        "resource_gathered の続報は観測イベント内で1件。",
+    ]
     topics = payload["record"]["observation"]["topics"]
     assert any("食料不足" in topic for topic in topics)
     assert any("3世代目" in topic for topic in topics)
