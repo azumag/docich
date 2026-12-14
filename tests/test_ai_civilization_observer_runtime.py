@@ -494,6 +494,21 @@ def test_runtime_world_map_renders_terrain_structures_and_living_agents():
     assert mod.render_overlay(draft)["worldMap"] == draft["worldMap"]
 
 
+def test_runtime_world_map_topic_markers_skip_positionless_and_prioritize_first_topic():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["events"][0]["position"] = {"x": 1, "y": 1}
+    data["snapshot"]["events"][1]["position"] = {"x": 1, "y": 1}
+    topics = [
+        {"eventId": "evt-1", "kind": "agent_conversation", "title": "first"},
+        {"eventId": "evt-2", "kind": "resource_gathered", "title": "second"},
+    ]
+    assert mod.render_world_map(data["snapshot"], topics).splitlines()[2][1] == "1"
+
+    del data["snapshot"]["events"][1]["position"]
+    assert mod.render_world_map(data["snapshot"], topics).splitlines()[2][1] == "1"
+
+
 def test_runtime_world_map_rejects_uncovered_or_out_of_bounds_coordinates():
     mod = runtime()
     data = copy.deepcopy(load_fixture())
@@ -518,5 +533,10 @@ def test_runtime_world_map_rejects_uncovered_or_out_of_bounds_coordinates():
     data = copy.deepcopy(load_fixture())
     data["snapshot"]["events"][0]["position"] = {"x": 0, "y": 4}
     topic = {"eventId": "evt-1", "kind": "agent_conversation", "title": "invalid position"}
+    with pytest.raises(ValueError):
+        mod.render_world_map(data["snapshot"], [topic])
+
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["events"].append(dict(data["snapshot"]["events"][0]))
     with pytest.raises(ValueError):
         mod.render_world_map(data["snapshot"], [topic])

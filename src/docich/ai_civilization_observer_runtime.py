@@ -425,8 +425,10 @@ def render_world_map(snapshot: dict, topics=()) -> str:
             raise ObserverRuntimeError("snapshot events must be a list")
         events_by_id = {}
         for event in events:
-            if not isinstance(event, dict) or not isinstance(event.get("id"), str):
+            if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
                 raise ObserverRuntimeError("snapshot event identity is invalid")
+            if event["id"] in events_by_id:
+                raise ObserverRuntimeError("snapshot event identities must be unique")
             events_by_id[event["id"]] = event
         markers = []
         for index, topic in enumerate(topics[:OBSERVER_TOPIC_COUNT], start=1):
