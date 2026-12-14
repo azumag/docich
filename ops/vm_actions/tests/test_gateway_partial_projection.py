@@ -28,7 +28,9 @@ SOREN = 'games/soviet_now'
 A = 'kick_chat_daemon.mjs'
 P = 'core/config.sh'
 Q = 'show_status.sh'
+E = 'broadcast/radio_engine.sh'
 BASE_FILES = {A: 'a-v0\n', P: 'p-v0\n', Q: 'q-v0\n',
+              E: 'e-v0\n',
               'docs/old.md': 'old-v0\n', 'lib/radio_x.py': 'radio-v0\n'}
 
 
@@ -47,6 +49,9 @@ class Classification(unittest.TestCase):
                     'lib/mute_flag_reader.mjs', 'lib/twica_overlay_proxy.mjs',
                     'lib/chrome_launch_lock.mjs', 'lib/opencode_rate_limit_guard.py',
                     'lib/opencode_db_retention.sh', 'prompts/ops_brief.md',
+                    # weather_audio_consumer.py loads outbound_queue_state.py at import:
+                    # releasing one without the other breaks weather audio.
+                    'lib/weather_audio_consumer.py', 'lib/outbound_queue_state.py',
                     'dir/kick_chat.sh', 'dir/voicevox_x.sh'):
             with self.subTest(rel=rel):
                 self.assertTrue(gw._is_ab_protected_path(rel))
@@ -57,7 +62,8 @@ class Classification(unittest.TestCase):
                     'broadcast/radio_engine.sh', 'prompts/radio_news.md', 'prompts/viewer_title.md',
                     'kick_new.sh', 'twitch_chat.sh', 'youtube_chat.sh', 'voicevox_tts.sh',
                     'english_tts.sh', 'direct_stream.sh', 'soren91/x.mjs', 'lib/comment_x.py',
-                    'lib/direct_stream.py', 'tools/soren91_x.py'):
+                    'lib/direct_stream.py', 'tools/soren91_x.py',
+                    'lib/jiji_breaking_archive.py'):
             with self.subTest(rel=rel):
                 self.assertFalse(gw._is_ab_protected_path(rel))
 
@@ -312,6 +318,33 @@ class PartialProjectionCase(PartialProjectionFixture):
         self.assertEqual(projection['advanced']['files'], 1)
         self.assertEqual((self.text(A), self.text(Q), self.text(P)), ('a-v1\n', 'q-v0\n', 'p-v0\n'))
         self.assertEqual(set(self.ledger()), {A})
+
+    def test_co_changed_eval_sourced_path_is_not_held(self):
+        # broadcast/radio_engine.sh is eval-sourced (no game judgement):
+        # co-committing it with protected P must not defer it, while Q
+        # (exact-path independent, not eval-sourced) stays held.
+        sha, projection = self.held_deploy({E: 'e-v1\n', P: 'p-v1\n', Q: 'q-v1\n'})
+        self.assertEqual(projection['advanced']['held'], 1)
+        self.assertEqual(projection['advanced']['files'], 1)
+        self.assertEqual((self.text(E), self.text(Q), self.text(P)), ('e-v1\n', 'q-v0\n', 'p-v0\n'))
+        self.assertEqual(self.ledger(), {E: meta('e-v1\n')})
+        # And it converges fully once the gate clears.
+        self.gate(False)
+        self.deploy(self.release())
+        self.assertEqual((self.text(E), self.text(Q), self.text(P)), ('e-v1\n', 'q-v1\n', 'p-v1\n'))
+        self.assertNotIn('projection_advanced', self.current())
+
+    def test_deleted_eval_sourced_path_stays_held(self):
+        # The held eloop_lib.sh still sources it, so the removal waits for P.
+        _, projection = self.held_deploy({E: None, P: 'p-v1\n'}, {A: 'a-v1\n'})
+        self.assertEqual(projection['advanced']['held'], 1)
+        self.assertEqual(projection['advanced']['files'], 1)
+        self.assertEqual((self.text(A), self.text(E), self.text(P)), ('a-v1\n', 'e-v0\n', 'p-v0\n'))
+        self.assertEqual(set(self.ledger()), {A})
+        self.gate(False)
+        self.deploy(self.release())
+        self.assertFalse((self.live / E).exists())
+        self.assertEqual(self.text(P), 'p-v1\n')
 
     def test_merge_commit_does_not_couple_unrelated_mainline_commits(self):
         self.git(self.sub, 'checkout', '-q', '-b', 'feature')

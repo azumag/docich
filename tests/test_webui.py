@@ -108,7 +108,7 @@ class TestEffectiveValue(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(
             webui._effective_value("AI_COMMON_AGENTS", {}).split(",")[:2],
-            ["opencode:muse-spark-1.3-contributor-free", "opencode:muse-spark-1.2-contributor-free"],
+            ["vercel:poolside/laguna-s-2.1-free", "vercel:inclusionai/ling-3.0-flash-fin"],
         )
         self.assertEqual(webui._effective_value("AI_AGENT_BACKOFF_SEC", {}), "600")
 

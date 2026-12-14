@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "corner": "world-history",
+  "fixtureId": "fixed-world-history-theme-candidates-001",
+  "isSyntheticFixture": true,
+  "scopeNote": "Non-production synthetic theme candidate list for the present-to-past world history corner. Candidates are planning input only; historical claims, dates, borders and interpretations must not be presented as verified history without retained primary/public sources.",
+  "candidates": [
+    {
+      "id": "industrial-revolution-britain",
+      "title": "なぜ産業革命はイギリスで起きたのか",
+      "domain": "world-history",
+      "description": "現在の産業・都市・労働制度から遡り、資源、市場、金融、帝国、技術、制度の重なりを複数地域の視点で整理する。",
+      "fixtureId": "fixed-world-history-example-001"
+    },
+    {
+      "id": "first-world-war-outbreak",
+      "title": "なぜ第一次世界大戦は起きたのか",
+      "domain": "world-history",
+      "description": "現在の同盟・国境・安全保障観から遡り、帝国競争、民族主義、軍備、外交危機、誤算を時系列で整理する。",
+      "fixtureId": null
+    },
+    {
+      "id": "dollar-reserve-currency",
+      "title": "なぜドルが基軸通貨になったのか",
+      "domain": "world-history",
+      "description": "現在の国際金融・貿易決済から遡り、戦後体制、金本位、石油・金融市場、制度信認の形成を整理する。",
+      "fixtureId": null
+    },
+    {
+      "id": "middle-east-borders",
+      "title": "中東の国境はなぜ現在の形になったのか",
+      "domain": "world-history",
+      "description": "現在の国境と対立構造から遡り、オスマン帝国、委任統治、条約、石油、独立運動、地域主体の選択を整理する。",
+      "fixtureId": null
+    },
+    {
+      "id": "colonial-rule-present",
+      "title": "植民地支配は現在に何を残したのか",
+      "domain": "world-history",
+      "description": "現在の言語、法制度、インフラ、国境、不平等から遡り、帝国支配の多様な経験と地域ごとの継続・断裂を整理する。",
+      "fixtureId": null
+    },
+    {
+      "id": "cold-war-structure",
+      "title": "冷戦構造はなぜ生まれ、現在にどう残っているのか",
+      "domain": "world-history",
+      "description": "現在の同盟・核軍備・分断国家・安全保障制度から遡り、第二次大戦後の体制形成と地域ごとの受け止めを整理する。",
+      "fixtureId": null
+    }
+  ],
+  "nonProductionAcceptance": {
+    "requiresReviewerApproval": true,
+    "mustNotPresentSyntheticAsReal": true,
+    "mustKeepSourceUrls": true,
+    "mustPrioritizeHistoricalPrimarySources": true
+  }
+}

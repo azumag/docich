@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "corner": "mega-infrastructure",
+  "fixtureId": "fixed-mega-infrastructure-theme-candidates-001",
+  "isSyntheticFixture": true,
+  "scopeNote": "Non-production synthetic theme candidate list for the 巨大インフラ corner. Candidates are planning input only; titles, capacities and operations must not be presented as verified infrastructure data.",
+  "candidates": [
+    {
+      "id": "interbasin-water-transfer-purification",
+      "title": "流域間利水と浄水場はどう一つの水供給systemになるのか",
+      "domain": "water-infrastructure",
+      "description": "水源、導水路、浄水処理、配水、需要変動、故障・渇水時の冗長性と保守。",
+      "fixtureId": "fixed-mega-infrastructure-water-chain-001"
+    },
+    {
+      "id": "suspension-bridge-wind-maintenance",
+      "title": "吊り橋は風と保守にどう耐えるのか",
+      "domain": "bridge-infrastructure",
+      "description": "主塔・ケーブル・桁の構造、風洞設計、点検、腐食対策、災害時運用。",
+      "fixtureId": null
+    },
+    {
+      "id": "high-speed-rail-capacity-safety",
+      "title": "高速鉄道は高密度運転をどう支えるのか",
+      "domain": "rail-infrastructure",
+      "description": "線形、信号・閉塞、車両限界、保守時間、輸送需要と安全性の両立。",
+      "fixtureId": null
+    },
+    {
+      "id": "power-grid-frequency-control",
+      "title": "送電網は周波数をどう一定に保つのか",
+      "domain": "power-grid",
+      "description": "需給一致、調整力、連系線、大停電時の系統復旧、再生可能エネルギー増加への対応。",
+      "fixtureId": null
+    },
+    {
+      "id": "container-port-logistics",
+      "title": "コンテナ港は貨物をどうさばいているのか",
+      "domain": "port-infrastructure",
+      "description": "泊位、ガントリークレーン、ヤード、内陸輸送、船積み計画と災害・混雑時のボトルネック。",
+      "fixtureId": null
+    }
+  ],
+  "nonProductionAcceptance": {
+    "requiresReviewerApproval": true,
+    "mustNotPresentSyntheticAsReal": true,
+    "mustKeepSourceUrls": true
+  }
+}

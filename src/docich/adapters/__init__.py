@@ -14,6 +14,7 @@ _REGISTRY = {
     "retroarch": "docich.adapters.retroarch:RetroArchAdapter",
     "cli": "docich.adapters.cli_game:CliGameAdapter",
     "browser": "docich.adapters.browser:BrowserAdapter",
+    "native": "docich.adapters.native_x11:NativeX11Adapter",
 }
 
 # P2: runtime-aware adapters for the GameSwitchCoordinator (design v2 §4).
@@ -21,6 +22,7 @@ _COORDINATOR_REGISTRY = {
     "cli": "docich.adapters.cli_game:CliCoordinatorAdapter",
     "retroarch": "docich.adapters.retroarch:RetroArchCoordinatorAdapter",
     "browser": "docich.adapters.browser:BrowserCoordinatorAdapter",
+    "native": "docich.adapters.native_x11:NativeX11CoordinatorAdapter",
     "soren": "docich.adapters.soren:SorenCoordinatorAdapter",
     "soren91": "docich.adapters.soren91_graceful:Soren91GracefulCoordinatorAdapter",
 }
@@ -110,6 +112,12 @@ def make_coordinator_adapter(g, spec: RuntimeSpec):
     if spec.game == "jiji-news-view":
         from .jiji_news_program import make_jiji_news_view_adapter
         return make_jiji_news_view_adapter(g, spec)
+    if spec.game == "ai-civilization-observer-view":
+        from .ai_civ_observer_program import make_ai_civ_observer_view_adapter
+        return make_ai_civ_observer_view_adapter(g, spec)
+    if spec.game == "research-paper-view":
+        from .research_paper_program import make_research_paper_view_adapter
+        return make_research_paper_view_adapter(g, spec)
     if spec.game.endswith("-view"):
         # data-driven program views for every new_corner_runtime corner (#5584)
         from ..new_corner_runtime import CORNER_SPECS

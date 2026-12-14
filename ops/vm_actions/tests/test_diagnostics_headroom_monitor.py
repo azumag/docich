@@ -1,3 +1,4 @@
+import ast
 from pathlib import Path
 import unittest
 import importlib.util
@@ -6,6 +7,9 @@ import importlib.util
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/vm-diagnostics-headroom-monitor.yml"
 HELPER = ROOT / "ops/vm_actions/diagnostics_headroom.py"
+COLLECTOR = ROOT / "ops/vm_actions/collect_diagnostics.py"
+GATEWAY = ROOT / "ops/vm_actions/gateway.py"
+REGISTRY = ROOT / "ops/vm_actions/runtime_registry.py"
 _SPEC = importlib.util.spec_from_file_location("diagnostics_headroom", HELPER)
 _HEADROOM = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_HEADROOM)
@@ -123,6 +127,103 @@ class DiagnosticsHeadroomSummaryTest(unittest.TestCase):
                 compact, lines = _HEADROOM.summarize_section_bytes(document)
                 self.assertEqual(compact, "unavailable")
                 self.assertIn("unavailable", lines[0])
+
+
+def _eval_const(node):
+    if isinstance(node, ast.Constant):
+        return node.value
+    if isinstance(node, ast.Tuple):
+        return tuple(_eval_const(item) for item in node.elts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+        return _eval_const(node.left) * _eval_const(node.right)
+    raise AssertionError(f"Unsupported constant AST node: {ast.dump(node)}")
+
+
+def _module_constants(path, names):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found = {}
+    for node in tree.body:
+        if (isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id in names):
+            found[node.targets[0].id] = _eval_const(node.value)
+    return found
+
+
+def _collector_main_payload_keys():
+    tree = ast.parse(COLLECTOR.read_text(encoding="utf-8"))
+    main = next(
+        node for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "main"
+    )
+    key_sets = []
+    for node in ast.walk(main):
+        if (isinstance(node, ast.Assign)
+                and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)
+                and node.targets[0].id == "payload"
+                and isinstance(node.value, ast.Dict)):
+            keys = {
+                key.value for key in node.value.keys
+                if isinstance(key, ast.Constant) and isinstance(key.value, str)
+            }
+            key_sets.append(keys)
+    return max(key_sets, key=len)
+
+
+class DiagnosticsEnvelopeBudgetInvariantTest(unittest.TestCase):
+    """Contract checks for the #3328 per-section envelope budget design."""
+
+    def test_budget_caps_preserve_strict_band_ordering_and_gateway_margin(self):
+        reg = _module_constants(REGISTRY, {"MAX_JSON_BYTES"})
+        col = _module_constants(COLLECTOR, {
+            "HEADROOM_COMPACT_BYTES",
+            "HARD_JSON_BYTES",
+            "HEADROOM_HOST_SAMPLES",
+            "SYS_TMP_EXTENSION_KEEP",
+            "_SECTION_BYTES_TOP_N",
+        })
+        gw = _module_constants(GATEWAY, {
+            "DIAGNOSTICS_STDOUT_MAX",
+            "DIAGNOSTICS_JSON_MAX",
+        })
+        warn_bytes = (gw["DIAGNOSTICS_JSON_MAX"] * 80) // 100
+
+        self.assertEqual(gw["DIAGNOSTICS_STDOUT_MAX"], gw["DIAGNOSTICS_JSON_MAX"])
+        self.assertLess(reg["MAX_JSON_BYTES"], col["HEADROOM_COMPACT_BYTES"])
+        self.assertLess(col["HEADROOM_COMPACT_BYTES"], warn_bytes)
+        self.assertLess(warn_bytes, col["HARD_JSON_BYTES"])
+        self.assertLess(col["HARD_JSON_BYTES"], gw["DIAGNOSTICS_JSON_MAX"])
+        # Reserve at least 8 KiB for gateway-appended sections and re-serialization.
+        self.assertGreaterEqual(
+            gw["DIAGNOSTICS_JSON_MAX"] - col["HARD_JSON_BYTES"], 8192
+        )
+        self.assertGreater(col["HEADROOM_HOST_SAMPLES"], 0)
+        self.assertGreater(col["SYS_TMP_EXTENSION_KEEP"], 0)
+        self.assertGreater(col["_SECTION_BYTES_TOP_N"], 0)
+
+    def test_section_tiers_are_disjoint_and_backed_by_collector_payload(self):
+        col = _module_constants(COLLECTOR, {
+            "_HARD_KEEP",
+            "_HARD_DROP_ORDER",
+            "HEADROOM_AUX_SECTIONS",
+        })
+        payload_keys = _collector_main_payload_keys()
+
+        hard_keep = set(col["_HARD_KEEP"])
+        hard_drop = set(col["_HARD_DROP_ORDER"])
+        aux = set(col["HEADROOM_AUX_SECTIONS"])
+
+        self.assertTrue(hard_keep.isdisjoint(hard_drop))
+        self.assertTrue(hard_keep.isdisjoint(aux))
+        self.assertTrue(hard_keep.issubset(payload_keys))
+        self.assertTrue(hard_drop.issubset(payload_keys))
+        self.assertTrue(aux.issubset(payload_keys))
+        self.assertIn("meta", hard_keep)
+        self.assertIn("severity_triggers", hard_keep)
+        self.assertEqual(col["_HARD_DROP_ORDER"][0], "corners")
+        self.assertEqual(col["_HARD_DROP_ORDER"][-1], "host_metrics")
 
 
 if __name__ == "__main__":

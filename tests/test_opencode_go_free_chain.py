@@ -21,6 +21,13 @@ from docich import webui
 
 FREE_GO = ("opencode-go:longcat-2.5-preview-free", "opencode-go:space-bunny-free")
 
+# Zen 側の muse-spark contributor-free 2 種は上流で廃止され成功しないため、
+# WebUI 既定・ライブプロファイルのチェーンに含めない。
+DEPRECATED_ZEN_FREE = (
+    "opencode:muse-spark-1.3-contributor-free",
+    "opencode:muse-spark-1.2-contributor-free",
+)
+
 WEBUI_CHAINS = (
     "AI_COMMON_AGENTS",
     "MODEL_IMPROVE_LIST",
@@ -48,7 +55,11 @@ def _strings(value):
             yield from _strings(item)
 
 
-SHELL_EXCLUDED = FREE_GO + ("opencode:mimo-v2.6-flash-free", "opencode-go:mimo-v2.6-flash")
+SHELL_EXCLUDED = (
+    FREE_GO
+    + DEPRECATED_ZEN_FREE
+    + ("opencode:mimo-v2.6-flash-free", "opencode-go:mimo-v2.6-flash")
+)
 
 
 def test_webui_chain_defaults_exclude_models_kept_out_of_shell_chain():
@@ -118,8 +129,15 @@ def test_live_profile_chains_exclude_free_go_models():
         raws = [spec.raw for spec in parse_agents(raw)]
         assert raws, f"{name} が空"
         assert len(raws) == len(set(raws)), f"{name} に重複がある"
-        for agent in FREE_GO:
+        for agent in FREE_GO + DEPRECATED_ZEN_FREE:
             assert agent not in raws, f"{name} に {agent} がある"
+
+
+def test_webui_priority_default_excludes_deprecated_zen_muse_free():
+    priority = webui.DEFAULTS["PEAK_HOURS_PRIORITY_AGENT"]
+    for agent in DEPRECATED_ZEN_FREE:
+        assert agent != priority
+        assert "contributor-free" not in priority
 
 
 def test_config_toml_values_do_not_reintroduce_free_go_models():
@@ -132,5 +150,10 @@ def test_config_toml_values_do_not_reintroduce_free_go_models():
         if rel in pending_regeneration:
             continue
         for value in _strings(_load_toml(rel)):
-            for name in ("longcat", "space-bunny"):
+            for name in (
+                "longcat",
+                "space-bunny",
+                "muse-spark-1.3-contributor-free",
+                "muse-spark-1.2-contributor-free",
+            ):
                 assert name not in value, f"{rel} に {name} がある"

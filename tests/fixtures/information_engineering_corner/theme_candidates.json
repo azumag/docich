@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "corner": "information_engineering",
+  "fixtureId": "fixed-information-engineering-theme-candidates-001",
+  "isSyntheticFixture": true,
+  "scopeNote": "Non-production synthetic theme candidate list for the 情報工学 corner. Candidates are planning input only; titles, implementations and performance claims must not be presented as verified engineering data.",
+  "candidates": [
+    {
+      "id": "cpu-cache-coherence-false-sharing",
+      "title": "CPUキャッシュはなぜ速く、false sharingはなぜ遅いのか",
+      "domain": "computer-architecture",
+      "description": "キャッシュ階層、キャッシュライン、コヒーレンシ、false sharing の性能・正しさ・複雑さのトレードオフ。",
+      "fixtureId": "fixed-information-engineering-cache-coherence-001"
+    },
+    {
+      "id": "virtual-memory-paging",
+      "title": "仮想メモリはプロセスをどう守るのか",
+      "domain": "operating-systems",
+      "description": "ページング、アドレス変換、TLB、ページフォールト、メモリ不足時の失敗モード。",
+      "fixtureId": null
+    },
+    {
+      "id": "tcp-congestion-control",
+      "title": "TCPは混雑をどう検知して速度を落とすのか",
+      "domain": "networking",
+      "description": "シーケンス番号、ACK、再送、輻輳ウィンドウ、遅延とスループットのトレードオフ。",
+      "fixtureId": null
+    },
+    {
+      "id": "database-transaction-isolation",
+      "title": "データベースのtransactionは何を保証するのか",
+      "domain": "databases",
+      "description": "ACID、分離レベル、ロックとMVCC、デッドロック・再試行・性能のトレードオフ。",
+      "fixtureId": null
+    },
+    {
+      "id": "distributed-lock-failure",
+      "title": "分散lockはなぜ故障時に難しいのか",
+      "domain": "distributed-systems",
+      "description": "リース、フェンシング、時計ずれ、部分故障、二重実行と冪等性の設計。",
+      "fixtureId": null
+    }
+  ],
+  "nonProductionAcceptance": {
+    "requiresReviewerApproval": true,
+    "mustNotPresentSyntheticAsReal": true,
+    "mustKeepSourceUrls": true
+  }
+}

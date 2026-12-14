@@ -81,14 +81,15 @@
 必須なのは**投稿前スキャンの実施**であり、投稿経路は実行環境の可否に応じて可変とする
 （docich#3337 の環境別整理と DSH 判断 2026-11-05 に基づく追補）。
 
-- GitHub への投稿（Issue / PR のコメントおよび本文）は、投稿前に `agent-guards/secret_scan.py`（ワークスペース直下、リポジトリ外）で走査し、clean を確認してから投稿する。**スキャン抜きの投稿は経路を問わず禁止する。**
+- GitHub への投稿（Issue / PR のコメントおよび本文）は、投稿前に `agent-guards/secret_scan.py`（ワークスペース直下、リポジトリ外）で走査し、clean を確認してから投稿する。ワークスペースに `agent-guards/` が未配置で `python3` が使える環境では、リポジトリ同梱の `ops/local/gh_comment.py`（`AGENT_GUARDS` → 隣接 `agent-guards/secret_scan.py` → `ops/vm_actions/secret_scan.py` を優先順で探索し fail-closed で走査するラッパー）または `ops/vm_actions/secret_scan.py` を使う。**スキャン抜きの投稿は経路を問わず禁止する。**
 - 投稿経路は以下のフォールバック表に従う。上から順に、実行可能な最初の経路を使う。
 
 | 環境条件 | 第1経路 | フォールバック | 逸脱記録 |
 |---|---|---|---|
 | `agent-guards` 配置済み・bash と gh が実行可 | `agent-guards/gh-comment` 経由で投稿（正規） | — | 不要 |
-| `agent-guards` 配置済み・gh が実行不可（TLS 検証失敗等） | `secret_scan.py` で走査し clean を証跡化 → curl / GitHub Web UI 等で投稿 | clean 証跡つき代理投稿依頼 | 要 `[process-deviation]` |
-| bash 実行不可・`agent-guards` 未配置 | 実行可能な別環境で `secret_scan.py` を走査（リモートスキャン）→ MCP / 代理投稿 | スキャン結果を明記した代理投稿依頼 | 要 `[process-deviation]` |
+| `agent-guards` 未配置・python3 と gh が実行可（Devin VM / 通常クローン等） | `python3 ops/local/gh_comment.py issue\|pr <番号> --body-file <file>`（repo 同梱ラッパー＋`ops/vm_actions/secret_scan.py`） | `ops/vm_actions/secret_scan.py` で走査し clean を確認 → `gh` 投稿 | 要 `[process-deviation]` |
+| `agent-guards` 配置済みまたは repo 同梱スキャナ利用可・gh が実行不可（TLS 検証失敗等） | `secret_scan.py`（または `ops/local/gh_comment.py scan --json`）で走査し clean を証跡化 → 代理投稿（健全環境の gh / MCP）または curl / GitHub Web UI 等で投稿 | clean 証跡つき代理投稿依頼 | 要 `[process-deviation]` |
+| bash / python3 実行不可・`agent-guards` 未配置 | 実行可能な別環境で `secret_scan.py` を走査（リモートスキャン）→ MCP / 代理投稿 | スキャン結果を明記した代理投稿依頼 | 要 `[process-deviation]` |
 
 - フォールバック経路で投稿した場合は、本文またはスレッドへ逸脱記録を1行残す。形式:
   `[process-deviation] 環境 / スキャン結果 / 投稿経路 / 理由`
@@ -169,6 +170,17 @@ worker（radio/chat/improve_daemon）は起動時に `core/config.sh` の `VAR="
 - secret・token・Authorization header・prompt 本文・生成本文・環境変数の Actions 出力。
 
 production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。ただし protected main への push による固定 production deploy に限り、owner の Devin GitHub App（`devin-ai-integration[bot]`）が merge した commit も owner の push と同じく自動 deploy する（2026-12-05 owner 決定: bot merge で本番反映が止まる事案の解消）。手動の workflow_dispatch operation は従来どおり owner-only で、bot identity では実行できない。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。
+
+#### A/B ゲートの範囲と部分投影（2026-12-15 オーナー明言）
+
+A/B 実験が判定するのは **sorengame の戦略の腕（root/代替）だけ** であり、放送・コメント・ニュース等の配信系ファイルは判定対象ではない。ゲート有効時も docich 本体はデプロイされ、soviet_now は非依存パスだけが部分投影される（`projection_advanced` 台帳）。「A/B 中だから soren 全体が止まる」と扱わないこと。
+
+ただし、止まるのは判定系だけではない。gateway（`ops/vm_actions/gateway.py` の `_is_ab_protected_path`）は fail-closed で、**`AB_INDEPENDENT_*` に分類されていないパスはすべて保護扱い**になる。
+
+- `core/`（`core/config.sh` の放送用既定値も含む）や `lib/ai_generate*.sh` のような共有ファイルは、放送に使う変更でもゲートが開くまで投影されない。
+- 新しい配信系ヘルパーは、分類するまで保護扱いになる。分類するときは、そのヘルパーが読み込むファイルも同時に投影されることを確かめる（`lib/weather_audio_consumer.py` は `lib/outbound_queue_state.py` を import 時に読む）。
+- 非依存パスでも、保護扱いのパスと同じコミットに入ると共変保持（co-change hold）で外れる（eval-sourced ファイルは削除の場合を除き対象外）。配信系の変更は、保護扱いのパスの変更と別コミット（できれば別PR）に分けること。混ぜるとゲートが開くまで投影されず、#1018 のような「main と gitlink は一致するのに VM の soren ファイルだけ古い」状態になる。
+- コミットを分けて避けられるのは同じコミット内の保持だけで、**コミットをまたぐ依存は検出されない**。投影される側は、保護側が古いままでも動くように書くこと。
 
 ## 10. Runtime diagnostics contract
 

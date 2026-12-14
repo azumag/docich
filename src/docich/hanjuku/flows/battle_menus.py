@@ -174,6 +174,13 @@ def _note_egg_selected(mem):
     if isinstance(battle, dict):
         battle['egg_selected'] = int(battle.get('egg_selected') or 0) + 1
         battle['egg_white_seen'] = False
+        ally = battle.get('ally')
+        if isinstance(ally, str) and ally:
+            bounds = mem.setdefault('egg_selection_upper_bounds', {})
+            if type(bounds.get(ally)) is int:
+                bounds[ally] += 1
+            elif ally in (mem.get('egg_recheck') or []):
+                bounds[ally] = None
         if battle.get('egg_resummon_last_resort_armed'):
             battle.pop('egg_resummon_last_resort_armed', None)
             battle['egg_resummon_last_resort_used'] = True
@@ -1080,7 +1087,8 @@ def _hero_retreat_menu(screen, mem, cur):
     if ('きりふだ' in labels
             and _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True)):
         return _survival_menu(screen, mem, cur)
-    if _egg_before_retreat(mem, cur, menu=True) and 'たまごをつかう' in labels:
+    if (_egg_before_retreat(mem, cur, menu=True)
+            and ('たまごをつかう' in labels or _white_egg_available(screen))):
         if (cur.get('card_flow') or {}).get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '本人の未試行の卵を優先し、切り札の使用告知は未確認として保持')
         else:
@@ -1599,20 +1607,37 @@ def _monster_enemy_soldiers(screen, mem, enemy):
     Enemy monsters have no soldier line. For enemy generals, prefer the
     enemy-only measurement on this frame and persist it on the battle; while a
     later frame is unreadable, keep the last measured count rather than
-    treating the missing read as a change.
+    treating the missing read as a change. The battle also records whether
+    the returned count was measured on this frame (``'frame'``) or is a held
+    value (``'cached'``) so decision evidence can tell the two apart (v1966);
+    the held value itself is still returned unchanged.
     """
     if enemy is None or enemy.name in reference.MONSTER_SKILLS:
+        # 敵召喚獣ターンでは将軍側の刻印を残さない（残存スタンプの誤記録防止）。
+        battle = mem.get('battle') if isinstance(mem, dict) else None
+        if isinstance(battle, dict):
+            battle.pop('enemy_soldiers_source', None)
+            battle.pop('enemy_soldiers_field', None)
         return None
     measured = None
     field = getattr(screen, 'field_soldiers', None)
     if isinstance(field, (tuple, list)) and len(field) >= 2 and type(field[1]) is int:
         measured = field[1]
     cur = mem.get('battle')
+    if isinstance(cur, dict):
+        # 生の計測タプルも残す。'frame' は「今フレームで読めた」ことだけを
+        # 意味し、正しく読めたことまでは保証しないため（v1966、Opus R-B）。
+        cur['enemy_soldiers_field'] = (list(field)
+                                      if isinstance(field, (tuple, list)) else None)
     if type(measured) is int:
         if isinstance(cur, dict):
             cur['enemy_soldiers'] = measured
+            cur['enemy_soldiers_source'] = 'frame'
         return measured
     if isinstance(cur, dict) and type(cur.get('enemy_soldiers')) is int:
+        # 保持値であることを証拠で区別できるよう印を付ける（v1966）。
+        # 保持値の鮮度判定はしない（本番ログで stale を切り分けてから判断）。
+        cur['enemy_soldiers_source'] = 'cached'
         return cur['enemy_soldiers']
     return None
 

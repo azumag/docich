@@ -33,6 +33,16 @@ from .new_corner_runtime import (
 PORTS = {
     "geography-world": 8811,
     "international-politics": 8812,
+    "engineering": 8814,
+    "english": 8815,
+    "physics": 8816,
+    "architecture": 8817,
+    "electronics": 8818,
+    "information_engineering": 8819,
+    "mega-infrastructure": 8820,
+    "world-history": 8821,
+    "research-paper": 8822,
+    "ai-civilization-observer": 8823,
 }
 DEFAULT_PORT = 8811
 PAGE_SECONDS = 12

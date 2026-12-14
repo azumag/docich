@@ -147,7 +147,13 @@ def test_production_catalog_enables_yosou_oh_for_the_automatic_rotation():
     # #1716: international-politics (newcorner, 同ゲート) → 21本。
     # #1717: english (newcorner, 同ゲート) → 22本。
     # text-game 親枠化: CLI個別5枠→1枠で 18本。時事ニュース追加で19本。
-    assert len(catalog) == 19
+    # #1707: engineering (newcorner, 同ゲート) → 20本。
+    # #1714: physics (newcorner, 同ゲート) → 21本。
+    # #1710/#1711/#1712/#1713: architecture/electronics/info-eng/mega-infra → 25本。
+    # #1719: world-history (newcorner, 同ゲート) → 26本。
+    # #1706: research-paper (manual-only) → 27本。
+    # #1705: ai-civilization-observer (manual-only) → 28本。
+    assert len(catalog) == 28
     row = next(c for c in catalog if c.id == "yosou-oh")
     assert (row.adapter, row.game) == ("yoso", VIEW_NAME)
     # 2026-10-15 オーナー判断: 手動専用を解除し、自動抽選＋手動予約の両方を使う。

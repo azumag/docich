@@ -79,7 +79,7 @@ VIEWER_GAME_NAMES = {
     "sorengame": "ソ連ゲーム", "soren91": "ソ連ゲーム91",
     ORIGINAL: "半熟英雄", SPEEDRUN: "半熟英雄 スピードラン",
     "nethack": "NetHack",
-    "bastet": "Bastet", "gnurobots": "GNU Robots", "moon-buggy": "Moon Buggy",
+    "bastet": "Bastet", "freedroid": "Freedroid", "gnurobots": "GNU Robots", "moon-buggy": "Moon Buggy",
     "ninvaders": "Space Invaders", "nsnake": "Snake",
     "pacman4console": "Pac-Man", "robots": "Robots",
     "paper-view": "暗号通貨",

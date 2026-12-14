@@ -151,6 +151,44 @@ corners = [
   # への影響はゼロ。preview 検証後に正規リリース順序で flag ON にする（この行の enabled は
   # catalog 上の登録であり、発火可否は常に env flag が握る）。音声は未配線のため false。
   { id = "english", adapter = "newcorner", game = "english-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # engineering (#1707): エンジニアリング／工学紹介「構造と原理」。geography-world /
+  # international-politics / english と同じ new_corner_runtime 共通 production adapter 経路。
+  # テーマ候補は tests/fixtures/engineering_structure_principles_corner/theme_candidates.json
+  # の seed に限定し、実材料取得と CORNER:* direct 生成は program adapter の preflight が
+  # fail-closed で行う。DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、音声は未配線のため false。
+  { id = "engineering", adapter = "newcorner", game = "engineering-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # physics (#1714): geography-world / international-politics / english / engineering と同じ
+  # new_corner_runtime 共通 production adapter 経路。身近な現象から物理法則・式・応用を
+  # 深掘りするテーマ候補は tests/fixtures/physics_corner/theme_candidates.json の seed に限定する。
+  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
+  # への影響はゼロ。音声は未配線のため false。
+  { id = "physics", adapter = "newcorner", game = "physics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # architecture / electronics / information_engineering / mega-infrastructure
+  # (#1710/#1711/#1712/#1713): 同じ new_corner_runtime 共通 production adapter 経路。
+  # 各テーマ候補は tests/fixtures/<corner>/theme_candidates.json の seed に限定する。
+  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
+  # への影響はゼロ。音声は未配線のため false。
+  { id = "architecture", adapter = "newcorner", game = "architecture-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  { id = "electronics", adapter = "newcorner", game = "electronics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  { id = "information_engineering", adapter = "newcorner", game = "information_engineering-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  { id = "mega-infrastructure", adapter = "newcorner", game = "mega-infrastructure-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # world-history (#1719): 同じ new_corner_runtime 共通 production adapter 経路。
+  # 現在の問いから直接の前史・深層要因・転換点・複数地域視点・残存影響へ遡る。
+  # テーマ候補は tests/fixtures/world_history_corner/theme_candidates.json の seed に限定する。
+  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
+  # への影響はゼロ。音声は未配線のため false。
+  { id = "world-history", adapter = "newcorner", game = "world-history-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # research-paper (#1706): URL-only discovery → arXiv primary verification →
+  # CORNER direct draft を program adapter の preflight で fail-closed に行う。
+  # GameSwitch runtime/rollback/restore は検証済みの共通 new-corner lifecycle を使う。
+  # 課金ゲート DOCICH_ALLOW_REAL_AI=1 と検索 credential は service env が握る。
+  # manual 1-slot の本番受入まで manual_only。音声は未配線のため false。
+  { id = "research-paper", adapter = "research_paper", game = "research-paper-view", enabled = true, manual_only = true, duration_minutes = 6, audio_enabled = false },
+  # ai-civilization-observer (#1705): MoYoGarden を passive GET で定点観測し、
+  # 前回保存スナップショットとの差分から bounded な観察日記を作る。
+  # /api/events は upstream が activity を記録するため使わず、passive snapshot の
+  # events を local filter する。manual 1-slot の本番受入まで manual_only。
+  { id = "ai-civilization-observer", adapter = "ai_civ_observer", game = "ai-civilization-observer-view", enabled = true, manual_only = true, duration_minutes = 5, audio_enabled = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。
@@ -209,7 +247,7 @@ dashboard_port = 8799
 # 開始ナレーションのAI委任先チェーン。非空にすると課金LLM実行の合意とみなす
 # (tick 内で DOCICH_ALLOW_REAL_AI=1 を付与して実実行する)。失敗時は
 # 決定論的フォールバック文面を読み上げるためコーナーは止まらない。
-script_agents = "opencode:muse-spark-1.3-contributor-free,opencode-go:muse-spark-1.3-contributor,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash,amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
+script_agents = "opencode-go:muse-spark-1.3-contributor,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash,amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
 # DOCICH_PAPER_SCRIPT_DIRECT_ENABLED=1 のときだけ使うdirect-only候補。
 # 未設定/0では上の既存script_agentsを維持する。本番flagはこのPRでは変更しない。
 direct_script_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
@@ -233,7 +271,7 @@ timezone = "Asia/Tokyo"
 # 非空のchainが課金LLM実行の合意（呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。
 # 入力は公開リプレイから検証済みの事実だけで、盤面・駒種・捕獲は渡さない。
 [tsuitate_corner]
-review_agents = "opencode:muse-spark-1.3-contributor-free,amd:DeepSeek-V4-Flash"
+review_agents = "amd:DeepSeek-V4-Flash"
 
 # 分野横断の論文紹介コーナー (#1706)。manual_only = true の間は手動予約のみ。
 # discovery_queries で候補検索クエリを上書き可能。script_agents で原稿生成chainを指定。
@@ -248,11 +286,22 @@ discovery_queries = [
   "biorxiv medrxiv preprint unexpected finding 2026",
 ]
 
+# AI文明観察日記 (#1705)。base_url は公開 read-only endpoint のみ。
+# /api/events は upstream activity を起こし得るため使わず、snapshot は
+# x-moyo-prefetch: 1 の passive read として取得する。認証・mutation・WS は使わない。
+# narration_agents は direct API chain で、入力は決定論 diff/topic だけ。空ならLLMを呼ばない。
+# 非空は課金LLM実行の合意。失敗・課金ゲート未設定・不正出力では決定論日記へ落ちる。
+[ai_civ_observer_corner]
+enabled = true
+base_url = "https://moyo.bluemoon.works"
+region_id = "garden-1"
+narration_agents = "amd-api:DeepSeek-V4-Flash"
+
 # 時事ニュースコーナーのスライド生成chain。非空のchainが課金LLM実行の合意
 # （呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。失敗時は速報アーカイブだけの
 # 決定論的スライドへ fail-closed で落ちる。入力は保存済み速報と検証済み公開材料だけ。
 [jiji_news_corner]
-script_agents = "opencode:muse-spark-1.3-contributor-free,amd:DeepSeek-V4-Flash"
+script_agents = "amd:DeepSeek-V4-Flash"
 
 # AI探偵ミステリーのナレーション。空（既定）なら決定論テンプレートだけを読む
 # （課金LLM実行なし）。非空のchainは課金LLM実行の合意（DOCICH_ALLOW_REAL_AI=1）。

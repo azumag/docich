@@ -80,6 +80,7 @@ APT_PACKAGES=(
   pacman4console     # CLI ゲーム Pac-Man 系 (issue #15。最小 29x32 の pane が必要)
   moon-buggy         # CLI ゲーム Moon Buggy (issue #15)
   bastet             # CLI ゲーム Tetris 系 (issue #15)
+  freedroid          # SDL/X11 ゲーム Freedroid Classic (issue #15, GPL-2+)
 )
 
 echo "==> apt-get update (パッケージ索引の更新のみ。インストール済みパッケージは変更しない)"

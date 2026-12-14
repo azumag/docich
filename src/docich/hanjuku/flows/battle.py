@@ -33,7 +33,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR,
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
-                               _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
+                               _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_selection_copy_entries,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
                                _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
@@ -41,7 +41,8 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
                                _egg_drop_trace, _egg_plan, _hero_marching,
-                               EGG_CAPTURE_CARDS, _egg_capture_conditions, _egg_capture_tactics,
+                                EGG_CAPTURE_CARDS, _egg_capture_conditions, _egg_capture_tactics,
+                                _egg_denial_lethal_tactics,
                                _egg_race_pressure, _score_pressure,
                                _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
@@ -712,6 +713,21 @@ def _drop_defender_record(mem, castles):
         defenders.pop(castle, None)
 
 
+def _egg_opening_preempt_active(mem, cur):
+    """``_egg_opening_preempt`` の純粋判定部 (記録しない)。
+
+    開幕一撃封じの due 判定が、記録前に「瀕死の卵持ちなので卵変身が先か」を
+    副作用なく確かめるために使う。
+    """
+    if not isinstance(cur, dict) or not _dying_with_egg(mem, cur):
+        return False
+    rescue = cur.get('survival') or {}
+    return not (cur.get('egg_selected') or cur.get('egg_battle') or mem.get('egg_battle')
+                or cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable')
+                or rescue.get('egg_wait_timed_out')
+                or _egg_attempt_spent(rescue, cur.get('ally_hp')))
+
+
 def _egg_opening_preempt(mem, cur):
     """True while a dying egg holder must reach the egg before any opening card.
 
@@ -720,13 +736,7 @@ def _egg_opening_preempt(mem, cur):
     spent, the ordinary card tactics may continue.  Recording stays here so
     chart/override/opening-carried cards all share one receipt.
     """
-    if not isinstance(cur, dict) or not _dying_with_egg(mem, cur):
-        return False
-    rescue = cur.get('survival') or {}
-    if (cur.get('egg_selected') or cur.get('egg_battle') or mem.get('egg_battle')
-            or cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable')
-            or rescue.get('egg_wait_timed_out')
-            or _egg_attempt_spent(rescue, cur.get('ally_hp'))):
+    if not _egg_opening_preempt_active(mem, cur):
         return False
     if not cur.get('egg_opening_preempt_recorded'):
         cur['egg_opening_preempt_recorded'] = True
@@ -1493,11 +1503,18 @@ def battle_step(screen: Screen, mem):
     egg_bait.observe_melee(screen, mem, cur)
     melee_followup = _card_melee_ready(mem, cur)
     # 卵奪取は今回の読み (HP未読フラグ・卵の観測) を反映した計画で判定する。
-    capture_tactics = _opening_capture_tactics(mem, cur, b.enemy, _egg_plan(mem, cur))
+    egg_plan = _egg_plan(mem, cur)
+    capture_tactics = _opening_capture_tactics(mem, cur, b.enemy, egg_plan)
+    # 自軍卵あり・卵落とし札なし確定時も開幕で対象札を撃つ。ただし瀕死の卵持ちは
+    # 卵変身が先 (_egg_opening_preempt) なので、その間は due にしない。
+    denial_tactics = _egg_denial_lethal_tactics(mem, cur, b.enemy, egg_plan)
     # 未着手の間だけ最優先にする。開いた後や解放後は通常の救済判断へ戻す。
     capture_due = (bool(capture_tactics) and not cur.get('card_flow')
                    and capture_tactics[0]['tactic_id'] not in cur.get('tactics_done', []))
-    if capture_due:
+    denial_due = (bool(denial_tactics) and not cur.get('card_flow')
+                  and not _egg_opening_preempt_active(mem, cur)
+                  and denial_tactics[0]['tactic_id'] not in cur.get('tactics_done', []))
+    if capture_due or denial_due:
         # 監視ごと終える。ローカル変数だけ落とすと、メニュー描画待ちの次の
         # 読みで白兵追撃が復活し、開いた奪取フローを未確認扱いで閉じる。
         cur.pop('card_melee_followup', None)
@@ -1524,12 +1541,12 @@ def battle_step(screen: Screen, mem):
                                      'screen': screen.kind},
                     melee_control_mode='critical_command_open_power_mash',
                     a_frames_sent=POWER_TAPS * 3,
-                    reason='卵優先メニュー未確認のまま致死ペースの被弾が続くため、このフレームはBを再送せず白兵A連打で耐える')
+                    reason='メニュー未確認のまま致死ペースの被弾が続くため、このフレームはBを再送せず白兵A連打で耐える')
             return _power_mash(mem, cur)
         return opening_wait
     if _egg_rescue_pending(cur):
         return [{'type': 'wait', 'ms': 50}]
-    dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due)
+    dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due or denial_due)
                    and not cur.get('card_flow'))
     if not dropper_due and not melee_followup and _general_egg_rescue_recheck(mem, cur):
         return _human_menu_open(cur, 'survival', mem)
@@ -1689,6 +1706,7 @@ def battle_step(screen: Screen, mem):
     # チャート札の tactic ID (index) を動かさないよう末尾へ足し、順位で先頭にする。
     if not cur.get('cards_empty_observed'):
         tactics.extend(capture_tactics)
+        tactics.extend(denial_tactics)
     tactics.extend(_carried_opening_tactics(mem, cur, tactics, pressure=pressure,
                                             pressure_reason=pressure_reason))
     tactics = [tactic for tactic in tactics
@@ -1705,19 +1723,54 @@ def battle_step(screen: Screen, mem):
     # 'd:') is a last resort: ranked above the strong-only tactic it opened
     # with the dropper and the carried strong card never fired against a strong
     # general (g1133 2026-11-04 16:00:50, キール vs マンゴスチン).
+    # 通常キット (kit_policy) の注文だけ、未検証開幕戦術 (d:/carried:/pressure:)
+    # の中を「現在致死 → 要回復時のエンジェリン → 制御札 → 統一優先順」で並べる。
+    # marker 戦闘では d:/carried: を同一tier(2)に統合し、pressure: (egg_race) は
+    # tier 1 を維持する。卵捕獲/卵落/extra/チャート/strong のtierは不変で、
+    # marker 無し注文は従来の tier のみで完全不変。
+    _normal_kit_order = _order_for_step(mem, cur.get('step')) or {}
+    _normal_kit_battle = (_normal_kit_order.get('kit_policy') == 'normal_sortie'
+                          and not _boss_tactics_allowed(mem, cur))
+    _damage_context = _card_damage_context(mem, cur) if _normal_kit_battle else None
+    _healing_needed = _card_healing_needed(mem, cur) if _normal_kit_battle else False
+    _lethal_now_cache = {}
+    _carry_priority_index = {c: i for i, c in enumerate(reference.CARRY_PRIORITY_CARDS)}
+
+    def _lethal_now(card):
+        if card not in _lethal_now_cache:
+            _lethal_now_cache[card] = (
+                reference.card_damage_estimate(card, **_damage_context).get('lethal') is True)
+        return _lethal_now_cache[card]
+
     def _tactic_rank(item):
         index, tactic = item
         if tactic.get('egg_capture'):
-            return -1                  # 卵を落とさせず拾う一撃が最優先
-        if tactic.get('egg_drop_only'):
-            return 0                   # any measured carried egg drop opens first
-        if index < len(extra):
-            return 1                   # retry/override opener only after egg drop
-        if tactic.get('egg_race'):
-            return 1                   # 卵なし・敵卵ありの押し込みも卵落の次
-        if str(tactic.get('tactic_id') or '').startswith('d:'):
-            return 3                   # unverified default: only when nothing else is due
-        return 2                       # verified chart tactic / strong card
+            tier = -2                  # 卵を落とさせず拾う一撃が最優先
+        elif tactic.get('egg_drop_only'):
+            tier = -1                  # any measured carried egg drop opens first
+        elif tactic.get('egg_denial_lethal'):
+            tier = 0                   # 卵落とし札がない時の開幕一撃封じ
+        elif index < len(extra):
+            tier = 1                   # retry/override opener only after egg drop
+        elif tactic.get('egg_race'):
+            tier = 1                   # 卵なし・敵卵ありの押し込みも卵落の次
+        elif str(tactic.get('tactic_id') or '').startswith('d:'):
+            tier = 3                   # unverified default: only when nothing else is due
+        else:
+            tier = 2                   # verified chart tactic / strong card
+        if not _normal_kit_battle:
+            return tier
+        if str(tactic.get('tactic_id') or '').startswith(('d:', 'carried:', 'pressure:')):
+            # marker戦闘では d:/carried: を同一tier(2)で致死順に統合する
+            # (従来は carried:=2 < d:=3 で制御札が常時先行し、致死札が開幕に回らない)。
+            # pressure: は egg_race として従来どおり tier 1 を維持する。
+            card = tactic.get('card')
+            sub = (0 if _lethal_now(card) else 1,
+                   0 if (_healing_needed and card == 'エンジェリン') else 1,
+                   0 if card in CARD_CONTROL_SETUP else 1,
+                   _carry_priority_index.get(card, len(_carry_priority_index)))
+            return (1 if tactic.get('egg_race') else 2, 1, sub, index)
+        return (tier, 0, (1, 1, 1, len(_carry_priority_index)), index)
 
     ordered = sorted(enumerate(tactics), key=_tactic_rank)
     egg_opening_preempt = _egg_opening_preempt(mem, cur)
@@ -1774,8 +1827,9 @@ def battle_step(screen: Screen, mem):
             # finish the enemy, and B is only an inventory inspection.
             refused = (cur.get('card_damage_refusals') or {}).get(tactic['card'])
             signature = _card_damage_key(mem, cur)
-            # 奪取は最大HPで致死が分かるので、過去の札拒否の記録では止めない。
-            if refused is not None and not tactic.get('egg_capture') and (refused == signature
+            # 奪取・開幕封じは最大HPで致死が分かるので、過去の札拒否の記録では止めない。
+            if refused is not None and not (tactic.get('egg_capture')
+                                            or tactic.get('egg_denial_lethal')) and (refused == signature
                     or (cur.get('card_damage_rescue_needed') and cur.get('card_damage_list_blocked')
                         and cur.get('card_damage_recheck_key') != signature)):
                 continue  # both chart and survival retries share the recheck budget
@@ -1794,10 +1848,11 @@ def battle_step(screen: Screen, mem):
                     cur['deviation_reason'] = '前の切り札の実使用告知が未校正のため、選択記録を根拠に連続使用を継続'
             _begin_card_flow(mem, cur, {'card': tactic['card'], 'stage': 'menu', 'note': note,
                                         'enemy_hp_at_open': b.enemy_hp, 'tactic_id': tid,
-                                        'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
-                                        'egg_drop_only': bool(tactic.get('egg_drop_only')),
-                                        **({'egg_capture': True} if tactic.get('egg_capture') else {}),
-                                        'kit_source': egg_plan.get('kit_source'),
+                                         'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
+                                         'egg_drop_only': bool(tactic.get('egg_drop_only')),
+                                         **({'egg_capture': True} if tactic.get('egg_capture') else {}),
+                                         **({'egg_denial_lethal': True} if tactic.get('egg_denial_lethal') else {}),
+                                         'kit_source': egg_plan.get('kit_source'),
                                         **({'kit_step': tactic['kit_step']} if tactic.get('kit_step') else {})},
                              source='chart_tactic')
             # 卵落が最大HP合計の余りを超える札は、命中すれば敵の卵を落とす。
@@ -1811,9 +1866,11 @@ def battle_step(screen: Screen, mem):
                     observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
                                      'card_damage_gate': damage_gate},
                     **({'strong_enemy': strong_evidence} if strong_evidence is not None else {}),
-                    **({'egg_capture': damage_gate.get('egg_capture')}
-                       if tactic.get('egg_capture') else {}),
-                    **({'egg_race_pressure': True}
+                     **({'egg_capture': damage_gate.get('egg_capture')}
+                        if tactic.get('egg_capture') else {}),
+                     **({'egg_denial_lethal': tactic.get('egg_denial_evidence')}
+                        if tactic.get('egg_denial_lethal') else {}),
+                     **({'egg_race_pressure': True}
                        if (forced or tactic.get('egg_race')) and pressure_reason == '卵なし・敵に卵あり' else {}),
                     **({'card_pressure': pressure_reason} if pressure else {}),
                     **({'egg_drop': drop_evidence,

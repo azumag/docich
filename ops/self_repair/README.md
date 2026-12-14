@@ -50,7 +50,7 @@ Run focused tests with `python3 -m unittest discover -s ops/self_repair/tests`. 
 
 ## OpenCode text-only adapter
 
-`broker.py /etc/docich-self-repair-model.json` uses the existing VM OpenCode 1.x client and provider authentication, but runs in a fresh empty directory with an explicit `soren-self-repair` agent, all permissions denied and one step. It passes source on stdin, never raw chat, and refuses tool/error events. The model policy contains `model`, `opencode_home`, and optional `timeout`; provision it root-owned with non-writable parents. Example existing route: `opencode/muse-spark-1.3-contributor-free`, home `/home/ubuntu`. No credentials are copied into the policy.
+`broker.py /etc/docich-self-repair-model.json` uses the existing VM OpenCode 1.x client and provider authentication, but runs in a fresh empty directory with an explicit `soren-self-repair` agent, all permissions denied and one step. It passes source on stdin, never raw chat, and refuses tool/error events. The model policy contains `model`, `opencode_home`, and optional `timeout`; provision it root-owned with non-writable parents. Example existing route: `opencode-go/deepseek-v4.1-flash`, home `/home/ubuntu`. No credentials are copied into the policy.
 
 The inline permission override follows [OpenCode configuration precedence](https://opencode.ai/docs/config/) and [agent permissions](https://opencode.ai/docs/agents/). Candidate execution remains inside Bubblewrap. Model output alone is never deployment authorization.
 

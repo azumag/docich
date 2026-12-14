@@ -472,6 +472,11 @@ AB_PROTECTED_GLOBS = ('strategy*.py', 'strategy*.sh', 'eloop*.sh', 'analyze_*.py
 # Files eloop_lib.sh sources into the game loop that carry no game judgement,
 # strategy or improvement logic.  An empty set would mean "everything sourced is
 # protected".  test_ab_protected_closure.py keeps this list exact.
+# The A/B experiment judges sorengame strategy arms only (owner decision,
+# 2026-12-15), so these eval-sourced broadcast files are also exempt from
+# the co-change hold in partial projection: co-committing one with a
+# protected path (e.g. core/config.sh) must not defer it behind the gate.
+# A deletion is not exempt (see _co_changed_holds).
 AB_INDEPENDENT_EVAL_SOURCED = frozenset({
     'broadcast/radio_state.sh', 'broadcast/radio_engine.sh',
     'broadcast/comment_quality.sh', 'broadcast/radio_persona.sh',
@@ -498,6 +503,9 @@ AB_INDEPENDENT_EXACT_PATHS = frozenset({
     'codex_work_indicator.sh', 'soren91_control.sh', 'tools/build_ops_brief.sh',
     'prompts/celebration.md', 'prompts/speech_vocabulary_rule.md',
     'prompts/viewer_title.md',
+    # Radio-only helper (broadcast/radio_corners.sh) with stdlib imports only.
+    # Unlisted it counts as protected and holds its co-commits (soviet_now#1018).
+    'lib/jiji_breaking_archive.py',
 })
 AB_INDEPENDENT_PATH_PREFIXES = (
     'soren91/', 'tests/', 'docs/', '.github/', 'tools/soren91_', 'tools/podcast_',
@@ -981,6 +989,8 @@ def _co_changed_holds(subrepo: Path, base_sub: str, new_sub: str) -> set:
 
     Projecting them alone could run against config or library code that is not
     live yet. Coupling across separate commits is not detected.
+    Eval-sourced broadcast files are exempt, except when the range removes one:
+    the held eloop_lib.sh would go on sourcing the missing file.
     """
     if base_sub == new_sub:
         return set()
@@ -1008,7 +1018,8 @@ def _co_changed_holds(subrepo: Path, base_sub: str, new_sub: str) -> set:
     for paths in commits:
         if any(_is_ab_protected_path(rel) for rel in paths):
             holds.update(rel for rel in paths if not _is_ab_protected_path(rel))
-    return holds
+    return {rel for rel in holds
+            if rel not in AB_INDEPENDENT_EVAL_SOURCED or _tree_entry(subrepo, new_sub, rel) is None}
 
 
 def _partial_preconditions(cfg, repo, root, old_parent, new_parent, pending):

@@ -292,13 +292,37 @@ def _is_self_damage_skill(skill):
             or '自滅' in text or '自己ダメージ' in text)
 
 
+def _general_damage_total(entry):
+    """対将威力×攻撃回数の合計。不正な行・自傷行・威力0行は0。
+
+    ``vs_general`` は実HPダメージではなく威力ランク（2〜15）であり、
+    ``_score_monster_attack`` の将軍戦ダメージと同一スケールで比べる。
+    実HP（敵将軍HP・兵士HP10）で頭打ちすると人工的な同点が生まれるため、
+    ここではクランプしない（v1966、Neonレビュー必須指摘1）。
+    """
+    if not isinstance(entry, (tuple, list)) or len(entry) < 4:
+        return 0
+    if len(entry) > 5 and entry[5]:
+        return 0
+    base = entry[2]
+    if type(base) is not int:
+        return 0
+    hits = entry[3] if type(entry[3]) is int and entry[3] > 0 else 1
+    return base * hits
+
+
 def _score_monster_attack(entry, opponent_kind, multiple):
     """Expected-damage rank of one menu row (wiki 対モ/対将威力 x 攻撃回数).
 
     Owner policy for issue #2835: a general battle prefers the skill with more
     attacks (and an ALL attack while enemy soldiers remain); a monster battle
-    ranks the 対モ damage column.  The earlier general branch returned the
-    per-hit power alone, so multi-hit skills never won against a general:
+    ranks the 対モ damage column.  The measured soldier *count* comparison
+    between the ALL row and a damaging single target lives in
+    ``_monster_attack_policy_default``: this row score alone cannot see the
+    partner row, so the caller demotes the ALL tier when its total power over
+    the soldier line does not reach the single target's total power (v1966).
+    The earlier general branch returned the per-hit power alone, so
+    multi-hit skills never won against a general:
     ラビットサタン kept デスのカマ (11 x1) over ラビットキック (6 x4), and the
     whole 召喚獣 menu looked unchanged even after a damage table existed.
     """
@@ -398,6 +422,56 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
     s1 = _score_monster_attack(data['skill1'], opponent_kind, multiple)
     s2 = _score_monster_attack(data['skill2'], opponent_kind, multiple)
 
+    # Owner 2026-12-14: 兵士がいるかどうかだけでは全体攻撃ばかりを繰り返す。
+    # 実測した兵士数で、将軍1体＋兵士N体への対将威力の総和と単体技の総威力を
+    # 同一スケールで比べ、全体技が届かないときは単体技へ降ろす。
+    # 対将威力は実HPダメージではなく威力ランクのため、敵将軍HPや兵士HP10
+    # （実HP）で頭打ちしない。頭打ちすると低HP局面で同点化し全体技へ
+    # 逆戻りする（v1966、Neonレビュー必須指摘1）。
+    # 兵士数が未読 (None) のときは従来どおりで、推測で全体技を促さない。
+    # 兵士数が「今フレーム実測」か「直近実測の保持」かは証拠に残す。
+    # 保持値が stale で固定される可能性は未検証のため、鮮度による失効は
+    # 本番ログで切り分けてから別途判断する（両レビューの推奨）。
+    soldiers_source = None
+    soldiers_field = None
+    if type(soldiers) is int:
+        battle_for_source = mem.get('battle') if isinstance(mem, dict) else None
+        stamped = (battle_for_source.get('enemy_soldiers_source')
+                   if isinstance(battle_for_source, dict) else None)
+        if stamped in ('frame', 'cached'):
+            soldiers_source = stamped
+        else:
+            # 引数がintで明示されたときだけ実測扱いにする（bool等は保持値側）。
+            soldiers_source = 'frame' if type(enemy_soldiers) is int else 'cached'
+        if isinstance(battle_for_source, dict):
+            soldiers_field = battle_for_source.get('enemy_soldiers_field')
+    all_total_power = None
+    single_total_power = None
+    pool_rule = 'damage_rank'
+    if opponent_kind == 'general' and type(soldiers) is int and soldiers > 0:
+        def _is_all_row(row):
+            return isinstance(row, (tuple, list)) and len(row) > 4 and row[4] is True
+
+        rows_by_slot = (('skill1', data['skill1']), ('skill2', data['skill2']))
+        all_rows = [(slot, row) for slot, row in rows_by_slot
+                    if _is_all_row(row) and _general_damage_total(row) > 0]
+        single_rows = [(slot, row) for slot, row in rows_by_slot
+                       if not _is_all_row(row) and _general_damage_total(row) > 0]
+        if len(all_rows) == 1 and len(single_rows) == 1:
+            all_slot, all_row = all_rows[0]
+            _single_slot, single_row = single_rows[0]
+            all_total_power = _general_damage_total(all_row) * (1 + soldiers)
+            single_total_power = _general_damage_total(single_row)
+            if all_total_power < single_total_power:
+                # 単体技スコア 100000 + h*1000 + single_total_power より必ず
+                # 小さい（all_total_power < single_total_power のとき）。
+                demoted = 100000 + all_total_power
+                if all_slot == 'skill1':
+                    s1 = demoted
+                else:
+                    s2 = demoted
+                pool_rule = 'soldier_count_pool'
+
     def _decide(choice, rule):
         # Against a general, a positively scored choice is locked in: the
         # behind fallback, experience exploration and the stall switch must
@@ -436,6 +510,10 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'skill2': expected_second,
                 'score1': s1,
                 'score2': s2,
+                'enemy_soldiers_source': soldiers_source,
+                'enemy_soldiers_field': soldiers_field,
+                'all_total_power': all_total_power,
+                'single_total_power': single_total_power,
                 'choice': choice,
                 'rule': rule,
             })
@@ -451,5 +529,5 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
     if s2 < 0 and s1 >= 0:
         return _decide('skill1', 'self_damage')
     if s1 != s2:
-        return _decide('skill1' if s1 > s2 else 'skill2', 'damage_rank')
+        return _decide('skill1' if s1 > s2 else 'skill2', pool_rule)
     return _decide(None, 'tie')

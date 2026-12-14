@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "corner": "ai-civilization-observer",
+  "isSyntheticFixture": true,
+  "production": {
+    "adapter": "fixture"
+  },
+  "verifiedWebMaterial": {
+    "status": "ok",
+    "items": [
+      {
+        "url": "https://moyo.bluemoon.works/api/world/snapshot?region=garden-1",
+        "body_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "text_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "excerpt_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "excerpt": "synthetic passive snapshot excerpt",
+        "query_indexes": [0]
+      }
+    ],
+    "queries_used": ["passive-snapshot"]
+  },
+  "observation": {
+    "title": "AI文明観察日記",
+    "topicId": "ai-civ-garden-1-42",
+    "question": "garden-1 のAI社会で前回から何が変わったか",
+    "summary": "tick 40 から 42 までの観測窓。人口は 12 体（前回比 +2）、新規 2 体 / 消失 0 体。",
+    "currentMetrics": [
+      "観測リージョン: garden-1 / tick 42",
+      "人口: 12 体",
+      "前回比: +2 / 新規 +2 / 消失 +0"
+    ],
+    "whatChanged": [
+      "観測窓: tick 40 → 42",
+      "人口は 12 体（前回比 +2）、新規 2 体 / 消失 0 体。",
+      "未紹介イベントから重要度順に 2 件を選出。"
+    ],
+    "topics": [
+      "北側の採集地点で資源が枯渇した（resource_depleted）",
+      "新しい住居の建設が完了した（construction_completed）"
+    ],
+    "whyItMatters": "個体数や居住者集合の増減は、文明の成長・衰退・移住を追ううえで最も基本的な変化です。",
+    "nextFocus": [
+      "出生・移入した個体が定着するか",
+      "garden-1 の人口推移"
+    ],
+    "limitations": "1リージョンの公開スナップショットだけを使う。agent id 集合差分では出生と移入、死亡と移出を区別できない。",
+    "uncertainty": "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。",
+    "labelsPolicy": "Every generated segment must be labeled fact, analysis, forecast, or caveat.",
+    "segmentLabels": ["fact", "analysis", "forecast", "caveat"],
+    "primarySources": ["https://moyo.bluemoon.works/api/world/snapshot?region=garden-1"],
+    "sourcePriority": ["moyogarden-passive-snapshot", "moyogarden-health", "moyogarden-meta"],
+    "citationKeepUrl": true,
+    "url": "https://moyo.bluemoon.works/api/world/snapshot?region=garden-1",
+    "materialContract": {
+      "observerContract": "ai-civ-observer-v1",
+      "maxResponseBytes": 524288,
+      "passiveSnapshotHeader": "x-moyo-prefetch: 1",
+      "eventsEndpointUsed": false
+    },
+    "sourceAccessNote": "Read-only passive GET observation. /api/events is intentionally not called because upstream currently marks activity there; events are filtered from the passive snapshot instead."
+  }
+}
