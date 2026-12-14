@@ -56,6 +56,27 @@ def test_a_reserved_dropper_is_not_spent_on_an_eggless_mismatch(monkeypatch):
     assert [t['card'] for t in forced] == ['ゼンマイン']
 
 
+def test_a_chart_default_opening_cannot_spend_the_reserved_dropper(monkeypatch):
+    # v1957 production recurrence (g1639 ch11): the derived 'd:' opening tactic
+    # bypassed the carried-card filter and still spent ころぼぐんだん against
+    # eggless ブラマンジェ during a defender mismatch.
+    _bound(monkeypatch, ['イッテツーン', 'ころぼぐんだん'])
+    mem = memory(ally='ブレッツェル', enemy='ブラマンジェ', enemy_hp=81, ally_hp=71)
+    mem['kit_spent'] = {'S1': ['イッテツーン', 'イッテツーン']}
+    mem['dropper_card_kit'] = {'S1': {'card': 'ころぼぐんだん', 'defender': 'カイン'}}
+    monkeypatch.setattr(flow, '_tactics', lambda _mem, _step: [
+        {'enemy': None, 'card': 'ころぼぐんだん', 'open': True, 'step': 'S1',
+         'tactic_id': 'd:S1:ころぼぐんだん:0',
+         'note': '調整チャート既定: 検証済み戦術のない携行切り札を開幕使用'}])
+    cur = mem['battle']
+    screen = Screen([], None, '', kind='battle', battle=Battle(
+        cur['enemy'], cur['enemy_hp'], cur['ally'], cur['ally_hp']))
+    flow.battle_step(screen, mem)
+    assert not any(r.get('decision') == 'battle_card' and r.get('card') == 'ころぼぐんだん'
+                   for r in mem.get('_records', []))
+    assert (cur.get('card_flow') or {}).get('card') != 'ころぼぐんだん'
+
+
 def test_a_reserved_dropper_can_open_against_another_enemy_with_an_egg(monkeypatch):
     # 卵なしへの温存だけを固定する。卵持ちの途中遭遇では卵落としての価値が
     # 残るため、従来の開幕使用を狭めない。

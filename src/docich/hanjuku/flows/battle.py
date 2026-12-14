@@ -1690,6 +1690,10 @@ def battle_step(screen: Screen, mem):
         tactics.extend(capture_tactics)
     tactics.extend(_carried_opening_tactics(mem, cur, tactics, pressure=pressure,
                                             pressure_reason=pressure_reason))
+    tactics = [tactic for tactic in tactics
+               if not (tactic.get('open')
+                       and _reserved_dropper_useless_here(
+                           mem, cur, tactic['card'], tactic.get('kit_step')))]
     # Even old chart/override tactics cannot spend a boss-only card on an ordinary foe.
     if not _boss_tactics_allowed(mem, cur):
         tactics = [t for t in tactics if t['card'] not in reference.BOSS_ONLY_CARDS]
