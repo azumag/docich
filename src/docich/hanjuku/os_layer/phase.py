@@ -83,10 +83,17 @@ def _battle_panel_border(frame: Frame) -> bool:
     Snow fields are paper-bright under the panels too: the chapter 4 map
     (g1075 2026-10-29 17:29-17:31) read 'battle', so no map cursor was
     parsed and the field sat 'unknown' with no sortie for minutes. Saved
-    battles keep at least 0.67 of this edge dark; snow keeps 0.03.
+    battles keep this edge dark; snow keeps 0.03.
+
+    Only the measured x=8 column counts. A later snow field
+    (unknown-114efaac) kept neighbouring columns dark (x=6: 0.556) while
+    x=8 stayed 0.0, so the old any-of-x4..12 scan read 'battle' again and
+    the bot held unknown instead of sorting out. Every saved battle panel
+    still clears >.5 at x=8 (the weakest, g692 venus/artemis unbalanced,
+    measured 0.611).
     """
     dark = lambda r, g, b: max(r, g, b) < 70
-    return any(frame.fraction((x, 170, x + 1, 206), dark) > .5 for x in range(4, 13))
+    return frame.fraction((8, 170, 9, 206), dark) > .5
 
 
 def classify(frame: Frame) -> str:
