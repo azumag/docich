@@ -184,6 +184,72 @@ def test_a_spent_egg_general_is_not_an_escort():
     assert [o['general'] for o in result] == ['g2', 'g3', HERO]
 
 
+def _mem_ch12(garrison, captured):
+    mem = {'chapter': 12, 'month': '50-1', 'tick': 1000, '_records': [],
+           'captured': list(captured), 'lost': [],
+           'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}, 'gold': 100}
+    _world(mem)['garrison'] = dict(garrison)
+    _world(mem)['sorties'] = {}
+    return mem
+
+
+def test_ch12_heliopolis_is_a_hub_and_the_hero_move_needs_no_boss_phase():
+    # 第12話: ヘリオポリスはハブ移動の宛先。ボス開放前でも自城になれば
+    # _hero_hub_move が発火し、先行2名（卵持ちの強い将軍）が前に並ぶ。
+    home12 = chart.home_castle(12)
+    stage = chart.boss_staging(12)['castle']
+    assert chart.hero_hub(12) == stage == 'ヘリオポリス'
+    garrison = {home12: [HERO, 'チキータ', 'ゼウス', 'アテナ', 'エピィ', 'クミン'],
+                stage: ['守り']}
+    mem = _mem_ch12(garrison, [stage])
+    owned = {home12, stage}
+    move_order = replan._hero_hub_move(mem, owned, garrison, set(), stage, home12)
+    assert move_order is not None and move_order['target'] == stage
+    assert move_order.get('hero_hub_move') is True
+    result = replan._prepend_hero_escort_moves(
+        mem, owned, garrison, set(), move_order, [])
+    assert [o['general'] for o in result] == ['チキータ', 'ゼウス', HERO]
+    assert all(o.get('hero_escort_move') is True for o in result[:2])
+
+
+def test_ch12_hero_hub_move_respects_the_home_keep_of_three():
+    # 本城に主人公+2名（計3名）では source_keep=3 を残せずハブ移動は保留。
+    home12 = chart.home_castle(12)
+    stage = chart.boss_staging(12)['castle']
+    garrison = {home12: [HERO, 'ゼウス', 'アテナ'], stage: ['守り']}
+    mem = _mem_ch12(garrison, [stage])
+    assert replan._hero_hub_move(mem, {home12, stage}, garrison, set(),
+                                 stage, home12) is None
+    skipped = [r for r in mem['_records'] if r['decision'] == 'hero_hub_move_skipped']
+    assert skipped and skipped[-1]['skip_reason'] == '守備不足'
+
+
+def test_ch12_early_hub_move_precedes_relay_pushes_and_the_hero():
+    # ボス未開放でもヘリオポリス自城でハブ移動が発火し、先行2名が
+    # 中継押し出しの予約から振り替えられて主人公より前に並ぶ。
+    home12 = chart.home_castle(12)
+    stage = chart.boss_staging(12)['castle']
+    caps = ['ワフェルダ', 'ブラックランド', 'アファニア', stage,
+            'ユーフォニア', 'アトランテ']
+    roster = {c: [f'守り{c}'] for c in caps}
+    roster[home12] = [HERO, 'チキータ', 'ゼウス', 'アテナ', 'エピィ',
+                      'クミン', 'プリンス', 'カイン']
+    mem = _mem_ch12(roster, caps)
+    cands = list(replan.interim_candidates(mem).values())
+    assert routes.staging_phase(mem) is None     # ボスステージングは未開始
+    escort_idx = indices(cands, 'hero_escort_move')
+    hero_idx = indices(cands, 'hero_hub_move')
+    assert len(escort_idx) == 2 and len(hero_idx) == 1
+    assert max(escort_idx) < hero_idx[0]
+    assert cands[hero_idx[0]]['target'] == stage
+    assert all(replan._escort_qualified(mem, cands[i]['general'])
+               for i in escort_idx)
+    named = [o['general'] for o in cands
+             if isinstance(o.get('general'), str)
+             and o['general'] != replan.MOVE_ANY_GENERAL]
+    assert len(named) == len(set(named))          # 振り替えで二重予約しない
+
+
 # ------------------------------------------------------- interim candidates
 
 def test_hero_hub_candidates_put_the_two_escorts_before_the_hero():

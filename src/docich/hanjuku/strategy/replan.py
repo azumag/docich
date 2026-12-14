@@ -786,7 +786,12 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
             continue
         if (order.get('general') == NAME and order.get('hero_hub_move') is True
                 and order.get('target') == dest):
-            continue        # 同一の主人公移動は hero_move 側で1件だけ戻す
+            # 同一の主人公移動は hero_move 側で1件だけ戻す。昇格フラグは
+            # 統合先へ引き継ぐ（第12話のステージング主人公移動との重複排除）。
+            for flag in ('stage_first', 'hub_first'):
+                if order.get(flag) is True:
+                    hero_move[flag] = True
+            continue
         if (order.get('target') == dest
                 and _escort_qualified(mem, order.get('general'))
                 and order.get('purpose') in (None, 'move')):
@@ -812,9 +817,16 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
         if not isinstance(garrison, dict):
             garrison = _world(mem).get('garrison') or {}
         unknown = set(_world(mem).get('general_location_unknown') or ())
-        unavailable = (set(busy or ()) | unknown
-                       | {o.get('general') for o in existing
-                          if o.get('general') not in (None, MOVE_ANY_GENERAL)})
+        # 通常の中継押し出し（interim_relay）に予約された資格者は、先行枠へ
+        # 振り替えてよい（攻撃等の予約は奪わない）。振り替え分の中継移動は
+        # 返却時に取り除くため、同一将軍が二重に計画されることはない。
+        stealable = {o.get('general') for o in existing
+                     if o.get('interim_relay') is True
+                     and _escort_qualified(mem, o.get('general'))}
+        unavailable = ((set(busy or ()) | unknown
+                        | {o.get('general') for o in existing
+                           if o.get('general') not in (None, MOVE_ANY_GENERAL)})
+                       - stealable)
         chapter = mem.get('chapter') or 0
 
         def _donor_key(castle):
@@ -861,6 +873,11 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
                             f'{donor}から{dest}へ先行移動'})
                 unavailable.add(general)
                 need -= 1
+        stolen = {o['general'] for o in fresh if o['general'] in stealable}
+        if stolen:
+            rest = [o for o in rest
+                    if not (o.get('interim_relay') is True
+                            and o.get('general') in stolen)]
     return [*escorts, *fresh, hero_move, *rest]
 
 
@@ -1659,9 +1676,11 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home):
 
     unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ())
     available = set(source_roster) - unavailable
-    if len(available) < 2:
+    # 残留数は章ごとの source_keep（第12話の本城は3、それ以外は基本1）。
+    # 主人公が出た後にその名数が残る場合だけ進める（実行ゲートと一致）。
+    if len(available) <= routes.source_keep(mem, source):
         return hold('守備不足',
-                    '移動元に主人公以外の待機将軍が残らないため主人公のハブ移動を保留する',
+                    '移動元に残すべき将軍を残せないため主人公のハブ移動を保留する',
                     source=source, available=len(available))
     if hub_roster is None or len(set(hub_roster)) < HERO_HUB_MOVE_MIN:
         return hold('partial 名簿',
