@@ -1266,6 +1266,13 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
         # 卵落 depends on the generals' max HP, not on this panel. g1097 07:11:
         # ミックミー would have dropped the egg and was refused as unclassified.
         result.update(allowed=True, role='egg_drop_candidate_not_a_kill')
+    elif (card in EGG_CAPTURE_CARDS and not finished and not summoned
+            and not cur.get('card_combatants_changed')
+            and cur.get('card_hp_unread')
+            and (denial := _egg_denial_lethal_conditions(mem, cur, card=card)) is not None):
+        # 自軍卵あり×敵卵ありの開幕一撃封じ: 最大HPで静的に一撃と分かるので、
+        # HP未読の一覧でも拒否せず選択する (卵落札は上の分岐で先に許可される)。
+        result.update(allowed=True, role='single_card_lethal', egg_denial_lethal=denial)
     elif (cur.get('card_context_unclassified') or finished
             or (summoned and cur.get('card_summon_observed') is not True
                 and cur.get('enemy_summon_observed') is not True)):
@@ -2068,6 +2075,7 @@ def _egg_plan(mem, cur):
             'excluded': excluded,
             'egg_drop': None, 'sortie_dropper': None, 'triggers': asdict(triggers),
             'capture': None, 'capture_evidence': None,
+            'opening_lethal': None, 'opening_lethal_evidence': None,
             'enemy_profile': reference.general_profile(enemy if isinstance(enemy, str) else None),
             'ally_profile': reference.general_profile(
                 'しゅじんこう' if cur.get('ally') == NAME else
@@ -2110,6 +2118,7 @@ def _egg_plan(mem, cur):
     # 卵奪取 (卵なしの将軍×卵持ちの敵×携行ファバード): 卵を落とさせると拾え
     # ないので、成立中は卵落札を選ばない。携行が判明した戦闘だけここで決める
     # (kit 不明の戦闘は flows が確認済み携行の残りで判定する)。
+    missing = set(cur.get('cards_missing') or ())
     held = [row['name'] for row in rows
             if row['name'] in EGG_CAPTURE_CARDS and type(row['available']) is int
             and row['available'] > 0] if kit is not None else []
@@ -2118,6 +2127,17 @@ def _egg_plan(mem, cur):
         plan['capture'] = capture_card
         plan['capture_evidence'] = _egg_capture_conditions(mem, cur, card=capture_card)
         plan['verdict'] = 'capturable'
+    elif kit is not None and _kit_has_no_dropper(cur, rows, total):
+        # 自軍卵あり時は敵の卵を拾えないため、携行に卵落とし札がないと確定できる
+        # 時だけ、対象札で敵を一撃で倒して召喚を封じる。卵落とし札がある時は
+        # そちらが優先される (kit不明時は「ない」と確定できないので発火しない)。
+        for card in EGG_CAPTURE_CARDS:
+            if card in held and card not in missing:
+                evidence = _egg_denial_lethal_conditions(mem, cur, card=card)
+                if evidence is not None:
+                    plan['opening_lethal'] = card
+                    plan['opening_lethal_evidence'] = evidence
+                    break
     # 携行IDの合計が48以上だと敵が開幕で卵を使う (gcgx ai.html)。不明IDは失敗扱い。
     # 防衛では携行ID合計未知のため確定しない (#4456 レビュー条件2)。
     if kit is not None and defense is not True:
@@ -2157,6 +2177,12 @@ def _egg_plan(mem, cur):
             cur['egg_capture_preempt_recorded'] = True
             _egg_drop_trace(mem, cur, 'preempted_by_capture', card=preferred, plan=plan,
                             tactic_id=f"eggdrop:{cur.get('step')}:{preferred}")
+        cur['egg_plan'] = plan
+        return plan
+    if plan.get('opening_lethal') is not None:
+        # 卵落とし札なし確定時のみ opening_lethal を立てる。ここへ来るのは
+        # cards_missing の札だけが droppers に残る場合で、代入せず開幕封じへ回す
+        # (droppers 一覧自体は表示・監査用に残す)。
         cur['egg_plan'] = plan
         return plan
     plan['dropper'] = preferred
@@ -2290,8 +2316,22 @@ def _egg_capture_tactics(mem, cur, enemy, plan, *, carried=None, ledger_step=Non
     return [{'enemy': enemy, 'card': card, 'open': True, 'step': step,
              'tactic_id': f"eggcapture:{ledger_step or step}:{card}", 'egg_capture': True,
              **({'kit_step': ledger_step} if ledger_step else {}),
-             'note': ('卵なしの将軍が卵持ちの敵をファバードで一撃で倒し、卵を落とさせずに'
-                      '拾うため開幕で使用（卵落札より優先）')}]
+              'note': ('卵なしの将軍が卵持ちの敵をファバードで一撃で倒し、卵を落とさせずに'
+                       '拾うため開幕で使用（卵落札より優先）')}]
+
+
+def _egg_denial_lethal_tactics(mem, cur, enemy, plan):
+    """自軍卵あり・卵落とし札なし確定時の開幕一撃卵封じ tactic (0件か1件)。"""
+    card = plan.get('opening_lethal') if isinstance(plan, dict) else None
+    if not card:
+        return []
+    step = cur.get('step')
+    return [{'enemy': enemy, 'card': card, 'open': True, 'step': step,
+             'tactic_id': f"eggdenial:{step}:{card}",
+             'egg_denial_lethal': True,
+             'egg_denial_evidence': plan.get('opening_lethal_evidence'),
+             'note': (f'自軍に卵があり携行に卵落とし札がないため、卵持ちの敵を{card}で'
+                      '一撃で倒して召喚を封じるため開幕で使用')}]
 
 
 def _watch_egg_drop(cur, card, hp, evidence):
@@ -2744,26 +2784,93 @@ def _own_egg_absent_for_race(mem, cur):
 
     名前付きで観測した卵0、または初期データが卵なしで正数観測が無い場合だけ。
     選択で汚れた古い残数 (``egg_recheck``) と未読は「無い」とみなさない。
+    戦闘中の白行などのライブ陽性フラグがある場合も「無い」とみなさない
+    (``_own_egg_present`` との排他性を保つため。卵奪取側は従来から同じ
+    フラグで弾いており、奪取条件の意味は変わらない)。
     """
     ally = cur.get('ally')
     if ally in (mem.get('egg_recheck') or []):
         return False                     # 選択で古い残数は汚れている
+    if (cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')
+            or cur.get('egg_available_unused') or cur.get('ally_panel_egg_seen') is True):
+        return False                     # 卵を撃てる直接証拠がある
     if _own_egg_empty(mem, cur):
         return True
     meta = GENERAL_EGGS.get('しゅじんこう' if ally == NAME else ally)
     return meta is not None and meta[0] is False and not _own_egg_positive(mem, cur)
 
 
+def _own_egg_present(mem, cur):
+    """本人の卵が使用可能にあると言える陽性根拠。未読・矛盾は fail-closed で False。
+
+    名前付き正数の観測 (``_own_egg_positive``) か、戦闘中の白行などの直接
+    陽性フラグがある場合だけ True。``egg_recheck`` で古い残数が汚れている
+    場合、名前付き観測0と矛盾する場合、破損済みの記録は True にしない。
+    ``_own_egg_absent_for_race`` とは排他 (両方 True にはならない)。
+    ``_own_egg_empty`` 経由で ``egg_zero_owners`` の古い登録を掃除する
+    ことがあるため純粋関数ではない (判定層の既存の陽性判定と同じ)。
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return False
+    ally = cur.get('ally')
+    if not isinstance(ally, str) or not ally:
+        return False
+    if ally in (mem.get('egg_recheck') or []):
+        return False                     # 選択で古い残数は汚れている
+    if _own_egg_empty(mem, cur):
+        return False                     # 観測0との矛盾は fail-closed
+    rec = egg_memory.record(mem, ally)
+    if rec is not None and rec.get('broken') is True:
+        return False
+    if _own_egg_positive(mem, cur):
+        return True
+    return bool(cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')
+                or cur.get('egg_available_unused'))
+
+
 EGG_CAPTURE_CARD = 'ファバード'
 EGG_CAPTURE_CARDS = ('キャトルミュー', 'ファバード')
 
 
-def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
-    """携行の有無以外の卵奪取条件。成立時は記録用の根拠、他は None。
+def _kit_has_no_dropper(cur, rows, total):
+    """判明キットと今戦の既試行札に卵落とし札が無いと確定できるか。
 
-    こちらが卵なし・相手が卵持ちで、対象札 (キャトルミュー / ファバード) の
-    計算下限が相手の最大HPを超える (非ボス将軍) 戦闘だけ。最大HPで判定するの
-    で現在HPが未読の開幕フレームでも成立する。未知・未読の根拠は不成立にする。
+    携行内札は「この戦闘で成立する」ものだけでなく、最大HP合計が不明な
+    時に卵落とし得る札 (egg_drop != 0) も残す。今戦で既に選択・使用・
+    未分類になった卵落とし札も「あった」ものとして扱い、開幕で卵落とし札を
+    使った直後に開幕一撃封じを重ね撃ちしない。実一覧で不在と確認済みの札
+    (``cards_missing``) は無かったものとして除く。
+    """
+    if cur.get('egg_drop_watch'):
+        return False
+    missing = set(cur.get('cards_missing') or ())
+    for row in rows:
+        if (row.get('carried') or 0) <= 0 or row.get('name') in missing:
+            continue
+        if row.get('drops') is True:
+            return False
+        if row.get('drops') is None and row.get('egg_drop') != 0:
+            return False
+    attempted = {*(cur.get('cards_selected') or ()),
+                 *(cur.get('cards_used') or ()),
+                 *(cur.get('cards_unclassified') or ())}
+    for card in attempted:
+        if not isinstance(card, str):
+            continue
+        if total is not None:
+            if reference.card_drop_prediction(card, total)['drops'] is not False:
+                return False
+        elif reference.egg_drop_value(card) != 0:
+            return False
+    return True
+
+
+def _egg_opening_lethal_base(mem, cur, card):
+    """開幕一撃 (卵奪取 / 卵封じ) 共通の敵側・文脈側条件。成立時は (最大HP, 見積)。
+
+    自軍の卵の有無だけは呼び出し元が ``_own_egg_absent_for_race`` /
+    ``_own_egg_present`` で判定する。最大HPで判定するので現在HPが未読の
+    開幕フレームでも成立する。未知・未読の根拠は不成立にする。
     ``_egg_plan`` と ``_card_damage_gate`` から呼ばれるため、そのどちらも
     呼ばない。
     """
@@ -2785,11 +2892,6 @@ def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
         return None
     if any(type(cur.get(key)) is int and cur[key] <= 0 for key in ('enemy_hp', 'ally_hp')):
         return None
-    if not _own_egg_absent_for_race(mem, cur):
-        return None
-    if (cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')
-            or cur.get('egg_available_unused') or cur.get('ally_panel_egg_seen') is True):
-        return None                      # 卵を撃てる直接証拠がある
     if enemy_egg_triggers(enemy, player_castle_defense=False).has_egg is not True:
         return None
     max_hp = general_max_hp(enemy)
@@ -2801,8 +2903,46 @@ def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
         enemy_name=enemy, enemy_hp=max_hp, ally_soldiers=None, enemy_soldiers=None)
     if estimate['lethal'] is not True:
         return None
+    return max_hp, estimate
+
+
+def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
+    """携行の有無以外の卵奪取条件。成立時は記録用の根拠、他は None。
+
+    こちらが卵なし・相手が卵持ちで、対象札 (キャトルミュー / ファバード) の
+    計算下限が相手の最大HPを超える (非ボス将軍) 戦闘だけ。最大HPで判定するの
+    で現在HPが未読の開幕フレームでも成立する。未知・未読の根拠は不成立にする。
+    ``_egg_plan`` と ``_card_damage_gate`` から呼ばれるため、そのどちらも
+    呼ばない。
+    """
+    base = _egg_opening_lethal_base(mem, cur, card)
+    if base is None:
+        return None
+    if not _own_egg_absent_for_race(mem, cur):
+        return None
+    if (cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')
+            or cur.get('egg_available_unused') or cur.get('ally_panel_egg_seen') is True):
+        return None                      # 卵を撃てる直接証拠がある
+    max_hp, estimate = base
     return {'has_egg': True,
             'own_egg': 'observed_zero' if _own_egg_empty(mem, cur) else 'eggless_general',
+            'enemy_max_hp': max_hp, 'lethal': True,
+            'damage_lower_bound': estimate['damage_lower_bound'],
+            'enemy_panel_egg_seen': cur.get('enemy_panel_egg_seen')}
+
+
+def _egg_denial_lethal_conditions(mem, cur, card=EGG_CAPTURE_CARD):
+    """自軍卵あり×敵卵ありで、対象札が最大HP基準で一撃致死となる根拠。
+
+    卵落とし札の不在確認は呼び出し元 (``_egg_plan``) が行うため、ここでは
+    携行を見ない。敵を倒して召喚を封じるだけで、敵の卵は拾えない。
+    """
+    base = _egg_opening_lethal_base(mem, cur, card)
+    if base is None or not _own_egg_present(mem, cur):
+        return None
+    max_hp, estimate = base
+    return {'has_egg': True,
+            'own_egg': 'observed_positive', 'mode': 'no_dropper_lethal',
             'enemy_max_hp': max_hp, 'lethal': True,
             'damage_lower_bound': estimate['damage_lower_bound'],
             'enemy_panel_egg_seen': cur.get('enemy_panel_egg_seen')}
