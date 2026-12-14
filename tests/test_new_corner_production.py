@@ -623,11 +623,11 @@ def test_additional_produced_records_pass_the_runtime_contract(corner_id, view_n
     assert record["isSyntheticFixture"] is False
     topic = record["topic"]
     assert topic["topicId"] == f"{corner_id}-{first_theme}"
-    assert topic["url"] == f"https://example.org/{corner_id}/verified-material"
     assert topic["primarySources"] == [f"https://example.org/{corner_id}/verified-material"]
     assert topic["citationKeepUrl"] is True
     entry = validate_record(record, corner_id)
     assert entry["corner"] == corner_id and entry["totalFrames"] >= 3
+    assert entry["citationUrls"] == [f"https://example.org/{corner_id}/verified-material"]
 
     fixture_entry = validate_record(load_corner_fixture(corner_id), corner_id)
     assert fixture_entry["corner"] == corner_id
