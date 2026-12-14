@@ -275,6 +275,7 @@ def test_compact_policy_projects_a_parked_march_without_free_text():
         'chapter': 4, 'tick': 10000, 'active': None,
         'orders': {'4-B1': 'launched'},
         'sorties': {'4-B1': {'status': 'overdue', 'target': '四季王城(南西)',
+                             'general': 'ゼウス',
                              'tick': 7000, 'note': 'DO-NOT-PUBLISH'}},
         'boss_relaunch': {'4-B1': 2},
         'retries': {'4-B1': 1},
@@ -284,7 +285,7 @@ def test_compact_policy_projects_a_parked_march_without_free_text():
         'boss_defeated': None,
     })
     assert policy['sorties']['4-B1'] == {
-        'status': 'overdue', 'target': '四季王城(南西)',
+        'status': 'overdue', 'target': '四季王城(南西)', 'general': 'ゼウス',
         'age_ticks': 3000, 'relaunch': 2}
     assert policy['march'] == {
         'state': 'parked', 'overdue': ['4-B1'], 'exhausted': ['4-B1'],
@@ -303,10 +304,12 @@ def test_compact_policy_keeps_an_overdue_retry_distinct_from_a_parked_one():
     policy = module._compact_hanjuku_policy({
         'chapter': 4, 'tick': 5000, 'active': '4-B2',
         'orders': {'4-B1': 'launched', '4-B2': 'launched'},
-        'sorties': {'4-B1': {'status': 'overdue', 'target': '四季王城(北東)',
-                             'tick': 4500},
+        'sorties': {'4-B0': {'status': 'arrived', 'target': '四季王城(南西)',
+                             'general': 'アテナ', 'tick': 4000},
+                    '4-B1': {'status': 'overdue', 'target': '四季王城(北東)',
+                             'general': 'ゼウス', 'tick': 4500},
                     '4-B2': {'status': 'en_route', 'target': '四季王城(南東)',
-                             'tick': 4900}},
+                             'general': 'どうし', 'tick': 4900}},
         'boss_relaunch': {'4-B1': 1},
     })
     assert policy['march']['state'] == 'active'
@@ -314,6 +317,10 @@ def test_compact_policy_keeps_an_overdue_retry_distinct_from_a_parked_one():
     assert policy['march']['exhausted'] == []
     assert policy['march']['oldest_age_ticks'] == 500
     assert policy['sorties']['4-B2']['age_ticks'] == 100
+    # 誰が動いたか分かるよう将軍名を含み、行軍中は到着済みより前に並ぶ。
+    assert policy['sorties']['4-B2']['general'] == 'どうし'
+    assert policy['sorties']['4-B1']['general'] == 'ゼウス'
+    assert list(policy['sorties'])[:2] == ['4-B1', '4-B2']
     assert policy['boss_victories'] == {'count': 0, 'sites': []}
 
 
@@ -323,7 +330,7 @@ def test_compact_policy_treats_malformed_march_fields_as_unknown_not_zero():
         'chapter': 4, 'tick': 100, 'active': None,
         'orders': {'4-B1': 'launched'},
         'sorties': {'4-B1': {'status': 'overdue', 'target': 'x' * 500,
-                             'tick': 'yesterday'}},
+                             'general': 'PRIVATE', 'tick': 'yesterday'}},
         'boss_relaunch': {'4-B1': -1},
         'boss_victories': {'x': {'site': 'PRIVATE'}},
         'retries': {'4-B1': -1},
@@ -331,7 +338,8 @@ def test_compact_policy_treats_malformed_march_fields_as_unknown_not_zero():
         'boss_defeated': 'chapter_4',
     })
     assert policy['sorties']['4-B1'] == {
-        'status': 'overdue', 'target': None, 'age_ticks': None, 'relaunch': None}
+        'status': 'overdue', 'target': None, 'general': None,
+        'age_ticks': None, 'relaunch': None}
     assert policy['march']['state'] == 'overdue'
     assert policy['march']['oldest_age_ticks'] is None
     assert policy['boss_victories'] == {'count': 1, 'sites': []}

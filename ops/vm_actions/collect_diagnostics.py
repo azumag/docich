@@ -167,6 +167,7 @@ from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
 from docich.hanjuku.state.regions import plan as _plan_region, owned_value, peek_owned_value  # noqa: E402
+from docich.hanjuku_egg_reference import GENERAL_EGGS as _HANJUKU_GENERAL_EGGS  # noqa: E402
 from docich.naming import RUNTIME_ID_PATTERN  # noqa: E402
 
 import importlib.util as _importlib_util  # noqa: E402
@@ -16006,6 +16007,10 @@ def _compact_hanjuku_recall(mem):
 # file on the VM, so a test pins the two values together instead of importing
 # game code at runtime.
 HANJUKU_MARCH_RELAUNCH_LIMIT = 2
+HANJUKU_PROJECTABLE_GENERAL_NAMES = (
+    frozenset(_HANJUKU_GENERAL_EGGS)
+    | frozenset({'どうし', '騎馬A', '騎馬B', '騎馬C'})
+)
 # Fixed chapter-4 site names. A victory record's free-form site label must not
 # become a channel for arbitrary text; only these reviewed labels are emitted.
 HANJUKU_SEASON_SITES = frozenset({
@@ -16253,8 +16258,8 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
 
     The full tactical section is dropped when the diagnostics envelope is
     large, which hid chapter/active/orders exactly when a sortie had stopped.
-    Keep only fixed names, bounded counts and status tokens; no free text,
-    identities, frame hashes or decision reasons.
+    Keep only fixed names, bounded counts and status tokens; no arbitrary
+    free text, runtime identities, frame hashes or decision reasons.
     """
     if not isinstance(mem, dict):
         return None
@@ -16265,6 +16270,9 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
                 if isinstance(value, list) else None)
     def count(value, maximum=1_000_000):
         return value if type(value) is int and 0 <= value <= maximum else None
+    def general_name(value):
+        value = text(value, 32)
+        return value if value in HANJUKU_PROJECTABLE_GENERAL_NAMES else None
     orders = _plan_region(mem).get('orders') if isinstance(_plan_region(mem).get('orders'), dict) else {}
     world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
     garrison = mem.get('garrison') if isinstance(mem.get('garrison'), dict) else world.get('garrison', {})
@@ -16291,12 +16299,16 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
                and 0 <= tick - started <= 10_000_000 else None)
         return {'status': text(value.get('status'), 32),
                 'target': text(value.get('target'), 32),
+                'general': general_name(value.get('general')),
                 'age_ticks': age,
                 'relaunch': count(relaunches.get(step), 1000)}
     rows = [(text(step, 32) or '?', sortie_row(step, value))
             for step, value in sorties.items() if isinstance(value, dict)]
-    # Keep overdue marches in the bounded view even when many sorties exist.
-    rows.sort(key=lambda row: (row[1]['status'] != 'overdue', row[0]))
+    # Keep in-flight marches in the bounded view even when many sorties
+    # exist, so who is moving now (incl. the hero) stays visible.
+    rows.sort(key=lambda row: (row[1]['status'] not in
+                               ('overdue', 'en_route', 'launched_unconfirmed'),
+                               row[0]))
     overdue = [step for step, row in rows if row['status'] == 'overdue']
     exhausted = [step for step, row in rows
                  if row['status'] == 'overdue'
