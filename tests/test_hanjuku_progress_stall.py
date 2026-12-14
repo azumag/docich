@@ -288,6 +288,28 @@ def test_a_battle_at_an_owned_castle_is_defense_even_without_a_side(tmp_path):
     assert not audit.load_incidents(tmp_path)
 
 
+def test_a_battle_at_the_home_castle_is_defense_even_without_a_side(tmp_path):
+    mem = _mem(chapter=12, captured=())
+    assert _sample(tmp_path, mem, now=1000.0) is None
+    mem['battle'] = {'enemy': '敵将', 'ally': 'ヘルメス', 'castle': 'アルマムーン',
+                     'enemy_hp': 30, 'ally_hp': 40}
+    for step in range(1, 20):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert _state(tmp_path)['accum'] == 0.0
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_home_castle_battle_after_home_loss_is_forward_work(tmp_path):
+    mem = _mem(chapter=12, captured=())
+    mem['home_lost'] = True
+    assert _sample(tmp_path, mem, now=1000.0) is None
+    mem['battle'] = {'enemy': '敵将', 'ally': 'ヘルメス', 'castle': 'アルマムーン',
+                     'enemy_hp': 30, 'ally_hp': 40}
+    assert _sample(tmp_path, mem, now=1120.0) is None
+    assert _state(tmp_path)['accum'] == 120.0
+    assert not audit.load_incidents(tmp_path)
+
+
 def test_positive_attack_side_keeps_the_clock_running_at_an_owned_castle(tmp_path):
     # Positive attack evidence wins over possibly stale ownership: a retake or
     # chart attack is forward-work time even if the last roof read still says own.
