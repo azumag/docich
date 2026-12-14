@@ -145,3 +145,13 @@ def test_castle_jump_plateau_still_fails_at_the_base_move_limit(monkeypatch):
     assert failed, 'a stalled jump must still fail'
     assert failed[-1]['observed_metric']['moves'] == nav.Y_JUMP_MOVES
     assert not _decisions(mem, 'y_jump_confirm')
+
+
+def test_jump_without_prior_progress_evidence_does_not_gain_grace(monkeypatch):
+    # A hotloaded pre-v1975 jump has no best-residual ledger.  Its first
+    # observation is not proof of progress, so the ordinary cap still applies.
+    mem, frame_cls = _scripted_jump(monkeypatch, [20])
+    mem['y_jump']['moves'] = nav.Y_JUMP_MOVES
+    nav._y_jump_step(mem, frame_cls(0))
+    assert _decisions(mem, 'y_jump_failed')
+    assert not _decisions(mem, 'y_jump_confirm')

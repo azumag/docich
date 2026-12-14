@@ -1008,11 +1008,14 @@ def _y_jump_step(mem, frame):
     # best residual, the grace lapses, and the ordinary limit fails it.
     residual = abs(dx) + abs(dy)
     best_residual = jump.get('best_residual')
-    if not isinstance(best_residual, (int, float)) or residual < best_residual:
+    best_known = type(best_residual) in (int, float)
+    if not best_known or residual < best_residual:
         jump['best_residual'] = residual
         jump['moves_at_best'] = jump['moves']
     limit = BOSS_JUMP_MOVES if chart.is_boss_castle(jump.get('goal') or '') else Y_JUMP_MOVES
-    if jump['moves'] - int(jump.get('moves_at_best') or 0) <= Y_JUMP_PROGRESS_GRACE:
+    moves_at_best = jump.get('moves_at_best')
+    if (best_known and type(moves_at_best) in (int, float)
+            and jump['moves'] - moves_at_best <= Y_JUMP_PROGRESS_GRACE):
         limit += Y_JUMP_PROGRESS_GRACE
     if jump['moves'] >= limit and not (x_within(final_tol) and abs(dy) <= final_tol):
         # Never confirm far from the goal (g419 10:49: 50 px off after a misread).
