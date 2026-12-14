@@ -171,6 +171,45 @@ def _population_trend_text(history) -> str | None:
     return f"人口推移: {graph}（{sequence}、直近{len(values)}観測）"
 
 
+def _faction_metrics_text(metrics) -> str | None:
+    """One compact line summarizing the bounded faction power census."""
+
+    factions = metrics.get("factions") if isinstance(metrics, dict) else None
+    if not isinstance(factions, dict) or factions.get("factionsPresent") is not True:
+        return None
+    entries = factions.get("factions")
+    if not isinstance(entries, list) or not entries:
+        return None
+    valid = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            return None
+        name = entry.get("name")
+        population = entry.get("population")
+        active = entry.get("activeStructures")
+        building = entry.get("buildingStructures")
+        if (not isinstance(name, str) or not name
+                or type(population) is not int or isinstance(population, bool)
+                or type(active) is not int or isinstance(active, bool)
+                or type(building) is not int or isinstance(building, bool)):
+            return None
+        valid.append(entry)
+    ranked = sorted(valid, key=lambda entry: (-entry["population"], entry["id"], entry["name"]))
+    parts = []
+    for entry in ranked[:3]:
+        part = (
+            f"{_clip(entry['name'], 24)}={entry['population']}人"
+            f"/構{entry['activeStructures']}・建{entry['buildingStructures']}"
+        )
+        resources = entry.get("resources")
+        if isinstance(resources, dict) and type(resources.get("food")) is int:
+            part += f"・食{resources['food']}"
+        if type(entry.get("credits")) is int:
+            part += f"・資{entry['credits']}"
+        parts.append(part)
+    return "勢力: " + " / ".join(parts)
+
+
 def observer_record_payload(draft: dict, responses, *, narration_status="deterministic") -> dict:
     """Convert the observer draft into the generic bounded corner record."""
 
@@ -224,6 +263,9 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     trend_text = _population_trend_text(draft.get("metricsHistory"))
     if trend_text is not None:
         current_metrics.insert(3, trend_text)
+    faction_text = _faction_metrics_text(metrics)
+    if faction_text is not None:
+        current_metrics.append(faction_text)
     narration = draft.get("narration") if isinstance(draft.get("narration"), dict) else {}
     summary_source = narration.get("summary")
     if not isinstance(summary_source, str) or not summary_source.strip():

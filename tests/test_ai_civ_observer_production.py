@@ -278,6 +278,10 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
         for item in record["observation"]["currentMetrics"]
     )
     assert any(
+        item == "勢力: A=3人/構1・建0"
+        for item in record["observation"]["currentMetrics"]
+    )
+    assert any(
         "人口3→3" in item and "観測1件" in item
         for item in record["observation"]["longTermChronicle"]
     )

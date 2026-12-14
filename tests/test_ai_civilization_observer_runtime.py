@@ -765,6 +765,140 @@ def test_runtime_lineage_metrics_fail_closed_on_malformed_present_fields():
     }}))
 
 
+def test_runtime_faction_metrics_are_bounded_counts_from_the_snapshot():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    factions = mod.normalize_observation(data)["metrics"]["factions"]
+    assert factions == {
+        "factionsPresent": True,
+        "factions": [{
+            "id": "faction-a",
+            "name": "A",
+            "population": 3,
+            "activeStructures": 1,
+            "buildingStructures": 0,
+        }],
+    }
+
+
+def test_runtime_multi_faction_power_shift_is_a_topic_even_when_total_population_is_flat():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["factions"].append({"id": "faction-b", "name": "B"})
+    agent = next(agent for agent in data["snapshot"]["agents"] if agent["id"] == "agent-3")
+    agent["factionId"] = "faction-b"
+    current = mod.normalize_observation(data)
+    previous = {
+        "tick": 41,
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": 3,
+            "regionPopulation": {current["regionId"]: 3},
+            "factions": {
+                "factionsPresent": True,
+                "factions": [
+                    {
+                        "id": "faction-a",
+                        "name": "A",
+                        "population": 3,
+                        "activeStructures": 1,
+                        "buildingStructures": 0,
+                    },
+                    {
+                        "id": "faction-b",
+                        "name": "B",
+                        "population": 0,
+                        "activeStructures": 0,
+                        "buildingStructures": 0,
+                    },
+                ],
+            },
+        },
+    }
+
+    diff = mod.diff_observation(data, previous)
+    assert diff["populationDelta"] == 0
+    assert diff["births"] == diff["deaths"] == 0
+    assert diff["factionDeltas"] == (
+        {
+            "factionId": "faction-a",
+            "name": "A",
+            "populationBefore": 3,
+            "populationAfter": 2,
+            "populationDelta": -1,
+            "activeStructuresBefore": 1,
+            "activeStructuresAfter": 1,
+        },
+        {
+            "factionId": "faction-b",
+            "name": "B",
+            "populationBefore": 0,
+            "populationAfter": 1,
+            "populationDelta": 1,
+            "activeStructuresBefore": 0,
+            "activeStructuresAfter": 0,
+        },
+    )
+    assert mod.has_changes(diff) is True
+    topics = mod.select_topics(diff)
+    assert [topic["kind"] for topic in topics[:2]] == ["faction_decline", "faction_growth"]
+    assert topics[0]["title"] == "観測内の勢力Aの人口が3→2（-1）"
+    assert topics[1]["title"] == "観測内の勢力Bの人口が0→1（+1）"
+    assert "勢力Aの人口推移" in mod.next_focus(diff, topics)
+
+    one_sided = copy.deepcopy(load_fixture())
+    one_sided["snapshot"]["agents"].append({
+        "id": "agent-5",
+        "hp": 6,
+        "factionId": "faction-a",
+        "birthTick": 42,
+        "position": {"x": 2, "y": 2},
+    })
+    one_sided_diff = mod.diff_observation(one_sided, previous)
+    assert one_sided_diff["factionDeltas"]
+    assert not any(topic["kind"].startswith("faction_") for topic in mod.select_topics(one_sided_diff))
+
+
+def test_runtime_faction_metrics_fail_closed_on_inconsistent_state():
+    mod = runtime()
+
+    def broken(mutate):
+        data = copy.deepcopy(load_fixture())
+        mutate(data)
+        with pytest.raises(ValueError):
+            mod.normalize_observation(data)
+
+    broken(lambda data: data["snapshot"]["factions"][0].update({"resources": {"food": -1}}))
+    broken(lambda data: data["snapshot"]["factions"].append({"id": "faction-a", "name": "duplicate"}))
+    broken(lambda data: data["snapshot"]["agents"][0].update({"factionId": "missing-faction"}))
+    broken(lambda data: data["snapshot"]["structures"][0].update({"status": "unknown"}))
+
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": 3,
+            "regionPopulation": {current["regionId"]: 3},
+            "factions": {
+                "factionsPresent": True,
+                "factions": [{
+                    "id": "faction-a",
+                    "name": "A",
+                    "population": 2,
+                    "activeStructures": 1,
+                    "buildingStructures": 0,
+                }],
+            },
+        },
+    }
+    with pytest.raises(ValueError, match="faction population"):
+        mod.diff_observation(data, previous)
+
+
 def _next_fixture_observation(data, *, tick, add_agent_id):
     next_data = copy.deepcopy(data)
     next_data["health"]["tick"] = tick
