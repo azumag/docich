@@ -437,12 +437,25 @@ FIGURES3D_JS = r"""(() => {
     let radius = 0;
     for (const s of spheres) radius = Math.max(radius, Math.hypot(s[0] - center[0], s[1] - center[1], s[2] - center[2]) + s[3]);
     radius += 0.05;
+    // Rays are parallel, so a part can only be hit where its bounding circle
+    // covers the pixel. Every other part is left out of that pixel's march.
+    const circles = spheres.map((s, i) => {
+      const r = s[3] + parts[i].k + 0.09;
+      return [s[0] * cos + s[2] * sin, s[1] * CT - (-s[0] * sin + s[2] * cos) * ST, r * r];
+    });
+    const active = [];
     const dx = 0 * cos - (-CT) * sin, dy = -ST, dz = 0 * sin + (-CT) * cos;
     const data = image.data;
     for (let py = 0; py < H; py += 1) {
       const v = (OY - py - 0.5) / UNIT;
       for (let px = 0; px < W; px += 1) {
         const u = (px + 0.5 - OX) / UNIT;
+        active.length = 0;
+        for (let i = 0; i < parts.length; i += 1) {
+          const du = u - circles[i][0], dv = v - circles[i][1];
+          if (du * du + dv * dv <= circles[i][2]) active.push(parts[i]);
+        }
+        if (!active.length) continue;
         const wx = u, wy = v * CT + 6 * ST, wz = -v * ST + 6 * CT;
         const ox = wx * cos - wz * sin, oy = wy, oz = wx * sin + wz * cos;
         const lx = ox - center[0], ly = oy - center[1], lz = oz - center[2];
@@ -453,18 +466,18 @@ FIGURES3D_JS = r"""(() => {
         let t = -b - root, hit = false;
         const end = -b + root;
         for (let step = 0; step < 56 && t < end; step += 1) {
-          const d = scene(parts, ox + dx * t, oy + dy * t, oz + dz * t);
+          const d = scene(active, ox + dx * t, oy + dy * t, oz + dz * t);
           if (d < 0.006) { hit = true; break; }
           t += d * 0.9;
         }
         if (!hit) continue;
         const x = ox + dx * t, y = oy + dy * t, z = oz + dz * t, e = 0.008;
-        const a = scene(parts, x + e, y - e, z - e), bb = scene(parts, x - e, y - e, z + e);
-        const cc = scene(parts, x - e, y + e, z - e), dd = scene(parts, x + e, y + e, z + e);
+        const a = scene(active, x + e, y - e, z - e), bb = scene(active, x - e, y - e, z + e);
+        const cc = scene(active, x - e, y + e, z - e), dd = scene(active, x + e, y + e, z + e);
         let nx = a - bb - cc + dd, ny = -a - bb + cc + dd, nz = -a + bb - cc + dd;
         const nl = Math.hypot(nx, ny, nz) || 1;
         nx /= nl; ny /= nl; nz /= nl;
-        const m = material(parts, x, y, z);
+        const m = material(active, x, y, z);
         // Lights live in view space, so turn the normal back.
         const vx = nx * cos + nz * sin, vz = -nx * sin + nz * cos;
         const diff = Math.max(0, (vx * KEY[0] + ny * KEY[1] + vz * KEY[2] + 0.22) / 1.22);
@@ -472,7 +485,7 @@ FIGURES3D_JS = r"""(() => {
         const facing = Math.max(0, vx * VIEW[0] + ny * VIEW[1] + vz * VIEW[2]);
         const rim = Math.max(0, vx * RIM[0] + ny * RIM[1] + vz * RIM[2]) * Math.pow(1 - facing, 1.4) * 1.5;
         const spec = Math.pow(Math.max(0, vx * HALF[0] + ny * HALF[1] + vz * HALF[2]), 28) * m.gloss * 0.75;
-        const near = scene(parts, x + nx * 0.07, y + ny * 0.07, z + nz * 0.07);
+        const near = scene(active, x + nx * 0.07, y + ny * 0.07, z + nz * 0.07);
         const ao = Math.max(0.5, Math.min(1, 1 - (0.07 - near) * 6)) * Math.min(1, 0.72 + y * 0.6);
         const i = (py * W + px) * 4;
         for (let k = 0; k < 3; k += 1) {
