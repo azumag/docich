@@ -14,9 +14,11 @@ class StagedWorkflowTests(unittest.TestCase):
 
     def test_enum_projection_is_fail_closed(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn('grep -E', text)
+        self.assertIn('output_enums', text)
+        self.assertIn('stage_re.fullmatch', text)
+        self.assertIn('lines[:32]', text)
         self.assertIn('GITHUB_STEP_SUMMARY', text)
-        self.assertIn('reason=(none|sudo_denied|command_failed|not_present|skipped)', text)
+        self.assertIn('reason=(?:none|sudo_denied|command_failed|not_present|skipped)', text)
 
 
 VM_OPERATIONS = ROOT / ".github" / "workflows" / "vm-operations.yml"

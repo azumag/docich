@@ -122,7 +122,20 @@ jobs:
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           { printf 'APPLY=1\n'; cat control/ops/vm_actions/storage_reclaim_staged.sh; } |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" | tee "$RUNNER_TEMP/staged.out"
-          grep -E '^stage=(journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts) result=(ok|failed) reason=(none|sudo_denied|command_failed|not_present|skipped)$' "$RUNNER_TEMP/staged.out" >> "$GITHUB_STEP_SUMMARY" || true
+          python3 - "$RUNNER_TEMP/staged.out" >> "$GITHUB_STEP_SUMMARY" <<'PY2'
+          import json, pathlib, re, sys
+          stage_re = re.compile(r"stage=(?:journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts) result=(?:ok|failed) reason=(?:none|sudo_denied|command_failed|not_present|skipped)\Z")
+          try:
+              payload = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+          except (OSError, TypeError, ValueError):
+              raise SystemExit(0)
+          lines = payload.get("output_enums") or []
+          if not isinstance(lines, list):
+              raise SystemExit(0)
+          for line in lines[:32]:
+              if isinstance(line, str) and stage_re.fullmatch(line):
+                  print(line)
+          PY2
 
       - name: Record filesystem state after reclaim
         if: ${{ always() }}

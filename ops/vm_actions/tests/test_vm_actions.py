@@ -915,6 +915,32 @@ class GatewayTests(unittest.TestCase):
         self.assertTrue(logs)
         self.assertIn('SUPERSECRET',logs[-1].read_text())
 
+    def test_production_exec_returns_only_bounded_fixed_stage_enums(self):
+        sha=subprocess.check_output(['git','-C',self.doc,'rev-parse','HEAD'],text=True).strip()
+        valid=[
+            'stage=journal_vacuum result=ok reason=none',
+            'stage=apt_clean result=failed reason=sudo_denied',
+        ]
+        invalid=[
+            'stage=unknown result=ok reason=none',
+            'stage=journal_vacuum result=ok reason=none trailing',
+            'prefix stage=journal_vacuum result=ok reason=none',
+            'stage=journal_vacuum result=ok reason=none;cat /secret',
+            'SUPERSECRET',
+        ]
+        overflow=['stage=sys_tmp_test_artifacts result=ok reason=none']*40
+        lines=valid+invalid+overflow
+        payload=("printf '%s\\n' "+" ".join("'"+line+"'" for line in lines)).encode()
+        p=self.call(f'exec docich production {sha}',payload)
+        self.assertEqual(p.returncode,0,p.stderr.decode())
+        data=json.loads(p.stdout)
+        self.assertEqual(data['output'],'withheld')
+        self.assertEqual(len(data['output_enums']),32)
+        self.assertEqual(data['output_enums'][:2],valid)
+        self.assertTrue(all(line in valid or line==overflow[0] for line in data['output_enums']))
+        self.assertNotIn('SUPERSECRET',p.stdout.decode())
+        self.assertNotIn('cat /secret',p.stdout.decode())
+
     def test_configure_jev_uses_fixed_reviewed_script_and_withholds_key(self):
         soren=self.base/'soren'; soren.mkdir()
         script_dir=self.doc/'ops'/'vm_actions'; script_dir.mkdir(parents=True)
