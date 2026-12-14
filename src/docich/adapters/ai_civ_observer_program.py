@@ -234,31 +234,54 @@ def pending_path(state_dir) -> Path:
     return Path(state_dir) / PENDING_FILENAME
 
 
-def write_pending(state_dir, record: dict, *, persist: bool) -> Path:
+def valid_runtime_identity(value) -> bool:
+    return (isinstance(value, dict)
+            and set(value) == {"game", "runtime_id", "generation", "lease_id"}
+            and isinstance(value.get("game"), str) and bool(value.get("game"))
+            and isinstance(value.get("runtime_id"), str) and bool(value.get("runtime_id"))
+            and type(value.get("generation")) is int and value.get("generation") >= 1
+            and isinstance(value.get("lease_id"), str) and bool(value.get("lease_id")))
+
+
+def write_pending(state_dir, record: dict, *, persist: bool, runtime_identity: dict) -> Path:
+    if not valid_runtime_identity(runtime_identity):
+        raise ValueError("ai-civilization observer pending runtime identity is invalid")
     path = pending_path(state_dir)
     payload = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "pendingId": str(uuid.uuid4()),
         "persist": persist is True,
+        "runtime_identity": dict(runtime_identity),
         "record": record,
     }
     atomic_write_json(path, payload)
     return path
 
 
-def finalize_pending(state_dir) -> bool:
+def finalize_pending(state_dir, *, expected_identity: dict) -> bool:
+    if not valid_runtime_identity(expected_identity):
+        raise ValueError("ai-civilization observer expected runtime identity is invalid")
     path = pending_path(state_dir)
     try:
         pending = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError, UnicodeError):
         return False
-    if (not isinstance(pending, dict) or pending.get("schemaVersion") != 1
-            or not isinstance(pending.get("record"), dict)):
+    if (not isinstance(pending, dict) or pending.get("schemaVersion") != 2
+            or not isinstance(pending.get("record"), dict)
+            or pending.get("runtime_identity") != expected_identity):
         return False
     try:
         if pending.get("persist") is True:
             save_record(state_dir, pending["record"])
         path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def discard_pending(state_dir) -> bool:
+    try:
+        pending_path(state_dir).unlink(missing_ok=True)
     except OSError:
         return False
     return True
@@ -365,6 +388,12 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             self.g.state_dir,
             self._pending_observer_record,
             persist=self._pending_persist,
+            runtime_identity={
+                "game": self.spec.game,
+                "runtime_id": self.spec.runtime_id,
+                "generation": self.spec.generation,
+                "lease_id": self.spec.lease_id,
+            },
         )
         return payload
 

@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 import sys
+import time
 import uuid
 
 import pytest
@@ -27,7 +28,12 @@ from docich.adapters.base import AdapterError  # noqa: E402
 from docich.config import load_global  # noqa: E402
 from docich.corner_adapters import ResearchPaperCornerAdapter  # noqa: E402
 from docich.corner_catalog import Corner, CornerCatalogError, load_catalog  # noqa: E402
-from docich.game_switch import RuntimeSpec  # noqa: E402
+from docich.game_switch import (  # noqa: E402
+    GameSwitchCoordinator,
+    GameSwitchStore,
+    RuntimeSpec,
+    StepTimeouts,
+)
 from docich.naming import runtime_names  # noqa: E402
 from docich.new_corner_manager import NewCornerManager  # noqa: E402
 from docich.new_corner_view import PORTS, load_payload, port_for  # noqa: E402
@@ -135,6 +141,94 @@ def test_adapter_uses_shared_newcorner_lifecycle_and_config_gate(tmp_path):
         audio_enabled=False,
     )
     assert ResearchPaperCornerAdapter(g, missing_duration).eligible() is False
+
+
+class _FakeRuntimeAdapter:
+    agent_enabled = False
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.name = "program" if spec.game == VIEW_NAME else "cli"
+        self.requires_round_boundary = False
+        self.request_round_boundary = None
+        self.live = False
+
+    def preflight(self, deadline, cancel):
+        pass
+
+    def materialize_runtime(self, deadline, cancel):
+        self.live = True
+
+    def readiness(self, deadline, cancel):
+        pass
+
+    def alive(self, deadline, cancel):
+        return self.live
+
+    def cleanup_runtime(self, deadline, cancel):
+        self.live = False
+
+    def start_agent(self, deadline, cancel):
+        return None
+
+    def stop_agent(self, deadline, cancel):
+        pass
+
+
+class _FakeFactory:
+    def __init__(self):
+        self.adapters = {}
+
+    def __call__(self, spec):
+        if spec.runtime_id not in self.adapters:
+            self.adapters[spec.runtime_id] = _FakeRuntimeAdapter(spec)
+        return self.adapters[spec.runtime_id]
+
+
+def _fake_switch(state_dir):
+    store = GameSwitchStore(state_dir)
+    switch = GameSwitchCoordinator(
+        store,
+        _FakeFactory(),
+        default_timeout_s=4.0,
+        quiesce_verify_timeout_s=0.3,
+        poll_interval_s=0.01,
+        round_reacquire_timeout_s=0.3,
+        step_timeouts=StepTimeouts(
+            preflight_s=1.0,
+            round_boundary_s=3.0,
+            stop_agent_s=1.0,
+            start_s=1.0,
+            agent_start_s=1.0,
+            cleanup_s=1.0,
+            probe_s=0.3,
+        ),
+    )
+    assert switch.start("robots").status == "succeeded"
+    return store, switch
+
+
+def test_research_paper_run_uses_its_config_gate_without_shared_flag(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCICH_NEW_CORNER_ENABLED", raising=False)
+    g = _global(tmp_path)
+    _store, switch = _fake_switch(g.state_dir)
+    corner = Corner(CORNER_ID, "research_paper", VIEW_NAME, duration_minutes=1, audio_enabled=False)
+    adapter = ResearchPaperCornerAdapter(g, corner)
+    adapter.manager.coordinator = switch
+    now = [time.time()]
+    adapter.manager.clock = lambda: now[0]
+    adapter.manager.sleep = lambda seconds: now.__setitem__(0, now[0] + seconds)
+
+    assert adapter.eligible() is True
+    assert adapter.run({"request_id": str(uuid.uuid4())}) == "completed"
+
+    state = json.loads(adapter.state_path.read_text(encoding="utf-8"))
+    assert state["status"] == "completed"
+    assert state["end_reason"] == "duration"
+    assert state["game"] == VIEW_NAME
+    assert state["new_corner_runtime_identity"]["game"] == VIEW_NAME
+    canonical, _missing = adapter.manager.store.canonical.load()
+    assert canonical["active"]["game"] == "robots"
 
 
 def test_program_adapter_is_selected_before_generic_newcorner_adapter(tmp_path):

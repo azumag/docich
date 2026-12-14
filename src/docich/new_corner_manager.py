@@ -11,10 +11,11 @@ record before the switch committed) and never talks to Twitch.
 
 All rows share the single state file ``new_corner.json``; ``state["game"]``
 records which view owns it, so a second row can never start while the first
-still holds a non-terminal state. The production path (real material
+still holds a non-terminal state. By default the production path (real material
 collection + ``CORNER:*`` generation) stays behind
 ``DOCICH_NEW_CORNER_ENABLED`` — while that flag is off the manager reports
-ineligible and rotation behaviour is unchanged.
+ineligible and rotation behaviour is unchanged. A corner adapter with its own
+reviewed production gate may explicitly opt out of that shared flag check.
 """
 from __future__ import annotations
 
@@ -97,7 +98,7 @@ class NewCornerManager:
 
     def __init__(self, g, corner_id, *, duration_minutes=DEFAULT_DURATION_MINUTES,
                  audio_enabled=False, coordinator=None, clock=time.time,
-                 sleep=time.sleep, poll_s=1.0):
+                 sleep=time.sleep, poll_s=1.0, require_production_flag=True):
         self.corner_id = corner_id
         self.view_name = view_name_for(corner_id)
         if type(duration_minutes) is not int or not 1 <= duration_minutes <= MAX_DURATION_MINUTES:
@@ -107,9 +108,12 @@ class NewCornerManager:
             raise NewCornerError("new-corner audio_enabled must be a boolean")
         if type(poll_s) not in (int, float) or poll_s <= 0:
             raise NewCornerError("new-corner poll interval must be positive")
+        if type(require_production_flag) is not bool:
+            raise NewCornerError("new-corner production flag requirement must be a boolean")
         self.g = g
         self.duration_minutes = duration_minutes
         self.audio_enabled = audio_enabled
+        self.require_production_flag = require_production_flag
         self.clock, self.sleep, self.poll_s = clock, sleep, float(poll_s)
         self.path = Path(g.state_dir) / STATE_FILENAME
         self.state_path = self.path
@@ -135,7 +139,8 @@ class NewCornerManager:
         self.coordinator = coordinator
 
     def eligible(self):
-        return self.duration_minutes is not None and production_enabled(os.environ)
+        return (self.duration_minutes is not None
+                and (not self.require_production_flag or production_enabled(os.environ)))
 
     def _read_state(self):
         if not self.path.exists():
@@ -528,7 +533,7 @@ class NewCornerManager:
         else:
             if state.get("status") not in {"idle", "completed", "interrupted"}:
                 raise NewCornerError("another new-corner execution owns the state")
-            if not production_enabled(os.environ):
+            if self.require_production_flag and not production_enabled(os.environ):
                 raise NewCornerError("new-corner production path is disabled")
             state = self._new_state(request_id)
             if state is None:

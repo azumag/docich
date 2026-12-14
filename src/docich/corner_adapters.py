@@ -658,6 +658,7 @@ class ResearchPaperCornerAdapter:
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
             audio_enabled=self.audio_enabled,
+            require_production_flag=False,
         )
         self.state_path = self.manager.state_path
 
@@ -723,21 +724,65 @@ class AiCivObserverCornerAdapter:
     def observations(self):
         return iter(self.manager.observations())
 
-    def run(self, request):
-        result = self.manager.run_rotation(request["request_id"])
-        if result == "completed":
-            from .adapters.ai_civ_observer_program import finalize_pending
+    def _completed_broadcast_identity(self, request_id):
+        from .adapters.ai_civ_observer_program import valid_runtime_identity
+        from .new_corner_manager import RUNTIME_IDENTITY_KEY
 
-            finalize_pending(self.g.state_dir)
+        state = self.manager._read_state()
+        if (state.get("game") != self.manager.view_name
+                or state.get("rotation_request_id") != request_id
+                or state.get("status") != "completed"):
+            return None
+        identity = state.get(RUNTIME_IDENTITY_KEY)
+        if not valid_runtime_identity(identity):
+            raise CornerExecutionError("ai-civilization observer completed runtime identity is invalid")
+        return identity
+
+    def _discard_pending_or_raise(self):
+        from .adapters.ai_civ_observer_program import discard_pending
+
+        if not discard_pending(self.g.state_dir):
+            raise CornerExecutionError("ai-civilization observer pending record cannot be discarded")
+
+    def run(self, request):
+        from .adapters.ai_civ_observer_program import finalize_pending
+        from .new_corner_manager import NewCornerError
+
+        request_id = request["request_id"]
+        try:
+            result = self.manager.run_rotation(request_id)
+        except NewCornerError:
+            try:
+                state = self.manager._read_state()
+            except NewCornerError:
+                state = None
+            if (isinstance(state, dict)
+                    and state.get("game") == self.manager.view_name
+                    and state.get("rotation_request_id") == request_id
+                    and state.get("status") in {"failed", "interrupted"}):
+                self._discard_pending_or_raise()
+            raise
+        if result == "completed":
+            identity = self._completed_broadcast_identity(request_id)
+            if identity is None:
+                self._discard_pending_or_raise()
+            elif not finalize_pending(self.g.state_dir, expected_identity=identity):
+                raise CornerExecutionError("ai-civilization observer broadcast record was not finalized")
         return result
 
     def reconcile_failed_start(self, request_id, *, state_file=None):
         if state_file is not None and state_file != self.state_path.name:
             return False
-        return self.manager.reconcile_failed_start(request_id)
+        settled = self.manager.reconcile_failed_start(request_id)
+        if settled:
+            self._discard_pending_or_raise()
+        return settled
 
     def settle_released_failure(self, request_id):
-        return self.manager.settle_released_failure(request_id)
+        settled = self.manager.settle_released_failure(request_id)
+        if settled:
+            self._discard_pending_or_raise()
+        return settled
 
     def resources_released(self):
         return self.manager.resources_released()

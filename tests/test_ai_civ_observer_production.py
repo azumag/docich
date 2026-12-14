@@ -13,6 +13,7 @@ from docich.adapters.ai_civ_observer_program import (  # noqa: E402
     VIEW_NAME,
     finalize_pending,
     pending_path,
+    write_pending,
 )
 from docich.ai_civ_observer_narration import NarrationResult  # noqa: E402
 from docich.ai_civ_observer_client import (  # noqa: E402
@@ -22,7 +23,7 @@ from docich.ai_civ_observer_client import (  # noqa: E402
     validate_base_url,
 )
 from docich.config import load_global  # noqa: E402
-from docich.corner_adapters import AiCivObserverCornerAdapter  # noqa: E402
+from docich.corner_adapters import AiCivObserverCornerAdapter, CornerExecutionError  # noqa: E402
 from docich.corner_catalog import Corner, CornerCatalogError, load_catalog  # noqa: E402
 from docich.game_switch import RuntimeSpec  # noqa: E402
 from docich.naming import runtime_names  # noqa: E402
@@ -239,7 +240,8 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
 
     monkeypatch.setattr(program, "generate_narration", fake_narration)
     g = _global(tmp_path)
-    adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path, generation=7, runtime_id="g7-b2c3d4e5"))
+    spec = _spec(tmp_path, generation=7, runtime_id="g7-b2c3d4e5")
+    adapter = AiCivObserverProgramViewAdapter(g, spec)
     payload = adapter.write_session_payload()
 
     assert [call["url"].split("?")[0] for call in calls] == [
@@ -270,8 +272,20 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert loaded["citationUrls"]
     assert loaded["statusEntry"]["totalFrames"] == len(loaded["frames"])
     assert pending_path(g.state_dir).is_file()
+    identity = {
+        "game": spec.game,
+        "runtime_id": spec.runtime_id,
+        "generation": spec.generation,
+        "lease_id": spec.lease_id,
+    }
+    pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
+    assert pending["schemaVersion"] == 2
+    assert pending["runtime_identity"] == identity
+    wrong_identity = dict(identity, lease_id=str(uuid.uuid4()))
+    assert finalize_pending(g.state_dir, expected_identity=wrong_identity) is False
+    assert pending_path(g.state_dir).is_file()
 
-    assert finalize_pending(g.state_dir) is True
+    assert finalize_pending(g.state_dir, expected_identity=identity) is True
     stored = json.loads((Path(g.state_dir) / "ai_civ_observer_last.json").read_text(encoding="utf-8"))
     assert stored["regionId"] == "garden-1"
     assert stored["tick"] == _snapshot()["tick"]
@@ -339,3 +353,110 @@ def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, m
     with pytest.raises(Exception, match="disabled"):
         disabled_adapter.build_session_payload()
     assert not disabled_adapter.payload_path.exists()
+
+
+def _observer_corner_adapter(g):
+    return AiCivObserverCornerAdapter(
+        g,
+        Corner(CORNER_ID, "ai_civ_observer", VIEW_NAME, duration_minutes=5, audio_enabled=False),
+    )
+
+
+def _runtime_identity(*, generation=8, runtime_id="g8-c1d2e3f4"):
+    return {
+        "game": VIEW_NAME,
+        "runtime_id": runtime_id,
+        "generation": generation,
+        "lease_id": str(uuid.uuid4()),
+    }
+
+
+def _write_rotation_state(adapter, state):
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+    body = {
+        "schema_version": 1,
+        "game": VIEW_NAME,
+        "corner": CORNER_ID,
+        **state,
+    }
+    adapter.state_path.write_text(json.dumps(body), encoding="utf-8")
+
+
+def test_completed_broadcast_finalizes_only_the_matching_pending_identity(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    adapter = _observer_corner_adapter(g)
+    request_id = str(uuid.uuid4())
+    identity = _runtime_identity()
+    write_pending(g.state_dir, {"sentinel": True}, persist=True, runtime_identity=identity)
+
+    def completed_rotation(_request_id):
+        _write_rotation_state(adapter, {
+            "status": "completed",
+            "rotation_request_id": request_id,
+            "new_corner_runtime_identity": identity,
+        })
+        return "completed"
+
+    monkeypatch.setattr(adapter.manager, "run_rotation", completed_rotation)
+    assert adapter.run({"request_id": request_id}) == "completed"
+    assert json.loads((Path(g.state_dir) / "ai_civ_observer_last.json").read_text(encoding="utf-8")) == {"sentinel": True}
+    assert not pending_path(g.state_dir).exists()
+
+
+def test_interrupted_rotation_discards_pending_without_promoting_it(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    adapter = _observer_corner_adapter(g)
+    request_id = str(uuid.uuid4())
+    write_pending(g.state_dir, {"sentinel": True}, persist=True, runtime_identity=_runtime_identity())
+
+    def interrupted_rotation(_request_id):
+        _write_rotation_state(adapter, {
+            "status": "interrupted",
+            "rotation_request_id": request_id,
+            "end_reason": "operator-stopped-before-start",
+        })
+        return "completed"
+
+    monkeypatch.setattr(adapter.manager, "run_rotation", interrupted_rotation)
+    assert adapter.run({"request_id": request_id}) == "completed"
+    assert not (Path(g.state_dir) / "ai_civ_observer_last.json").exists()
+    assert not pending_path(g.state_dir).exists()
+
+
+def test_mismatched_completed_identity_is_not_promoted_or_swallowed(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    adapter = _observer_corner_adapter(g)
+    request_id = str(uuid.uuid4())
+    write_pending(g.state_dir, {"sentinel": True}, persist=True, runtime_identity=_runtime_identity())
+
+    def completed_other_runtime(_request_id):
+        _write_rotation_state(adapter, {
+            "status": "completed",
+            "rotation_request_id": request_id,
+            "new_corner_runtime_identity": _runtime_identity(runtime_id="g8-d4e5f6a7"),
+        })
+        return "completed"
+
+    monkeypatch.setattr(adapter.manager, "run_rotation", completed_other_runtime)
+    with pytest.raises(CornerExecutionError, match="not finalized"):
+        adapter.run({"request_id": request_id})
+    assert not (Path(g.state_dir) / "ai_civ_observer_last.json").exists()
+    assert pending_path(g.state_dir).exists()
+
+
+def test_failed_start_reconciliation_and_release_discard_pending(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    adapter = _observer_corner_adapter(g)
+    request_id = str(uuid.uuid4())
+    monkeypatch.setattr(adapter.manager, "reconcile_failed_start", lambda _request_id: True)
+    monkeypatch.setattr(adapter.manager, "settle_released_failure", lambda _request_id: True)
+
+    write_pending(g.state_dir, {"sentinel": True}, persist=True, runtime_identity=_runtime_identity())
+    assert adapter.reconcile_failed_start(request_id) is True
+    assert not pending_path(g.state_dir).exists()
+    assert not (Path(g.state_dir) / "ai_civ_observer_last.json").exists()
+
+    write_pending(g.state_dir, {"sentinel": True}, persist=True, runtime_identity=_runtime_identity())
+    assert adapter.settle_released_failure(request_id) is True
+    assert not pending_path(g.state_dir).exists()
+    assert not (Path(g.state_dir) / "ai_civ_observer_last.json").exists()
