@@ -197,6 +197,34 @@ def test_fort_status_menu_recovery_is_bounded():
     assert _recall_owner(mem)['stage'] == 'fort_status'
 
 
+def test_fort_status_stage_limit_does_not_preempt_menu_return_recovery():
+    """docich#6868: list frames counted as status observations reached 13
+    and the stage-limit abort fired on the very tick whose menu observation
+    would have completed the bounded re-selection recovery."""
+    state = fort_recall(stage='fort_status', general='ヴィーナス', task_recall=True,
+                        fort_status_observations=recall.FORT_STAGE_OBSERVATION_LIMIT)
+    mem = memory(recall=state)
+    frame = object()
+    assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, frame) == []
+    assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, frame) == []
+    assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, frame) == [p.pad('a')]
+    assert not decisions(mem, 'camp_recall_aborted')
+    recovery = decisions(mem, 'camp_fort_status_menu_return')[-1]
+    assert recovery['observed_metric']['returned_to'] == 'fort_list'
+    assert recovery['observed_metric']['recoveries'] == 1
+
+
+def test_fort_status_stage_limit_aborts_once_menu_return_budget_is_spent():
+    state = fort_recall(stage='fort_status', general='ヴィーナス', task_recall=True,
+                        fort_status_recoveries=recall.FORT_STATUS_RESELECT_MAX,
+                        fort_status_observations=recall.FORT_STAGE_OBSERVATION_LIMIT)
+    mem = memory(recall=state)
+    assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('b')]
+    assert decisions(mem, 'camp_recall_aborted')
+    assert not decisions(mem, 'camp_fort_status_menu_return')
+    assert 'recall' not in _flow(mem)
+
+
 @pytest.mark.parametrize('stage,observed,counter', [
     ('fort_menu', lambda: screen('g1097-fort-menu-over-dome.png'), 'fort_menu_observations'),
     ('fort_list', lambda: screen('g1097-probe-fort-list.png'), 'fort_list_observations'),
