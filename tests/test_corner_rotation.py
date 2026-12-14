@@ -77,7 +77,7 @@ def test_flat_live_catalog_and_financial_boundary():
                                      "trpg-corner", "communist-law-simulator", "chart-659",
                                      "geography-world", "international-politics", "english", "engineering", "physics",
                                      "architecture", "electronics", "information_engineering", "mega-infrastructure",
-                                     "world-history", "jiji-news"}
+                                     "world-history", "research-paper", "jiji-news"}
     assert all(c.live_eligible is False for c in catalog)
     # 2026-10-24 オーナー指示 (#2694) で自動抽選へ復帰。
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
@@ -117,7 +117,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1714: physics (newcorner, 同ゲート) → 21本。
     # #1710/#1711/#1712/#1713: architecture/electronics/info-eng/mega-infra → 25本。
     # #1719: world-history (newcorner, 同ゲート) → 26本。
-    assert len(catalog) == 26
+    # #1706: research-paper (manual-only) → 27本。
+    assert len(catalog) == 27
     # Issue #698: PR-4 activation (owner-approved) makes ぷよぷよクローン
     # manual-bookable with audio opt-in; auto-rotation still excludes it
     # until a later approved step drops manual_only.
@@ -369,6 +370,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         "information_engineering": "adapter-unavailable",
                         "mega-infrastructure": "adapter-unavailable",
                         "world-history": "adapter-unavailable",
+                        "research-paper": "manual-only",
                         # 速報アーカイブが無い検証環境では fail-closed で不適格。
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
@@ -393,6 +395,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         "information_engineering": "adapter-unavailable",
                         "mega-infrastructure": "adapter-unavailable",
                         "world-history": "adapter-unavailable",
+                        "research-paper": "manual-only",
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
 
