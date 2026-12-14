@@ -117,6 +117,31 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
 
+    def test_sys_tmp_test_artifacts_removes_idle_devin_overflow_children_only(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        root = p / 'devin-overflows-1001'
+        old = root / 'shell-old'
+        recent = root / 'abcdef12'
+        small = root / 'shell-small'
+        outside = p / 'shell-outside'
+        for path, age_days, size in ((old, 3, 70000), (recent, 0, 70000), (small, 3, 10), (outside, 3, 70000)):
+            path.mkdir(parents=True)
+            data = path / 'content.txt'
+            data.write_text('x' * size)
+            stamp = time.time() - age_days * 86400
+            os.utime(data, (stamp, stamp))
+            os.utime(path, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertFalse(old.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(recent.exists())
+        self.assertTrue(small.exists())
+        self.assertTrue(outside.exists())
+        self.assertTrue(root.exists())
+
     @unittest.skipUnless(os.path.isdir('/proc'), 'cwd reference test requires Linux')
     def test_sys_tmp_test_artifacts_deletes_only_unreferenced_candidates(self):
         tempdir = tempfile.TemporaryDirectory()
