@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v28";
+export const BRAIN_VERSION = "tsuitate-brain-v29";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -18,11 +18,11 @@ const PATH_RISK_WEIGHT = 0.25;
 // first unknown square may already block it. v15 lost a real game retrying
 // long promoted bishop rays (10 blocked fouls); this extra per-square penalty
 // beyond the first unknown keeps such rays below shorter safe moves.
-const DEEP_PATH_PENALTY = 0.6;
-// In the check-response pool a move to a square right next to the king is the
-// most likely block of a hidden checker. The 62-game A/B preferred it over
-// other responses (fouls 341→314, captures 1589→1611, foul-limit ends 17→14).
-const CLOSE_RESPONSE_DISTANCE = 1;
+const DEEP_PATH_PENALTY = 1.5;
+// In the check-response pool a move near the king is a more likely block of a
+// hidden checker than a distant probe. v29 widened that priority radius to two
+// squares after same-position replay A/Bs favored it over the v17 radius of one.
+const CLOSE_RESPONSE_DISTANCE = 2;
 const CLOSE_RESPONSE_PRIORITY = 2;
 // While checked, a visible king escape is tried before a blind block/capture.
 // The 2026-11-24 50-game replay A/B found that probing even highly exposed
@@ -34,10 +34,10 @@ const ESCAPE_EXPOSURE_LIMIT = 48;
 // capture evidence is strong but not proof that the piece is the checker. Distant
 // hypotheses carry no weight in v20: their large multiplicity was ordering noise,
 // while fresh evidence still has its own response tier outside this coverage score.
-const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 3;
+const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 10;
 const CHECK_HYPOTHESIS_RESPONSE_THRESHOLD = 0.3;
 const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 4;
-const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 50;
+const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 100;
 const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
 const FRESH_EVIDENCE_ESCAPE_WEIGHT = 5;
@@ -388,13 +388,37 @@ function hypContext(observation) {
     enemyForward: observation.color === "b" ? 1 : -1 };
 }
 
+// Visible stock accounting gives a sound upper bound on hidden opponent
+// material. Any surplus over our initial stock in visible own pieces plus hand
+// must have come from the opponent; because losses of our own pieces only hide
+// additional captures, the resulting bound is conservative. Ordering only.
+const INITIAL_ROLE_STOCK = { P: 9, L: 2, N: 2, S: 2, G: 2, B: 1, R: 1, K: 1 };
+function baseStockRole(role) {
+  return role.startsWith("+") ? role.slice(1) : role;
+}
+function opponentRoleUpperBounds(observation) {
+  const controlled = Object.fromEntries(Object.keys(INITIAL_ROLE_STOCK).map((role) => [role, 0]));
+  for (const piece of observation.pieces) controlled[baseStockRole(piece.role)] += 1;
+  for (const [role, count] of Object.entries(observation.hand)) controlled[baseStockRole(role)] += count;
+  const upper = {};
+  for (const [role, initial] of Object.entries(INITIAL_ROLE_STOCK)) {
+    const opponentOriginControlled = Math.max(0, controlled[role] - initial);
+    upper[role] = Math.max(0, initial - opponentOriginControlled);
+  }
+  upper.goldLike = upper.G + upper.P + upper.L + upper.N + upper.S;
+  return upper;
+}
+
 function hypPieces(observation, context) {
   if (observation.inCheck !== true || !context.king) return [];
   const hypotheses = [];
+  const roleUpper = opponentRoleUpperBounds(observation);
   for (let y = 1; y <= 9; y += 1) for (let x = 1; x <= 9; x += 1) {
     const origin = hsq(x, y);
     if (context.own.has(origin)) continue;
     for (const role of HYP_ROLES) {
+      const stockRole = role === "G" ? "goldLike" : baseStockRole(role);
+      if ((roleUpper[stockRole] ?? 0) <= 0) continue;
       const piece = { square: origin, role };
       if (hypAttacks(piece, context.king, context.occupied, context.enemyForward)) hypotheses.push(piece);
     }
