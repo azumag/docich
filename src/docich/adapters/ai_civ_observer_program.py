@@ -203,6 +203,23 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}",
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]
+    lineage = metrics.get("lineage") if isinstance(metrics.get("lineage"), dict) else {}
+    if lineage.get("demographicsPresent") is True:
+        current_metrics.append(
+            "系譜: "
+            f"記録{lineage.get('lineageRecords', 0)}体 / "
+            f"両親{lineage.get('parented', 0)}体 / "
+            f"最大世代深度{lineage.get('maxGeneration', 0)} / "
+            f"父母ペア{lineage.get('familyGroups', 0)}組 / "
+            f"妊娠{lineage.get('pregnancies', 0)}件"
+        )
+        stages = lineage.get("lifeStages") if isinstance(lineage.get("lifeStages"), dict) else {}
+        current_metrics.append(
+            "年齢構成: "
+            f"幼{stages.get('infant', 0)} / 若{stages.get('juvenile', 0)} / "
+            f"成{stages.get('adult', 0)} / 老{stages.get('elder', 0)}、"
+            f"最大兄弟グループ{lineage.get('largestSiblingGroup', 0)}体"
+        )
     trend_text = _population_trend_text(draft.get("metricsHistory"))
     if trend_text is not None:
         current_metrics.insert(3, trend_text)

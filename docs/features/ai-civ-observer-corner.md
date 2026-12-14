@@ -26,6 +26,11 @@ record の `production.narrationStatus` に結果を残す。
 その時点の保存済み観測に基づく直近7日分の総集編である。legacy record からは既存の tick / observedAt /
 population / topicSeeds だけを使って先頭 entry を導出する。窓内の新規/消失集計は、表示された最初の entry を基線とし、
 それより後の観測区間だけを対象にする（基線 entry 自身の差分は週窓の外へ遡り得るため）。
+同日追記6: 上流 `Agent` の optional demographic/lineage fields（`birthTick` / `lifeStage` / `reproductiveRole` /
+`parents` / `lineage` / `pregnancy` / `lastBirthTick`）から、個体名や親 ID を出さない bounded な集計だけを導出する。
+`metrics.lineage` には系譜 record 数、両親記録数、最大世代深度、父母ペア数、最大兄弟グループ、妊娠件数、
+固定4区分の年齢構成を保持し、主要指標へ2行表示する。 malformed な optional field は捨てず fail-closed とし、
+LLM narration へも同じ集計値だけを渡す（個体名・家族名を捏造させない）。
 未実装/残件: production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -102,7 +107,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `population.living`: **観測側で導出**。`agents.filter(a => a.hp > 0).length`。上流 precedent: `src/settlement-migration.ts:646` が同式を使用。
 - `births`: **観測側で導出**。前回観測との agent-id 集合差分で、今回に新規出現した agent id の数（migration による流入も含まれる window 増分）。上流に累積カウンタはないため「観測窓ごとの増分」であり、前回 stored 値との累積解釈はしない。
 - `deaths`: **観測側で導出**。前回観測の agent-id 集合に含まれ今回欠落、または `hp <= 0` になった agent の数（window 増分）。
-- `maxGeneration` / `pairCount` / `familyCount`: **上流に存在しない**（`Agent` に generation / pair / family フィールドはない）。MVP 対象外とし、将来派生規則（lineage depth / reproductiveRole / pregnancy などから定義）を追加する場合のみ導入する。
+- `metrics.lineage`: 上流 `Agent` の optional demographic/lineage fields から観測側で導出する。`lineage.generation` の最大値を `maxGeneration`、同一 `parents` pair を共有する living agent 群から `familyGroups` / `largestSiblingGroup`、living agent の `pregnancy` 件数、固定 enum の `lifeStage` 分布を集計する。個体名、親 ID、祖父母 ID、social memory は保存・表示しない。optional field が無い場合は未観測として扱い、存在する場合は型・bounded 上限・必須関係を検証して不正なら fail-closed とする。
 - `regionPopulation`: MVP では `{<observed regionId>: living}` の **単一 entry のみ**。複数 region 横断マップは上流 snapshot 1 回からは取得できない。将来 `/api/world/halo`（`occupants` / `occupantsByFaction`）を read-only bounded 対象に追加した上で、`OBSERVATION_MAX_REGIONS` と上限を再定義して拡張する。
 - `events`: **上流 `WorldState.events`（`WorldEvent[]`）を正規化**。上流の実フィールドは `id` / `tick` / `kind` / `message` / `agentId?` / `factionId?` / `position?` / `data?`。ローカル storage にも上流名をそのまま使う（`type`/`summary`/`actorId`/`location` という別名は使わない）。`recentEvents` は WorldState のフィールドではなく、`/api/agents/:id/perception` 応答のフィールドであるため MVP 入力には使わない（perception 全 agent fan-out は bounded 範囲外）。
 - `EventKind`（`src/protocol.ts:174-189`）に **birth/death 種別は存在しない**。出生・死亡トピックは agent 集合差分から導出する旨を明記する（kind による検出を実装しない）。
@@ -125,7 +130,17 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
     "populationLiving": 100,
     "births": 4,
     "deaths": 1,
-    "regionPopulation": {"garden-1": 100}
+    "regionPopulation": {"garden-1": 100},
+    "lineage": {
+      "demographicsPresent": true,
+      "lineageRecords": 12,
+      "parented": 12,
+      "maxGeneration": 2,
+      "familyGroups": 5,
+      "largestSiblingGroup": 3,
+      "pregnancies": 1,
+      "lifeStages": {"infant": 2, "juvenile": 4, "adult": 90, "elder": 4}
+    }
   },
   "metricsHistory": [
     {"tick": 122, "observedAt": "<ISO8601 JST>", "populationLiving": 96},
