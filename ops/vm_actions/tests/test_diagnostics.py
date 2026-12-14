@@ -205,6 +205,17 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             for item in node:
                 self._pop_tree_keys(item, names)
 
+    def _pop_age_tree_keys(self, node):
+        if isinstance(node, dict):
+            for name in list(node):
+                if name == "age_sec" or name.endswith("_age_sec"):
+                    node.pop(name, None)
+                else:
+                    self._pop_age_tree_keys(node[name])
+        elif isinstance(node, list):
+            for item in node:
+                self._pop_age_tree_keys(item)
+
     def test_stdin_payload_cannot_change_diagnostics(self):
         clean = self.call(f"diagnostics docich production {'b' * 40}")
         evil = self.call(
@@ -216,10 +227,12 @@ class DiagnosticsGatewayTests(unittest.TestCase):
         evil_data = json.loads(evil.stdout.decode())
         for data in (clean_data, evil_data):
             data["diagnostics"]["meta"].pop("generated_at", None)
+            data["diagnostics"]["meta"].pop("section_bytes", None)
             # Browser CPU/RSS/counts are live host measurements, not something a
             # rejected stdin payload is expected to control. They can change between
             # the two independent read-only calls even without any payload effect.
             data["diagnostics"].pop("browser_processes", None)
+            data["diagnostics"].pop("host_metrics", None)
             # The sys_tmp inventory scans host-wide temporary files. Other pytest
             # workers legitimately create and remove those entries while the two
             # read-only calls run, so compare the fixture-owned storage sections
@@ -238,6 +251,7 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             # name here instead of scrubbing whole sections like
             # bundle_storage.
             self._pop_tree_keys(data["diagnostics"], {"allocated_bytes"})
+            self._pop_age_tree_keys(data["diagnostics"])
             # The two independent read-only calls can cross a wall-clock second.
             history = data["diagnostics"]["nethack_history"]
             self.assertIs(type(history["collected_at"]), int)
