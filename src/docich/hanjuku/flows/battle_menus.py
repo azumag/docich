@@ -43,7 +43,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
-                               _stale_army_melee_hold, _summon_low_hp_safe_for_attack,
+                               _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
                                _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
@@ -1087,7 +1087,8 @@ def _hero_retreat_menu(screen, mem, cur):
     if ('きりふだ' in labels
             and _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True)):
         return _survival_menu(screen, mem, cur)
-    if (_egg_before_retreat(mem, cur, menu=True)
+    if (_single_digit_eggless_melee_finish(mem, cur) is None
+            and _egg_before_retreat(mem, cur, menu=True)
             and ('たまごをつかう' in labels or _white_egg_available(screen))):
         if (cur.get('card_flow') or {}).get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '本人の未試行の卵を優先し、切り札の使用告知は未確認として保持')
@@ -1269,20 +1270,30 @@ def _survival_menu(screen, mem, cur):
         _note_egg_resummon_blocked(mem, cur, resummon_block)
     if egg_ready and resummon_last_resort:
         _arm_egg_resummon_last_resort(mem, cur, resummon_block)
+    single_digit_finish = (_single_digit_eggless_melee_finish(mem, cur)
+                           if 'たまごをつかう' in labels else None)
     conserving = ('たまごをつかう' in labels and _hold_melee_egg(mem, cur, labels)
                   and ('きりふだ' not in labels or rescue.get('cards_exhausted')
                        or rescue['cards_checked'] >= 3))
-    if conserving:
+    if single_digit_finish is not None or conserving:
+        if single_digit_finish is not None:
+            conservation = single_digit_finish
+        else:
+            conservation = (_healthy_melee_margin_evidence(mem, cur)
+                            or _melee_continuation_evidence(mem, cur)
+                            or {'rule': 'healthy_melee_advantage'})
         # Keeping melee is not evidence that rescue resources are exhausted.
         # Recheck this permission on every subsequent ordinary panel so HP
         # loss/summons cannot retain it or trigger twelve repeated menu tours.
         rescue.update(conserving_melee=True, conserved_labels=sorted(labels), exhausted=False)
         _record(mem, 'battle_egg_conserve', **_battle_labels(cur),
                 observed_metric={'labels': sorted(labels), 'melee_balance': _melee_balance(cur),
-                                 'conservation': (_healthy_melee_margin_evidence(mem, cur)
-                                                  or _melee_continuation_evidence(mem, cur)
-                                                  or {'rule': 'healthy_melee_advantage'})},
-                reason='実HP・戦闘力と観測兵数または未読兵数の不利側境界で白兵優位のため卵を温存して戻る')
+                                 'conservation': conservation},
+                **({'rule': 'single_digit_eggless_melee_finish'}
+                   if single_digit_finish is not None else {}),
+                reason=('敵HPが一桁で敵卵なし・HP差が十分なため卵を温存して白兵へ戻る'
+                        if single_digit_finish is not None else
+                        '実HP・戦闘力と観測兵数または未読兵数の不利側境界で白兵優位のため卵を温存して戻る'))
         return [pad('b')]
     stale = _stale_army_melee_hold(mem, cur) if 'たまごをつかう' in labels else None
     if (stale is not None and type(rescue.get('stale_conserved', 0)) is int
