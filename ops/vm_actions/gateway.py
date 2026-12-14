@@ -472,6 +472,10 @@ AB_PROTECTED_GLOBS = ('strategy*.py', 'strategy*.sh', 'eloop*.sh', 'analyze_*.py
 # Files eloop_lib.sh sources into the game loop that carry no game judgement,
 # strategy or improvement logic.  An empty set would mean "everything sourced is
 # protected".  test_ab_protected_closure.py keeps this list exact.
+# The A/B experiment judges sorengame strategy arms only (owner decision,
+# 2026-12-15), so these eval-sourced broadcast files are also exempt from
+# the co-change hold in partial projection: co-committing one with a
+# protected path (e.g. core/config.sh) must not defer it behind the gate.
 AB_INDEPENDENT_EVAL_SOURCED = frozenset({
     'broadcast/radio_state.sh', 'broadcast/radio_engine.sh',
     'broadcast/comment_quality.sh', 'broadcast/radio_persona.sh',
@@ -1040,10 +1044,12 @@ def _plan_partial(cfg, repo, root, old_parent, new_parent, advanced, holds):
     if git(subrepo, 'rev-parse', 'HEAD') != new_sub:
         raise ValueError('projected submodule is not at new gitlink')
     held = sum(1 for rel in _projection_work_set(subrepo, old_sub, new_sub, advanced)
-               if rel in holds and not _is_ab_protected_path(rel))
+               if rel in holds and not _is_ab_protected_path(rel)
+               and rel not in AB_INDEPENDENT_EVAL_SOURCED)
     changes, _remaining, adopted = _plan_projection_partition(
         subrepo, destination, old_sub, new_sub, [], (ops_brief.DESTINATION,), advanced,
-        lambda rel: not _is_ab_protected_path(rel) and rel not in holds)
+        lambda rel: not _is_ab_protected_path(rel)
+        and (rel in AB_INDEPENDENT_EVAL_SOURCED or rel not in holds))
     base_meta = {rel: _expected_meta(subrepo, _tree_entry(subrepo, old_sub, rel))
                  for rel in [change['rel'] for change in changes] + list(adopted)}
     return changes, adopted, base_meta, held

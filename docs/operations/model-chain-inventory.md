@@ -109,7 +109,7 @@ laguna は 2026-09-05 に「本番から同期」として `config.sh` に入っ
 | `[retro_corner] improve_agents` | `retro_corner.py` `improve_once` | 手動のみ（終了時の自動起動は撤去済み。`retro-corner improve-once`） |
 | `[retro_corner] improve_direct_agents`（削除済み） | 見つからない | 2026-12-14 に `config/docich.soren-live.toml` から削除した。削除前の検索範囲（`src/`・`ops`・`scripts`・`.github`・`docs`・`tests`）では参照なし |
 | `[nethack_corner] daily_improvement_direct_agents` | `nethack_daily_improve.py` | 手動のみ（日次 timer は撤去済み。`docich nethack-daily-improve`） |
-| `[research_paper_corner] script_agents` | `research_paper_corner.py` `_run_discovery_primary_draft` → `research_paper_draft.generate_record` | 読み手あり。キーが無いか空なら `cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8`（現在の TOML 値と同じ）を使う。`direct_chain()` で検証する。`corner_adapters.py` の `ADAPTERS` と `[corner_rotation] corners` に登録が無く、自動起動の経路は見つからない |
+| `[research_paper_corner] script_agents` | `adapters/research_paper_program.py` `build_session_payload` → `research_paper_draft.generate_record` | 手動のみ。`research-paper` は manual-only catalog 登録済みで、preflight で discovery/primary/draft を実行する。`direct_chain()` で検証し、`DOCICH_ALLOW_REAL_AI=1` が無ければ fail-closed。manual 1-slot 受入後でないと自動抽選には入らない |
 | `[tsuitate_corner] review_agents` | `tsuitate_narration.py` | 自動。非空であること自体が課金実行の同意になる |
 | `[jiji_news_corner] script_agents` | `adapters/jiji_news_program.py` | 自動 |
 | `[mystery_corner] narration_agents`（空） | `mystery_narration.py` | 経路は生きているが、空なので機能オフ（opt-in） |
