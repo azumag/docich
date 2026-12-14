@@ -492,14 +492,17 @@ def test_the_hero_moves_to_the_hub_to_recruit_there():
     from docich.hanjuku.state.regions import world as _world
     mem = {'chapter': 11, 'month': '81-10', 'tick': 100,
            'captured': ['マランマ', 'ゴンダル', 'チリベット', 'タプロベイン', 'ジャンセニア', 'タタール'],
-           'lost': ['ネペンテ'], 'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
+           'lost': ['ネペンテ'],
+           'egg_types': {'g1': 'まねっこ'}, 'egg_uses': {'g1': 4}, 'house_eggs': {}}
     _world(mem)['garrison'] = {'アルマムーン': ['どうし', 'g1', 'g2'], 'タタール': ['h1'],
                                'マランマ': ['m1'], 'ゴンダル': ['k1'], 'チリベット': ['c1'],
                                'タプロベイン': ['t1'], 'ジャンセニア': ['j1']}
     orders = [o for o in interim_candidates(mem).values() if isinstance(o, dict)]
-    first = orders[0]
-    assert first.get('general') == 'どうし' and first.get('target') == 'タタール', first
-    assert first.get('purpose') == 'move' and first.get('hero_hub_move') is True
+    first, second = orders[:2]
+    # 主人公より先に、移動先への先行移動が1件以上並ぶ。
+    assert first.get('hero_escort_move') is True and first.get('target') == 'タタール', first
+    assert second.get('general') == 'どうし' and second.get('target') == 'タタール', second
+    assert second.get('purpose') == 'move' and second.get('hero_hub_move') is True
 
 
 def test_the_hero_hub_move_is_startable_but_a_hero_sortie_is_not():

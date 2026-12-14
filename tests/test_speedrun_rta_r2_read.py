@@ -631,3 +631,74 @@ def test_download_refuses_an_unsafe_output(tmp_path, kind, code):
         assert (out / 'keep-me').read_bytes() == b'mine'
     elif kind == 'file':
         assert out.read_bytes() == b'mine'
+
+
+# ---------------------------------------------------------------------------
+# download-history (PB / run-history snapshots)
+# ---------------------------------------------------------------------------
+
+HISTORY_KEY = 'hanjuku-speedrun/attempts.jsonl'
+RECORDS_SNAPSHOT_KEY = 'hanjuku-speedrun/records.json'
+
+
+def _history_objects():
+    return {
+        HISTORY_KEY: b'{"attempt_id": "a0001-x", "status": "finished"}\n',
+        RECORDS_SNAPSHOT_KEY: json.dumps({
+            'schema': 1, 'game': store.GAME, 'next_attempt_no': 2,
+            'pb': None, 'gold_segments': [None] * 12,
+            'gold_segments_ms': [None] * 12, 'sum_of_best_ms': None,
+            'updated_at_ms': 1}).encode('utf-8'),
+    }
+
+
+def test_download_history_fetches_snapshots_to_out_root(tmp_path):
+    client = _MemoryClient(_history_objects())
+    out = tmp_path / 'out'
+
+    files, total = archive.download_history(client, out)
+
+    assert files == 2
+    assert total == sum(len(v) for v in _history_objects().values())
+    assert (out / 'attempts.jsonl').read_bytes() == (
+        _history_objects()[HISTORY_KEY])
+    assert (out / 'records.json').exists()
+    assert sorted(p.name for p in out.iterdir()) == [
+        'attempts.jsonl', 'records.json']
+
+
+def test_download_history_records_snapshot_is_optional(tmp_path):
+    objects = _history_objects()
+    del objects[RECORDS_SNAPSHOT_KEY]
+    client = _MemoryClient(objects)
+    out = tmp_path / 'out'
+
+    files, _total = archive.download_history(client, out)
+
+    assert files == 1
+    assert (out / 'attempts.jsonl').exists()
+    assert not (out / 'records.json').exists()
+
+
+def test_download_history_requires_the_history_snapshot(tmp_path):
+    client = _MemoryClient({})
+    out = tmp_path / 'out'
+
+    with pytest.raises(archive.ArchiveError) as caught:
+        archive.download_history(client, out)
+
+    assert caught.value.code == 'not_found'
+    assert not out.exists() or list(out.iterdir()) == []
+
+
+def test_download_history_rejects_invalid_content(tmp_path):
+    objects = _history_objects()
+    objects[HISTORY_KEY] = b'not json\n'
+    client = _MemoryClient(objects)
+    out = tmp_path / 'out'
+
+    with pytest.raises(archive.ArchiveError) as caught:
+        archive.download_history(client, out)
+
+    assert caught.value.code == 'invalid_snapshot'
+    assert not out.exists() or list(out.iterdir()) == []

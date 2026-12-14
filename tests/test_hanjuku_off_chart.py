@@ -552,6 +552,8 @@ def test_moves_come_before_attacks_and_staff_an_empty_home_castle():
     candidates = policy.interim_candidates(mem)
     purposes = [c['purpose'] for c in candidates.values()]
     assert purposes[0] == 'retake' and purposes[1] == 'move'
+    # 空いている余剰は卵なしのタルタルだけ（卵持ちは全員予約済み）ため、
+    # 先行移動は確保できず主人公移動がそのまま来る。
     assert candidates['move_2'].get('hero_hub_move') is True
     assert set(purposes[3:]) == {'attack', 'retake'}
     move = candidates['move_3']

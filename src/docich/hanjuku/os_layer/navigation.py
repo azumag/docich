@@ -257,6 +257,7 @@ Y_JUMP_LIMIT = 6               # jumps per order and screen mode (reset when the
 Y_JUMP_TOTAL_LIMIT = 18        # jumps per order and mode for the whole run (never reset).
                                # 2 ran out mid-order and left roof walking (g421 15:25: SELECT loops)
 Y_JUMP_MOVES = 8               # D-pad steps inside one jump before confirming anyway
+Y_JUMP_PROGRESS_GRACE = 4      # extra moves allowed while the residual keeps falling
 # A moving-boss cell can sit farther from the jump origin than a castle, and
 # an orbit ambush point can be on the far side of the island. The Y cursor
 # moves about one view pixel per press, so a jump across the island needs tens
@@ -999,7 +1000,23 @@ def _y_jump_step(mem, frame):
         x_within(Y_JUMP_TOL) or (settled[0] and x_within(final_tol)),
         abs(dy) <= Y_JUMP_TOL or (settled[1] and abs(dy) <= final_tol),
     ]
+    # A jump still closing in must not be cut off at the move limit and
+    # reopened from scratch (each retry costs the open + re-approach ticks
+    # and owns the foreground meanwhile).  While the residual has fallen
+    # within the last Y_JUMP_PROGRESS_GRACE moves, extend the limit by that
+    # grace; an oscillating cursor (#4853 limit cycle) stops improving the
+    # best residual, the grace lapses, and the ordinary limit fails it.
+    residual = abs(dx) + abs(dy)
+    best_residual = jump.get('best_residual')
+    best_known = type(best_residual) in (int, float)
+    if not best_known or residual < best_residual:
+        jump['best_residual'] = residual
+        jump['moves_at_best'] = jump['moves']
     limit = BOSS_JUMP_MOVES if chart.is_boss_castle(jump.get('goal') or '') else Y_JUMP_MOVES
+    moves_at_best = jump.get('moves_at_best')
+    if (best_known and type(moves_at_best) in (int, float)
+            and jump['moves'] - moves_at_best <= Y_JUMP_PROGRESS_GRACE):
+        limit += Y_JUMP_PROGRESS_GRACE
     if jump['moves'] >= limit and not (x_within(final_tol) and abs(dy) <= final_tol):
         # Never confirm far from the goal (g419 10:49: 50 px off after a misread).
         mem.pop('y_jump', None)
@@ -1086,7 +1103,13 @@ def _jump_hold_frames(delta):
     """
     size = abs(delta)
     if size <= 12:
-        return max(1, min(20, round(size)))
+        # At the measured ~0.5 view px/frame the old frames=size rate halved
+        # the remaining distance every tick (12 -> 6 -> 3 -> confirm), which
+        # the owner sees as the G cursor fumbling short of the castle.  1.4x
+        # lands most of the remainder in one tick; a fast cursor overshoots
+        # once, the axis-gain halving above then converges it (damping
+        # tests pin both regimes).
+        return max(1, min(24, round(size * 1.4)))
     if size <= 32:
         return min(48, max(1, round(size * 1.6)))
     return min(56, max(1, round(size * 2)))
@@ -1100,7 +1123,7 @@ CH9_CAMP_CURSOR_PX = 24        # world px a Y view cursor may sit from the camp 
 
 ALIGN_RADIUS = 28              # screen px: a roof this close to the cursor after a Y jump
 ALIGN_TOL = 3                  # cursor-to-roof-target distance that selects the castle
-ALIGN_LIMIT = 2                # aligning steps before the jump is redone
+ALIGN_LIMIT = 3                # aligning steps before the jump is redone
 ALIGN_STALL = 2                # same-place corrections before the servo gives up
 ALIGN_OBSERVED_ROOFS = 8       # roofs kept in the alignment diagnosis, nearest first
 

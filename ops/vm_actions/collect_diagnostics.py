@@ -8923,6 +8923,10 @@ def _project_corner_state(data):
             "hanjuku-chart-v1972-fort-status-return-order",
             "hanjuku-chart-v1973-okunote-summon-stall",
             "hanjuku-chart-v1974-dying-egg-rescue",
+            "hanjuku-chart-v1975-single-digit-eggless-melee",
+            "hanjuku-chart-v1976-yjump-progress-grace",
+            "hanjuku-chart-v1977-yjump-near-zone",
+            "hanjuku-chart-v1978-align-progress-limit",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
@@ -14550,6 +14554,7 @@ _SPEEDRUN_ARCHIVE_CODES = frozenset({
     "invalid_attempt_id", "gzip_pending", "frames_tar_failed", "internal_error",
     "head_failed", "head_missing", "size_mismatch", "missing_attempt",
     "unsafe_directory", "local_changed", "put_failed", "not_ended", "invalid_attempt",
+    "invalid_snapshot",
     "unconfigured", "invalid_env", "unreadable_env", "insecure_permissions", "invalid_config",
     "invalid_credentials", "missing_host", "file_unreadable", "invalid_endpoint",
     "insecure_endpoint", "invalid_object_key", "invalid_bucket", "network",

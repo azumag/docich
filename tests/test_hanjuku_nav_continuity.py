@@ -57,8 +57,8 @@ def test_the_jump_hold_slows_down_near_the_goal():
     """
     from docich.hanjuku.os_layer.navigation import _jump_hold_frames
     assert _jump_hold_frames(2) < 2 * 2
-    assert _jump_hold_frames(8) == 8
-    assert _jump_hold_frames(12) == 12
+    assert _jump_hold_frames(8) == 11
+    assert _jump_hold_frames(12) == 17
     assert _jump_hold_frames(20) == 32
     assert _jump_hold_frames(32) == 48
     assert _jump_hold_frames(60) == 56

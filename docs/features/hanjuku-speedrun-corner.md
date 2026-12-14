@@ -220,6 +220,17 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 | `attempts.jsonl` | 試走1回1行の履歴（ID、結果、各区間、BOT版の一覧、チャート版） | 試走の終了時 |
 | `attempts/<attempt_id>/` | 試走ごとの manifest・区間要約・ログの一時置き場（§4） | 随時 |
 
+R2 が設定されている場合、各送信パス（および単一試走の明示送信）の最後に
+`records.json` と `attempts.jsonl` の最新スナップショットを
+`hanjuku-speedrun/records.json` / `hanjuku-speedrun/attempts.jsonl` へ上書き保存する
+（HEAD で検証してから成功とする。失敗しても送信済み試走の退避は取り消さない）。
+これにより PB・区間ベスト・全試走履歴が VM ローカル以外にも残り、
+`archive download-history` で手元のデータディレクトリへ戻して分析できる。
+`timer.json` は走行中の表示状態なのでスナップショット対象外
+（終了試走のスプリットは履歴行と `segments.json` に入る）。
+成績の伸びの分析は `src/docich/hanjuku_speedrun/rta/trend.py`
+（Markdown／CSV／HTML グラフ）で行う。手順の詳細は `docs/hanjuku-speedrun-r2.md`。
+
 `timer.json` の形（案）:
 
 ```json
@@ -370,8 +381,9 @@ VMで `rclone listremotes` を実行すれば、rclone の設定があるかを�
 - 送れなかったら、ファイルはVMに残す。次のコーナー開始時に、送れていない試走をもう一度送る。手で送る CLI も用意する。
   送れていない試走が spool の上限を超えたら、§4.2 の順で捨てる。
 - 置き場所: `<bucket>/hanjuku-speedrun/attempts/<attempt_no>-<attempt_id>/…`。PBの試走と、区間ベストを持っている試走は `<bucket>/hanjuku-speedrun/keep/` にもコピーする。
-- 保持: `attempts/` は直近20試走（R2のライフサイクル規則でも90日で消す）。`keep/` は消さない。
-  1試走（約1週間）で数百MB以内を目安にする。R2の無料枠（保存10GB/月）に収まる想定だが、料金は着手時に公式で確かめる。
+- 保持: `attempts/` も `keep/` も無期限保持。削除のライフサイクル規則は作らない
+  （2026-12-14 オーナー決定。期間で消すと古いランの詳細再分析ができなくなるため）。
+  1試走（約1週間）で数百MB以内を目安にする。容量はダッシュボードで見張る。
 
 ### 5.3 資格情報
 
@@ -722,8 +734,9 @@ PR 1 の範囲は実装済み。確認済みの内容と、元コーナー側に
     （bucket 名だけ）。
 - 手順書: `docs/hanjuku-speedrun-r2.md`（バケット・トークン・`r2.env`・ライフサイクル・
   料金・固定コードの意味）。
-- R2 側の保持はライフサイクル規則（`attempts/` を 90 日で削除）だけ。**「直近 20 試走」の
-  ような R2 側の件数整理は実装していない。** `keep/` は削除対象にしない。
+- R2 側は無期限保持（削除のライフサイクル規則を作らない。2026-12-14 オーナー決定）。
+  **「直近 20 試走」のような R2 側の件数整理は実装していないし行わない。**
+  `keep/` と直下スナップショット（`records.json` / `attempts.jsonl`）も削除対象にしない。
 - テスト: `tests/test_speedrun_rta_sigv4.py`（公式ベクタ・段階ごとの署名）、
   `tests/test_speedrun_rta_archive.py`（ダミー S3 サーバーが受け取ったリクエストの署名を
   独立に再計算して検証。PUT/HEAD/COPY、特殊文字キー、サイズ不一致・500・HEAD 失敗・

@@ -22,7 +22,9 @@
   ├─ HEAD でサイズを確認
   ├─ 一致したファイルだけローカルから削除
   ├─ manifest.json / attempts.jsonl に archived を記録
-  └─ PB・区間ベストの試走は keep/ にもコピー（best-effort）
+  ├─ PB・区間ベストの試走は keep/ にもコピー（best-effort）
+  └─ 最後に records.json / attempts.jsonl の最新スナップショットを
+     バケット直下へ上書き保存（HEAD 検証付き。手順 5.1 / 6 参照）
 ```
 
 ゲーム・配信・次のコーナーは送信を待たない。R2 が未設定なら何も送らず、試走とタイマーは普通に動く。
@@ -165,9 +167,21 @@ PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.archive \
 # 取得した試走のレポートを作る
 PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.report \
   --data-dir /path/to/fetched --attempt a0001-g1-abcdef
+
+# PB記録と全試走履歴のスナップショットだけを取得（バケット直下の2ファイル）
+PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.archive \
+  download-history --out /path/to/history
+
+# 取得した履歴から成績の伸び（PB推移・区間ベスト）を分析する
+PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.trend \
+  --data-dir /path/to/history --format md    # md / csv / html（グラフ付きHTML）
 ```
 
 出力の配置は `<out>/attempts/<attempt_id>/{manifest.json,segments.json,spool/}`。
+`download-history` の出力は `<out>/{records.json,attempts.jsonl}` で、
+`trend` や通常のデータディレクトリとしてそのまま読める。
+スナップショットは送信パスごとに最新状態へ上書きされるため、
+`attempts.jsonl` の取得には履歴が丸ごと入る（`records.json` が無いバケットでは履歴だけ取得する）。
 
 - 取得するのは `attempts/` の `manifest.json` と、その `archived_files` に載っている
   ファイルだけ。`keep/` は対象外。
@@ -183,23 +197,28 @@ PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.report \
 
 ## 6. ライフサイクル規則と保持
 
-R2 のバケット → **Settings** → **Object lifecycle rules** で次を作る。
+**削除のライフサイクル規則は作らない（無期限保持。2026-12-14 オーナー決定）。**
+過去の試走も含めて全試走のログ（spool・manifest・segments）を R2 に残し続ける。
+期間で消すと古いランの詳細再分析（区間要約・トレースからのレポート再生成）が
+できなくなるためである。
 
-1. `hanjuku-speedrun/attempts/` を **90 日**で削除する。
-   - プレフィックス: `hanjuku-speedrun/attempts/`
-   - アクション: Delete objects
-   - 日数: 90
-2. `keep/` は消さない。`keep/` を対象にする削除規則を作らない。
+- `hanjuku-speedrun/attempts/`、`keep/`、バケット直下の `records.json` /
+  `attempts.jsonl`（PB・履歴スナップショット）のいずれにも Delete objects 規則を付けない。
+- 容量はダッシュボードの使用量で見張る。1 試走は約 1 週間で数百 MB 以内が目安で、
+  無料枠を超えても超過料金は小さい（§7）。将来容量が問題になったら、その時点で
+  保持方針を見直す（規則は後から追加できる）。
 
-**R2 側の「直近 20 試走だけ残す」整理は実装していない。** R2 に残る `attempts/` の
-保持を決めるのは上のライフサイクル規則（90 日）だけである。`keep/` は PB・区間ベストの
-コピー置き場として無期限に残す（ライフサイクル規則の対象にしない）。VM 側の
-「直近 3 試走の manifest / segments だけ残す」整理は別物で、R2 の削除には影響しない。
+**R2 側の「直近 20 試走だけ残す」整理も実装していないし、行わない。**
+VM 側の「直近 3 試走の manifest / segments だけ残す」整理は別物で、R2 の保持には影響しない。
 
 VM に残るのは `records.json`、`attempts.jsonl`、直近 3 試走の `manifest.json` と
 `segments.json` だけ。送信済みの古い試走の manifest / segments はローカルから消える
 （R2 には残る）。spool の中身は送信・検証後に消える。ただし **まだ `archived` でない
 古い試走**は、再送に必要な manifest / segments / spool をこの整理では消さない。
+`records.json` と `attempts.jsonl` は各送信パスで R2 直下へスナップショットされるため、
+VM 側が失われても `download-history` で取り戻せる。スナップショット送信に失敗した
+パスは `partial_failure` として報告され（試走自体の退避は完了したまま）、
+次回パス（送信待ちが無くても）で再試行される。
 
 試走全体の合計上限は `DOCICH_SPEEDRUN_ATTEMPTS_MAX_BYTES`（既定 4 GiB）。
 超えた場合、**まだ送れていない古い試走**の spool から順に削除する。manifest と
@@ -215,8 +234,8 @@ Class A / Class B オペレーションに無料枠。最新の条件は必ず�
 
 - https://developers.cloudflare.com/r2/pricing/
 
-1 試走（約 1 週間）で数百 MB 以内を目安にする。`attempts/` を 90 日で消し、
-`keep/` だけを残す前提でも、無料枠を超えそうなら `status` とダッシュボードの使用量を見る。
+1 試走（約 1 週間）で数百 MB 以内を目安にする。無期限保持（§6）が前提でも、
+無料枠を超えそうなら `status` とダッシュボードの使用量を見る。
 
 ## 8. トラブルシュート（固定コード）
 
@@ -250,12 +269,13 @@ Class A / Class B オペレーションに無料枠。最新の条件は必ず�
 | コード | 意味 | 対処 |
 |---|---|---|
 | `invalid_attempt_name` | 引数が `<attempt_no>-<attempt_id>` の形でない | `list` の出力をそのまま渡す |
-| `not_found` | オブジェクトが無い（ライフサイクル規則で削除済みなど） | `list` で確認する |
+| `not_found` | オブジェクトが無い | `list` で確認する |
 | `http_403` など `http_<番号>` | R2 が要求を拒否した | トークンの権限・バケット名・時計を確認 |
 | `network` / `incomplete_body` / `invalid_content_length` | 通信が失敗・中断した | やり直す |
 | `invalid_listing` | 一覧の応答が想定の形でない | やり直す。続くならエンドポイントを確認 |
 | `list_truncated` | 試走が一覧の上限（10,000）を超え、新しいものが欠ける可能性 | R2 側の古い試走を整理する |
 | `invalid_remote_manifest` / `unsafe_key` | R2 上の manifest が想定外・危険なキーを含む | 取得しない。中身をダッシュボードで調べる |
+| `invalid_snapshot` | 取得した `records.json` / `attempts.jsonl` の中身が想定外 | ダッシュボードで中身を確認する。履歴は VM ローカルが残っていれば再送できる |
 | `size_mismatch` | manifest のサイズと実物が違う | 送信が再実行されていないか確認してやり直す |
 | `too_large` / `total_too_large` / `too_many_files` | 上限超え | 合計だけは `--max-bytes` で上げられる |
 | `output_not_empty` / `unsafe_output` | `--out` が空でない・シンボリックリンク | 新しいディレクトリを指定する |

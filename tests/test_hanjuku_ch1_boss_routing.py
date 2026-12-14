@@ -196,8 +196,13 @@ def test_post_conquest_boss_relay_then_boss_attack_has_priority_once_manned():
     manned_candidates = list(replan.interim_candidates(manned).values())
     assert manned_candidates
     first = manned_candidates[0]
-    assert first.get('hero_hub_move') is True
-    boss_wave = manned_candidates[1]
+    # 主人公移動は先行移動の後に並ぶ（先行は卵持ちのゼウスだけ。ポセイドンは卵なし）。
+    assert first.get('hero_escort_move') is True
+    hero_index = next(i for i, o in enumerate(manned_candidates)
+                      if o.get('hero_hub_move') is True)
+    assert all(i < hero_index for i, o in enumerate(manned_candidates)
+               if o.get('hero_escort_move') is True)
+    boss_wave = manned_candidates[hero_index + 1]
     assert (boss_wave.get('source'), boss_wave.get('target'), boss_wave.get('purpose')) == (
         'スペンソニア', BOSS, 'attack')
 

@@ -879,6 +879,40 @@ def _boss_companion_source_wait_expired(mem, order):
     return True
 
 
+def _hero_escort_pending(order, mem, *, status=None) -> bool:
+    """同一計画に未発進の ``hero_escort_move`` が残る主人公移動か。
+
+    主人公は移動先への先行2名より先に発進しない。先行注文が発進済み
+    （``launched``）・終了・失敗になれば解除され、主人公移動が恒久的に
+    止まることはない。
+    """
+    if (not isinstance(order, dict) or order.get('hero_hub_move') is not True
+            or order.get('purpose') != 'move'):
+        return False
+    target = order.get('target')
+    if not isinstance(target, str) or not target:
+        return False
+    plan = _plan_region(mem)
+    if status is None:
+        status = plan.get('orders') or {}
+    orders = [o for o in ((plan.get('chart_plan') or {}).get('orders') or ())
+              if isinstance(o, dict)]
+    interim = (mem.get('chart_adjust') or {}).get('interim_order')
+    if isinstance(interim, dict):
+        orders.append(interim)
+    for other in orders:
+        if other is order:
+            continue
+        if other.get('hero_escort_move') is not True or other.get('target') != target:
+            continue
+        step = other.get('step')
+        if step is not None and step == order.get('step'):
+            continue
+        if status.get(step) in (None, 'pending'):
+            return True
+    return False
+
+
 def _ready(order, mem) -> bool:
     # docich#4690: a source-list probe carries no named general, so every
     # later readiness check (the corridor road gate included) answers for a
@@ -890,6 +924,8 @@ def _ready(order, mem) -> bool:
             and order.get('general') == chart_adjust.PROBE_GENERAL):
         cells = chart.castles(mem.get('chapter') or 0)
         return _source(order, mem) in cells and order.get('target') in cells
+    if _hero_escort_pending(order, mem):
+        return False    # 先行2名の移動指示が計画に残る間は主人公を先に出さない
     boss_source_gate = ((mem.get('chapter') or 0) in routes.BOSS_BLOCKED_SOURCES
                         and chart.is_boss_castle(order.get('target')))
     if ((routes.legs_constrained(mem.get('chapter')) or boss_source_gate)
@@ -2770,6 +2806,8 @@ def order_start_blocker(order, mem, *, status=None, owned=None):
         owned = _owned(mem)
     if not (status.get(step) in (None, 'pending') or _boss_retry_due(order, mem)):
         return 'not_pending'
+    if _hero_escort_pending(order, mem, status=status):
+        return 'hero_escort_pending'
     purpose, target = order.get('purpose'), order.get('target')
     if (purpose != 'move' and not chart.is_boss_castle(target)
             and target in owned and order.get('roster_probe') is not True):
