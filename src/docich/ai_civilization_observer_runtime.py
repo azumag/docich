@@ -44,6 +44,8 @@ OBSERVER_TOPIC_COUNT = 3
 OBSERVER_METRICS_HISTORY_CAP = 24
 OBSERVER_MAP_MAX_WIDTH = 64
 OBSERVER_MAP_MAX_HEIGHT = 32
+OBSERVER_PREDICTION_SEED_CAP = OBSERVER_TOPIC_COUNT
+OBSERVER_PREDICTION_AGENT_CAP = 100
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -186,6 +188,57 @@ def validate_metrics_history(value) -> tuple:
     return entries
 
 
+def _prediction_text(value, *, maximum: int) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= maximum
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError("prediction seed text is invalid")
+    return value
+
+
+def validate_prediction_seeds(value) -> tuple:
+    """Bounded machine-readable watch items carried to the next observation."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_PREDICTION_SEED_CAP:
+        raise ObserverRuntimeError("prediction seeds exceed the bounded cap")
+    seeds = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise ObserverRuntimeError("prediction seeds must be objects")
+        kind = item.get("kind")
+        tick = _as_int(item.get("tick"))
+        if tick is None or tick < 0:
+            raise ObserverRuntimeError("prediction seed tick is invalid")
+        if kind in ("births", "deaths"):
+            if set(item) != {"kind", "tick", "agentIds"}:
+                raise ObserverRuntimeError("agent prediction seed fields are invalid")
+            ids = item.get("agentIds")
+            if (not isinstance(ids, list) or not 1 <= len(ids) <= OBSERVER_PREDICTION_AGENT_CAP
+                    or len(ids) != len(set(ids))
+                    or any(not isinstance(agent_id, str) or not 1 <= len(agent_id) <= 256 for agent_id in ids)):
+                raise ObserverRuntimeError("agent prediction seed ids are invalid")
+            seeds.append({"kind": kind, "tick": tick, "agentIds": list(ids)})
+        elif kind == "population":
+            if set(item) != {"kind", "tick", "populationLiving"}:
+                raise ObserverRuntimeError("population prediction seed fields are invalid")
+            population = _as_int(item.get("populationLiving"))
+            if population is None or not 0 <= population <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("population prediction seed is invalid")
+            seeds.append({"kind": kind, "tick": tick, "populationLiving": population})
+        elif kind == "event_followup":
+            if set(item) != {"kind", "tick", "eventKind"}:
+                raise ObserverRuntimeError("event prediction seed fields are invalid")
+            seeds.append({
+                "kind": kind,
+                "tick": tick,
+                "eventKind": _prediction_text(item.get("eventKind"), maximum=64),
+            })
+        else:
+            raise ObserverRuntimeError("prediction seed kind is invalid")
+    return tuple(seeds)
+
+
 def _seed_metrics_history(previous: dict) -> tuple:
     """Derive the first historical point from a legacy record without one."""
 
@@ -229,6 +282,21 @@ def validate_previous(previous: dict, region_id: str) -> None:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
         validate_metrics_history(previous["metricsHistory"])
+    if "predictionSeeds" in previous:
+        if previous["predictionSeeds"] is None:
+            raise ObserverRuntimeError("previous prediction seeds must be a bounded list")
+        prediction_seeds = validate_prediction_seeds(previous["predictionSeeds"])
+        previous_tick = _as_int(previous.get("tick"))
+        living_ids = set(ids)
+        for seed in prediction_seeds:
+            if seed["tick"] != previous_tick:
+                raise ObserverRuntimeError("prediction seeds must belong to the previous observation tick")
+            if seed["kind"] == "births" and not set(seed["agentIds"]) <= living_ids:
+                raise ObserverRuntimeError("birth prediction ids must be living in the previous record")
+            if seed["kind"] == "deaths" and set(seed["agentIds"]) & living_ids:
+                raise ObserverRuntimeError("death prediction ids must be absent from the previous living set")
+            if seed["kind"] == "population" and seed["populationLiving"] != len(ids):
+                raise ObserverRuntimeError("population prediction must match the previous living set")
 
 
 def validate_observation(data: dict) -> dict:
@@ -452,6 +520,89 @@ def render_world_map(snapshot: dict, topics=()) -> str:
     return MAP_LEGEND + "\n" + "\n".join("".join(row) for row in grid)
 
 
+def review_predictions(previous_seeds, current: dict) -> tuple:
+    """Resolve last observation's machine-readable watch items against current facts."""
+
+    reviews = []
+    living = set(current["livingAgentIds"])
+    for seed in validate_prediction_seeds(previous_seeds):
+        if seed["tick"] >= current["tick"]:
+            continue
+        kind = seed["kind"]
+        if kind in ("births", "deaths"):
+            ids = set(seed["agentIds"])
+            total = len(ids)
+            present = len(ids & living)
+            if kind == "births":
+                text = f"前回の新規{total}体のうち{present}体が現在も観測内。"
+            else:
+                absent = total - present
+                text = (
+                    f"前回消失{total}体のうち{present}体が再出現し、"
+                    f"{absent}体は未観測のまま（死亡/移出は区別不能）。"
+                )
+            reviews.append({"kind": kind, "text": text})
+        elif kind == "population":
+            before = seed["populationLiving"]
+            after = current["metrics"]["populationLiving"]
+            delta = after - before
+            reviews.append({
+                "kind": kind,
+                "text": f"人口は前回注目時の{before}体から{after}体（{delta:+d}）。",
+            })
+        elif kind == "event_followup":
+            event_kind = seed["eventKind"]
+            count = sum(
+                1
+                for event in current["events"]
+                if event.get("kind") == event_kind
+                and (_as_int(event.get("tick")) or 0) > seed["tick"]
+            )
+            reviews.append({
+                "kind": kind,
+                "text": f"{event_kind} の続報は観測イベント内で{count}件。",
+            })
+    return tuple(reviews)
+
+
+def prediction_seeds(diff: dict, topics=()) -> tuple:
+    """Create bounded machine-readable watch items for the next observation."""
+
+    if not diff["hasDiffBasis"] or not has_changes(diff):
+        return ()
+    seeds = []
+    if diff["births"] and len(diff["birthAgentIds"]) <= OBSERVER_PREDICTION_AGENT_CAP:
+        seeds.append({
+            "kind": "births",
+            "tick": diff["tick"],
+            "agentIds": list(diff["birthAgentIds"]),
+        })
+    if diff["deaths"] and len(diff["departedAgentIds"]) <= OBSERVER_PREDICTION_AGENT_CAP:
+        seeds.append({
+            "kind": "deaths",
+            "tick": diff["tick"],
+            "agentIds": list(diff["departedAgentIds"]),
+        })
+    if diff["populationDelta"]:
+        seeds.append({
+            "kind": "population",
+            "tick": diff["tick"],
+            "populationLiving": diff["populationLiving"],
+        })
+    shown = {topic["title"] for topic in topics}
+    seen_event_kinds = set()
+    for event in diff["unseenEvents"]:
+        if event["message"] in shown or event["kind"] in seen_event_kinds:
+            continue
+        seen_event_kinds.add(event["kind"])
+        seeds.append({
+            "kind": "event_followup",
+            "tick": diff["tick"],
+            "eventKind": event["kind"],
+        })
+    return validate_prediction_seeds(seeds[:OBSERVER_PREDICTION_SEED_CAP])
+
+
 def diff_observation(
     observation: dict,
     previous: dict | None = None,
@@ -481,17 +632,23 @@ def diff_observation(
     if basis:
         previous_living = set(previous["livingAgentIds"])
         current_living = set(current["livingAgentIds"])
-        births = len(current_living - previous_living)
-        deaths = len(previous_living - current_living)
+        birth_agent_ids = tuple(sorted(current_living - previous_living))
+        departed_agent_ids = tuple(sorted(previous_living - current_living))
+        births = len(birth_agent_ids)
+        deaths = len(departed_agent_ids)
         previous_tick = _as_int(previous.get("tick"))
         population_delta = current["metrics"]["populationLiving"] - _as_int(
             previous["metrics"].get("populationLiving")
         )
+        prediction_reviews = review_predictions(previous.get("predictionSeeds"), current)
     else:
+        birth_agent_ids = ()
+        departed_agent_ids = ()
         births = None
         deaths = None
         previous_tick = None
         population_delta = None
+        prediction_reviews = ()
 
     return {
         "tick": current["tick"],
@@ -501,6 +658,9 @@ def diff_observation(
         "populationDelta": population_delta,
         "births": births,
         "deaths": deaths,
+        "birthAgentIds": birth_agent_ids,
+        "departedAgentIds": departed_agent_ids,
+        "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
         "unseenEvents": unseen,
@@ -660,6 +820,7 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "births": diff["births"],
         "deaths": diff["deaths"],
         "metricsHistory": [dict(entry) for entry in diff.get("metricsHistory", ())],
+        "predictionReviews": [dict(review) for review in diff.get("predictionReviews", ())],
         "worldMap": render_world_map(observation["snapshot"], topics),
         "topics": [dict(topic) for topic in topics],
         "nextFocus": list(focus),
@@ -712,6 +873,7 @@ def build_record(
         "metricsHistory": history,
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
+        "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],
         "seenEventIds": list(update_seen_event_ids(seen_event_ids, topics)),
     }
 
@@ -786,6 +948,7 @@ def render_overlay(draft: dict) -> dict:
         "previousTick": draft["previousTick"],
         "populationDelta": draft["populationDelta"],
         "metricsHistory": [dict(entry) for entry in draft.get("metricsHistory", ())],
+        "predictionReviews": [dict(review) for review in draft.get("predictionReviews", ())],
         "worldMap": draft["worldMap"],
         "topics": [dict(topic) for topic in draft["topics"]],
         "nextFocus": list(draft["nextFocus"]),

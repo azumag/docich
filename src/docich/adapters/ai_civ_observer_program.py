@@ -219,6 +219,11 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     if not isinstance(focus_source, list) or not focus_source:
         focus_source = draft.get("nextFocus") or []
 
+    prediction_reviews = _list(
+        (review["text"] for review in draft.get("predictionReviews") or []),
+        fallback="前回の自動観測条件に対応する結果はまだない。",
+    )
+
     urls = []
     for response in responses:
         if response.url not in urls:
@@ -232,6 +237,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "summary": _clip(summary_source, 300),
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
         "worldMap": draft["worldMap"],
+        "predictionReview": prediction_reviews,
         "whatChanged": _list(what_changed_source, fallback="前回からの変化を計算できない。"),
         "topics": _topic_texts(draft.get("topics") or []),
         "whyItMatters": _clip(why_source, 800),

@@ -540,3 +540,76 @@ def test_runtime_world_map_rejects_uncovered_or_out_of_bounds_coordinates():
     data["snapshot"]["events"].append(dict(data["snapshot"]["events"][0]))
     with pytest.raises(ValueError):
         mod.render_world_map(data["snapshot"], [topic])
+
+
+def test_runtime_prediction_seeds_are_persisted_and_reviewed_on_next_observation():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    first_diff = mod.diff_observation(data, data["previous"])
+    first_topics = mod.select_topics(first_diff)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-14T01:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=first_diff,
+        topics=first_topics,
+    )
+    assert record["predictionSeeds"] == [
+        {"kind": "births", "tick": 42, "agentIds": ["agent-3", "agent-4"]},
+        {"kind": "deaths", "tick": 42, "agentIds": ["agent-0", "agent-2"]},
+        {"kind": "event_followup", "tick": 42, "eventKind": "resource_gathered"},
+    ]
+
+    next_data = copy.deepcopy(data)
+    next_data["health"]["tick"] = 50
+    next_data["snapshot"]["tick"] = 50
+    agents = [agent for agent in next_data["snapshot"]["agents"] if agent["id"] != "agent-4"]
+    agents.append({
+        "id": "agent-0",
+        "hp": 8,
+        "factionId": "faction-a",
+        "birthTick": 20,
+        "position": {"x": 1, "y": 1},
+    })
+    next_data["snapshot"]["agents"] = agents
+    followup = {
+        "id": "evt-3",
+        "tick": 45,
+        "kind": "resource_gathered",
+        "message": "別の採集が進んだ",
+        "agentId": "agent-3",
+        "position": {"x": 1, "y": 1},
+    }
+    events = list(next_data["events"]) + [followup]
+    next_data["events"] = events
+    next_data["snapshot"]["events"] = events
+
+    second_diff = mod.diff_observation(next_data, record)
+    reviews = second_diff["predictionReviews"]
+    assert [review["text"] for review in reviews] == [
+        "前回の新規2体のうち1体が現在も観測内。",
+        "前回消失2体のうち1体が再出現し、1体は未観測のまま（死亡/移出は区別不能）。",
+        "resource_gathered の続報は観測イベント内で1件。",
+    ]
+    draft = mod.build_diary_draft(
+        next_data, second_diff, mod.select_topics(second_diff), ()
+    )
+    assert draft["predictionReviews"] == list(reviews)
+    assert mod.render_overlay(draft)["predictionReviews"] == list(reviews)
+
+
+def test_runtime_prediction_seeds_fail_closed_on_invalid_previous_state():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    previous = copy.deepcopy(data["previous"])
+    previous["predictionSeeds"] = [{"kind": "births", "tick": 30, "agentIds": ["agent-3", "agent-3"]}]
+    with pytest.raises(ValueError):
+        mod.diff_observation(data, previous)
+
+    previous = copy.deepcopy(data["previous"])
+    previous["predictionSeeds"] = [{"kind": "births", "tick": 30, "agentIds": ["agent-3"]}]
+    with pytest.raises(ValueError):
+        mod.diff_observation(data, previous)
+
+    first_diff = mod.diff_observation(data, None)
+    assert mod.prediction_seeds(first_diff, mod.select_topics(first_diff)) == ()
