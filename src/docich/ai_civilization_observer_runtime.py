@@ -120,7 +120,7 @@ STRUCTURE_SYMBOLS = {
     "workshop": "W",
 }
 AGENT_SYMBOL = "A"
-MAP_LEGEND = "地図: ~=水 .=平地 T=森 ^=丘 A=生存agent C=キャンプ S=倉庫 M=市場 W=作業場"
+MAP_LEGEND = "地図: ~=水 .=平地 T=森 ^=丘 A=生存agent C=キャンプ S=倉庫 M=市場 W=作業場 1-3=topic"
 
 
 class ObserverRuntimeError(ValueError):
@@ -358,13 +358,14 @@ def _map_position(value, *, width: int, height: int, owner: str) -> tuple[int, i
     return x, y
 
 
-def render_world_map(snapshot: dict) -> str:
+def render_world_map(snapshot: dict, topics=()) -> str:
     """Render one bounded ASCII map from the authoritative snapshot.
 
     The map is deterministic evidence, not an LLM input fixture.  Terrain forms
-    the base layer, structures overwrite terrain, and living agents overwrite
-    both.  Invalid coordinates fail closed because a partial map would present
-    a misleading world state.
+    the base layer, structures overwrite terrain, living agents overwrite both,
+    and positional topic events are numbered in topic order.  Invalid
+    coordinates fail closed because a partial map would present a misleading
+    world state.
     """
 
     width = _as_int(snapshot.get("width"))
@@ -417,6 +418,36 @@ def render_world_map(snapshot: dict) -> str:
             agent.get("position"), width=width, height=height, owner="living snapshot agent"
         )
         grid[y][x] = AGENT_SYMBOL
+
+    if topics:
+        events = snapshot.get("events")
+        if not isinstance(events, list):
+            raise ObserverRuntimeError("snapshot events must be a list")
+        events_by_id = {}
+        for event in events:
+            if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
+                raise ObserverRuntimeError("snapshot event identity is invalid")
+            if event["id"] in events_by_id:
+                raise ObserverRuntimeError("snapshot event identities must be unique")
+            events_by_id[event["id"]] = event
+        markers = []
+        for index, topic in enumerate(topics[:OBSERVER_TOPIC_COUNT], start=1):
+            if not isinstance(topic, dict):
+                raise ObserverRuntimeError("map topic must be an object")
+            event_id = topic.get("eventId")
+            if event_id is None:
+                continue
+            event = events_by_id.get(event_id)
+            if event is None:
+                raise ObserverRuntimeError("map topic event is absent from the authoritative snapshot")
+            position = event.get("position")
+            if position is None:
+                continue
+            x, y = _map_position(position, width=width, height=height, owner="topic event")
+            markers.append((x, y, str(index)))
+        # Later topics are drawn first so the highest-priority topic wins overlaps.
+        for x, y, symbol in reversed(markers):
+            grid[y][x] = symbol
 
     return MAP_LEGEND + "\n" + "\n".join("".join(row) for row in grid)
 
@@ -629,7 +660,7 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "births": diff["births"],
         "deaths": diff["deaths"],
         "metricsHistory": [dict(entry) for entry in diff.get("metricsHistory", ())],
-        "worldMap": render_world_map(observation["snapshot"]),
+        "worldMap": render_world_map(observation["snapshot"], topics),
         "topics": [dict(topic) for topic in topics],
         "nextFocus": list(focus),
         "lines": lines,
