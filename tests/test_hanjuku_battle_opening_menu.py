@@ -78,11 +78,13 @@ def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
 def test_opening_menu_b_is_not_repressed_while_the_box_may_be_sliding_in():
     # docich#6648/g1635 グレイ vs ゼウス: the full HP panel stayed
     # visible while the command box was sliding in. Two early retry B presses
-    # went out before the first readable menu while HP fell 31->9.
+    # went out before the first readable menu. v1980 intentionally resumes
+    # melee once cumulative damage since the open press reaches 8, so this
+    # no-double-B regression keeps the chip damage below that latch.
     mem = memory(hp=24, enemy_hp=49, egg_uses=4)
     screen = battle(mem)
     assert p.battle_step(screen, mem) == [p.pad('b')]
-    for hp in (24, 20, 16, 12):
+    for hp in (24, 22, 20, 18):
         screen.battle.ally_hp = hp
         assert p.battle_step(screen, mem) == [{'type': 'wait', 'ms': 50}]
     assert mem['battle']['command_open_pending']['owner'] == 'survival'

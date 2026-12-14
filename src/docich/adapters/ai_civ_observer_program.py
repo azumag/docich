@@ -30,6 +30,7 @@ from ..ai_civ_observer_narration import (
 from ..ai_civilization_observer_runtime import (
     CORNER_ID,
     OBSERVATION_MAX_BYTES,
+    OBSERVER_METRICS_HISTORY_CAP,
     build_diary_draft,
     build_record,
     diff_observation,
@@ -132,6 +133,42 @@ def _why_it_matters(topics) -> str:
     return "変化が少ない観測窓も、文明が安定しているか停滞しているかを判断する材料になります。"
 
 
+_SPARKLINE_BLOCKS = "▁▂▃▄▅▆▇█"
+
+
+def _population_trend_text(history) -> str | None:
+    """Render the bounded stored population history as a compact text graph."""
+
+    if not isinstance(history, list) or len(history) < 2 or len(history) > OBSERVER_METRICS_HISTORY_CAP:
+        return None
+    points = []
+    for entry in history:
+        if not isinstance(entry, dict):
+            return None
+        tick = entry.get("tick")
+        population = entry.get("populationLiving")
+        if (type(tick) is not int or isinstance(tick, bool) or tick < 0
+                or type(population) is not int or isinstance(population, bool) or population < 0):
+            return None
+        points.append((tick, population))
+    ticks = [tick for tick, _ in points]
+    if ticks != sorted(set(ticks)):
+        return None
+
+    shown = points[-12:]
+    values = [population for _, population in shown]
+    low, high = min(values), max(values)
+    if high == low:
+        graph = _SPARKLINE_BLOCKS[0] * len(values)
+    else:
+        graph = "".join(
+            _SPARKLINE_BLOCKS[round((population - low) * 7 / (high - low))]
+            for population in values
+        )
+    sequence = "→".join(str(population) for population in values)
+    return f"人口推移: {graph}（{sequence}、直近{len(values)}観測）"
+
+
 def observer_record_payload(draft: dict, responses, *, narration_status="deterministic") -> dict:
     """Convert the observer draft into the generic bounded corner record."""
 
@@ -165,6 +202,9 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}",
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]
+    trend_text = _population_trend_text(draft.get("metricsHistory"))
+    if trend_text is not None:
+        current_metrics.insert(3, trend_text)
     narration = draft.get("narration") if isinstance(draft.get("narration"), dict) else {}
     summary_source = narration.get("summary")
     if not isinstance(summary_source, str) or not summary_source.strip():
@@ -375,6 +415,23 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             # Attach the health fields needed by the broadcast transform without
             # changing the persisted observer record contract.
             draft["health"] = dict(observation["health"])
+            # Upstream timestamps are milliseconds since epoch, not ISO text. The
+            # persisted schema requires a readable bounded observation time, so use
+            # the adapter clock only here; the simulation tick remains authoritative.
+            from datetime import datetime, timezone, timedelta
+
+            observed_at = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+            observer_record = build_record(
+                observation,
+                observed_at=observed_at,
+                source_base_url=str(config["base_url"]),
+                diff=diff,
+                topics=topics,
+                seen_event_ids=seen_event_ids,
+            )
+            # The narration and overlay must see the same bounded trend that is
+            # about to be persisted, including the current observation point.
+            draft["metricsHistory"] = [dict(entry) for entry in observer_record["metricsHistory"]]
             narration_status = "deterministic-disabled"
             agents = str(config.get("narration_agents") or "").strip()
             if agents:
@@ -391,20 +448,6 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
                     raise AdapterError("ai-civilization observer narration input is invalid")
                 else:
                     narration_status = f"deterministic-{narration.status}"
-            # Upstream timestamps are milliseconds since epoch, not ISO text. The
-            # persisted schema requires a readable bounded observation time, so use
-            # the adapter clock only here; the simulation tick remains authoritative.
-            from datetime import datetime, timezone, timedelta
-
-            observed_at = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
-            observer_record = build_record(
-                observation,
-                observed_at=observed_at,
-                source_base_url=str(config["base_url"]),
-                diff=diff,
-                topics=topics,
-                seen_event_ids=seen_event_ids,
-            )
             record = observer_record_payload(
                 draft,
                 fetched.responses,

@@ -334,12 +334,15 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path))
     payload = adapter.write_session_payload()
     assert payload["record"]["production"]["narrationStatus"] == "deterministic-generation_failed"
+    metrics = payload["record"]["observation"]["currentMetrics"]
+    assert any("人口推移:" in item for item in metrics)
     topics = payload["record"]["observation"]["topics"]
     assert any("食料不足" in topic for topic in topics)
     assert any("3世代目" in topic for topic in topics)
     pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
     assert pending["persist"] is True
     assert set(pending["record"]["seenEventIds"]) == {"evt-1", "evt-2"}
+    assert [entry["tick"] for entry in pending["record"]["metricsHistory"]] == [30, 42]
 
 
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
