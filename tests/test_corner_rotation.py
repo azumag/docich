@@ -75,7 +75,7 @@ def test_flat_live_catalog_and_financial_boundary():
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
                                      "trpg-corner", "communist-law-simulator", "chart-659",
-                                     "geography-world", "international-politics", "english", "engineering", "jiji-news"}
+                                     "geography-world", "international-politics", "english", "engineering", "physics", "jiji-news"}
     assert all(c.live_eligible is False for c in catalog)
     # 2026-10-24 オーナー指示 (#2694) で自動抽選へ復帰。
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
@@ -112,7 +112,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1717: english (newcorner, 同ゲート) → 22本。
     # text-game 親枠化で CLI 5枠が1枠になり 18本。時事ニュース追加で19本。
     # #1707: engineering (newcorner, 同ゲート) → 20本。
-    assert len(catalog) == 20
+    # #1714: physics (newcorner, 同ゲート) → 21本。
+    assert len(catalog) == 21
     # Issue #698: PR-4 activation (owner-approved) makes ぷよぷよクローン
     # manual-bookable with audio opt-in; auto-rotation still excludes it
     # until a later approved step drops manual_only.
@@ -146,7 +147,7 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     assert {c.id for c in catalog} >= {
         "text-game",
         "hanjuku-hero", "nethack", "paper", "meriken", "tsuitate", "yosou-oh",
-        "doushi-card", "english", "engineering",
+        "doushi-card", "english", "engineering", "physics",
     }
 
 
@@ -356,6 +357,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         "international-politics": "adapter-unavailable",
                         "english": "adapter-unavailable",
                         "engineering": "adapter-unavailable",
+                        "physics": "adapter-unavailable",
                         # 速報アーカイブが無い検証環境では fail-closed で不適格。
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
@@ -374,6 +376,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         "international-politics": "adapter-unavailable",
                         "english": "adapter-unavailable",
                         "engineering": "adapter-unavailable",
+                        "physics": "adapter-unavailable",
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
 
