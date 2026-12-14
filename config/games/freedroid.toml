@@ -1,0 +1,43 @@
+[game]
+name = "freedroid"
+title = "Freedroid"
+adapter = "native"
+
+# Freedroid Classic (Ubuntu 24.04 universe: freedroid / freedroid-data, GPL-2+)。
+# SDL 1.2 + X11 で動作する軽量 Paradroid クローン。
+# 再利用可能な native (SDL/X11) アダプタ経由で Xvfb (:98) または
+# presentation.py の contain 投影上で起動し、音声は PULSE_SINK=docich_sink へ分離する。
+# リアルタイム操作の AI brain / 改善ループは未接続のため既定は agent 無効。
+[lifecycle]
+require_round_boundary = false
+
+[native]
+# -w (--window): フルスクリーンではなくウィンドウモードで起動し、
+# Xvfb / presentation.py の contain 投影と安定共存させる。
+command = ["freedroid", "-w"]
+window_pattern = "Freedroid"
+audio_enabled = true
+sdl_software_render = false
+projection_sdl_software_render = true
+
+[native.env]
+SDL_VIDEODRIVER = "x11"
+
+[native.readiness_probe]
+type = "window"
+window_pattern = "Freedroid"
+
+[agent]
+# リアルタイム制御は低遅延 bot + 改善ループで別途接続する方針 (issue #15)。
+enabled = false
+brain = "command"
+command = ""
+interval_ms = 250
+
+# Twitch 配信カテゴリー・タイトル連動 (soviet_now update_stream_game.sh が読む)。
+# IGDB の Freedroid / Paradroid 項目は本番環境で --resolve / --verify 未照合のため、
+# 既照合の汎用フォールバック (Software and Game Development) を設定。
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[Freedroid]"

@@ -536,6 +536,8 @@ PHYSICS_SPEC = CornerRuntimeSpec(
         "requirementsAndConstraints",
         "figureAndFormulaHandling",
         "formulaEntries",
+        "labelsPolicy",
+        "segmentLabels",
         "limitations",
         "uncertainty",
         "figureOrDiagram",

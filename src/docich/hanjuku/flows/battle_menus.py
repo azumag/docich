@@ -1599,20 +1599,37 @@ def _monster_enemy_soldiers(screen, mem, enemy):
     Enemy monsters have no soldier line. For enemy generals, prefer the
     enemy-only measurement on this frame and persist it on the battle; while a
     later frame is unreadable, keep the last measured count rather than
-    treating the missing read as a change.
+    treating the missing read as a change. The battle also records whether
+    the returned count was measured on this frame (``'frame'``) or is a held
+    value (``'cached'``) so decision evidence can tell the two apart (v1966);
+    the held value itself is still returned unchanged.
     """
     if enemy is None or enemy.name in reference.MONSTER_SKILLS:
+        # 敵召喚獣ターンでは将軍側の刻印を残さない（残存スタンプの誤記録防止）。
+        battle = mem.get('battle') if isinstance(mem, dict) else None
+        if isinstance(battle, dict):
+            battle.pop('enemy_soldiers_source', None)
+            battle.pop('enemy_soldiers_field', None)
         return None
     measured = None
     field = getattr(screen, 'field_soldiers', None)
     if isinstance(field, (tuple, list)) and len(field) >= 2 and type(field[1]) is int:
         measured = field[1]
     cur = mem.get('battle')
+    if isinstance(cur, dict):
+        # 生の計測タプルも残す。'frame' は「今フレームで読めた」ことだけを
+        # 意味し、正しく読めたことまでは保証しないため（v1966、Opus R-B）。
+        cur['enemy_soldiers_field'] = (list(field)
+                                      if isinstance(field, (tuple, list)) else None)
     if type(measured) is int:
         if isinstance(cur, dict):
             cur['enemy_soldiers'] = measured
+            cur['enemy_soldiers_source'] = 'frame'
         return measured
     if isinstance(cur, dict) and type(cur.get('enemy_soldiers')) is int:
+        # 保持値であることを証拠で区別できるよう印を付ける（v1966）。
+        # 保持値の鮮度判定はしない（本番ログで stale を切り分けてから判断）。
+        cur['enemy_soldiers_source'] = 'cached'
         return cur['enemy_soldiers']
     return None
 

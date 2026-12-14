@@ -3,6 +3,7 @@
 # Each stage runs independently: one failure does not stop the others.
 # Fixed enums only: stage=..., result=ok|failed, reason=...
 # Dry-run by default (APPLY=1 to apply). Never removes protected paths.
+set +e
 set -uo pipefail
 
 apply="${APPLY:-0}"
@@ -351,7 +352,7 @@ if should_run sys_tmp_test_artifacts; then
     found=1
     base="$(basename "$path")"
     [[ "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
-    sys_tmp_candidate_idle "$path"; idle_rc=$?
+    if sys_tmp_candidate_idle "$path"; then idle_rc=0; else idle_rc=$?; fi
     if [[ $idle_rc -eq 0 ]]; then
       candidates+=("$path")
     elif [[ $idle_rc -eq 2 ]]; then
@@ -364,7 +365,7 @@ if should_run sys_tmp_test_artifacts; then
     else
       for path in "${candidates[@]}"; do
         ref_listed "$path" "$refs" && continue
-        sys_tmp_candidate_idle "$path"; idle_rc=$?
+        if sys_tmp_candidate_idle "$path"; then idle_rc=0; else idle_rc=$?; fi
         if [[ $idle_rc -eq 2 ]]; then
           rc_all=1; reason="command_failed"; continue
         fi
