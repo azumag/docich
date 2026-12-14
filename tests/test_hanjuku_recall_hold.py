@@ -258,6 +258,18 @@ def test_an_unreadable_status_only_text_menu_backs_out_after_the_open_wait():
     assert rows and rows[0]['observed_metric']['screen'] == 'text'
 
 
+def test_an_unreadable_unknown_menu_backs_out_after_the_open_wait():
+    mem = memory(stage='menu')
+    state = _flow(mem)['recall']
+    foreign = Screen([], None, '', kind='unknown')
+    assert recall_flow.camp_recall_step(foreign, mem, FRAME) == []
+    assert recall_flow.camp_recall_step(foreign, mem, FRAME) == []
+    assert recall_flow.camp_recall_step(foreign, mem, FRAME) == [recall_flow.pad('b')]
+    assert state['stage'] == 'to_camp'
+    rows = [r for r in mem['_records'] if r['decision'] == 'camp_recall_wrong_menu']
+    assert rows and rows[0]['observed_metric']['screen'] == 'unknown'
+
+
 def test_a_partial_camp_menu_word_is_not_closed_as_a_foreign_menu():
     mem = memory(stage='menu')
     partial = Screen([], None, 'いどう', kind='text')
