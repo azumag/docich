@@ -28,7 +28,9 @@ SOREN = 'games/soviet_now'
 A = 'kick_chat_daemon.mjs'
 P = 'core/config.sh'
 Q = 'show_status.sh'
+E = 'broadcast/radio_engine.sh'
 BASE_FILES = {A: 'a-v0\n', P: 'p-v0\n', Q: 'q-v0\n',
+              E: 'e-v0\n',
               'docs/old.md': 'old-v0\n', 'lib/radio_x.py': 'radio-v0\n'}
 
 
@@ -312,6 +314,21 @@ class PartialProjectionCase(PartialProjectionFixture):
         self.assertEqual(projection['advanced']['files'], 1)
         self.assertEqual((self.text(A), self.text(Q), self.text(P)), ('a-v1\n', 'q-v0\n', 'p-v0\n'))
         self.assertEqual(set(self.ledger()), {A})
+
+    def test_co_changed_eval_sourced_path_is_not_held(self):
+        # broadcast/radio_engine.sh is eval-sourced (no game judgement):
+        # co-committing it with protected P must not defer it, while Q
+        # (exact-path independent, not eval-sourced) stays held.
+        sha, projection = self.held_deploy({E: 'e-v1\n', P: 'p-v1\n', Q: 'q-v1\n'})
+        self.assertEqual(projection['advanced']['held'], 1)
+        self.assertEqual(projection['advanced']['files'], 1)
+        self.assertEqual((self.text(E), self.text(Q), self.text(P)), ('e-v1\n', 'q-v0\n', 'p-v0\n'))
+        self.assertEqual(self.ledger(), {E: meta('e-v1\n')})
+        # And it converges fully once the gate clears.
+        self.gate(False)
+        self.deploy(self.release())
+        self.assertEqual((self.text(E), self.text(Q), self.text(P)), ('e-v1\n', 'q-v1\n', 'p-v1\n'))
+        self.assertNotIn('projection_advanced', self.current())
 
     def test_merge_commit_does_not_couple_unrelated_mainline_commits(self):
         self.git(self.sub, 'checkout', '-q', '-b', 'feature')
