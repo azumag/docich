@@ -249,6 +249,7 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     assert {"inclusionai/ling-3.0-flash-fin", "zai/glm-5.3-flash", "xiaomi/mimo-v2.5",
             "xiaomi/mimo-v2.5-pro", "alibaba/qwen3.8-flash"} <= direct_http.DIRECT_CHAT_MODELS["vercel"]
     assert direct_http.DIRECT_CHAT_MODELS["amd"] == {"DeepSeek-V4-Flash"}
+    assert "@cf/zai-org/glm-4.7-flash" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
 
 
 @pytest.mark.parametrize("name,model,ok", [

@@ -1562,7 +1562,8 @@ def battle_step(screen: Screen, mem):
         _record(mem, 'battle_egg_before_retreat', **_battle_labels(cur),
                 general=cur.get('ally'), enemy=cur.get('enemy'),
                 observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
-                                 'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally'))},
+                                 'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
+                                 'dying_with_egg': _dying_with_egg(mem, cur)},
                 reason='本人の卵残数が正数で未試行のため、退却より先に実メニューの召喚可否を確認')
         return _human_menu_open(cur, 'survival', mem)
     # #5157: do not wait for the old 40%-of-opening-HP/critical gate when a
@@ -2060,7 +2061,10 @@ def _melee_step(mem, cur):
         # its A input there.
         rescue = _survival_state(mem, cur)
         reopens = int(rescue.get('hero_reopens') or 0)
-        if (rescue.get('menu_ticks', 0) == 0 and not rescue.get('egg_attempted')
+        # 選択したが召喚が成立しなかった試行は #5143/#5144 の試行予算で判定し、
+        # egg_attempted フラグだけでは再開を閉じない。選択直後の暗転待ち
+        # (egg_pending) の間は開き直さない。
+        if (rescue.get('menu_ticks', 0) == 0 and not _egg_attempt_spent(rescue, hp) and not rescue.get('egg_pending')
                 and not rescue.get('critical_open_recheck')
                 and not cur.get('command_open_pending')
                 and reopens < HERO_SURVIVAL_REOPEN_LIMIT):
@@ -2071,6 +2075,7 @@ def _melee_step(mem, cur):
                     ally_hp=cur.get('ally_hp'),
                     observed_metric={'melee_balance': _melee_balance(cur),
                                      'episode': reopens + 1, 'limit': HERO_SURVIVAL_REOPEN_LIMIT,
+                                     'egg_attempts': rescue.get('egg_attempts'),
                                      'ally_hp_bled': ((start_hp - hp)
                                                       if type(start_hp) is int and type(hp) is int
                                                       else None),
