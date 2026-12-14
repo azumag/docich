@@ -220,8 +220,8 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
             for c in owned}
     if routes.legs_constrained(chapter):
         # owner 2026-11-30: 第8話も「直行できない組」を出撃元から外す。
-        # owner 2026-12-11: 第12話（アルマムーン→バラタリア/ラグナグ/ファンゴル/
-        # ディランダ）も同じ。
+        # owner 2026-12-11: 第12話も同じ。塞ぐ組は本城からの4組に加え、城どうしの
+        # 障害物・一直線の組（routes.CHAPTER12_BLOCKED_LEGS）。
         owned = {c for c in owned if routes.allowed(mem, c, target)}
     # Emptying a castle is how the undefended ジョンリギ fell (g401), so a
     # castle that keeps somebody behind is required. Owner 2026-11-02: an
@@ -2339,12 +2339,19 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         for castle in empty_targets:
             if castle in covered or not sorties['attack']:
                 continue
-            donor = sorties['attack'][-1]
+            donor_idx = next(
+                (i for i in range(len(sorties['attack']) - 1, -1, -1)
+                 if isinstance(sorties['attack'][i].get('general'), str)
+                 and sorties['attack'][i].get('general') != MOVE_ANY_GENERAL
+                 and routes.order_allowed(
+                     mem, {'purpose': 'move', 'target': castle},
+                     sorties['attack'][i].get('source'))),
+                None)
+            if donor_idx is None:
+                continue
+            donor = sorties['attack'].pop(donor_idx)
             general = donor.get('general')
             source = donor.get('source')
-            if not isinstance(general, str) or general == MOVE_ANY_GENERAL:
-                continue
-            sorties['attack'].pop()
             staffing.append({'general': general, 'target': castle, 'cards': [],
                              'source': source, 'after': None, 'purpose': 'move',
                              'garrison_rotate': True,
