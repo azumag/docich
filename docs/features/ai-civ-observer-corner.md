@@ -1,5 +1,20 @@
 # AI文明観察日記 — MoYoGarden定点観察（企画・bounded入力契約段階）
 
+## 2026-12-15 実装状況（#1705 bounded production slice）
+
+runtime だけでなく、GameSwitch/newcorner へ乗る bounded production slice を実装した。
+現在の実装は `GET /api/meta` / `GET /api/health` / `GET /api/world/snapshot` のみを使う。
+上流の `/api/events` は activity を記録し得るため **呼ばない**。snapshot には
+`x-moyo-prefetch: 1` を付け、同じ公開イベント配列を前回 tick で local filter する。
+
+実装済み: passive GET client、差分選定、決定論的な観察日記 record、generic overlay payload、
+manual-only production catalog、shared GameSwitch lifecycle、公開後の差分保存。
+未実装/残件: LLM による自然な解説生成、地図・時系列・週次総集編、production manual slot での
+実表示/復帰観測。manual slot の本番受入までは `manual_only` を維持する。
+
+以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では
+passive 要件を満たさないため採用していない。
+
 ## この作業の範囲
 
 本カードは Issue #1705 の **企画・入力契約整理** に限る。
@@ -48,7 +63,7 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 
 ### 上限
 
-- `OBSERVATION_MAX_BYTES = 262144`（1 応答 256 KiB、weather 側 precedent に合わせる）
+- `OBSERVATION_MAX_BYTES = 524288`（1 応答 512 KiB。2026-12-15 実測では garden-1 の full snapshot が約 304 KiB で、当初の 256 KiB では本番 snapshot を受理できなかった。なお固定上限を超えた場合は引き続き fail-closed）
 - `OBSERVATION_MAX_EVENTS_PER_PAGE = 200`（上流 contract は既定 100 / 上限 200: `src/worker.ts` の `parseBoundedInteger(limit, 100, 1, 200)`。MVP は上流上限 200 を使う）
 - `OBSERVATION_MAX_EVENTS_PER_RUN = 1000`（1 回の観測で fold する公開イベントの総上限）
 - `OBSERVATION_MAX_REGIONS = 1`（MVP）
@@ -125,7 +140,7 @@ fixture の `snapshot` は上流 `WorldState` の **bounded サンプル（raw u
 以下を検証する（CI/本番接続なし）。
 
 1. schema validation: 必須キー・型・上限が満たされる。
-2. 入力 bound: `events` 配列長 <= 1000、snapshot の JSON bytes <= 256 KiB。
+2. 入力 bound: `events` 配列長 <= 1000、snapshot の JSON bytes <= 512 KiB。
 3. 重複排除契約: fixture の event id が unique（same run での topic 再選出を防ぐ前提）。
 4. MoYoGarden activity: administer tick counter は変化しない（fixture で N/A、実測は後続）。
 

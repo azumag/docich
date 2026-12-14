@@ -348,6 +348,24 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     type(item.duration_minutes) is not int
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("chart duration_minutes must be an integer 1-14")
+        elif item.adapter == "ai_civ_observer":
+            # The observer uses the shared new-corner lifecycle, but its
+            # passive MoYoGarden snapshot/diff pipeline is distinct and stays
+            # manual-only until one production manual slot is accepted.
+            if item.id != "ai-civilization-observer" or item.game != "ai-civilization-observer-view":
+                raise CornerCatalogError(
+                    "ai_civ_observer requires id=ai-civilization-observer and game=ai-civilization-observer-view"
+                )
+            if item.fetch_on_start or type(item.audio_enabled) is not bool:
+                raise CornerCatalogError(
+                    "ai_civ_observer accepts no fetch_on_start; audio_enabled is a boolean opt-in"
+                )
+            if item.manual_only is not True:
+                raise CornerCatalogError(
+                    "ai_civ_observer stays manual-only until production acceptance"
+                )
+            if type(item.duration_minutes) is not int or not 1 <= item.duration_minutes <= 14:
+                raise CornerCatalogError("ai_civ_observer duration_minutes must be an integer 1-14")
         elif item.adapter == "research_paper":
             # Research-paper uses the shared new-corner lifecycle, but its
             # paper-specific discovery/primary/draft pipeline is distinct and

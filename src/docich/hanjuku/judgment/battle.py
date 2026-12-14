@@ -4172,6 +4172,37 @@ def _command_open_critical_egg_melee(mem, cur, pending):
     return critical, hp_since_open, int(pending.get('critical_hp_drop') or 0)
 
 
+def _command_open_critical_melee(mem, cur, pending):
+    """Retreat opens have no egg-priority gate, but lethal damage during the
+    draw window must not leave the general inputless (g1639#6882: Lydia died
+    about 18s after battle_command_open_requested with her egg unspent,
+    because the retreat open waited out up to three 5.5s windows).  Latch on
+    a single >=8 hit, >=8 cumulative damage since the open press, or the HP
+    floor.  The caller still keeps the toggle guard by only meleeing while a
+    readable battle panel is observed; the pending receipt stays alive so
+    the menu can still be taken once it foregrounds.
+    """
+    if pending.get('owner') != 'retreat':
+        return False, 0, 0
+    hp = cur.get('ally_hp')
+    opened_hp = pending.get('ally_hp')
+    fresh_damage = (type(hp) is int and type(opened_hp) is int
+                    and 0 < hp < opened_hp)
+    hp_since_open = opened_hp - hp if fresh_damage else 0
+    if fresh_damage:
+        drop = cur.get('last_ally_hp_drop')
+        if type(drop) is int and drop >= COMMAND_OPEN_CRITICAL_HP_DROP:
+            pending['critical_hp_drop'] = max(int(pending.get('critical_hp_drop') or 0), drop)
+        if hp_since_open >= COMMAND_OPEN_CRITICAL_HP_DROP:
+            pending['critical_cumulative_drop'] = True
+        if hp <= RETREAT_RESOURCE_FLOOR_HP:
+            pending['critical_hp_floor'] = True
+    critical = bool(pending.get('critical_hp_drop')
+                    or pending.get('critical_cumulative_drop')
+                    or pending.get('critical_hp_floor'))
+    return critical, hp_since_open, int(pending.get('critical_hp_drop') or 0)
+
+
 def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
     """Re-send one unconfirmed menu-open B after its allowed draw window.
 
@@ -4269,6 +4300,9 @@ def _command_open_wait(mem, cur, screen_kind=None):
     dying_with_egg = _command_open_dying_egg(mem, cur, pending)
     if screen_kind == 'battle':
         critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
+        retreat_critical, retreat_since, retreat_drop = _command_open_critical_melee(mem, cur, pending)
+        if retreat_critical:
+            critical, hp_since_open, critical_hp_drop = True, retreat_since, retreat_drop
     if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
         expired = False
     elif elapsed is None and pending['waits'] <= COMMAND_OPEN_WAITS:
@@ -4297,11 +4331,13 @@ def _command_open_wait(mem, cur, screen_kind=None):
                       'hp_since_open': hp_since_open, 'critical_hp_drop': critical_hp_drop}
             if pending.get('critical_hp_floor'):
                 metric['critical_hp_floor'] = True
+            if pending.get('critical_cumulative_drop'):
+                metric['critical_cumulative_drop'] = True
             if elapsed is not None:
                 metric['open_elapsed_s'] = round(max(0.0, elapsed), 3)
             _record(mem, 'battle_command_open_critical_melee', **_battle_labels(cur),
                     observed_metric=metric,
-                    reason='卵優先の開放待ち中に致死ペースの被弾を実測したため、開放再送の判定とは別に白兵入力へ戻す')
+                    reason='開放待ち中に致死ペースの被弾を実測したため、開放再送の判定とは別に白兵入力へ戻す')
         return COMMAND_OPEN_CRITICAL_MELEE
     metric = {'owner': pending['owner'], 'waits': pending['waits'],
               'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}

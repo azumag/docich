@@ -153,7 +153,8 @@ def test_production_catalog_enables_doushi_card_in_auto_rotation():
     # #1710/#1711/#1712/#1713: architecture/electronics/info-eng/mega-infra → 25本。
     # #1719: world-history (newcorner, 同ゲート) → 26本。
     # #1706: research-paper (manual-only) → 27本。
-    assert len(catalog) == 27
+    # #1705: ai-civilization-observer (manual-only) → 28本。
+    assert len(catalog) == 28
     row = next(c for c in catalog if c.id == "doushi-card")
     assert (row.adapter, row.game) == ("doushi", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False

@@ -112,6 +112,9 @@ def make_coordinator_adapter(g, spec: RuntimeSpec):
     if spec.game == "jiji-news-view":
         from .jiji_news_program import make_jiji_news_view_adapter
         return make_jiji_news_view_adapter(g, spec)
+    if spec.game == "ai-civilization-observer-view":
+        from .ai_civ_observer_program import make_ai_civ_observer_view_adapter
+        return make_ai_civ_observer_view_adapter(g, spec)
     if spec.game == "research-paper-view":
         from .research_paper_program import make_research_paper_view_adapter
         return make_research_paper_view_adapter(g, spec)

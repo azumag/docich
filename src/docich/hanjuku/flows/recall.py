@@ -1837,9 +1837,22 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         and state.get('fort_picker_requested') is True
         and screen.kind == 'map_target'
     )
+    # docich#6868: while the status stage is showing the fort menu/list
+    # again (the panel was closed unread), _fort_step owns a bounded
+    # re-selection recovery.  The stage-limit abort below runs before that
+    # dispatch, and list frames counted as status observations pushed the
+    # count to 13 and aborted exactly when the third menu observation would
+    # have recovered.  Let the recovery win while its budget remains; once
+    # recoveries are exhausted the ordinary abort fires on the next tick.
+    fort_status_menu_return = (
+        stage == RecallStage.FORT_STATUS
+        and is_fort_menu(screen)
+        and int(state.get('fort_status_recoveries') or 0) < FORT_STATUS_RESELECT_MAX
+    )
     if stage in FORT_STAGES:
         stage_observations = int(state.get(f'{stage}_observations') or 0)
-        if stage_observations > FORT_STAGE_OBSERVATION_LIMIT and not fort_picker_ready:
+        if (stage_observations > FORT_STAGE_OBSERVATION_LIMIT
+                and not fort_picker_ready and not fort_status_menu_return):
             return _abort_camp_recall(
                 mem, state, screen,
                 '砦の画面が段階別の観測上限内に進行しないため中断し位置を再測定する')
