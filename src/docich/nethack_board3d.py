@@ -15,10 +15,10 @@ The look aims at a dark 1990s western dungeon crawler, made from scratch:
 worn flagstones, earthen corridors and coursed stone walls, a warm torch light
 around the player that falls off into deep shade, and iron and bronze panels.
 The player is marked by its pool of light and a gilded ``@`` plate instead of
-a bright ring.  By default the scene is drawn at half resolution with an
-ordered dither and enlarged without smoothing (``{pixel: false}`` turns this
-off; the whole-level overview is always smooth); class letters and the
-minimap are drawn afterwards at full resolution so that they stay readable.
+a bright ring.  By default the scene is drawn at half resolution and enlarged
+without smoothing or dithering (``{pixel: false}`` turns this off; the
+whole-level overview is always smooth); class letters and the minimap are drawn
+afterwards at full resolution so that they stay readable.
 """
 from __future__ import annotations
 
@@ -153,31 +153,12 @@ _BOARD_JS = r"""(() => {
     return clamp(player, min, max);
   }
 
-  // Ordered dither: a 4x4 Bayer matrix centred on zero, in colour steps.
-  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16 - 0.5);
-  const STEP = 24;
-
-  function dither(target, w, h) {
-    const image = target.getImageData(0, 0, w, h), d = image.data;
-    for (let y = 0; y < h; y += 1) {
-      const row = (y & 3) * 4;
-      for (let x = 0, i = y * w * 4; x < w; x += 1, i += 4) {
-        // Near black stays flat, so the void does not turn into a grey grid.
-        if (d[i] + d[i + 1] + d[i + 2] < 40) continue;
-        const t = BAYER[row + (x & 3)] * STEP;
-        d[i] = Math.round((d[i] + t) / STEP) * STEP;
-        d[i + 1] = Math.round((d[i + 1] + t) / STEP) * STEP;
-        d[i + 2] = Math.round((d[i + 2] + t) / STEP) * STEP;
-      }
-    }
-    target.putImageData(image, 0, 0);
-  }
-
   window.DocichBoard3D = function (canvas, options) {
     const overview = Boolean(options && options.overview);
-    // Dot look: the scene is drawn at half resolution with an ordered dither
-    // and enlarged without smoothing; letters and the map stay sharp. The
-    // whole-level overview is too small for it and stays smooth.
+    // Dot look: the scene is drawn at half resolution and enlarged without
+    // smoothing; letters and the map stay sharp. No dithering: its speckle
+    // turned to mud in the stream. The whole-level overview is too small for
+    // the dot look and stays smooth.
     const pixel = !overview && !(options && options.pixel === false);
     const screen = canvas.getContext('2d');
     const low = pixel ? document.createElement('canvas') : null;
@@ -213,7 +194,7 @@ _BOARD_JS = r"""(() => {
           low.width = lw;
           low.height = lh;
         }
-        ctx = low.getContext('2d', {willReadFrequently: true});
+        ctx = low.getContext('2d');
         ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
       } else {
         ctx = screen;
@@ -520,7 +501,6 @@ _BOARD_JS = r"""(() => {
       }
 
       if (pixel) {
-        dither(ctx, lw, lh);
         screen.imageSmoothingEnabled = false;
         screen.drawImage(low, 0, 0, width, height);
         screen.imageSmoothingEnabled = true;

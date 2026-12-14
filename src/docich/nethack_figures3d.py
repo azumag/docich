@@ -474,6 +474,9 @@ FIGURES3D_JS = r"""(() => {
   // right and a dim ambient: hard, contrasty light without a rim.
   const KEY = norm([-0.6, 0.62, 0.5]), FILL = norm([0.85, -0.1, 0.3]);
   const KEY_RGB = [1.12, 0.9, 0.66], FILL_RGB = [0.1, 0.12, 0.16], AMBIENT = [0.15, 0.14, 0.15];
+  // Figures are lifted a step above the board so that they stand out on the
+  // stream: below 1 this raises the dark tones most and keeps the highlights.
+  const LIFT = 0.76;
   const VIEW = [0, ST, CT];
   const HALF = norm([KEY[0] + VIEW[0], KEY[1] + VIEW[1], KEY[2] + VIEW[2]]);
 
@@ -541,7 +544,7 @@ FIGURES3D_JS = r"""(() => {
           let col;
           if (m.glow) col = m.rgb[k] * (1.05 + facing * 0.25);
           else col = m.rgb[k] * ((AMBIENT[k] + KEY_RGB[k] * diff) * ao + FILL_RGB[k] * fill) + spec * KEY_RGB[k];
-          data[i + k] = Math.max(0, Math.min(255, col * 255));
+          data[i + k] = Math.pow(Math.max(0, Math.min(1, col)), LIFT) * 255;
         }
         data[i + 3] = 255;
       }
