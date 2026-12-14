@@ -2088,8 +2088,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             return [pad('b')]
         camp_menu_open = is_camp_menu(screen)
         foreign_menu = screen.kind == 'castle_menu' and not camp_menu_open
-        if (not foreign_menu and not camp_menu_open
-                and screen.kind in ('text', 'unknown')):
+        if not foreign_menu and not camp_menu_open and screen.kind == 'text':
             if any(word in (screen.text or '') for word in ('いどう', 'キャンプ', 'きかん')):
                 state.pop('foreign_menu_waits', None)
             else:
@@ -2097,7 +2096,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 if waits < MENU_OPEN_WAIT:
                     return []
                 foreign_menu = True
-        elif screen.kind not in ('text', 'unknown'):
+        elif screen.kind != 'text':
             state.pop('foreign_menu_waits', None)
         if foreign_menu:
             state.pop('foreign_menu_waits', None)

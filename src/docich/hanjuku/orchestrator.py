@@ -1066,7 +1066,7 @@ def _sortie_owns_the_field(mem) -> bool:
 
 def _recall_menu_stray_kind(recall, kind) -> bool:
     return (isinstance(recall, dict) and recall.get('stage') == RecallStage.MENU
-            and kind in ('castle_menu', 'unknown'))
+            and kind == 'castle_menu')
 
 
 def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:

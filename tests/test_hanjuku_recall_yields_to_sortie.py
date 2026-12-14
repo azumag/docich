@@ -86,6 +86,4 @@ def test_await_dispatch_world_map_is_a_recall_window_kind():
 def test_a_castle_menu_during_camp_menu_entry_is_a_recall_window_kind():
     mem = memory(500)
     assert dialog_wanted(mem, {'stage': 'menu'}, kind='castle_menu') is True
-    assert dialog_wanted(mem, {'stage': 'menu'}, kind='unknown') is True
     assert dialog_wanted(mem, {'stage': 'to_camp'}, kind='castle_menu') is False
-    assert dialog_wanted(mem, {'stage': 'to_camp'}, kind='unknown') is False
