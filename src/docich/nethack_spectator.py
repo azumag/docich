@@ -15,11 +15,13 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .nethack_board3d import BOARD3D_CSS, BOARD3D_JS
 from .nethack_tiles import TILESET_NAME, sprite_atlas_html, tile_css, tile_markup
 
 DEFAULT_COLS = 80
 DEFAULT_ROWS = 24
 VISUAL_MODES = frozenset({"tiles", "ascii"})
+BOARD_STYLES = frozenset({"2d", "3d"})
 
 
 @dataclass(frozen=True)
@@ -294,6 +296,7 @@ def render_live_shell(
     window_title: str = "NetHack",
     poll_interval_ms: int = 500,
     stale_after_ms: int = 3000,
+    board_style: str = "2d",
 ) -> str:
     """Return one fixed browser shell for the bounded ``/frame`` endpoint.
 
@@ -319,6 +322,8 @@ def render_live_shell(
         raise ValueError("poll_interval_ms must be between 100 and 2000")
     if type(stale_after_ms) is not int or not 1000 <= stale_after_ms <= 10_000:
         raise ValueError("stale_after_ms must be between 1000 and 10000")
+    if board_style not in BOARD_STYLES:
+        raise ValueError(f"board_style must be one of {sorted(BOARD_STYLES)}")
 
     runtime_id_json = json.dumps(runtime_id, ensure_ascii=True)
     generation_json = str(generation)
@@ -341,6 +346,7 @@ def render_live_shell(
   const menuTitle = document.getElementById('menu-title');
   const menuRows = document.getElementById('menu-rows');
   const status = document.getElementById('status');
+  const board3d = typeof window.DocichBoard3D === 'function' ? window.DocichBoard3D(board) : null;
   let lastCaptureSeq = -1;
   let lastContentSeq = -1;
   let lastFrameAt = null;
@@ -562,14 +568,17 @@ def render_live_shell(
         fitMenu();
         return;
       }
-      board.replaceChildren();
-      board.style.gridTemplateColumns = 'repeat(' + payload.cols + ', minmax(0, 1fr))';
-      board.style.aspectRatio = payload.cols + ' / ' + Math.max(payload.rows, 1);
-      for (const cell of payload.cells) appendTile(cell);
+      if (!board3d) {
+        board.replaceChildren();
+        board.style.gridTemplateColumns = 'repeat(' + payload.cols + ', minmax(0, 1fr))';
+        board.style.aspectRatio = payload.cols + ' / ' + Math.max(payload.rows, 1);
+        for (const cell of payload.cells) appendTile(cell);
+      }
       tty.hidden = true;
       tty.textContent = '';
       menu.hidden = true;
       board.hidden = false;
+      if (board3d) board3d.draw(payload);
       message.textContent = typeof payload.message === 'string' ? payload.message : '';
       message.hidden = false;
       status.replaceChildren();
@@ -663,6 +672,15 @@ def render_live_shell(
     script = script.replace("__EPOCH__", epoch_json)
     script = script.replace("__STALE__", str(stale_after_ms))
     script = script.replace("__POLL__", str(poll_interval_ms))
+    message_html = '<div class="message" id="message" hidden></div>'
+    if board_style == "3d":
+        # The canvas comes first so the message bar stays on top of it.
+        board_html = '<canvas class="board3d" id="board" hidden></canvas>' + message_html
+        board_css = BOARD3D_CSS
+        board_script = f"<script>{BOARD3D_JS}</script>"
+    else:
+        board_html = message_html + '<div class="board" id="board" hidden></div>'
+        board_css = board_script = ""
     return f"""<!doctype html>
 <html lang="ja" translate="no"><head><meta charset="utf-8">
 <meta name="google" content="notranslate">
@@ -694,14 +712,15 @@ body {{ margin:0; background:#07090c; color:#f3f4f6; font-family:ui-monospace,SF
 .menu-letter {{ flex:0 0 auto; display:grid; place-items:center; width:1.45em; height:1.45em; border-radius:.3em; background:#1e293b; color:#fde68a; font-weight:800; }}
 .menu-label {{ flex:1 1 auto; min-width:0; white-space:pre-wrap; overflow-wrap:break-word; }}
 {tile_css()}
+{board_css}
 </style></head><body>
 {sprite_atlas_html()}
 <main class="shell" id="screen">
-<div class="message" id="message" hidden></div><div class="board" id="board" hidden></div>
+{board_html}
 <section class="menu" id="menu" hidden><div class="menu-title" id="menu-title"></div><div class="menu-rows" id="menu-rows"></div></section>
 <pre class="tty" id="tty" hidden></pre><div class="status" id="status"></div>
 <div class="notice" id="notice" aria-live="polite"></div></main>
-<script>{script}</script></body></html>"""
+{board_script}<script>{script}</script></body></html>"""
 
 
 def _parser() -> argparse.ArgumentParser:
