@@ -93,7 +93,7 @@ _ALLOWED_KINDS = {
     CampRecheckStage.RECHECK_STATUS: {'text', 'map', 'unknown'},
     CampRecheckStage.RECHECK_READ: {'text', 'unknown'},
     CampRecheckStage.RECHECK_CLOSE: {'text', 'unknown'},
-    RecallStage.MENU: {'text', 'unknown'},
+    RecallStage.MENU: {'text', 'unknown', 'castle_menu'},
     RecallStage.DEST: {'world_map', 'map_target', 'map', 'text', 'unknown'},
     RecallStage.Y_ROUTE: {'world_map', 'map_target', 'map', 'text', 'unknown'},
     RecallStage.AWAIT_DISPATCH: {'world_map', 'map_target', 'map', 'text', 'unknown'},

@@ -2442,6 +2442,8 @@ def _egg_available_unused(mem, cur):
     """
     if not isinstance(cur, dict):
         return False
+    predecessor_egg = (cur.get('predecessor_egg_evidence')
+                       if isinstance(cur.get('predecessor_egg_evidence'), dict) else {})
     ally = cur.get('ally')
     if ally and observed_uses((mem.get('egg_uses') or {}).get(ally)) == 0:
         return False
@@ -2464,6 +2466,7 @@ def _egg_available_unused(mem, cur):
     # summon evidence the battle_result metric records (the flag can be reset
     # by a panel re-read, so egg_summon_seen and mem's latch also count).
     if (cur.get('egg_summon_seen') or cur.get('egg_battle')
+            or predecessor_egg.get('egg_summon_seen') or predecessor_egg.get('egg_battle')
             or (isinstance(mem, dict) and mem.get('egg_battle'))):
         return False
     return bool(cur.get('own_egg_positive_observed'))

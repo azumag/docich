@@ -48,3 +48,7 @@ def test_transition_helper_rejects_unknown_stage():
     session = {}
     with pytest.raises(ValueError):
         camp_recheck._advance(session, 'not_a_stage')
+
+
+def test_menu_stage_recheck_accepts_the_wrong_castle_menu_as_owned_evidence():
+    assert 'castle_menu' in camp_recheck._ALLOWED_KINDS[RecallStage.MENU]

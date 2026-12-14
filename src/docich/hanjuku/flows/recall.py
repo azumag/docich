@@ -2084,6 +2084,45 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                                      'text': (screen.text or '')[:80]},
                     reason='ドーム型の野営で決定した後が実測済みのメニューでないため、画面を記録してBで閉じる')
             return [pad('b')]
+        camp_menu_open = is_camp_menu(screen)
+        foreign_menu = screen.kind == 'castle_menu' and not camp_menu_open
+        if not foreign_menu and not camp_menu_open and screen.kind == 'text':
+            if any(word in (screen.text or '') for word in ('いどう', 'キャンプ', 'きかん')):
+                state.pop('foreign_menu_waits', None)
+            else:
+                waits = state['foreign_menu_waits'] = int(state.get('foreign_menu_waits') or 0) + 1
+                if waits < MENU_OPEN_WAIT:
+                    return []
+                foreign_menu = True
+        elif screen.kind != 'text':
+            state.pop('foreign_menu_waits', None)
+        if foreign_menu:
+            state.pop('foreign_menu_waits', None)
+            reopens = state['menu_reopens'] = int(state.get('menu_reopens') or 0) + 1
+            body = state.get('camp_body')
+            body_retry = False
+            if (isinstance(body, list) and len(body) == 2
+                    and state.get('target') != body):
+                state['target'] = list(body)
+                state['last_seen'] = list(body)
+                body_retry = True
+            state.pop('menu_map_waits', None)
+            if reopens > MENU_REOPEN_LIMIT:
+                _flow(mem).pop('recall', None)
+                mem['uncertain'] = True
+                _arm_recall_skip(mem, state)
+                _record(mem, 'camp_recall_aborted', resulting_event='wrong_menu_opened',
+                        observed_metric={'camp': state.get('target'), 'reopens': reopens - 1,
+                                         'screen': screen.kind, 'text': (screen.text or '')[:80]},
+                        reason='野営のつもりで開いた画面が別メニューのまま再発したため帰還指示を断念する')
+                return [pad('b')]
+            _set_stage(state, RecallStage.TO_CAMP)
+            _record(mem, 'camp_recall_wrong_menu',
+                    observed_metric={'camp': state.get('target'), 'reopens': reopens,
+                                     'body_retry': body_retry, 'screen': screen.kind,
+                                     'text': (screen.text or '')[:80]},
+                    reason='野営メニューのはずが城メニューまたは読めない別画面だったため閉じ、テント本体へ合わせ直す')
+            return [pad('b')]
         if not is_camp_menu(screen):
             if screen.kind == 'map' and not state.get('hero'):
                 # Back on the bare map: the A on the tent opened nothing or

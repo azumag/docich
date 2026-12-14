@@ -118,3 +118,21 @@ def test_a_strong_general_does_not_retreat_in_defense():
     assert p._hero_retreat_menu(menu(selected=2), mem, mem['battle']) is None
     assert not any(r['decision'] in {'battle_hero_retreat_open', 'battle_hero_retreat_select'}
                    for r in mem.get('_records', []))
+
+
+def test_predecessor_egg_evidence_is_carried_into_the_retreat_metric():
+    mem = dangerous_attack_memory('アポロン', 74)
+    mem['egg_uses'] = {'アポロン': 4}
+    mem['battle']['predecessor_egg_evidence'] = {
+        'egg_selected': 1, 'egg_summon_seen': True, 'egg_battle': True,
+        'egg_menu_unavailable_seen': True,
+    }
+    assert p._hero_retreat_open(mem, mem['battle']) == [p.pad('b')]
+    assert p._hero_retreat_menu(menu(selected=2), mem, mem['battle']) == [p.pad('a')]
+    rows = [r for r in mem['_records'] if r['decision'] == 'battle_hero_retreat_select']
+    metric = rows[-1]['observed_metric']
+    assert metric['egg_selected'] == 1
+    assert metric['egg_summon_seen'] is True
+    assert metric['egg_battle'] is True
+    assert metric['egg_menu_unavailable_seen'] is True
+    assert metric['egg_available_unused'] is False
