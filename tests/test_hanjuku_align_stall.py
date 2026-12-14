@@ -45,5 +45,9 @@ def test_a_shrinking_offset_keeps_correcting(monkeypatch):
     assert navigation._align_on_roof(marker(98), mem, FRAME, ('enemy',), 'k') == 'on'
 
 def test_the_owner_limit_is_two_corrections():
+    # v1977 follow-up: the owner limit counts *progressing* corrections.
+    # The stall guard (ALIGN_STALL=2 non-improving corrections) is unchanged
+    # and still stops pacing; a third shrinking correction is cheaper than
+    # discarding the landing and reopening the whole Y jump.
     from docich.hanjuku.os_layer.navigation import ALIGN_LIMIT
-    assert ALIGN_LIMIT == 2
+    assert ALIGN_LIMIT == 3

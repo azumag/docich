@@ -1123,7 +1123,7 @@ CH9_CAMP_CURSOR_PX = 24        # world px a Y view cursor may sit from the camp 
 
 ALIGN_RADIUS = 28              # screen px: a roof this close to the cursor after a Y jump
 ALIGN_TOL = 3                  # cursor-to-roof-target distance that selects the castle
-ALIGN_LIMIT = 2                # aligning steps before the jump is redone
+ALIGN_LIMIT = 3                # aligning steps before the jump is redone
 ALIGN_STALL = 2                # same-place corrections before the servo gives up
 ALIGN_OBSERVED_ROOFS = 8       # roofs kept in the alignment diagnosis, nearest first
 
