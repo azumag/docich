@@ -12,6 +12,7 @@ from docich.nethack_spectator import (
     render_live_shell,
     render_html,
 )
+from docich.nethack_spectator_server import MAX_HTML_BYTES
 from docich.nethack_tiles import TILESET_NAME, tile_key
 
 
@@ -188,6 +189,30 @@ class TestNethackSpectator(unittest.TestCase):
                 generation=True,
                 presentation_epoch="p-valid",
             )
+
+    def test_live_shell_3d_board_is_bounded_and_keeps_the_broadcast_view_standard(self) -> None:
+        arguments = {
+            "runtime_id": "g3-deadbeef",
+            "generation": 3,
+            "presentation_epoch": "p-0123456789abcdef",
+        }
+        shell = render_live_shell(board_style="3d", **arguments)
+        self.assertIn('<canvas class="board3d" id="board"', shell)
+        self.assertIn("window.DocichBoard3D = function", shell)
+        self.assertIn("window.DocichFigures", shell)
+        self.assertIn('<html lang="ja" translate="no">', shell)
+        self.assertIn('<meta name="google" content="notranslate">', shell)
+        self.assertNotIn("innerHTML", shell)
+        self.assertNotIn("https://", shell)
+        # A larger shell would make the frame server refuse to start.
+        self.assertLessEqual(len(shell.encode("utf-8")), MAX_HTML_BYTES)
+
+        tiles = render_live_shell(board_style="2d", **arguments)
+        self.assertNotIn("window.DocichBoard3D = function", tiles)
+        self.assertIn('<div class="board" id="board"', tiles)
+
+        with self.assertRaises(ValueError):
+            render_live_shell(board_style="4d", **arguments)
 
 
 if __name__ == "__main__":
