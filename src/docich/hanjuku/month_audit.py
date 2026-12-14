@@ -6149,8 +6149,12 @@ def _progress_battle_is_defense(mem, battle):
     if (isinstance(proof, dict) and proof.get('owner') == 'own'
             and proof.get('chapter') == mem.get('chapter')):
         return True
-    captured = mem.get('captured') if isinstance(mem, dict) else None
-    return isinstance(captured, list) and castle in captured
+    try:
+        from .os_layer.world import _owned
+        return castle in _owned(mem if isinstance(mem, dict) else {})
+    except Exception:  # noqa: BLE001 - progress reporting must not stop the audit
+        captured = mem.get('captured') if isinstance(mem, dict) else None
+        return isinstance(captured, list) and castle in captured
 
 
 def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
