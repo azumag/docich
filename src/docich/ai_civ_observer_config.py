@@ -33,6 +33,9 @@ def load_ai_civ_observer_config(g) -> dict:
     region_id = section.get("region_id", "")
     if region_id is not None and not isinstance(region_id, str):
         raise AiCivObserverConfigError("ai-civilization observer region is invalid")
+    narration_agents = section.get("narration_agents", "")
+    if not isinstance(narration_agents, str):
+        raise AiCivObserverConfigError("ai-civilization observer narration agents are invalid")
     try:
         from .ai_civ_observer_client import validate_base_url, validate_region_id
 

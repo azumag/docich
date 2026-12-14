@@ -110,6 +110,7 @@ laguna は 2026-09-05 に「本番から同期」として `config.sh` に入っ
 | `[retro_corner] improve_direct_agents`（削除済み） | 見つからない | 2026-12-14 に `config/docich.soren-live.toml` から削除した。削除前の検索範囲（`src/`・`ops`・`scripts`・`.github`・`docs`・`tests`）では参照なし |
 | `[nethack_corner] daily_improvement_direct_agents` | `nethack_daily_improve.py` | 手動のみ（日次 timer は撤去済み。`docich nethack-daily-improve`） |
 | `[research_paper_corner] script_agents` | `adapters/research_paper_program.py` `build_session_payload` → `research_paper_draft.generate_record` | 手動のみ。`research-paper` は manual-only catalog 登録済みで、preflight で discovery/primary/draft を実行する。`direct_chain()` で検証し、`DOCICH_ALLOW_REAL_AI=1` が無ければ fail-closed。manual 1-slot 受入後でないと自動抽選には入らない |
+| `[ai_civ_observer_corner] narration_agents` | `adapters/ai_civ_observer_program.py` `build_session_payload` → `ai_civ_observer_narration.generate_narration` | 手動のみ。`ai-civilization-observer` は manual-only catalog 登録済みで、preflight で passive observation/diff/narration を実行する。`direct_chain()` で検証し、課金ゲート未設定・生成失敗・不正出力では決定論日記へ fallback する。入力は deterministic diff/topic/health のみで、metrics/topic/provenance は LLM が書き換えない。manual 1-slot 受入後でないと自動抽選には入らない |
 | `[tsuitate_corner] review_agents` | `tsuitate_narration.py` | 自動。非空であること自体が課金実行の同意になる |
 | `[jiji_news_corner] script_agents` | `adapters/jiji_news_program.py` | 自動 |
 | `[mystery_corner] narration_agents`（空） | `mystery_narration.py` | 経路は生きているが、空なので機能オフ（opt-in） |

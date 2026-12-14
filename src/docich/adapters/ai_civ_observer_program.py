@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import uuid
 
@@ -20,6 +21,10 @@ from ..ai_civ_observer_config import (
 from ..ai_civ_observer_client import (
     AiCivObserverFetchError,
     fetch_observation,
+)
+from ..ai_civ_observer_narration import (
+    ENABLE_ENV as NARRATION_ENABLE_ENV,
+    generate_narration,
 )
 from ..ai_civilization_observer_runtime import (
     CORNER_ID,
@@ -125,7 +130,7 @@ def _why_it_matters(topics) -> str:
     return "変化が少ない観測窓も、文明が安定しているか停滞しているかを判断する材料になります。"
 
 
-def observer_record_payload(draft: dict, responses) -> dict:
+def observer_record_payload(draft: dict, responses, *, narration_status="deterministic") -> dict:
     """Convert the observer draft into the generic bounded corner record."""
 
     metrics = draft["metrics"]
@@ -158,6 +163,20 @@ def observer_record_payload(draft: dict, responses) -> dict:
         f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}",
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]
+    narration = draft.get("narration") if isinstance(draft.get("narration"), dict) else {}
+    summary_source = narration.get("summary")
+    if not isinstance(summary_source, str) or not summary_source.strip():
+        summary_source = " ".join(draft.get("lines") or changed)
+    what_changed_source = narration.get("whatChanged")
+    if not isinstance(what_changed_source, list) or not what_changed_source:
+        what_changed_source = changed
+    why_source = narration.get("whyItMatters")
+    if not isinstance(why_source, str) or not why_source.strip():
+        why_source = _why_it_matters(draft.get("topics") or [])
+    focus_source = narration.get("nextFocus")
+    if not isinstance(focus_source, list) or not focus_source:
+        focus_source = draft.get("nextFocus") or []
+
     urls = []
     for response in responses:
         if response.url not in urls:
@@ -168,12 +187,12 @@ def observer_record_payload(draft: dict, responses) -> dict:
         "title": "AI文明観察日記",
         "topicId": f"ai-civ-{draft['regionId']}-{draft['tick']}",
         "question": f"{draft['regionId']} のAI社会で前回から何が変わったか",
-        "summary": _clip(" ".join(draft.get("lines") or changed), 300),
+        "summary": _clip(summary_source, 300),
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
-        "whatChanged": _list(changed, fallback="前回からの変化を計算できない。"),
+        "whatChanged": _list(what_changed_source, fallback="前回からの変化を計算できない。"),
         "topics": _topic_texts(draft.get("topics") or []),
-        "whyItMatters": _why_it_matters(draft.get("topics") or []),
-        "nextFocus": _list(draft.get("nextFocus") or [], fallback="大きな変化がないか、次回も同じ指標を定点観測する。"),
+        "whyItMatters": _clip(why_source, 800),
+        "nextFocus": _list(focus_source, fallback="大きな変化がないか、次回も同じ指標を定点観測する。"),
         "limitations": (
             "1リージョンの公開スナップショットだけを使う。agent id 集合差分では出生と移入、"
             "死亡と移出を区別できない。"
@@ -200,6 +219,7 @@ def observer_record_payload(draft: dict, responses) -> dict:
             "regionId": draft["regionId"],
             "tick": draft["tick"],
             "passiveEventsFilter": True,
+            "narrationStatus": narration_status,
         },
         "verifiedWebMaterial": {
             "status": "ok",
@@ -242,6 +262,12 @@ def finalize_pending(state_dir) -> bool:
     except OSError:
         return False
     return True
+
+
+def _pipeline_env() -> dict[str, str]:
+    env = dict(os.environ)
+    env[NARRATION_ENABLE_ENV] = "1"
+    return env
 
 
 class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
@@ -288,6 +314,22 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             # Attach the health fields needed by the broadcast transform without
             # changing the persisted observer record contract.
             draft["health"] = dict(observation["health"])
+            narration_status = "deterministic-disabled"
+            agents = str(config.get("narration_agents") or "").strip()
+            if agents:
+                narration = generate_narration(
+                    draft,
+                    agents=agents,
+                    env=_pipeline_env(),
+                    timeout_sec=20.0,
+                )
+                if narration.ok and narration.fields is not None:
+                    draft["narration"] = dict(narration.fields)
+                    narration_status = "llm"
+                elif narration.status == "invalid_input":
+                    raise AdapterError("ai-civilization observer narration input is invalid")
+                else:
+                    narration_status = f"deterministic-{narration.status}"
             # Upstream timestamps are milliseconds since epoch, not ISO text. The
             # persisted schema requires a readable bounded observation time, so use
             # the adapter clock only here; the simulation tick remains authoritative.
@@ -302,7 +344,11 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
                 topics=topics,
                 seen_event_ids=seen_event_ids,
             )
-            record = observer_record_payload(draft, fetched.responses)
+            record = observer_record_payload(
+                draft,
+                fetched.responses,
+                narration_status=narration_status,
+            )
             validate_record(record, CORNER_ID)
         except (CornerRuntimeError, TypeError, ValueError, KeyError, OSError):
             raise AdapterError("ai-civilization observer record failed the runtime contract") from None

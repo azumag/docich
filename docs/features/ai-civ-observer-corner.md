@@ -8,9 +8,13 @@ runtime だけでなく、GameSwitch/newcorner へ乗る bounded production slic
 `x-moyo-prefetch: 1` を付け、同じ公開イベント配列を前回 tick で local filter する。
 
 実装済み: passive GET client、差分選定、決定論的な観察日記 record、generic overlay payload、
-manual-only production catalog、shared GameSwitch lifecycle、公開後の差分保存。
-未実装/残件: LLM による自然な解説生成、地図・時系列・週次総集編、production manual slot での
-実表示/復帰観測。manual slot の本番受入までは `manual_only` を維持する。
+manual-only production catalog、shared GameSwitch lifecycle、公開後の差分保存、bounded direct-API narration。
+narration は非空の `narration_agents` direct API chain だけを使い、入力は決定論 diff/topic/health に限定する（空なら決定論日記のみ）。
+LLM が書き換えられるのは summary / whatChanged / whyItMatters / nextFocus の文章だけで、metrics、topic選定、
+provenance、citation、caveat は決定論側が所有する。生成失敗・課金ゲート未設定・不正出力では決定論日記へ fallback し、
+record の `production.narrationStatus` に結果を残す。
+未実装/残件: 地図・時系列・週次総集編、production manual slot での実表示/復帰観測。manual slot の本番受入までは
+`manual_only` を維持する。
 
 以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では
 passive 要件を満たさないため採用していない。
@@ -153,12 +157,9 @@ fixture には個人を特定しうる raw BOT データを含めない。集計
 完全な前回集合がある場合は `今回 living = 前回 living + 今回 births - 今回 deaths` を満たす。
 migration による流入・流出も集合差分に含むため、この件数整合の例外にはならない。
 
-## 後続カード（今回実施しない）
+## 後続カード
 
-- LLM による短い観察日記/解説生成
-- Twica / overlay 最低限表示
-- corner 開始/終了と GameSwitch 復帰
-- 公開イベント sorting / topic text generation
+- production manual slot での実表示・復帰観測と auto rotation 移行判断
 - 週次総集編・系譜・地図等の将来拡張
 
 これらは follow-up tasks として分離する。
