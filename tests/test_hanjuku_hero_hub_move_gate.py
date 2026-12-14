@@ -2,10 +2,12 @@
 
 g1190 62-9 (chapter 11): タタール was retaken and held six generals while
 どうし stayed at アルマムーン and no ``hero_hub_move`` was issued — the
-gather orders went out and the hold left no trace. The move now fires only
-when the latest *complete* rosters prove the hub is ours and staffed and
-the hero is at home; a partial-roster month is held, never guessed, and
-every held evaluation records ``hero_hub_move_skipped`` with its reason.
+gather orders went out and the hold left no trace. The move fires when the
+latest proven rosters (complete, else the page lower bound — v1984: a
+crowded home castle is never read complete between monthly scans) prove
+the hub is ours and staffed and the hero is at home; an unread castle is
+held, never guessed, and every held evaluation records
+``hero_hub_move_skipped`` with its reason.
 """
 import sys
 from pathlib import Path
@@ -65,14 +67,43 @@ def test_the_hero_move_leads_the_plan_on_complete_rosters(monkeypatch):
     assert not skipped(mem)
 
 
-def test_a_partial_home_roster_holds_the_move(monkeypatch):
-    """A page proves names, never the roster: no complete home read, no fire."""
+def test_a_partial_home_page_proves_the_hero_at_home(monkeypatch):
+    """A full page proves its names stand there (v1984).
+
+    Production ch12: the crowded home castle (27 generals) is never read
+    complete between monthly scans, so a complete-only gate held the move
+    for whole months. The page lower bound proves the hero's presence and
+    a keep-house count that can only grow beyond the page.
+    """
     monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
     mem = memory({HUB: [f'h{i}' for i in range(6)]},
                  partial={'アルマムーン': ['どうし'] + [f'g{i}' for i in range(7)]})
+    [move] = hero_moves(mem)
+    assert (move['general'], move['source'], move['target']) == ('どうし', 'アルマムーン', HUB)
+    assert not skipped(mem)
+
+
+def test_a_partial_hub_page_proves_the_hub_is_staffed(monkeypatch):
+    """One proven name on the hub page satisfies the staffed-hub minimum."""
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = memory({'アルマムーン': ['どうし', 'g1', 'g2']},
+                 partial={HUB: ['h1']})
+    [move] = hero_moves(mem)
+    assert move['target'] == HUB
+    assert not skipped(mem)
+
+
+def test_ch12_partial_home_page_at_the_keep_holds_for_defense(monkeypatch):
+    """Page lower bound at source_keep (ch12 home = 3) still holds."""
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = {'chapter': 12, 'month': '19-3', 'tick': 100, '_records': [],
+           'captured': ['ヘリオポリス'], 'lost': [],
+           'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
+    _world(mem)['garrison'] = {'ヘリオポリス': ['h1', 'h2']}
+    _world(mem)['garrison_partial'] = {'アルマムーン': ['どうし', 'g1', 'g2']}
     assert not hero_moves(mem)
     [rec] = skipped(mem)
-    assert rec['skip_reason'] == 'partial 名簿'
+    assert rec['skip_reason'] == '守備不足'
 
 
 def test_an_unread_hub_roster_holds_the_move(monkeypatch):
@@ -90,14 +121,37 @@ def test_the_move_is_planned_once_a_month(monkeypatch):
     garrison = {'アルマムーン': ['どうし', 'g1', 'g2'], HUB: ['h1', 'h2']}
     mem = memory(garrison)
     assert len(hero_moves(mem)) == 1
-    replan._note_hero_hub_move(mem)        # the issuance path marks the month
+    # The issuance path marks the month while its order lives in the plan.
+    _plan_region(mem)['chart_plan'] = {'orders': [
+        {'step': 'A:x:M1', 'local_step': 'M1', 'general': 'どうし',
+         'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
+         'hero_hub_move': True}]}
+    replan._note_hero_hub_move(mem)
     assert not hero_moves(mem)
     [rec] = skipped(mem)
     assert rec['skip_reason'] == '計画競合'
     assert not hero_moves(mem)
     assert len(skipped(mem)) == 1          # the same hold is not re-recorded
     mem['month'] = '62-10'
+    _plan_region(mem).pop('chart_plan', None)
     assert len(hero_moves(mem)) == 1
+
+
+def test_a_planned_mark_without_a_live_plan_does_not_spend_the_month(monkeypatch):
+    """A dropped plan must not keep the month spent (v1984).
+
+    The stored plan is dropped on stale rebuilds and situation changes
+    without clearing ``hero_hub_move_eval.planned``; with no pending hero
+    order and no hero sortie evidencing the issuance, the mark is stale
+    and the move is planned again in the same month.
+    """
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    garrison = {'アルマムーン': ['どうし', 'g1', 'g2'], HUB: ['h1', 'h2']}
+    mem = memory(garrison)
+    replan._note_hero_hub_move(mem)        # mark only: no plan carries it
+    [move] = hero_moves(mem)
+    assert move['hero_hub_move'] is True
+    assert not skipped(mem)
 
 
 def test_a_flagged_order_already_in_the_plan_is_not_duplicated(monkeypatch):
@@ -172,5 +226,7 @@ def test_adopted_full_chart_preserves_hero_permission_and_month(monkeypatch):
     [hero] = [o for o in plan['orders'] if o.get('hero_hub_move') is True]
     assert (hero['general'], hero['purpose']) == ('どうし', 'move')
     assert mem['hero_hub_move_eval']['planned'] is True
+    # Dropping the plan before its order runs no longer spends the month
+    # (v1984): the stale planned mark is re-synced and the move replans.
     _plan_region(mem).pop('chart_plan')
-    assert not hero_moves(mem)
+    assert len(hero_moves(mem)) == 1

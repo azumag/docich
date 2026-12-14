@@ -8933,6 +8933,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1981-card-combat-return",
             "hanjuku-chart-v1982-yield-startable-only",
             "hanjuku-chart-v1983-boss-hold-tick-expiry",
+            "hanjuku-chart-v1984-hero-hub-partial-proof",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
@@ -15959,6 +15960,36 @@ HANJUKU_RECALL_STAGES = frozenset({
 })
 
 
+HANJUKU_HERO_HUB_SKIP_REASONS = frozenset({
+    'partial 名簿', '計画競合', '守備不足', '経路不可',
+})
+
+
+def _compact_hanjuku_hero_hub_move(mem):
+    """Bounded hero->hub move bookkeeping: planned flag and hold reasons.
+
+    The once-a-month hero hub move used to be invisible in diagnostics
+    when held, so a month of ``partial 名簿`` / ``計画競合`` holds looked
+    identical to a move that simply had not been evaluated. Only the
+    fixed skip-reason tokens, the planned flag and the bookkeeping month
+    leave here; reasons text and castle names stay in the private log.
+    """
+    book = _plan_region(mem).get('hero_hub_move_eval')
+    if not isinstance(book, dict):
+        book = mem.get('hero_hub_move_eval')
+    if not isinstance(book, dict):
+        return None
+    skipped = book.get('skipped')
+    month = book.get('month')
+    return {
+        'month': month if isinstance(month, str) and len(month) <= 16 else None,
+        'planned': book.get('planned') is True,
+        'skipped': ([reason for reason in skipped
+                     if reason in HANJUKU_HERO_HUB_SKIP_REASONS][:4]
+                    if isinstance(skipped, list) else []),
+    }
+
+
 def _compact_hanjuku_recall(mem):
     """Bounded camp-recall state: why a visible camp is or is not recalled.
 
@@ -16392,6 +16423,7 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
         # detection, an armed retry window, a queue budget or a stuck recall)
         # is readable without the private decision log.
         'recall': _compact_hanjuku_recall(mem),
+        'hero_hub_move': _compact_hanjuku_hero_hub_move(mem),
         # General-selection / roster-jump loop evidence. These live inside
         # ``policy`` because the soft stub and the hard-ceiling skeleton keep
         # policy whole while ``corners.retro_corner.decision_plans`` is the
