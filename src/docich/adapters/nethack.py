@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Mapping
 
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, atomic_write_json
+from ..nethack_spectator import BOARD_STYLES, DEFAULT_BOARD_STYLE
 from ..nethack_tiles_supervisor import (
     PRESENTATION_WINDOW_WAIT_S,
     _proc_identity,
@@ -187,9 +188,10 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         super().__init__(g, replace(game, lifecycle=lifecycle), spec)
         self.player_name, self.save_dir = self._load_nethack_settings(game)
         self.presentation_mode = self._load_presentation_mode(game)
+        self.board_style = self._load_board_style(game)
 
     @staticmethod
-    def _load_presentation_mode(game) -> str:
+    def _presentation_settings(game) -> Mapping[str, object]:
         raw = game.raw.get("nethack", {}) if isinstance(game.raw, dict) else {}
         if raw is None:
             raw = {}
@@ -200,10 +202,21 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             presentation = {}
         if not isinstance(presentation, dict):
             raise AdapterError("[nethack.presentation] はtableである必要があります")
-        mode = presentation.get("mode", "tty")
+        return presentation
+
+    @classmethod
+    def _load_presentation_mode(cls, game) -> str:
+        mode = cls._presentation_settings(game).get("mode", "tty")
         if not isinstance(mode, str) or mode not in {"tty", "tiles"}:
             raise AdapterError("nethack.presentation.mode は tty または tiles を指定してください")
         return mode
+
+    @classmethod
+    def _load_board_style(cls, game) -> str:
+        board = cls._presentation_settings(game).get("board", DEFAULT_BOARD_STYLE)
+        if not isinstance(board, str) or board not in BOARD_STYLES:
+            raise AdapterError("nethack.presentation.board は 2d または 3d を指定してください")
+        return board
 
     def _tiles_manifest_path(self) -> Path:
         return self.spec.runtime_dir / "nethack_tiles.json"
@@ -322,6 +335,7 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             "--font", cli_font(self.game),
             "--font-size", str(cli_font_size(self.game)),
             "--window-title", window_title,
+            "--board-style", self.board_style,
         ]
 
     def preflight(self, deadline: float, cancel) -> None:

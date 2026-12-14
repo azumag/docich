@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.request import urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -16,6 +17,7 @@ from docich.broadcast_view import BROADCAST_TRANSLATE_ARGS  # noqa: E402
 from docich.nethack_spectator_live import ActiveRuntime  # noqa: E402
 from docich.nethack_tiles_supervisor import (  # noqa: E402
     NethackTilesSupervisor,
+    _parser,
     browser_binary,
     manifest_matches,
     presentation_window_pattern,
@@ -46,7 +48,7 @@ class NethackTilesSupervisorTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def supervisor(self):
+    def supervisor(self, **options):
         runtime_dir = self.root / "runtimes" / self.runtime.runtime_id
         runtime_dir.mkdir(parents=True, exist_ok=True)
         return NethackTilesSupervisor(
@@ -55,7 +57,34 @@ class NethackTilesSupervisorTests(unittest.TestCase):
             manifest_path=runtime_dir / "nethack_tiles.json",
             presentation_state_path=runtime_dir / "presentation.json",
             runtime=self.runtime,
+            **options,
         )
+
+    def test_board_style_argument_is_optional_and_defaults_to_3d(self):
+        argv = [
+            "--state-dir", "state", "--runtime-dir", "runtime", "--manifest", "m.json",
+            "--presentation-state", "p.json", "--runtime-id", "g9-abcdef",
+            "--generation", "9", "--adapter-session", "docich-game-g9",
+            "--game-window", "game-g9", "--cols", "80", "--rows", "24",
+            "--font", "monospace", "--font-size", "18",
+            "--window-title", "docich-present-g9-abcdef",
+        ]
+        self.assertEqual(_parser().parse_args(argv).board_style, "3d")
+        self.assertEqual(_parser().parse_args(argv + ["--board-style", "2d"]).board_style, "2d")
+        with self.assertRaises(ValueError):
+            self.supervisor(board_style="4d")
+
+    def test_frame_service_serves_the_configured_board(self):
+        for board_style, has_3d_board in (("3d", True), ("2d", False)):
+            with self.subTest(board_style=board_style):
+                supervisor = self.supervisor(board_style=board_style)
+                supervisor._start_frame_service()
+                try:
+                    with urlopen(supervisor._server.url, timeout=2) as response:
+                        page = response.read().decode("utf-8")
+                finally:
+                    self.assertTrue(supervisor._stop_frame_service())
+                self.assertEqual("window.DocichBoard3D = function" in page, has_3d_board)
 
     def test_manifest_requires_exact_generation_owned_runtime(self):
         value = {
