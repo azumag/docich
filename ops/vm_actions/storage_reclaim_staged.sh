@@ -9,14 +9,16 @@ apply="${APPLY:-0}"
 snap_cache_root="/var/lib/snapd/cache"
 snap_cache_explicit=0
 stage_filter="all"
+sys_tmp="/tmp"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --stage|--only) stage_filter="$2"; shift 2 ;;
     --snap-cache-root) snap_cache_root="$2"; snap_cache_explicit=1; shift 2 ;;
-    --root|--home-root|--sys-tmp) shift 2 ;;
+    --sys-tmp) sys_tmp="$2"; shift 2 ;;
+    --root|--home-root) shift 2 ;;
     *)
-      if [[ "$stage_filter" == "all" && "$1" =~ ^(journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run)$ ]]; then
+      if [[ "$stage_filter" == "all" && "$1" =~ ^(journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts)$ ]]; then
         stage_filter="$1"; shift
       else
         echo "unknown option: $1" >&2; exit 2
@@ -37,8 +39,15 @@ if [[ "$apply" == 1 && "$snap_cache_root" != "/var/lib/snapd/cache" ]]; then
   fi
 fi
 
+if [[ "$apply" == 1 && "$sys_tmp" != "/tmp" ]]; then
+  if [[ "${STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP:-0}" != "1" ]]; then
+    echo "refusing non-default sys-tmp root in APPLY mode: $sys_tmp" >&2
+    exit 2
+  fi
+fi
+
 case "$stage_filter" in
-  all|journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run) ;;
+  all|journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts) ;;
   *) echo "invalid stage: $stage_filter" >&2; exit 2 ;;
 esac
 
@@ -58,6 +67,38 @@ is_older_than() {
   now="$(date +%s)"
   mtime="$(mtime_of "$path")" || return 1
   (( now - mtime > days * 86400 ))
+}
+
+artifact_refs() {
+  local ps_out line cwd scan_pid scan_state found=0 path
+  if ! ps_out="$(ps -eww -o args= 2>/dev/null)"; then
+    return 1
+  fi
+  while IFS= read -r line; do
+    [[ "$line" == *storage_reclaim_staged* ]] && continue
+    for path in "$@"; do
+      if [[ "$line" == *"$path"* ]]; then found=$(( found + 1 )); fi
+    done
+  done <<< "$ps_out"
+  if [[ -d /proc ]]; then
+    for cwd in /proc/[0-9]*/cwd; do
+      [[ -L "$cwd" ]] || continue
+      line="$(readlink -f "$cwd" 2>/dev/null || sudo -n readlink -f "$cwd" 2>/dev/null || true)"
+      if [[ -z "$line" ]]; then
+        if [[ -L "$cwd" ]]; then
+          scan_pid="${cwd#/proc/}"; scan_pid="${scan_pid%/cwd}"
+          scan_state="$(ps -o stat= -p "$scan_pid" 2>/dev/null || true)"
+          [[ "$scan_state" == Z* ]] && continue
+          return 1
+        fi
+        continue
+      fi
+      for path in "$@"; do
+        if [[ "$line" == "$path" || "$line" == "$path"/* ]]; then found=$(( found + 1 )); fi
+      done
+    done
+  fi
+  printf '%s\n' "$found"
 }
 
 should_run() {
@@ -269,6 +310,45 @@ if should_run logrotate_run; then
     if [[ $rc -eq 0 ]]; then stage_line logrotate_run ok none
     elif [[ "$err" == *"password is required"* || "$err" == *"a password is required"* || "$err" == *"sudo:"* ]]; then stage_line logrotate_run failed sudo_denied
     else stage_line logrotate_run failed command_failed; fi
+  fi
+fi
+
+if should_run sys_tmp_test_artifacts; then
+  rc_all=0; reason="none"; found=0; targeted=0
+  candidates=()
+  for path in "$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/pytest-of-* "$sys_tmp"/playwright_chromiumdev_profile-*; do
+    [[ -e "$path" || -L "$path" ]] || continue
+    found=1
+    base="$(basename "$path")"
+    [[ "$base" =~ ^(vmops-gw|vmops-config|pytest-of|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
+    [[ -d "$path" && ! -L "$path" && -O "$path" ]] || continue
+    is_older_than "$path" 1 || continue
+    if ! recent="$(find "$path" -mindepth 1 -mtime -1 -print -quit 2>/dev/null)"; then
+      rc_all=1; reason="command_failed"; continue
+    fi
+    [[ -z "$recent" ]] || continue
+    candidates+=("$path")
+  done
+  if [[ ${#candidates[@]} -gt 0 && $rc_all -eq 0 ]]; then
+    if ! refs="$(artifact_refs "${candidates[@]}")"; then
+      rc_all=1; reason="command_failed"
+    elif [[ "$refs" == 0 ]]; then
+      targeted=${#candidates[@]}
+      if [[ "$apply" == 1 ]]; then
+        for path in "${candidates[@]}"; do
+          if ! rm -rf -- "$path" 2>/dev/null; then
+            rc_all=1; reason="command_failed"
+          fi
+        done
+      fi
+    fi
+  fi
+  if [[ $rc_all -ne 0 ]]; then
+    stage_line sys_tmp_test_artifacts failed "$reason"
+  elif [[ $found -eq 0 || $targeted -eq 0 ]]; then
+    stage_line sys_tmp_test_artifacts ok skipped
+  else
+    stage_line sys_tmp_test_artifacts ok none
   fi
 fi
 
