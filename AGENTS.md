@@ -173,9 +173,14 @@ production deployment は owner-only control plane（`ops/vm_actions/` + `.githu
 
 #### A/B ゲートの範囲と部分投影（2026-12-15 オーナー明言）
 
-A/B 実験が判定するのは **sorengame の戦略の腕（root/代替）だけ** であり、放送・コメント・ニュース等の配信系ファイルは関係しない。gateway（`ops/vm_actions/gateway.py`）もその前提で、保護対象は `AB_PROTECTED_*`（strategy/判定系・`core/`・`sorengame/` 等）に限られ、`broadcast/radio_engine.sh` 等の eval-sourced ファイルは `AB_INDEPENDENT_EVAL_SOURCED` として明示的に A/B 非依存に分類されている。ゲート有効時も docich 本体はデプロイされ、非依存パスだけが部分投影される（`projection_advanced` 台帳）。「A/B 中だから soren 全体が止まる」と扱わないこと。
+A/B 実験が判定するのは **sorengame の戦略の腕（root/代替）だけ** であり、放送・コメント・ニュース等の配信系ファイルは判定対象ではない。ゲート有効時も docich 本体はデプロイされ、soviet_now は非依存パスだけが部分投影される（`projection_advanced` 台帳）。「A/B 中だから soren 全体が止まる」と扱わないこと。
 
-ただし非依存パスでも、保護パスと同一コミットに同居すると共変保持（co-change hold）で部分投影から外れる（eval-sourced ファイルはこの保持の対象外）。非依存ファイルだけの変更は、保護パス（`core/`・`strategy/` 等）の変更と別コミット（できれば別PR）に分けること。混ぜるとゲートが開くまで投影されず、#1018 のような「main と gitlink は一致するのに VM の soren ファイルだけ古い」状態になる。
+ただし、止まるのは判定系だけではない。gateway（`ops/vm_actions/gateway.py` の `_is_ab_protected_path`）は fail-closed で、**`AB_INDEPENDENT_*` に分類されていないパスはすべて保護扱い**になる。
+
+- `core/`（`core/config.sh` の放送用既定値も含む）や `lib/ai_generate*.sh` のような共有ファイルは、放送に使う変更でもゲートが開くまで投影されない。
+- 新しい配信系ヘルパーは、分類するまで保護扱いになる。分類するときは、そのヘルパーが読み込むファイルも同時に投影されることを確かめる（`lib/weather_audio_consumer.py` は `lib/outbound_queue_state.py` を import 時に読む）。
+- 非依存パスでも、保護扱いのパスと同じコミットに入ると共変保持（co-change hold）で外れる（eval-sourced ファイルは削除の場合を除き対象外）。配信系の変更は、保護扱いのパスの変更と別コミット（できれば別PR）に分けること。混ぜるとゲートが開くまで投影されず、#1018 のような「main と gitlink は一致するのに VM の soren ファイルだけ古い」状態になる。
+- コミットを分けて避けられるのは同じコミット内の保持だけで、**コミットをまたぐ依存は検出されない**。投影される側は、保護側が古いままでも動くように書くこと。
 
 ## 10. Runtime diagnostics contract
 
