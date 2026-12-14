@@ -253,6 +253,21 @@ def test_compact_policy_projects_battle_hp_without_free_text():
     assert 'DO-NOT-PUBLISH' not in json.dumps(policy)
 
 
+def test_compact_policy_projects_hero_hub_move_holds():
+    module = load_collector()
+    policy = module._compact_hanjuku_policy({
+        'chapter': 12,
+        'hero_hub_move_eval': {'month': '19-3', 'planned': True,
+                               'skipped': ['partial 名簿', '計画競合',
+                                           'DO-NOT-PUBLISH']}})
+    assert policy['hero_hub_move'] == {
+        'month': '19-3', 'planned': True,
+        'skipped': ['partial 名簿', '計画競合']}
+    assert 'DO-NOT-PUBLISH' not in json.dumps(policy)
+    assert module._compact_hanjuku_policy(
+        {'chapter': 12})['hero_hub_move'] is None
+
+
 def test_compact_policy_exposes_the_observing_bot_version():
     module = load_collector()
     policy = module._compact_hanjuku_policy(

@@ -1612,13 +1612,21 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home):
     タタール was retaken and held six generals while どうし stayed home and
     the held decision left no trace — only gather orders ever started.
 
-    The move fires only on complete rosters: a page (``garrison_partial``)
-    proves the names on it, never who else stands there, so a month whose
-    evidence is partial holds the order instead of guessing. Every held
-    evaluation is recorded once a month as ``hero_hub_move_skipped``:
-    ``partial 名簿`` when the complete rosters cannot prove the
-    preconditions (the hero's source castle or a staffed hub), ``計画競合``
-    when the month already planned the move or the hero is marching.
+    Source and hub evidence uses the latest proven residents: a complete
+    roster when one is recorded, otherwise the page lower bound
+    (``garrison_partial`` via ``_partial_residents``). A crowded home castle
+    (ch12 production: 27 generals at アルマムーン) is never read complete
+    between monthly scans, so requiring a complete roster held the move for
+    whole months while the page already proved the hero stands there and
+    enough defenders remain (partial unreadability is still held below as
+    ``partial 名簿``). The month's ``planned`` mark is likewise re-synced
+    against reality: if the plan that carried the move was dropped before
+    it ran, no order or sortie evidences it any more and the month must not
+    stay spent on a plan that no longer exists. Every held evaluation is
+    recorded once a month as ``hero_hub_move_skipped``: ``partial 名簿``
+    when the latest rosters cannot prove the preconditions (the hero's
+    source castle or a staffed hub), ``計画競合`` when the month already
+    planned the move or the hero is marching.
     """
     if hub not in owned:
         return None
@@ -1641,38 +1649,48 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home):
                     reason=detail)
         return None
 
-    def complete_roster(castle):
-        roster = garrison.get(castle)
-        return roster if isinstance(roster, (list, tuple)) else None
+    def proven_roster(castle):
+        """Residents the latest evidence proves stand in ``castle``.
 
-    hub_roster = complete_roster(hub)
+        The complete roster when recorded; otherwise the page lower bound
+        (names a full page proved are there, stale elsewhere-placed names
+        dropped). Presence and minimum counts from a page are sound: what
+        a page cannot prove is who else stands beyond it, which only makes
+        the keep count a lower bound, never an overstatement.
+        """
+        roster = garrison.get(castle)
+        if isinstance(roster, (list, tuple)):
+            return roster
+        return _partial_residents(mem, castle)
+
+    hub_roster = proven_roster(hub)
     if hub_roster is not None and NAME in hub_roster:
-        return None            # the latest complete roster already places him at the hub
+        return None            # the latest evidence already places him at the hub
 
     source = None
     source_roster = None
-    home_roster = complete_roster(home)
+    home_roster = proven_roster(home)
     if home_roster is not None and NAME in home_roster:
         source, source_roster = home, home_roster
     else:
         # Chapters 1/2 often send the hero out on the chart itself. Once his
-        # hub is ours, any complete roster may prove the transfer source.
+        # hub is ours, any proven roster may prove the transfer source.
         for castle in sorted(owned):
             if castle in (home, hub):
                 continue
-            roster = complete_roster(castle)
+            roster = proven_roster(castle)
             if roster is not None and NAME in roster:
                 source, source_roster = castle, roster
                 break
     if source is None:
         unknown = set(_world(mem).get('general_location_unknown') or ())
         unproven = NAME in unknown or any(
-            castle != hub and complete_roster(castle) is None for castle in owned)
+            castle != hub and proven_roster(castle) is None for castle in owned)
         if unproven:
             return hold('partial 名簿',
-                        '直近の完全な名簿で主人公の在城を確認できないため主人公のハブ移動を保留する',
+                        '直近の名簿で主人公の在城を確認できないため主人公のハブ移動を保留する',
                         castle=home)
-        return None        # every owned castle's complete roster places him outside them
+        return None        # every owned castle's proven roster places him outside them
 
     unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ())
     available = set(source_roster) - unavailable
@@ -1684,15 +1702,29 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home):
                     source=source, available=len(available))
     if hub_roster is None or len(set(hub_roster)) < HERO_HUB_MOVE_MIN:
         return hold('partial 名簿',
-                    f'ハブの駐留将軍を直近の完全な名簿で{HERO_HUB_MOVE_MIN}人以上確認できないため'
+                    f'ハブの駐留将軍を直近の名簿で{HERO_HUB_MOVE_MIN}人以上確認できないため'
                     '主人公のハブ移動を保留する',
                     hub_count=len(set(hub_roster)) if hub_roster is not None else None)
     target_hop = routes.transfer_hop(mem, source, hub, owned)
     if target_hop is None:
         return hold('経路不可',
-                    '完全名簿の経路でハブへ向かう移動を計画できないため主人公のハブ移動を保留する',
+                    '自城の経路でハブへ向かう移動を計画できないため主人公のハブ移動を保留する',
                     source=source)
-    if book.get('planned') or _hero_hub_move_pending(mem):
+    pending_move = _hero_hub_move_pending(mem)
+    if book.get('planned') and not pending_move:
+        # The issuance mark outlived its plan: the stored plan was dropped
+        # (stale rebuild / situation change) before the move ran, and no
+        # hero sortie evidences it either. A month spent on a plan that no
+        # longer exists must not block the move for the rest of the month.
+        hero_sortie = any(
+            isinstance(s, dict) and s.get('general') == NAME
+            and s.get('target') == hub
+            and s.get('status') in ('en_route', 'launched_unconfirmed', 'launched',
+                                   'arrived', 'overdue')
+            for s in (_sorties(mem) or {}).values())
+        if not hero_sortie:
+            book['planned'] = False
+    if book.get('planned') or pending_move:
         return hold('計画競合', '当月の主人公ハブ移動が既に計画されているため再計画しない')
     if NAME in busy:
         return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
