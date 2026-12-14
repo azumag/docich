@@ -58,3 +58,11 @@ def test_panel_with_an_owned_action_is_left_alone():
     mem = {'_records': [], 'chapter': 12, 'tick': 100}
     screen = _screen('しゅつげステータス')
     assert O.status_panel_close_step(screen, mem, 'field_menu', [O.pad('a')]) is None
+
+
+def test_panel_with_a_bounded_owner_is_not_closed():
+    mem = {'_records': [], 'chapter': 12, 'tick': 100}
+    screen = _screen('しゅつげステータス')
+    for _ in range(O.STATUS_PANEL_HOLD_LIMIT + 2):
+        assert O.status_panel_close_step(screen, mem, 'field_menu', [], bounded_wait=True) is None
+    assert all(r.get('decision') != 'status_panel_close' for r in mem['_records'])

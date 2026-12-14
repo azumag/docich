@@ -1487,7 +1487,7 @@ STATUS_PANEL_LABELS = ('ステータス', 'てきぜんいん', 'ぜんいん', 
 STATUS_PANEL_HOLD_LIMIT = 3
 
 
-def status_panel_close_step(screen, mem, phase, actions):
+def status_panel_close_step(screen, mem, phase, actions, *, bounded_wait=False):
     """Close a castle/sortie status panel that the policy has no task for.
 
     Measured chapter 12: 出撃ステータス / てきぜんいん panels opened from the
@@ -1495,7 +1495,7 @@ def status_panel_close_step(screen, mem, phase, actions):
     animates (every frame is a new digest, so the frozen-screen fallback never
     fires). B is the panel's own exit key; bounded so a real menu is untouched.
     """
-    if actions or phase != 'field_menu' or screen.kind != 'text':
+    if actions or bounded_wait or phase != 'field_menu' or screen.kind != 'text':
         mem.pop('status_panel_holds', None)
         return None
     if menu_open_grace_active(mem):
@@ -3202,7 +3202,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 reason='商店の退出確認を所有者なしで検出したため、既定のAで閉じて再観測する')
             actions = [pad(hint)]
     if not actions:
-        status_close = status_panel_close_step(screen, mem, phase, actions)
+        status_close = status_panel_close_step(screen, mem, phase, actions,
+                                               bounded_wait=bounded_wait)
         if status_close is not None:
             actions = status_close
     if not actions:
