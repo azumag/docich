@@ -632,24 +632,39 @@ class PaperCornerAdapter(GameCornerAdapter):
 
 
 class ResearchPaperCornerAdapter:
-    """Production research paper corner through GameSwitch and the common program slot."""
+    """Research-paper corner using the proven shared new-corner lifecycle.
+
+    The paper-specific work happens in the program adapter's preflight. This
+    adapter only owns catalog eligibility and delegates scheduling, GameSwitch
+    rollback/restoration and runtime teardown to ``NewCornerManager`` instead
+    of the older isolated lifecycle implementation.
+    """
 
     def __init__(self, g, corner):
-        from .research_paper_corner import ResearchPaperCornerManager, RESEARCH_PAPER_VIEW_NAME
+        from .new_corner_manager import DEFAULT_DURATION_MINUTES, NewCornerManager
+        from .new_corner_view import view_name_for
 
-        if corner.game != RESEARCH_PAPER_VIEW_NAME or corner.live_eligible is not False:
+        view_name = view_name_for("research-paper")
+        if corner.id != "research-paper" or corner.game != view_name or corner.live_eligible is not False:
             raise CornerExecutionError("Research paper identity/safety contract mismatch")
-        if corner.duration_minutes is None:
-            raise CornerExecutionError("research paper requires duration_minutes in catalog")
+        if type(corner.audio_enabled) is not bool:
+            raise CornerExecutionError("research paper requires a boolean audio_enabled")
+        self.audio_enabled = corner.audio_enabled
         self.g, self.corner = g, corner
-        self.manager = ResearchPaperCornerManager(
+        self.manager = NewCornerManager(
             g,
-            duration_minutes=corner.duration_minutes,
+            "research-paper",
+            duration_minutes=(corner.duration_minutes
+                              if corner.duration_minutes is not None
+                              else DEFAULT_DURATION_MINUTES),
+            audio_enabled=self.audio_enabled,
         )
         self.state_path = self.manager.state_path
 
     def eligible(self):
-        return self.manager.eligible()
+        from .research_paper_config import research_paper_enabled
+
+        return self.corner.duration_minutes is not None and research_paper_enabled(self.g)
 
     def observations(self):
         return iter(self.manager.observations())
@@ -661,6 +676,9 @@ class ResearchPaperCornerAdapter:
         if state_file is not None and state_file != self.state_path.name:
             return False
         return self.manager.reconcile_failed_start(request_id)
+
+    def settle_released_failure(self, request_id):
+        return self.manager.settle_released_failure(request_id)
 
     def resources_released(self):
         return self.manager.resources_released()
@@ -691,6 +709,7 @@ class RetiredCornerObserver:
         "meriken": "soren91_corner.json",
         "nethack": "nethack_corner.json",
         "newcorner": "new_corner.json",
+        "research_paper": "new_corner.json",
     }
 
     def __init__(self, g, record):
@@ -1357,6 +1376,7 @@ ADAPTERS = {
     "jiji_news": JijiNewsCornerAdapter,
     "chart": ChartCornerAdapter,
     "newcorner": NewCornerAdapter,
+    "research_paper": ResearchPaperCornerAdapter,
 }
 
 

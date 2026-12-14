@@ -178,6 +178,12 @@ corners = [
   # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
   # への影響はゼロ。音声は未配線のため false。
   { id = "world-history", adapter = "newcorner", game = "world-history-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # research-paper (#1706): URL-only discovery → arXiv primary verification →
+  # CORNER direct draft を program adapter の preflight で fail-closed に行う。
+  # GameSwitch runtime/rollback/restore は検証済みの共通 new-corner lifecycle を使う。
+  # 課金ゲート DOCICH_ALLOW_REAL_AI=1 と検索 credential は service env が握る。
+  # manual 1-slot の本番受入まで manual_only。音声は未配線のため false。
+  { id = "research-paper", adapter = "research_paper", game = "research-paper-view", enabled = true, manual_only = true, duration_minutes = 6, audio_enabled = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。
