@@ -4066,7 +4066,34 @@ def _sortie_cards_event(record, mem, records=None):
     # nothing eligible therefore cannot be a missed carry; flagging it was a
     # false 'sortie_without_cards' (g1190 ch2: イッテツーン/フットバース
     # only, both 卵落 > 0, empty plan). A plan that names cards keeps them.
-    if not _card_names(order.get('cards')):
+    normal_kit_audit = False
+    if not boss_order and not _card_names(order.get('cards')):
+        # 通常キット注文 (kit_policy) は監査も純粋 selector で判定する:
+        # selector が空を返す在庫 (ボス予約のみ・卵持ち将軍のバグストームのみ等) では
+        # 選べる札が無かったのであり、誤って起票しない。plan に marker が無くても
+        # launched_orders のスナップショットから解決する。
+        audit_order = order
+        if audit_order.get('kit_policy') != 'normal_sortie':
+            world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
+            launched = world.get('launched_orders')
+            snapshot = launched.get(step) if isinstance(launched, dict) else None
+            if isinstance(snapshot, dict) and snapshot.get('kit_policy') == 'normal_sortie':
+                audit_order = snapshot
+        if audit_order.get('kit_policy') == 'normal_sortie':
+            merged = dict(audit_order)
+            for key in ('general', 'target', 'source', 'purpose'):
+                if not merged.get(key) and record.get(key):
+                    merged[key] = record.get(key)
+            from .strategy.kit import select_normal_sortie_cards
+            excluded = (set((mem.get('kit_spent') or {}).get(step) or ())
+                        | set((mem.get('card_drop') or {}).get(step) or ())
+                        | set(_dropped_cards_for_step(records, step)))
+            chosen = select_normal_sortie_cards(mem, merged, excluded=excluded)
+            if not chosen:
+                return None
+            stock = {name: count for name, count in stock.items() if name in chosen}
+            normal_kit_audit = True
+    if not _card_names(order.get('cards')) and not normal_kit_audit:
         stock = {name: count for name, count in stock.items()
                  if (reference.CARDS.get(name) or {}).get('egg_drop') == 0}
     if not stock:
