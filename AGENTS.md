@@ -81,14 +81,15 @@
 必須なのは**投稿前スキャンの実施**であり、投稿経路は実行環境の可否に応じて可変とする
 （docich#3337 の環境別整理と DSH 判断 2026-11-05 に基づく追補）。
 
-- GitHub への投稿（Issue / PR のコメントおよび本文）は、投稿前に `agent-guards/secret_scan.py`（ワークスペース直下、リポジトリ外）で走査し、clean を確認してから投稿する。**スキャン抜きの投稿は経路を問わず禁止する。**
+- GitHub への投稿（Issue / PR のコメントおよび本文）は、投稿前に `agent-guards/secret_scan.py`（ワークスペース直下、リポジトリ外）で走査し、clean を確認してから投稿する。ワークスペースに `agent-guards/` が未配置で `python3` が使える環境では、リポジトリ同梱の `ops/local/gh_comment.py`（`AGENT_GUARDS` → 隣接 `agent-guards/secret_scan.py` → `ops/vm_actions/secret_scan.py` を優先順で探索し fail-closed で走査するラッパー）または `ops/vm_actions/secret_scan.py` を使う。**スキャン抜きの投稿は経路を問わず禁止する。**
 - 投稿経路は以下のフォールバック表に従う。上から順に、実行可能な最初の経路を使う。
 
 | 環境条件 | 第1経路 | フォールバック | 逸脱記録 |
 |---|---|---|---|
 | `agent-guards` 配置済み・bash と gh が実行可 | `agent-guards/gh-comment` 経由で投稿（正規） | — | 不要 |
-| `agent-guards` 配置済み・gh が実行不可（TLS 検証失敗等） | `secret_scan.py` で走査し clean を証跡化 → curl / GitHub Web UI 等で投稿 | clean 証跡つき代理投稿依頼 | 要 `[process-deviation]` |
-| bash 実行不可・`agent-guards` 未配置 | 実行可能な別環境で `secret_scan.py` を走査（リモートスキャン）→ MCP / 代理投稿 | スキャン結果を明記した代理投稿依頼 | 要 `[process-deviation]` |
+| `agent-guards` 未配置・python3 と gh が実行可（Devin VM / 通常クローン等） | `python3 ops/local/gh_comment.py issue\|pr <番号> --body-file <file>`（repo 同梱ラッパー＋`ops/vm_actions/secret_scan.py`） | `ops/vm_actions/secret_scan.py` で走査し clean を確認 → `gh` 投稿 | 要 `[process-deviation]` |
+| `agent-guards` 配置済みまたは repo 同梱スキャナ利用可・gh が実行不可（TLS 検証失敗等） | `secret_scan.py`（または `ops/local/gh_comment.py scan --json`）で走査し clean を証跡化 → 代理投稿（健全環境の gh / MCP）または curl / GitHub Web UI 等で投稿 | clean 証跡つき代理投稿依頼 | 要 `[process-deviation]` |
+| bash / python3 実行不可・`agent-guards` 未配置 | 実行可能な別環境で `secret_scan.py` を走査（リモートスキャン）→ MCP / 代理投稿 | スキャン結果を明記した代理投稿依頼 | 要 `[process-deviation]` |
 
 - フォールバック経路で投稿した場合は、本文またはスレッドへ逸脱記録を1行残す。形式:
   `[process-deviation] 環境 / スキャン結果 / 投稿経路 / 理由`
