@@ -58,6 +58,10 @@ OBSERVER_LINEAGE_MAX_GENERATION = 1024
 OBSERVER_LINEAGE_ID_MAX_CHARS = 160
 OBSERVER_LIFE_STAGES = ("infant", "juvenile", "adult", "elder")
 OBSERVER_REPRODUCTIVE_ROLES = ("gestational", "partner")
+OBSERVER_FACTION_CAP = 8
+OBSERVER_FACTION_NAME_MAX_CHARS = 80
+OBSERVER_FACTION_COUNT_MAX = 1_000_000
+OBSERVER_RESOURCE_KINDS = ("wood", "stone", "food")
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -95,8 +99,15 @@ OBSERVATION_REQUIRED = (
 )
 
 # Where a topic came from.  Births/deaths are derived from the agent-id set
-# difference because MoYoGarden's EventKind has no birth/death kind.
-DERIVED_TOPIC_KINDS = ("births", "deaths", "population_delta")
+# difference and faction shifts from census diffs because MoYoGarden's
+# EventKind has no birth/death/faction-power kind.
+DERIVED_TOPIC_KINDS = (
+    "births",
+    "deaths",
+    "faction_growth",
+    "faction_decline",
+    "population_delta",
+)
 
 # This slice's importance policy for upstream event kinds (protocol.ts
 # EventKind).  Higher is more newsworthy for the corner.  Unknown or future
@@ -119,7 +130,13 @@ EVENT_KIND_WEIGHTS = {
     "command_accepted": 5,
 }
 DEFAULT_EVENT_WEIGHT = 20
-DERIVED_TOPIC_WEIGHTS = {"births": 50, "deaths": 50, "population_delta": 30}
+DERIVED_TOPIC_WEIGHTS = {
+    "births": 50,
+    "deaths": 50,
+    "faction_growth": 45,
+    "faction_decline": 45,
+    "population_delta": 30,
+}
 
 TERRAIN_SYMBOLS = {
     "water": "~",
@@ -679,6 +696,13 @@ def validate_previous(previous: dict, region_id: str) -> None:
         raise ObserverRuntimeError(
             "previous single-region population must match the same observation"
         )
+    if "factions" in metrics:
+        if metrics["factions"] is None:
+            raise ObserverRuntimeError("previous faction metrics must be a bounded object")
+        factions = validate_faction_metrics(metrics["factions"])
+        if (factions["factionsPresent"]
+                and sum(entry["population"] for entry in factions["factions"]) != len(ids)):
+            raise ObserverRuntimeError("previous faction population must match its living id set")
     if "metricsHistory" in previous:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
@@ -919,6 +943,187 @@ def lineage_metrics(snapshot: dict) -> dict:
     }
 
 
+def _faction_text(value, owner: str, *, maximum=OBSERVER_FACTION_NAME_MAX_CHARS) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= maximum
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"{owner} faction text is invalid")
+    return value
+
+
+def _faction_count(value, owner: str, *, maximum=OBSERVER_FACTION_COUNT_MAX) -> int:
+    count = _as_int(value)
+    if count is None or not 0 <= count <= maximum:
+        raise ObserverRuntimeError(f"{owner} faction count is invalid")
+    return count
+
+
+def _faction_resources(value, owner: str) -> dict:
+    if not isinstance(value, dict) or not set(value) <= set(OBSERVER_RESOURCE_KINDS):
+        raise ObserverRuntimeError(f"{owner} faction resources are invalid")
+    return {
+        kind: _faction_count(value[kind], f"{owner} faction resources")
+        for kind in OBSERVER_RESOURCE_KINDS
+        if kind in value
+    }
+
+
+def _faction_metric_entry(value, owner: str) -> dict:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError(f"{owner} faction entry must be an object")
+    required = {"id", "name", "population", "activeStructures", "buildingStructures"}
+    if not required <= set(value) or not set(value) <= required | {"resources", "credits"}:
+        raise ObserverRuntimeError(f"{owner} faction entry fields are invalid")
+    entry = {
+        "id": _faction_text(value.get("id"), owner),
+        "name": _faction_text(value.get("name"), owner),
+        "population": _faction_count(
+            value.get("population"), owner, maximum=OBSERVER_MAX_TRACKED_AGENT_IDS,
+        ),
+        "activeStructures": _faction_count(value.get("activeStructures"), owner),
+        "buildingStructures": _faction_count(value.get("buildingStructures"), owner),
+    }
+    if "resources" in value:
+        entry["resources"] = _faction_resources(value.get("resources"), owner)
+    if "credits" in value:
+        entry["credits"] = _faction_count(value.get("credits"), owner)
+    return entry
+
+
+def validate_faction_metrics(value) -> dict:
+    """Bounded per-faction census persisted inside ``metrics``."""
+
+    if not isinstance(value, dict) or set(value) != {"factionsPresent", "factions"}:
+        raise ObserverRuntimeError("faction metrics fields are invalid")
+    if type(value.get("factionsPresent")) is not bool:
+        raise ObserverRuntimeError("faction metrics presence flag is invalid")
+    raw_entries = value.get("factions")
+    if not isinstance(raw_entries, list) or len(raw_entries) > OBSERVER_FACTION_CAP:
+        raise ObserverRuntimeError("faction metrics exceed the bounded cap")
+    entries = [_faction_metric_entry(entry, "stored") for entry in raw_entries]
+    ids = [entry["id"] for entry in entries]
+    if ids != sorted(set(ids)):
+        raise ObserverRuntimeError("faction metrics ids must be unique and ordered")
+    if value["factionsPresent"] is not bool(entries):
+        raise ObserverRuntimeError("faction metrics presence does not match its entries")
+    return {"factionsPresent": value["factionsPresent"], "factions": entries}
+
+
+def faction_metrics(snapshot: dict) -> dict:
+    """Bounded faction census derived from authoritative snapshot state.
+
+    ``factions`` are required WorldState keys upstream, but optional resource
+    fields may be absent in older/minimal fixtures.  Missing optional resources
+    mean "not observable"; malformed present values fail closed because a
+    partial power census would be misleading.
+    """
+
+    raw_factions = snapshot.get("factions")
+    if not isinstance(raw_factions, list) or len(raw_factions) > OBSERVER_FACTION_CAP:
+        raise ObserverRuntimeError("snapshot factions exceed the bounded cap")
+    entries = []
+    for faction in raw_factions:
+        if not isinstance(faction, dict):
+            raise ObserverRuntimeError("snapshot faction must be an object")
+        entry = {
+            "id": _faction_text(faction.get("id"), "snapshot"),
+            "name": _faction_text(faction.get("name"), "snapshot"),
+            "population": 0,
+            "activeStructures": 0,
+            "buildingStructures": 0,
+        }
+        if "resources" in faction:
+            entry["resources"] = _faction_resources(faction.get("resources"), "snapshot")
+        if "credits" in faction:
+            entry["credits"] = _faction_count(faction.get("credits"), "snapshot")
+        entries.append(entry)
+    entries.sort(key=lambda entry: entry["id"])
+    ids = [entry["id"] for entry in entries]
+    if len(ids) != len(set(ids)):
+        raise ObserverRuntimeError("snapshot faction ids must be unique")
+    if not entries:
+        return {"factionsPresent": False, "factions": []}
+    by_id = {entry["id"]: entry for entry in entries}
+
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        faction_id = _faction_text(agent.get("factionId"), "snapshot agent")
+        if faction_id not in by_id:
+            raise ObserverRuntimeError("snapshot agent faction is absent from the faction census")
+        by_id[faction_id]["population"] += 1
+
+    structures = snapshot.get("structures")
+    if not isinstance(structures, list):
+        raise ObserverRuntimeError("snapshot structures must be a list")
+    for structure in structures:
+        if not isinstance(structure, dict):
+            raise ObserverRuntimeError("snapshot structure must be an object")
+        faction_id = _faction_text(structure.get("factionId"), "snapshot structure")
+        if faction_id not in by_id:
+            raise ObserverRuntimeError("snapshot structure faction is absent from the faction census")
+        status = structure.get("status")
+        if status == "active":
+            by_id[faction_id]["activeStructures"] += 1
+        elif status == "building":
+            by_id[faction_id]["buildingStructures"] += 1
+        else:
+            raise ObserverRuntimeError("snapshot structure status is invalid")
+
+    return validate_faction_metrics({"factionsPresent": True, "factions": entries})
+
+
+def faction_deltas(previous_metrics, current_metrics) -> tuple:
+    """Population/power movement between stored and current faction censuses."""
+
+    if not isinstance(previous_metrics, dict) or not isinstance(current_metrics, dict):
+        return ()
+    if "factions" not in previous_metrics or "factions" not in current_metrics:
+        return ()
+    previous = validate_faction_metrics(previous_metrics.get("factions"))
+    current = validate_faction_metrics(current_metrics.get("factions"))
+    if not previous["factionsPresent"] or not current["factionsPresent"]:
+        return ()
+    before = {entry["id"]: entry for entry in previous["factions"]}
+    after = {entry["id"]: entry for entry in current["factions"]}
+    if len(set(before) | set(after)) <= 1:
+        return ()
+    rows = []
+    for faction_id in sorted(set(before) | set(after)):
+        old = before.get(faction_id)
+        new = after.get(faction_id)
+        before_population = old["population"] if old else 0
+        after_population = new["population"] if new else 0
+        population_delta = after_population - before_population
+        if not population_delta:
+            continue
+        rows.append({
+            "factionId": faction_id,
+            "name": (new or old)["name"],
+            "populationBefore": before_population,
+            "populationAfter": after_population,
+            "populationDelta": population_delta,
+            "activeStructuresBefore": old["activeStructures"] if old else 0,
+            "activeStructuresAfter": new["activeStructures"] if new else 0,
+        })
+    return tuple(rows)
+
+
+def newsworthy_faction_deltas(rows) -> tuple:
+    """Faction deltas that add power-shift information beyond raw demography."""
+
+    rows = tuple(rows or ())
+    has_growth = any(row["populationDelta"] > 0 for row in rows)
+    has_decline = any(row["populationDelta"] < 0 for row in rows)
+    redistributive = has_growth and has_decline
+    return tuple(
+        row for row in rows
+        if redistributive or row["populationBefore"] == 0 or row["populationAfter"] == 0
+    )
+
+
 def living_agent_ids(snapshot: dict) -> tuple:
     """Living agents are derived observer-side: agents with hp > 0."""
 
@@ -949,6 +1154,7 @@ def normalize_observation(observation: dict) -> dict:
             "populationLiving": len(living),
             "regionPopulation": {region_id: len(living)},
             "lineage": lineage_metrics(snapshot),
+            "factions": faction_metrics(snapshot),
         },
         "events": tuple(observation["events"]),
         "health": dict(observation["health"]),
@@ -1189,6 +1395,7 @@ def diff_observation(
         population_delta = current["metrics"]["populationLiving"] - _as_int(
             previous["metrics"].get("populationLiving")
         )
+        faction_delta_rows = faction_deltas(previous["metrics"], current["metrics"])
         prediction_reviews = review_predictions(previous.get("predictionSeeds"), current)
     else:
         birth_agent_ids = ()
@@ -1197,6 +1404,7 @@ def diff_observation(
         deaths = None
         previous_tick = None
         population_delta = None
+        faction_delta_rows = ()
         prediction_reviews = ()
 
     return {
@@ -1205,6 +1413,7 @@ def diff_observation(
         "regionId": current["regionId"],
         "populationLiving": current["metrics"]["populationLiving"],
         "populationDelta": population_delta,
+        "factionDeltas": faction_delta_rows,
         "births": births,
         "deaths": deaths,
         "birthAgentIds": birth_agent_ids,
@@ -1249,6 +1458,21 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                 "score": DERIVED_TOPIC_WEIGHTS["deaths"],
                 "tick": tick,
                 "title": f"観測窓で {diff['deaths']} 体が観測から消えた（死亡または移住）",
+            }
+        )
+    for faction in newsworthy_faction_deltas(diff.get("factionDeltas", ())):
+        kind = "faction_growth" if faction["populationDelta"] > 0 else "faction_decline"
+        candidates.append(
+            {
+                "kind": kind,
+                "eventId": None,
+                "score": DERIVED_TOPIC_WEIGHTS[kind],
+                "tick": tick,
+                "title": (
+                    f"観測内の勢力{faction['name']}の人口が"
+                    f"{faction['populationBefore']}→{faction['populationAfter']}"
+                    f"（{faction['populationDelta']:+d}）"
+                ),
             }
         )
     if diff["populationDelta"]:
@@ -1312,7 +1536,7 @@ def topic_seeds(topics) -> tuple:
 def has_changes(diff: dict) -> bool:
     if diff["births"] or diff["deaths"] or diff["populationDelta"]:
         return True
-    return bool(diff["unseenEvents"])
+    return bool(newsworthy_faction_deltas(diff.get("factionDeltas"))) or bool(diff["unseenEvents"])
 
 
 def next_focus(diff: dict, topics=()) -> tuple:
@@ -1325,6 +1549,8 @@ def next_focus(diff: dict, topics=()) -> tuple:
         focus.append("出生・移入した個体が定着するか")
     if diff["deaths"]:
         focus.append("消えた個体が死亡か移住かの切り分け")
+    for faction in newsworthy_faction_deltas(diff.get("factionDeltas", ())):
+        focus.append(f"勢力{faction['name']}の人口推移")
     if diff["populationDelta"]:
         focus.append(f"{diff['regionId']} の人口推移")
     shown = {topic["title"] for topic in topics}

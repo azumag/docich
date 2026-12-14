@@ -36,6 +36,10 @@ LLM narration へも同じ集計値だけを渡す（個体名・家族名を捏
 これは永続的な無限年表ではなく、fail-closed storage の範囲で保持する直近12週の圧縮年表である。
 週内最初の観測を baseline とし、その観測自身が持つ前週からの birth/death は週内集計へ混入させない。
 同一tickの再観測では観測数や既存 topic の件数を増やさず、その run で新たに紹介した topic だけを畳み込む。
+同日追記8: 上流 `factions` / living agents / structures から bounded な勢力 census を導出し、
+`metrics.factions` に faction ごとの観測内人口・稼働/建設中構造物・利用可能なら resources/credits を保持する。
+前回と今回の両方に複数 faction census がある場合は、勢力間の再配分・観測内からの消失・0からの再入を
+`faction_growth` / `faction_decline` topic として選出する。既存 faction の一方的な増減だけなら人口 topic と重複するため追加しない。単一 faction でも差分 topic は作らない。
 未実装/残件: production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -101,6 +105,7 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 - `OBSERVER_PREDICTION_SEED_CAP = 3` / `OBSERVER_PREDICTION_AGENT_CAP = 100`（次回答え合わせ用 seed の永続上限）
 - `OBSERVER_JOURNAL_CAP = 24` / `OBSERVER_JOURNAL_TOPIC_CAP = 6` / `OBSERVER_WEEKLY_WINDOW_S = 604800`（週次総集編の rolling journal と表示窓）
 - `OBSERVER_CHRONICLE_CAP = 12` / `OBSERVER_CHRONICLE_TOPIC_CAP = 6` / `OBSERVER_CHRONICLE_OBSERVATION_CAP = 5000`（直近12週の圧縮年表）
+- `OBSERVER_FACTION_CAP = 8` / `OBSERVER_FACTION_NAME_MAX_CHARS = 80` / `OBSERVER_FACTION_COUNT_MAX = 1000000`（勢力 census）
 - redirect は拒否、固定 host/region allowlist を使う。
 
 ### 入力の正規化（MVP が依存する上流フィールド）
@@ -114,6 +119,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `births`: **観測側で導出**。前回観測との agent-id 集合差分で、今回に新規出現した agent id の数（migration による流入も含まれる window 増分）。上流に累積カウンタはないため「観測窓ごとの増分」であり、前回 stored 値との累積解釈はしない。
 - `deaths`: **観測側で導出**。前回観測の agent-id 集合に含まれ今回欠落、または `hp <= 0` になった agent の数（window 増分）。
 - `metrics.lineage`: 上流 `Agent` の optional demographic/lineage fields から観測側で導出する。`lineage.generation` の最大値を `maxGeneration`、同一 `parents` pair を共有する living agent 群から `familyGroups` / `largestSiblingGroup`、living agent の `pregnancy` 件数、固定 enum の `lifeStage` 分布を集計する。個体名、親 ID、祖父母 ID、social memory は保存・表示しない。optional field が無い場合は未観測として扱い、存在する場合は型・bounded 上限・必須関係を検証して不正なら fail-closed とする。
+- `metrics.factions`: 上流 `factions` と living agent / structure の `factionId` から観測側で導出する。faction ごとの観測内人口、active/building 構造物数、利用可能なら `resources` / `credits` を bounded に保持する。living agent や構造物が未知 faction を参照する場合、faction id/name が不正な場合、present な resources/credits/status が malformed な場合は fail-closed とする。`factions` が空なら勢力情報は未観測であり、空 census から勢力 topic を捏造しない。
 - `regionPopulation`: MVP では `{<observed regionId>: living}` の **単一 entry のみ**。複数 region 横断マップは上流 snapshot 1 回からは取得できない。将来 `/api/world/halo`（`occupants` / `occupantsByFaction`）を read-only bounded 対象に追加した上で、`OBSERVATION_MAX_REGIONS` と上限を再定義して拡張する。
 - `events`: **上流 `WorldState.events`（`WorldEvent[]`）を正規化**。上流の実フィールドは `id` / `tick` / `kind` / `message` / `agentId?` / `factionId?` / `position?` / `data?`。ローカル storage にも上流名をそのまま使う（`type`/`summary`/`actorId`/`location` という別名は使わない）。`recentEvents` は WorldState のフィールドではなく、`/api/agents/:id/perception` 応答のフィールドであるため MVP 入力には使わない（perception 全 agent fan-out は bounded 範囲外）。
 - `EventKind`（`src/protocol.ts:174-189`）に **birth/death 種別は存在しない**。出生・死亡トピックは agent 集合差分から導出する旨を明記する（kind による検出を実装しない）。
@@ -146,6 +152,20 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "largestSiblingGroup": 3,
       "pregnancies": 1,
       "lifeStages": {"infant": 2, "juvenile": 4, "adult": 90, "elder": 4}
+    },
+    "factions": {
+      "factionsPresent": true,
+      "factions": [
+        {
+          "id": "faction-a",
+          "name": "A",
+          "population": 100,
+          "activeStructures": 3,
+          "buildingStructures": 1,
+          "resources": {"wood": 20, "stone": 4, "food": 30},
+          "credits": 120
+        }
+      ]
     }
   },
   "metricsHistory": [
@@ -191,6 +211,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `metricsHistory` は人口時系列だけを保持する bounded rolling log で、上限 `OBSERVER_METRICS_HISTORY_CAP = 24`、古い順、tick 重複なし。既存の legacy record に履歴が無い場合は、その record の `observedAt` / `tick` / `populationLiving` から最初の1点を導出する。同じ tick の再観測では点を複製せず、tick が履歴より後退した場合は時系列を捏造できないため fail-closed とする。
 - `journal` は週次総集編用の bounded rolling log で、上限 `OBSERVER_JOURNAL_CAP = 24`、古い順、tick 重複なし。各 entry はその観測時の人口・前回比・新規/消失（計算可能な場合）と紹介 topic（最大 `OBSERVER_JOURNAL_TOPIC_CAP = 6`）を持つ。legacy record に journal が無い場合は、その record の `tick` / `observedAt` / `populationLiving` / `topicSeeds` から先頭 entry だけを導出する。同じ tick の再観測では entry を複製せず、新たに紹介した topic だけを bounded に merge する。`observedAt` は timezone 付き ISO8601、tick/時刻が後退する保存状態では fail-closed とする。
 - `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
+- `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
 - 保存契約では `livingAgentIds`（前回観測時の完全な living agent id 集合）を保持する。上限 `OBSERVER_MAX_TRACKED_AGENT_IDS`（MVP では 10000）以内の完全な集合がある場合に限り、`births = |currentAlive \\ previousLivingAgentIds|`、`deaths = |previousLivingAgentIds \\ currentAlive|` を same run で再計算できる。上限超過で完全な前回集合を保持できない場合は、前項の fallback に従い `births` / `deaths` は計算不能として MVP 対象外とする。ID を FIFO で削除した不完全な集合から正確な差分を報告しない。
 - 保存失敗時は observation を `draft` にとどめ、公開しない。
 - 同一 tick の再観測でも `observedAt` を更新しない（idempotent）。差分が 0 なら「変化なし」として topic 0 件で終端。
