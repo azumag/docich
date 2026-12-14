@@ -28,7 +28,7 @@ interval_ms = 500
 
 [corner]
 self_play = true
-intro = "Bastetは意地悪なブロックが出現する落ち物ゲームです。自動プレイでピースを落下させます。"
+intro = "Bastetは、今の盤面で一番置きにくくラインを消しにくいブロックをわざと選んで落としてくるテトリス系ゲームです。自動プレイで悪条件の盤面をしのぎながらライン消しを目指します。"
 
 [retro_corner]
 unattended = true
