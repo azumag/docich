@@ -581,6 +581,35 @@ def _focus_fact(record):
                 'choice': '人民の拠点を増やす',
                 'why': '前線を進め、次の出撃拠点を作る',
                 'not_result': False}
+    if kind == 'battle_result':
+        from . import hanjuku_chart as chart
+
+        outcome = record.get('outcome')
+        ally, enemy = _name(record.get('ally')), _name(record.get('enemy'))
+        castle = _name(record.get('castle'))
+        side = record.get('side')
+        boss = enemy in chart.BOSSES.values() or castle == 'ボス'
+        defense = side == 'defense'
+        if outcome not in {'win', 'loss'} or not ally or not enemy or not (boss or defense):
+            return None
+        fact = {'category': 'defense' if defense else 'battle',
+                'feature': '城の防衛' if defense else 'ボス戦',
+                'ally': ally, 'enemy': enemy,
+                'meaning': '拠点防衛やボス戦で、戦局が動いた転換点',
+                'plain': f'{ally}が{enemy}と戦う',
+                'choice': '拠点と戦線を守り抜く' if defense else 'ボス戦を切り抜ける',
+                'why': '大きな戦闘の結果が次の攻勢と防衛を決める',
+                'not_result': True}
+        if castle:
+            fact['castle'] = castle
+        metric = record.get('observed_metric') if isinstance(record.get('observed_metric'), dict) else {}
+        for key in ('ally_hp', 'enemy_hp'):
+            value = _number(record.get(key))
+            if value is None:
+                value = _number(metric.get(key))
+            if value is not None:
+                fact[key] = value
+        return fact
     if kind in {'defense_observed', 'castle_lost_observed'}:
         castle = _name(record.get('castle'))
         if not castle:

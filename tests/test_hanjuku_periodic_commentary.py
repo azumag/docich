@@ -351,6 +351,22 @@ def test_macro_includes_active_boss_staging_phase():
     assert 'boss_staging' not in periodic._macro(policy, {'minutes': 30}, {'last_macro': {}})
 
 
+def test_focus_uses_a_boss_battle_result_as_a_turning_point(tmp_path):
+    runtime = _runtime(tmp_path)
+    _decision(runtime / 'hanjuku_decisions.jsonl',
+              {'decision': 'buy', 'card': 'イッテツーン', 'qty': 1, 'price': 1,
+               'at': 100, 'step': 1},
+              {'decision': 'battle_result', 'outcome': 'win', 'ally': 'エピィ',
+               'enemy': 'ノブナーガ', 'castle': 'ボス', 'side': 'attack',
+               'at': 200, 'step': 2})
+    found = periodic._focus_candidates(runtime, 0, 300)
+    focus = periodic._choose_focus(found, [])
+    assert focus['category'] == 'battle'
+    assert focus['feature'] == 'ボス戦'
+    assert focus['outcome']['outcome'] == 'win'
+    assert focus['not_result'] is False
+
+
 def test_focus_prioritizes_castle_turning_point_over_minor_economy():
     found = [(1.0, {'category': 'economy', 'feature': '切り札の購入',
                     'not_result': False,
