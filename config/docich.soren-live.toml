@@ -157,6 +157,12 @@ corners = [
   # の seed に限定し、実材料取得と CORNER:* direct 生成は program adapter の preflight が
   # fail-closed で行う。DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、音声は未配線のため false。
   { id = "engineering", adapter = "newcorner", game = "engineering-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # physics (#1714): geography-world / international-politics / english / engineering と同じ
+  # new_corner_runtime 共通 production adapter 経路。身近な現象から物理法則・式・応用を
+  # 深掘りするテーマ候補は tests/fixtures/physics_corner/theme_candidates.json の seed に限定する。
+  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
+  # への影響はゼロ。音声は未配線のため false。
+  { id = "physics", adapter = "newcorner", game = "physics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。
