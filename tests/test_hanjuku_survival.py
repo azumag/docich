@@ -290,6 +290,21 @@ def test_opening_fade_with_high_no_input_streak_never_blindly_confirms():
     assert state['policy']['battle'].get('command_open_pending')
 
 
+def test_pending_command_open_outranks_castle_jump_unknown_fade():
+    # docich#6857 (g1639 ch11 16-9): ジェラートの後続守備戦で救済Bが
+    # 描画途中に落ちたが、出撃元確認の castle jump が unknown frame を
+    # 先に抱え込み、致死戦の開放再送時計が一度も進まなかった。
+    mem = memory(8, 60)
+    cur = mem['battle']
+    p._human_menu_open(cur, 'survival', mem)
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+    mem['castle_jump'] = {'step': 'order-step', 'source': 'ネペンテ',
+                          'phase': 'menu', 'mode': 'reanchor', 'total': 0, 'age': 0}
+    actions, state = decide(Canvas().frame(), {'policy': mem})
+    assert actions == [p.pad('b')]
+    assert state['policy']['battle']['command_open_pending']['open_retries'] == 1
+
+
 @pytest.mark.parametrize('kind', ['map', 'egg_choice_menu', 'monster_menu'])
 def test_another_foreground_clears_the_old_opening(kind):
     mem = memory()
