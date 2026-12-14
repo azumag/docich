@@ -906,9 +906,10 @@ def _macro_castle_trend(captures, losses, window):
     return 'flat'
 
 
-def _hero_castle_observed(policy, cells):
+def _hero_castle_observed(policy, cells, owned):
     """The hero's evidenced castle, never a guessed fallback."""
     from .hanjuku.os_layer.world import NAME
+    from .hanjuku.strategy.corridor import HERO_POST_TTL
 
     world = policy.get('world') if isinstance(policy.get('world'), dict) else {}
     garrison = world.get('garrison') if isinstance(world.get('garrison'), dict) else {}
@@ -923,17 +924,20 @@ def _hero_castle_observed(policy, cells):
     evidence = []
     for castle, names in garrison.items():
         if (isinstance(castle, str) and castle in cells and isinstance(names, list)
-                and NAME in names):
+                and castle in owned and NAME in names):
             tick = ticks[castle] if type(ticks.get(castle)) is int else now
             evidence.append((tick, 1, castle))
 
     hero_sorties = [sortie for sortie in sorties.values()
                     if isinstance(sortie, dict) and sortie.get('general') == NAME
                     and type(sortie.get('tick')) is int]
+    hero_en_route = any(sortie.get('status') in {'en_route', 'launched_unconfirmed'}
+                        for sortie in hero_sorties)
     post = policy.get('hero_post')
-    if (NAME not in unknown and isinstance(post, dict)
-            and _name(post.get('castle')) and post['castle'] in cells
-            and type(post.get('tick')) is int):
+    if (not hero_en_route and NAME not in unknown and isinstance(post, dict)
+            and _name(post.get('castle')) and post['castle'] in owned
+            and type(post.get('tick')) is int
+            and 0 <= now - post['tick'] <= HERO_POST_TTL):
         castle = post['castle']
         names = garrison.get(castle)
         superseded_by_list = (isinstance(names, list) and NAME not in names
@@ -983,7 +987,7 @@ def _macro(policy, window, state):
                 and type(macro.get('owned_castles')) is int
                 and macro['total_castles'] >= macro['owned_castles']):
             macro['remaining_enemy_castles'] = macro['total_castles'] - macro['owned_castles']
-        hero_castle = _hero_castle_observed(policy, cells)
+        hero_castle = _hero_castle_observed(policy, cells, owned)
         if hero_castle:
             macro['hero_castle'] = hero_castle
         spec = chart.boss_staging(chapter)

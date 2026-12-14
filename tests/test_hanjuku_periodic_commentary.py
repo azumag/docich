@@ -305,21 +305,40 @@ def test_macro_collects_window_story_castles_hotspot_top_general_and_hero(live):
 
 
 def test_macro_uses_valid_hero_post_but_rejects_unknown_or_superseded_location():
-    base = {'chapter': 8, 'month': '14-2',
+    base = {'chapter': 8, 'month': '14-2', 'tick': 10,
+            'captured': ['ながはま'],
             'hero_post': {'castle': 'ながはま', 'tick': 10}}
     macro = periodic._macro(base, {'minutes': 30}, {'last_macro': {}})
     assert macro['hero_castle'] == 'ながはま'
 
-    unknown = {'chapter': 8, 'month': '14-2',
+    unknown = {'chapter': 8, 'month': '14-2', 'tick': 10,
+               'captured': ['ながはま'],
                'hero_post': {'castle': 'ながはま', 'tick': 10},
                'world': {'general_location_unknown': ['どうし']}}
     assert 'hero_castle' not in periodic._macro(unknown, {'minutes': 30}, {'last_macro': {}})
 
-    superseded = {'chapter': 8, 'month': '14-2',
+    superseded = {'chapter': 8, 'month': '14-2', 'tick': 10,
+                  'captured': ['ながはま'],
                   'hero_post': {'castle': 'ながはま', 'tick': 10},
                   'world': {'garrison': {'ながはま': ['エピィ']}},
                   'garrison_tick': {'ながはま': 10}}
     assert 'hero_castle' not in periodic._macro(superseded, {'minutes': 30}, {'last_macro': {}})
+
+    unowned = {'chapter': 8, 'month': '14-2', 'tick': 10,
+               'hero_post': {'castle': 'ながはま', 'tick': 10}}
+    assert 'hero_castle' not in periodic._macro(unowned, {'minutes': 30}, {'last_macro': {}})
+
+    stale = {'chapter': 8, 'month': '14-2', 'tick': 8000,
+             'captured': ['ながはま'],
+             'hero_post': {'castle': 'ながはま', 'tick': 10}}
+    assert 'hero_castle' not in periodic._macro(stale, {'minutes': 30}, {'last_macro': {}})
+
+    en_route = {'chapter': 8, 'month': '14-2', 'tick': 20,
+                'captured': ['ながはま'],
+                'hero_post': {'castle': 'ながはま', 'tick': 10},
+                'world': {'sorties': {'s1': {'general': 'どうし', 'status': 'en_route',
+                                             'tick': 15}}}}
+    assert 'hero_castle' not in periodic._macro(en_route, {'minutes': 30}, {'last_macro': {}})
 
 
 def test_macro_includes_active_boss_staging_phase():
