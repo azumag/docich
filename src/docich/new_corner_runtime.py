@@ -833,6 +833,7 @@ AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
     summary_key="summary",
     sections=(
         Section("currentMetrics", "fact", "世界の主要指標"),
+        Section("worldMap", "fact", "世界の簡易地図"),
         Section("whatChanged", "fact", "前回からの変化"),
         Section("topics", "fact", "今回のトピック"),
         Section("whyItMatters", "analysis", "なぜ重要か"),
@@ -846,6 +847,7 @@ AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
         "question",
         "summary",
         "currentMetrics",
+        "worldMap",
         "whatChanged",
         "topics",
         "whyItMatters",

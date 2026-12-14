@@ -469,3 +469,42 @@ def test_runtime_metrics_history_is_bounded_and_fail_closed():
     regressed["snapshot"]["tick"] = 1
     with pytest.raises(ValueError):
         mod.diff_observation(regressed, previous)
+
+
+def test_runtime_world_map_renders_terrain_structures_and_living_agents():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    world_map = mod.render_world_map(data["snapshot"])
+    lines = world_map.splitlines()
+    assert lines[0] == mod.MAP_LEGEND
+    assert lines[1:] == [
+        "~~~~",
+        "~AA~",
+        "~AC^",
+        "~~~~",
+    ]
+    # agent-2 is dead and must not overwrite the hill tile.
+    assert lines[3][3] == "^"
+
+    draft = mod.build_diary_draft(
+        data, mod.diff_observation(data, data["previous"]), (), ()
+    )
+    assert draft["worldMap"] == world_map
+    assert mod.render_overlay(draft)["worldMap"] == world_map
+
+
+def test_runtime_world_map_rejects_uncovered_or_out_of_bounds_coordinates():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["tiles"] = data["snapshot"]["tiles"][:-1]
+    with pytest.raises(ValueError):
+        mod.render_world_map(data["snapshot"])
+
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["agents"][0]["position"] = {"x": 4, "y": 0}
+    with pytest.raises(ValueError):
+        mod.render_world_map(data["snapshot"])
+
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["tiles"][0]["terrain"] = "unknown-future-terrain"
+    assert mod.render_world_map(data["snapshot"]).splitlines()[1][0] == "?"

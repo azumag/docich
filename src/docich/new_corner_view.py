@@ -120,7 +120,12 @@ function render(data,index){
  else if(frame.kind==='end'){tag.hidden=false;tag.textContent='caveat';tag.className='caveat';}
  else{tag.hidden=true;}
  document.getElementById('heading').textContent=frame.heading||'';
- document.getElementById('text').textContent=lines(frame.text);
+ const textEl=document.getElementById('text');
+ textEl.textContent=lines(frame.text);
+ const isMap=frame.key==='worldMap';
+ textEl.style.fontFamily=isMap?'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace':'';
+ textEl.style.fontSize=isMap?'11px':'';
+ textEl.style.lineHeight=isMap?'1.2':'';
  const dots=document.getElementById('page-dots');dots.replaceChildren();
  for(let i=0;i<data.frames.length;i++){const d=document.createElement('i');d.className='page-dot'+(i===index?' on':'');dots.append(d);}
  document.getElementById('counter').textContent=`${index+1} / ${data.frames.length}`;

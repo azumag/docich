@@ -132,3 +132,8 @@ def test_unknown_or_empty_page_is_reported_as_missing_markers():
     # The check is honest for a view that has not adopted the standard yet.
     assert japanese_page_markers_missing("<html lang='ja'><body>hi</body>") != []
     assert japanese_page_markers_missing(None) != []
+
+
+def test_new_corner_world_map_uses_monospace_overlay_style():
+    assert "frame.key==='worldMap'" in new_corner_view.HTML
+    assert "ui-monospace" in new_corner_view.HTML
