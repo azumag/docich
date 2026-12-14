@@ -42,6 +42,9 @@ LLM narration へも同じ集計値だけを渡す（個体名・家族名を捏
 `faction_growth` / `faction_decline` topic として選出する。既存 faction の一方的な増減だけなら人口 topic と重複するため追加しない。単一 faction でも差分 topic は作らない。
 同日追記9: 集合差分の新規/消失件数は人口整合の正本として残しつつ、補助的な `demographicFlow` で
 出生・流入・死亡確認・流出または未観測死亡を切り分ける。窓内 `birthTick` を持つ newcomer だけを出生、窓内 `agent_died` event で確認できる消失だけを死亡確認とし、利用可能な upstream `data.cause` も固定 enum の集計ラベルで示す。証拠が無い移動を移住と断定しない。集計 topic に畳み込んだ `agent_died` event は `seenEventIds` にも記録し、後続観測で未紹介の単独 event として二重紹介しない。窓内にだけ生まれて消えた個体など、集合差分に現れない death event は単独 topic として残す。
+同日追記10: `metricsHistory` の各点に分類済みの観測窓内訳（出生・流入・死亡確認・原因不明）を bounded に保持し、
+人口 sparkline へ出生・流入・死亡確認・未確認消失の compact な推移を添えて表示する。各系列は観測窓ごとの件数であって率ではなく、
+sparkline は全系列共通の zero-based 件数スケールで最大値を併記する。legacy entry から内訳を捏造せず、分類が保存された観測から表示を始める。
 未実装/残件: production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -171,8 +174,13 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
     }
   },
   "metricsHistory": [
-    {"tick": 122, "observedAt": "<ISO8601 JST>", "populationLiving": 96},
-    {"tick": 123, "observedAt": "<ISO8601 JST>", "populationLiving": 100, "births": 4, "deaths": 1}
+    {"tick": 122, "observedAt": "<ISO8601 JST>", "populationLiving": 97},
+    {
+      "tick": 123, "observedAt": "<ISO8601 JST>", "populationLiving": 100,
+      "births": 4, "deaths": 1,
+      "newborns": 3, "arrivals": 1,
+      "confirmedDeaths": 1, "unattributedDepartures": 0
+    }
   ],
   "journal": [
     {
@@ -210,7 +218,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 ```
 
 - 前回 diff は `observedAt` / `tick` / `metrics` / `livingAgentIds` / `seenEventIds` を使う。`births` / `deaths` はこの保存レコードの `livingAgentIds` と今回 snapshot の `agents[]` から観測側で導出する（前回 id 集合を持てない場合は `births`/`deaths` を計算できない旨を明記して MVP 対象外とする）。LLM 文言は保存しない。
-- `metricsHistory` は人口時系列だけを保持する bounded rolling log で、上限 `OBSERVER_METRICS_HISTORY_CAP = 24`、古い順、tick 重複なし。既存の legacy record に履歴が無い場合は、その record の `observedAt` / `tick` / `populationLiving` から最初の1点を導出する。同じ tick の再観測では点を複製せず、tick が履歴より後退した場合は時系列を捏造できないため fail-closed とする。
+- `metricsHistory` は人口時系列と、計算可能な窓の新規/消失・分類済み内訳を保持する bounded rolling log で、上限 `OBSERVER_METRICS_HISTORY_CAP = 24`、古い順、tick 重複なし。内訳を持つ entry では `births = newborns + arrivals`、`deaths = confirmedDeaths + unattributedDepartures` が必須で、一部だけの内訳や不一致は fail-closed とする。既存の legacy record に履歴が無い場合は、その record の `observedAt` / `tick` / `populationLiving` から最初の1点を導出する。同じ tick の再観測では点を複製せず、tick が履歴より後退した場合は時系列を捏造できないため fail-closed とする。
 - `journal` は週次総集編用の bounded rolling log で、上限 `OBSERVER_JOURNAL_CAP = 24`、古い順、tick 重複なし。各 entry はその観測時の人口・前回比・新規/消失（計算可能な場合）と紹介 topic（最大 `OBSERVER_JOURNAL_TOPIC_CAP = 6`）を持つ。legacy record に journal が無い場合は、その record の `tick` / `observedAt` / `populationLiving` / `topicSeeds` から先頭 entry だけを導出する。同じ tick の再観測では entry を複製せず、新たに紹介した topic だけを bounded に merge する。`observedAt` は timezone 付き ISO8601、tick/時刻が後退する保存状態では fail-closed とする。
 - `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
