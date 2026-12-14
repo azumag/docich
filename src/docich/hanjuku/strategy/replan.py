@@ -28,7 +28,8 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                drop_retired_step_context,
                                _distance, _hero_egg_broken, _holds_egg,
                                _hero_source_alternative, _orders, _plan_pending, _ready, _reserved_targets,
-                               _reserved_target_counts, RETAKE_WAVE_CONCURRENT_LIMIT,
+                               _reserved_target_counts, _sortie_reserved_target,
+                               RETAKE_WAVE_CONCURRENT_LIMIT,
                                _site_king_down, _source, site_companion_reserve,
                                _defense_move_pick, _defense_priority_castles, _defense_score,
                                GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait,
@@ -216,7 +217,7 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
     # owner 2026-11-27: その月に守備を残せず出撃を取り消した城は、別の城が
     # 使えるなら出撃元から外す（同じ城で毎回キャンセルすると出撃0で月が終わる）。
     owned = _drop_depleted_sources(mem, owned)
-    free = {c: [g for g in _known_residents(mem, garrison, c) or () if g not in busy]
+    free = {c: [g for g in _sender_residents(mem, garrison, c) or () if g not in busy]
             for c in owned}
     if routes.legs_constrained(chapter):
         # owner 2026-11-30: 第8話も「直行できない組」を出撃元から外す。
@@ -255,7 +256,11 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
         return len(set(free[c])) >= GATEWAY_HUB_GUARD
 
     staffed = sorted((c for c in owned if len(set(free[c])) >= need and _hub_ready(c)
-                      and _spares(free[c], unavailable_for_attack, sole) and c not in excluded),
+                      and _spares(free[c], unavailable_for_attack, sole) and c not in excluded
+                      # 第12話の本城は実行ゲート(ch12_home_keep_three)と同じ残留数で揃える:
+                      # 計画が3名の本城から攻撃を予約しても実行時に保留されるだけになる。
+                      and (chapter != 12 or c != home
+                           or len(set(free[c])) > routes.source_keep(mem, c))),
                      key=lambda c: (_march_blocked(chapter, c, target, owned),
                                     _distance(chapter, c, target)))
     if staffed:
@@ -273,7 +278,8 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
                 # even when the distant castle has many available generals.
                 blocker_free = [g for g in free.get(blocker) or ()
                                 if g not in unavailable_for_attack]
-                if len(set(blocker_free)) >= need:
+                if (len(set(blocker_free)) >= need
+                        and len(set(blocker_free)) > routes.source_keep(mem, blocker)):
                     spares = _strongest_first(mem, _spares(blocker_free, unavailable_for_attack, sole))
                     if spares:
                         return blocker, spares[0]
@@ -417,6 +423,12 @@ MOVE_ANY_GENERAL = chart_adjust.PROBE_GENERAL   # move from an unread list: the 
 # defenders needs more than four (g1163 2026-11-10 08:00-10:00: しまばら kept
 # producing successor defenders while ながはま held eight spares).
 INTERIM_WAVE_LIMIT = 6
+# Owner 2026-12-14: 第12話の本城滞留（10名以上）対策。実測で在城が確認できる
+# 中継宛先へは、見込み人数（実測+未確認転送+今計画の予約）が上限未満の間だけ
+# 複数名まとめて押し出す。1計画の押し出し件数にも上限を置き、攻撃・波状を
+# 計画サイズ16件の中で圧迫しない。未読/空の宛先には従来どおり送らない（#3037）。
+CH12_RELAY_TARGET_CAP = 5
+CH12_RELAY_PER_PLAN_LIMIT = 6
 GATEWAY_HUB_GUARD = 3        # the shared hub keeps two defenders while it sends
 STAGE_LOST_HUB_PER_PLAN = 4  # spares moved forward while the hub is the enemy's
 HUB_GATHER_PER_PLAN = 2      # spare generals moved into a chapter's hub per plan
@@ -581,6 +593,17 @@ def _known_residents(mem, garrison, castle):
     return _partial_residents(mem, castle)
 
 
+def _sender_residents(mem, garrison, castle):
+    """送出判定用の名簿解決。第12話は実行ゲート(orders._ready)と同じ最新解決を使う。
+
+    古い完全読み(garrison)が残る本城でも、新しい1ページ読み(partial)の実員で
+    計画層とゲートが一致する（2026-12-14 レビュー必須2）。他章は従来どおり。
+    """
+    if (mem.get('chapter') or 0) == 12:
+        return _freshest_residents(mem, garrison, castle)
+    return _known_residents(mem, garrison, castle)
+
+
 def _freshest_residents(mem, garrison, castle):
     """Latest measured residents at ``castle`` (newer partial beats stale full)."""
     full = garrison.get(castle) if isinstance(garrison, dict) else None
@@ -674,11 +697,11 @@ def _staged_army(mem, garrison):
     if spec is None or routes.staging_phase(mem) not in routes.STAGING_PHASES:
         return set()
     return {g for castle in spec['path'][1:]
-            for g in (_known_residents(mem, garrison, castle) or ())
+            for g in (_sender_residents(mem, garrison, castle) or ())
             if isinstance(g, str)}
 
 
-def _staging_moves(mem, owned, garrison, busy):
+def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
     """Moves that walk the hero and then the other generals to the staging castle.
 
     Owner 2026-11-24 (chapter 12): まずボス近くの城に主人公を移動した上で、他の
@@ -702,9 +725,10 @@ def _staging_moves(mem, owned, garrison, busy):
     if (here is not None and here != stage and NAME not in busy and NAME not in unknown
             and here in owned):
         nxt = path[path.index(here) + 1]
-        roster = [g for g in (_known_residents(mem, garrison, here) or ())
+        roster = [g for g in (_sender_residents(mem, garrison, here) or ())
                   if g not in busy and g not in unknown]
-        if nxt in owned and len(set(roster)) >= 2 and NAME in roster:
+        # 主人公の移動後も source_keep 名が残る場合だけ進める（実行ゲートと一致）。
+        if nxt in owned and len(set(roster)) > routes.source_keep(mem, here) and NAME in roster:
             moves.append({
                 'general': NAME, 'source': here, 'target': nxt, 'cards': [], 'after': None,
                 'purpose': 'move', 'hero_hub_move': True, 'stage_first': True,
@@ -712,37 +736,75 @@ def _staging_moves(mem, owned, garrison, busy):
             sent.add(NAME)
             hero_leaving = True
     # Followers: everything already standing at or marching to the chain counts.
-    in_pipe = {g for g in busy}
-    at_stage = [g for g in (_known_residents(mem, garrison, stage) or ()) if g != NAME]
-    inbound = sum(1 for _, sortie in _sorties(mem).items()
-                  if isinstance(sortie, dict) and sortie.get('target') in path[1:]
-                  and sortie.get('general') != NAME
-                  and sortie.get('status') == 'en_route')
-    want = routes.STAGING_FOLLOWERS - len(at_stage) - inbound
+    # at_stage から busy（呼び出し側で今計画のボス波予約と合流済み）・所在不明を
+    # 除外することで、ready 後にボス波を出した同じ計画で補充の追従を即座に
+    # 生成できる（従来は拠点が空になるまで補充が始まらない直列待ちだった）。
+    # inbound は未確認転送（overdue 含む）を数え、名簿未読のまま枠を超えて
+    # 拠点へ送り込まない。
+    at_stage = [g for g in (_sender_residents(mem, garrison, stage) or ())
+                if g != NAME and g not in busy and g not in unknown]
+    # path[1:] の各城への未確認転送を inbound に数える（現行の1区間では stage のみ）。
+    inbound = sum(routes.unconfirmed_move_count(mem, c, exclude_hero=True)
+                  for c in dict.fromkeys(path[1:]))
+    want = routes.STAGING_FOLLOWERS - len(set(at_stage)) - inbound
     for idx in range(len(path) - 2, -1, -1):          # nearest to the staging castle first
         if want <= 0:
             break
         donor, nxt = path[idx], path[idx + 1]
         if donor not in owned or nxt not in owned:
             continue
-        names = _known_residents(mem, garrison, donor)
+        names = _sender_residents(mem, garrison, donor)
         if not names:
             continue
-        hero_stays = NAME in names and not hero_leaving
-        keep = 2 if hero_stays and here == donor else 1
         roster = [g for g in names if g not in busy and g not in unknown and g not in sent
                   and not (g == NAME and hero_leaving)]
+        # 残留数は routes.source_keep（第12話の本城は3、それ以外は1）。
+        # 主人公が donor に残る場合は主人公+同伴者の2名を確保する（従来のkeep=2相当）。
+        keep = routes.source_keep(mem, donor)
+        if NAME in roster and not hero_leaving:
+            keep = max(keep, 2)
         spares = [g for g in roster if g != NAME and not _boss_companion_unfit(mem, g)]
         spares = _sortie_ordered(mem, spares, weakest_first=True)
-        room = len(set(names)) - (1 if hero_leaving and donor == here else 0) - keep
+        room = len(set(roster)) - keep
         for general in spares[:max(0, min(room, want))]:
             moves.append({'general': general, 'source': donor, 'target': nxt, 'cards': [],
-                          'after': None, 'purpose': 'move',
+                          'after': None, 'purpose': 'move', 'staging_follower': True,
                           'note': f'暫定: ボス出撃の拠点{stage}へ{_general_label(general)}を'
                                   f'{donor}から{nxt}へ追従させる'})
             sent.add(general)
             want -= 1
-    if moves and not any(o.get('stage_first') for o in moves):
+    if want > 0:
+        # path（本城）だけでは追従枠が埋まらない場合、集結城へ直接 leg で行ける
+        # 城の余剰も集める。迂回（transfer_hop）は本城へ後戻りさせるため使わない
+        # （例: ワフェルダ→ヘリオポリス は禁止され、経路はアルマムーンへ戻る）。
+        stage_legs = routes.legs(chapter)
+
+        def _extra_live(castle):
+            return [g for g in (_sender_residents(mem, garrison, castle) or ())
+                    if g not in busy and g not in unknown and g not in sent]
+
+        extra_donors = [c for c in owned if c not in path and c != stage
+                        and (c, stage) in stage_legs
+                        and routes.transfer_allowed(mem, c, stage)]
+        for donor in sorted(extra_donors, key=lambda c: (-len(_extra_live(c)), c)):
+            if want <= 0:
+                break
+            live = _extra_live(donor)
+            keep = routes.source_keep(mem, donor)
+            if NAME in live:
+                keep = max(keep, 2)
+            spares = [g for g in live if g != NAME and not _boss_companion_unfit(mem, g)]
+            spares = _sortie_ordered(mem, spares, weakest_first=True)
+            for general in spares[:max(0, min(len(set(live)) - keep, want))]:
+                moves.append({'general': general, 'source': donor, 'target': stage,
+                              'cards': [], 'after': None, 'purpose': 'move',
+                              'staging_follower': True,
+                              'note': f'暫定: ボス出撃の拠点{stage}へ{_general_label(general)}を'
+                                      f'{donor}から{stage}へ追従させる'})
+                sent.add(general)
+                want -= 1
+    if (moves and not any(o.get('stage_first') for o in moves)
+            and (routes.staging_phase(mem) == 'gathering' or not has_boss_wave)):
         moves[0]['stage_first'] = True
     return moves
 
@@ -790,11 +852,14 @@ def _wave_pick(mem, target, owned, busy, allow_sole):
     for source in sorted(owned, key=lambda c: (round(_reach(c), 1), c != home, c)):
         if not routes.allowed(mem, source, target):
             continue
-        names = _known_residents(mem, garrison, source)
+        names = _sender_residents(mem, garrison, source)
         if not names:
             continue
         free = [g for g in names if g not in busy and g not in unavailable]
         if len(free) < need:
+            continue
+        # 第12話の本城は source_keep（3名）を超える場合だけ波状攻撃に回す。
+        if chapter == 12 and source == home and len(set(free)) <= routes.source_keep(mem, source):
             continue
         spares = [g for g in _spares(free) if g != NAME]
         if spares:
@@ -1001,6 +1066,7 @@ def _defense_rebalance(mem, owned, busy, heading):
             # castle between and is absorbed — タオ→オシロガ over サヌト kept
             # settling as move_overdue. The donor must be a road neighbour.
             if (source == target or len(free[source]) < 2
+                    or len(set(free[source])) <= routes.source_keep(mem, source)
                     or (target == home and source in boss_frontier)
                     or not routes.allowed(mem, source, target)
                     or not routes.transfer_allowed(mem, source, target)):
@@ -1067,7 +1133,7 @@ def _surplus_pushes(mem, owned, plan, free, donated, claimed):
             if len(out) >= GARRISON_SURPLUS_LIMIT:
                 return out
             available = remaining(source)
-            if len(available) <= GARRISON_SURPLUS_KEEP:
+            if len(available) <= max(GARRISON_SURPLUS_KEEP, routes.source_keep(mem, source)):
                 break
             hop = target
             if not (routes.allowed(mem, source, target)
@@ -1125,7 +1191,7 @@ def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
     # ``_interim_source`` counts. Treating that row as empty froze the only
     # spare castle out of every donation (docich#4642 follow-up: the home
     # roster read at tick ~31892 vanished by ~32951 and no move was minted).
-    free = {c: [g for g in _known_residents(mem, garrison, c) or ()
+    free = {c: [g for g in _sender_residents(mem, garrison, c) or ()
                 if g not in unavailable] for c in plan}
     sole = len(plan) == 1
     claimed = set(taken) | set(heading)
@@ -1157,6 +1223,9 @@ def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
             if source == target:
                 continue
             source_distance, _source_want, source_floor = plan[source]
+            if chapter == 12 and source == chart.home_castle(chapter):
+                # 本城の残留数は実行ゲートと同じ source_keep に揃える（2026-12-14）。
+                source_floor = max(source_floor, routes.source_keep(mem, source))
             if source_distance <= distance or not routes.allowed(mem, source, target):
                 continue
             # One donor may staff several targets in the same plan (docich#4642:
@@ -1169,7 +1238,7 @@ def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
             # Even a rear-castle floor of zero cannot override the actual
             # game's minimum two-general requirement for a departure. A
             # castle whose list was never read at all cannot be counted.
-            if (_known_residents(mem, garrison, source) is None
+            if (_sender_residents(mem, garrison, source) is None
                     or len(set(available)) < 2
                     or len(available) - 1 < source_floor):
                 continue
@@ -2020,7 +2089,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     busy = busy | {o['general'] for o in ch10_gather if isinstance(o.get('general'), str)}
     # Owner 2026-11-24 (chapter 12): the hero walks to the boss staging castle
     # and the other generals follow before any boss wave leaves.
-    staging_moves = _staging_moves(mem, owned, garrison, busy)
+    staging_moves = _staging_moves(
+        mem, owned, garrison, busy,
+        has_boss_wave=bool(boss_wave_orders
+                           or any(chart.is_boss_castle(o.get('target'))
+                                    for o in sorties['attack'])))
     moves.extend(staging_moves)
     busy = busy | {o['general'] for o in staging_moves if isinstance(o.get('general'), str)}
     # The army standing on the relay is the staged army: no other generator
@@ -2051,6 +2124,98 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             else:
                 stage_more = rest
             busy = busy | staged
+    elif chapter == 12 and routes.legs_constrained(chapter):
+        # Owner 2026-12-14: 本城に10名以上が滞留する局面では「1 leg 1件/計画」では
+        # 前線が sender_min=2 を満たせず攻撃が止まる。実測で在城が確認できる宛先に
+        # 限り、見込み人数（実測+未確認転送+今計画の予約）が上限未満なら複数名を
+        # まとめて押し出す。残る敵城へ allowed で攻撃できる宛先を優先し、同順位なら
+        # 見込みの少ない宛先から埋める。未読(None)/空([])の宛先は従来どおり
+        # heading・未読転送が無い場合に1件だけ許可する（#3037）。直行禁止 leg は
+        # routes.path/allowed が従来どおり塞ぐ。選んだ将軍は busy に即時加え、
+        # 同一将軍が複数の中継に重複予約されない（他章の中継も同じ修正を下で行う）。
+        # 今計画で既に予約済みの移動（ボス集結の追従など）も見込みに数える。
+        # 同じ城へ別生成器から二重に送り込んで上限を超えないため。
+        planned_to = {}
+        for _booked in moves:
+            if isinstance(_booked.get('target'), str):
+                planned_to[_booked['target']] = planned_to.get(_booked['target'], 0) + 1
+        probe_donors = set()   # プローブは1城1計画1件まで（重複読み取りの浪費を防ぐ）
+        relay_unknown = set(_world(mem).get('general_location_unknown') or ())
+
+        def _ch12_projected(hop):
+            standing = _sender_residents(mem, garrison, hop)
+            if not standing:
+                return None
+            return (len(set(standing)) + routes.unconfirmed_move_count(mem, hop)
+                    + planned_to.get(hop, 0))
+
+        _attackable_cache = {}
+
+        def _ch12_attackable(hop):
+            if hop not in _attackable_cache:
+                _attackable_cache[hop] = sum(1 for t in targets
+                                             if routes.allowed(mem, hop, t))
+            return _attackable_cache[hop]
+
+        relay_count = 0
+        while relay_count < CH12_RELAY_PER_PLAN_LIMIT:
+            options = []
+            for t_idx, target in enumerate(targets):
+                for donor in sorted(owned):
+                    route = routes.path(mem, donor, target, owned)
+                    if not route or len(route) <= 2 or routes.allowed(mem, donor, target):
+                        continue
+                    hop = route[1]
+                    proj = _ch12_projected(hop)
+                    if proj is None:
+                        if (hop in heading or routes.unread_dispatches(mem, hop)
+                                or planned_to.get(hop, 0)):
+                            continue
+                    elif proj >= CH12_RELAY_TARGET_CAP:
+                        continue
+                    # 本城への後戻りは、donor が直接攻撃できる残敵が無いときに限る
+                    # （前線の余剰を本城へ引き戻して波状要員を奪わない）。
+                    if (hop == chart.home_castle(chapter)
+                            and any(routes.allowed(mem, donor, t) for t in targets
+                                    if not chart.is_boss_castle(t))):
+                        continue
+                    live = [g for g in _sender_residents(mem, garrison, donor) or ()
+                            if g not in busy and g not in relay_unknown]
+                    spares = [g for g in _spares(live) if g != NAME]
+                    if boss_open and donor in boss_wave_sources and len(spares) < 2:
+                        continue
+                    probe = False
+                    if len(set(live)) > routes.source_keep(mem, donor) and spares:
+                        kind = 0
+                    elif (len(live) < chart.sender_min(chapter)
+                            and routes.arrival_probe_due(mem, donor, cooldown=True)
+                            and donor not in probe_donors):
+                        kind = 1
+                        probe = True
+                    else:
+                        continue
+                    options.append(((-_ch12_attackable(hop),
+                                      proj if proj is not None else CH12_RELAY_TARGET_CAP,
+                                      len(route), kind, t_idx, donor, hop),
+                                     donor, route, spares, probe, target))
+            if not options:
+                break
+            _, donor, route, spares, probe, target = min(options, key=lambda v: v[0])
+            hop = route[1]
+            if probe:
+                general = MOVE_ANY_GENERAL
+                probe_donors.add(donor)
+            else:
+                general = _defense_move_pick(mem, donor, hop, spares) or spares[0]
+                busy = busy | {general}
+            planned_to[hop] = planned_to.get(hop, 0) + 1
+            relay_count += 1
+            moves.append({'general': general, 'source': donor, 'target': hop,
+                          'cards': [], 'after': None, 'purpose': 'move',
+                          'interim_relay': True,
+                          **({'boss_relay': True} if chart.is_boss_castle(target) else {}),
+                          'note': f'暫定: {target}への中継として{hop}へ移動',
+                          **({'source_probe': True} if probe else {})})
     elif routes.legs_constrained(chapter):
         # Stage spare generals along chart legs rather than aiming a distant
         # enemy straight across a cliff. Every stage ends at an owned castle.
@@ -2112,6 +2277,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                           **({'boss_relay': True} if chart.is_boss_castle(target) else {}),
                           'note': f'暫定: {target}への中継として{route[1]}へ移動',
                           **({'source_probe': True} if general == MOVE_ANY_GENERAL else {})})
+            if general != MOVE_ANY_GENERAL:
+                # 同一将軍が別目標の中継に重複予約されないようにする（従来は前に予約した
+                # 将軍を次の目標でも選んでいた）。以降の目標の free 計算はこの busy を見る。
+                busy = busy | {general}
     # A castle that was sent a move after its list was last read is not known
     # to be empty: past the busy window it was picked again and again (#3037).
     # Owner 2026-11-05: while the boss is open the spare generals are the
@@ -2133,6 +2302,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         known = [c for c in owned if c != target
                  and routes.allowed(mem, c, target)
                  and len(spare := [g for g in garrison.get(c) or () if g not in busy]) >= 2
+                 and len(set(spare)) > routes.source_keep(mem, c)
                  and [g for g in _spares(spare) if g != NAME]]
         unread = [c for c in owned if c != target and garrison.get(c) is None
                   and routes.allowed(mem, c, target)]
@@ -2147,6 +2317,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             'general': general, 'target': target, 'cards': [], 'source': donors[0],
             'after': None, 'purpose': 'move',
             'note': f"暫定: {_general_label(general)}を{donors[0]}から空の{target}へ移動"})
+        if general != MOVE_ANY_GENERAL:
+            busy = busy | {general}   # 空城補充でも同一将軍を二度予約しない
     # Owner 2026-11-17 (chapter 11): once the front is taken the army waits at
     # the hub タタール, because every back-half sortie starts there. Move one
     # spare general per plan from a front castle into the hub so the back-half
@@ -2299,9 +2471,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # remaining measured spares, each source still keeping one defender.
     wave_orders = []
     wave_committed = set()
-    wave_target = next((o['target'] for o in (*sorties['retake'], *sorties['attack'])
-                        if not chart.is_boss_castle(o['target'])), None)
-    if wave_target is not None:
+    wave_targets = list(dict.fromkeys(
+        o['target'] for o in (*sorties['retake'], *sorties['attack'])
+        if not chart.is_boss_castle(o['target'])))
+    if wave_targets:
         committed = set()
         for order in (*sorties['retake'], *sorties['attack'], *moves):
             general = order.get('general')
@@ -2309,36 +2482,73 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 committed.add(general)
         wave_committed = committed
         wave_busy = busy | planned_busy | committed
-        purpose = 'retake' if wave_target in lost else 'attack'
-        base = chart_orders.get(wave_target) or card_orders.get(wave_target)
-        wanted = list(base['cards']) if base and base.get('cards') else None
-        extra = 0
-        while extra < INTERIM_WAVE_LIMIT:
-            more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole)
-            if more is None:
-                break
-            source2, general2 = more
-            committed.add(general2)
-            wave_busy = wave_busy | {general2}
+        def _wave_order(target, source2, general2):
+            purpose = 'retake' if target in lost else 'attack'
+            base = chart_orders.get(target) or card_orders.get(target)
+            wanted = list(base['cards']) if base and base.get('cards') else None
             marker = {}
             stock_now = mem.get('card_stock')
             if (wanted is None and general2 != MOVE_ANY_GENERAL
-                    and not chart.is_boss_castle(wave_target)
+                    and not chart.is_boss_castle(target)
                     and isinstance(stock_now, dict) and stock_now):
+                # 通常出撃キット選択 (main v1967) を波状攻撃でも共有する。
                 from .kit import NORMAL_SORTIE_KIT_POLICY, select_normal_sortie_cards
                 cards = select_normal_sortie_cards(
-                    mem, {'general': general2, 'target': wave_target, 'source': source2},
+                    mem, {'general': general2, 'target': target, 'source': source2},
                     planned_reserve=planned_reserve + boss_card_reserve)
                 planned_reserve.update(cards)
                 marker = {'kit_policy': NORMAL_SORTIE_KIT_POLICY}
             else:
                 cards = _stock_cards(mem, wanted, general=general2)
-            wave_orders.append({
-                'general': general2, 'target': wave_target, 'cards': cards,
+            return {
+                'general': general2, 'target': target, 'cards': cards,
                 'source': source2, 'after': None, 'purpose': purpose, **marker,
-                'note': (f"暫定: {general2}で{wave_target}へ波状攻撃" if purpose == 'attack'
-                         else f"暫定: {general2}で奪われた{wave_target}へ波状奪還")})
-            extra += 1
+                'note': (f"暫定: {general2}で{target}へ波状攻撃" if purpose == 'attack'
+                         else f"暫定: {general2}で奪われた{target}へ波状奪還")}
+
+        if chapter == 12:
+            # 第12話: 波状を第1目標に偏らせず全目標へ回す。目標ごとの同時行軍は
+            # 行軍中（inflight/heading）と今計画分を合わせて
+            # RETAKE_WAVE_CONCURRENT_LIMIT 以下に収め、実行ゲートで保留される
+            # 波を作らない。追加波の総数は従来どおり INTERIM_WAVE_LIMIT まで。
+            planned_count = {}
+            for t in wave_targets:
+                first_n = sum(1 for o in (*sorties['retake'], *sorties['attack'])
+                              if o.get('target') == t)
+                planned_count[t] = (max(inflight.get(t, 0), heading_counts.get(t, 0))
+                                    + first_n)
+            extra = 0
+            while extra < INTERIM_WAVE_LIMIT:
+                progressed = False
+                for t in wave_targets:
+                    if extra >= INTERIM_WAVE_LIMIT:
+                        break
+                    if planned_count[t] >= RETAKE_WAVE_CONCURRENT_LIMIT:
+                        continue
+                    more = _wave_pick(mem, t, owned, wave_busy, allow_sole)
+                    if more is None:
+                        continue
+                    source2, general2 = more
+                    committed.add(general2)
+                    wave_busy = wave_busy | {general2}
+                    wave_orders.append(_wave_order(t, source2, general2))
+                    planned_count[t] += 1
+                    extra += 1
+                    progressed = True
+                if not progressed:
+                    break
+        else:
+            wave_target = wave_targets[0]
+            extra = 0
+            while extra < INTERIM_WAVE_LIMIT:
+                more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole)
+                if more is None:
+                    break
+                source2, general2 = more
+                committed.add(general2)
+                wave_busy = wave_busy | {general2}
+                wave_orders.append(_wave_order(wave_target, source2, general2))
+                extra += 1
     # Owner 2026-11-04: 人数の少ない城は陥落しやすいので、敵城に近い城ほど
     # 厚くし、遠い城からは積極的に将軍を回す（遠い城は1人か0人でよい）。
     # 攻撃・奪還・空城の移動・波状を先に確保した余剰だけを使い、候補の
@@ -2451,7 +2661,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     boss_gather_moves = [o for o in moves if o.get('boss_gather') is True]
     lead_moves = [o for o in moves if o.get('defense_rebalance') is not True
                   and o.get('boss_relay') is not True
-                  and o.get('boss_gather') is not True]
+                  and o.get('boss_gather') is not True
+                  and o.get('staging_follower') is not True]
     lead = [*known_retakes, *lead_moves, *unread_retakes]
     # A lost hub leaves the army at home; the staging move leads so the next
     # month's wave starts from a castle near the hub instead of the home
@@ -2470,9 +2681,20 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         front, tail = [], lead
     else:
         front, tail = lead[:1], lead[1:]
+    # 追従移動はボス波の直後に並べるため lead から分離する（パイプライン化）。
+    # front へ昇格した1件だけを除く（stage_first付き全件を除くと、retakes_stalled時と
+    # 候補から消滅するフォロワーがある。2026-12-14 レビュー必須1）。
+    promoted_first = front[0] if front else None
+    staging_follower_moves = [o for o in moves if o.get('staging_follower') is True
+                              and o is not promoted_first]
+    # 第12話では波状攻撃を駐留回しより前に置く（16件上限の切り詰めで波が先に
+    # 落ちると出撃増にならない。切り詰め側でも第12話の攻撃・奪還を保護する）。
+    wave_block = ((*wave_orders, *stage_more, *rotation) if chapter == 12
+                  else (*stage_more, *rotation, *wave_orders))
     for order in (*due_orders, *front, *staffing, *waves, *boss_wave_orders,
+                  *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
-                  *tail, *attacks, *stage_more, *rotation, *wave_orders):
+                  *tail, *attacks, *wave_block):
         if order.get('purpose') == 'move':
             leg = (order.get('source'), order.get('target'))
             if (leg[1], leg[0]) in pairs:
@@ -3888,10 +4110,32 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     trimmed = []
     if len(orders) > chart_adjust.MAX_ORDERS:
         def _protected(o):
-            return chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
-        keep = [o for o in orders if _protected(o)][:chart_adjust.MAX_ORDERS]
+            # 第12話の通常攻撃・奪還も保護する（16件超過時に波状攻撃が先に落ちて
+            # 「押し出し・出撃増」と逆になるため。2026-12-14）。
+            return (chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
+                    or (mem.get('chapter') == 12 and o.get('purpose') in ('attack', 'retake')))
+        protected = [o for o in orders if _protected(o)]
+        rest = [o for o in orders if not _protected(o)]
+        keep = protected[:chart_adjust.MAX_ORDERS]
+        if mem.get('chapter') == 12 and rest:
+            # 保護対象（ボス波・第12話の攻撃/奪還）だけで枠が埋まると、追従・中継の
+            # 移動が全て落ちて滞留が戻る（2026-12-14 レビュー必須3）。移動系の
+            # 確保枠は保護対象の件数によらず単調に reserve 件確保する（従来条件では
+            # 保護15件で1件・16件で4件という崖があった。レビュー必須5）。
+            reserve = min(4, len(rest))
+            if len(protected) > chart_adjust.MAX_ORDERS - reserve:
+                hard = [o for o in protected
+                        if chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True]
+                soft = [o for o in protected
+                        if not (chart.is_boss_castle(o.get('target'))
+                                or o.get('hero_hub_move') is True)]
+                soft_room = max(0, chart_adjust.MAX_ORDERS - reserve - len(hard))
+                keep = (hard + soft[:soft_room] + rest[:reserve] + soft[soft_room:])
+                keep = keep[:chart_adjust.MAX_ORDERS]
         room = chart_adjust.MAX_ORDERS - len(keep)
-        keep += [o for o in orders if not _protected(o)][:room]
+        if room > 0:
+            _kept_ids = {id(o) for o in keep}
+            keep += [o for o in rest if id(o) not in _kept_ids][:room]
         allowed_ids = {id(o) for o in keep}
         trimmed = [o.get('step') for o in orders if id(o) not in allowed_ids]
         orders = [o for o in orders if id(o) in allowed_ids]
@@ -4004,6 +4248,30 @@ def _mechanical_step(order, used, mem=None):
         # launchedのまま再発行されない。2隊目以降だけ将軍まで含めて別の指示に
         # する（1隊目は従来どおり位置に依存しないidを保つ）。
         key += ':' + str(order.get('general') or '')
+    elif (mem is not None and mem.get('chapter') == 12
+            and order.get('roster_probe') is not True):
+        # 第12話は同じ区間へ複数名を連続で押し出すため、行軍中の同区間移動が
+        # ある間は将軍名で step を分ける（MOVE_ANY_GENERAL には付けない）。判定窓は
+        # _release_stale_steps と同じ _arrival_limit に揃える（従来の800tick固定では
+        # 800〜1600tickの間に launched の step と衝突して not_pending で止まる）。
+        from .orders import _arrival_limit
+        now = int(mem.get('tick') or 0)
+        # 宛先は _sortie_reserved_target で解決する（launched_unconfirmed は
+        # target=None で書かれ、宛先は launched_orders の snapshot にある）。
+        matching = [s for step_id, s in _sorties(mem).items()
+                    if isinstance(s, dict)
+                    and s.get('status') in ('en_route', 'launched_unconfirmed')
+                    and s.get('source') == order.get('source')
+                    and _sortie_reserved_target(mem, step_id, s) == order.get('target')
+                    and type(s.get('tick')) is int
+                    and 0 <= now - s['tick'] < _arrival_limit(mem, s)]
+        if matching:
+            # MOVE_ANY_GENERAL（プローブ）には suffix を付けない。発射後に tick が
+            # 変わると id が不安定になり、二重発射と失敗抑止のすり抜けを招くため
+            # （2026-12-14 レビュー必須4）。名前付き将軍だけを分ける。
+            general = order.get('general')
+            if general and general != MOVE_ANY_GENERAL:
+                key += ':' + str(general)
     step = 'M' + hashlib.sha1(key.encode()).hexdigest()[:6]
     while step in used:
         step = 'M' + hashlib.sha1((step + key).encode()).hexdigest()[:6]
@@ -4188,6 +4456,11 @@ def _adjust_situation(mem):
     situation_garrison = {}
     for castle in sorted(set(recorded) | set(partial)):
         names = _known_residents(mem, recorded, castle)
+        if (mem.get('chapter') or 0) == 12:
+            # 第12話: 計画層は sender_residents（最新解決）で選ぶため、startable の
+            # 確認名簿も完全読みと1ページ読みの和集合にする（どちらか一方への置換では
+            # ページ外の将軍を取りこぼす。2026-12-14 レビュー必須2の残り）。
+            names = sorted(set(names or ()) | set(_partial_residents(mem, castle) or ()))
         # An unread castle still serialises as [] (see the comment above);
         # only its confirmed lower bound is ever added, never a roster claim.
         situation_garrison[castle] = sorted(names or ())
