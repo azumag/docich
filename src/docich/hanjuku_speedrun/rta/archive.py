@@ -13,6 +13,8 @@ Layout in the bucket::
     hanjuku-speedrun/attempts/<attempt_no:04d>-<attempt_id>/spool/frames.tar
     hanjuku-speedrun/attempts/<attempt_no:04d>-<attempt_id>/manifest.json
     hanjuku-speedrun/keep/<attempt_no:04d>-<attempt_id>/...
+    hanjuku-speedrun/records.json      (PB/gold snapshot, refreshed each pass)
+    hanjuku-speedrun/attempts.jsonl    (run-history snapshot, refreshed each pass)
 
 ``frames/`` is uploaded as one uncompressed tar.  A file whose detached gzip
 is still running is deferred to the next run; an uncompressed file is sent as
@@ -73,6 +75,19 @@ ARCHIVE_PLAN_FILE = 'archive_plan.json'
 MANIFEST_FILE = 'manifest.json'
 SEGMENTS_FILE = 'segments.json'
 FRAMES_TAR = 'frames.tar'
+#: PB/gold records and the run-history snapshots refreshed to R2 after every
+#: upload pass (and after a single-attempt upload).  Their keys live at the
+#: bucket root (``hanjuku-speedrun/records.json`` etc.), outside the
+#: per-attempt prefixes, so the history/PB survive even when old attempt
+#: prefixes are lifecycle-deleted.  ``timer.json`` is deliberately not
+#: snapshotted: it is the live attempt's display state, and a finished
+#: attempt's splits already land in its history row and ``segments.json``.
+SNAPSHOT_RECORDS_FILE = store.RECORDS_FILE
+SNAPSHOT_HISTORY_FILE = store.ATTEMPTS_FILE
+SNAPSHOT_FILES = (
+    (SNAPSHOT_RECORDS_FILE, store.MAX_RECORDS_BYTES),
+    (SNAPSHOT_HISTORY_FILE, store.MAX_ATTEMPTS_BYTES),
+)
 ENV_FILE_ENV = 'DOCICH_R2_ENV_FILE'
 DATA_DIR_ENV = 'DOCICH_SPEEDRUN_DATA_DIR'
 STATE_DIR_ENV = 'DOCICH_STATE_DIR'
@@ -1379,6 +1394,70 @@ def upload_attempt(runtime_data_dir, attempt_id, *, config=None, client=None,
 
 
 # ---------------------------------------------------------------------------
+# PB / run-history snapshots
+# ---------------------------------------------------------------------------
+
+
+def _snapshot_path(directory, name, limit):
+    """The local snapshot source, or ``None`` when absent/unsafe/oversized."""
+    path = Path(directory) / name
+    meta = spool._regular(path)
+    if meta is None or meta.st_size > limit:
+        return None
+    return path
+
+
+def upload_snapshots(runtime_data_dir, *, config=None, client=None):
+    """Upload the latest PB records and run-history snapshots to R2.
+
+    Refreshes ``hanjuku-speedrun/records.json`` and
+    ``hanjuku-speedrun/attempts.jsonl`` (same keys overwritten) after an
+    upload pass or a single-attempt upload, verifying each object with
+    ``HEAD`` like attempt files.  A missing, non-regular or oversized local
+    file is skipped silently; one file failing does not stop the other.
+    The caller owns the process lock (the CLI and :func:`upload_pending`
+    take it).  Never raises for a normal failure.
+    """
+    directory = data_dir(runtime_data_dir)
+    if client is None and config is None:
+        config, code = load_config()
+        if config is None:
+            return ArchiveResult(code == 'unconfigured', code)
+    if client is None:
+        client = sigv4.R2Client(
+            config.endpoint, config.credentials, config.bucket)
+    uploaded = 0
+    total_bytes = 0
+    failure = None
+    for name, limit in SNAPSHOT_FILES:
+        path = _snapshot_path(directory, name, limit)
+        if path is None:
+            continue
+        key = f'{GAME}/{name}'
+        try:
+            sent = _client_put(client, key, path)
+            _verify(client, key, sent)
+        except ArchiveError as exc:
+            failure = failure or exc.code
+            continue
+        except sigv4.SigV4Error as exc:
+            failure = failure or (
+                'local_changed' if exc.code == 'local_changed'
+                else 'put_failed')
+            continue
+        except Exception:
+            failure = failure or 'internal_error'
+            continue
+        uploaded += 1
+        total_bytes += sent
+    if failure is not None:
+        return ArchiveResult(False, failure, uploaded=uploaded,
+                             bytes_uploaded=total_bytes)
+    return ArchiveResult(True, 'ok', uploaded=uploaded,
+                         bytes_uploaded=total_bytes)
+
+
+# ---------------------------------------------------------------------------
 # process lock helpers
 # ---------------------------------------------------------------------------
 
@@ -1465,11 +1544,13 @@ def upload_pending(runtime_data_dir=None, *, now_ms=None, client=None):
     directory = data_dir(runtime_data_dir)
     if not directory.is_dir():
         return {'ok': True, 'code': 'no_data', 'attempted': 0,
-                'uploaded': 0, 'failed': 0, 'bytes': 0}
+                'uploaded': 0, 'failed': 0, 'bytes': 0,
+                'snapshots': 0}
     fd = _acquire_lock(directory)
     if fd is None:
         return {'ok': True, 'code': 'locked', 'attempted': 0,
-                'uploaded': 0, 'failed': 0, 'bytes': 0}
+                'uploaded': 0, 'failed': 0, 'bytes': 0,
+                'snapshots': 0}
     attempted = uploaded = failed = total_bytes = 0
     code = 'ok'
     try:
@@ -1481,9 +1562,10 @@ def upload_pending(runtime_data_dir=None, *, now_ms=None, client=None):
                 if config_code == 'unconfigured':
                     return {'ok': True, 'code': 'unconfigured',
                             'attempted': 0, 'uploaded': 0, 'failed': 0,
-                            'bytes': 0}
+                            'bytes': 0, 'snapshots': 0}
                 return {'ok': False, 'code': config_code, 'attempted': 0,
-                        'uploaded': 0, 'failed': 0, 'bytes': 0}
+                        'uploaded': 0, 'failed': 0, 'bytes': 0,
+                        'snapshots': 0}
         for info in _pending(directory, now_ms=now):
             attempted += 1
             result = upload_attempt(
@@ -1496,6 +1578,14 @@ def upload_pending(runtime_data_dir=None, *, now_ms=None, client=None):
                 # A live compressor that outlived the bounded wait is a
                 # deferred attempt, not a failure; no backoff is recorded.
                 failed += 1
+        snapshot = upload_snapshots(directory, config=config, client=client)
+        snapshots_uploaded = snapshot.uploaded
+        total_bytes += snapshot.bytes_uploaded
+        if not snapshot.ok:
+            # The attempts themselves are archived; only the refreshed
+            # PB/history snapshots missed this pass.  The next pass (even
+            # with nothing pending) retries them.
+            failed += 1
         enforce_attempts_cap(directory, now_ms=now)
         enforce_local_retention(directory)
     finally:
@@ -1503,7 +1593,8 @@ def upload_pending(runtime_data_dir=None, *, now_ms=None, client=None):
     if failed:
         code = 'partial_failure'
     return {'ok': failed == 0, 'code': code, 'attempted': attempted,
-            'uploaded': uploaded, 'failed': failed, 'bytes': total_bytes}
+            'uploaded': uploaded, 'failed': failed, 'bytes': total_bytes,
+            'snapshots': snapshots_uploaded}
 
 
 # ---------------------------------------------------------------------------
@@ -1668,6 +1759,78 @@ def download_attempt(client, name, out, *, max_bytes=DEFAULT_DOWNLOAD_MAX_BYTES)
     return len(files) + 1, total
 
 
+def _validate_snapshot(staging, name):
+    """Light content check for a fetched snapshot file."""
+    path = Path(staging) / name
+    if name == SNAPSHOT_RECORDS_FILE:
+        document = _read_json(path)
+        if (not isinstance(document, dict)
+                or document.get('game') not in (None, GAME)):
+            raise ArchiveError('invalid_snapshot')
+        return
+    # Run history: every non-blank line must be a JSON object (the local
+    # writer repairs damaged lines before they are snapshotted).
+    try:
+        text = path.read_text(encoding='utf-8')
+    except (OSError, UnicodeError):
+        raise ArchiveError('invalid_snapshot') from None
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            raise ArchiveError('invalid_snapshot') from None
+        if not isinstance(row, dict):
+            raise ArchiveError('invalid_snapshot')
+
+
+def download_history(client, out, *, max_bytes=DEFAULT_DOWNLOAD_MAX_BYTES):
+    """Fetch the PB/history snapshots into the root of ``out``.
+
+    ``attempts.jsonl`` is required; ``records.json`` is optional (a missing
+    object is skipped, so a bucket snapshotted before PB snapshots existed
+    still yields its history).  Files are collected in a temporary
+    directory inside ``out`` and renamed into place only when every fetch
+    and validation succeeded, so a failed download leaves ``out`` empty.
+    Returns ``(files, bytes)``.
+    """
+    out = _check_output_dir(out)
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix='.history-', dir=str(out)))
+    except OSError:
+        raise ArchiveError('output_not_writable') from None
+    fetched = []
+    try:
+        required = {SNAPSHOT_HISTORY_FILE}
+        for name, cap in ((SNAPSHOT_HISTORY_FILE, store.MAX_ATTEMPTS_BYTES),
+                          (SNAPSHOT_RECORDS_FILE, store.MAX_RECORDS_BYTES)):
+            target = staging / name
+            try:
+                received = client.get_to_file(
+                    f'{GAME}/{name}', target, limit=min(cap, max_bytes))
+            except sigv4.SigV4Error as exc:
+                if exc.code == 'not_found' and name not in required:
+                    continue
+                raise
+            fetched.append((name, received))
+        total = sum(size for _name, size in fetched)
+        if total > max_bytes:
+            raise ArchiveError('total_too_large')
+        for name, _size in fetched:
+            _validate_snapshot(staging, name)
+        for name, _size in fetched:
+            os.rename(staging / name, out / name)
+    except sigv4.SigV4Error as exc:
+        raise ArchiveError(exc.code) from None
+    except OSError:
+        raise ArchiveError('output_not_writable') from None
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return len(fetched), total
+
+
 # ---------------------------------------------------------------------------
 # status / CLI
 # ---------------------------------------------------------------------------
@@ -1777,6 +1940,12 @@ def _cli_upload(args):
                 print(f'archive: {code}')
                 return 0 if code == 'unconfigured' else 1
             result = upload_attempt(directory, args.attempt, config=config)
+            if result.ok:
+                snapshot = upload_snapshots(directory, config=config)
+                if not snapshot.ok:
+                    print(f'archive: {snapshot.code} {result.uploaded} '
+                          f'{result.bytes_uploaded}')
+                    return 1
         finally:
             _release_lock(fd)
         print(f'archive: {result.code} {result.uploaded} {result.bytes_uploaded}')
@@ -1828,6 +1997,20 @@ def _cli_download(args):
     return 0
 
 
+def _cli_download_history(args):
+    if args.max_bytes < 1:
+        print('archive: error invalid_arguments', file=sys.stderr)
+        return 2
+    try:
+        files, total = download_history(
+            _read_client(), args.out, max_bytes=args.max_bytes)
+    except ArchiveError as exc:
+        print(f'archive: {exc.code}', file=sys.stderr)
+        return 1
+    print(f'archive: ok {files} {total}')
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='archive')
     parser.add_argument('--data-dir', default=None,
@@ -1846,6 +2029,11 @@ def main(argv=None):
                           help='a new or empty directory')
     download.add_argument('--max-bytes', type=int,
                           default=DEFAULT_DOWNLOAD_MAX_BYTES)
+    history = commands.add_parser('download-history')
+    history.add_argument('--out', required=True,
+                         help='a new or empty directory')
+    history.add_argument('--max-bytes', type=int,
+                         default=DEFAULT_DOWNLOAD_MAX_BYTES)
     args = parser.parse_args(argv)
     try:
         if args.command == 'upload':
@@ -1858,6 +2046,8 @@ def main(argv=None):
             return _cli_list(args)
         if args.command == 'download':
             return _cli_download(args)
+        if args.command == 'download-history':
+            return _cli_download_history(args)
     except Exception:
         # Never expose a traceback or a value; the log gets one fixed code.
         print('archive: internal_error', file=sys.stderr)
