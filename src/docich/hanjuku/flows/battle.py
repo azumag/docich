@@ -51,7 +51,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _boss_late_entry_ticks,
                                _launched_carried_snapshot, _note_card_used,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
-                               _hp1_resource_hold, _opening_resource_menu,
+                               _hp1_resource_hold, _opening_resource_menu, _single_digit_eggless_melee_finish,
                                _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed,
                                _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready,
                                reset_battle_controls,
@@ -554,6 +554,18 @@ def _card_battle_reading(screen, cur, mem=None):
         try:
             from ..judgment.battle import _enemy_transformed as _et
             _enemy_transformed = _et
+            finish_cur = cur
+            counts = getattr(screen, 'field_soldiers', None)
+            if isinstance(counts, (tuple, list)) and len(counts) == 2:
+                finish_cur = dict(cur)
+                measured = False
+                for key, value in zip(('ally_soldiers', 'enemy_soldiers'), counts):
+                    if type(value) is int and 0 <= value <= 6:
+                        finish_cur[key] = value
+                        measured = True
+                finish_cur['card_soldiers_current'] = measured
+            finish = _single_digit_eggless_melee_finish(mem, finish_cur) is not None
+            broken = False
             if _enemy_transformed(mem, cur):
                 broken = True
             elif _critical_survival_needed(cur):
@@ -562,24 +574,25 @@ def _card_battle_reading(screen, cur, mem=None):
                 broken = True
             elif cur.get('card_hp_unread') or cur.get('card_context_unclassified'):
                 broken = True
-            elif cur.get('card_soldiers_current') is not True:
-                broken = True
             elif cur.get('egg_battle') or mem.get('egg_battle') or cur.get('card_summon_observed'):
                 broken = True
             else:
                 enemy_name = cur.get('enemy')
                 if enemy_name in chart.BOSSES.values() or enemy_name in reference.BOSS_GENERALS:
                     broken = True
-                else:
-                    hp = cur.get('ally_hp')
-                    start = cur.get('start_ally_hp')
-                    enemy_hp = cur.get('enemy_hp')
-                    enemy_start = cur.get('start_enemy_hp')
-                    if (type(hp) is int and type(start) is int and hp < start
-                          and type(enemy_hp) is int and type(enemy_start) is int
-                          and (enemy_hp >= enemy_start
-                               or (start - hp) * enemy_start > (enemy_start - enemy_hp) * start)):
+                elif not finish:
+                    if cur.get('card_soldiers_current') is not True:
                         broken = True
+                    else:
+                        hp = cur.get('ally_hp')
+                        start = cur.get('start_ally_hp')
+                        enemy_hp = cur.get('enemy_hp')
+                        enemy_start = cur.get('start_enemy_hp')
+                        if (type(hp) is int and type(start) is int and hp < start
+                              and type(enemy_hp) is int and type(enemy_start) is int
+                              and (enemy_hp >= enemy_start
+                                   or (start - hp) * enemy_start > (enemy_start - enemy_hp) * start)):
+                            broken = True
             if broken:
                 rescue.pop('conserving_melee', None)
                 rescue.pop('conserved_labels', None)
@@ -590,7 +603,15 @@ def _card_battle_reading(screen, cur, mem=None):
     counts = getattr(screen, 'field_soldiers', None)
     if not isinstance(counts, (tuple, list)) or len(counts) != 2:
         counts = (None, None)
-    cur['ally_soldiers'], cur['enemy_soldiers'] = counts
+    ally_count, enemy_count = counts
+    # Soldiers never join mid-battle.  An earlier measured zero therefore
+    # remains a current zero even when overlap/clipping makes this frame's
+    # sprite scan unread; positive stale counts stay unread instead.
+    if ally_count is None and cur.get('ally_soldiers') == 0:
+        ally_count = 0
+    if enemy_count is None and cur.get('enemy_soldiers') == 0:
+        enemy_count = 0
+    cur['ally_soldiers'], cur['enemy_soldiers'] = ally_count, enemy_count
     cur['card_soldiers_current'] = True
 
 
@@ -1525,6 +1546,7 @@ def battle_step(screen: Screen, mem):
     # HP1 outside a boss battle the 2026-11-25 conservation rule always wins:
     # no card, okunote or egg is spent, even when soldiers still stand.
     hold = _hp1_resource_hold(cur)
+    single_digit_finish = _single_digit_eggless_melee_finish(mem, cur) is not None
     if _one_hit_lethal(cur) and (hold or not _egg_plan(mem, cur).get('dropper')):
         return _one_hit_finish_step(mem, cur)
     if hold:
@@ -1548,9 +1570,11 @@ def battle_step(screen: Screen, mem):
         return [{'type': 'wait', 'ms': 50}]
     dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due or denial_due)
                    and not cur.get('card_flow'))
-    if not dropper_due and not melee_followup and _general_egg_rescue_recheck(mem, cur):
+    if (not single_digit_finish and not dropper_due and not melee_followup
+            and _general_egg_rescue_recheck(mem, cur)):
         return _human_menu_open(cur, 'survival', mem)
-    if not dropper_due and not melee_followup and _egg_before_retreat(mem, cur):
+    if (not single_digit_finish and not dropper_due and not melee_followup
+            and _egg_before_retreat(mem, cur)):
         if (cur.get('card_flow') or {}).get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '危険HPで本人の卵を確認するため、未確認の切り札使用は未分類として保持')
         else:
@@ -1568,7 +1592,8 @@ def battle_step(screen: Screen, mem):
         return _human_menu_open(cur, 'survival', mem)
     # #5157: do not wait for the old 40%-of-opening-HP/critical gate when a
     # measured losing trade has already consumed 30% and a real resource remains.
-    if not dropper_due and not melee_followup and _early_resource_rescue_needed(mem, cur):
+    if (not single_digit_finish and not dropper_due and not melee_followup
+            and _early_resource_rescue_needed(mem, cur)):
         rescue = _survival_state(mem, cur)
         rescue['early_resource_triggered'] = True
         rescue['opens'] = int(rescue.get('opens') or 0) + 1
@@ -1903,7 +1928,8 @@ def battle_step(screen: Screen, mem):
         return [pad('b')]
     chain = _card_chain_needed(mem, cur)
     post_summon = _post_summon_rescue_rearm(mem, cur)
-    if _survival_needed(cur) or chain or post_summon:
+    if (not single_digit_finish
+            and (_survival_needed(cur) or chain or post_summon)):
         rescue = _survival_state(mem, cur)
         chain_attempts = _card_chain_attempt_count(cur)
         if (chain and not cur.get('cards_empty_observed') and rescue.get('exhausted')
@@ -2210,6 +2236,8 @@ def _retreat_waits_for_card_path(cur):
 
 def _hero_retreat_open(mem, cur):
     if cur.get('event_duel'):
+        return None
+    if _single_digit_eggless_melee_finish(mem, cur) is not None:
         return None
     if not (egg_bait.retreat_due(mem, cur) or _hero_retreat_needed(cur)):
         return None
