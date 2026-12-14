@@ -150,5 +150,10 @@ def test_config_toml_values_do_not_reintroduce_free_go_models():
         if rel in pending_regeneration:
             continue
         for value in _strings(_load_toml(rel)):
-            for name in ("longcat", "space-bunny"):
+            for name in (
+                "longcat",
+                "space-bunny",
+                "muse-spark-1.3-contributor-free",
+                "muse-spark-1.2-contributor-free",
+            ):
                 assert name not in value, f"{rel} に {name} がある"
