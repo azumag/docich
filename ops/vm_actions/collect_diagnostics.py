@@ -8934,6 +8934,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1982-yield-startable-only",
             "hanjuku-chart-v1983-boss-hold-tick-expiry",
             "hanjuku-chart-v1984-hero-hub-partial-proof",
+            "hanjuku-chart-v1986-chikujou-before-merchant",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

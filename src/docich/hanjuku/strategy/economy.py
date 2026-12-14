@@ -1435,12 +1435,16 @@ def _plan_extras(mem, shop, reserve, recruit):
 
 
 def _plan(mem, header):
-    from .bargains import plan_bargains
+    from .bargains import chikujou_blocks_merchant, plan_bargains
     shop = plan_bargains(mem, _base_month_plan(mem, header), header)
-    if isinstance(shop, dict) and 'merchant_spendable_start' not in shop:
-        # The first plan-time budget is the month-end evidence for the
-        # no-card-purchase alarm. Later frames may already include soldiers,
-        # recruitment or recovery payments and must not replace it.
+    if (isinstance(shop, dict) and 'merchant_spendable_start' not in shop
+            and not chikujou_blocks_merchant(mem, shop, header)):
+        # The first post-築城 merchant budget is the month-end evidence for
+        # the no-card-purchase alarm. Later frames may already include
+        # soldiers, recruitment or recovery payments and must not replace it.
+        gold = (header or {}).get('gold') if isinstance(header, dict) else None
+        if type(gold) is int and gold >= 0:
+            shop['merchant_gold_start'] = gold
         spendable = _merchant_alarm_spendable(mem, shop, header)
         if type(spendable) is int and spendable >= 0:
             shop['merchant_spendable_start'] = spendable
@@ -1594,10 +1598,19 @@ def _chikujou_reserve(mem, shop):
         # fee every month while generals stayed short (7 of 13).
         recruit = max(recruit, RECRUIT_COST)
     bargain_extras = set(shop.get('bargain_cards') or ())
-    cards = ([] if shop.get('merchant_done') else
-             [row for row in (shop.get('items') or []) if row[0] not in bargain_extras])
-    if any(name not in KNOWN_PRICES for name, _ in cards):
-        return None  # an unpriced required purchase is not spare money
+    raw_cards = [] if shop.get('merchant_done') else shop.get('items') or []
+    if not isinstance(raw_cards, (list, tuple)):
+        return None
+    cards = []
+    for row in raw_cards:
+        if not isinstance(row, (list, tuple)) or not row:
+            return None
+        if row[0] not in bargain_extras:
+            cards.append(row)
+    if (any(len(row) != 2 for row in cards)
+            or any(name not in KNOWN_PRICES or type(quantity) is not int or quantity < 0
+                   for name, quantity in cards)):
+        return None  # an unreadable/unpriced required purchase is not spare money
     return (max(WAGE_RESERVE, _egg_recovery_wage_floor(mem)) + egg + repair + recruit + soldiers
             + sum(KNOWN_PRICES[name] * quantity for name, quantity in cards))
 

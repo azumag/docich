@@ -13,6 +13,7 @@ All screens/gold/stock here are synthetic, not observed live data.
 from docich import hanjuku_policy as p
 from docich.hanjuku.strategy import bargains as b
 from docich.hanjuku_bot import decide
+from docich.hanjuku.state.regions import flow as _flow
 from test_hanjuku_chart_bot import month_canvas
 
 TARGETS = sorted(set(b.RICH_MERCHANT_CARDS) | set(b.BARGAIN_TARGETS))
@@ -31,10 +32,25 @@ def decisions(state):
     return [row['decision'] for row in state.get('_records', ())]
 
 
+def settle_chikujou(state):
+    """Test shortcut: the castle-build row has already finished this month."""
+    state['policy']['shop']['chikujou'] = 'done'
+    _flow(state['policy']).pop('month_sub', None)
+
+
+def decide_after_chikujou(frame, state, **kwargs):
+    settle_chikujou(state)
+    return decide(frame, state, **kwargs)
+
+
 def test_rich_month_with_a_known_short_target_opens_the_merchant():
     stock = {'ノリウツール': 0, 'ミックミー': 0, 'イッテツーン': 0}
     actions, state = decide(month_canvas(9999, on='しょうにん', month=3),
                             {'policy': memory(stock)})
+    shop = state['policy']['shop']
+    assert shop.get('rich_merchant') is not True
+    assert shop['items'] == [] and shop['bargain_deferred'] == 'chikujou_pending'
+    actions, state = decide_after_chikujou(month_canvas(9999, on='しょうにん', month=3), state)
     shop = state['policy']['shop']
     assert shop['rich_merchant'] is True
     assert shop['items'] and shop['merchant_done'] is False
@@ -50,6 +66,7 @@ def test_rich_month_with_every_known_target_at_99_skips_the_merchant():
     stock = {name: 99 for name in TARGETS}
     actions, state = decide(month_canvas(9999, on='しょうにん', month=3),
                             {'policy': memory(stock)})
+    actions, state = decide_after_chikujou(month_canvas(9999, on='しょうにん', month=3), state)
     shop = state['policy']['shop']
     assert shop['items'] == [] and shop['merchant_done'] is True
     assert 'month_merchant_skipped' in decisions(state)
@@ -67,6 +84,7 @@ def test_rich_month_with_an_unknown_ledger_opens_the_merchant():
     from docich.hanjuku.strategy import card_census as booking
     actions, state = decide(month_canvas(9999, on='しょうにん', month=3),
                             {'policy': memory({})})
+    actions, state = decide_after_chikujou(month_canvas(9999, on='しょうにん', month=3), state)
     shop = state['policy']['shop']
     assert shop['items'] == [['ファバード', 1]]
     assert shop['merchant_done'] is False
@@ -83,6 +101,7 @@ def test_rich_month_with_previous_chapter_payroll_pending_opens_the_merchant():
     mem['recruit_payroll_pending'] = ['前章将軍']
     actions, state = decide(month_canvas(9853, on='しょうにん', month=3),
                             {'policy': mem})
+    actions, state = decide_after_chikujou(month_canvas(9853, on='しょうにん', month=3), state)
     shop = state['policy']['shop']
     assert shop['items'] == [['ファバード', 1]]
     assert shop['merchant_done'] is False
@@ -95,6 +114,9 @@ def test_the_listing_pass_replaces_the_provisional_rows():
     mem = memory({'ノリウツール': 98, 'ミックミー': 0, 'イッテツーン': 0, 'グリンボー': 99})
     header = {'year': 1, 'month': 3, 'gold': 9999}
     shop = p._plan(mem, header)
+    assert shop['bargain_deferred'] == 'chikujou_pending'
+    shop['chikujou'] = 'done'
+    b.plan_bargains(mem, shop, header)
     provisional = dict(shop['items'])
     assert set(provisional) == {'ノリウツール', 'ミックミー', 'イッテツーン'}
     assert shop['bargain_cards'] == [name for name, _ in shop['items']]
@@ -111,9 +133,11 @@ def test_unpriced_requested_cards_wait_for_a_readable_listing():
     # フットバース/ピッグローラー carry only an acceptance ceiling, not a shop
     # price: no provisional row is invented for them.
     mem = memory({'フットバース': 0, 'ピッグローラー': 0, 'ノリウツール': 0})
-    shop = p._plan(mem, {'year': 1, 'month': 3, 'gold': 9999})
-    assert set(dict(shop['items'])) == {'ノリウツール'}
     header = {'year': 1, 'month': 3, 'gold': 9999}
+    shop = p._plan(mem, header)
+    shop['chikujou'] = 'done'
+    b.plan_bargains(mem, shop, header)
+    assert set(dict(shop['items'])) == {'ノリウツール'}
     b.plan_bargains(mem, shop, header, listed={'フットバース': 15, 'ピッグローラー': 12})
     chosen = dict(shop['items'])
     assert chosen.get('フットバース', 0) > 0 and chosen.get('ピッグローラー', 0) > 0
