@@ -1,19 +1,28 @@
-import os, re, subprocess, tempfile, time, unittest
+import os, re, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / 'ops' / 'vm_actions' / 'storage_reclaim_staged.sh'
-STAGES = ['journal_vacuum','apt_clean','snap_disabled','snapd_cache','docker_prune','logrotate_install','logrotate_run']
+STAGES = ['journal_vacuum','apt_clean','snap_disabled','snapd_cache','docker_prune','logrotate_install','logrotate_run','sys_tmp_test_artifacts']
 GRAMMAR = re.compile(r'^stage=(?:' + '|'.join(STAGES) + r') result=(?:ok|failed) reason=(?:none|sudo_denied|command_failed|not_present|skipped)$')
 
 class StagedTests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.fake_sys_tmp = Path(self.tempdir.name) / 'sys-tmp'
+        self.fake_sys_tmp.mkdir()
+
     def run_helper(self, apply=False, stage=None, extra=None, env_override=None):
         env = dict(os.environ)
         env['APPLY'] = '1' if apply else '0'
-        if env_override:
-            env.update(env_override)
         argv = ['bash', str(HELPER)]
         if stage:
             argv += ['--stage', stage]
+        if not (extra and '--sys-tmp' in extra):
+            argv += ['--sys-tmp', str(self.fake_sys_tmp)]
+            env['STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP'] = '1'
+        if env_override:
+            env.update(env_override)
         if extra:
             argv += extra
         return subprocess.run(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=60, check=False)
@@ -43,8 +52,9 @@ class StagedTests(unittest.TestCase):
         self.assertNotIn('sudo -n journalctl --vacuum-size=200M', text)
 
     def test_snap_cache_age_gate(self):
-        d = tempfile.mkdtemp()
-        p = Path(d)
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
         old = p / 'old.blob'
         new = p / 'new.blob'
         old.write_text('x')
@@ -58,12 +68,123 @@ class StagedTests(unittest.TestCase):
 
 
     def test_snap_cache_root_rejected_in_apply_mode(self):
-        d = tempfile.mkdtemp()
-        p = Path(d)
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
         (p / 'old.blob').write_text('x')
         r = self.run_helper(apply=True, extra=['--snap-cache-root', str(p)])
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('refusing non-default snap cache root', r.stderr)
+
+
+    def test_sys_tmp_test_artifacts_apply_removes_only_idle_fixed_prefixes(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        old = p / 'vmops-gw-oldtest'
+        recent = p / 'vmops-gw-recenttest'
+        pytest_parent = p / 'pytest-of-user'
+        other = p / 'vmops-other-oldtest'
+        for path, age_days in ((old, 3), (recent, 0), (pytest_parent, 3), (other, 3)):
+            path.mkdir()
+            data = path / 'data.bin'
+            data.write_text('x')
+            stamp = time.time() - age_days * 86400
+            os.utime(data, (stamp, stamp))
+            os.utime(path, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        dry = self.run_helper(stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(old.exists())
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertFalse(old.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(recent.exists())
+        self.assertTrue(pytest_parent.exists())
+        self.assertTrue((pytest_parent / 'data.bin').exists())
+        self.assertTrue(other.exists())
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
+
+    @unittest.skipUnless(os.path.isdir('/proc'), 'cwd reference test requires Linux')
+    def test_sys_tmp_test_artifacts_deletes_only_unreferenced_candidates(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        old = p / 'vmops-gw-cwdinuse'
+        idle = p / 'vmops-config-idle'
+        for path in (old, idle):
+            path.mkdir()
+            data = path / 'data.bin'
+            data.write_text('x')
+            stamp = time.time() - 3 * 86400
+            os.utime(data, (stamp, stamp))
+            os.utime(path, (stamp, stamp))
+        proc = subprocess.Popen(
+            [sys.executable, '-c', 'import time; time.sleep(30)'],
+            cwd=str(old), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
+        deadline = time.time() + 5
+        while time.time() < deadline:
+            try:
+                cwd = os.readlink(f'/proc/{proc.pid}/cwd')
+            except OSError:
+                cwd = ''
+            expected_cwd = os.path.realpath(str(old))
+            if cwd == expected_cwd or cwd.startswith(expected_cwd + '/'):
+                break
+            time.sleep(0.05)
+        else:
+            self.fail(f'child process did not expose candidate cwd: poll={proc.poll()} cwd={cwd!r} expected={expected_cwd!r}')
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        r = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(old.exists(), r.stdout + r.stderr)
+        self.assertFalse(idle.exists(), r.stdout + r.stderr)
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', r.stdout)
+
+    @unittest.skipUnless(os.path.isdir('/proc'), 'fd reference test requires Linux')
+    def test_sys_tmp_test_artifacts_keeps_process_fd_reference(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        old = p / 'vmops-gw-fdinuse'
+        old.mkdir()
+        data = old / 'data.bin'
+        data.write_text('x')
+        stamp = time.time() - 3 * 86400
+        os.utime(data, (stamp, stamp))
+        os.utime(old, (stamp, stamp))
+        child_env = dict(os.environ)
+        child_env['CANDIDATE_DATA'] = str(data)
+        proc = subprocess.Popen(
+            [sys.executable, '-c', 'import os,time; os.open(os.environ["CANDIDATE_DATA"], os.O_RDONLY); time.sleep(30)'],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_env)
+        self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
+        deadline = time.time() + 5
+        fd_open = False
+        while time.time() < deadline:
+            fd_dir = f'/proc/{proc.pid}/fd'
+            try:
+                targets = [os.readlink(os.path.join(fd_dir, fd)) for fd in os.listdir(fd_dir)]
+            except OSError:
+                targets = []
+            if os.path.realpath(str(data)) in targets:
+                fd_open = True
+                break
+            time.sleep(0.05)
+        self.assertTrue(fd_open, 'child process did not expose candidate fd')
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        r = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(old.exists(), r.stdout + r.stderr)
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=skipped', r.stdout)
+
+    def test_sys_tmp_test_artifacts_rejects_custom_root_in_apply_without_test_gate(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        r = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', tempdir.name])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn('refusing non-default sys-tmp root', r.stderr)
 
     def test_payload_size(self):
         preamble = b"APPLY=0\n"

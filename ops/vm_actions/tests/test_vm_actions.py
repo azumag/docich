@@ -550,7 +550,9 @@ class AuthorizeTests(unittest.TestCase):
 
 class GatewayTests(unittest.TestCase):
     def test_gateway_accepts_docich_only_config_and_rejects_soviet_now(self):
-        base=Path(tempfile.mkdtemp(prefix='vmops-config-'))
+        tempdir=tempfile.TemporaryDirectory(prefix='vmops-config-')
+        self.addCleanup(tempdir.cleanup)
+        base=Path(tempdir.name)
         state=base/'state'; state.mkdir()
         doc=base/'docich'; doc.mkdir()
         subprocess.run(['git','init','-q',doc],check=True)
@@ -567,7 +569,9 @@ class GatewayTests(unittest.TestCase):
         self.assertNotEqual(denied.returncode,0)
 
     def setUp(self):
-        self.base=Path(tempfile.mkdtemp(prefix='vmops-gw-'))
+        self.tempdir=tempfile.TemporaryDirectory(prefix='vmops-gw-')
+        self.addCleanup(self.tempdir.cleanup)
+        self.base=Path(self.tempdir.name)
         self.state=self.base/'state'; self.state.mkdir()
         self.doc=self.base/'docich'; self.doc.mkdir()
         subprocess.run(['git','init','-q',self.doc],check=True)
