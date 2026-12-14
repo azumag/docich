@@ -297,7 +297,8 @@ def _attack_defender_successor(mem, cur, b):
         cur['attack_successor_seen'] = reading
         return False
     context = {'castle': cur['castle'], 'side': 'attack', 'general': cur['ally'],
-               'step': cur.get('step'), 'entry_evidence': cur.get('entry_evidence')}
+               'step': cur.get('step'), 'entry_evidence': cur.get('entry_evidence'),
+               'continuous_attack': True}
     beaten = cur['enemy']
     previous_egg = cur.get('predecessor_egg_evidence')
     egg_evidence = dict(previous_egg) if isinstance(previous_egg, dict) else {}
