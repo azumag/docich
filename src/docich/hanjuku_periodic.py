@@ -915,6 +915,8 @@ def _hero_castle_observed(policy, cells):
     if not garrison and isinstance(policy.get('garrison'), dict):
         garrison = policy['garrison']
     ticks = world.get('garrison_tick') if isinstance(world.get('garrison_tick'), dict) else {}
+    if not ticks and isinstance(policy.get('garrison_tick'), dict):
+        ticks = policy['garrison_tick']  # garrison_tick is a declared legacy flat key
     unknown = set(world.get('general_location_unknown') or ())
     sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
     now = policy.get('tick') if type(policy.get('tick')) is int else 0

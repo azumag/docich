@@ -317,8 +317,8 @@ def test_macro_uses_valid_hero_post_but_rejects_unknown_or_superseded_location()
 
     superseded = {'chapter': 8, 'month': '14-2',
                   'hero_post': {'castle': 'ながはま', 'tick': 10},
-                  'world': {'garrison': {'ながはま': ['エピィ']},
-                            'garrison_tick': {'ながはま': 10}}}
+                  'world': {'garrison': {'ながはま': ['エピィ']}},
+                  'garrison_tick': {'ながはま': 10}}
     assert 'hero_castle' not in periodic._macro(superseded, {'minutes': 30}, {'last_macro': {}})
 
 
