@@ -582,13 +582,14 @@ def _focus_fact(record):
                 'why': '前線を進め、次の出撃拠点を作る',
                 'not_result': False}
     if kind == 'battle_result':
-        from . import hanjuku_chart as chart
+        from . import hanjuku_chart as chart, hanjuku_reference as reference
 
         outcome = record.get('outcome')
         ally, enemy = _name(record.get('ally')), _name(record.get('enemy'))
         castle = _name(record.get('castle'))
         side = record.get('side')
-        boss = enemy in chart.BOSSES.values() or castle == 'ボス'
+        boss = (enemy in chart.BOSSES.values() or reference.is_boss_target(enemy)
+                or castle == 'ボス')
         defense = side == 'defense'
         if outcome not in {'win', 'loss'} or not ally or not enemy or not (boss or defense):
             return None

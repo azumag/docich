@@ -351,13 +351,17 @@ def test_macro_includes_active_boss_staging_phase():
     assert 'boss_staging' not in periodic._macro(policy, {'minutes': 30}, {'last_macro': {}})
 
 
-def test_focus_uses_a_boss_battle_result_as_a_turning_point(tmp_path):
+@pytest.mark.parametrize('enemy,castle', [
+    ('ノブナーガ', 'ボス'),
+    ('ハードロボ', 'ハードホール'),
+])
+def test_focus_uses_a_boss_battle_result_as_a_turning_point(tmp_path, enemy, castle):
     runtime = _runtime(tmp_path)
     _decision(runtime / 'hanjuku_decisions.jsonl',
               {'decision': 'buy', 'card': 'イッテツーン', 'qty': 1, 'price': 1,
                'at': 100, 'step': 1},
               {'decision': 'battle_result', 'outcome': 'win', 'ally': 'エピィ',
-               'enemy': 'ノブナーガ', 'castle': 'ボス', 'side': 'attack',
+               'enemy': enemy, 'castle': castle, 'side': 'attack',
                'at': 200, 'step': 2})
     found = periodic._focus_candidates(runtime, 0, 300)
     focus = periodic._choose_focus(found, [])
