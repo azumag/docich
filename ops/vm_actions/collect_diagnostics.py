@@ -14555,7 +14555,7 @@ _SPEEDRUN_ARCHIVE_CODES = frozenset({
     "insecure_endpoint", "invalid_object_key", "invalid_bucket", "network",
     "invalid_content_length",
     "file_unwritable", "incomplete_body", "invalid_attempt_name", "invalid_listing",
-    "invalid_remote_manifest", "not_found", "output_not_empty", "output_not_writable",
+    "invalid_remote_manifest", "invalid_snapshot", "not_found", "output_not_empty", "output_not_writable",
     "too_large", "too_many_files", "total_too_large", "unsafe_key", "unsafe_output",
 })
 _SPEEDRUN_HTTP_CODE_RE = re.compile(r"http_[1-5][0-9]{2}")
