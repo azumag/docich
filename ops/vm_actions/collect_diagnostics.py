@@ -16291,12 +16291,16 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
                and 0 <= tick - started <= 10_000_000 else None)
         return {'status': text(value.get('status'), 32),
                 'target': text(value.get('target'), 32),
+                'general': text(value.get('general'), 32),
                 'age_ticks': age,
                 'relaunch': count(relaunches.get(step), 1000)}
     rows = [(text(step, 32) or '?', sortie_row(step, value))
             for step, value in sorties.items() if isinstance(value, dict)]
-    # Keep overdue marches in the bounded view even when many sorties exist.
-    rows.sort(key=lambda row: (row[1]['status'] != 'overdue', row[0]))
+    # Keep in-flight marches in the bounded view even when many sorties
+    # exist, so who is moving now (incl. the hero) stays visible.
+    rows.sort(key=lambda row: (row[1]['status'] not in
+                               ('overdue', 'en_route', 'launched_unconfirmed'),
+                               row[0]))
     overdue = [step for step, row in rows if row['status'] == 'overdue']
     exhausted = [step for step, row in rows
                  if row['status'] == 'overdue'
