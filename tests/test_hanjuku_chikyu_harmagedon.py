@@ -52,6 +52,27 @@ def test_full_hp_general_also_takes_harmagedon():
     assert m['monster_menu_choice'] == 'skill2'
 
 
+def test_ally_skill_menu_does_not_mark_enemy_transformed():
+    # 「たまごにもどれ」は味方の技メニューにも出る。味方メニューを敵変身の
+    # 証拠にすると、以後の卵判断と egg_battle 入力を誤る（#6856）。
+    m = memory()
+    monster_menu_step(menu('レモン', 6), m)
+    assert not m['battle'].get('enemy_transform_observed')
+    assert not any(r.get('decision') == 'battle_enemy_transform_observed'
+                   for r in m['_records'])
+
+
+def test_enemy_skill_menu_return_row_marks_enemy_transformed():
+    s = menu('レモン', 6)
+    s.egg_rows = [replace(r, name='なると') if r.side == 'ally'
+                  else replace(r, name='ちきゅうちゃん') for r in s.egg_rows]
+    m = memory()
+    monster_menu_step(s, m)
+    assert m['battle'].get('enemy_transform_observed') is True
+    assert any(r.get('decision') == 'battle_enemy_transform_observed'
+               for r in m['_records'])
+
+
 @pytest.mark.parametrize('enemy,enemy_hp,ally_hp', [
     ('ニンフ', 50, 47),            # 09:22:31 behind: ハルマゲドン left ニンフ alive
     ('ドラゴンフライ', 65, 1),      # 08:08:48 behind

@@ -5906,6 +5906,7 @@ def monster_menu_step(screen: Screen, mem):
             # latch the enemy-side summon so the okunote preempt survives the
             # melee that follows (owner 2026-11-02).
             mem['battle']['enemy_summon_observed'] = True
+    owner = _monster_owner(skill_lines, ally, enemy)
     cur = mem.get('battle')
     if isinstance(cur, dict) and enemy is not None:
         opening_scope = cur.get('melee_opening_scope')
@@ -5917,7 +5918,11 @@ def monster_menu_step(screen: Screen, mem):
         if (type(enemy.hp) is int and type(opening_enemy_hp) is int
                 and enemy.hp > opening_enemy_hp):
             transformed = True
-        if any('たまごにもどれ' in str(t) for t in row_texts):
+        # The return row also appears in our own skill menu.  Only an
+        # enemy-owned menu proves that the enemy is the transformed side
+        # (the ally-menu false positive sent an extra egg_battle input after
+        # マリボー's ハルマゲドン selection in g1639/#6856).
+        if owner == 'enemy' and any('たまごにもどれ' in str(t) for t in row_texts):
             transformed = True
         if transformed and not cur.get('enemy_transform_recorded'):
             cur['enemy_transform_recorded'] = True
@@ -5941,7 +5946,6 @@ def monster_menu_step(screen: Screen, mem):
                 rescue.pop('conserving_melee', None)
                 rescue.pop('conserved_labels', None)
                 rescue.pop('conserved_army_recheck', None)
-    owner = _monster_owner(skill_lines, ally, enemy)
     if owner == 'ally' and isinstance(cur, dict):
         # An ally monster menu is itself the receipt that this battle entered
         # the summon episode. Battles whose first menu is the monster's skill
