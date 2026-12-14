@@ -270,6 +270,16 @@ def test_an_unreadable_unknown_menu_backs_out_after_the_open_wait():
     assert rows and rows[0]['observed_metric']['screen'] == 'unknown'
 
 
+def test_a_partial_castle_command_menu_reaches_the_wrong_menu_recovery():
+    mem = memory(stage='menu')
+    partial_castle = Screen([], None, 'しゅつげき', kind='text')
+    assert recall_flow.camp_recall_step(partial_castle, mem, FRAME) == []
+    assert recall_flow.camp_recall_step(partial_castle, mem, FRAME) == []
+    assert recall_flow.camp_recall_step(partial_castle, mem, FRAME) == [recall_flow.pad('b')]
+    rows = [r for r in mem['_records'] if r['decision'] == 'camp_recall_wrong_menu']
+    assert rows and rows[0]['observed_metric']['screen'] == 'text'
+
+
 def test_a_partial_camp_menu_word_is_not_closed_as_a_foreign_menu():
     mem = memory(stage='menu')
     partial = Screen([], None, 'いどう', kind='text')

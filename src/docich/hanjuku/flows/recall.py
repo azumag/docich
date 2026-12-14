@@ -1734,6 +1734,8 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             is_camp_menu(screen) or is_fort_menu(screen)
             or any(word in (screen.text or '')
                    for word in ('いどう', 'ステータス', 'キャンプ', 'きかん'))
+            or (state.get('stage') == RecallStage.MENU
+                and (screen.text or '').startswith('しゅつげき'))
             or 'Aボタンでステータスひょうじ' in (screen.text or ''))):
         _mark_recall_interrupted(mem)
         held = _recall_hold_or_abort(mem, state, screen)
