@@ -8905,6 +8905,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1953-dome-battle-recall-hold",
             "hanjuku-chart-v1954-boss-entry-hold-kit-recovery",
             "hanjuku-chart-v1955-move-staging-grace",
+            "hanjuku-chart-v1956-egg-last-resort-resummon",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

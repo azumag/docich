@@ -96,6 +96,37 @@ def _egg_resummon_block_reason(mem, battle):
     return state if isinstance(state, str) else None
 
 
+def _egg_resummon_last_resort(mem, battle, visible_row):
+    """Whether the total-choice cap yields to one measured survival resummon.
+
+    The total cap is a loop bound, not a reason to let a dying general fall
+    with a white 「たまごをつかう」 row still selectable (docich#6852).  The
+    exception is deliberately narrow: only the total-cap block, only with the
+    row visible in the current menu, only while ``_dying_with_egg`` measures
+    the general as one or two hits from defeat, and only once per battle.  The
+    stall-return bound is not overridden: repeated ineffective summons remain
+    blocked even at low HP.
+    """
+    if not visible_row or not isinstance(battle, dict):
+        return False
+    if battle.get('egg_resummon_last_resort_used'):
+        return False
+    return _dying_with_egg(mem, battle)
+
+
+def _arm_egg_resummon_last_resort(mem, battle, block_reason):
+    if not isinstance(battle, dict):
+        return
+    if not battle.get('egg_resummon_last_resort_armed'):
+        battle['egg_resummon_last_resort_armed'] = True
+        _record(mem, 'battle_egg_resummon_last_resort', **_battle_labels(battle),
+                observed_metric={'ally_hp': battle.get('ally_hp'),
+                                 'enemy_hp': battle.get('enemy_hp'),
+                                 'egg_selected': battle.get('egg_selected'),
+                                 'block': block_reason},
+                reason='召喚獣選択回数の上限で帰還した後も次の被弾で倒れる危険HPのため、白い卵行を根拠にこの戦闘1回だけ再召喚する')
+
+
 def _note_egg_resummon_blocked(mem, battle, block_reason):
     battle = _battle_scope(mem, battle)
     if battle is not None:
@@ -143,6 +174,9 @@ def _note_egg_selected(mem):
     if isinstance(battle, dict):
         battle['egg_selected'] = int(battle.get('egg_selected') or 0) + 1
         battle['egg_white_seen'] = False
+        if battle.get('egg_resummon_last_resort_armed'):
+            battle.pop('egg_resummon_last_resort_armed', None)
+            battle['egg_resummon_last_resort_used'] = True
     # 今回の選択で出る召喚獣は新しい個体として扱う。前回の停滞帰還ラッチや
     # 実効なしカウントが残ると、同じ敵HPの1ターン目から即「もどれ」になる。
     for key in ('monster_stall', 'monster_no_damage',
@@ -1212,11 +1246,15 @@ def _survival_menu(screen, mem, cur):
     safe_card = critical and _critical_safe_card(mem, cur, rescue)
     egg_spent = _egg_attempt_spent(rescue, cur.get('ally_hp'))
     resummon_block = _egg_resummon_block_reason(mem, cur)
+    resummon_last_resort = (resummon_block == 'total_cap'
+                            and _egg_resummon_last_resort(mem, cur, white_egg))
     egg_ready = ('たまごをつかう' in labels and not egg_spent
                  and (white_egg or not _own_egg_empty(mem, cur)))
-    if egg_ready and resummon_block:
+    if egg_ready and resummon_block and not resummon_last_resort:
         egg_ready = False
         _note_egg_resummon_blocked(mem, cur, resummon_block)
+    if egg_ready and resummon_last_resort:
+        _arm_egg_resummon_last_resort(mem, cur, resummon_block)
     conserving = ('たまごをつかう' in labels and _hold_melee_egg(mem, cur, labels)
                   and ('きりふだ' not in labels or rescue.get('cards_exhausted')
                        or rescue['cards_checked'] >= 3))
@@ -2467,12 +2505,17 @@ def battle_menu_step(screen: Screen, mem):
         _record(mem, 'battle_combat_recheck', observed_metric={'melee_balance': balance},
                 reason='将軍の戦闘値が未知のため、保存済みの見送りを実メニューの卵対処へ戻す')
     resummon_block = _egg_resummon_block_reason(mem, cur)
-    if action == 'use_egg' and resummon_block:
+    resummon_last_resort = (resummon_block == 'total_cap'
+                            and _egg_resummon_last_resort(
+                                mem, cur, _white_egg_row_visible(screen)))
+    if action == 'use_egg' and resummon_block and not resummon_last_resort:
         mem['indep_menu_action'] = 'pass'
         if isinstance(cur.get('independent'), dict):
             cur['independent']['action'] = 'pass'
         _note_egg_resummon_blocked(mem, cur, resummon_block)
         return [pad('b')]
+    if action == 'use_egg' and resummon_last_resort:
+        _arm_egg_resummon_last_resort(mem, cur, resummon_block)
     if action == 'use_egg' and _hold_melee_egg(mem, cur, {w for _, _, w in _options(screen)}):
         mem['indep_menu_action'] = 'pass'
         return [pad('b')]
@@ -3537,6 +3580,20 @@ def _white_egg_available(screen):
     rows are excluded by the parser's disabled_item_box flag.
     """
     return (getattr(screen, 'kind', None) == 'battle_menu'
+            and not getattr(screen, 'disabled_item_box', False)
+            and 'たまごをつかう' in (getattr(screen, 'text', '') or ''))
+
+
+def _white_egg_row_visible(screen):
+    """A selectable egg row is visible in either battle command box.
+
+    Grey rows are omitted from OCR text in the summon-fight box, while the
+    two-row disabled item box is exposed through ``disabled_item_box``; text
+    evidence alone therefore means the row is currently selectable.  Unlike
+    ``_white_egg_available`` this accepts the summon-fight box too, without
+    widening that older normal-menu helper.
+    """
+    return (getattr(screen, 'kind', None) in ('battle_menu', 'egg_battle_menu')
             and not getattr(screen, 'disabled_item_box', False)
             and 'たまごをつかう' in (getattr(screen, 'text', '') or ''))
 
@@ -4724,6 +4781,10 @@ def egg_battle_step(screen: Screen, mem):
                          and egg_evidence['ally_melee_score'] * 10
                          <= egg_evidence['enemy_melee_score'] * BEHIND_EGG_RATIO_TENTHS))
     resummon_block = _egg_resummon_block_reason(mem, battle)
+    visible_egg_row = _white_egg_row_visible(screen)
+    resummon_last_resort = (resummon_block == 'total_cap' and not melee_only
+                            and _egg_resummon_last_resort(
+                                mem, battle, visible_egg_row and not empty_egg))
     if isinstance(battle, dict):
         # This battle reached the summon menu. Keep the episode evidence even
         # after a later panel read resets egg_battle. The enemy general's
@@ -4750,7 +4811,9 @@ def egg_battle_step(screen: Screen, mem):
                                       kind='egg_summon')
         if (boss_fight or hero_summon or summon_threat or combat_danger) and not empty_egg and not melee_only:
             action = 'use_egg'  # learned attacks cannot overrule a boss or measured summon threat
-        if resummon_block:
+        if resummon_last_resort:
+            action = 'use_egg'
+        elif resummon_block:
             action = 'attack'
         if melee_only:
             action = 'attack'   # owner 2026-11-24: zombie is met by melee, never by our egg
@@ -4800,9 +4863,10 @@ def egg_battle_step(screen: Screen, mem):
     # 途中昇格: 温存していた (前回まで勝てていた) のに劣勢になったら、たまごを
     # 使う判断へ切り替える。回復しても温存へは戻さない (一方向だけ)。
     # 相手がゾンビのときはこの昇格も行わない (owner 2026-11-24)。
-    if (not melee_only and not resummon_block
-            and (boss_fight or mem.get('egg_needed') is False or summon_threat or combat_danger)
-            and wants_egg and not empty_egg
+    if (not melee_only and (not resummon_block or resummon_last_resort)
+            and (boss_fight or mem.get('egg_needed') is False or summon_threat or combat_danger
+                 or resummon_last_resort)
+            and (wants_egg or resummon_last_resort) and not empty_egg
             and mem.get('egg_action') == 'attack'):
         mem['egg_action'] = 'use_egg'
         if isinstance(battle.get('independent'), dict):
@@ -4839,12 +4903,18 @@ def egg_battle_step(screen: Screen, mem):
         mem['egg_action'] = 'attack'
         if isinstance(battle.get('independent'), dict):
             battle['independent']['action'] = 'attack'
-    if resummon_block:
+    if resummon_block and not resummon_last_resort:
         mem['egg_action'] = 'attack'
         if isinstance(battle.get('independent'), dict):
             battle['independent']['action'] = 'attack'
         _note_egg_resummon_blocked(mem, battle, resummon_block)
+    elif resummon_last_resort and mem.get('egg_action') != 'use_egg':
+        mem['egg_action'] = 'use_egg'
+        if isinstance(battle.get('independent'), dict):
+            battle['independent']['action'] = 'use_egg'
     mem['egg_needed'] = wants_egg
+    if resummon_last_resort and mem.get('egg_action') == 'use_egg':
+        _arm_egg_resummon_last_resort(mem, battle, resummon_block)
     action = mem.get('egg_action', 'use_egg')
     if empty_egg or (action == 'use_egg' and 'たまごをつかう' not in screen.text):
         # A spent egg greys the row out and drops it from OCR (mirrors
