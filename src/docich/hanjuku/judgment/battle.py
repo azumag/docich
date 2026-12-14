@@ -3943,7 +3943,7 @@ def _egg_before_retreat(mem, cur, *, menu=False):
             # wait behind another probe of the same unreliable command box.
             and not _summon_class_enemy(cur)
             and (_critical_survival_needed(cur) or _ally_burst_danger(cur, hp)
-                 or not cur.get('planned_cards'))
+                 or _dying_with_egg(mem, cur) or not cur.get('planned_cards'))
             and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur)
             and not spent and not rescue.get('exhausted')
             and (menu or (int(rescue.get('opens') or 0) < 12
@@ -4606,6 +4606,12 @@ def _defender_summon_preempt(mem, cur):
     enemy_hp = cur.get('summon_enemy_hp')
     if ((type(enemy_hp) is int and 0 < enemy_hp <= EGG_WALL_DAMAGE)
             or _summon_low_hp_safe_for_attack(cur)):
+        return None
+    # docich#6866: a futile redraw loop (combat_return clears every per-draw
+    # guard) latches off here once flows/okunote.combat_return has measured
+    # OKUNOTE_SUMMON_STALL_DRAWS completed draws without the summon HP
+    # falling.  Owner 2026-11-03 unlimited redraws are otherwise preserved.
+    if cur.get('okunote_summon_stalled'):
         return None
     if (type(chapter) is not int or chapter not in range(1, 13)
             or cur.get('side') not in ('defense', 'attack')
