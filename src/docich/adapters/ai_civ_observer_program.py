@@ -231,6 +231,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "question": f"{draft['regionId']} のAI社会で前回から何が変わったか",
         "summary": _clip(summary_source, 300),
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
+        "worldMap": draft["worldMap"],
         "whatChanged": _list(what_changed_source, fallback="前回からの変化を計算できない。"),
         "topics": _topic_texts(draft.get("topics") or []),
         "whyItMatters": _clip(why_source, 800),

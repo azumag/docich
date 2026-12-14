@@ -42,6 +42,8 @@ OBSERVER_MAX_TRACKED_AGENT_IDS = 10000
 OBSERVER_SEEN_EVENT_CAP = 500
 OBSERVER_TOPIC_COUNT = 3
 OBSERVER_METRICS_HISTORY_CAP = 24
+OBSERVER_MAP_MAX_WIDTH = 64
+OBSERVER_MAP_MAX_HEIGHT = 32
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -104,6 +106,21 @@ EVENT_KIND_WEIGHTS = {
 }
 DEFAULT_EVENT_WEIGHT = 20
 DERIVED_TOPIC_WEIGHTS = {"births": 50, "deaths": 50, "population_delta": 30}
+
+TERRAIN_SYMBOLS = {
+    "water": "~",
+    "plain": ".",
+    "forest": "T",
+    "hill": "^",
+}
+STRUCTURE_SYMBOLS = {
+    "camp": "C",
+    "storehouse": "S",
+    "market": "M",
+    "workshop": "W",
+}
+AGENT_SYMBOL = "A"
+MAP_LEGEND = "地図: ~=水 .=平地 T=森 ^=丘 A=生存agent C=キャンプ S=倉庫 M=市場 W=作業場"
 
 
 class ObserverRuntimeError(ValueError):
@@ -331,6 +348,79 @@ def normalize_observation(observation: dict) -> dict:
     }
 
 
+def _map_position(value, *, width: int, height: int, owner: str) -> tuple[int, int]:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError(f"{owner} position must be an object")
+    x = _as_int(value.get("x"))
+    y = _as_int(value.get("y"))
+    if x is None or y is None or not 0 <= x < width or not 0 <= y < height:
+        raise ObserverRuntimeError(f"{owner} position is outside the bounded map")
+    return x, y
+
+
+def render_world_map(snapshot: dict) -> str:
+    """Render one bounded ASCII map from the authoritative snapshot.
+
+    The map is deterministic evidence, not an LLM input fixture.  Terrain forms
+    the base layer, structures overwrite terrain, and living agents overwrite
+    both.  Invalid coordinates fail closed because a partial map would present
+    a misleading world state.
+    """
+
+    width = _as_int(snapshot.get("width"))
+    height = _as_int(snapshot.get("height"))
+    if (width is None or height is None
+            or not 1 <= width <= OBSERVER_MAP_MAX_WIDTH
+            or not 1 <= height <= OBSERVER_MAP_MAX_HEIGHT):
+        raise ObserverRuntimeError("snapshot dimensions exceed the bounded map")
+    tiles = snapshot.get("tiles")
+    if not isinstance(tiles, list) or len(tiles) != width * height:
+        raise ObserverRuntimeError("snapshot tiles do not cover the bounded map exactly")
+
+    grid = [["?" for _ in range(width)] for _ in range(height)]
+    occupied = set()
+    for tile in tiles:
+        if not isinstance(tile, dict):
+            raise ObserverRuntimeError("snapshot tile must be an object")
+        x, y = _map_position(tile, width=width, height=height, owner="snapshot tile")
+        if (x, y) in occupied:
+            raise ObserverRuntimeError("snapshot tile coordinates must be unique")
+        occupied.add((x, y))
+        terrain = tile.get("terrain")
+        if not isinstance(terrain, str) or not 1 <= len(terrain) <= 32:
+            raise ObserverRuntimeError("snapshot tile terrain is invalid")
+        grid[y][x] = TERRAIN_SYMBOLS.get(terrain, "?")
+    if len(occupied) != width * height:
+        raise ObserverRuntimeError("snapshot tiles do not cover the bounded map exactly")
+
+    structures = snapshot.get("structures")
+    if not isinstance(structures, list):
+        raise ObserverRuntimeError("snapshot structures must be a list")
+    for structure in structures:
+        if not isinstance(structure, dict):
+            raise ObserverRuntimeError("snapshot structure must be an object")
+        x, y = _map_position(
+            structure.get("position"), width=width, height=height, owner="snapshot structure"
+        )
+        kind = structure.get("type")
+        if not isinstance(kind, str) or not 1 <= len(kind) <= 32:
+            raise ObserverRuntimeError("snapshot structure type is invalid")
+        grid[y][x] = STRUCTURE_SYMBOLS.get(kind, "#")
+
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        x, y = _map_position(
+            agent.get("position"), width=width, height=height, owner="living snapshot agent"
+        )
+        grid[y][x] = AGENT_SYMBOL
+
+    return MAP_LEGEND + "\n" + "\n".join("".join(row) for row in grid)
+
+
 def diff_observation(
     observation: dict,
     previous: dict | None = None,
@@ -539,6 +629,7 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "births": diff["births"],
         "deaths": diff["deaths"],
         "metricsHistory": [dict(entry) for entry in diff.get("metricsHistory", ())],
+        "worldMap": render_world_map(observation["snapshot"]),
         "topics": [dict(topic) for topic in topics],
         "nextFocus": list(focus),
         "lines": lines,
@@ -664,6 +755,7 @@ def render_overlay(draft: dict) -> dict:
         "previousTick": draft["previousTick"],
         "populationDelta": draft["populationDelta"],
         "metricsHistory": [dict(entry) for entry in draft.get("metricsHistory", ())],
+        "worldMap": draft["worldMap"],
         "topics": [dict(topic) for topic in draft["topics"]],
         "nextFocus": list(draft["nextFocus"]),
     }

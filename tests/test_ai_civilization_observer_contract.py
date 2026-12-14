@@ -61,6 +61,8 @@ def test_snapshot_is_worldstate_shape():
     assert isinstance(snap["tick"], int) and snap["tick"] >= 0
     assert isinstance(snap["regionId"], str) and snap["regionId"]
     assert isinstance(snap["agents"], list)
+    assert len(snap["tiles"]) == snap["width"] * snap["height"]
+    assert len({(tile["x"], tile["y"]) for tile in snap["tiles"]}) == len(snap["tiles"])
     # living は観測側で導出（agents.filter(a => a.hp > 0)）
     derived_living = sum(1 for a in snap["agents"] if isinstance(a, dict) and (a.get("hp") or 0) > 0)
     exp = data.get("derivedExpectations", {})
@@ -178,5 +180,7 @@ def test_generic_runtime_fixture_passes_the_broadcast_contract():
     frames = progress_frames(data, "ai-civilization-observer")
     entry = validate_status(data, frames, "ai-civilization-observer")
     assert entry["corner"] == "ai-civilization-observer"
-    assert entry["totalFrames"] == 9
+    assert entry["totalFrames"] == 10
     assert entry["citationUrls"]
+    assert frames[2]["key"] == "worldMap"
+    assert "~~~~" in frames[2]["text"]

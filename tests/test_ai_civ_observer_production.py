@@ -336,6 +336,8 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert payload["record"]["production"]["narrationStatus"] == "deterministic-generation_failed"
     metrics = payload["record"]["observation"]["currentMetrics"]
     assert any("人口推移:" in item for item in metrics)
+    assert payload["record"]["observation"]["worldMap"].startswith("地図:")
+    assert "\n~AA~" in payload["record"]["observation"]["worldMap"]
     topics = payload["record"]["observation"]["topics"]
     assert any("食料不足" in topic for topic in topics)
     assert any("3世代目" in topic for topic in topics)

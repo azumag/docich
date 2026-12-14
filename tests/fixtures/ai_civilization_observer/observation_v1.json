@@ -13,15 +13,34 @@
     "rngState": 1,
     "width": 4,
     "height": 4,
-    "tiles": [],
+    "tiles": [
+      {"x": 0, "y": 0, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 1, "y": 0, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 2, "y": 0, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 3, "y": 0, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 0, "y": 1, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 1, "y": 1, "terrain": "plain", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 2, "y": 1, "terrain": "plain", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 3, "y": 1, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 0, "y": 2, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 1, "y": 2, "terrain": "plain", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 2, "y": 2, "terrain": "forest", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 3, "y": 2, "terrain": "hill", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 0, "y": 3, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 1, "y": 3, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 2, "y": 3, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0},
+      {"x": 3, "y": 3, "terrain": "water", "elevation": 0, "drainage": 1, "erosionPressure": 0}
+    ],
     "factions": [{"id": "faction-a", "name": "A"}],
     "agents": [
-      {"id": "agent-1", "hp": 10, "factionId": "faction-a", "birthTick": 38},
-      {"id": "agent-2", "hp": 0, "factionId": "faction-a", "birthTick": 30},
-      {"id": "agent-3", "hp": 5, "factionId": "faction-a", "birthTick": 41},
-      {"id": "agent-4", "hp": 7, "factionId": "faction-a", "birthTick": 40}
+      {"id": "agent-1", "hp": 10, "factionId": "faction-a", "birthTick": 38, "position": {"x": 1, "y": 1}},
+      {"id": "agent-2", "hp": 0, "factionId": "faction-a", "birthTick": 30, "position": {"x": 3, "y": 2}},
+      {"id": "agent-3", "hp": 5, "factionId": "faction-a", "birthTick": 41, "position": {"x": 2, "y": 1}},
+      {"id": "agent-4", "hp": 7, "factionId": "faction-a", "birthTick": 40, "position": {"x": 1, "y": 2}}
     ],
-    "structures": [],
+    "structures": [
+      {"id": "structure-camp-1", "factionId": "faction-a", "type": "camp", "position": {"x": 2, "y": 2}, "status": "active", "progress": 6, "requiredProgress": 6}
+    ],
     "events": [
       {"id": "evt-1", "tick": 35, "kind": "agent_conversation", "message": "食料不足を起点に西部から大規模な移住", "agentId": "agent-7"},
       {"id": "evt-2", "tick": 40, "kind": "resource_gathered", "message": "初めて3世代目の個体が誕生", "agentId": "agent-9"}

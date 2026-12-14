@@ -15,7 +15,9 @@ provenance、citation、caveat は決定論側が所有する。生成失敗・�
 record の `production.narrationStatus` に結果を残す。
 2026-12-15 追記: 人口の bounded 時系列を `metricsHistory`（最大24点）として保存し、観測 record の主要指標へ
 直近最大12点のコンパクトな text graph（sparkline）を出す。LLM narration にも同じ順序付き人口履歴だけを入力する。
-未実装/残件: 地図・週次総集編、production manual slot での実表示/復帰観測。manual slot の本番受入までは
+同日追記2: snapshot の tiles / structures / living agents から bounded ASCII 地図（最大64x32）を決定論的に描画し、
+`worldMap` frame として表示する。地形を基底、構造物、living agent の順に重ね、座標不正や tile 欠損では fail-closed。
+未実装/残件: 週次総集編、production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
 以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では
@@ -76,6 +78,7 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 - `OBSERVATION_HTTP_TIMEOUT_S = 4`（socket timeout、weather precedent; wall-clock 厳密上限ではないことを明記）
 - `OBSERVATION_TOTAL_FETCH_BUDGET_S = 45`（全 GET の合計上限）
 - `OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900` 以降の snapshot は再取得が必要
+- `OBSERVER_MAP_MAX_WIDTH = 64` / `OBSERVER_MAP_MAX_HEIGHT = 32`（ASCII map frame の入力上限。tile は `width * height` を exact cover し、座標は重複なし）
 - redirect は拒否、固定 host/region allowlist を使う。
 
 ### 入力の正規化（MVP が依存する上流フィールド）
