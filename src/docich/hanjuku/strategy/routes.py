@@ -37,24 +37,52 @@ CHAPTER8_BLOCKED_LEGS = frozenset({
     ('あるまむーん', 'しまばら'),
     ('あるまむーん', 'ひめじ'),
 })
+
+
+def _both(*pairs):
+    """Each castle pair in both directions."""
+    return frozenset(leg for a, b in pairs for leg in ((a, b), (b, a)))
+
+
 # owner 2026-12-11: 第12話では、アルマムーン から バラタリア・ラグナグ・
 # ファンゴル・ディランダ へは直接行けない（攻撃・奪還・移動のいずれも）。
 # 実測でも 本城→ディランダ の行軍は間のヘリオポリスで止まった（2026-11-24）。
-CHAPTER12_BLOCKED_LEGS = frozenset({
+CHAPTER12_HOME_BLOCKED_LEGS = frozenset({
     ('アルマムーン', 'バラタリア'),
     ('アルマムーン', 'ラグナグ'),
     ('アルマムーン', 'ファンゴル'),
     ('アルマムーン', 'ディランダ'),
 })
+# 第12話: 間の障害物で直接行軍できない組（往復とも）。
+CHAPTER12_TERRAIN_BLOCKED_LEGS = _both(
+    ('ブラックランド', 'アファニア'),
+    ('ワフェルダ', 'ヘリオポリス'),
+)
+# 第12話: 一直線上（経由城まで 20px 以内）に他の城がある組（往復とも）。
+CHAPTER12_LINE_BLOCKED_LEGS = _both(
+    ('ユーフォニア', 'ラグナグ'),
+    ('アトランテ', 'バラタリア'),
+    ('ユーフォニア', 'アトランテ'),
+    ('ファンゴル', 'ラグナグ'),
+    ('ディランダ', 'バラタリア'),
+)
+CHAPTER12_BLOCKED_LEGS = (CHAPTER12_HOME_BLOCKED_LEGS
+                          | CHAPTER12_TERRAIN_BLOCKED_LEGS
+                          | CHAPTER12_LINE_BLOCKED_LEGS)
 # 第12話のチャートにはファンゴルへの注文が無く、中継経路（path）が引けない
 # （#5981 と同じ停滞になる）。城配置は左右対称（x≈63 を軸に 48↔78, 42↔84,
 # 32↔94, 12↔114）で、主人公の実測 leg ヘリオポリス→ディランダ（12-A3）の鏡像に
-# あたる アファニア→ファンゴル を推定 leg として足す。実測ではない。
+# あたる アファニア→ファンゴル を推定 leg として足す。同じく 12-K5
+# アファニア→ユーフォニア の鏡像 ヘリオポリス→アトランテ も足す。どちらも実測ではない。
+# アルマムーン→ユーフォニア/アトランテ は塞いでいないので直行できるが、leg には
+# 足さない（ファンゴルへの最短経路が 2 本になり一意でなくなる）。
 CHAPTER12_INFERRED_LEGS = frozenset({
     ('アファニア', 'ファンゴル'),
+    ('ヘリオポリス', 'アトランテ'),
 })
-# 本城からの直行だけを塞ぎ、他の leg は自由な章。各 leg は個別に判定し、
-# 経由城からのリレーは今までどおり許す。
+# 直行できない組だけを塞ぎ、他の leg は自由な章（第8話は本城からの 3 組、
+# 第12話は本城からの 4 組と城どうしの障害物・一直線の組）。各 leg は個別に
+# 判定し、経由城からのリレーは今までどおり許す。
 DIRECT_BLOCKED_LEGS = {
     8: CHAPTER8_BLOCKED_LEGS,
     12: CHAPTER12_BLOCKED_LEGS,
@@ -109,8 +137,8 @@ def legs(chapter):
         # owner 2026-12-11: same as chapter 8 — the relay staging needs a graph
         # so the spares at アルマムーン walk to ワフェルダ / ブラックランド (and on
         # through アファニア / ヘリオポリス) before attacking バラタリア / ラグナグ /
-        # ファンゴル / ディランダ. The four direct legs stay refused in
-        # allowed()/order_allowed().
+        # ファンゴル / ディランダ. Every leg in CHAPTER12_BLOCKED_LEGS (from
+        # home and between castles) stays refused in allowed()/order_allowed().
         cells = chart.castles(12)
         return ({(o['source'], o['target']) for o in chart.measured_orders(12)
                  if not chart.is_boss_castle(o['target'])}
@@ -129,7 +157,8 @@ def allowed(mem, source, target):
     if chapter in DIRECT_BLOCKED_LEGS:
         # owner 2026-11-30: あるまむーん から えど/しまばら/ひめじ は直行できない。
         # owner 2026-12-11: 第12話も アルマムーン から バラタリア/ラグナグ/
-        # ファンゴル/ディランダ は直行できない。
+        # ファンゴル/ディランダ は直行できない。第12話は城どうしでも障害物・
+        # 一直線の組が往復とも直行できない。
         # 経由城（しらかわ・いちじょうだに・おだわら 等）へは今までどおり行ける。
         return (source, target) not in DIRECT_BLOCKED_LEGS[chapter]
     if chapter == 9:
@@ -157,7 +186,7 @@ def transfer_allowed(mem, source, target):
     if mem.get('chapter') in DIRECT_BLOCKED_LEGS:
         # owner 2026-11-30: 直行の移動は禁止するが、しらかわ→えど のような
         # 経由城からのリレーはそのまま許す（各 leg は個別に判定される）。
-        # 第12話（owner 2026-12-11）も同じ扱い。
+        # 第12話（owner 2026-12-11）も同じ扱いで、塞ぐ組は攻撃と共通。
         return (source, target) not in DIRECT_BLOCKED_LEGS[mem.get('chapter')]
     if mem.get('chapter') == 1:
         # owner 2026-12-06: 第1話の移動も攻撃と同じ直接 leg だけを使う。
@@ -216,7 +245,7 @@ def order_allowed(mem, order, source):
         return False
     if mem.get('chapter') in DIRECT_BLOCKED_LEGS:
         # owner 2026-11-30: 攻撃・奪還は allowed、移動は transfer_allowed で判定する。
-        # 第12話（owner 2026-12-11）も同じ。
+        # 第12話（owner 2026-12-11）も同じで、城どうしの塞ぐ組もここで拒否する。
         if order.get('purpose') == 'move':
             return transfer_allowed(mem, source, target) or allowed(mem, source, target)
         return allowed(mem, source, target)
