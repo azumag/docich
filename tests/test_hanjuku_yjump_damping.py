@@ -85,3 +85,63 @@ def test_y_jump_damping_only_scales_overshooting_axis(monkeypatch):
     assert mem['y_jump']['axis_scale'] == [1.0, 1.0]
     nav._y_jump_step(mem, DummyFrame(1))
     assert mem['y_jump']['axis_scale'] == [0.5, 1.0]
+
+
+def _scripted_jump(monkeypatch, residuals_x):
+    goal_world = (568, 212)
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    goal_view = [goal_world[0] / 8 + ox, goal_world[1] / 8 + oy]
+    positions = iter([(goal_view[0] - r, goal_view[1]) for r in residuals_x])
+    monkeypatch.setattr(nav, '_jump_goal_cell', lambda mem, jump, chapter: goal_world)
+    monkeypatch.setattr(nav, 'world_cursor', lambda frame, chapter=None: next(positions))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+
+    class DummyFrame:
+        def __init__(self, idx):
+            self._idx = idx
+
+        def digest(self):
+            return f'frame-{self._idx}'
+
+    mem = {
+        'chapter': 9,
+        'tick': 100,
+        '_records': [],
+        'y_jump': {'goal': 'オシロガ', 'mode': 'target', 'step': 'A:1:M1', 'wait': 0, 'moves': 0},
+    }
+    return mem, DummyFrame
+
+
+def _decisions(mem, name):
+    return [r for r in mem['_records'] if r['decision'] == name]
+
+
+def test_castle_jump_past_move_limit_confirms_while_residual_falls(monkeypatch):
+    # The residual falls every move but slowly: at the base limit (8) it is
+    # still 7px out.  Cutting off there would close and reopen the Y view;
+    # the progress grace keeps this jump alive until it lands.
+    residuals = [20, 18, 16, 14, 12, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1.5, 0.5]
+    mem, frame_cls = _scripted_jump(monkeypatch, residuals)
+    for idx in range(len(residuals)):
+        nav._y_jump_step(mem, frame_cls(idx))
+        if _decisions(mem, 'y_jump_confirm'):
+            break
+    confirmed = _decisions(mem, 'y_jump_confirm')
+    assert confirmed, 'jump must confirm past the base move limit while closing in'
+    assert not _decisions(mem, 'y_jump_failed')
+    assert confirmed[-1]['observed_metric']['moves'] >= nav.Y_JUMP_MOVES
+
+
+def test_castle_jump_plateau_still_fails_at_the_base_move_limit(monkeypatch):
+    # Residual falls twice then plateaus far out: no recent progress, so the
+    # grace lapses and the jump fails at the ordinary limit (no extension).
+    residuals = [20, 15, 10] + [10] * 10
+    mem, frame_cls = _scripted_jump(monkeypatch, residuals)
+    for idx in range(len(residuals)):
+        nav._y_jump_step(mem, frame_cls(idx))
+        if _decisions(mem, 'y_jump_failed'):
+            break
+    failed = _decisions(mem, 'y_jump_failed')
+    assert failed, 'a stalled jump must still fail'
+    assert failed[-1]['observed_metric']['moves'] == nav.Y_JUMP_MOVES
+    assert not _decisions(mem, 'y_jump_confirm')
