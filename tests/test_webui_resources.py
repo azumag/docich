@@ -76,8 +76,13 @@ def test_packaged_extraction_preserves_defaults_and_html(resources):
     assert status["status"] == "current"
     assert snap.html == webui.INDEX_HTML.encode()
     assert dict(snap.defaults) == dict(webui.DEFAULTS)
-    assert "opencode:muse-spark-1.3-contributor-free" in snap.defaults["AI_COMMON_AGENTS"]
-    for model in ("opencode-go:longcat-2.5-preview-free", "opencode-go:space-bunny-free"):
+    assert "vercel:poolside/laguna-s-2.1-free" in snap.defaults["AI_COMMON_AGENTS"]
+    for model in (
+        "opencode-go:longcat-2.5-preview-free",
+        "opencode-go:space-bunny-free",
+        "opencode:muse-spark-1.3-contributor-free",
+        "opencode:muse-spark-1.2-contributor-free",
+    ):
         assert model not in snap.defaults["AI_COMMON_AGENTS"]
     with pytest.raises(TypeError):
         snap.defaults["AI_COMMON_AGENTS"] = "codex:changed"
@@ -509,9 +514,9 @@ def test_canonical_chain_defaults_are_valid_and_match_packaged_defaults():
         assert len(raws) == len(set(raws)), key
         assert ",".join(raws) == value, key
     assert counts == {
-        "AI_COMMON_AGENTS": 13,
-        "MODEL_IMPROVE_LIST": 6,
-        "PEAK_HOURS_AGENT_PREFERENCE": 11,
+        "AI_COMMON_AGENTS": 11,
+        "MODEL_IMPROVE_LIST": 4,
+        "PEAK_HOURS_AGENT_PREFERENCE": 9,
     }
     with pytest.raises(TypeError):
         CHAIN_DEFAULTS["AI_COMMON_AGENTS"] = "opencode:x"
@@ -519,7 +524,8 @@ def test_canonical_chain_defaults_are_valid_and_match_packaged_defaults():
         validate_chain_defaults(
             {**CHAIN_DEFAULTS, "AI_COMMON_AGENTS": "opencode:x;touch_evil"}
         )
-    duplicate_chain = CHAIN_DEFAULTS["AI_COMMON_AGENTS"] + ",opencode:muse-spark-1.3-contributor-free"
+    first_agent = CHAIN_DEFAULTS["AI_COMMON_AGENTS"].split(",", 1)[0]
+    duplicate_chain = CHAIN_DEFAULTS["AI_COMMON_AGENTS"] + "," + first_agent
     with pytest.raises(ValueError):
         validate_chain_defaults({**CHAIN_DEFAULTS, "AI_COMMON_AGENTS": duplicate_chain})
 
@@ -626,9 +632,12 @@ def test_chain_launcher_tampered_canonical_fails_closed(tmp_path):
     shutil.copytree(REPO_ROOT / "src/docich/llm", package_dir / "llm")
     shutil.copy2(REPO_ROOT / "src/docich/__init__.py", package_dir / "__init__.py")
     canonical = package_dir / "llm/chain_defaults.py"
+    tamper_target = CHAIN_DEFAULTS["AI_COMMON_AGENTS"].split(",", 1)[0]
+    canonical_text = canonical.read_text(encoding="utf-8")
+    assert tamper_target in canonical_text
     canonical.write_text(
-        canonical.read_text(encoding="utf-8").replace(
-            "opencode:muse-spark-1.3-contributor-free",
+        canonical_text.replace(
+            tamper_target,
             "opencode:x;touch_evil",
             1,
         ),
