@@ -51,6 +51,9 @@ case "$stage_filter" in
   *) echo "invalid stage: $stage_filter" >&2; exit 2 ;;
 esac
 
+canonical_sys_tmp="$(readlink -f "$sys_tmp" 2>/dev/null || true)"
+[[ -n "$canonical_sys_tmp" ]] && sys_tmp="$canonical_sys_tmp"
+
 say() { printf '%s\n' "$*"; }
 stage_line() { printf 'stage=%s result=%s reason=%s\n' "$1" "$2" "$3"; }
 
@@ -70,35 +73,62 @@ is_older_than() {
 }
 
 artifact_refs() {
-  local ps_out line cwd scan_pid scan_state found=0 path
+  local ps_out line proc_out path
   if ! ps_out="$(ps -eww -o args= 2>/dev/null)"; then
     return 1
   fi
   while IFS= read -r line; do
     [[ "$line" == *storage_reclaim_staged* ]] && continue
     for path in "$@"; do
-      if [[ "$line" == *"$path"* ]]; then found=$(( found + 1 )); fi
+      if [[ "$line" == *"$path"* ]]; then printf '%s\n' "$path"; fi
     done
   done <<< "$ps_out"
   if [[ -d /proc ]]; then
-    for cwd in /proc/[0-9]*/cwd; do
-      [[ -L "$cwd" ]] || continue
-      line="$(readlink -f "$cwd" 2>/dev/null || sudo -n readlink -f "$cwd" 2>/dev/null || true)"
-      if [[ -z "$line" ]]; then
-        if [[ -L "$cwd" ]]; then
-          scan_pid="${cwd#/proc/}"; scan_pid="${scan_pid%/cwd}"
-          scan_state="$(ps -o stat= -p "$scan_pid" 2>/dev/null || true)"
-          [[ "$scan_state" == Z* ]] && continue
-          return 1
-        fi
+    if ! proc_out="$(sudo -n python3 -c 'import os
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
         continue
-      fi
+    proc = "/proc/" + pid
+    try:
+        print(os.readlink(proc + "/cwd"))
+    except FileNotFoundError:
+        pass
+    try:
+        fds = os.listdir(proc + "/fd")
+    except FileNotFoundError:
+        continue
+    for fd in fds:
+        try:
+            print(os.readlink(proc + "/fd/" + fd))
+        except FileNotFoundError:
+            pass' 2>/dev/null)"; then
+      return 1
+    fi
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
       for path in "$@"; do
-        if [[ "$line" == "$path" || "$line" == "$path"/* ]]; then found=$(( found + 1 )); fi
+        if [[ "$line" == "$path" || "$line" == "$path"/* ]]; then printf '%s\n' "$path"; fi
       done
-    done
+    done <<< "$proc_out"
   fi
-  printf '%s\n' "$found"
+}
+
+ref_listed() {
+  local needle="$1" refs="$2" line
+  while IFS= read -r line; do
+    [[ "$line" == "$needle" ]] && return 0
+  done <<< "$refs"
+  return 1
+}
+
+sys_tmp_candidate_idle() {
+  local path="$1" recent
+  [[ -d "$path" && ! -L "$path" && -O "$path" ]] || return 1
+  is_older_than "$path" 1 || return 1
+  if ! recent="$(find "$path" -mindepth 1 -mtime -1 -print -quit 2>/dev/null)"; then
+    return 2
+  fi
+  [[ -z "$recent" ]]
 }
 
 should_run() {
@@ -316,31 +346,34 @@ fi
 if should_run sys_tmp_test_artifacts; then
   rc_all=0; reason="none"; found=0; targeted=0
   candidates=()
-  for path in "$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/pytest-of-* "$sys_tmp"/playwright_chromiumdev_profile-*; do
+  for path in "$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/playwright_chromiumdev_profile-*; do
     [[ -e "$path" || -L "$path" ]] || continue
     found=1
     base="$(basename "$path")"
-    [[ "$base" =~ ^(vmops-gw|vmops-config|pytest-of|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
-    [[ -d "$path" && ! -L "$path" && -O "$path" ]] || continue
-    is_older_than "$path" 1 || continue
-    if ! recent="$(find "$path" -mindepth 1 -mtime -1 -print -quit 2>/dev/null)"; then
-      rc_all=1; reason="command_failed"; continue
+    [[ "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
+    sys_tmp_candidate_idle "$path"; idle_rc=$?
+    if [[ $idle_rc -eq 0 ]]; then
+      candidates+=("$path")
+    elif [[ $idle_rc -eq 2 ]]; then
+      rc_all=1; reason="command_failed"
     fi
-    [[ -z "$recent" ]] || continue
-    candidates+=("$path")
   done
   if [[ ${#candidates[@]} -gt 0 && $rc_all -eq 0 ]]; then
     if ! refs="$(artifact_refs "${candidates[@]}")"; then
       rc_all=1; reason="command_failed"
-    elif [[ "$refs" == 0 ]]; then
-      targeted=${#candidates[@]}
-      if [[ "$apply" == 1 ]]; then
-        for path in "${candidates[@]}"; do
-          if ! rm -rf -- "$path" 2>/dev/null; then
-            rc_all=1; reason="command_failed"
-          fi
-        done
-      fi
+    else
+      for path in "${candidates[@]}"; do
+        ref_listed "$path" "$refs" && continue
+        sys_tmp_candidate_idle "$path"; idle_rc=$?
+        if [[ $idle_rc -eq 2 ]]; then
+          rc_all=1; reason="command_failed"; continue
+        fi
+        [[ $idle_rc -eq 0 ]] || continue
+        targeted=$(( targeted + 1 ))
+        if [[ "$apply" == 1 ]] && ! rm -rf -- "$path" 2>/dev/null; then
+          rc_all=1; reason="command_failed"
+        fi
+      done
     fi
   fi
   if [[ $rc_all -ne 0 ]]; then
