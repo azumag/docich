@@ -33,7 +33,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR,
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
-                               _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
+                               _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_selection_copy_entries,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
                                _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
@@ -1704,19 +1704,52 @@ def battle_step(screen: Screen, mem):
     # 'd:') is a last resort: ranked above the strong-only tactic it opened
     # with the dropper and the carried strong card never fired against a strong
     # general (g1133 2026-11-04 16:00:50, キール vs マンゴスチン).
+    # 通常キット (kit_policy) の注文だけ、未検証開幕戦術 (d:/carried:/pressure:)
+    # の中を「現在致死 → 要回復時のエンジェリン → 制御札 → 統一優先順」で並べる。
+    # marker 戦闘では d:/carried: を同一tier(2)に統合し、pressure: (egg_race) は
+    # tier 1 を維持する。卵捕獲/卵落/extra/チャート/strong のtierは不変で、
+    # marker 無し注文は従来の tier のみで完全不変。
+    _normal_kit_order = _order_for_step(mem, cur.get('step')) or {}
+    _normal_kit_battle = (_normal_kit_order.get('kit_policy') == 'normal_sortie'
+                          and not _boss_tactics_allowed(mem, cur))
+    _damage_context = _card_damage_context(mem, cur) if _normal_kit_battle else None
+    _healing_needed = _card_healing_needed(mem, cur) if _normal_kit_battle else False
+    _lethal_now_cache = {}
+    _carry_priority_index = {c: i for i, c in enumerate(reference.CARRY_PRIORITY_CARDS)}
+
+    def _lethal_now(card):
+        if card not in _lethal_now_cache:
+            _lethal_now_cache[card] = (
+                reference.card_damage_estimate(card, **_damage_context).get('lethal') is True)
+        return _lethal_now_cache[card]
+
     def _tactic_rank(item):
         index, tactic = item
         if tactic.get('egg_capture'):
-            return -1                  # 卵を落とさせず拾う一撃が最優先
-        if tactic.get('egg_drop_only'):
-            return 0                   # any measured carried egg drop opens first
-        if index < len(extra):
-            return 1                   # retry/override opener only after egg drop
-        if tactic.get('egg_race'):
-            return 1                   # 卵なし・敵卵ありの押し込みも卵落の次
-        if str(tactic.get('tactic_id') or '').startswith('d:'):
-            return 3                   # unverified default: only when nothing else is due
-        return 2                       # verified chart tactic / strong card
+            tier = -1                  # 卵を落とさせず拾う一撃が最優先
+        elif tactic.get('egg_drop_only'):
+            tier = 0                   # any measured carried egg drop opens first
+        elif index < len(extra):
+            tier = 1                   # retry/override opener only after egg drop
+        elif tactic.get('egg_race'):
+            tier = 1                   # 卵なし・敵卵ありの押し込みも卵落の次
+        elif str(tactic.get('tactic_id') or '').startswith('d:'):
+            tier = 3                   # unverified default: only when nothing else is due
+        else:
+            tier = 2                   # verified chart tactic / strong card
+        if not _normal_kit_battle:
+            return tier
+        if str(tactic.get('tactic_id') or '').startswith(('d:', 'carried:', 'pressure:')):
+            # marker戦闘では d:/carried: を同一tier(2)で致死順に統合する
+            # (従来は carried:=2 < d:=3 で制御札が常時先行し、致死札が開幕に回らない)。
+            # pressure: は egg_race として従来どおり tier 1 を維持する。
+            card = tactic.get('card')
+            sub = (0 if _lethal_now(card) else 1,
+                   0 if (_healing_needed and card == 'エンジェリン') else 1,
+                   0 if card in CARD_CONTROL_SETUP else 1,
+                   _carry_priority_index.get(card, len(_carry_priority_index)))
+            return (1 if tactic.get('egg_race') else 2, 1, sub, index)
+        return (tier, 0, (1, 1, 1, len(_carry_priority_index)), index)
 
     ordered = sorted(enumerate(tactics), key=_tactic_rank)
     egg_opening_preempt = _egg_opening_preempt(mem, cur)

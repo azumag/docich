@@ -1914,6 +1914,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         return None
     wave_target = None
     boss_card_reserve = Counter()
+    planned_reserve = Counter()   # 通常キット (kit_policy) の計画済み控除 (同一計画内共有)
     for target in targets:
         picked = (_boss_wave_pick(mem, owned, busy | planned_busy, allow_sole)
                   if chart.is_boss_castle(target) else
@@ -1979,17 +1980,34 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         wanted = list(base['cards']) if base and base.get('cards') else None
         # Boss waves carry the stock-aware fallback. A source/roster probe
         # is not a committed sortie and remains cardless.
+        marker = {}
         if chart.is_boss_castle(target):
             if general == MOVE_ANY_GENERAL:
                 cards = []
             else:
+                # ボス注文は通常キットより優先する (owner 2026-11-21):
+                # 通常注文分の planned_reserve は引かない。通常キット側が
+                # boss_card_reserve を控除するため二重計画にはならない。
                 cards = _boss_stock_cards(mem, wanted, general=general, reserve=boss_card_reserve)
                 boss_card_reserve.update(cards)
         else:
-            cards = _stock_cards(mem, wanted, general=general)
+            # 通常キット (owner 2026-12-14): チャート固定札が無く (wanted=None)、
+            # 将軍が確定していて、在庫が既読の通常出撃だけ selector で編成し
+            # marker を付ける。それ以外は現行 _stock_cards のまま (markerなし)。
+            stock_now = mem.get('card_stock')
+            if (wanted is None and general != MOVE_ANY_GENERAL and not roster_probe
+                    and isinstance(stock_now, dict) and stock_now):
+                from .kit import NORMAL_SORTIE_KIT_POLICY, select_normal_sortie_cards
+                cards = select_normal_sortie_cards(
+                    mem, {'general': general, 'target': target, 'source': source},
+                    planned_reserve=planned_reserve + boss_card_reserve)
+                planned_reserve.update(cards)
+                marker = {'kit_policy': NORMAL_SORTIE_KIT_POLICY}
+            else:
+                cards = _stock_cards(mem, wanted, general=general)
         sorties[purpose].append({
             'general': general, 'target': target, 'cards': cards, 'source': source,
-            'after': None, 'purpose': purpose, 'note': note,
+            'after': None, 'purpose': purpose, 'note': note, **marker,
             **({'source_probe': True} if general == MOVE_ANY_GENERAL else {}),
             **({'roster_probe': True} if roster_probe else {})})
     # Owner 2026-11-05: keep throwing the known spares at the boss inside one
@@ -2028,6 +2046,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             if probe:
                 cards2 = []
             else:
+                # ボス波も通常キットより優先する (上記)。フォールバック条件も従来どおり。
                 cards2 = _boss_stock_cards(mem, None, general=general2, reserve=boss_card_reserve)
                 boss_card_reserve.update(cards2)
             boss_wave_orders.append({
@@ -2463,15 +2482,27 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 committed.add(general)
         wave_committed = committed
         wave_busy = busy | planned_busy | committed
-
         def _wave_order(target, source2, general2):
             purpose = 'retake' if target in lost else 'attack'
             base = chart_orders.get(target) or card_orders.get(target)
             wanted = list(base['cards']) if base and base.get('cards') else None
-            cards = _stock_cards(mem, wanted, general=general2)
+            marker = {}
+            stock_now = mem.get('card_stock')
+            if (wanted is None and general2 != MOVE_ANY_GENERAL
+                    and not chart.is_boss_castle(target)
+                    and isinstance(stock_now, dict) and stock_now):
+                # 通常出撃キット選択 (main v1967) を波状攻撃でも共有する。
+                from .kit import NORMAL_SORTIE_KIT_POLICY, select_normal_sortie_cards
+                cards = select_normal_sortie_cards(
+                    mem, {'general': general2, 'target': target, 'source': source2},
+                    planned_reserve=planned_reserve + boss_card_reserve)
+                planned_reserve.update(cards)
+                marker = {'kit_policy': NORMAL_SORTIE_KIT_POLICY}
+            else:
+                cards = _stock_cards(mem, wanted, general=general2)
             return {
                 'general': general2, 'target': target, 'cards': cards,
-                'source': source2, 'after': None, 'purpose': purpose,
+                'source': source2, 'after': None, 'purpose': purpose, **marker,
                 'note': (f"暫定: {general2}で{target}へ波状攻撃" if purpose == 'attack'
                          else f"暫定: {general2}で奪われた{target}へ波状奪還")}
 
@@ -4063,6 +4094,8 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             # as such; otherwise the generic picker refuses the named hero and
             # the same move is reissued without ever starting the boss wave.
             **({'corridor_hero': True} if order.get('corridor_hero') is True else {}),
+            # 通常キット marker も known-field のコピーで運ぶ (validate後の復元は下記)。
+            **({'kit_policy': 'normal_sortie'} if order.get('kit_policy') == 'normal_sortie' else {}),
         })
     _suppress_recent_failures(mem, orders)
     # Owner 2026-12-09: 計画後にチェックして棄却するのは無駄、停滞の原因になる.
@@ -4166,11 +4199,13 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     hero_steps = {o['step'] for o in orders if o.get('hero_hub_move') is True}
     hub_first_steps = {o['step'] for o in orders if o.get('hub_first') is True}
     corridor_hero_steps = {o['step'] for o in orders if o.get('corridor_hero') is True}
+    normal_sortie_steps = {o['step'] for o in orders if o.get('kit_policy') == 'normal_sortie'}
     validated = dict(validated, request_digest=digest, orders=[
         {**o,
          **({'hero_hub_move': True} if o['step'] in hero_steps else {}),
          **({'hub_first': True} if o['step'] in hub_first_steps else {}),
-         **({'corridor_hero': True} if o['step'] in corridor_hero_steps else {})}
+         **({'corridor_hero': True} if o['step'] in corridor_hero_steps else {}),
+         **({'kit_policy': 'normal_sortie'} if o['step'] in normal_sortie_steps else {})}
         for o in validated['orders']])
     _adopt_plan(mem, validated, rid)
     if hero_steps:
@@ -4476,6 +4511,7 @@ def _adopt_plan(mem, doc, rid):
         # and boss kits retain their dedicated behavior.
         if (cards and o.get('purpose') != 'move'
                 and not o.get('source_probe') and not o.get('roster_probe')
+                and o.get('kit_policy') != 'normal_sortie'
                 and not chart.is_boss_castle(o['target'])):
             cards = _stock_cards(mem, cards, general=o.get('general'))
         orders.append({**o, 'step': chart_adjust.execution_step(rid, o['step']),
