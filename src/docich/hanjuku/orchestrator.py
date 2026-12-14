@@ -2407,6 +2407,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # policy.battle can outlive its battle (g1190 ch12 2026-11-24), so expiry
     # is checked against every live frame, not only battle_end.
     battle_menus_flow.expire_human_scroll(screen, mem)
+    battle_flow.expire_boss_entry_hold(mem)
     if flow:
         battle_menus_flow.observe_card_announce_text(screen, mem)
         flow=(mem.get('battle') or {}).get('card_flow')

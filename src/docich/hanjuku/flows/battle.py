@@ -3569,6 +3569,51 @@ def _screen_own_general(screen):
     return names[0] if len(names) == 1 else None
 
 
+def expire_boss_entry_hold(mem):
+    """Tick-based expiry for a boss entry hold whose general never reappears.
+
+    ``consume_boss_entry_hold`` only evaluates expiry when this general's
+    own panel is observed; under month-processing foreground ownership the
+    panel may not come for hundreds of ticks, leaving the seed hanging
+    (#6837: 600s of zero battle decisions until the month audit noticed).
+    Apply the same late-entry window every tick so bot-side recovery does
+    not wait for the audit.  Legacy tick-less holds stay on the fail-closed
+    pull path in ``consume_boss_entry_hold``.
+    """
+    held = mem.get('boss_entry_hold') if isinstance(mem, dict) else None
+    if not isinstance(held, dict) or not held:
+        return False
+    hold_tick, now = held.get('tick'), mem.get('tick')
+    if type(hold_tick) is not int or type(now) is not int:
+        return False
+    general = _boss_entry_hold_general(mem)
+    if not general:
+        return False
+    castle = held.get('castle')
+    if not (isinstance(castle, str) and castle):
+        castle = _boss_entry_cell(mem, general)
+    if not (isinstance(castle, str) and castle):
+        castle = chart.boss_castle(mem.get('chapter') or 0)
+    limit = _boss_late_entry_ticks(mem, castle)
+    if 0 <= now - hold_tick < limit:
+        return False
+    mem.pop('boss_entry_hold', None)
+    cur = mem.get('battle')
+    if _is_boss_entry_seed(cur) and cur.get('ally') == general:
+        _close_boss_entry_seed(
+            mem, cur, 'battle',
+            'ボス突入保留の遅延窓をtick基準で超えたため、保留中seedを閉じる')
+    _record(mem, 'situation_held', screen='tick_expiry',
+            observed_metric={'general': general, 'castle': castle,
+                             'message': held.get('text'),
+                             'hold_tick': hold_tick, 'tick': now,
+                             'window_ticks': limit,
+                             'release_trigger': 'tick_expiry'},
+            reason='実測ボス突入文の保留が遅延窓を超えたためtick基準で破棄'
+                   '（将軍のパネルが出現しないまま期限切れ）')
+    return True
+
+
 def consume_boss_entry_hold(mem, screen):
     """Release a held boss entry when this same general's fight is measured (U4).
 

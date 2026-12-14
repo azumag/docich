@@ -260,3 +260,61 @@ def test_measured_defense_context_wins_over_unconfirmed_march():
     _plan_region(mem)['attack'] = {'general': 'どうし', 'side': 'defense', 'castle': 'ゴーメン'}
     cur = policy._battle_context(mem, 'どうし')
     assert cur['side'] == 'defense' and cur['castle'] == 'ゴーメン' and cur['step'] is None
+
+
+def _seeded_hold_mem(*, age, seed=True):
+    from docich.hanjuku.judgment.battle import _boss_late_entry_ticks
+    limit = _boss_late_entry_ticks({'chapter': 1}, 'けっかい')
+    mem = {'chapter': 1, 'tick': 100_000, '_records': [],
+           'boss_entry_hold': {'general': 'ゼウス', 'castle': 'けっかい',
+                               'tick': 100_000 - age, 'text': MESSAGE},
+           'battle': {'ally': 'ゼウス', 'enemy': 'ボス', 'castle': 'けっかい',
+                      'side': 'attack', 'start_ally_hp': 50, 'start_enemy_hp': 90}}
+    if seed:
+        mem['battle'].update(panel='boss_entry_seed', precombat=True)
+    return mem, limit
+
+
+def test_tick_expiry_closes_hanging_seed_without_panel():
+    # #6837: month foreground kept the general's panel away for 600s; the
+    # pull-based expiry in consume_boss_entry_hold never evaluated.  The
+    # tick-based expiry closes the seed on the same late-entry window.
+    from docich.hanjuku.flows.battle import expire_boss_entry_hold
+
+    mem, limit = _seeded_hold_mem(age=10_000)
+    assert expire_boss_entry_hold(mem) is True
+    assert 'boss_entry_hold' not in mem
+    assert 'battle' not in mem
+    decisions = [r['decision'] for r in mem['_records']]
+    assert 'boss_battle_seed_closed' in decisions
+    held = [r for r in mem['_records'] if r['decision'] == 'situation_held'][-1]
+    assert held['observed_metric']['release_trigger'] == 'tick_expiry'
+    assert held['observed_metric']['window_ticks'] == limit
+
+
+def test_tick_expiry_keeps_hold_inside_the_window():
+    from docich.hanjuku.flows.battle import expire_boss_entry_hold
+
+    mem, limit = _seeded_hold_mem(age=1)
+    assert expire_boss_entry_hold(mem) is False
+    assert 'boss_entry_hold' in mem
+    assert mem['battle'].get('panel') == 'boss_entry_seed'
+
+
+def test_tick_expiry_keeps_a_real_battle_of_the_same_general():
+    from docich.hanjuku.flows.battle import expire_boss_entry_hold
+
+    mem, _limit = _seeded_hold_mem(age=10_000, seed=False)
+    assert expire_boss_entry_hold(mem) is True
+    assert 'boss_entry_hold' not in mem
+    assert mem['battle'].get('ally') == 'ゼウス'
+    assert not any(r['decision'] == 'boss_battle_seed_closed' for r in mem['_records'])
+
+
+def test_tick_expiry_ignores_a_legacy_tickless_hold():
+    from docich.hanjuku.flows.battle import expire_boss_entry_hold
+
+    mem, _limit = _seeded_hold_mem(age=10_000)
+    del mem['boss_entry_hold']['tick']
+    assert expire_boss_entry_hold(mem) is False
+    assert 'boss_entry_hold' in mem
