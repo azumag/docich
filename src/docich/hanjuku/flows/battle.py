@@ -1541,7 +1541,7 @@ def battle_step(screen: Screen, mem):
                                      'screen': screen.kind},
                     melee_control_mode='critical_command_open_power_mash',
                     a_frames_sent=POWER_TAPS * 3,
-                    reason='卵優先メニュー未確認のまま致死ペースの被弾が続くため、このフレームはBを再送せず白兵A連打で耐える')
+                    reason='メニュー未確認のまま致死ペースの被弾が続くため、このフレームはBを再送せず白兵A連打で耐える')
             return _power_mash(mem, cur)
         return opening_wait
     if _egg_rescue_pending(cur):
