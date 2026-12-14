@@ -268,6 +268,59 @@ def test_compact_policy_projects_hero_hub_move_holds():
         {'chapter': 12})['hero_hub_move'] is None
 
 
+def test_compact_policy_keeps_the_hero_sortie_in_the_bounded_view():
+    """A late-sorting hero sortie survives the 4-row headroom trim (v1985).
+
+    Ch12 production: the hero's hub march launched behind older sorties
+    (step ids sort after them), and the insertion-order trim kept only
+    the first four rows — the launch the monitor waited on was invisible.
+    """
+    module = load_collector()
+    sorties = {
+        'A:a:s1': {'status': 'en_route', 'target': 'アファニア',
+                   'general': 'ポセイドン', 'tick': 9000},
+        'A:a:s2': {'status': 'en_route', 'target': 'アファニア',
+                   'general': 'ブリー', 'tick': 9100},
+        'A:a:s3': {'status': 'en_route', 'target': 'ディランダ',
+                   'general': 'ビシソワーズ', 'tick': 9200},
+        'A:a:s4': {'status': 'launched_unconfirmed', 'target': 'アファニア',
+                   'general': 'デュオニソス', 'tick': 9300},
+        'A:z:hero': {'status': 'en_route', 'target': 'ヘリオポリス',
+                     'general': 'どうし', 'tick': 9900},
+    }
+    policy = module._compact_hanjuku_policy({
+        'chapter': 12, 'tick': 10000, 'sorties': sorties})
+    assert list(policy['sorties'])[0] == 'A:z:hero'
+    section = {'policy': policy}
+    module._compact_hanjuku_headroom(section)
+    kept = section['policy']['sorties']
+    assert kept['A:z:hero']['general'] == 'どうし'
+    assert kept['A:z:hero']['target'] == 'ヘリオポリス'
+    assert kept['A:z:hero']['status'] == 'en_route'
+    assert len(kept) == 4
+
+
+def test_compact_policy_puts_hero_plan_steps_first_in_orders():
+    """Stored-plan hero/escort steps lead the bounded orders view (v1985)."""
+    module = load_collector()
+    statuses = {f'A:old:m{i}': 'pending' for i in range(30)}
+    statuses['A:x:escort'] = 'pending'
+    statuses['A:x:hero'] = 'pending'
+    policy = module._compact_hanjuku_policy({
+        'chapter': 12,
+        'plan': {
+            'orders': statuses,
+            'chart_plan': {'orders': [
+                {'step': 'A:x:escort', 'hero_escort_move': True},
+                {'step': 'A:x:hero', 'hero_hub_move': True},
+            ]},
+        }})
+    assert set(list(policy['orders'])[:2]) == {'A:x:escort', 'A:x:hero'}
+    section = {'policy': policy}
+    module._compact_hanjuku_headroom(section)
+    assert 'A:x:hero' in section['policy']['orders']
+
+
 def test_compact_policy_exposes_the_observing_bot_version():
     module = load_collector()
     policy = module._compact_hanjuku_policy(
@@ -333,9 +386,10 @@ def test_compact_policy_keeps_an_overdue_retry_distinct_from_a_parked_one():
     assert policy['march']['oldest_age_ticks'] == 500
     assert policy['sorties']['4-B2']['age_ticks'] == 100
     # 誰が動いたか分かるよう将軍名を含み、行軍中は到着済みより前に並ぶ。
+    # 行軍中グループ内では主人公の行軍が先頭（v1985: 4件トリムで落ちないため）。
     assert policy['sorties']['4-B2']['general'] == 'どうし'
     assert policy['sorties']['4-B1']['general'] == 'ゼウス'
-    assert list(policy['sorties'])[:2] == ['4-B1', '4-B2']
+    assert list(policy['sorties'])[:2] == ['4-B2', '4-B1']
     assert policy['boss_victories'] == {'count': 0, 'sites': []}
 
 

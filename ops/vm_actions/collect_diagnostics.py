@@ -8934,6 +8934,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1982-yield-startable-only",
             "hanjuku-chart-v1983-boss-hold-tick-expiry",
             "hanjuku-chart-v1984-hero-hub-partial-proof",
+            "hanjuku-chart-v1985-hero-hub-pending-replan",
             "hanjuku-chart-v1986-continuous-attack-resource-check",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
@@ -16337,15 +16338,32 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
     rows = [(text(step, 32) or '?', sortie_row(step, value))
             for step, value in sorties.items() if isinstance(value, dict)]
     # Keep in-flight marches in the bounded view even when many sorties
-    # exist, so who is moving now (incl. the hero) stays visible.
+    # exist, so who is moving now stays visible — and the hero's own march
+    # first within the in-flight group: the headroom trim keeps only the
+    # first four rows, and a hero sortie that sorts late by step id was
+    # trimmed away exactly when its launch needed confirming (ch12
+    # production: hero hub move unobservable behind older sorties).
     rows.sort(key=lambda row: (row[1]['status'] not in
                                ('overdue', 'en_route', 'launched_unconfirmed'),
+                               row[1]['general'] != 'どうし',
                                row[0]))
     overdue = [step for step, row in rows if row['status'] == 'overdue']
     exhausted = [step for step, row in rows
                  if row['status'] == 'overdue'
                  and (row['relaunch'] or 0) >= HANJUKU_MARCH_RELAUNCH_LIMIT]
     active = text(_plan_region(mem).get('active'), 32)
+    # The hero hub move / escort steps of the stored plan lead the bounded
+    # orders view for the same reason: with dozens of accumulated execution
+    # statuses, insertion order alone pushed the current hero steps past
+    # both the 20-row builder cap and the 4-row headroom trim.
+    _hero_steps = {
+        order.get('step')
+        for order in ((_plan_region(mem).get('chart_plan') or {}).get('orders') or ())
+        if isinstance(order, dict)
+        and (order.get('hero_hub_move') is True
+             or order.get('hero_escort_move') is True)}
+    _order_items = ([item for item in orders.items() if item[0] in _hero_steps]
+                    + [item for item in orders.items() if item[0] not in _hero_steps])
     if active:
         march_state = 'active'
     elif not rows and not orders:
@@ -16372,7 +16390,7 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
         'tick': tick if type(tick) is int and tick >= 0 else None,
         'month': text(mem.get('month'), 16),
         'orders': {text(step, 32) or '?': text(status, 32) or '?'
-                   for step, status in list(orders.items())[:20]
+                   for step, status in _order_items[:20]
                    if isinstance(step, str) and isinstance(status, str)},
         'captured_count': (len(mem['captured']) if isinstance(mem.get('captured'), list)
                            and len(mem['captured']) <= 64 else None),
