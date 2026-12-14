@@ -49,6 +49,7 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             "src/docich/game_switch.py",
             "src/docich/hanjuku_manual_cancel.py",
             "src/docich/hanjuku_manual_evidence.py",
+            "src/docich/hanjuku_egg_reference.py",
             "src/docich/naming.py",
             "src/docich/tmux.py",
             "src/docich/procs.py",

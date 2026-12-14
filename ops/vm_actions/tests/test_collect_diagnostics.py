@@ -330,7 +330,7 @@ def test_compact_policy_treats_malformed_march_fields_as_unknown_not_zero():
         'chapter': 4, 'tick': 100, 'active': None,
         'orders': {'4-B1': 'launched'},
         'sorties': {'4-B1': {'status': 'overdue', 'target': 'x' * 500,
-                             'tick': 'yesterday'}},
+                             'general': 'PRIVATE', 'tick': 'yesterday'}},
         'boss_relaunch': {'4-B1': -1},
         'boss_victories': {'x': {'site': 'PRIVATE'}},
         'retries': {'4-B1': -1},
