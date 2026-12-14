@@ -39,6 +39,13 @@ DIAGNOSTICS_LIST_MAX=100
 DIAGNOSTICS_KEY_MAX=128
 DIAGNOSTICS_REDACT_KEYS=('API_KEY','TOKEN','SECRET','STREAM_KEY','PASSWORD','AUTHORIZATION','COOKIE','PRIVATE_KEY')
 CONFIGURE_ERROR_RE=re.compile(rb'configuration failed: ([a-z][a-z0-9_]{0,80})')
+# Fixed per-stage storage maintenance enums are safe to return from production
+# exec: the grammar carries only reviewed stage/result/reason tokens, never
+# paths, command text, counts or log fragments. Everything else remains in the
+# private VM-side operation log.
+EXEC_PUBLIC_STAGE_RE=re.compile(rb'stage=(?:journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts) result=(?:ok|failed) reason=(?:none|sudo_denied|command_failed|not_present|skipped)\Z')
+EXEC_PUBLIC_STAGE_MAX=32
+EXEC_PUBLIC_LOG_TAIL=65536
 # The one-time Clef provisioning pair (#2301) and the fixed shape its account
 # ID must have. Only configure_jev_route's clef route accepts two stdin values.
 CLEF_ACCOUNT_ENV='DOCICH_JEV_CLOUDFLARE_ACCOUNT_ID'
@@ -1675,6 +1682,25 @@ def sandbox_argv(work:Path):
              '/bin/bash','--noprofile','--norc','-euo','pipefail','-s']
     return args, Path('/')
 
+def _public_exec_stage_lines(log):
+    try:
+        size=log.stat().st_size
+        with log.open('rb') as fh:
+            if size>EXEC_PUBLIC_LOG_TAIL:
+                fh.seek(size-EXEC_PUBLIC_LOG_TAIL)
+            data=fh.read(EXEC_PUBLIC_LOG_TAIL)
+    except OSError:
+        return []
+    lines=[]
+    for raw in data.splitlines():
+        if not EXEC_PUBLIC_STAGE_RE.fullmatch(raw):
+            continue
+        lines.append(raw.decode('ascii'))
+        if len(lines)>=EXEC_PUBLIC_STAGE_MAX:
+            break
+    return lines
+
+
 def execute(cfg,repo,target,sha):
     command=sys.stdin.buffer.read(16385)
     if not command or len(command)>16384 or b'\0' in command: raise ValueError('invalid command')
@@ -1695,7 +1721,7 @@ def execute(cfg,repo,target,sha):
     with os.fdopen(fd,'wb') as out:
         p=subprocess.run(['/bin/bash','--noprofile','--norc','-euo','pipefail','-s'],input=command,cwd=cwd,stdout=out,stderr=subprocess.STDOUT,
                          env={'PATH':'/usr/local/bin:/usr/bin:/bin','HOME':str(cwd.parent),'LANG':'C.UTF-8'},timeout=900)
-    return {'status':'executed','sha':sha,'exit_code':p.returncode,'output':'withheld','operation_id':opid}
+    return {'status':'executed','sha':sha,'exit_code':p.returncode,'output':'withheld','output_enums':_public_exec_stage_lines(log),'operation_id':opid}
 
 
 RECONCILE_SUBMODULE = 'games/soviet_now'
