@@ -2920,6 +2920,7 @@ def okunote_step(screen, mem):
         if summon_preempt and not egg_preempt:
             guard = cur.setdefault('okunote_summon_preempt', {'opens': 0})
             guard.update(reason=summon_window['reason'], stage='menu')
+            cur['okunote_summon_hp_before_draw'] = cur.get('summon_enemy_hp')
             if not guard.get('recorded'):
                 guard['recorded'] = True
                 _record(mem, 'battle_okunote_summon_preempt', **_battle_labels(cur),
@@ -4066,6 +4067,7 @@ def _defender_summon_egg_menu(screen, mem, battle):
     if 'おくのて' in labels:
         move = _menu_move_batch(screen, 'おくのて', _battle_menu_to(screen, 'おくのて'))
         if move == 'here':
+            battle['okunote_summon_hp_before_draw'] = battle.get('summon_enemy_hp')
             if not guard.get('recorded'):
                 guard['recorded'] = True
                 _record(mem, 'battle_okunote_summon_preempt', **_battle_labels(battle),
