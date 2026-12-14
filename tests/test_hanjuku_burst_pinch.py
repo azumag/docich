@@ -8,7 +8,8 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku.os_layer.commands import pad
-from docich.hanjuku_screen import Screen
+from docich.hanjuku_screen import Battle, Screen
+from test_hanjuku_survival import menu
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('burst_pinch_entry', ROOT / 'brains' / 'hanjuku' / 'bot.py')
@@ -60,6 +61,55 @@ def test_small_drops_and_comfortable_hp_do_not_fire():
     assert p._survival_needed(duel(drop=5)) is False       # too small
     # hp 30 > drop*2=12: the pace is not yet lethal
     assert p._survival_needed(duel(drop=6)) is False
+
+
+def test_battle_worst_drop_rearms_burst_danger_without_a_safe_margin():
+    # docich#6857/g1639 ジェラート: 49 -> 35 -> 26 vs an enemy whose general
+    # combat was stronger (10 vs 6). The latest 9-hit alone did not satisfy
+    # hp <= drop*2, but the battle-worst 14-hit still meant two same-size hits
+    # were lethal. The defender died on the next exchange and the continuous
+    # castle battle opened the next defender at 8 HP, where the egg menu was
+    # too late. The measured worst hit may arm the same danger latch once HP
+    # enters its two-hit band; a clearly safe melee margin is the exception.
+    cur = {'ally': 'ジェラート', 'enemy': 'ラクレット', 'ally_hp': 26, 'enemy_hp': 3,
+           'start_ally_hp': 49, 'start_enemy_hp': 36, 'side': 'attack',
+           'planned_cards': ['ころぼぐんだん'], 'cards_used': ['ゼンマイン'],
+           'cards_selected': ['ころぼぐんだん'],
+           'cards_unclassified': ['ころぼぐんだん'],
+           'card_consumption_complete': False, 'card_evidence_version': 1,
+           'ally_soldiers': 0, 'enemy_soldiers': 1, 'card_soldiers_current': True,
+           'last_ally_hp_drop': 9, 'max_ally_hp_drop': 14}
+    assert p._melee_balance(cur)['ally_melee_score'] == 156
+    assert p._melee_balance(cur)['enemy_melee_score'] == 130
+    assert p._survival_needed(cur) is True
+    assert cur['ally_burst_danger_observed'] is True
+
+    mem = {'chapter': 11, 'tick': 1, 'battle': cur,
+           'egg_uses': {'ジェラート': 4},
+           'attack': {'general': 'ジェラート', 'side': 'attack',
+                      'castle': 'アエンタール', 'step': None}}
+    screen = Screen([], None, '', kind='battle', battle=Battle('ラクレット', 3, 'ジェラート', 26))
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    assert cur['survival']['egg_priority'] is True
+    assert any(r['decision'] == 'battle_egg_before_retreat' for r in mem['_records'])
+    assert p.battle_menu_step(menu(selected=0), mem) == [p.pad('a')]
+    assert cur['survival']['egg_attempted'] is True
+    assert cur['survival']['egg_attempt_hp'] == 26
+
+
+def test_battle_worst_drop_does_not_fire_through_a_clear_melee_margin():
+    # The persistent worst-hit latch is not a resource-waste license: when the
+    # combat-weighted current melee is more than twice as strong, melee remains
+    # the safer finish and the old hit does not reopen survival by itself.
+    cur = {'ally': 'ジェラート', 'enemy': 'ヘラ', 'ally_hp': 40, 'enemy_hp': 10,
+           'start_ally_hp': 49, 'start_enemy_hp': 36, 'side': 'attack',
+           'planned_cards': [], 'cards_used': [], 'card_evidence_version': 1,
+           'ally_soldiers': 0, 'enemy_soldiers': 0, 'card_soldiers_current': True,
+           'last_ally_hp_drop': 2, 'max_ally_hp_drop': 20}
+    balance = p._melee_balance(cur)
+    assert balance['ally_melee_score'] > 2 * balance['enemy_melee_score']
+    assert p._survival_needed(cur) is False
+    assert cur.get('ally_burst_danger_observed') is not True
 
 
 def test_event_duel_never_fires_on_burst():

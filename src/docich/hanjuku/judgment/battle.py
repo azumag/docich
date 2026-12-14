@@ -1143,20 +1143,31 @@ def _card_control_chain_pending(cur):
 
 
 def _ally_burst_danger(cur, hp):
-    """Persistent latch for a burst drop that already met the danger rule.
+    """Persistent latch for a measured burst drop inside its two-hit band.
 
-    Only the latest drop can arm the latch.  The battle maximum preserves it
-    across same-HP re-reads while a menu opens, but must not arm it later for
-    a small hit in a battle that was not dangerous when the burst landed.
+    The latest drop can arm the latch at once.  The battle maximum may also
+    arm it when a later positive hit carries HP into that larger hit's
+    two-hit band, unless the current combat-weighted melee is clearly
+    safe (better than 2:1); in a continuous castle attack the next exchange can otherwise end the defender
+    and leave the successor no controlled rescue window (#6857).
     """
     if not isinstance(cur, dict) or type(hp) is not int:
         return False
     last = cur.get('last_ally_hp_drop')
+    maximum = cur.get('max_ally_hp_drop')
     if type(last) is int and last >= 6 and hp <= last * 2:
         cur['ally_burst_danger_observed'] = True
+    elif (type(last) is int and last > 0 and type(maximum) is int
+          and maximum >= 6 and hp <= maximum * 2):
+        balance = _melee_balance(cur)
+        ours, theirs = balance.get('ally_melee_score'), balance.get('enemy_melee_score')
+        clearly_safe = (balance.get('soldiers_current') is True
+                        and ours is not None and theirs is not None
+                        and ours > theirs * 2)
+        if not clearly_safe:
+            cur['ally_burst_danger_observed'] = True
     if cur.get('ally_burst_danger_observed') is not True:
         return False
-    maximum = cur.get('max_ally_hp_drop')
     if type(maximum) is int and maximum > 0 and hp > maximum * 2:
         cur.pop('ally_burst_danger_observed', None)
         return False
@@ -3791,7 +3802,8 @@ def _egg_before_retreat(mem, cur, *, menu=False):
             # #4606: against an observed summon/large enemy the retreat must not
             # wait behind another probe of the same unreliable command box.
             and not _summon_class_enemy(cur)
-            and (_critical_survival_needed(cur) or not cur.get('planned_cards'))
+            and (_critical_survival_needed(cur) or _ally_burst_danger(cur, hp)
+                 or not cur.get('planned_cards'))
             and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur)
             and not spent and not rescue.get('exhausted')
             and (menu or (int(rescue.get('opens') or 0) < 12

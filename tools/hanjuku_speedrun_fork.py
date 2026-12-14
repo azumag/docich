@@ -1277,9 +1277,9 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "            return [pad('b'), pad('b')]\n", 1),
     ),
     'src/docich/hanjuku/judgment/battle.py': (
-        ("            and (_critical_survival_needed(cur) or not cur.get('planned_cards'))\n",
+        ("            and (_critical_survival_needed(cur) or ",
          "            and (_critical_survival_needed(cur) or _dying_with_egg(mem, cur)\n"
-         "                 or not cur.get('planned_cards'))\n", 1),
+         "                 or ", 1),
     ),
     # The speedrun bot records a split-timer side effect after ``persist``.
     # Both anchors are matched against the *transformed* copy, so the import

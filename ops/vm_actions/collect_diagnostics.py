@@ -8909,6 +8909,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1957-dropper-transform-owner",
             "hanjuku-chart-v1958-command-open-priority",
             "hanjuku-chart-v1959-reserved-dropper-open",
+            "hanjuku-chart-v1960-burst-window-rescue",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
