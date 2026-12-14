@@ -88,6 +88,26 @@ DIRECT_BLOCKED_LEGS = {
     12: CHAPTER12_BLOCKED_LEGS,
 }
 
+# Owner 2026-11-27 (#5751): 第12話では主人公の城（本城）に主人公含め3人を残す。
+# 計画層（replan）と実行ゲート（orders._ready）が同じ残留数を判定できるよう、
+# ここを正本にする。主人公が本城を離れた後も本城の残留数は変えない（解釈変更は
+# オーナー確認事項。緩和する場合はこの定数1個を下げる）。
+CH12_HOME_KEEP = 3
+
+
+def source_keep(mem, source):
+    """Residents a source castle must keep after its sends in one plan.
+
+    第12話の本城は CH12_HOME_KEEP、それ以外は sender_min - 1（1名城からは
+    出撃できないため、送出後は最低1名残す。guard_free の第9話は0）。
+    計画層の予約計算と実行ゲートの判定が同じ関数を呼ぶことで、計画後に
+    ゲートで保留される注文を作らない。
+    """
+    chapter = mem.get('chapter') or 0
+    if chapter == 12 and source == chart.home_castle(12):
+        return CH12_HOME_KEEP
+    return max(0, chart.sender_min(chapter) - 1)
+
 # ボスへ一直線に行けない城（間にジョンリギ/スペンソニアがある）。
 CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキューメラ', 'ジョンリギ'})
 
@@ -368,6 +388,51 @@ def unread_dispatches(mem, castle):
             if last is None or sortie['tick'] > int(last)]
 
 
+def _reserved_move_target(mem, step, sortie):
+    """宛先の解決規則は orders._sortie_reserved_target と同一にする。
+
+    本番の launched_unconfirmed は target=None で書かれ（flows/map.py）、宛先は
+    launched_orders[step] の snapshot に入る。sortie['target'] だけを見ると
+    未確認の転送を常に数え漏れる（2026-12-14 実装レビュー必須1）。
+    """
+    if sortie.get('target'):
+        return sortie['target']
+    if sortie.get('status') == 'launched_unconfirmed':
+        return ((_world(mem).get('launched_orders') or {}).get(step) or {}).get('target')
+    return None
+
+
+def unconfirmed_move_count(mem, castle, *, exclude_hero=False):
+    """Transfers into ``castle`` whose arrival is not yet roster-confirmed.
+
+    ``unread_dispatches``（未読の en_route/overdue）に、まだ発射確認も取れて
+    いない launched_unconfirmed を加える（step で重複除去）。押し出しの宛先
+    見込み人数（実測在城 + 未確認転送 + 今計画の予約）から上限超過を防ぐために
+    使う。overdue は宛先名簿を読むまで残り続けるため、見込みが上限に達したら
+    まず名簿を読むこと（到着プローブ）が先になるよう、呼び出し側は上限で止める。
+    """
+    steps = {step for step, sortie in unread_dispatches(mem, castle)
+             if not exclude_hero or sortie.get('general') != chart.HERO}
+    now = int(mem.get('tick') or 0)
+    for step, sortie in _sorties(mem).items():
+        if not isinstance(sortie, dict) or step in steps:
+            continue
+        if sortie.get('status') != 'launched_unconfirmed':
+            continue
+        if _reserved_move_target(mem, step, sortie) != castle:
+            continue
+        order = (_world(mem).get('launched_orders') or {}).get(step) or {}
+        if (order.get('purpose') or sortie.get('purpose')) != 'move':
+            continue
+        tick = sortie.get('tick')
+        if type(tick) is not int or not 0 <= now - tick < SORTIE_BUSY_TICKS:
+            continue
+        if exclude_hero and sortie.get('general') == chart.HERO:
+            continue
+        steps.add(step)
+    return len(steps)
+
+
 def arrival_probe_due(mem, castle, *, cooldown=False):
     """Transfers sent into ``castle`` have left the busy window and its list was
     not read since: that list is the only receipt of their arrival.
@@ -505,7 +570,11 @@ def settle_listed_arrivals(mem, castle, names):
 # ---------------------------------------------------------------------------
 STAGING_MAX_TICKS = 6000             # one relay hop measured 560..5000 ticks launch->roster (battles on the road)
 STAGING_MAX_TOTAL = 24000            # hard cap from the start, whatever progress is claimed
-STAGING_FOLLOWERS = 3          # generals besides the hero to gather at the staging castle
+# Owner 2026-12-14: 追従は3名ではボス波の供給が直列化し、本城に将軍が滞留する。
+# 集結城に既にいる守備将軍もこの枠に数える（at_stage）。主人公+6名の計7名は
+# 名簿がスクロールせず読める範囲（GENERAL_LIST_ROWS=8 未満）であり、同時に
+# ボス波6口分の予備とその補充を1計画に載せられる。
+STAGING_FOLLOWERS = 6          # generals besides the hero to gather at the staging castle
 STAGING_MAX_REVERTS = 3
 STAGING_PHASES = ('gathering', 'ready')
 
