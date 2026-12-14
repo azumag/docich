@@ -584,6 +584,21 @@ def test_focus_candidates_attach_a_later_battle_outcome(tmp_path):
     assert order['not_result'] is False
 
 
+def test_focus_candidates_attach_a_defense_result_by_castle(tmp_path):
+    runtime = _runtime(tmp_path)
+    _decision(runtime / 'hanjuku_decisions.jsonl',
+              {'decision': 'defense_observed', 'castle': 'おかざき',
+               'at': 100, 'step': 1},
+              {'decision': 'battle_result', 'outcome': 'win', 'ally': 'エピィ',
+               'enemy': 'ヘーゼル', 'castle': 'おかざき', 'side': 'defense',
+               'at': 200, 'step': 2})
+    found = periodic._focus_candidates(runtime, 0, 300)
+    defense = next(fact for _at, fact in found if fact['category'] == 'defense')
+    assert defense['outcome']['outcome'] == 'win'
+    assert defense['outcome']['side'] == 'defense'
+    assert defense['not_result'] is False
+
+
 def test_narrative_requires_sentences_but_not_a_keyword_arc():
     # The strategy content is prompted.  Validation only enforces the shape:
     # a few sentences and no bullet list, so natural strategy lines are kept.

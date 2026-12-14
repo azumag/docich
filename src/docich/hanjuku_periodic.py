@@ -711,7 +711,7 @@ def _focus_outcome(fact, at, records):
             wanted = fact.get('general') or (fact.get('orders') or [[None, None]])[0][0]
             if general and target and (not wanted or general == wanted or target == fact.get('target')):
                 launched = {'kind': 'order_launched', 'general': general, 'target': target}
-        if category in {'sortie', 'card', 'battle'} and kind == 'battle_result':
+        if category in {'sortie', 'card', 'battle', 'defense'} and kind == 'battle_result':
             ally, enemy = _name(record.get('ally')), _name(record.get('enemy'))
             outcome = record.get('outcome')
             if outcome not in {'win', 'loss'} or not ally or not enemy:
@@ -721,12 +721,22 @@ def _focus_outcome(fact, at, records):
                 wanted_ally = fact.get('general')
             if category == 'card' and not wanted_ally:
                 continue  # an unattributed card is not evidence for this result
+            if category == 'defense':
+                castle = _name(record.get('castle'))
+                if fact.get('castle') and castle != fact.get('castle'):
+                    continue
+                if record.get('side') in {'attack', 'enemy'}:
+                    continue
             if wanted_ally and ally != wanted_ally:
                 continue
             if wanted_enemy and enemy != wanted_enemy:
                 continue
             result = {'kind': 'battle_result', 'outcome': outcome,
                       'ally': ally, 'enemy': enemy}
+            if (castle := _name(record.get('castle'))):
+                result['castle'] = castle
+            if record.get('side') in {'attack', 'defense'}:
+                result['side'] = record['side']
             for key in ('ally_hp', 'enemy_hp'):
                 if (value := _number(record.get(key))) is not None:
                     result[key] = value
