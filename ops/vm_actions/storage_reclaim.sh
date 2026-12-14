@@ -19,7 +19,7 @@ set -euo pipefail
 apply="${APPLY:-0}"
 root="/home/ubuntu/soren"
 min_age_days=21
-verify_min_age_days=3
+verify_min_age_days=1
 voicevox_root="/opt/voicevox"
 include_voicevox="${VOICEVOX_ARCHIVE:-0}"
 skip_system=0
