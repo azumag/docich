@@ -10,6 +10,15 @@ Monsters, the player and items are the figurines of ``nethack_figures3d``.
 All artwork is made of simple primitives drawn for Docich; no NetHack tile art
 is copied.  The glyph interpretation below is presentation-only and must never
 be reused as AI semantic observation.
+
+The look aims at a dark 1990s western dungeon crawler, made from scratch:
+worn flagstones, earthen corridors and coursed stone walls, a warm torch light
+around the player that falls off into deep shade, and iron and bronze panels.
+The player is marked by its pool of light and a gilded ``@`` plate instead of
+a bright ring.  By default the scene is drawn at half resolution with an
+ordered dither and enlarged without smoothing (``{pixel: false}`` turns this
+off; the whole-level overview is always smooth); class letters and the
+minimap are drawn afterwards at full resolution so that they stay readable.
 """
 from __future__ import annotations
 
@@ -162,28 +171,15 @@ _BOARD_JS = r"""(() => {
     target.putImageData(image, 0, 0);
   }
 
-  // Film grain, made once: a small tile of dark and light specks.
-  function grainTile() {
-    const tile = document.createElement('canvas');
-    tile.width = tile.height = 64;
-    const g = tile.getContext('2d'), image = g.createImageData(64, 64);
-    for (let i = 0; i < 64 * 64; i += 1) {
-      const v = hash(i % 64, i >> 6);
-      image.data[i * 4] = image.data[i * 4 + 1] = image.data[i * 4 + 2] = v > 0.5 ? 255 : 0;
-      image.data[i * 4 + 3] = Math.round(Math.abs(v - 0.5) * 2 * 22);
-    }
-    g.putImageData(image, 0, 0);
-    return tile;
-  }
-
   window.DocichBoard3D = function (canvas, options) {
     const overview = Boolean(options && options.overview);
     // Dot look: the scene is drawn at half resolution with an ordered dither
-    // and enlarged without smoothing; letters and the map stay sharp.
-    const pixel = !(options && options.pixel === false);
+    // and enlarged without smoothing; letters and the map stay sharp. The
+    // whole-level overview is too small for it and stays smooth.
+    const pixel = !overview && !(options && options.pixel === false);
     const screen = canvas.getContext('2d');
     const low = pixel ? document.createElement('canvas') : null;
-    let ctx = screen, grain = null;
+    let ctx = screen;
     const figures = window.DocichFigures;
     let grid = null, view = null, timer = null;
     let role = '', heroFacing = 1, lastPlayerX = null;
@@ -526,10 +522,6 @@ _BOARD_JS = r"""(() => {
         screen.drawImage(low, 0, 0, width, height);
         screen.imageSmoothingEnabled = true;
         ctx = screen;
-      } else {
-        grain = grain || ctx.createPattern(grainTile(), 'repeat');
-        ctx.fillStyle = grain;
-        ctx.fillRect(0, 0, width, height);
       }
 
       // Letters are drawn sharp on top: every monster keeps its class letter
