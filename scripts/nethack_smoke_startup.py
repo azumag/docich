@@ -32,7 +32,7 @@ class StartupTimeoutError(RuntimeError):
 
 _INITIAL_WELCOME_RE = re.compile(
     r"^(?:Salutations|Konnichi wa|Aloha|Hello|Velkommen) "
-    r"[A-Za-z0-9_]{1,31}, welcome to NetHack!  You are a"
+    r"[A-Za-z0-9_]{1,31}, welcome to NetHack!"
 )
 
 
