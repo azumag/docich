@@ -819,7 +819,55 @@ MATHEMATICS_SPEC = CornerRuntimeSpec(
 )
 
 
+AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
+    corner_id="ai-civilization-observer",
+    fixture_parts=(
+        "tests",
+        "fixtures",
+        "ai_civilization_observer",
+        "fixed_observer_example.json",
+    ),
+    container="observation",
+    title_key="title",
+    question_key="question",
+    summary_key="summary",
+    sections=(
+        Section("currentMetrics", "fact", "世界の主要指標"),
+        Section("whatChanged", "fact", "前回からの変化"),
+        Section("topics", "fact", "今回のトピック"),
+        Section("whyItMatters", "analysis", "なぜ重要か"),
+        Section("nextFocus", "forecast", "次回の注目点"),
+        Section("limitations", "caveat", "観測の限界"),
+        Section("uncertainty", "caveat", "不確実性"),
+    ),
+    required_fields=(
+        "title",
+        "topicId",
+        "question",
+        "summary",
+        "currentMetrics",
+        "whatChanged",
+        "topics",
+        "whyItMatters",
+        "nextFocus",
+        "limitations",
+        "uncertainty",
+        "labelsPolicy",
+        "segmentLabels",
+        "primarySources",
+        "sourcePriority",
+        "citationKeepUrl",
+        "url",
+        "materialContract",
+        "sourceAccessNote",
+    ),
+    caveat_keys=("limitations", "uncertainty"),
+    labels=("fact", "analysis", "forecast", "caveat"),
+)
+
+
 CORNER_SPECS = {
+    AI_CIVILIZATION_OBSERVER_SPEC.corner_id: AI_CIVILIZATION_OBSERVER_SPEC,
     WORLD_HISTORY_SPEC.corner_id: WORLD_HISTORY_SPEC,
     RESEARCH_PAPER_SPEC.corner_id: RESEARCH_PAPER_SPEC,
     ENGINEERING_SPEC.corner_id: ENGINEERING_SPEC,

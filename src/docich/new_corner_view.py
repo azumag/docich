@@ -42,6 +42,7 @@ PORTS = {
     "mega-infrastructure": 8820,
     "world-history": 8821,
     "research-paper": 8822,
+    "ai-civilization-observer": 8823,
 }
 DEFAULT_PORT = 8811
 PAGE_SECONDS = 12

@@ -184,6 +184,11 @@ corners = [
   # 課金ゲート DOCICH_ALLOW_REAL_AI=1 と検索 credential は service env が握る。
   # manual 1-slot の本番受入まで manual_only。音声は未配線のため false。
   { id = "research-paper", adapter = "research_paper", game = "research-paper-view", enabled = true, manual_only = true, duration_minutes = 6, audio_enabled = false },
+  # ai-civilization-observer (#1705): MoYoGarden を passive GET で定点観測し、
+  # 前回保存スナップショットとの差分から bounded な観察日記を作る。
+  # /api/events は upstream が activity を記録するため使わず、passive snapshot の
+  # events を local filter する。manual 1-slot の本番受入まで manual_only。
+  { id = "ai-civilization-observer", adapter = "ai_civ_observer", game = "ai-civilization-observer-view", enabled = true, manual_only = true, duration_minutes = 5, audio_enabled = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。
@@ -280,6 +285,14 @@ discovery_queries = [
   "openreview.net recent paper novel method 2026",
   "biorxiv medrxiv preprint unexpected finding 2026",
 ]
+
+# AI文明観察日記 (#1705)。base_url は公開 read-only endpoint のみ。
+# /api/events は upstream activity を起こし得るため使わず、snapshot は
+# x-moyo-prefetch: 1 の passive read として取得する。認証・mutation・WS は使わない。
+[ai_civ_observer_corner]
+enabled = true
+base_url = "https://moyo.bluemoon.works"
+region_id = "garden-1"
 
 # 時事ニュースコーナーのスライド生成chain。非空のchainが課金LLM実行の合意
 # （呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。失敗時は速報アーカイブだけの

@@ -12,7 +12,7 @@ Safety boundary (unchanged from the contract):
   activity can be triggered.  Fetching stays behind the contract's allowlisted
   GET endpoints and is a separate work unit.
 * bounded: every upstream value is checked against the contract limits
-  (256 KiB responses, 200 events/page, 1000 events/run, 1 region, 10000 tracked
+  (512 KiB responses, 200 events/page, 1000 events/run, 1 region, 10000 tracked
   agent ids, 500 seen event ids, 3 topics).
 * deterministic and offline: no clock, no randomness.  ``observed_at`` is an
   explicit caller input so a test (or a replay) gets byte-identical output.
@@ -31,7 +31,7 @@ import os
 from pathlib import Path
 
 
-OBSERVATION_MAX_BYTES = 262144
+OBSERVATION_MAX_BYTES = 524288
 OBSERVATION_MAX_EVENTS_PER_PAGE = 200
 OBSERVATION_MAX_EVENTS_PER_RUN = 1000
 OBSERVATION_MAX_REGIONS = 1
@@ -211,7 +211,7 @@ def validate_observation(data: dict) -> dict:
 
 
 def load_observation(path: Path) -> dict:
-    # A valid observation can carry a 256 KiB snapshot plus a 256 KiB event
+    # A valid observation can carry a 512 KiB snapshot plus a 512 KiB event
     # page, so the file-level guard is intentionally looser than one response;
     # the per-part bounds are enforced by validate_observation.
     raw = Path(path).read_bytes()
