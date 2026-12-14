@@ -104,8 +104,10 @@ def test_outside_the_boss_phase_a_startable_wait_yields_a_bounded_burst():
 
 
 def test_outside_the_boss_phase_no_staffed_source_never_yields():
-    # #5125 intent kept: with no castle able to keep two generals there is
-    # nothing to launch, so the foreground work keeps its frames.
+    # #5125 intent kept: nothing launchable, so the foreground work keeps
+    # its frames.  The deciding gate is now startable==0 (the named general
+    # is not measured at the source, so _source_spare_missing blocks); the
+    # staffed count is diagnostic only.
     mem = boss_phase_mem(lost=[NON_BOSS[-1]],
                          garrison={HOME: ['どうし']})
     assert orders.order_dispatch_starved(mem) is False
@@ -113,6 +115,30 @@ def test_outside_the_boss_phase_no_staffed_source_never_yields():
     assert len(starved) == 1
     assert starved[0]['observed_metric']['staffed_sources'] == 0
     assert starved[0]['observed_metric']['no_source'] is True
+    assert starved[0]['observed_metric']['startable_count'] == 0
+
+
+def test_outside_the_boss_phase_unmeasured_source_probe_yields_without_staffed_source():
+    # Boss-entry corpus (#6837/#6761): every castle measured at one general
+    # used to disarm the yield entirely.  A pending source-probe order is
+    # startable by the roster-read exception in _source_spare_missing — its
+    # read is exactly the work the freed frames exist to do — so the
+    # bounded yield arms even with zero staffed sources.
+    probe = plan_order()
+    probe['source_probe'] = True
+    mem = boss_phase_mem(lost=[NON_BOSS[-1]], garrison={},
+                         chart_plan={'request_id': 'p', 'orders': [probe]})
+    tick = mem['tick']
+    for _ in range(orders.ORDER_DISPATCH_STARVE_YIELD_LIMIT):
+        mem['tick'] = tick
+        tick += 1
+        assert orders.order_dispatch_starved(mem) is True
+    mem['tick'] = tick
+    assert orders.order_dispatch_starved(mem) is False
+    starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+    assert len(starved) == 1
+    assert starved[0]['observed_metric']['staffed_sources'] == 0
+    assert starved[0]['observed_metric']['startable_count'] == 1
 
 
 def test_outside_the_boss_phase_fully_blocked_orders_never_yield():

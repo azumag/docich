@@ -21,7 +21,13 @@ FRAME = Frame(256, 224, b'\x00' * 256 * 224 * 3)  # blank field: only the patche
 
 
 def _mem(**extra):
-    return {'chapter': 9, 'tick': 100, '_records': [], 'captured': list(ROAD[:-1]), **extra}
+    # order_dispatch_since far in the future keeps the starved yield
+    # disarmed: these tests isolate camp hunt/recall timing, and corridor
+    # order steps regenerate per round so retiring them by step does not
+    # stick.  Starved interplay is pinned in
+    # tests/test_hanjuku_boss_dispatch_starved.py.
+    return {'chapter': 9, 'tick': 100, '_records': [], 'captured': list(ROAD[:-1]),
+            'order_dispatch_since': 10 ** 9, **extra}
 
 
 def test_the_mech_march_hands_map_frames_to_the_camp_recall():

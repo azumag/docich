@@ -13,8 +13,25 @@ from docich.hanjuku.flows import recall as R
 from docich.hanjuku.flows import deploy
 from docich.hanjuku.os_layer.pixels import Frame
 from docich.hanjuku.os_layer.screen import Screen
-from docich.hanjuku.state.regions import flow as _flow
+from docich import hanjuku_chart as chart
+from docich.hanjuku.state.regions import flow as _flow, plan as _plan_region
 from test_hanjuku_general_list_recovery import general_list
+
+
+def _retire_pending_orders(mem):
+    """No dispatchable orders: these tests isolate jump budgeting.
+
+    Under the legacy test chart the base chart orders would otherwise be
+    pending and arm ``order_dispatch_starved`` once their wait matures,
+    suppressing every candidate through the dispatch gate in
+    ``general_jump_candidate``.  (Production runs mechanical orders; the
+    starved-yield arming itself is pinned in
+    tests/test_hanjuku_boss_dispatch_starved.py.)
+    """
+    status = _plan_region(mem).setdefault('orders', {})
+    for order in chart.orders(mem.get('chapter') or 6):
+        status.setdefault(order['step'], 'done')
+    return mem
 
 
 def jump_memory(count=3):
@@ -24,8 +41,9 @@ def jump_memory(count=3):
             'general': ('ピスタチオ', 'ゼウス', 'ココット')[index % 3],
             'target': 'ボス', 'status': 'overdue', 'tick': 100 + index,
         }
-    return {'chapter': 6, 'tick': 1000, '_records': [],
-            'world': {'sorties': sorties}}
+    mem = {'chapter': 6, 'tick': 1000, '_records': [],
+           'world': {'sorties': sorties}}
+    return _retire_pending_orders(mem)
 
 
 def start_and_fail(mem, tick, screen):
