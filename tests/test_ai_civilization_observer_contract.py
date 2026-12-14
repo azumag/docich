@@ -180,9 +180,11 @@ def test_generic_runtime_fixture_passes_the_broadcast_contract():
     frames = progress_frames(data, "ai-civilization-observer")
     entry = validate_status(data, frames, "ai-civilization-observer")
     assert entry["corner"] == "ai-civilization-observer"
-    assert entry["totalFrames"] == 11
+    assert entry["totalFrames"] == 12
     assert entry["citationUrls"]
     assert frames[2]["key"] == "worldMap"
     assert "~~~~" in frames[2]["text"]
     assert frames[3]["key"] == "predictionReview"
     assert any("人口は前回注目時" in item for item in frames[3]["text"])
+    assert frames[4]["key"] == "weeklySummary"
+    assert any("直近7日の観測" in item for item in frames[4]["text"])

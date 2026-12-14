@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 
 
@@ -46,6 +47,9 @@ OBSERVER_MAP_MAX_WIDTH = 64
 OBSERVER_MAP_MAX_HEIGHT = 32
 OBSERVER_PREDICTION_SEED_CAP = OBSERVER_TOPIC_COUNT
 OBSERVER_PREDICTION_AGENT_CAP = 100
+OBSERVER_JOURNAL_CAP = 24
+OBSERVER_JOURNAL_TOPIC_CAP = OBSERVER_TOPIC_COUNT * 2
+OBSERVER_WEEKLY_WINDOW_S = 7 * 24 * 60 * 60
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -188,6 +192,148 @@ def validate_metrics_history(value) -> tuple:
     return entries
 
 
+def _parse_journal_time(value) -> datetime:
+    if not _bounded_history_text(value):
+        raise ObserverRuntimeError("journal observedAt is invalid")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise ObserverRuntimeError("journal observedAt must be ISO time") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ObserverRuntimeError("journal observedAt must include a timezone")
+    return parsed
+
+
+def _journal_topic(value) -> dict:
+    if not isinstance(value, dict) or set(value) != {"kind", "title"}:
+        raise ObserverRuntimeError("journal topics must be bounded kind/title objects")
+    kind = value.get("kind")
+    title = value.get("title")
+    if (not isinstance(kind, str) or not 1 <= len(kind) <= 64
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in kind)):
+        raise ObserverRuntimeError("journal topic kind is invalid")
+    if (not isinstance(title, str) or not 1 <= len(title) <= 160
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in title)):
+        raise ObserverRuntimeError("journal topic title is invalid")
+    return {"kind": kind, "title": title}
+
+
+def _journal_entry(value) -> dict:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("journal entries must be objects")
+    if not {"tick", "observedAt", "populationLiving", "topics"} <= set(value):
+        raise ObserverRuntimeError("journal entries are missing required fields")
+    if not set(value) <= {"tick", "observedAt", "populationLiving", "populationDelta", "births", "deaths", "topics"}:
+        raise ObserverRuntimeError("journal entries carry unknown fields")
+    tick = _as_int(value.get("tick"))
+    population = _as_int(value.get("populationLiving"))
+    if tick is None or tick < 0 or population is None or not 0 <= population <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("journal tick/population is invalid")
+    _parse_journal_time(value.get("observedAt"))
+    topics = value.get("topics")
+    if not isinstance(topics, list) or len(topics) > OBSERVER_JOURNAL_TOPIC_CAP:
+        raise ObserverRuntimeError("journal topics exceed the bounded cap")
+    entry = {
+        "tick": tick,
+        "observedAt": value["observedAt"],
+        "populationLiving": population,
+        "topics": [_journal_topic(topic) for topic in topics],
+    }
+    for key in ("births", "deaths"):
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("journal birth/death count is invalid")
+            entry[key] = count
+    if "populationDelta" in value:
+        delta = _as_int(value.get("populationDelta"))
+        if delta is None or abs(delta) > OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("journal population delta is invalid")
+        entry["populationDelta"] = delta
+    return entry
+
+
+def validate_journal(value) -> tuple:
+    """Bounded oldest-to-newest observation journal, or an empty tuple."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_JOURNAL_CAP:
+        raise ObserverRuntimeError("journal exceeds the bounded cap")
+    entries = tuple(_journal_entry(entry) for entry in value)
+    ticks = [entry["tick"] for entry in entries]
+    if ticks != sorted(set(ticks)):
+        raise ObserverRuntimeError("journal ticks must be unique and ordered")
+    times = [_parse_journal_time(entry["observedAt"]) for entry in entries]
+    if times != sorted(times):
+        raise ObserverRuntimeError("journal observation times must be ordered")
+    for previous_entry, entry in zip(entries, entries[1:]):
+        if "births" in entry and "deaths" in entry:
+            expected = previous_entry["populationLiving"] + entry["births"] - entry["deaths"]
+            if entry["populationLiving"] != expected:
+                raise ObserverRuntimeError("journal population does not match its window counts")
+    return entries
+
+
+def _summary_clip(text: str, limit: int = 80) -> str:
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+def weekly_summary(journal, observed_at: str) -> tuple:
+    """Summarize the observations whose timestamps fall in the last 7 days."""
+
+    entries = validate_journal(journal)
+    current_time = _parse_journal_time(observed_at)
+    window = []
+    for entry in entries:
+        entry_time = _parse_journal_time(entry["observedAt"])
+        age = (current_time - entry_time).total_seconds()
+        if age < 0:
+            raise ObserverRuntimeError("journal contains a future observation")
+        if age <= OBSERVER_WEEKLY_WINDOW_S:
+            window.append(entry)
+    if not window:
+        return ()
+
+    first, last = window[0], window[-1]
+    if len(window) == 1:
+        lines = [
+            f"直近7日の観測は1件（tick {last['tick']}）。人口は{last['populationLiving']}体。"
+        ]
+    else:
+        delta = last["populationLiving"] - first["populationLiving"]
+        lines = [
+            f"直近7日の観測{len(window)}件（tick {first['tick']}→{last['tick']}）。"
+            f"人口は{first['populationLiving']}体から{last['populationLiving']}体（{delta:+d}）。"
+        ]
+
+    # The first visible entry is the baseline state at the start of the window;
+    # its own births/deaths belong to the preceding interval and must not be
+    # counted as changes inside the displayed week.
+    countable = [entry for entry in window[1:] if "births" in entry and "deaths" in entry]
+    if countable:
+        lines.append(
+            f"集計可能な{len(countable)}区間では新規{sum(entry['births'] for entry in countable)}体 / "
+            f"消失{sum(entry['deaths'] for entry in countable)}体。"
+        )
+
+    topic_counts = {}
+    topic_order = {}
+    for entry in window:
+        for topic in entry["topics"]:
+            key = (topic["kind"], topic["title"])
+            topic_counts[key] = topic_counts.get(key, 0) + 1
+            topic_order.setdefault(key, len(topic_order))
+    if topic_counts:
+        ranked = sorted(topic_counts, key=lambda key: (-topic_counts[key], topic_order[key], key[0], key[1]))
+        lines.append("主な出来事: " + " / ".join(_summary_clip(key[1]) for key in ranked[:OBSERVER_TOPIC_COUNT]) + "。")
+    else:
+        lines.append("主な出来事は記録されていない。")
+    return tuple(lines)
+
+
 def _prediction_text(value, *, maximum: int) -> str:
     if (not isinstance(value, str) or not 1 <= len(value) <= maximum
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
@@ -253,6 +399,39 @@ def _seed_metrics_history(previous: dict) -> tuple:
         return ()
 
 
+def _seed_journal(previous: dict) -> tuple:
+    """Derive the first journal entry from a legacy record without one."""
+
+    metrics = previous.get("metrics") if isinstance(previous.get("metrics"), dict) else {}
+    topics = []
+    raw_seeds = previous.get("topicSeeds")
+    if isinstance(raw_seeds, list):
+        for seed in raw_seeds:
+            if not isinstance(seed, dict):
+                continue
+            kind = seed.get("kind")
+            title = seed.get("title")
+            if isinstance(kind, str) and isinstance(title, str):
+                topics.append({"kind": kind, "title": title})
+            if len(topics) >= OBSERVER_JOURNAL_TOPIC_CAP:
+                break
+    entry = {
+        "tick": previous.get("tick"),
+        "observedAt": previous.get("observedAt"),
+        "populationLiving": metrics.get("populationLiving"),
+        "topics": topics,
+    }
+    births = _as_int(metrics.get("births"))
+    deaths = _as_int(metrics.get("deaths"))
+    if births is not None and deaths is not None:
+        entry["births"] = births
+        entry["deaths"] = deaths
+    try:
+        return validate_journal([entry])
+    except (ObserverRuntimeError, TypeError):
+        return ()
+
+
 def validate_previous(previous: dict, region_id: str) -> None:
     """A previous record must carry a complete, bounded living-id set.
 
@@ -282,6 +461,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
         validate_metrics_history(previous["metricsHistory"])
+    if "journal" in previous:
+        if previous["journal"] is None:
+            raise ObserverRuntimeError("previous journal must be a bounded list")
+        journal = validate_journal(previous["journal"])
+        if not journal or journal[-1]["tick"] != _as_int(previous.get("tick")):
+            raise ObserverRuntimeError("previous journal must end at the previous observation tick")
     if "predictionSeeds" in previous:
         if previous["predictionSeeds"] is None:
             raise ObserverRuntimeError("previous prediction seeds must be a bounded list")
@@ -621,13 +806,19 @@ def diff_observation(
 
     basis = previous is not None
     metrics_history = ()
+    journal = ()
     if basis:
         validate_previous(previous, current["regionId"])
         metrics_history = validate_metrics_history(previous.get("metricsHistory"))
         if not metrics_history:
             metrics_history = _seed_metrics_history(previous)
+        journal = validate_journal(previous.get("journal"))
+        if not journal:
+            journal = _seed_journal(previous)
         if metrics_history and current["tick"] < metrics_history[-1]["tick"]:
             raise ObserverRuntimeError("observation tick regressed across the metrics history")
+        if journal and current["tick"] < journal[-1]["tick"]:
+            raise ObserverRuntimeError("observation tick regressed across the journal")
 
     if basis:
         previous_living = set(previous["livingAgentIds"])
@@ -663,6 +854,7 @@ def diff_observation(
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
+        "journal": journal,
         "unseenEvents": unseen,
         "seenEventIds": tuple(seen_event_ids),
     }
@@ -863,6 +1055,42 @@ def build_record(
         raise ObserverRuntimeError("observation tick regressed across the metrics history")
     history = history[-OBSERVER_METRICS_HISTORY_CAP:]
 
+    journal = list(validate_journal(diff.get("journal")))
+    journal_entry = {
+        "tick": current["tick"],
+        "observedAt": observed_at,
+        "populationLiving": metrics["populationLiving"],
+        "topics": [
+            {"kind": topic["kind"], "title": topic["title"]}
+            for topic in topics[:OBSERVER_TOPIC_COUNT]
+        ],
+    }
+    if diff["populationDelta"] is not None:
+        journal_entry["populationDelta"] = diff["populationDelta"]
+    if diff["births"] is not None and diff["deaths"] is not None:
+        journal_entry["births"] = diff["births"]
+        journal_entry["deaths"] = diff["deaths"]
+    journal_entry = _journal_entry(journal_entry)
+    if not journal or current["tick"] > journal[-1]["tick"]:
+        journal.append(journal_entry)
+    elif current["tick"] == journal[-1]["tick"]:
+        previous_entry = journal[-1]
+        if previous_entry["populationLiving"] != journal_entry["populationLiving"]:
+            raise ObserverRuntimeError("same-tick journal population changed inconsistently")
+        merged_topics = list(previous_entry["topics"])
+        seen_topics = {(topic["kind"], topic["title"]) for topic in merged_topics}
+        for topic in journal_entry["topics"]:
+            key = (topic["kind"], topic["title"])
+            if key not in seen_topics and len(merged_topics) < OBSERVER_JOURNAL_TOPIC_CAP:
+                merged_topics.append(topic)
+                seen_topics.add(key)
+        merged_entry = dict(previous_entry)
+        merged_entry["topics"] = merged_topics
+        journal[-1] = _journal_entry(merged_entry)
+    else:
+        raise ObserverRuntimeError("observation tick regressed across the journal")
+    journal = list(validate_journal(journal[-OBSERVER_JOURNAL_CAP:]))
+
     return {
         "schemaVersion": RECORD_SCHEMA_VERSION,
         "observedAt": observed_at,
@@ -871,6 +1099,7 @@ def build_record(
         "tick": current["tick"],
         "metrics": metrics,
         "metricsHistory": history,
+        "journal": journal,
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
         "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],

@@ -21,7 +21,12 @@ record の `production.narrationStatus` に結果を残す。
 同日追記4: 前回観測の machine-readable な注目条件を最大3件 `predictionSeeds` として保存し、次回観測で
 新規個体の残存、消失個体の再出現、人口変化、event kind の続報件数を deterministic に答え合わせする。
 個体追跡 seed の ID は種類ごと最大100件。LLM が文章化する `nextFocus` とは別に、観測条件そのものを facts として保持する。
-未実装/残件: 週次総集編、production manual slot での実表示/復帰観測。manual slot の本番受入までは
+同日追記5: 観測ごとの bounded journal（最大24件）を保存し、直近7日に入る観測だけから人口変化、
+集計可能な新規/消失、主要 topic を deterministic な `weeklySummary` frame に表示する。暦週の完全な記録ではなく、
+その時点の保存済み観測に基づく直近7日分の総集編である。legacy record からは既存の tick / observedAt /
+population / topicSeeds だけを使って先頭 entry を導出する。窓内の新規/消失集計は、表示された最初の entry を基線とし、
+それより後の観測区間だけを対象にする（基線 entry 自身の差分は週窓の外へ遡り得るため）。
+未実装/残件: production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
 以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では
@@ -84,6 +89,7 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 - `OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900` 以降の snapshot は再取得が必要
 - `OBSERVER_MAP_MAX_WIDTH = 64` / `OBSERVER_MAP_MAX_HEIGHT = 32`（ASCII map frame の入力上限。tile は `width * height` を exact cover し、座標は重複なし）
 - `OBSERVER_PREDICTION_SEED_CAP = 3` / `OBSERVER_PREDICTION_AGENT_CAP = 100`（次回答え合わせ用 seed の永続上限）
+- `OBSERVER_JOURNAL_CAP = 24` / `OBSERVER_JOURNAL_TOPIC_CAP = 6` / `OBSERVER_WEEKLY_WINDOW_S = 604800`（週次総集編の rolling journal と表示窓）
 - redirect は拒否、固定 host/region allowlist を使う。
 
 ### 入力の正規化（MVP が依存する上流フィールド）
@@ -125,9 +131,23 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
     {"tick": 122, "observedAt": "<ISO8601 JST>", "populationLiving": 96},
     {"tick": 123, "observedAt": "<ISO8601 JST>", "populationLiving": 100, "births": 4, "deaths": 1}
   ],
+  "journal": [
+    {
+      "tick": 123,
+      "observedAt": "<ISO8601 JST>",
+      "populationLiving": 100,
+      "populationDelta": 4,
+      "births": 4,
+      "deaths": 1,
+      "topics": [{"kind": "births", "title": "観測窓で新たに 4 体が現れた（出生または移住）"}]
+    }
+  ],
   "livingAgentIds": ["agent-..."],
   "topicSeeds": [
     {"eventId": "evt-...", "kind": "agent_conversation", "title": "食料不足を起点に西部から大規模な移住", "firstSeenTick": 123}
+  ],
+  "predictionSeeds": [
+    {"kind": "births", "tick": 123, "agentIds": ["agent-..."]}
   ],
   "seenEventIds": ["evt-..."]
 }
@@ -135,6 +155,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 
 - 前回 diff は `observedAt` / `tick` / `metrics` / `livingAgentIds` / `seenEventIds` を使う。`births` / `deaths` はこの保存レコードの `livingAgentIds` と今回 snapshot の `agents[]` から観測側で導出する（前回 id 集合を持てない場合は `births`/`deaths` を計算できない旨を明記して MVP 対象外とする）。LLM 文言は保存しない。
 - `metricsHistory` は人口時系列だけを保持する bounded rolling log で、上限 `OBSERVER_METRICS_HISTORY_CAP = 24`、古い順、tick 重複なし。既存の legacy record に履歴が無い場合は、その record の `observedAt` / `tick` / `populationLiving` から最初の1点を導出する。同じ tick の再観測では点を複製せず、tick が履歴より後退した場合は時系列を捏造できないため fail-closed とする。
+- `journal` は週次総集編用の bounded rolling log で、上限 `OBSERVER_JOURNAL_CAP = 24`、古い順、tick 重複なし。各 entry はその観測時の人口・前回比・新規/消失（計算可能な場合）と紹介 topic（最大 `OBSERVER_JOURNAL_TOPIC_CAP = 6`）を持つ。legacy record に journal が無い場合は、その record の `tick` / `observedAt` / `populationLiving` / `topicSeeds` から先頭 entry だけを導出する。同じ tick の再観測では entry を複製せず、新たに紹介した topic だけを bounded に merge する。`observedAt` は timezone 付き ISO8601、tick/時刻が後退する保存状態では fail-closed とする。
 - 保存契約では `livingAgentIds`（前回観測時の完全な living agent id 集合）を保持する。上限 `OBSERVER_MAX_TRACKED_AGENT_IDS`（MVP では 10000）以内の完全な集合がある場合に限り、`births = |currentAlive \\ previousLivingAgentIds|`、`deaths = |previousLivingAgentIds \\ currentAlive|` を same run で再計算できる。上限超過で完全な前回集合を保持できない場合は、前項の fallback に従い `births` / `deaths` は計算不能として MVP 対象外とする。ID を FIFO で削除した不完全な集合から正確な差分を報告しない。
 - 保存失敗時は observation を `draft` にとどめ、公開しない。
 - 同一 tick の再観測でも `observedAt` を更新しない（idempotent）。差分が 0 なら「変化なし」として topic 0 件で終端。
@@ -175,7 +196,7 @@ migration による流入・流出も集合差分に含むため、この件数�
 ## 後続カード
 
 - production manual slot での実表示・復帰観測と auto rotation 移行判断
-- 週次総集編・系譜・地図等の将来拡張
+- 系譜・長期文明史年表などの将来拡張
 
 これらは follow-up tasks として分離する。
 

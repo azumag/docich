@@ -2,6 +2,7 @@ import json
 import sys
 import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -318,7 +319,9 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     g = _global(tmp_path)
     previous = dict(_source_observation()["previous"])
     previous["schemaVersion"] = 1
-    previous["observedAt"] = "2026-12-14T00:00:00+09:00"
+    previous["observedAt"] = (
+        datetime.now(timezone(timedelta(hours=9))) - timedelta(hours=1)
+    ).isoformat(timespec="seconds")
     previous["sourceBaseUrl"] = BASE_URL
     previous["regionId"] = "garden-1"
     previous["livingAgentIds"] = ["agent-1", "agent-3", "agent-4"]
@@ -351,9 +354,11 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert any("食料不足" in topic for topic in topics)
     assert any("3世代目" in topic for topic in topics)
     pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
+    assert payload["record"]["observation"]["weeklySummary"][0].startswith("直近7日の観測2件")
     assert pending["persist"] is True
     assert set(pending["record"]["seenEventIds"]) == {"evt-1", "evt-2"}
     assert [entry["tick"] for entry in pending["record"]["metricsHistory"]] == [30, 42]
+    assert [entry["tick"] for entry in pending["record"]["journal"]] == [30, 42]
 
 
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):

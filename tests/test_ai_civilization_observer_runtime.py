@@ -370,6 +370,9 @@ def test_runtime_same_tick_introduces_remaining_events_across_reloads():
     seen = tuple(record["seenEventIds"])
     assert seen == ("evt-0", "evt-1", "evt-2")
 
+    assert len(record["journal"]) == 1
+    assert [topic["title"] for topic in record["journal"][0]["topics"]] == ["event 0", "event 1", "event 2"]
+
     # Run 2: same tick -> 1 introduced, persisted, observedAt unchanged.
     loaded = mod.load_record(state_dir)
     seen2 = tuple(loaded["seenEventIds"])
@@ -382,6 +385,9 @@ def test_runtime_same_tick_introduces_remaining_events_across_reloads():
         diff=diff2, topics=topics2, seen_event_ids=seen2,
     )
     assert record2["observedAt"] == observed_at
+    assert [topic["title"] for topic in record2["journal"][0]["topics"]] == [
+        "event 0", "event 1", "event 2", "event 3",
+    ]
     mod.save_record(state_dir, record2)
     assert tuple(record2["seenEventIds"]) == ("evt-0", "evt-1", "evt-2", "evt-3")
 
@@ -469,6 +475,90 @@ def test_runtime_metrics_history_is_bounded_and_fail_closed():
     regressed["snapshot"]["tick"] = 1
     with pytest.raises(ValueError):
         mod.diff_observation(regressed, previous)
+
+
+def test_runtime_weekly_summary_uses_only_the_last_seven_days():
+    mod = runtime()
+    journal = [
+        {
+            "tick": 1,
+            "observedAt": "2026-12-01T00:00:00+09:00",
+            "populationLiving": 10,
+            "topics": [{"kind": "world_started", "title": "古い出来事"}],
+        },
+        {
+            "tick": 2,
+            "observedAt": "2026-12-07T00:00:00+09:00",
+            "populationLiving": 12,
+            "populationDelta": 2,
+            "births": 2,
+            "deaths": 0,
+            "topics": [{"kind": "births", "title": "新しい個体が現れた"}],
+        },
+        {
+            "tick": 3,
+            "observedAt": "2026-12-08T00:00:00+09:00",
+            "populationLiving": 11,
+            "populationDelta": -1,
+            "births": 0,
+            "deaths": 1,
+            "topics": [{"kind": "deaths", "title": "個体が観測から消えた"}],
+        },
+    ]
+
+    lines = mod.weekly_summary(journal, "2026-12-08T01:00:00+09:00")
+    assert lines == (
+        "直近7日の観測2件（tick 2→3）。人口は12体から11体（-1）。",
+        "集計可能な1区間では新規0体 / 消失1体。",
+        "主な出来事: 新しい個体が現れた / 個体が観測から消えた。",
+    )
+
+
+def test_runtime_journal_is_persisted_and_fail_closed_on_inconsistent_state():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    diff = mod.diff_observation(data, data["previous"])
+    topics = mod.select_topics(diff)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-14T01:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=topics,
+    )
+    assert len(record["journal"]) == 1
+    assert record["journal"][0]["tick"] == 42
+    assert record["journal"][0]["births"] == diff["births"]
+    assert record["journal"][0]["topics"]
+
+    same_tick_diff = mod.diff_observation(data, record)
+    same_tick_record = mod.build_record(
+        data,
+        observed_at="2026-12-14T02:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+    )
+    assert same_tick_record["journal"][0]["births"] == diff["births"]
+    assert same_tick_record["journal"][0]["deaths"] == diff["deaths"]
+    assert same_tick_record["journal"][0]["observedAt"] == "2026-12-14T01:00:00+09:00"
+
+    malformed = copy.deepcopy(record)
+    malformed["journal"] = malformed["journal"] + [dict(malformed["journal"][0])]
+    with pytest.raises(ValueError):
+        mod.diff_observation(data, malformed)
+
+    wrong_tick = copy.deepcopy(record)
+    wrong_tick["journal"][0]["tick"] = 41
+    with pytest.raises(ValueError):
+        mod.diff_observation(data, wrong_tick)
+
+    naive_time = copy.deepcopy(record)
+    naive_time["journal"][0]["observedAt"] = "2026-12-14T01:00:00"
+    with pytest.raises(ValueError):
+        mod.diff_observation(data, naive_time)
+
+    with pytest.raises(ValueError):
+        mod.weekly_summary(record["journal"], "2026-12-13T01:00:00+09:00")
 
 
 def test_runtime_world_map_renders_terrain_structures_and_living_agents():
