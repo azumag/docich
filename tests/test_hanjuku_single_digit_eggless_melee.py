@@ -101,7 +101,8 @@ def test_zero_enemy_soldiers_may_use_a_stale_last_observation():
     assert finish(mem) is not None
 
 
-def test_conserving_latch_survives_unread_counts_and_opening_hp_loss_while_finish_holds():
+@pytest.mark.parametrize('field_soldiers', [(0, 0), (None, None)])
+def test_conserving_latch_survives_unread_counts_and_opening_hp_loss_while_finish_holds(field_soldiers):
     mem = finish_memory()
     cur = mem['battle']
     cur['card_soldiers_current'] = False
@@ -109,9 +110,11 @@ def test_conserving_latch_survives_unread_counts_and_opening_hp_loss_while_finis
                        'cards_attempted': [], 'egg_attempted': False,
                        'conserving_melee': True, 'conserved_labels': ['たまごをつかう']}
     screen = battle(mem)
-    screen.field_soldiers = (0, 0)
-    p.battle_step(screen, mem)
+    screen.field_soldiers = field_soldiers
+    actions = p.battle_step(screen, mem)
     assert cur['survival']['conserving_melee'] is True
+    assert cur['survival']['opens'] == 0
+    assert all('b' not in action.get('buttons', []) for action in actions)
 
 
 def test_conserving_latch_still_releases_when_finish_no_longer_holds():

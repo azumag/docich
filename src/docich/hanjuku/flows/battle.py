@@ -558,8 +558,12 @@ def _card_battle_reading(screen, cur, mem=None):
             counts = getattr(screen, 'field_soldiers', None)
             if isinstance(counts, (tuple, list)) and len(counts) == 2:
                 finish_cur = dict(cur)
-                finish_cur['ally_soldiers'], finish_cur['enemy_soldiers'] = counts
-                finish_cur['card_soldiers_current'] = True
+                measured = False
+                for key, value in zip(('ally_soldiers', 'enemy_soldiers'), counts):
+                    if type(value) is int and 0 <= value <= 6:
+                        finish_cur[key] = value
+                        measured = True
+                finish_cur['card_soldiers_current'] = measured
             finish = _single_digit_eggless_melee_finish(mem, finish_cur) is not None
             broken = False
             if _enemy_transformed(mem, cur):
@@ -599,7 +603,15 @@ def _card_battle_reading(screen, cur, mem=None):
     counts = getattr(screen, 'field_soldiers', None)
     if not isinstance(counts, (tuple, list)) or len(counts) != 2:
         counts = (None, None)
-    cur['ally_soldiers'], cur['enemy_soldiers'] = counts
+    ally_count, enemy_count = counts
+    # Soldiers never join mid-battle.  An earlier measured zero therefore
+    # remains a current zero even when overlap/clipping makes this frame's
+    # sprite scan unread; positive stale counts stay unread instead.
+    if ally_count is None and cur.get('ally_soldiers') == 0:
+        ally_count = 0
+    if enemy_count is None and cur.get('enemy_soldiers') == 0:
+        enemy_count = 0
+    cur['ally_soldiers'], cur['enemy_soldiers'] = ally_count, enemy_count
     cur['card_soldiers_current'] = True
 
 
