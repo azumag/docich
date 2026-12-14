@@ -4244,9 +4244,16 @@ def _command_open_critical_egg_melee(mem, cur, pending):
         drop = cur.get('last_ally_hp_drop')
         if type(drop) is int and drop >= COMMAND_OPEN_CRITICAL_HP_DROP:
             pending['critical_hp_drop'] = max(int(pending.get('critical_hp_drop') or 0), drop)
+        # Chip damage below the single-hit threshold still empties the pool
+        # inside one 5.5s window (loss-corpus survey 2026-12-14: survival
+        # opens waited inputless through repeated sub-8 hits).  Mirror the
+        # retreat owner's cumulative latch.
+        if hp_since_open >= COMMAND_OPEN_CRITICAL_HP_DROP:
+            pending['critical_cumulative_drop'] = True
         if hp <= RETREAT_RESOURCE_FLOOR_HP:
             pending['critical_hp_floor'] = True
-    critical = bool(pending.get('critical_hp_drop') or pending.get('critical_hp_floor'))
+    critical = bool(pending.get('critical_hp_drop') or pending.get('critical_cumulative_drop')
+                    or pending.get('critical_hp_floor'))
     return critical, hp_since_open, int(pending.get('critical_hp_drop') or 0)
 
 

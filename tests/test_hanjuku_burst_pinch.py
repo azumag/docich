@@ -218,6 +218,25 @@ def test_command_open_critical_melee_at_the_immediate_loss_floor():
     assert row['observed_metric']['critical_hp_floor'] is True
 
 
+def test_command_open_critical_melee_on_cumulative_chip_damage():
+    # Loss-corpus survey (2026-12-14): egg-priority survival opens waited
+    # inputless through repeated sub-8 hits that emptied the pool inside one
+    # draw window.  Cumulative >=8 since the open press latches like the
+    # retreat owner; a single 4-damage step still waits (see the small-step
+    # latency test below).
+    mem, cur = _egg_priority_open(40, 44, 4, elapsed=1.0)
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert 'critical_cumulative_drop' not in cur['command_open_pending']
+    cur['ally_hp'] = 36
+    cur['last_ally_hp_drop'] = 4
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    assert cur['command_open_pending']['critical_cumulative_drop'] is True
+    row = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_critical_melee'][-1]
+    assert row['observed_metric']['critical_cumulative_drop'] is True
+    assert row['observed_metric']['hp_since_open'] == 8
+
+
 def test_command_open_wait_keeps_full_latency_for_small_step_hp_loss():
     mem, cur = _egg_priority_open(40, 44, 4, elapsed=2.5)
     assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
