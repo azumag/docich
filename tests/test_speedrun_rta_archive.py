@@ -735,7 +735,11 @@ def test_pending_gzip_wait_timeout_is_not_a_retryable_failure(
     assert summary['ok'] is True
     assert local.is_file()
     assert not (data / 'attempts' / attempt_id / 'archive_state.json').exists()
-    assert server.state.requests == []
+    # The deferred spool itself was not sent; only the PB/history snapshot
+    # refresh (records.json is absent here, so attempts.jsonl only) ran.
+    put_paths = [request['path'] for request in upload_objects(server.state)]
+    assert not any('decisions-0001' in path for path in put_paths)
+    assert summary['snapshots'] == 1
 
 
 def test_zombie_gzip_lock_is_treated_as_dead(tmp_path):
@@ -1487,3 +1491,106 @@ def test_missing_credentials_are_reported_as_unconfigured(tmp_path):
     config, code = archive.load_config()
 
     assert config is None and code == 'unconfigured'
+
+
+# ---------------------------------------------------------------------------
+# PB / run-history snapshots
+# ---------------------------------------------------------------------------
+
+RECORDS_KEY = '/docich-hanjuku-speedrun/hanjuku-speedrun/records.json'
+HISTORY_KEY = '/docich-hanjuku-speedrun/hanjuku-speedrun/attempts.jsonl'
+
+
+def test_upload_pending_refreshes_records_and_history_snapshots(tmp_path, server):
+    write_env(tmp_path, server.url)
+    data, _runtime, attempt_id = make_attempt(
+        tmp_path, records=_records(pb_attempt='a0001-g1-abc123'))
+
+    summary = archive.upload_pending(data)
+
+    assert summary['ok'] is True and summary['snapshots'] == 2
+    assert server.state.objects[RECORDS_KEY] == (
+        data / 'records.json').read_bytes()
+    # The history snapshot is taken after the attempt row was archived, so
+    # it already carries ``archived: true`` for this attempt.
+    assert server.state.objects[HISTORY_KEY] == (
+        data / 'attempts.jsonl').read_bytes()
+    assert row_of(data, attempt_id)['archived'] is True
+
+    # A later pass with nothing pending still refreshes both snapshots.
+    again = archive.upload_pending(data)
+    assert again['attempted'] == 0 and again['snapshots'] == 2
+
+
+def test_cli_single_upload_refreshes_snapshots(tmp_path, server):
+    write_env(tmp_path, server.url)
+    data, _runtime, attempt_id = make_attempt(
+        tmp_path, records=_records(pb_attempt='a0001-g1-abc123'))
+
+    code = archive.main(
+        ['--data-dir', str(data), 'upload', '--attempt', attempt_id])
+
+    assert code == 0
+    assert RECORDS_KEY in server.state.objects
+    assert HISTORY_KEY in server.state.objects
+
+
+def test_snapshot_skips_missing_or_oversized_files(tmp_path, server):
+    write_env(tmp_path, server.url)
+    data, _runtime, _attempt_id = make_attempt(tmp_path)
+
+    # No records.json yet: only the history snapshot is uploaded.
+    result = archive.upload_snapshots(data)
+    assert result.ok is True and result.uploaded == 1
+    assert RECORDS_KEY not in server.state.objects
+    assert HISTORY_KEY in server.state.objects
+
+    # An oversized records file is skipped instead of being sent.
+    (data / 'records.json').write_bytes(
+        b'x' * (store.MAX_RECORDS_BYTES + 1))
+    result = archive.upload_snapshots(data)
+    assert result.ok is True and result.uploaded == 1
+    assert RECORDS_KEY not in server.state.objects
+
+
+class _SnapshotClient:
+    """In-memory PUT/HEAD/copy client; fails keys with a chosen suffix."""
+
+    def __init__(self, fail_suffix=None):
+        self.objects = {}
+        self.fail_suffix = fail_suffix
+
+    def put_file(self, key, path):
+        if self.fail_suffix and key.endswith(self.fail_suffix):
+            raise sigv4.SigV4Error('network')
+        body = Path(path).read_bytes()
+        self.objects[key] = body
+        return len(body)
+
+    def head_size(self, key):
+        body = self.objects.get(key)
+        return None if body is None else len(body)
+
+    def copy_object(self, source, destination):
+        self.objects[destination] = self.objects[source]
+        return True
+
+
+def test_snapshot_failure_keeps_the_attempt_archived(tmp_path):
+    data, _runtime, attempt_id = make_attempt(tmp_path)
+    client = _SnapshotClient(fail_suffix='/attempts.jsonl')
+
+    summary = archive.upload_pending(data, client=client)
+
+    # The attempt itself is archived and its spool deleted; only the
+    # history snapshot missed this pass.
+    assert summary['uploaded'] == 1 and summary['snapshots'] == 0
+    assert summary['ok'] is False and summary['code'] == 'partial_failure'
+    assert row_of(data, attempt_id)['archived'] is True
+    assert not (data / 'attempts' / attempt_id / 'spool').exists()
+
+    # The next pass (nothing pending) retries the snapshot and succeeds.
+    client.fail_suffix = None
+    retry = archive.upload_pending(data, client=client)
+    assert retry['ok'] is True and retry['attempted'] == 0
+    assert retry['snapshots'] == 1

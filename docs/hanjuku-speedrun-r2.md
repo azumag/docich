@@ -22,7 +22,9 @@
   ├─ HEAD でサイズを確認
   ├─ 一致したファイルだけローカルから削除
   ├─ manifest.json / attempts.jsonl に archived を記録
-  └─ PB・区間ベストの試走は keep/ にもコピー（best-effort）
+  ├─ PB・区間ベストの試走は keep/ にもコピー（best-effort）
+  └─ 最後に records.json / attempts.jsonl の最新スナップショットを
+     バケット直下へ上書き保存（HEAD 検証付き。手順 5.1 / 6 参照）
 ```
 
 ゲーム・配信・次のコーナーは送信を待たない。R2 が未設定なら何も送らず、試走とタイマーは普通に動く。
@@ -165,9 +167,21 @@ PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.archive \
 # 取得した試走のレポートを作る
 PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.report \
   --data-dir /path/to/fetched --attempt a0001-g1-abcdef
+
+# PB記録と全試走履歴のスナップショットだけを取得（バケット直下の2ファイル）
+PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.archive \
+  download-history --out /path/to/history
+
+# 取得した履歴から成績の伸び（PB推移・区間ベスト）を分析する
+PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.trend \
+  --data-dir /path/to/history --format md    # md / csv / html（グラフ付きHTML）
 ```
 
 出力の配置は `<out>/attempts/<attempt_id>/{manifest.json,segments.json,spool/}`。
+`download-history` の出力は `<out>/{records.json,attempts.jsonl}` で、
+`trend` や通常のデータディレクトリとしてそのまま読める。
+スナップショットは送信パスごとに最新状態へ上書きされるため、
+`attempts.jsonl` の取得には履歴が丸ごと入る（`records.json` が無いバケットでは履歴だけ取得する）。
 
 - 取得するのは `attempts/` の `manifest.json` と、その `archived_files` に載っている
   ファイルだけ。`keep/` は対象外。
@@ -190,6 +204,10 @@ R2 のバケット → **Settings** → **Object lifecycle rules** で次を作�
    - アクション: Delete objects
    - 日数: 90
 2. `keep/` は消さない。`keep/` を対象にする削除規則を作らない。
+3. バケット直下の `hanjuku-speedrun/records.json` と
+   `hanjuku-speedrun/attempts.jsonl`（PB・履歴スナップショット）は削除規則の対象にしない。
+   どちらも `attempts/` プレフィックスの外にあるため規則 1 の影響を受けない。
+   ルート側に削除規則を作ると PB と履歴の唯一のオフVMコピーが消えるので注意。
 
 **R2 側の「直近 20 試走だけ残す」整理は実装していない。** R2 に残る `attempts/` の
 保持を決めるのは上のライフサイクル規則（90 日）だけである。`keep/` は PB・区間ベストの
@@ -200,6 +218,10 @@ VM に残るのは `records.json`、`attempts.jsonl`、直近 3 試走の `manif
 `segments.json` だけ。送信済みの古い試走の manifest / segments はローカルから消える
 （R2 には残る）。spool の中身は送信・検証後に消える。ただし **まだ `archived` でない
 古い試走**は、再送に必要な manifest / segments / spool をこの整理では消さない。
+`records.json` と `attempts.jsonl` は各送信パスで R2 直下へスナップショットされるため、
+VM 側が失われても `download-history` で取り戻せる。スナップショット送信に失敗した
+パスは `partial_failure` として報告され（試走自体の退避は完了したまま）、
+次回パス（送信待ちが無くても）で再試行される。
 
 試走全体の合計上限は `DOCICH_SPEEDRUN_ATTEMPTS_MAX_BYTES`（既定 4 GiB）。
 超えた場合、**まだ送れていない古い試走**の spool から順に削除する。manifest と
@@ -256,6 +278,7 @@ Class A / Class B オペレーションに無料枠。最新の条件は必ず�
 | `invalid_listing` | 一覧の応答が想定の形でない | やり直す。続くならエンドポイントを確認 |
 | `list_truncated` | 試走が一覧の上限（10,000）を超え、新しいものが欠ける可能性 | R2 側の古い試走を整理する |
 | `invalid_remote_manifest` / `unsafe_key` | R2 上の manifest が想定外・危険なキーを含む | 取得しない。中身をダッシュボードで調べる |
+| `invalid_snapshot` | 取得した `records.json` / `attempts.jsonl` の中身が想定外 | ダッシュボードで中身を確認する。履歴は VM ローカルが残っていれば再送できる |
 | `size_mismatch` | manifest のサイズと実物が違う | 送信が再実行されていないか確認してやり直す |
 | `too_large` / `total_too_large` / `too_many_files` | 上限超え | 合計だけは `--max-bytes` で上げられる |
 | `output_not_empty` / `unsafe_output` | `--out` が空でない・シンボリックリンク | 新しいディレクトリを指定する |
