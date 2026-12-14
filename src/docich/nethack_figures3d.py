@@ -5,6 +5,11 @@ capsules, boxes, rings) that a tiny ray marcher bakes into a lit sprite once
 per model and facing.  No WebGL, library or external asset: the artwork is made
 for Docich and nothing is copied from NetHack tiles or other projects.
 
+The look aims at a dark 1990s western dungeon crawler: grown-up body
+proportions, muted earthy colours (``tone`` pulls every colour towards an aged,
+warm cast), a warm torch key light over a dim ambient, hardly any gloss, and
+small sunken or faintly glowing eyes instead of big cartoon eyes.
+
 A TTY letter identifies a monster *class* (``d`` canine, ``D`` dragon), never
 a species, so there is one model per class and the board keeps the letter
 visible next to it.  This is presentation only, not AI semantic observation.
@@ -21,7 +26,7 @@ FIGURES3D_JS = r"""(() => {
   const SIDE_YAW = 52 * Math.PI / 180;
   const SIDEWAYS = 'cdfqruRCS:asxDJ';
 
-  // Primitives. A colour ending in '!' glows, one ending in '*' is glossy.
+  // Primitives. A colour ending in '!' glows, one ending in '*' is metal.
   // k > 0 melts the part smoothly into the ones before it.
   const S = (c, x, y, z, r, k = 0) => ({t: 0, c, p: [x, y, z, r], k});
   const E = (c, x, y, z, rx, ry, rz, k = 0) => ({t: 1, c, p: [x, y, z, rx, ry, rz], k});
@@ -30,283 +35,315 @@ FIGURES3D_JS = r"""(() => {
   const T = (c, x, y, z, R, r, axis = 'y') => ({t: 4, c, p: [x, y, z, R, r, axis === 'y' ? 1 : 0], k: 0});
   const G = (c, x, y, z, s) => ({t: 5, c, p: [x, y, z, s], k: 0});
   const pair = (make) => [-1, 1].flatMap((side) => [].concat(make(side)));
+  const BONE = '#b9ab8c', IRON = '#5d5a55*', WOOD = '#4e3622', LEATHER = '#4a3424', GOLD = '#9a7a3a*';
 
-  function eyes(x, y, z, r, iris = '#171717') {
-    return pair((s) => [S('#f8fafc*', s * x, y, z, r), S(iris, s * x, y, z + r * 0.75, r * 0.55)]);
-  }
+  // Sunken eye sockets; monsters get a faint glint of colour in them.
+  const sockets = (x, y, z, r, color = '#1a120c') => pair((s) => S(color, s * x, y, z, r));
   const glowEyes = (x, y, z, r, color) => pair((s) => S(color + '!', s * x, y, z, r));
 
   function weapon(kind, x, y) {
-    const wood = '#8b5a2b';
     if (kind === 'sword' || kind === 'dagger' || kind === 'katana') {
-      const len = kind === 'dagger' ? 0.32 : 0.66;
-      const lean = kind === 'katana' ? 0.2 : 0.1;
-      return [C('#e5e7eb*', x, y + 0.06, 0.12, x + lean, y + len, 0.12, 0.04, 0.012),
-        C('#b7891f*', x - 0.09, y + 0.09, 0.12, x + 0.12, y + 0.05, 0.12, 0.032),
-        C('#5b3416', x, y + 0.02, 0.12, x - 0.01, y - 0.08, 0.12, 0.035)];
+      const len = kind === 'dagger' ? 0.3 : 0.7;
+      const lean = kind === 'katana' ? 0.2 : 0.08;
+      return [C('#8d8a83*', x, y + 0.06, 0.1, x + lean, y + len, 0.1, 0.034, 0.01),
+        C(IRON, x - 0.08, y + 0.08, 0.1, x + 0.1, y + 0.05, 0.1, 0.024),
+        C(LEATHER, x, y + 0.02, 0.1, x - 0.01, y - 0.08, 0.1, 0.028)];
     }
-    if (kind === 'club') return [C(wood, x, y - 0.04, 0.12, x + 0.18, y + 0.5, 0.12, 0.045, 0.13)];
-    if (kind === 'mace') return [C(wood, x, y - 0.06, 0.12, x + 0.08, y + 0.38, 0.12, 0.035), S('#9ca3af*', x + 0.1, y + 0.46, 0.12, 0.1)];
-    if (kind === 'axe') return [C(wood, x, y - 0.2, 0.12, x + 0.1, y + 0.55, 0.12, 0.035), E('#cbd5e1*', x + 0.2, y + 0.45, 0.12, 0.15, 0.17, 0.035)];
-    if (kind === 'pick') return [C(wood, x, y - 0.14, 0.12, x + 0.1, y + 0.48, 0.12, 0.035),
-      C('#9ca3af*', x - 0.12, y + 0.36, 0.12, x + 0.1, y + 0.5, 0.12, 0.014, 0.045), C('#9ca3af*', x + 0.1, y + 0.5, 0.12, x + 0.32, y + 0.36, 0.12, 0.045, 0.014)];
-    if (kind === 'spear') return [C(wood, x, 0.02, 0.12, x + 0.04, 1.3, 0.12, 0.026), C('#e5e7eb*', x + 0.04, 1.3, 0.12, x + 0.05, 1.52, 0.12, 0.06, 0.004)];
-    if (kind === 'trident') return [C('#a16207', x, 0.02, 0.12, x, 1.25, 0.12, 0.028),
-      C('#fbbf24*', x - 0.13, 1.22, 0.12, x + 0.13, 1.22, 0.12, 0.028),
-      ...[-0.13, 0, 0.13].map((dx) => C('#fbbf24*', x + dx, 1.22, 0.12, x + dx, 1.45, 0.12, 0.028, 0.004))];
-    if (kind === 'staff') return [C(wood, x + 0.02, 0.02, 0.12, x + 0.02, 1.3, 0.12, 0.03), S('#7dd3fc!', x + 0.02, 1.38, 0.12, 0.09)];
-    if (kind === 'baton') return [C('#1f2937*', x, y - 0.02, 0.12, x + 0.14, y + 0.3, 0.12, 0.035, 0.045)];
-    if (kind === 'bow') return [C(wood, x, y - 0.32, 0.1, x + 0.18, y, 0.1, 0.022, 0.034), C(wood, x + 0.18, y, 0.1, x, y + 0.42, 0.1, 0.034, 0.022),
-      C('#e5e7eb', x, y - 0.32, 0.1, x, y + 0.42, 0.1, 0.008)];
+    if (kind === 'club') return [C(WOOD, x, y - 0.04, 0.1, x + 0.16, y + 0.52, 0.1, 0.04, 0.11)];
+    if (kind === 'mace') return [C(WOOD, x, y - 0.06, 0.1, x + 0.07, y + 0.4, 0.1, 0.03), S(IRON, x + 0.08, y + 0.46, 0.1, 0.08),
+      ...[-1, 1].map((s) => C(IRON, x + 0.08 + s * 0.1, y + 0.46, 0.1, x + 0.08 + s * 0.14, y + 0.46, 0.1, 0.03, 0.006))];
+    if (kind === 'axe') return [C(WOOD, x, y - 0.2, 0.1, x + 0.09, y + 0.56, 0.1, 0.03), E(IRON, x + 0.19, y + 0.46, 0.1, 0.13, 0.15, 0.03)];
+    if (kind === 'pick') return [C(WOOD, x, y - 0.14, 0.1, x + 0.09, y + 0.5, 0.1, 0.03),
+      C(IRON, x - 0.12, y + 0.38, 0.1, x + 0.09, y + 0.52, 0.1, 0.012, 0.04), C(IRON, x + 0.09, y + 0.52, 0.1, x + 0.3, y + 0.38, 0.1, 0.04, 0.012)];
+    if (kind === 'spear') return [C(WOOD, x, 0.02, 0.1, x + 0.04, 1.5, 0.1, 0.022), C(IRON, x + 0.04, 1.5, 0.1, x + 0.05, 1.72, 0.1, 0.05, 0.004)];
+    if (kind === 'trident') return [C(IRON, x, 0.02, 0.1, x, 1.45, 0.1, 0.024),
+      C(IRON, x - 0.12, 1.42, 0.1, x + 0.12, 1.42, 0.1, 0.024),
+      ...[-0.12, 0, 0.12].map((dx) => C(IRON, x + dx, 1.42, 0.1, x + dx, 1.66, 0.1, 0.024, 0.004))];
+    if (kind === 'staff') return [C(WOOD, x + 0.02, 0.02, 0.1, x + 0.03, 1.5, 0.1, 0.026), C(WOOD, x + 0.03, 1.5, 0.1, x - 0.04, 1.58, 0.1, 0.03, 0.02), S('#6f9fb0!', x - 0.01, 1.6, 0.1, 0.055)];
+    if (kind === 'baton') return [C('#1c1a18', x, y - 0.02, 0.1, x + 0.12, y + 0.3, 0.1, 0.03, 0.038)];
+    if (kind === 'bow') return [C(WOOD, x, y - 0.34, 0.08, x + 0.16, y, 0.08, 0.018, 0.03), C(WOOD, x + 0.16, y, 0.08, x, y + 0.44, 0.08, 0.03, 0.018),
+      C('#8a8070', x, y - 0.34, 0.08, x, y + 0.44, 0.08, 0.006)];
     return [];
   }
 
-  function headgear(o, hy, hr) {
-    const c = o.hatColor || '#64748b';
+  function headgear(o, hy, r) {
+    const c = o.hatColor || '#4a4640';
     switch (o.hat) {
-      case 'cone': return [C(c, 0, hy + 0.14, -0.02, -0.04, hy + 0.66, -0.12, hr * 0.86, 0.012), T(c, 0, hy + 0.15, -0.02, hr * 0.9, 0.045)];
-      case 'helm': return [E(c + '*', 0, hy + 0.12, -0.03, hr * 1.12, hr * 0.78, hr * 1.1), C(c + '*', 0, hy + 0.16, hr * 0.9, 0, hy - 0.02, hr * 1.04, 0.028)];
-      case 'winged': return [E(c + '*', 0, hy + 0.12, -0.03, hr * 1.12, hr * 0.78, hr * 1.1),
-        ...pair((s) => [C('#f8fafc', s * hr, hy + 0.14, 0, s * (hr + 0.2), hy + 0.42, -0.06, 0.06, 0.008), C('#f8fafc', s * hr, hy + 0.1, 0, s * (hr + 0.24), hy + 0.22, -0.06, 0.05, 0.008)])];
-      case 'kabuto': return [E(c + '*', 0, hy + 0.13, -0.03, hr * 1.14, hr * 0.8, hr * 1.12), E(c, 0, hy + 0.01, -0.12, hr * 1.35, 0.07, hr * 1.15),
-        ...pair((s) => C('#fbbf24*', s * 0.04, hy + 0.22, hr * 0.9, s * 0.22, hy + 0.48, hr * 0.7, 0.03, 0.006))];
-      case 'plume': return [...headgear({hat: 'helm', hatColor: c}, hy, hr), C('#dc2626', 0, hy + 0.3, -0.02, 0, hy + 0.5, -0.2, 0.06, 0.1, 0.03)];
-      case 'cap': return [E(c, 0, hy + 0.18, -0.01, hr * 1.06, 0.11, hr * 1.06), B('#111827*', 0, hy + 0.13, hr * 0.95, 0.12, 0.018, 0.07), S('#fbbf24*', 0, hy + 0.2, hr * 0.98, 0.035)];
-      case 'tall': return [C(c, 0, hy + 0.17, -0.02, 0, hy + 0.46, -0.04, hr * 0.74), T(c, 0, hy + 0.17, -0.02, hr * 0.9, 0.035)];
-      case 'hood': return [E(c, 0, hy + 0.04, -0.09, hr * 1.2, hr * 1.22, hr * 1.1), C(c, 0, hy + 0.2, -0.1, 0, hy + 0.42, -0.24, 0.12, 0.01, 0.08)];
-      case 'straw': return [E(c, 0, hy + 0.16, 0, 0.36, 0.035, 0.34), E(c, 0, hy + 0.2, 0, hr * 0.85, 0.12, hr * 0.85), T('#b91c1c', 0, hy + 0.2, 0, hr * 0.84, 0.022)];
-      case 'mitre': return [C(c, 0, hy + 0.14, -0.02, 0, hy + 0.54, -0.04, hr * 0.8, 0.05), C('#fbbf24*', 0, hy + 0.16, hr * 0.75, 0, hy + 0.44, hr * 0.32, 0.025)];
-      case 'crown': return [T('#fbbf24*', 0, hy + 0.2, 0, hr * 0.72, 0.04), ...[[-0.13, 0.04], [0, 0.16], [0.13, 0.04]].map((q) => C('#fbbf24*', q[0], hy + 0.21, q[1], q[0] * 1.1, hy + 0.36, q[1], 0.035, 0.006))];
-      case 'phrygian': return [E(c, 0, hy + 0.14, -0.03, hr * 1.04, hr * 0.7, hr * 1.04), C(c, 0, hy + 0.26, -0.04, 0.22, hy + 0.3, -0.08, 0.11, 0.05, 0.06)];
-      case 'bandage': return [T('#a8a29e', 0, hy + 0.1, 0, hr * 0.96, 0.028), T('#a8a29e', 0, hy - 0.08, 0.02, hr * 0.94, 0.026)];
+      case 'cone': return [C(c, 0, hy + 0.55 * r, -0.1 * r, -0.2 * r, hy + 3.1 * r, -0.7 * r, r * 0.95, 0.008), T(c, 0, hy + 0.55 * r, -0.08 * r, r * 1.35, 0.03)];
+      case 'helm': return [E(c + '*', 0, hy + 0.42 * r, -0.08 * r, r * 1.12, r * 0.82, r * 1.12), C(c + '*', 0, hy + 0.55 * r, r * 1.0, 0, hy - 0.35 * r, r * 1.08, 0.018)];
+      case 'winged': return [...headgear({hat: 'helm', hatColor: c}, hy, r),
+        ...pair((s) => [C(BONE, s * r, hy + 0.5 * r, 0, s * (r + 0.12), hy + 1.9 * r, -0.05, 0.04, 0.006), C(BONE, s * r, hy + 0.3 * r, 0, s * (r + 0.15), hy + 1.0 * r, -0.05, 0.035, 0.006)])];
+      case 'kabuto': return [E(c + '*', 0, hy + 0.45 * r, -0.08 * r, r * 1.15, r * 0.82, r * 1.15), E(c, 0, hy - 0.05 * r, -0.5 * r, r * 1.5, 0.045, r * 1.25),
+        ...pair((s) => C(GOLD, s * 0.03, hy + 0.9 * r, r * 0.85, s * 0.14, hy + 2.2 * r, r * 0.6, 0.022, 0.005))];
+      case 'plume': return [...headgear({hat: 'helm', hatColor: c}, hy, r), C('#5c1c16', 0, hy + 1.2 * r, -0.1 * r, 0, hy + 2.2 * r, -1.1 * r, 0.035, 0.06, 0.02)];
+      case 'cap': return [E(c, 0, hy + 0.72 * r, -0.05 * r, r * 1.08, 0.07, r * 1.08), B('#141210', 0, hy + 0.5 * r, r * 1.0, 0.08, 0.012, 0.045)];
+      case 'tall': return [C(c, 0, hy + 0.7 * r, -0.1 * r, 0, hy + 2.3 * r, -0.2 * r, r * 0.78), T(c, 0, hy + 0.7 * r, -0.1 * r, r * 1.3, 0.025), T('#2a201a', 0, hy + 0.95 * r, -0.1 * r, r * 0.8, 0.02)];
+      case 'hood': return [E(c, 0, hy + 0.2 * r, -0.3 * r, r * 1.28, r * 1.32, r * 1.18), C(c, 0, hy + 0.8 * r, -0.5 * r, 0, hy + 0.9 * r, -1.9 * r, 0.08, 0.01, 0.05), C(c, 0, hy - 0.7 * r, -0.2 * r, 0, hy - 1.6 * r, 0, 0.13, 0.15, 0.06)];
+      case 'straw': return [E(c, 0, hy + 0.65 * r, 0, r * 2.3, 0.022, r * 2.2), E(c, 0, hy + 0.9 * r, -0.05 * r, r * 0.9, 0.08, r * 0.9), T('#3a2418', 0, hy + 0.78 * r, -0.05 * r, r * 0.9, 0.018)];
+      case 'mitre': return [C(c, 0, hy + 0.6 * r, -0.1 * r, 0, hy + 2.5 * r, -0.2 * r, r * 0.82, 0.04), C(GOLD, 0, hy + 0.7 * r, r * 0.78, 0, hy + 2.1 * r, r * 0.4, 0.018)];
+      case 'crown': return [T(GOLD, 0, hy + 0.85 * r, 0, r * 0.78, 0.024), ...[[-0.08, 0.05], [0, 0.1], [0.08, 0.05]].map((q) => C(GOLD, q[0], hy + 0.9 * r, q[1], q[0] * 1.1, hy + 1.8 * r, q[1], 0.024, 0.005))];
+      case 'phrygian': return [E(c, 0, hy + 0.55 * r, -0.1 * r, r * 1.08, r * 0.8, r * 1.08), C(c, 0, hy + 1.1 * r, -0.2 * r, 0.1, hy + 1.6 * r, -0.5 * r, 0.075, 0.03, 0.04)];
+      case 'bandage': return [T('#6f6650', 0, hy + 0.45 * r, 0, r * 0.98, 0.018), T('#6f6650', 0, hy - 0.45 * r, 0.01, r * 0.95, 0.017)];
       default: return [];
     }
   }
 
+  // A standing figure of about five heads, hands hanging by the thighs.
   function humanoid(o) {
     const p = [];
-    const skin = o.skin, shirt = o.shirt || skin, pants = o.pants || shirt, boots = o.boots || '#3b2a1e';
-    const b = o.bulk || 1, hr = o.head || 0.235, hy = 1.02, front = 0.02 + hr * 0.9;
+    const skin = o.skin, shirt = o.shirt || skin, pants = o.pants || shirt, boots = o.boots || '#2a1e16';
+    const b = o.bulk || 1, r = o.head || 0.14, hip = 0.66, hy = 1.25 + (o.stoop ? -0.1 : 0), front = r * 0.9;
+    const hz = o.stoop ? 0.08 : 0;
     if (o.robe) {
-      p.push(C(o.robe, 0, 0.1, 0, 0, 0.66, 0, 0.3 * b, 0.15));
-      if (o.trim) p.push(T(o.trim, 0, 0.09, 0, 0.29 * b, 0.028), C(o.trim, 0, 0.1, 0.27, 0, 0.72, 0.15, 0.028));
+      p.push(C(o.robe, 0, 0.05, 0, 0, 0.98, 0, 0.29 * b, 0.15 * b));
+      if (o.trim) p.push(T(o.trim, 0, 0.06, 0, 0.285 * b, 0.022), C(o.trim, 0, 0.08, 0.26 * b, 0, 0.98, 0.14 * b, 0.02));
     } else {
-      p.push(...pair((s) => [C(pants, s * 0.1, 0.42, 0, s * 0.135, 0.1, 0.01, 0.095 * b, 0.075), E(boots, s * 0.145, 0.065, 0.05, 0.1, 0.075, 0.15)]));
+      p.push(...pair((s) => [C(pants, s * 0.09 * b, hip, 0, s * 0.11 * b, 0.1, 0.02, 0.085 * b, 0.06), E(boots, s * 0.115 * b, 0.06, 0.05, 0.075, 0.07, 0.12)]));
     }
-    p.push(E(shirt, 0, 0.62, 0, 0.23 * b, 0.24, 0.17 * b, 0.06));
-    if (o.belly) p.push(S(o.belly, 0, 0.55, 0.08, 0.2 * b, 0.05));
-    if (!o.robe && !o.nobelt) p.push(T('#4a3020', 0, 0.46, 0, 0.18 * b, 0.035), S('#fbbf24*', 0, 0.46, 0.2 * b, 0.035));
-    if (o.cape) p.push(E(o.cape, 0, 0.5, -0.2, 0.31 * b, 0.45, 0.075));
+    p.push(E(shirt, 0, 0.86, hz * 0.4, 0.19 * b, 0.27, 0.13 * b, 0.05), E(shirt, 0, 1.04, hz * 0.7, 0.24 * b, 0.08, 0.13 * b, 0.05));
+    if (o.belly) p.push(S(o.belly, 0, 0.8, 0.06, 0.16 * b, 0.05));
+    if (!o.robe && !o.nobelt) p.push(T('#24180f', 0, hip + 0.03, 0, 0.165 * b, 0.026), S(GOLD, 0, hip + 0.03, 0.16 * b, 0.024));
+    if (o.cape) p.push(E(o.cape, 0, 0.66, -0.15 * b, 0.27 * b, 0.6, 0.05));
     if (o.wings) {
-      p.push(...pair((s) => [C(o.wingBone || o.wings, s * 0.16, 0.76, -0.16, s * 0.7, 1.24, -0.26, 0.045, 0.012),
-        E(o.wings, s * 0.45, 0.86, -0.22, 0.26, 0.29, 0.03), E(o.wings, s * 0.62, 1.04, -0.24, 0.17, 0.19, 0.025)]));
+      p.push(...pair((s) => [C(o.wingBone || o.wings, s * 0.14, 1.0, -0.14, s * 0.62, 1.5, -0.24, 0.035, 0.01),
+        E(o.wings, s * 0.4, 1.08, -0.2, 0.22, 0.3, 0.025), E(o.wings, s * 0.56, 1.22, -0.22, 0.15, 0.22, 0.02)]));
     }
-    if (o.tail) p.push(C(o.tail, 0, 0.42, -0.14, 0.26, 0.2, -0.36, 0.055, 0.03), C(o.tail, 0.26, 0.2, -0.36, 0.46, 0.46, -0.3, 0.03, 0.012), G(o.tail, 0.46, 0.48, -0.3, 0.08));
+    if (o.tail) p.push(C(o.tail, 0, 0.62, -0.12, 0.22, 0.3, -0.34, 0.045, 0.025), C(o.tail, 0.22, 0.3, -0.34, 0.4, 0.5, -0.28, 0.025, 0.01), G(o.tail, 0.4, 0.52, -0.28, 0.06));
     const hands = pair((s) => (o.reach
-      ? {s, x: s * 0.2, y: 0.7, z: 0.46}
-      : {s, x: s * (0.29 * b + 0.07), y: 0.46 - (o.longArms ? 0.2 : 0), z: 0.09}));
+      ? {s, x: s * 0.15, y: 0.98, z: 0.42}
+      : {s, x: s * (0.25 * b + 0.05), y: 0.62 - (o.longArms ? 0.2 : 0), z: 0.06}));
     for (const hand of hands) {
-      p.push(C(o.sleeve || shirt, hand.s * 0.19 * b, 0.75, 0, hand.x, hand.y, hand.z, 0.082 * b, 0.062), S(o.gloves || skin, hand.x, hand.y, hand.z, 0.075 * b));
+      p.push(C(o.sleeve || shirt, hand.s * 0.2 * b, 1.03, hz * 0.6, hand.x, hand.y, hand.z, 0.062 * b, 0.048), S(o.gloves || skin, hand.x, hand.y, hand.z, 0.055 * b));
     }
-    p.push(S(skin, 0, hy, 0.02, hr, 0.02));
+    p.push(C(skin, 0, 1.06, hz * 0.7, 0, hy - r * 0.5, hz, 0.055 * b), E(skin, 0, hy, hz + 0.01, r * 0.9, r * 1.08, r, 0.02));
+    const f = hz + front;
     if (o.skull) {
-      p.push(...pair((s) => [S('#1c1917', s * 0.085, hy + 0.01, front - 0.025, 0.062), S((o.glow || '#f87171') + '!', s * 0.085, hy + 0.01, front + 0.025, 0.028)]));
-      p.push(B('#1c1917', 0, hy - 0.11, front - 0.03, 0.08, 0.012, 0.02, 0.004));
+      p.push(...sockets(0.048, hy + 0.01, f - 0.025, 0.036), ...glowEyes(0.048, hy + 0.01, f + 0.003, 0.018, o.glow || '#c0503a'));
+      p.push(B('#1a120c', 0, hy - 0.075, f - 0.02, 0.05, 0.01, 0.014, 0.004));
     } else if (o.glow) {
-      p.push(...glowEyes(0.085, hy + 0.01, front - 0.005, 0.045, o.glow));
+      p.push(...sockets(0.046, hy + 0.01, f - 0.02, 0.03), ...glowEyes(0.046, hy + 0.01, f - 0.005, 0.02, o.glow));
     } else {
-      p.push(...eyes(0.088, hy + 0.01, front - 0.015, 0.05, o.iris));
+      p.push(...sockets(0.046, hy + 0.005, f - 0.018, 0.026));
     }
-    if (o.snout) p.push(E(o.snoutColor || skin, 0, hy - 0.07, front, 0.11, 0.08, 0.13, 0.05), S('#1f1410', 0, hy - 0.05, front + 0.13, 0.035));
-    else if (!o.skull) p.push(S(o.noseColor || skin, 0, hy - 0.055, front + 0.01, o.nose || 0.04, 0.02));
-    if (o.ears === 'point') p.push(...pair((s) => C(skin, s * hr * 0.85, hy, 0, s * (hr + 0.21), hy + 0.13, -0.03, 0.065, 0.008)));
-    if (o.ears === 'big') p.push(...pair((s) => [E(skin, s * (hr + 0.09), hy + 0.05, -0.03, 0.14, 0.16, 0.04), E('#f472b6', s * (hr + 0.09), hy + 0.05, 0.01, 0.08, 0.1, 0.02)]));
-    if (o.ears === 'dog') p.push(...pair((s) => C(skin, s * hr * 0.8, hy + 0.12, 0, s * (hr + 0.1), hy + 0.36, -0.04, 0.075, 0.01)));
-    if (o.tusks) p.push(...pair((s) => C('#fefce8*', s * 0.07, hy - 0.13, front - 0.01, s * 0.1, hy - 0.02, front + 0.04, 0.028, 0.006)));
-    if (o.fangs) p.push(...pair((s) => C('#fefce8*', s * 0.045, hy - 0.11, front, s * 0.045, hy - 0.2, front + 0.01, 0.022, 0.004)));
-    if (o.glasses) p.push(...pair((s) => T('#111827*', s * 0.09, hy + 0.01, front + 0.05, 0.07, 0.014, 'z')), C('#111827', -0.03, hy + 0.01, front + 0.06, 0.03, hy + 0.01, front + 0.06, 0.012));
+    if (o.snout) p.push(E(o.snoutColor || skin, 0, hy - 0.045, f, 0.07, 0.055, 0.09, 0.03), S('#140e0a', 0, hy - 0.03, f + 0.09, 0.024));
+    else if (!o.skull) p.push(S(o.noseColor || skin, 0, hy - 0.035, f + 0.005, o.nose || 0.026, 0.015));
+    if (o.ears === 'point') p.push(...pair((s) => C(skin, s * r * 0.8, hy, hz, s * (r + 0.13), hy + 0.09, hz - 0.03, 0.04, 0.006)));
+    if (o.ears === 'big') p.push(...pair((s) => E(skin, s * (r + 0.06), hy + 0.03, hz - 0.02, 0.1, 0.09, 0.022)));
+    if (o.ears === 'dog') p.push(...pair((s) => C(skin, s * r * 0.7, hy + 0.08, hz, s * (r + 0.05), hy + 0.25, hz - 0.03, 0.05, 0.008)));
+    if (o.tusks) p.push(...pair((s) => C(BONE, s * 0.045, hy - 0.085, f - 0.01, s * 0.065, hy - 0.005, f + 0.03, 0.018, 0.004)));
+    if (o.fangs) p.push(...pair((s) => C(BONE, s * 0.028, hy - 0.07, f, s * 0.028, hy - 0.13, f + 0.01, 0.013, 0.003)));
+    if (o.glasses) p.push(...pair((s) => T('#141210', s * 0.05, hy + 0.01, f + 0.025, 0.038, 0.008, 'z')));
     if (o.hair) {
-      p.push(E(o.hair, 0, hy + 0.09, -0.06, hr * 1.08, hr * 0.92, hr * 1.02));
-      if (o.longHair) p.push(...pair((s) => C(o.hair, s * hr * 0.85, hy + 0.06, -0.06, s * hr * 1.1, hy - 0.42, -0.02, 0.085, 0.045, 0.04)));
+      p.push(E(o.hair, 0, hy + 0.05, hz - 0.035, r * 1.06, r * 0.95, r * 1.02));
+      if (o.longHair) p.push(...pair((s) => C(o.hair, s * r * 0.8, hy + 0.03, hz - 0.05, s * r * 1.05, hy - 0.36, -0.04, 0.055, 0.035, 0.03)));
     }
-    if (o.wild) p.push(...[[-0.2, 0.2], [-0.08, 0.3], [0.08, 0.3], [0.2, 0.2]].map((q) => S(o.wild, q[0], hy + q[1] - 0.05, -0.06, 0.09, 0.04)));
-    if (o.beard) p.push(E(o.beard, 0, hy - 0.19, hr * 0.66, 0.17 * b, 0.19, 0.11), C(o.beard, -0.1, hy - 0.09, front, 0.1, hy - 0.09, front, 0.035, 0.035, 0.03));
-    if (o.horns) p.push(...pair((s) => C(o.horns, s * 0.13, hy + 0.17, 0.02, s * 0.26, hy + 0.44, -0.06, 0.055, 0.006)));
-    p.push(...headgear(o, hy, hr));
-    if (o.halo) p.push(T('#fde047!', 0, hy + 0.44, -0.02, 0.16, 0.026));
+    if (o.wild) p.push(...[[-0.12, 0.1], [-0.05, 0.16], [0.05, 0.16], [0.12, 0.1]].map((q) => S(o.wild, q[0], hy + q[1], hz - 0.04, 0.065, 0.03)));
+    if (o.beard) p.push(E(o.beard, 0, hy - 0.13, f - 0.04, 0.1 * b, 0.14, 0.07), C(o.beard, -0.055, hy - 0.05, f, 0.055, hy - 0.05, f, 0.02, 0.02, 0.02));
+    if (o.horns) p.push(...pair((s) => C(o.horns, s * 0.08, hy + 0.1, hz, s * 0.18, hy + 0.3, hz - 0.06, 0.034, 0.004)));
+    p.push(...headgear(o, hy, r).map((part) => (hz ? Object.assign({}, part, {p: shiftZ(part, hz)}) : part)));
+    if (o.halo) p.push(T('#a8904a!', 0, hy + 0.3, -0.01, 0.1, 0.014));
     const right = hands[1];
     if (o.weapon) p.push(...weapon(o.weapon, right.x, right.y));
     if (o.shield) {
       const left = hands[0];
-      p.push(E(o.shield + '*', left.x - 0.02, left.y + 0.08, left.z + 0.12, 0.2, 0.22, 0.055), T('#fbbf24*', left.x - 0.02, left.y + 0.08, left.z + 0.16, 0.15, 0.022, 'z'), S('#fbbf24*', left.x - 0.02, left.y + 0.08, left.z + 0.18, 0.055));
+      p.push(E(o.shield, left.x - 0.03, left.y + 0.1, left.z + 0.1, 0.16, 0.2, 0.04), T(IRON, left.x - 0.03, left.y + 0.1, left.z + 0.13, 0.15, 0.016, 'z'), S(IRON, left.x - 0.03, left.y + 0.1, left.z + 0.15, 0.04));
     }
     return p;
   }
 
+  function shiftZ(part, dz) {
+    const p = part.p.slice();
+    p[2] += dz;
+    if (part.t === 2) p[5] += dz;
+    return p;
+  }
+
   function quadruped(o) {
-    const fur = o.fur, belly = o.belly || fur, b = o.bulk || 1, by = o.by || 0.46;
-    const hy = by + (o.neck === undefined ? 0.28 : o.neck), hz = 0.36, hr = o.head || 0.19;
-    const p = [E(fur, 0, by, -0.08, 0.21 * b, 0.21 * b, 0.35), S(fur, 0, by + 0.02, 0.14, 0.21 * b, 0.1), E(belly, 0, by - 0.09, 0, 0.15 * b, 0.13 * b, 0.27, 0.06)];
+    const fur = o.fur, belly = o.belly || fur, b = o.bulk || 1, by = o.by || 0.44;
+    const hy = by + (o.neck === undefined ? 0.22 : o.neck), hz = 0.38, hr = o.head || 0.15;
+    const p = [E(fur, 0, by, -0.08, 0.19 * b, 0.19 * b, 0.36), S(fur, 0, by + 0.03, 0.16, 0.19 * b, 0.1), E(belly, 0, by - 0.08, 0, 0.13 * b, 0.12 * b, 0.27, 0.06)];
     p.push(...pair((s) => [-1, 1].flatMap((z) => [
-      C(fur, s * 0.13 * b, by - 0.04, z * 0.22 - 0.06, s * 0.16 * b, 0.07, z * 0.24 - 0.04, 0.085 * b, 0.052, 0.04),
-      E(o.paw || belly, s * 0.16 * b, 0.05, z * 0.24, 0.072, 0.052, 0.095)])));
-    p.push(C(fur, 0, by + 0.04, 0.18, 0, hy - 0.04, hz - 0.04, 0.14 * b, 0.12, 0.08), S(fur, 0, hy, hz, hr, 0.06));
-    const snout = o.snout === undefined ? 0.15 : o.snout;
-    p.push(C(o.muzzle || belly, 0, hy - 0.05, hz + 0.1, 0, hy - 0.08, hz + 0.1 + snout, 0.1 * (o.muzzleSize || 1), 0.062 * (o.muzzleSize || 1), 0.04));
-    p.push(S(o.noseColor || '#1f1410*', 0, hy - 0.055, hz + 0.15 + snout, 0.038));
-    p.push(...(o.glow ? glowEyes(0.085, hy + 0.035, hz + hr * 0.86, 0.04, o.glow) : eyes(0.085, hy + 0.035, hz + hr * 0.82, 0.045, o.iris)));
-    if (o.ears === 'point') p.push(...pair((s) => C(fur, s * 0.1, hy + 0.12, hz - 0.03, s * 0.17, hy + 0.34, hz - 0.06, 0.075, 0.008)));
-    if (o.ears === 'round') p.push(...pair((s) => [S(fur, s * 0.14, hy + 0.17, hz - 0.03, 0.095), S('#f9a8d4', s * 0.14, hy + 0.17, hz + 0.045, 0.05)]));
-    if (o.ears === 'floppy') p.push(...pair((s) => E(o.earColor || fur, s * 0.19, hy - 0.01, hz - 0.02, 0.055, 0.15, 0.085)));
-    if (o.tail === 'bushy') p.push(C(fur, 0, by + 0.08, -0.4, 0, by + 0.34, -0.6, 0.065, 0.13, 0.04), S(belly, 0, by + 0.37, -0.62, 0.09, 0.05));
-    if (o.tail === 'long') p.push(C(fur, 0, by + 0.06, -0.4, 0.04, by + 0.1, -0.66, 0.055, 0.045, 0.04), C(fur, 0.04, by + 0.1, -0.66, 0.2, by + 0.48, -0.58, 0.045, 0.038, 0.02));
-    if (o.tail === 'thin') p.push(C('#f9a8a8', 0, by - 0.04, -0.4, 0.22, 0.08, -0.62, 0.036, 0.022), C('#f9a8a8', 0.22, 0.08, -0.62, 0.48, 0.05, -0.4, 0.022, 0.01));
-    if (o.mane) p.push(...[0, 1, 2, 3].map((i) => S(o.mane, 0, by + 0.16 + i * (hy - by) * 0.3, 0.12 + i * 0.06, 0.1, 0.03)));
-    if (o.horn) p.push(C(o.horn + '*', 0, hy + 0.13, hz + 0.08, 0, hy + 0.55, hz + 0.24, 0.048, 0.004));
-    if (o.tusks) p.push(...pair((s) => C('#fefce8*', s * 0.08, hy - 0.1, hz + 0.16, s * 0.18, hy + 0.04, hz + 0.3, 0.035, 0.006)));
-    if (o.antennae) p.push(...pair((s) => [C(o.antennae, s * 0.07, hy + 0.14, hz, s * 0.3, hy + 0.46, hz + 0.16, 0.024, 0.018), S(o.antennae, s * 0.3, hy + 0.46, hz + 0.16, 0.05)]));
+      C(fur, s * 0.12 * b, by - 0.04, z * 0.22 - 0.06, s * 0.14 * b, 0.07, z * 0.24 - 0.04, 0.075 * b, 0.042, 0.04),
+      E(o.paw || '#2a2018', s * 0.14 * b, 0.04, z * 0.24, 0.055, 0.04, 0.075)])));
+    p.push(C(fur, 0, by + 0.04, 0.18, 0, hy - 0.04, hz - 0.04, 0.12 * b, 0.1, 0.08), E(fur, 0, hy, hz, hr * 0.95, hr, hr * 1.05, 0.06));
+    const snout = o.snout === undefined ? 0.17 : o.snout, ms = o.muzzleSize || 1;
+    p.push(C(o.muzzle || fur, 0, hy - 0.03, hz + 0.08, 0, hy - 0.07, hz + 0.08 + snout, 0.085 * ms, 0.05 * ms, 0.04));
+    p.push(S(o.noseColor || '#140e0a', 0, hy - 0.05, hz + 0.12 + snout, 0.03));
+    p.push(...sockets(0.07, hy + 0.03, hz + hr * 0.78, 0.034), ...glowEyes(0.07, hy + 0.03, hz + hr * 0.86, 0.018, o.glow || '#b08a30'));
+    if (o.ears === 'point') p.push(...pair((s) => C(fur, s * 0.08, hy + 0.1, hz - 0.04, s * 0.13, hy + 0.27, hz - 0.08, 0.06, 0.006)));
+    if (o.ears === 'round') p.push(...pair((s) => E(fur, s * 0.11, hy + 0.13, hz - 0.04, 0.07, 0.07, 0.03)));
+    if (o.ears === 'floppy') p.push(...pair((s) => E(o.earColor || fur, s * 0.15, hy - 0.01, hz - 0.03, 0.045, 0.12, 0.07)));
+    if (o.tail === 'bushy') p.push(C(fur, 0, by + 0.04, -0.42, 0.04, by - 0.12, -0.66, 0.06, 0.1, 0.04));
+    if (o.tail === 'long') p.push(C(fur, 0, by + 0.04, -0.4, 0.04, by + 0.02, -0.66, 0.045, 0.036, 0.04), C(fur, 0.04, by + 0.02, -0.66, 0.16, by + 0.3, -0.62, 0.036, 0.026, 0.02));
+    if (o.tail === 'thin') p.push(C('#6a5048', 0, by - 0.04, -0.4, 0.22, 0.06, -0.62, 0.03, 0.018), C('#6a5048', 0.22, 0.06, -0.62, 0.48, 0.04, -0.4, 0.018, 0.008));
+    if (o.mane) p.push(...[0, 1, 2, 3].map((i) => S(o.mane, 0, by + 0.16 + i * (hy - by) * 0.3, 0.1 + i * 0.07, 0.085, 0.03)));
+    if (o.horn) p.push(C(o.horn, 0, hy + 0.1, hz + 0.06, 0, hy + 0.5, hz + 0.22, 0.04, 0.004));
+    if (o.tusks) p.push(...pair((s) => C(BONE, s * 0.07, hy - 0.09, hz + 0.16, s * 0.16, hy + 0.04, hz + 0.3, 0.03, 0.005)));
+    if (o.antennae) p.push(...pair((s) => [C(o.antennae, s * 0.06, hy + 0.12, hz, s * 0.26, hy + 0.42, hz + 0.16, 0.02, 0.014), S(o.antennae, s * 0.26, hy + 0.42, hz + 0.16, 0.04)]));
     if (o.fin) p.push(E(o.fin, 0, by + 0.14, -0.55, 0.03, 0.2, 0.16));
+    if (o.spine) p.push(...[0, 1, 2, 3, 4].map((i) => C(o.spine, 0, by + 0.15, 0.12 - i * 0.12, 0, by + 0.27, 0.08 - i * 0.12, 0.035, 0.004)));
     return p;
   }
 
   function serpent(o) {
     const c = o.body, under = o.under;
-    const p = [T(c, 0, 0.1, -0.04, 0.29, 0.1), T(c, 0, 0.25, -0.05, 0.21, 0.095), T(c, 0, 0.38, -0.06, 0.12, 0.09),
-      C(c, -0.04, 0.4, -0.1, 0.02, 0.66, 0.02, 0.1, 0.09, 0.05), C(c, 0.02, 0.66, 0.02, 0, 0.82, 0.16, 0.09, 0.08, 0.04),
-      C(under, 0.02, 0.45, 0.02, 0, 0.78, 0.22, 0.05, 0.045, 0.03),
-      C(c, 0.29, 0.1, -0.04, 0.46, 0.08, 0.18, 0.08, 0.012, 0.03)];
+    const p = [T(c, 0, 0.09, -0.04, 0.29, 0.09), T(c, 0, 0.23, -0.05, 0.21, 0.085), T(c, 0, 0.35, -0.06, 0.12, 0.08),
+      C(c, -0.04, 0.38, -0.1, 0.02, 0.66, 0.02, 0.09, 0.08, 0.05), C(c, 0.02, 0.66, 0.02, 0, 0.84, 0.14, 0.08, 0.07, 0.04),
+      C(under, 0.02, 0.45, 0.02, 0, 0.78, 0.2, 0.045, 0.04, 0.03),
+      C(c, 0.29, 0.09, -0.04, 0.46, 0.07, 0.18, 0.07, 0.01, 0.03)];
     if (o.torso) {
-      return p.concat([E(o.torso, 0, 0.9, 0.04, 0.17, 0.2, 0.13, 0.05), S(o.torso, 0, 1.22, 0.05, 0.19), ...eyes(0.07, 1.23, 0.21, 0.042, o.eye),
-        E(o.hair, 0, 1.3, 0, 0.21, 0.18, 0.2), ...pair((s) => [C(o.hair, s * 0.15, 1.3, 0, s * 0.22, 0.92, 0, 0.07, 0.03), C(o.torso, s * 0.15, 1.0, 0.03, s * 0.33, 0.76, 0.14, 0.055, 0.045)])]);
+      return p.concat([E(o.torso, 0, 0.98, 0.04, 0.15, 0.22, 0.11, 0.05), E(o.torso, 0, 1.34, 0.05, 0.12, 0.14, 0.12), ...sockets(0.044, 1.35, 0.15, 0.024), ...glowEyes(0.044, 1.35, 0.165, 0.014, o.eye),
+        E(o.hair, 0, 1.39, 0.01, 0.135, 0.13, 0.13), ...pair((s) => [C(o.hair, s * 0.1, 1.4, 0, s * 0.15, 1.02, -0.02, 0.05, 0.025), C(o.torso, s * 0.15, 1.12, 0.03, s * 0.3, 0.82, 0.14, 0.045, 0.036)])]);
     }
-    return p.concat([E(c, 0, 0.87, 0.24, 0.15, 0.12, 0.18, 0.05), ...eyes(0.085, 0.93, 0.33, 0.045, o.eye),
-      C('#ef4444', 0, 0.82, 0.42, 0, 0.74, 0.56, 0.018), ...pair((s) => C('#ef4444', 0, 0.74, 0.56, s * 0.06, 0.73, 0.64, 0.014, 0.004))]);
+    return p.concat([E(c, 0, 0.88, 0.22, 0.12, 0.09, 0.17, 0.05), ...glowEyes(0.07, 0.92, 0.3, 0.02, o.eye),
+      C('#5c1c16', 0, 0.84, 0.38, 0, 0.78, 0.5, 0.012), ...pair((s) => C('#5c1c16', 0, 0.78, 0.5, s * 0.04, 0.77, 0.56, 0.01, 0.003))]);
   }
 
   function dragon(o) {
-    const c = o.body, belly = o.belly, wing = o.wing, horn = '#fef3c7*';
-    return [E(c, 0, 0.5, -0.1, 0.26, 0.28, 0.34), E(belly, 0, 0.45, 0.1, 0.17, 0.21, 0.18, 0.04),
-      ...pair((s) => [C(c, s * 0.18, 0.42, 0.06, s * 0.24, 0.07, 0.16, 0.11, 0.07, 0.05), E(c, s * 0.24, 0.05, 0.22, 0.09, 0.06, 0.12),
-        C(c, s * 0.19, 0.45, -0.26, s * 0.26, 0.07, -0.3, 0.13, 0.07, 0.05), E(c, s * 0.26, 0.05, -0.25, 0.09, 0.06, 0.13),
-        C(c, s * 0.14, 0.7, -0.18, s * 0.5, 1.28, -0.34, 0.05, 0.03), C(c, s * 0.5, 1.28, -0.34, s * 0.8, 1.14, -0.3, 0.03, 0.012),
-        E(wing, s * 0.34, 0.9, -0.3, 0.2, 0.26, 0.028), E(wing, s * 0.55, 0.98, -0.32, 0.18, 0.25, 0.025), E(wing, s * 0.71, 0.98, -0.3, 0.11, 0.19, 0.022)]),
-      C(c, 0, 0.66, 0.1, 0, 0.98, 0.24, 0.14, 0.1, 0.08), S(c, 0, 1.08, 0.28, 0.17, 0.05),
-      C(c, 0, 1.07, 0.34, 0, 1.0, 0.56, 0.11, 0.075, 0.04), C(belly, 0, 0.97, 0.34, 0, 0.93, 0.52, 0.06, 0.045, 0.03),
-      ...pair((s) => [S('#1f0a0a', s * 0.045, 1.03, 0.63, 0.022), C(horn, s * 0.1, 1.2, 0.22, s * 0.22, 1.46, 0.04, 0.052, 0.006)]),
-      ...glowEyes(0.1, 1.14, 0.41, 0.038, '#fde047'),
-      ...[0, 1, 2, 3].map((i) => G(wing, 0, 0.82 - i * 0.04, -0.1 - i * 0.12, 0.09)),
-      C(c, 0, 0.4, -0.4, 0.18, 0.16, -0.62, 0.11, 0.07, 0.05), C(c, 0.18, 0.16, -0.62, 0.5, 0.2, -0.42, 0.07, 0.03, 0.03), G(wing, 0.54, 0.24, -0.4, 0.1)];
+    const c = o.body, belly = o.belly, wing = o.wing, horn = BONE;
+    return [E(c, 0, 0.5, -0.1, 0.25, 0.27, 0.36), E(belly, 0, 0.44, 0.1, 0.16, 0.2, 0.18, 0.04),
+      ...pair((s) => [C(c, s * 0.18, 0.42, 0.06, s * 0.24, 0.07, 0.16, 0.1, 0.06, 0.05), E(c, s * 0.24, 0.05, 0.22, 0.08, 0.05, 0.12),
+        C(c, s * 0.19, 0.45, -0.26, s * 0.26, 0.07, -0.3, 0.12, 0.06, 0.05), E(c, s * 0.26, 0.05, -0.25, 0.08, 0.05, 0.13),
+        C(c, s * 0.14, 0.7, -0.18, s * 0.52, 1.32, -0.34, 0.045, 0.025), C(c, s * 0.52, 1.32, -0.34, s * 0.84, 1.12, -0.3, 0.025, 0.01),
+        E(wing, s * 0.34, 0.92, -0.3, 0.2, 0.27, 0.022), E(wing, s * 0.56, 1.0, -0.32, 0.18, 0.26, 0.02), E(wing, s * 0.73, 0.98, -0.3, 0.11, 0.2, 0.018)]),
+      C(c, 0, 0.66, 0.1, 0, 1.0, 0.26, 0.13, 0.085, 0.08), E(c, 0, 1.08, 0.3, 0.12, 0.11, 0.15, 0.05),
+      C(c, 0, 1.07, 0.36, 0, 0.99, 0.6, 0.09, 0.06, 0.04), C(belly, 0, 0.97, 0.36, 0, 0.94, 0.56, 0.05, 0.035, 0.03),
+      ...pair((s) => [S('#140808', s * 0.04, 1.02, 0.66, 0.018), C(horn, s * 0.08, 1.16, 0.24, s * 0.2, 1.4, 0.02, 0.04, 0.005)]),
+      ...sockets(0.08, 1.12, 0.4, 0.032), ...glowEyes(0.08, 1.12, 0.42, 0.02, o.eye || '#d08a20'),
+      ...[0, 1, 2, 3, 4].map((i) => C(horn, 0, 0.74 - i * 0.03, -0.04 - i * 0.12, 0, 0.86 - i * 0.03, -0.08 - i * 0.12, 0.03, 0.004)),
+      C(c, 0, 0.4, -0.4, 0.18, 0.16, -0.62, 0.1, 0.06, 0.05), C(c, 0.18, 0.16, -0.62, 0.5, 0.2, -0.42, 0.06, 0.02, 0.03)];
   }
 
   function insect(o) {
     const c = o.body, leg = o.leg || c;
-    const p = [S(c, 0, 0.34, -0.28, o.abdomen || 0.2), S(c, 0, 0.32, 0, 0.14, 0.03), S(c, 0, 0.42, 0.24, 0.17, 0.02)];
+    const p = [E(c, 0, 0.32, -0.3, (o.abdomen || 0.2) * 0.9, o.abdomen || 0.2, (o.abdomen || 0.2) * 1.2), S(c, 0, 0.3, 0, 0.12, 0.03), E(c, 0, 0.36, 0.22, 0.13, 0.11, 0.14, 0.02)];
     const count = o.legs || 3;
     p.push(...pair((s) => Array.from({length: count}, (_, i) => {
       const z = 0.14 - i * (0.34 / (count - 1));
       const kz = z * 2.2 + 0.05;
-      return [C(leg, s * 0.08, 0.3, z, s * 0.34, 0.5, kz, 0.036, 0.03), C(leg, s * 0.34, 0.5, kz, s * 0.48, 0.03, kz * 1.15, 0.03, 0.016)];
+      return [C(leg, s * 0.08, 0.3, z, s * 0.34, 0.48, kz, 0.03, 0.024), C(leg, s * 0.34, 0.48, kz, s * 0.48, 0.03, kz * 1.15, 0.024, 0.012)];
     }).flat()));
-    p.push(...(o.glow ? glowEyes(0.08, 0.48, 0.38, 0.055, o.glow) : eyes(0.08, 0.48, 0.37, 0.055, '#111111')));
-    if (o.antennae) p.push(...pair((s) => [C(leg, s * 0.06, 0.55, 0.3, s * 0.2, 0.82, 0.42, 0.018), S(o.tip || leg, s * 0.2, 0.82, 0.42, 0.035)]));
-    if (o.jaws) p.push(...pair((s) => C('#fefce8', s * 0.08, 0.36, 0.38, s * 0.03, 0.3, 0.52, 0.028, 0.006)));
-    if (o.mark) p.push(E(o.mark, 0, 0.52, -0.3, 0.07, 0.03, 0.1));
+    p.push(...glowEyes(0.07, 0.42, 0.32, 0.026, o.glow || '#7a2a1c'));
+    if (o.antennae) p.push(...pair((s) => [C(leg, s * 0.05, 0.44, 0.3, s * 0.2, 0.74, 0.44, 0.014), S(o.tip || leg, s * 0.2, 0.74, 0.44, 0.026)]));
+    if (o.jaws) p.push(...pair((s) => C(BONE, s * 0.07, 0.32, 0.32, s * 0.025, 0.27, 0.46, 0.024, 0.005)));
+    if (o.mark) p.push(E(o.mark, 0, 0.5, -0.3, 0.06, 0.025, 0.09));
     return p;
   }
 
   function bird(o) {
-    return [E(o.body, 0, 0.55, -0.04, 0.22, 0.24, 0.26), S(o.body, 0, 0.86, 0.14, 0.16, 0.08),
-      C(o.beak, 0, 0.86, 0.27, 0, 0.8, 0.46, 0.065, 0.008), ...eyes(0.07, 0.91, 0.25, 0.04, o.eye),
-      ...pair((s) => [E(o.wing, s * 0.23, 0.56, -0.08, 0.06, 0.18, 0.24), C('#f59e0b', s * 0.09, 0.36, 0, s * 0.11, 0.05, 0.04, 0.032),
-        C('#f59e0b', s * 0.11, 0.05, 0.04, s * 0.11, 0.03, 0.18, 0.026, 0.014)]),
-      ...[-0.1, 0, 0.1].map((dx) => C(o.tail, dx * 0.4, 0.52, -0.26, dx * 2, 0.9, -0.52, 0.06, 0.03)),
-      ...[0, 1, 2].map((i) => S(o.comb, 0, 1.03 - i * 0.015, 0.2 - i * 0.08, 0.055, 0.02))];
+    return [E(o.body, 0, 0.52, -0.04, 0.2, 0.22, 0.27), E(o.body, 0, 0.84, 0.14, 0.11, 0.13, 0.13, 0.08),
+      C(o.beak, 0, 0.84, 0.24, 0, 0.78, 0.42, 0.05, 0.006), ...glowEyes(0.06, 0.88, 0.22, 0.02, o.eye),
+      ...pair((s) => [E(o.wing, s * 0.21, 0.54, -0.08, 0.05, 0.17, 0.25), C(o.leg, s * 0.08, 0.34, 0, s * 0.1, 0.05, 0.04, 0.026),
+        C(o.leg, s * 0.1, 0.05, 0.04, s * 0.1, 0.03, 0.18, 0.02, 0.01)]),
+      ...[-0.1, 0, 0.1].map((dx) => C(o.tail, dx * 0.4, 0.5, -0.26, dx * 2, 0.86, -0.56, 0.05, 0.02)),
+      ...[0, 1, 2].map((i) => S(o.comb, 0, 0.98 - i * 0.015, 0.18 - i * 0.07, 0.04, 0.02))];
   }
 
   function beastTorso(o) {
-    const horse = quadruped({fur: o.fur, belly: o.fur, ears: 'none', tail: 'long', by: 0.46, neck: 0.05, head: 0.05, snout: 0}).filter((part) => part.p[2] < 0.3);
-    return horse.concat([E(o.skin, 0, 0.82, 0.2, 0.16, 0.2, 0.12, 0.05), S(o.skin, 0, 1.14, 0.22, 0.17), E(o.hair, 0, 1.22, 0.18, 0.19, 0.14, 0.18),
-      ...eyes(0.065, 1.14, 0.36, 0.038), ...pair((s) => C(o.skin, s * 0.14, 0.92, 0.2, s * 0.3, 0.68, 0.3, 0.05, 0.04)), ...weapon('bow', 0.32, 0.7)]);
+    const horse = quadruped({fur: o.fur, belly: o.fur, ears: 'none', tail: 'long', by: 0.48, neck: 0.05, head: 0.05, snout: 0}).filter((part) => part.p[2] < 0.3 && part.t !== 0 || part.p[1] < 0.6);
+    return horse.concat([E(o.skin, 0, 0.88, 0.22, 0.15, 0.24, 0.11, 0.05), E(o.skin, 0, 1.06, 0.22, 0.2, 0.07, 0.11, 0.04), C(o.skin, 0, 1.1, 0.22, 0, 1.18, 0.23, 0.05),
+      E(o.skin, 0, 1.26, 0.24, 0.12, 0.15, 0.13), E(o.hair, 0, 1.31, 0.21, 0.135, 0.12, 0.13), ...sockets(0.045, 1.27, 0.35, 0.024),
+      C(o.hair, 0, 1.18, 0.3, 0, 1.12, 0.33, 0.06, 0.05, 0.02),
+      ...pair((s) => C(o.skin, s * 0.18, 1.04, 0.2, s * 0.3, 0.74, 0.3, 0.05, 0.04)), ...weapon('bow', 0.3, 0.76)]);
+  }
+
+  // Formless things: lumps that melt into each other, no face.
+  function ooze(c, lumps, sheen) {
+    return lumps.map((q, i) => S(i % 3 === 2 && sheen ? sheen : c, q[0], q[1], q[2], q[3], i ? 0.09 : 0));
   }
 
   // One entry per monster class: size on the board, accent colour and parts.
-  const skinPink = '#e8b48c';
+  const skin = '#a58a72', pale = '#9c9488';
   const CLASSES = {
-    a: ['昆虫', 1.0, '#b45309', () => insect({body: '#7c2d12*', leg: '#451a03', antennae: true, jaws: true})],
-    b: ['ブロブ', 1.0, '#22c55e', () => [S('#4ade80*', 0, 0.3, 0, 0.32), S('#4ade80*', -0.22, 0.17, 0.08, 0.18, 0.14), S('#4ade80*', 0.24, 0.15, 0.02, 0.17, 0.14), S('#4ade80*', 0.05, 0.56, -0.02, 0.19, 0.16), ...eyes(0.1, 0.44, 0.27, 0.07)], 0.88],
-    c: ['コカトリス', 1.05, '#eab308', () => bird({body: '#ca8a04', wing: '#4d7c0f', beak: '#f97316*', tail: '#166534', comb: '#dc2626', eye: '#b91c1c'})],
-    d: ['犬', 1.05, '#f59e0b', () => quadruped({fur: '#b7793f', belly: '#f1d7ad', ears: 'floppy', earColor: '#7c4a21', tail: 'bushy', snout: 0.15})],
-    e: ['目玉', 1.0, '#38bdf8', () => [S('#f1f5f9*', 0, 0.66, 0, 0.34), S('#0ea5e9*', 0, 0.66, 0.24, 0.16), S('#050505*', 0, 0.66, 0.36, 0.075), ...[[-0.3, 0.98], [0, 1.1], [0.3, 0.98]].map((q) => C('#64748b', q[0] * 0.6, 0.9, -0.08, q[0], q[1], -0.1, 0.035, 0.02)), ...[[-0.3, 1.0], [0, 1.13], [0.3, 1.0]].map((q) => S('#fbbf24!', q[0], q[1], -0.1, 0.05))]],
-    f: ['猫', 1.0, '#fb923c', () => quadruped({fur: '#ea8a2f', belly: '#fdf0dc', ears: 'point', tail: 'long', snout: 0.03, muzzleSize: 0.9, head: 0.21, noseColor: '#f472b6', iris: '#166534'})],
-    g: ['グレムリン', 0.92, '#a3e635', () => humanoid({skin: '#65a30d', ears: 'big', fangs: true, glow: '#fde047', longArms: true, nobelt: true, boots: '#3f6212'})],
-    h: ['ドワーフ類', 0.92, '#f97316', () => humanoid({skin: skinPink, shirt: '#92400e', pants: '#57534e', beard: '#c2410c', hat: 'helm', hatColor: '#9ca3af', bulk: 1.2, weapon: 'pick', nose: 0.06})],
-    i: ['インプ', 0.85, '#f43f5e', () => humanoid({skin: '#dc2626', horns: '#451a03', wings: '#7f1d1d', tail: '#991b1b', glow: '#fde047', fangs: true, nobelt: true, boots: '#991b1b'})],
-    j: ['ゼリー', 0.95, '#c084fc', () => [E('#a855f7*', 0, 0.22, 0, 0.42, 0.24, 0.36), E('#c084fc*', 0, 0.42, 0, 0.26, 0.22, 0.24, 0.14), ...eyes(0.09, 0.46, 0.23, 0.06), S('#f3e8ff*', -0.17, 0.3, 0.3, 0.035)], 0.85],
-    k: ['コボルド', 0.92, '#d97706', () => humanoid({skin: '#a16207', shirt: '#57534e', pants: '#44403c', ears: 'dog', snout: true, snoutColor: '#ca8a04', horns: '#e7e5e4', tail: '#a16207', weapon: 'spear'})],
-    l: ['レプラコーン', 0.92, '#4ade80', () => humanoid({skin: skinPink, shirt: '#15803d', pants: '#166534', beard: '#ea580c', hat: 'tall', hatColor: '#15803d', ears: 'point', nose: 0.055})],
-    m: ['ミミック', 1.0, '#a16207', () => [B('#8b5a2b', 0, 0.24, 0, 0.36, 0.22, 0.24, 0.04), B('#a16207', 0, 0.72, -0.14, 0.37, 0.09, 0.22, 0.07), B('#2a0f0f', 0, 0.48, 0.02, 0.31, 0.05, 0.2), B('#fbbf24*', 0, 0.3, 0.25, 0.06, 0.08, 0.02), ...[-0.24, -0.08, 0.08, 0.24].flatMap((x) => [C('#fefce8*', x, 0.45, 0.23, x, 0.59, 0.24, 0.04, 0.004), C('#fefce8*', x, 0.66, 0.09, x, 0.53, 0.12, 0.035, 0.004)]), E('#ef4444*', 0.02, 0.45, 0.24, 0.1, 0.035, 0.18), ...eyes(0.15, 0.78, 0.08, 0.07)]],
-    n: ['ニンフ', 1.0, '#f9a8d4', () => humanoid({skin: '#f7d3b4', robe: '#34d399', shirt: '#6ee7b7', trim: '#fef08a', hair: '#facc15', longHair: true, iris: '#1d4ed8', bulk: 0.85})],
-    o: ['オーク', 1.0, '#84cc16', () => humanoid({skin: '#6b8f3a', shirt: '#57534e', pants: '#3f3f46', ears: 'point', tusks: true, hair: '#1c1917', iris: '#b91c1c', bulk: 1.1, weapon: 'axe'})],
-    p: ['ピアサー', 1.0, '#a8a29e', () => [C('#8a827a', 0, 0.06, 0, 0, 0.92, 0, 0.28, 0.008), ...[[-0.24, 0.1], [0.24, -0.06], [0.1, 0.24]].map((q) => C('#78716c', q[0], 0.02, q[1], q[0] * 0.9, 0.34, q[1], 0.11, 0.008, 0.05)), ...glowEyes(0.075, 0.34, 0.2, 0.04, '#f87171')]],
-    q: ['四足獣', 1.2, '#94a3b8', () => quadruped({fur: '#78716c', belly: '#a8a29e', ears: 'round', tail: 'long', bulk: 1.35, snout: 0.16, muzzleSize: 1.35, tusks: true, neck: 0.16})],
-    r: ['ネズミ', 0.82, '#a8a29e', () => quadruped({fur: '#9a9089', belly: '#e7ddd3', ears: 'round', tail: 'thin', snout: 0.17, muzzleSize: 0.8, by: 0.3, neck: 0.14, head: 0.17, noseColor: '#f472b6', paw: '#f9a8a8'})],
-    s: ['クモ', 1.05, '#ef4444', () => insect({body: '#27272a*', leg: '#3f3f46', legs: 4, abdomen: 0.25, glow: '#ef4444', jaws: true, mark: '#dc2626'})],
-    t: ['トラッパー', 1.0, '#a78bfa', () => [E('#6d5b7b', 0, 0.12, 0, 0.46, 0.11, 0.4), E('#7c6a8a', 0, 0.22, -0.02, 0.27, 0.19, 0.23, 0.12), ...[0, 1, 2, 3, 4, 5].map((i) => S('#6d5b7b', 0.42 * Math.cos(i * 1.05), 0.07, 0.36 * Math.sin(i * 1.05), 0.1, 0.08)), ...glowEyes(0.1, 0.34, 0.19, 0.05, '#fde047')]],
-    u: ['馬', 1.15, '#f8fafc', () => quadruped({fur: '#e7e5e4', belly: '#f5f5f4', ears: 'point', tail: 'bushy', mane: '#c084fc', horn: '#fde68a', by: 0.58, neck: 0.46, snout: 0.17, paw: '#57534e', head: 0.16})],
-    v: ['渦', 1.05, '#67e8f9', () => [T('#a5f3fc*', 0.03, 0.14, 0, 0.1, 0.05), T('#67e8f9*', -0.03, 0.34, 0, 0.18, 0.055), T('#a5f3fc*', 0.04, 0.56, 0, 0.26, 0.06), T('#67e8f9*', -0.02, 0.8, 0, 0.35, 0.065), ...glowEyes(0.1, 0.62, 0.22, 0.05, '#ffffff')], 0.82],
-    w: ['ワーム', 1.05, '#fb7185', () => [...[[-0.34, 0.14, -0.3, 0.13], [-0.2, 0.16, -0.14, 0.15], [-0.02, 0.2, -0.06, 0.17], [0.1, 0.36, 0, 0.18], [0.08, 0.58, 0.08, 0.19], [0.02, 0.76, 0.18, 0.2]].map((q) => S('#d97786', q[0], q[1], q[2], q[3], 0.05)), S('#450a0a', 0.02, 0.76, 0.32, 0.12), ...[0, 1, 2, 3, 4, 5].map((i) => G('#fefce8*', 0.02 + 0.11 * Math.cos(i * 1.05), 0.76 + 0.11 * Math.sin(i * 1.05), 0.39, 0.05))]],
-    x: ['虫', 0.9, '#22d3ee', () => insect({body: '#155e75*', leg: '#67e8f9!', antennae: true, tip: '#fde047!', glow: '#fde047', abdomen: 0.19, mark: '#22d3ee!'})],
-    y: ['光', 1.0, '#fde047', () => [S('#fde047!', 0, 0.72, 0, 0.2), ...[[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map((q) => C('#fef9c3!', q[0] * 0.26, 0.72 + q[1] * 0.26, 0, q[0] * 0.44, 0.72 + q[1] * 0.44, 0, 0.035, 0.004)), ...eyes(0.07, 0.74, 0.18, 0.045)]],
-    z: ['ズルーティ', 1.1, '#d6d3d1', () => humanoid({skin: '#a8896c', shirt: '#8b6f55', pants: '#8b6f55', boots: '#6f573f', bulk: 1.35, longArms: true, wild: '#6f573f', ears: 'point', fangs: true, nobelt: true, iris: '#b91c1c'})],
-    A: ['天使', 1.2, '#fef08a', () => humanoid({skin: '#f7d3b4', robe: '#f8fafc', shirt: '#f8fafc', trim: '#fbbf24', hair: '#fde047', longHair: true, halo: true, wings: '#f8fafc', wingBone: '#e2e8f0', weapon: 'sword'})],
-    B: ['コウモリ', 1.0, '#a78bfa', () => [E('#4c3a66', 0, 0.68, 0, 0.18, 0.2, 0.16), S('#4c3a66', 0, 0.93, 0.05, 0.15, 0.05), ...pair((s) => [C('#4c3a66', s * 0.09, 1.02, 0.02, s * 0.18, 1.26, 0, 0.065, 0.006), C('#4c3a66', s * 0.14, 0.76, -0.04, s * 0.48, 1.02, -0.08, 0.04, 0.025), C('#4c3a66', s * 0.48, 1.02, -0.08, s * 0.76, 0.82, -0.08, 0.025, 0.008), E('#6d548f', s * 0.33, 0.76, -0.08, 0.17, 0.17, 0.022), E('#6d548f', s * 0.55, 0.8, -0.09, 0.15, 0.15, 0.02), E('#6d548f', s * 0.69, 0.76, -0.09, 0.08, 0.1, 0.018)]), ...glowEyes(0.06, 0.96, 0.18, 0.033, '#f87171'), ...pair((s) => C('#fefce8', s * 0.035, 0.88, 0.18, s * 0.035, 0.8, 0.19, 0.018, 0.003))]],
-    C: ['ケンタウロス', 1.2, '#f59e0b', () => beastTorso({fur: '#92501f', skin: skinPink, hair: '#451a03'})],
-    D: ['ドラゴン', 1.45, '#ef4444', () => dragon({body: '#b91c1c*', belly: '#fbbf24', wing: '#f87171'})],
-    E: ['エレメンタル', 1.15, '#fb923c', () => [E('#ea580c!', 0, 0.42, 0, 0.26, 0.34, 0.22), C('#f97316!', 0, 0.55, 0, 0.06, 1.2, 0, 0.2, 0.008, 0.08), ...pair((s) => [C('#f97316!', s * 0.14, 0.5, 0, s * 0.42, 0.92, 0, 0.11, 0.008, 0.08), C('#fbbf24!', s * 0.08, 0.3, 0.12, s * 0.22, 0.72, 0.14, 0.09, 0.006)]), S('#fde047!', 0, 0.42, 0.14, 0.15), ...pair((s) => S('#450a0a', s * 0.085, 0.6, 0.23, 0.042))]],
-    F: ['キノコ', 1.0, '#4ade80', () => [C('#e7ddc7', 0, 0.06, 0, 0, 0.55, 0, 0.17, 0.12), E('#dc2626*', 0, 0.66, 0, 0.42, 0.24, 0.4), ...[[-0.2, 0.82, 0.16], [0.14, 0.88, 0.08], [0.02, 0.76, 0.34], [0.3, 0.73, 0.18], [-0.34, 0.7, 0.1]].map((q) => S('#fef9c3', q[0], q[1], q[2], 0.062)), ...eyes(0.07, 0.36, 0.14, 0.045), C('#e7ddc7', 0.24, 0.04, 0.16, 0.25, 0.2, 0.16, 0.06, 0.05), E('#f97316*', 0.25, 0.23, 0.16, 0.13, 0.08, 0.13)]],
-    G: ['ノーム', 0.86, '#f87171', () => humanoid({skin: skinPink, shirt: '#2563eb', pants: '#57534e', beard: '#e5e7eb', hat: 'cone', hatColor: '#dc2626', bulk: 1.05, nose: 0.07, noseColor: '#f08a7a'})],
-    H: ['巨人', 1.4, '#fbbf24', () => humanoid({skin: '#d39a6a', shirt: '#7c6a55', pants: '#57534e', beard: '#57351c', hair: '#57351c', bulk: 1.35, weapon: 'club', head: 0.21})],
-    J: ['ジャバウォック', 1.45, '#a855f7', () => dragon({body: '#7e22ce*', belly: '#86efac', wing: '#c084fc'})],
-    K: ['警官', 1.0, '#60a5fa', () => humanoid({skin: skinPink, shirt: '#1e40af', pants: '#1e3a8a', boots: '#111827', hat: 'cap', hatColor: '#1e3a8a', beard: '#57351c', weapon: 'baton'})],
-    L: ['リッチ', 1.15, '#c084fc', () => humanoid({skin: '#e7e0c9', robe: '#4c1d95', shirt: '#5b21b6', trim: '#fbbf24', skull: true, glow: '#4ade80', hat: 'crown', weapon: 'staff', gloves: '#e7e0c9'})],
-    M: ['ミイラ', 1.05, '#e7e5e4', () => [...humanoid({skin: '#d6ccb0', shirt: '#cdc1a2', pants: '#c4b896', boots: '#b5a886', reach: true, glow: '#fde047', hat: 'bandage', nobelt: true}), ...[0.52, 0.66, 0.78].map((y) => T('#8f846a', 0, y, 0, 0.2, 0.022))]],
-    N: ['ナーガ', 1.2, '#2dd4bf', () => serpent({body: '#0f766e*', under: '#fde68a', torso: '#f7d3b4', hair: '#1c1917', eye: '#b45309'})],
-    O: ['オーガ', 1.3, '#a3a380', () => humanoid({skin: '#a8a068', shirt: '#6b4f33', pants: '#57431f', belly: '#b3ab74', bulk: 1.4, tusks: true, weapon: 'club', head: 0.2, iris: '#7f1d1d', nose: 0.065})],
-    P: ['プリン', 1.1, '#a16207', () => [E('#713f12*', 0, 0.2, 0, 0.46, 0.24, 0.4), S('#854d0e*', -0.14, 0.38, 0, 0.22, 0.14), S('#854d0e*', 0.18, 0.34, 0.06, 0.19, 0.14), S('#a16207*', 0.03, 0.52, -0.04, 0.17, 0.14), S('#a16207*', 0.36, 0.14, 0.18, 0.1, 0.1), ...glowEyes(0.11, 0.42, 0.26, 0.05, '#fef08a')]],
-    Q: ['量子力学者', 1.05, '#e2e8f0', () => humanoid({skin: skinPink, shirt: '#f1f5f9', pants: '#334155', sleeve: '#f1f5f9', wild: '#d4d4d8', glasses: true, beard: '#d4d4d8', trim: '#94a3b8'})],
-    R: ['サビの怪物', 1.1, '#d97706', () => quadruped({fur: '#b45309*', belly: '#d97706', ears: 'none', tail: 'thin', fin: '#92400e', antennae: '#fbbf24*', bulk: 1.15, snout: 0.08, neck: 0.14})],
-    S: ['ヘビ', 1.05, '#4ade80', () => serpent({body: '#3f7d20*', under: '#d9f99d', eye: '#b91c1c'})],
-    T: ['トロル', 1.3, '#22c55e', () => humanoid({skin: '#3f8f5b', shirt: '#365f46', pants: '#3f3f2e', longArms: true, ears: 'point', fangs: true, wild: '#1c3d28', iris: '#b91c1c', nose: 0.09, bulk: 1.1, nobelt: true})],
-    U: ['アンバーハルク', 1.3, '#d97706', () => [...humanoid({skin: '#8a5a2b*', shirt: '#6b4423*', pants: '#57351c*', boots: '#3b2412', bulk: 1.4, longArms: true, glow: '#fbbf24', nobelt: true, head: 0.22}), ...pair((s) => [C('#fde68a*', s * 0.12, 0.92, 0.2, s * 0.2, 0.8, 0.38, 0.045, 0.02), C('#fde68a*', s * 0.2, 0.8, 0.38, s * 0.05, 0.76, 0.46, 0.02, 0.006)])]],
-    V: ['吸血鬼', 1.1, '#dc2626', () => humanoid({skin: '#e5e0ea', shirt: '#27272a', pants: '#18181b', cape: '#991b1b', hair: '#18181b', glow: '#ef4444', fangs: true, ears: 'point'})],
-    W: ['レイス', 1.1, '#94a3b8', () => [C('#334155', 0, 0.16, -0.1, 0, 0.74, 0, 0.1, 0.24), C('#334155', 0, 0.16, -0.1, -0.2, 0.02, -0.26, 0.09, 0.008, 0.06), E('#334155', 0, 1.0, -0.04, 0.27, 0.28, 0.25, 0.08), E('#05070b', 0, 0.98, 0.11, 0.18, 0.2, 0.14), ...glowEyes(0.075, 1.01, 0.25, 0.042, '#7dd3fc'), ...pair((s) => [C('#334155', s * 0.18, 0.7, 0, s * 0.38, 0.54, 0.24, 0.1, 0.055), S('#cbd5e1', s * 0.4, 0.52, 0.28, 0.05)])], 0.85],
-    X: ['ゾーン', 1.15, '#a1a1aa', () => [C('#78716c', 0, 0.2, 0, 0, 0.72, 0, 0.3, 0.2), ...[-0.55, 0, 0.55].flatMap((a) => [S('#f8fafc*', Math.sin(a) * 0.22, 0.74, Math.cos(a) * 0.22, 0.065), S('#111111', Math.sin(a) * 0.27, 0.74, Math.cos(a) * 0.27, 0.036)]), ...pair((s) => [C('#a8a29e', s * 0.24, 0.55, 0, s * 0.52, 0.3, 0.12, 0.08, 0.04), C('#a8a29e', s * 0.18, 0.2, 0, s * 0.3, 0.03, 0.12, 0.09, 0.05)]), B('#1c1917', 0, 0.98, 0.02, 0.12, 0.03, 0.1, 0.02), ...pair((s) => C('#e7e5e4*', s * 0.1, 0.96, 0.08, s * 0.05, 1.1, 0.08, 0.035, 0.004))]],
-    Y: ['イエティ', 1.3, '#e2e8f0', () => humanoid({skin: '#94a3b8', shirt: '#f1f5f9', pants: '#f1f5f9', sleeve: '#f1f5f9', boots: '#cbd5e1', bulk: 1.35, longArms: true, wild: '#f1f5f9', hair: '#f1f5f9', fangs: true, nobelt: true})],
-    Z: ['ゾンビ', 1.0, '#86efac', () => humanoid({skin: '#7c9a6a', shirt: '#57606f', pants: '#4b3f36', reach: true, hair: '#3f3f2e', glow: '#fef08a', belly: '#7c9a6a'})],
-    '&': ['大悪魔', 1.45, '#ef4444', () => humanoid({skin: '#991b1b', shirt: '#7f1d1d', pants: '#450a0a', horns: '#1c1917', wings: '#3b0a0a', tail: '#7f1d1d', glow: '#fde047', fangs: true, bulk: 1.25, weapon: 'trident'})],
-    "'": ['ゴーレム', 1.25, '#a8a29e', () => [B('#8a827a', 0, 0.62, 0, 0.25, 0.22, 0.17, 0.05), B('#9a928a', 0, 1.02, 0.03, 0.17, 0.14, 0.15, 0.04), ...pair((s) => [B('#78716c', s * 0.14, 0.2, 0, 0.1, 0.19, 0.11, 0.03), B('#8a827a', s * 0.39, 0.6, 0.02, 0.09, 0.2, 0.1, 0.04), B('#9a928a', s * 0.42, 0.34, 0.06, 0.11, 0.1, 0.11, 0.04), S('#fbbf24!', s * 0.07, 1.04, 0.19, 0.038)]), B('#67e8f9!', 0, 0.66, 0.18, 0.05, 0.07, 0.008, 0.008)]],
-    ':': ['トカゲ', 1.05, '#4ade80', () => [E('#4d9a2a*', 0, 0.22, -0.05, 0.17, 0.14, 0.34), E('#4d9a2a*', 0, 0.3, 0.38, 0.14, 0.11, 0.18, 0.08), E('#d9f99d', 0, 0.15, 0, 0.12, 0.08, 0.28, 0.04), ...eyes(0.09, 0.39, 0.45, 0.045, '#b45309'), ...pair((s) => [-1, 1].flatMap((z) => [C('#4d9a2a', s * 0.12, 0.2, z * 0.2 - 0.05, s * 0.38, 0.16, z * 0.24, 0.058, 0.045), E('#3f7d20', s * 0.42, 0.04, z * 0.27 + 0.04, 0.07, 0.04, 0.09)])), C('#4d9a2a*', 0, 0.22, -0.34, 0.2, 0.14, -0.6, 0.09, 0.05, 0.05), C('#4d9a2a*', 0.2, 0.14, -0.6, 0.52, 0.08, -0.42, 0.05, 0.008, 0.02), ...[0, 1, 2, 3].map((i) => G('#166534', 0, 0.38, 0.16 - i * 0.14, 0.07))]],
-    ';': ['海の怪物', 1.15, '#38bdf8', () => [T('#7dd3fc*', 0, 0.04, 0, 0.36, 0.045), T('#bae6fd*', 0, 0.03, 0, 0.48, 0.022), C('#0e7490*', -0.16, 0.0, -0.12, -0.08, 0.5, -0.1, 0.17, 0.13, 0.05), C('#0e7490*', -0.08, 0.5, -0.1, 0.04, 0.86, 0.1, 0.13, 0.12, 0.05), E('#0e7490*', 0.05, 0.9, 0.2, 0.17, 0.14, 0.22, 0.05), ...eyes(0.1, 0.97, 0.3, 0.05, '#b91c1c'), ...[0, 1, 2].map((i) => G('#f97316', -0.06 - i * 0.04, 1.02 - i * 0.26, 0 - i * 0.1, 0.1)), ...pair((s) => C('#f97316', s * 0.12, 0.92, 0.14, s * 0.34, 1.02, 0.02, 0.05, 0.006)), E('#0e7490*', 0.3, 0.1, -0.22, 0.1, 0.16, 0.05)]],
-    '@': ['人間・エルフ', 1.0, '#93c5fd', () => humanoid({skin: skinPink, shirt: '#0f766e', pants: '#44403c', hair: '#7c4a21', ears: 'point'})],
-    I: ['見えない何か', 1.0, '#94a3b8', () => [S('#94a3b8', 0, 0.62, 0, 0.26), ...pair((s) => S('#e2e8f0!', s * 0.08, 0.68, 0.23, 0.035))], 0.4],
+    a: ['昆虫', 1.0, '#8a5a3a', () => insect({body: '#3a2418*', leg: '#24160e', antennae: true, jaws: true, glow: '#8a2a18'})],
+    b: ['ブロブ', 1.0, '#8a9a4a', () => [...ooze('#6d7434', [[0, 0.22, 0, 0.27], [-0.2, 0.14, 0.1, 0.16], [0.22, 0.13, 0.02, 0.15], [0.05, 0.42, -0.03, 0.15], [0.14, 0.3, 0.16, 0.1]], '#8a8a40'),
+      ...[[-0.1, 0.36, 0.17], [0.12, 0.24, 0.24], [0.02, 0.5, 0.08]].map((q) => S('#3e4418', q[0], q[1], q[2], 0.035))], 0.9],
+    c: ['コカトリス', 1.05, '#9a8a4a', () => [...bird({body: '#6a6236', wing: '#3e4228', beak: '#7a6a3a', tail: '#2e3420', comb: '#5c1c16', eye: '#c04a20', leg: '#6a5a3a'}),
+      C('#4a4a2a', 0, 0.42, -0.26, 0.2, 0.2, -0.5, 0.05, 0.02)]],
+    d: ['犬', 1.05, '#9a7a5a', () => quadruped({fur: '#5e4c3a', belly: '#7a6a56', ears: 'point', tail: 'bushy', snout: 0.2, head: 0.14, muzzleSize: 0.9, glow: '#b09030'})],
+    e: ['目玉', 1.0, '#7a9aa8', () => [S('#a89e88', 0, 0.62, 0, 0.3), S('#40525a', 0, 0.62, 0.22, 0.13), S('#080606', 0, 0.62, 0.3, 0.07),
+      ...[[0.6, 0.2], [2.2, -0.3], [3.6, 0.5], [5.0, -0.1]].map((q) => C('#6a2a22', 0.3 * Math.cos(q[0]) * 0.5, 0.62 + 0.3 * Math.sin(q[0]) * 0.5, 0.24, 0.29 * Math.cos(q[0] + q[1]), 0.62 + 0.29 * Math.sin(q[0] + q[1]), 0.06, 0.012)),
+      C('#4a2e26', 0, 0.36, -0.1, 0.04, 0.02, -0.2, 0.06, 0.012, 0.04)]],
+    f: ['猫', 1.0, '#9a7a4a', () => quadruped({fur: '#5c4a36', belly: '#7a6650', ears: 'point', tail: 'long', snout: 0.05, muzzleSize: 0.85, head: 0.16, glow: '#9ab040'})],
+    g: ['グレムリン', 0.92, '#7a8a5a', () => humanoid({skin: '#4a5038', ears: 'big', fangs: true, glow: '#c0a030', longArms: true, nobelt: true, stoop: true, boots: '#2e3220', wings: '#34382a', head: 0.15, horns: '#2a2418'})],
+    h: ['ドワーフ類', 0.9, '#9a7a5a', () => humanoid({skin, shirt: '#4a3626', pants: '#3a342e', beard: '#4a2e1c', hat: 'helm', hatColor: '#55524c', bulk: 1.25, weapon: 'pick', nose: 0.036})],
+    i: ['インプ', 0.85, '#9a4a3a', () => humanoid({skin: '#5c2018', horns: '#1e1410', wings: '#341410', tail: '#4a1a14', glow: '#d09030', fangs: true, nobelt: true, boots: '#3a1410', stoop: true})],
+    j: ['ゼリー', 0.95, '#5a6a9a', () => [B('#34405c', 0, 0.24, 0, 0.36, 0.24, 0.32, 0.16), B('#2a3450', 0, 0.2, 0, 0.26, 0.15, 0.22, 0.1),
+      ...[[-0.14, 0.42, 0.18], [0.16, 0.36, 0.26], [0.04, 0.47, -0.08]].map((q) => S('#4a5878', q[0], q[1], q[2], 0.05)), S('#1a1e2a', 0.02, 0.22, 0.12, 0.09)], 0.85],
+    k: ['コボルド', 0.9, '#8a6a3a', () => humanoid({skin: '#5a4428', shirt: '#3a3026', pants: '#2e2820', ears: 'dog', snout: true, snoutColor: '#5a4428', horns: '#8a7a60', tail: '#5a4428', weapon: 'spear', glow: '#b03a20', stoop: true})],
+    l: ['レプラコーン', 0.86, '#5a8a4a', () => humanoid({skin, shirt: '#2a3e24', pants: '#263222', beard: '#6a3a1e', hat: 'tall', hatColor: '#24301e', ears: 'point', nose: 0.034, bulk: 0.95})],
+    m: ['ミミック', 1.0, '#8a6a3a', () => [B(WOOD, 0, 0.24, 0, 0.36, 0.22, 0.24, 0.03), B('#5a3e26', 0, 0.72, -0.14, 0.37, 0.09, 0.22, 0.05), B('#140808', 0, 0.48, 0.02, 0.31, 0.05, 0.2),
+      ...pair((s) => B(IRON, s * 0.24, 0.3, 0, 0.03, 0.23, 0.25, 0.01)), B(IRON, 0, 0.3, 0.25, 0.05, 0.07, 0.02),
+      ...[-0.24, -0.08, 0.08, 0.24].flatMap((x) => [C(BONE, x, 0.45, 0.23, x, 0.59, 0.24, 0.034, 0.004), C(BONE, x, 0.66, 0.09, x, 0.53, 0.12, 0.03, 0.004)]),
+      E('#5c1c16', 0.02, 0.45, 0.24, 0.09, 0.03, 0.18), ...glowEyes(0.14, 0.78, 0.1, 0.03, '#c05020')]],
+    n: ['ニンフ', 1.0, '#7a9a8a', () => humanoid({skin: '#b29a84', robe: '#3e4c42', shirt: '#46564a', trim: '#6a6040', hair: '#4a2618', longHair: true, bulk: 0.85})],
+    o: ['オーク', 1.0, '#7a8a4a', () => humanoid({skin: '#4a5430', shirt: '#3a3430', pants: '#2c2a26', ears: 'point', tusks: true, hair: '#141210', glow: '#b03a20', bulk: 1.1, weapon: 'axe', stoop: true, shield: '#3a2a1e'})],
+    p: ['ピアサー', 1.0, '#8a8478', () => [C('#4e4a44', 0, 0.06, 0, 0, 0.92, 0, 0.27, 0.008), ...[[-0.24, 0.1], [0.24, -0.06], [0.1, 0.24]].map((q) => C('#44403a', q[0], 0.02, q[1], q[0] * 0.9, 0.34, q[1], 0.1, 0.008, 0.05)), ...glowEyes(0.07, 0.34, 0.2, 0.024, '#b04030')]],
+    q: ['四足獣', 1.2, '#8a7a6a', () => quadruped({fur: '#3e3228', belly: '#54463a', ears: 'round', tail: 'long', bulk: 1.35, snout: 0.16, muzzleSize: 1.3, tusks: true, neck: 0.14, head: 0.17, spine: '#2a221c'})],
+    r: ['ネズミ', 0.82, '#8a7a6a', () => quadruped({fur: '#4a4038', belly: '#625648', ears: 'round', tail: 'thin', snout: 0.19, muzzleSize: 0.75, by: 0.28, neck: 0.12, head: 0.14, glow: '#b03020'})],
+    s: ['クモ', 1.05, '#9a4a3a', () => insect({body: '#1c1816*', leg: '#2a2420', legs: 4, abdomen: 0.25, glow: '#c03020', jaws: true, mark: '#5c1c16'})],
+    t: ['トラッパー', 1.0, '#7a6a8a', () => [E('#3a323a', 0, 0.12, 0, 0.46, 0.11, 0.4), E('#423a42', 0, 0.22, -0.02, 0.27, 0.19, 0.23, 0.12), ...[0, 1, 2, 3, 4, 5].map((i) => S('#3a323a', 0.42 * Math.cos(i * 1.05), 0.07, 0.36 * Math.sin(i * 1.05), 0.1, 0.08)), ...glowEyes(0.1, 0.34, 0.19, 0.026, '#c0a030')]],
+    u: ['馬', 1.15, '#a8a090', () => quadruped({fur: '#4a4036', belly: '#5a4e42', ears: 'point', tail: 'bushy', mane: '#1a1612', horn: BONE, by: 0.6, neck: 0.42, snout: 0.2, head: 0.13, muzzleSize: 1.05})],
+    v: ['渦', 1.05, '#8a9aa0', () => [T('#6a6a62', 0.03, 0.14, 0, 0.1, 0.045), T('#5a5c58', -0.03, 0.34, 0, 0.18, 0.05), T('#6e6c64', 0.04, 0.56, 0, 0.26, 0.055), T('#5a5c58', -0.02, 0.8, 0, 0.35, 0.06),
+      C('#4e4e4a', 0, 0.06, 0, 0.02, 0.84, 0, 0.04, 0.16, 0.06)], 0.8],
+    w: ['ワーム', 1.05, '#9a7a6a', () => [...[[-0.34, 0.12, -0.3, 0.12], [-0.2, 0.14, -0.14, 0.14], [-0.02, 0.18, -0.06, 0.16], [0.1, 0.34, 0, 0.17], [0.08, 0.56, 0.08, 0.18], [0.02, 0.74, 0.18, 0.19]].map((q) => S('#6e5450', q[0], q[1], q[2], q[3], 0.05)),
+      ...[0.2, 0.42, 0.62].map((y, i) => T('#4e3a36', 0.06 - i * 0.02, y, 0.04 * i, 0.16, 0.014)),
+      S('#1a0a08', 0.02, 0.74, 0.32, 0.11), ...[0, 1, 2, 3, 4, 5].map((i) => G(BONE, 0.02 + 0.1 * Math.cos(i * 1.05), 0.74 + 0.1 * Math.sin(i * 1.05), 0.37, 0.04))]],
+    x: ['虫', 0.9, '#5a8a9a', () => insect({body: '#2a3640*', leg: '#3e5a66', antennae: true, tip: '#6aa0b0!', glow: '#80b0c0', abdomen: 0.19, mark: '#3e7a8a!'})],
+    y: ['光', 1.0, '#c0a050', () => [S('#d8b860!', 0, 0.72, 0, 0.17), S('#a88a40!', 0, 0.72, 0, 0.23, 0), ...[[1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]].map((q) => C('#8a7038!', q[0] * 0.24, 0.72 + q[1] * 0.24, 0, q[0] * 0.38, 0.72 + q[1] * 0.38, 0, 0.026, 0.004))], 0.92],
+    z: ['ズルーティ', 1.1, '#9a8a7a', () => humanoid({skin: '#5a4836', shirt: '#4a3a2c', pants: '#4a3a2c', boots: '#3a2c20', bulk: 1.35, longArms: true, wild: '#3a2c20', ears: 'point', fangs: true, nobelt: true, glow: '#b03a20', stoop: true, head: 0.16})],
+    A: ['天使', 1.15, '#b8a880', () => humanoid({skin: '#a89480', robe: '#8e8676', shirt: '#8e8676', trim: '#7a6a40', hair: '#7a6a4a', longHair: true, halo: true, wings: '#7a766c', wingBone: '#5a564e', weapon: 'sword'})],
+    B: ['コウモリ', 1.0, '#7a6a7a', () => [E('#2e2622', 0, 0.68, 0, 0.15, 0.18, 0.14), S('#2e2622', 0, 0.9, 0.05, 0.12, 0.05), ...pair((s) => [C('#2e2622', s * 0.07, 0.98, 0.02, s * 0.14, 1.18, 0, 0.05, 0.005), C('#2e2622', s * 0.12, 0.76, -0.04, s * 0.48, 1.02, -0.08, 0.032, 0.02), C('#2e2622', s * 0.48, 1.02, -0.08, s * 0.76, 0.8, -0.08, 0.02, 0.006), E('#3a302c', s * 0.33, 0.76, -0.08, 0.17, 0.17, 0.018), E('#3a302c', s * 0.55, 0.8, -0.09, 0.15, 0.15, 0.016), E('#3a302c', s * 0.69, 0.76, -0.09, 0.08, 0.1, 0.014)]), ...glowEyes(0.05, 0.93, 0.15, 0.022, '#c03020'), ...pair((s) => C(BONE, s * 0.03, 0.86, 0.15, s * 0.03, 0.8, 0.16, 0.012, 0.003))]],
+    C: ['ケンタウロス', 1.2, '#9a7a5a', () => beastTorso({fur: '#4a3220', skin, hair: '#1e1610'})],
+    D: ['ドラゴン', 1.45, '#9a4a3a', () => dragon({body: '#4e1a14', belly: '#6a5434', wing: '#3a1410'})],
+    E: ['エレメンタル', 1.15, '#b0703a', () => [E('#8a3a12!', 0, 0.42, 0, 0.24, 0.34, 0.2), C('#a04a14!', 0, 0.55, 0, 0.06, 1.2, 0, 0.18, 0.008, 0.08), ...pair((s) => [C('#a04a14!', s * 0.14, 0.5, 0, s * 0.42, 0.92, 0, 0.1, 0.008, 0.08), C('#c07a20!', s * 0.08, 0.3, 0.12, s * 0.22, 0.72, 0.14, 0.08, 0.006)]), S('#d0a040!', 0, 0.42, 0.13, 0.12), ...pair((s) => S('#1a0806', s * 0.07, 0.62, 0.2, 0.03))]],
+    F: ['キノコ', 1.0, '#8a9a6a', () => [...[[0, 0, 0.6, 0.19, 0.12], [-0.26, 0.12, 0.36, 0.13, 0.08], [0.24, -0.08, 0.42, 0.14, 0.09], [0.12, 0.24, 0.24, 0.1, 0.06]].flatMap((q) => [
+      C('#8a8068', q[0], 0.02, q[1], q[0] * 1.05, q[2], q[1], q[4] * 0.55, q[4] * 0.45, 0.04), E(q[0] ? '#5a5234' : '#6a5a3a', q[0] * 1.05, q[2], q[1], q[3], q[3] * 0.42, q[3], 0.03)]),
+      ...[[-0.06, 0.66, 0.12], [0.08, 0.64, -0.08], [-0.3, 0.4, 0.18], [0.3, 0.46, 0.02]].map((q) => S('#7a7a4a', q[0], q[1], q[2], 0.03)), E('#3e4a2a', 0, 0.02, 0, 0.42, 0.03, 0.38)]],
+    G: ['ノーム', 0.82, '#9a6a4a', () => humanoid({skin, shirt: '#3a4434', pants: '#3a342e', beard: '#8a8274', hat: 'phrygian', hatColor: '#5a3a26', bulk: 1.1, nose: 0.04, head: 0.16})],
+    H: ['巨人', 1.4, '#a88a5a', () => humanoid({skin: '#8a6a50', shirt: '#4a3a2a', pants: '#3a3028', beard: '#2e2014', hair: '#2e2014', bulk: 1.35, weapon: 'club', head: 0.15, glow: '#a07a40'})],
+    J: ['ジャバウォック', 1.45, '#7a5a8a', () => dragon({body: '#2c2230', belly: '#4a4434', wing: '#221a26', eye: '#b0c040'})],
+    K: ['警官', 1.0, '#6a7a9a', () => humanoid({skin, shirt: '#262c3a', pants: '#20242e', boots: '#121212', hat: 'cap', hatColor: '#20242e', beard: '#2e2014', weapon: 'baton'})],
+    L: ['リッチ', 1.15, '#8a7a9a', () => humanoid({skin: '#8e8672', robe: '#241a28', shirt: '#2c2030', trim: '#5a4a2a', skull: true, glow: '#80c050', hat: 'crown', weapon: 'staff', gloves: '#8e8672', bulk: 0.9})],
+    M: ['ミイラ', 1.05, '#a89a80', () => [...humanoid({skin: '#7a705a', shirt: '#776c56', pants: '#6e644e', boots: '#625a46', reach: true, glow: '#b09a40', hat: 'bandage', nobelt: true}), ...[0.7, 0.86, 1.0].map((y) => T('#4e4636', 0, y, 0, 0.19, 0.016))]],
+    N: ['ナーガ', 1.2, '#5a8a7a', () => serpent({body: '#26382e', under: '#6a6040', torso: '#9a8670', hair: '#141210', eye: '#c0a030'})],
+    O: ['オーガ', 1.3, '#8a8a5a', () => humanoid({skin: '#5a5634', shirt: '#3e3020', pants: '#33291a', belly: '#625e3a', bulk: 1.45, tusks: true, weapon: 'club', head: 0.16, glow: '#a03a20', stoop: true})],
+    P: ['プリン', 1.1, '#6a5a4a', () => [...ooze('#18130f', [[0, 0.18, 0, 0.3], [-0.24, 0.12, 0.08, 0.19], [0.26, 0.11, 0.04, 0.18], [0.04, 0.38, -0.04, 0.18], [0.3, 0.08, 0.22, 0.1], [-0.08, 0.3, 0.2, 0.12]], '#2a2018'),
+      ...[[-0.08, 0.5, 0.06], [0.14, 0.34, 0.24], [-0.24, 0.24, 0.2]].map((q) => S('#4a3a2a*', q[0], q[1], q[2], 0.03))]],
+    Q: ['量子力学者', 1.05, '#9a9a9a', () => humanoid({skin, shirt: '#3a3a3e', pants: '#26262a', sleeve: '#3a3a3e', wild: '#8a8680', glasses: true, beard: '#8a8680', cape: '#3a3a3e'})],
+    R: ['サビの怪物', 1.1, '#a86a3a', () => quadruped({fur: '#6a3a1a', belly: '#7a4a24', ears: 'none', tail: 'thin', fin: '#4a2812', antennae: '#8a5a2a', bulk: 1.15, snout: 0.08, neck: 0.14, spine: '#4a2812'})],
+    S: ['ヘビ', 1.05, '#6a8a4a', () => serpent({body: '#34401e', under: '#6a6a40', eye: '#c08a20'})],
+    T: ['トロル', 1.3, '#5a8a5a', () => humanoid({skin: '#344432', shirt: '#2a3426', pants: '#2c2c22', longArms: true, ears: 'point', fangs: true, wild: '#1a2418', glow: '#b04020', nose: 0.05, bulk: 1.15, nobelt: true, stoop: true, head: 0.15})],
+    U: ['アンバーハルク', 1.3, '#9a6a3a', () => [...humanoid({skin: '#3e2a1a', shirt: '#34241a', pants: '#2c1e14', boots: '#1e140c', bulk: 1.45, longArms: true, glow: '#c09030', nobelt: true, head: 0.17, stoop: true}), ...pair((s) => [C(BONE, s * 0.09, 1.08, 0.2, s * 0.15, 0.98, 0.32, 0.034, 0.016), C(BONE, s * 0.15, 0.98, 0.32, s * 0.04, 0.94, 0.38, 0.016, 0.005)])]],
+    V: ['吸血鬼', 1.1, '#9a4a4a', () => humanoid({skin: '#a49c96', shirt: '#1c1a1a', pants: '#141212', cape: '#3e0e0c', hair: '#0e0c0c', glow: '#c02a1a', fangs: true, ears: 'point'})],
+    W: ['レイス', 1.1, '#7a8a9a', () => [C('#1e2024', 0, 0.16, -0.1, 0, 0.9, 0, 0.09, 0.22), C('#1e2024', 0, 0.16, -0.1, -0.2, 0.02, -0.26, 0.08, 0.008, 0.06), E('#22252a', 0, 1.18, -0.04, 0.19, 0.22, 0.19, 0.08), E('#020203', 0, 1.15, 0.08, 0.12, 0.15, 0.1), ...glowEyes(0.05, 1.17, 0.17, 0.024, '#8ab0c0'), ...pair((s) => [C('#1e2024', s * 0.16, 0.9, 0, s * 0.34, 0.66, 0.24, 0.09, 0.05), C('#6a665e', s * 0.36, 0.64, 0.28, s * 0.4, 0.56, 0.32, 0.02, 0.008)])], 0.88],
+    X: ['ゾーン', 1.15, '#8a847a', () => [C('#4a443c', 0, 0.2, 0, 0, 0.72, 0, 0.3, 0.2), ...[-0.55, 0, 0.55].flatMap((a) => [S('#140e0a', Math.sin(a) * 0.23, 0.74, Math.cos(a) * 0.23, 0.05), S('#b08a30!', Math.sin(a) * 0.26, 0.74, Math.cos(a) * 0.26, 0.022)]), ...pair((s) => [C('#56504a', s * 0.24, 0.55, 0, s * 0.52, 0.3, 0.12, 0.08, 0.04), C('#56504a', s * 0.18, 0.2, 0, s * 0.3, 0.03, 0.12, 0.09, 0.05)]), B('#140e0a', 0, 0.98, 0.02, 0.12, 0.03, 0.1, 0.02), ...pair((s) => C(BONE, s * 0.1, 0.96, 0.08, s * 0.05, 1.1, 0.08, 0.03, 0.004))]],
+    Y: ['イエティ', 1.3, '#a8a8a0', () => humanoid({skin: '#4e4a48', shirt: '#8a8478', pants: '#8a8478', sleeve: '#8a8478', boots: '#6a665e', bulk: 1.4, longArms: true, wild: '#8a8478', hair: '#8a8478', fangs: true, nobelt: true, stoop: true, glow: '#a03020'})],
+    Z: ['ゾンビ', 1.0, '#7a8a6a', () => humanoid({skin: '#4e5640', shirt: '#36383a', pants: '#2e2a24', reach: true, hair: '#24221a', glow: '#a8a040', stoop: true})],
+    '&': ['大悪魔', 1.45, '#a04a3a', () => humanoid({skin: '#4a1410', shirt: '#3a100c', pants: '#24080a', horns: '#141010', wings: '#200a08', wingBone: '#140808', tail: '#3a100c', glow: '#d09030', fangs: true, bulk: 1.25, weapon: 'trident'})],
+    "'": ['ゴーレム', 1.25, '#8a8070', () => [B('#4e463e', 0, 0.62, 0, 0.25, 0.22, 0.17, 0.04), B('#56504a', 0, 1.02, 0.03, 0.16, 0.14, 0.15, 0.03), ...pair((s) => [B('#463e36', s * 0.14, 0.2, 0, 0.1, 0.19, 0.11, 0.03), B('#4e463e', s * 0.39, 0.6, 0.02, 0.09, 0.2, 0.1, 0.03), B('#56504a', s * 0.42, 0.34, 0.06, 0.11, 0.1, 0.11, 0.03), S('#c08a30!', s * 0.065, 1.04, 0.18, 0.026)]), ...[[-0.1, 0.7], [0.12, 0.52], [0.02, 0.86]].map((q) => B('#2a241e', q[0], q[1], 0.17, 0.06, 0.008, 0.006, 0.002))]],
+    ':': ['トカゲ', 1.05, '#6a8a4a', () => [E('#3a4422', 0, 0.2, -0.05, 0.15, 0.12, 0.34), E('#3a4422', 0, 0.27, 0.36, 0.11, 0.09, 0.18, 0.08), E('#5a5a36', 0, 0.13, 0, 0.11, 0.07, 0.28, 0.04), ...glowEyes(0.07, 0.33, 0.44, 0.018, '#b07a20'), ...pair((s) => [-1, 1].flatMap((z) => [C('#3a4422', s * 0.11, 0.18, z * 0.2 - 0.05, s * 0.34, 0.14, z * 0.24, 0.05, 0.038), E('#2e361a', s * 0.38, 0.04, z * 0.27 + 0.04, 0.06, 0.035, 0.08)])), C('#3a4422', 0, 0.2, -0.34, 0.2, 0.12, -0.6, 0.08, 0.045, 0.05), C('#3a4422', 0.2, 0.12, -0.6, 0.5, 0.07, -0.42, 0.045, 0.008, 0.02), ...[0, 1, 2, 3].map((i) => G('#26301a', 0, 0.33, 0.16 - i * 0.14, 0.05))]],
+    ';': ['海の怪物', 1.15, '#5a8a9a', () => [T('#2a3a40', 0, 0.03, 0, 0.36, 0.04), T('#34464c', 0, 0.02, 0, 0.48, 0.02), C('#24363a', -0.16, 0.0, -0.12, -0.08, 0.5, -0.1, 0.15, 0.12, 0.05), C('#24363a', -0.08, 0.5, -0.1, 0.04, 0.86, 0.1, 0.12, 0.1, 0.05), E('#24363a', 0.05, 0.9, 0.2, 0.14, 0.12, 0.2, 0.05), ...glowEyes(0.08, 0.96, 0.3, 0.022, '#c04a20'), ...[0, 1, 2].map((i) => G('#5a3420', -0.06 - i * 0.04, 1.0 - i * 0.26, 0 - i * 0.1, 0.08)), ...pair((s) => C('#5a3420', s * 0.1, 0.92, 0.14, s * 0.3, 1.0, 0.02, 0.04, 0.005)), E('#24363a', 0.3, 0.1, -0.22, 0.1, 0.16, 0.05)]],
+    '@': ['人間・エルフ', 1.0, '#8a9aa8', () => humanoid({skin, shirt: '#3a3a2c', pants: '#2e2a24', hair: '#3a2618', cape: '#2a2e26', hat: 'hood', hatColor: '#2a2e26', weapon: 'dagger'})],
+    I: ['見えない何か', 1.0, '#8a8a8a', () => [E('#4a4a4e', 0, 0.62, 0, 0.24, 0.3, 0.22), ...glowEyes(0.06, 0.7, 0.2, 0.022, '#90a0a8')], 0.45],
   };
 
   // Player outfits, chosen from the rank title in the status line.
   const ROLES = {
-    Arc: ['考古学者', {shirt: '#92400e', pants: '#a8a29e', hat: 'straw', hatColor: '#a16207', weapon: 'pick', hair: '#57351c'}],
-    Bar: ['蛮族', {shirt: skinPink, pants: '#57351c', hair: '#1c1917', longHair: true, weapon: 'axe', bulk: 1.2, nobelt: false}],
-    Cav: ['原始人', {shirt: '#a16207', pants: '#92400e', wild: '#451a03', hair: '#451a03', beard: '#451a03', weapon: 'club', bulk: 1.15}],
-    Hea: ['治療師', {shirt: '#f8fafc', robe: '#f8fafc', trim: '#16a34a', hat: 'cap', hatColor: '#f8fafc', weapon: 'staff', hair: '#78716c'}],
-    Kni: ['騎士', {shirt: '#cbd5e1*', pants: '#94a3b8*', boots: '#64748b*', gloves: '#94a3b8*', hat: 'plume', hatColor: '#cbd5e1', weapon: 'sword', shield: '#1d4ed8', cape: '#dc2626', bulk: 1.1}],
-    Mon: ['僧兵', {shirt: '#ea580c', robe: '#ea580c', trim: '#7c2d12'}],
-    Pri: ['僧侶', {shirt: '#f8fafc', robe: '#e2e8f0', trim: '#fbbf24', hat: 'mitre', hatColor: '#f8fafc', weapon: 'mace', cape: '#7c3aed'}],
-    Ran: ['野伏', {shirt: '#166534', pants: '#57534e', hat: 'hood', hatColor: '#14532d', weapon: 'bow', cape: '#14532d', ears: 'point'}],
-    Rog: ['盗賊', {shirt: '#27272a', pants: '#18181b', hat: 'hood', hatColor: '#3f3f46', weapon: 'dagger', cape: '#27272a'}],
-    Sam: ['侍', {shirt: '#b91c1c*', pants: '#1e293b', boots: '#111827', hat: 'kabuto', hatColor: '#991b1b', weapon: 'katana', hair: '#111827'}],
-    Tou: ['観光客', {shirt: '#f43f5e', pants: '#0369a1', boots: '#a16207', hat: 'straw', hatColor: '#fde68a', hair: '#78350f', belly: '#f43f5e', glasses: true}],
-    Val: ['ヴァルキリー', {shirt: '#2563eb', pants: '#1e3a8a', hat: 'winged', hatColor: '#cbd5e1', hair: '#facc15', longHair: true, weapon: 'sword', shield: '#b91c1c', cape: '#dc2626', iris: '#1d4ed8'}],
-    Wiz: ['魔法使い', {shirt: '#4338ca', robe: '#3730a3', trim: '#fbbf24', hat: 'cone', hatColor: '#3730a3', beard: '#e5e7eb', weapon: 'staff'}],
-    '': ['冒険者', {shirt: '#2563eb', pants: '#1e3a8a', hat: 'helm', hatColor: '#cbd5e1', weapon: 'sword', shield: '#1d4ed8', cape: '#dc2626'}],
+    Arc: ['考古学者', {shirt: '#5a4028', pants: '#5c5446', hat: 'straw', hatColor: '#4a3622', weapon: 'pick', hair: '#2e2014', sleeve: '#5a4028'}],
+    Bar: ['蛮族', {shirt: skin, pants: '#3e2c1e', hair: '#141210', longHair: true, weapon: 'axe', bulk: 1.2, belly: skin, cape: '#4a3a2a'}],
+    Cav: ['原始人', {shirt: '#5a4428', pants: '#4a3420', wild: '#241810', hair: '#241810', beard: '#241810', weapon: 'club', bulk: 1.15, nobelt: true}],
+    Hea: ['治療師', {shirt: '#8a8474', robe: '#8a8474', trim: '#3a4a30', hat: 'hood', hatColor: '#6e6a5e', weapon: 'staff'}],
+    Kni: ['騎士', {shirt: '#6a6a6a*', pants: '#5a5a5a*', boots: '#3e3e3e*', gloves: '#5a5a5a*', sleeve: '#626262*', hat: 'plume', hatColor: '#6a6a6a', weapon: 'sword', shield: '#2a3048', cape: '#4a1410', bulk: 1.1}],
+    Mon: ['僧兵', {shirt: '#6a4220', robe: '#6a4220', trim: '#3a2210', hat: 'hood', hatColor: '#5e3a1c'}],
+    Pri: ['僧侶', {shirt: '#7a7466', robe: '#7a7466', trim: '#6a5430', hat: 'mitre', hatColor: '#7a7466', weapon: 'mace', cape: '#2e2236'}],
+    Ran: ['野伏', {shirt: '#2e3a26', pants: '#2e2a24', hat: 'hood', hatColor: '#26301e', weapon: 'bow', cape: '#26301e', ears: 'point'}],
+    Rog: ['盗賊', {shirt: '#222020', pants: '#181616', hat: 'hood', hatColor: '#262424', weapon: 'dagger', cape: '#1e1c1c', gloves: '#141212'}],
+    Sam: ['侍', {shirt: '#5c1a14', pants: '#1e1e24', boots: '#121212', hat: 'kabuto', hatColor: '#3a1410', weapon: 'katana', sleeve: '#4a1610'}],
+    Tou: ['観光客', {shirt: '#7a3a34', pants: '#2c3a4a', boots: '#4a3622', hat: 'straw', hatColor: '#8a7a50', hair: '#3a2416', belly: '#7a3a34', glasses: true}],
+    Val: ['ヴァルキリー', {shirt: '#5e5e5e*', sleeve: '#5e5e5e*', pants: '#2e3240', hat: 'winged', hatColor: '#5a5a5a', hair: '#8a7444', longHair: true, weapon: 'sword', shield: '#4a2a1a', cape: '#4a1410'}],
+    Wiz: ['魔法使い', {shirt: '#262a40', robe: '#262a40', trim: '#6a5430', hat: 'cone', hatColor: '#262a40', beard: '#8a8478', weapon: 'staff'}],
+    '': ['冒険者', {shirt: '#5a5a5a*', pants: '#2e2a24', hat: 'helm', hatColor: '#5a5a5a', weapon: 'sword', shield: '#3a2a1e', cape: '#3e2a1c'}],
   };
   const TITLES = {
     Arc: 'Digger,Field Worker,Investigator,Exhumer,Excavator,Spelunker,Speleologist,Collector,Curator',
@@ -324,28 +361,37 @@ FIGURES3D_JS = r"""(() => {
     Wiz: 'Evoker,Conjurer,Thaumaturge,Magician,Enchanter,Enchantress,Sorcerer,Sorceress,Necromancer,Wizard,Mage',
   };
 
+  // Items are a little brighter than the monsters so that loot still reads in
+  // the dark; gold and gems keep their glint.
   const ITEMS = {
-    '!': () => [S('#d946ef*', 0, 0.24, 0, 0.21), C('#f5d0fe*', 0, 0.4, 0, 0, 0.58, 0, 0.07, 0.065, 0.03), C('#92400e', 0, 0.6, 0, 0, 0.66, 0, 0.078)],
-    '?': () => [C('#fef3c7', -0.24, 0.18, 0.06, 0.24, 0.18, 0.06, 0.12), ...pair((s) => [C('#d6b87a', s * 0.24, 0.18, 0.06, s * 0.3, 0.18, 0.06, 0.14), S('#92400e', s * 0.33, 0.18, 0.06, 0.05)]), T('#dc2626', 0, 0.18, 0.06, 0.125, 0.022, 'z')],
-    '+': () => [B('#7c2d12', 0, 0.14, 0, 0.26, 0.1, 0.2, 0.02), B('#fef3c7', 0.02, 0.14, 0.015, 0.25, 0.065, 0.2, 0.01), B('#9a3412', 0, 0.25, 0, 0.27, 0.025, 0.21, 0.01), S('#fbbf24*', 0, 0.28, 0, 0.055)],
-    ')': () => [C('#e5e7eb*', -0.02, 0.2, 0, 0.18, 0.86, 0, 0.055, 0.012), C('#b7891f*', -0.17, 0.3, 0, 0.14, 0.2, 0, 0.042), C('#5b3416', -0.03, 0.22, 0, -0.1, 0.04, 0, 0.048)],
-    '[': () => [E('#94a3b8*', 0, 0.36, 0, 0.23, 0.3, 0.14), ...pair((s) => S('#cbd5e1*', s * 0.23, 0.54, 0, 0.11, 0.03)), T('#fbbf24*', 0, 0.16, 0, 0.17, 0.028), C('#e2e8f0*', 0, 0.26, 0.14, 0, 0.56, 0.12, 0.024)],
-    '%': () => [S('#dc2626*', -0.07, 0.24, 0, 0.18), S('#dc2626*', 0.07, 0.24, 0, 0.18, 0.08), C('#78350f', 0, 0.38, 0, 0.04, 0.54, 0, 0.026), E('#4ade80', 0.14, 0.5, 0, 0.11, 0.04, 0.06)],
-    '=': () => [T('#fbbf24*', 0, 0.24, 0, 0.19, 0.05, 'z'), G('#22d3ee*', 0, 0.48, 0, 0.13)],
-    '"': () => [T('#fbbf24*', 0, 0.42, 0, 0.21, 0.028, 'z'), G('#fb7185*', 0, 0.17, 0, 0.19)],
-    '/': () => [C('#a16207', -0.2, 0.08, 0, 0.14, 0.56, 0, 0.055, 0.035), S('#c4b5fd!', 0.17, 0.62, 0, 0.075), ...[[0, 0.16], [0.16, 0], [-0.13, 0.08]].map((q) => S('#ede9fe!', 0.17 + q[0], 0.62 + q[1], 0, 0.028))],
-    '*': () => [G('#22d3ee*', -0.02, 0.28, 0, 0.3), G('#a5f3fc*', 0.2, 0.14, 0.12, 0.15), G('#67e8f9*', -0.22, 0.12, 0.1, 0.13)],
-    '$': () => [...[[-0.17, 0.05, 0.08], [0.18, 0.05, 0.02], [0, 0.05, -0.14], [0.02, 0.05, 0.18], [-0.05, 0.14, 0], [0.11, 0.14, 0.09], [0.01, 0.23, 0.04]].map((q) => E('#facc15*', q[0], q[1], q[2], 0.14, 0.05, 0.14))],
-    '(': () => [B('#8b5a2b', 0, 0.18, 0, 0.26, 0.15, 0.18, 0.03), B('#a16207', 0, 0.37, 0, 0.27, 0.06, 0.19, 0.05), ...pair((s) => B('#9ca3af*', s * 0.16, 0.24, 0, 0.026, 0.2, 0.2, 0.008)), S('#fbbf24*', 0, 0.3, 0.2, 0.045)],
-    boulder: () => [S('#a8a29e', 0, 0.42, 0, 0.4), S('#a8a29e', -0.18, 0.3, 0.14, 0.24, 0.08), S('#bdb7b2', 0.14, 0.56, 0.08, 0.24, 0.06), S('#8a827a', 0.22, 0.26, -0.08, 0.24, 0.08)],
+    '!': () => [S('#5a2440*', 0, 0.22, 0, 0.2), C('#4a3a40*', 0, 0.38, 0, 0, 0.56, 0, 0.065, 0.06, 0.03), C('#4a3020', 0, 0.58, 0, 0, 0.64, 0, 0.07), S('#a04a70!', 0, 0.2, 0.1, 0.07)],
+    '?': () => [C('#a89a78', -0.24, 0.16, 0.06, 0.24, 0.16, 0.06, 0.11), ...pair((s) => [C('#8a7a58', s * 0.24, 0.16, 0.06, s * 0.3, 0.16, 0.06, 0.13), S('#4a3020', s * 0.33, 0.16, 0.06, 0.045)]), T('#5c1c16', 0, 0.16, 0.06, 0.115, 0.02, 'z')],
+    '+': () => [B('#3e2014', 0, 0.14, 0, 0.26, 0.1, 0.2, 0.02), B('#9a8a68', 0.02, 0.14, 0.015, 0.25, 0.065, 0.2, 0.01), B('#4a2416', 0, 0.25, 0, 0.27, 0.025, 0.21, 0.01), S(GOLD, 0, 0.28, 0, 0.05)],
+    ')': () => [C('#8d8a83*', -0.02, 0.2, 0, 0.18, 0.86, 0, 0.05, 0.01), C(IRON, -0.17, 0.3, 0, 0.14, 0.2, 0, 0.036), C(LEATHER, -0.03, 0.22, 0, -0.1, 0.04, 0, 0.042)],
+    '[': () => [E('#5e5c58*', 0, 0.36, 0, 0.23, 0.3, 0.14), ...pair((s) => S('#6a6864*', s * 0.23, 0.54, 0, 0.1, 0.03)), T(LEATHER, 0, 0.16, 0, 0.17, 0.026), C('#4e4c48*', 0, 0.26, 0.14, 0, 0.56, 0.12, 0.02)],
+    '%': () => [E('#6a3a2a', 0, 0.16, 0, 0.26, 0.13, 0.18), E('#8a6a4a', 0.04, 0.24, 0.02, 0.16, 0.06, 0.12, 0.04), C(BONE, 0.2, 0.18, 0, 0.36, 0.22, 0, 0.035), S(BONE, 0.37, 0.22, 0, 0.05)],
+    '=': () => [T(GOLD, 0, 0.22, 0, 0.18, 0.045, 'z'), G('#4a8a8a*', 0, 0.44, 0, 0.11), S('#70b0b0!', 0, 0.44, 0.06, 0.03)],
+    '"': () => [T(GOLD, 0, 0.42, 0, 0.2, 0.024, 'z'), G('#7a2a2a*', 0, 0.17, 0, 0.17), S('#c05040!', 0, 0.18, 0.08, 0.035)],
+    '/': () => [C('#3e2c1e', -0.2, 0.08, 0, 0.14, 0.56, 0, 0.045, 0.03), S('#8aa0c0!', 0.17, 0.62, 0, 0.06)],
+    '*': () => [G('#4a7a8a*', -0.02, 0.26, 0, 0.28), G('#5a6a7a*', 0.2, 0.13, 0.12, 0.14), G('#4a6a6a*', -0.22, 0.11, 0.1, 0.12), S('#8ac0c8!', 0.02, 0.3, 0.16, 0.04)],
+    '$': () => [...[[-0.17, 0.05, 0.08], [0.18, 0.05, 0.02], [0, 0.05, -0.14], [0.02, 0.05, 0.18], [-0.05, 0.14, 0], [0.11, 0.14, 0.09], [0.01, 0.23, 0.04]].map((q) => E('#b08a30*', q[0], q[1], q[2], 0.13, 0.045, 0.13))],
+    '(': () => [B(WOOD, 0, 0.18, 0, 0.26, 0.15, 0.18, 0.02), B('#5a3e26', 0, 0.37, 0, 0.27, 0.06, 0.19, 0.04), ...pair((s) => B(IRON, s * 0.16, 0.24, 0, 0.024, 0.2, 0.2, 0.008)), S(IRON, 0, 0.3, 0.2, 0.04)],
+    boulder: () => [S('#5a5248', 0, 0.42, 0, 0.4), S('#5a5248', -0.18, 0.3, 0.14, 0.24, 0.08), S('#625a50', 0.14, 0.56, 0.08, 0.24, 0.06), S('#4e463e', 0.22, 0.26, -0.08, 0.24, 0.08)],
   };
+
+  // Every colour is pulled towards an aged, warm, earthy cast; glowing parts
+  // keep most of their colour so that eyes and fire still read in the dark.
+  function tone(hex, glow) {
+    const n = parseInt(hex.slice(1, 7), 16);
+    const c = [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+    const l = 0.3 * c[0] + 0.56 * c[1] + 0.14 * c[2], keep = glow ? 0.9 : 0.72;
+    return c.map((v, i) => Math.max(0, l + (v - l) * keep) * [1.05, 0.98, 0.86][i]);
+  }
 
   function compile(parts) {
     return parts.map((part) => {
       const flag = part.c.slice(-1);
-      const n = parseInt(part.c.slice(1, 7), 16);
-      return {t: part.t, p: part.p, k: part.k, glow: flag === '!', gloss: flag === '*' ? 1 : 0.12,
-        rgb: [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]};
+      return {t: part.t, p: part.p, k: part.k, glow: flag === '!', gloss: flag === '*' ? 1 : 0, rgb: tone(part.c, flag === '!')};
     });
   }
 
@@ -392,7 +438,7 @@ FIGURES3D_JS = r"""(() => {
   }
 
   function material(parts, x, y, z) {
-    let d = 1e9, rgb = [1, 1, 1], gloss = 0.1, glow = false;
+    let d = 1e9, rgb = [1, 1, 1], gloss = 0, glow = false;
     for (const part of parts) {
       const di = distance(part, x, y, z);
       if (part.k > 0 && d < 1e8) {
@@ -424,7 +470,10 @@ FIGURES3D_JS = r"""(() => {
     const n = Math.hypot(v[0], v[1], v[2]);
     return [v[0] / n, v[1] / n, v[2] / n];
   };
-  const KEY = norm([-0.55, 0.72, 0.45]), FILL = norm([0.85, 0.1, 0.35]), RIM = norm([0.55, 0.45, -0.7]);
+  // A warm torch key from the upper front left, a faint cold bounce from the
+  // right and a dim ambient: hard, contrasty light without a rim.
+  const KEY = norm([-0.6, 0.62, 0.5]), FILL = norm([0.85, -0.1, 0.3]);
+  const KEY_RGB = [1.12, 0.9, 0.66], FILL_RGB = [0.1, 0.12, 0.16], AMBIENT = [0.15, 0.14, 0.15];
   const VIEW = [0, ST, CT];
   const HALF = norm([KEY[0] + VIEW[0], KEY[1] + VIEW[1], KEY[2] + VIEW[2]]);
 
@@ -480,18 +529,18 @@ FIGURES3D_JS = r"""(() => {
         const m = material(active, x, y, z);
         // Lights live in view space, so turn the normal back.
         const vx = nx * cos + nz * sin, vz = -nx * sin + nz * cos;
-        const diff = Math.max(0, (vx * KEY[0] + ny * KEY[1] + vz * KEY[2] + 0.22) / 1.22);
+        const diff = Math.max(0, vx * KEY[0] + ny * KEY[1] + vz * KEY[2]);
         const fill = Math.max(0, vx * FILL[0] + ny * FILL[1] + vz * FILL[2]);
         const facing = Math.max(0, vx * VIEW[0] + ny * VIEW[1] + vz * VIEW[2]);
-        const rim = Math.max(0, vx * RIM[0] + ny * RIM[1] + vz * RIM[2]) * Math.pow(1 - facing, 1.4) * 1.5;
-        const spec = Math.pow(Math.max(0, vx * HALF[0] + ny * HALF[1] + vz * HALF[2]), 28) * m.gloss * 0.75;
+        const spec = Math.pow(Math.max(0, vx * HALF[0] + ny * HALF[1] + vz * HALF[2]), 14) * (m.gloss * 0.55 + 0.04);
         const near = scene(active, x + nx * 0.07, y + ny * 0.07, z + nz * 0.07);
-        const ao = Math.max(0.5, Math.min(1, 1 - (0.07 - near) * 6)) * Math.min(1, 0.72 + y * 0.6);
+        // Crevices and the feet sink into shadow.
+        const ao = Math.max(0.35, Math.min(1, 1 - (0.07 - near) * 8)) * Math.min(1, 0.55 + y * 0.75);
         const i = (py * W + px) * 4;
         for (let k = 0; k < 3; k += 1) {
           let col;
-          if (m.glow) col = m.rgb[k] * (0.92 + facing * 0.22) + facing * facing * 0.12;
-          else col = m.rgb[k] * ((0.34 + 0.8 * diff) * ao + 0.16 * fill) + spec + rim * [0.32, 0.4, 0.55][k];
+          if (m.glow) col = m.rgb[k] * (1.05 + facing * 0.25);
+          else col = m.rgb[k] * ((AMBIENT[k] + KEY_RGB[k] * diff) * ao + FILL_RGB[k] * fill) + spec * KEY_RGB[k];
           data[i + k] = Math.max(0, Math.min(255, col * 255));
         }
         data[i + 3] = 255;
@@ -510,11 +559,11 @@ FIGURES3D_JS = r"""(() => {
     const image = rawCtx.createImageData(W, H);
     trace(compile(parts), yaw, image);
     rawCtx.putImageData(image, 0, 0);
-    // A dark outline keeps the figure readable on any floor.
+    // A near-black outline keeps the figure readable on any floor.
     const out = make(), ctx = out.getContext('2d');
     for (const [ox, oy] of [[-2, 0], [2, 0], [0, -2], [0, 2], [-1.5, -1.5], [1.5, -1.5], [-1.5, 1.5], [1.5, 1.5]]) ctx.drawImage(raw, ox, oy);
     ctx.globalCompositeOperation = 'source-in';
-    ctx.fillStyle = '#0a0b10';
+    ctx.fillStyle = '#060403';
     ctx.fillRect(0, 0, W, H);
     ctx.globalCompositeOperation = 'source-over';
     ctx.drawImage(raw, 0, 0);
@@ -529,10 +578,10 @@ FIGURES3D_JS = r"""(() => {
     }
     if (kind === 'h:') {
       const found = ROLES[name] || ROLES[''];
-      return {label: found[0], scale: 1.12, color: '#facc15', parts: () => humanoid(Object.assign({skin: skinPink}, found[1])), alpha: 1};
+      return {label: found[0], scale: 1.08, color: '#c8a868', parts: () => humanoid(Object.assign({skin}, found[1])), alpha: 1};
     }
     const found = ITEMS[name];
-    return found ? {label: name, scale: name === 'boulder' ? 1.05 : 0.95, color: '#facc15', parts: found, alpha: 1} : null;
+    return found ? {label: name, scale: name === 'boulder' ? 1.05 : 0.95, color: '#c8a868', parts: found, alpha: 1} : null;
   }
 
   const cache = new Map();
