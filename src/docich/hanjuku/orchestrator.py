@@ -2597,6 +2597,19 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                      or coverage_terminal)):
             actions = recall_flow.camp_recall_step(screen, mem, frame)
     if actions is None:
+        actions = battle_menus_flow.defender_egg_pending_step(screen, mem)
+    if actions is None:
+        actions = battle_menus_flow.command_open_pending_step(screen, mem)
+    if actions is None and not card_list:
+        # A live opening-card flow owns the battle/menu transition even when
+        # the foreground is typed text rather than a fully classified battle
+        # panel.  This must run before field/house/month housekeeping: those
+        # owners may hold text/unknown frames for a sortie, but they must not
+        # starve the lethal battle's bounded card-menu retry clock (#6786).
+        # A text/unknown frame that already carries card-list evidence stays
+        # with card_list_step instead: it is the menu receipt, not dead time.
+        actions = battle_menus_flow.card_menu_open_transition_step(screen, mem)
+    if actions is None:
         actions = map_flow.general_jump_step(screen, mem, frame)
     if actions is None:
         actions = map_flow.castle_jump_step(screen, mem, frame)
@@ -2615,19 +2628,6 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         actions = battle_menus_flow.orphan_battle_menu_step(
             screen, mem, owner_active=status_panel_owner)
-    if actions is None:
-        actions = battle_menus_flow.defender_egg_pending_step(screen, mem)
-    if actions is None:
-        actions = battle_menus_flow.command_open_pending_step(screen, mem)
-    if actions is None and not card_list:
-        # A live opening-card flow owns the battle/menu transition even when
-        # the foreground is typed text rather than a fully classified battle
-        # panel.  This must run before field/house/month housekeeping: those
-        # owners may hold text/unknown frames for a sortie, but they must not
-        # starve the lethal battle's bounded card-menu retry clock (#6786).
-        # A text/unknown frame that already carries card-list evidence stays
-        # with card_list_step instead: it is the menu receipt, not dead time.
-        actions = battle_menus_flow.card_menu_open_transition_step(screen, mem)
     trade_guard_hold = False
     if actions is None:
         actions = prompts_flow.trade_guard_step(screen, mem, phase=phase)
