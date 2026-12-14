@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "corner": "electronics",
+  "fixtureId": "fixed-electronics-theme-candidates-001",
+  "isSyntheticFixture": true,
+  "scopeNote": "Non-production synthetic theme candidate list for the 電気・電子工学 corner. Candidates are planning input only; titles, circuits and quantities must not be presented as verified engineering data.",
+  "candidates": [
+    {
+      "id": "inverter-induction-motor",
+      "title": "インバーターはモーターをどう制御するのか",
+      "domain": "power-electronics",
+      "description": "直流リンク、PWMスイッチング、誘導モーターのトルク・損失・熱・保護設計。",
+      "fixtureId": "fixed-electronics-inverter-motor-001"
+    },
+    {
+      "id": "transformer-power-grid",
+      "title": "変圧器はなぜ交流電力網に必要なのか",
+      "domain": "power-systems",
+      "description": "電磁誘導、昇圧・降圧、損失と絶縁、送配電網における役割。",
+      "fixtureId": null
+    },
+    {
+      "id": "transistor-switching-amplification",
+      "title": "トランジスタはスイッチと増幅をどう両立するのか",
+      "domain": "semiconductors",
+      "description": "トランジスタの動作領域、飽和と線形領域、スイッチ損失・発熱・駆動設計。",
+      "fixtureId": null
+    },
+    {
+      "id": "sensor-noise-signal-chain",
+      "title": "センサー回路はなぜノイズ対策が必要なのか",
+      "domain": "analog-circuits",
+      "description": "微小信号、増幅、フィルタ、接地、ノイズ混入時の故障モードと保護。",
+      "fixtureId": null
+    },
+    {
+      "id": "lithium-battery-power-conversion",
+      "title": "リチウム電池はどう安全に電力変換されるのか",
+      "domain": "battery-systems",
+      "description": "電池特性、DC-DC変換、充放電管理、熱・過電流・保護回路のトレードオフ。",
+      "fixtureId": null
+    }
+  ],
+  "nonProductionAcceptance": {
+    "requiresReviewerApproval": true,
+    "mustNotPresentSyntheticAsReal": true,
+    "mustKeepSourceUrls": true
+  }
+}

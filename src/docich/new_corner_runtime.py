@@ -268,6 +268,8 @@ ELECTRONICS_SPEC = CornerRuntimeSpec(
     required_fields=(
         "title",
         "topicId",
+        "electricalTheme",
+        "requirementsAndConstraints",
         "thirtySecondSummary",
         "oneLineSummary",
         "inputOutput",

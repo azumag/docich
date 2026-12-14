@@ -43,6 +43,8 @@ BROADCAST_VIEWS = (
     "othello-view", "puyo-view",
     "mystery-view", "lawsim-view", "trpg-view", "chart-659", "jiji-news-view",
     "geography-world-view", "international-politics-view", "engineering-view",
+    "english-view", "physics-view", "architecture-view", "electronics-view",
+    "information_engineering-view", "mega-infrastructure-view",
 )
 
 #: The PAPER dashboard ships as a static asset rather than a template constant.
@@ -110,6 +112,12 @@ def test_served_japanese_pages_declare_notranslate():
         "geography-world-view": new_corner_view.HTML,
         "international-politics-view": new_corner_view.HTML,
         "engineering-view": new_corner_view.HTML,
+        "english-view": new_corner_view.HTML,
+        "physics-view": new_corner_view.HTML,
+        "architecture-view": new_corner_view.HTML,
+        "electronics-view": new_corner_view.HTML,
+        "information_engineering-view": new_corner_view.HTML,
+        "mega-infrastructure-view": new_corner_view.HTML,
         "paper-view": PAPER_DASHBOARD.read_text(encoding="utf-8"),
     }
     for name, html in pages.items():

@@ -36,6 +36,10 @@ PORTS = {
     "engineering": 8814,
     "english": 8815,
     "physics": 8816,
+    "architecture": 8817,
+    "electronics": 8818,
+    "information_engineering": 8819,
+    "mega-infrastructure": 8820,
 }
 DEFAULT_PORT = 8811
 PAGE_SECONDS = 12

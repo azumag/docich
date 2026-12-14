@@ -163,6 +163,15 @@ corners = [
   # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
   # への影響はゼロ。音声は未配線のため false。
   { id = "physics", adapter = "newcorner", game = "physics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  # architecture / electronics / information_engineering / mega-infrastructure
+  # (#1710/#1711/#1712/#1713): 同じ new_corner_runtime 共通 production adapter 経路。
+  # 各テーマ候補は tests/fixtures/<corner>/theme_candidates.json の seed に限定する。
+  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
+  # への影響はゼロ。音声は未配線のため false。
+  { id = "architecture", adapter = "newcorner", game = "architecture-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  { id = "electronics", adapter = "newcorner", game = "electronics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  { id = "information_engineering", adapter = "newcorner", game = "information_engineering-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  { id = "mega-infrastructure", adapter = "newcorner", game = "mega-infrastructure-view", enabled = true, duration_minutes = 4, audio_enabled = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。
