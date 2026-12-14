@@ -75,6 +75,7 @@ def test_boundary_capability_is_opt_in_for_legacy_retroarch_games():
 
 
 def test_wait_leaves_input_and_processes_running_and_timeout_is_reversible(adapter):
+    pending(adapter)
     with pytest.raises(game_switch.DeadlineExceededError):
         adapter.request_round_boundary('request-1', time.monotonic() + .03, None)
     require_input_open(adapter.spec.runtime_dir)
