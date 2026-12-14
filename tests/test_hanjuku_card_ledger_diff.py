@@ -267,6 +267,10 @@ def test_a_forgotten_kind_is_observed_and_bought_as_a_small_lot():
     assert booking.due(mem)['reason'] == 'forget_picked'
     header = {'year': 1, 'month': 3, 'gold': 9999}
     shop = p._plan(mem, header)
+    # This case exercises the merchant's listed stock after the month's
+    # mandatory build row has already settled (the ordering itself is covered
+    # by test_hanjuku_chikujou_before_merchant).
+    shop['chikujou'] = 'done'
     b.plan_bargains(mem, shop, header,
                     listed={'イッテツーン': 1, 'ノリウツール': 18})
     planned = dict(shop['items'])

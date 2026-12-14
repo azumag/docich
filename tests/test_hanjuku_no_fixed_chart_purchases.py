@@ -19,8 +19,8 @@ def test_former_fixed_purchase_months_use_the_common_soldier_refill_plan():
         assert shop['variant'] == 'soldier_refill_only'
         assert shop['soldiers'] > 0
         assert all(name in BARGAIN_TARGETS for name, _qty in shop['items'])
-        rec = mem['_records'][-1]
-        assert rec['decision'] == 'month_plan'
+        rec = next(row for row in reversed(mem['_records'])
+                   if row['decision'] == 'month_plan')
         assert rec['strategy_variant'] == 'soldier_refill_only'
 
 

@@ -417,6 +417,43 @@ def merchant_card_spendable(mem, shop, header, name, price):
     return min(cash, copies * price)
 
 
+def chikujou_blocks_merchant(mem, shop, header=None):
+    """Whether the monthly castle-build row still owns the merchant's cash.
+
+    Field vendors (the event merchant/cheap cart) are outside the month menu
+    and keep their existing timing. In the month menu, a recruit-held or open
+    or unevaluated build row blocks the merchant; a terminal row, a month
+    with no remaining candidate, or a fresh same-(gold, reserve) unaffordable
+    evaluation does not, so the merchant cannot be blocked forever by a build
+    that cannot run.
+    """
+    if (not isinstance(shop, dict) or shop.get('event_merchant') is True
+            or shop.get('cheap_vendor') is True):
+        return False
+    if shop.get('cards_held') or shop.get('chikujou_held'):
+        return True
+    status = shop.get('chikujou')
+    if status in (None, 'done', 'skipped', 'unverified'):
+        return False
+    if status == 'opened':
+        return True
+    if status != 'check':
+        return False
+    from .economy import _chikujou_candidates, _chikujou_reserve
+    tried = shop.get('chikujou_tried') or []
+    candidates = [name for name in _chikujou_candidates(mem) if name not in tried]
+    if not candidates:
+        return False
+    gold = (header or {}).get('gold') if isinstance(header, dict) else None
+    reserve = _chikujou_reserve(mem, shop)
+    last = shop.get('chikujou_last_eval')
+    if (isinstance(last, dict) and last.get('affordable') is False
+            and type(gold) is int and last.get('gold') == gold
+            and last.get('reserve') == reserve):
+        return False
+    return True
+
+
 def plan_bargains(mem, shop, header, *, listed=None):
     """Plan once for a visit, then once from the actual vendor's listing.
 
@@ -427,9 +464,12 @@ def plan_bargains(mem, shop, header, *, listed=None):
     after a rejected quote, a purchase, or JSON save/hotload. A deferred pass
     is not final: it is re-evaluated until its prerequisite settles.
     """
+    if isinstance(shop, dict) and chikujou_blocks_merchant(mem, shop, header):
+        _defer(mem, shop, 'chikujou_pending', chikujou=shop.get('chikujou'))
+        return shop
     if (isinstance(shop, dict) and isinstance(header, dict)
             and type(header.get('gold')) is int and header['gold'] >= RICH_MERCHANT_GOLD):
-        shop['rich_merchant'] = True  # latched: the later quote may show less than 1000G
+        shop['rich_merchant'] = True  # latched after 築城: the later quote may show less than 1000G
     cheap_pass = (isinstance(shop, dict) and listed is not None
                   and shop.get('bargain_listing_planned') is True
                   and shop.get('cheap_vendor_planned') is not True

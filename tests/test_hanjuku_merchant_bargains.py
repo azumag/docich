@@ -91,7 +91,11 @@ def test_monthly_plan_opens_merchant_without_a_chart_card_order():
     mem = {'chapter': 1, 'month': '99-5', 'tick': 1, 'egg_uses': {},
            'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
            'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
-    shop = p._plan(mem, {'year': 99, 'month': 5, 'gold': 500})
+    header = {'year': 99, 'month': 5, 'gold': 500}
+    shop = p._plan(mem, header)
+    assert shop['bargain_deferred'] == 'chikujou_pending'
+    shop['chikujou'] = 'done'
+    b.plan_bargains(mem, shop, header)
     assert shop['items'] and shop['merchant_done'] is False
     assert shop['bargain_planned'] is True
     assert all(name in b.BARGAIN_TARGETS for name, _ in shop['items'])
