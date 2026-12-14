@@ -321,6 +321,60 @@ def test_compact_policy_puts_hero_plan_steps_first_in_orders():
     assert 'A:x:hero' in section['policy']['orders']
 
 
+def test_compact_policy_projects_the_hero_plan_ground_truth():
+    """Stored-plan hero/escort rows with statuses survive the bounded view.
+
+    Ch12 production sat at ``planned: true, skipped: [計画競合]`` for
+    months: the bookkeeping row could not distinguish a hero order queued
+    behind unlaunched escorts from one missing from the plan entirely,
+    and the status-only orders view never showed the pending hero step.
+    """
+    module = load_collector()
+    policy = module._compact_hanjuku_policy({
+        'chapter': 12,
+        'plan': {
+            'orders': {'A:x:hero': 'pending', 'A:x:escort': 'launched',
+                       'A:x:other': 'pending'},
+            'chart_plan': {'source': 'mechanical', 'orders': [
+                {'step': 'A:x:escort', 'general': 'ポセイドン',
+                 'source': 'アルマムーン', 'target': 'ヘリオポリス',
+                 'purpose': 'move', 'hero_escort_move': True},
+                {'step': 'A:x:hero', 'general': 'どうし',
+                 'source': 'アルマムーン', 'target': 'ヘリオポリス',
+                 'purpose': 'move', 'hero_hub_move': True},
+                {'step': 'A:x:other', 'general': 'ブリー',
+                 'source': 'アルマムーン', 'target': 'アファニア',
+                 'purpose': 'attack'},
+            ]},
+            'boss_staging': {'chapter': 12, 'phase': 'gathering'},
+        },
+        'sorties': {'A:x:hero': {'general': 'どうし', 'status': 'en_route',
+                                 'target': 'ヘリオポリス', 'tick': 10},
+                    'A:x:escort': {'general': 'ポセイドン',
+                                    'status': 'en_route',
+                                    'target': 'ヘリオポリス', 'tick': 5}},
+    })
+    assert policy['hero_plan'] == {
+        'plan_source': 'mechanical',
+        'orders': [
+            {'step': 'A:x:escort', 'general': 'ポセイドン',
+             'source': 'アルマムーン', 'target': 'ヘリオポリス',
+             'purpose': 'move', 'status': 'launched',
+             'hero': False, 'escort': True},
+            {'step': 'A:x:hero', 'general': 'どうし',
+             'source': 'アルマムーン', 'target': 'ヘリオポリス',
+             'purpose': 'move', 'status': 'pending',
+             'hero': True, 'escort': False},
+        ],
+        'interim': None,
+        'staging_phase': 'gathering',
+        'hero_sorties': [{'step': 'A:x:hero', 'status': 'en_route',
+                          'target': 'ヘリオポリス'}],
+    }
+    assert 'DO-NOT-PUBLISH' not in json.dumps(policy['hero_plan'])
+    assert module._compact_hanjuku_policy({'chapter': 12})['hero_plan'] is None
+
+
 def test_compact_policy_exposes_the_observing_bot_version():
     module = load_collector()
     policy = module._compact_hanjuku_policy(

@@ -15993,6 +15993,78 @@ def _compact_hanjuku_hero_hub_move(mem):
     }
 
 
+def _compact_hanjuku_hero_plan(mem):
+    """Ground truth for the hero->hub move inside the stored plan.
+
+    The bookkeeping row (``hero_hub_move``) only says the month was spent
+    with a ``計画競合`` hold; it cannot tell a hero order queued behind its
+    escorts from a hero order that is not in the plan at all, nor which
+    escort step still gates it. Ch12 production (19-5..19-7) sat at
+    ``planned: true, skipped: [計画競合]`` for months with no hero sortie,
+    and the bounded orders view (statuses of attempted steps only) never
+    showed the pending hero step itself. Project the stored plan's hero /
+    escort rows with their execution statuses, the interim hero order,
+    the boss-staging phase and any hero sortie, so one diagnostics run
+    names the exact gate. General names stay allowlist-only; castles,
+    steps and statuses are the same fixed tokens already projected.
+    """
+    def _text(value, limit=32):
+        return value if isinstance(value, str) and len(value) <= limit else None
+
+    def _general(value):
+        return value if value in HANJUKU_PROJECTABLE_GENERAL_NAMES else None
+
+    region = _plan_region(mem)
+    statuses = region.get('orders') if isinstance(region.get('orders'), dict) else {}
+    if not statuses and isinstance(mem.get('orders'), dict):
+        statuses = mem['orders']
+
+    def _row(order):
+        if not isinstance(order, dict):
+            return None
+        hero = order.get('hero_hub_move') is True
+        escort = order.get('hero_escort_move') is True
+        if not (hero or escort):
+            return None
+        step = _text(order.get('step'))
+        return {'step': step,
+                'general': _general(order.get('general')),
+                'source': _text(order.get('source')),
+                'target': _text(order.get('target')),
+                'purpose': _text(order.get('purpose'), 16),
+                'status': (_text(statuses.get(step), 32)
+                           if isinstance(step, str) else None),
+                'hero': hero, 'escort': escort}
+
+    plan = region.get('chart_plan')
+    if not isinstance(plan, dict):
+        plan = mem.get('chart_plan') if isinstance(mem.get('chart_plan'), dict) else {}
+    rows = [row for row in (_row(o) for o in (plan.get('orders') or ()))
+            if row is not None][:8]
+    adjust = mem.get('chart_adjust') if isinstance(mem.get('chart_adjust'), dict) else {}
+    interim = _row(adjust.get('interim_order'))
+    staging = region.get('boss_staging')
+    if not isinstance(staging, dict):
+        staging = mem.get('boss_staging') if isinstance(mem.get('boss_staging'), dict) else {}
+    phase = staging.get('phase')
+    if phase not in ('gathering', 'ready', 'abandoned', 'idle'):
+        phase = None
+    world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
+    sorties = mem.get('sorties') if isinstance(mem.get('sorties'), dict) else world.get('sorties', {})
+    hero_sorties = [{'step': _text(step),
+                     'status': _text(value.get('status')),
+                     'target': _text(value.get('target'))}
+                    for step, value in (sorties.items() if isinstance(sorties, dict) else ())
+                    if isinstance(value, dict) and value.get('general') == 'どうし'][:4]
+    if not rows and interim is None and phase is None and not hero_sorties:
+        return None
+    return {'plan_source': _text(plan.get('source'), 16),
+            'orders': rows,
+            'interim': interim,
+            'staging_phase': phase,
+            'hero_sorties': hero_sorties}
+
+
 def _compact_hanjuku_recall(mem):
     """Bounded camp-recall state: why a visible camp is or is not recalled.
 
@@ -16444,6 +16516,7 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
         # is readable without the private decision log.
         'recall': _compact_hanjuku_recall(mem),
         'hero_hub_move': _compact_hanjuku_hero_hub_move(mem),
+        'hero_plan': _compact_hanjuku_hero_plan(mem),
         # General-selection / roster-jump loop evidence. These live inside
         # ``policy`` because the soft stub and the hard-ceiling skeleton keep
         # policy whole while ``corners.retro_corner.decision_plans`` is the
