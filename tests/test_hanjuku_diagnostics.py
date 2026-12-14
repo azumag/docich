@@ -35,8 +35,13 @@ def test_projection_fresh_fixed_enum_and_unknown_not_zero(tmp_path):
     assert rows['ゴーメン']['idle_generals_record'] is None
     assert rows['ナキューメラ']['target_reserved_record']
     assert 'ナキューメラ' in out['remaining_castles']
-    for secret in ['PRIVATE','private-general','second','lost','private-lease','DO NOT EMIT']:
-        assert secret not in json.dumps(out,ensure_ascii=False).replace('home_lost_record','')
+    # Since #6930 the moving sortie's general is an intentional public projection;
+    # the other identities and record bodies remain hidden.
+    assert out['policy']['sorties']['x']['general'] == 'second'
+    projected = json.dumps(out,ensure_ascii=False).replace('home_lost_record','')
+    assert projected.count('"general": "second"') == 1
+    for secret in ['PRIVATE','private-general','lost','private-lease','DO NOT EMIT']:
+        assert secret not in projected
     assert file.read_bytes()==before
 
 
