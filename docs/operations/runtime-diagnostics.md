@@ -256,6 +256,20 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   他の戦術情報と同じactive identity、30秒以内のbot記録、読取り前後の世代一致を確認する。
   第2〜12話でもこの札判断は返せるが、城一覧は第1話のみのため `status=unsupported_chapter`
   のままであり、後半の所有城を第1話の名前から推測しない。
+- `hanjuku_tactical.egg_outcomes` は卵救済と敗北時の卵残しの効果確認用の固定カウンタ集計です。
+  現在のruntimeの `hanjuku_decisions.previous.jsonl` と `hanjuku_decisions.jsonl`
+  の末尾（各最大4MiB、合計最大8MiB）をactive identityと一致する `decision` 行だけに限定し、
+  `bot_version` 別（形式外は `unknown`、最大8版で超過分は `versions_omitted` に件数）に
+  `rows` / `egg_rescue` / `egg_rescue_dying`（`dying_with_egg=true` のみ）/
+  `hero_recheck` / `battle_results` / `battle_losses` /
+  `loss_egg_available_unused` / `loss_egg_white_seen`（`egg_selected` がintの0のみ）と
+  主人公（どうし/しゅじんこう）のみの部分集合 `hero_*`（救済側は `general`、
+  戦闘結果側は `ally` で内部判定）も数えます。
+  将軍名・城名・identityは出力せず、版キーワードと整数カウンタだけを出します。
+  `window_rows` は数えた行の総数、`window_sec` は最も古い集計行の `at` から診断時点までの秒数です
+  （行が無ければ0）。どちらかのファイルが読めれば0行でも `status=ok`、両ファイルとも読めなければ
+  `unavailable` です。`battle_result` の `egg_available_unused` は卵台帳ではなく、
+  実画面で使用可能な卵を観測した実測証拠ベースのフラグです。
 - `prediction` は予想王の read-only 観測を、hard ceiling で落ちない top-level
   セクションとして持つ（#2805）。台帳・Soren handoff・半熟英雄の予想ラウンド・
   yoso コーナー実行・予想境界はすべて `corners` の中にあり、`corners` は

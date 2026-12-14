@@ -426,6 +426,269 @@ class HanjukuDecisionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(dropped["corners"]["retro_corner"]["decision_plans"],
                          {"status": "output_omitted"})
 
+    def egg_counts(self, now=100):
+        return self.module._hanjuku_egg_outcome_counts(
+            self.runtime, self.identity, now)
+
+    def test_egg_outcome_counts_by_version_with_noise_excluded(self):
+        v1974 = "hanjuku-chart-v1974-dying-egg-rescue"
+        v1973 = "hanjuku-chart-v1973-older"
+        rows = [
+            self.decision(decision="battle_egg_before_retreat", at=90,
+                          bot_version=v1974, general="どうし",
+                          observed_metric={"dying_with_egg": True}),
+            self.decision(decision="battle_egg_before_retreat", at=91,
+                          bot_version=v1974,
+                          observed_metric={"dying_with_egg": 1}),
+            self.decision(decision="battle_hero_survival_recheck", at=92,
+                          bot_version=v1974),
+            self.decision(decision="battle_result", at=93, bot_version=v1974,
+                          ally="どうし", outcome="win", castle="PRIVATE_CASTLE",
+                          observed_metric={"egg_available_unused": True}),
+            self.decision(decision="battle_result", at=94, bot_version=v1974,
+                          ally="しゅじんこう", outcome="loss",
+                          observed_metric={"egg_available_unused": True,
+                                           "egg_white_seen": True,
+                                           "egg_selected": 0}),
+            self.decision(decision="battle_result", at=95, bot_version=v1974,
+                          ally="PRIVATE_GENERAL", outcome="loss",
+                          observed_metric={"egg_available_unused": False,
+                                           "egg_white_seen": True,
+                                           "egg_selected": 1}),
+            self.decision(decision="battle_result", at=96, bot_version=v1974,
+                          ally="どうし", outcome="loss",
+                          observed_metric={"egg_white_seen": True,
+                                           "egg_selected": True}),
+            self.decision(decision="battle_result", at=97, bot_version=v1974,
+                          ally="PRIVATE_GENERAL", outcome="loss",
+                          observed_metric={"egg_white_seen": True}),
+            self.decision(decision="battle_result", at=98, bot_version=v1974,
+                          ally="PRIVATE_GENERAL", outcome="loss",
+                          observed_metric={"egg_available_unused": True,
+                                           "egg_white_seen": False,
+                                           "egg_selected": 0}),
+            self.decision(decision="battle_result", at=99, bot_version=v1974,
+                          ally="どうし", outcome="loss",
+                          observed_metric="PRIVATE_METRIC"),
+            self.decision(decision="battle_egg_before_retreat", at=90,
+                          bot_version=v1973,
+                          observed_metric={"dying_with_egg": True}),
+            self.decision(decision="battle_result", at=91, bot_version=v1973,
+                          ally="どうし", outcome="loss",
+                          observed_metric={"egg_available_unused": True,
+                                           "egg_white_seen": True,
+                                           "egg_selected": 0}),
+            self.decision(decision="order_start", at=92, bot_version=v1973),
+            # Noise: wrong event, foreign identity, invalid at.
+            self.decision(event="action_plan", decision="battle_result", at=99,
+                          bot_version=v1974, ally="どうし", outcome="loss",
+                          observed_metric={"egg_available_unused": True}),
+            self.decision(decision="battle_egg_before_retreat", at=99,
+                          lease_id="PRIVATE_OTHER_LEASE", bot_version=v1974,
+                          observed_metric={"dying_with_egg": True}),
+            self.decision(decision="battle_egg_before_retreat", at="bad",
+                          bot_version=v1974,
+                          observed_metric={"dying_with_egg": True}),
+            self.decision(decision="battle_result", at=True, bot_version=v1974,
+                          ally="どうし", outcome="loss",
+                          observed_metric={"egg_available_unused": True}),
+            # Out-of-range at (negative / future vs now=100) is excluded, so
+            # window_sec stays bounded like _hanjuku_decision_rows.
+            self.decision(decision="battle_result", at=-1, bot_version=v1974,
+                          ally="どうし", outcome="loss",
+                          observed_metric={"egg_available_unused": True}),
+            self.decision(decision="battle_result", at=10 ** 6, bot_version=v1974,
+                          ally="どうし", outcome="loss",
+                          observed_metric={"egg_available_unused": True}),
+        ]
+        self.write(rows)
+        with self.log.open("a") as stream:
+            stream.write("not json\n[]\n")
+
+        output = self.egg_counts()
+
+        self.assertEqual(output["status"], "ok")
+        self.assertEqual(output["window_rows"], 13)
+        self.assertEqual(output["window_sec"], 10)
+        self.assertEqual(output["versions_omitted"], 0)
+        self.assertEqual(output["versions"][v1974], {
+            "rows": 10, "egg_rescue": 2, "egg_rescue_dying": 1,
+            "hero_recheck": 1, "battle_results": 7, "battle_losses": 6,
+            "loss_egg_available_unused": 2, "loss_egg_white_seen": 1,
+            "hero_egg_rescue": 1, "hero_egg_rescue_dying": 1,
+            "hero_results": 4, "hero_losses": 3,
+            "hero_loss_egg_available_unused": 1})
+        self.assertEqual(output["versions"][v1973], {
+            "rows": 3, "egg_rescue": 1, "egg_rescue_dying": 1,
+            "hero_recheck": 0, "battle_results": 1, "battle_losses": 1,
+            "loss_egg_available_unused": 1, "loss_egg_white_seen": 1,
+            "hero_egg_rescue": 0, "hero_egg_rescue_dying": 0,
+            "hero_results": 1, "hero_losses": 1,
+            "hero_loss_egg_available_unused": 1})
+        encoded = json.dumps(output, ensure_ascii=False)
+        for name in ("PRIVATE_GENERAL", "PRIVATE_CASTLE", "PRIVATE_METRIC",
+                     "どうし", "しゅじんこう"):
+            self.assertNotIn(name, encoded)
+
+    def test_egg_outcome_counts_read_previous_and_current_tails(self):
+        v1974 = "hanjuku-chart-v1974-dying-egg-rescue"
+        previous = self.runtime / "hanjuku_decisions.previous.jsonl"
+        previous.write_text(json.dumps(self.decision(
+            decision="battle_egg_before_retreat", at=80, bot_version=v1974,
+            observed_metric={"dying_with_egg": True})) + "\n", encoding="utf-8")
+        self.write([self.decision(
+            decision="battle_result", at=95, bot_version=v1974,
+            ally="PRIVATE_GENERAL", outcome="loss",
+            observed_metric={"egg_available_unused": True})])
+
+        output = self.egg_counts()
+
+        self.assertEqual(output["status"], "ok")
+        self.assertEqual(output["window_rows"], 2)
+        self.assertEqual(output["window_sec"], 20)
+        counters = output["versions"][v1974]
+        self.assertEqual(counters["egg_rescue_dying"], 1)
+        self.assertEqual(counters["loss_egg_available_unused"], 1)
+
+    def test_egg_outcome_counts_absent_files_and_empty_current(self):
+        output = self.egg_counts()
+        self.assertEqual(output, {"status": "unavailable", "window_rows": 0,
+                                  "window_sec": 0, "versions_omitted": 0,
+                                  "versions": {}})
+        self.write([])
+        output = self.egg_counts()
+        self.assertEqual(output["status"], "ok")
+        self.assertEqual(output["window_rows"], 0)
+        self.assertEqual(output["window_sec"], 0)
+        self.assertEqual(output["versions"], {})
+
+    def test_egg_outcome_counts_previous_only_is_ok(self):
+        previous = self.runtime / "hanjuku_decisions.previous.jsonl"
+        previous.write_text(json.dumps(self.decision(
+            decision="battle_egg_before_retreat", at=80,
+            bot_version="hanjuku-chart-v1974-dying-egg-rescue",
+            observed_metric={"dying_with_egg": True})) + "\n", encoding="utf-8")
+
+        output = self.egg_counts()
+
+        self.assertEqual(output["status"], "ok")
+        self.assertEqual(output["window_rows"], 1)
+        self.assertEqual(
+            output["versions"]["hanjuku-chart-v1974-dying-egg-rescue"]
+            ["egg_rescue_dying"], 1)
+
+    def test_egg_outcome_counts_discards_partial_first_tail_line(self):
+        tail = self.module.HANJUKU_EGG_OUTCOME_TAIL_BYTES
+        junk = "x" * (tail + 16)
+        row = self.decision(
+            decision="battle_egg_before_retreat", at=99,
+            bot_version="hanjuku-chart-v1974-dying-egg-rescue",
+            observed_metric={"dying_with_egg": True})
+        self.log.write_text(junk + "\n" + json.dumps(row) + "\n",
+                            encoding="utf-8")
+
+        output = self.egg_counts()
+
+        self.assertEqual(output["status"], "ok")
+        self.assertEqual(output["window_rows"], 1)
+        self.assertEqual(
+            output["versions"]["hanjuku-chart-v1974-dying-egg-rescue"]
+            ["egg_rescue_dying"], 1)
+
+    def test_egg_outcomes_included_in_chapter_one_ok_tactical(self):
+        v1974 = "hanjuku-chart-v1974-dying-egg-rescue"
+        bot = self.runtime / "hanjuku_bot.json"
+        bot.write_text(json.dumps({
+            "decision_trace": self.identity,
+            "policy": {"chapter": 1, "tick": 100, "month": "1-1",
+                       "captured": [], "garrison": {}, "sorties": {},
+                       "general_location_unknown": []}}))
+        os.utime(bot, (1000, 1000))
+        self.write([
+            self.decision(decision="battle_result", at=995, bot_version=v1974,
+                          ally="どうし", outcome="loss",
+                          observed_metric={"egg_available_unused": True}),
+        ])
+
+        output = self.module._collect_hanjuku_tactical(self.root, 1010)
+
+        self.assertEqual(output["status"], "ok")
+        egg = output["egg_outcomes"]
+        self.assertEqual(egg["status"], "ok")
+        self.assertEqual(egg["versions"][v1974]
+                         ["hero_loss_egg_available_unused"], 1)
+
+    def test_egg_outcome_counts_cap_versions_at_eight(self):
+        rows = [self.decision(decision="order_start", at=99)]
+        for number in range(100, 109):
+            version = f"hanjuku-chart-v{number}-a"
+            rows.append(self.decision(decision="order_start", at=99,
+                                      bot_version=version))
+        rows.append(self.decision(decision="order_start", at=99,
+                                  bot_version="hanjuku-chart-v100-a"))
+        self.write(rows)
+
+        output = self.egg_counts()
+
+        self.assertEqual(output["window_rows"], 11)
+        self.assertEqual(len(output["versions"]), 8)
+        self.assertEqual(output["versions_omitted"], 2)
+        self.assertEqual(output["versions"]["hanjuku-chart-v100-a"]["rows"], 2)
+        self.assertIn("unknown", output["versions"])
+        self.assertNotIn("hanjuku-chart-v101-a", output["versions"])
+
+    def test_egg_outcomes_included_in_unsupported_chapter_tactical(self):
+        v1974 = "hanjuku-chart-v1974-dying-egg-rescue"
+        bot = self.runtime / "hanjuku_bot.json"
+        bot.write_text(json.dumps({
+            "decision_trace": self.identity,
+            "policy": {"chapter": 2, "tick": 100, "month": "3-3"}}))
+        os.utime(bot, (1000, 1000))
+        self.write([
+            self.decision(decision="battle_egg_before_retreat", at=990,
+                          bot_version=v1974,
+                          observed_metric={"dying_with_egg": True}),
+            self.decision(decision="battle_result", at=995, bot_version=v1974,
+                          ally="どうし", outcome="loss",
+                          observed_metric={"egg_available_unused": True}),
+        ])
+
+        output = self.module._collect_hanjuku_tactical(self.root, 1010)
+
+        self.assertEqual(output["status"], "unsupported_chapter")
+        egg = output["egg_outcomes"]
+        self.assertEqual(egg["status"], "ok")
+        self.assertEqual(egg["versions"][v1974]["egg_rescue_dying"], 1)
+        self.assertEqual(egg["versions"][v1974]["hero_loss_egg_available_unused"], 1)
+        self.assertNotIn("どうし", json.dumps(egg, ensure_ascii=False))
+
+    def test_egg_outcomes_survive_headroom_and_omission_stubs(self):
+        egg = {"status": "ok", "window_rows": 1, "window_sec": 0,
+               "versions_omitted": 0,
+               "versions": {"hanjuku-chart-v1974-x": {"rows": 1}}}
+        section = {"status": "ok", "egg_outcomes": egg,
+                   "policy": {"recent_decisions": [{"x": index} for index in range(8)]}}
+        compacted = self.module._compact_hanjuku_headroom(section)
+        self.assertEqual(compacted["egg_outcomes"], egg)
+        stub = self.module._section_omission_stub(
+            "hanjuku_tactical", {"egg_outcomes": egg, "policy": {"chapter": 1}})
+        self.assertEqual(stub["egg_outcomes"], egg)
+        payload = {
+            "corners": {"retro_corner": {"status": "active"}},
+            "hanjuku_tactical": {"status": "ok", "chapter": 1,
+                                 "egg_outcomes": egg, "policy": {"chapter": 1}},
+            "nethack_history": {"daily": {"records": []},
+                                "completed_runs": {"records": []}},
+            "ai": {"recent_events": [], "anomalous_components": {}},
+            "workers": {"details": {}},
+            "soren91_drop_profile": {"profileStatus": "missing"},
+            "pulse_sink_inputs": {"streams": []},
+            "filler": "x" * 60000,
+        }
+        soft = json.loads(self.module._diagnostics_budget(payload))
+        self.assertEqual(soft["hanjuku_tactical"]["status"], "output_omitted")
+        self.assertEqual(soft["hanjuku_tactical"]["egg_outcomes"], egg)
+
     def test_screen_kind_allowlist_covers_the_runtime_vocabulary(self):
         kinds = _source_screen_kinds()
         self.assertGreaterEqual(len(kinds), 30)
