@@ -1838,6 +1838,18 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # 厳格な両軍計測は通常戦闘専用のままにし、敵将軍側の兵士だけを
         # 独立した未知色で潰れない敵パレット計測から読む。
         screen.field_soldiers = (None, _enemy_field_soldiers(frame))
+    if screen.kind == 'unknown' and screen.battle is None and not screen.text:
+        # Defence in depth against a phase misread (the snow field
+        # unknown-114efaac read 'battle', so the phase-gated cursor scan
+        # above never ran and the field held 'unknown'). Only a screen
+        # that reached the end with no battle panel and no text may fall
+        # back to the map cursor: a real battle always has _battle(), so
+        # it keeps its 'battle' kind and never becomes 'map' here. The
+        # world-map check above runs first, so a Y view still wins.
+        cursor = _free_cursor(row_masks(frame, white), frame)
+        if cursor is not None:
+            screen.cursor = cursor
+            screen.kind = 'map'
     return screen
 
 
