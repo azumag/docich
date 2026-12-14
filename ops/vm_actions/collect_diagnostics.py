@@ -15768,6 +15768,133 @@ def _hanjuku_decision_rows(runtime, active, clock):
     return out
 
 
+HANJUKU_EGG_OUTCOME_TAIL_BYTES = 4 * 1024 * 1024
+HANJUKU_EGG_OUTCOME_MAX_VERSIONS = 8
+HANJUKU_EGG_OUTCOME_COUNTERS = (
+    'rows', 'egg_rescue', 'egg_rescue_dying', 'hero_recheck', 'battle_results',
+    'battle_losses', 'loss_egg_available_unused', 'loss_egg_white_seen',
+    'hero_egg_rescue', 'hero_egg_rescue_dying',
+    'hero_results', 'hero_losses', 'hero_loss_egg_available_unused',
+)
+
+
+def _hanjuku_egg_outcome_counts(runtime, active, now):
+    """Fixed egg/battle outcome counters per bot version, no names emitted.
+
+    Counts the active runtime's own decision-log tails (previous, then
+    current; at most 4 MiB each) against the pinned active identity. Only
+    ``decision`` rows with a finite numeric ``at`` count. The ally name is
+    compared in-process for the hero subset and never leaves this function;
+    only version keys and integer counters are returned.
+    """
+    unavailable = {'status': 'unavailable', 'window_rows': 0, 'window_sec': 0,
+                   'versions_omitted': 0, 'versions': {}}
+    if type(now) not in (int, float) or not math.isfinite(now):
+        return unavailable
+    try:
+        versions = {}
+        window_rows = 0
+        min_at = None
+        opened_any = False
+        for filename in ('hanjuku_decisions.previous.jsonl',
+                         'hanjuku_decisions.jsonl'):
+            fd = None
+            try:
+                fd = _open_hanjuku_scene_source(Path(runtime) / filename)
+                info = os.fstat(fd)
+                if not stat.S_ISREG(info.st_mode):
+                    continue
+                offset = max(0, info.st_size - HANJUKU_EGG_OUTCOME_TAIL_BYTES)
+                os.lseek(fd, offset, os.SEEK_SET)
+                raw = os.read(fd, HANJUKU_EGG_OUTCOME_TAIL_BYTES + 1)[
+                    :HANJUKU_EGG_OUTCOME_TAIL_BYTES]
+                if offset:
+                    newline = raw.find(b"\n")
+                    raw = raw[newline + 1:] if newline >= 0 else b""
+                lines = raw.decode("utf-8", errors="replace").splitlines()
+                opened_any = True
+            except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+                continue
+            finally:
+                if fd is not None:
+                    os.close(fd)
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    row = json.loads(line)
+                    if not isinstance(row, dict) or not _hanjuku_scene_matches(row, active):
+                        continue
+                    if row.get('event') != 'decision':
+                        continue
+                    at = row.get('at')
+                    # Match _hanjuku_decision_rows: only timestamps inside
+                    # [0, now] count, so window_sec stays bounded.
+                    if (type(at) not in (int, float) or not math.isfinite(at)
+                            or at < 0 or at > now):
+                        continue
+                except (ValueError, TypeError, OverflowError, RecursionError):
+                    continue
+                # bot_version originates from the BOT_VERSION constant the bot
+                # writes itself; this pattern only bounds its output shape.
+                version = row.get('bot_version')
+                version = (version if isinstance(version, str) and re.fullmatch(
+                    r'hanjuku-chart-v\d+-[a-z0-9-]{1,60}', version) else 'unknown')
+                counters = versions.get(version)
+                if counters is None:
+                    counters = versions[version] = dict.fromkeys(
+                        HANJUKU_EGG_OUTCOME_COUNTERS, 0)
+                counters['rows'] += 1
+                window_rows += 1
+                if min_at is None or at < min_at:
+                    min_at = at
+                metric = row.get('observed_metric')
+                metric = metric if isinstance(metric, dict) else {}
+                decision = row.get('decision')
+                if decision == 'battle_egg_before_retreat':
+                    counters['egg_rescue'] += 1
+                    general = row.get('general')
+                    is_hero_general = (isinstance(general, str)
+                                       and general in ('どうし', 'しゅじんこう'))
+                    if is_hero_general:
+                        counters['hero_egg_rescue'] += 1
+                    if metric.get('dying_with_egg') is True:
+                        counters['egg_rescue_dying'] += 1
+                        if is_hero_general:
+                            counters['hero_egg_rescue_dying'] += 1
+                elif decision == 'battle_hero_survival_recheck':
+                    counters['hero_recheck'] += 1
+                elif decision == 'battle_result':
+                    counters['battle_results'] += 1
+                    ally = row.get('ally')
+                    is_hero = isinstance(ally, str) and ally in ('どうし', 'しゅじんこう')
+                    if is_hero:
+                        counters['hero_results'] += 1
+                    if row.get('outcome') == 'loss':
+                        counters['battle_losses'] += 1
+                        if metric.get('egg_available_unused') is True:
+                            counters['loss_egg_available_unused'] += 1
+                            if is_hero:
+                                counters['hero_loss_egg_available_unused'] += 1
+                        egg_selected = metric.get('egg_selected')
+                        if (metric.get('egg_white_seen') is True
+                                and type(egg_selected) is int and egg_selected == 0):
+                            counters['loss_egg_white_seen'] += 1
+                        if is_hero:
+                            counters['hero_losses'] += 1
+        if not opened_any:
+            return unavailable
+        ranked = sorted(versions.items(),
+                        key=lambda item: (item[1]['rows'], item[0]), reverse=True)
+        window_sec = 0 if min_at is None else max(0, int(now - min_at))
+        return {'status': 'ok', 'window_rows': window_rows,
+                'window_sec': window_sec,
+                'versions_omitted': max(0, len(ranked) - HANJUKU_EGG_OUTCOME_MAX_VERSIONS),
+                'versions': dict(ranked[:HANJUKU_EGG_OUTCOME_MAX_VERSIONS])}
+    except (OSError, ValueError, TypeError, OverflowError, RecursionError):
+        return unavailable
+
+
 def _recent_hanjuku_decisions(runtime, active, clock, *, limit=8):
     """Last fixed decision/event names from the active runtime's own log."""
     return _hanjuku_decision_rows(runtime, active, clock)[-limit:]
@@ -16443,6 +16570,7 @@ def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
         assessment = _project_hanjuku_card_assessment(mem.get('last_card_assessment'), mem.get('tick'))
         refill = _project_hanjuku_refill(mem, active)
         house_deferral = _project_hanjuku_house_deferral(mem, active)
+        egg_outcomes = _hanjuku_egg_outcome_counts(runtime, active, now)
         if mem['chapter'] != 1:
             again, _ = _read_hanjuku_record(root / 'game_switch.json')
             if again.get('phase') != 'ready' or again.get('active') != active:
@@ -16454,7 +16582,8 @@ def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
                                'recent_decisions': rows[-8:],
                                'sortie_launch': _hanjuku_sortie_launch(rows),
                                'camp': _hanjuku_camp_tail(rows)},
-                    'last_card_assessment': assessment, 'refill': refill, 'last_house_deferral': house_deferral}
+                    'last_card_assessment': assessment, 'refill': refill,
+                    'last_house_deferral': house_deferral, 'egg_outcomes': egg_outcomes}
         captured = mem.get('captured', [])
         world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
         garrison = mem.get('garrison', world.get('garrison', {}))
@@ -16496,7 +16625,8 @@ def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
                            'camp': _hanjuku_camp_tail(dec_rows)},
                    remaining_castles=[c for c in HANJUKU_TACTICAL_CASTLES[1:-1] if c not in captured],
                    castles=rows, home_lost_record=mem.get('home_lost') is True,
-                   last_card_assessment=assessment, refill=refill, last_house_deferral=house_deferral)
+                   last_card_assessment=assessment, refill=refill,
+                   last_house_deferral=house_deferral, egg_outcomes=egg_outcomes)
         return out
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):
         return out
@@ -18747,7 +18877,7 @@ def _section_omission_stub(key, value):
         # fat envelope cannot blank the chapter/month/phase evidence an
         # operator reads to tell whether the game is still moving.
         stub["basis"] = "bot_record"
-        for keep in ("policy", "chart_worker"):
+        for keep in ("policy", "chart_worker", "egg_outcomes"):
             entry = value.get(keep)
             if isinstance(entry, dict):
                 stub[keep] = entry
@@ -19182,6 +19312,9 @@ def _diagnostics_budget(payload):
             payload['hanjuku_tactical']['last_house_deferral'] = _compact_hanjuku_house_deferral(house_deferral)
         if refill is not None:
             payload['hanjuku_tactical']['refill'] = _compact_hanjuku_refill(refill)
+        egg_outcomes = summary.get('egg_outcomes') if isinstance(summary, dict) else None
+        if isinstance(egg_outcomes, dict):
+            payload['hanjuku_tactical']['egg_outcomes'] = egg_outcomes
     # Keep the bounded CPU overview (meta/host) and PulseAudio counts ahead of
     # their per-component/per-stream details and the latest NetHack result.
     # ``encoder`` and ``pulse_sink_inputs.attribution`` are never reduced here
