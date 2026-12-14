@@ -85,11 +85,14 @@ ARCHITECTURE_ID = "architecture"
 ELECTRONICS_ID = "electronics"
 INFORMATION_ENGINEERING_ID = "information_engineering"
 MEGA_INFRASTRUCTURE_ID = "mega-infrastructure"
+WORLD_HISTORY_ID = "world-history"
+WORLD_HISTORY_VIEW = "world-history-view"
 ADDITIONAL_CORNERS = (
     (ARCHITECTURE_ID, "architecture-view", "high-rise-seismic"),
     (ELECTRONICS_ID, "electronics-view", "inverter-induction-motor"),
     (INFORMATION_ENGINEERING_ID, "information_engineering-view", "cpu-cache-coherence-false-sharing"),
     (MEGA_INFRASTRUCTURE_ID, "mega-infrastructure-view", "interbasin-water-transfer-purification"),
+    (WORLD_HISTORY_ID, WORLD_HISTORY_VIEW, "industrial-revolution-britain"),
 )
 
 
@@ -633,6 +636,28 @@ def test_additional_produced_records_pass_the_runtime_contract(corner_id, view_n
     assert fixture_entry["corner"] == corner_id
 
 
+def test_world_history_production_keys_and_overlay_sections_are_explicit():
+    keys = generated_keys(WORLD_HISTORY_ID)
+    for required in (
+        "currentQuestion", "era", "region", "mapFocus",
+        "thirtySecondSummary", "oneLineSummary", "directPrehistory",
+        "deeperCauses", "turningPoints", "multipleRegionPerspectives",
+        "lastingImpact", "timeline", "limitations", "uncertainty",
+        "figureOrDiagram", "youtubeIndependentDraft",
+    ):
+        assert required in keys
+    for deterministic in (
+        "title", "topicId", "mapHandling", "labelsPolicy", "segmentLabels",
+        "primarySources", "sourcePriority", "citationKeepUrl", "url",
+        "materialContract",
+    ):
+        assert deterministic not in keys
+
+    overlay = validate_record(load_corner_fixture(WORLD_HISTORY_ID), WORLD_HISTORY_ID)
+    assert overlay["corner"] == WORLD_HISTORY_ID
+    assert overlay["totalFrames"] == 12
+
+
 def test_produce_record_rejects_bad_model_output():
     for output in (
         "not json",
@@ -782,6 +807,7 @@ def test_view_identity_helpers_and_handler_bounds():
         (ELECTRONICS_ID, "electronics-view", 8818),
         (INFORMATION_ENGINEERING_ID, "information_engineering-view", 8819),
         (MEGA_INFRASTRUCTURE_ID, "mega-infrastructure-view", 8820),
+        (WORLD_HISTORY_ID, WORLD_HISTORY_VIEW, 8821),
     ):
         assert view_name_for(corner_id) == view_name
         assert port_for(corner_id) == port

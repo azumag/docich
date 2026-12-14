@@ -59,7 +59,7 @@ class CornerRuntimeSpec:
     """Per-corner runtime contract derived from the corner's design doc.
 
     ``labels is None`` means the fixture itself carries the explicit segment
-    labels (world-history does); otherwise the spec fixes them.
+    labels; otherwise the spec fixes them.
     """
 
     corner_id: str
@@ -85,13 +85,49 @@ WORLD_HISTORY_SPEC = CornerRuntimeSpec(
     container="topic",
     title_key="title",
     question_key="currentQuestion",
-    summary_key="oneLineSummary",
-    sections=tuple(
-        Section(key=key, label="", heading=key) for key in REQUIRED_SECTIONS
+    summary_key="thirtySecondSummary",
+    sections=(
+        Section("currentQuestion", "fact", "現在の問い"),
+        Section("directPrehistory", "fact", "直接の前史"),
+        Section("deeperCauses", "analysis", "さらに遡る要因"),
+        Section("turningPoints", "fact", "転換点"),
+        Section("multipleRegionPerspectives", "analysis", "複数地域・勢力の視点"),
+        Section("lastingImpact", "analysis", "現在まで残った影響"),
+        Section("timeline", "fact", "時系列"),
+        Section("mapHandling", "fact", "地図の扱い"),
+        Section("limitations", "caveat", "限界"),
+        Section("uncertainty", "caveat", "不確実性"),
     ),
-    required_fields=REQUIRED_SECTIONS,
+    required_fields=(
+        "title",
+        "topicId",
+        "currentQuestion",
+        "era",
+        "region",
+        "mapFocus",
+        "thirtySecondSummary",
+        "oneLineSummary",
+        "directPrehistory",
+        "deeperCauses",
+        "turningPoints",
+        "multipleRegionPerspectives",
+        "lastingImpact",
+        "timeline",
+        "mapHandling",
+        "labelsPolicy",
+        "segmentLabels",
+        "limitations",
+        "uncertainty",
+        "figureOrDiagram",
+        "youtubeIndependentDraft",
+        "primarySources",
+        "sourcePriority",
+        "citationKeepUrl",
+        "url",
+        "materialContract",
+    ),
     caveat_keys=("limitations", "uncertainty"),
-    labels=None,
+    labels=LABELS,
 )
 
 RESEARCH_PAPER_SPEC = CornerRuntimeSpec(
