@@ -8913,6 +8913,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1961-recall-menu-egg-evidence",
             "hanjuku-chart-v1962-defense-battle-stall-clock",
             "hanjuku-chart-v1963-ch12-terrain-line-legs",
+            "hanjuku-chart-v1964-fort-status-recovery",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

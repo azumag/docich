@@ -40,6 +40,8 @@ LOST_CAMP_RETRY_TICKS = 60     # first wait after a tent only went out of sight,
 FORT_RETRY_TICKS = 20          # first wait before the next general leaves the same 砦, doubling likewise
 FORT_STATUS_PRESS_EVERY = 4    # observations of the status panel between two A presses
 FORT_STAGE_OBSERVATION_LIMIT = 12  # a fort stage must progress or release its owner
+FORT_STATUS_MENU_RECOVER_OBSERVATIONS = 3
+FORT_STATUS_RESELECT_MAX = 2
 MENU_OPEN_WAIT = 3             # bare map observations after A on the tent before pressing again
 MENU_REOPEN_LIMIT = 3          # presses again per recall
 DOME_SCREEN_WAIT = 6           # other-screen observations after A on a dome before B
@@ -2772,6 +2774,7 @@ def enter_fort(mem, state):
     for stage in FORT_STAGES:
         state.pop(f'{stage}_observations', None)
     state.pop('fort_status_reads', None)
+    state.pop('fort_status_recoveries', None)
     state.pop('fort_picker_requested', None)
     state.pop('fort_picker_requested_tick', None)
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
@@ -2836,6 +2839,22 @@ def _fort_step(screen, mem, state):
                 [pad('b')], month_end_deferred=True)
     if stage != 'fort_status' and screen.kind == 'map':
         return _leave_fort(mem, state, '砦のメニューが閉じてマップへ戻ったためこのしゅつげきを見送る', [])
+    if stage == RecallStage.FORT_STATUS and is_fort_menu(screen):
+        observations = int(state.get('fort_status_observations') or 0)
+        recoveries = int(state.get('fort_status_recoveries') or 0)
+        if (observations >= FORT_STATUS_MENU_RECOVER_OBSERVATIONS
+                and recoveries < FORT_STATUS_RESELECT_MAX):
+            state['fort_status_recoveries'] = recoveries + 1
+            stage = RecallStage.FORT_LIST if fort_list_open(screen) else RecallStage.FORT_MENU
+            _set_stage(state, stage)
+            _record(mem, 'camp_fort_status_menu_return', chart_step=None,
+                    general=state.get('general'),
+                    observed_metric={'camp': state.get('target'),
+                                     'returned_to': stage.value,
+                                     'observations': observations,
+                                     'recoveries': recoveries + 1,
+                                     'screen_text': (screen.text or '')[:80]},
+                    reason='砦の将軍選択後にステータスではなく砦メニュー/一覧へ戻ったため、有界に選択をやり直す')
     if stage == 'fort_menu':
         if not is_fort_menu(screen):
             return []                  # the window is still fading in
