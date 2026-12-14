@@ -350,10 +350,13 @@ if should_run sys_tmp_test_artifacts; then
   possible=("$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/playwright_chromiumdev_profile-*)
   for artifact in "$sys_tmp"/devin-overflows-*/*/content.txt; do
     [[ -f "$artifact" && ! -L "$artifact" ]] || continue
+    child="$(dirname "$artifact")"
+    overflow_root="$(dirname "$child")"
+    [[ -d "$overflow_root" && ! -L "$overflow_root" && -O "$overflow_root" ]] || continue
     size="$(stat -c %s "$artifact" 2>/dev/null || printf '0')"
     [[ "$size" =~ ^[0-9]+$ ]] || size=0
     (( size >= 65536 )) || continue
-    possible+=("$(dirname "$artifact")")
+    possible+=("$child")
   done
   for path in "${possible[@]}"; do
     [[ -e "$path" || -L "$path" ]] || continue
@@ -362,6 +365,8 @@ if should_run sys_tmp_test_artifacts; then
     parent="$(basename "$(dirname "$path")")"
     if [[ "$parent" =~ ^devin-overflows-[A-Za-z0-9_.=-]+$ ]]; then
       [[ "$base" =~ ^[A-Za-z0-9_.=-]+$ && "$path" == "$sys_tmp/$parent/$base" ]] || continue
+      canonical_path="$(readlink -f "$path" 2>/dev/null || true)"
+      [[ "$canonical_path" == "$path" ]] || continue
     else
       [[ "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
     fi

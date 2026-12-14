@@ -142,6 +142,25 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(outside.exists())
         self.assertTrue(root.exists())
 
+    def test_sys_tmp_test_artifacts_never_follows_a_symlinked_overflow_root(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        real_root = p / 'real-overflow'
+        victim = real_root / 'shell-old'
+        victim.mkdir(parents=True)
+        data = victim / 'content.txt'
+        data.write_text('x' * 70000)
+        stamp = time.time() - 3 * 86400
+        os.utime(data, (stamp, stamp))
+        os.utime(victim, (stamp, stamp))
+        (p / 'devin-overflows-1001').symlink_to(real_root, target_is_directory=True)
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue(victim.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(data.exists())
+
     @unittest.skipUnless(os.path.isdir('/proc'), 'cwd reference test requires Linux')
     def test_sys_tmp_test_artifacts_deletes_only_unreferenced_candidates(self):
         tempdir = tempfile.TemporaryDirectory()
