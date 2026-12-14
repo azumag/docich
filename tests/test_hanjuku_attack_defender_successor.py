@@ -152,3 +152,39 @@ def test_a_beaten_defender_misread_at_zero_is_not_a_new_defender():
         policy.battle_step(blurred, mem)
     assert not decisions(mem, 'attack_defender_successor')
     assert mem['battle']['enemy'] == 'リースリング'
+
+
+def test_the_continuous_attack_marker_reaches_the_next_battle_context():
+    mem = memory()
+    for screen in screens() * 2:
+        policy.battle_step(screen, mem)
+        mem['tick'] += 1
+    assert decisions(mem, 'attack_defender_successor')
+    assert mem['battle']['continuous_attack'] is True
+
+
+def test_chained_attacker_opens_resources_even_when_a_card_remains():
+    # docich#6937: リディアはヘリオポリスの連続守備戦へ入り、残り札
+    # ノリウツールがあるため通常の開戦劣勢ルールでは救済確認へ進まず、
+    # ジン 89 に対して卵・札を残したまま 12 秒程度で倒れた。連戦では回復も
+    # 救出の再調整も挟めないので、実メニューの確認だけは開幕で行う。
+    cur = {'ally': 'リディア', 'enemy': 'ジン', 'ally_hp': 72, 'enemy_hp': 89,
+           'start_ally_hp': 72, 'start_enemy_hp': 89, 'side': 'attack',
+           'continuous_attack': True, 'castle': 'ヘリオポリス',
+           'planned_cards': ['ノリウツール'], 'cards_used': [],
+           'card_evidence_version': 1}
+    ordinary = dict(cur)
+    ordinary.pop('continuous_attack')
+    assert policy._survival_needed(ordinary) is False
+    assert policy._continuous_attack_resource_check(cur) is True
+    assert policy._survival_needed(cur) is True
+
+
+def test_continuous_attack_resource_check_stays_off_a_clear_melee_finish():
+    cur = {'ally': 'リディア', 'enemy': 'ジン', 'ally_hp': 72, 'enemy_hp': 20,
+           'start_ally_hp': 72, 'start_enemy_hp': 89, 'side': 'attack',
+           'continuous_attack': True, 'castle': 'ヘリオポリス',
+           'planned_cards': ['ノリウツール'], 'cards_used': [],
+           'card_evidence_version': 1}
+    assert policy._melee_balance(cur)['ally_melee_score'] > policy._melee_balance(cur)['enemy_melee_score']
+    assert policy._continuous_attack_resource_check(cur) is False
