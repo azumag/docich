@@ -597,6 +597,8 @@ def _dropper_card_inventory(mem, order, inventory, wanted) -> bool:
     と一致しなければこの計画を使わない。強い切り札より先に1枠を確保する。
     """
     step = order['step']
+    if order.get('kit_policy') == 'normal_sortie':
+        return False                     # 通常キットは selector が卵落としまで計算済み
     if (mem.get('dropper_card_kit') or {}).get(step) is not None:
         return False
     if (mem.get('rare_card_kit') or {}).get(step) is not None:
@@ -670,6 +672,8 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
     (予定札が先頭なので、強い切り札は残り枠が空いた時に選ばれる)。
     """
     step = order['step']
+    if order.get('kit_policy') == 'normal_sortie':
+        return False                     # 通常キットは selector が控除込みで選定済み
     if (mem.get('strong_card_kit') or {}).get(step) is not None:
         return False
     if (mem.get('rare_card_kit') or {}).get(step) is not None:

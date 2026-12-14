@@ -79,6 +79,18 @@ ENGLISH_ID = "english"
 ENGLISH_VIEW = "english-view"
 ENGINEERING_ID = "engineering"
 ENGINEERING_VIEW = "engineering-view"
+PHYSICS_ID = "physics"
+PHYSICS_VIEW = "physics-view"
+ARCHITECTURE_ID = "architecture"
+ELECTRONICS_ID = "electronics"
+INFORMATION_ENGINEERING_ID = "information_engineering"
+MEGA_INFRASTRUCTURE_ID = "mega-infrastructure"
+ADDITIONAL_CORNERS = (
+    (ARCHITECTURE_ID, "architecture-view", "high-rise-seismic"),
+    (ELECTRONICS_ID, "electronics-view", "inverter-induction-motor"),
+    (INFORMATION_ENGINEERING_ID, "information_engineering-view", "cpu-cache-coherence-false-sharing"),
+    (MEGA_INFRASTRUCTURE_ID, "mega-infrastructure-view", "interbasin-water-transfer-purification"),
+)
 
 
 def _global(tmp_path, config_text=""):
@@ -249,6 +261,45 @@ def test_theme_candidates_load_and_select_for_english():
     assert theme["id"] == "stack-trace-reading" and theme["title"].strip()
     assert pick_theme_id(ENGLISH_ID, generation=1) == ids[0]
     assert pick_theme_id(ENGLISH_ID, generation=len(ids) + 1) == ids[0]
+
+
+def test_production_catalog_registers_physics_flag_gated():
+    g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
+    row = next(c for c in load_catalog(g) if c.id == PHYSICS_ID)
+    assert (row.adapter, row.game) == ("newcorner", PHYSICS_VIEW)
+    assert row.enabled is True and row.manual_only is False
+    assert row.live_eligible is False and row.paused is False
+    assert row.duration_minutes == 4 and row.audio_enabled is False
+    assert row.fetch_on_start is False and row.target_matches is None
+
+
+def test_theme_candidates_load_and_select_for_physics():
+    candidates = list_theme_candidates(PHYSICS_ID)
+    assert len(candidates) >= 3
+    ids = [c["id"] for c in candidates]
+    assert len(set(ids)) == len(ids)
+    assert "mountain-boiling-point" in ids
+    assert "gps-clock-relativity" in ids
+    theme = select_theme("mountain-boiling-point", PHYSICS_ID)
+    assert theme["domain"] == "thermodynamics"
+    assert pick_theme_id(PHYSICS_ID, generation=1) == ids[0]
+    assert pick_theme_id(PHYSICS_ID, generation=len(ids) + 1) == ids[0]
+
+
+def test_physics_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    monkeypatch.delenv(ENABLE_ENV, raising=False)
+    corner = Corner(
+        PHYSICS_ID, "newcorner", PHYSICS_VIEW,
+        duration_minutes=4, audio_enabled=False,
+    )
+    adapter = NewCornerAdapter(g, corner)
+    assert adapter.manager.corner_id == PHYSICS_ID
+    assert adapter.manager.view_name == PHYSICS_VIEW
+    assert adapter.manager.duration_minutes == 4
+    assert adapter.manager.eligible() is False
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    assert adapter.manager.eligible() is True
 
 
 def test_adapter_is_ineligible_for_english_when_flag_is_off(tmp_path, monkeypatch):
@@ -488,6 +539,100 @@ def test_engineering_produced_record_passes_the_same_contract_as_the_fixture(tmp
     assert fixture_entry["corner"] == ENGINEERING_ID
 
 
+def test_physics_produced_record_passes_the_same_contract_as_the_fixture():
+    material = _material(
+        url="https://example.org/physics/verified-material",
+        excerpt="Verified excerpt about pressure, boiling, and thermodynamics.",
+    )
+    result = produce_record(
+        PHYSICS_ID, env=_env(), agents=AGENTS, generation=1,
+        collector=_collector(_bundle(items=[material])),
+        generator=_generator(output=_generation_payload(PHYSICS_ID)),
+        clock=lambda: 1000.0,
+    )
+    assert result.status == "ok" and result.record is not None
+    record = dict(result.record)
+    assert record["corner"] == PHYSICS_ID
+    assert record["isSyntheticFixture"] is False
+    topic = record["topic"]
+    assert topic["topicId"] == f"{PHYSICS_ID}-mountain-boiling-point"
+    assert topic["url"] == "https://example.org/physics/verified-material"
+    assert topic["primarySources"] == ["https://example.org/physics/verified-material"]
+    assert topic["citationKeepUrl"] is True
+    assert topic["segmentLabels"] == ["fact", "analysis", "forecast"]
+    assert topic["todaysQuestion"] == "項目 todaysQuestion"
+    entry = validate_record(record, PHYSICS_ID)
+    assert entry["corner"] == PHYSICS_ID and entry["totalFrames"] == 9
+
+    fixture = load_corner_fixture(PHYSICS_ID)
+    fixture_entry = validate_record(fixture, PHYSICS_ID)
+    assert fixture_entry["corner"] == PHYSICS_ID
+
+
+@pytest.mark.parametrize(("corner_id", "view_name", "first_theme"), ADDITIONAL_CORNERS)
+def test_additional_production_catalog_rows_are_flag_gated(corner_id, view_name, first_theme):
+    g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
+    row = next(c for c in load_catalog(g) if c.id == corner_id)
+    assert (row.adapter, row.game) == ("newcorner", view_name)
+    assert row.enabled is True and row.manual_only is False
+    assert row.live_eligible is False and row.paused is False
+    assert row.duration_minutes == 4 and row.audio_enabled is False
+    assert row.fetch_on_start is False and row.target_matches is None
+    assert list_theme_candidates(corner_id)[0]["id"] == first_theme
+
+
+@pytest.mark.parametrize(("corner_id", "view_name", "first_theme"), ADDITIONAL_CORNERS)
+def test_additional_theme_candidates_and_adapter_gate(corner_id, view_name, first_theme, tmp_path, monkeypatch):
+    candidates = list_theme_candidates(corner_id)
+    ids = [c["id"] for c in candidates]
+    assert len(candidates) >= 5
+    assert len(set(ids)) == len(ids)
+    assert first_theme in ids
+    theme = select_theme(first_theme, corner_id)
+    assert theme["id"] == first_theme and theme["title"].strip()
+    assert pick_theme_id(corner_id, generation=1) == ids[0]
+    assert pick_theme_id(corner_id, generation=len(ids) + 1) == ids[0]
+
+    g = _global(tmp_path)
+    monkeypatch.delenv(ENABLE_ENV, raising=False)
+    corner = Corner(corner_id, "newcorner", view_name, duration_minutes=4, audio_enabled=False)
+    adapter = NewCornerAdapter(g, corner)
+    assert adapter.manager.corner_id == corner_id
+    assert adapter.manager.view_name == view_name
+    assert adapter.manager.duration_minutes == 4
+    assert adapter.manager.eligible() is False
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    assert adapter.manager.eligible() is True
+
+
+@pytest.mark.parametrize(("corner_id", "view_name", "first_theme"), ADDITIONAL_CORNERS)
+def test_additional_produced_records_pass_the_runtime_contract(corner_id, view_name, first_theme):
+    material = _material(
+        url=f"https://example.org/{corner_id}/verified-material",
+        excerpt=f"Verified primary-material excerpt for {corner_id}.",
+    )
+    result = produce_record(
+        corner_id, env=_env(), agents=AGENTS, generation=1,
+        collector=_collector(_bundle(items=[material])),
+        generator=_generator(output=_generation_payload(corner_id)),
+        clock=lambda: 1000.0,
+    )
+    assert result.status == "ok" and result.record is not None
+    record = dict(result.record)
+    assert record["corner"] == corner_id
+    assert record["isSyntheticFixture"] is False
+    topic = record["topic"]
+    assert topic["topicId"] == f"{corner_id}-{first_theme}"
+    assert topic["primarySources"] == [f"https://example.org/{corner_id}/verified-material"]
+    assert topic["citationKeepUrl"] is True
+    entry = validate_record(record, corner_id)
+    assert entry["corner"] == corner_id and entry["totalFrames"] >= 3
+    assert entry["citationUrls"] == [f"https://example.org/{corner_id}/verified-material"]
+
+    fixture_entry = validate_record(load_corner_fixture(corner_id), corner_id)
+    assert fixture_entry["corner"] == corner_id
+
+
 def test_produce_record_rejects_bad_model_output():
     for output in (
         "not json",
@@ -628,6 +773,18 @@ def test_view_identity_helpers_and_handler_bounds():
     assert port_for(INTERNATIONAL_ID) == 8812
     assert view_name_for(ENGINEERING_ID) == ENGINEERING_VIEW
     assert port_for(ENGINEERING_ID) == 8814
+    assert view_name_for(ENGLISH_ID) == ENGLISH_VIEW
+    assert port_for(ENGLISH_ID) == 8815
+    assert view_name_for(PHYSICS_ID) == PHYSICS_VIEW
+    assert port_for(PHYSICS_ID) == 8816
+    for corner_id, view_name, port in (
+        (ARCHITECTURE_ID, "architecture-view", 8817),
+        (ELECTRONICS_ID, "electronics-view", 8818),
+        (INFORMATION_ENGINEERING_ID, "information_engineering-view", 8819),
+        (MEGA_INFRASTRUCTURE_ID, "mega-infrastructure-view", 8820),
+    ):
+        assert view_name_for(corner_id) == view_name
+        assert port_for(corner_id) == port
     with pytest.raises(NewCornerViewError, match="runtime id"):
         handler_for({}, "../etc/passwd")
     with pytest.raises(NewCornerViewError, match="generation"):

@@ -6,7 +6,8 @@ tactics list the judgment layer evaluates in battle. No screen access.
 from __future__ import annotations
 
 from ... import hanjuku_chart as chart, hanjuku_reference as reference
-from ...hanjuku_egg_reference import general_max_hp
+from ...hanjuku_egg_reference import GENERAL_EGGS, enemy_egg_triggers, general_max_hp
+from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record
 from ..state.regions import plan as _plan_region
 
@@ -134,8 +135,15 @@ def _deploy_cards(order, mem):
         # 携行する。追加予定の強い札の枠は1つ残す。
         # 枠・ID合計の安全弁は _with_extra_card をそのまま通す。
         room = CARRY_SLOTS - (1 if strong else 0)
-        for card in _auto_carry_safe_cards(mem, order, limit=max(room, 0)):
-            carried = _with_extra_card(carried, card, mem, order['step'], enforce_id_limit=not boss)
+        if order.get('kit_policy') == NORMAL_SORTIE_KIT_POLICY:
+            # marker注文では selector の複数枚同札 (例: グルミーx2) をそのまま通す。
+            # _with_extra_card は重複札を落とすため使わない。ID<48 は selector が保証する。
+            carried = _cap_card_ids(
+                _auto_carry_safe_cards(mem, order, limit=max(room, 0)),
+                enforce_limit=not boss)
+        else:
+            for card in _auto_carry_safe_cards(mem, order, limit=max(room, 0)):
+                carried = _with_extra_card(carried, card, mem, order['step'], enforce_id_limit=not boss)
     return _with_strong_card(carried, strong, mem, order['step'], enforce_id_limit=not boss)
 
 
@@ -154,6 +162,22 @@ def _auto_carry_safe_cards(mem, order, limit=None):
         return []
     if limit is None:
         limit = CARRY_SLOTS
+    if order.get('kit_policy') == NORMAL_SORTIE_KIT_POLICY:
+        # marker注文だけ selector (最強札+卵落とし+ID調整) を使う。非marker注文は
+        # 下記の egg_drop==0 名前順の現行規則をそのまま維持する。
+        step = order.get('step')
+        spent = set((mem.get('kit_spent') or {}).get(step) or ())
+        dropped = set((mem.get('card_drop') or {}).get(step) or ())
+        fixed = ()
+        if step and _plan_region(mem).get('active') == step:
+            fixed = tuple(mem.get('picked') or ())
+        chosen = select_normal_sortie_cards(
+            mem, order, limit=limit, fixed=fixed, excluded=spent | dropped)
+        if chosen:
+            _record(mem, 'cards_autocarried', chart_step=step,
+                    observed_metric={'cards': chosen},
+                    reason='計画にカードが無いが通常キット (kit_policy) で選定できる札が在庫にあるため最大3枚まで携行する')
+        return chosen
     stock = mem.get('card_stock')
     if not isinstance(stock, dict):
         return []
@@ -243,6 +267,190 @@ def _with_strong_card(cards, strong, mem, step, *, enforce_id_limit=True):
 
 RARE_SCAN_LIMIT = 32          # the entire 32-card catalogue, once per observed month
 CARRY_SLOTS = 3               # card_select「あとNこ」の携行枠(実測 header は 0..3)
+
+# --- 通常出撃キット (kit_policy='normal_sortie') ---------------------------
+# Owner 2026-12-14: チャート固定札のない通常出撃では、その時点での最強札
+# (ファバード/グルミー/キャトルミュー) とID調整札、判明守備将軍への卵落とし札で
+# 編成する。selector は純粋関数で、marker 付き注文にだけ使われる。
+#
+# 制約: 3枠・ID合計48未満・実測在庫・ボス注文予約と同一計画内の先行注文分を控除。
+# egg_drop>0 を許すのは最強3種と、判明した卵持ち守備将軍に実際に成立する
+# 卵落とし札1枚のみ (owner 2026-11-24 の安全条件。埋め札は egg_drop==0)。
+# 目的関数は辞書式: 卵封じ達成 (卵落とし成立、または自軍卵なしでの致死奪取。
+# battle層 _egg_capture_conditions と同前提) → 致死札あり → 卵落とし札あり →
+# 最強3種の枚数 → CARRY_PRIORITY_CARDS の優先順 → 枚数 → ID合計小 → 名前順。
+NORMAL_SORTIE_KIT_POLICY = 'normal_sortie'
+NORMAL_SORTIE_STRONGEST_CARDS = frozenset({'キャトルミュー', 'ファバード', 'グルミー'})
+NORMAL_SORTIE_CAPTURE_CARDS = ('キャトルミュー', 'ファバード')
+_NORMAL_PRIORITY_INDEX = {card: i for i, card in enumerate(reference.CARRY_PRIORITY_CARDS)}
+_NON_PRIORITY_RANK = len(reference.CARRY_PRIORITY_CARDS)
+_EMPTY_SLOT_RANK = _NON_PRIORITY_RANK + 1
+
+
+def _normal_sortie_return_key(card):
+    """Deterministic return order: carry-priority rank, then card id, then name."""
+    return (_NORMAL_PRIORITY_INDEX.get(card, _NON_PRIORITY_RANK),
+            CARD_IDS.get(card, ENEMY_EGG_CARD_ID_SUM), card)
+
+
+def _ally_egg_absent_for_capture(mem, general):
+    """Side-effect-free mirror of judgment's `_own_egg_absent_for_race`.
+
+    The judgment version may rewrite ``egg_zero_owners``; planning and audit
+    reads must not. Same evidence rules, fail-closed on unknown counts:
+    an observed positive count, a dirty (egg_recheck) count, or an unknown
+    general with egg-capable metadata all mean the general may hold an egg.
+    """
+    if not isinstance(general, str) or not general:
+        return False
+    if general in (mem.get('egg_recheck') or []):
+        return False
+    uses = observed_uses((mem.get('egg_uses') or {}).get(general))
+    if uses is not None and uses > 0:
+        return False
+    if general in (mem.get('egg_zero_owners') or []):
+        return True
+    if uses == 0:
+        return True
+    if uses is None:
+        house = ((mem.get('house_eggs') or {}).get(general) or {}).get('uses')
+        if type(house) is int and house == 0:
+            return True
+    meta = GENERAL_EGGS.get('しゅじんこう' if general == 'どうし' else general)
+    return meta is not None and meta[0] is False
+
+
+def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
+                               max_id_sum=ENEMY_EGG_CARD_ID_SUM,
+                               planned_reserve=None, excluded=()):
+    """Choose the carry kit for a marker ('normal_sortie') ordinary order.
+
+    Pure: reads ``mem``/``order``/``planned_reserve`` without mutating them
+    and emits no decision record, so planning, deploy-time auto-carry, the
+    unreadable-list mirror and month audit can share one definition.
+    ``fixed`` cards (already picked on the card screen) are kept verbatim
+    and never counted again against stock; additions must keep the total
+    card-id sum below ``max_id_sum`` (48 = enemy-egg threshold).
+    """
+    from .boss_cards import boss_kit
+
+    if not isinstance(order, dict):
+        return []
+    if _is_boss_order(order, mem) or chart.is_boss_castle(order.get('target')):
+        return []
+    if order.get('corridor') is True and order.get('purpose') == 'move':
+        return []
+    if type(limit) is not int or limit < 0:
+        return []
+    fixed_list = [c for c in (fixed or ()) if isinstance(c, str) and c in CARD_IDS]
+    fixed_id = sum(CARD_IDS[c] for c in fixed_list)
+    rem_slots = limit - len(fixed_list)
+    rem_budget = max_id_sum - fixed_id
+    if rem_slots <= 0 or rem_budget <= 0:
+        return list(fixed_list)
+    stock = mem.get('card_stock') if isinstance(mem, dict) else None
+    if not isinstance(stock, dict) or not stock:
+        return list(fixed_list)
+    general = _order_general(order, mem)
+    kit = boss_kit(mem)
+    boss_need = (kit[1] if kit else {}) or {}
+    plan_reserve = {}
+    if isinstance(planned_reserve, dict):
+        plan_reserve = {k: v for k, v in planned_reserve.items()
+                        if isinstance(k, str) and type(v) is int and v > 0}
+    excluded_set = {c for c in (excluded or ()) if isinstance(c, str)}
+    avail = {}
+    for name, raw in stock.items():
+        if not isinstance(name, str) or type(raw) is not int or raw <= 0:
+            continue
+        if name not in reference.CARDS or CARD_IDS.get(name) is None:
+            continue
+        if name in reference.BOSS_ONLY_CARDS or name in reference.AUTO_CARRY_EXCLUDED_CARDS:
+            continue
+        if name in excluded_set:
+            continue
+        if not reference.card_carry_allowed(name, general):
+            continue
+        room = raw - int(boss_need.get(name) or 0) - int(plan_reserve.get(name) or 0)
+        if room > 0:
+            avail[name] = room
+    enemy = _sortie_defender(mem, order)
+    enemy_max = general_max_hp(enemy) if enemy else None
+    ally_name = 'しゅじんこう' if general == 'どうし' else general
+    ally_max = general_max_hp(ally_name) if isinstance(ally_name, str) else None
+    need_denial = bool(enemy and type(enemy_max) is int and enemy_max > 0
+                       and enemy_egg_triggers(enemy, player_castle_defense=False).has_egg is True)
+    dropper_set = frozenset()
+    if need_denial and type(ally_max) is int and ally_max > 0:
+        dropper_set = frozenset(reference.egg_droppers(
+            [*avail, *fixed_list], enemy_max + ally_max))
+    fixed_nonstrong_droppers = sum(
+        1 for c in fixed_list
+        if c not in NORMAL_SORTIE_STRONGEST_CARDS
+        and (reference.CARDS.get(c) or {}).get('egg_drop', 0) > 0)
+    dropper_room = max(0, 1 - fixed_nonstrong_droppers)
+    kinds = []
+    for name in avail:
+        row = reference.CARDS.get(name) or {}
+        if name in NORMAL_SORTIE_STRONGEST_CARDS or row.get('egg_drop') == 0:
+            kinds.append(name)
+        elif need_denial and name in dropper_set:
+            kinds.append(name)
+    kinds.sort(key=_normal_sortie_return_key)
+    lethal = {}
+    if enemy and type(enemy_max) is int and enemy_max > 0:
+        for name in {*kinds, *fixed_list}:
+            lethal[name] = reference.card_damage_estimate(
+                name, target_kind='general', enemy_name=enemy,
+                enemy_hp=enemy_max, ally_hp=None, ally_soldiers=None,
+                enemy_soldiers=None).get('lethal') is True
+    ally_egg_absent = _ally_egg_absent_for_capture(mem, general) if need_denial else False
+
+    def score(kit):
+        has_dropper = any(c in dropper_set for c in kit)
+        capture = bool(need_denial and ally_egg_absent and any(
+            c in NORMAL_SORTIE_CAPTURE_CARDS and lethal.get(c, False) for c in kit))
+        egg_denied = (not need_denial) or has_dropper or capture
+        has_lethal = any(lethal.get(c, False) for c in kit)
+        strongest = sum(1 for c in kit if c in NORMAL_SORTIE_STRONGEST_CARDS)
+        width = max(limit, len(kit))
+        ranks = tuple(sorted(_NORMAL_PRIORITY_INDEX.get(c, _NON_PRIORITY_RANK)
+                             for c in kit)
+                      + [_EMPTY_SLOT_RANK] * (width - len(kit)))
+        canonical = tuple(sorted(kit, key=_normal_sortie_return_key))
+        return (0 if egg_denied else 1,
+                0 if has_lethal else 1,
+                0 if (need_denial and has_dropper) else 1,
+                -strongest, ranks, -len(kit),
+                sum(CARD_IDS[c] for c in kit), canonical)
+
+    best, best_key = None, None
+
+    def walk(index, chosen, id_sum, nonstrong_droppers):
+        nonlocal best, best_key
+        if index >= len(kinds) or len(chosen) >= rem_slots:
+            candidate = score(fixed_list + chosen)
+            if best_key is None or candidate < best_key:
+                best, best_key = list(fixed_list + chosen), candidate
+            return
+        name = kinds[index]
+        cid = CARD_IDS[name]
+        is_dropper_only = (name not in NORMAL_SORTIE_STRONGEST_CARDS
+                           and (reference.CARDS.get(name) or {}).get('egg_drop', 0) > 0)
+        max_copies = min(avail[name], rem_slots - len(chosen))
+        for copies in range(1, max_copies + 1):
+            if fixed_id + id_sum + cid * copies >= max_id_sum:
+                break
+            if is_dropper_only and nonstrong_droppers + copies > dropper_room:
+                break
+            walk(index + 1, chosen + [name] * copies, id_sum + cid * copies,
+                 nonstrong_droppers + (copies if is_dropper_only else 0))
+        walk(index + 1, chosen, id_sum, nonstrong_droppers)
+
+    walk(0, [], 0, 0)
+    return list(best) if best is not None else list(fixed_list)
+
+
 # One Down moves the cursor one row and, from the fourth row, scrolls the panel
 # one row. Reaching the last row of the catalogue therefore costs up to
 # ``rows - 1`` presses, so the fixed 8 only walked four rows of a full list.
