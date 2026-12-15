@@ -2,6 +2,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 FIXTURE = (
     Path(__file__).resolve().parent
     / "fixtures"
@@ -17,6 +19,7 @@ REQUIRED_TOPIC_FIELDS = {
     "topicId",
     "region",
     "mapFocus",
+    "mapSpec",
     "thirtySecondSummary",
     "oneLineSummary",
     "terrainClimate",
@@ -105,14 +108,69 @@ def test_source_priority_and_sections_are_explicit():
     assert acceptance["mustIncludeFactAnalysisForecastLabels"] is True
 
 
-def test_synthetic_map_metadata_states_unavailable_values():
-    """Check the fixed synthetic input, not actual map rights or resolution."""
+def test_map_handling_states_the_offline_overlay_contract():
     data = load_fixture()
     assert data["isSyntheticFixture"] is True
     note = data["topic"]["mapHandling"]
-    for field in ("resolution", "license", "usage conditions"):
-        assert f"{field} = not provided (synthetic fixture)" in note
-    assert "no real map license or usage permission is asserted" in note
+    for required in (
+        "offline simplified world base map",
+        "coordinate, route and zone overlays",
+        "license = Natural Earth public domain",
+        "usage conditions = offline broadcast illustration only",
+        "not suitable for navigation or surveying",
+        "attribution = Natural Earth",
+    ):
+        assert required in note
+
+
+def test_fixture_map_spec_is_bounded_and_geographically_valid():
+    from docich.new_corner_runtime import validate_map_spec
+
+    topic = load_fixture()["topic"]
+    spec = validate_map_spec(topic["mapSpec"])
+    assert spec["center"] == [1.2644, 103.8203]
+    assert spec["bbox"] == [100.0, -4.0, 108.0, 6.0]
+    assert 1 <= len(spec["markers"]) <= 8
+    assert 1 <= len(spec["routes"]) <= 5
+    assert 1 <= len(spec["zones"]) <= 4
+    assert {row["kind"] for row in spec["markers"]} <= {
+        "city", "port", "chokepoint", "resource", "landmark"
+    }
+    assert {row["kind"] for row in spec["routes"]} <= {
+        "sea", "land", "canal", "river", "corridor"
+    }
+    assert {row["kind"] for row in spec["zones"]} <= {
+        "mountain", "climate", "resource", "border"
+    }
+
+
+@pytest.mark.parametrize("mutate", (
+    lambda spec: spec["markers"][0].update(lat=91.0),
+    lambda spec: spec["markers"][0].update(lon=-181.0),
+    lambda spec: spec.update(center=[-90.1, 103.8]),
+    lambda spec: spec.update(bbox=[108.0, -4.0, 100.0, 6.0]),
+    lambda spec: spec["markers"].extend(
+        {"label": f"extra{index}", "lat": 1.0, "lon": 103.0, "kind": "city"}
+        for index in range(8)
+    ),
+    lambda spec: spec["routes"].extend(
+        {"label": f"extra{index}", "points": [[1.0, 103.0], [2.0, 104.0]], "kind": "sea"}
+        for index in range(5)
+    ),
+    lambda spec: spec["zones"].extend(
+        {"label": f"extra{index}", "lat": 1.0, "lon": 103.0, "radiusKm": 10.0, "kind": "climate"}
+        for index in range(4)
+    ),
+))
+def test_map_spec_rejects_out_of_range_coordinates_and_count_overruns(mutate):
+    import copy
+
+    from docich.new_corner_runtime import CornerRuntimeError, validate_map_spec
+
+    spec = copy.deepcopy(load_fixture()["topic"]["mapSpec"])
+    mutate(spec)
+    with pytest.raises(CornerRuntimeError):
+        validate_map_spec(spec)
 
 
 def test_verified_material_hashes_are_well_formed():
@@ -168,6 +226,20 @@ def test_synthetic_fixture_contains_historical_improvement_input():
         "実地理の事実や歴史評価の改善を示さない",
     ):
         assert required in narrative, required
+
+
+
+
+def test_bundled_basemap_asset_is_lightweight_and_carries_attribution():
+    asset = RUNTIME_ROOT / "src" / "docich" / "assets" / "ne_110m_land_simplified.json"
+    license_note = RUNTIME_ROOT / "src" / "docich" / "assets" / "ne_110m_land_simplified.LICENSE.md"
+    assert asset.is_file() and license_note.is_file()
+    assert 10_000 <= asset.stat().st_size <= 110_000
+    data = json.loads(asset.read_text(encoding="utf-8"))
+    assert data["schema"] == "docich-world-basemap/v1"
+    assert "Natural Earth" in data["attribution"]
+    assert "public domain" in license_note.read_text(encoding="utf-8")
+    assert data["polygons"]
 
 
 # --- runtime slice: overlay payload + start/end progression -----------------

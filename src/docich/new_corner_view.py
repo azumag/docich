@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 from pathlib import Path
 import re
 import uuid
@@ -24,7 +25,9 @@ from .new_corner_runtime import (
     citation_urls,
     progress_frames,
     render_overlay,
+    spec_for,
     status_overlay_entry,
+    validate_map_spec,
     validate_status,
 )
 
@@ -48,6 +51,9 @@ DEFAULT_PORT = 8811
 PAGE_SECONDS = 12
 MAX_RUNTIME_ID_CHARS = 128
 MAX_PAYLOAD_BYTES = 256 * 1024
+MAX_BASEMAP_BYTES = 128 * 1024
+BASEMAP_PATH = Path(__file__).resolve().parent / "assets" / "ne_110m_land_simplified.json"
+MAX_BASEMAP_POINTS = 12000
 
 
 def view_name_for(corner_id: str) -> str:
@@ -77,7 +83,15 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 .tag.src{color:#f4d9a0;border-color:#8a6b3a}
 #status-line{height:24px;display:flex;align-items:center;justify-content:space-between;color:#9db4c6;font-size:11px;white-space:nowrap;overflow:hidden}
 .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#7fc9d4;margin-right:6px}
-#board{height:calc(100% - 128px);border:1px solid #243747;border-radius:10px;background:linear-gradient(150deg,#12202b99,#0d141ecc);padding:14px 20px 10px;overflow:hidden}
+#content{height:calc(100% - 128px);display:block}
+#stage.map-mode #content{display:grid;grid-template-columns:52% 48%;gap:10px}
+#board{height:100%;border:1px solid #243747;border-radius:10px;background:linear-gradient(150deg,#12202b99,#0d141ecc);padding:14px 20px 10px;overflow:hidden}
+#map-panel{display:none;height:100%;min-width:0;border:1px solid #243747;border-radius:10px;background:#0c1720;padding:8px;flex-direction:column;overflow:hidden}
+#stage.map-mode #map-panel{display:flex}
+#map-canvas{width:100%;height:330px;border-radius:6px;background:#07111a;flex:none}
+#map-legend{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;color:#9db4c6;font-size:9px;line-height:14px}
+.legend-item{display:flex;align-items:center;gap:3px;white-space:nowrap}.swatch{width:8px;height:8px;border-radius:50%;display:inline-block}.swatch.line{border-radius:0;height:2px;width:14px}.swatch.zone{background:transparent;border:1px solid currentColor}
+#map-attribution{margin-top:auto;color:#60798e;font-size:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #label-tag{display:inline-block;border:1px solid #3a5a72;background:#14202c;color:#a9cbe4;padding:2px 10px;border-radius:99px;font-size:11px;font-weight:700;letter-spacing:.08em;margin-bottom:6px}
 #label-tag.fact{color:#8fd4a8;border-color:#3a6b4a}
 #label-tag.analysis{color:#e8c96a;border-color:#6b5a2a}
@@ -85,6 +99,7 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 #label-tag.caveat{color:#e8a88f;border-color:#6b4a3a}
 #heading{font-size:21px;font-weight:800;line-height:1.25;color:#eaf3fb;margin-bottom:8px}
 #text{font-size:15px;line-height:1.65;color:#d5e4f0;white-space:pre-line}
+#stage.map-mode #heading{font-size:18px}#stage.map-mode #text{font-size:12px;line-height:1.55}
 #footer{position:absolute;left:24px;right:24px;bottom:6px;display:flex;justify-content:space-between;color:#6f8aa0;font-size:9px;line-height:12px;white-space:nowrap;overflow:hidden}
 #page-dots{display:flex;gap:6px;align-items:center}.page-dot{width:7px;height:7px;border-radius:50%;background:#243747}.page-dot.on{background:#7fa8c9}
 #unavailable{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:#0a0d12ee;color:#cfe3f4;text-align:center;font-size:20px;line-height:1.7;padding:40px}
@@ -96,11 +111,18 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 <div class="tags"><span class="tag" id="segment-tag" hidden></span><span class="tag src" id="source-tag"></span></div>
 </header>
 <div id="status-line"><span><i class="dot"></i><span id="frame-kind">読み込み中</span></span><span id="citations"></span></div>
+<div id="content">
+<section id="map-panel" aria-label="offline thematic map">
+<canvas id="map-canvas" width="470" height="330"></canvas>
+<div id="map-legend"></div>
+<div id="map-attribution"></div>
+</section>
 <section id="board">
 <span id="label-tag" hidden></span>
 <div id="heading"></div>
 <div id="text"></div>
 </section>
+</div>
 <div id="page-dots"></div>
 <div id="footer"><span id="caveat"></span><span id="counter"></span></div>
 </div>
@@ -112,6 +134,92 @@ addEventListener('resize',fit);fit();
 const KIND={start:'開始',section:'セクション',end:'終了'};
 function showUnavailable(on){document.getElementById('unavailable').hidden=!on;}
 function lines(v){return Array.isArray(v)?v.map(s=>'・'+s).join('\n'):String(v||'');}
+function step(span){for(const v of [1,2,5,10,15,30,45]){if(span/v<=8)return v;}return 90;}
+function focusSets(key){
+ const all=key==='start'||key==='end'||key==='mapFocus';
+ const out={m:new Set(),r:new Set(),z:new Set(),all};
+ if(all)return out;
+ if(key==='terrainClimate'){out.z=new Set(['mountain','climate']);}
+ else if(key==='population'){out.m=new Set(['city','port']);}
+ else if(key==='resources'){out.m=new Set(['resource']);out.z=new Set(['resource']);}
+ else if(key==='transportRoutes'){out.r=new Set(['sea','land','canal','river','corridor']);out.m=new Set(['port','chokepoint','city']);}
+ else if(key==='industry'){out.m=new Set(['port','resource','city']);out.z=new Set(['resource']);}
+ else if(key==='historyPoliticsImpact'||key==='currentMeaning'){out.m=new Set(['chokepoint','port','landmark']);out.r=new Set(['sea','canal','corridor']);out.z=new Set(['border']);}
+ return out;
+}
+function active(kind,kindSet,all){return all||kindSet.has(kind);}
+function drawMap(spec,frame){
+ const canvas=document.getElementById('map-canvas'),ctx=canvas.getContext('2d');
+ if(!ctx||!baseMap)return;
+ const w=canvas.width,h=canvas.height,b=spec.bbox,minLon=b[0],minLat=b[1],maxLon=b[2],maxLat=b[3];
+ const sx=w/(maxLon-minLon),sy=h/(maxLat-minLat);
+ const xy=(lat,lon)=>[(lon-minLon)*sx,(maxLat-lat)*sy];
+ ctx.clearRect(0,0,w,h);ctx.fillStyle='#07111a';ctx.fillRect(0,0,w,h);
+ ctx.lineWidth=1;ctx.strokeStyle='#244357';ctx.fillStyle='#182f3f';
+ const clipEdge=(pts,inside,intersect)=>{
+  const out=[];
+  for(let i=0;i<pts.length;i++){
+   const cur=pts[i],prev=pts[(i+pts.length-1)%pts.length],ci=inside(cur),pi=inside(prev);
+   if(ci){if(!pi)out.push(intersect(prev,cur));out.push(cur);}
+   else if(pi)out.push(intersect(prev,cur));
+  }
+  return out;
+ };
+ const xAt=(a,b,y)=>[a[0]+(b[0]-a[0])*(y-a[1])/((b[1]-a[1])||1e-9),y];
+ const yAt=(a,b,x)=>[x,a[1]+(b[1]-a[1])*(x-a[0])/((b[0]-a[0])||1e-9)];
+ const clipRing=ring=>{
+  let pts=ring.map(pt=>[pt[0],pt[1]]);
+  pts=clipEdge(pts,p=>p[0]>=minLon,(a,b)=>yAt(a,b,minLon));
+  pts=clipEdge(pts,p=>p[0]<=maxLon,(a,b)=>yAt(a,b,maxLon));
+  pts=clipEdge(pts,p=>p[1]>=minLat,(a,b)=>xAt(a,b,minLat));
+  pts=clipEdge(pts,p=>p[1]<=maxLat,(a,b)=>xAt(a,b,maxLat));
+  return pts;
+ };
+ for(const poly of baseMap.polygons||[]){
+  const ring=poly&&poly[0];if(!Array.isArray(ring)||ring.length<3)continue;
+  const clipped=clipRing(ring);if(clipped.length<3)continue;
+  ctx.beginPath();
+  clipped.forEach((pt,i)=>{const p=xy(pt[1],pt[0]);if(i)ctx.lineTo(p[0],p[1]);else ctx.moveTo(p[0],p[1]);});
+  ctx.closePath();ctx.fill();ctx.stroke();
+ }
+ ctx.strokeStyle='#24435766';ctx.lineWidth=0.7;ctx.beginPath();
+ const ls=step(maxLon-minLon),ts=step(maxLat-minLat);
+ for(let lon=Math.ceil(minLon/ls)*ls;lon<maxLon;lon+=ls){const x=(lon-minLon)*sx;ctx.moveTo(x,0);ctx.lineTo(x,h);}
+ for(let lat=Math.ceil(minLat/ts)*ts;lat<maxLat;lat+=ts){const y=(maxLat-lat)*sy;ctx.moveTo(0,y);ctx.lineTo(w,y);}
+ ctx.stroke();
+ const focus=focusSets(frame.key);
+ ctx.lineWidth=1.4;
+ for(const z of spec.zones||[]){
+  const p=xy(z.lat,z.lon),on=active(z.kind,focus.z,focus.all),r=Math.max(5,(z.radiusKm/111)*sy);
+  ctx.globalAlpha=on?0.9:0.22;ctx.strokeStyle={mountain:'#b99fe8',climate:'#6fcbd4',resource:'#e8c96a',border:'#e88f9f'}[z.kind]||'#9db4c6';
+  ctx.beginPath();ctx.arc(p[0],p[1],r,0,Math.PI*2);ctx.stroke();
+  if(on){ctx.fillStyle=ctx.strokeStyle;ctx.font='9px sans-serif';ctx.fillText(z.label,p[0]+r+3,p[1]+3);}
+ }
+ for(const route of spec.routes||[]){
+  const on=active(route.kind,focus.r,focus.all);ctx.globalAlpha=on?1:0.25;ctx.lineWidth=on?3:1.5;
+  ctx.strokeStyle={sea:'#62b7e8',land:'#9fd48f',canal:'#f0d66f',river:'#6fcbd4',corridor:'#e89fd4'}[route.kind]||'#a9cbe4';
+  ctx.beginPath();(route.points||[]).forEach((pt,i)=>{const p=xy(pt[0],pt[1]);if(i)ctx.lineTo(p[0],p[1]);else ctx.moveTo(p[0],p[1]);});ctx.stroke();
+  if(on&&route.points&&route.points.length){const mid=route.points[Math.floor(route.points.length/2)],p=xy(mid[0],mid[1]);ctx.fillStyle=ctx.strokeStyle;ctx.font='9px sans-serif';ctx.fillText(route.label,p[0]+4,p[1]-4);}
+ }
+ for(const marker of spec.markers||[]){
+  const p=xy(marker.lat,marker.lon),on=active(marker.kind,focus.m,focus.all);
+  const color={city:'#d8ecff',port:'#62b7e8',chokepoint:'#ff9e7a',resource:'#e8c96a',landmark:'#b99fe8'}[marker.kind]||'#d8ecff';
+  ctx.globalAlpha=on?1:0.28;ctx.fillStyle=color;ctx.strokeStyle='#07111a';ctx.lineWidth=1;
+  ctx.beginPath();
+  if(marker.kind==='chokepoint'){ctx.moveTo(p[0],p[1]-5);ctx.lineTo(p[0]+5,p[1]);ctx.lineTo(p[0],p[1]+5);ctx.lineTo(p[0]-5,p[1]);ctx.closePath();}
+  else ctx.arc(p[0],p[1],on?4:2.8,0,Math.PI*2);
+  ctx.fill();ctx.stroke();
+  if(on){ctx.font='9px sans-serif';ctx.fillText(marker.label,p[0]+6,p[1]+3);}
+ }
+ const cp=xy(spec.center[0],spec.center[1]);ctx.globalAlpha=0.85;ctx.strokeStyle='#f2f5f8';ctx.lineWidth=1;
+ ctx.beginPath();ctx.moveTo(cp[0]-5,cp[1]);ctx.lineTo(cp[0]+5,cp[1]);ctx.moveTo(cp[0],cp[1]-5);ctx.lineTo(cp[0],cp[1]+5);ctx.stroke();
+ ctx.globalAlpha=1;
+ const legend=document.getElementById('map-legend');legend.replaceChildren();
+ [['地点','#d8ecff','dot'],['港・要衝','#62b7e8','dot'],['資源','#e8c96a','dot'],['航路','#62b7e8','line'],['領域','#6fcbd4','zone']].forEach(row=>{
+  const item=document.createElement('span');item.className='legend-item';const sw=document.createElement('i');sw.className='swatch '+row[2];sw.style.background=row[2]==='zone'?'transparent':row[1];sw.style.color=row[1];sw.style.borderColor=row[1];item.append(sw,document.createTextNode(row[0]));legend.append(item);
+ });
+ document.getElementById('map-attribution').textContent=(baseMap.attribution||'Natural Earth')+' / 概略図・航海測量用ではありません';
+}
 function render(data,index){
  const frame=data.frames[index];
  document.getElementById('frame-kind').textContent=(KIND[frame.kind]||frame.kind)+`（${index+1}/${data.frames.length}）`;
@@ -126,18 +234,27 @@ function render(data,index){
  textEl.style.fontFamily=isMap?'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace':'';
  textEl.style.fontSize=isMap?'11px':'';
  textEl.style.lineHeight=isMap?'1.2':'';
+ const useMap=data.mapSpec&&baseMap;
+ document.getElementById('stage').classList.toggle('map-mode',!!useMap);
+ if(useMap)drawMap(data.mapSpec,frame);
  const dots=document.getElementById('page-dots');dots.replaceChildren();
  for(let i=0;i<data.frames.length;i++){const d=document.createElement('i');d.className='page-dot'+(i===index?' on':'');dots.append(d);}
  document.getElementById('counter').textContent=`${index+1} / ${data.frames.length}`;
  showUnavailable(false);
 }
-let data=null;let page=0;let timer=null;
+let data=null;let baseMap=null;let page=0;let timer=null;
 async function load(){
  try{
   const response=await fetch('/api/new-corner',{cache:'no-store',signal:AbortSignal.timeout(2500)});
   if(!response.ok)throw new Error('unavailable');
   const payload=await response.json();
   if(payload.ok!==true||!Array.isArray(payload.frames)||payload.frames.length<3)throw new Error('invalid');
+  if(payload.mapSpec){
+   const mapResponse=await fetch('/api/new-corner-basemap',{cache:'no-store',signal:AbortSignal.timeout(2500)});
+   if(!mapResponse.ok)throw new Error('basemap unavailable');
+   baseMap=await mapResponse.json();
+   if(!Array.isArray(baseMap.polygons))throw new Error('basemap invalid');
+  }
   data=payload;
   document.getElementById('eyebrow').textContent=(data.corner||'').toUpperCase();
   document.getElementById('title').textContent=data.title;
@@ -157,6 +274,45 @@ load().then(schedule);
 
 class NewCornerViewError(ValueError):
     """The view request or the stored payload violates a fixed bound."""
+
+
+def load_world_basemap(path=None) -> dict:
+    """Load and bound-check the bundled offline Natural Earth land outline."""
+
+    path = Path(path or BASEMAP_PATH)
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        raise NewCornerViewError("world basemap missing") from None
+    if len(raw.encode("utf-8")) > MAX_BASEMAP_BYTES:
+        raise NewCornerViewError("world basemap too large")
+    try:
+        data = json.loads(raw, parse_constant=lambda _v: (_ for _ in ()).throw(ValueError("nonfinite")))
+    except ValueError:
+        raise NewCornerViewError("world basemap unreadable") from None
+    if (not isinstance(data, dict)
+            or data.get("schema") != "docich-world-basemap/v1"
+            or not isinstance(data.get("attribution"), str)
+            or not isinstance(data.get("polygons"), list)):
+        raise NewCornerViewError("world basemap invalid")
+    point_count = 0
+    for polygon in data["polygons"]:
+        if not isinstance(polygon, list) or not polygon:
+            raise NewCornerViewError("world basemap invalid")
+        for ring in polygon:
+            if not isinstance(ring, list) or len(ring) < 4:
+                raise NewCornerViewError("world basemap invalid")
+            point_count += len(ring)
+            if point_count > MAX_BASEMAP_POINTS:
+                raise NewCornerViewError("world basemap too detailed")
+            for point in ring:
+                if (not isinstance(point, list) or len(point) != 2
+                        or type(point[0]) not in (int, float)
+                        or type(point[1]) not in (int, float)
+                        or not math.isfinite(point[0]) or not math.isfinite(point[1])
+                        or not -180 <= point[0] <= 180 or not -90 <= point[1] <= 90):
+                    raise NewCornerViewError("world basemap invalid")
+    return data
 
 
 def load_payload(payload_file) -> dict:
@@ -193,6 +349,11 @@ def load_payload(payload_file) -> dict:
         raise NewCornerViewError("new-corner record failed the runtime contract") from exc
     synthetic = record.get("isSyntheticFixture") is True
     caveat_values = overlay.get("caveats") or {}
+    spec = spec_for(corner_id)
+    container = record.get(spec.container)
+    map_spec = None
+    if corner_id == "geography-world" and isinstance(container, dict):
+        map_spec = validate_map_spec(container.get("mapSpec"))
     return {
         "ok": True,
         "corner": corner_id,
@@ -201,6 +362,7 @@ def load_payload(payload_file) -> dict:
         "question": overlay.get("question"),
         "summary": overlay.get("summary"),
         "isSynthetic": synthetic,
+        "mapSpec": map_spec,
         "segmentLabels": list(overlay.get("segmentLabels") or []),
         "citationUrls": list(urls),
         "frames": [
@@ -208,6 +370,7 @@ def load_payload(payload_file) -> dict:
                 "index": frame["index"],
                 "kind": frame["kind"],
                 "label": frame.get("label"),
+                "key": frame.get("key"),
                 "heading": frame.get("heading"),
                 "text": frame.get("text"),
             }
@@ -220,7 +383,7 @@ def load_payload(payload_file) -> dict:
 
 
 def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
-                lease_id=None) -> type:
+                lease_id=None, base_map=None) -> type:
     if not isinstance(runtime_id, str) or re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", runtime_id) is None:
         raise NewCornerViewError("invalid runtime id")
     if generation is not None and (type(generation) is not int or generation < 1):
@@ -231,6 +394,8 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
                 raise ValueError
         except (ValueError, TypeError, AttributeError):
             raise NewCornerViewError("invalid lease id") from None
+    if base_map is None and payload.get("corner") == "geography-world":
+        base_map = load_world_basemap()
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -261,6 +426,13 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
                 return
             if self.path in {"/", "/broadcast"}:
                 self.reply(200, HTML.encode("utf-8"), "text/html; charset=utf-8")
+                return
+            if self.path == "/api/new-corner-basemap":
+                if base_map is None:
+                    self.reply(404, b"not found", "text/plain; charset=utf-8")
+                    return
+                self.reply(200, json.dumps(base_map, ensure_ascii=False, allow_nan=False).encode("utf-8"),
+                           "application/json; charset=utf-8")
                 return
             if self.path != "/api/new-corner":
                 self.reply(404, b"not found", "text/plain; charset=utf-8")
