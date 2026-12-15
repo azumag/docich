@@ -147,6 +147,30 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(rescue.exists())
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
 
+    def test_sys_tmp_test_artifacts_apply_removes_only_seven_day_cache_files(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        old_feat = p / 'feat72_cache.pkl'
+        old_bitbank = p / 'bitbank_jpy_5m_3d.json'
+        recent = p / 'ohlcv43_cache.pkl'
+        other = p / 'strategy_cache.pkl'
+        for path, age_days in ((old_feat, 8), (old_bitbank, 8), (recent, 3), (other, 8)):
+            path.write_text('x')
+            stamp = time.time() - age_days * 86400
+            os.utime(path, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        dry = self.run_helper(stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(dry.returncode, 0, dry.stderr)
+        self.assertTrue(old_feat.exists())
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertFalse(old_feat.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(old_bitbank.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(recent.exists())
+        self.assertTrue(other.exists())
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
+
     def test_sys_tmp_test_artifacts_apply_batches_candidates(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)

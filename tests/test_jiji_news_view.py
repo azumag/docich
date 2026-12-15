@@ -45,8 +45,14 @@ def test_html_shell_has_stage_scaling_corner_name_and_polling():
     html = view.HTML
 
     assert 'id="stage"' in html
+    assert "html,body{margin:0;width:100%;height:100%;overflow:hidden" in html
+    assert "position:absolute;width:960px;height:540px;transform-origin:top left;overflow:hidden" in html
     assert "width:960px;height:540px" in html
     assert "Math.min(innerWidth/960,innerHeight/540)" in html
+    assert "transform=`scale(${s})`" in html
+    assert "el.style.left=`${(innerWidth-960*s)/2}px`" in html
+    assert "el.style.top=`${(innerHeight-540*s)/2}px`" in html
+    assert "addEventListener('resize',fit);fit();" in html
     assert "時事ニュースコーナー" in html
     assert "/api/jiji-news" in html
     assert "setInterval(refresh,1000)" in html
