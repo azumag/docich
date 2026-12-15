@@ -847,8 +847,10 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1997-open-pending-priority'
     state['bot_version']='hanjuku-chart-v1998-voicing-context-match'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1998-voicing-context-match'
-    state['bot_version']='hanjuku-chart-v1999-ch12-boss-cell-east'
-    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1999-ch12-boss-cell-east'
+    state['bot_version']='hanjuku-chart-v1999-capture-aftermath-log'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1999-capture-aftermath-log'
+    state['bot_version']='hanjuku-chart-v2000-ch12-boss-cell-east'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2000-ch12-boss-cell-east'
     assert 'SECRET' not in json.dumps(output)
     state.update(end_reason='SECRET-OUTCOME',bot_phase='SECRET-PHASE',bot_actions_sent='SECRET-COUNT',screen_unchanged_seconds=float('nan'))
     output=module._project_corner_state(state)
