@@ -51,6 +51,7 @@ class RuntimeAudioFenceTests(unittest.TestCase):
         self.assertEqual(fence.MAX_LIFETIME_S, 120)
         self.assertIn("hanjuku-hero", fence.GAMES)
         self.assertIn("trpg-view", fence.GAMES)
+        self.assertIn("geography-world-view", fence.GAMES)
 
     def test_expiry_boundary_matches_max_lifetime(self):
         now = 1_800_000_000.0
@@ -142,6 +143,45 @@ class RuntimeAudioFenceTests(unittest.TestCase):
             if proc.poll() is None:
                 proc.kill()
                 proc.wait()
+
+    def test_geography_world_new_corner_fence_accepts_exact_runtime_and_fails_closed(self):
+        identity = {
+            "game": "geography-world-view",
+            "runtime_id": "g8-abcdef12",
+            "generation": 8,
+            "lease_id": "lease-8",
+            "expires_at": time.time() + 30,
+        }
+        active = {key: identity[key] for key in fence.KEYS}
+        self.canonical.write_text(json.dumps({"phase": "ready", "active": active}), encoding="utf-8")
+        run = self.state / "runtimes" / "g8-abcdef12" / "new_corner_runtime.json"
+        run.parent.mkdir(parents=True)
+        run.write_text(json.dumps({
+            **active,
+            "corner": "geography-world",
+            "status": "active",
+        }), encoding="utf-8")
+        target = self.root / "comment_announce_1_new-corner:geography-world-view.txt"
+        target.write_text("地図を見ています。", encoding="utf-8")
+        fence.sidecar(target).write_text(json.dumps(identity), encoding="utf-8")
+
+        fence.check(self.canonical, target)
+
+        original = run.read_text(encoding="utf-8")
+        for change in ({"corner": "international-politics"}, {"status": "completed"}, {"generation": 9}):
+            with self.subTest(change=change):
+                run.write_text(json.dumps({**json.loads(original), **change}), encoding="utf-8")
+                with self.assertRaises((ValueError, OSError)):
+                    fence.check(self.canonical, target)
+                run.write_text(original, encoding="utf-8")
+
+    def test_a_new_corner_source_requires_its_sidecar_even_when_missing(self):
+        target = self.root / "comment_announce_1_new-corner:geography-world-view.playing"
+        target.write_text("地図を見ています。", encoding="utf-8")
+        fence.sidecar(target).unlink(missing_ok=True)
+        self.assertTrue(fence.required(target))
+        with self.assertRaises((ValueError, OSError)):
+            fence.check(self.canonical, target)
 
 
 if __name__ == "__main__":
