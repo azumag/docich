@@ -12,7 +12,10 @@ This module is the writer half of that contract.  Soren's
 ``twitch_chat.sh fetch`` calls it once per sanitized PRIVMSG line at the
 same point where the line is appended to ``pending.log`` (mirroring at the
 single-writer moment, because pending.log is an ack-drained shared queue
-and raw.log rotates — see issue #3372).
+and raw.log rotates — see issue #3372).  The same single-writer mirror also
+recognizes the AI-civilization observer's explicit bounded focus commands
+(docich#1705); those update one latest-wins state file independently of the
+active game and never create a raw chat log.
 
 Fail-closed rules, mirroring ``trading/soren_output.py`` (docich owns the
 contract schema and the writer):
@@ -38,6 +41,11 @@ import json
 import os
 from pathlib import Path
 
+from .ai_civ_viewer_focus import (
+    ViewerFocusError,
+    parse_focus_command,
+    update_focus_from_chat,
+)
 from .game_switch import (GameSwitchBusyError, GameSwitchLock, GameSwitchStore, StateCorruptError)
 from .naming import NameValidationError, runtime_directory
 from .puyo_corner import MAX_NAME_CHARS, MAX_USER_ID_CHARS
@@ -199,6 +207,23 @@ def append_chat(state_dir, *, user_id, display_name, text, msg_id=None) -> dict:
     if not user_id or not display_name or not text:
         return {"status": "skipped", "reason": "invalid_input"}
 
+    # The same sanitized Twitch mirror is the only bounded ingress for the
+    # AI-civilization observer's viewer-selected focus.  Unlike puyo actions,
+    # that command is a latest-wins state update and must remain usable while
+    # another corner is active; it writes no raw chat log and does not depend
+    # on the GameSwitch runtime directory.
+    focus_update = None
+    if parse_focus_command(text) is not None:
+        try:
+            focus_update = update_focus_from_chat(state_dir, text=text, msg_id=msg_id)
+        except ViewerFocusError as exc:
+            raise ChatInboxError("viewer focus update failed") from exc
+
+    def with_focus_status(result: dict) -> dict:
+        if focus_update is None:
+            return result
+        return {**result, "viewerFocus": dict(focus_update)}
+
     # The coordinator takes the exclusive lock when switching slots. Keep a
     # shared lock across canonical resolution AND the append so a switch
     # cannot retire the resolved runtime between those two operations.
@@ -207,16 +232,16 @@ def append_chat(state_dir, *, user_id, display_name, text, msg_id=None) -> dict:
     try:
         lock.acquire(exclusive=False, blocking=False)
     except (GameSwitchBusyError, OSError):
-        return {"status": "skipped", "reason": "switch_busy"}
+        return with_focus_status({"status": "skipped", "reason": "switch_busy"})
     try:
         inbox = resolve_inbox_path(state_dir)
         if inbox is None:
-            return {"status": "skipped", "reason": "no_puyo_slot"}
+            return with_focus_status({"status": "skipped", "reason": "no_puyo_slot"})
 
         seen = inbox.parent / SEEN_FILENAME
         try:
             if msg_id and msg_id in _read_seen(seen):
-                return {"status": "skipped", "reason": "duplicate"}
+                return with_focus_status({"status": "skipped", "reason": "duplicate"})
         except (OSError, UnicodeError) as exc:
             raise ChatInboxError("chat seen read failed") from exc
 
@@ -237,7 +262,7 @@ def append_chat(state_dir, *, user_id, display_name, text, msg_id=None) -> dict:
             raise ChatInboxError("chat_inbox append failed") from exc
     finally:
         lock.release()
-    return {"status": "appended"}
+    return with_focus_status({"status": "appended"})
 
 
 def main(argv=None) -> int:

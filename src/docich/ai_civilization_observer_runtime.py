@@ -1900,12 +1900,13 @@ def _focus_current_entries(snapshot: dict) -> dict:
     return entries
 
 
-def select_focus_agent_ids(snapshot: dict, diff: dict, topics, previous_tracks) -> tuple:
+def select_focus_agent_ids(snapshot: dict, diff: dict, topics, previous_tracks, preferred_agent_id=None) -> tuple:
     """Choose at most three living agents for the viewer-facing focus slots.
 
-    Two slots prefer continuity with the previous display.  The remaining slot
-    can be taken by a currently topical event actor or a newborn, then by the
-    oldest observable resident as a deterministic baseline character.
+    A validated viewer-selected agent takes the first slot.  Two slots prefer
+    continuity with the previous display.  The remaining slot can be taken by a
+    currently topical event actor or a newborn, then by the oldest observable
+    resident as a deterministic baseline character.
     """
 
     entries = _focus_current_entries(snapshot)
@@ -1914,6 +1915,9 @@ def select_focus_agent_ids(snapshot: dict, diff: dict, topics, previous_tracks) 
     def add(agent_id: str) -> None:
         if agent_id in entries and agent_id not in selected and len(selected) < OBSERVER_FOCUS_LIVING_CAP:
             selected.append(agent_id)
+
+    if preferred_agent_id is not None:
+        add(_lineage_reference(preferred_agent_id, "viewer-selected focus agent"))
 
     continuity_cap = OBSERVER_FOCUS_LIVING_CAP - 1
     for track in validate_focus_agent_tracks(previous_tracks):
@@ -1947,7 +1951,7 @@ def select_focus_agent_ids(snapshot: dict, diff: dict, topics, previous_tracks) 
     return tuple(selected)
 
 
-def update_focus_agent_tracks(previous_tracks, snapshot: dict, diff: dict, topics) -> tuple:
+def update_focus_agent_tracks(previous_tracks, snapshot: dict, diff: dict, topics, preferred_agent_id=None) -> tuple:
     """Advance bounded individual tracking without inventing unseen facts.
 
     Living tracks count distinct observation ticks.  A previously tracked agent
@@ -1960,7 +1964,7 @@ def update_focus_agent_tracks(previous_tracks, snapshot: dict, diff: dict, topic
     previous = validate_focus_agent_tracks(previous_tracks)
     current_entries = _focus_current_entries(snapshot)
     current_tick = _lineage_tick(snapshot.get("tick"), "focus snapshot")
-    selected = select_focus_agent_ids(snapshot, diff, topics, previous)
+    selected = select_focus_agent_ids(snapshot, diff, topics, previous, preferred_agent_id=preferred_agent_id)
     selected_set = set(selected)
     previous_by_id = {entry["id"]: entry for entry in previous}
     result = []
@@ -3759,6 +3763,7 @@ def build_record(
     diff: dict,
     topics=(),
     seen_event_ids=(),
+    preferred_focus_agent_id=None,
 ) -> dict:
     """The persisted diff record (doc: ai_civ_observer_last.json)."""
 
@@ -3888,6 +3893,7 @@ def build_record(
         observation["snapshot"],
         diff,
         topics,
+        preferred_agent_id=preferred_focus_agent_id,
     ))
     focus_family_tracks = list(update_focus_family_tracks(
         diff.get("focusFamilyTracks"),

@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from docich import game_switch  # noqa: E402
 from docich import puyo_chat_inbox as inbox  # noqa: E402
+from docich.ai_civ_viewer_focus import focus_state_path  # noqa: E402
 from docich.naming import runtime_directory, runtime_names  # noqa: E402
 from docich.puyo_view import VIEW_NAME  # noqa: E402
 
@@ -171,6 +172,48 @@ class TestAppendChat(ChatInboxTestBase):
         inbox.append_chat(self.state_dir, user_id="1", display_name="v",
                           text="y", msg_id="m1")
         self.assertEqual(len(self._lines(runtime)), 2)
+
+    def test_ai_civ_focus_command_updates_latest_state_without_a_puyo_slot(self):
+        # The focus command is intentionally independent of the active game:
+        # a viewer can queue it for the next AI-civ preflight while another
+        # corner is active. It still does not create a puyo inbox.
+        result = inbox.append_chat(
+            self.state_dir,
+            user_id="1",
+            display_name="v",
+            text="!civ focus agent-3",
+            msg_id="civ-1",
+        )
+        self.assertEqual(result["status"], "skipped")
+        self.assertEqual(result["reason"], "no_puyo_slot")
+        self.assertEqual(result["viewerFocus"], {"status": "updated", "action": "focus"})
+        request = json.loads(focus_state_path(self.state_dir).read_text(encoding="utf-8"))
+        self.assertEqual(request["action"], "focus")
+        self.assertEqual(request["query"], "agent-3")
+        self.assertEqual(list(self.state_dir.rglob("chat_inbox.jsonl")), [])
+
+    def test_ai_civ_focus_command_is_deduped_independently_of_puyo(self):
+        runtime = self._activate()
+        first = inbox.append_chat(
+            self.state_dir,
+            user_id="1",
+            display_name="v",
+            text="!文明注目 agent-3",
+            msg_id="civ-dup",
+        )
+        second = inbox.append_chat(
+            self.state_dir,
+            user_id="1",
+            display_name="v",
+            text="!文明注目 agent-3",
+            msg_id="civ-dup",
+        )
+        self.assertEqual(first["viewerFocus"], {"status": "updated", "action": "focus"})
+        self.assertEqual(second["viewerFocus"], {"status": "duplicate"})
+        # The puyo mirror keeps its own independent msg-id sidecar, so the
+        # second mirror row is also suppressed exactly as before.
+        self.assertEqual(second["reason"], "duplicate")
+        self.assertEqual(len(self._lines(runtime)), 1)
 
     def test_display_name_is_bounded(self):
         runtime = self._activate()

@@ -1348,7 +1348,7 @@ def test_runtime_chronicle_is_capped_and_fail_closed_on_inconsistent_state():
         mod.diff_observation(data, previous)
 
 
-def _focus_record(mod, data, previous, *, observed_at="2026-12-15T00:00:00+09:00"):
+def _focus_record(mod, data, previous, *, observed_at="2026-12-15T00:00:00+09:00", preferred_focus_agent_id=None):
     diff = mod.diff_observation(data, previous)
     topics = mod.select_topics(diff)
     return mod.build_record(
@@ -1357,6 +1357,7 @@ def _focus_record(mod, data, previous, *, observed_at="2026-12-15T00:00:00+09:00
         source_base_url="https://example.org/moyogarden",
         diff=diff,
         topics=topics,
+        preferred_focus_agent_id=preferred_focus_agent_id,
     )
 
 
@@ -1379,6 +1380,14 @@ def test_runtime_focus_agents_continue_and_make_room_for_newborns():
     assert [track["id"] for track in second_tracks] == ["agent-3", "agent-4", "agent-5"]
     assert [track["observations"] for track in second_tracks] == [2, 2, 1]
     assert all(track["status"] == "living" for track in second_tracks)
+
+
+def test_runtime_viewer_preferred_focus_agent_takes_the_first_slot():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    record = _focus_record(mod, data, data["previous"], preferred_focus_agent_id="agent-1")
+    assert [track["id"] for track in record["focusAgentTracks"]][0] == "agent-1"
+    assert len(record["focusAgentTracks"]) <= mod.OBSERVER_FOCUS_LIVING_CAP
 
 
 def test_runtime_focus_agent_departure_is_shown_once_without_claiming_death():
