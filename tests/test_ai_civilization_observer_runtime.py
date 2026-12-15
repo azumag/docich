@@ -2363,3 +2363,94 @@ def test_resource_energy_topics_require_comparable_agent_fields():
     diff = mod.diff_observation(data, _previous_record_for(data, current, before))
     assert diff["resourceDeltas"]["classificationPresent"] is False
     assert not any(topic["kind"] == "resource_pressure" for topic in mod.select_topics(diff))
+
+
+def test_metrics_history_resource_food_fields_are_bounded_and_consistent():
+    mod = runtime()
+    valid = [
+        {"tick": 1, "observedAt": "2026-12-06T12:00:00+09:00", "populationLiving": 10},
+        {
+            "tick": 2,
+            "observedAt": "2026-12-06T12:05:00+09:00",
+            "populationLiving": 10,
+            "tileFood": 8,
+            "tileFoodCapacity": 9,
+            "storedFood": 5,
+            "carriedFood": 7,
+            "noCarriedFoodAgents": 2,
+            "energyZeroAgents": 1,
+        },
+    ]
+    entry = mod.validate_metrics_history(valid)[-1]
+    assert entry["tileFood"] == 8
+    assert entry["storedFood"] == 5
+    assert entry["energyZeroAgents"] == 1
+
+    incomplete_tile = copy.deepcopy(valid)
+    del incomplete_tile[-1]["tileFoodCapacity"]
+    with pytest.raises(ValueError, match="tile resource fields are incomplete"):
+        mod.validate_metrics_history(incomplete_tile)
+
+    incomplete_agent = copy.deepcopy(valid)
+    del incomplete_agent[-1]["energyZeroAgents"]
+    with pytest.raises(ValueError, match="agent resource fields are incomplete"):
+        mod.validate_metrics_history(incomplete_agent)
+
+    over_capacity = copy.deepcopy(valid)
+    over_capacity[-1]["tileFood"] = 10
+    with pytest.raises(ValueError, match="tile food exceeds its capacity"):
+        mod.validate_metrics_history(over_capacity)
+
+    too_many_agents = copy.deepcopy(valid)
+    too_many_agents[-1]["noCarriedFoodAgents"] = 11
+    with pytest.raises(ValueError, match="resource agent counts exceed"):
+        mod.validate_metrics_history(too_many_agents)
+
+
+def test_build_record_persists_resource_food_history_points():
+    mod = runtime()
+    data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=(),
+    )
+    point = record["metricsHistory"][-1]
+    assert point["tileFood"] == 4
+    assert point["tileFoodCapacity"] == 8
+    assert point["storedFood"] == 5
+    assert point["carriedFood"] == 3
+    assert point["noCarriedFoodAgents"] == 1
+    assert point["energyZeroAgents"] == 1
+
+    previous = copy.deepcopy(record)
+    previous["metricsHistory"][-1]["tileFood"] += 1
+    with pytest.raises(ValueError, match="resource history must end at its census"):
+        mod.diff_observation(data, previous)
+
+
+def test_same_tick_resource_history_mismatch_fails_closed():
+    mod = runtime()
+    data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=(),
+    )
+    changed = copy.deepcopy(data)
+    changed["snapshot"]["tiles"][2]["resource"]["amount"] += 1
+    changed_diff = mod.diff_observation(changed, record)
+    with pytest.raises(ValueError, match="same-tick resource history"):
+        mod.build_record(
+            changed,
+            observed_at="2026-12-15T00:05:00+09:00",
+            source_base_url="https://example.org/moyogarden",
+            diff=changed_diff,
+            topics=(),
+        )

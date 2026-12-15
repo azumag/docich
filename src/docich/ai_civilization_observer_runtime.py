@@ -74,6 +74,14 @@ OBSERVER_FLOW_HISTORY_KEYS = (
     "unattributedDepartures",
 )
 OBSERVER_CROSS_REGION_HISTORY_KEYS = ("crossRegionArrivals", "crossRegionDepartures")
+OBSERVER_RESOURCE_HISTORY_TILE_KEYS = ("tileFood", "tileFoodCapacity")
+OBSERVER_RESOURCE_HISTORY_AGENT_KEYS = ("carriedFood", "noCarriedFoodAgents", "energyZeroAgents")
+OBSERVER_RESOURCE_HISTORY_STORED_KEYS = ("storedFood",)
+OBSERVER_RESOURCE_HISTORY_KEYS = (
+    OBSERVER_RESOURCE_HISTORY_TILE_KEYS
+    + OBSERVER_RESOURCE_HISTORY_AGENT_KEYS
+    + OBSERVER_RESOURCE_HISTORY_STORED_KEYS
+)
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 OBSERVER_FOCUS_LIVING_CAP = 3
 OBSERVER_FOCUS_TRACK_CAP = 4
@@ -231,6 +239,7 @@ def _metrics_history_entry(value) -> dict:
         {"tick", "observedAt", "populationLiving", "births", "deaths"}
         | set(OBSERVER_FLOW_HISTORY_KEYS)
         | set(OBSERVER_CROSS_REGION_HISTORY_KEYS)
+        | set(OBSERVER_RESOURCE_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
@@ -251,6 +260,17 @@ def _metrics_history_entry(value) -> dict:
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
                 raise ObserverRuntimeError("metrics history birth/death count is invalid")
             entry[key] = count
+    for key in OBSERVER_RESOURCE_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVER_MAX_TRACKED_AGENT_IDS
+                if key in ("noCarriedFoodAgents", "energyZeroAgents")
+                else OBSERVER_RESOURCE_TOTAL_MAX
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history resource count is invalid")
+            entry[key] = count
     flow_present = [key in value for key in OBSERVER_FLOW_HISTORY_KEYS]
     if any(flow_present):
         if not all(flow_present) or "births" not in entry or "deaths" not in entry:
@@ -267,6 +287,20 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history cross-region arrivals exceed its window births")
         if entry["crossRegionDepartures"] > entry["deaths"]:
             raise ObserverRuntimeError("metrics history cross-region departures exceed its window deaths")
+    tile_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_TILE_KEYS]
+    if any(tile_present) and not all(tile_present):
+        raise ObserverRuntimeError("metrics history tile resource fields are incomplete")
+    stored_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS]
+    agent_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_AGENT_KEYS]
+    if any(stored_present) and not all(stored_present + tile_present):
+        raise ObserverRuntimeError("metrics history stored resource fields are incomplete")
+    if any(agent_present):
+        if not all(agent_present + tile_present):
+            raise ObserverRuntimeError("metrics history agent resource fields are incomplete")
+        if entry["noCarriedFoodAgents"] > entry["populationLiving"] or entry["energyZeroAgents"] > entry["populationLiving"]:
+            raise ObserverRuntimeError("metrics history resource agent counts exceed its population")
+    if all(tile_present) and entry["tileFood"] > entry["tileFoodCapacity"]:
+        raise ObserverRuntimeError("metrics history tile food exceeds its capacity")
     return entry
 
 
@@ -784,6 +818,7 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    resources = None
     if "resources" in metrics:
         if metrics["resources"] is None:
             raise ObserverRuntimeError("previous resource metrics must be a bounded object")
@@ -833,7 +868,32 @@ def validate_previous(previous: dict, region_id: str) -> None:
     if "metricsHistory" in previous:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
-        validate_metrics_history(previous["metricsHistory"])
+        metrics_history = validate_metrics_history(previous["metricsHistory"])
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if resources is None and any(key in latest for key in OBSERVER_RESOURCE_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous resource history requires census metrics")
+        if resources is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            comparisons = (
+                ("tileFood", resources["tile"]["food"]),
+                ("tileFoodCapacity", resources["tileCapacity"]["food"]),
+            )
+            if resources["factionResourcesPresent"]:
+                comparisons += (("storedFood", resources["stored"]["food"]),)
+            if resources["agentFieldsPresent"]:
+                comparisons += (
+                    ("carriedFood", resources["carried"]["food"]),
+                    ("noCarriedFoodAgents", resources["noCarriedFoodAgents"]),
+                    ("energyZeroAgents", resources["energyZeroAgents"]),
+                )
+            for key, expected in comparisons:
+                if key in latest and latest[key] != expected:
+                    raise ObserverRuntimeError("previous resource history must end at its census")
+            if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_AGENT_KEYS) and not resources["agentFieldsPresent"]:
+                raise ObserverRuntimeError("previous resource history requires observable agent fields")
+            if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS) and not resources["factionResourcesPresent"]:
+                raise ObserverRuntimeError("previous resource history requires observable faction resources")
     if "haloPopulationHistory" in previous:
         if previous["haloPopulationHistory"] is None:
             raise ObserverRuntimeError("previous halo population history must be a bounded list")
@@ -3476,11 +3536,27 @@ def build_record(
             if type(cross_region.get(source_key)) is not int or isinstance(cross_region.get(source_key), bool):
                 raise ObserverRuntimeError("cross-region migration history fields are incomplete")
             current_point[key] = cross_region[source_key]
+    resources = metrics.get("resources")
+    if isinstance(resources, dict):
+        resources = validate_resource_metrics(resources)
+        current_point["tileFood"] = resources["tile"]["food"]
+        current_point["tileFoodCapacity"] = resources["tileCapacity"]["food"]
+        if resources["factionResourcesPresent"]:
+            current_point["storedFood"] = resources["stored"]["food"]
+        if resources["agentFieldsPresent"]:
+            current_point["carriedFood"] = resources["carried"]["food"]
+            current_point["noCarriedFoodAgents"] = resources["noCarriedFoodAgents"]
+            current_point["energyZeroAgents"] = resources["energyZeroAgents"]
     current_point = _metrics_history_entry(current_point)
     if not history or current["tick"] > history[-1]["tick"]:
         history.append(current_point)
     elif current["tick"] < history[-1]["tick"]:
         raise ObserverRuntimeError("observation tick regressed across the metrics history")
+    else:
+        latest = history[-1]
+        for key in OBSERVER_RESOURCE_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick resource history changed inconsistently")
     history = history[-OBSERVER_METRICS_HISTORY_CAP:]
 
     journal = list(validate_journal(diff.get("journal")))

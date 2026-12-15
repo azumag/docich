@@ -265,7 +265,7 @@ def _resource_part(triple: dict | None, kind: str, *, present: bool) -> str:
     return str(value) if value is not None else "未観測"
 
 
-def _resource_census_lines(resources) -> list[str]:
+def _resource_census_lines(resources, history=()) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -308,6 +308,60 @@ def _resource_census_lines(resources) -> list[str]:
             lines.append("個体状態: 携帯食・エネルギーの集計は未観測。")
     else:
         lines.append("個体状態: 携帯食・エネルギーは未観測。")
+    lines.extend(_resource_trend_lines(history))
+    return lines
+
+
+def _trailing_resource_series(history, key: str) -> list[int]:
+    """Trailing contiguous values for one resource-history series."""
+
+    if not isinstance(history, (list, tuple)):
+        return []
+    values = []
+    for entry in reversed(history):
+        if not isinstance(entry, dict) or key not in entry:
+            break
+        value = _resource_amount(entry.get(key))
+        if value is None:
+            return []
+        values.append(value)
+    values.reverse()
+    return values[-12:]
+
+
+def _resource_trend_lines(history) -> list[str]:
+    """Zero-based compact food-security trends inside the resource frame."""
+
+    food_series = []
+    for key, label in (
+        ("carriedFood", "携帯"),
+        ("storedFood", "備蓄"),
+        ("tileFood", "地表"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            food_series.append((label, values))
+    lines = []
+    if food_series:
+        maximum = max(value for _, values in food_series for value in values)
+        lines.append(
+            f"食料推移(最大{maximum}): "
+            + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in food_series)
+        )
+    agent_series = []
+    for key, label in (
+        ("noCarriedFoodAgents", "食0"),
+        ("energyZeroAgents", "エネ0"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            agent_series.append((label, values))
+    if agent_series:
+        maximum = max(value for _, values in agent_series for value in values)
+        lines.append(
+            f"個体状態推移(最大{maximum}): "
+            + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in agent_series)
+        )
     return lines
 
 
@@ -585,7 +639,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     )
     focus_lines = _focus_spotlight_lines(draft.get("focusAgentTracks"), draft.get("focusFamilyTracks"))
     resource_lines = _list(
-        _resource_census_lines((draft.get("metrics") or {}).get("resources")),
+        _resource_census_lines(
+            (draft.get("metrics") or {}).get("resources"),
+            draft.get("metricsHistory") or (),
+        ),
         fallback="資源・食料 census はまだ観測できない。",
     )
 

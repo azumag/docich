@@ -443,6 +443,12 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "unattributedDepartures": 0,
             "crossRegionArrivals": 1,
             "crossRegionDepartures": 1,
+            "tileFood": 2,
+            "tileFoodCapacity": 9,
+            "storedFood": 1,
+            "carriedFood": 3,
+            "noCarriedFoodAgents": 0,
+            "energyZeroAgents": 0,
         },
         {
             "tick": 2,
@@ -456,6 +462,12 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "unattributedDepartures": 0,
             "crossRegionArrivals": 0,
             "crossRegionDepartures": 0,
+            "tileFood": 4,
+            "tileFoodCapacity": 9,
+            "storedFood": 5,
+            "carriedFood": 7,
+            "noCarriedFoodAgents": 2,
+            "energyZeroAgents": 1,
         },
     ]
     draft = {
@@ -563,6 +575,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "食料: 携帯7・備蓄5・地表4/9",
         "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8",
         "個体状態: 携帯食0が2体・エネルギー0が1体",
+        "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅",
+        "個体状態推移(最大2): 食0▁█ エネ0▁▅",
     ]
     assert payload["observation"]["individualSpotlights"] == [
         "Azure 35（2観測、若、世代2、azure）",

@@ -38,7 +38,7 @@ def draft():
         },
         "metricsHistory": [
             {"tick": 39, "observedAt": "2026-12-14T00:00:00+09:00", "populationLiving": 10},
-            {"tick": 42, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 12, "crossRegionArrivals": 1, "crossRegionDepartures": 1},
+            {"tick": 42, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 12, "crossRegionArrivals": 1, "crossRegionDepartures": 1, "tileFood": 4, "tileFoodCapacity": 9, "storedFood": 5, "carriedFood": 7, "noCarriedFoodAgents": 2, "energyZeroAgents": 1},
         ],
         "haloPopulationHistory": [
             {
@@ -109,6 +109,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "garden-2" not in seen["prompt_text"]
     assert "crossRegionArrivals" not in seen["prompt_text"]
     assert "crossRegionDepartures" not in seen["prompt_text"]
+    assert "tileFood" not in seen["prompt_text"]
+    assert "storedFood" not in seen["prompt_text"]
+    assert "carriedFood" not in seen["prompt_text"]
     assert "lineage" in seen["prompt_text"]
     assert "migration" in seen["prompt_text"]
     assert "resources" in seen["prompt_text"]
