@@ -9531,6 +9531,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2033-speedrun-fast-observation",
             "hanjuku-chart-v2034-hero-hub-unread",
             "hanjuku-chart-v2034-speedrun-hero-hub-unread",
+            "hanjuku-chart-v2035-roster-batch-read",
+            "hanjuku-chart-v2035-speedrun-roster-batch-read",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

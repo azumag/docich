@@ -619,7 +619,7 @@ def test_select_locate_opens_castle_even_when_roof_is_hidden_by_cursor():
     assert state['statuses']['ゼウス']['castle_evidence'] == 'native_castle_name'
 
 
-def native_castle_panel(name='アルマムーン'):
+def native_castle_panel(name='アルマムーン', residents=('ゼウス',), total=None):
     """The native 城ステータス panel keeps the しゅつげき/ステータス menu drawn."""
     c = Canvas()
     c.text(24, 31, 'しゅつげき')
@@ -632,10 +632,20 @@ def native_castle_panel(name='アルマムーン'):
     c.text(120, 63, 'レベル')
     c.text(176, 63, '1')
     c.text(120, 79, 'しょうぐん')
-    c.text(176, 79, '2')
+    c.text(176, 79, str(total if total is not None else len(residents)))
     c.text(200, 79, 'めい')
-    c.text(120, 95, 'ゼウス')
+    for i, resident in enumerate(residents[:4]):
+        c.text(144, 95 + i * 16, resident)
     return parse(c.frame())
+
+
+def locate_batch_state(mem, names, tasks):
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='locate_info', job={'kind': 'locate', 'name': names[0]},
+                 statuses={name: {'location': 'castle'} for name in names},
+                 names=list(names), tasks=[{'kind': 'locate', 'name': name} for name in tasks])
+    return state
 
 
 def test_native_status_panel_classified_as_menu_still_confirms_location():
@@ -654,6 +664,50 @@ def test_native_status_panel_classified_as_menu_still_confirms_location():
     assert _world(mem)['garrison']['アルマムーン'] == ['ゼウス']
     assert state['statuses']['ゼウス']['castle_evidence'] == 'native_castle_name'
     assert not _world(mem).get('general_location_unknown')
+
+
+def test_visible_co_residents_are_assigned_and_their_locate_tasks_close():
+    names = ['ゼウス', 'ヴィーナス', 'アポロン']
+    mem = memory()
+    state = locate_batch_state(mem, names, ['ヴィーナス', 'アポロン'])
+    assert post.step(native_castle_panel(residents=names), mem, None) == [pad('b')]
+    assert _world(mem)['garrison']['アルマムーン'] == names
+    assert state['tasks'] == []
+    assert state['statuses']['ヴィーナス']['castle'] == 'アルマムーン'
+    assert state['statuses']['ヴィーナス']['castle_evidence'] == 'native_castle_status_co_resident'
+    assert state['statuses']['アポロン']['castle_evidence'] == 'native_castle_status_co_resident'
+    assert any(r['decision'] == 'post_month_co_residents_confirmed'
+               and r['observed_metric']['tasks_consumed'] == ['ヴィーナス', 'アポロン']
+               for r in mem['_records'])
+
+
+def test_only_the_visible_page_is_confirmed_when_a_castle_has_five_residents():
+    names = ['ゼウス', 'ヴィーナス', 'アポロン', 'ヘラ', 'ミルフィーユ']
+    visible = names[:4]
+    mem = memory()
+    state = locate_batch_state(mem, names, names[1:])
+    panel = native_castle_panel(residents=visible, total=5)
+    assert post.step(panel, mem, None) == [pad('b')]
+    assert _world(mem)['garrison']['アルマムーン'] == visible
+    assert state['tasks'] == [{'kind': 'locate', 'name': 'ミルフィーユ'}]
+    assert 'castle' not in state['statuses']['ミルフィーユ']
+
+
+def test_an_unknown_resident_row_is_not_confirmed_or_consumed():
+    from docich.hanjuku_font import TextLine, UNKNOWN
+    names = ['ゼウス', 'ヴィーナス']
+    mem = memory()
+    state = locate_batch_state(mem, names, ['ヴィーナス'])
+    panel = native_castle_panel(residents=names)
+    index = next(i for i, row in enumerate(panel.lines)
+                 if row.y == 111 and dict(row.spans()).get(144) == 'ヴィーナス')
+    row = panel.lines[index]
+    panel.lines[index] = TextLine(row.y, tuple(
+        (x, UNKNOWN if x == 144 else ch) for x, ch in row.cells))
+    assert post.step(panel, mem, None) == [pad('b')]
+    assert _world(mem)['garrison']['アルマムーン'] == ['ゼウス']
+    assert state['tasks'] == [{'kind': 'locate', 'name': 'ヴィーナス'}]
+    assert 'castle' not in state['statuses']['ヴィーナス']
 
 
 def test_named_castle_whose_ownership_is_stale_is_remembered_once():
