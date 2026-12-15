@@ -126,6 +126,7 @@ SYS_TMP_FIXED_SHAPES = frozenset({
     "symlink",
 })
 SYS_TMP_SHAPE_RANK_LIMIT = 5
+SYS_TMP_OTHER_SHAPE_RANK_LIMIT = 3
 
 SUPPORTED_BREAKDOWN_VERSIONS = (1, 2)
 
@@ -240,6 +241,45 @@ def render(data):
             parts.append(f"sys_tmp_shape{rank}_bytes={_uint(item, 'allocated_bytes')}")
             parts.append(f"sys_tmp_shape{rank}_count={_uint(item, 'count')}")
         parts.append(f"sys_tmp_shape_ranked={rank}")
+        rest_rows = []
+        nonempty_rest = 0
+        for shape in order[SYS_TMP_SHAPE_RANK_LIMIT:]:
+            if shape not in SYS_TMP_FIXED_SHAPES:
+                continue
+            item = fixed_shapes.get(shape)
+            item = item if isinstance(item, dict) else {}
+            count = _uint(item, "count")
+            allocated = _uint(item, "allocated_bytes")
+            if not count and not allocated:
+                continue
+            nonempty_rest += 1
+            if len(rest_rows) < SYS_TMP_OTHER_SHAPE_RANK_LIMIT:
+                rest_rows.append({"shape": shape, "count": count,
+                                  "allocated_bytes": allocated})
+        omitted = max(0, nonempty_rest - len(rest_rows))
+        if not rest_rows:
+            other = fixed_shapes.get("other_shapes")
+            other = other if isinstance(other, dict) else {}
+            rows = other.get("shape_breakdown")
+            rows = rows if isinstance(rows, list) else []
+            valid_rows = 0
+            for row in rows:
+                if not isinstance(row, dict) or row.get("shape") not in SYS_TMP_FIXED_SHAPES:
+                    continue
+                valid_rows += 1
+                if len(rest_rows) < SYS_TMP_OTHER_SHAPE_RANK_LIMIT:
+                    rest_rows.append(row)
+            omitted = max(0, valid_rows + _uint(other, "breakdown_omitted_shapes")
+                          - len(rest_rows))
+        if rest_rows:
+            for other_rank, row in enumerate(rest_rows, 1):
+                parts.append(f"sys_tmp_other_shape{other_rank}={row['shape']}")
+                parts.append(
+                    f"sys_tmp_other_shape{other_rank}_bytes={_uint(row, 'allocated_bytes')}")
+                parts.append(
+                    f"sys_tmp_other_shape{other_rank}_count={_uint(row, 'count')}")
+            parts.append(f"sys_tmp_other_shape_ranked={len(rest_rows)}")
+            parts.append(f"sys_tmp_other_shape_omitted={omitted}")
 
     formats = breakdown.get("strategy_archive_formats")
     formats = formats if isinstance(formats, dict) else {}
