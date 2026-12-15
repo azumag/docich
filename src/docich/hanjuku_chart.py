@@ -209,14 +209,17 @@ del _chapter, _cells
 # the entry, and a live measurement replaces it.
 # A boss cell that never accepts an army is probed one tile at a time (v403).
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
-# Chapter 6's cell is a Y-view estimate; chapters 7, 8, 11 and 12 use the
+# Chapter 6's cell is a Y-view estimate; chapters 7, 8 and 11 use the
 # source map's boss flag (the same approximation class as their ordinary
-# castles; chapter 12's base is then shifted 8 units east, see
-# CH12_TEMPLE_CELLS below), so a miss there would otherwise re-send the same
-# cell until the chapter can never end. Chapter 10's cell is a Y-map
-# measurement that keeps its probes. Chapter 5's cell is WRAM-measured and
-# chapter 9's boss moves, so neither carries probes.
-BOSS_PROBE_CHAPTERS = (6, 7, 8, 10, 11, 12)
+# castles), so a miss there would otherwise re-send the same cell until the
+# chapter can never end. Chapter 10's cell is a Y-map measurement that keeps
+# its probes. Chapters 5 and 12 have WRAM-measured cells (chapter 12's entry
+# also measured offline, see CH12_TEMPLE_CELLS) and chapter 9's boss moves,
+# so none of them carries probes: a probe ring rotates boss waves onto cells
+# beside a known entry, and a wave that crosses the building on its way
+# there pins that off-entry cell for the whole chapter (chapter 12,
+# 2026-12-15: every wave aimed at the pinned [482, 253] and camped).
+BOSS_PROBE_CHAPTERS = (6, 7, 8, 10, 11)
 # A source-map estimate can be off by one or two castle tiles, so the first
 # ring is fine (2 tiles) and the coarse 8-tile ring follows. The old order
 # jumped straight to 8 tiles, which never lands on a neighbouring tile: a
@@ -238,11 +241,26 @@ def boss_probe_cell(chapter, name, index=0):
     return (cell[0] + dx, cell[1] + dy)
 
 
+def _probe_chapter(mem):
+    """Whether ``mem``'s chapter still probes its boss cell.
+
+    A pin stored while the chapter probed (a hot-loaded run keeps its policy
+    across versions) must not outlive the probe list: chapter 12's stale
+    ``boss_probe_confirmed_cell`` [482, 253] would otherwise keep every boss
+    wave on the camp west of the temple after its measured cell shipped.
+    """
+    chapter = mem.get('chapter')
+    return type(chapter) is int and bool(BOSS_CELL_PROBES.get(chapter))
+
+
 def confirmed_boss_probe(mem):
     """The probe index a measured boss entry fixed for this chapter, or None.
 
     Index 0 is a valid confirmation, so callers must compare with ``None``.
+    A chapter without a probe list never has a confirmed candidate.
     """
+    if not _probe_chapter(mem):
+        return None
     value = mem.get('boss_probe_confirmed')
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
@@ -253,7 +271,10 @@ def confirmed_boss_probe_cell(mem):
     The boss's Y-view base cell can be measured again after a sortie starts.
     The confirmed entry therefore carries its own absolute cell instead of
     reinterpreting the probe index against whichever base is current later.
+    A chapter without a probe list never has a confirmed cell.
     """
+    if not _probe_chapter(mem):
+        return None
     value = mem.get('boss_probe_confirmed_cell')
     if (isinstance(value, (list, tuple)) and len(value) == 2
             and all(type(item) is int for item in value)):
@@ -266,14 +287,22 @@ for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
 
-# Chapter 12's 完熟神殿: the source-flag cell (504, 272) sits 8 chart units
-# (one minimap step) west of the entrance. Owner 2026-12-15: boss marches
-# sent from the left castle (ファンゴル) camp just west of the temple and
-# never enter, while marches from the right cross the building en route and
-# enter anyway, so the west-side camps are the visible symptom. Shift the
-# base cell one minimap step east, the same one-step correction as chapters
-# 5 and 6; the chapter keeps its probe ring around the new base.
-CH12_TEMPLE_CELLS = {12: {'ボス': (512, 272)}}
+# Chapter 12's 完熟神殿, measured 2026-12-15 on the production g1639 save:
+# - WRAM 0x1700 lists the eleven ordinary castles as ids 106-116 and the boss
+#   as id 238 at tile (60, 30). 8 * (tile + (3, 4)) reproduces all eleven
+#   ordinary chart cells exactly, and gives (504, 272) for the temple.
+# - Offline sorties from the camp just west of the temple (~(484, 256)),
+#   picked on the Y view: (492..508, 256..288) all entered within 4 s
+#   (「カシューしょうぐんがボスじょうにせめこんだ!!」), (484, 256) and (500, 296)
+#   did not. (504, 272) sits inside that entering block; the Y jump lands on
+#   (500, 272) or (508, 272), both measured entries.
+# Production had been aiming elsewhere: the Y-view skull reading [498, 253]
+# replaced the chart cell (the chapter-3 skull anchor is (-6, -19) off here),
+# and a probe entry by a wave crossing the building pinned [482, 253], the
+# camp itself, for every wave (owner 2026-12-15: boss marches from every
+# castle camp beside the temple). v2000's (512, 272) never reached a march.
+# The measured cell therefore takes neither the skull override nor probes.
+CH12_TEMPLE_CELLS = {12: {'ボス': (504, 272)}}
 for _chapter, _cells in CH12_TEMPLE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
@@ -1701,7 +1730,9 @@ def verified_castles(mem, chapter):
 # it) or the chapter changes, so a stale cell can never authorize an attack.
 MOVING_BOSS_CHAPTER = 9
 # Chapters whose boss cell is an estimate may take a Y-view measured cell.
-MOVEABLE_BOSS_CELL_CHAPTERS = frozenset({6, 7, 8, 9, 10, 11, 12})
+# Chapter 12's temple cell is WRAM- and entry-measured (CH12_TEMPLE_CELLS);
+# its skull reading sits about two tiles north-west of the entry.
+MOVEABLE_BOSS_CELL_CHAPTERS = frozenset({6, 7, 8, 9, 10, 11})
 # A moving boss's measurement stays usable for about half a month of
 # observations; the map flow refreshes it on every Y view, so a moved boss
 # ages out quickly. Static bosses keep their measured cell for the chapter.
@@ -1713,13 +1744,17 @@ def set_boss_cell(chapter, cell):
     """Record (or clear with None) a Y-view measured boss cell for ``chapter``.
 
     Only a chapter whose chart cell is an estimate accepts one: the probe
-    chapters (6, 7, 8, 10, 11, 12) and the moving boss (9). Chapters 1-5 have
-    measured cells already, and a skull-derived cell can sit ~2 tiles off the
-    castle tile (chapter 4's sites), so a measurement must never replace them.
+    chapters (6, 7, 8, 10, 11) and the moving boss (9). Chapters 1-5 and 12
+    have measured cells already, and a skull-derived cell can sit ~2 tiles off
+    the castle tile (chapter 4's sites, chapter 12's temple), so a measurement
+    must never replace them.
     """
     if type(chapter) is not int or chapter not in CASTLE_NAMES:
         return None
     if chapter not in MOVEABLE_BOSS_CELL_CHAPTERS:
+        # A process that stored the chapter's reading under older code must
+        # not keep serving it.
+        DYNAMIC_BOSS_CELLS.pop(chapter, None)
         return None
     if cell is None:
         DYNAMIC_BOSS_CELLS.pop(chapter, None)

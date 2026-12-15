@@ -197,3 +197,29 @@ def test_an_interrupted_departure_keeps_the_request_exact_cell():
     screen = Screen(lines=[], hand=None, text='', kind='battle')
     policy.observe_sortie_transition(screen, mem, 'map_target')
     assert _world(mem)['sorties'][STEP]['aimed_probe_cell'] == list(exact)
+
+
+# Production g1639 2026-12-15 (v2007): a chapter-12 pin stored while the
+# chapter still probed kept every boss wave on the camp west of the temple.
+CH12_STALE_PIN = {'boss_probe_confirmed': 2, 'boss_probe_confirmed_cell': [482, 253],
+                  'boss_step_probe': {STEP: 2}, 'boss_probe_rotation': {'12': 12}}
+
+
+def test_a_stale_chapter_12_pin_no_longer_steers_boss_waves():
+    mem = {'chapter': 12, 'tick': 1, '_records': [], **CH12_STALE_PIN}
+    assert chart.confirmed_boss_probe(mem) is None
+    assert chart.confirmed_boss_probe_cell(mem) is None
+    assert N.boss_probe_cell(mem, 'ボス', STEP) == (504, 272)
+    assert map_flow._aimed_probe(mem, 'ボス', STEP) == {}
+    # The same stored pin still governs a chapter that probes.
+    assert chart.confirmed_boss_probe_cell({**mem, 'chapter': 6}) == (482, 253)
+
+
+def test_a_chapter_12_entry_by_an_old_probed_wave_pins_nothing():
+    old = {'general': GENERAL, 'source': 'ヘリオポリス', 'target': 'ボス',
+           'status': 'en_route', 'tick': 4800, 'aimed_probe': 2,
+           'aimed_probe_cell': [482, 253]}
+    mem = {**memory(sorties={STEP: old}), 'chapter': 12}
+    enter(mem)
+    assert 'boss_probe_confirmed' not in mem
+    assert not records(mem, 'boss_probe_confirmed')

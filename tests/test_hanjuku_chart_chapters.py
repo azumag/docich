@@ -353,9 +353,8 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
     for chapter in range(4, 13):
         # Chapter 4's 四季王 sites, chapter 5's 完熟大魔城, chapter 6's
         # 完熟秘密基地 and chapter 10's White House come from the live Y view,
-        # not the table. Chapter 12's 完熟神殿 is the source-flag cell shifted
-        # 8 units east (owner 2026-12-15: left-castle boss marches camped west
-        # of the temple and never entered).
+        # not the table. Chapter 12's 完熟神殿 is its WRAM record cell, entry
+        # measured offline (CH12_TEMPLE_CELLS).
         ordinary = {n: c for n, c in chart.CASTLES[chapter].items() if n not in measured}
         assert ordinary == {
             n: (8 * (left + 1), 8 * (top + 3)) for n, (left, top) in SOURCE_CASTLES[chapter].items()}
@@ -373,9 +372,8 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
             assert chart.CASTLES[chapter][chart.boss_castle(chapter)] == chart.APPROX_BOSS_CELLS[chapter]
         assert chart.Y_JUMP_OFFSET[chapter] == (63.0, 47.5) and chapter in chart.WORLD_MAP_OFFSET
         assert chart.orders(chapter)
-        # A generic boss order needs a boss cell: measured for 5/6/10, seeded
-        # from the public flag for the single-site chapters 7/8/11, and seeded
-        # then shifted 8 units east for chapter 12 (CH12_TEMPLE_CELLS). Chapter 4
+        # A generic boss order needs a boss cell: measured for 5/6/10/12, and
+        # seeded from the public flag for the single-site chapters 7/8/11. Chapter 4
         # uses its four site names and chapter 9's boss moves, so neither has
         # a reusable 'ボス' target.
         has_generic_boss = (chapter in chart.DEMON_CASTLE_CELLS
@@ -386,14 +384,44 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
         assert (any(o['target'] == 'ボス' for o in chart.orders(chapter)) == has_generic_boss)
 
 
-def test_chapter_12_boss_cell_shifted_east_from_the_source_flag():
-    # owner 2026-12-15: 左側の城（ファンゴル）からボスへ攻めた将軍が神殿の
-    # 西で野営し入城できなかったため、フラグ近似セル (504, 272) から
-    # 8 chart units 東へ。プローブ環は新しい基点の周りに残る。
-    assert chart.CASTLES[12]['ボス'] == (512, 272)
+# Chapter 12 WRAM castle records read 2026-12-15 from the production g1639
+# chapter 12 savestate (0x1700, 16-byte [id, x, y, ...]): ids 106-116 are the
+# eleven ordinary castles and id 238 is 完熟神殿 at tile (60, 30).
+CH12_ORDINARY_RECORDS = {
+    'アルマムーン': (62, 100), 'ワフェルダ': (46, 82), 'ブラックランド': (76, 82),
+    'ユーフォニア': (10, 64), 'アトランテ': (112, 64), 'アファニア': (46, 54),
+    'ヘリオポリス': (76, 54), 'ファンゴル': (40, 34), 'ディランダ': (82, 34),
+    'バラタリア': (30, 66), 'ラグナグ': (92, 66)}
+CH12_BOSS_RECORD = (60, 30)
+
+
+def test_chapter_12_boss_cell_is_the_wram_record_with_the_ordinary_anchor():
+    # owner 2026-12-15: ファンゴルだけでなく、どの城からのボス波も神殿の横で野営した。
+    # 実際の狙いはドクロ実測 [498, 253] の西候補 [482, 253]（野営地点そのもの）で、
+    # v2000 の (512, 272) は行軍に一度も使われていなかった。
+    anchor = (3, 4)
+    for name, record in CH12_ORDINARY_RECORDS.items():
+        assert chart.CASTLES[12][name] == tuple(8 * (v + d) for v, d in zip(record, anchor))
+    cell = tuple(8 * (v + d) for v, d in zip(CH12_BOSS_RECORD, anchor))
+    assert cell == (504, 272)
+    assert chart.CASTLES[12]['ボス'] == cell
     assert 12 not in chart.APPROX_BOSS_CELLS
-    assert chart.boss_probe_cell(12, 'ボス', 0) == (512, 272)
-    assert chart.boss_probe_cell(12, 'ボス', 1) == (528, 272)
+    # Measured, so no probe ring rotates waves off it and no skull reading
+    # replaces it.
+    assert 12 not in chart.BOSS_PROBE_CHAPTERS and 12 not in chart.BOSS_CELL_PROBES
+    assert chart.boss_probe_cell(12, 'ボス', 0) == cell
+    assert chart.boss_probe_cell(12, 'ボス', 5) == cell
+    assert 12 not in chart.MOVEABLE_BOSS_CELL_CHAPTERS
+
+
+def test_chapter_12_skull_reading_never_replaces_the_temple_cell():
+    chart.DYNAMIC_BOSS_CELLS[12] = (498, 253)     # stored by an older process
+    try:
+        assert chart.set_boss_cell(12, (498, 253)) is None
+        assert 12 not in chart.DYNAMIC_BOSS_CELLS
+        assert chart.castles(12)['ボス'] == (504, 272)
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(12, None)
 
 
 def test_chapter_10_white_house_uses_its_measured_roof_cell():
