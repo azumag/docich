@@ -1027,14 +1027,16 @@ def _y_jump_step(mem, frame):
                 # (#4853: 64-move left+up <-> right+down limit cycle).
                 scales[i] = max(0.01, scales[i] * 0.5)
                 if (isinstance(prev_frames, list) and len(prev_frames) == 2
-                        and prev_frames[i] == 1 and abs(cur_d) <= final_tol):
-                    # A 1-frame minimum tap already straddled the goal within
-                    # the final tolerance: no finer step exists (#4859).
+                        and prev_frames[i] <= 2 and abs(cur_d) <= final_tol):
+                    # The shortest close tap already straddled the goal within
+                    # the final tolerance: no finer step exists (#4859).  Close
+                    # holds are two frames after the coarse/hold speedup, so a
+                    # 1-2 frame tap is the minimum step here.
                     settled[i] = True
             if (one_sided and i == 0 and prev_d > 0
                     and -final_tol <= cur_d < -Y_JUMP_TOL
                     and isinstance(prev_frames, list) and len(prev_frames) == 2
-                    and prev_frames[i] == 1):
+                    and prev_frames[i] <= 2):
                 # The right tap from just left of the aim cannot stop nearer.
                 settled[i] = True
     jump['axis_scale'] = scales
