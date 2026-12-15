@@ -2379,6 +2379,152 @@ def test_previous_resource_metrics_are_validated_against_the_living_set():
         mod.diff_observation(data, previous)
 
 
+def _trait_ready_observation(data):
+    traits = {
+        "agent-1": {"vitality": 1.0, "carryingCapacity": 0.95},
+        "agent-3": {"vitality": 1.1, "carryingCapacity": 1.05},
+        "agent-4": {"vitality": 0.9, "carryingCapacity": 1.0},
+    }
+    for agent in data["snapshot"]["agents"]:
+        if agent["id"] in traits:
+            agent["heritableTraits"] = traits[agent["id"]]
+    return data
+
+
+def test_trait_metrics_are_aggregate_milli_stats_and_ignore_dead_agents():
+    mod = runtime()
+    data = _trait_ready_observation(copy.deepcopy(load_fixture()))
+    data["snapshot"]["agents"][1]["heritableTraits"] = {"vitality": "dead", "carryingCapacity": 1}
+
+    traits = mod.normalize_observation(data)["metrics"]["traits"]
+
+    assert traits == {
+        "traitsPresent": True,
+        "observedAgents": 3,
+        "vitalityAverageMilli": 1000,
+        "vitalityMinMilli": 900,
+        "vitalityMaxMilli": 1100,
+        "carryingCapacityAverageMilli": 1000,
+        "carryingCapacityMinMilli": 950,
+        "carryingCapacityMaxMilli": 1050,
+    }
+    serialized = json.dumps(traits, ensure_ascii=False)
+    assert "agent-1" not in serialized and "agent-3" not in serialized
+    assert "1.1" not in serialized and "0.95" not in serialized
+
+    absent = mod.normalize_observation(load_fixture())["metrics"]["traits"]
+    assert absent == {
+        "traitsPresent": False,
+        "observedAgents": 0,
+        "vitalityAverageMilli": 0,
+        "vitalityMinMilli": 0,
+        "vitalityMaxMilli": 0,
+        "carryingCapacityAverageMilli": 0,
+        "carryingCapacityMinMilli": 0,
+        "carryingCapacityMaxMilli": 0,
+    }
+
+
+def test_trait_metrics_accept_partial_legacy_coverage():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["agents"][0]["heritableTraits"] = {
+        "vitality": 1.024,
+        "carryingCapacity": 0.976,
+    }
+
+    traits = mod.normalize_observation(data)["metrics"]["traits"]
+
+    assert traits["traitsPresent"] is True
+    assert traits["observedAgents"] == 1
+    assert traits["vitalityAverageMilli"] == 1024
+    assert traits["carryingCapacityAverageMilli"] == 976
+    assert mod.normalize_observation(data)["metrics"]["lineage"]["demographicsPresent"] is True
+
+
+def test_pregnancy_partner_traits_are_validated_without_persisting_them():
+    mod = runtime()
+    data = _trait_ready_observation(copy.deepcopy(load_fixture()))
+    data["snapshot"]["agents"][0]["pregnancy"] = {
+        "partnerId": "agent-3",
+        "conceivedAtTick": 1,
+        "dueAtTick": 2,
+        "partnerTraits": {"vitality": 1.01, "carryingCapacity": 0.99},
+    }
+    normalized = mod.normalize_observation(data)
+    assert normalized["metrics"]["lineage"]["pregnancies"] == 1
+    assert "partnerTraits" not in json.dumps(normalized["metrics"], ensure_ascii=False)
+
+    malformed = copy.deepcopy(data)
+    malformed["snapshot"]["agents"][0]["pregnancy"]["partnerTraits"] = {"vitality": 1.01}
+    with pytest.raises(ValueError, match="partner traits are invalid"):
+        mod.normalize_observation(malformed)
+
+
+def test_trait_metrics_fail_closed_on_malformed_or_inconsistent_values():
+    mod = runtime()
+    malformed = _trait_ready_observation(copy.deepcopy(load_fixture()))
+    malformed["snapshot"]["agents"][0]["heritableTraits"] = {"vitality": 1.0}
+    with pytest.raises(ValueError, match="heritable traits are invalid"):
+        mod.normalize_observation(malformed)
+
+    invalid_type = _trait_ready_observation(copy.deepcopy(load_fixture()))
+    invalid_type["snapshot"]["agents"][0]["heritableTraits"]["vitality"] = True
+    with pytest.raises(ValueError, match="heritable trait value is invalid"):
+        mod.normalize_observation(invalid_type)
+
+    non_finite = _trait_ready_observation(copy.deepcopy(load_fixture()))
+    non_finite["snapshot"]["agents"][0]["heritableTraits"]["vitality"] = float("nan")
+    with pytest.raises(ValueError, match="heritable trait value is invalid"):
+        mod.normalize_observation(non_finite)
+
+    outside = _trait_ready_observation(copy.deepcopy(load_fixture()))
+    outside["snapshot"]["agents"][0]["heritableTraits"]["vitality"] = 0.01
+    with pytest.raises(ValueError, match="outside the bounded ratio"):
+        mod.normalize_observation(outside)
+
+    inconsistent = {
+        "traitsPresent": True,
+        "observedAgents": 2,
+        "vitalityAverageMilli": 900,
+        "vitalityMinMilli": 1000,
+        "vitalityMaxMilli": 1100,
+        "carryingCapacityAverageMilli": 1000,
+        "carryingCapacityMinMilli": 1000,
+        "carryingCapacityMaxMilli": 1000,
+    }
+    with pytest.raises(ValueError, match="range is inconsistent"):
+        mod.validate_trait_metrics(inconsistent)
+
+
+def test_previous_trait_metrics_are_validated_against_the_living_set():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    traits = {
+        "traitsPresent": True,
+        "observedAgents": len(current["livingAgentIds"]) + 1,
+        "vitalityAverageMilli": 1000,
+        "vitalityMinMilli": 1000,
+        "vitalityMaxMilli": 1000,
+        "carryingCapacityAverageMilli": 1000,
+        "carryingCapacityMinMilli": 1000,
+        "carryingCapacityMaxMilli": 1000,
+    }
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "traits": traits,
+        },
+    }
+    with pytest.raises(ValueError, match="heritable trait census exceeds"):
+        mod.diff_observation(data, previous)
+
+
 def _role_ready_observation(data):
     roles = {"agent-1": "forager", "agent-3": "builder", "agent-4": "builder", "agent-2": "scout"}
     for agent in data["snapshot"]["agents"]:
