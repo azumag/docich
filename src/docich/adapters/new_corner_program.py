@@ -40,6 +40,7 @@ from .program import (
 
 READY_PATH = "/api/new-corner"
 PAYLOAD_FILENAME = "new_corner_record.json"
+RUNTIME_STATE_FILENAME = "new_corner_runtime.json"
 MAX_PAYLOAD_BYTES = 256 * 1024
 #: One read of the [new_corner] config table per preflight.
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -103,6 +104,13 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         # the runtime directory. It is never promoted into persistent state.
         return self.spec.runtime_dir / PAYLOAD_FILENAME
 
+    @property
+    def runtime_state_path(self) -> Path:
+        # Small identity record used by the runtime-audio fence. Keeping it
+        # separate from the large content payload lets the fence validate the
+        # exact generation without trusting narration text or model output.
+        return self.spec.runtime_dir / RUNTIME_STATE_FILENAME
+
     def _game_command(self) -> list[str]:
         return [
             sys.executable, "-m", "docich.new_corner_view",
@@ -164,6 +172,20 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             raise AdapterError("new-corner record failed the runtime contract") from None
         return {"corner": self.corner_id, "record": record}
 
+    def _write_runtime_state(self, status: str) -> None:
+        runtime_state = {
+            "game": self.spec.game,
+            "runtime_id": self.spec.runtime_id,
+            "generation": self.spec.generation,
+            "lease_id": self.spec.lease_id,
+            "corner": self.corner_id,
+            "status": status,
+        }
+        self.runtime_state_path.write_text(
+            json.dumps(runtime_state, ensure_ascii=False, allow_nan=False),
+            encoding="utf-8",
+        )
+
     def write_session_payload(self) -> dict:
         try:
             payload = self.build_session_payload()
@@ -172,11 +194,19 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             if len(body) > MAX_PAYLOAD_BYTES:
                 raise AdapterError("new-corner record is too large")
             self.payload_path.write_bytes(body)
+            self._write_runtime_state("prepared")
         except AdapterError:
             raise
         except (OSError, ValueError):
             raise AdapterError("new-corner record cannot be stored") from None
         return payload
+
+    def materialize_runtime(self, deadline, cancel) -> None:
+        super().materialize_runtime(deadline, cancel)
+        try:
+            self._write_runtime_state("active")
+        except OSError:
+            raise AdapterError("new-corner runtime state cannot be stored") from None
 
     def preflight(self, deadline: float, cancel) -> None:
         self._check_active(deadline, cancel)

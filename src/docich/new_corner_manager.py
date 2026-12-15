@@ -43,6 +43,7 @@ from .game_switch import (
     atomic_write_json,
 )
 from .new_corner_production import production_enabled
+from .runtime_audio_fence import MAX_LIFETIME_S
 from .new_corner_view import ACTIVE_FRAME_FILENAME, view_name_for
 
 STATE_FILENAME = "new_corner.json"
@@ -476,7 +477,12 @@ class NewCornerManager:
             identity = state.get(RUNTIME_IDENTITY_KEY)
             fence = None
             if isinstance(identity, dict) and type(ends_at) in (int, float):
-                fence = {**identity, "expires_at": ends_at}
+                # The sink intentionally caps a fence lifetime at 120 s: it is
+                # a start gate for one queued utterance, not the whole corner.
+                # Keep a small encode/validation margin while retaining the
+                # corner end as the outer bound.
+                fence_expiry = min(ends_at, now + max(1.0, MAX_LIFETIME_S - 5.0))
+                fence = {**identity, "expires_at": fence_expiry}
             speech_status = speech(
                 self.g, speech_text, audio_enabled=True, request_id=request,
                 runtime_fence=fence,

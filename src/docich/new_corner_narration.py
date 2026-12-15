@@ -40,15 +40,23 @@ def voice_queue_dir(g) -> Path:
     return comment_queue_dir(resolve_soren_root(g))
 
 
+def _voice_marker_patterns(suffix: str) -> tuple[str, ...]:
+    # Runtime-fenced lines carry the view name in the source namespace
+    # (``new-corner:<game>-view``); keep the legacy unsuffixed pattern so an
+    # older queued marker is still observed/cancelled rather than orphaned.
+    return (f"*_{CONTEXT}{suffix}", f"*_{CONTEXT}:*{suffix}")
+
+
 def voice_items_in_flight(g) -> int:
     """Count only this corner's queued/playing shared-audio markers."""
     queue = voice_queue_dir(g)
     count = 0
     for suffix in VOICE_MARKER_SUFFIXES:
-        try:
-            count += sum(1 for _ in queue.glob(f"*_{CONTEXT}{suffix}"))
-        except OSError:
-            continue
+        for pattern in _voice_marker_patterns(suffix):
+            try:
+                count += sum(1 for _ in queue.glob(pattern))
+            except OSError:
+                continue
     return count
 
 
@@ -97,17 +105,25 @@ def estimated_speech_seconds(text) -> float:
     )
 
 
+def _audio_context(runtime_fence) -> str:
+    game = runtime_fence.get("game") if isinstance(runtime_fence, dict) else None
+    if isinstance(game, str) and game:
+        return f"{CONTEXT}:{game}"
+    return CONTEXT
+
+
 def speech(g, text, *, audio_enabled=True, speaker=None, request_id=None,
            runtime_fence=None) -> str:
     if not audio_enabled or not isinstance(text, str) or not text.strip():
         return "skipped"
-    scope = CONTEXT if not request_id else f"{CONTEXT}:{request_id}"
+    context = _audio_context(runtime_fence)
+    scope = context if not request_id else f"{context}:{request_id}"
     kwargs = {}
     if runtime_fence is not None:
         kwargs["runtime_fence"] = runtime_fence
     try:
         enqueue_audio_text(
-            g, text, context=CONTEXT, speaker=speaker or "",
+            g, text, context=context, speaker=speaker or "",
             dedup_scope=scope, **kwargs,
         )
         return "sent"
@@ -133,8 +149,10 @@ def cancel_pending(g, *, queue_dir: Path | None = None) -> int:
     except Exception:
         return 0
     removed = 0
+    candidates = []
     try:
-        candidates = list(queue.glob(f"*_{CONTEXT}.txt"))
+        for pattern in _voice_marker_patterns(".txt"):
+            candidates.extend(queue.glob(pattern))
     except OSError:
         return 0
     for path in candidates:
