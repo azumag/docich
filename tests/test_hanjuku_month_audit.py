@@ -3556,9 +3556,19 @@ def test_game_over_is_recorded_and_titled(runtime_dir):
     final_state['policy']['captured'] = ['アルマムーン']
     final_state['policy']['lost'] = ['スタート']
     final_state['policy']['home_lost'] = True
+    final_state['policy']['battle'] = {
+        'ally': 'どうし', 'enemy': '完熟大魔王', 'castle': 'ヘリオポリス',
+        'side': 'defense', 'step': 'A:terminal:M1',
+        'ally_hp': 1, 'enemy_hp': 240, 'start_ally_hp': 90, 'start_enemy_hp': 348,
+        'ally_hp_unread': True, 'ally_egg_summoned': True, 'ally_egg_lost': True,
+        'cards_used': ['クースカン'], 'cards_selected': ['ノリウツール'],
+        'planned_cards': ['クースカン', 'ノリウツール'],
+    }
     (runtime_dir / 'hanjuku_bot.json').write_text(
         json.dumps(final_state, ensure_ascii=False), encoding='utf-8')
     note(runtime_dir, 999, 'battle_result', chart_step='10-A1', outcome='loss',
+         ally='どうし', enemy='ボス兵', castle='ヘリオポリス', side='defense',
+         observed_metric={'ally_hp': 0, 'enemy_hp': 20},
          target='ボス', reason='最終戦に敗北')
     terminal = {
         'terminal_reason': 'game_over',
@@ -3591,10 +3601,21 @@ def test_game_over_is_recorded_and_titled(runtime_dir):
     assert over['title_hold_s'] == 3.0
     assert over['lost'] == ['スタート']
     assert over['chart_review']['proposals'] == 2
+    terminal_battle = over['terminal_battle']
+    assert terminal_battle['ally'] == 'どうし'
+    assert terminal_battle['enemy'] == '完熟大魔王'
+    assert terminal_battle['ally_hp'] == 1
+    assert terminal_battle['ally_hp_unread'] is True
+    assert terminal_battle['cards_used'] == ['クースカン']
     assert 'ゲームオーバー' in audit._issue_title(record)
     body = audit.render(record)
+    assert '### 終端の進行中戦闘' in body
+    assert 'どうし vs 完熟大魔王' in body
+    assert 'ally_hp_unread=True' in body
     assert '### chart review' in body
     assert 'battle_result' in body
+    assert 'どうしvsボス兵' in body
+    assert 'HP=0/20' in body
     assert '最終戦に敗北' in body
     assert len(audit.load_incidents(runtime_dir)) == 1
 
