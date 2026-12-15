@@ -269,7 +269,50 @@ def _resource_part(triple: dict | None, kind: str, *, present: bool) -> str:
     return str(value) if value is not None else "未観測"
 
 
-def _resource_census_lines(resources, history=()) -> list[str]:
+def _vitals_current_text(vitals) -> str | None:
+    """Compact aggregate HP census; never renders per-agent hit points."""
+
+    if not isinstance(vitals, dict):
+        return None
+    keys = (
+        "hpObservedAgents", "hpTotal", "hpMin", "hpMax",
+        "hpUnder20Agents", "hp20To69Agents", "hp70To99Agents", "hp100Agents",
+    )
+    values = []
+    for key in keys:
+        value = _resource_amount(vitals.get(key))
+        if value is None:
+            return None
+        values.append(value)
+    observed, total, minimum, maximum, under20, mid, high, full = values
+    if observed == 0:
+        return "健康: 生存個体は観測されない。"
+    if minimum < 1 or minimum > maximum or sum((under20, mid, high, full)) != observed:
+        return None
+    average = total / observed
+    return (
+        f"健康: HP平均{average:.1f}・範囲{minimum}〜{maximum}・"
+        f"20未満{under20}体・70以上{high + full}体"
+    )
+
+
+def _vitals_trend_text(history) -> str | None:
+    """Compact aggregate HP-total and low-HP-count trends."""
+
+    totals = _trailing_resource_series(history, "hpTotal")
+    under20 = _trailing_resource_series(history, "hpUnder20Agents")
+    if len(totals) < 2 and len(under20) < 2:
+        return None
+    parts = []
+    if len(totals) >= 2:
+        parts.append(f"総量{_sparkline(totals)}（{totals[0]}→{totals[-1]}）")
+    if len(under20) >= 2:
+        maximum = max(under20)
+        parts.append(f"20未満(最大{maximum}){_count_sparkline(under20, maximum)}")
+    return "HP推移: " + " / ".join(parts)
+
+
+def _resource_census_lines(resources, history=(), vitals=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -312,6 +355,12 @@ def _resource_census_lines(resources, history=()) -> list[str]:
             lines.append("個体状態: 携帯食・エネルギーの集計は未観測。")
     else:
         lines.append("個体状態: 携帯食・エネルギーは未観測。")
+    vitals_current = _vitals_current_text(vitals)
+    if vitals_current is not None:
+        lines.append(vitals_current)
+    vitals_trend = _vitals_trend_text(history)
+    if vitals_trend is not None:
+        lines.append(vitals_trend)
     lines.extend(_resource_trend_lines(history))
     return lines
 
@@ -770,6 +819,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         _resource_census_lines(
             (draft.get("metrics") or {}).get("resources"),
             draft.get("metricsHistory") or (),
+            (draft.get("metrics") or {}).get("vitals"),
         ),
         fallback="資源・食料 census はまだ観測できない。",
     )
@@ -805,6 +855,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "資源・食料 census は中心snapshot時点の集計で、energy0は飢餓確定ではない。"
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
             "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
+            "HP census は生存個体のaggregateで、HP低下の原因を戦闘・飢餓・病気へ断定しない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

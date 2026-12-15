@@ -397,6 +397,10 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert payload["record"]["production"]["narrationStatus"] == "deterministic-generation_failed"
     metrics = payload["record"]["observation"]["currentMetrics"]
     assert any("人口推移:" in item for item in metrics)
+    assert any(
+        item.startswith("健康: HP平均")
+        for item in payload["record"]["observation"]["resourceCensus"]
+    )
     assert payload["record"]["observation"]["worldMap"].startswith("地図:")
     assert "\n~2A~" in payload["record"]["observation"]["worldMap"]
     assert "\n~AC1" in payload["record"]["observation"]["worldMap"]
@@ -1152,3 +1156,38 @@ def test_cross_region_movement_evidence_reaches_second_observation_topics(tmp_pa
     assert "agent-halo-1" not in ids
     assert "agent-1" in ids
     assert all("agent-1" not in topic and "agent-halo-1" not in topic for topic in payload["record"]["observation"]["topics"])
+
+
+def test_vitals_census_lines_render_current_and_bounded_trend_without_agent_values():
+    from docich.adapters.ai_civ_observer_program import _resource_census_lines
+
+    resources = {
+        "agentFieldsPresent": True,
+        "carried": {"wood": 0, "stone": 0, "food": 2},
+        "noCarriedFoodAgents": 1,
+        "energyZeroAgents": 0,
+        "factionResourcesPresent": True,
+        "stored": {"wood": 0, "stone": 0, "food": 3},
+        "tile": {"wood": 0, "stone": 0, "food": 4},
+        "tileCapacity": {"wood": 0, "stone": 0, "food": 9},
+    }
+    vitals = {
+        "hpObservedAgents": 3,
+        "hpTotal": 22,
+        "hpMin": 5,
+        "hpMax": 10,
+        "hpUnder20Agents": 3,
+        "hp20To69Agents": 0,
+        "hp70To99Agents": 0,
+        "hp100Agents": 0,
+    }
+    history = [
+        {"hpTotal": 25, "hpUnder20Agents": 2},
+        {"hpTotal": 22, "hpUnder20Agents": 3},
+    ]
+
+    lines = _resource_census_lines(resources, history, vitals)
+
+    assert "健康: HP平均7.3・範囲5〜10・20未満3体・70以上0体" in lines
+    assert any(line.startswith("HP推移: 総量") and "25→22" in line for line in lines)
+    assert not any("agent-1" in line or "agent-3" in line for line in lines)

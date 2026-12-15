@@ -2727,3 +2727,166 @@ def test_same_tick_social_history_mismatch_fails_closed():
             diff=removed_diff,
             topics=(),
         )
+
+
+def test_vitals_metrics_are_exact_aggregate_counts_without_per_agent_values():
+    mod = runtime()
+    current = mod.normalize_observation(mod.load_observation(FIXTURE))
+
+    assert current["metrics"]["vitals"] == {
+        "hpObservedAgents": 3,
+        "hpTotal": 22,
+        "hpMin": 5,
+        "hpMax": 10,
+        "hpUnder20Agents": 3,
+        "hp20To69Agents": 0,
+        "hp70To99Agents": 0,
+        "hp100Agents": 0,
+    }
+    encoded = json.dumps(current["metrics"]["vitals"], ensure_ascii=False)
+    assert "agent-1" not in encoded and "agent-3" not in encoded
+
+
+def _previous_vitals_record(data, current, vitals):
+    return {
+        "tick": current["tick"] - 1,
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "vitals": copy.deepcopy(vitals),
+        },
+    }
+
+
+def test_vitals_hp_total_decline_is_an_exact_topic_when_the_living_set_is_unchanged():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = []
+    current = mod.normalize_observation(data)
+    before = copy.deepcopy(current["metrics"]["vitals"])
+    # A valid prior aggregate for the same three living agents: 10+10+5.
+    before["hpTotal"] = 25
+
+    diff = mod.diff_observation(data, _previous_vitals_record(data, current, before))
+
+    assert diff["vitalsDeltas"] == {
+        "classificationPresent": True,
+        "hpTotalBefore": 25,
+        "hpTotalAfter": 22,
+        "hpTotalDelta": -3,
+        "hpUnder20Before": 3,
+        "hpUnder20After": 3,
+        "hpUnder20Delta": 0,
+    }
+    topics = mod.select_topics(diff)
+    assert topics[0]["kind"] == "health_pressure"
+    assert topics[0]["title"] == "同じ居住者集合のHP総量が低下（HP総量25→22、HP20未満3→3体）"
+    assert "同じ居住者のHP低下が続くか" in mod.next_focus(diff, topics)
+
+
+def test_vitals_hp_topic_is_not_inferred_across_a_changed_living_set():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = []
+    current = mod.normalize_observation(data)
+    before = copy.deepcopy(current["metrics"]["vitals"])
+    before["hpTotal"] = 25
+    previous = _previous_vitals_record(data, current, before)
+    previous["livingAgentIds"] = ["agent-1", "agent-3", "agent-x"]
+
+    diff = mod.diff_observation(data, previous)
+
+    assert diff["vitalsDeltas"]["classificationPresent"] is False
+    assert not any(topic["kind"] == "health_pressure" for topic in mod.select_topics(diff))
+
+
+def test_vitals_history_is_bounded_consistent_and_fail_closed():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-15T12:00:00+09:00",
+        "populationLiving": 3,
+        "hpTotal": 22,
+        "hpMin": 5,
+        "hpMax": 10,
+        "hpUnder20Agents": 3,
+        "hp20To69Agents": 0,
+        "hp70To99Agents": 0,
+        "hp100Agents": 0,
+    }
+    assert mod.validate_metrics_history([valid])[0]["hpTotal"] == 22
+
+    partial = dict(valid)
+    del partial["hpUnder20Agents"]
+    with pytest.raises(ValueError, match="vitals census is incomplete"):
+        mod.validate_metrics_history([partial])
+
+    mismatched = dict(valid, hp20To69Agents=1)
+    with pytest.raises(ValueError, match="buckets do not match"):
+        mod.validate_metrics_history([mismatched])
+
+    inconsistent = dict(valid, hpTotal=14)
+    with pytest.raises(ValueError, match="vitals total is inconsistent"):
+        mod.validate_metrics_history([inconsistent])
+
+
+def test_vitals_are_stored_in_metrics_history_and_same_tick_drift_fails_closed():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_VITALS_HISTORY_KEYS} == {
+        key: record["metrics"]["vitals"][key] for key in mod.OBSERVER_VITALS_HISTORY_KEYS
+    }
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["hpTotal"] += 1
+    with pytest.raises(ValueError, match="vitals history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_snapshot_agent_hp_above_the_bounded_contract_fails_closed():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["agents"][0]["hp"] = mod.OBSERVER_AGENT_HP_MAX + 1
+    with pytest.raises(ValueError, match="HP exceeds the bounded maximum"):
+        mod.normalize_observation(data)
+
+
+def test_same_tick_legacy_history_backfills_the_required_vitals_census_once():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    first_diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=first_diff,
+    )
+    legacy = copy.deepcopy(record)
+    legacy["metrics"].pop("vitals")
+    for entry in legacy["metricsHistory"]:
+        for key in mod.OBSERVER_VITALS_HISTORY_KEYS:
+            entry.pop(key, None)
+
+    same_tick_diff = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+    )
+
+    latest = rebuilt["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_VITALS_HISTORY_KEYS} == {
+        key: rebuilt["metrics"]["vitals"][key] for key in mod.OBSERVER_VITALS_HISTORY_KEYS
+    }
+    assert [entry["tick"] for entry in rebuilt["metricsHistory"]] == [entry["tick"] for entry in record["metricsHistory"]]
