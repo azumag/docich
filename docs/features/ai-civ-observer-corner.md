@@ -64,6 +64,7 @@ sparkline は全系列共通の zero-based 件数スケールで最大値を併�
 `metrics.halo` には隣接 region ごとの tick・living 人口・active/building 構造物数・中心との重複件数・移住 marker census だけを保持し、
 neighbor の living agent id 集合や座標履歴は永続化しない。これらの snapshot は独立した非原子的な tick なので、跨リージョン移住の厳密な
 到着証明や halo を含めた合成地図には使わない。表示は deterministic な集計行に限定し、LLM narration input へは渡さない。
+中心 region の tick/living set が同じでも、隣接 census が変化した場合は次回比較の正本を古いまま残さず record を更新する。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な追跡、halo を含めた合成地図、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -288,7 +289,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `journal` は週次総集編用の bounded rolling log で、上限 `OBSERVER_JOURNAL_CAP = 24`、古い順、tick 重複なし。各 entry はその観測時の人口・前回比・新規/消失（計算可能な場合）と紹介 topic（最大 `OBSERVER_JOURNAL_TOPIC_CAP = 6`）を持つ。legacy record に journal が無い場合は、その record の `tick` / `observedAt` / `populationLiving` / `topicSeeds` から先頭 entry だけを導出する。同じ tick の再観測では entry を複製せず、新たに紹介した topic だけを bounded に merge する。`observedAt` は timezone 付き ISO8601、tick/時刻が後退する保存状態では fail-closed とする。
 - `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
-- `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。neighbor の完全な living id 集合は保存しないため、前回 neighbor との個体差分や跨リージョン移住の厳密な到着証明はこの slice では行わない。
+- `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。neighbor の完全な living id 集合は保存しないため、前回 neighbor との個体差分や跨リージョン移住の厳密な到着証明はこの slice では行わない。中心 region が同一 tick でも halo census が変化した場合は record を更新し、古い census を次回比較の正本にしない。
 - `focusAgentTracks` は注目個体表示用の bounded state で、living 最大3件と直近1観測だけの departed notice を含む最大4件。id は一意、観測回数・tick 順・living/departed と前回 living 集合の整合を検証し、矛盾なら fail-closed とする。living でも注目枠から外れた個体は departed 扱いせず静かに追跡を終える。departed は死亡確認ではなく、観測外・移出・死亡の区別が付かない表示である。
 - `focusFamilyTracks` は注目家系表示用の bounded state で、active 最大2件と直近1観測だけの unobserved notice を含む最大3件。digest key は一意、観測回数・tick順・active なら現在リージョン living 数を超えないことを検証し、矛盾なら fail-closed とする。注目枠から外れたが観測内に残る家系は unobserved 扱いせず追跡を終える。unobserved は親や子孫の死亡・家系消滅の確認ではない。
 - 保存契約では `livingAgentIds`（前回観測時の完全な living agent id 集合）を保持する。上限 `OBSERVER_MAX_TRACKED_AGENT_IDS`（MVP では 10000）以内の完全な集合がある場合に限り、`births = |currentAlive \\ previousLivingAgentIds|`、`deaths = |previousLivingAgentIds \\ currentAlive|` を same run で再計算できる。上限超過で完全な前回集合を保持できない場合は、前項の fallback に従い `births` / `deaths` は計算不能として MVP 対象外とする。ID を FIFO で削除した不完全な集合から正確な差分を報告しない。

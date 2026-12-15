@@ -1658,3 +1658,22 @@ def test_halo_rejects_duplicate_directions():
     record["metrics"]["halo"]["regions"].append(dict(record["metrics"]["halo"]["regions"][0], regionId="garden-3"))
     with pytest.raises(ValueError, match="directions must be unique"):
         mod.validate_previous(record, "garden-1")
+
+
+def test_same_center_tick_still_persists_when_halo_census_changes():
+    mod = runtime()
+    first = _halo_observation(load_fixture())
+    first["events"] = []
+    record = mod.build_record(
+        first,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(first, None),
+        topics=[],
+    )
+    same = copy.deepcopy(first)
+    assert mod.should_persist(same, record) is False
+
+    changed = copy.deepcopy(first)
+    changed["halo"]["neighbors"][0]["snapshot"]["agents"].pop(0)
+    assert mod.should_persist(changed, record) is True

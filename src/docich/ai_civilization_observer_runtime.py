@@ -2626,6 +2626,11 @@ def should_persist(observation: dict, previous: dict | None) -> bool:
         return True
     if list(previous.get("livingAgentIds") or ()) != list(current["livingAgentIds"]):
         return True
+    previous_metrics = previous.get("metrics") if isinstance(previous.get("metrics"), dict) else {}
+    current_halo = current["metrics"]["halo"]
+    if "halo" in previous_metrics or current_halo["haloPresent"]:
+        if previous_metrics.get("halo") != current_halo:
+            return True
     # Same tick / region / living set: persist only if a new topic would be
     # introduced, i.e. the persisted seen-event set would grow.
     if "seenEventIds" not in previous:
