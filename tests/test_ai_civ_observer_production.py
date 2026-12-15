@@ -692,6 +692,94 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
 
 
 
+def test_record_payload_integrates_trait_history_into_the_lineage_line():
+    class Response:
+        url = f"{BASE_URL}/api/world/snapshot?region=garden-1"
+        text = "{}"
+
+    history = [
+        {"traitObservedAgents": 2, "traitVitalityAverageMilli": 1000, "traitCarryingCapacityAverageMilli": 1020},
+        {"traitObservedAgents": 2, "traitVitalityAverageMilli": 1020, "traitCarryingCapacityAverageMilli": 1000},
+    ]
+    draft = {
+        "regionId": "garden-1",
+        "tick": 2,
+        "previousTick": 1,
+        "populationDelta": 0,
+        "births": 0,
+        "deaths": 0,
+        "metrics": {
+            "populationLiving": 3,
+            "lineage": {
+                "demographicsPresent": True,
+                "lineageRecords": 2,
+                "parented": 2,
+                "maxGeneration": 1,
+                "familyGroups": 1,
+                "largestSiblingGroup": 2,
+                "pregnancies": 0,
+                "lifeStages": {"infant": 0, "juvenile": 1, "adult": 2, "elder": 0},
+            },
+            "traits": {
+                "traitsPresent": True,
+                "observedAgents": 2,
+                "vitalityAverageMilli": 1000,
+                "vitalityMinMilli": 900,
+                "vitalityMaxMilli": 1100,
+                "carryingCapacityAverageMilli": 1010,
+                "carryingCapacityMinMilli": 950,
+                "carryingCapacityMaxMilli": 1050,
+            },
+        },
+        "metricsHistory": history,
+        "worldMap": "地図:",
+        "topics": [],
+        "lines": [],
+        "nextFocus": [],
+        "health": {},
+    }
+
+    payload = observer_record_payload(draft, [Response()])
+
+    assert any(
+        item.startswith("系譜: ")
+        and "形質 観測2/3体・体力1.00(0.90〜1.10)・携行1.01(0.95〜1.05)" in item
+        and "形質推移・体力▁█(1.00→1.02)・携行█▁(1.02→1.00)" in item
+        for item in payload["observation"]["currentMetrics"]
+    )
+
+
+def test_trait_history_suffix_renders_only_bounded_average_trends():
+    from docich.adapters.ai_civ_observer_program import _trait_history_suffix, _trait_metrics_suffix
+
+    history = [
+        {"traitObservedAgents": 0, "traitVitalityAverageMilli": 0, "traitCarryingCapacityAverageMilli": 0},
+        {"traitObservedAgents": 2, "traitVitalityAverageMilli": 1000, "traitCarryingCapacityAverageMilli": 1020},
+        {"traitObservedAgents": 2, "traitVitalityAverageMilli": 1020, "traitCarryingCapacityAverageMilli": 1000},
+    ]
+    assert _trait_history_suffix(history) == " / 形質推移・体力▁█(1.00→1.02)・携行█▁(1.02→1.00)"
+
+    metrics = {
+        "populationLiving": 3,
+        "traits": {
+            "traitsPresent": True,
+            "observedAgents": 2,
+            "vitalityAverageMilli": 1000,
+            "vitalityMinMilli": 900,
+            "vitalityMaxMilli": 1100,
+            "carryingCapacityAverageMilli": 1000,
+            "carryingCapacityMinMilli": 950,
+            "carryingCapacityMaxMilli": 1050,
+        },
+    }
+    suffix = _trait_metrics_suffix(metrics, history)
+    assert " / 形質推移・体力▁█(1.00→1.02)・携行█▁(1.02→1.00)" in suffix
+    assert "agent-" not in suffix
+
+    incomplete = [dict(row) for row in history]
+    del incomplete[-1]["traitVitalityAverageMilli"]
+    assert _trait_history_suffix(incomplete) == ""
+
 
 def test_trait_metrics_suffix_renders_only_aggregate_ratios():
     from docich.adapters.ai_civ_observer_program import _trait_metrics_suffix

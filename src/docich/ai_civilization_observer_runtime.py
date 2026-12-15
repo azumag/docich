@@ -66,6 +66,11 @@ OBSERVER_REPRODUCTIVE_ROLES = ("gestational", "partner")
 OBSERVER_TRAIT_KEYS = ("vitality", "carryingCapacity")
 OBSERVER_TRAIT_MIN_MILLI = 900
 OBSERVER_TRAIT_MAX_MILLI = 1100
+OBSERVER_TRAIT_HISTORY_KEYS = (
+    "traitObservedAgents",
+    "traitVitalityAverageMilli",
+    "traitCarryingCapacityAverageMilli",
+)
 OBSERVER_FACTION_CAP = 8
 OBSERVER_FACTION_NAME_MAX_CHARS = 80
 OBSERVER_FACTION_COUNT_MAX = 1_000_000
@@ -307,6 +312,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
+        | set(OBSERVER_TRAIT_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
@@ -368,6 +374,17 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history vitals count is invalid")
+            entry[key] = count
+    for key in OBSERVER_TRAIT_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            maximum = (
+                OBSERVER_MAX_TRACKED_AGENT_IDS
+                if key == "traitObservedAgents"
+                else OBSERVER_TRAIT_MAX_MILLI
+            )
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history trait census is invalid")
             entry[key] = count
     for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
         if key in value:
@@ -443,6 +460,21 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history vitals range is inconsistent")
         elif not population * hp_min <= hp_total <= population * hp_max:
             raise ObserverRuntimeError("metrics history vitals total is inconsistent")
+    trait_present = [key in value for key in OBSERVER_TRAIT_HISTORY_KEYS]
+    if any(trait_present):
+        if not all(trait_present):
+            raise ObserverRuntimeError("metrics history trait census is incomplete")
+        observed_traits = entry["traitObservedAgents"]
+        vitality_average = entry["traitVitalityAverageMilli"]
+        carrying_average = entry["traitCarryingCapacityAverageMilli"]
+        if observed_traits > population:
+            raise ObserverRuntimeError("metrics history trait census exceeds its population")
+        if observed_traits == 0:
+            if vitality_average or carrying_average:
+                raise ObserverRuntimeError("metrics history empty trait census is inconsistent")
+        elif not (OBSERVER_TRAIT_MIN_MILLI <= vitality_average <= OBSERVER_TRAIT_MAX_MILLI
+                  and OBSERVER_TRAIT_MIN_MILLI <= carrying_average <= OBSERVER_TRAIT_MAX_MILLI):
+            raise ObserverRuntimeError("metrics history trait averages are inconsistent")
     structure_present = [key in value for key in OBSERVER_STRUCTURE_HISTORY_KEYS]
     if any(structure_present):
         if not all(structure_present):
@@ -983,6 +1015,7 @@ def validate_previous(previous: dict, region_id: str) -> None:
         roles = validate_role_metrics(metrics["roles"])
         if roles["observedAgents"] > len(ids):
             raise ObserverRuntimeError("previous role census exceeds its living id set")
+    traits = None
     if "traits" in metrics:
         if metrics["traits"] is None:
             raise ObserverRuntimeError("previous heritable trait metrics must be a bounded object")
@@ -1122,6 +1155,23 @@ def validate_previous(previous: dict, region_id: str) -> None:
             for key, expected in vitals_comparisons:
                 if latest[key] != expected:
                     raise ObserverRuntimeError("previous vitals history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if traits is None and any(key in latest for key in OBSERVER_TRAIT_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous trait history requires census metrics")
+        if traits is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            trait_comparisons = {
+                "traitObservedAgents": traits["observedAgents"],
+                "traitVitalityAverageMilli": traits["vitalityAverageMilli"],
+                "traitCarryingCapacityAverageMilli": traits["carryingCapacityAverageMilli"],
+            }
+            if any(key in latest for key in OBSERVER_TRAIT_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_TRAIT_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous trait history must end at its census")
+                for key, expected in trait_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous trait history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if social is None and any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS):
@@ -4700,6 +4750,12 @@ def build_record(
         vitals = validate_vitals_metrics(vitals)
         for key in OBSERVER_VITALS_HISTORY_KEYS:
             current_point[key] = vitals[key]
+    traits = metrics.get("traits")
+    if isinstance(traits, dict):
+        traits = validate_trait_metrics(traits)
+        current_point["traitObservedAgents"] = traits["observedAgents"]
+        current_point["traitVitalityAverageMilli"] = traits["vitalityAverageMilli"]
+        current_point["traitCarryingCapacityAverageMilli"] = traits["carryingCapacityAverageMilli"]
     social = metrics.get("social")
     if isinstance(social, dict):
         social = validate_social_metrics(social)
@@ -4741,6 +4797,21 @@ def build_record(
         for key in OBSERVER_VITALS_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick vitals history changed inconsistently")
+        latest_trait_present = any(key in latest for key in OBSERVER_TRAIT_HISTORY_KEYS)
+        current_trait_present = any(key in current_point for key in OBSERVER_TRAIT_HISTORY_KEYS)
+        if not latest_trait_present and current_trait_present:
+            # A same-tick point without these keys can only predate the trait
+            # history rollout.  Backfill that exact census once rather than
+            # waiting for a tick boundary or inventing older points.
+            for key in OBSERVER_TRAIT_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_trait_present = True
+        if latest_trait_present != current_trait_present:
+            raise ObserverRuntimeError("same-tick trait history presence changed inconsistently")
+        for key in OBSERVER_TRAIT_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick trait history changed inconsistently")
         latest_structure_present = any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         current_structure_present = any(key in current_point for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         if not latest_structure_present and current_structure_present:

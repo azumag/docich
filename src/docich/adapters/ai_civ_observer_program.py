@@ -38,6 +38,9 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_SOCIAL_HISTORY_KEYS,
     OBSERVER_STRUCTURE_TYPES,
     OBSERVER_TOPIC_COUNT,
+    OBSERVER_TRAIT_HISTORY_KEYS,
+    OBSERVER_TRAIT_MAX_MILLI,
+    OBSERVER_TRAIT_MIN_MILLI,
     build_diary_draft,
     build_record,
     chronicle_summary,
@@ -720,7 +723,43 @@ def _milli_ratio_text(value) -> str:
     return f"{value / 1000:.2f}"
 
 
-def _trait_metrics_suffix(metrics) -> str:
+def _trait_history_suffix(history) -> str:
+    """Bounded aggregate trait-average trend; empty when unobserved or invalid."""
+
+    if not isinstance(history, (list, tuple)):
+        return ""
+    series = {"vitality": [], "carryingCapacity": []}
+    for entry in history:
+        if not isinstance(entry, dict) or "traitObservedAgents" not in entry:
+            continue
+        if set(OBSERVER_TRAIT_HISTORY_KEYS) - set(entry):
+            return ""
+        observed = entry.get("traitObservedAgents")
+        if type(observed) is not int or isinstance(observed, bool) or observed < 0:
+            return ""
+        if observed == 0:
+            continue
+        for trait in series:
+            key = f"trait{trait[0].upper()}{trait[1:]}AverageMilli"
+            value = entry.get(key)
+            if (type(value) is not int or isinstance(value, bool)
+                    or not OBSERVER_TRAIT_MIN_MILLI <= value <= OBSERVER_TRAIT_MAX_MILLI):
+                return ""
+            series[trait].append(value)
+    if not all(len(values) >= 2 for values in series.values()):
+        return ""
+
+    def part(label, trait):
+        values = series[trait][-8:]
+        return (
+            f"・{label}{_sparkline(values)}"
+            f"({_milli_ratio_text(values[0])}→{_milli_ratio_text(values[-1])})"
+        )
+
+    return " / 形質推移" + part("体力", "vitality") + part("携行", "carryingCapacity")
+
+
+def _trait_metrics_suffix(metrics, history=None) -> str:
     """Compact aggregate heritable-trait census; never renders per-agent ratios."""
 
     traits = metrics.get("traits")
@@ -742,6 +781,7 @@ def _trait_metrics_suffix(metrics) -> str:
         f" / 形質 観測{observed}/{denominator}体"
         + part("体力", "vitality")
         + part("携行", "carryingCapacity")
+        + _trait_history_suffix(history)
     )
 
 
@@ -917,7 +957,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             f"年齢 幼{stages.get('infant', 0)}・若{stages.get('juvenile', 0)}・"
             f"成{stages.get('adult', 0)}・老{stages.get('elder', 0)} / "
             f"最大兄弟グループ{lineage.get('largestSiblingGroup', 0)}体"
-            + _trait_metrics_suffix(metrics)
+            + _trait_metrics_suffix(metrics, draft.get("metricsHistory"))
         )
     trend_text = _population_trend_text(draft.get("metricsHistory"))
     if trend_text is not None:
