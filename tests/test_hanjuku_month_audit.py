@@ -3570,6 +3570,16 @@ def test_game_over_is_recorded_and_titled(runtime_dir):
          ally='どうし', enemy='ボス兵', castle='ヘリオポリス', side='defense',
          observed_metric={'ally_hp': 0, 'enemy_hp': 20},
          target='ボス', reason='最終戦に敗北')
+    note(runtime_dir, 999.5, 'battle_transition_frame', chart_step='10-A1',
+         ally='どうし', enemy='完熟大魔王', castle='ヘリオポリス', side='defense',
+         observed_metric={
+             'dark25': 0.982, 'battle_edge_dark70': 0.5,
+             'battle_paper_left': 0.0, 'battle_paper_right': 0.125,
+             'pending': ['successor_seen', 'command_open_pending'],
+             'text_chars': 0, 'battle_panel_present': False,
+             'hand_present': False, 'frame_sha256_12': 'abcdef123456',
+         },
+         reason='暗転')
     terminal = {
         'terminal_reason': 'game_over',
         'terminal_evidence': 'title_return_after_gameplay',
@@ -3616,8 +3626,37 @@ def test_game_over_is_recorded_and_titled(runtime_dir):
     assert 'battle_result' in body
     assert 'どうしvsボス兵' in body
     assert 'HP=0/20' in body
+    assert 'visual<dark=0.982,edge=0.5,paperL=0.0,paperR=0.125,text=0,panel=0,hand=0,pending=successor_seen+command_open_pending,frame=abcdef123456>' in body
     assert '最終戦に敗北' in body
     assert len(audit.load_incidents(runtime_dir)) == 1
+
+
+def test_battle_transition_metric_is_bounded_for_issue_rendering():
+    metric = audit._bounded_battle_transition_metric({
+        'dark25': 0.5,
+        'battle_edge_dark70': 0.25,
+        'battle_paper_left': 0.0,
+        'battle_paper_right': 1.0,
+        'text_chars': 12,
+        'battle_panel_present': True,
+        'hand_present': False,
+        'pending': ['successor_seen', '../secret', 'card_flow:select'],
+        'frame_sha256_12': 'abcdef123456',
+        'raw_text': 'secret-comment',
+        'path': '/home/ubuntu/example',
+    })
+    assert metric == {
+        'dark25': 0.5,
+        'battle_edge_dark70': 0.25,
+        'battle_paper_left': 0.0,
+        'battle_paper_right': 1.0,
+        'text_chars': 12,
+        'battle_panel_present': True,
+        'hand_present': False,
+        'pending': ['successor_seen', 'card_flow:select'],
+        'frame_sha256_12': 'abcdef123456',
+    }
+    assert audit._bounded_battle_transition_metric({'dark25': 2, 'raw_text': 'x'}) is None
 
 
 def test_game_over_is_recorded_once(runtime_dir):
