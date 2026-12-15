@@ -409,6 +409,18 @@ def test_hanjuku_profile_ignores_only_an_unterminated_trailing_decision_row(tmp_
     assert "直前にベルン城を喪失。" not in profile["game_state"]
 
 
+def test_hanjuku_profile_ignores_an_unterminated_first_decision_row(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    current = _write_hanjuku_decisions(tmp_path, identity, [])
+    row = _hanjuku_decision(identity, "battle_result", at - 8,
+                            ally="どうし", enemy="四季王", outcome="loss")
+    current.write_text(json.dumps(row, ensure_ascii=False)[:-20], encoding="utf-8")
+
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+
+    assert "直前の戦闘:" not in profile["game_state"]
+
+
 def test_hanjuku_profile_fails_closed_for_a_symlinked_rotated_decisions_log(tmp_path):
     identity, at = _write_hanjuku_runtime(tmp_path)
     current = _write_hanjuku_decisions(tmp_path, identity, [])

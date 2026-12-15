@@ -657,7 +657,7 @@ def _read_hanjuku_decision_rows(path: Path):
     if offset:
         tail = tail.partition(b"\n")[2]
     if tail and not tail.endswith(b"\n"):
-        tail = tail.rsplit(b"\n", 1)[0]
+        tail = tail.rpartition(b"\n")[0]
     rows = []
     for raw in tail.splitlines():
         try:
