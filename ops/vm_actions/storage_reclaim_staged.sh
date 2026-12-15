@@ -326,7 +326,7 @@ if should_run sys_tmp_test_artifacts; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)$ ]]; then
         valid=1
-      elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(ab|exp|lab|tsuitate-lab)[A-Za-z0-9_.=-]*\.(json|pkl)$ && "$path" == "$sys_tmp/$base" ]]; then
+      elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(ab|exp|lab|tsuitate-(ab|eval|lab|independent|fixedlab)|tsuitate-v[0-9]+-replaylab)[A-Za-z0-9_.=-]*\.(json|pkl)$ && "$path" == "$sys_tmp/$base" ]]; then
         valid=1; compress=1
       elif [[ "$parent_path" != "$sys_tmp" && "$base" =~ ^[A-Za-z0-9_.=-]+\.(json|pkl)$ && "$path" == "$sys_tmp/$parent/$base" ]]; then
         if [[ "$parent" =~ ^(tsuitate-exp|tsuitate-variant-labs|tsuitate-independent-eval|tsuitate-ab)$ || "$parent" =~ ^tsuitate-eval-[0-9]{8}(-verify)?$ ]]; then
