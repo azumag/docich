@@ -6067,6 +6067,7 @@ def monster_menu_step(screen: Screen, mem):
         cur.pop('resource_menu_after_egg', None)
         rescue = cur.get('survival')
         if isinstance(rescue, dict):
+            rescue['egg_summon_confirmed'] = True
             rescue['egg_pending'] = False
             rescue.pop('egg_wait', None)
             rescue.pop('egg_wait_timed_out', None)

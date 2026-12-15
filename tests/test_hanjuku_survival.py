@@ -1398,6 +1398,31 @@ def test_second_white_egg_row_after_summon_is_selected_despite_wide_spacing():
                    for r in mem.get('_records', ()))
 
 
+def test_confirmed_summons_do_not_consume_the_failed_selection_budget():
+    # docich#7096: カシュー had two measured summons, still had a white egg row,
+    # and then fell because the two failed-selection retries were treated as if
+    # they were two spent eggs. A confirmed summon is a used egg, not a failed
+    # menu attempt; the hard per-battle cap remains the outer bound.
+    mem = memory()
+    mem['egg_uses'] = {'どうし': 4}
+    p.battle_step(battle(mem), mem)
+    assert p.battle_menu_step(menu(('たまごをつかう',)), mem) == [p.pad('a')]
+    rescue = mem['battle']['survival']
+    assert rescue['egg_attempts'] == 1
+
+    p.monster_menu_step(ally_monster_view(), mem)
+    assert rescue['egg_summon_confirmed'] is True
+    assert p.battle_menu_step(spaced_menu(), mem) == [p.pad('a')]
+    assert rescue['egg_attempts'] == 2
+
+    p.monster_menu_step(ally_monster_view(), mem)
+    assert p.battle_menu_step(spaced_menu(), mem) == [p.pad('a')]
+    assert rescue['egg_attempts'] == 3
+    assert mem['battle']['egg_selected'] == 3
+    assert not any(r.get('decision') == 'battle_survival_unavailable'
+                   for r in mem.get('_records', ()))
+
+
 def test_nonhero_retreat_ban_is_recorded_once_without_opening_the_menu():
     mem = memory(12, 50)
     mem['battle'].update(ally='ココット', enemy='タピオカ', start_ally_hp=24,
