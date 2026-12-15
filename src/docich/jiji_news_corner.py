@@ -18,6 +18,7 @@ import json
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 from .game_switch import (
     ERROR_AGENT_START_FAILED,
@@ -43,7 +44,7 @@ PAYLOAD_FILENAME = "jiji_news_payload.json"
 #: ``jiji_news_corner.json`` 内の runtime identity 鍵（``_announce_once`` が payload の
 #: 箇所を辿るために jiji_news_narration と共有する固定名）。
 RUNTIME_IDENTITY_KEY = "jiji_news_runtime_identity"
-DEFAULT_DURATION_MINUTES = 6
+DEFAULT_DURATION_MINUTES = 9
 MAX_DURATION_MINUTES = 14
 RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
 PENDING_SWITCH_STATUSES = frozenset({"queued", "in_progress", "busy"})
@@ -246,9 +247,21 @@ class JijiNewsCornerManager:
             "duration_minutes": self.duration_minutes,
         }
 
+    def _stamp_completion_observability(self, state, completed_at):
+        """Keep end reason, slide progress and elapsed time diagnosable."""
+        start = (state.get("active_observed_at") or state.get("started_at")
+                 or state.get("starting_at") or state.get("requested_at"))
+        if type(start) in (int, float) and type(completed_at) in (int, float):
+            state["actual_elapsed_seconds"] = round(max(0.0, completed_at - start), 3)
+        for key in ("narration_slide_count", "narration_slides_completed"):
+            value = state.get(key, 0)
+            state[key] = value if type(value) is int and value >= 0 else 0
+
     def _mark_interrupted(self, state, reason):
         self._cancel_narration()
-        state.update(status="interrupted", completed_at=self.clock(), end_reason=reason)
+        completed_at = self.clock()
+        self._stamp_completion_observability(state, completed_at)
+        state.update(status="interrupted", completed_at=completed_at, end_reason=reason)
         self._mark_covered_if_needed(state)
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
@@ -285,9 +298,11 @@ class JijiNewsCornerManager:
             self._save(state)
             return "queued"
         if status != "succeeded":
+            completed_at = self.clock()
+            self._stamp_completion_observability(state, completed_at)
             state.update(
                 status="failed",
-                completed_at=self.clock(),
+                completed_at=completed_at,
                 last_error_code=getattr(result, "error_code", None) or "switch_failed",
             )
             self._save(state)
@@ -345,17 +360,29 @@ class JijiNewsCornerManager:
             status="active",
             jiji_news_runtime_identity=identity,
             started_at=started,
+            active_observed_at=self.clock(),
             ends_at=started + self.duration_minutes * 60,
+            hard_ends_at=started + MAX_DURATION_MINUTES * 60,
         )
         self._save(state)
         self._announce_once(state)
         return "queued" if canonical.get("phase") == "draining" else None
 
+    def _audio_observer_g(self):
+        """Config-shaped view used only to resolve this manager's explicit Soren root."""
+        if self.soren_root is None:
+            return self.g
+        return SimpleNamespace(
+            webui=SimpleNamespace(soren_root=str(self.soren_root)),
+            repo_root=getattr(self.g, "repo_root", Path.cwd()),
+            state_dir=getattr(self.g, "state_dir", None),
+        )
+
     def _cancel_narration(self):
         try:
-            from .jiji_news_narration import cancel_pending
+            from .jiji_news_narration import cancel_pending, voice_queue_dir
 
-            return cancel_pending(self.g)
+            return cancel_pending(self._audio_observer_g(), queue_dir=voice_queue_dir(self._audio_observer_g()))
         except Exception:
             return 0
 
@@ -371,24 +398,24 @@ class JijiNewsCornerManager:
         try:
             from .jiji_news_narration import voice_queue_dir
 
-            return voice_queue_dir(self.g).is_dir()
+            return voice_queue_dir(self._audio_observer_g()).is_dir()
         except Exception:
             return False
 
     def _narration_audio_finished(self, pending):
-        now = self.clock()
-        timeout_at = pending.get("timeout_at")
-        if type(timeout_at) in (int, float) and now >= timeout_at:
-            return True
-        if pending.get("wait") == "queue":
-            try:
-                from .jiji_news_narration import voice_items_in_flight
+        try:
+            from .jiji_news_narration import playback_wait_finished
 
-                return voice_items_in_flight(self.g) == 0
-            except Exception:
+            return playback_wait_finished(self._audio_observer_g(), pending, clock=self.clock)
+        except Exception:
+            # A broken observer must not trap the corner forever; use the same
+            # conservative fallback floor rather than queue disappearance alone.
+            now = self.clock()
+            timeout_at = pending.get("timeout_at")
+            if type(timeout_at) in (int, float) and now >= timeout_at:
                 return True
-        fallback_until = pending.get("fallback_until")
-        return type(fallback_until) not in (int, float) or now >= fallback_until
+            fallback_until = pending.get("fallback_until")
+            return type(fallback_until) not in (int, float) or now >= fallback_until
 
     def _mark_covered_if_needed(self, state):
         if state.get("covered_marked") is True:
@@ -472,6 +499,12 @@ class JijiNewsCornerManager:
                 idx = 0
             if idx >= slide_count:
                 state["narration_completed"] = True
+                if "narration_completed_at" not in state:
+                    state["narration_completed_at"] = self.clock()
+                    if self.audio_enabled:
+                        from .jiji_news_narration import PLAYBACK_TAIL_SECONDS
+
+                        state["narration_tail_until"] = self.clock() + PLAYBACK_TAIL_SECONDS
                 self._save(state)
                 return
             slide = slides[idx]
@@ -481,14 +514,35 @@ class JijiNewsCornerManager:
             speech_text = slide.get("speech_text") if isinstance(slide.get("speech_text"), str) else ""
             speaking = False
             speech_status = "skipped"
+            before_items = set()
+            played_log_offset = 0
+            queue_name = None
             if self.audio_enabled:
-                from .jiji_news_narration import speech
+                from .jiji_news_narration import (
+                    find_new_voice_item, played_log_offset as current_played_log_offset,
+                    speech, voice_item_snapshot,
+                )
 
+                try:
+                    observer_g = self._audio_observer_g()
+                    before_items = voice_item_snapshot(observer_g)
+                    played_log_offset = current_played_log_offset(observer_g)
+                except Exception:
+                    before_items = set()
+                    played_log_offset = 0
                 speech_status = speech(
                     self.g, speech_text, audio_enabled=True, speaker=self.speaker,
                     request_id=request,
                 )
                 speaking = speech_status == "sent"
+                if speaking:
+                    try:
+                        from .jiji_news_briefing import sanitize_speech_text
+
+                        queue_name = find_new_voice_item(
+                            self._audio_observer_g(), before_items, sanitize_speech_text(speech_text))
+                    except Exception:
+                        queue_name = None
             narr = state.get("narration")
             if not isinstance(narr, dict):
                 narr = {"enqueued": 0, "delivery_failed": 0, "skipped": 0, "slides": 0}
@@ -502,8 +556,8 @@ class JijiNewsCornerManager:
             state["narration"] = narr
 
             from .jiji_news_narration import (
-                MUTED_SLIDE_SECONDS, VOICE_DRAIN_TIMEOUT_S,
-                estimated_speech_seconds,
+                MUTED_SLIDE_SECONDS, estimated_speech_seconds,
+                playback_timeout_seconds,
             )
 
             if self.audio_enabled:
@@ -514,10 +568,13 @@ class JijiNewsCornerManager:
             state["narration_pending"] = {
                 "slide_index": idx,
                 "speaking": speaking,
-                "wait": "queue" if queue_observable else "estimate",
+                "wait": ("playback" if speaking and queue_name
+                         else "queue" if queue_observable else "estimate"),
+                "queue_name": queue_name,
+                "played_log_offset": played_log_offset,
                 "started_at": started,
                 "fallback_until": started + fallback_seconds,
-                "timeout_at": started + max(VOICE_DRAIN_TIMEOUT_S, fallback_seconds + 5.0),
+                "timeout_at": started + playback_timeout_seconds(speech_text),
             }
             self._write_progress(idx, speaking)
             self._save(state)
@@ -577,11 +634,28 @@ class JijiNewsCornerManager:
             if state.get("narration_error") == "payload-unavailable":
                 return self._restore(state, end_reason="payload-unavailable")
             if state.get("narration_completed") is True:
+                tail_until = state.get("narration_tail_until")
+                if self.audio_enabled and type(tail_until) in (int, float) and self.clock() < tail_until:
+                    self.sleep(min(self.poll_s, tail_until - self.clock()))
+                    continue
                 reason = "audio-completed" if self.audio_enabled else "slides-completed"
                 return self._restore(state, end_reason=reason)
-            remaining = ends_at - self.clock()
+            now = self.clock()
+            remaining = ends_at - now
             if remaining <= 0:
-                return self._restore(state, end_reason="duration")
+                hard_ends_at = state.get("hard_ends_at")
+                started_at = state.get("started_at")
+                if type(hard_ends_at) not in (int, float) and type(started_at) in (int, float):
+                    hard_ends_at = started_at + MAX_DURATION_MINUTES * 60
+                    state["hard_ends_at"] = hard_ends_at
+                    self._save(state)
+                narration_incomplete = state.get("narration_completed") is not True
+                if (self.audio_enabled and narration_incomplete
+                        and type(hard_ends_at) in (int, float) and now < hard_ends_at):
+                    self.sleep(min(self.poll_s, hard_ends_at - now))
+                    continue
+                reason = "max-duration" if self.audio_enabled and narration_incomplete else "duration"
+                return self._restore(state, end_reason=reason)
             self.sleep(min(self.poll_s, remaining))
 
     def _restored_owner_matches(self, state, canonical, result):
@@ -647,7 +721,9 @@ class JijiNewsCornerManager:
         if canonical is None:
             return "queued"
         if self._restore_receipt_finished(state, canonical):
-            state.update(status="completed", completed_at=self.clock(), end_reason=end_reason,
+            completed_at = self.clock()
+            self._stamp_completion_observability(state, completed_at)
+            state.update(status="completed", completed_at=completed_at, end_reason=end_reason,
                          restored_runtime_identity=(
                              _identity(canonical["active"])
                              if isinstance(canonical.get("active"), dict) else None
@@ -695,7 +771,9 @@ class JijiNewsCornerManager:
                 or not self._restored_owner_matches(state, canonical, result_body)):
             raise JijiNewsCornerError("jiji_news restore result has no matching canonical owner")
         restored = _identity(canonical["active"]) if isinstance(canonical.get("active"), dict) else None
-        state.update(status="completed", completed_at=self.clock(), end_reason=end_reason,
+        completed_at = self.clock()
+        self._stamp_completion_observability(state, completed_at)
+        state.update(status="completed", completed_at=completed_at, end_reason=end_reason,
                      restored_runtime_identity=restored)
         self._mark_covered_if_needed(state)
         state.pop("switch_request_id", None)
