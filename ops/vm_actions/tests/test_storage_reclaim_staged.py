@@ -1,4 +1,4 @@
-import json, os, re, subprocess, sys, tempfile, time, unittest
+import gzip, json, os, re, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / 'ops' / 'vm_actions' / 'storage_reclaim_staged.sh'
@@ -285,6 +285,60 @@ class StagedTests(unittest.TestCase):
         r = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', tempdir.name])
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('refusing non-default sys-tmp root', r.stderr)
+
+
+    def test_sys_tmp_eval_outputs_are_compressed_losslessly_and_inputs_kept(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        eval_dir = p / 'tsuitate-exp'
+        variant_dir = p / 'tsuitate-variant-labs'
+        eval_dir.mkdir()
+        variant_dir.mkdir()
+        payload = (b'{"values":[' + b'1,' * 35000 + b'0]}')
+        in_dir = eval_dir / 'result.json'
+        in_variant = variant_dir / 'threshold02.pkl'
+        loose = p / 'ab-case.json'
+        recent = p / 'exp-recent.json'
+        evidence = p / 'decisions-6306.jsonl'
+        generator = eval_dir / 'brain-variant.js'
+        png = p / 'pursuit-1.png'
+        for path in (in_dir, in_variant, loose, recent, evidence, generator, png):
+            path.write_bytes(payload)
+        for path, age_days in ((in_dir, 4), (in_variant, 4), (loose, 4), (recent, 1),
+                               (evidence, 10), (generator, 4), (png, 10)):
+            stamp = time.time() - age_days * 86400
+            os.utime(path, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
+        for original in (in_dir, in_variant, loose):
+            self.assertFalse(original.exists(), applied.stdout + applied.stderr)
+            compressed = Path(str(original) + '.gz')
+            self.assertTrue(compressed.exists())
+            self.assertEqual(gzip.decompress(compressed.read_bytes()), payload)
+        for kept in (recent, evidence, generator, png):
+            self.assertTrue(kept.exists(), kept)
+            self.assertFalse(Path(str(kept) + '.gz').exists(), kept)
+        self.assertTrue(eval_dir.exists())
+        self.assertTrue(variant_dir.exists())
+
+    def test_sys_tmp_eval_output_never_overwrites_existing_gzip(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        original = p / 'ab-case.json'
+        compressed = p / 'ab-case.json.gz'
+        original.write_bytes(b'x' * 70000)
+        compressed.write_bytes(b'existing')
+        stamp = time.time() - 4 * 86400
+        os.utime(original, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertTrue(original.exists())
+        self.assertEqual(compressed.read_bytes(), b'existing')
 
     def test_record_writes_bounded_evidence(self):
         state = Path(self.tempdir.name) / 'stage-evidence.json'

@@ -165,6 +165,76 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout.splitlines(), [os.path.realpath(idle)])
 
+
+    def test_scan_outputs_idle_compressible_eval_outputs_only(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            loose = root / 'ab-case.json'
+            recent = root / 'exp-recent.json'
+            small = root / 'lab-small.json'
+            evidence = root / 'decisions-6306.jsonl'
+            png = root / 'pursuit-1.png'
+            eval_dir = root / 'tsuitate-exp'
+            dated_dir = root / 'tsuitate-eval-20261215-verify'
+            unrelated = root / 'issue-round-20261206'
+            for directory in (eval_dir, dated_dir, unrelated):
+                directory.mkdir()
+            in_dir = eval_dir / 'result.json'
+            in_dated = dated_dir / 'result.pkl'
+            generator = eval_dir / 'brain-variant.js'
+            has_gz = eval_dir / 'already.json'
+            unrelated_json = unrelated / 'result.json'
+            for path in (loose, recent, small, evidence, png, in_dir, in_dated,
+                         generator, has_gz, unrelated_json):
+                path.write_bytes(b'x' * 70000)
+            (eval_dir / 'already.json.gz').write_bytes(b'gz')
+            for path, days in ((loose, 4), (recent, 1), (small, 4), (evidence, 10),
+                               (png, 10), (in_dir, 4), (in_dated, 4), (generator, 4),
+                               (has_gz, 4), (unrelated_json, 4)):
+                age(path, days)
+            small.write_bytes(b'x')
+
+            result = self.run_scanner('--sys-tmp', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(set(result.stdout.splitlines()), {
+                os.path.realpath(loose), os.path.realpath(in_dir), os.path.realpath(in_dated)})
+
+    @unittest.skipUnless(os.path.isdir('/proc'), 'scan-ready mode requires Linux procfs')
+    def test_scan_ready_filters_process_fd_reference_for_eval_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            referenced = root / 'ab-referenced.json'
+            idle = root / 'ab-idle.json'
+            for path in (referenced, idle):
+                path.write_bytes(b'x' * 70000)
+                age(path, 4)
+            child_env = dict(os.environ)
+            child_env['CANDIDATE_DATA'] = str(referenced)
+            proc = subprocess.Popen(
+                [sys.executable, '-c', 'import os,time; os.open(os.environ["CANDIDATE_DATA"], os.O_RDONLY); time.sleep(30)'],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=child_env)
+            self.addCleanup(lambda: proc.poll() is None and (proc.kill(), proc.wait()))
+            deadline = time.time() + 5
+            fd_open = False
+            while time.time() < deadline:
+                fd_dir = f'/proc/{proc.pid}/fd'
+                try:
+                    targets = [os.readlink(os.path.join(fd_dir, fd)) for fd in os.listdir(fd_dir)]
+                except OSError:
+                    targets = []
+                if os.path.realpath(str(referenced)) in targets:
+                    fd_open = True
+                    break
+                time.sleep(0.05)
+            self.assertTrue(fd_open, 'child process did not expose candidate fd')
+
+            result = subprocess.run(
+                ['sudo', '-n', sys.executable, str(SCANNER), '--sys-tmp', str(root),
+                 '--scan-ready', '--owner-uid', str(os.geteuid())],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [os.path.realpath(idle)])
+
     def test_refs_rejects_shape_outside_fixed_allowlist(self):
         with tempfile.TemporaryDirectory() as td:
             result = self.run_scanner('--sys-tmp', td, '--refs', Path(td) / 'unrelated')
