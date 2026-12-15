@@ -25,6 +25,16 @@ def draft():
                 "lifeStages": {"infant": 1, "juvenile": 2, "adult": 8, "elder": 1},
             },
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
+            "resources": {
+                "agentFieldsPresent": True,
+                "carried": {"wood": 3, "stone": 4, "food": 7},
+                "noCarriedFoodAgents": 2,
+                "energyZeroAgents": 1,
+                "factionResourcesPresent": True,
+                "stored": {"wood": 10, "stone": 20, "food": 5},
+                "tile": {"wood": 8, "stone": 6, "food": 4},
+                "tileCapacity": {"wood": 10, "stone": 8, "food": 9},
+            },
         },
         "metricsHistory": [
             {"tick": 39, "observedAt": "2026-12-14T00:00:00+09:00", "populationLiving": 10},
@@ -101,6 +111,10 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "crossRegionDepartures" not in seen["prompt_text"]
     assert "lineage" in seen["prompt_text"]
     assert "migration" in seen["prompt_text"]
+    assert "resources" in seen["prompt_text"]
+    assert "energyZeroAgents" in seen["prompt_text"]
+    assert "not a confirmed starvation diagnosis" in seen["prompt_text"]
+    assert "inventory" not in seen["prompt_text"]
     assert "may not be used to invent named individuals or families" in seen["prompt_text"]
     assert "https://" not in seen["prompt_text"]
 
@@ -185,6 +199,16 @@ def test_invalid_lineage_metrics_fail_closed_before_generation():
 def test_invalid_migration_metrics_fail_closed_before_generation():
     broken = draft()
     broken["metrics"]["migration"]["agentsInvolved"] = 1
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_resource_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["resources"]["tile"]["food"] = 10
     result = generate_narration(
         broken, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),

@@ -833,6 +833,7 @@ AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
     summary_key="summary",
     sections=(
         Section("currentMetrics", "fact", "世界の主要指標"),
+        Section("resourceCensus", "fact", "資源・食料 census"),
         Section("individualSpotlights", "fact", "注目個体・家系"),
         Section("worldMap", "fact", "世界の簡易地図"),
         Section("haloWorldMap", "fact", "周辺を含む合成地図"),
@@ -852,6 +853,7 @@ AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
         "question",
         "summary",
         "currentMetrics",
+        "resourceCensus",
         "individualSpotlights",
         "worldMap",
         "haloWorldMap",
