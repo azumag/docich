@@ -107,3 +107,126 @@ def test_plan_summary_names_a_probe_as_a_list_check():
     text = commentary.compose(record)[1]
     assert 'しょうぐん→' not in text
     assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text
+
+
+def _write_recap_decisions(runtime_dir, rows):
+    with (runtime_dir / 'hanjuku_decisions.jsonl').open('w', encoding='utf-8') as stream:
+        for row in rows:
+            stream.write(json.dumps({'event': 'decision', **row}, ensure_ascii=False) + '\n')
+
+
+def test_game_over_recap_prefers_the_final_chapters_terminal_hero_loss(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 1, 'at': 1000},
+        {'decision': 'chapter_seen', 'chapter': 2, 'at': 1500},
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'どうし',
+         'enemy': 'クイーン', 'at': 2000},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert 'どうし将軍がクイーンとの戦闘に敗れた' in text
+    assert '直接の敗因' in text
+    assert 'ココット城' not in text
+
+
+def test_game_over_recap_uses_an_unresolved_terminal_hero_battle_without_inventing_defeat(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 1, 'at': 1000},
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'ピオーネ',
+         'enemy': 'ベネット', 'chapter': 1, 'at': 1100},
+        {'decision': 'battle_start', 'ally': 'どうし', 'enemy': 'クイーン',
+         'chapter': 2, 'at': 2000},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert 'どうし将軍とクイーンの戦闘開始' in text
+    assert '敗北と断定はできません' in text
+    assert 'ピオーネ' not in text
+    assert 'ベネット' not in text
+    assert 'ココット城' not in text
+
+
+def test_game_over_recap_uses_terminal_screen_battle_evidence_without_inventing_defeat(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'ピオーネ',
+         'enemy': 'ベネット', 'chapter': 1, 'at': 1100},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 2000},
+    ])
+    (tmp_path / 'hanjuku_bot.json').write_text(json.dumps({'policy': {
+        'battle': {'ally': 'どうし', 'enemy': 'クイーン'},
+    }}, ensure_ascii=False), encoding='utf-8')
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の画面状態' in text
+    assert '味方「どうし」' in text and '敵「クイーン」' in text
+    assert '勝敗は未確認' in text
+    assert 'ピオーネ' not in text and 'ベネット' not in text
+
+
+def test_game_over_recap_does_not_call_a_recovered_castle_the_defeat_cause(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1700},
+        {'decision': 'castle_owned_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1800},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1900},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の直接の敗因はこの記録からは特定できません' in text
+    assert '奪回' not in text
+    assert 'ココット城の失陥' not in text
+    assert '反省点' not in text
+
+
+def test_game_over_recap_ignores_terminal_evidence_outside_the_recent_window(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'どうし',
+         'enemy': 'クイーン', 'chapter': 2, 'at': 1600},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 2000},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の直接の敗因はこの記録からは特定できません' in text
+    assert 'クイーン' not in text
+
+
+def test_game_over_recap_prefers_terminal_screen_battle_over_a_castle_loss(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1900},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1950},
+    ])
+    (tmp_path / 'hanjuku_bot.json').write_text(json.dumps({'policy': {
+        'battle': {'ally': 'どうし', 'enemy': 'クイーン'},
+    }}, ensure_ascii=False), encoding='utf-8')
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の画面状態' in text
+    assert 'ココット城を喪失' not in text
+
+
+def test_game_over_recap_does_not_use_a_defense_that_already_has_a_result(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'defense_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1900},
+        {'decision': 'battle_result', 'outcome': 'win', 'ally': 'どうし',
+         'enemy': 'クイーン', 'chapter': 2, 'at': 1910},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1950},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '攻め込まれたことが記録され' not in text
+    assert '終了直前の直接の敗因はこの記録からは特定できません' in text
+
+
+def test_game_over_recap_uses_the_custom_hero_name_from_bot_memory(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'アレク',
+         'enemy': 'クイーン', 'chapter': 2, 'at': 2000},
+    ])
+    (tmp_path / 'hanjuku_bot.json').write_text(json.dumps({'policy': {
+        'name': {'done': True, 'typed': 'アレク'},
+    }}, ensure_ascii=False), encoding='utf-8')
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert 'アレク将軍がクイーンとの戦闘に敗れた' in text
+    assert '主人公戦の敗北が今回の直接の敗因です' in text
+
+
+def test_game_over_recap_keeps_chapterless_rows_ordered_inside_the_terminal_window(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'chapter_seen', 'chapter': 2, 'at': 1800},
+        {'decision': 'castle_lost_observed', 'castle': 'ココット'},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1950},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前にココット城を喪失したことが確認されており' in text

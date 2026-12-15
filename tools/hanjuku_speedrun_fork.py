@@ -249,10 +249,585 @@ TEST_SKIPS: dict[str, str] = {
     ),
 }
 
+_RECAP_HELPERS_PATCH = r'''_RECAP_TERMINAL_WINDOW_SEC = 300
+_RECAP_TERMINAL_TAIL_COUNT = 12
+_RECAP_POLICY_MAX_BYTES = 1024 * 1024
+
+
+def _recap_policy(runtime_dir):
+    """The final screen-read policy for terminal evidence; ``{}`` when unsafe."""
+    path = Path(runtime_dir) / 'hanjuku_bot.json'
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > _RECAP_POLICY_MAX_BYTES:
+            return {}
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    policy = data.get('policy') if isinstance(data, dict) else None
+    return policy if isinstance(policy, dict) else {}
+
+
+def _recap_hero_names(policy):
+    names = {'どうし'}
+    try:
+        from docich.hanjuku_speedrun.hanjuku_chart import HERO
+        names.add(HERO)
+    except Exception:
+        pass
+    name = policy.get('name')
+    if isinstance(name, dict) and name.get('done') is True:
+        label = _story_label(name.get('typed') or name.get('target'))
+        if label and len(label) <= 8:
+            names.add(label)
+    for key in ('hero', 'hero_name'):
+        label = _story_label(policy.get(key))
+        if label and len(label) <= 8:
+            names.add(label)
+    return names
+
+
+def _valid_recap_chapter(value):
+    return value if type(value) is int and 1 <= value <= 99 else None
+
+
+def _final_chapter_entries(records):
+    chapters = [_valid_recap_chapter(rec.get('chapter')) for rec in records]
+    final = max((chapter for chapter in chapters if chapter is not None), default=None)
+    if final is None:
+        return list(enumerate(records)), None
+    start = next(index for index, chapter in enumerate(chapters) if chapter == final)
+    entries = []
+    for index, rec in enumerate(records):
+        if index < start:
+            continue
+        chapter = _valid_recap_chapter(rec.get('chapter'))
+        if chapter is not None and chapter != final:
+            continue
+        entries.append((index, rec))
+    return entries, final
+
+
+def _recap_event_at(rec):
+    at = rec.get('at')
+    return at if type(at) in (int, float) and not isinstance(at, bool) and math.isfinite(at) else None
+
+
+def _terminal_window_entries(entries):
+    timed = []
+    for position, (index, rec) in enumerate(entries):
+        at = _recap_event_at(rec)
+        if at is not None:
+            timed.append((position, at))
+    if timed:
+        end = max(at for _position, at in timed)
+        recent_positions = [position for position, at in timed
+                            if 0 <= end - at <= _RECAP_TERMINAL_WINDOW_SEC]
+        if not recent_positions:
+            return []
+        # Untimed rows after the first recent timed row are ordered evidence
+        # from the same terminal window, so keep them rather than dropping
+        # chapterless records merely because older fixtures did not persist `at`.
+        return entries[min(recent_positions):]
+    return entries[-_RECAP_TERMINAL_TAIL_COUNT:]
+
+
+def _battle_names(rec):
+    return _story_label(rec.get('ally')), _story_label(rec.get('enemy'))
+
+
+def _battle_involves_hero(rec, hero_names):
+    ally, enemy = _battle_names(rec)
+    return ally in hero_names or enemy in hero_names
+
+
+def _same_recap_battle(left, right):
+    return _battle_names(left) == _battle_names(right) and all(_battle_names(left))
+
+
+def _hero_terminal_sentences(entries, all_entries, hero_names):
+    for index, rec in reversed(entries):
+        if (rec.get('decision') == 'battle_result' and rec.get('outcome') == 'loss'
+                and _battle_involves_hero(rec, hero_names)):
+            ally, enemy = _battle_names(rec)
+            actor = f'{ally}将軍' if ally else '主人公'
+            opponent = f'{enemy}との' if enemy else ''
+            return (
+                f'終了直前には、{actor}が{opponent}戦闘に敗れたと記録されています。'
+                'この主人公戦の敗北が今回の直接の敗因です。'
+                '次回は主人公戦の開始時体力と切り札・たまごの選択を見直します。'
+            )
+    for index, rec in reversed(entries):
+        if rec.get('decision') != 'battle_start' or not _battle_involves_hero(rec, hero_names):
+            continue
+        resolved = any(
+            later_index > index and later.get('decision') == 'battle_result'
+            and _same_recap_battle(rec, later)
+            for later_index, later in all_entries
+        )
+        if resolved:
+            continue
+        ally, enemy = _battle_names(rec)
+        actor = f'{ally}将軍' if ally else '主人公'
+        opponent = f'と{enemy}' if enemy else ''
+        return (
+            f'終了直前には、{actor}{opponent}の戦闘開始が記録され、'
+            '結果が残らないまま終了しました。敗北と断定はできませんが、'
+            'この戦闘が直接の敗因候補です。'
+            '次回は主人公を危険な戦闘へ残さない撤退判断を優先します。'
+        )
+    for index, rec in reversed(entries):
+        if rec.get('decision') != 'defense_observed':
+            continue
+        resolved = any(
+            later_index > index and later.get('decision') == 'battle_result'
+            for later_index, later in all_entries
+        )
+        if resolved:
+            continue
+        castle = _story_label(rec.get('castle'))
+        place = f'{castle}城' if castle else '自軍の城'
+        return (
+            f'終了直前には{place}が攻め込まれたことが記録され、'
+            '結果が残らないまま終了しました。陥落や敗北と断定はできませんが、'
+            'この防戦が直接の敗因候補です。'
+            '次回は終了直前の守備配置と敵の接近を早めに確認します。'
+        )
+    return None
+
+
+def _bot_terminal_sentence(policy, hero_names):
+    battle = policy.get('battle')
+    if isinstance(battle, dict):
+        ally, enemy = _battle_names(battle)
+        if ally or enemy:
+            hero_note = '主人公を含む' if ally in hero_names or enemy in hero_names else ''
+            pair = f'味方「{ally}」' if ally else '味方'
+            if enemy:
+                pair += f'と敵「{enemy}」'
+            return (
+                f'終了直前の画面状態には{hero_note}{pair}の戦闘情報が残っています。'
+                '勝敗は未確認なので敗北と断定はできませんが、この戦闘が直接の敗因候補です。'
+                '次回は終了直前の戦闘結果を記録へ残し、危険な接敵を避けます。'
+            )
+    panel = policy.get('monster_panel')
+    if isinstance(panel, dict):
+        ally, enemy = _battle_names(panel)
+        if ally or enemy:
+            pair = f'味方「{ally}」' if ally else '味方'
+            if enemy:
+                pair += f'と敵「{enemy}」'
+            return (
+                f'終了直前の画面状態には{pair}の召喚獣戦情報が残っています。'
+                '勝敗は未確認なので敗北と断定はできませんが、この戦闘が直接の敗因候補です。'
+                '次回は終了直前の戦闘結果を記録へ残し、危険な接敵を避けます。'
+            )
+    return None
+
+
+def _terminal_cause_sentence(entries, all_entries, ownership, latest_state, policy):
+    hero_names = _recap_hero_names(policy)
+    sentence = _hero_terminal_sentences(entries, all_entries, hero_names)
+    if sentence:
+        return sentence
+    sentence = _bot_terminal_sentence(policy, hero_names)
+    if sentence:
+        return sentence
+    for index, event_kind, castle in reversed([
+            (index, event_kind, castle)
+            for index, event_kind, castle in ownership
+            if any(entry_index == index for entry_index, _rec in entries)
+    ]):
+        if event_kind == 'lost' and latest_state.get(castle) == (index, event_kind, castle):
+            return (
+                f'終了直前に{castle}城を喪失したことが確認されており、奪回の記録はありません。'
+                'この失陥が今回の直接の敗因候補です。'
+                '次回は失陥直前の守備配置と敵の接近を優先確認します。'
+            )
+    for _index, rec in reversed(entries):
+        if rec.get('decision') == 'battle_result' and rec.get('outcome') == 'loss':
+            ally, enemy = _battle_names(rec)
+            actor = f'{ally}将軍' if ally else '味方将軍'
+            opponent = f'{enemy}との' if enemy else ''
+            return (
+                f'終了直前には、{actor}が{opponent}戦闘に敗れたと記録されています。'
+                'この敗戦が今回の直接の敗因候補です。'
+                '次回はその戦闘の開始時体力と切り札・たまごの選択を見直します。'
+            )
+    return None
+
+
+'''
+
+_RECAP_LOOP_OLD_PATCH = r'''    plans = []
+    launches = []
+    battles = []
+    ownership = []
+    for index, rec in enumerate(records):
+        kind = rec.get('decision')
+        if kind == 'order_start':
+            general = _story_label(rec.get('general'))
+            target = _story_label(rec.get('target'))
+            if general and target:
+                plans.append((index, general, target))
+        elif kind == 'order_launched':
+            general = _story_label(rec.get('general'))
+            target = _story_label(rec.get('target'))
+            if general and target:
+                launches.append((index, general, target))
+        elif kind == 'battle_result' and rec.get('outcome') in {'win', 'loss'}:
+            battles.append((index, rec))
+        if kind in {'castle_owned_observed', 'castle_lost_observed', 'world_map_owners'}:
+            for event_kind, castle in _ownership_events(rec):
+                ownership.append((index, event_kind, castle))
+
+'''
+
+_RECAP_LOOP_NEW_PATCH = r'''    scoped_entries, _final_chapter = _final_chapter_entries(records)
+
+    plans = []
+    launches = []
+    battles = []
+    ownership = []
+    for index, rec in scoped_entries:
+        kind = rec.get('decision')
+        if kind == 'order_start':
+            general = _story_label(rec.get('general'))
+            target = _story_label(rec.get('target'))
+            if general and target:
+                plans.append((index, general, target))
+        elif kind == 'order_launched':
+            general = _story_label(rec.get('general'))
+            target = _story_label(rec.get('target'))
+            if general and target:
+                launches.append((index, general, target))
+        elif kind == 'battle_result' and rec.get('outcome') in {'win', 'loss'}:
+            battles.append((index, rec))
+        if kind in {'castle_owned_observed', 'castle_lost_observed', 'world_map_owners'}:
+            for event_kind, castle in _ownership_events(rec):
+                ownership.append((index, event_kind, castle))
+
+'''
+
+_RECAP_BRANCH_OLD_PATCH = r'''    latest_battle_loss = next(
+        (rec for _i, rec in reversed(battles) if rec.get('outcome') == 'loss'),
+        None,
+    )
+
+    if unresolved_losses:
+'''
+
+_RECAP_BRANCH_NEW_PATCH = r'''    latest_battle_loss = next(
+        (rec for _i, rec in reversed(battles) if rec.get('outcome') == 'loss'),
+        None,
+    )
+    terminal_entries = _terminal_window_entries(scoped_entries)
+
+    if terminal_reason == 'game_over':
+        cause = _terminal_cause_sentence(
+            terminal_entries, scoped_entries, ownership, latest_state,
+            _recap_policy(runtime_dir),
+        )
+        if cause:
+            story.append(cause)
+        else:
+            story.append(
+                '終了直前の直接の敗因はこの記録からは特定できません。'
+                '過去の失陥や古い敗戦を敗因と断定しないため、'
+                '次回は終了直前の戦闘結果と城の保有変化を重点的に残します。'
+            )
+    elif unresolved_losses:
+'''
+
+_RECAP_EVIDENCE_TESTS_PATCH = r'''
+
+def _write_recap_decisions(runtime_dir, rows):
+    with (runtime_dir / 'hanjuku_decisions.jsonl').open('w', encoding='utf-8') as stream:
+        for row in rows:
+            stream.write(json.dumps({'event': 'decision', **row}, ensure_ascii=False) + '\n')
+
+
+def test_game_over_recap_prefers_the_final_chapters_terminal_hero_loss(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 1, 'at': 1000},
+        {'decision': 'chapter_seen', 'chapter': 2, 'at': 1500},
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'どうし',
+         'enemy': 'クイーン', 'at': 2000},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert 'どうし将軍がクイーンとの戦闘に敗れた' in text
+    assert '直接の敗因' in text
+    assert 'ココット城' not in text
+
+
+def test_game_over_recap_uses_an_unresolved_terminal_hero_battle_without_inventing_defeat(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 1, 'at': 1000},
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'ピオーネ',
+         'enemy': 'ベネット', 'chapter': 1, 'at': 1100},
+        {'decision': 'battle_start', 'ally': 'どうし', 'enemy': 'クイーン',
+         'chapter': 2, 'at': 2000},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert 'どうし将軍とクイーンの戦闘開始' in text
+    assert '敗北と断定はできません' in text
+    assert 'ピオーネ' not in text
+    assert 'ベネット' not in text
+    assert 'ココット城' not in text
+
+
+def test_game_over_recap_uses_terminal_screen_battle_evidence_without_inventing_defeat(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'ピオーネ',
+         'enemy': 'ベネット', 'chapter': 1, 'at': 1100},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 2000},
+    ])
+    (tmp_path / 'hanjuku_bot.json').write_text(json.dumps({'policy': {
+        'battle': {'ally': 'どうし', 'enemy': 'クイーン'},
+    }}, ensure_ascii=False), encoding='utf-8')
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の画面状態' in text
+    assert '味方「どうし」' in text and '敵「クイーン」' in text
+    assert '勝敗は未確認' in text
+    assert 'ピオーネ' not in text and 'ベネット' not in text
+
+
+def test_game_over_recap_does_not_call_a_recovered_castle_the_defeat_cause(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1700},
+        {'decision': 'castle_owned_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1800},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1900},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の直接の敗因はこの記録からは特定できません' in text
+    assert '奪回' not in text
+    assert 'ココット城の失陥' not in text
+    assert '反省点' not in text
+
+
+def test_game_over_recap_ignores_terminal_evidence_outside_the_recent_window(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'どうし',
+         'enemy': 'クイーン', 'chapter': 2, 'at': 1600},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 2000},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の直接の敗因はこの記録からは特定できません' in text
+    assert 'クイーン' not in text
+
+
+def test_game_over_recap_prefers_terminal_screen_battle_over_a_castle_loss(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'castle_lost_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1900},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1950},
+    ])
+    (tmp_path / 'hanjuku_bot.json').write_text(json.dumps({'policy': {
+        'battle': {'ally': 'どうし', 'enemy': 'クイーン'},
+    }}, ensure_ascii=False), encoding='utf-8')
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前の画面状態' in text
+    assert 'ココット城を喪失' not in text
+
+
+def test_game_over_recap_does_not_use_a_defense_that_already_has_a_result(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'defense_observed', 'castle': 'ココット', 'chapter': 2, 'at': 1900},
+        {'decision': 'battle_result', 'outcome': 'win', 'ally': 'どうし',
+         'enemy': 'クイーン', 'chapter': 2, 'at': 1910},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1950},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '攻め込まれたことが記録され' not in text
+    assert '終了直前の直接の敗因はこの記録からは特定できません' in text
+
+
+def test_game_over_recap_uses_the_custom_hero_name_from_bot_memory(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'アレク',
+         'enemy': 'クイーン', 'chapter': 2, 'at': 2000},
+    ])
+    (tmp_path / 'hanjuku_bot.json').write_text(json.dumps({'policy': {
+        'name': {'done': True, 'typed': 'アレク'},
+    }}, ensure_ascii=False), encoding='utf-8')
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert 'アレク将軍がクイーンとの戦闘に敗れた' in text
+    assert '主人公戦の敗北が今回の直接の敗因です' in text
+
+
+def test_game_over_recap_keeps_chapterless_rows_ordered_inside_the_terminal_window(tmp_path):
+    _write_recap_decisions(tmp_path, [
+        {'decision': 'chapter_seen', 'chapter': 2, 'at': 1800},
+        {'decision': 'castle_lost_observed', 'castle': 'ココット'},
+        {'decision': 'month_seen', 'month': '7-3', 'chapter': 2, 'at': 1950},
+    ])
+    text = commentary.recap_body(tmp_path, {'terminal_reason': 'game_over'})
+    assert '終了直前にココット城を喪失したことが確認されており' in text
+'''
+
+_RECAP_SUMMARIZE_TEST_OLD_PATCH = r'''def test_summarize_recap_turns_run_evidence_into_story(tmp_path):
+    from docich.hanjuku_speedrun.hanjuku_commentary import summarize_recap
+    rows = [
+        {'event': 'decision', 'decision': 'month_seen', 'month': '2-7'},
+        {'event': 'decision', 'decision': 'order_start', 'general': 'どうし', 'target': 'ジョンリギ'},
+        {'event': 'decision', 'decision': 'order_launched', 'general': 'どうし', 'target': 'ジョンリギ'},
+        {'event': 'decision', 'decision': 'order_launched_unconfirmed'},
+        {'event': 'decision', 'decision': 'battle_result', 'enemy': 'クイーン',
+         'castle': 'けっかい', 'outcome': 'win'},
+        {'event': 'decision', 'decision': 'discharge_general'},
+        {'event': 'decision', 'decision': 'castle_owned_observed',
+         'resulting_event': 'captured:ジョンリギ'},
+        {'event': 'decision', 'decision': 'castle_lost_observed',
+         'resulting_event': 'lost:ココット'},
+        {'event': 'decision', 'chapter': 2},
+        {'event': 'action_plan', 'chapter': 5},          # not a decision: ignored
+    ]
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows))
+    key, text = summarize_recap(
+        tmp_path, {'battles_finished': 42, 'terminal_reason': 'game_over'})
+    assert key == 'game_over_recap'
+    assert '今回はゲームオーバーとなり、記録上は第2章・2年7月まで進みました。' in text
+    assert '作戦ではジョンリギ城への進出を狙い、どうし将軍の出撃までは実行できました。' in text
+    assert 'けっかい城ではクイーンとの戦闘に勝っています。' in text
+    assert 'ココット城の失陥' in text
+    assert '局地戦の勝利と拠点の失陥が両方記録されている' in text
+    assert '直接の結果だったかまでは記録から断定できません' in text
+    assert '次回は出撃の前後で守備配置と兵力を確認' in text
+    assert '戦闘42回' not in text
+    assert '作戦記録には' not in text
+    assert text.endswith('タイトル画面への復帰を確認し、今回の挑戦はここまでです。')
+    assert 140 < len(text) <= 1000
+
+'''
+
+_RECAP_SUMMARIZE_TEST_NEW_PATCH = r'''def test_summarize_recap_turns_run_evidence_into_story(tmp_path):
+    from docich.hanjuku_commentary import summarize_recap
+    rows = [
+        {'event': 'decision', 'decision': 'month_seen', 'month': '2-7', 'chapter': 2, 'at': 100},
+        {'event': 'decision', 'decision': 'order_start', 'general': 'どうし',
+         'target': 'ジョンリギ', 'chapter': 2, 'at': 110},
+        {'event': 'decision', 'decision': 'order_launched', 'general': 'どうし',
+         'target': 'ジョンリギ', 'chapter': 2, 'at': 120},
+        {'event': 'decision', 'decision': 'order_launched_unconfirmed', 'chapter': 2, 'at': 125},
+        {'event': 'decision', 'decision': 'battle_result', 'enemy': 'クイーン',
+         'castle': 'けっかい', 'outcome': 'win', 'chapter': 2, 'at': 130},
+        {'event': 'decision', 'decision': 'discharge_general', 'chapter': 2, 'at': 135},
+        {'event': 'decision', 'decision': 'castle_owned_observed',
+         'resulting_event': 'captured:ジョンリギ', 'chapter': 2, 'at': 140},
+        {'event': 'decision', 'decision': 'castle_lost_observed',
+         'resulting_event': 'lost:ココット', 'chapter': 2, 'at': 190},
+        {'event': 'action_plan', 'chapter': 5},          # not a decision: ignored
+    ]
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows))
+    key, text = summarize_recap(
+        tmp_path, {'battles_finished': 42, 'terminal_reason': 'game_over'})
+    assert key == 'game_over_recap'
+    assert '今回はゲームオーバーとなり、記録上は第2章・2年7月まで進みました。' in text
+    assert '作戦ではジョンリギ城への進出を狙い、どうし将軍の出撃までは実行できました。' in text
+    assert '終了直前にココット城を喪失したことが確認されており、奪回の記録はありません。' in text
+    assert 'この失陥が今回の直接の敗因候補です。' in text
+    assert '次回は失陥直前の守備配置と敵の接近を優先確認します。' in text
+    assert '戦闘42回' not in text
+    assert '作戦記録には' not in text
+    assert text.endswith('タイトル画面への復帰を確認し、今回の挑戦はここまでです。')
+    assert 140 < len(text) <= 1000
+'''
+
+_RECAP_OWNER_TEST_OLD_PATCH = r'''def test_recap_matches_owner_report_case_and_does_not_dump_history(tmp_path):
+    from docich.hanjuku_speedrun.hanjuku_commentary import recap_body
+
+    rows = [
+        {'event': 'decision', 'decision': 'month_seen', 'month': '3-11', 'chapter': 1},
+        {'event': 'decision', 'decision': 'order_start',
+         'general': 'どうし', 'target': 'アルマムーン'},
+        {'event': 'decision', 'decision': 'order_launched',
+         'general': 'アンディーブ', 'target': 'アルマムーン'},
+        {'event': 'decision', 'decision': 'castle_lost_observed',
+         'castle': 'ナキューメラ'},
+        {'event': 'decision', 'decision': 'battle_result',
+         'enemy': 'バジル', 'castle': 'ジョンリギ', 'outcome': 'win'},
+    ]
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows),
+        encoding='utf-8',
+    )
+    text = recap_body(
+        tmp_path, {'battles_finished': 316, 'terminal_reason': 'game_over'})
+    assert text.startswith('今回はゲームオーバーとなり、記録上は第1章・3年11月まで進みました。')
+    assert (
+        '作戦ではどうし将軍をアルマムーン城へ向かわせる予定でしたが、'
+        '実際にはアンディーブ将軍が同じアルマムーン城へ出撃しました。'
+    ) in text
+    assert 'ジョンリギ城ではバジルとの戦闘に勝っています。' in text
+    assert 'ナキューメラ城の失陥' in text
+    assert '今回の反省点' in text
+    assert '次回は出撃の前後で守備配置と兵力を確認' in text
+    assert '出撃8回' not in text
+    assert '戦闘316回' not in text
+    assert '4城の獲得記録' not in text
+    assert '作戦記録には' not in text
+
+'''
+
+_RECAP_OWNER_TEST_NEW_PATCH = r'''def test_recap_matches_owner_report_case_and_does_not_dump_history(tmp_path):
+    from docich.hanjuku_commentary import recap_body
+
+    rows = [
+        {'event': 'decision', 'decision': 'month_seen', 'month': '3-11',
+         'chapter': 1, 'at': 100},
+        {'event': 'decision', 'decision': 'order_start',
+         'general': 'どうし', 'target': 'アルマムーン', 'chapter': 1, 'at': 110},
+        {'event': 'decision', 'decision': 'order_launched',
+         'general': 'アンディーブ', 'target': 'アルマムーン', 'chapter': 1, 'at': 120},
+        {'event': 'decision', 'decision': 'battle_result',
+         'enemy': 'バジル', 'castle': 'ジョンリギ', 'outcome': 'win',
+         'chapter': 1, 'at': 130},
+        {'event': 'decision', 'decision': 'castle_lost_observed',
+         'castle': 'ナキューメラ', 'chapter': 1, 'at': 190},
+    ]
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows),
+        encoding='utf-8',
+    )
+    text = recap_body(
+        tmp_path, {'battles_finished': 316, 'terminal_reason': 'game_over'})
+    assert text.startswith('今回はゲームオーバーとなり、記録上は第1章・3年11月まで進みました。')
+    assert (
+        '作戦ではどうし将軍をアルマムーン城へ向かわせる予定でしたが、'
+        '実際にはアンディーブ将軍が同じアルマムーン城へ出撃しました。'
+    ) in text
+    assert '終了直前にナキューメラ城を喪失したことが確認されており、奪回の記録はありません。' in text
+    assert 'この失陥が今回の直接の敗因候補です。' in text
+    assert '次回は失陥直前の守備配置と敵の接近を優先確認します。' in text
+    assert '出撃8回' not in text
+    assert '戦闘316回' not in text
+    assert '4城の獲得記録' not in text
+    assert '作戦記録には' not in text
+'''
+
 #: Source patches for dynamic names that no AST rule can resolve.  Same
 #: contract as :data:`SOURCE_PATCHES`: the exact count is checked so an
 #: upstream change is an error instead of a silent miss.
 TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    'tests/test_hanjuku_commentary_evidence.py': (
+        ("    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n",
+         "    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n"
+         + _RECAP_EVIDENCE_TESTS_PATCH, 1),
+    ),
+    'tests/test_hanjuku_chart_bot.py': (
+        (_RECAP_SUMMARIZE_TEST_OLD_PATCH, _RECAP_SUMMARIZE_TEST_NEW_PATCH, 1),
+        (_RECAP_OWNER_TEST_OLD_PATCH, _RECAP_OWNER_TEST_NEW_PATCH, 1),
+        ("    assert 'ナキューメラ城の失陥が記録されており' in text\n"
+         "    assert '失陥の直接原因までは記録から断定できません' in text\n"
+         "    assert '判断に課題' not in text\n"
+         "    assert 'どの判断で守りが崩れた' not in text\n"
+         "    assert '守備配置・兵力・敵の接近状況を確認' in text\n",
+         "    assert '終了直前にナキューメラ城を喪失したことが確認されており' in text\n"
+         "    assert '奪回の記録はありません' in text\n"
+         "    assert '判断に課題' not in text\n"
+         "    assert 'どの判断で守りが崩れた' not in text\n"
+         "    assert '守備配置と敵の接近を優先確認' in text\n", 1),
+    ),
     # Backfill the periodic-commentary military-polite regression coverage into
     # the frozen copy.  When the copy is regenerated from a newer original that
     # already carries the test, TEST_SOURCE_PATCH_GUARDS skips this patch.
@@ -443,6 +1018,10 @@ TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
 #: Test patches that only backfill an older frozen source.  They are skipped
 #: when a newer original already carries the regression test.
 TEST_SOURCE_PATCH_GUARDS = {
+    'tests/test_hanjuku_commentary_evidence.py': (
+        lambda text: '_write_recap_decisions' not in text),
+    'tests/test_hanjuku_chart_bot.py': (
+        lambda text: '終了直前にココット城を喪失したことが確認されており' not in text),
     'tests/test_hanjuku_periodic_commentary.py': (
         lambda text: 'test_military_polite_is_rejected_without_false_positives' not in text),
 }
@@ -1294,6 +1873,14 @@ _BOT_VERSION_PATCH_RE = re.compile(
 # Each entry is (exact source text, replacement, expected occurrences); a
 # mismatch is an error, so a change in the original is noticed, not skipped.
 SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    'src/docich/hanjuku_commentary.py': (
+        ("import json\nimport re\nfrom pathlib import Path\n",
+         "import json\nimport math\nimport re\nfrom pathlib import Path\n", 1),
+        ("def recap_body(runtime_dir, run_state) -> str:\n",
+         _RECAP_HELPERS_PATCH + "def recap_body(runtime_dir, run_state) -> str:\n", 1),
+        (_RECAP_LOOP_OLD_PATCH, _RECAP_LOOP_NEW_PATCH, 1),
+        (_RECAP_BRANCH_OLD_PATCH, _RECAP_BRANCH_NEW_PATCH, 1),
+    ),
     # Backfill the periodic-commentary military-polite prohibition into the
     # frozen copy.  This mirrors the normal corner's user-visible commentary
     # guard without syncing the rest of the frozen source.  When generation
@@ -1482,6 +2069,7 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
 #: one-line stubs; they are left untouched instead of failing the exact-count
 #: check (the real module always has ``append_log`` and is checked normally).
 SOURCE_PATCH_GUARDS = {
+    'src/docich/hanjuku_commentary.py': lambda text: '_RECAP_TERMINAL_WINDOW_SEC' not in text,
     'src/docich/hanjuku_periodic.py': lambda text: 'MILITARY_POLITE' not in text,
     'src/docich/hanjuku_run.py': lambda text: 'def append_log(' in text,
     # A source ref that already carries the copy-aware isolation filter (for

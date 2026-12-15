@@ -3859,16 +3859,15 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         runtime_dir = runtime_directory(self.g.state_dir, identity["runtime_id"])
         runtime_dir.mkdir(parents=True, exist_ok=True)
         rows = [
-            {"event": "decision", "decision": "month_seen", "month": "2-7"},
+            {"event": "decision", "decision": "month_seen", "month": "2-7", "chapter": 3},
             {"event": "decision", "decision": "order_start",
-             "general": "どうし", "target": "ジョンリギ"},
+             "general": "どうし", "target": "ジョンリギ", "chapter": 3},
             {"event": "decision", "decision": "order_launched",
-             "general": "どうし", "target": "ジョンリギ"},
+             "general": "どうし", "target": "ジョンリギ", "chapter": 3},
             {"event": "decision", "decision": "battle_result",
-             "enemy": "クイーン", "castle": "けっかい", "outcome": "win"},
+             "enemy": "クイーン", "castle": "けっかい", "outcome": "win", "chapter": 3},
             {"event": "decision", "decision": "castle_owned_observed",
-             "resulting_event": "captured:ジョンリギ"},
-            {"event": "decision", "chapter": 3},
+             "resulting_event": "captured:ジョンリギ", "chapter": 3},
         ]
         (runtime_dir / "hanjuku_decisions.jsonl").write_text(
             "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows),
@@ -3922,11 +3921,11 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         runtime_dir = runtime_directory(self.g.state_dir, identity["runtime_id"])
         runtime_dir.mkdir(parents=True, exist_ok=True)
         rows = [
-            {"decision": "order_start", "general": "どうし", "target": "ジョンリギ"},
-            {"decision": "order_launched", "general": "どうし", "target": "ジョンリギ"},
-            {"decision": "battle_result", "enemy": "クイーン", "castle": "けっかい", "outcome": "win"},
-            {"decision": "castle_lost_observed", "castle": "ココット"},
-            {"decision": "month_seen", "month": "2-7", "chapter": 2},
+            {"decision": "order_start", "general": "どうし", "target": "ジョンリギ", "chapter": 2, "at": 100},
+            {"decision": "order_launched", "general": "どうし", "target": "ジョンリギ", "chapter": 2, "at": 110},
+            {"decision": "battle_result", "enemy": "クイーン", "castle": "けっかい", "outcome": "win", "chapter": 2, "at": 120},
+            {"decision": "castle_lost_observed", "castle": "ココット", "chapter": 2, "at": 190},
+            {"decision": "month_seen", "month": "2-7", "chapter": 2, "at": 195},
         ]
         (runtime_dir / "hanjuku_decisions.jsonl").write_text(
             "".join(json.dumps({"event": "decision", **row}, ensure_ascii=False) + "\n" for row in rows),
@@ -3948,7 +3947,7 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         self.assertTrue(all(not part.startswith("[") for part in chats))
         self.assertEqual("".join(chats), expected)
         self.assertNotIn("戦闘42回", "".join(chats))
-        self.assertIn("局地戦の勝利と拠点の失陥が両方記録されている", "".join(chats))
+        self.assertIn("終了直前にココット城を喪失したことが確認されており", "".join(chats))
         self.assertTrue(chats[-1].endswith("タイトル画面への復帰を確認し、今回の挑戦はここまでです。"))
         self.assertTrue(state.get("end_announced"))
         self.assertNotIn("end_announce_error", state)

@@ -10,6 +10,7 @@ No model or network is used. Delivery is owned by ``hanjuku_narration``.
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -345,6 +346,213 @@ def _battle_story_sentence(rec):
     return f'{place}{opponent}{result}。'
 
 
+_RECAP_TERMINAL_WINDOW_SEC = 300
+_RECAP_TERMINAL_TAIL_COUNT = 12
+_RECAP_POLICY_MAX_BYTES = 1024 * 1024
+
+
+def _recap_policy(runtime_dir):
+    """The final screen-read policy for terminal evidence; ``{}`` when unsafe."""
+    path = Path(runtime_dir) / 'hanjuku_bot.json'
+    try:
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > _RECAP_POLICY_MAX_BYTES:
+            return {}
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    policy = data.get('policy') if isinstance(data, dict) else None
+    return policy if isinstance(policy, dict) else {}
+
+
+def _recap_hero_names(policy):
+    names = {'どうし'}
+    try:
+        from docich.hanjuku_speedrun.hanjuku_chart import HERO
+        names.add(HERO)
+    except Exception:
+        pass
+    name = policy.get('name')
+    if isinstance(name, dict) and name.get('done') is True:
+        label = _story_label(name.get('typed') or name.get('target'))
+        if label and len(label) <= 8:
+            names.add(label)
+    for key in ('hero', 'hero_name'):
+        label = _story_label(policy.get(key))
+        if label and len(label) <= 8:
+            names.add(label)
+    return names
+
+
+def _valid_recap_chapter(value):
+    return value if type(value) is int and 1 <= value <= 99 else None
+
+
+def _final_chapter_entries(records):
+    chapters = [_valid_recap_chapter(rec.get('chapter')) for rec in records]
+    final = max((chapter for chapter in chapters if chapter is not None), default=None)
+    if final is None:
+        return list(enumerate(records)), None
+    start = next(index for index, chapter in enumerate(chapters) if chapter == final)
+    entries = []
+    for index, rec in enumerate(records):
+        if index < start:
+            continue
+        chapter = _valid_recap_chapter(rec.get('chapter'))
+        if chapter is not None and chapter != final:
+            continue
+        entries.append((index, rec))
+    return entries, final
+
+
+def _recap_event_at(rec):
+    at = rec.get('at')
+    return at if type(at) in (int, float) and not isinstance(at, bool) and math.isfinite(at) else None
+
+
+def _terminal_window_entries(entries):
+    timed = []
+    for position, (index, rec) in enumerate(entries):
+        at = _recap_event_at(rec)
+        if at is not None:
+            timed.append((position, at))
+    if timed:
+        end = max(at for _position, at in timed)
+        recent_positions = [position for position, at in timed
+                            if 0 <= end - at <= _RECAP_TERMINAL_WINDOW_SEC]
+        if not recent_positions:
+            return []
+        # Untimed rows after the first recent timed row are ordered evidence
+        # from the same terminal window, so keep them rather than dropping
+        # chapterless records merely because older fixtures did not persist `at`.
+        return entries[min(recent_positions):]
+    return entries[-_RECAP_TERMINAL_TAIL_COUNT:]
+
+
+def _battle_names(rec):
+    return _story_label(rec.get('ally')), _story_label(rec.get('enemy'))
+
+
+def _battle_involves_hero(rec, hero_names):
+    ally, enemy = _battle_names(rec)
+    return ally in hero_names or enemy in hero_names
+
+
+def _same_recap_battle(left, right):
+    return _battle_names(left) == _battle_names(right) and all(_battle_names(left))
+
+
+def _hero_terminal_sentences(entries, all_entries, hero_names):
+    for index, rec in reversed(entries):
+        if (rec.get('decision') == 'battle_result' and rec.get('outcome') == 'loss'
+                and _battle_involves_hero(rec, hero_names)):
+            ally, enemy = _battle_names(rec)
+            actor = f'{ally}将軍' if ally else '主人公'
+            opponent = f'{enemy}との' if enemy else ''
+            return (
+                f'終了直前には、{actor}が{opponent}戦闘に敗れたと記録されています。'
+                'この主人公戦の敗北が今回の直接の敗因です。'
+                '次回は主人公戦の開始時体力と切り札・たまごの選択を見直します。'
+            )
+    for index, rec in reversed(entries):
+        if rec.get('decision') != 'battle_start' or not _battle_involves_hero(rec, hero_names):
+            continue
+        resolved = any(
+            later_index > index and later.get('decision') == 'battle_result'
+            and _same_recap_battle(rec, later)
+            for later_index, later in all_entries
+        )
+        if resolved:
+            continue
+        ally, enemy = _battle_names(rec)
+        actor = f'{ally}将軍' if ally else '主人公'
+        opponent = f'と{enemy}' if enemy else ''
+        return (
+            f'終了直前には、{actor}{opponent}の戦闘開始が記録され、'
+            '結果が残らないまま終了しました。敗北と断定はできませんが、'
+            'この戦闘が直接の敗因候補です。'
+            '次回は主人公を危険な戦闘へ残さない撤退判断を優先します。'
+        )
+    for index, rec in reversed(entries):
+        if rec.get('decision') != 'defense_observed':
+            continue
+        resolved = any(
+            later_index > index and later.get('decision') == 'battle_result'
+            for later_index, later in all_entries
+        )
+        if resolved:
+            continue
+        castle = _story_label(rec.get('castle'))
+        place = f'{castle}城' if castle else '自軍の城'
+        return (
+            f'終了直前には{place}が攻め込まれたことが記録され、'
+            '結果が残らないまま終了しました。陥落や敗北と断定はできませんが、'
+            'この防戦が直接の敗因候補です。'
+            '次回は終了直前の守備配置と敵の接近を早めに確認します。'
+        )
+    return None
+
+
+def _bot_terminal_sentence(policy, hero_names):
+    battle = policy.get('battle')
+    if isinstance(battle, dict):
+        ally, enemy = _battle_names(battle)
+        if ally or enemy:
+            hero_note = '主人公を含む' if ally in hero_names or enemy in hero_names else ''
+            pair = f'味方「{ally}」' if ally else '味方'
+            if enemy:
+                pair += f'と敵「{enemy}」'
+            return (
+                f'終了直前の画面状態には{hero_note}{pair}の戦闘情報が残っています。'
+                '勝敗は未確認なので敗北と断定はできませんが、この戦闘が直接の敗因候補です。'
+                '次回は終了直前の戦闘結果を記録へ残し、危険な接敵を避けます。'
+            )
+    panel = policy.get('monster_panel')
+    if isinstance(panel, dict):
+        ally, enemy = _battle_names(panel)
+        if ally or enemy:
+            pair = f'味方「{ally}」' if ally else '味方'
+            if enemy:
+                pair += f'と敵「{enemy}」'
+            return (
+                f'終了直前の画面状態には{pair}の召喚獣戦情報が残っています。'
+                '勝敗は未確認なので敗北と断定はできませんが、この戦闘が直接の敗因候補です。'
+                '次回は終了直前の戦闘結果を記録へ残し、危険な接敵を避けます。'
+            )
+    return None
+
+
+def _terminal_cause_sentence(entries, all_entries, ownership, latest_state, policy):
+    hero_names = _recap_hero_names(policy)
+    sentence = _hero_terminal_sentences(entries, all_entries, hero_names)
+    if sentence:
+        return sentence
+    sentence = _bot_terminal_sentence(policy, hero_names)
+    if sentence:
+        return sentence
+    for index, event_kind, castle in reversed([
+            (index, event_kind, castle)
+            for index, event_kind, castle in ownership
+            if any(entry_index == index for entry_index, _rec in entries)
+    ]):
+        if event_kind == 'lost' and latest_state.get(castle) == (index, event_kind, castle):
+            return (
+                f'終了直前に{castle}城を喪失したことが確認されており、奪回の記録はありません。'
+                'この失陥が今回の直接の敗因候補です。'
+                '次回は失陥直前の守備配置と敵の接近を優先確認します。'
+            )
+    for _index, rec in reversed(entries):
+        if rec.get('decision') == 'battle_result' and rec.get('outcome') == 'loss':
+            ally, enemy = _battle_names(rec)
+            actor = f'{ally}将軍' if ally else '味方将軍'
+            opponent = f'{enemy}との' if enemy else ''
+            return (
+                f'終了直前には、{actor}が{opponent}戦闘に敗れたと記録されています。'
+                'この敗戦が今回の直接の敗因候補です。'
+                '次回はその戦闘の開始時体力と切り札・たまごの選択を見直します。'
+            )
+    return None
+
+
 def recap_body(runtime_dir, run_state) -> str:
     """Turn this run's evidence into a short post-game story.
 
@@ -407,11 +615,13 @@ def recap_body(runtime_dir, run_state) -> str:
     else:
         story = ['今回の挑戦を、確認できた戦況から振り返ります。']
 
+    scoped_entries, _final_chapter = _final_chapter_entries(records)
+
     plans = []
     launches = []
     battles = []
     ownership = []
-    for index, rec in enumerate(records):
+    for index, rec in scoped_entries:
         kind = rec.get('decision')
         if kind == 'order_start':
             general = _story_label(rec.get('general'))
@@ -494,8 +704,22 @@ def recap_body(runtime_dir, run_state) -> str:
         (rec for _i, rec in reversed(battles) if rec.get('outcome') == 'loss'),
         None,
     )
+    terminal_entries = _terminal_window_entries(scoped_entries)
 
-    if unresolved_losses:
+    if terminal_reason == 'game_over':
+        cause = _terminal_cause_sentence(
+            terminal_entries, scoped_entries, ownership, latest_state,
+            _recap_policy(runtime_dir),
+        )
+        if cause:
+            story.append(cause)
+        else:
+            story.append(
+                '終了直前の直接の敗因はこの記録からは特定できません。'
+                '過去の失陥や古い敗戦を敗因と断定しないため、'
+                '次回は終了直前の戦闘結果と城の保有変化を重点的に残します。'
+            )
+    elif unresolved_losses:
         latest_loss = unresolved_losses[-1]
         lost_castle = latest_loss[2]
         win_sentence = _battle_story_sentence(latest_win) if latest_win else None

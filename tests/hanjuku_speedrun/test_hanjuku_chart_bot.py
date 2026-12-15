@@ -3213,20 +3213,21 @@ def test_egg_recovery_holds_the_gold_over_more_soldiers_when_army_is_big():
 
 
 def test_summarize_recap_turns_run_evidence_into_story(tmp_path):
-    from docich.hanjuku_speedrun.hanjuku_commentary import summarize_recap
+    from docich.hanjuku_commentary import summarize_recap
     rows = [
-        {'event': 'decision', 'decision': 'month_seen', 'month': '2-7'},
-        {'event': 'decision', 'decision': 'order_start', 'general': 'どうし', 'target': 'ジョンリギ'},
-        {'event': 'decision', 'decision': 'order_launched', 'general': 'どうし', 'target': 'ジョンリギ'},
-        {'event': 'decision', 'decision': 'order_launched_unconfirmed'},
+        {'event': 'decision', 'decision': 'month_seen', 'month': '2-7', 'chapter': 2, 'at': 100},
+        {'event': 'decision', 'decision': 'order_start', 'general': 'どうし',
+         'target': 'ジョンリギ', 'chapter': 2, 'at': 110},
+        {'event': 'decision', 'decision': 'order_launched', 'general': 'どうし',
+         'target': 'ジョンリギ', 'chapter': 2, 'at': 120},
+        {'event': 'decision', 'decision': 'order_launched_unconfirmed', 'chapter': 2, 'at': 125},
         {'event': 'decision', 'decision': 'battle_result', 'enemy': 'クイーン',
-         'castle': 'けっかい', 'outcome': 'win'},
-        {'event': 'decision', 'decision': 'discharge_general'},
+         'castle': 'けっかい', 'outcome': 'win', 'chapter': 2, 'at': 130},
+        {'event': 'decision', 'decision': 'discharge_general', 'chapter': 2, 'at': 135},
         {'event': 'decision', 'decision': 'castle_owned_observed',
-         'resulting_event': 'captured:ジョンリギ'},
+         'resulting_event': 'captured:ジョンリギ', 'chapter': 2, 'at': 140},
         {'event': 'decision', 'decision': 'castle_lost_observed',
-         'resulting_event': 'lost:ココット'},
-        {'event': 'decision', 'chapter': 2},
+         'resulting_event': 'lost:ココット', 'chapter': 2, 'at': 190},
         {'event': 'action_plan', 'chapter': 5},          # not a decision: ignored
     ]
     (tmp_path / 'hanjuku_decisions.jsonl').write_text(
@@ -3236,30 +3237,29 @@ def test_summarize_recap_turns_run_evidence_into_story(tmp_path):
     assert key == 'game_over_recap'
     assert '今回はゲームオーバーとなり、記録上は第2章・2年7月まで進みました。' in text
     assert '作戦ではジョンリギ城への進出を狙い、どうし将軍の出撃までは実行できました。' in text
-    assert 'けっかい城ではクイーンとの戦闘に勝っています。' in text
-    assert 'ココット城の失陥' in text
-    assert '局地戦の勝利と拠点の失陥が両方記録されている' in text
-    assert '直接の結果だったかまでは記録から断定できません' in text
-    assert '次回は出撃の前後で守備配置と兵力を確認' in text
+    assert '終了直前にココット城を喪失したことが確認されており、奪回の記録はありません。' in text
+    assert 'この失陥が今回の直接の敗因候補です。' in text
+    assert '次回は失陥直前の守備配置と敵の接近を優先確認します。' in text
     assert '戦闘42回' not in text
     assert '作戦記録には' not in text
     assert text.endswith('タイトル画面への復帰を確認し、今回の挑戦はここまでです。')
     assert 140 < len(text) <= 1000
 
-
 def test_recap_matches_owner_report_case_and_does_not_dump_history(tmp_path):
-    from docich.hanjuku_speedrun.hanjuku_commentary import recap_body
+    from docich.hanjuku_commentary import recap_body
 
     rows = [
-        {'event': 'decision', 'decision': 'month_seen', 'month': '3-11', 'chapter': 1},
+        {'event': 'decision', 'decision': 'month_seen', 'month': '3-11',
+         'chapter': 1, 'at': 100},
         {'event': 'decision', 'decision': 'order_start',
-         'general': 'どうし', 'target': 'アルマムーン'},
+         'general': 'どうし', 'target': 'アルマムーン', 'chapter': 1, 'at': 110},
         {'event': 'decision', 'decision': 'order_launched',
-         'general': 'アンディーブ', 'target': 'アルマムーン'},
-        {'event': 'decision', 'decision': 'castle_lost_observed',
-         'castle': 'ナキューメラ'},
+         'general': 'アンディーブ', 'target': 'アルマムーン', 'chapter': 1, 'at': 120},
         {'event': 'decision', 'decision': 'battle_result',
-         'enemy': 'バジル', 'castle': 'ジョンリギ', 'outcome': 'win'},
+         'enemy': 'バジル', 'castle': 'ジョンリギ', 'outcome': 'win',
+         'chapter': 1, 'at': 130},
+        {'event': 'decision', 'decision': 'castle_lost_observed',
+         'castle': 'ナキューメラ', 'chapter': 1, 'at': 190},
     ]
     (tmp_path / 'hanjuku_decisions.jsonl').write_text(
         ''.join(json.dumps(r, ensure_ascii=False) + '\n' for r in rows),
@@ -3272,15 +3272,13 @@ def test_recap_matches_owner_report_case_and_does_not_dump_history(tmp_path):
         '作戦ではどうし将軍をアルマムーン城へ向かわせる予定でしたが、'
         '実際にはアンディーブ将軍が同じアルマムーン城へ出撃しました。'
     ) in text
-    assert 'ジョンリギ城ではバジルとの戦闘に勝っています。' in text
-    assert 'ナキューメラ城の失陥' in text
-    assert '今回の反省点' in text
-    assert '次回は出撃の前後で守備配置と兵力を確認' in text
+    assert '終了直前にナキューメラ城を喪失したことが確認されており、奪回の記録はありません。' in text
+    assert 'この失陥が今回の直接の敗因候補です。' in text
+    assert '次回は失陥直前の守備配置と敵の接近を優先確認します。' in text
     assert '出撃8回' not in text
     assert '戦闘316回' not in text
     assert '4城の獲得記録' not in text
     assert '作戦記録には' not in text
-
 
 def test_recap_body_is_shared_by_chat_summary(tmp_path):
     from docich.hanjuku_speedrun.hanjuku_commentary import recap_body, summarize_recap
@@ -4759,11 +4757,11 @@ def test_loss_observation_does_not_assert_a_bad_defensive_decision(tmp_path):
         json.dumps({'event': 'decision', 'decision': 'castle_lost_observed',
                     'castle': 'ナキューメラ'}, ensure_ascii=False) + '\n', encoding='utf-8')
     text = recap_body(tmp_path, {'terminal_reason': 'game_over'})
-    assert 'ナキューメラ城の失陥が記録されており' in text
-    assert '失陥の直接原因までは記録から断定できません' in text
+    assert '終了直前にナキューメラ城を喪失したことが確認されており' in text
+    assert '奪回の記録はありません' in text
     assert '判断に課題' not in text
     assert 'どの判断で守りが崩れた' not in text
-    assert '守備配置・兵力・敵の接近状況を確認' in text
+    assert '守備配置と敵の接近を優先確認' in text
 
 
 def test_blind_map_advances_a_chapter_intermission():
