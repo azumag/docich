@@ -265,6 +265,11 @@ def test_hero_hub_candidates_put_the_two_escorts_before_the_hero():
     assert max(escort_idx) < hero_idx[0]
     assert all(cands[i]['target'] == HUB and cands[i]['general'] != HERO
                for i in escort_idx)
+    assert cands[hero_idx[0]].get('hub_first') is True
+    first_three = cands[:3]
+    assert [o.get('hero_escort_move') is True for o in first_three[:2]] == [True, True]
+    assert first_three[2].get('hero_hub_move') is True
+    assert first_three[2]['general'] == HERO
 
 
 def test_ch12_staging_puts_the_two_followers_before_the_hero():
