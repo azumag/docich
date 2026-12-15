@@ -26,6 +26,7 @@ consume.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -73,6 +74,9 @@ OBSERVER_FOCUS_LIVING_CAP = 3
 OBSERVER_FOCUS_TRACK_CAP = 4
 OBSERVER_FOCUS_TEXT_MAX_CHARS = 80
 OBSERVER_FOCUS_OBSERVATION_CAP = 1_000_000
+OBSERVER_FOCUS_FAMILY_ACTIVE_CAP = 2
+OBSERVER_FOCUS_FAMILY_TRACK_CAP = 3
+OBSERVER_FOCUS_FAMILY_KEY_CHARS = 16
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -708,6 +712,9 @@ def validate_previous(previous: dict, region_id: str) -> None:
 
     if not isinstance(previous, dict):
         raise ObserverRuntimeError("previous record must be an object")
+    previous_tick = _as_int(previous.get("tick"))
+    if previous_tick is None or previous_tick < 0:
+        raise ObserverRuntimeError("previous record tick is invalid")
     ids = previous.get("livingAgentIds")
     if not isinstance(ids, list) or any(not isinstance(x, str) or not x for x in ids):
         raise ObserverRuntimeError("previous record must retain living agent ids")
@@ -747,6 +754,16 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("living focus-agent track must be in the previous living set")
             if track["status"] == "departed" and track["id"] in living_ids_for_focus:
                 raise ObserverRuntimeError("departed focus-agent track must be absent from the previous living set")
+            if track["lastSeenTick"] > previous_tick or track.get("departedTick", track["lastSeenTick"]) > previous_tick:
+                raise ObserverRuntimeError("focus-agent track must not extend beyond the previous tick")
+    if "focusFamilyTracks" in previous:
+        if previous["focusFamilyTracks"] is None:
+            raise ObserverRuntimeError("previous focus family tracks must be a bounded list")
+        for track in validate_focus_family_tracks(previous["focusFamilyTracks"]):
+            if track["status"] == "active" and track["childCount"] > len(ids):
+                raise ObserverRuntimeError("focus family child count exceeds the previous living set")
+            if track["lastSeenTick"] > previous_tick or track.get("unobservedTick", track["lastSeenTick"]) > previous_tick:
+                raise ObserverRuntimeError("focus family track must not extend beyond the previous tick")
     if "metricsHistory" in previous:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
@@ -1254,6 +1271,199 @@ def update_focus_agent_tracks(previous_tracks, snapshot: dict, diff: dict, topic
         elif prior["status"] == "departed" and prior["departedTick"] == current_tick:
             result.append(dict(prior))
     return validate_focus_agent_tracks(result[:OBSERVER_FOCUS_TRACK_CAP])
+
+
+def _focus_family_key_for_parents(parents) -> str:
+    pair = tuple(_lineage_reference(parent, "focus family parents") for parent in parents)
+    if len(pair) != 2 or pair[0] == pair[1]:
+        raise ObserverRuntimeError("focus family parents must be a distinct pair")
+    material = "\x1f".join(pair).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()[:OBSERVER_FOCUS_FAMILY_KEY_CHARS]
+
+
+def _focus_family_key(value) -> str:
+    if (not isinstance(value, str) or len(value) != OBSERVER_FOCUS_FAMILY_KEY_CHARS
+            or any(ch not in "0123456789abcdef" for ch in value)):
+        raise ObserverRuntimeError("focus family key is invalid")
+    return value
+
+
+def _focus_family_track_entry(value) -> dict:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("focus family tracks must be objects")
+    required = {
+        "key", "status", "firstSeenTick", "lastSeenTick",
+        "observations", "childCount",
+    }
+    allowed = required | {"label", "unobservedTick", "maxGeneration"}
+    if not required <= set(value) or not set(value) <= allowed:
+        raise ObserverRuntimeError("focus family track fields are invalid")
+    status = value.get("status")
+    if status not in ("active", "unobserved"):
+        raise ObserverRuntimeError("focus family track status is invalid")
+    first_seen = _lineage_tick(value.get("firstSeenTick"), "focus family track")
+    last_seen = _lineage_tick(value.get("lastSeenTick"), "focus family track")
+    if first_seen > last_seen:
+        raise ObserverRuntimeError("focus family track tick order is invalid")
+    observations = _as_int(value.get("observations"))
+    if observations is None or not 1 <= observations <= OBSERVER_FOCUS_OBSERVATION_CAP:
+        raise ObserverRuntimeError("focus family observation count is invalid")
+    child_count = _as_int(value.get("childCount"))
+    if child_count is None or not 0 <= child_count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("focus family child count is invalid")
+    max_generation = None
+    if "maxGeneration" in value:
+        max_generation = _as_int(value.get("maxGeneration"))
+        if max_generation is None or not 0 <= max_generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+            raise ObserverRuntimeError("focus family generation is invalid")
+    if status == "active" and child_count == 0:
+        raise ObserverRuntimeError("active focus family must have observable children")
+    entry = {
+        "key": _focus_family_key(value.get("key")),
+        "status": status,
+        "firstSeenTick": first_seen,
+        "lastSeenTick": last_seen,
+        "observations": observations,
+        "childCount": child_count,
+    }
+    if max_generation is not None:
+        entry["maxGeneration"] = max_generation
+    if "label" in value:
+        entry["label"] = _focus_text(value.get("label"), "focus family track")
+    if status == "unobserved":
+        unobserved_tick = _lineage_tick(value.get("unobservedTick"), "focus family track")
+        if unobserved_tick < last_seen:
+            raise ObserverRuntimeError("focus family unobserved tick precedes its last active observation")
+        entry["unobservedTick"] = unobserved_tick
+    elif "unobservedTick" in value:
+        raise ObserverRuntimeError("active focus family cannot carry an unobserved tick")
+    return entry
+
+
+def validate_focus_family_tracks(value) -> tuple:
+    """Bounded ordered family tracks persisted between observations."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_FOCUS_FAMILY_TRACK_CAP:
+        raise ObserverRuntimeError("focus family tracks exceed the bounded cap")
+    entries = tuple(_focus_family_track_entry(entry) for entry in value)
+    keys = [entry["key"] for entry in entries]
+    if len(keys) != len(set(keys)):
+        raise ObserverRuntimeError("focus family track keys must be unique")
+    return entries
+
+
+def _focus_family_groups(snapshot: dict) -> dict:
+    """Current living child counts keyed by a deterministic family digest."""
+
+    groups = {}
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0 or "parents" not in agent:
+            continue
+        parents = agent.get("parents")
+        if not isinstance(parents, (list, tuple)):
+            raise ObserverRuntimeError("focus family parents must be a pair")
+        key = _focus_family_key_for_parents(parents)
+        agent_id = _lineage_reference(agent.get("id"), "focus family child")
+        if "name" in agent:
+            label = _focus_text(agent.get("name"), "focus family child")
+        else:
+            short_id = agent_id.rsplit(":", 1)[-1][-OBSERVER_FOCUS_TEXT_MAX_CHARS:]
+            label = _focus_text(short_id, "focus family child")
+        birth_tick = (
+            _lineage_tick(agent.get("birthTick"), "focus family child")
+            if "birthTick" in agent else 1_000_000_000
+        )
+        generation = None
+        if "lineage" in agent:
+            lineage = agent.get("lineage")
+            if not isinstance(lineage, dict):
+                raise ObserverRuntimeError("focus family lineage is invalid")
+            generation = _as_int(lineage.get("generation"))
+            if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+                raise ObserverRuntimeError("focus family generation is invalid")
+        group = groups.setdefault(key, {
+            "key": key,
+            "childCount": 0,
+            "maxGeneration": None,
+            "label": label,
+            "labelSort": (birth_tick, agent_id),
+        })
+        group["childCount"] += 1
+        if generation is not None:
+            group["maxGeneration"] = generation if group["maxGeneration"] is None else max(
+                group["maxGeneration"], generation,
+            )
+        if (birth_tick, agent_id) < group["labelSort"]:
+            group["label"] = label
+            group["labelSort"] = (birth_tick, agent_id)
+    for group in groups.values():
+        del group["labelSort"]
+    return groups
+
+
+def select_focus_family_keys(snapshot: dict) -> tuple:
+    """Choose the largest currently observable parent-pair sibling groups."""
+
+    groups = _focus_family_groups(snapshot)
+    ranked = sorted(
+        groups.values(),
+        key=lambda group: (-group["childCount"], -(group["maxGeneration"] if group["maxGeneration"] is not None else -1), group["key"]),
+    )
+    return tuple(group["key"] for group in ranked[:OBSERVER_FOCUS_FAMILY_ACTIVE_CAP])
+
+
+def update_focus_family_tracks(previous_tracks, snapshot: dict) -> tuple:
+    """Advance bounded family tracking without persisting parent identifiers."""
+
+    previous = validate_focus_family_tracks(previous_tracks)
+    groups = _focus_family_groups(snapshot)
+    current_tick = _lineage_tick(snapshot.get("tick"), "focus family snapshot")
+    selected = select_focus_family_keys(snapshot)
+    selected_set = set(selected)
+    previous_by_key = {entry["key"]: entry for entry in previous}
+    result = []
+    for key in selected:
+        group = groups[key]
+        prior = previous_by_key.get(key)
+        if prior is None:
+            first_seen = current_tick
+            observations = 1
+            label = group["label"]
+        else:
+            if current_tick < prior["lastSeenTick"]:
+                raise ObserverRuntimeError("focus family observation tick regressed")
+            first_seen = prior["firstSeenTick"]
+            observations = prior["observations"] if current_tick == prior["lastSeenTick"] else prior["observations"] + 1
+            label = prior.get("label", group["label"])
+        result.append({
+            "key": key,
+            "status": "active",
+            "firstSeenTick": first_seen,
+            "lastSeenTick": current_tick,
+            "observations": observations,
+            "childCount": group["childCount"],
+            "label": label,
+        })
+        if group["maxGeneration"] is not None:
+            result[-1]["maxGeneration"] = group["maxGeneration"]
+
+    for prior in previous:
+        key = prior["key"]
+        if key in selected_set:
+            continue
+        if prior["status"] == "active" and key not in groups:
+            unobserved = dict(prior)
+            unobserved["status"] = "unobserved"
+            unobserved["unobservedTick"] = current_tick
+            result.append(unobserved)
+        elif prior["status"] == "unobserved" and prior["unobservedTick"] == current_tick:
+            result.append(dict(prior))
+    return validate_focus_family_tracks(result[:OBSERVER_FOCUS_FAMILY_TRACK_CAP])
 
 
 def _faction_text(value, owner: str, *, maximum=OBSERVER_FACTION_NAME_MAX_CHARS) -> str:
@@ -1793,9 +2003,11 @@ def diff_observation(
     journal = ()
     chronicle = ()
     focus_tracks = ()
+    focus_family_tracks = ()
     if basis:
         validate_previous(previous, current["regionId"])
         focus_tracks = validate_focus_agent_tracks(previous.get("focusAgentTracks"))
+        focus_family_tracks = validate_focus_family_tracks(previous.get("focusFamilyTracks"))
         metrics_history = validate_metrics_history(previous.get("metricsHistory"))
         if not metrics_history:
             metrics_history = _seed_metrics_history(previous)
@@ -1867,6 +2079,7 @@ def diff_observation(
         "journal": journal,
         "chronicle": chronicle,
         "focusAgentTracks": focus_tracks,
+        "focusFamilyTracks": focus_family_tracks,
         "unseenEvents": unseen,
         "seenEventIds": tuple(seen_event_ids),
     }
@@ -2193,6 +2406,10 @@ def build_record(
         diff,
         topics,
     ))
+    focus_family_tracks = list(update_focus_family_tracks(
+        diff.get("focusFamilyTracks"),
+        observation["snapshot"],
+    ))
 
     return {
         "schemaVersion": RECORD_SCHEMA_VERSION,
@@ -2205,6 +2422,7 @@ def build_record(
         "journal": journal,
         "chronicle": chronicle,
         "focusAgentTracks": focus_tracks,
+        "focusFamilyTracks": focus_family_tracks,
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
         "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],

@@ -1415,3 +1415,132 @@ def test_runtime_focus_agent_snapshot_fields_fail_closed_when_malformed():
     }
     with pytest.raises(ValueError):
         _focus_record(mod, bad_generation, data["previous"])
+
+
+def _family_fixture_observation(data):
+    family_data = copy.deepcopy(data)
+    by_id = {agent["id"]: agent for agent in family_data["snapshot"]["agents"]}
+    by_id["agent-1"].update({
+        "name": "Alpha",
+        "parents": ["mother-a", "father-a"],
+        "lineage": {"generation": 1, "grandparents": []},
+    })
+    by_id["agent-3"].update({
+        "name": "Beta",
+        "parents": ["mother-a", "father-a"],
+        "lineage": {"generation": 1, "grandparents": []},
+    })
+    by_id["agent-4"].update({
+        "name": "Gamma",
+        "parents": ["mother-b", "father-b"],
+        "lineage": {"generation": 2, "grandparents": []},
+    })
+    return family_data
+
+
+def test_runtime_focus_families_track_parent_pairs_without_parent_ids():
+    mod = runtime()
+    data = _family_fixture_observation(mod.load_observation(FIXTURE))
+    record = _focus_record(mod, data, data["previous"])
+    tracks = record["focusFamilyTracks"]
+    assert len(tracks) == 2
+    assert all(len(track["key"]) == mod.OBSERVER_FOCUS_FAMILY_KEY_CHARS for track in tracks)
+    assert all(track["status"] == "active" for track in tracks)
+    assert tracks[0]["childCount"] == 2
+    assert tracks[0]["maxGeneration"] == 1
+    assert tracks[0]["label"] == "Alpha"
+    assert tracks[1]["childCount"] == 1
+    assert tracks[1]["maxGeneration"] == 2
+    assert tracks[1]["label"] == "Gamma"
+    assert all(track["observations"] == 1 for track in tracks)
+    assert "mother-a" not in json.dumps(record["focusFamilyTracks"])
+
+    second = _next_fixture_observation(data, tick=43, add_agent_id="agent-5")
+    next(agent for agent in second["snapshot"]["agents"] if agent["id"] == "agent-5").update({
+        "name": "Delta",
+        "parents": ["mother-a", "father-a"],
+        "lineage": {"generation": 1, "grandparents": []},
+    })
+    second_record = _focus_record(mod, second, record, observed_at="2026-12-15T00:05:00+09:00")
+    second_tracks = second_record["focusFamilyTracks"]
+    assert second_tracks[0]["key"] == tracks[0]["key"]
+    assert second_tracks[0]["childCount"] == 3
+    assert second_tracks[0]["observations"] == 2
+    assert second_tracks[0]["label"] == "Alpha"
+    assert second_tracks[1]["key"] == tracks[1]["key"]
+    assert second_tracks[1]["observations"] == 2
+
+    same_tick = _focus_record(mod, second, second_record, observed_at="2026-12-15T00:06:00+09:00")
+    assert [track["observations"] for track in same_tick["focusFamilyTracks"]] == [2, 2]
+
+
+def test_runtime_focus_family_unobserved_notice_is_bounded_and_not_extinction():
+    mod = runtime()
+    data = _family_fixture_observation(mod.load_observation(FIXTURE))
+    record = _focus_record(mod, data, data["previous"])
+    family_key = record["focusFamilyTracks"][0]["key"]
+
+    unobserved_observation = copy.deepcopy(data)
+    unobserved_observation["health"]["tick"] = 43
+    unobserved_observation["snapshot"]["tick"] = 43
+    unobserved_observation["events"] = []
+    unobserved_observation["snapshot"]["events"] = []
+    for agent_id in ("agent-1", "agent-3"):
+        next(agent for agent in unobserved_observation["snapshot"]["agents"] if agent["id"] == agent_id)["hp"] = 0
+    unobserved_record = _focus_record(mod, unobserved_observation, record, observed_at="2026-12-15T00:05:00+09:00")
+    unobserved = next(track for track in unobserved_record["focusFamilyTracks"] if track["key"] == family_key)
+    assert unobserved["status"] == "unobserved"
+    assert unobserved["childCount"] == 2
+    assert unobserved["unobservedTick"] == 43
+
+    later_observation = copy.deepcopy(unobserved_observation)
+    later_observation["health"]["tick"] = 44
+    later_observation["snapshot"]["tick"] = 44
+    later_record = _focus_record(mod, later_observation, unobserved_record, observed_at="2026-12-15T00:10:00+09:00")
+    assert family_key not in {track["key"] for track in later_record["focusFamilyTracks"]}
+
+
+def test_runtime_focus_family_tracks_are_bounded_and_fail_closed():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    valid_track = {
+        "key": "a" * mod.OBSERVER_FOCUS_FAMILY_KEY_CHARS,
+        "status": "active",
+        "firstSeenTick": 30,
+        "lastSeenTick": 30,
+        "observations": 1,
+        "childCount": 2,
+        "maxGeneration": 1,
+        "label": "Alpha",
+    }
+    previous = copy.deepcopy(data["previous"])
+    previous["focusFamilyTracks"] = [valid_track]
+    mod.validate_previous(previous, data["snapshot"]["regionId"])
+
+    inconsistent = copy.deepcopy(previous)
+    inconsistent["focusFamilyTracks"] = [dict(valid_track, childCount=4)]
+    with pytest.raises(ValueError, match="exceeds the previous living set"):
+        mod.validate_previous(inconsistent, data["snapshot"]["regionId"])
+
+    with pytest.raises(ValueError, match="key"):
+        mod.validate_focus_family_tracks([dict(valid_track, key="not-a-family-key")])
+    with pytest.raises(ValueError, match="active focus family"):
+        mod.validate_focus_family_tracks([dict(valid_track, childCount=0)])
+    over_cap = [dict(valid_track, key=f"{index:x}" * mod.OBSERVER_FOCUS_FAMILY_KEY_CHARS) for index in range(4)]
+    with pytest.raises(ValueError, match="bounded cap"):
+        mod.validate_focus_family_tracks(over_cap)
+
+    malformed = _family_fixture_observation(data)
+    next(agent for agent in malformed["snapshot"]["agents"] if agent["id"] == "agent-1")["parents"] = ["mother-a"]
+    with pytest.raises(ValueError, match="parents"):
+        _focus_record(mod, malformed, data["previous"])
+
+
+def test_runtime_focus_family_does_not_fabricate_missing_generation():
+    mod = runtime()
+    data = _family_fixture_observation(mod.load_observation(FIXTURE))
+    for agent in data["snapshot"]["agents"]:
+        agent.pop("lineage", None)
+    record = _focus_record(mod, data, data["previous"])
+    assert record["focusFamilyTracks"]
+    assert all("maxGeneration" not in track for track in record["focusFamilyTracks"])

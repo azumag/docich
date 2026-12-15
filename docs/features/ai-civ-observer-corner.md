@@ -54,7 +54,12 @@ sparkline は全系列共通の zero-based 件数スケールで最大値を併�
 親 ID・祖父母 ID・social memory・座標履歴は保存しない。追跡中の個体が living 集合から消えた場合は死亡と断定せず、
 1回だけ「現在は観測外」として表示して次の観測 tick で落とす。同じ tick の再観測では観測回数を増やさない。
 注目個体の名前は LLM narration 入力へ渡さず、表示は deterministic 側だけが所有する。
-未実装/残件: production manual slot での実表示/復帰観測、選択された家系そのものの継続追跡。manual slot の本番受入までは
+同日追記13: `parents` を持つ living child から、父母ペアごとの bounded な sibling group を最大2件追跡する。
+`focusFamilyTracks` は raw parent ID を保存せず、pair から deterministic に導出した短い digest key、観測回数、最初/最後の観測 tick、
+現在の living child 数、観測できる場合だけ最大世代、最初に観測した子の表示名だけを保持する。digest は内部の継続キーであり、表示・narration input へは出さない。
+家系の表示名は親ではなく初回の代表子を使い、親 ID・祖父母 ID・social memory は保存しない。対象は現在リージョンで観測できる living child だけなので、
+追跡中の child が全員いなくなった場合は家系消滅と断定せず、1回だけ「観測内で子孫不明」として表示して次の観測 tick で落とす。
+未実装/残件: production manual slot での実表示/復帰観測、複数リージョン halo、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 
 以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では
@@ -231,6 +236,18 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "birthTick": 119
     }
   ],
+  "focusFamilyTracks": [
+    {
+      "key": "0123456789abcdef",
+      "status": "active",
+      "firstSeenTick": 120,
+      "lastSeenTick": 123,
+      "observations": 3,
+      "childCount": 3,
+      "maxGeneration": 2,
+      "label": "Azure 35"
+    }
+  ],
   "livingAgentIds": ["agent-..."],
   "topicSeeds": [
     {"eventId": "evt-...", "kind": "agent_conversation", "title": "食料不足を起点に西部から大規模な移住", "firstSeenTick": 123}
@@ -248,6 +265,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
 - `focusAgentTracks` は注目個体表示用の bounded state で、living 最大3件と直近1観測だけの departed notice を含む最大4件。id は一意、観測回数・tick 順・living/departed と前回 living 集合の整合を検証し、矛盾なら fail-closed とする。living でも注目枠から外れた個体は departed 扱いせず静かに追跡を終える。departed は死亡確認ではなく、観測外・移出・死亡の区別が付かない表示である。
+- `focusFamilyTracks` は注目家系表示用の bounded state で、active 最大2件と直近1観測だけの unobserved notice を含む最大3件。digest key は一意、観測回数・tick順・active なら現在リージョン living 数を超えないことを検証し、矛盾なら fail-closed とする。注目枠から外れたが観測内に残る家系は unobserved 扱いせず追跡を終える。unobserved は親や子孫の死亡・家系消滅の確認ではない。
 - 保存契約では `livingAgentIds`（前回観測時の完全な living agent id 集合）を保持する。上限 `OBSERVER_MAX_TRACKED_AGENT_IDS`（MVP では 10000）以内の完全な集合がある場合に限り、`births = |currentAlive \\ previousLivingAgentIds|`、`deaths = |previousLivingAgentIds \\ currentAlive|` を same run で再計算できる。上限超過で完全な前回集合を保持できない場合は、前項の fallback に従い `births` / `deaths` は計算不能として MVP 対象外とする。ID を FIFO で削除した不完全な集合から正確な差分を報告しない。
 - 保存失敗時は observation を `draft` にとどめ、公開しない。
 - 同一 tick の再観測でも `observedAt` を更新しない（idempotent）。差分が 0 なら「変化なし」として topic 0 件で終端。
