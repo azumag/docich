@@ -1,14 +1,19 @@
 """docich#6006: a source row that a full scroll never lists is not retried."""
+from docich import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku.flows import map as M
+from docich.hanjuku.strategy import replan
 from docich.hanjuku_screen import Screen
+
+STEP = 'A:12345678:M26a4bb'
+LOCAL_STEP = 'M26a4bb'
 
 
 def _mem(scrolls):
     return {
         'tick': 100,
-        'castle_jump': {'step': 'A:x', 'source': 'いちじょうだに', 'mode': 'source',
+        'castle_jump': {'step': STEP, 'source': 'ボス', 'mode': 'source',
                         'scrolls': scrolls},
-        'plan': {'active': 'A:x', 'orders': {}},
+        'plan': {'active': STEP, 'orders': {}},
         '_records': [],
     }
 
@@ -17,11 +22,27 @@ def test_an_unlisted_source_abandons_the_order():
     mem = _mem(M.CASTLE_JUMP_SCROLL_LIMIT)
     screen = Screen([], None, '', kind='map')
     assert M._end_castle_jump(screen, mem, 'castle_missing') == []
-    assert mem['plan']['orders']['A:x'] == 'failed'
+    assert mem['plan']['orders'][STEP] == 'failed'
     assert mem['plan']['active'] is None
-    assert mem['castle_jump_skip']['step'] == 'A:x'
+    assert mem['castle_jump_skip']['step'] == STEP
     decisions = [r['decision'] for r in mem['_records']]
     assert 'castle_jump_unlisted' in decisions
+
+
+def test_an_unlisted_source_failure_enters_the_retry_suppression_window():
+    """docich#7021: direct retirement must not be re-armed on the next rebuild."""
+    mem = _mem(M.CASTLE_JUMP_SCROLL_LIMIT)
+    screen = Screen([], None, '', kind='map')
+    assert M._end_castle_jump(screen, mem, 'castle_missing') == []
+    assert mem['failed_local_step'] == {LOCAL_STEP: 100}
+
+    rid = '12345678abcdef'
+    assert chart_adjust.execution_step(rid, LOCAL_STEP) == STEP
+    replan._release_stale_failures(
+        mem, [{'step': LOCAL_STEP, 'target': 'アファニア'}], rid)
+
+    assert mem['plan']['orders'][STEP] == 'failed'
+    assert 'plan_step_rearmed' not in [r['decision'] for r in mem['_records']]
 
 
 def test_a_short_scroll_keeps_the_order():
@@ -29,7 +50,7 @@ def test_a_short_scroll_keeps_the_order():
     screen = Screen([], None, '', kind='map')
     assert M._end_castle_jump(screen, mem, 'castle_missing') == []
     assert mem['plan']['orders'] == {}
-    assert mem['plan']['active'] == 'A:x'
+    assert mem['plan']['active'] == STEP
     assert 'castle_jump_unlisted' not in [r['decision'] for r in mem['_records']]
 
 

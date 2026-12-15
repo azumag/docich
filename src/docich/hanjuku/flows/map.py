@@ -43,7 +43,7 @@ from ..strategy.orders import (BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIM
                                _boss_companion_wait_expired, _broken_hero_order,
                                clear_sortie_launch_priority,
                                drop_retired_step_context, _finish_order,
-                               note_roster_probe_failed,
+                               note_failed_local_step, note_roster_probe_failed,
                                _garrison_move, _give_up_source, _launch_probe_matches_live_sortie,
                                _near_goal, _order, _order_for_step, _ready,
                                _recall_goal, _retire_unentered_sortie,
@@ -1786,6 +1786,7 @@ def _end_castle_jump(screen, mem, why):
                 # Before any interim pop: a roster_probe failure counts
                 # toward its same-month re-issue block.
                 note_roster_probe_failed(mem, step_key)
+                note_failed_local_step(mem, step_key)
                 _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
                 _plan_region(mem)['active'] = None
                 mem['castle_jump_skip'] = {'step': step_key,
@@ -1819,6 +1820,7 @@ def _end_castle_jump(screen, mem, why):
             # sortie ever started). Give the step up instead: the planner picks
             # another source on the next rebuild.
             note_roster_probe_failed(mem, step_key)
+            note_failed_local_step(mem, step_key)
             _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
             _plan_region(mem)['active'] = None
             fails.pop(step_key, None)
@@ -1840,6 +1842,7 @@ def _end_castle_jump(screen, mem, why):
             # Before the interim_order pop below, while the probe order
             # is still resolvable.
             note_roster_probe_failed(mem, step_key)
+            note_failed_local_step(mem, step_key)
             _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
             _plan_region(mem)['active'] = None
             fails.pop(step_key, None)
@@ -1913,6 +1916,7 @@ def _castle_jump_y_fallback(screen, mem, jump, rows):
         # same stalled list is re-opened on every resume with no escape.
         # Before the interim_order pop below.
         note_roster_probe_failed(mem, step_key)
+        note_failed_local_step(mem, step_key)
         _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
         if (_plan_region(mem).get('active') == step_key):
             _plan_region(mem)['active'] = None

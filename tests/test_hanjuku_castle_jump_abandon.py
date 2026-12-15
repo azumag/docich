@@ -26,6 +26,7 @@ def test_an_interim_castle_jump_is_abandoned_after_the_bound():
     assert M._end_castle_jump(screen, mem, 'scroll_stalled') == []
     assert mem['plan']['active'] is None
     assert mem['plan']['orders']['I:x'] == 'failed'
+    assert mem['failed_local_step'] == {'x': 100}
     assert 'interim_order' not in mem['chart_adjust']
     assert mem['chart_adjust']['interim_steps'] == {}
     decisions = [r['decision'] for r in mem['_records']]
