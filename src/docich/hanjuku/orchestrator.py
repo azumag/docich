@@ -3002,10 +3002,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # input and froze the corner for 100+ observations.
         # #6991: that exemption is not safe while a measured boss entry is still
         # unresolved. There the same unchecked legacy confirm can land in the
-        # next egg/command box, so the plain-text hold owns pacing instead.
+        # next egg/command box, so the bounded text/unknown hold owns pacing
+        # even when an unrecognized hand cursor is visible.
+        boss_window_guard = _boss_window_blind_a_guard(mem)
         event_phase = (phase in EVENT_TEXT_ADVANCE_PHASES
-                       and not _boss_window_blind_a_guard(mem))
-        if (kind in {'unknown'} or plain_text) \
+                       and not boss_window_guard)
+        boss_window_text = boss_window_guard and kind == 'text'
+        if (kind in {'unknown'} or plain_text or boss_window_text) \
                 and not event_phase \
                 and (mem.get('chapter') or mem.get('resume_chapter_pending')) \
                 and (phase not in {'transition', 'title', 'title_or_intro'} or mem.get('battle')):
