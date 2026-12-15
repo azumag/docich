@@ -1067,3 +1067,87 @@ def test_one_stall_starts_the_filer_once_without_a_callback(tmp_path, monkeypatc
     for step in range(20):
         _observe(runtime, mem, now=1000.0 + step * 120)
     assert len(spawned) == 1
+
+
+def test_a_measured_boss_entry_defers_the_incident_inside_its_bounded_window(tmp_path):
+    # docich#7013 / g1639 ch12: カシュー's boss wave arrived at 10:53 and the
+    # fight was still inside the measured boss-entry sequence when the 30-minute
+    # boundary fired at 10:56. The march had ended, but the same forward work
+    # was still resolving; the outcome belongs to the battle/boss-entry audits.
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['world'] = {'boss_entry_last': {'カシュー': {
+        'general': 'カシュー', 'castle': 'ボス', 'side': 'attack',
+        'entry_evidence': 'measured_boss_entry', 'step': 'A:live:M1', 'tick': 990,
+    }}}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+    mem['tick'] = 100000
+    mem['world']['boss_entry_last']['カシュー']['tick'] = 0
+    assert _sample(tmp_path, mem, now=1000.0 + 16 * 120) is not None
+    incidents = audit.load_incidents(tmp_path)
+    assert len(incidents) == 1
+    assert incidents[0]['signature'] == 'progress_stalled_30m:ch12'
+
+
+def test_an_unmeasured_or_nonboss_entry_does_not_defer_progress(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['world'] = {'boss_entry_last': {'カシュー': {
+        'general': 'カシュー', 'castle': 'ボス', 'side': 'attack',
+        'entry_evidence': 'message_unverified', 'step': 'A:live:M1', 'tick': 990,
+    }}}
+    fires = [step for step in range(20)
+             if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None]
+    assert fires == [15]
+
+
+
+def test_a_nonboss_entry_does_not_defer_progress(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['world'] = {'boss_entry_last': {'カシュー': {
+        'general': 'カシュー', 'castle': 'アルマムーン', 'side': 'attack',
+        'entry_evidence': 'measured_boss_entry', 'step': 'A:live:M1', 'tick': 990,
+    }}}
+    fires = [step for step in range(20)
+             if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None]
+    assert fires == [15]
+
+
+def test_a_measured_boss_hp_drop_resets_the_timer(tmp_path):
+    # Summon-only boss rounds can damage the boss without producing the normal
+    # two-general battle record or attack_win. A measured HP decrease is the
+    # forward evidence itself; the first readable value is only a baseline.
+    mem = _mem(chapter=12)
+    mem['tick'] = 100
+    mem['boss_hp_seen'] = {'monster': 'クーモン', 'hp': 1000, 'general': 'カシュー', 'tick': 100}
+    _sample(tmp_path, mem, now=1000.0)
+    assert 'last_progress' not in _state(tmp_path)
+    for step in range(1, 14):
+        _sample(tmp_path, mem, now=1000.0 + step * 120)
+    mem['tick'] = 200
+    mem['boss_hp_seen'] = {'monster': 'クーモン', 'hp': 940, 'general': 'カシュー', 'tick': 200}
+    assert _sample(tmp_path, mem, now=1000.0 + 14 * 120) is None
+    state = _state(tmp_path)
+    assert state['last_progress']['kind'] == 'boss_hp'
+    assert state['chapters']['12']['boss_hp_min']['クーモン'] == 940
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_boss_hp_increase_or_repeat_does_not_reset_the_timer(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 100
+    mem['boss_hp_seen'] = {'monster': 'クーモン', 'hp': 940, 'general': 'カシュー', 'tick': 100}
+    fires = []
+    for step in range(20):
+        if step == 5:
+            mem['boss_hp_seen'] = {'monster': 'クーモン', 'hp': 1000, 'general': 'カシュー', 'tick': 101}
+        if step == 8:
+            mem['boss_hp_seen'] = {'monster': 'クーモン', 'hp': 940, 'general': 'カシュー', 'tick': 102}
+        if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None:
+            fires.append(step)
+    assert fires == [15]

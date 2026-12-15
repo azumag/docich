@@ -9133,6 +9133,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2011-chikujou-scan-carry",
             "hanjuku-chart-v2012-stale-camp-pre-recall",
             "hanjuku-chart-v2013-boss-source-castle-jump",
+            "hanjuku-chart-v2014-progress-boss-entry",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

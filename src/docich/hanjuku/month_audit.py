@@ -5732,6 +5732,11 @@ PROGRESS_STALL_ORDER_LIMIT = 96
 # starts once per no-progress window rather than restarting with each transfer.
 PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS = 800
 PROGRESS_MOVE_PREP_GRACE_TICKS = PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS
+# The boss entry is the next bounded stage of the same forward work as the
+# march: the wave is inside the boss fight and only its outcome can move the
+# chapter. Keep the same preparation-length bound after arrival; a seed/panel
+# that never resolves remains visible to the battle and boss-entry audits.
+PROGRESS_BOSS_ENTRY_GRACE_TICKS = PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS
 PROGRESS_STALL_RECEIPT = 'hanjuku_resume.json'
 # Same shape as naming.RUNTIME_ID_PATTERN; the audit validates it itself so a
 # receipt cannot name a directory outside the runtimes root.
@@ -5932,6 +5937,26 @@ def _progress_advance(state, mem, chapter):
             orders.append(step)
             if not first_seen:
                 kind = kind or 'chart_step'
+    boss_seen = mem.get('boss_hp_seen') if isinstance(mem.get('boss_hp_seen'), dict) else {}
+    monster = boss_seen.get('monster')
+    boss_hp = boss_seen.get('hp')
+    if isinstance(monster, str) and monster and type(boss_hp) is int and boss_hp > 0:
+        # Boss HP is direct forward evidence in the endgame: a wave can hurt
+        # the boss through a summon-only fight whose seed never becomes the
+        # ordinary two-general battle record, so no attack_win/castle row may
+        # exist.  Track each monster separately; the first readable value is a
+        # baseline and only a measured decrease counts.
+        minima = row.get('boss_hp_min')
+        if not isinstance(minima, dict):
+            minima = {}
+            row['boss_hp_min'] = minima
+        known_hp = minima.get(monster)
+        if type(known_hp) is not int or known_hp <= 0:
+            if len(minima) < 16:
+                minima[monster] = boss_hp
+        elif boss_hp < known_hp:
+            minima[monster] = boss_hp
+            kind = kind or 'boss_hp'
     stats = mem.get('stats') if isinstance(mem.get('stats'), dict) else {}
     attack_wins = stats.get('attack_wins')
     attack_wins = attack_wins if type(attack_wins) is int and attack_wins >= 0 else 0
@@ -5963,6 +5988,10 @@ def _progress_live_attack_sortie(mem, state=None, move_grace=False):
     is therefore evidence only while it is fresh; once the bounded preparation
     window expires, the normal stall incident is allowed to fire.
 
+    A measured boss entry is the same chain after the march: the fight can
+    still produce boss-HP, attack-win, or chapter-end evidence, and its own
+    bounded audits watch failures.  Defer only inside a fresh entry window.
+
     A transfer into an owned castle is still not progress by itself. Chapter
     charts can nevertheless front-load several bounded transfers that stage
     generals for the next attack rows (docich#6850: seven アルマムーン→タタール
@@ -5979,13 +6008,16 @@ def _progress_live_attack_sortie(mem, state=None, move_grace=False):
     launched = (world.get('launched_orders')
                 if isinstance(world.get('launched_orders'), dict) else {})
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
-    if not sorties and not launched and not plan:
+    boss_entries = (world.get('boss_entry_last')
+                    if isinstance(world.get('boss_entry_last'), dict) else {})
+    if not sorties and not launched and not plan and not boss_entries:
         return None
     try:
         from .os_layer.world import _owned, march_arrival_limit
     except Exception:  # noqa: BLE001 - progress reporting must not stop the audit
         return None
     now = int(mem.get('tick') or 0)
+    chapter = mem.get('chapter')
     try:
         owned = _owned(mem)
     except Exception:  # noqa: BLE001 - unknown ownership must not suppress
@@ -6116,9 +6148,39 @@ def _progress_live_attack_sortie(mem, state=None, move_grace=False):
             move_candidate = bounded(step, probe, start_tick, purpose,
                                      evidence, PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS)
 
+    chart = _progress_chart()
+    newest_entry = None
+    if chart is not None:
+        for entry in boss_entries.values():
+            if not isinstance(entry, dict):
+                continue
+            castle = entry.get('castle')
+            if (entry.get('side') != 'attack'
+                    or entry.get('entry_evidence') != 'measured_boss_entry'
+                    or not isinstance(castle, str) or not castle):
+                continue
+            try:
+                boss_target = chart.is_boss_castle(castle)
+            except Exception:  # noqa: BLE001 - progress reporting must not stop the audit
+                boss_target = False
+            if not boss_target:
+                continue
+            tick = entry.get('tick')
+            if type(tick) is not int:
+                continue
+            age = now - tick
+            if age < 0 or age >= PROGRESS_BOSS_ENTRY_GRACE_TICKS:
+                continue
+            if newest_entry is None or tick > newest_entry[0]:
+                newest_entry = (tick, age, entry)
+    if newest_entry is not None:
+        tick, age, entry = newest_entry
+        return {'step': entry.get('step'), 'age_ticks': age,
+                'limit_ticks': PROGRESS_BOSS_ENTRY_GRACE_TICKS,
+                'purpose': 'attack', 'evidence': 'boss_entry'}
+
     if not move_grace or not isinstance(state, dict):
         return None
-    chapter = mem.get('chapter')
     grace = state.get('move_prep_grace')
     grace = grace if isinstance(grace, dict) else None
     if move_candidate is not None:
@@ -6367,7 +6429,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     last = last_progress if isinstance(last_progress, dict) else {}
     last_kind = (last.get('kind')
                  if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step', 'attack_win',
-                                         'boss_defeated', 'chapter_end_save', 'chapter_transition'}
+                                         'boss_hp', 'boss_defeated', 'chapter_end_save', 'chapter_transition'}
                  else None)
     last_at = last.get('at') if type(last.get('at')) in (int, float) else None
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
