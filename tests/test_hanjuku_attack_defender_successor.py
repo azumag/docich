@@ -233,3 +233,68 @@ def test_continuous_attack_resource_check_excludes_non_castle_and_proven_empty_c
     empty = dict(base, start_ally_hp=90, planned_cards=[], own_egg_zero_observed=True)
     assert policy._worn_resource_possible(empty) is False
     assert policy._survival_needed(empty) is False
+
+
+def _run_attack_successor(mem):
+    for screen in screens() * 2:
+        policy.battle_step(screen, mem)
+        mem['tick'] += 1
+    assert decisions(mem, 'attack_defender_successor')
+
+
+def test_world_map_own_flag_after_successor_is_correlated_as_capture_evidence():
+    mem = memory()
+    mem['world_map_flags'] = {CASTLE: 'enemy'}
+    _run_attack_successor(mem)
+    watch = dict(mem['attack_successor_capture_watch'])
+    assert (watch['castle'], watch['ally'], watch['enemy'], watch['previous_enemy']) == (
+        CASTLE, 'ココット', 'バーミセリ', 'リースリング')
+
+    mem['tick'] += 4
+    policy._apply_world_flags(mem, {CASTLE: 'own'})
+    assert not decisions(mem, 'attack_successor_capture_evidence')
+    assert CASTLE not in mem['captured']   # the first contradicting flag stays pending
+    mem['tick'] += 1
+    policy._apply_world_flags(mem, {CASTLE: 'own'})
+
+    [evidence] = decisions(mem, 'attack_successor_capture_evidence')
+    assert (evidence['castle'], evidence['ally'], evidence['enemy'], evidence['previous_enemy']) == (
+        CASTLE, 'ココット', 'バーミセリ', 'リースリング')
+    assert evidence['observed_metric'] == {
+        'elapsed_ticks': mem['tick'] - watch['tick'],
+        'capture_source': 'world_map',
+        'successor_tick': watch['tick'],
+        'capture_reading': 'own'}
+    assert 'attack_successor_capture_watch' not in mem
+    assert CASTLE in mem['captured']
+    assert decisions(mem, 'castle_owned_observed')
+
+
+def test_a_normally_booked_successor_capture_clears_the_watch():
+    mem = memory()
+    _run_attack_successor(mem)
+    mem['battle'].update(enemy_hp=0, ally_hp=24)
+    for _ in range(2):
+        policy.battle_end(mem, 'map')
+    assert CASTLE in mem['captured']
+    assert 'attack_successor_capture_watch' not in mem
+    assert not decisions(mem, 'attack_successor_capture_evidence')
+
+
+def test_expired_or_foreign_capture_watch_is_not_correlated():
+    mem = memory()
+    mem['world_map_flags'] = {CASTLE: 'enemy'}
+    _run_attack_successor(mem)
+    mem['tick'] = mem['attack_successor_capture_watch']['tick'] + 241
+    for _ in range(2):
+        policy._apply_world_flags(mem, {CASTLE: 'own'})
+    assert not decisions(mem, 'attack_successor_capture_evidence')
+    assert 'attack_successor_capture_watch' not in mem
+    assert CASTLE in mem['captured']
+
+    mem = memory()
+    _run_attack_successor(mem)
+    watch = dict(mem['attack_successor_capture_watch'])
+    policy._apply_world_flags(mem, {'ゴーメン': 'own'})
+    assert not decisions(mem, 'attack_successor_capture_evidence')
+    assert mem['attack_successor_capture_watch'] == watch
