@@ -375,6 +375,51 @@ def test_hanjuku_profile_omits_the_start_row_when_the_same_battle_has_a_result(t
     assert "直前の戦闘開始: 味方「どうし」対敵「四季王」。" not in profile["game_state"]
 
 
+def test_hanjuku_profile_reads_recent_events_from_the_rotated_decisions_log(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    current = _write_hanjuku_decisions(tmp_path, identity, [])
+    previous = current.with_name("hanjuku_decisions.previous.jsonl")
+    with previous.open("w", encoding="utf-8") as stream:
+        for row in (
+            _hanjuku_decision(identity, "battle_result", at - 8,
+                              ally="どうし", enemy="四季王", outcome="loss"),
+            _hanjuku_decision(identity, "castle_lost_observed", at - 4, castle="ベルン"),
+        ):
+            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+
+    assert "直前の戦闘: 味方「どうし」が敵「四季王」に敗北。" in profile["game_state"]
+    assert "直前にベルン城を喪失。" in profile["game_state"]
+
+
+def test_hanjuku_profile_ignores_only_an_unterminated_trailing_decision_row(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    current = _write_hanjuku_decisions(tmp_path, identity, [
+        _hanjuku_decision(identity, "battle_result", at - 8,
+                          ally="どうし", enemy="四季王", outcome="loss"),
+    ])
+    with current.open("a", encoding="utf-8") as stream:
+        row = _hanjuku_decision(identity, "castle_lost_observed", at - 4, castle="ベルン")
+        stream.write(json.dumps(row, ensure_ascii=False))
+
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+
+    assert "直前の戦闘: 味方「どうし」が敵「四季王」に敗北。" in profile["game_state"]
+    assert "直前にベルン城を喪失。" not in profile["game_state"]
+
+
+def test_hanjuku_profile_fails_closed_for_a_symlinked_rotated_decisions_log(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    current = _write_hanjuku_decisions(tmp_path, identity, [])
+    previous = current.with_name("hanjuku_decisions.previous.jsonl")
+    target = tmp_path / "rotated-target.jsonl"
+    target.write_text("", encoding="utf-8")
+    previous.symlink_to(target)
+
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
 def test_hanjuku_profile_fails_closed_for_a_broken_or_symlinked_decisions_log(tmp_path):
     identity, at = _write_hanjuku_runtime(tmp_path)
     path = _write_hanjuku_decisions(tmp_path, identity, [])

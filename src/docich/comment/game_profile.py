@@ -656,6 +656,8 @@ def _read_hanjuku_decision_rows(path: Path):
         return None
     if offset:
         tail = tail.partition(b"\n")[2]
+    if tail and not tail.endswith(b"\n"):
+        tail = tail.rsplit(b"\n", 1)[0]
     rows = []
     for raw in tail.splitlines():
         try:
@@ -690,9 +692,12 @@ def _hanjuku_decision_event_sentence(row: dict) -> str:
 
 
 def _hanjuku_recent_event_facts(runtime_dir: Path, active: dict, now_sec: float):
-    rows = _read_hanjuku_decision_rows(runtime_dir / "hanjuku_decisions.jsonl")
-    if rows is None:
-        return None
+    rows = []
+    for name in ("hanjuku_decisions.previous.jsonl", "hanjuku_decisions.jsonl"):
+        part = _read_hanjuku_decision_rows(runtime_dir / name)
+        if part is None:
+            return None
+        rows.extend(part)
     kinds = {"battle_result", "battle_start", "defense_observed",
              "castle_lost_observed", "castle_owned_observed", "battle_egg_dropped"}
     candidates = []
