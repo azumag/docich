@@ -923,10 +923,16 @@ def _recruit_wage_headroom(mem):
 def _recruit_target(mem):
     from ..os_layer.roster import roles
     chapter = mem.get('chapter')
-    expected = set(chart.CASTLE_NAMES.get(chapter, ())) - {chart.boss_castle(chapter)}
+    boss = chart.boss_castle(chapter)
+    expected = set(chart.CASTLE_NAMES.get(chapter, ())) - {boss}
     owned = _owned(mem)
     # Unknown ownership/chapters are not zero castles; aliases count once.
-    owned = {STATUS_NAMES.get(c, c) for c in owned}
+    # The boss castle is not a garrison to staff: drop it on both sides.
+    # g1639 2026-12-15 第12話: a won attack at ボス (boss still alive) put
+    # ボス into captured, so owned <= expected failed, the target became
+    # None and every month logged recruit_roster_unknown while the roster
+    # fell from 32 to 10 with 9929G in hand.
+    owned = {STATUS_NAMES.get(c, c) for c in owned if c != boss}
     expected = {STATUS_NAMES.get(c, c) for c in expected}
     if not owned or not owned <= expected or type(chapter) is not int:
         return None
