@@ -1457,7 +1457,8 @@ def cmd_hanjuku_announce_clear(g: GlobalConfig, *, runtime: str | None = None,
         raise CliError("active runtime が見つかりません。--runtime で指定してください")
     runtime_dir = Path(g.state_dir) / "runtimes" / runtime_id
     run = read_record(runtime_dir / RUN_FILE, limit=256 * 1024)
-    if not run or run.get("game") != "hanjuku-hero" or run.get("runtime_id") != runtime_id:
+    game = "hanjuku-hero"  # family: original-only (the speedrun corner keeps its own runtimes)
+    if not run or run.get("game") != game or run.get("runtime_id") != runtime_id:
         raise CliError(f"半熟英雄の run 状態がありません: {runtime_dir / RUN_FILE}")
     text = clear_reflection_body(runtime_dir, run)
     if not isinstance(text, str) or not text.strip() or len(text) > TERMINAL_MAX_TEXT:
@@ -1472,7 +1473,7 @@ def cmd_hanjuku_announce_clear(g: GlobalConfig, *, runtime: str | None = None,
     delivery_key = "hanjuku-terminal:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     from .config import load_game
     from .trading.soren_output import enqueue_hanjuku_terminal
-    speaker = settings(load_game(g, "hanjuku-hero"))["speaker"]
+    speaker = settings(load_game(g, game))["speaker"]
     result = enqueue_hanjuku_terminal(g, text, speaker=speaker, delivery_key=delivery_key)
     events = runtime_dir / "hanjuku_events.jsonl"
     with events.open("a", encoding="utf-8") as stream:
