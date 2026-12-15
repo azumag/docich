@@ -114,9 +114,12 @@ def attack_summon_memory(uses):
     return mem
 
 
-def test_attack_side_summon_with_observed_zero_own_egg_allows_last_resort():
+def test_attack_side_summon_never_takes_the_last_resort_even_with_zero_own_egg():
+    # Owner 2026-12-15: 攻撃側ではおくのてを選べない（ゲーム仕様）。自分の卵が
+    # 0 でも、攻撃側で最後の手段のおくのてを選ばない。
     mem = attack_summon_memory(0)
-    assert p.battle_menu_step(parse(summon_frame()), mem) == [p.pad('a')]
+    assert p.battle_menu_step(parse(summon_frame()), mem) == [p.pad('b')]
+    assert not mem['battle'].get('okunote_last_resort_recorded')
 
 
 @pytest.mark.parametrize('case', ['usable_egg', 'unobserved_egg', 'boss_enemy'])
