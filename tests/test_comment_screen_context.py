@@ -223,6 +223,18 @@ def test_non_required_never_captures(need,status,confidence):
     assert out.result.ok
 
 
+def test_not_requested_note_avoids_an_unattached_image_apology():
+    d=RecordingDispatcher(); make=Mock()
+    result=generate_screen_reply(request(),[row(need='not_required')],env=ENV,
+                                dispatcher=d,provider_factory=make)
+    assert result.screen_status=='not_requested'
+    prompt=d.requests[0].prompt
+    assert '画像は添付されていません' in prompt
+    assert 'テキストのゲーム状態・UIメモとコメント本文から自然に返答し' in prompt
+    assert '画像未添付であること自体をわざわざ弁解しないでください' in prompt
+    assert '画面を確認できていません' not in prompt
+
+
 def test_required_batch_shares_one_frame_and_only_capable_chain(image):
     dispatch=RecordingDispatcher(); p=factory(image)
     rows=[row(),row(index=2),row(index=3,need='not_required')]
@@ -232,6 +244,8 @@ def test_required_batch_shares_one_frame_and_only_capable_chain(image):
     assert sent.agents==(VISION,) and sent.images==(image,) and sent.image_guard()
     assert 'コメント番号=1,2' in sent.prompt
     assert 'original prompt' in sent.prompt
+    assert '静止画1枚に残らない情報です' in sent.prompt
+    assert '静止画1枚では確認できません' not in sent.prompt
     assert result.result.images_sent==1 and result.required_count==2
     assert 'base64' not in json.dumps(result.metrics()) and 'original prompt' not in repr(result)
 
@@ -241,7 +255,9 @@ def test_no_capable_model_is_text_only_without_capture():
     result=generate_screen_reply(request(),[row()],env={'COMMENT_SCREEN_CONTEXT_ENABLED':'1'},
                                 dispatcher=d,provider_factory=make)
     assert result.screen_status=='no_image_model'
-    assert '確認できていません' in d.requests[0].prompt
+    assert '添付画像なし' in d.requests[0].prompt
+    assert 'システム事情の弁解は口にしないこと' in d.requests[0].prompt
+    assert '【画面参照状態】今回は画面を確認できていません' not in d.requests[0].prompt
     assert d.requests[0].agents==request().agents
     make.assert_not_called()
 
@@ -260,7 +276,9 @@ def test_failed_or_silently_dropped_image_gets_truthful_text_fallback(image,imag
     result=generate_screen_reply(request(),[row()],env=ENV,dispatcher=d,provider_factory=lambda:p)
     assert len(d.requests)==2 and d.requests[0].images and not d.requests[1].images
     assert '【画面資料】' not in d.requests[1].prompt
-    assert '確認できていません' in d.requests[1].prompt
+    assert '添付画像なし' in d.requests[1].prompt
+    assert 'システム事情の弁解は口にしないこと' in d.requests[1].prompt
+    assert '【画面参照状態】今回は画面を確認できていません' not in d.requests[1].prompt
     assert result.result.output=='text reply' and result.result.images_sent==0
     assert d.budgets[1]<=d.budgets[0]
 

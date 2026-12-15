@@ -368,7 +368,7 @@ def test_original_hanjuku_profile_contract_is_stable(tmp_path):
     assert profile["game_state"] == (
         "現在のメイン画面: hanjuku-hero — 半熟英雄(SFCエミュレータ)。"
         "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
-        "現在の戦闘・勝敗・操作の情報はこのメモにはありません。推測して補わないでください。")
+        "現在の戦闘・勝敗・操作について、メモにない細部は推測で補わず、確認できる事実の範囲で自然に答えてください。")
     assert profile["ui_memo"] == ""
     assert profile["game_rules"] == (
         "【Current Game Rules (半熟英雄)】\n"
@@ -377,15 +377,17 @@ def test_original_hanjuku_profile_contract_is_stable(tmp_path):
         "each chapter's boss. In battle, generals use normal attacks, eggs to summon egg monsters, "
         "and trump cards. During the monthly phase, spend funds on internal affairs such as "
         "reinforcements, purchases, and castle construction. Never explain it with the Soviet game's "
-        "rules (countries, merging, score). Do not guess current screen details, unconfirmed wins "
-        "or losses, or detailed mechanics missing from this memo; say you do not have that information.")
+        "rules (countries, merging, score). Do not invent current screen details, unconfirmed wins "
+        "or losses, or detailed mechanics missing from this memo; answer naturally within confirmed "
+        "facts, and do not volunteer system-style uncertainty disclaimers when exact details were "
+        "not requested.")
     assert profile["game_rules_ja"] == (
         "\t【現在のゲームの基本ルール（半熟英雄）】\n"
         "\t- SFC版のリアルタイム＋月次コマンド制シミュレーションRPGで、全12話構成\n"
         "\t- 将軍を出撃させて敵城を制圧し、各話のボス撃破を目指す\n"
         "\t- 戦闘では通常攻撃のほか、たまご（エッグ）によるエッグモンスター召喚や切り札を使って戦う\n"
         "\t- 毎月の月次フェーズでは資金を使った補充・購入・築城などの内政を行う\n"
-        "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測せず、分からないと伝えること")
+        "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測で作らず、確認できる事実の範囲で自然に答えること。聞かれていないのに「確認できていません」と前置きしないこと")
     assert profile["ops_lines"] == [
         *game_profile.HANJUKU_HOW_IT_WORKS, game_profile.HANJUKU_LLM_ON]
 
@@ -420,7 +422,7 @@ def test_speedrun_rules_match_the_design_and_have_no_metacharacters():
     for needle in ("12話", "章末セーブ確認", "めでたし", "PB", "区間ベスト", "Sum of Best",
                    "黄=区間ベスト更新", "青=区間ベストではないがPB時の区間より速い",
                    "赤=PB時の区間より遅い", "ゲームオーバー", "画面停滞", "最初から走り直す",
-                   "約1秒", "ソ連ゲーム", "推測で答えず"):
+                   "約1秒", "ソ連ゲーム", "推測で作らず", "確認できる事実の範囲で自然に答える"):
         assert needle in ja, needle
     for text in (en, ja):
         assert len(text) <= 1500

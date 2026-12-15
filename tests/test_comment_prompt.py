@@ -45,6 +45,22 @@ def test_chitchat_template_uses_ui_memo_for_targetless_surprise_reactions():
     assert "do not force a game topic" in text
 
 
+def test_mechanical_uncertainty_disclaimers_are_explicitly_suppressed():
+    template = prompt.asset("comment_template.md")
+    assert "「確認できていません」「確認できません」「手元のメモにはありません」「未確認です」" in template
+    assert "感想・リアクション・ツッコミ・雑談" in template
+    assert template.count("外部の事実確認が必要なら") == 1
+    assert "推測を事実として述べないこと" in template
+    contract = prompt.asset("comment_reply_contract.md")
+    assert "システム・監査報告調の留保フレーズを反射的に使わない" in contract
+    assert "知らない事実や数値を作らないこと" in contract
+    assert "分かる範囲を先に答え" in contract
+    for name in ("comment_response_game.md", "comment_response_chitchat.md"):
+        text = prompt.asset(name)
+        assert "audit-report-style Japanese disclaimers" in text
+        assert "Never invent unsupported numbers, wins/losses, or screen details" in text
+
+
 def test_announcement_template_is_wired_and_renders(tmp_path):
     assert prompt.category_template("announcement") == "comment_response_announcement.md"
     ctx = dict(GOLDEN["contexts"]["main"])
