@@ -56,7 +56,9 @@ from docich.new_corner_runtime import (  # noqa: E402
     list_theme_candidates,
     select_theme,
 )
+from docich.new_corner_narration import frame_narration_text  # noqa: E402
 from docich.new_corner_view import (  # noqa: E402
+    ACTIVE_FRAME_FILENAME,
     NewCornerViewError,
     handler_for,
     load_payload,
@@ -111,7 +113,7 @@ def test_production_catalog_registers_geography_world_flag_gated():
     assert (row.adapter, row.game) == ("newcorner", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
+    assert row.duration_minutes == 6 and row.audio_enabled is True
     assert row.fetch_on_start is False and row.target_matches is None
 
 
@@ -1021,6 +1023,40 @@ def test_view_serves_the_offline_basemap_and_map_markup(served):
     assert "unpkg.com" not in html and "cdn.jsdelivr" not in html
 
 
+def test_view_api_exposes_a_valid_manager_active_frame(tmp_path):
+    path = tmp_path / "record.json"
+    path.write_bytes(_stored_body())
+    payload = load_payload(path)
+    active_file = tmp_path / ACTIVE_FRAME_FILENAME
+    active_file.write_text(json.dumps({
+        "schema_version": 1,
+        "active_frame_index": 1,
+        "speaking": True,
+        "updated_at": 123.0,
+    }), encoding="utf-8")
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        handler_for(payload, "g4-view", generation=4, lease_id=str(uuid.uuid4()),
+                    active_frame_file=active_file),
+    )
+    worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+    worker.start()
+    try:
+        status, body = _get(server.server_port, "/api/new-corner")
+        data = json.loads(body)
+        assert status == 200
+        assert data["activeFrame"] == {"index": 1, "speaking": True, "updatedAt": 123.0}
+
+        active_file.write_text(json.dumps({"active_frame_index": len(payload["frames"])}), encoding="utf-8")
+        status, body = _get(server.server_port, "/api/new-corner")
+        data = json.loads(body)
+        assert status == 200 and "activeFrame" not in data
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+
 def test_view_rejects_unknown_paths_and_non_loopback_hosts(served):
     _, port, _ = served
     assert _get(port, "/api/other")[0] == 404
@@ -1160,6 +1196,9 @@ class FakeRuntimeAdapter:
 
     def materialize_runtime(self, deadline, cancel):
         self.live = True
+        if self.spec.game == VIEW_NAME:
+            self.spec.runtime_dir.mkdir(parents=True, exist_ok=True)
+            (self.spec.runtime_dir / "new_corner_record.json").write_bytes(_stored_body())
 
     def readiness(self, deadline, cancel):
         pass
@@ -1254,7 +1293,10 @@ def test_new_corner_runs_a_bounded_slot_then_restores_the_previous_game(tmp_path
     assert state["previous_runtime_identity"]["game"] == "robots"
     assert state["new_corner_runtime_identity"]["game"] == VIEW_NAME
     assert state["ends_at"] - state["started_at"] == 60
+    assert "narration" not in state
     assert state["restored_runtime_identity"]["game"] == "robots"
+    runtime_dir = Path(g.state_dir) / "runtimes" / state["new_corner_runtime_identity"]["runtime_id"]
+    assert not (runtime_dir / ACTIVE_FRAME_FILENAME).exists()
     canonical, _ = store.canonical.load()
     assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
 
@@ -1283,6 +1325,76 @@ def test_new_corner_manual_stop_restores_before_the_duration_bound(tmp_path, mon
     canonical, _ = store.canonical.load()
     assert canonical["active"]["game"] == "robots"
     assert not (Path(g.state_dir) / STOP_REQUEST_DIR / "new_corner.json").exists()
+
+
+def test_new_corner_audio_progresses_every_frame_and_restores_early(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    g, now, _factory, store, switch = _setup(tmp_path, duration=6)
+    spoken = []
+
+    def fake_speech(_g, text, **kwargs):
+        spoken.append(text)
+        return "sent"
+
+    import docich.new_corner_narration as narration
+    monkeypatch.setattr(narration, "speech", fake_speech)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _newcorner_adapter(
+        g, _corner(duration=6, audio_enabled=True), switch, now, sleep,
+    )
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status"] == "completed" and state["end_reason"] == "audio-completed"
+    assert state["narration"]["enqueued"] == len(spoken)
+    assert state["narration_frame_count"] == len(spoken)
+    assert len(spoken) == 10  # start + geography-world's 8 sections + end
+    assert all("http://" not in text and "https://" not in text for text in spoken)
+    assert all("mapFocus" not in text and "fact" not in text and "analysis" not in text for text in spoken)
+    assert all(len(text) <= 180 for text in spoken)
+    assert len(set(spoken)) == len(spoken)
+
+    runtime_dir = Path(g.state_dir) / "runtimes" / state["new_corner_runtime_identity"]["runtime_id"]
+    active = json.loads((runtime_dir / ACTIVE_FRAME_FILENAME).read_text(encoding="utf-8"))
+    assert active["active_frame_index"] == len(spoken) - 1
+    assert active["speaking"] is False
+    canonical, _ = store.canonical.load()
+    assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
+
+
+def test_new_corner_audio_stops_new_frames_at_the_duration_bound(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=1)
+    spoken = []
+
+    import docich.new_corner_narration as narration
+    monkeypatch.setattr(narration, "speech", lambda *_a, **_k: spoken.append("x") or "sent")
+    monkeypatch.setattr(narration, "estimated_speech_seconds", lambda _text: 30.0)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _newcorner_adapter(
+        g, _corner(duration=1, audio_enabled=True), switch, now, sleep,
+    )
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    assert state["end_reason"] == "duration"
+    assert state["narration_cutoff"] is True
+    assert 1 <= len(spoken) < state["narration_frame_count"]
+
+
+def test_frame_narration_text_removes_urls_and_bounds_length():
+    text = frame_narration_text({
+        "heading": "世界地図",
+        "text": ["海峡の構造を見ます https://example.invalid/detail", "fact analysis"],
+    })
+    assert "https://" not in text and "example.invalid" not in text
+    assert len(text) <= 180
 
 
 def test_shared_state_file_blocks_a_second_newcorner_owner(tmp_path, monkeypatch):
