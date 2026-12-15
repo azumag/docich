@@ -228,6 +228,62 @@ _META_OUTPUT = re.compile(
     re.I,
 )
 _JSON_KEY = re.compile(r"[\"'][A-Za-z_][A-Za-z0-9_]{0,40}[\"']\s*[:：]")
+_MEDIA_NAMES = (
+    "読売新聞", "朝日新聞", "毎日新聞", "日本経済新聞", "日経新聞", "日経", "産経新聞",
+    "東京新聞", "NHK", "日本テレビ", "テレビ朝日", "TBS", "フジテレビ", "テレビ東京", "日テレ", "テレ朝",
+    "共同通信", "共同通信社", "時事通信", "時事通信社", "ロイター", "ブルームバーグ", "AP通信",
+    "AFP通信", "AFP", "BBC", "CNN", "Yahoo!ニュース", "ヤフーニュース",
+)
+# 日経平均・日経225は指数名であり報道機関名ではないため、裸の「日経」だけ除外対象を絞る。
+_MEDIA_PATTERN = "|".join(
+    "日経(?!平均|株価|225|先物)" if name == "日経" else re.escape(name)
+    for name in sorted(_MEDIA_NAMES, key=len, reverse=True)
+)
+_MEDIA_ENTITY = re.compile(_MEDIA_PATTERN, re.I)
+_BRACKETED_MEDIA = re.compile(
+    rf"[【\[（(][^】\]）)]{{0,100}}(?:{_MEDIA_PATTERN})[^】\]）)]{{0,100}}[】\]）)]",
+    re.I,
+)
+_MEDIA_ATTRIBUTION = re.compile(
+    rf"(?:{_MEDIA_PATTERN})(?:の報道)?によると[、,]?\s*|"
+    rf"(?:{_MEDIA_PATTERN})(?:の報道)?が(?:[^。！？\n]{{0,32}})?報じ(?:ました|ている|た)[。、,]?",
+    re.I,
+)
+_SUFFIX_REPORT = re.compile(r"と\S{1,32}が報じ(?:ました|ている|た)([。！？]?)", re.I)
+_GENERIC_ATTRIBUTION = re.compile(
+    r"\S{1,32}によると[、,]?\s*|\S{1,32}が報じ(?:ました|ている|た)[。、,]?"
+)
+_BARE_DOMAIN = re.compile(
+    r"\b(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:com|net|org|jp|co\.jp|ne\.jp|or\.jp|go\.jp)\b",
+    re.I,
+)
+
+
+def sanitize_news_text(text: str) -> str:
+    """Remove source attribution, publisher names and URL/domain strings.
+
+    The corner presents cross-source synthesis, not a wire-service clipping. This
+    filter is intentionally conservative about facts: it removes attribution
+    machinery and publisher identifiers, then normalizes the punctuation left
+    behind instead of inventing replacement claims.
+    """
+    if not isinstance(text, str):
+        return ""
+    text = "".join(ch if ch in "\n\t" or ord(ch) >= 32 else " " for ch in text)
+    text = _MARKDOWN_LINK.sub(lambda match: match.group(1), text)
+    text = _URL.sub(" ", text)
+    text = _BARE_DOMAIN.sub(" ", text)
+    text = _BRACKETED_MEDIA.sub(" ", text)
+    text = _SUFFIX_REPORT.sub(lambda match: match.group(1), text)
+    text = _MEDIA_ATTRIBUTION.sub(" ", text)
+    text = _GENERIC_ATTRIBUTION.sub(" ", text)
+    text = _MEDIA_ENTITY.sub(" ", text)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"([。！？!?])\s+", r"\1", text)
+    text = re.sub(r"\s+([。、！？!?,.])", r"\1", text)
+    text = re.sub(r"([。、]){2,}", r"\1", text)
+    text = re.sub(r"と(?=\s*$)", "", text)
+    return text.strip(" 　\r\n\t")
 
 
 def sanitize_speech_text(text: str) -> str:
@@ -241,7 +297,7 @@ def sanitize_speech_text(text: str) -> str:
     """
     if not isinstance(text, str):
         return ""
-    text = "".join(ch if ch in "\n\t" or ord(ch) >= 32 else " " for ch in text)
+    text = sanitize_news_text(text)
     lines = []
     for line in text.splitlines():
         line = line.strip()
@@ -474,11 +530,32 @@ def validate_slides(slides: object) -> list[dict]:
                 or any(not _valid_slide_source(item) for item in sources)
                 or not isinstance(speech, str) or not speech or len(speech) > 800):
             raise JijiNewsBriefingError("invalid slide fields")
-        speech = _safe_slide_speech(speech, raw.get("title"), bullets)
-        if not speech or len(speech) > 800:
+        badge = sanitize_news_text(raw["badge"]) or "解説"
+        title = sanitize_news_text(raw["title"]) or "時事ニュース"
+        topic = sanitize_news_text(raw["topic"])
+        clean_bullets = []
+        for item in bullets:
+            clean = sanitize_news_text(item)
+            if clean:
+                clean_bullets.append(clean)
+        while len(clean_bullets) < 3:
+            clean_bullets.append("公開情報の確認できた範囲で整理します")
+        highlight = sanitize_news_text(raw["highlight"]) or "公開情報の確認できた範囲で整理します"
+        speech = _safe_slide_speech(speech, title, clean_bullets)
+        if (not speech or len(speech) > 800 or len(clean_bullets) > MAX_SLIDE_BULLETS
+                or any(len(item) > 90 for item in clean_bullets)):
             raise JijiNewsBriefingError("invalid slide speech")
         kinds.append(kind)
-        result.append(dict(raw, bullets=list(bullets), sources=list(sources), speech_text=speech))
+        result.append(dict(
+            raw,
+            badge=badge,
+            title=title,
+            topic=topic,
+            bullets=list(clean_bullets),
+            highlight=highlight,
+            sources=list(sources),
+            speech_text=speech,
+        ))
     if kinds[0] != "digest" or kinds[-1] != "closing" or "deep_dive" not in kinds:
         raise JijiNewsBriefingError("invalid slide structure")
     return result
@@ -513,11 +590,24 @@ def build_llm_prompt(records: Sequence[dict], *, material: Mapping | None = None
             "urls": record.get("urls", [])[:3], "source_mode": record.get("source_mode"),
         })
     material_text = ""
-    if isinstance(material, Mapping) and material.get("items"):
-        material_text = "\n追加裏取り抜粋: " + json.dumps(material.get("items"), ensure_ascii=False)[:1600]
+    if isinstance(material, Mapping) and material.get("topics"):
+        material_text = (
+            "\n複数ソース統合リサーチJSON: "
+            + json.dumps({
+                "topics": material.get("topics"),
+                "source_count": material.get("source_count", 0),
+                "domain_count": material.get("domain_count", 0),
+            }, ensure_ascii=False, separators=(",", ":"))
+        )
     return (
-        "あなたは報道番組の編集者です。以下の速報JSONだけを根拠に、時事ニュースコーナーの"
-        "5〜7枚のスライドをJSONで作ってください。憶測や出典にない固有名詞・数値を足さないこと。\n"
+        "あなたは報道番組の編集者です。以下の速報JSONと複数ソース統合リサーチを突き合わせ、"
+        "時事ニュースコーナーの5〜7枚のスライドをJSONで作ってください。憶測や出典にない固有名詞・数値を足さないこと。\n"
+        "単一記事の要約や言い換えは禁止し、複数ソースから確認できる事実関係、背景・構造"
+        "（なぜ今問題になっているか）、複数の立場・論点、今後の注目点を統合して自分の言葉で解説すること。\n"
+        "特定の報道機関名・新聞社名・テレビ局名・通信社名・ニュースサイト名・URL・ドメイン"
+        "（例: 読売新聞、朝日新聞、毎日新聞、日本経済新聞、日経、産経新聞、NHK、共同通信、時事通信、"
+        "Yahoo!ニュース等）や、『〜の報道によると』『〜が報じた』などの出典帰属表現は、"
+        "title / bullets / highlight / speech_text のいずれにも一切書かないこと。\n"
         "必須形式: {\"slides\":[{\"slide_index\":0,\"kind\":\"digest\",\"badge\":\"...\",\"title\":\"...\",\"topic\":\"...\",\"bullets\":[\"...\"],\"highlight\":\"...\",\"sources\":[\"...\"],\"speech_text\":\"...\"}]}\n"
         "先頭はdigest、最後はclosing、中間は1〜2トピックのdeep_dive。bulletsは各3〜4点の短文。"
         "speech_textはそのスライドを自然に読み上げる日本語。sourcesは入力URLだけを使う。\n"
@@ -558,24 +648,137 @@ def web_material_collector(queries: Sequence[str], *, env: Mapping[str, str],
     """
     from .web_material import collect_verified_web_material
 
-    return collect_verified_web_material(queries, env=env, timeout_sec=timeout_sec)
+    return collect_verified_web_material(queries, env=env, timeout_sec=timeout_sec, domain_diverse=True)
+
+
+def research_queries_for(record: Mapping) -> list[str]:
+    """Bounded fact/background/outlook query set for one deep-dive topic."""
+    headline = _short(str(record.get("headline") or ""), 56).strip()
+    if not headline:
+        return []
+    return [
+        f"{headline} 事実 経緯 公式発表 数値",
+        f"{headline} 背景 原因 構造 論点 関係者",
+        f"{headline} 影響 今後 スケジュール 見通し",
+    ]
+
+
+def _source_host(url: object) -> str:
+    if not isinstance(url, str):
+        return ""
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    labels = [label for label in host.split(".") if label]
+    if len(labels) >= 3 and ".".join(labels[-2:]) in {"co.jp", "ne.jp", "or.jp", "go.jp"}:
+        return ".".join(labels[-3:])
+    if len(labels) >= 2:
+        return ".".join(labels[-2:])
+    return host
+
+
+def _research_excerpt(value: object, limit: int = 420) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = sanitize_news_text(value)
+    parts = _sentences(text)
+    compact = "。".join(parts[:3]) if parts else text
+    return _short(compact, limit)
 
 
 def collect_topic_material(records: Sequence[dict], *, env: Mapping[str, str] | None = None,
                            collector: Callable | None = None):
-    """Optional web_material hook; failure is deliberately non-fatal."""
-    if collector is None:
-        return None
+    """Collect multi-query, domain-diverse verified material for deep dives.
+
+    The returned mapping is prompt-safe: evidence entries carry generic source
+    labels and sanitized excerpts, never URLs or publisher names. Counts are
+    retained separately so operations can tell multi-source synthesis from a
+    single-source or archive-only fallback.
+    """
     topics = sorted(records, key=_impact_score, reverse=True)[:MAX_DEEP_TOPICS]
-    queries = [record.get("headline", "") for record in topics if record.get("headline")]
-    if not queries:
-        return None
-    try:
-        bundle = collector(queries[:3], env=dict(os.environ if env is None else env), timeout_sec=12.0)
-        wire = bundle.wire() if hasattr(bundle, "wire") else bundle
-        return wire if isinstance(wire, Mapping) else None
-    except Exception:
-        return None
+    result = {
+        "status": "unavailable",
+        "topics": [],
+        "queries_used": [],
+        "source_count": 0,
+        "domain_count": 0,
+        "fallback_reason": "collector_disabled" if collector is None else "no_verified_sources",
+    }
+    if collector is None or not topics:
+        if not topics:
+            result["fallback_reason"] = "no_deep_dive_topic"
+        return result
+
+    active_env = dict(os.environ if env is None else env)
+    seen_urls = set()
+    all_domains = set()
+    collector_errors = 0
+    for topic_index, record in enumerate(topics):
+        headline = str(record.get("headline") or "")
+        queries = research_queries_for(record)
+        if not queries:
+            continue
+        topic_row = {
+            "topic_index": topic_index,
+            "topic": _short(headline, 80),
+            "queries": queries,
+            "items": [],
+            "source_count": 0,
+            "domain_count": 0,
+        }
+        for query in queries:
+            if query not in result["queries_used"]:
+                result["queries_used"].append(query)
+        try:
+            bundle = collector(queries, env=active_env, timeout_sec=12.0)
+            wire = bundle.wire() if hasattr(bundle, "wire") else bundle
+        except Exception:
+            wire = None
+            collector_errors += 1
+        items = wire.get("items") if isinstance(wire, Mapping) else None
+        used = wire.get("queries_used") if isinstance(wire, Mapping) else None
+        if isinstance(used, list):
+            for query in used:
+                if isinstance(query, str) and query not in result["queries_used"]:
+                    result["queries_used"].append(query)
+        domains = set()
+        if isinstance(items, list):
+            for item in items:
+                if len(topic_row["items"]) >= 5 or not isinstance(item, Mapping):
+                    continue
+                url = item.get("url")
+                host = _source_host(url)
+                if isinstance(url, str) and url in seen_urls:
+                    continue
+                if host and host in domains:
+                    continue
+                excerpt = _research_excerpt(item.get("excerpt"))
+                if not excerpt:
+                    continue
+                if isinstance(url, str):
+                    seen_urls.add(url)
+                if host:
+                    domains.add(host)
+                    all_domains.add(host)
+                topic_row["items"].append({
+                    "source": f"S{result['source_count'] + 1}",
+                    "excerpt": excerpt,
+                })
+                result["source_count"] += 1
+        topic_row["source_count"] = len(topic_row["items"])
+        topic_row["domain_count"] = len(domains)
+        result["topics"].append(topic_row)
+
+    result["domain_count"] = len(all_domains)
+    if result["source_count"]:
+        result["status"] = "ok" if result["source_count"] >= 3 else "partial"
+        result["fallback_reason"] = None
+    elif collector_errors:
+        result["fallback_reason"] = "collector_error"
+    return result
 
 
 def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path | None = None,
@@ -635,6 +838,35 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
     if slides is None:
         slides = build_fallback_slides(newest_first)
 
+    if isinstance(material, Mapping):
+        research_summary = {
+            "enabled": True,
+            "status": material.get("status", "unavailable"),
+            "source_count": int(material.get("source_count") or 0),
+            "domain_count": int(material.get("domain_count") or 0),
+            "query_count": len(material.get("queries_used") or []),
+            "fallback_reason": material.get("fallback_reason"),
+            "topics": [
+                {
+                    "topic_index": row.get("topic_index"),
+                    "query_count": len(row.get("queries") or []),
+                    "source_count": int(row.get("source_count") or 0),
+                    "domain_count": int(row.get("domain_count") or 0),
+                }
+                for row in (material.get("topics") or []) if isinstance(row, Mapping)
+            ],
+        }
+    else:
+        research_summary = {
+            "enabled": False,
+            "status": "disabled",
+            "source_count": 0,
+            "domain_count": 0,
+            "query_count": 0,
+            "fallback_reason": "research_disabled",
+            "topics": [],
+        }
+
     payload = {
         "ok": True,
         "schema": SCHEMA,
@@ -643,6 +875,7 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
         "generated_at": _iso_now(clock),
         "window_seconds": window_seconds,
         "generation_source": generation_source,
+        "research": research_summary,
         "archive_ids": [record["id"] for record in newest_first[:MAX_DIGEST_ITEMS]],
         "slides": slides,
         "slide_count": len(slides),

@@ -115,3 +115,22 @@ def test_loopback_host_header_is_enforced(tmp_path):
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_html_and_public_api_do_not_expose_sources_or_urls(tmp_path):
+    html = view.HTML
+    assert 'id="sources"' not in html
+    assert "出典:" not in html
+
+    server = _server(_payload(), tmp_path)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{server.server_port}/api/jiji-news", timeout=3) as response:
+            raw = response.read().decode("utf-8")
+            data = json.loads(raw)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert all("sources" not in slide for slide in data["slides"])
+    assert "https://" not in raw
+    assert "example.com" not in raw

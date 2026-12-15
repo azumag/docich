@@ -162,6 +162,21 @@ def _material(receipt: object, query_indexes: tuple[int, ...] = ()) -> VerifiedW
     )
 
 
+def _domain_key(url: str) -> str:
+    try:
+        host = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+    if host.startswith("www."):
+        host = host[4:]
+    labels = [label for label in host.split(".") if label]
+    if len(labels) >= 3 and ".".join(labels[-2:]) in {"co.jp", "ne.jp", "or.jp", "go.jp"}:
+        return ".".join(labels[-3:])
+    if len(labels) >= 2:
+        return ".".join(labels[-2:])
+    return host
+
+
 def collect_verified_web_material(
     queries: Sequence[str],
     *,
@@ -172,6 +187,7 @@ def collect_verified_web_material(
     searcher: Callable[[str, float], Sequence[str]] | None = None,
     broker=None,
     clock: Callable[[], float] = time.monotonic,
+    domain_diverse: bool = False,
 ) -> VerifiedWebBundle:
     """Collect verified public material with finite search/fetch budgets.
 
@@ -185,6 +201,8 @@ def collect_verified_web_material(
         raise ValueError("invalid_timeout")
     if type(max_sources) is not int or not 1 <= max_sources <= MAX_SOURCES:
         raise ValueError("invalid_limit")
+    if type(domain_diverse) is not bool:
+        raise ValueError("invalid_domain_policy")
     if not isinstance(env, Mapping):
         raise ValueError("invalid_env")
     hosts = _allowed_hosts(allowed_hosts)
@@ -225,10 +243,16 @@ def collect_verified_web_material(
             return VerifiedWebBundle("unavailable", (), tuple(used))
         items: list[VerifiedWebMaterial] = []
         fetch_attempts = 0
+        attempted_domains = set()
         for url in candidates:
             if (len(items) >= max_sources or fetch_attempts >= MAX_SOURCES
                     or clock() >= deadline):
                 break
+            domain = _domain_key(url)
+            if domain_diverse and domain and domain in attempted_domains:
+                continue
+            if domain:
+                attempted_domains.add(domain)
             fetch_attempts += 1
             try:
                 item = _material(

@@ -163,3 +163,19 @@ def test_direct_speech_send_skips_agent_meta_or_json_fragments(tmp_path, monkeyp
     for dirty in ('{"key": "val"}', "了解しました。以下がJSONです。", "Thinking: use json"):
         assert narration.speech(g, dirty, audio_enabled=True) == "skipped"
     assert sent == []
+
+
+def test_direct_speech_send_removes_media_attribution_before_queueing(tmp_path, monkeypatch):
+    g, _queue = _g(tmp_path)
+    sent = []
+    monkeypatch.setattr(narration, "enqueue_audio_text",
+                        lambda _g, text, **_kwargs: sent.append(text))
+
+    status = narration.speech(
+        g,
+        "読売新聞によると、政府が重要政策を発表しました。【共同通信】 https://example.com/source",
+        audio_enabled=True,
+    )
+
+    assert status == "sent"
+    assert sent == ["政府が重要政策を発表しました。"]
