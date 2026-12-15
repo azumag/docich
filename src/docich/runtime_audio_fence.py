@@ -50,10 +50,16 @@ def _trpg_live(run):
         raise ValueError('terminal or inactive run')
 
 
+def _geography_world_live(run):
+    if run.get('corner') != 'geography-world' or run.get('status') != 'active':
+        raise ValueError('terminal or inactive run')
+
+
 # game -> (run record file name, liveness predicate)
 GAMES = {
     'hanjuku-hero': ('hanjuku_run.json', _hanjuku_live),  # family: original-only
     'trpg-view': ('trpg_session.json', _trpg_live),
+    'geography-world-view': ('new_corner_runtime.json', _geography_world_live),
 }
 
 
@@ -106,7 +112,7 @@ def sidecar(target):
 
 def required(target):
     name = Path(target).name
-    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:'))
+    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:'))
             or sidecar(target).exists() or sidecar(target).is_symlink())
 
 

@@ -1158,6 +1158,15 @@ def test_program_adapter_writes_a_payload_the_view_can_reload(tmp_path, monkeypa
     assert payload["corner"] == CORNER_ID
     loaded = load_payload(adapter.payload_path)
     assert loaded["ok"] is True and loaded["corner"] == CORNER_ID
+    runtime_state = json.loads(adapter.runtime_state_path.read_text(encoding="utf-8"))
+    assert runtime_state == {
+        "game": VIEW_NAME,
+        "runtime_id": adapter.spec.runtime_id,
+        "generation": adapter.spec.generation,
+        "lease_id": adapter.spec.lease_id,
+        "corner": CORNER_ID,
+        "status": "prepared",
+    }
 
     config = new_corner_view_game_config(CORNER_ID)
     assert config.name == VIEW_NAME and config.adapter == "program"
@@ -1331,9 +1340,11 @@ def test_new_corner_audio_progresses_every_frame_and_restores_early(tmp_path, mo
     monkeypatch.setenv(ENABLE_ENV, "1")
     g, now, _factory, store, switch = _setup(tmp_path, duration=6)
     spoken = []
+    speech_kwargs = []
 
     def fake_speech(_g, text, **kwargs):
         spoken.append(text)
+        speech_kwargs.append(kwargs)
         return "sent"
 
     import docich.new_corner_narration as narration
@@ -1356,6 +1367,11 @@ def test_new_corner_audio_progresses_every_frame_and_restores_early(tmp_path, mo
     assert all("mapFocus" not in text and "fact" not in text and "analysis" not in text for text in spoken)
     assert all(len(text) <= 180 for text in spoken)
     assert len(set(spoken)) == len(spoken)
+    assert speech_kwargs
+    fence = speech_kwargs[0]["runtime_fence"]
+    assert fence["game"] == VIEW_NAME
+    assert fence["expires_at"] < state["ends_at"]
+    assert fence["expires_at"] <= time.time() + 120
 
     runtime_dir = Path(g.state_dir) / "runtimes" / state["new_corner_runtime_identity"]["runtime_id"]
     active = json.loads((runtime_dir / ACTIVE_FRAME_FILENAME).read_text(encoding="utf-8"))
@@ -1386,6 +1402,48 @@ def test_new_corner_audio_stops_new_frames_at_the_duration_bound(tmp_path, monke
     assert state["end_reason"] == "duration"
     assert state["narration_cutoff"] is True
     assert 1 <= len(spoken) < state["narration_frame_count"]
+
+
+def test_new_corner_speech_uses_the_fenced_game_in_its_source_namespace(monkeypatch):
+    import docich.new_corner_narration as narration
+
+    captured = {}
+
+    def fake_enqueue(_g, text, **kwargs):
+        captured.update(kwargs)
+        captured["text"] = text
+
+    monkeypatch.setattr(narration, "enqueue_audio_text", fake_enqueue)
+    status = narration.speech(
+        None, "読み上げます", audio_enabled=True, request_id="request:0",
+        runtime_fence={"game": VIEW_NAME},
+    )
+
+    assert status == "sent"
+    assert captured["context"] == f"new-corner:{VIEW_NAME}"
+    assert captured["dedup_scope"] == f"new-corner:{VIEW_NAME}:request:0"
+    assert captured["runtime_fence"] == {"game": VIEW_NAME}
+
+
+def test_new_corner_voice_markers_match_game_scoped_and_legacy_sources(tmp_path, monkeypatch):
+    import docich.new_corner_narration as narration
+
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    monkeypatch.setattr(narration, "voice_queue_dir", lambda _g: queue)
+    for name in (
+        "comment_announce_1_new-corner.txt",
+        "comment_announce_2_new-corner:geography-world-view.txt",
+        "comment_announce_3_new-corner:geography-world-view.playing",
+        "comment_announce_4_other.txt",
+    ):
+        (queue / name).write_text("x", encoding="utf-8")
+
+    assert narration.voice_items_in_flight(None) == 3
+    assert narration.cancel_pending(None, queue_dir=queue) == 2
+    assert not (queue / "comment_announce_1_new-corner.txt").exists()
+    assert not (queue / "comment_announce_2_new-corner:geography-world-view.txt").exists()
+    assert (queue / "comment_announce_3_new-corner:geography-world-view.playing").exists()
 
 
 def test_frame_narration_text_removes_urls_and_bounds_length():
