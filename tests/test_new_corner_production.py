@@ -720,6 +720,8 @@ def test_dynamic_theme_retries_a_duplicate_once(tmp_path):
     def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
+            assert "panama-canal-corridor" in prompt_text
+            assert "パナマ運河と両洋の結節" in prompt_text
             return DispatchResult(returncode=0, output=json.dumps(next(theme_outputs)))
         return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
 
