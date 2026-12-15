@@ -1544,3 +1544,136 @@ def test_runtime_focus_family_does_not_fabricate_missing_generation():
     record = _focus_record(mod, data, data["previous"])
     assert record["focusFamilyTracks"]
     assert all("maxGeneration" not in track for track in record["focusFamilyTracks"])
+
+
+def _halo_observation(data):
+    result = copy.deepcopy(data)
+    neighbor = copy.deepcopy(result["snapshot"])
+    neighbor["regionId"] = "garden-2"
+    neighbor["tick"] = result["snapshot"]["tick"] + 1
+    neighbor["agents"] = [
+        {"id": "agent-halo-1", "hp": 10, "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "agent-halo-2", "hp": 10, "factionId": "faction-b", "position": {"x": 2, "y": 1}},
+        {"id": "agent-halo-dead", "hp": 0, "factionId": "faction-b", "position": {"x": 3, "y": 1}},
+    ]
+    neighbor["structures"] = [
+        {"id": "halo-active", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "halo-building", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
+    ]
+    result["halo"] = {
+        "schemaVersion": 1,
+        "centerRegion": "garden-1",
+        "radius": 1,
+        "neighbors": [
+            {"regionId": "garden-2", "direction": "east", "snapshot": neighbor},
+        ],
+    }
+    return result
+
+
+def test_halo_census_summarizes_adjacent_passive_snapshots():
+    normalized = runtime().normalize_observation(_halo_observation(load_fixture()))
+
+    halo = normalized["metrics"]["halo"]
+    assert halo["haloPresent"] is True
+    assert halo["radius"] == 1
+    assert halo["regions"] == [{
+        "regionId": "garden-2",
+        "direction": "east",
+        "tick": 43,
+        "populationLiving": 2,
+        "activeStructures": 1,
+        "buildingStructures": 1,
+        "sharedWithCenter": 0,
+        "migration": {"pioneerAgents": 0, "familyFollowers": 0, "agentsInvolved": 0},
+    }]
+
+
+def test_halo_counts_shared_living_ids_without_persisting_neighbor_ids():
+    data = _halo_observation(load_fixture())
+    data["halo"]["neighbors"][0]["snapshot"]["agents"][0]["id"] = "agent-1"
+    normalized = runtime().normalize_observation(data)
+
+    assert normalized["metrics"]["halo"]["regions"][0]["sharedWithCenter"] == 1
+    encoded = json.dumps(normalized["metrics"]["halo"], ensure_ascii=False)
+    assert "agent-halo-1" not in encoded and "agent-1" not in encoded
+
+
+def test_halo_validation_fails_closed_on_region_mismatch_and_duplicate_neighbors():
+    data = _halo_observation(load_fixture())
+    data["halo"]["neighbors"][0]["regionId"] = "garden-3"
+    with pytest.raises(ValueError, match="halo snapshot region"):
+        runtime().validate_observation(data)
+
+    data = _halo_observation(load_fixture())
+    data["halo"]["neighbors"].append(copy.deepcopy(data["halo"]["neighbors"][0]))
+    with pytest.raises(ValueError, match="unique neighbors"):
+        runtime().validate_observation(data)
+
+
+def test_previous_halo_metrics_are_validated_fail_closed():
+    mod = runtime()
+    halo_data = _halo_observation(load_fixture())
+    previous = mod.build_record(
+        halo_data,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(halo_data, None),
+        topics=[],
+    )
+    previous["metrics"]["halo"]["regions"][0]["sharedWithCenter"] = 99
+    with pytest.raises(ValueError, match="halo shared population"):
+        mod.validate_previous(previous, "garden-1")
+
+
+def test_observation_total_byte_bound_includes_halo_snapshots():
+    mod = runtime()
+    data = _halo_observation(load_fixture())
+    padding = "x" * mod.OBSERVATION_MAX_TOTAL_BYTES
+    data["halo"]["neighbors"][0]["snapshot"]["events"].append({
+        "id": "padding", "tick": 43, "kind": "unknown", "message": padding,
+    })
+    with pytest.raises(ValueError, match="total byte bound"):
+        mod.validate_observation(data)
+
+
+def test_halo_rejects_duplicate_directions():
+    mod = runtime()
+    data = _halo_observation(load_fixture())
+    duplicate = copy.deepcopy(data["halo"]["neighbors"][0])
+    duplicate["regionId"] = "garden-3"
+    duplicate["snapshot"]["regionId"] = "garden-3"
+    data["halo"]["neighbors"].append(duplicate)
+    with pytest.raises(ValueError, match="unique neighbors"):
+        mod.validate_observation(data)
+
+    record_data = _halo_observation(load_fixture())
+    record = mod.build_record(
+        record_data,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(record_data, None),
+        topics=[],
+    )
+    record["metrics"]["halo"]["regions"].append(dict(record["metrics"]["halo"]["regions"][0], regionId="garden-3"))
+    with pytest.raises(ValueError, match="directions must be unique"):
+        mod.validate_previous(record, "garden-1")
+
+
+def test_same_center_tick_still_persists_when_halo_census_changes():
+    mod = runtime()
+    first = _halo_observation(load_fixture())
+    first["events"] = []
+    record = mod.build_record(
+        first,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(first, None),
+        topics=[],
+    )
+    same = copy.deepcopy(first)
+    assert mod.should_persist(same, record) is False
+
+    changed = copy.deepcopy(first)
+    changed["halo"]["neighbors"][0]["snapshot"]["agents"].pop(0)
+    assert mod.should_persist(changed, record) is True

@@ -23,6 +23,7 @@ from .ai_civilization_observer_runtime import (
     OBSERVATION_MAX_EVENTS_PER_RUN,
     OBSERVATION_HTTP_TIMEOUT_S,
     OBSERVATION_TOTAL_FETCH_BUDGET_S,
+    OBSERVER_HALO_DIRECTIONS,
     validate_observation,
 )
 
@@ -121,6 +122,41 @@ def _remaining(deadline: float) -> float:
     return remaining
 
 
+def _halo_neighbor_requests(meta: dict, observed_region: str) -> tuple:
+    """Adjacent region ids declared by public meta, in deterministic direction order."""
+
+    topology = meta.get("world", {}).get("regionTopology") if isinstance(meta.get("world"), dict) else None
+    if topology is None:
+        return ()
+    if not isinstance(topology, dict) or not isinstance(topology.get("regions"), list):
+        raise AiCivObserverFetchError("observer meta halo topology is invalid")
+    center = None
+    for entry in topology["regions"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            raise AiCivObserverFetchError("observer meta halo topology is invalid")
+        if entry["id"] == observed_region:
+            center = entry
+            break
+    if center is None or not isinstance(center.get("neighbors"), dict):
+        raise AiCivObserverFetchError("observer meta halo topology does not describe the observed region")
+    neighbors = center["neighbors"]
+    unknown = [key for key in neighbors if key not in OBSERVER_HALO_DIRECTIONS and neighbors.get(key) is not None]
+    if unknown:
+        raise AiCivObserverFetchError("observer meta halo topology has unsupported directions")
+    result = []
+    seen = set()
+    for direction in OBSERVER_HALO_DIRECTIONS:
+        raw = neighbors.get(direction)
+        if raw is None:
+            continue
+        region = validate_region_id(raw)
+        if not region or region == observed_region or region in seen:
+            raise AiCivObserverFetchError("observer meta halo regions are invalid")
+        seen.add(region)
+        result.append((direction, region))
+    return tuple(result)
+
+
 def fetch_observation(
     base_url: str,
     *,
@@ -190,6 +226,27 @@ def fetch_observation(
         if isinstance(service, str) and service and isinstance(version, str) and version
         else "moyo-garden"
     )
+    responses = [meta_response, health_response, snapshot_response]
+    halo_neighbors = []
+    for direction, neighbor_region in _halo_neighbor_requests(meta, observed_region):
+        neighbor_url = f"{base}/api/world/snapshot?{urlencode({'region': neighbor_region})}"
+        neighbor_response = transport(
+            neighbor_url,
+            timeout_s=_remaining(deadline),
+            headers={"X-Moyo-Prefetch": "1"},
+        )
+        neighbor_snapshot = _decode_json(neighbor_response)
+        if not isinstance(neighbor_snapshot, dict):
+            raise AiCivObserverFetchError("observer halo snapshot response is invalid")
+        if neighbor_snapshot.get("regionId") != neighbor_region:
+            raise AiCivObserverFetchError("observer halo region changed during the fetch")
+        halo_neighbors.append({
+            "regionId": neighbor_region,
+            "direction": direction,
+            "snapshot": neighbor_snapshot,
+        })
+        responses.append(neighbor_response)
+
     observation = {
         "schemaVersion": 1,
         "source": "moyogarden-readonly-passive-api",
@@ -199,8 +256,15 @@ def fetch_observation(
         "previous": previous,
         "events": events,
     }
+    if halo_neighbors:
+        observation["halo"] = {
+            "schemaVersion": 1,
+            "centerRegion": observed_region,
+            "radius": 1,
+            "neighbors": halo_neighbors,
+        }
     return FetchedObservation(
         observation=validate_observation(observation),
-        responses=(meta_response, health_response, snapshot_response),
+        responses=tuple(responses),
         region_id=observed_region,
     )
