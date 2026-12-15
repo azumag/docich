@@ -1602,7 +1602,7 @@ def boss_staging(chapter):
     return {'castle': stage, 'path': tuple(path)}
 
 
-GUARD_FREE_CHAPTERS = frozenset({9})
+GUARD_FREE_CHAPTERS = frozenset({1, 2, 9})
 
 
 def sender_min(chapter=None) -> int:
@@ -1613,14 +1613,28 @@ def sender_min(chapter=None) -> int:
 def guard_free(chapter=None) -> bool:
     """Whether a castle may send its last general (owner 2026-11-09).
 
-    Chapter 9's road puts every rear castle behind the front, so the "keep a
-    defender" policies (the never-empty rule, HERO_CASTLE_GUARD) are lifted
-    there. The owner stated the one-general limit is not a game rule.
+    Chapters 1 and 2 start too short-handed for the keep-one-defender rule,
+    and chapter 9's road puts every rear castle behind the front. The owner
+    stated the one-general limit is not a game rule. This predicate is only
+    about the defender floor; chapter-9 cursor-order shortcuts are separate.
     """
     if chapter is None:
         memory = _MAP_MEMORY.get()
         chapter = memory.get('chapter') if isinstance(memory, dict) else None
     return chapter in GUARD_FREE_CHAPTERS
+
+
+def corridor_march(chapter=None) -> bool:
+    """Whether the chapter-9 mechanical road march owns movement."""
+    if chapter is None:
+        memory = _MAP_MEMORY.get()
+        chapter = memory.get('chapter') if isinstance(memory, dict) else None
+    return bool(guard_free(chapter) and corridor(chapter))
+
+
+def cursor_order_sortie(chapter=None) -> bool:
+    """Whether sorties may use the chapter-9 top-down cursor shortcut."""
+    return corridor_march(chapter)
 
 
 # Owner 2026-11-02: the speedrun chart's order list was misleading progress

@@ -1,10 +1,22 @@
 """Lost castles must not draw every general out of their remaining castles."""
 from copy import deepcopy
 import pytest
+from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as p
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Screen
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-1/2 scenarios exercise the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same rule remains live in
+    chapters 3-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def memory():

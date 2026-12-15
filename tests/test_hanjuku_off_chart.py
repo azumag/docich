@@ -22,6 +22,17 @@ FRAME = Frame(256, 224, bytes(256 * 224 * 3))
 CASTLES = chart.castles(1)
 
 
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-1/2 scenarios exercise the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same rule remains live in
+    chapters 3-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
+
+
 def map_screen(x, y):
     # docich#4658: a real field frame carries the month/gold HUD; the
     # castle jump only opens on such a readable field.
