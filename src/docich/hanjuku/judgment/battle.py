@@ -4035,10 +4035,12 @@ def _egg_attempt_spent(rescue, hp):
         attempts = EGG_ATTEMPT_HARD_LIMIT
     limit = EGG_ATTEMPT_LIMIT
     last_hp = rescue.get('egg_attempt_hp')
-    if (type(last_hp) is int and type(hp) is int and hp < last_hp
+    if ((rescue.get('egg_summon_confirmed')
+            or (type(last_hp) is int and type(hp) is int and hp < last_hp))
             and attempts < EGG_ATTEMPT_HARD_LIMIT):
-        # The general lost more HP after the failed selection: the egg is still
-        # carried and the earlier attempt proved nothing. One more bounded try.
+        # The general lost more HP after the failed selection, or the menu was
+        # proven to work by a real summon: the egg is still carried and the
+        # earlier attempt proved nothing. One more bounded try.
         limit = EGG_ATTEMPT_HARD_LIMIT
     # A legacy flag without the counter means the menu was already used: only
     # the counted attempts (v726) may retry.
