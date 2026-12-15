@@ -49,9 +49,13 @@ def test_native_menu_cursor_gets_feedback_in_its_own_pane(name, menu):
     for direction in reading['directions']:
         assert entry.observation_interval_ms(state(screen), [pad(direction)]) == 250
     assert screen == before
-    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
-    assert entry.observation_interval_ms(state(screen), [pad('b')]) == 1500
-    assert entry.observation_interval_ms(state(screen), []) == 1500
+    # Confirm/cancel do not count as cursor movement feedback, but an input
+    # sent on a text/starter screen is still an active follow-up observation.
+    assert not menu_navigation_feedback(state(screen), [pad('a')])
+    assert not menu_navigation_feedback(state(screen), [pad('b')])
+    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 250
+    assert entry.observation_interval_ms(state(screen), [pad('b')]) == 250
+    assert entry.observation_interval_ms(state(screen), []) == (250 if screen.kind == 'starter_list' else 1500)
 
 
 def test_global_roster_keeps_fast_single_row_feedback_through_the_bottom():
@@ -111,7 +115,7 @@ def test_arbitrary_text_kind_without_a_valid_menu_discriminator_is_slow(value):
     [{**pad('down'), 'hold_ms': 200}], [{**pad('down'), 'buttons': ['down', 'a']}]])
 def test_new_menu_feedback_never_speeds_batches_long_holds_or_confirms(actions):
     screen = parse(roster())
-    assert entry.observation_interval_ms(state(screen), actions) == 1500
+    assert not menu_navigation_feedback(state(screen), actions)
 
 
 def test_old_step_or_changed_screen_cannot_reuse_a_roster_reading():
@@ -164,7 +168,8 @@ def test_camp_commands_use_only_the_four_readable_rows():
     assert reading['menu'] == 'camp_commands'
     assert reading['directions'] == ['up', 'down']
     assert entry.observation_interval_ms(state(screen), [pad('down')]) == 250
-    assert entry.observation_interval_ms(state(screen), [pad('right')]) == 1500
+    assert not menu_navigation_feedback(state(screen), [pad('right')])
+    assert entry.observation_interval_ms(state(screen), [pad('right')]) == 250
 
 
 
@@ -182,7 +187,8 @@ def test_castle_roster_bottom_keeps_fast_feedback_without_inventing_a_next_membe
     assert reading['menu'] == 'castle_roster'
     assert reading['cursor'] == [144, 55]
     assert entry.observation_interval_ms(state(screen), [pad('down')]) == 250
-    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
+    assert not menu_navigation_feedback(state(screen), [pad('a')])
+    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 250
 
 
 def test_measured_sortie_card_picker_can_scroll_from_its_visible_bottom():

@@ -37,7 +37,8 @@ def test_target_marker_keeps_existing_holds_with_fast_fresh_feedback(monkeypatch
     assert entry.observation_interval_ms(observed, actions) == 250
     assert (observed, actions, mem) == before
     assert sum(a['hold_ms'] for a in actions) <= 500
-    assert entry.observation_interval_ms(observed, [pad('a')]) == 1500
+    assert not navigation.map_cursor_feedback(observed, [pad('a')])
+    assert entry.observation_interval_ms(observed, [pad('a')]) == 250
 
 
 @pytest.mark.parametrize('change', ['both_cursors', 'no_marker', 'hand', 'search',
@@ -64,7 +65,10 @@ def test_uncertain_target_marker_never_gets_fast_feedback(roof, monkeypatch, cha
         monkeypatch.setattr(navigation, 'castle_roofs', lambda _frame: roofs)
     actions = navigation._align_on_roof(screen, mem, FRAME, kinds, 'test:target')
     assert mem.get('_map_cursor_feedback') is None
-    assert entry.observation_interval_ms(state(mem, kind='map_target'), actions) == 1500
+    assert not navigation.map_cursor_feedback(state(mem, kind='map_target'), actions)
+    # map_target itself is an active transition screen; uncertainty only means
+    # the movement evidence above cannot be reused.
+    assert entry.observation_interval_ms(state(mem, kind='map_target'), actions) == 250
 
 
 def test_unchanged_target_exhausts_the_same_budget_and_arrival_needs_a_new_read(roof):
@@ -79,7 +83,8 @@ def test_unchanged_target_exhausts_the_same_budget_and_arrival_needs_a_new_read(
     assert mem.get('_map_cursor_feedback') is None
     assert navigation._align_on_roof(view(GOAL, marker=True), mem, FRAME,
                                      ('own',), 'test:target') == 'on'
-    assert entry.observation_interval_ms(state(mem, kind='map_target'), [pad('a')]) == 1500
+    assert not navigation.map_cursor_feedback(state(mem, kind='map_target'), [pad('a')])
+    assert entry.observation_interval_ms(state(mem, kind='map_target'), [pad('a')]) == 250
 
 
 @pytest.mark.parametrize('change', ['old_step', 'other_screen', 'wrong_model', 'confirm', 'long_hold'])
@@ -98,7 +103,10 @@ def test_target_feedback_cannot_reuse_a_normal_cursor_model_or_old_observation(r
         actions += [pad('a')]
     else:
         actions = [pad('right', 56)]
-    assert entry.observation_interval_ms(observed, actions) == 1500
+    assert not navigation.map_cursor_feedback(observed, actions)
+    # A foreign ordinary map remains idle-paced; the active target screen
+    # itself stays fast even when this evidence is stale or malformed.
+    assert entry.observation_interval_ms(observed, actions) == (1500 if change == 'other_screen' else 250)
 
 
 def test_saved_enemy_target_pixels_get_fast_feedback_and_keep_original_input_log(tmp_path):

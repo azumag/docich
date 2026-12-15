@@ -174,7 +174,10 @@ def test_full_roster_scan_still_visits_each_row():
     [commands.pad('down'), {'type': 'wait', 'ms': 0}, commands.pad('down')],
 ])
 def test_general_batch_feedback_rejects_unsafe_sequences(actions):
-    assert entry.observation_interval_ms(state(general_list(NAMES)), actions) == 1500
+    observed = state(general_list(NAMES))
+    assert not commands.menu_navigation_feedback(observed, actions)
+    # general_list is an active input screen even when this batch is unsafe.
+    assert entry.observation_interval_ms(observed, actions) == 250
 
 
 @pytest.mark.parametrize('change', ['old_step', 'different_kind', 'other_menu'])
@@ -186,14 +189,16 @@ def test_feedback_needs_the_same_observation_and_menu(change):
         observed['screen_kind'] = 'unknown'
     else:
         observed['menu_navigation_reading']['menu'] = 'fort_roster'
-    assert entry.observation_interval_ms(observed, taps('down', 4)) == 1500
+    assert not commands.menu_navigation_feedback(observed, taps('down', 4))
+    assert entry.observation_interval_ms(observed, taps('down', 4)) == 250
 
 
 @pytest.mark.parametrize('menu', [None, [], {}, 'fort_roster'])
 def test_malformed_menu_context_does_not_enable_feedback_or_raise(menu):
     observed = state(general_list(NAMES))
     observed['menu_navigation_reading']['menu'] = menu
-    assert entry.observation_interval_ms(observed, taps('down', 4)) == 1500
+    assert not commands.menu_navigation_feedback(observed, taps('down', 4))
+    assert entry.observation_interval_ms(observed, taps('down', 4)) == 250
 
 
 @pytest.mark.parametrize('row,target,taps_count', [(3, 5, 2), (3, 6, 3), (0, 4, 4),

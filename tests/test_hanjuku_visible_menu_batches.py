@@ -53,9 +53,15 @@ def test_each_visible_layout_batches_with_releases_and_current_feedback(menu, co
     assert actions == taps('down', count)
     assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
-    assert entry.observation_interval_ms(state(screen), [commands.pad('a')]) == 1500
-    assert entry.observation_interval_ms(state(screen), [commands.pad('b')]) == 1500
-    assert entry.observation_interval_ms(state(screen), [commands.pad('down')]*count) == 1500
+    # These panes are active input screens even when an action batch is not
+    # valid movement feedback.
+    assert not commands.menu_navigation_feedback(state(screen), [commands.pad('a')])
+    assert entry.observation_interval_ms(state(screen), [commands.pad('a')]) == 250
+    assert not commands.menu_navigation_feedback(state(screen), [commands.pad('b')])
+    assert entry.observation_interval_ms(state(screen), [commands.pad('b')]) == 250
+    repeated = [commands.pad('down')]*count
+    assert not commands.menu_navigation_feedback(state(screen), repeated)
+    assert entry.observation_interval_ms(state(screen), repeated) == 250
 
 
 @pytest.mark.parametrize('menu', ['global_roster', 'egg_recovery', 'fort_roster', 'starter_upper'])

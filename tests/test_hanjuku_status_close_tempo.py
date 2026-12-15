@@ -53,7 +53,7 @@ def close_status():
 def test_owned_status_close_gets_one_early_look_then_requires_the_actual_roster_map():
     frame, _, state, actions = close_status()
     assert state['status_panel_feedback']['transition'] == 'general_status_close'
-    assert entry.observation_interval_ms(state, actions) == 500
+    assert entry.observation_interval_ms(state, actions) == 250
     before = deepcopy(state)
     assert status_panel_feedback(state, actions)
     assert state == before
@@ -185,7 +185,7 @@ def test_status_close_action_plan_records_the_actual_panel_and_fixed_transition(
     plan = next(row for row in rows if row['event'] == 'action_plan')
     assert plan['status_panel_feedback']['transition'] == 'general_status_close'
     assert plan['planned_actions'] == [pad('b')]
-    assert plan['observation_interval_ms'] == 500
+    assert plan['observation_interval_ms'] == 250
     assert plan['dispatch_status'] == 'planned_not_yet_sent'
     assert read_png(tmp_path / 'hanjuku_frames' / plan['snapshot']).digest() == panel.digest()
 

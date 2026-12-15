@@ -97,21 +97,22 @@ def navigation_state():
     return {'step':7,'screen_kind':screen.kind,'menu_navigation_reading':{**reading,'step':7},'policy':{}}
 
 
-def test_observed_single_menu_move_reobserves_at_five_hundred_ms():
+def test_observed_single_menu_move_reobserves_at_two_fifty_ms():
     state=navigation_state();before=deepcopy(state)
     assert entry.observation_interval_ms(state,[pad('down')])==250
     assert state==before
-    # This is a cadence change only: selection still needs the next raw frame.
-    assert entry.observation_interval_ms(state,[pad('a')])==1500
-    assert entry.observation_interval_ms(state,[])==1500
-    assert entry.observation_interval_ms(state,[pad('b')])==1500
+    # Selection still needs the next raw frame.  The visible monster menu is an
+    # active input screen, so confirm/cancel/idle all use the same 250ms cadence.
+    assert entry.observation_interval_ms(state,[pad('a')])==250
+    assert entry.observation_interval_ms(state,[])==250
+    assert entry.observation_interval_ms(state,[pad('b')])==250
 
 
 @pytest.mark.parametrize('actions',[[pad('up')],[pad('left')],[pad('down'),pad('down')],
     [pad('down'),pad('a')],[{**pad('down'),'hold_ms':200}],
     [{**pad('down'),'hold_ms':True}],[{**pad('down'),'buttons':['down','a']}],None])
-def test_unobserved_direction_long_press_and_batches_keep_normal_cadence(actions):
-    assert entry.observation_interval_ms(navigation_state(),actions)==1500
+def test_unobserved_direction_long_press_and_batches_do_not_count_as_menu_feedback(actions):
+    assert not menu_navigation_feedback(navigation_state(),actions)
 
 
 @pytest.mark.parametrize('change',['missing','previous_step','different_kind'])
@@ -127,7 +128,9 @@ def test_orchestrator_overwrites_menu_reading_even_when_the_next_frame_is_dialog
     frame=read_png(FIX/'g745-god-dialogue-8128.png')
     _,state=bot.decide(frame,navigation_state())
     assert state['menu_navigation_reading'] is None
-    assert entry.observation_interval_ms(state,[pad('down')])==1500
+    assert not menu_navigation_feedback(state,[pad('down')])
+    # A pad sent on a text frame is still an active-input follow-up.
+    assert entry.observation_interval_ms(state,[pad('down')])==250
 
 
 @pytest.mark.parametrize('field,value',[('step',True),('cursor',None),('cursor',[176,True]),
@@ -169,8 +172,10 @@ def test_observed_horizontal_menu_and_name_moves_use_fast_feedback(kind, button,
     assert button in reading['directions']
     state = {'step': 1, 'screen_kind': kind, 'menu_navigation_reading': {**reading, 'step': 1}}
     assert entry.observation_interval_ms(state, [pad(button)]) == 250
-    assert entry.observation_interval_ms(state, [pad('a')]) == 1500
-    assert entry.observation_interval_ms(state, [pad(button), pad('a')]) == 1500
+    assert entry.observation_interval_ms(state, [pad('a')]) == 250
+    assert entry.observation_interval_ms(state, [pad(button), pad('a')]) == 250
+    assert not menu_navigation_feedback(state, [pad('a')])
+    assert not menu_navigation_feedback(state, [pad(button), pad('a')])
 
 
 def test_a_diagonal_option_is_not_horizontal_feedback():
@@ -181,8 +186,8 @@ def test_a_diagonal_option_is_not_horizontal_feedback():
 
 @pytest.mark.parametrize('typed,cell,button,interval', [
     ('', 'あ', 'down', 250), ('', 'だ', 'right', 250),
-    ('ど', 'え', 'left', 250), ('', 'ど', 'a', 1500),
-    ('どうし', 'し', 'start', 1500),
+    ('ど', 'え', 'left', 250), ('', 'ど', 'a', 250),
+    ('どうし', 'し', 'start', 250),
 ])
 def test_name_grid_pixels_keep_confirm_gate_and_shorten_only_movement(typed, cell, button, interval):
     from test_hanjuku_chart_bot import name_screen

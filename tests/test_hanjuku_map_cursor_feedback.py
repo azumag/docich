@@ -108,7 +108,7 @@ def test_stale_or_corrupt_feedback_is_not_reused(roof, change):
         observed['map_cursor_feedback']['arrived'] = True
     else:
         observed['map_cursor_feedback'] = None
-    assert entry.observation_interval_ms(observed, actions) == 1500
+    assert not navigation.map_cursor_feedback(observed, actions)
 
 
 @pytest.mark.parametrize('actions', [None, [], [pad('select')],
@@ -179,7 +179,10 @@ def test_orchestrator_stamps_fresh_evidence_and_discards_it_on_the_next_frame(na
     assert entry.observation_interval_ms(observed, actions) == 250
     _, following = decide(read_png(FIX / 'g745-god-dialogue-8128.png'), observed)
     assert following['map_cursor_feedback'] is None
-    assert entry.observation_interval_ms(following, actions) == 1500
+    assert not navigation.map_cursor_feedback(following, actions)
+    # The following text frame is still an active-input follow-up, even though
+    # the stale roof evidence itself was discarded.
+    assert entry.observation_interval_ms(following, actions) == 250
 
 
 def test_chapter_transition_also_discards_in_flight_roof_evidence(roof):

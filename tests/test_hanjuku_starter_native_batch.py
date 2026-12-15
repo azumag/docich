@@ -53,7 +53,7 @@ def test_native_returned_cursor_precedes_a_and_the_real_lower_pane_precedes_memb
     screen, frame = native('top')
     actions = starter.step(screen, mem, frame)
     assert actions == [commands.pad('a')]
-    assert entry.observation_interval_ms(state(screen), actions) == 1500
+    assert entry.observation_interval_ms(state(screen), actions) == 250
     assert mem['starter_party']['pending'] == 'ヴィーナス'
     assert mem['starter_party']['selected'] == []
     screen, frame = native('one-selected')
