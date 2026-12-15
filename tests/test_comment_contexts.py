@@ -183,7 +183,8 @@ def test_other_active_game_does_not_inherit_soren_live_board(tmp_path):
     assert '半熟英雄' in result.game_state_context
     assert 'snapshot_score=' not in result.game_state_context
     assert 'next=type' not in result.game_state_context
-    assert '現在の戦闘・勝敗・操作の情報はこのメモにはありません' in result.game_state_context
+    assert '現在の戦闘・勝敗・操作について、メモにない細部は推測で補わず' in result.game_state_context
+    assert '確認できる事実の範囲で自然に答えてください' in result.game_state_context
 
 
 def test_flyhome_screen_gets_its_own_state_note_without_soren_board(tmp_path):
