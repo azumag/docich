@@ -273,6 +273,14 @@ def _defender_successor(mem, cur, b):
     return True
 
 
+def _clear_attack_successor_capture_watch(mem, cur, castle):
+    watch = mem.get('attack_successor_capture_watch')
+    if (isinstance(watch, dict) and watch.get('castle') == castle
+            and watch.get('ally') == cur.get('ally') and watch.get('enemy') == cur.get('enemy')
+            and watch.get('chapter') == (mem.get('chapter') or 0)):
+        mem.pop('attack_successor_capture_watch', None)
+
+
 def _attack_defender_successor(mem, cur, b):
     """The castle's next defender meets the same attacker after a won fight.
 
@@ -335,6 +343,13 @@ def _attack_defender_successor(mem, cur, b):
     # (the fight's death frame). Carry that verification into the next
     # battle record so the unread-zero guard does not mask a real loss.
     mem['battle_ally_hp_verified'] = b.ally
+    if type(mem.get('tick')) is int:
+        mem['attack_successor_capture_watch'] = {
+            'castle': context['castle'], 'chapter': mem.get('chapter') or 0,
+            'tick': mem['tick'], 'ally': b.ally, 'enemy': b.enemy,
+            'previous_enemy': beaten}
+    else:
+        mem.pop('attack_successor_capture_watch', None)
     _record(mem, 'attack_defender_successor', ally=b.ally, enemy=b.enemy,
             castle=context['castle'], previous_enemy=beaten,
             observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp},
@@ -3032,6 +3047,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     defense_retained = observed_owner == 'own'
     if (outcome == 'win' and castle and cur.get('side') == 'attack' and not seasonal_boss
             and not attack_continues):
+        _clear_attack_successor_capture_watch(mem, cur, castle)
         (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(castle, castle), None)
         captured = mem.setdefault('captured', [])
         if castle not in captured:

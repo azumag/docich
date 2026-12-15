@@ -231,6 +231,7 @@ def _goal_anchor(roofs, castles, cam, anchored, goal_name):
 
 OWNER_CONFIRM = 2             # consecutive anchored map readings before a change
 CAPTURE_READ_DELAY = 30       # ticks after a capture before its roster is read
+ATTACK_SUCCESSOR_CAPTURE_WATCH_TICKS = 240   # bounded aftermath window; evidence only, never control input
 
 
 def observe_owners(mem, roofs, cam):
@@ -307,10 +308,44 @@ def observe_owners(mem, roofs, cam):
             captured.append(castle)
             if castle in (mem.get('lost') or []):
                 mem['lost'] = [c for c in mem['lost'] if c != castle]
+            _note_attack_successor_capture(mem, castle, source='roof', reading=kind)
             _record(mem, 'castle_owned_observed', castle=castle,
                     observed_metric={'roof': kind, 'readings': count},
                     resulting_event=f'captured:{castle}',
                     reason='城の屋根が自軍の色のため占領として扱う')
+
+
+def _note_attack_successor_capture(mem, castle, *, source, reading=None):
+    """Correlate an unbooked capture with a just-accepted defender succession.
+
+    This is evidence only: the ownership update itself stays owned by the
+    caller, and the record says the earlier successor inference may have hid a
+    capture rather than proving that it did.
+    """
+    watch = mem.get('attack_successor_capture_watch')
+    if not isinstance(watch, dict):
+        return False
+    if watch.get('castle') != castle or watch.get('chapter') != (mem.get('chapter') or 0):
+        return False
+    start, now = watch.get('tick'), mem.get('tick')
+    if type(start) is not int or type(now) is not int:
+        return False
+    elapsed = now - start
+    if elapsed < 0 or elapsed > ATTACK_SUCCESSOR_CAPTURE_WATCH_TICKS:
+        mem.pop('attack_successor_capture_watch', None)
+        return False
+    mem.pop('attack_successor_capture_watch', None)
+    labels = {key: watch[key] for key in ('ally', 'enemy', 'previous_enemy')
+              if isinstance(watch.get(key), str) and watch.get(key)}
+    metric = {'elapsed_ticks': elapsed, 'capture_source': source,
+              'successor_tick': start}
+    if reading in ('own', 'enemy'):
+        metric['capture_reading'] = reading
+    _record(mem, 'attack_successor_capture_evidence', castle=castle, **labels,
+            observed_metric=metric,
+            resulting_event=f'captured:{castle}',
+            reason='攻撃側連戦と判断した直後に、戦闘結果で記録されていない自軍所有証拠が出たため、占領が連戦判定へ隠れた可能性を示す')
+    return True
 
 
 SORTIE_BUSY_TICKS = 400       # legacy observation window (~10 min), NOT proof of arrival
@@ -623,6 +658,8 @@ def _apply_world_flags(mem, flags):
                 resulting_event=[f'{k}:{c}' for k, c in changed] or None,
                 reason='全体マップの旗の色で全城の所有を確認')
     for kind, castle in changed:
+        if kind == 'captured':
+            _note_attack_successor_capture(mem, castle, source='world_map', reading=flags[castle])
         _record(mem, 'castle_lost_observed' if kind == 'lost' else 'castle_owned_observed',
                 castle=castle, observed_metric={'world_map': flags[castle]},
                 resulting_event=f'{kind}:{castle}',

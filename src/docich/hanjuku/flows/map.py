@@ -34,7 +34,7 @@ from ..os_layer.readers import (STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET,
                                 _roof_under_cursor, season_sites, world_cursor, world_flags,
                                 world_markers)
 from ..os_layer.world import (CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags,
-                              _hero_castle, _owned, update_world)
+                              _hero_castle, _note_attack_successor_capture, _owned, update_world)
 from ..strategy import goals
 from ..strategy.kit import _deploy_cards, _is_boss_order
 from ..strategy.execution import departure_snapshot
@@ -3406,6 +3406,7 @@ def _confirm_owned_target_from_independent_reads(mem, order):
         pending.pop(target, None)
     mem.setdefault('roster_read_due', {})[target] = int(mem.get('tick') or 0) + CAPTURE_READ_DELAY
     (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(target, target), None)
+    _note_attack_successor_capture(mem, target, source='world_map_pending+roof', reading='own')
     _record(mem, 'castle_owned_observed', castle=target,
             observed_metric={'world_map_pending': 'own', 'roof': 'own'},
             resulting_event=f'captured:{target}',
