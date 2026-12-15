@@ -1036,15 +1036,9 @@ def _ch12_home_hub_gather(mem, owned, busy, heading=()):
     # ハブから直接送れない自城（第12話はワフェルダ: 地形でヘリオポリスと
     # 結べない）が空なら、その城だけは本城の余剰から1名ずつ埋める。ハブからの
     # 分散では届かず、集結中は本城も予約されるので、ここで埋めないと誰も
-    # 送られない。ボスだけが残った局面は空城移動をしない（オーナー 2026-11-05）。
-    world_garrison = _world(mem).get('garrison') or {}
-    normal_left = any(c not in owned for c in chart.castles(12) if not chart.is_boss_castle(c))
-    fill = [c for c in sorted(owned, key=lambda c: _distance(12, home, c))
-            if normal_left and c not in (home, hub) and not chart.is_boss_castle(c)
-            and not routes.transfer_allowed(mem, hub, c)
-            and routes.transfer_allowed(mem, home, c)
-            and isinstance(world_garrison.get(c), list) and not world_garrison.get(c)
-            and c not in heading and not routes.unread_dispatches(mem, c)][:room]
+    # 送られない。本城が3名以下のときは ``_ch12_relay_via_home`` がハブから
+    # 本城へ1名送り、着いて4名になったところでこの補充が出る。
+    fill = _ch12_unreachable_empty(mem, owned, heading, home, hub)[:room]
     keep = routes.source_keep(mem, home)
     spare = _sortie_ordered(mem, roster)[:room]          # 強い順
     to_hub, to_fill = spare[:room - len(fill)], spare[room - len(fill):]
@@ -1064,6 +1058,66 @@ def _ch12_home_hub_gather(mem, owned, busy, heading=()):
     if not moves:
         return [], set()
     return moves, set(roster)
+
+
+def _ch12_unreachable_empty(mem, owned, heading, home, hub):
+    """第12話: ハブから直接送れず、本城からは送れる、空の自城（ワフェルダ）。
+
+    ヘリオポリスとワフェルダは地形で結べないので、ハブからの分散では届かない。
+    記録が空のリスト（読んで空）で、向かっている将軍も未読の到着も無い城だけ。
+    ボスだけが残った局面は空城移動をしない（オーナー 2026-11-05）。
+    """
+    if not any(c not in owned for c in chart.castles(12) if not chart.is_boss_castle(c)):
+        return []
+    world_garrison = _world(mem).get('garrison') or {}
+    return [c for c in sorted(owned, key=lambda c: _distance(12, home, c))
+            if c not in (home, hub) and not chart.is_boss_castle(c)
+            and not routes.transfer_allowed(mem, hub, c)
+            and routes.transfer_allowed(mem, home, c)
+            and isinstance(world_garrison.get(c), list) and not world_garrison.get(c)
+            and c not in heading and not routes.unread_dispatches(mem, c)]
+
+
+def _ch12_relay_via_home(mem, owned, busy, heading=()):
+    """第12話: 本城が3名以下の間、ハブから届かない空の自城へは本城を経由して送る。
+
+    オーナー 2026-12-15（選択肢1「アルマムーンを経由して中継で送ることを許す」）:
+    本城が3名まで減った後にワフェルダが空になると、ハブからは地形で届かず、
+    本城は3名残しで出せないので、誰も補充されなかった。ハブの余剰から1名を
+    本城へ送る（1手目）。本城に着くと4名になり、``_ch12_home_hub_gather`` の
+    空城補充が本城→ワフェルダを出す。本城へ向かう移動が既にあるときは重ねない。
+
+    返り値は移動のリスト（0件か1件）。
+    """
+    if (mem.get('chapter') or 0) != 12:
+        return []
+    home, hub = chart.home_castle(12), chart.hero_hub(12)
+    if not hub or hub == home or home not in owned or hub not in owned:
+        return []
+    if not routes.transfer_allowed(mem, hub, home) or _hero_station(mem, owned) != hub:
+        return []
+    if home in heading or routes.unread_dispatches(mem, home):
+        return []
+    targets = _ch12_unreachable_empty(mem, owned, heading, home, hub)
+    if not targets:
+        return []
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    at_home = [g for g in dict.fromkeys(routes.sender_roster(mem, home) or ())
+               if isinstance(g, str) and g != NAME and g not in busy and g not in unknown]
+    if len(at_home) > routes.source_keep(mem, home):
+        return []        # 本城に余剰があれば本城からの補充（集結側）が埋める
+    free = [g for g in dict.fromkeys(routes.sender_roster(mem, hub) or ())
+            if isinstance(g, str) and g not in busy and g not in unknown]
+    if len(free) <= routes.source_keep(mem, hub):
+        return []
+    general = _defense_move_pick(mem, hub, targets[0], _spares(free))
+    if general is None:
+        return []
+    return _filter_failed_move_legs(mem, [{
+        'general': general, 'source': hub, 'target': home, 'cards': [],
+        'after': None, 'purpose': 'move', 'ch12_home_relay': True,
+        'note': (f'暫定: ハブから直接送れない空の{targets[0]}へ、'
+                 f'{_general_label(general)}を{home}経由で送る（{hub}→{home}）')}])
 
 
 def routes_len(mem, donor, target, owned):
@@ -1889,6 +1943,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # オーナー 2026-12-15（第12話）: 主人公がハブに居る間は、本城の余剰を全員
     # ハブへ移す移動を計画の先頭に置き、本城の名簿は他の注文に使わない。
     hub_gather, hub_reserved = _ch12_home_hub_gather(mem, owned, busy, heading)
+    # 本城が3名以下のときは、ハブから届かない空の自城（ワフェルダ）へ本城経由で
+    # 送る（オーナー 2026-12-15 選択肢1）。集結中は集結側の補充が埋める。
+    home_relay = [] if hub_gather else _ch12_relay_via_home(mem, owned, busy, heading)
     chart_orders = {}
     for order in chart.orders(chapter):
         chart_orders.setdefault(order['target'], order)
@@ -2034,7 +2091,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # #3266: a concrete general chosen for one target is already unavailable
     # to later targets in the same plan; otherwise every retake names the first spare.
     # 第12話でハブ集結中は、本城の名簿全員（集結で残す3名も）を予約済みにする。
-    planned_busy = set(hub_reserved)
+    planned_busy = set(hub_reserved) | {o['general'] for o in home_relay}
     planned_probe_sources = set()
     # Sources the stale-roster reread below picked: their order is a
     # read-only roster probe, so the deploy flow reads the list and backs out
@@ -2958,7 +3015,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # is actually read.
     # Any order out of the due castle already opens its list, which consumes
     # the due at the read — a second probe for the same source is noise.
-    opened = {o.get('source') for o in (*hub_gather, *sorties['retake'], *sorties['attack'],
+    opened = {o.get('source') for o in (*hub_gather, *home_relay, *sorties['retake'], *sorties['attack'],
                                       *moves, *gather_rest, *staffing, *rotation,
                                       *boss_wave_orders, *wave_orders)}
     due_orders = []
@@ -3071,7 +3128,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                   else (*stage_more, *rotation, *wave_orders))
     # 第12話のハブ集結（本城→ハブ）は奪還・ボス波・中継より先に並べる
     # （オーナー 2026-12-15: 集結を優先し、各城への分散はその後ハブから）。
-    for order in (*due_orders, *hub_gather, *front, *staffing, *waves, *boss_wave_orders,
+    for order in (*due_orders, *hub_gather, *home_relay, *front, *staffing, *waves, *boss_wave_orders,
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):
