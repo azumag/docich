@@ -135,15 +135,15 @@ def _filter_failed_move_legs(mem, moves):
 def _move_leg_still_failed(mem, leg, row):
     """Whether this month's failure of ``leg`` still stands.
 
-    Older records hold only the month. On chapter 9 evidence recorded after the
-    failure that somebody is at the donor again reopens the leg.
+    Older records hold only the month. On the chapter-9 corridor, evidence
+    recorded after the failure that somebody is at the donor again reopens the leg.
     """
     if not isinstance(row, dict):
         return row == mem.get('month')
     if row.get('month') != mem.get('month'):
         return False
     since = row.get('tick')
-    if type(since) is not int or not chart.guard_free(mem.get('chapter')):
+    if type(since) is not int or not chart.corridor_march(mem.get('chapter')):
         return True
     donor = str(leg).split('>')[0]
     world = _world(mem)
@@ -710,6 +710,16 @@ def _staged_army(mem, garrison):
 HERO_MOVE_ESCORT_COUNT = 2
 
 
+def _hero_move_source_keep(mem, source):
+    """Residents kept around the hero's relocation, independent of guard-free chapters.
+
+    Guard-free chapters lift the ordinary defender floor for generals, but the
+    owner's hero-hub safety rule still keeps one non-hero resident behind (the
+    chapter-12 home keeps its stronger floor through ``routes.source_keep``).
+    """
+    return max(1, routes.source_keep(mem, source))
+
+
 def _escort_qualified(mem, general):
     """先行将軍の資格: 使える卵を持つ、戦える状態の将軍だけ（owner 指示）。
 
@@ -860,7 +870,7 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
                 if isinstance(general, str) and general not in residents:
                     residents.append(general)
             committed = set(residents) & unavailable
-            room = len(residents) - routes.source_keep(mem, donor) - len(committed)
+            room = len(residents) - _hero_move_source_keep(mem, donor) - len(committed)
             if donor == source and NAME not in committed:
                 room -= 1       # 主人公自身の出発分を残留枠から差し引く
             if room <= 0:
@@ -913,7 +923,7 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
         roster = [g for g in (_sender_residents(mem, garrison, here) or ())
                   if g not in busy and g not in unknown]
         # 主人公の移動後も source_keep 名が残る場合だけ進める（実行ゲートと一致）。
-        if nxt in owned and len(set(roster)) > routes.source_keep(mem, here) and NAME in roster:
+        if nxt in owned and len(set(roster)) > _hero_move_source_keep(mem, here) and NAME in roster:
             moves.append({
                 'general': NAME, 'source': here, 'target': nxt, 'cards': [], 'after': None,
                 'purpose': 'move', 'hero_hub_move': True, 'stage_first': True,
@@ -945,7 +955,7 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
                   and not (g == NAME and hero_leaving)]
         # 残留数は routes.source_keep（第12話の本城は3、それ以外は1）。
         # 主人公が donor に残る場合は主人公+同伴者の2名を確保する（従来のkeep=2相当）。
-        keep = routes.source_keep(mem, donor)
+        keep = _hero_move_source_keep(mem, donor)
         if NAME in roster and not hero_leaving:
             keep = max(keep, 2)
         spares = [g for g in roster if g != NAME and not _boss_companion_unfit(mem, g)]
@@ -975,7 +985,7 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
             if want <= 0:
                 break
             live = _extra_live(donor)
-            keep = routes.source_keep(mem, donor)
+            keep = _hero_move_source_keep(mem, donor)
             if NAME in live:
                 keep = max(keep, 2)
             spares = [g for g in live if g != NAME and not _boss_companion_unfit(mem, g)]
@@ -1864,7 +1874,7 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home):
     available = set(source_roster) - unavailable
     # 残留数は章ごとの source_keep（第12話の本城は3、それ以外は基本1）。
     # 主人公が出た後にその名数が残る場合だけ進める（実行ゲートと一致）。
-    if len(available) <= routes.source_keep(mem, source):
+    if len(available) <= _hero_move_source_keep(mem, source):
         return hold('守備不足',
                     '移動元に残すべき将軍を残せないため主人公のハブ移動を保留する',
                     source=source, available=len(available))
@@ -2717,8 +2727,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # next boss waves, not a garrison for an empty rear castle (armies were
     # seen marching to ユージア/トウトウ/バビラリー while the boss was the only
     # target). Normal chapters keep the fill.
-    # Chapter 9 (owner 2026-11-09): rear castles may stand empty behind the
-    # front, so nothing is pulled off the road to fill them.
+    # Chapters 1/2 and 9 (owner 2026-11-09/2026-12-16): rear castles may stand
+    # empty behind the front, so nothing is pulled off the attack plan to fill them.
     empty = [] if boss_open or chart.guard_free(chapter) else [
         c for c in sorted(owned, key=lambda c: _distance(chapter, home, c))
         if garrison.get(c) == [] and c not in heading
@@ -3007,7 +3017,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                      and not routes.unread_dispatches(mem, c)]
     normal_left = [c for c in castles if c != boss and c not in _owned(mem)]
     staffing = []
-    if empty_targets and normal_left:
+    if empty_targets and normal_left and not chart.guard_free(chapter):
         covered = {o.get('target') for o in (*moves, *rotation)}
         for castle in empty_targets:
             if castle in covered or not sorties['attack']:

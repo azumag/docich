@@ -4,8 +4,17 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+import pytest
+
+from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as p
 from docich.hanjuku.state.regions import plan as _plan_region
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule."""
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def memory(joiners_month='2-5'):

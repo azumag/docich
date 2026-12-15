@@ -5,9 +5,21 @@ defender and still launch the boss wave. The recovery may consolidate one
 singleton into the boss source only after a bounded boss-phase starvation
 wait; the ordinary leave-one-defender rule outside that phase is unchanged.
 """
+import pytest
 from docich import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku.os_layer.world import NAME
 from docich.hanjuku.strategy import orders as ORD, replan
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-1/2 scenarios exercise the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same rule remains live in
+    chapters 3-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def _ch2_starved_memory(tick=1000):

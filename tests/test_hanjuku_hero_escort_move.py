@@ -83,7 +83,7 @@ def test_two_escorts_from_the_hero_castle_keep_the_resident():
     assert result[2].get('hero_hub_move') is True
     remaining = set(garrison[HOME]) - {o['general'] for o in result}
     assert remaining == {'g3'}
-    assert len(remaining) == routes.source_keep(mem, HOME)
+    assert len(remaining) == replan._hero_move_source_keep(mem, HOME)
 
 
 def test_escorts_fall_back_to_other_castles_when_the_source_is_thin():

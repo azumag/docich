@@ -101,7 +101,7 @@ def test_spares_from_the_rear_are_staged_one_hop_toward_the_front():
         assert routes.allowed(mem, move['source'], move['target']), move
 
 
-def test_hero_guard_is_lifted_only_on_chapter_nine():
+def test_guard_free_chapters_and_the_chapter_nine_cursor_shortcut():
     names = ['どうし', 'ゼウス', 'ヴィーナス']
     with chart.map_context({'chapter': 9}):
         assert chart_adjust.hero_guard_short(names, 'ゼウス') is False
@@ -110,7 +110,10 @@ def test_hero_guard_is_lifted_only_on_chapter_nine():
         # Owner 2026-11-17: the hero alone satisfies the guard everywhere now,
         # not only on chapter 9's road.
         assert chart_adjust.hero_guard_short(names, 'ゼウス') is False
-    assert chart.guard_free(9) and not chart.guard_free(5)
+    assert chart.guard_free(1) and chart.guard_free(2) and chart.guard_free(9)
+    assert not chart.guard_free(3) and not chart.guard_free(5)
+    assert chart.cursor_order_sortie(9)
+    assert not chart.cursor_order_sortie(1) and not chart.cursor_order_sortie(2)
 
 
 def test_the_boss_is_not_attacked_until_a_skull_cell_is_measured():
@@ -133,9 +136,10 @@ def test_the_encoded_chart_legs_follow_the_road():
         assert chart.corridor_gap(9, order['source'], order['target']) == 1, order['step']
 
 
-def test_a_front_castle_may_send_its_last_general_on_chapter_nine_only():
+def test_a_front_castle_may_send_its_last_general_in_guard_free_chapters():
     # Owner 2026-11-09: the "keep a defender" limit is not a game rule.
-    assert chart.sender_min(9) == 1 and chart.sender_min(5) == 2
+    assert chart.sender_min(1) == chart.sender_min(2) == chart.sender_min(9) == 1
+    assert chart.sender_min(5) == 2
     mem = memory(3, garrison={HOME: ['どうし'], 'ハヤク': ['ココット', 'リーキ'], 'タオ': ['ヘラ']})
     got = attacks(mem)
     assert [(o['source'], o['target'], o['general']) for o in got] == [('タオ', 'サヌト', 'ヘラ')]

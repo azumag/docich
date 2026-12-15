@@ -1342,6 +1342,10 @@ def g514_locked_plan():
 
 def test_g514_adopted_self_locked_plan_reopens_existing_retake_candidates(monkeypatch):
     receipt, mem = g514_locked_plan()
+    # This persisted chapter-1 scenario exercises the ordinary defender rule;
+    # chapters 1/2 are now guard-free, so keep the fixture on the pre-existing
+    # non-free rule it was written to regress-test.
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
     # Since 2026-11-02 the boss order opens once its own chain is captured
     # (PR #3199); this fixture's chain is complete, so the boss order would
     # be live. Gate it — and the #3203 wave candidate that shares the same
@@ -1387,6 +1391,10 @@ def test_g514_adopted_self_locked_plan_reopens_existing_retake_candidates(monkey
                                             (['ヴィーナス'], False), (None, False)])
 def test_g514_recovered_retake_still_requires_a_readable_spare_defender(monkeypatch, present, allows):
     _, mem = g514_locked_plan()
+    # This persisted chapter-1 scenario exercises the ordinary defender rule;
+    # chapters 1/2 are now guard-free, so keep the fixture on the pre-existing
+    # non-free rule it was written to regress-test.
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
     # PR #3199: the boss order would be live on this fixture's complete chain;
     # gate it so the retake flow under test still picks the interim order.
     monkeypatch.setattr(_orders_mod, '_boss_path_captured', lambda m: False)

@@ -1,8 +1,22 @@
 """Tests for boss-wave source picking from partial rosters and move source overrides."""
 
+import pytest
+
 from docich import hanjuku_chart as chart
 from docich.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku.strategy import orders, replan
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same defender-floor logic
+    remains live in chapters 3-8 and 10-12, so these historical regression
+    fixtures pin the non-free policy while test_hanjuku_early_guard_free covers
+    the production early-chapter floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def _ch1_boss_ready_mem(*, garrison=None, garrison_partial=None):

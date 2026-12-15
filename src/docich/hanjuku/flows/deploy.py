@@ -1746,8 +1746,9 @@ def _move_general_pick(screen, mem, order):
     # (owner 2026-11-09 / 2026-11-11). The boss-only consolidation is the
     # separate bounded exception minted by the mechanical plan (#5769).
     road_walk = chart.guard_free(mem.get('chapter'))
+    corridor_walk = chart.corridor_march(mem.get('chapter'))
     busy = _en_route(mem)[0]
-    if road_walk:
+    if corridor_walk:
         # A chapter-9 leg takes about 200 ticks but counts as marching for
         # 800: a name standing in the live list has arrived.
         arrived = [g for g in present if g in busy]
@@ -1757,7 +1758,11 @@ def _move_general_pick(screen, mem, order):
             busy = busy - set(arrived)
     spare = sorted((g for g in present if g not in busy), key=lambda g: g == NAME)
     sole_consolidation = _boss_sole_consolidation_permitted(order, mem)
-    if (len(present) < 2 and not road_walk and not sole_consolidation) or not spare:
+    hero_exception = (corridor_walk or sole_consolidation
+                      or order.get('hero_hub_move') is True)
+    sole_hero = len(present) < 2 and bool(spare) and all(g == NAME for g in spare)
+    if ((len(present) < 2 and (not road_walk or (sole_hero and not hero_exception))
+         and not sole_consolidation) or not spare):
         # owner 2026-11-27: 同じ移動（例: アルマムーン>スペンソニア）が毎回
         # 新しい step 名で再計画され、月内に何度も失敗していた。失敗した leg を
         # 月単位で覚え、次回の計画から外す。
@@ -1781,7 +1786,7 @@ def _move_general_pick(screen, mem, order):
         # hub only grows when he stands there). Without this the pick fell back
         # to another general and the hero never arrived (g1190 2026-11-18
         # 15:12: the order named どうし and ラビオリ departed instead — #4546).
-        if planned in spare and (planned != NAME or road_walk
+        if planned in spare and (planned != NAME or corridor_walk
                                  or order.get('hero_hub_move') is True
                                  or sole_consolidation):
             general = planned
@@ -2166,7 +2171,7 @@ def _cursor_order_pick(screen, mem, order):
     which never sends him. Boss orders, read-only roster probes and launch
     verifications keep the full list.
     """
-    if not chart.guard_free(mem.get('chapter')) or _is_boss_order(order, mem):
+    if not chart.cursor_order_sortie(mem.get('chapter')) or _is_boss_order(order, mem):
         return None
     if (order.get('roster_probe') is True
             or (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed'):
@@ -2414,7 +2419,7 @@ CARD_PICK_RELEASE_MS = 150      # released interval so a batched card pick reads
 
 def _cursor_order_cards(order, mem) -> bool:
     """Chapter 9 picks cards from the top of the list (owner 2026-11-11)."""
-    return (chart.guard_free(mem.get('chapter')) and not _is_boss_order(order, mem)
+    return (chart.cursor_order_sortie(mem.get('chapter')) and not _is_boss_order(order, mem)
             and not _strict_boss_cards(order, mem)
             and order.get('purpose') != 'move'
             and order.get('corridor_strong_kit') is not True

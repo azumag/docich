@@ -49,6 +49,17 @@ def mechanical_path(monkeypatch):
     assert not chart.speedrun_enabled(CH)
 
 
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-1/2 scenarios exercise the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same rule remains live in
+    chapters 3-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
+
+
 def boss_starved_mem(**overrides):
     """Chapter 1 boss phase: every normal castle held with one general each,
     the boss cell confirmed (two readings), nothing startable."""

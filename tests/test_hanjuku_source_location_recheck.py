@@ -1,10 +1,24 @@
 """A failed attack's unknown location may be re-read without assuming a spare."""
 import json
 
+import pytest
+
+from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as p
 from docich.hanjuku_font import UNKNOWN
 from test_hanjuku_retake_guard import generals, memory
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-1/2 scenarios exercise the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same rule remains live in
+    chapters 3-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def after_loss():
