@@ -25,3 +25,20 @@ def test_unowned_text_in_a_menu_uses_the_short_settle():
     assert _no_input_hold_max('map', 'field', readable, False) == MAP_NO_INPUT_HOLD_MAX
 
 
+def test_expired_menu_grace_shortens_only_unreadable_field_holds():
+    # After a castle-open A the menu-open grace has already been waited
+    # out; a frozen unknown/textless field frame inside the bounded
+    # post-expiry window gets the grace bound instead of the generic 100.
+    from docich.hanjuku.flows.map import MENU_OPEN_GRACE_READS
+    unreadable = SimpleNamespace(text=None)
+    assert _no_input_hold_max('unknown', 'field', unreadable, False, True) == MENU_OPEN_GRACE_READS
+    assert _no_input_hold_max('text', 'field_menu', unreadable, False, True) == MENU_OPEN_GRACE_READS
+    assert _no_input_hold_max('unknown', 'field', unreadable, False) == NO_INPUT_HOLD_MAX
+    assert _no_input_hold_max('unknown', 'field', unreadable, False, False) == NO_INPUT_HOLD_MAX
+    assert _no_input_hold_max('unknown', 'field', unreadable, True, True) == NO_INPUT_HOLD_MAX
+    assert _no_input_hold_max('unknown', 'event', unreadable, False, True) == NO_INPUT_HOLD_MAX
+    # A readable text frame keeps its own shorter settle (checked first).
+    readable = SimpleNamespace(text='つづけますか？')
+    assert _no_input_hold_max('text', 'field', readable, False, True) == FIELD_TEXT_HOLD_MAX
+
+

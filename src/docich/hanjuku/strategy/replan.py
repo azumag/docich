@@ -34,7 +34,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _defense_move_pick, _defense_priority_castles, _defense_score,
                                GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait,
                                _source_list_open, _source_location_recheck, _source_location_recheck_due,
-                               _unplaced_castle_generals, _staffed_sortie_sources)
+                               _unplaced_castle_generals, _staffed_sortie_sources, roster_probe_blocked)
 
 
 def _march_blocked(chapter, source, target, owned):
@@ -662,9 +662,10 @@ def _corridor_forward_moves(mem, owned, garrison, busy, road_next, nearest_first
         if not names:
             # Recorded empty, yet somebody was sent or recalled there: only a
             # read-only look at its list can notice him.
-            if (donor in routes.roster_read_due(mem)
+            if ((donor in routes.roster_read_due(mem)
                     or _status_resident_unlisted(mem, donor)
-                    or routes.probe_due(mem, donor)):
+                    or routes.probe_due(mem, donor))
+                    and not roster_probe_blocked(mem, donor)):
                 (rest if lead else lead).append({
                     'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1],
                     'cards': [], 'after': None, 'purpose': 'move',
@@ -2209,6 +2210,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 roster_probe = False
             if chart.is_boss_castle(target) and source in stale_reread_sources:
                 roster_probe = True
+            if roster_probe and roster_probe_blocked(mem, source):
+                continue            # same-month roster_probe failure limit reached
         else:
             # Reserve only an actor measured in this source castle. Unread chart
             # actors are alternative future candidates, not simultaneous commitments.
@@ -2310,6 +2313,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 except Exception:
                     roster_probe = False
                 roster_probe = roster_probe or source2 in stale_reread_sources
+            if probe and roster_probe and roster_probe_blocked(mem, source2):
+                used_sources.add(source2)
+                continue            # same-month roster_probe failure limit reached
             if probe:
                 cards2 = []
             else:
@@ -2883,7 +2889,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                       *boss_wave_orders, *wave_orders)}
     due_orders = []
     due_sources = sorted((c for c in routes.roster_read_due(mem)
-                          if c in owned and c not in opened),
+                          if c in owned and c not in opened
+                          and not roster_probe_blocked(mem, c)),
                          key=lambda c: ((mem.get('route_probe_read_tick') or {}).get(c, 0), c))
     if due_sources:
         source = due_sources[0]
@@ -3020,6 +3027,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                                           cooldown=True))
             if not (fresh_joiner or arrival_probe):
                 continue
+            if roster_probe_blocked(mem, order['source']):
+                continue            # same-month roster_probe failure limit reached
             # The list may now hold the arrival, but the recorded garrison is
             # still one general: open it read-only and replan from the receipt.
             order['roster_probe'] = True
@@ -3164,6 +3173,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if isinstance(order.get('source'), str)
             }
             for candidate_source in owned:
+                if roster_probe_blocked(mem, candidate_source):
+                    continue        # same-month roster_probe failure limit reached
                 planned_source = candidate_source in already_sources
                 reachable = [
                     e for e in enemies
@@ -3287,7 +3298,7 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
     now = int(mem.get('tick') or 0)
     eligible = []
     for castle in owned:
-        if castle in busy_sources:
+        if castle in busy_sources or roster_probe_blocked(mem, castle):
             continue
         last_tick = garrison_tick.get(castle)
         if type(last_tick) is int and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL:

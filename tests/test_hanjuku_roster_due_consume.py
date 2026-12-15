@@ -101,3 +101,91 @@ def test_the_due_probe_is_chapter_agnostic():
                  roster_read_due={'カバルッサ': 100})
     probe = next((o for o in candidates(mem) if o.get('roster_probe')), None)
     assert probe is not None and probe['source'] == 'カバルッサ'
+
+
+# --- same-month roster_probe failure block ----------------------------------
+def _probe_order(source=DUE):
+    return {'step': 'probe_step', 'general': ANY, 'source': source,
+            'target': BOSS, 'cards': [], 'after': None, 'purpose': 'move',
+            'source_probe': True, 'roster_probe': True}
+
+
+def test_one_roster_probe_failure_does_not_block_reissue():
+    from docich.hanjuku.strategy import orders
+    mem = memory(garrison={DUE: []}, roster_read_due={DUE: 100})
+    orders.note_roster_probe_failed(mem, 'probe_step', _probe_order())
+    entry = (mem.get('roster_probe_failed') or {}).get(DUE)
+    assert entry == {'month': '42-6', 'count': 1, 'tick': 100, 'step': 'probe_step'}
+    assert not orders.roster_probe_blocked(mem, DUE)
+    probe = next((o for o in candidates(mem) if o.get('roster_probe')), None)
+    assert probe is not None and probe['source'] == DUE
+    # The block bookkeeping never consumes the due itself.
+    assert DUE in (mem.get('roster_read_due') or {})
+
+
+def test_two_roster_probe_failures_block_reissue_until_next_month():
+    from docich.hanjuku.strategy import orders
+    mem = memory(garrison={DUE: []}, roster_read_due={DUE: 100})
+    orders.note_roster_probe_failed(mem, 'probe_step', _probe_order())
+    orders.note_roster_probe_failed(mem, 'probe_step', _probe_order())
+    assert (mem.get('roster_probe_failed') or {})[DUE]['count'] == 2
+    assert orders.roster_probe_blocked(mem, DUE)
+    assert not [o for o in candidates(mem) if o.get('roster_probe')
+                and o.get('source') == DUE]
+    # The due is suppressed, not popped: it can mint again next month.
+    assert DUE in (mem.get('roster_read_due') or {})
+    mem['month'] = '42-7'
+    assert not orders.roster_probe_blocked(mem, DUE)
+    probe = next((o for o in candidates(mem) if o.get('roster_probe')), None)
+    assert probe is not None and probe['source'] == DUE
+
+
+def test_a_failure_in_a_new_month_restarts_the_count():
+    from docich.hanjuku.strategy import orders
+    mem = memory(garrison={DUE: []}, roster_read_due={DUE: 100})
+    orders.note_roster_probe_failed(mem, 'probe_step', _probe_order())
+    mem['month'] = '42-7'
+    orders.note_roster_probe_failed(mem, 'probe_step', _probe_order())
+    assert (mem.get('roster_probe_failed') or {})[DUE] == {
+        'month': '42-7', 'count': 1, 'tick': 100, 'step': 'probe_step'}
+    assert not orders.roster_probe_blocked(mem, DUE)
+
+
+def test_non_probe_failures_are_not_counted():
+    from docich.hanjuku.strategy import orders
+    mem = memory(garrison={DUE: []}, roster_read_due={DUE: 100})
+    orders.note_roster_probe_failed(mem, 's1', {'source': DUE})
+    orders.note_roster_probe_failed(mem, 's2', {'roster_probe': True, 'source': ''})
+    orders.note_roster_probe_failed(mem, 's3', None)
+    assert not mem.get('roster_probe_failed')
+
+
+def test_finish_order_failed_records_interim_roster_probe_before_pop():
+    from docich.hanjuku.strategy import orders
+    mem = memory(garrison={DUE: []}, roster_read_due={DUE: 100})
+    order = _probe_order()
+    step = order['step']
+    mem['chart_adjust'] = {'interim_order': order}
+    mem['plan'] = {'active': step, 'orders': {}}
+    orders._finish_order(mem, 'failed')
+    assert (mem.get('roster_probe_failed') or {})[DUE]['count'] == 1
+    assert mem['plan']['orders'][step] == 'failed'
+    assert mem['plan']['active'] is None
+
+
+def test_end_castle_jump_abandon_records_interim_roster_probe_before_pop():
+    from types import SimpleNamespace
+    from docich.hanjuku.flows import map as map_flow
+    mem = memory(garrison={DUE: []}, roster_read_due={DUE: 100})
+    order = _probe_order()
+    step = order['step']
+    mem['chart_adjust'] = {'interim_order': order}
+    mem['plan'] = {'active': step, 'orders': {}}
+    screen = SimpleNamespace(kind='map', text='', hand=None, selected=None, lines=[])
+    for _ in range(map_flow.CASTLE_JUMP_ABANDON):
+        mem['castle_jump'] = {'step': step, 'source': DUE, 'phase': 'menu',
+                              'age': 0, 'total': 0, 'scrolls': 0}
+        map_flow._end_castle_jump(screen, mem, 'menu_not_open')
+    assert (mem.get('roster_probe_failed') or {})[DUE]['count'] == 1
+    assert mem['plan']['orders'][step] == 'failed'
+    assert mem['plan']['active'] is None
