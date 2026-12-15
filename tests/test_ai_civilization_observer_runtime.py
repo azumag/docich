@@ -1271,3 +1271,147 @@ def test_runtime_chronicle_is_capped_and_fail_closed_on_inconsistent_state():
     previous["chronicle"] = [dict(entries[0], lastTick=100)]
     with pytest.raises(ValueError, match="chronicle"):
         mod.diff_observation(data, previous)
+
+
+def _focus_record(mod, data, previous, *, observed_at="2026-12-15T00:00:00+09:00"):
+    diff = mod.diff_observation(data, previous)
+    topics = mod.select_topics(diff)
+    return mod.build_record(
+        data,
+        observed_at=observed_at,
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=topics,
+    )
+
+
+def test_runtime_focus_agents_continue_and_make_room_for_newborns():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    record = _focus_record(mod, data, data["previous"])
+    tracks = record["focusAgentTracks"]
+    assert [track["id"] for track in tracks] == ["agent-3", "agent-4", "agent-1"]
+    assert [track["observations"] for track in tracks] == [1, 1, 1]
+    assert all(track["status"] == "living" for track in tracks)
+    assert all(track["factionId"] == "faction-a" for track in tracks)
+
+    same_tick = _focus_record(mod, data, record, observed_at="2026-12-15T00:01:00+09:00")
+    assert [track["observations"] for track in same_tick["focusAgentTracks"]] == [1, 1, 1]
+
+    second = _next_fixture_observation(data, tick=43, add_agent_id="agent-5")
+    second_record = _focus_record(mod, second, record, observed_at="2026-12-15T00:05:00+09:00")
+    second_tracks = second_record["focusAgentTracks"]
+    assert [track["id"] for track in second_tracks] == ["agent-3", "agent-4", "agent-5"]
+    assert [track["observations"] for track in second_tracks] == [2, 2, 1]
+    assert all(track["status"] == "living" for track in second_tracks)
+
+
+def test_runtime_focus_agent_departure_is_shown_once_without_claiming_death():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    record = _focus_record(mod, data, data["previous"])
+
+    departed_observation = copy.deepcopy(data)
+    departed_observation["health"]["tick"] = 43
+    departed_observation["snapshot"]["tick"] = 43
+    departed_observation["events"] = []
+    departed_observation["snapshot"]["events"] = []
+    agent3 = next(agent for agent in departed_observation["snapshot"]["agents"] if agent["id"] == "agent-3")
+    agent3["hp"] = 0
+    departed_record = _focus_record(mod, departed_observation, record, observed_at="2026-12-15T00:05:00+09:00")
+    departed_tracks = {track["id"]: track for track in departed_record["focusAgentTracks"]}
+    assert departed_tracks["agent-3"]["status"] == "departed"
+    assert departed_tracks["agent-3"]["lastSeenTick"] == 42
+    assert departed_tracks["agent-3"]["departedTick"] == 43
+
+    later_observation = copy.deepcopy(departed_observation)
+    later_observation["health"]["tick"] = 44
+    later_observation["snapshot"]["tick"] = 44
+    later_record = _focus_record(mod, later_observation, departed_record, observed_at="2026-12-15T00:10:00+09:00")
+    assert "agent-3" not in {track["id"] for track in later_record["focusAgentTracks"]}
+
+
+def test_runtime_focus_agent_reappearance_resumes_as_living_evidence():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    record = _focus_record(mod, data, data["previous"])
+
+    departed_observation = copy.deepcopy(data)
+    departed_observation["health"]["tick"] = 43
+    departed_observation["snapshot"]["tick"] = 43
+    departed_observation["events"] = []
+    departed_observation["snapshot"]["events"] = []
+    agent3 = next(agent for agent in departed_observation["snapshot"]["agents"] if agent["id"] == "agent-3")
+    agent3["hp"] = 0
+    departed_record = _focus_record(mod, departed_observation, record)
+
+    returned_observation = copy.deepcopy(departed_observation)
+    returned_observation["health"]["tick"] = 44
+    returned_observation["snapshot"]["tick"] = 44
+    next(agent for agent in returned_observation["snapshot"]["agents"] if agent["id"] == "agent-3")["hp"] = 5
+    returned_record = _focus_record(mod, returned_observation, departed_record)
+    returned = next(track for track in returned_record["focusAgentTracks"] if track["id"] == "agent-3")
+    assert returned["status"] == "living"
+    assert returned["firstSeenTick"] == 42
+    assert returned["observations"] == 2
+    assert "departedTick" not in returned
+
+
+def test_runtime_focus_agent_tracks_are_bounded_and_consistent_with_previous_state():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    valid_track = {
+        "id": "agent-1",
+        "status": "living",
+        "firstSeenTick": 30,
+        "lastSeenTick": 30,
+        "observations": 1,
+    }
+    previous = copy.deepcopy(data["previous"])
+    previous["focusAgentTracks"] = [valid_track]
+    mod.validate_previous(previous, data["snapshot"]["regionId"])
+
+    missing_living = copy.deepcopy(previous)
+    missing_living["focusAgentTracks"] = [dict(valid_track, id="agent-absent")]
+    with pytest.raises(ValueError, match="living focus-agent"):
+        mod.validate_previous(missing_living, data["snapshot"]["regionId"])
+
+    inconsistent_departed = copy.deepcopy(previous)
+    inconsistent_departed["focusAgentTracks"] = [dict(
+        valid_track,
+        status="departed",
+        departedTick=31,
+    )]
+    with pytest.raises(ValueError, match="departed focus-agent"):
+        mod.validate_previous(inconsistent_departed, data["snapshot"]["regionId"])
+
+    malformed_departed = copy.deepcopy(valid_track)
+    malformed_departed["status"] = "departed"
+    with pytest.raises(ValueError, match="demographic tick"):
+        mod.validate_focus_agent_tracks([malformed_departed])
+
+    over_cap = [dict(valid_track, id=f"agent-{index}") for index in range(mod.OBSERVER_FOCUS_TRACK_CAP + 1)]
+    with pytest.raises(ValueError, match="bounded cap"):
+        mod.validate_focus_agent_tracks(over_cap)
+
+
+def test_runtime_focus_agent_snapshot_fields_fail_closed_when_malformed():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+
+    bad_name = copy.deepcopy(data)
+    next(agent for agent in bad_name["snapshot"]["agents"] if agent["id"] == "agent-1")["name"] = "bad\nname"
+    with pytest.raises(ValueError, match="focus-agent text"):
+        _focus_record(mod, bad_name, data["previous"])
+
+    duplicate = copy.deepcopy(data)
+    duplicate["snapshot"]["agents"].append(copy.deepcopy(duplicate["snapshot"]["agents"][0]))
+    with pytest.raises(ValueError, match="must be unique"):
+        _focus_record(mod, duplicate, data["previous"])
+
+    bad_generation = copy.deepcopy(data)
+    next(agent for agent in bad_generation["snapshot"]["agents"] if agent["id"] == "agent-1")["lineage"] = {
+        "generation": -1,
+    }
+    with pytest.raises(ValueError):
+        _focus_record(mod, bad_generation, data["previous"])

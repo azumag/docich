@@ -29,6 +29,9 @@
       "人口: 12 体",
       "前回比: +2 / 新規 +2 / 消失 +0"
     ],
+    "individualSpotlights": [
+      "Azure 35（3観測、成、世代1、azure）"
+    ],
     "worldMap": "地図: ~=水 .=平地 T=森 ^=丘 A=生存agent C=キャンプ S=倉庫 M=市場 W=作業場 1-3=topic\n~~~~\n~AA~\n~AC1\n~~~~",
     "predictionReview": [
       "人口は前回注目時の10体から12体（+2）。"
