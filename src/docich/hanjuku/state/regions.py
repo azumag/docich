@@ -482,6 +482,7 @@ KEY_OWNERSHIP = {
     'last_house_deferral': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ハウス延期記録
     'map_registration': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 地図登録手順セッション
     'melee_opening_candidate': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 戦闘開始候補の手順状態
+    'battle_occlusion_readthrough_pending': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 遮蔽名読み通し記録の戦闘開始受け渡し
     'map_blind': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # カーソル・HUD・文字のない地図の連続観測カウンタ(#3721)
     'menu_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # メニューホールド
     'menu_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # メニューミス
