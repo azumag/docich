@@ -16,7 +16,45 @@ from ..state.regions import flow as _flow, plan as _plan_region
 
 
 MAX_HOLD_FRAMES = 28          # 1 px/frame below 30 frames; beyond it accelerates
-ARRIVE_PX = 4
+COARSE_HOLD_FRAMES = 56       # far moves may use the acceleration band
+COARSE_DISTANCE_PX = 80       # fine control resumes inside this remaining distance
+COARSE_ACCEL_NUM = 3          # conservative 1.5 px/frame estimate after the first
+COARSE_ACCEL_DEN = 2          # unaccelerated band; the roof anchor corrects drift
+ARRIVE_PX = 4                 # roofs are only a few px wide; Y landings align separately
+
+
+def _hold_motion_px(frames):
+    """Conservative world px expected from one continuous directional hold."""
+    if frames <= MAX_HOLD_FRAMES:
+        return frames
+    return MAX_HOLD_FRAMES + int((frames - MAX_HOLD_FRAMES) * COARSE_ACCEL_NUM / COARSE_ACCEL_DEN)
+
+
+def _nav_hold_frames(distance):
+    """Long holds only while far away, never estimating past the target cell."""
+    cap = COARSE_HOLD_FRAMES if distance >= COARSE_DISTANCE_PX else MAX_HOLD_FRAMES
+    frames = min(int(distance), cap)
+    while frames > 1 and _hold_motion_px(frames) > distance:
+        frames -= 1
+    return frames
+
+
+def _axis_motion_px(frames, other_frames):
+    """Expected px for one axis of the emitted diagonal/residual action shape.
+
+    The input adapter releases keys between actions, so acceleration does not
+    carry from the shared diagonal press into a single-axis residual.  Estimate
+    the two physical holds separately; a one-action move stays continuous.
+    """
+    if not frames:
+        return 0
+    if not other_frames:
+        return _hold_motion_px(frames)
+    shared = min(frames, other_frames)
+    moved = _hold_motion_px(shared)
+    if frames > shared:
+        moved += _hold_motion_px(frames - shared)
+    return moved
 
 
 UNVERIFIED_LIMIT = 3                  # unanchored arrivals held before confirming anyway
@@ -94,8 +132,9 @@ def _diag_actions(x_btn, fx, y_btn, fy):
 
     A serial ``[pad(x), pad(y)]`` costs the sum of both holds; the RetroArch
     adapter accepts combined buttons, so the overlap is pressed once. The
-    per-axis frame totals are identical either way, so cursor integration
-    (``nav_last``/``expected`` and the Y-jump damping) needs no change.
+    per-axis frame totals are identical either way.  ``nav_step`` still
+    integrates the diagonal and residual holds separately because the input
+    adapter releases keys between actions and acceleration does not carry over.
     """
     diag = min(fx, fy)
     actions = []
@@ -134,9 +173,11 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         mem.pop('unanchored', None)
     hero_at = _hero_castle(mem)
     tick = int(mem.get('tick') or 0)
-    if (hero_at and mem.get('uncertain') and int(mem.get('unanchored') or 0) >= SELECT_AFTER
-            and tick - int(mem.get('select_tick') if mem.get('select_tick') is not None else -SELECT_EVERY)
-            >= SELECT_EVERY
+    select_due = (tick - int(mem.get('select_tick') if mem.get('select_tick') is not None else -SELECT_EVERY)
+                  >= SELECT_EVERY)
+    if (hero_at and mem.get('uncertain')
+            and (mem.get('nav_search')
+                 or (int(mem.get('unanchored') or 0) >= SELECT_AFTER and select_due))
             and screen.cursor and not screen.marker):
         # Owner hint: SELECT to find the cursor again. SELECT centres the
         # camera on the hero; with the hero's castle known, the cursor is on
@@ -222,15 +263,17 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         mem['uncertain'] = False
         return 'arrived'
     axis_moves = []
-    expected = [0, 0]
+    signs = [0, 0]
     for axis, d, neg, pos in ((0, dx, 'left', 'right'), (1, dy, 'up', 'down')):
         if abs(d) > ARRIVE_PX:
-            frames = min(abs(d), MAX_HOLD_FRAMES)
+            frames = _nav_hold_frames(abs(d))
             axis_moves.append((pos if d > 0 else neg, frames))
-            expected[axis] = frames if d > 0 else -frames
+            signs[axis] = 1 if d > 0 else -1
         else:
             axis_moves.append((None, 0))
     (x_btn, fx), (y_btn, fy) = axis_moves
+    expected = [signs[0] * _axis_motion_px(fx, fy),
+                signs[1] * _axis_motion_px(fy, fx)]
     actions = _diag_actions(x_btn, fx, y_btn, fy)
     mem['nav_last'] = {'screen': list(s), 'expected': expected, 'search': search,
                        'tick': int(mem.get('tick') or 0), 'kind': screen.kind}
@@ -1103,13 +1146,11 @@ def _jump_hold_frames(delta):
     """
     size = abs(delta)
     if size <= 12:
-        # At the measured ~0.5 view px/frame the old frames=size rate halved
-        # the remaining distance every tick (12 -> 6 -> 3 -> confirm), which
-        # the owner sees as the G cursor fumbling short of the castle.  1.4x
-        # lands most of the remainder in one tick; a fast cursor overshoots
-        # once, the axis-gain halving above then converges it (damping
-        # tests pin both regimes).
-        return max(1, min(24, round(size * 1.4)))
+        # At the measured ~0.5 view px/frame, 1.8x is close to the ideal
+        # hold while staying just short of it.  A fast cursor can still
+        # overshoot once, but the axis-gain halving above converges that
+        # case instead of looping in one-frame taps.
+        return max(1, min(24, round(size * 1.8)))
     if size <= 32:
         return min(48, max(1, round(size * 1.6)))
     return min(56, max(1, round(size * 2)))
