@@ -33,6 +33,9 @@ class ClearEndingTest(unittest.TestCase):
                  "observed_at": 1000.0}
         state.update(extra)
         (runtime / "hanjuku_run.json").write_text(json.dumps(state))
+        # 2026-12-16: the めでたし read only counts in the final chapter (the
+        # new-game opening shows the same words); the bot's memory says 12.
+        (runtime / "hanjuku_bot.json").write_text(json.dumps({"policy": {"chapter": 12}}))
 
     def test_a_title_return_after_the_clear_ending_ends_as_clear(self):
         with tempfile.TemporaryDirectory() as raw:

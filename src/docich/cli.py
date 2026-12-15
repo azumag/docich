@@ -211,6 +211,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="対象 runtime (省略時は active runtime)",
     )
 
+    p_announce = sub.add_parser(
+        "hanjuku-announce-clear",
+        help="半熟英雄: クリア(めでたし)の感想を、オーナー操作で読み上げキューへ入れる",
+    )
+    p_announce.add_argument(
+        "--runtime", metavar="RUNTIME_ID",
+        help="対象 runtime (省略時は active runtime)",
+    )
+    p_announce.add_argument(
+        "--dry-run", action="store_true",
+        help="読み上げずに本文だけ表示する",
+    )
+
     p_rotate = sub.add_parser("rotate", help="[rotation] games を順に切り替える (時間割ローテーション)")
     p_rotate.add_argument(
         "--dry-run", action="store_true", help="切り替えを実行せず、切替先のゲーム名を表示するだけにする"
@@ -443,6 +456,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return cmd_send(g, args.game, args.json)
     if command == "hanjuku-clear-terminal":
         return cmd_hanjuku_clear_terminal(g, runtime=args.runtime)
+    if command == "hanjuku-announce-clear":
+        return cmd_hanjuku_announce_clear(g, runtime=args.runtime, dry_run=args.dry_run)
     if command == "ra-cmd":
         return cmd_ra_cmd(g, args.cmd)
     if command == "ra-boundary":
@@ -1410,6 +1425,64 @@ def cmd_hanjuku_clear_terminal(g: GlobalConfig, *, runtime: str | None = None) -
                                  "previous_reason": reason,
                                  "backup": str(backup)}, ensure_ascii=False) + "\n")
     print(f"docich: 終了判定を解除しました ({runtime_id}: {reason}) バックアップ: {backup.name}")
+    return 0
+
+
+def cmd_hanjuku_announce_clear(g: GlobalConfig, *, runtime: str | None = None,
+                               dry_run: bool = False) -> int:
+    """Manual fallback: speak the clear reflection when the automatic latch missed it.
+
+    The automatic clear needs a めでたし read on an ending scene; the only real
+    screen measured so far with that word is the new-game opening (2026-12-16),
+    so the ending read itself is still unproven. This never touches the run's
+    terminal verdict: it composes the same grounded reflection from the
+    runtime's records and queues it once on the durable terminal outbox, under
+    its own delivery key (a game-over recap already sent for the run does not
+    block it, and a second call is deduplicated by the outbox).
+    """
+    import hashlib
+    import time
+
+    from .hanjuku_commentary import clear_reflection_body
+    from .hanjuku_narration import TERMINAL_MAX_TEXT, settings
+    from .hanjuku_run import RUN_FILE
+    from .retroarch_boundary import read_record
+
+    runtime_id = runtime
+    if runtime_id is None:
+        raw = read_record(Path(g.state_dir) / "game_switch.json")
+        active = (raw or {}).get("active") or {}
+        runtime_id = active.get("runtime_id")
+    if not isinstance(runtime_id, str) or not runtime_id or "/" in runtime_id:
+        raise CliError("active runtime が見つかりません。--runtime で指定してください")
+    runtime_dir = Path(g.state_dir) / "runtimes" / runtime_id
+    run = read_record(runtime_dir / RUN_FILE, limit=256 * 1024)
+    game = "hanjuku-hero"  # family: original-only (the speedrun corner keeps its own runtimes)
+    if not run or run.get("game") != game or run.get("runtime_id") != runtime_id:
+        raise CliError(f"半熟英雄の run 状態がありません: {runtime_dir / RUN_FILE}")
+    text = clear_reflection_body(runtime_dir, run)
+    if not isinstance(text, str) or not text.strip() or len(text) > TERMINAL_MAX_TEXT:
+        raise CliError("クリアの感想を作れませんでした")
+    if dry_run:
+        print(text)
+        print(f"docich: dry-run ({len(text)}字, {runtime_id})")
+        return 0
+    identity = {key: run.get(key) for key in ("game", "runtime_id", "generation", "lease_id")}
+    canonical = json.dumps({"manual_clear": identity}, ensure_ascii=False, sort_keys=True,
+                           separators=(",", ":"))
+    delivery_key = "hanjuku-terminal:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    from .config import load_game
+    from .trading.soren_output import enqueue_hanjuku_terminal
+    speaker = settings(load_game(g, game))["speaker"]
+    result = enqueue_hanjuku_terminal(g, text, speaker=speaker, delivery_key=delivery_key)
+    events = runtime_dir / "hanjuku_events.jsonl"
+    with events.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({"event": "clear_announced_by_operator", "at": time.time(),
+                                 "runtime_id": runtime_id, "delivery_key": delivery_key,
+                                 "dedup": bool(result.get("dedup")), "chars": len(text)},
+                                ensure_ascii=False) + "\n")
+    state = "既に送信済み" if result.get("dedup") else "読み上げキューへ入れました"
+    print(f"docich: クリアの感想を{state} ({runtime_id}, {len(text)}字)")
     return 0
 
 

@@ -148,11 +148,12 @@ class EvidenceTests(EvidenceFixture, unittest.TestCase):
         source = MODULE.parents[2] / "src/docich/hanjuku_run.py"
         tree = ast.parse(source.read_text())
         names = {"RUN_FILE", "TERMINAL_REASONS", "STALL_SECONDS",
-                 "INPUT_STALL_SECONDS", "INPUT_STALL_OBSERVATIONS"}
+                 "INPUT_STALL_SECONDS", "INPUT_STALL_OBSERVATIONS",
+                 "CLEAR_STALL_EVIDENCE", "CLEAR_SCAN_PHASES"}
         nodes = [n for n in tree.body if
                  (isinstance(n, ast.FunctionDef) and n.name in {"load", "terminal"}) or
                  (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets))]
-        self.assertEqual(len(nodes), 7)
+        self.assertEqual(len(nodes), 9)
         pure_path = source.with_name("hanjuku_repetition.py")
         pure_spec = importlib.util.spec_from_file_location("evidence_native_repetition", pure_path)
         pure = importlib.util.module_from_spec(pure_spec)
@@ -192,6 +193,31 @@ class EvidenceTests(EvidenceFixture, unittest.TestCase):
                     self.assertTrue(exported and native_ok)
                 elif index < 11:
                     self.assertFalse(exported or native_ok)
+        # 2026-12-16 clear fallback: a stall on an ending scene after an
+        # accepted めでたし read ends as game_clear natively (the stall proof is
+        # re-verified); the conservative export never accepts it.
+        clear_stall = {**input_stalled, "terminal_reason": "game_clear",
+                       "terminal_evidence": native["CLEAR_STALL_EVIDENCE"],
+                       "clear_stall_reason": "input_stalled", "clear_ending_seen": True,
+                       "clear_ending_evidence": {"chapter": 12}, "phase": "event"}
+        for state, expected in ((clear_stall, True),
+                                ({**clear_stall, "clear_ending_seen": False}, False),
+                                ({**clear_stall, "clear_ending_evidence": None}, False),
+                                ({**clear_stall, "phase": "field"}, False),
+                                ({**clear_stall, "clear_stall_reason": "game_over"}, False),
+                                ({**clear_stall, "observations": 20}, False)):
+            (self.run / "hanjuku_run.json").write_text(json.dumps(state))
+            try:
+                native_ok = native["terminal"](self.run, identity) is not None
+            except (ValueError, TypeError):
+                native_ok = False
+            try:
+                exported = bool(e.terminal_identity(state, RID))
+            except e.EvidenceError:
+                exported = False
+            with self.subTest(clear_stall=state):
+                self.assertEqual(native_ok, expected)
+                self.assertFalse(exported)
 
     def test_repetition_archive_roundtrip_and_missing_validator_fail_closed(self):
         path = MODULE.parents[2] / "src/docich/hanjuku_repetition.py"
