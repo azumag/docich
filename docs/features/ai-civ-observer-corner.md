@@ -97,7 +97,12 @@ legacy record では既存の最新 census から先頭1点だけを導出し、
 同日追記21: `metricsHistory` の観測点へ食料関連の aggregate census を bounded に保持する。tile food/capacity は常に記録し、faction resources や agent inventory+energy が観測できる場合だけ stored/carried/携帯食0/energy0 を記録する。
 legacy entry から値を捏造せず、一部だけの agent/tile/stored fields、tile food > capacity、人口を超える個体件数、前回 census と一致しない最新点、同じ tick で変化する resource 値は fail-closed とする。表示は `resourceCensus` frame 内の zero-based sparkline で、食料量系列と個体件数系列を別々の最大値付きスケールに分ける。raw inventory・agent id・neighbor census は表示・LLM narration input に出さない。
 同日追記22: 公開イベント末尾に見える `agent_conversation` / `trade_completed` / `trade_failed` を、前回 tick より後・今回 tick までの厳密な観測窓で aggregate 件数だけ数え、`metricsHistory` の `agentConversationEvents` / `tradeCompletedEvents` / `tradeFailedEvents` に保持する。これは会話・交易活動の下限的な観測値であり、イベント末尾から溢れた活動やイベント化されない協調・争いを全量とは断定しない。件数は3キー一体、1観測の公開イベント上限までに bounded とし、legacy entry からは捏造しない。表示は前回比行の観測窓件数と主要指標の zero-based sparkline に限り、message 本文や agent id は保存・表示・LLM narration input に出さない。
-未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の注目対象。manual slot の本番受入までは
+同日追記23: 視聴者指定の注目対象を bounded command として受け付ける。Twitch チャット mirror は本文を raw log として保存せず、
+`!civ focus <個体ID/個体名/地域>`・`!civ watch <対象>`・`!文明注目 <対象>` の最新1件だけを `<state_dir>/ai_civ_viewer_focus.json` へ atomic に保持し、
+`!civ clear` / `!文明解除` で解除する。指定は active game に依存せず次回 preflight で解決され、中心リージョンの living agent へ一意一致した場合は注目個体の先頭へ置く。
+地域は中心リージョン ID・`中心`、または halo の region ID・方向 (`east/northEast/northWest/west/southWest/southEast`・東/北東/北西/西/南西/南東) を指定でき、一致地域の passive census 行を spotlight へ出す。
+複数一致・未一致は固定の未適用表示に留め、地域を観測 center へ切り替えたり、upstream へ追加fetch / mutation / command を送ったりしない。query は80字までの表示用データで、LLM narration input には渡さない。
+未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の本番チャット経路での受入観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
 以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では

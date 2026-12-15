@@ -27,6 +27,7 @@ from ..ai_civ_observer_narration import (
     ENABLE_ENV as NARRATION_ENABLE_ENV,
     generate_narration,
 )
+from ..ai_civ_viewer_focus import load_focus_request, resolve_focus_request
 from ..ai_civilization_observer_runtime import (
     CORNER_ID,
     OBSERVATION_MAX_BYTES,
@@ -35,6 +36,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
     OBSERVER_SOCIAL_HISTORY_KEYS,
+    OBSERVER_TOPIC_COUNT,
     build_diary_draft,
     build_record,
     chronicle_summary,
@@ -634,8 +636,17 @@ def _focus_family_rows(tracks) -> list[str]:
     return rows
 
 
-def _focus_spotlight_lines(agent_tracks, family_tracks) -> list[str]:
-    rows = _focus_agent_rows(agent_tracks) + _focus_family_rows(family_tracks)
+VIEWER_FOCUS_GUIDE = "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）"
+
+
+def _focus_spotlight_lines(agent_tracks, family_tracks, viewer_focus=None) -> list[str]:
+    rows = [VIEWER_FOCUS_GUIDE]
+    if isinstance(viewer_focus, dict):
+        line = viewer_focus.get("line")
+        if (isinstance(line, str) and line
+                and viewer_focus.get("status") not in {"none", "cleared"}):
+            rows.append(line)
+    rows.extend(_focus_agent_rows(agent_tracks) + _focus_family_rows(family_tracks))
     return _list(rows, fallback="注目個体・家系はまだ選ばれていない。")
 
 
@@ -752,7 +763,9 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         draft.get("longTermChronicle") or [],
         fallback="長期文明史年表はまだない。",
     )
-    focus_lines = _focus_spotlight_lines(draft.get("focusAgentTracks"), draft.get("focusFamilyTracks"))
+    focus_lines = _focus_spotlight_lines(
+        draft.get("focusAgentTracks"), draft.get("focusFamilyTracks"), draft.get("viewerFocus")
+    )
     resource_lines = _list(
         _resource_census_lines(
             (draft.get("metrics") or {}).get("resources"),
@@ -955,6 +968,12 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             raise AdapterError("ai-civilization passive observation unavailable") from exc
 
         observation = fetched.observation
+        viewer_focus = resolve_focus_request(load_focus_request(self.g.state_dir), observation)
+        preferred_focus_agent_id = (
+            viewer_focus.get("agentId")
+            if viewer_focus.get("kind") == "agent" and viewer_focus.get("status") == "matched"
+            else None
+        )
         seen_event_ids = []
         if isinstance(previous, dict):
             raw_seen = previous.get("seenEventIds")
@@ -964,8 +983,16 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
         try:
             diff = diff_observation(observation, previous, seen_event_ids)
             topics = select_topics(diff)
-            focus = next_focus(diff, topics)
-            draft = build_diary_draft(observation, diff, topics, focus)
+            focus = list(next_focus(diff, topics))
+            if viewer_focus.get("status") == "matched":
+                if viewer_focus.get("kind") == "agent":
+                    viewer_next = "視聴者指定の注目個体の存続・行動"
+                else:
+                    viewer_next = "視聴者指定の注目地域の人口・事件"
+                if viewer_next not in focus:
+                    focus.insert(0, viewer_next)
+            draft = build_diary_draft(observation, diff, topics, tuple(focus[:OBSERVER_TOPIC_COUNT]))
+            draft["viewerFocus"] = dict(viewer_focus)
             # Attach the health fields needed by the broadcast transform without
             # changing the persisted observer record contract.
             draft["health"] = dict(observation["health"])
@@ -982,6 +1009,7 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
                 diff=diff,
                 topics=topics,
                 seen_event_ids=seen_event_ids,
+                preferred_focus_agent_id=preferred_focus_agent_id,
             )
             # The narration and overlay must see the same bounded trend that is
             # about to be persisted, including the current observation point.

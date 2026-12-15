@@ -19,6 +19,7 @@ from docich.adapters.ai_civ_observer_program import (  # noqa: E402
     observer_record_payload,
 )
 from docich.ai_civ_observer_narration import NarrationResult  # noqa: E402
+from docich.ai_civ_viewer_focus import update_focus_from_chat  # noqa: E402
 from docich.ai_civ_observer_client import (  # noqa: E402
     AiCivObserverFetchError,
     FetchResponse,
@@ -279,6 +280,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
         for item in record["observation"]["currentMetrics"]
     )
     assert record["observation"]["individualSpotlights"] == [
+        "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）",
         "agent-1（1観測、faction-a）",
         "agent-4（1観測、faction-a）",
         "agent-3（1観測、faction-a）",
@@ -319,6 +321,39 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert stored["livingAgentIds"]
     assert [track["id"] for track in stored["focusAgentTracks"]] == ["agent-1", "agent-4", "agent-3"]
     assert not pending_path(g.state_dir).exists()
+
+
+def test_viewer_focus_command_prioritizes_the_matched_agent_in_the_payload(tmp_path, monkeypatch):
+    import docich.adapters.ai_civ_observer_program as program
+
+    calls = []
+
+    def fake_fetch(base_url, *, region_id, previous):
+        return client_fetch_observation(
+            base_url,
+            region_id=region_id,
+            previous=previous,
+            transport=_transport(calls),
+        )
+
+    monkeypatch.setattr(program, "fetch_observation", fake_fetch)
+    g = _global(tmp_path)
+    update_focus_from_chat(
+        g.state_dir,
+        text="!civ focus agent-1",
+        msg_id="focus-msg-1",
+        now="2026-12-15T00:00:00+00:00",
+    )
+
+    adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path))
+    payload = adapter.write_session_payload()
+    record = payload["record"]
+    assert record["observation"]["individualSpotlights"][0].startswith("視聴者指定: !civ focus")
+    assert record["observation"]["individualSpotlights"][1].startswith("視聴者注目個体: agent-1")
+    assert record["observation"]["nextFocus"][0] == "視聴者指定の注目個体の存続・行動"
+
+    pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
+    assert pending["record"]["focusAgentTracks"][0]["id"] == "agent-1"
 
 
 def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_path, monkeypatch):
@@ -621,6 +656,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "個体状態推移(最大2): 食0▁█ エネ0▁▅",
     ]
     assert payload["observation"]["individualSpotlights"] == [
+        "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）",
         "Azure 35（2観測、若、世代2、azure）",
         "Azure 9（1観測、現在は観測外）",
         "Azure 35系（子3体、最大世代2、2観測）",
