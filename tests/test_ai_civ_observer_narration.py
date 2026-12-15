@@ -22,6 +22,11 @@ def draft():
                 "familyGroups": 2,
                 "largestSiblingGroup": 3,
                 "pregnancies": 1,
+                "reproductiveRoleObservedAgents": 6,
+                "gestationalAgents": 3,
+                "partnerAgents": 3,
+                "birthExperiencedAgents": 2,
+                "postpartumCooldownAgents": 1,
                 "lifeStages": {"infant": 1, "juvenile": 2, "adult": 8, "elder": 1},
             },
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
@@ -158,7 +163,25 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "not a confirmed starvation diagnosis" in seen["prompt_text"]
     assert "inventory" not in seen["prompt_text"]
     assert "may not be used to invent named individuals or families" in seen["prompt_text"]
+    assert "reproductiveRoleObservedAgents" in seen["prompt_text"]
+    assert "not sex or gender identity" in seen["prompt_text"]
+    assert "not proof of pregnancy eligibility or a relationship" in seen["prompt_text"]
     assert "https://" not in seen["prompt_text"]
+
+
+def test_invalid_reproductive_census_fails_closed_before_generation():
+    for mutate in (
+        lambda lineage: lineage.pop("gestationalAgents"),
+        lambda lineage: lineage.update({"gestationalAgents": 4}),
+        lambda lineage: lineage.update({"postpartumCooldownAgents": 3}),
+    ):
+        broken = draft()
+        mutate(broken["metrics"]["lineage"])
+        result = generate_narration(
+            broken, agents=AGENT, env=enabled_env(),
+            generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+        )
+        assert result.status == "invalid_input"
 
 
 def test_missing_billing_gate_is_invalid_config_without_generation():

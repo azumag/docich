@@ -718,6 +718,11 @@ def test_record_payload_integrates_trait_history_into_the_lineage_line():
                 "familyGroups": 1,
                 "largestSiblingGroup": 2,
                 "pregnancies": 0,
+                "reproductiveRoleObservedAgents": 2,
+                "gestationalAgents": 1,
+                "partnerAgents": 1,
+                "birthExperiencedAgents": 1,
+                "postpartumCooldownAgents": 0,
                 "lifeStages": {"infant": 0, "juvenile": 1, "adult": 2, "elder": 0},
             },
             "traits": {
@@ -747,6 +752,7 @@ def test_record_payload_integrates_trait_history_into_the_lineage_line():
         and "形質推移・体力▁█(1.00→1.02)・携行█▁(1.02→1.00)" in item
         for item in payload["observation"]["currentMetrics"]
     )
+    assert "人口: 3 体 / 生殖2/3(妊娠側1・相手側1)・出産経験1・産後待機0" in payload["observation"]["currentMetrics"]
 
 
 def test_trait_history_suffix_renders_only_bounded_average_trends():
@@ -801,6 +807,33 @@ def test_trait_metrics_suffix_renders_only_aggregate_ratios():
     assert suffix == " / 形質 観測2/3体・体力1.00(0.90〜1.10)・携行1.00(0.95〜1.05)"
     assert "agent-" not in suffix
     assert _trait_metrics_suffix({"populationLiving": 3, "traits": {"traitsPresent": False}}) == ""
+
+
+def test_reproductive_metrics_suffix_renders_only_bounded_counts():
+    from docich.adapters.ai_civ_observer_program import _reproductive_metrics_suffix
+
+    metrics = {
+        "populationLiving": 31,
+        "lineage": {
+            "reproductiveRoleObservedAgents": 4,
+            "gestationalAgents": 2,
+            "partnerAgents": 2,
+            "birthExperiencedAgents": 2,
+            "postpartumCooldownAgents": 0,
+        },
+    }
+    suffix = _reproductive_metrics_suffix(metrics)
+
+    assert suffix == " / 生殖4/31(妊娠側2・相手側2)・出産経験2・産後待機0"
+    assert "agent-" not in suffix
+
+    empty = dict(metrics)
+    empty["lineage"] = {key: 0 for key in metrics["lineage"]}
+    assert _reproductive_metrics_suffix(empty) == ""
+
+    invalid = dict(metrics)
+    invalid["lineage"] = dict(metrics["lineage"], gestationalAgents="2")
+    assert _reproductive_metrics_suffix(invalid) == ""
 
 
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):

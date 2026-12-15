@@ -295,6 +295,31 @@ _AGENT_ACTIVITY_LABELS = {
 }
 
 
+def _reproductive_metrics_suffix(metrics) -> str:
+    """Compact aggregate reproductive census; empty when upstream fields are absent."""
+
+    lineage = metrics.get("lineage") if isinstance(metrics.get("lineage"), dict) else {}
+    keys = (
+        "reproductiveRoleObservedAgents", "gestationalAgents", "partnerAgents",
+        "birthExperiencedAgents", "postpartumCooldownAgents",
+    )
+    values = []
+    for key in keys:
+        value = lineage.get(key)
+        if type(value) is not int or isinstance(value, bool) or value < 0:
+            return ""
+        values.append(value)
+    observed, gestational, partner, birth_experienced, postpartum = values
+    if observed == 0 and birth_experienced == 0:
+        return ""
+    population = metrics.get("populationLiving")
+    denominator = str(population) if type(population) is int else "不明"
+    return (
+        f" / 生殖{observed}/{denominator}(妊娠側{gestational}・相手側{partner})"
+        f"・出産経験{birth_experienced}・産後待機{postpartum}"
+    )
+
+
 def _agent_activity_suffix(metrics) -> str:
     """Compact fixed-category activity census; raw upstream status is never shown."""
 
@@ -940,7 +965,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         window_counts += f" / {activity_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}",
+        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}",
         window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]

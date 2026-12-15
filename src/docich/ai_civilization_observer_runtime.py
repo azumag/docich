@@ -63,6 +63,12 @@ OBSERVER_LINEAGE_MAX_GENERATION = 1024
 OBSERVER_LINEAGE_ID_MAX_CHARS = 160
 OBSERVER_LIFE_STAGES = ("infant", "juvenile", "adult", "elder")
 OBSERVER_REPRODUCTIVE_ROLES = ("gestational", "partner")
+# Current MoYoGarden postpartum cooldown: five compressed population days.
+OBSERVER_POSTPARTUM_COOLDOWN_TICKS = 5 * 8_640
+OBSERVER_REPRODUCTIVE_CENSUS_KEYS = (
+    "reproductiveRoleObservedAgents", "gestationalAgents", "partnerAgents",
+    "birthExperiencedAgents", "postpartumCooldownAgents",
+)
 OBSERVER_TRAIT_KEYS = ("vitality", "carryingCapacity")
 OBSERVER_TRAIT_MIN_MILLI = 900
 OBSERVER_TRAIT_MAX_MILLI = 1100
@@ -996,6 +1002,14 @@ def validate_previous(previous: dict, region_id: str) -> None:
         raise ObserverRuntimeError(
             "previous single-region population must match the same observation"
         )
+    if "lineage" in metrics:
+        if metrics["lineage"] is None:
+            raise ObserverRuntimeError("previous lineage metrics must be a bounded object")
+        lineage = validate_lineage_metrics(metrics["lineage"])
+        if sum(lineage["lifeStages"].values()) != len(ids):
+            raise ObserverRuntimeError("previous lineage census must match its living id set")
+        if lineage.get("reproductiveRoleObservedAgents", 0) > len(ids) or lineage.get("birthExperiencedAgents", 0) > len(ids):
+            raise ObserverRuntimeError("previous reproductive census exceeds its living id set")
     if "factions" in metrics:
         if metrics["factions"] is None:
             raise ObserverRuntimeError("previous faction metrics must be a bounded object")
@@ -1436,6 +1450,74 @@ def _lineage_tick(value, owner: str) -> int:
     return tick
 
 
+def validate_lineage_metrics(value) -> dict:
+    """Bounded aggregate demographic/lineage census, including reproductive counts.
+
+    Records written before the reproductive census rollout may omit those five
+    keys as a complete legacy group.  A partial group is never valid.
+    """
+
+    base_keys = {
+        "demographicsPresent", "lineageRecords", "parented", "maxGeneration",
+        "familyGroups", "largestSiblingGroup", "pregnancies", "lifeStages",
+    }
+    reproductive_keys = set(OBSERVER_REPRODUCTIVE_CENSUS_KEYS)
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("lineage metrics must be a bounded object")
+    keys = set(value)
+    if not base_keys <= keys or keys - base_keys - reproductive_keys:
+        raise ObserverRuntimeError("lineage metrics fields are invalid")
+    reproductive_present = keys & reproductive_keys
+    if reproductive_present and reproductive_present != reproductive_keys:
+        raise ObserverRuntimeError("lineage reproductive census is incomplete")
+    result = {}
+    present = value.get("demographicsPresent")
+    if type(present) is not bool:
+        raise ObserverRuntimeError("lineage metrics presence is invalid")
+    result["demographicsPresent"] = present
+
+    def count(key, maximum=OBSERVER_MAX_TRACKED_AGENT_IDS):
+        count_value = _as_int(value.get(key))
+        if count_value is None or not 0 <= count_value <= maximum:
+            raise ObserverRuntimeError("lineage metrics count is invalid")
+        return count_value
+
+    for key in ("lineageRecords", "parented", "familyGroups", "largestSiblingGroup", "pregnancies"):
+        result[key] = count(key)
+    result["maxGeneration"] = count("maxGeneration", OBSERVER_LINEAGE_MAX_GENERATION)
+    stages = value.get("lifeStages")
+    if not isinstance(stages, dict) or set(stages) != set(OBSERVER_LIFE_STAGES):
+        raise ObserverRuntimeError("lineage life-stage counts are invalid")
+    stage_counts = {}
+    for stage in OBSERVER_LIFE_STAGES:
+        stage_value = _as_int(stages.get(stage))
+        if stage_value is None or not 0 <= stage_value <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("lineage life-stage counts are invalid")
+        stage_counts[stage] = stage_value
+    result["lifeStages"] = stage_counts
+
+    if reproductive_present:
+        for key in OBSERVER_REPRODUCTIVE_CENSUS_KEYS:
+            result[key] = count(key)
+        if result["gestationalAgents"] + result["partnerAgents"] != result["reproductiveRoleObservedAgents"]:
+            raise ObserverRuntimeError("lineage reproductive role counts are inconsistent")
+        if result["postpartumCooldownAgents"] > result["birthExperiencedAgents"]:
+            raise ObserverRuntimeError("lineage postpartum counts are inconsistent")
+
+    if result["parented"] == 0 and (result["familyGroups"] or result["largestSiblingGroup"]):
+        raise ObserverRuntimeError("lineage family counts are inconsistent")
+    if result["familyGroups"] > result["parented"] or result["largestSiblingGroup"] > result["parented"]:
+        raise ObserverRuntimeError("lineage family counts exceed parented agents")
+    if not present:
+        nonzero = any(result[key] for key in (
+            "lineageRecords", "parented", "maxGeneration", "familyGroups",
+            "largestSiblingGroup", "pregnancies",
+        )) or any(result.get(key, 0) for key in OBSERVER_REPRODUCTIVE_CENSUS_KEYS)
+        if nonzero:
+            raise ObserverRuntimeError("empty lineage census is inconsistent")
+    return result
+
+
 def lineage_metrics(snapshot: dict) -> dict:
     """Bounded demographic/lineage counts derived from optional upstream fields.
 
@@ -1451,7 +1533,14 @@ def lineage_metrics(snapshot: dict) -> dict:
     parented = 0
     pregnancies = 0
     max_generation = 0
+    role_observed = 0
+    reproductive_roles = {role: 0 for role in OBSERVER_REPRODUCTIVE_ROLES}
+    birth_experienced = 0
+    postpartum_cooldown = 0
     demographics_present = False
+    snapshot_tick = _as_int(snapshot.get("tick"))
+    if snapshot_tick is None or snapshot_tick < 0:
+        raise ObserverRuntimeError("snapshot tick is invalid")
     for agent in snapshot.get("agents", []):
         if not isinstance(agent, dict):
             raise ObserverRuntimeError("snapshot agent must be an object")
@@ -1468,12 +1557,22 @@ def lineage_metrics(snapshot: dict) -> dict:
         if life_stage not in stages:
             raise ObserverRuntimeError("snapshot agent life stage is invalid")
         stages[life_stage] += 1
-        if ("reproductiveRole" in agent
-                and agent.get("reproductiveRole") not in OBSERVER_REPRODUCTIVE_ROLES):
-            raise ObserverRuntimeError("snapshot agent reproductive role is invalid")
+        if "reproductiveRole" in agent:
+            reproductive_role = agent.get("reproductiveRole")
+            if reproductive_role not in OBSERVER_REPRODUCTIVE_ROLES:
+                raise ObserverRuntimeError("snapshot agent reproductive role is invalid")
+            role_observed += 1
+            reproductive_roles[reproductive_role] += 1
         for key in ("birthTick", "lastBirthTick"):
             if key in agent:
                 _lineage_tick(agent.get(key), f"snapshot agent {key}")
+        if "lastBirthTick" in agent:
+            last_birth_tick = agent.get("lastBirthTick")
+            if last_birth_tick > snapshot_tick:
+                raise ObserverRuntimeError("snapshot agent last birth tick is in the future")
+            birth_experienced += 1
+            if snapshot_tick - last_birth_tick < OBSERVER_POSTPARTUM_COOLDOWN_TICKS:
+                postpartum_cooldown += 1
 
         if "parents" in agent:
             parents = agent.get("parents")
@@ -1549,6 +1648,11 @@ def lineage_metrics(snapshot: dict) -> dict:
         "familyGroups": len(families),
         "largestSiblingGroup": max(families.values(), default=0),
         "pregnancies": pregnancies,
+        "reproductiveRoleObservedAgents": role_observed,
+        "gestationalAgents": reproductive_roles["gestational"],
+        "partnerAgents": reproductive_roles["partner"],
+        "birthExperiencedAgents": birth_experienced,
+        "postpartumCooldownAgents": postpartum_cooldown,
         "lifeStages": stages,
     }
 
