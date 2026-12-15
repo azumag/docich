@@ -377,6 +377,11 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert pending["persist"] is True
     assert set(pending["record"]["seenEventIds"]) == {"evt-1", "evt-2"}
     assert [entry["tick"] for entry in pending["record"]["metricsHistory"]] == [30, 42]
+    assert {
+        key: pending["record"]["metricsHistory"][-1][key]
+        for key in ("agentConversationEvents", "tradeCompletedEvents", "tradeFailedEvents")
+    } == {"agentConversationEvents": 1, "tradeCompletedEvents": 0, "tradeFailedEvents": 0}
+    assert any("交流・交易: 会話1・交易成立0・失敗0（公開イベント窓）" in item for item in metrics)
     assert [entry["tick"] for entry in pending["record"]["journal"]] == [30, 42]
 
 
@@ -449,6 +454,9 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "carriedFood": 3,
             "noCarriedFoodAgents": 0,
             "energyZeroAgents": 0,
+            "agentConversationEvents": 1,
+            "tradeCompletedEvents": 0,
+            "tradeFailedEvents": 0,
         },
         {
             "tick": 2,
@@ -468,6 +476,9 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "carriedFood": 7,
             "noCarriedFoodAgents": 2,
             "energyZeroAgents": 1,
+            "agentConversationEvents": 2,
+            "tradeCompletedEvents": 1,
+            "tradeFailedEvents": 1,
         },
     ]
     draft = {
@@ -477,6 +488,12 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "populationDelta": 1,
         "births": 1,
         "deaths": 0,
+        "eventActivity": {
+            "classificationPresent": True,
+            "agentConversationEvents": 2,
+            "tradeCompletedEvents": 1,
+            "tradeFailedEvents": 1,
+        },
         "metrics": {
             "populationLiving": 11,
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
@@ -565,6 +582,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     payload = observer_record_payload(draft, [Response()])
     assert any("窓内訳・移住示唆(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
     assert any("跨地域流入" in item for item in payload["observation"]["currentMetrics"])
+    assert any("交流・交易推移(最大2): 会話▅█ 成立▁▅ 失敗▁▅" in item for item in payload["observation"]["currentMetrics"])
+    assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓）" in item for item in payload["observation"]["currentMetrics"])
     assert any(
         item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
         for item in payload["observation"]["currentMetrics"]
