@@ -211,10 +211,11 @@ del _chapter, _cells
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
 # Chapter 6's cell is a Y-view estimate; chapters 7, 8, 11 and 12 use the
 # source map's boss flag (the same approximation class as their ordinary
-# castles), so a miss there would otherwise re-send the same cell until the
-# chapter can never end. Chapter 10's cell is a Y-map measurement that keeps its
-# probes. Chapter 5's cell is WRAM-measured and chapter 9's boss moves, so
-# neither carries probes.
+# castles; chapter 12's base is then shifted 8 units east, see
+# CH12_TEMPLE_CELLS below), so a miss there would otherwise re-send the same
+# cell until the chapter can never end. Chapter 10's cell is a Y-map
+# measurement that keeps its probes. Chapter 5's cell is WRAM-measured and
+# chapter 9's boss moves, so neither carries probes.
 BOSS_PROBE_CHAPTERS = (6, 7, 8, 10, 11, 12)
 # A source-map estimate can be off by one or two castle tiles, so the first
 # ring is fine (2 tiles) and the coarse 8-tile ring follows. The old order
@@ -262,6 +263,18 @@ def confirmed_boss_probe_cell(mem):
 
 SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
+    CASTLES[_chapter].update(_cells)
+del _chapter, _cells
+
+# Chapter 12's 完熟神殿: the source-flag cell (504, 272) sits 8 chart units
+# (one minimap step) west of the entrance. Owner 2026-12-15: boss marches
+# sent from the left castle (ファンゴル) camp just west of the temple and
+# never enter, while marches from the right cross the building en route and
+# enter anyway, so the west-side camps are the visible symptom. Shift the
+# base cell one minimap step east, the same one-step correction as chapters
+# 5 and 6; the chapter keeps its probe ring around the new base.
+CH12_TEMPLE_CELLS = {12: {'ボス': (512, 272)}}
+for _chapter, _cells in CH12_TEMPLE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
 

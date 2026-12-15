@@ -348,11 +348,14 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
     measured = set(chart.SEASON_SITE_CELLS) | {
         n for cells in chart.DEMON_CASTLE_CELLS.values() for n in cells} | {
         n for cells in chart.SECRET_BASE_CELLS.values() for n in cells} | {
-        n for cells in chart.WHITE_HOUSE_CELLS.values() for n in cells}
+        n for cells in chart.WHITE_HOUSE_CELLS.values() for n in cells} | {
+        n for cells in chart.CH12_TEMPLE_CELLS.values() for n in cells}
     for chapter in range(4, 13):
         # Chapter 4's 四季王 sites, chapter 5's 完熟大魔城, chapter 6's
         # 完熟秘密基地 and chapter 10's White House come from the live Y view,
-        # not the table.
+        # not the table. Chapter 12's 完熟神殿 is the source-flag cell shifted
+        # 8 units east (owner 2026-12-15: left-castle boss marches camped west
+        # of the temple and never entered).
         ordinary = {n: c for n, c in chart.CASTLES[chapter].items() if n not in measured}
         assert ordinary == {
             n: (8 * (left + 1), 8 * (top + 3)) for n, (left, top) in SOURCE_CASTLES[chapter].items()}
@@ -361,6 +364,7 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
                     set(chart.DEMON_CASTLE_CELLS.get(chapter) or ())
                     | set(chart.SECRET_BASE_CELLS.get(chapter) or ())
                     | set(chart.WHITE_HOUSE_CELLS.get(chapter) or ())
+                    | set(chart.CH12_TEMPLE_CELLS.get(chapter) or ())
                     | ({chart.boss_castle(chapter)} if chapter in chart.APPROX_BOSS_CELLS else set()))
         assert extra == expected
         if chapter in chart.APPROX_BOSS_CELLS:
@@ -370,14 +374,26 @@ def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them(
         assert chart.Y_JUMP_OFFSET[chapter] == (63.0, 47.5) and chapter in chart.WORLD_MAP_OFFSET
         assert chart.orders(chapter)
         # A generic boss order needs a boss cell: measured for 5/6/10, seeded
-        # from the public flag for the single-site chapters 7/8/11/12. Chapter 4
+        # from the public flag for the single-site chapters 7/8/11, and seeded
+        # then shifted 8 units east for chapter 12 (CH12_TEMPLE_CELLS). Chapter 4
         # uses its four site names and chapter 9's boss moves, so neither has
         # a reusable 'ボス' target.
         has_generic_boss = (chapter in chart.DEMON_CASTLE_CELLS
                             or chapter in chart.SECRET_BASE_CELLS
                             or chapter in chart.WHITE_HOUSE_CELLS
+                            or chapter in chart.CH12_TEMPLE_CELLS
                             or chapter in chart.APPROX_BOSS_CELLS)
         assert (any(o['target'] == 'ボス' for o in chart.orders(chapter)) == has_generic_boss)
+
+
+def test_chapter_12_boss_cell_shifted_east_from_the_source_flag():
+    # owner 2026-12-15: 左側の城（ファンゴル）からボスへ攻めた将軍が神殿の
+    # 西で野営し入城できなかったため、フラグ近似セル (504, 272) から
+    # 8 chart units 東へ。プローブ環は新しい基点の周りに残る。
+    assert chart.CASTLES[12]['ボス'] == (512, 272)
+    assert 12 not in chart.APPROX_BOSS_CELLS
+    assert chart.boss_probe_cell(12, 'ボス', 0) == (512, 272)
+    assert chart.boss_probe_cell(12, 'ボス', 1) == (528, 272)
 
 
 def test_chapter_10_white_house_uses_its_measured_roof_cell():
