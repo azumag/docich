@@ -458,6 +458,9 @@ def speedrun_state(state_dir: Path | None, now: float | None = None) -> str:
 
 
 HANJUKU_STALE_SEC = 30
+HANJUKU_EVENT_WINDOW_SEC = 90
+HANJUKU_DECISIONS_MAX_BYTES = 5 * 1024 * 1024
+HANJUKU_DECISIONS_TAIL_BYTES = 128 * 1024
 _HANJUKU_RUNTIME_RE = re.compile(r"g([1-9][0-9]*)-([a-f0-9]{6,32})")
 _HANJUKU_MONTH_RE = re.compile(r"([1-9][0-9]{0,3})-([1-9]|1[0-2])")
 _HANJUKU_SCREEN_RE = re.compile(r"[A-Za-z0-9_]{1,40}")
@@ -617,6 +620,110 @@ def _hanjuku_measured_facts(policy: dict, bot: dict) -> tuple[list[str], bool]:
     return facts, core_fact
 
 
+def _hanjuku_terminal_fact(run: dict) -> str:
+    reason = run.get("terminal_reason")
+    candidate = bool(run.get("terminal_candidate"))
+    if reason == "game_over" or (not reason and candidate):
+        return "直前にゲームオーバー（タイトル画面へ復帰）。"
+    if reason == "game_clear":
+        return "直前にクリアエンディング（めでたし）へ到達。"
+    if reason == "screen_stalled":
+        return "直前に画面停滞を検出して今回の挑戦が終了。"
+    if reason == "input_stalled":
+        return "直前に入力停滞を検出して今回の挑戦が終了。"
+    return ""
+
+
+def _read_hanjuku_decision_rows(path: Path):
+    """Recent complete decision rows; ``None`` means the log itself is unsafe."""
+    try:
+        meta = os.lstat(path)
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return None
+    if not stat.S_ISREG(meta.st_mode) or meta.st_size > HANJUKU_DECISIONS_MAX_BYTES:
+        return None
+    try:
+        with path.open("rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            offset = max(0, stream.tell() - HANJUKU_DECISIONS_TAIL_BYTES)
+            stream.seek(offset)
+            tail = stream.read()
+    except OSError:
+        return None
+    if offset:
+        tail = tail.partition(b"\n")[2]
+    rows = []
+    for raw in tail.splitlines():
+        try:
+            row = json.loads(raw)
+        except (ValueError, UnicodeError):
+            return None
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def _hanjuku_decision_event_sentence(row: dict) -> str:
+    kind = row.get("decision")
+    ally = _hanjuku_safe_text(row.get("ally"), 16)
+    enemy = _hanjuku_safe_text(row.get("enemy"), 16)
+    castle = _hanjuku_safe_text(row.get("castle"), 16)
+    if kind == "battle_result" and ally and enemy and row.get("outcome") in {"win", "loss"}:
+        result = "勝利" if row.get("outcome") == "win" else "敗北"
+        return f"直前の戦闘: 味方「{ally}」が敵「{enemy}」に{result}。"
+    if kind == "battle_start" and ally and enemy:
+        return f"直前の戦闘開始: 味方「{ally}」対敵「{enemy}」。"
+    if kind == "defense_observed" and castle:
+        return f"直前に{castle}城が攻め込まれた。"
+    if kind == "castle_lost_observed" and castle:
+        return f"直前に{castle}城を喪失。"
+    if kind == "castle_owned_observed" and castle:
+        return f"直前に{castle}城を確保。"
+    card = _hanjuku_safe_text(row.get("card"), 16)
+    if kind == "battle_egg_dropped" and enemy and card:
+        return f"直前の戦闘: 敵「{enemy}」が「{card}」で卵を落とした。"
+    return ""
+
+
+def _hanjuku_recent_event_facts(runtime_dir: Path, active: dict, now_sec: float):
+    rows = _read_hanjuku_decision_rows(runtime_dir / "hanjuku_decisions.jsonl")
+    if rows is None:
+        return None
+    kinds = {"battle_result", "battle_start", "defense_observed",
+             "castle_lost_observed", "castle_owned_observed", "battle_egg_dropped"}
+    candidates = []
+    for row in rows:
+        if row.get("event") != "decision" or row.get("decision") not in kinds:
+            continue
+        if any(row.get(key) != active.get(key)
+               for key in ("game", "runtime_id", "generation", "lease_id")):
+            continue
+        at = row.get("at")
+        if (type(at) not in (int, float) or isinstance(at, bool)
+                or not math.isfinite(at) or not 0 <= now_sec - at <= HANJUKU_EVENT_WINDOW_SEC):
+            continue
+        candidates.append(row)
+    candidates.sort(key=lambda row: row.get("at"), reverse=True)
+    facts = []
+    battle_results = set()
+    for row in candidates:
+        pair = (_hanjuku_safe_text(row.get("ally"), 16),
+                _hanjuku_safe_text(row.get("enemy"), 16))
+        if row.get("decision") == "battle_start" and pair in battle_results:
+            continue
+        sentence = _hanjuku_decision_event_sentence(row)
+        if not sentence or sentence in facts:
+            continue
+        if row.get("decision") == "battle_result":
+            battle_results.add(pair)
+        facts.append(sentence)
+        if len(facts) == 2:
+            break
+    return facts
+
+
 def _valid_hanjuku_active(active) -> bool:
     if not isinstance(active, dict) or active.get("game") != HANJUKU:
         return False
@@ -658,9 +765,10 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
     """Measured original-Hanjuku state for game-state and chitchat UI memo.
 
     The read path is fail-closed: a missing, stale, cross-game, cross-runtime,
-    terminal, or symlinked state returns the long-standing static fallback,
-    with no runtime number or name carried over.  ``comments_text`` may still
-    add static reference facts for explicitly mentioned monsters/cards.
+    nonterminal stopped, or symlinked state returns the long-standing static
+    fallback, with no runtime number or name carried over. A fresh terminal
+    state is measured evidence and is kept in the memo. ``comments_text`` may
+    still add static reference facts for explicitly mentioned monsters/cards.
     """
     base_glossary = _safe_hanjuku_glossary(comments_text)
     fallback = _inject_hanjuku_state_glossary(
@@ -697,10 +805,10 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
                 or run.get(key) != active.get(key) for key in keys)
                 or not isinstance(trace, dict)
                 or any(type(trace.get(key)) is not type(active.get(key))
-                       or trace.get(key) != active.get(key) for key in keys)
-                or run.get("playing") is not True
-                or bool(run.get("terminal_reason"))
-                or bool(run.get("terminal_candidate"))):
+                       or trace.get(key) != active.get(key) for key in keys)):
+            return empty
+        terminal_fact = _hanjuku_terminal_fact(run)
+        if run.get("playing") is not True and not terminal_fact:
             return empty
         now_sec = time.time() if now is None else now
         observed = run.get("observed_at")
@@ -721,6 +829,12 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
         policy = bot.get("policy")
         policy = policy if isinstance(policy, dict) else {}
         facts, core_fact = _hanjuku_measured_facts(policy, bot)
+        event_facts = _hanjuku_recent_event_facts(runtime_dir, active, now_sec)
+        if event_facts is None:
+            return empty
+        facts = [terminal_fact, *event_facts, *facts] if terminal_fact else [*event_facts, *facts]
+        if terminal_fact or event_facts:
+            core_fact = True
         if not facts or not core_fact:
             return empty
         glossary_memo = _safe_hanjuku_glossary(
@@ -735,7 +849,9 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
         if not game_state:
             return empty
 
-        ui_suffix = ("ゲームに関係ない雑談には無理にゲームの話を混ぜず、ゲームの話題・質問・ツッコミのときだけ"
+        ui_suffix = ("ゲームと無関係な話題には無理にゲームを混ぜないが、対象を明示しない驚き・感嘆の短いリアクション"
+                     "（例:『えー』『うわ』『まじか』『おお』等）は、直近の画面状況や終局イベントへの反応として"
+                     "自然に受け止めてよい。ゲームの話題・質問・ツッコミやその短い反応のときだけ"
                      "この実測状況を使って答え、メモにないことは推測しないこと。")
         ui_memo = _facts_with_required_suffix(
             "【現在のメイン画面（半熟英雄の実測状況）】", facts, ui_suffix, 700)
