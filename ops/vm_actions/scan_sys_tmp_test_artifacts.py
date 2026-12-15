@@ -9,11 +9,14 @@ import sys
 from pathlib import Path
 
 IDLE_SECONDS = 86400
+REPRODUCIBLE_IDLE_SECONDS = 7 * 86400
 MAX_TOP_LEVEL_ENTRIES = 100000
 MAX_SCANNED_ENTRIES = 500000
 MAX_ENTRIES_PER_CANDIDATE = 10000
 NAME_RE = re.compile(r"[A-Za-z0-9_.=-]+\Z")
 DIRECT_RE = re.compile(r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+\Z")
+REPRODUCIBLE_DIR_RE = re.compile(
+    r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
 OVERFLOW_ROOT_RE = re.compile(r"devin-overflows-[A-Za-z0-9_.=-]+\Z")
 
 
@@ -40,10 +43,10 @@ def _valid_name(name):
     return bool(NAME_RE.fullmatch(name))
 
 
-def _idle_tree(path, now, budget):
-    """True when path and every bounded descendant are idle for one day."""
+def _idle_tree(path, now, budget, idle_seconds=IDLE_SECONDS):
+    """True when path and every bounded descendant are idle for the required age."""
     info = _lstat(path)
-    if info is None or now - info.st_mtime <= IDLE_SECONDS:
+    if info is None or now - info.st_mtime <= idle_seconds:
         return False
     stack = [path]
     scanned = 0
@@ -62,7 +65,7 @@ def _idle_tree(path, now, budget):
                         continue
                     except OSError as exc:
                         raise ScanIncomplete() from exc
-                    if now - child_info.st_mtime <= IDLE_SECONDS:
+                    if now - child_info.st_mtime <= idle_seconds:
                         return False
                     if entry.is_dir(follow_symlinks=False):
                         stack.append(Path(entry.path))
@@ -96,7 +99,7 @@ def _direct_candidates(sys_tmp, euid, budget):
                 if not _valid_name(name):
                     continue
                 path = Path(entry.path)
-                if DIRECT_RE.fullmatch(name):
+                if DIRECT_RE.fullmatch(name) or REPRODUCIBLE_DIR_RE.fullmatch(name):
                     if _owned_dir(path, euid):
                         direct.append(path)
                 elif OVERFLOW_ROOT_RE.fullmatch(name) and _owned_dir(path, euid):
@@ -137,10 +140,20 @@ def _valid_candidate(sys_tmp, path):
     if len(parts) == 1:
         return bool(re.fullmatch(
             r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+",
-            parts[0]))
+            parts[0]) or REPRODUCIBLE_DIR_RE.fullmatch(parts[0]))
     return (len(parts) == 2
             and bool(re.fullmatch(r"devin-overflows-[A-Za-z0-9_.=-]+", parts[0]))
             and bool(re.fullmatch(r"[A-Za-z0-9_.=-]+", parts[1])))
+
+
+def _candidate_idle_seconds(sys_tmp, path):
+    try:
+        rel = Path(path).relative_to(Path(sys_tmp))
+    except ValueError:
+        return IDLE_SECONDS
+    if len(rel.parts) == 1 and REPRODUCIBLE_DIR_RE.fullmatch(rel.parts[0]):
+        return REPRODUCIBLE_IDLE_SECONDS
+    return IDLE_SECONDS
 
 
 def _referenced_candidate(target, candidates, sys_tmp):
@@ -235,7 +248,8 @@ def scan_ready(sys_tmp, paths, owner_uid, now=None):
     ready = []
     for raw in sorted(candidates - referenced):
         path = Path(raw)
-        if _owned_dir(path, owner_uid) and _idle_tree(path, now, budget):
+        idle_seconds = _candidate_idle_seconds(sys_tmp, raw)
+        if _owned_dir(path, owner_uid) and _idle_tree(path, now, budget, idle_seconds):
             ready.append(raw)
     return ready
 
@@ -248,7 +262,8 @@ def scan(sys_tmp, owner_uid=None, now=None):
     budget = [0]
     result = []
     for path in _direct_candidates(sys_tmp, euid, budget):
-        if _idle_tree(path, now, budget):
+        idle_seconds = _candidate_idle_seconds(sys_tmp, path)
+        if _idle_tree(path, now, budget, idle_seconds):
             result.append(str(path))
     return sorted(result)
 

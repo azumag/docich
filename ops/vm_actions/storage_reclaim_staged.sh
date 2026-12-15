@@ -318,6 +318,8 @@ if should_run sys_tmp_test_artifacts; then
         [[ "$base" =~ ^[A-Za-z0-9_.=-]+$ && "$path" == "$sys_tmp/$parent/$base" ]] && valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]]; then
         valid=1
+      elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)$ ]]; then
+        valid=1
       fi
       if [[ $valid -ne 1 ]]; then
         rc_all=1; reason="command_failed"; continue

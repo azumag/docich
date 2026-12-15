@@ -60,6 +60,25 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(set(result.stdout.splitlines()), {
                 os.path.realpath(old), os.path.realpath(small), os.path.realpath(direct)})
 
+    def test_scan_reproducible_dirs_require_seven_idle_days(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            old_sudachi = root / 'sudachi-venv'
+            old_pytest = root / 'pytest-9-venv-docich6802'
+            recent_docich = root / 'docich-pr6268-inspect'
+            rescue = root / 'worktree-rescue-20261206'
+            for path, days in ((old_sudachi, 8), (old_pytest, 8), (recent_docich, 3), (rescue, 10)):
+                path.mkdir()
+                data = path / 'data.bin'
+                data.write_text('x')
+                age(data, days)
+                age(path, days)
+
+            result = self.run_scanner('--sys-tmp', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(set(result.stdout.splitlines()), {
+                os.path.realpath(old_sudachi), os.path.realpath(old_pytest)})
+
     def test_scan_rejects_recent_nested_file(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
