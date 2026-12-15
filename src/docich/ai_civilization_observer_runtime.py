@@ -69,6 +69,7 @@ OBSERVER_REPRODUCTIVE_CENSUS_KEYS = (
     "reproductiveRoleObservedAgents", "gestationalAgents", "partnerAgents",
     "birthExperiencedAgents", "postpartumCooldownAgents",
 )
+OBSERVER_REPRODUCTIVE_HISTORY_KEYS = OBSERVER_REPRODUCTIVE_CENSUS_KEYS
 OBSERVER_TRAIT_KEYS = ("vitality", "carryingCapacity")
 OBSERVER_TRAIT_MIN_MILLI = 900
 OBSERVER_TRAIT_MAX_MILLI = 1100
@@ -319,6 +320,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
         | set(OBSERVER_TRAIT_HISTORY_KEYS)
+        | set(OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
@@ -391,6 +393,12 @@ def _metrics_history_entry(value) -> dict:
             )
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history trait census is invalid")
+            entry[key] = count
+    for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history reproductive census is invalid")
             entry[key] = count
     for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
         if key in value:
@@ -481,6 +489,21 @@ def _metrics_history_entry(value) -> dict:
         elif not (OBSERVER_TRAIT_MIN_MILLI <= vitality_average <= OBSERVER_TRAIT_MAX_MILLI
                   and OBSERVER_TRAIT_MIN_MILLI <= carrying_average <= OBSERVER_TRAIT_MAX_MILLI):
             raise ObserverRuntimeError("metrics history trait averages are inconsistent")
+    reproductive_present = [key in value for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS]
+    if any(reproductive_present):
+        if not all(reproductive_present):
+            raise ObserverRuntimeError("metrics history reproductive census is incomplete")
+        role_observed = entry["reproductiveRoleObservedAgents"]
+        gestational = entry["gestationalAgents"]
+        partner = entry["partnerAgents"]
+        birth_experienced = entry["birthExperiencedAgents"]
+        postpartum = entry["postpartumCooldownAgents"]
+        if role_observed > population or birth_experienced > population:
+            raise ObserverRuntimeError("metrics history reproductive census exceeds its population")
+        if gestational + partner != role_observed:
+            raise ObserverRuntimeError("metrics history reproductive roles are inconsistent")
+        if postpartum > birth_experienced:
+            raise ObserverRuntimeError("metrics history postpartum census is inconsistent")
     structure_present = [key in value for key in OBSERVER_STRUCTURE_HISTORY_KEYS]
     if any(structure_present):
         if not all(structure_present):
@@ -1002,6 +1025,7 @@ def validate_previous(previous: dict, region_id: str) -> None:
         raise ObserverRuntimeError(
             "previous single-region population must match the same observation"
         )
+    lineage = None
     if "lineage" in metrics:
         if metrics["lineage"] is None:
             raise ObserverRuntimeError("previous lineage metrics must be a bounded object")
@@ -1186,6 +1210,24 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key, expected in trait_comparisons.items():
                     if latest[key] != expected:
                         raise ObserverRuntimeError("previous trait history must end at its census")
+        census_reproductive = (
+            lineage is not None
+            and all(key in lineage for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
+        )
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            history_reproductive = any(key in latest for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
+            if history_reproductive and not census_reproductive:
+                raise ObserverRuntimeError("previous reproductive history requires census metrics")
+        if (lineage is not None and census_reproductive
+                and metrics_history and metrics_history[-1]["tick"] == previous_tick):
+            latest = metrics_history[-1]
+            if any(key in latest for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous reproductive history must end at its census")
+                for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
+                    if latest[key] != lineage[key]:
+                        raise ObserverRuntimeError("previous reproductive history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if social is None and any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS):
@@ -4860,6 +4902,12 @@ def build_record(
         current_point["traitObservedAgents"] = traits["observedAgents"]
         current_point["traitVitalityAverageMilli"] = traits["vitalityAverageMilli"]
         current_point["traitCarryingCapacityAverageMilli"] = traits["carryingCapacityAverageMilli"]
+    lineage = metrics.get("lineage")
+    if isinstance(lineage, dict):
+        lineage = validate_lineage_metrics(lineage)
+        if all(key in lineage for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS):
+            for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
+                current_point[key] = lineage[key]
     social = metrics.get("social")
     if isinstance(social, dict):
         social = validate_social_metrics(social)
@@ -4916,6 +4964,21 @@ def build_record(
         for key in OBSERVER_TRAIT_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick trait history changed inconsistently")
+        latest_reproductive_present = any(key in latest for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
+        current_reproductive_present = any(key in current_point for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
+        if not latest_reproductive_present and current_reproductive_present:
+            # Reproductive fields are optional upstream data.  A same-tick
+            # point without these keys can only predate this rollout, so
+            # backfill that exact census once rather than inventing older points.
+            for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_reproductive_present = True
+        if latest_reproductive_present != current_reproductive_present:
+            raise ObserverRuntimeError("same-tick reproductive history presence changed inconsistently")
+        for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick reproductive history changed inconsistently")
         latest_structure_present = any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         current_structure_present = any(key in current_point for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         if not latest_structure_present and current_structure_present:
