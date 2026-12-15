@@ -2529,3 +2529,192 @@ def test_same_tick_resource_history_mismatch_fails_closed():
             diff=changed_diff,
             topics=(),
         )
+
+
+def _social_ready_observation(data):
+    by_id = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    by_id["agent-1"]["socialMemory"] = [
+        {"agentId": "agent-3", "familiarity": 2, "lastInteractionTick": 40},
+        {"agentId": "region-x:agent-9", "familiarity": 1, "lastInteractionTick": 41},
+    ]
+    by_id["agent-3"]["socialMemory"] = [
+        {"agentId": "agent-1", "familiarity": 2, "lastInteractionTick": 40},
+        {"agentId": "agent-4", "familiarity": 1, "lastInteractionTick": 41},
+    ]
+    # agent-4 intentionally omits the optional field: mixed legacy/current
+    # residents are valid, and the census denominator records exactly who was
+    # observable instead of treating the missing field as a false zero.
+    return data
+
+
+def test_runtime_social_memory_census_is_aggregate_and_mixed_presence_aware():
+    mod = runtime()
+    data = _social_ready_observation(copy.deepcopy(load_fixture()))
+
+    social = mod.normalize_observation(data)["metrics"]["social"]
+    assert social == {
+        "socialMemoryPresent": True,
+        "socialObservedAgents": 2,
+        "socialAgentsWithMemory": 2,
+        "socialMemoryEntries": 4,
+        "socialReciprocalPairs": 1,
+        "socialMemoryFullAgents": 0,
+    }
+    serialized = json.dumps(social, ensure_ascii=False)
+    assert "agent-1" not in serialized and "agent-3" not in serialized
+
+    absent = mod.normalize_observation(load_fixture())["metrics"]["social"]
+    assert absent == {
+        "socialMemoryPresent": False,
+        "socialObservedAgents": 0,
+        "socialAgentsWithMemory": 0,
+        "socialMemoryEntries": 0,
+        "socialReciprocalPairs": 0,
+        "socialMemoryFullAgents": 0,
+    }
+
+
+def test_runtime_social_memory_fails_closed_on_malformed_entries():
+    mod = runtime()
+    invalid_cases = []
+
+    future = _social_ready_observation(copy.deepcopy(load_fixture()))
+    future["snapshot"]["agents"][0]["socialMemory"][0]["lastInteractionTick"] = 43
+    invalid_cases.append(future)
+
+    high = _social_ready_observation(copy.deepcopy(load_fixture()))
+    high["snapshot"]["agents"][0]["socialMemory"][0]["familiarity"] = 33
+    invalid_cases.append(high)
+
+    duplicate = _social_ready_observation(copy.deepcopy(load_fixture()))
+    duplicate["snapshot"]["agents"][0]["socialMemory"][1]["agentId"] = "agent-3"
+    invalid_cases.append(duplicate)
+
+    self_target = _social_ready_observation(copy.deepcopy(load_fixture()))
+    self_target["snapshot"]["agents"][0]["socialMemory"][0]["agentId"] = "agent-1"
+    invalid_cases.append(self_target)
+
+    too_many = _social_ready_observation(copy.deepcopy(load_fixture()))
+    too_many["snapshot"]["agents"][0]["socialMemory"] = [
+        {"agentId": f"agent-x-{index}", "familiarity": 1, "lastInteractionTick": 40}
+        for index in range(9)
+    ]
+    invalid_cases.append(too_many)
+
+    for invalid in invalid_cases:
+        with pytest.raises(ValueError, match="social memory"):
+            mod.normalize_observation(invalid)
+
+
+def test_metrics_history_social_memory_fields_are_bounded_and_consistent():
+    mod = runtime()
+    valid = [{
+        "tick": 42,
+        "observedAt": "2026-12-15T00:00:00+09:00",
+        "populationLiving": 3,
+        "socialObservedAgents": 2,
+        "socialAgentsWithMemory": 2,
+        "socialMemoryEntries": 4,
+        "socialReciprocalPairs": 1,
+        "socialMemoryFullAgents": 0,
+    }]
+    entry = mod.validate_metrics_history(valid)[-1]
+    assert entry["socialMemoryEntries"] == 4
+
+    incomplete = copy.deepcopy(valid)
+    del incomplete[-1]["socialReciprocalPairs"]
+    with pytest.raises(ValueError, match="social census is incomplete"):
+        mod.validate_metrics_history(incomplete)
+
+    over_population = copy.deepcopy(valid)
+    over_population[-1]["socialObservedAgents"] = 4
+    with pytest.raises(ValueError, match="social census exceeds"):
+        mod.validate_metrics_history(over_population)
+
+    too_many_entries = copy.deepcopy(valid)
+    too_many_entries[-1]["socialMemoryEntries"] = 17
+    with pytest.raises(ValueError, match="social memory counts"):
+        mod.validate_metrics_history(too_many_entries)
+
+    impossible_reciprocal = copy.deepcopy(valid)
+    impossible_reciprocal[-1]["socialReciprocalPairs"] = 3
+    with pytest.raises(ValueError, match="social memory counts"):
+        mod.validate_metrics_history(impossible_reciprocal)
+
+    inconsistent_presence = copy.deepcopy(valid)
+    inconsistent_presence[-1]["socialMemoryEntries"] = 0
+    inconsistent_presence[-1]["socialReciprocalPairs"] = 0
+    with pytest.raises(ValueError, match="social memory presence"):
+        mod.validate_metrics_history(inconsistent_presence)
+
+
+def test_build_record_persists_social_memory_history_points():
+    mod = runtime()
+    data = _social_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=(),
+    )
+    point = record["metricsHistory"][-1]
+    assert point["socialObservedAgents"] == 2
+    assert point["socialAgentsWithMemory"] == 2
+    assert point["socialMemoryEntries"] == 4
+    assert point["socialReciprocalPairs"] == 1
+    assert point["socialMemoryFullAgents"] == 0
+
+    same_tick_diff = mod.diff_observation(data, record)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:05:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+        topics=(),
+    )
+    assert rebuilt["metricsHistory"][-1]["tick"] == record["metricsHistory"][-1]["tick"]
+
+    previous = copy.deepcopy(record)
+    previous["metrics"]["social"]["socialMemoryEntries"] += 1
+    with pytest.raises(ValueError, match="social history must end at its census"):
+        mod.diff_observation(data, previous)
+
+
+def test_same_tick_social_history_mismatch_fails_closed():
+    mod = runtime()
+    data = _social_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=(),
+    )
+    changed = copy.deepcopy(data)
+    agent = next(agent for agent in changed["snapshot"]["agents"] if agent["id"] == "agent-1")
+    agent["socialMemory"] = agent["socialMemory"][:1]
+    changed_diff = mod.diff_observation(changed, record)
+    with pytest.raises(ValueError, match="same-tick social history"):
+        mod.build_record(
+            changed,
+            observed_at="2026-12-15T00:05:00+09:00",
+            source_base_url="https://example.org/moyogarden",
+            diff=changed_diff,
+            topics=(),
+        )
+
+    removed = copy.deepcopy(data)
+    for agent in removed["snapshot"]["agents"]:
+        agent.pop("socialMemory", None)
+    removed_diff = mod.diff_observation(removed, record)
+    with pytest.raises(ValueError, match="same-tick social history presence"):
+        mod.build_record(
+            removed,
+            observed_at="2026-12-15T00:06:00+09:00",
+            source_base_url="https://example.org/moyogarden",
+            diff=removed_diff,
+            topics=(),
+        )
