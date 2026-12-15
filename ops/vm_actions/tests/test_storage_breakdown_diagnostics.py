@@ -910,6 +910,85 @@ class OpenCodeSessionFileStatusTests(unittest.TestCase):
         self.assertTrue(item["stale"])
 
 
+class StorageReclaimStagedEvidenceTests(unittest.TestCase):
+    """Fixed-field projection of the latest staged storage maintenance run."""
+
+    NOW = 1_800_000_000
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "storage-reclaim.json"
+
+    def project(self, payload):
+        self.path.write_text(json.dumps(payload), encoding="utf-8")
+        return collector._collect_storage_reclaim_staged(self.NOW, path=self.path)
+
+    def valid_payload(self):
+        return {
+            "schema": 1,
+            "operation": "storage_reclaim_staged",
+            "apply": False,
+            "completed_at": self.NOW - 30,
+            "run": "123456789-1",
+            "stages": {
+                "journal_vacuum": {"result": "ok", "reason": "none"},
+                "apt_clean": {"result": "failed", "reason": "sudo_denied"},
+            },
+            "secret": "not projected",
+        }
+
+    def test_projects_only_fixed_stage_enums(self):
+        item = self.project(self.valid_payload())
+        self.assertEqual(item["status"], "ok")
+        self.assertTrue(item["present"])
+        self.assertTrue(item["readable"])
+        self.assertFalse(item["apply"])
+        self.assertEqual(item["age_sec"], 30)
+        self.assertEqual(item["run"], "123456789-1")
+        self.assertFalse(item["stale"])
+        self.assertEqual(item["stages"], {
+            "journal_vacuum": {"result": "ok", "reason": "none"},
+            "apt_clean": {"result": "failed", "reason": "sudo_denied"},
+        })
+        self.assertNotIn("secret", item)
+        self.assertNotIn("not projected", json.dumps(item))
+
+    def test_unknown_or_injection_values_fail_closed(self):
+        for mutate in (
+            lambda data: data["stages"].__setitem__("../../etc/passwd", {"result": "ok", "reason": "none"}),
+            lambda data: data["stages"]["journal_vacuum"].__setitem__("reason", "/etc/passwd"),
+            lambda data: data["stages"]["journal_vacuum"].__setitem__("result", "true"),
+            lambda data: data.__setitem__("operation", "other"),
+            lambda data: data.__setitem__("run", "not-a-run"),
+        ):
+            payload = self.valid_payload()
+            mutate(payload)
+            item = self.project(payload)
+            self.assertEqual(item["status"], "invalid")
+            self.assertFalse(item["readable"])
+            self.assertNotIn("stages", item)
+
+    def test_missing_symlink_and_stale_states_are_bounded(self):
+        missing = collector._collect_storage_reclaim_staged(self.NOW, path=self.path)
+        self.assertEqual(missing["status"], "missing")
+        self.assertFalse(missing["present"])
+
+        target = Path(self.tmp.name) / "target.json"
+        target.write_text(json.dumps(self.valid_payload()), encoding="utf-8")
+        self.path.symlink_to(target)
+        linked = collector._collect_storage_reclaim_staged(self.NOW, path=self.path)
+        self.assertEqual(linked["status"], "unreadable")
+        self.assertFalse(linked["readable"])
+
+        self.path.unlink()
+        payload = self.valid_payload()
+        payload["completed_at"] = self.NOW - 25 * 3600
+        item = self.project(payload)
+        self.assertEqual(item["status"], "ok")
+        self.assertTrue(item["stale"])
+
+
 class StorageSummaryTests(unittest.TestCase):
 
     def test_renders_fixed_opencode_caller_attribution_only(self):

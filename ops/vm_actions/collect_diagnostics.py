@@ -26,6 +26,9 @@ Observed sources (all read-only):
   - fixed, known temporary shared-object filename families under /tmp plus
     same-user /proc maps/fd references; only bounded counts/bytes/booleans are
     emitted, never filenames, PIDs, mappings or file contents
+  - the latest staged storage maintenance evidence, projected to fixed
+    stage/result/reason enums, apply mode and completion age only; paths,
+    command output, sizes and filenames are never emitted
   - fixed-category storage attribution for OpenCode DB/WAL/SHM, Soren
     logs/tmp/runtime caches, run-soren-live browser profiles, the strategy
     archive (total plus a fixed
@@ -335,6 +338,22 @@ SESSION_FILE_NUMBERS = (
     "bytes_removed",
 )
 SESSION_FILE_BOOLEANS = ("auto_apply", "truncated", "state_written")
+# Staged storage reclaim evidence (docich#6851). The reviewed helper writes only
+# fixed stage/result/reason enums through record_storage_stage_evidence.py; the
+# collector revalidates the same closed vocabulary before exposing it.
+STORAGE_RECLAIM_REPORT = Path("/tmp/docich-storage-reclaim-staged.json")
+STORAGE_RECLAIM_MAX_BYTES = 4096
+STORAGE_RECLAIM_STALE_SEC = 24 * 60 * 60
+STORAGE_RECLAIM_STAGES = frozenset({
+    "journal_vacuum", "apt_clean", "snap_disabled", "snapd_cache",
+    "docker_prune", "logrotate_install", "logrotate_run",
+    "sys_tmp_test_artifacts",
+})
+STORAGE_RECLAIM_RESULTS = frozenset({"ok", "failed"})
+STORAGE_RECLAIM_REASONS = frozenset({
+    "none", "sudo_denied", "command_failed", "not_present", "skipped",
+})
+STORAGE_RECLAIM_RUN_RE = re.compile(r"[0-9]{1,20}-[0-9]{1,2}\Z")
 # Fixed on-disk formats of the strategy permanent archive (by_hash). "plain" is
 # what the soviet_now readers open today; "compressed" is what a reviewed
 # reclaim step may produce once every reader can fall back to it. Bounded
@@ -1337,6 +1356,75 @@ def _collect_opencode_session_file(soren, now):
     except (OSError, ValueError):
         pass
     return result
+
+
+def _collect_storage_reclaim_staged(now, path=STORAGE_RECLAIM_REPORT):
+    """Project the latest staged reclaim evidence with fixed fields only."""
+    result = {
+        "schema_version": 1,
+        "status": "missing",
+        "present": False,
+        "readable": False,
+    }
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= STORAGE_RECLAIM_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid"}
+        raw = os.read(fd, STORAGE_RECLAIM_MAX_BYTES + 1)
+        if len(raw) > STORAGE_RECLAIM_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid"}
+        data = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return result
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {**result, "present": True, "status": "unreadable"}
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+    if (not isinstance(data, dict) or data.get("schema") != 1
+            or data.get("operation") != "storage_reclaim_staged"
+            or type(data.get("apply")) is not bool
+            or type(data.get("completed_at")) is not int):
+        return {**result, "present": True, "status": "invalid"}
+    completed_at = data["completed_at"]
+    if not 0 <= completed_at <= 253402300799:
+        return {**result, "present": True, "status": "invalid"}
+    run = data.get("run")
+    if run is not None and (not isinstance(run, str) or not STORAGE_RECLAIM_RUN_RE.fullmatch(run)):
+        return {**result, "present": True, "status": "invalid"}
+    raw_stages = data.get("stages")
+    if not isinstance(raw_stages, dict) or len(raw_stages) > len(STORAGE_RECLAIM_STAGES):
+        return {**result, "present": True, "status": "invalid"}
+    stages = {}
+    for stage, item in raw_stages.items():
+        if stage not in STORAGE_RECLAIM_STAGES or not isinstance(item, dict):
+            return {**result, "present": True, "status": "invalid"}
+        stage_result = item.get("result")
+        reason = item.get("reason")
+        if stage_result not in STORAGE_RECLAIM_RESULTS or reason not in STORAGE_RECLAIM_REASONS:
+            return {**result, "present": True, "status": "invalid"}
+        stages[stage] = {"result": stage_result, "reason": reason}
+
+    age_sec = int(now - completed_at)
+    if age_sec < -5:
+        return {**result, "present": True, "status": "invalid"}
+    projected = {
+        **result,
+        "status": "ok",
+        "present": True,
+        "readable": True,
+        "apply": data["apply"],
+        "completed_at": completed_at,
+        "age_sec": max(0, age_sec),
+        "stale": age_sec > STORAGE_RECLAIM_STALE_SEC,
+        "stages": stages,
+    }
+    if run is not None:
+        projected["run"] = run
+    return projected
 
 
 def _collect_storage_breakdown(
@@ -20183,6 +20271,7 @@ def main(argv):
         "storage_breakdown": _collect_storage_breakdown(
             soren, PROD_ROOT, run_soren_live=_program_state_dir()
         ),
+        "storage_reclaim_staged": _collect_storage_reclaim_staged(now),
         "opencode_session_attribution": _collect_opencode_session_attribution(
             Path(soren).parent / ".local" / "share" / "opencode" / "opencode.db",
             now,
