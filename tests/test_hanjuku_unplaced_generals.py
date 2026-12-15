@@ -2,9 +2,9 @@
 every garrison read one general and nothing sortied for 30 minutes."""
 from pathlib import Path
 import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as p
@@ -13,7 +13,7 @@ from docich.hanjuku.state.regions import plan as _plan_region
 
 @pytest.fixture(autouse=True)
 def ordinary_defender_rule(monkeypatch):
-    """These chapter-1 joiner fixtures exercise the non-free defender rule."""
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule."""
     monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 

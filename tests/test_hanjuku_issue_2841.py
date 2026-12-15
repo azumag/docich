@@ -4,11 +4,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
+import pytest
+
+from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as p
 from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku_font import TextLine
 from docich.hanjuku.flows.deploy import _verify_sortie_source
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same defender-floor logic
+    remains live in chapters 3-8 and 10-12, so these historical regression
+    fixtures pin the non-free policy while test_hanjuku_early_guard_free covers
+    the production early-chapter floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def _screen(words=()):

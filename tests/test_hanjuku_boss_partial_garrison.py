@@ -9,7 +9,13 @@ from docich.hanjuku.strategy import orders, replan
 
 @pytest.fixture(autouse=True)
 def ordinary_defender_rule(monkeypatch):
-    """These boss-source fixtures exercise the non-free defender rule."""
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same defender-floor logic
+    remains live in chapters 3-8 and 10-12, so these historical regression
+    fixtures pin the non-free policy while test_hanjuku_early_guard_free covers
+    the production early-chapter floor.
+    """
     monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 

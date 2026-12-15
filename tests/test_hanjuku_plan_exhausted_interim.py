@@ -24,6 +24,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
+from docich import hanjuku_chart as chart
 from docich import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku.strategy import replan
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region
@@ -38,6 +39,18 @@ def mechanical_path(monkeypatch):
     """Run the path production uses: no speedrun chart (conftest enables it)."""
     monkeypatch.delenv('DOCICH_HANJUKU_SPEEDRUN_CHART', raising=False)
     assert not chart_adjust.chart.speedrun_enabled(1)
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same defender-floor logic
+    remains live in chapters 3-8 and 10-12, so these historical regression
+    fixtures pin the non-free policy while test_hanjuku_early_guard_free covers
+    the production early-chapter floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def memory(**overrides):
