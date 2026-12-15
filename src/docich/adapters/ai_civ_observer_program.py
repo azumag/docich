@@ -30,6 +30,8 @@ from ..ai_civ_observer_narration import (
 from ..ai_civilization_observer_runtime import (
     CORNER_ID,
     OBSERVATION_MAX_BYTES,
+    OBSERVATION_MAX_TOTAL_BYTES,
+    OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     build_diary_draft,
     build_record,
@@ -55,11 +57,14 @@ SOURCE_PRIORITY = ["moyogarden-passive-snapshot", "moyogarden-health", "moyogard
 SOURCE_ACCESS_NOTE = (
     "Read-only passive GET observation. /api/events is intentionally not "
     "called because upstream currently marks activity there; events are "
-    "filtered from the passive snapshot instead."
+    "filtered from passive snapshots instead. Adjacent-region census also uses "
+    "individual passive snapshots, never /api/world/window."
 )
 MATERIAL_CONTRACT = {
     "observerContract": "ai-civ-observer-v1",
     "maxResponseBytes": OBSERVATION_MAX_BYTES,
+    "maxTotalObservationBytes": OBSERVATION_MAX_TOTAL_BYTES,
+    "maxHaloRegions": OBSERVER_MAX_HALO_REGIONS,
     "passiveSnapshotHeader": "x-moyo-prefetch: 1",
     "eventsEndpointUsed": False,
 }
@@ -187,6 +192,35 @@ def _flow_sparkline_text(history) -> str | None:
         for label, values in series
     )
     return f"窓内訳(最大{maximum}) {rendered}"
+
+
+_HALO_DIRECTION_LABELS = {
+    "east": "東",
+    "northEast": "北東",
+    "northWest": "北西",
+    "west": "西",
+    "southWest": "南西",
+    "southEast": "南東",
+}
+
+
+def _halo_metrics_text(metrics) -> str | None:
+    halo = metrics.get("halo")
+    if not isinstance(halo, dict) or halo.get("haloPresent") is not True:
+        return None
+    regions = list(halo.get("regions", []))
+    if not regions:
+        return None
+    population_by_direction = "・".join(
+        f"{_HALO_DIRECTION_LABELS.get(entry.get('direction'), entry.get('direction'))}{entry['populationLiving']}"
+        for entry in regions
+    )
+    return (
+        f"周辺リージョン{len(regions)}地域: "
+        f"人口{sum(entry['populationLiving'] for entry in regions)}体（{population_by_direction}）"
+        f"/構造物{sum(entry['activeStructures'] for entry in regions)}"
+        f"・建設{sum(entry['buildingStructures'] for entry in regions)}"
+    )
 
 
 def _population_trend_text(history) -> str | None:
@@ -387,6 +421,9 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     faction_text = _faction_metrics_text(metrics)
     if faction_text is not None:
         current_metrics.append(faction_text)
+    halo_text = _halo_metrics_text(metrics)
+    if halo_text is not None:
+        current_metrics.append(halo_text)
     narration = draft.get("narration") if isinstance(draft.get("narration"), dict) else {}
     summary_source = narration.get("summary")
     if not isinstance(summary_source, str) or not summary_source.strip():
@@ -437,9 +474,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "whyItMatters": _clip(why_source, 800),
         "nextFocus": _list(focus_source, fallback="大きな変化がないか、次回も同じ指標を定点観測する。"),
         "limitations": (
-            "1リージョンの公開スナップショットだけを使う。人口件数は agent id 集合差分が正本で、"
-            "birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
+            "中心リージョンの詳細に加え、公開metaが示す隣接リージョンのpassive snapshotを census として使う。"
+            "人口件数は中心リージョンの agent id 集合差分が正本で、birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
+            "周辺リージョンは独立した非原子的な tick のため、跨リージョン移住の厳密な追跡や halo を含めた合成地図にはしない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

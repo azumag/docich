@@ -59,7 +59,12 @@ sparkline は全系列共通の zero-based 件数スケールで最大値を併�
 現在の living child 数、観測できる場合だけ最大世代、最初に観測した子の表示名だけを保持する。digest は内部の継続キーであり、表示・narration input へは出さない。
 家系の表示名は親ではなく初回の代表子を使い、親 ID・祖父母 ID・social memory は保存しない。対象は現在リージョンで観測できる living child だけなので、
 追跡中の child が全員いなくなった場合は家系消滅と断定せず、1回だけ「観測内で子孫不明」として表示して次の観測 tick で落とす。
-未実装/残件: production manual slot での実表示/復帰観測、複数リージョン halo、視聴者指定の注目対象。manual slot の本番受入までは
+同日追記14: 公開 `/api/meta` の `world.regionTopology` が示す隣接リージョン（最大6件）についても、個別の `GET /api/world/snapshot` へ
+`x-moyo-prefetch: 1` を付けて passive census を行う。`/api/world/window` は upstream で center region の activity を記録し得るため使わない。
+`metrics.halo` には隣接 region ごとの tick・living 人口・active/building 構造物数・中心との重複件数・移住 marker census だけを保持し、
+neighbor の living agent id 集合や座標履歴は永続化しない。これらの snapshot は独立した非原子的な tick なので、跨リージョン移住の厳密な
+到着証明や halo を含めた合成地図には使わない。表示は deterministic な集計行に限定し、LLM narration input へは渡さない。
+未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な追跡、halo を含めた合成地図、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 
 以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では
@@ -91,14 +96,14 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
   - `GET /api/health`
   - `GET /api/world/snapshot`
   - `GET /api/events?afterTick=<lastTick>&limit=<n>`
-- 将来拡張（MVP では未対象だが read-only / passive を維持する場合のみ追加可）:
-  - `GET /api/world/halo`（近隣 region の人口・占有を read-only 取得。mutation しない）
+- 隣接リージョンの census は `/api/world/window` ではなく、公開 meta が示す region ごとの passive `GET /api/world/snapshot` で行う。
+  `/api/world/window` は upstream 実装で center region の activity を記録し得るため、passive observer では使わない。
 - 禁止:
   - `POST /api/admin/*` を含む全 mutation
   - `/api/agents/:id/commands`
   - WebSocket による tick 購読（MVP では polling GET のみ; 接続を持続しない）
   - 観測を契機とした simulation tick / Alarm 起動
-- 観測ターゲットは **1 region / 1 observation** を上限とし、複数 region の fans-out は将来拡張。
+- 観測ターゲットは **center 1 region + passive halo 最大6 regions / 1 observation** を上限とする。center の詳細 diff は単一 region のまま。
 - region は `AI_CIV_REGION_ID`（未設定時は `/api/meta` の `defaultRegion`）を使用。
 - Base URL は設定値のみ使用。defaults で本番 URL を埋め込まない。
 
@@ -109,14 +114,16 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 1. `/api/meta`: 利用可能領域・既定領域・version の確認のみ。
 2. `/api/health`: tick / paused / tickMode / catch-up 観測（`virtualTicksDue` / `simulationLagMs` / `lastSimulatedAt`）の観測。mutation しない。`alarm` フィールドは上流に存在しない。
 3. `/api/world/snapshot`: 完全 WorldState。観測・差分計算に使う。
-4. `/api/events?afterTick=<lastObservedTick>&limit=<cap>`: 前回観測以降の公開イベント。
+4. 公開 meta が示す隣接 region ごとの `/api/world/snapshot`: 人口・構造物・移住 marker の census にだけ使う。
+5. `/api/events?afterTick=<lastObservedTick>&limit=<cap>`: 当初案。現在の passive production implementation では呼ばず、snapshot 内 events を local filter する。
 
 ### 上限
 
 - `OBSERVATION_MAX_BYTES = 524288`（1 応答 512 KiB。2026-12-15 実測では garden-1 の full snapshot が約 304 KiB で、当初の 256 KiB では本番 snapshot を受理できなかった。なお固定上限を超えた場合は引き続き fail-closed）
 - `OBSERVATION_MAX_EVENTS_PER_PAGE = 200`（上流 contract は既定 100 / 上限 200: `src/worker.ts` の `parseBoundedInteger(limit, 100, 1, 200)`。MVP は上流上限 200 を使う）
 - `OBSERVATION_MAX_EVENTS_PER_RUN = 1000`（1 回の観測で fold する公開イベントの総上限）
-- `OBSERVATION_MAX_REGIONS = 1`（MVP）
+- `OBSERVATION_MAX_TOTAL_BYTES = 4718592`（center・最大6 halo snapshots・event tail を含む observation 全体の serialized bound。per-response 512 KiB は変えない）
+- `OBSERVER_MAX_HALO_REGIONS = 6` / `OBSERVER_HALO_RADIUS = 1`（passive halo census）
 - `OBSERVATION_HTTP_TIMEOUT_S = 4`（socket timeout、weather precedent; wall-clock 厳密上限ではないことを明記）
 - `OBSERVATION_TOTAL_FETCH_BUDGET_S = 45`（全 GET の合計上限）
 - `OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900` 以降の snapshot は再取得が必要
@@ -140,7 +147,8 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `metrics.lineage`: 上流 `Agent` の optional demographic/lineage fields から観測側で導出する。`lineage.generation` の最大値を `maxGeneration`、同一 `parents` pair を共有する living agent 群から `familyGroups` / `largestSiblingGroup`、living agent の `pregnancy` 件数、固定 enum の `lifeStage` 分布を集計する。個体名、親 ID、祖父母 ID、social memory は保存・表示しない。optional field が無い場合は未観測として扱い、存在する場合は型・bounded 上限・必須関係を検証して不正なら fail-closed とする。
 - `metrics.factions`: 上流 `factions` と living agent / structure の `factionId` から観測側で導出する。faction ごとの観測内人口、active/building 構造物数、利用可能なら `resources` / `credits` を bounded に保持する。living agent や構造物が未知 faction を参照する場合、faction id/name が不正な場合、present な resources/credits/status が malformed な場合は fail-closed とする。`factions` が空なら勢力情報は未観測であり、空 census から勢力 topic を捏造しない。
 - `metrics.migration`: living agent の `settlementMigrationOriginRegionId` / `settlementFamilyTargetRegionId` から観測側で導出する現在進行中の移住・開拓 census。開拓 marker を持つ個体数、家族移動 target を持つ個体数、およびその和集合の対象個体数だけを保持する。これらは transient な経路 marker であり、完了した移住・方向・目的地の良し悪しを証明しない。present な値が空・非文字列・制御文字を含む場合は fail-closed とし、保存済み census でも件数整合と living id 集合の上限を検証する。
-- `regionPopulation`: MVP では `{<observed regionId>: living}` の **単一 entry のみ**。複数 region 横断マップは上流 snapshot 1 回からは取得できない。将来 `/api/world/halo`（`occupants` / `occupantsByFaction`）を read-only bounded 対象に追加した上で、`OBSERVATION_MAX_REGIONS` と上限を再定義して拡張する。
+- `regionPopulation`: center region について `{<observed regionId>: living}` の **単一 entry のみ**。center の人口差分・living id 追跡は単一 region のまま。
+- `metrics.halo`: 公開 meta が示す隣接 region の passive snapshot から観測側で導出する現在時点 census。region ごとの tick、living 人口、active/building 構造物数、center との living-id 重複件数、移住 marker census を保持する。neighbor の完全な living id 集合・座標履歴・個体名は永続化しない。独立した非原子的な tick なので、重複件数は同時存在の証明ではなく跨リージョン移住の厳密な到着証明にも使わない。malformed な region/direction/tick/count/migration census は fail-closed とする。
 - `events`: **上流 `WorldState.events`（`WorldEvent[]`）を正規化**。上流の実フィールドは `id` / `tick` / `kind` / `message` / `agentId?` / `factionId?` / `position?` / `data?`。ローカル storage にも上流名をそのまま使う（`type`/`summary`/`actorId`/`location` という別名は使わない）。`recentEvents` は WorldState のフィールドではなく、`/api/agents/:id/perception` 応答のフィールドであるため MVP 入力には使わない（perception 全 agent fan-out は bounded 範囲外）。
 - 上流 `EventKind` には出生 event kind は無い一方、`agent_died` / `pregnancy_lost` は存在する。出生は agent 集合差分と `birthTick` から導出する。死亡も event だけでは event log truncation と移住を区別できないため、人口整合の件数は agent 集合差分を正本とし、`agent_died` は死亡確認と二重紹介防止の補助証拠に使う。
 
@@ -187,7 +195,23 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
         }
       ]
     },
-    "migration": {"pioneerAgents": 2, "familyFollowers": 3, "agentsInvolved": 4}
+    "migration": {"pioneerAgents": 2, "familyFollowers": 3, "agentsInvolved": 4},
+    "halo": {
+      "haloPresent": true,
+      "radius": 1,
+      "regions": [
+        {
+          "regionId": "garden-2",
+          "direction": "east",
+          "tick": 122,
+          "populationLiving": 65,
+          "activeStructures": 31,
+          "buildingStructures": 0,
+          "sharedWithCenter": 0,
+          "migration": {"pioneerAgents": 0, "familyFollowers": 0, "agentsInvolved": 0}
+        }
+      ]
+    }
   },
   "metricsHistory": [
     {"tick": 122, "observedAt": "<ISO8601 JST>", "populationLiving": 97},
@@ -264,6 +288,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `journal` は週次総集編用の bounded rolling log で、上限 `OBSERVER_JOURNAL_CAP = 24`、古い順、tick 重複なし。各 entry はその観測時の人口・前回比・新規/消失（計算可能な場合）と紹介 topic（最大 `OBSERVER_JOURNAL_TOPIC_CAP = 6`）を持つ。legacy record に journal が無い場合は、その record の `tick` / `observedAt` / `populationLiving` / `topicSeeds` から先頭 entry だけを導出する。同じ tick の再観測では entry を複製せず、新たに紹介した topic だけを bounded に merge する。`observedAt` は timezone 付き ISO8601、tick/時刻が後退する保存状態では fail-closed とする。
 - `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
+- `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。neighbor の完全な living id 集合は保存しないため、前回 neighbor との個体差分や跨リージョン移住の厳密な到着証明はこの slice では行わない。
 - `focusAgentTracks` は注目個体表示用の bounded state で、living 最大3件と直近1観測だけの departed notice を含む最大4件。id は一意、観測回数・tick 順・living/departed と前回 living 集合の整合を検証し、矛盾なら fail-closed とする。living でも注目枠から外れた個体は departed 扱いせず静かに追跡を終える。departed は死亡確認ではなく、観測外・移出・死亡の区別が付かない表示である。
 - `focusFamilyTracks` は注目家系表示用の bounded state で、active 最大2件と直近1観測だけの unobserved notice を含む最大3件。digest key は一意、観測回数・tick順・active なら現在リージョン living 数を超えないことを検証し、矛盾なら fail-closed とする。注目枠から外れたが観測内に残る家系は unobserved 扱いせず追跡を終える。unobserved は親や子孫の死亡・家系消滅の確認ではない。
 - 保存契約では `livingAgentIds`（前回観測時の完全な living agent id 集合）を保持する。上限 `OBSERVER_MAX_TRACKED_AGENT_IDS`（MVP では 10000）以内の完全な集合がある場合に限り、`births = |currentAlive \\ previousLivingAgentIds|`、`deaths = |previousLivingAgentIds \\ currentAlive|` を same run で再計算できる。上限超過で完全な前回集合を保持できない場合は、前項の fallback に従い `births` / `deaths` は計算不能として MVP 対象外とする。ID を FIFO で削除した不完全な集合から正確な差分を報告しない。

@@ -12,7 +12,8 @@ Safety boundary (unchanged from the contract):
   activity can be triggered.  Fetching stays behind the contract's allowlisted
   GET endpoints and is a separate work unit.
 * bounded: every upstream value is checked against the contract limits
-  (512 KiB responses, 200 events/page, 1000 events/run, 1 region, 10000 tracked
+  (512 KiB responses, 4.5 MiB total observation, 200 events/page,
+  1000 events/run, center + at most 6 halo regions, 10000 tracked
   agent ids, 500 seen event ids, 3 topics).
 * deterministic and offline: no clock, no randomness.  ``observed_at`` is an
   explicit caller input so a test (or a replay) gets byte-identical output.
@@ -34,9 +35,10 @@ from pathlib import Path
 
 
 OBSERVATION_MAX_BYTES = 524288
+OBSERVATION_MAX_TOTAL_BYTES = OBSERVATION_MAX_BYTES * 9
 OBSERVATION_MAX_EVENTS_PER_PAGE = 200
 OBSERVATION_MAX_EVENTS_PER_RUN = 1000
-OBSERVATION_MAX_REGIONS = 1
+OBSERVATION_MAX_REGIONS = 7  # center + at most six passive halo neighbors
 OBSERVATION_HTTP_TIMEOUT_S = 4
 OBSERVATION_TOTAL_FETCH_BUDGET_S = 45
 OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900
@@ -77,6 +79,9 @@ OBSERVER_FOCUS_OBSERVATION_CAP = 1_000_000
 OBSERVER_FOCUS_FAMILY_ACTIVE_CAP = 2
 OBSERVER_FOCUS_FAMILY_TRACK_CAP = 3
 OBSERVER_FOCUS_FAMILY_KEY_CHARS = 16
+OBSERVER_MAX_HALO_REGIONS = 6
+OBSERVER_HALO_RADIUS = 1
+OBSERVER_HALO_DIRECTIONS = ("east", "northEast", "northWest", "west", "southWest", "southEast")
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -744,6 +749,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    if "halo" in metrics:
+        if metrics["halo"] is None:
+            raise ObserverRuntimeError("previous halo metrics must be a bounded object")
+        halo = validate_halo_metrics(metrics["halo"])
+        if any(entry["sharedWithCenter"] > len(ids) for entry in halo["regions"]):
+            raise ObserverRuntimeError("previous halo shared population exceeds its living id set")
     if "focusAgentTracks" in previous:
         if previous["focusAgentTracks"] is None:
             raise ObserverRuntimeError("previous focus-agent tracks must be a bounded list")
@@ -797,22 +808,9 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("population prediction must match the previous living set")
 
 
-def validate_observation(data: dict) -> dict:
-    """Validate one bounded observation, fail closed."""
+def validate_world_snapshot(snapshot: dict) -> str:
+    """Validate the bounded WorldState shape shared by center and halo regions."""
 
-    if not isinstance(data, dict):
-        raise ObserverRuntimeError("observation must be a JSON object")
-    missing = [key for key in OBSERVATION_REQUIRED if key not in data]
-    if missing:
-        raise ObserverRuntimeError(f"observation is missing required keys: {missing}")
-    if data.get("schemaVersion") != 1:
-        raise ObserverRuntimeError("unsupported observation schema version")
-    if not isinstance(data.get("source"), str) or not data["source"]:
-        raise ObserverRuntimeError("observation must name its source")
-    if not isinstance(data.get("scenario"), str) or not data["scenario"]:
-        raise ObserverRuntimeError("observation must name its scenario")
-
-    snapshot = data["snapshot"]
     if not isinstance(snapshot, dict):
         raise ObserverRuntimeError("observation must contain a snapshot object")
     if _bounded_bytes(snapshot) > OBSERVATION_MAX_BYTES:
@@ -828,6 +826,77 @@ def validate_observation(data: dict) -> dict:
     region_id = snapshot.get("regionId")
     if not isinstance(region_id, str) or not region_id:
         raise ObserverRuntimeError("snapshot must name its region")
+    return region_id
+
+
+def validate_halo(value, center_region: str) -> dict:
+    """Validate optional passive snapshots for adjacent regions."""
+
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("observation halo must be an object")
+    if value.get("schemaVersion") != 1:
+        raise ObserverRuntimeError("unsupported observation halo schema version")
+    if value.get("centerRegion") != center_region:
+        raise ObserverRuntimeError("observation halo center does not match its snapshot")
+    radius = _as_int(value.get("radius"))
+    if radius != OBSERVER_HALO_RADIUS:
+        raise ObserverRuntimeError("observation halo radius is outside the reviewed bound")
+    neighbors = value.get("neighbors")
+    if not isinstance(neighbors, list) or len(neighbors) > OBSERVER_MAX_HALO_REGIONS:
+        raise ObserverRuntimeError("observation halo exceeds the bounded region count")
+    validated = []
+    seen = set()
+    seen_directions = set()
+    for neighbor in neighbors:
+        if not isinstance(neighbor, dict) or set(neighbor) != {"regionId", "direction", "snapshot"}:
+            raise ObserverRuntimeError("observation halo neighbor fields are invalid")
+        region_id = neighbor.get("regionId")
+        if (not isinstance(region_id, str) or not 1 <= len(region_id) <= 64
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in region_id)):
+            raise ObserverRuntimeError("observation halo region id is invalid")
+        direction = neighbor.get("direction")
+        if direction not in OBSERVER_HALO_DIRECTIONS:
+            raise ObserverRuntimeError("observation halo direction is invalid")
+        if region_id in seen or region_id == center_region or direction in seen_directions:
+            raise ObserverRuntimeError("observation halo regions must be unique neighbors")
+        seen.add(region_id)
+        seen_directions.add(direction)
+        snapshot_region = validate_world_snapshot(neighbor.get("snapshot"))
+        if snapshot_region != region_id:
+            raise ObserverRuntimeError("observation halo snapshot region changed during the fetch")
+        validated.append({
+            "regionId": region_id,
+            "direction": direction,
+            "snapshot": neighbor["snapshot"],
+        })
+    return {
+        "schemaVersion": 1,
+        "centerRegion": center_region,
+        "radius": radius,
+        "neighbors": validated,
+    }
+
+
+def validate_observation(data: dict) -> dict:
+    """Validate one bounded observation, fail closed."""
+
+    if not isinstance(data, dict):
+        raise ObserverRuntimeError("observation must be a JSON object")
+    if _bounded_bytes(data) > OBSERVATION_MAX_TOTAL_BYTES:
+        raise ObserverRuntimeError("observation exceeds the total byte bound")
+    missing = [key for key in OBSERVATION_REQUIRED if key not in data]
+    if missing:
+        raise ObserverRuntimeError(f"observation is missing required keys: {missing}")
+    if data.get("schemaVersion") != 1:
+        raise ObserverRuntimeError("unsupported observation schema version")
+    if not isinstance(data.get("source"), str) or not data["source"]:
+        raise ObserverRuntimeError("observation must name its source")
+    if not isinstance(data.get("scenario"), str) or not data["scenario"]:
+        raise ObserverRuntimeError("observation must name its scenario")
+
+    region_id = validate_world_snapshot(data["snapshot"])
+    if "halo" in data:
+        data["halo"] = validate_halo(data["halo"], region_id)
 
     health = data["health"]
     if not isinstance(health, dict) or _as_int(health.get("tick")) is None:
@@ -864,11 +933,11 @@ def validate_observation(data: dict) -> dict:
 
 
 def load_observation(path: Path) -> dict:
-    # A valid observation can carry a 512 KiB snapshot plus a 512 KiB event
-    # page, so the file-level guard is intentionally looser than one response;
-    # the per-part bounds are enforced by validate_observation.
+    # A valid observation can carry the center snapshot, up to six bounded
+    # halo snapshots, and the event tail.  validate_observation also enforces
+    # the same serialized total, but reject oversized files before decoding.
     raw = Path(path).read_bytes()
-    if len(raw) > OBSERVATION_MAX_BYTES * 4:
+    if len(raw) > OBSERVATION_MAX_TOTAL_BYTES:
         raise ObserverRuntimeError("observation file exceeds the bounded read size")
     return validate_observation(json.loads(raw.decode("utf-8")))
 
@@ -1066,6 +1135,108 @@ def migration_metrics(snapshot: dict) -> dict:
         "pioneerAgents": pioneer_agents,
         "familyFollowers": family_followers,
         "agentsInvolved": agents_involved,
+    })
+
+
+def validate_halo_metrics(value) -> dict:
+    """Bounded current census of passive adjacent-region snapshots."""
+
+    if not isinstance(value, dict) or set(value) != {"haloPresent", "radius", "regions"}:
+        raise ObserverRuntimeError("halo metrics fields are invalid")
+    present = value.get("haloPresent")
+    radius = _as_int(value.get("radius"))
+    regions = value.get("regions")
+    if type(present) is not bool or radius is None or not isinstance(regions, list):
+        raise ObserverRuntimeError("halo metrics shape is invalid")
+    if not present:
+        if radius != 0 or regions:
+            raise ObserverRuntimeError("absent halo metrics must be empty")
+        return {"haloPresent": False, "radius": 0, "regions": []}
+    if radius != OBSERVER_HALO_RADIUS or len(regions) > OBSERVER_MAX_HALO_REGIONS:
+        raise ObserverRuntimeError("halo metrics exceed the bounded region count")
+    validated = []
+    seen = set()
+    seen_directions = set()
+    required = {
+        "regionId", "direction", "tick", "populationLiving",
+        "activeStructures", "buildingStructures", "sharedWithCenter", "migration",
+    }
+    for entry in regions:
+        if not isinstance(entry, dict) or set(entry) != required:
+            raise ObserverRuntimeError("halo region metrics fields are invalid")
+        region_id = entry.get("regionId")
+        if (not isinstance(region_id, str) or not 1 <= len(region_id) <= 64
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in region_id)):
+            raise ObserverRuntimeError("halo region id is invalid")
+        if region_id in seen:
+            raise ObserverRuntimeError("halo region ids must be unique")
+        seen.add(region_id)
+        if entry.get("direction") not in OBSERVER_HALO_DIRECTIONS:
+            raise ObserverRuntimeError("halo region direction is invalid")
+        if entry["direction"] in seen_directions:
+            raise ObserverRuntimeError("halo region directions must be unique")
+        seen_directions.add(entry["direction"])
+        tick = _as_int(entry.get("tick"))
+        if tick is None or tick < 0:
+            raise ObserverRuntimeError("halo region tick is invalid")
+        row = {
+            "regionId": region_id,
+            "direction": entry["direction"],
+            "tick": tick,
+            "migration": validate_migration_metrics(entry.get("migration")),
+        }
+        for key in ("populationLiving", "activeStructures", "buildingStructures", "sharedWithCenter"):
+            count = _as_int(entry.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("halo region count is invalid")
+            row[key] = count
+        if row["sharedWithCenter"] > row["populationLiving"]:
+            raise ObserverRuntimeError("halo shared population is inconsistent")
+        validated.append(row)
+    return {"haloPresent": True, "radius": radius, "regions": validated}
+
+
+def halo_metrics(snapshot: dict, halo) -> dict:
+    """Summarize adjacent regions without persisting their full agent id sets."""
+
+    if halo is None:
+        return {"haloPresent": False, "radius": 0, "regions": []}
+    center_living = set(living_agent_ids(snapshot))
+    rows = []
+    for neighbor in halo.get("neighbors", []):
+        neighbor_snapshot = neighbor["snapshot"]
+        living = living_agent_ids(neighbor_snapshot)
+        if len(living) > OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("halo living agent id set exceeds the tracking cap")
+        active_structures = 0
+        building_structures = 0
+        structures = neighbor_snapshot.get("structures")
+        if not isinstance(structures, list):
+            raise ObserverRuntimeError("halo snapshot structures must be a list")
+        for structure in structures:
+            if not isinstance(structure, dict):
+                raise ObserverRuntimeError("halo snapshot structure must be an object")
+            status = structure.get("status")
+            if status == "active":
+                active_structures += 1
+            elif status == "building":
+                building_structures += 1
+            else:
+                raise ObserverRuntimeError("halo snapshot structure status is invalid")
+        rows.append({
+            "regionId": neighbor["regionId"],
+            "direction": neighbor["direction"],
+            "tick": _as_int(neighbor_snapshot.get("tick")),
+            "populationLiving": len(living),
+            "activeStructures": active_structures,
+            "buildingStructures": building_structures,
+            "sharedWithCenter": len(center_living & set(living)),
+            "migration": migration_metrics(neighbor_snapshot),
+        })
+    return validate_halo_metrics({
+        "haloPresent": True,
+        "radius": halo["radius"],
+        "regions": rows,
     })
 
 
@@ -1679,6 +1850,7 @@ def normalize_observation(observation: dict) -> dict:
             "lineage": lineage_metrics(snapshot),
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
+            "halo": halo_metrics(snapshot, observation.get("halo")),
         },
         "events": tuple(observation["events"]),
         "health": dict(observation["health"]),

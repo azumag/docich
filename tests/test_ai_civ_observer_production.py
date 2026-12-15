@@ -796,3 +796,107 @@ def test_full_shared_lifecycle_promotes_pending_only_after_matching_broadcast(tm
     assert stored == {"marker": "integration-broadcast"}
     canonical, _missing = store.canonical.load()
     assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
+
+
+def _halo_transport(calls):
+    center = _snapshot()
+    neighbor = json.loads(json.dumps(center))
+    neighbor["regionId"] = "garden-2"
+    neighbor["tick"] = center["tick"] + 1
+    neighbor["agents"] = [
+        {"id": "agent-halo-1", "hp": 10, "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "agent-halo-2", "hp": 10, "factionId": "faction-b", "position": {"x": 2, "y": 1}},
+    ]
+    neighbor["structures"] = [
+        {"id": "halo-active", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "halo-building", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
+    ]
+
+    def transport(url, *, timeout_s, headers):
+        calls.append({"url": url, "headers": dict(headers or {}), "timeout_s": timeout_s})
+        if url.startswith(f"{BASE_URL}/api/meta"):
+            body = {
+                "service": "moyo-garden",
+                "version": "0.2.0",
+                "defaultRegion": "garden-1",
+                "world": {
+                    "regionTopology": {
+                        "regions": [
+                            {"id": "garden-1", "neighbors": {"east": "garden-2"}},
+                            {"id": "garden-2", "neighbors": {"west": "garden-1"}},
+                        ],
+                    },
+                },
+            }
+        elif url.startswith(f"{BASE_URL}/api/health"):
+            body = _health()
+        elif url.startswith(f"{BASE_URL}/api/world/snapshot"):
+            body = neighbor if "region=garden-2" in url else center
+        elif url.startswith(f"{BASE_URL}/api/events"):
+            raise AssertionError("/api/events must not be called")
+        elif url.startswith(f"{BASE_URL}/api/world/window"):
+            raise AssertionError("the activity-marking window endpoint must not be called")
+        else:
+            raise AssertionError(f"unexpected URL {url}")
+        return FetchResponse(url=url, status=200, text=json.dumps(body, ensure_ascii=False))
+
+    return transport
+
+
+def test_neighbor_halo_census_uses_only_passive_snapshots(tmp_path, monkeypatch):
+    import docich.adapters.ai_civ_observer_program as program
+
+    calls = []
+
+    def fake_fetch(base_url, *, region_id, previous):
+        return client_fetch_observation(
+            base_url,
+            region_id=region_id,
+            previous=previous,
+            transport=_halo_transport(calls),
+        )
+
+    monkeypatch.setattr(program, "fetch_observation", fake_fetch)
+    g = _global(tmp_path)
+    adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path, generation=8, runtime_id="g8-h1a2l3o4"))
+    payload = adapter.write_session_payload()
+
+    assert [call["url"].split("?")[0] for call in calls] == [
+        f"{BASE_URL}/api/meta",
+        f"{BASE_URL}/api/health",
+        f"{BASE_URL}/api/world/snapshot",
+        f"{BASE_URL}/api/world/snapshot",
+    ]
+    assert "region=garden-1" in calls[2]["url"]
+    assert "region=garden-2" in calls[3]["url"]
+    assert calls[2]["headers"] == {"X-Moyo-Prefetch": "1"}
+    assert calls[3]["headers"] == {"X-Moyo-Prefetch": "1"}
+    assert not any("/api/events" in call["url"] or "/api/world/window" in call["url"] for call in calls)
+
+    metrics = payload["record"]["observation"]["currentMetrics"]
+    assert "周辺リージョン1地域: 人口2体（東2）/構造物1・建設1" in metrics
+    assert any("region=garden-2" in url for url in payload["record"]["observation"]["primarySources"])
+    assert "跨リージョン移住の厳密な追跡" in payload["record"]["observation"]["limitations"]
+
+
+def test_malformed_halo_topology_fails_closed(tmp_path):
+    center = _snapshot()
+
+    def transport(url, *, timeout_s, headers):
+        if url.startswith(f"{BASE_URL}/api/meta"):
+            body = {
+                "service": "moyo-garden",
+                "version": "0.2.0",
+                "defaultRegion": "garden-1",
+                "world": {"regionTopology": {"regions": [{"id": "garden-1", "neighbors": {"east": "garden-1"}}]}},
+            }
+        elif url.startswith(f"{BASE_URL}/api/world/snapshot"):
+            body = center
+        elif url.startswith(f"{BASE_URL}/api/health"):
+            body = _health()
+        else:
+            raise AssertionError(f"unexpected URL {url}")
+        return FetchResponse(url=url, status=200, text=json.dumps(body))
+
+    with pytest.raises(AiCivObserverFetchError, match="halo regions"):
+        client_fetch_observation(BASE_URL, region_id="garden-1", transport=transport)
