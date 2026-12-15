@@ -91,6 +91,22 @@ def test_source_far_away_starts_the_x_menu():
     assert 'order_start_tick' not in mem  # #4622: pressing X is not yet a proven menu start
 
 
+def test_a_captured_boss_source_can_use_the_bounded_castle_list_jump():
+    # docich#7013: chapter 12's boss temple is absent from the public flag
+    # table. A roster probe from the captured boss castle otherwise fell back
+    # to manual map walking, hit repeated approximate-map fallbacks, and never
+    # failed fast enough for the boss-wave plan to advance.
+    order = {'step': 'A:1377f529:M2909fe', 'source': 'ボス', 'target': 'アルマムーン',
+             'cards': [], 'note': 'test', 'after': (), 'purpose': 'move',
+             'source_probe': True, 'roster_probe': True}
+    mem = {'chapter': 12, 'active': order['step'], 'tick': 10, '_records': [],
+           'orders': {order['step']: 'pending'},
+           'chart_plan': {'orders': [order]}, 'cursor': [100, 100]}
+    goal = M.chart.castles(12)['ボス']
+    assert 'ボス' not in M.sources.SOURCE_CASTLES[12]
+    assert M._want_castle_jump(mem, order, 'ボス', goal)
+
+
 def test_main_menu_observation_marks_the_order_start():
     mem = _memory()
     mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'menu',
