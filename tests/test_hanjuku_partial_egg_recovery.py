@@ -359,7 +359,7 @@ def test_hotloaded_old_soldier_plan_is_recapped_to_the_shortfall_floor():
     p.quantity_step(q, mem, soldiers=True)
     # Owner (2026-10-14): the known 62G payroll is not reserved in full, but
     # the documented shortfall floor is, and the receipt is still required.
-    assert mem['shop']['soldiers'] == 50
+    assert mem['shop']['soldiers'] == 32
     assert not mem['shop'].get('soldier_receipt')
 
 def test_a_white_egg_row_overrides_a_stale_zero():

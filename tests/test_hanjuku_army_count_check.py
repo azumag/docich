@@ -17,7 +17,7 @@ IDENTITY = {'game':'hanjuku-hero','runtime_id':'g745-18f84db7',
 
 
 def memory(gold=72):
-    return {'chapter':2,'month':'1-8','gold':gold,'_run_identity':deepcopy(IDENTITY),
+    return {'chapter':3,'month':'1-8','gold':gold,'_run_identity':deepcopy(IDENTITY),
             'shop':{'key':'1-8','items':[],'merchant_done':True,'gold_start':gold,
                     'soldiers':0,'soldiers_target':0,'soldiers_done':True,
                     'soldiers_from_gold':True,'egg':'done','reserve':0,

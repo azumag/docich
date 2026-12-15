@@ -118,7 +118,7 @@ def test_unknown_kinds_get_one_small_lot_with_spare_cash():
 
 
 def test_an_ordinary_merchant_asks_a_bounded_lot_for_an_unknown_kind():
-    mem = {'chapter': 1, 'month': '1-9', 'tick': 1, 'card_stock': {}}
+    mem = {'chapter': 3, 'month': '1-9', 'tick': 1, 'card_stock': {}}
     shop = plan(mem, shop_state(gold=600), {'クースカン': 24, 'ゼンマイン': 32}, gold=600)
     assert shop.get('rich_merchant') is not True
     planned = dict(shop['items'])
@@ -149,7 +149,7 @@ def test_a_rich_merchant_takes_a_bargain_target_to_99_too():
 
 
 def test_an_ordinary_merchant_keeps_the_monthly_cap_for_a_bargain_target():
-    mem = {'chapter': 1, 'month': '1-9', 'tick': 1, 'card_stock': {'クースカン': 50}}
+    mem = {'chapter': 3, 'month': '1-9', 'tick': 1, 'card_stock': {'クースカン': 50}}
     shop = plan(mem, shop_state(gold=600), {'クースカン': 24}, gold=600)
     assert shop.get('rich_merchant') is not True
     assert 0 < dict(shop['items'])['クースカン'] <= b.BARGAIN_MONTHLY_COPIES

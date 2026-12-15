@@ -38,6 +38,15 @@ CARD_PURCHASE_PRIORITY = (
 )
 BARGAIN_ORDER = tuple(name for name in CARD_PURCHASE_PRIORITY
                       if name in BARGAIN_TARGETS)
+# Owner 2026-12-16: in the cash-starved opening chapters, spare/merchant-card
+# purchases are limited to the ultra-cost-effective cards. Chart-required boss
+# preparations are not surplus purchases and keep their existing plan items.
+EARLY_CHAPTER_BARGAIN_CARDS = ('イッテツーン', 'ブラッキー')
+
+
+def _surplus_bargain_order(mem):
+    chapter = mem.get('chapter') if isinstance(mem, dict) else None
+    return (EARLY_CHAPTER_BARGAIN_CARDS if chapter in (1, 2) else BARGAIN_ORDER)
 BARGAIN_CASH_BUFFER = 0
 BARGAIN_MONTHLY_GOLD = 200
 BARGAIN_MONTHLY_COPIES = 8
@@ -684,7 +693,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
         shop['rich_random_cards'] = random_names
     if not rich:
         cheap_unbounded = _cheap_unbounded(shop, header)
-        for name in BARGAIN_ORDER:
+        for name in _surplus_bargain_order(mem):
             target = BARGAIN_TARGETS[name]
             if name in queued or (name in bought and not cheap_pass):
                 continue  # chart quantities and already-attempted purchases stay untouched
@@ -729,7 +738,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
         # kind is unobserved: put one tentative copy in the plan so the month
         # opens the merchant and its listing pass can plan the small lot
         # (owner 2026-11-29). A missing count is never guessed as 0.
-        for name in BARGAIN_ORDER:
+        for name in _surplus_bargain_order(mem):
             if name in queued or name in bought:
                 continue
             if held(mem, name) is not None:
@@ -745,7 +754,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     # Unknown priority kinds: book the field-list read for the next free map.
     # The merchant cannot read it here, and the small lot above does not prove
     # the count, so the ledger is still repaired by the full read.
-    targets = rich_targets if rich else BARGAIN_ORDER
+    targets = rich_targets if rich else _surplus_bargain_order(mem)
     unknown = [name for name in targets if held(mem, name) is None]
     _rearm_observation(mem, unknown)
     if necessities and not added:

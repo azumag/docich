@@ -10,7 +10,7 @@ from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(count=17, gold=130, uses=4):
-    mem = {'chapter': 1, 'month': '1-7', 'tick': 100,
+    mem = {'chapter': 3, 'month': '1-7', 'tick': 100,
            'soldiers_seen': count, 'soldiers_seen_key': '1-7',
            'egg_uses': {'ココット': uses}}
     header = {'year': 1, 'month': 7, 'gold': gold}

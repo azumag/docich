@@ -18,6 +18,7 @@ def memory(count=16, gold=120):
     # The saved plan holds an egg recovery, a hiring fee and chart cards and
     # leaves the troops nothing, as the egg-first rule did.
     mem = army_memory(gold)
+    mem['chapter'] = 3  # these regression cases pin the chapter-3+ 50/20 contract
     mem.update(soldiers_seen=count, soldiers_seen_key='1-8', egg_uses={'ココット': 0})
     mem['soldiers_seen_scope'] = deepcopy(economy._soldier_count_scope(mem, screen(gold).header))
     mem['shop'].update(items=[['ブラッキー', 10]], merchant_done=False,
@@ -351,3 +352,33 @@ def test_malformed_repair_reserve_never_funds_low_army(bad):
     assert shop['soldiers'] == 0 and shop['soldiers_done'] is True
     assert not shop.get('soldier_receipt')
     assert shop['hero_repair_reserve'] == bad
+
+
+@pytest.mark.parametrize('chapter,expected_enough,expected_low', [(1, 32, 12), (2, 32, 12), (3, 50, 20)])
+def test_soldier_targets_are_chapter_aware(chapter, expected_enough, expected_low):
+    mem = army_memory(120)
+    mem['chapter'] = chapter
+    assert economy.soldier_enough(mem) == expected_enough
+    assert economy.low_army_threshold(mem) == expected_low
+    assert 30 <= economy.EARLY_SOLDIER_ENOUGH <= 35
+
+
+def _early_memory(count, gold=120):
+    mem = memory(count, gold)
+    mem['chapter'] = 2
+    mem['soldiers_seen_scope'] = deepcopy(economy._soldier_count_scope(mem, screen(gold).header))
+    return mem
+
+
+def test_early_chapter_low_army_refill_starts_at_twelve_and_stops_at_32():
+    mem = _early_memory(12)
+    economy._low_army_refill(mem, mem['shop'], screen(120).header)
+    assert economy.low_army_first(mem['shop'])
+    assert mem['shop']['soldiers'] == 20  # 12 -> 32
+    assert mem['shop']['soldier_total_target'] == 32
+
+
+def test_early_chapter_thirteen_soldiers_is_not_the_low_army_emergency():
+    mem = _early_memory(13)
+    economy._low_army_refill(mem, mem['shop'], screen(120).header)
+    assert not economy.low_army_first(mem['shop'])

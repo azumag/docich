@@ -30,7 +30,7 @@ def plan(mem, gold=84):
 def test_cached_plan_keeps_one_house_gift_and_wages_for_any_broken_general(name):
     mem = memory(name)
     shop = plan(mem)
-    assert shop['soldiers'] == 34  # 84G - 50G house fee, no wage hold
+    assert shop['soldiers'] == 32  # chapter-1 standard; the 50G house fee stays reserved
     assert p._chikujou_reserve(mem, dict(shop, soldiers_done=True)) == 80
     assert p._recruit_cash_floor(shop) == 100
 

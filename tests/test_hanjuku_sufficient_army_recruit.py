@@ -93,7 +93,7 @@ def test_current_roster_shortage_reopens_membership_hold_at_real_month_menu(gold
     assert not mem.get('recruited')  # opening is not a hire or payment receipt
 
 
-@pytest.mark.parametrize('count,seen', [(49, '1-7'), (133, '1-6'), (None, '1-7')])
+@pytest.mark.parametrize('count,seen', [(31, '1-7'), (133, '1-6'), (None, '1-7')])
 def test_unfulfilled_or_unread_army_never_releases_original_budget(count, seen):
     mem, screen = stalled_month(count, seen)
     policy.quantity_step(screen, mem, soldiers=True)

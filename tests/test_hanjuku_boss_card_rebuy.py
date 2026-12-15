@@ -85,7 +85,7 @@ def test_g825_short_boss_card_is_bought_after_necessities_and_returns_to_the_bos
     settle_chikujou(mem)
     assert open_month(mem, 88) == [p.pad('a')]  # soldiers/building are already settled
     shop = mem['shop']
-    assert shop['items'] == [['クースカン', 1], ['ノリウツール', 1], ['イッテツーン', 7]]
+    assert shop['items'] == [['クースカン', 1], ['イッテツーン', 8]]
     assert shop['soldiers'] == 0 and shop['soldiers_done'] is True
     plan = records(mem, 'boss_card_rebuy_plan')[0]
     assert plan['plan']['cards'] == [['クースカン', 1]]
@@ -144,26 +144,26 @@ def test_restored_card_below_the_panel_is_searched_not_held():
 
 
 def test_low_army_refill_is_still_paid_before_the_boss_card():
-    # g825 2-8: 127G and 14 soldiers.
-    mem = memory(month=8, _run_identity=deepcopy(IDENTITY), soldiers_seen=14,
+    # g825 2-8's low-army shape, adjusted to the chapter-1 threshold of 12.
+    mem = memory(month=8, _run_identity=deepcopy(IDENTITY), soldiers_seen=12,
                  soldiers_seen_key='1-8')
     mem['soldiers_seen_scope'] = deepcopy(economy._soldier_count_scope(mem, screen(127, month=8).header))
     assert open_month(mem, 127, month=8) == [p.pad('down')]  # past the merchant
     shop = mem['shop']
-    assert economy.low_army_first(shop) and shop['soldiers'] == 36  # 14 -> 50, card ignored
+    assert economy.low_army_first(shop) and shop['soldiers'] == 20  # 12 -> 32, card ignored
     assert shop['items'] == [['クースカン', 1]] and shop['merchant_done'] is False
     assert records(mem, 'low_army_refill_plan')[0]['observed_metric']['cards_after'] == ['クースカン']
     assert open_month(mem, 127, month=8, on='へいしほじゅう') == [p.pad('a')]
-    assert p.quantity_step(editor(36, 127), mem, soldiers=True) == [p.pad('a')]
+    assert p.quantity_step(editor(20, 127), mem, soldiers=True) == [p.pad('a')]
     for _ in range(2):
-        p.observe_events(screen(91, month=8), mem)
-    assert shop['soldier_receipt']['status'] == 'paid' and mem['soldiers_seen'] == 50
+        p.observe_events(screen(107, month=8), mem)
+    assert shop['soldier_receipt']['status'] == 'paid' and mem['soldiers_seen'] == 32
     # Settled: the build row is the remaining mandatory step; once it is done,
     # the merchant comes next with what the refill left.
     shop['chikujou'] = 'done'
-    assert p.month_step(screen(91, month=8), mem) == [p.pad('a')]
+    assert p.month_step(screen(107, month=8), mem) == [p.pad('a')]
     assert not economy.low_army_first(shop)
-    buy(mem, 91, month=8)
+    buy(mem, 107, month=8)
     assert _deploy_cards(BOSS, mem) == ['クースカン', 'ノリウツール']
 
 
@@ -172,13 +172,13 @@ def test_refill_leftover_card_money_buys_the_boss_card_same_month():
                  soldiers_seen_key='1-8')
     mem['soldiers_seen_scope'] = deepcopy(economy._soldier_count_scope(mem, screen(60, month=8).header))
     open_month(mem, 60, month=8)
-    assert mem['shop']['soldiers'] == 36  # 60G - the 24G card; no wage hold
+    assert mem['shop']['soldiers'] == 18  # 14 -> 32; the 24G card remains reserved
     open_month(mem, 60, month=8, on='へいしほじゅう')
-    p.quantity_step(editor(36, 60), mem, soldiers=True)
+    p.quantity_step(editor(18, 60), mem, soldiers=True)
     for _ in range(2):
-        p.observe_events(screen(30, month=8), mem)
-    assert p.month_step(screen(30, month=8), mem) == [p.pad('a')]
-    buy(mem, 30, month=8)
+        p.observe_events(screen(42, month=8), mem)
+    assert p.month_step(screen(42, month=8), mem) == [p.pad('a')]
+    buy(mem, 42, month=8)
     assert mem['shop']['bought'] == [['クースカン', 1, 24]]
     assert mem['card_drop'] == {'1-B1': []}
 
