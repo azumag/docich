@@ -460,6 +460,29 @@ def test_generate_preserves_files_it_did_not_generate(tmp_path, fixture_repo):
     assert extra.read_text(encoding='utf-8') == '# hand added after the freeze\n'
 
 
+
+def test_generate_removes_files_owned_by_the_previous_manifest(tmp_path, fixture_repo):
+    repo, _sha = fixture_repo
+    out = tmp_path / 'out'
+    first = _run_tool(tmp_path, ['generate', '--source', 'HEAD'],
+                      repo=repo, output_root=out)
+    assert first.returncode == 0, first.stderr
+
+    stale = out / 'tests/hanjuku_speedrun/test_hanjuku_stale.py'
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.write_text('# stale generated copy\n', encoding='utf-8')
+    fork_path = out / 'src/docich/hanjuku_speedrun/FORK.json'
+    fork = json.loads(fork_path.read_text(encoding='utf-8'))
+    fork.setdefault('test_files', {})['tests/hanjuku_speedrun/test_hanjuku_stale.py'] = 'stale'
+    fork_path.write_text(json.dumps(fork, indent=2, sort_keys=True) + '\n',
+                         encoding='utf-8')
+
+    second = _run_tool(tmp_path, ['generate', '--source', 'HEAD'],
+                       repo=repo, output_root=out)
+    assert second.returncode == 0, second.stderr
+    assert not stale.exists()
+
+
 # ---------------------------------------------------------------------------
 # test copying
 # ---------------------------------------------------------------------------

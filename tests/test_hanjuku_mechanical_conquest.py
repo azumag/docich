@@ -18,6 +18,18 @@ def mechanical(monkeypatch):
     monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same defender-floor logic
+    remains live in chapters 3-8 and 10-12, so these historical regression
+    fixtures pin the non-free policy while test_hanjuku_early_guard_free covers
+    the production early-chapter floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
+
+
 def memory(captured=('キカンドン',), garrison=None, **extra):
     home = chart.home_castle(1)
     base = {'chapter': 1, 'tick': 1000, 'month': '1-7', 'captured': list(captured), 'orders': {},

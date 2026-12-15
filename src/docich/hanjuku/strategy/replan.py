@@ -135,15 +135,15 @@ def _filter_failed_move_legs(mem, moves):
 def _move_leg_still_failed(mem, leg, row):
     """Whether this month's failure of ``leg`` still stands.
 
-    Older records hold only the month. On chapter 9 evidence recorded after the
-    failure that somebody is at the donor again reopens the leg.
+    Older records hold only the month. On the chapter-9 corridor, evidence
+    recorded after the failure that somebody is at the donor again reopens the leg.
     """
     if not isinstance(row, dict):
         return row == mem.get('month')
     if row.get('month') != mem.get('month'):
         return False
     since = row.get('tick')
-    if type(since) is not int or not chart.guard_free(mem.get('chapter')):
+    if type(since) is not int or not chart.corridor_march(mem.get('chapter')):
         return True
     donor = str(leg).split('>')[0]
     world = _world(mem)

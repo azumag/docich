@@ -9,6 +9,8 @@ signature-deduped like the boss record, and month_audit tallies the gates.
 """
 import unittest
 
+import pytest
+
 from docich import hanjuku_chart as chart
 from docich.hanjuku import month_audit
 from docich.hanjuku.state.regions import plan as _plan_region
@@ -19,6 +21,18 @@ CASTLES = chart.castles(CH)
 HOME = chart.home_castle(CH)
 NON_BOSS = [c for c in CASTLES if not chart.is_boss_castle(c)]
 STARVE = orders.ORDER_DISPATCH_STARVE_TICKS
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """Pin these legacy chapter-1/2 fixtures to the non-free defender rule.
+
+    Chapters 1/2 are guard-free in production; the same defender-floor logic
+    remains live in chapters 3-8 and 10-12, so these historical regression
+    fixtures pin the non-free policy while test_hanjuku_early_guard_free covers
+    the production early-chapter floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def held_order(step, **overrides):
