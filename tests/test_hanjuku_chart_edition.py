@@ -6,6 +6,8 @@ edition applies the leave-one-defender guard to base chart advances too.
 from pathlib import Path
 import sys
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -15,6 +17,12 @@ from docich.hanjuku import orchestrator
 from docich.hanjuku.strategy import edition
 from test_hanjuku_chart_bot import Canvas, name_screen
 from docich.hanjuku.state.regions import world as _world
+
+
+@pytest.fixture
+def ordinary_defender_rule(monkeypatch):
+    """Pin the pre-existing non-free defender rule for chapter-1 chart fixtures."""
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))
 
 
 def test_setting_and_resolve_fall_back_to_speedrun():
@@ -53,12 +61,12 @@ def _sole_defender_memory(**extra):
             'garrison': {'キカンドン': ['ゼウス'], 'アルマムーン': ['どうし', 'ココット']}, **extra}
 
 
-def test_speedrun_base_advance_keeps_the_last_defender():
+def test_speedrun_base_advance_keeps_the_last_defender(ordinary_defender_rule):
     order = _base_advance()
     assert p._source_spare_missing(order, _sole_defender_memory()) is True
 
 
-def test_steady_base_advance_keeps_a_defender_at_its_source():
+def test_steady_base_advance_keeps_a_defender_at_its_source(ordinary_defender_rule):
     order = _base_advance()
     mem = _sole_defender_memory(chart_edition='steady')
     assert p._source_spare_missing(order, mem) is True
@@ -66,7 +74,7 @@ def test_steady_base_advance_keeps_a_defender_at_its_source():
     assert p._source_spare_missing(order, mem) is False
 
 
-def test_steady_also_keeps_a_defender_for_boss_and_move_orders():
+def test_steady_also_keeps_a_defender_for_boss_and_move_orders(ordinary_defender_rule):
     boss = next(o for o in chart.orders(1) if o['step'] == '1-B1')
     mem = _sole_defender_memory(chart_edition='steady',
                                 garrison={'スペンソニア': ['ゼウス']})
