@@ -113,6 +113,18 @@ OBSERVER_VITALS_HISTORY_KEYS = (
 )
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 OBSERVER_AGENT_ROLES = ("builder", "woodcutter", "miner", "forager", "scout", "trader")
+OBSERVER_AGENT_ACTIVITY_CATEGORIES = (
+    "gathering",
+    "hauling",
+    "construction",
+    "trading",
+    "moving",
+    "recovery",
+    "waiting",
+    "resource_shortage",
+    "other",
+)
+OBSERVER_AGENT_STATUS_MAX_CHARS = 256
 OBSERVER_STRUCTURE_TYPES = ("camp", "storehouse", "market", "workshop")
 OBSERVER_STRUCTURE_STATUSES = ("active", "building")
 OBSERVER_MAX_STRUCTURES = 1000
@@ -968,6 +980,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         roles = validate_role_metrics(metrics["roles"])
         if roles["observedAgents"] > len(ids):
             raise ObserverRuntimeError("previous role census exceeds its living id set")
+    if "agentActivity" in metrics:
+        if metrics["agentActivity"] is None:
+            raise ObserverRuntimeError("previous agent activity metrics must be a bounded object")
+        activity = validate_agent_activity_metrics(metrics["agentActivity"])
+        if activity["observedAgents"] > len(ids):
+            raise ObserverRuntimeError("previous agent activity census exceeds its living id set")
     structures = None
     if "structures" in metrics:
         if metrics["structures"] is None:
@@ -1540,6 +1558,138 @@ def _role_name(value) -> str:
             or value not in OBSERVER_AGENT_ROLES):
         raise ObserverRuntimeError("snapshot agent role is invalid")
     return value
+
+
+def _agent_status_text(value) -> str:
+    if (not isinstance(value, str) or not value.strip()
+            or len(value) > OBSERVER_AGENT_STATUS_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError("snapshot agent status is invalid")
+    return value.strip()
+
+
+def _activity_category(status: str) -> str:
+    """Map upstream free-form status text to a bounded observer category.
+
+    Upstream status strings can embed coordinates, target names, or agent ids.
+    The stored census therefore uses only these fixed categories and never the
+    raw text. Unknown future wording becomes ``other`` instead of inventing a
+    more specific activity.
+    """
+    text = status.lower()
+    parts = text.split()
+    if text.startswith("resting "):
+        return "recovery"
+    if ((len(parts) == 3 and parts[0] == "no" and parts[2] == "known"
+         and parts[1] in OBSERVER_RESOURCE_KINDS)
+            or (len(parts) == 2 and parts[1] == "depleted"
+                and parts[0] in OBSERVER_RESOURCE_KINDS)):
+        return "resource_shortage"
+    if ("trade" in text or text.startswith("traded with ")):
+        return "trading"
+    if (text in {"inventory full", "returning resources", "no storage available",
+                 "resources deposited"} or text.endswith(" resources await storage")):
+        return "hauling"
+    if (text.startswith("gathering ")
+            or any(text == f"seeking {kind}" for kind in OBSERVER_RESOURCE_KINDS)
+            or any(text == f"{kind} secured for founding camp" for kind in OBSERVER_RESOURCE_KINDS)):
+        return "gathering"
+    if (text.startswith("preparing ") or text.startswith("building ")
+            or text.endswith(" complete") or text.endswith(" completed")
+            or text.endswith(" already available") or text.startswith("no local site for ")
+            or text.startswith("build site ") or text.startswith("missing materials for ")):
+        return "construction"
+    if text.startswith("moving ") or text == "destination reached":
+        return "moving"
+    if text in {
+        "waiting in crowd", "path blocked", "replanning", "idle",
+        "awaiting external command", "awaiting external commands",
+        "autonomy enabled", "autonomy disabled", "external task expired",
+    }:
+        return "waiting"
+    return "other"
+
+
+def validate_agent_activity_metrics(value) -> dict:
+    """Bounded aggregate autonomy/activity census of living agents.
+
+    Upstream ``status`` is free-form generated text and may embed names, ids,
+    or coordinates.  Only the fixed category distribution and autonomy counts
+    may persist; raw status, goals, names, positions, and agent ids stay out of
+    records and narration input.
+    """
+    required = {"activityPresent", "observedAgents", "autonomyEnabled", "autonomyDisabled", "counts"}
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("agent activity metrics fields are invalid")
+    present = value.get("activityPresent")
+    observed = _as_int(value.get("observedAgents"))
+    enabled = _as_int(value.get("autonomyEnabled"))
+    disabled = _as_int(value.get("autonomyDisabled"))
+    if (type(present) is not bool or observed is None or enabled is None or disabled is None
+            or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS
+            or not 0 <= enabled <= OBSERVER_MAX_TRACKED_AGENT_IDS
+            or not 0 <= disabled <= OBSERVER_MAX_TRACKED_AGENT_IDS):
+        raise ObserverRuntimeError("agent activity census is invalid")
+    counts = value.get("counts")
+    if not isinstance(counts, dict) or len(counts) > len(OBSERVER_AGENT_ACTIVITY_CATEGORIES):
+        raise ObserverRuntimeError("agent activity counts exceed the bounded categories")
+    validated = {}
+    for category, count in counts.items():
+        if category not in OBSERVER_AGENT_ACTIVITY_CATEGORIES:
+            raise ObserverRuntimeError("agent activity category is invalid")
+        if type(count) is not int or isinstance(count, bool) or not 1 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("agent activity count is invalid")
+        validated[category] = count
+    if sum(validated.values()) != observed or enabled + disabled != observed or present != bool(observed):
+        raise ObserverRuntimeError("agent activity census counts are inconsistent")
+    ordered = {
+        category: validated[category]
+        for category in OBSERVER_AGENT_ACTIVITY_CATEGORIES
+        if category in validated
+    }
+    return {
+        "activityPresent": present,
+        "observedAgents": observed,
+        "autonomyEnabled": enabled,
+        "autonomyDisabled": disabled,
+        "counts": ordered,
+    }
+
+
+def agent_activity_metrics(snapshot: dict) -> dict:
+    """Count living agents by autonomy and a fixed activity category."""
+
+    counts = {}
+    enabled = 0
+    disabled = 0
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        has_autonomy = "autonomy" in agent
+        has_status = "status" in agent
+        if has_autonomy != has_status:
+            raise ObserverRuntimeError("snapshot agent autonomy/status fields are incomplete")
+        if not has_autonomy:
+            continue
+        autonomy = agent.get("autonomy")
+        if type(autonomy) is not bool:
+            raise ObserverRuntimeError("snapshot agent autonomy is invalid")
+        category = _activity_category(_agent_status_text(agent.get("status")))
+        counts[category] = counts.get(category, 0) + 1
+        if autonomy:
+            enabled += 1
+        else:
+            disabled += 1
+    return validate_agent_activity_metrics({
+        "activityPresent": bool(counts),
+        "observedAgents": enabled + disabled,
+        "autonomyEnabled": enabled,
+        "autonomyDisabled": disabled,
+        "counts": counts,
+    })
 
 
 def validate_role_metrics(value) -> dict:
@@ -3212,6 +3362,7 @@ def normalize_observation(observation: dict) -> dict:
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
             "roles": role_metrics(snapshot),
+            "agentActivity": agent_activity_metrics(snapshot),
             "structures": structure_metrics(snapshot),
             "resources": resource_metrics(snapshot),
             "vitals": vitals_metrics(snapshot),

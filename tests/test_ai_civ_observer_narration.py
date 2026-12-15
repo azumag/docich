@@ -26,6 +26,13 @@ def draft():
             },
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
             "roles": {"rolesPresent": True, "observedAgents": 12, "counts": {"forager": 9, "builder": 3}},
+            "agentActivity": {
+                "activityPresent": True,
+                "observedAgents": 12,
+                "autonomyEnabled": 11,
+                "autonomyDisabled": 1,
+                "counts": {"hauling": 8, "construction": 3, "trading": 1},
+            },
             "structures": {
                 "observedStructures": 4,
                 "active": 3,
@@ -126,6 +133,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "lineage" in seen["prompt_text"]
     assert "migration" in seen["prompt_text"]
     assert "roles" in seen["prompt_text"]
+    assert "agentActivity" in seen["prompt_text"]
+    assert "raw status text, goals, names, positions" in seen["prompt_text"]
+    assert "never claim what a specific agent is doing" in seen["prompt_text"]
     assert "structures" in seen["prompt_text"]
     assert "never claim which individuals changed jobs" in seen["prompt_text"]
     assert "never claim locations, owning factions" in seen["prompt_text"]
@@ -248,6 +258,24 @@ def test_invalid_role_metrics_fail_closed_before_generation():
     unknown["metrics"]["roles"]["counts"] = {"engineer": 12}
     result = generate_narration(
         unknown, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_agent_activity_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["agentActivity"]["counts"]["combat"] = 1
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    inconsistent = draft()
+    inconsistent["metrics"]["agentActivity"]["autonomyEnabled"] = 10
+    result = generate_narration(
+        inconsistent, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_input"

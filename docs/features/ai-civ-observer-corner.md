@@ -113,6 +113,7 @@ legacy entry から値を捏造せず、一部だけの agent/tile/stored fields
 同日追記26: snapshot の `structures`（上流 `STRUCTURE_TYPES` fixed enum: camp/storehouse/market/workshop、status は active/building）から、structure id・faction id・位置・storage・個別 progress を出さない bounded な `metrics.structures` census を導出する。
 保持するのは全体・active/building・type/status ごとの aggregate 件数だけで、type/status の合計と総数が一致しない保存状態や未知 type/status は fail-closed とする。前回・今回の census がある場合は type/status ごとの exact な差分を比較し、直接の construction_started/completed event が未紹介 topic として見えない場合だけ `structure_shift` topic に選出する。これは個別構造物の同一性や位置を追うものではない。表示は `resourceCensus` frame の compact な1行に限定し、LLM narration input にも同じ aggregate だけを渡す。
 同日追記27: `metricsHistory` にも構造物 census の fixed keys（全体・active/building・type/status ごとの件数）を point-in-time 値として保持する。type ごとの合計と全体が一致しない点、一部だけの key、同じ tick で変化する census は fail-closed とする。構造物は必須 snapshot field なので、同じ tick の pre-structure-history legacy point にだけ exact な census を一度backfillし、欠損した新規 point を0で捏造しない。表示は `resourceCensus` の構造物行末尾へ、全体と建設中件数の zero-based sparkline を compact に添えるだけで、type ごとの履歴や個別構造物は表示しない。
+同日追記28: living agent の `autonomy` / `status` から、個体 ID・名前・goal・位置・raw status を出さない bounded な `metrics.agentActivity` census を導出する。上流 `status` は free-form で target id や座標を含み得るため、保存・表示・LLM narration input には観測側の fixed categories（gathering/hauling/construction/trading/moving/recovery/waiting/resource_shortage/other）の aggregate 件数と autonomy enabled/disabled 件数だけを使う。両 field が無い legacy/minimal resident は未観測の分母外とし、片方だけの欠損、malformed な autonomy/status、件数不整合は fail-closed とする。これは現在時点の活動分布であり、個々の状態遷移や raw status の内容を証明しない。表示は人口行末尾の compact な行動・自律件数に限定し、LLM narration input にも同じ aggregate だけを渡す。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の本番チャット経路での受入観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -254,6 +255,13 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "observedAgents": 100,
       "counts": {"builder": 12, "forager": 88}
     },
+    "agentActivity": {
+      "activityPresent": true,
+      "observedAgents": 100,
+      "autonomyEnabled": 97,
+      "autonomyDisabled": 3,
+      "counts": {"gathering": 55, "hauling": 30, "construction": 10, "waiting": 5}
+    },
     "structures": {
       "observedStructures": 4,
       "active": 3,
@@ -392,6 +400,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
 - `metrics.resources` は現在観測時点の bounded な center region の資源 census で、履歴ではない。wood/stone/food の carried/stored/tile/tileCapacity、携帯食0の living agent 数、energy0の living agent 数を集計だけで保持する。agent inventory+energy や faction resources が legacy/minimal snapshot に無い場合は presence flag で未観測と0を区別し、一部だけ欠ける場合や malformed な present field は fail-closed とする。tile amount は capacity を超えず、agent 件数は前回 living id 集合を超えない。`energyZeroAgents` は飢餓の確定診断ではなく exact な状態観測値である。
 - `metrics.roles` は現在観測時点の bounded な労働役割 census で、履歴ではない。`counts` の合計は `observedAgents` と一致し、`observedAgents` は前回 living id 集合を超えない。前回・今回の両方で `observedAgents` が living population と一致する場合だけ構成比差分を比較し、3ポイント以上の変化を `role_shift` topic に選出する。単なる人口増減に比例した count 増減や、一部の role が観測できない census からは転職・労働再配分を捏造しない。構成比変化は出生・死亡・移住・役割変更を区別しない。
+- `metrics.agentActivity` は現在観測時点の bounded な活動・自律 census で、履歴ではない。fixed category `counts` の合計と `autonomyEnabled + autonomyDisabled` は `observedAgents` と一致し、`observedAgents` は前回 living id 集合を超えない。`status` / `goal` / agent id / position は保存せず、category は upstream free-form status から観測側で決定的に分類する。未知の文言は `other` とし、 malformed な現存 field や一部だけ欠ける field は fail-closed とする。この分布から個々の agent の行動や状態遷移を主張しない。
 - `metrics.structures` は現在観測時点の bounded な構造物 census で、履歴ではない。active/building 総数と type/status ごとの件数が `observedStructures` と一致しなければならない。前回・今回の両方に census がある場合だけ type/status ごとの exact な差分を比較する。直接の construction_started/completed event が未紹介 topic として見える場合は event を優先して `structure_shift` を出さず、イベント窓で見逃した変化だけを census topic の fallback にする。差分は aggregate の増減であり、個別構造物の位置・所属・同一性を証明しない。`metricsHistory` の構造物 keys はこの census の point-in-time 値で11キー一体、type/status 合計と全体の整合が取れない場合は fail-closed とし、同じ tick の再観測で同じ census が変わる場合も fail-closed とする。構造物は必須 snapshot field なので、同じ tick の pre-structure-history legacy point にだけ exact な census を一度backfillし、欠損した新規 point を0で捏造しない。
 - `metrics.vitals` は現在観測時点の bounded な living-agent HP census で、観測個体数・HP総量・最小/最大・固定 bucket（1-19 / 20-69 / 70-99 / 100）の件数だけを保持する。agent id と個別 HP は保存しない。bucket 合計は living id 集合の件数と一致し、生存個体がいる場合は 1 <= min <= max <= 100、HP総量は min/max の範囲と整合しなければならない。`metricsHistory` の HP fields はこの census の point-in-time 値で7キー一体、同じ tick の再観測で同じ census が変わる場合は fail-closed とする。HP は必須 snapshot field なので、同じ tick の pre-vitals legacy point にだけ exact な census を一度backfillし、欠損した新規 point を0で捏造しない。前回・今回で living id 集合が完全一致する場合だけ HP総量と HP20未満件数の exact な差分を `vitalsDeltas` へ導出する。これは健康状態の変化量であり、原因や戦闘の発生を証明しない。
 - `metrics.social` は現在観測時点の bounded な社会関係 census で、上流 optional `socialMemory` を公開している living agent だけを `socialObservedAgents` の分母とする。legacy resident が field を持たず一部だけ提供される混合状態は valid で、未提供を0とみなさない。保持するのは field を持つ個体数、1件以上の memory を持つ個体数、directed memory 件数、現在 region 内で双方が観測できた reciprocal pair 数、上流 per-agent cap8 に達した個体数の aggregate だけであり、agent id、edge、familiarity、interaction tick は保存・表示・LLM入力へ出さない。1人最大8件、familiarity は0..32、interaction tick は現在 tick 以下、同一 owner 内の target 重複・self target・malformed entry は fail-closed とする。`metricsHistory` の social fields はこの census の point-in-time 値で5キー一体、件数・分母・population との整合が取れない場合は fail-closed とし、同じ tick の再観測で同じ census が変わる場合も fail-closed とする。これは地域外・未提供者を含む全関係や敵対関係の全量ではない。
