@@ -164,7 +164,8 @@ def test_a_pending_clear_reflection_is_retried_after_the_corner_moves_on(tmp_pat
     runtime_dir.mkdir(parents=True)
     soren_root.mkdir()
     atomic_write_json(runtime_dir / 'hanjuku_run.json',
-                      {**_confirmed_hanjuku_terminal(identity), 'terminal_reason': 'game_clear'})
+                      {**_confirmed_hanjuku_terminal(identity), 'terminal_reason': 'game_clear',
+                       'clear_ending_seen': True})
     write_candidates(runtime_dir, [{
         'seq': 1, 'at': time.time(), 'key': 'game_clear_reflection',
         'text': 'クリアの感想です。めでたし、めでたし！', 'terminal_recap': True, **identity}])
