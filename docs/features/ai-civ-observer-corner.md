@@ -45,6 +45,9 @@ LLM narration へも同じ集計値だけを渡す（個体名・家族名を捏
 同日追記10: `metricsHistory` の各点に分類済みの観測窓内訳（出生・流入・死亡確認・原因不明）を bounded に保持し、
 人口 sparkline へ出生・流入・死亡確認・未確認消失の compact な推移を添えて表示する。各系列は観測窓ごとの件数であって率ではなく、
 sparkline は全系列共通の zero-based 件数スケールで最大値を併記する。legacy entry から内訳を捏造せず、分類が保存された観測から表示を始める。
+同日追記11: 上流 `Agent` の transient な `settlementMigrationOriginRegionId` / `settlementFamilyTargetRegionId` を
+現在進行中の移住・開拓 census として bounded に集計し、人口行へ開拓 marker・家族移動 target を持つ個体数と対象個体数を表示する。
+これらは経路上の一時 marker であり、完了した移住や方向・目的地の良し悪しの証拠としては扱わない。LLM narration にも同じ集計値だけを渡す。
 未実装/残件: production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -125,6 +128,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `deaths`: **観測側で導出**。前回観測の agent-id 集合に含まれ今回欠落、または `hp <= 0` になった agent の数（window 増分）。補助的には、窓内 `agent_died` event で確認できる消失だけを死亡確認とし、present な `data.cause` は固定 enum（寿命・食料不足・飢餓）として集計表示する。残りは流出または event log 欠損による未観測として扱う。証拠が無い流出を移住と断定せず、人口整合の deaths 件数そのものは変えない。
 - `metrics.lineage`: 上流 `Agent` の optional demographic/lineage fields から観測側で導出する。`lineage.generation` の最大値を `maxGeneration`、同一 `parents` pair を共有する living agent 群から `familyGroups` / `largestSiblingGroup`、living agent の `pregnancy` 件数、固定 enum の `lifeStage` 分布を集計する。個体名、親 ID、祖父母 ID、social memory は保存・表示しない。optional field が無い場合は未観測として扱い、存在する場合は型・bounded 上限・必須関係を検証して不正なら fail-closed とする。
 - `metrics.factions`: 上流 `factions` と living agent / structure の `factionId` から観測側で導出する。faction ごとの観測内人口、active/building 構造物数、利用可能なら `resources` / `credits` を bounded に保持する。living agent や構造物が未知 faction を参照する場合、faction id/name が不正な場合、present な resources/credits/status が malformed な場合は fail-closed とする。`factions` が空なら勢力情報は未観測であり、空 census から勢力 topic を捏造しない。
+- `metrics.migration`: living agent の `settlementMigrationOriginRegionId` / `settlementFamilyTargetRegionId` から観測側で導出する現在進行中の移住・開拓 census。開拓 marker を持つ個体数、家族移動 target を持つ個体数、およびその和集合の対象個体数だけを保持する。これらは transient な経路 marker であり、完了した移住・方向・目的地の良し悪しを証明しない。present な値が空・非文字列・制御文字を含む場合は fail-closed とし、保存済み census でも件数整合と living id 集合の上限を検証する。
 - `regionPopulation`: MVP では `{<observed regionId>: living}` の **単一 entry のみ**。複数 region 横断マップは上流 snapshot 1 回からは取得できない。将来 `/api/world/halo`（`occupants` / `occupantsByFaction`）を read-only bounded 対象に追加した上で、`OBSERVATION_MAX_REGIONS` と上限を再定義して拡張する。
 - `events`: **上流 `WorldState.events`（`WorldEvent[]`）を正規化**。上流の実フィールドは `id` / `tick` / `kind` / `message` / `agentId?` / `factionId?` / `position?` / `data?`。ローカル storage にも上流名をそのまま使う（`type`/`summary`/`actorId`/`location` という別名は使わない）。`recentEvents` は WorldState のフィールドではなく、`/api/agents/:id/perception` 応答のフィールドであるため MVP 入力には使わない（perception 全 agent fan-out は bounded 範囲外）。
 - 上流 `EventKind` には出生 event kind は無い一方、`agent_died` / `pregnancy_lost` は存在する。出生は agent 集合差分と `birthTick` から導出する。死亡も event だけでは event log truncation と移住を区別できないため、人口整合の件数は agent 集合差分を正本とし、`agent_died` は死亡確認と二重紹介防止の補助証拠に使う。
@@ -171,7 +175,8 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
           "credits": 120
         }
       ]
-    }
+    },
+    "migration": {"pioneerAgents": 2, "familyFollowers": 3, "agentsInvolved": 4}
   },
   "metricsHistory": [
     {"tick": 122, "observedAt": "<ISO8601 JST>", "populationLiving": 97},

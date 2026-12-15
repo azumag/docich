@@ -68,6 +68,7 @@ OBSERVER_FLOW_HISTORY_KEYS = (
     "confirmedDeaths",
     "unattributedDepartures",
 )
+OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -726,6 +727,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         if (factions["factionsPresent"]
                 and sum(entry["population"] for entry in factions["factions"]) != len(ids)):
             raise ObserverRuntimeError("previous faction population must match its living id set")
+    if "migration" in metrics:
+        if metrics["migration"] is None:
+            raise ObserverRuntimeError("previous migration metrics must be a bounded object")
+        migration = validate_migration_metrics(metrics["migration"])
+        if migration["agentsInvolved"] > len(ids):
+            raise ObserverRuntimeError("previous migration census exceeds its living id set")
     if "metricsHistory" in previous:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
@@ -966,6 +973,71 @@ def lineage_metrics(snapshot: dict) -> dict:
     }
 
 
+def _migration_region_reference(value, owner: str) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= OBSERVER_LINEAGE_ID_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"{owner} migration region reference is invalid")
+    return value
+
+
+def validate_migration_metrics(value) -> dict:
+    """Bounded current census of agents carrying migration route markers."""
+
+    if not isinstance(value, dict) or set(value) != set(OBSERVER_MIGRATION_METRIC_KEYS):
+        raise ObserverRuntimeError("migration metrics fields are invalid")
+    counts = {}
+    for key in OBSERVER_MIGRATION_METRIC_KEYS:
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("migration metrics count is invalid")
+        counts[key] = count
+    if not max(counts["pioneerAgents"], counts["familyFollowers"]) <= counts["agentsInvolved"] <= (
+        counts["pioneerAgents"] + counts["familyFollowers"]
+    ):
+        raise ObserverRuntimeError("migration metrics do not form a consistent agent census")
+    return counts
+
+
+def migration_metrics(snapshot: dict) -> dict:
+    """Count living agents carrying upstream transient migration markers.
+
+    ``settlementMigrationOriginRegionId`` and ``settlementFamilyTargetRegionId``
+    are route markers, not proof of a completed migration.  The observer
+    therefore reports only the current bounded census and never infers direction,
+    destination quality, or a completed move from them.
+    """
+
+    pioneer_agents = 0
+    family_followers = 0
+    agents_involved = 0
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        involved = False
+        if "settlementMigrationOriginRegionId" in agent:
+            _migration_region_reference(
+                agent.get("settlementMigrationOriginRegionId"), "snapshot agent",
+            )
+            pioneer_agents += 1
+            involved = True
+        if "settlementFamilyTargetRegionId" in agent:
+            _migration_region_reference(
+                agent.get("settlementFamilyTargetRegionId"), "snapshot agent",
+            )
+            family_followers += 1
+            involved = True
+        if involved:
+            agents_involved += 1
+    return validate_migration_metrics({
+        "pioneerAgents": pioneer_agents,
+        "familyFollowers": family_followers,
+        "agentsInvolved": agents_involved,
+    })
+
+
 def _faction_text(value, owner: str, *, maximum=OBSERVER_FACTION_NAME_MAX_CHARS) -> str:
     if (not isinstance(value, str) or not 1 <= len(value) <= maximum
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
@@ -1178,6 +1250,7 @@ def normalize_observation(observation: dict) -> dict:
             "regionPopulation": {region_id: len(living)},
             "lineage": lineage_metrics(snapshot),
             "factions": faction_metrics(snapshot),
+            "migration": migration_metrics(snapshot),
         },
         "events": tuple(observation["events"]),
         "health": dict(observation["health"]),

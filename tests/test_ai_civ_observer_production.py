@@ -453,7 +453,10 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "populationDelta": 1,
         "births": 1,
         "deaths": 0,
-        "metrics": {},
+        "metrics": {
+            "populationLiving": 11,
+            "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
+        },
         "metricsHistory": history,
         "worldMap": "地図:",
         "topics": [],
@@ -463,6 +466,10 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     }
     payload = observer_record_payload(draft, [Response()])
     assert any("窓内訳(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
+    assert any(
+        item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
+        for item in payload["observation"]["currentMetrics"]
+    )
 
 
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
