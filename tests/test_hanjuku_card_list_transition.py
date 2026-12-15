@@ -68,6 +68,7 @@ def test_open_transition_wait_is_bounded_and_records_stage_and_cause(stage):
     assert not mem.get('kit_spent')
     record = mem['_records'][-1]
     assert record['decision'] == 'battle_card_open_unclassified'
+    assert record['general'] == 'ココット'
     assert record['observed_metric']['selection_planned'] is False
     assert record['observed_metric']['stage'] == stage
     assert '一覧' in record['observed_metric']['cause']
@@ -85,6 +86,7 @@ def test_picker_rows_on_a_battle_panel_delegate_to_the_list_step():
     assert cur['card_flow']['stage'] == 'announce'
     assert cur['card_flow']['selection_planned'] is True
     assert mem['_records'][-1]['decision'] == 'battle_card_selected'
+    assert mem['_records'][-1]['general'] == 'ココット'
 
 
 def test_announce_damage_text_is_a_calibrated_use_receipt():

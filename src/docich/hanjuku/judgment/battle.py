@@ -354,6 +354,19 @@ def _battle_labels(cur):
             'deviation_reason': cur.get('deviation_reason')}
 
 
+def _card_actor_labels(cur):
+    """Battle labels plus the acting general for card-use evidence.
+
+    ``chart_step`` can stay on the launch or re-arm snapshot while a chained
+    battle reaches another castle.  The battle record's measured ally is the
+    actor identity the month audit needs when several boss windows overlap.
+    """
+    labels = _battle_labels(cur)
+    if isinstance(cur.get('ally'), str) and cur.get('ally'):
+        labels['general'] = cur.get('ally')
+    return labels
+
+
 CARD_FLOW_HISTORY_LIMIT = 32
 CARD_FLOW_OPEN_LIMIT = 8
 CARD_GATE_HISTORY_LIMIT = 12
@@ -719,7 +732,7 @@ def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
     cur['card_consumption_complete'] = True
     _book_card_spent(mem, cur, flow, card)
     _note_card_used(cur, card)
-    _record(mem, 'battle_card_effect_confirmed', **_battle_labels(cur),
+    _record(mem, 'battle_card_effect_confirmed', **_card_actor_labels(cur),
             card=card, observed_metric=observed, expected_metric=expected,
             reason=reason)
     _note_card_flow_event(mem, cur, 'effect_confirmed', card=card,
@@ -759,7 +772,7 @@ def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
             cur['card_open_retry_pending'] = {'tactic_id': tid, 'waits': 0}
         else:
             cur.pop('card_open_retry_pending', None)
-        _record(mem, 'battle_card_open_unclassified', **_battle_labels(cur), card=card,
+        _record(mem, 'battle_card_open_unclassified', **_card_actor_labels(cur), card=card,
                 expected_metric='実メニューと札一覧の選択',
                 observed_metric={'selection_planned': False, 'attempts': count,
                                  'stage': flow.get('stage'), 'cause': reason,
@@ -794,7 +807,7 @@ def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
         cur['strategy_variant'] = 'card_use_unclassified'
         cur['deviation_reason'] = reason
     confirmation = 'already_confirmed' if already_confirmed else 'unclassified'
-    _record(mem, 'battle_card_unclassified', **_battle_labels(cur), card=card,
+    _record(mem, 'battle_card_unclassified', **_card_actor_labels(cur), card=card,
             expected_metric='選択した切り札の実使用告知',
             observed_metric={'confirmation': confirmation,
                              **({'selected_interrupted': True,

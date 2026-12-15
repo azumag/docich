@@ -26,7 +26,7 @@ from .battle import (_card_battle_reading, _card_gate_close, _egg_available_unus
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries,
                                _card_spend_attempts, _note_card_spend_attempt,
-                               OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
+                               OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels, _card_actor_labels,
                                _begin_card_flow, _book_card_spent, _card_damage_context, _card_miss_evidence, _card_usable_here,
                                _confirm_card_effect,
                                _note_card_flow_event, _note_card_used,
@@ -1614,7 +1614,7 @@ def _survival_card_list(screen, mem, cur, flow, names):
     _watch_card_melee(mem, cur, gate)
     egg_drop = _egg_drop_evidence(cur, card)
     _watch_egg_drop(cur, card, cur.get('enemy_hp'), egg_drop)
-    _record(mem, 'battle_card_selected', **_battle_labels(cur), card=card,
+    _record(mem, 'battle_card_selected', **_card_actor_labels(cur), card=card,
             expected_metric='実使用告知と卵落' if egg_drop and egg_drop['drops'] else '実使用告知',
             observed_metric={'listed_cards': names, 'listed_count': counts[card],
                              'survival': True, 'egg_drop': egg_drop,
@@ -2520,7 +2520,7 @@ def battle_menu_step(screen: Screen, mem):
                                         'tactic_id': tid, 'enemy_hp_at_open': cur.get('enemy_hp'),
                                         'enemy_soldiers_at_open': cur.get('enemy_soldiers')},
                              source='battle_menu_carried')
-            _record(mem, 'battle_card', **_battle_labels(cur), card=card,
+            _record(mem, 'battle_card', **_card_actor_labels(cur), card=card,
                     observed_metric={'enemy_hp': cur.get('enemy_hp'), 'egg_battle': True},
                     reason=('実携行のキャトルミューをボスへ使用し90ダメージを狙う'
                             if card == 'キャトルミュー' and cur.get('enemy') in chart.BOSSES.values() else
@@ -3334,7 +3334,7 @@ def _confirm_copy_before_distinct_retry(mem, cur, flow, card, *, select_count, c
     observed = {'evidence': 'card_count_drop_before_retry',
                 'count_at_select': select_count, 'count': count,
                 'readings': readings}
-    _record(mem, 'battle_card_effect_confirmed', **_battle_labels(cur), card=card,
+    _record(mem, 'battle_card_effect_confirmed', **_card_actor_labels(cur), card=card,
             observed_metric=observed, expected='再開した一覧で同名札の枚数が減っていること',
             reason='同名札の枚数減少が安定したため、再選択前の現物を消費済みとして確定する')
     _note_card_flow_event(mem, cur, 'effect_confirmed', card=card,
@@ -3543,7 +3543,7 @@ def card_list_step(screen: Screen, mem):
         _watch_card_melee(mem, cur, gate)
         _watch_egg_drop(cur, flow['card'], cur.get('enemy_hp'),
                         _egg_drop_evidence(cur, flow['card']))
-        _record(mem, 'battle_card_selected', **_battle_labels(cur), card=flow['card'],
+        _record(mem, 'battle_card_selected', **_card_actor_labels(cur), card=flow['card'],
                 expected_metric='実使用告知', observed_metric={'listed_cards': names,
                                                            'card_damage_gate': gate},
                 resulting_event='selection_planned_not_yet_confirmed', reason='切り札選択入力を予定。消費は未確定')

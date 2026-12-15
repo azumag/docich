@@ -105,6 +105,8 @@ _DIAG_NAME = re.compile(r'(\d{13})-([a-z_]{1,24})-([a-z_+]{1,16})\.png')
 BOSS_ENTRY_EGG_USE_DECISIONS = frozenset({
     'egg_choice_select', 'monster_menu_choice', 'monster_menu_wait',
     'summon_dialogue_paced'})
+BOSS_ENTRY_CARD_USE_DECISIONS = frozenset({
+    'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'})
 # The boss is down or the chapter moved on: an egg left unused is not a defect.
 BOSS_ENTRY_EGG_CLEARED_DECISIONS = frozenset({
     'victory_menu_advance', 'chapter_end_save_accept', 'password_entry_seen',
@@ -2151,11 +2153,19 @@ def _boss_entry_event(entry, now):
 def _boss_entry_decision_matches(entry, record):
     """A resource-use decision may close a boss-entry window only when its
     explicit actor/step evidence does not belong to a different battle."""
-    step = record.get('chart_step')
-    if isinstance(step, str) and step and entry.get('step') and step != entry.get('step'):
-        return False
     general = record.get('general')
     if isinstance(general, str) and general and entry.get('general') and general != entry.get('general'):
+        return False
+    step = record.get('chart_step')
+    if (record.get('decision') in BOSS_ENTRY_CARD_USE_DECISIONS
+            and isinstance(general, str) and general and general == entry.get('general')):
+        # A chained sortie can keep the launch/re-arm step on its card flow.
+        # The measured battle actor is stronger than that stale step. Terminal
+        # battle results keep the stricter step check: a mismatched terminal
+        # must not close the boss window merely because the same general fought
+        # another chained battle (the blind-A regression tests pin that).
+        return True
+    if isinstance(step, str) and step and entry.get('step') and step != entry.get('step'):
         return False
     return True
 
@@ -2195,6 +2205,25 @@ def _boss_entry_use_targets(entries, record):
     matches = [entry for entry in entries if _boss_entry_decision_matches(entry, record)]
     if not matches:
         return []
+    if (record.get('decision') in BOSS_ENTRY_CARD_USE_DECISIONS
+            and isinstance(record.get('general'), str) and record.get('general')):
+        # Actor evidence alone does not say which of two sequential attempts by
+        # the same general a card belonged to. Prefer an exact sortie step when
+        # it is present; otherwise fall back to the newest plausible attempt by
+        # that actor because the card flow's step can be a stale chain snapshot.
+        step = record.get('chart_step')
+        if isinstance(step, str) and step:
+            exact = [entry for entry in matches if entry.get('step') == step]
+            if exact:
+                return exact
+        at = record.get('at') if type(record.get('at')) in (int, float) else None
+        if at is None:
+            return matches[-1:]
+        plausible = [entry for entry in matches if float(entry.get('at') or 0) <= float(at)]
+        if not plausible:
+            return []
+        latest = max(float(entry.get('at') or 0) for entry in plausible)
+        return [entry for entry in plausible if float(entry.get('at') or 0) == latest]
     if record.get('chart_step') or record.get('general'):
         return matches
     at = record.get('at') if type(record.get('at')) in (int, float) else None
@@ -2366,7 +2395,7 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                     used.append('egg')
                 if all(name in used for name in (entry.get('resources') or [])):
                     remove_entry(entry)
-        elif decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}:
+        elif decision in BOSS_ENTRY_CARD_USE_DECISIONS:
             for entry in _boss_entry_use_targets(active, record):
                 used = entry.setdefault('used_resources', [])
                 if 'card' in (entry.get('resources') or []) and 'card' not in used:
