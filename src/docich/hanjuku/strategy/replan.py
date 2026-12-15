@@ -2202,7 +2202,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 due = mem.get('roster_read_due') or {}
                 now = int(mem.get('tick') or 0)
                 for c in sorted(due):
-                    if c not in owned or c in prefer_not:
+                    if c not in owned or c in prefer_not or routes.roster_fresh(mem, c):
                         continue
                     waiting = any((p.get('source') == c and (p.get('blind') or p.get('kept')))
                                   for p in probes.values())
@@ -2308,6 +2308,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             stale = sorted(
                 (c for c in owned
                  if c not in prefer_not
+                 and not routes.roster_fresh(mem, c)
                  and _known_residents(mem, garrison, c) is not None
                  and type(read_at.get(c)) is int
                  and now - int(read_at[c]) >= STALE_ROSTER_PROBE_INTERVAL
@@ -3344,6 +3345,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if isinstance(order.get('source'), str)
             }
             for candidate_source in owned:
+                if routes.roster_fresh(mem, candidate_source):
+                    continue        # the same complete roster is still fresh; a reopen adds no evidence
                 if routes.source_unlisted(mem, candidate_source):
                     continue        # the row is not in the castle list, so its roster cannot open
                 if roster_probe_blocked(mem, candidate_source):
@@ -3474,7 +3477,8 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
     eligible = []
     for castle in owned:
         if (castle in busy_sources or routes.source_unlisted(mem, castle)
-                or roster_probe_blocked(mem, castle)):
+                or roster_probe_blocked(mem, castle)
+                or routes.roster_fresh(mem, castle)):
             continue
         last_tick = garrison_tick.get(castle)
         if type(last_tick) is int and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL:

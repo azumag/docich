@@ -4575,6 +4575,7 @@ def _garrison_move(mem, general, source=None, target=None):
     """A general left ``source`` and/or now holds ``target`` (known lists only)."""
     from ..os_layer.roster import dirty_status
     dirty_status(mem, [general] if general else None, fields=('hp', 'location'))
+    routes.invalidate_roster_freshness(mem, source, target)
     garrison = _world(mem).setdefault('garrison', {})
     # Movement-derived roster changes are not new observations.
     observed = _world(mem).setdefault('garrison_observed_at', {})

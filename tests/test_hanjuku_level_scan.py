@@ -25,11 +25,11 @@ def _main_on(label, month=7):
     return c.frame()
 
 
-def _country_page1(month=7, soldiers=None, generals=10):
+def _country_page1(month=7, soldiers=None, generals=10, income=300):
     c = Canvas()
     c.text(56, 7, f'1わ1ねん{month}のつき250G')
     c.text(24, 39, 'わがくにの じょうたい')
-    c.text(24, 71, 'しゅうにゅう 300G')
+    c.text(24, 71, f'しゅうにゅう {income}G')
     c.text(24, 87, 'そうちんぎん 150G')
     c.text(24, 103, f'しょうぐんにんすう {generals}にん')
     if soldiers is not None:
@@ -299,6 +299,50 @@ def test_the_visit_reopens_status_when_the_level_read_left_the_count_unread():
     # Count now current: the visit leaves normally, no third open.
     assert house.step(parse(main), mem, main) == [p.pad('b')]
     assert _state_flow(mem)['house']['phase'] == 'leave_roster'
+
+
+def _measured_level_baseline(mem):
+    _state_flow(mem)['house'] = _level_state()
+    page1 = _country_page1()
+    assert house.step(parse(page1), mem, page1) == [p.pad('a')]
+    page2 = _country_page2(level=14, value=2800, needed=3400)
+    assert house.step(parse(page2), mem, page2) == [p.pad('b')]
+    assert mem['hanjuku_level_seen']['baseline']['income'] == 300
+
+
+def test_an_unchanged_month_reuses_the_level_scan_after_page_one():
+    mem = _month_memory()
+    _measured_level_baseline(mem)
+    mem['month'] = '1-8'
+    mem['tick'] += 100
+    mem['country_income'] = {'scope': [1, '1-7'], 'tick': 500, 'income': 300}
+    _state_flow(mem)['house'] = _level_state()
+    page1 = _country_page1(month=8)
+
+    assert house.step(parse(page1), mem, page1) == [p.pad('b')]
+    assert mem['hanjuku_level_seen']['scope'] == [1, '1-8']
+    assert mem['hanjuku_level_seen']['reused'] is True
+    assert mem['hanjuku_level'] == 14       # unchanged input reuses the measured level
+    assert _state_flow(mem)['house']['phase'] == 'leave_status'
+    assert any(r['decision'] == 'house_hanjuku_level_scan_reused' for r in mem['_records'])
+
+
+def test_income_castle_or_construction_change_reopens_level_page_two():
+    cases = (
+        (lambda mem: None, 301),                                      # 収入変化
+        (lambda mem: mem.update(captured=['アルマムーン', 'キカンドン']), 300),  # 城の増減
+        (lambda mem: mem.setdefault('world', {}).setdefault('chikujou_verified', []).append('アルマムーン'), 300))
+    for mutate, income in cases:
+        mem = _month_memory()
+        _measured_level_baseline(mem)
+        mem['month'] = '1-8'
+        mem['tick'] += 100
+        mutate(mem)
+        _state_flow(mem)['house'] = _level_state()
+        page1 = _country_page1(month=8, income=income)
+
+        assert house.step(parse(page1), mem, page1) == [p.pad('a')]
+        assert not mem['hanjuku_level_seen'].get('reused')
 
 
 def test_the_count_reopen_is_bounded_when_page_one_keeps_missing():

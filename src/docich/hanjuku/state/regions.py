@@ -107,6 +107,7 @@ KEY_OWNERSHIP = {
     'garrison':        {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'garrison_observed_at': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'garrison_tick':    {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},
+    'garrison_fresh':   {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 完全名簿の測定スナップショット（重複読み抑止）
     'garrison_partial_tick': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},
     'general_location_unknown': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'sorties':         {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
@@ -191,6 +192,7 @@ KEY_OWNERSHIP = {
     'castle_ownership': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城所有観測
     'castle_verified': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城確認済み観測
     'chikujou_unseen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 築城一覧未出現候補の再観測台帳
+    'chikujou_verified': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 支払い・結果を確認した増築城
     'chapter': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 現在章番号(観測事実・章跨ぎで保持)
     'country_general_count': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 国ステータス観測値・ラン同一性リセットで管理
     'country_income': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 「keep until next read」コメント明示の最終観測

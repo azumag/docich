@@ -4,6 +4,7 @@ from copy import deepcopy
 import pytest
 
 from docich.hanjuku.flows import map as M
+from docich.hanjuku.os_layer import navigation as nav
 from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku.os_layer.screen import parse
 from docich.hanjuku.state.regions import flow
@@ -104,13 +105,40 @@ def test_a_view_that_cannot_close_with_y_requires_a_new_survey_after_escape():
 
 
 @pytest.mark.parametrize('mode', ['map', 'target'])
-def test_a_jump_is_not_a_completed_periodic_survey(monkeypatch, mode):
+def test_a_jump_without_a_flag_read_is_not_a_completed_periodic_survey(monkeypatch, mode):
     mem = memory(0)
     mem['y_jump'] = {'mode': mode, 'step': 'test'}
     monkeypatch.setattr(M, '_y_jump_step', lambda _mem, _image: [pad('right')])
     image = frame()
     assert M.world_map_step(parse(image), mem, image) == [pad('right')]
     assert mem['world_map_tick'] == 0
+
+
+def test_a_jump_that_reads_all_flags_refreshes_the_periodic_survey(monkeypatch):
+    mem = memory(0)
+    mem['y_jump'] = {'mode': 'target', 'step': 'test', 'goal': 'キカンドン',
+                     'moves': 0, 'wait': 0}
+    monkeypatch.setattr(nav, 'world_cursor', lambda *_: (20.0, 20.0))
+    monkeypatch.setattr(nav, 'world_flags', lambda *_: {
+        name: 'own' for name in chart.castles(1) if not chart.is_boss_castle(name)})
+
+    nav._y_jump_step(mem, FRAME)
+
+    assert mem['world_map_tick'] == 500
+    assert M._world_map_wanted(mem) is False
+
+
+def test_a_jump_with_a_partial_or_pending_flag_read_does_not_refresh_the_survey(monkeypatch):
+    mem = memory(0)
+    mem['y_jump'] = {'mode': 'target', 'step': 'test', 'goal': 'キカンドン',
+                     'moves': 0, 'wait': 0}
+    monkeypatch.setattr(nav, 'world_cursor', lambda *_: (20.0, 20.0))
+    monkeypatch.setattr(nav, 'world_flags', lambda *_: {'アルマムーン': 'own'})
+
+    nav._y_jump_step(mem, FRAME)
+
+    assert mem['world_map_tick'] == 0
+    assert M._world_map_wanted(mem) is True
 
 
 def test_a_recall_dispatch_is_not_a_periodic_survey(monkeypatch):

@@ -57,6 +57,25 @@ CARD_SCROLL_HOLD_MAX = 8        # rows one burst scroll may cross (#4884)
 RARE_REWIND_STEPS = 4           # rows one rewind observation may return
 
 
+def _roster_probe_already_fresh(mem, order):
+    """A read-only probe minted before another exact roster observation."""
+    if order.get('roster_probe') is not True:
+        return False
+    from ..strategy import routes
+    return routes.roster_fresh(mem, _source(order, mem))
+
+
+def _finish_fresh_roster_probe(mem, order, actions):
+    source = _source(order, mem)
+    from ..strategy import routes
+    routes.roster_read_due(mem).pop(source, None)
+    _record(mem, 'roster_probe_skipped_fresh', **_deploy_context(order, mem), castle=source,
+            observed_metric={'tick': int(mem.get('tick') or 0)},
+            reason='同一月の完全な名簿実測があり状態変更がないため、重複した確認読みを省略する')
+    _finish_order(mem, 'done', reason='名簿が新鮮なため読取専用の出撃確認を省略する')
+    return actions
+
+
 def _cancel_broken_hero_sortie(mem, order):
     step = order['step']
     counts = mem.setdefault('hero_broken_sortie_cancel', {})
@@ -2643,6 +2662,7 @@ def _observe_garrison(screen, mem, order, *, complete=True):
                 observed_metric=present[:8], reason='出撃元の将軍一覧から駐留将軍を記録')
     from ..strategy import routes
     routes.observed_roster(mem, castle, present)
+    routes.note_roster_fresh(mem, castle, present)
     scan = mem.get('general_list_scan') or {}
     active_scan = scan.get('castle') == castle and scan.get('step') == order['step']
     completed = (active_scan and scan.get('end') in ('wrapped', 'stalled'))
@@ -3417,6 +3437,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         return _hold_guarded_sortie(mem, order, 'sortie_held_target_reserved',
             '同じ奪還先へ向かう部隊が既にいるため重複出撃を取り消す',
             {'target': order['target']})
+    if kind in {'castle_menu', 'general_list'} and _roster_probe_already_fresh(mem, order):
+        return _finish_fresh_roster_probe(mem, order,
+            [pad('b')] if kind == 'castle_menu' else [pad('b'), pad('b')])
     if kind != 'general_list' and _source_spare_missing(order, mem, allow_probe=kind == 'castle_menu'):
         _record_source_defender_cancel(mem, order,
             present=(_world(mem).get('garrison') or {}).get(_source(order, mem)))

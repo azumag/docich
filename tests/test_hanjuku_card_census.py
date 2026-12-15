@@ -181,6 +181,57 @@ def test_an_abandoned_census_list_is_still_closed_with_b():
     assert census_flow.field_card_list_step(screen, mem, None) == [pad('b')]
 
 
+# ------------------------------------------------------ differential booking
+def full_stock():
+    return {card: 1 for card in CARD_IDS}
+
+
+def test_a_complete_exact_ledger_does_not_book_a_new_census():
+    mem = {'chapter': 9, 'month': '9-2', 'tick': 100, 'card_stock': full_stock()}
+
+    assert booking.ledger_satisfied(mem) is True
+    assert booking.demand(mem, 'unknown_priority_stock') is None
+    assert booking.due(mem) is None
+
+
+def test_missing_or_unverified_stock_still_books_a_census():
+    missing = {'chapter': 9, 'month': '9-2', 'tick': 100, 'card_stock': full_stock()}
+    missing['card_stock'].pop(next(iter(CARD_IDS)))
+    assert booking.ledger_satisfied(missing) is False
+    assert booking.demand(missing, 'unknown_priority_stock') is not None
+
+    inferred = {'chapter': 9, 'month': '9-2', 'tick': 100,
+                'card_stock': full_stock(), 'card_stock_inferred_full': {'ノリウツール': True}}
+    assert booking.ledger_satisfied(inferred) is False
+    assert booking.demand(inferred, 'unknown_priority_stock') is not None
+
+    unseen = {'chapter': 9, 'month': '9-2', 'tick': 100,
+              'card_stock': full_stock(), 'card_bought_unseen': {'ノリウツール': 1}}
+    assert booking.ledger_satisfied(unseen) is False
+    assert booking.demand(unseen, 'unknown_priority_stock') is not None
+
+
+def test_a_filled_unknown_stock_withdraws_its_stale_full_read_reservation():
+    mem = {'chapter': 9, 'month': '9-2', 'tick': 100,
+           'shop': {'key': '9-2', 'closed': True},
+           'card_stock': full_stock(), '_records': []}
+    booking.book(mem, 'unknown_priority_stock', month='9-2')
+
+    assert census_flow.start_step(map_screen(), mem) is None
+    assert booking.due(mem) is None
+    assert any(r['decision'] == 'card_census_skipped' for r in mem['_records'])
+
+
+def test_an_inconsistency_reservation_is_not_withdrawn_by_complete_keys():
+    mem = {'chapter': 9, 'month': '9-2', 'tick': 100,
+           'shop': {'key': '9-2', 'closed': True},
+           'card_stock': full_stock()}
+    booking.book(mem, 'ledger_drift', month='9-2')
+
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+    assert booking.due(mem) is not None
+
+
 # ---------------------------------------------------------------- flow
 def test_three_pages_fill_the_ledger_and_log_full_drift():
     mem = started(card_stock={'イッテツーン': 50})
