@@ -120,21 +120,47 @@ jobs:
           set -euo pipefail
           bash -n control/ops/vm_actions/storage_reclaim_staged.sh
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          { printf 'APPLY=1\n'; cat control/ops/vm_actions/storage_reclaim_staged.sh; } |
+          evidence_run="${{ github.run_id }}-${{ github.run_attempt }}"
+          { printf 'APPLY=1\nSTORAGE_RECLAIM_RECORD=1\nSTORAGE_RECLAIM_RUN=%s\n' "$evidence_run"; cat control/ops/vm_actions/storage_reclaim_staged.sh; } |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" | tee "$RUNNER_TEMP/staged.out"
-          python3 - "$RUNNER_TEMP/staged.out" >> "$GITHUB_STEP_SUMMARY" <<'PY2'
+          diag="$RUNNER_TEMP/staged-diagnostics.out"
+          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $SHA" > "$diag" 2>/dev/null || true
+          python3 - "$RUNNER_TEMP/staged.out" "$diag" "$evidence_run" >> "$GITHUB_STEP_SUMMARY" <<'PY2'
           import json, pathlib, re, sys
           stage_re = re.compile(r"stage=(?:journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts) result=(?:ok|failed) reason=(?:none|sudo_denied|command_failed|not_present|skipped)\Z")
+          stage_order = ("journal_vacuum", "apt_clean", "snap_disabled", "snapd_cache", "docker_prune", "logrotate_install", "logrotate_run", "sys_tmp_test_artifacts")
+          lines = []
+
+          def add(line):
+              if len(lines) < 32 and stage_re.fullmatch(line) and line not in lines:
+                  lines.append(line)
+
           try:
               payload = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           except (OSError, TypeError, ValueError):
-              raise SystemExit(0)
-          lines = payload.get("output_enums") or []
-          if not isinstance(lines, list):
-              raise SystemExit(0)
+              payload = {}
+          raw_lines = payload.get("output_enums") or []
+          if isinstance(raw_lines, list):
+              for line in raw_lines[:32]:
+                  if isinstance(line, str):
+                      add(line)
+
+          try:
+              diagnostics = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
+          except (OSError, TypeError, ValueError):
+              diagnostics = {}
+          report = ((diagnostics.get("diagnostics") or {}).get("storage_reclaim_staged") or {})
+          age = report.get("age_sec")
+          if report.get("status") == "ok" and report.get("run") == sys.argv[3] and type(age) is int and 0 <= age <= 960:
+              stage_map = report.get("stages")
+              if isinstance(stage_map, dict):
+                  for stage in stage_order:
+                      row = stage_map.get(stage)
+                      if isinstance(row, dict):
+                          add(f"stage={stage} result={row.get('result')} reason={row.get('reason')}")
           for line in lines[:32]:
-              if isinstance(line, str) and stage_re.fullmatch(line):
-                  print(line)
+              print(line)
+          print(f"staged_evidence_lines={len(lines[:32])}")
           PY2
 
       - name: Record filesystem state after reclaim

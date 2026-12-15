@@ -1741,3 +1741,21 @@ helper の dry-run JSON に含まれる plan（session path を含む）は転�
 - `entries_planned` / `entries_confirmed` / `entries_selected` / `bytes_planned` /
   `bytes_removed` / `truncated` / `state_written` / `auto_apply` / `cutoff_seconds`。
 - status file の書き込みは best-effort で、失敗しても retention unit の成否は変わりません。
+
+### staged storage maintenance の evidence 投影（#6851）
+
+`storage_reclaim_staged` は、reviewed staged helper が各 stage 完了時に更新する
+`/tmp/docich-storage-reclaim-staged.json`（mode 0600）を固定 field だけで投影します。
+この経路は root-owned installed gateway の更新を待たずに使えます。`output_enums` は
+installed gateway が更新済みの環境での補助入力で、raw stdout/stderr は従来どおり公開しません。
+
+- `status`（`ok` / `missing` / `unreadable` / `invalid`）、`present` / `readable`、
+  `apply`、`completed_at`、`age_sec`、`stale`（24時間）、公開 workflow run を示す固定数値形式の `run`。
+- `stages` は固定 stage 名だけを key に持ち、各値は `result`（`ok` / `failed`）と
+  `reason`（`none` / `sudo_denied` / `command_failed` / `not_present` / `skipped`）だけです。
+  未知 stage・未知 enum・schema 不正・symlink・oversize は fail-closed で `invalid` または
+  `unreadable` にし、内容を転記しません。
+- evidence は stage ごとに atomic に更新されるため、timeout で helper が落ちても直前まで完了した
+  stage は欠けたまま観測できます（未完 stage は key がありません）。
+- reclaim workflow は自分の run id/attempt と一致し、960 秒以内の evidence だけを固定 grammar で
+  再検証し、最大32行を step summary へ写します。path、削除対象名、削減 bytes、コマンド出力は projection に含めません。

@@ -56,7 +56,17 @@ canonical_sys_tmp="$(readlink -f "$sys_tmp" 2>/dev/null || true)"
 [[ -n "$canonical_sys_tmp" ]] && sys_tmp="$canonical_sys_tmp"
 
 say() { printf '%s\n' "$*"; }
-stage_line() { printf 'stage=%s result=%s reason=%s\n' "$1" "$2" "$3"; }
+stage_records=""
+record_evidence() {
+  [[ "${STORAGE_RECLAIM_RECORD:-0}" == "1" ]] || return 0
+  local writer="${STORAGE_RECLAIM_EVIDENCE_WRITER:-ops/vm_actions/record_storage_stage_evidence.py}"
+  printf '%s' "$stage_records" | python3 "$writer" "$apply" "${STORAGE_RECLAIM_STAGE_STATE:-}" "${STORAGE_RECLAIM_RUN:-}" >/dev/null 2>&1 || true
+}
+stage_line() {
+  printf 'stage=%s result=%s reason=%s\n' "$1" "$2" "$3"
+  printf -v stage_records '%s%s %s %s\n' "$stage_records" "$1" "$2" "$3"
+  record_evidence
+}
 
 mtime_of() {
   local m
@@ -133,7 +143,8 @@ sys_tmp_candidate_idle() {
 }
 
 should_run() {
-  [[ "$stage_filter" == "all" || "$stage_filter" == "$1" ]]
+  [[ "$stage_filter" == "all" || "$stage_filter" == "$1" ]] || return 1
+  record_evidence
 }
 
 if should_run journal_vacuum; then

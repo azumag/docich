@@ -20,6 +20,16 @@ class StagedWorkflowTests(unittest.TestCase):
         self.assertIn('GITHUB_STEP_SUMMARY', text)
         self.assertIn('reason=(?:none|sudo_denied|command_failed|not_present|skipped)', text)
 
+    def test_diagnostics_readback_does_not_require_installed_gateway_update(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertIn('STORAGE_RECLAIM_RECORD=1', text)
+        self.assertIn('STORAGE_RECLAIM_RUN=%s', text)
+        self.assertIn('report.get("run") == sys.argv[3]', text)
+        self.assertIn('diagnostics docich production', text)
+        self.assertIn('storage_reclaim_staged', text)
+        self.assertIn('0 <= age <= 960', text)
+        self.assertIn('staged_evidence_lines=', text)
+
 
 VM_OPERATIONS = ROOT / ".github" / "workflows" / "vm-operations.yml"
 
@@ -32,6 +42,10 @@ class StagedVmOperationsReclaimTests(unittest.TestCase):
         self.assertLess(staged, legacy)
         self.assertIn("control/ops/vm_actions/storage_reclaim_staged.sh", text)
         self.assertIn("control/ops/vm_actions/storage_reclaim.sh", text)
+        self.assertIn("STORAGE_RECLAIM_RECORD=1", text)
+        self.assertIn("STORAGE_RECLAIM_RUN=%s", text)
+        self.assertIn("diagnostics docich production", text)
+        self.assertIn("storage_reclaim_staged", text)
 
     def test_legacy_outcome_is_recorded_not_hidden(self):
         text = VM_OPERATIONS.read_text(encoding="utf-8")

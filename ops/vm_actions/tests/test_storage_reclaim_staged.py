@@ -1,4 +1,4 @@
-import os, re, subprocess, sys, tempfile, time, unittest
+import json, os, re, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / 'ops' / 'vm_actions' / 'storage_reclaim_staged.sh'
@@ -242,8 +242,29 @@ class StagedTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('refusing non-default sys-tmp root', r.stderr)
 
+    def test_record_writes_bounded_evidence(self):
+        state = Path(self.tempdir.name) / 'stage-evidence.json'
+        writer = ROOT / 'ops' / 'vm_actions' / 'record_storage_stage_evidence.py'
+        env = {
+            'STORAGE_RECLAIM_RECORD': '1',
+            'STORAGE_RECLAIM_STAGE_STATE': str(state),
+            'STORAGE_RECLAIM_EVIDENCE_WRITER': str(writer),
+            'STORAGE_RECLAIM_RUN': '123456789-1',
+        }
+        r = self.run_helper(stage='journal_vacuum', env_override=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        data = json.loads(state.read_text(encoding='utf-8'))
+        self.assertEqual(data['schema'], 1)
+        self.assertEqual(data['operation'], 'storage_reclaim_staged')
+        self.assertFalse(data['apply'])
+        self.assertEqual(data['run'], '123456789-1')
+        self.assertEqual(set(data['stages']), {'journal_vacuum'})
+        self.assertIn(data['stages']['journal_vacuum']['result'], {'ok', 'failed'})
+        self.assertIn(data['stages']['journal_vacuum']['reason'], {'none', 'sudo_denied', 'command_failed', 'not_present', 'skipped'})
+        self.assertEqual(state.stat().st_mode & 0o777, 0o600)
+
     def test_payload_size(self):
-        preamble = b"APPLY=0\n"
+        preamble = b"APPLY=0\nSTORAGE_RECLAIM_RECORD=1\nSTORAGE_RECLAIM_RUN=12345678901234567890-12\n"
         payload = preamble + HELPER.read_bytes()
         self.assertLessEqual(len(payload), 16384)
         self.assertLessEqual(len(payload), 16000)

@@ -180,7 +180,7 @@ Phase 1 後に承認済み read-only SSH（補助経路）で root fs 37GB を `
 
 `stage=journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts result=ok|failed reason=none|sudo_denied|command_failed|not_present|skipped`
 
-production exec の raw stdout/stderr は従来どおり VM private log に留めます。gateway は private log の末尾64KiBから上記固定 grammar に完全一致する行だけを最大32行 `output_enums` として返し、workflow 側でも同じ grammar と最大32行で再検証してから step summary へ書きます。固定 enum に合わない行、path、コマンド文字列、削減量、秘密情報は Actions へ返しません。
+production exec の raw stdout/stderr は従来どおり VM private log に留めます。staged helper は各 stage 完了時に fixed enum だけの bounded evidence（`/tmp/docich-storage-reclaim-staged.json`、mode 0600）を書き、直後の read-only `diagnostics` が `storage_reclaim_staged` として返します。workflow は現在の GitHub run id/attempt と一致し、960 秒以内の evidence だけを受け付け、stage/result/reason の固定 grammar と最大32行を再検証してから step summary へ書きます。root-owned installed gateway が更新済みの環境では private log 末尾64KiBから抽出した bounded `output_enums` も併用しますが、通常 deploy では installed copy が切り替わらないため diagnostics evidence が active path です。固定 enum に合わない行、path、コマンド文字列、削減量、秘密情報は Actions へ返しません。summary の `staged_evidence_lines=0` は evidence 未到達または鮮度不足を意味し、stage 成功とは解釈しません。
 
 `sys_tmp_test_artifacts` は `/tmp` 直下のテスト生成物 prefix（`vmops-gw-*` / `vmops-config-*` / `playwright_chromiumdev_profile-*`）だけを対象にします。所有者が実行ユーザーである実ディレクトリ、root と全 entry が1日停止、実行中プロセスの argv・cwd・fd 参照ゼロをすべて満たす場合だけ APPLY で削除し、判断できないものは保持します。参照は候補ごとに判定し、参照のない候補だけを削除直前に再検査します。`pytest-of-*` は共有親であり新しい session が途中で作られうるため、この stage では削除せず pytest 自身の保持処理へ任せます。対象外の分析 JSON・証拠・`devin-overflows-*`・venv はこの stage では削除しません。
 
