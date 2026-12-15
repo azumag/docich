@@ -13,7 +13,12 @@ import time
 
 from .comment_queue import comment_queue_dir
 from .game_switch import atomic_write_json
-from .jiji_news_briefing import validate_briefing_payload
+from .jiji_news_briefing import (
+    _speech_text_abnormal,
+    _speech_text_machine_like,
+    sanitize_speech_text,
+    validate_briefing_payload,
+)
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
 TITLE = "時事ニュースコーナー"
@@ -46,6 +51,11 @@ def voice_items_in_flight(g) -> int:
 
 def speech(g, text, *, audio_enabled=True, speaker=None, request_id=None) -> str:
     if not audio_enabled or not isinstance(text, str) or not text.strip():
+        return "skipped"
+    if _speech_text_machine_like(text):
+        return "skipped"
+    text = sanitize_speech_text(text)
+    if not text or _speech_text_abnormal(text):
         return "skipped"
     scope = "jiji-news" if not request_id else f"jiji-news:{request_id}"
     try:

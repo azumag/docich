@@ -219,3 +219,92 @@ def test_material_hook_is_not_called_without_real_ai_gate(tmp_path):
 
     assert calls == []
     assert payload["generation_source"] == "fallback"
+
+
+def _generate_with_output(tmp_path, output):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir(exist_ok=True)
+    _write_archive(root, [_record(1), _record(2)])
+    return briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture", llm_runner=lambda *_args: output,
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+    )
+
+
+def test_llm_output_with_prose_logs_or_errors_is_not_adopted(tmp_path):
+    valid_output = json.dumps({"slides": briefing.build_fallback_slides([_record(1)])}, ensure_ascii=False)
+    contaminated = [
+        "了解しました。以下がJSONです。\n```json\n" + valid_output + "\n```",
+        "Thinking: inspect the archive first\n" + valid_output,
+        valid_output + "\nTraceback (most recent call last): boom",
+        "```json\n" + valid_output + "\n```\nadditional notes",
+        "```json\n{broken:",
+    ]
+    for output in contaminated:
+        payload = _generate_with_output(tmp_path, output)
+        assert payload["generation_source"] == "fallback"
+        assert all("了解しました" not in slide["speech_text"] for slide in payload["slides"])
+        assert all("Thinking" not in slide["speech_text"] for slide in payload["slides"])
+        assert all("Traceback" not in slide["speech_text"] for slide in payload["slides"])
+
+
+def test_exact_fenced_llm_json_is_still_accepted(tmp_path):
+    valid_output = "```json\n" + json.dumps(
+        {"slides": briefing.build_fallback_slides([_record(1)])}, ensure_ascii=False,
+    ) + "\n```"
+
+    payload = _generate_with_output(tmp_path, valid_output)
+
+    assert payload["generation_source"] == "ai"
+
+
+def test_sanitize_speech_text_removes_urls_markdown_references_and_labels():
+    dirty = "RADIO: **太字** [表示名](https://example.com/a) https://example.com/b [1] 政府が重要政策を発表しました。"
+
+    clean = briefing.sanitize_speech_text(dirty)
+
+    assert clean == "太字 表示名 政府が重要政策を発表しました。"
+
+
+def test_validate_slides_discards_json_or_meta_speech_for_safe_slide_fallback():
+    slides = json.loads(json.dumps(briefing.build_fallback_slides([_record(1)]), ensure_ascii=False))
+    slides[0]["speech_text"] = '{"key": "val"}'
+    slides[1]["speech_text"] = "了解しました。以下がJSONです。"
+
+    validated = briefing.validate_slides(slides)
+
+    assert "key" not in validated[0]["speech_text"]
+    assert "val" not in validated[0]["speech_text"]
+    assert "了解しました" not in validated[1]["speech_text"]
+    assert validated[0]["speech_text"].startswith("時事ニュースまとめ")
+    assert "事実の整理" in validated[1]["speech_text"]
+
+
+def test_validate_slides_sanitizes_markup_and_urls_before_speech():
+    slides = json.loads(json.dumps(briefing.build_fallback_slides([_record(1)]), ensure_ascii=False))
+    slides[0]["speech_text"] = (
+        "RADIO: **速報** [詳細](https://example.com/detail) https://example.com/source [1] "
+        "政府が重要政策を発表しました。"
+    )
+
+    validated = briefing.validate_slides(slides)
+    speech = validated[0]["speech_text"]
+
+    assert "http" not in speech
+    assert "**" not in speech
+    assert "[1]" not in speech
+    assert "RADIO:" not in speech
+    assert "政府が重要政策" in speech or "時事ニュースまとめ" in speech
+
+
+def test_archive_excerpt_urls_and_markup_do_not_reach_fallback_speech():
+    record = _record(1)
+    record["grounding_excerpt"] = "第一報 https://example.com/raw **強調** [1]。制度背景。今後の発表が焦点。"
+
+    slides = briefing.build_fallback_slides([record])
+
+    assert all("http" not in slide["speech_text"] for slide in slides)
+    assert all("**" not in slide["speech_text"] for slide in slides)
+    assert all("[1]" not in slide["speech_text"] for slide in slides)
