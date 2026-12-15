@@ -76,6 +76,9 @@ def test_continue_list_recognizes_folded_row_and_selects_canonical_name(monkeypa
         'confirm_sent': True, 'upgraded': True, 'chosen': 'ハヤク',
         'quoted_cost': 5, 'confirm_gold': 150, 'rows_tried': [],
         'presses': 0,
+        'build_scroll': {'schema': 3, 'direction': 'down', 'mode': 'scan',
+                         'presses': 7, 'since_new_row': 2,
+                         'seen_keys': ['イソ'], 'seen': ['イソ']},
     }
     _flow(mem)['month_sub'] = sub
     mem['shop']['chikujou'] = 'check'
@@ -84,7 +87,11 @@ def test_continue_list_recognizes_folded_row_and_selects_canonical_name(monkeypa
     screen = native_list(('イソ', 'オオキク', 'カラ', 'イデ!'), 'イデ!', gold=145)
 
     assert policy._chikujou_continue_list(screen, mem, sub) == [policy.pad('a')]
-    assert _flow(mem)['month_sub']['chosen'] == 'イデ！'
+    continued = _flow(mem)['month_sub']
+    assert continued['chosen'] == 'イデ！'
+    assert continued['build_scroll'] == sub['build_scroll']
+    assert continued['build_scroll'] is not sub['build_scroll']
+    assert continued['build_scroll']['seen_keys'] is not sub['build_scroll']['seen_keys']
 
 
 def test_refusal_updates_canonical_garrison_for_half_width_screen_name():

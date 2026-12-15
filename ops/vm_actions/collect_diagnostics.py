@@ -9130,6 +9130,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2008-ch12-boss-wram-cell",
             "hanjuku-chart-v2009-boss-probe-unfix",
             "hanjuku-chart-v2010-ch12-relay-via-home",
+            "hanjuku-chart-v2011-chikujou-scan-carry",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
