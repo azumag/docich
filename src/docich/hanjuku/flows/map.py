@@ -23,7 +23,7 @@ from ..state.recall_phases import RecallStage
 from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall,
                      is_awaiting_dispatch,
                     RELAY_MENU_WAIT, _relay_target, _y_route_step,
-                    relay_from_picker,
+                    rebind_recall_goal_from_view, relay_from_picker,
                             camp_recall_step)
 from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to,
                                  move_actions, pad, roster_list_batch)
@@ -453,20 +453,25 @@ def _goal_after_failures(mem, flags, recall, goal):
     # Reuse the same reachable-side decision as the initial recall goal.
     # Flag readings can omit owned castles; the strategy helper includes
     # capture history and preserves the shared gateway hub.
-    from ..strategy.orders import _recall_owned
+    from ..strategy.orders import _recall_owned, _recall_position
     # Use every captured castle, not only this frame's flag readings: g1190
     # 2026-11-17 22:0x flagged just アルマムーン while マランマ/ゴンダル/チリベット
     # were owned, so the replacement list was empty and the same silent
     # failure repeated five times.
+    position = _recall_position(recall)
     owned = _recall_owned(
         mem, chapter,
         sorted(c for c in _owned(mem) if c in cells),
-        origin=recall.get('origin') if isinstance(recall, dict) else None)
+        origin=position)
     fresh = [c for c in owned if c not in pair]
     if not fresh:
         return goal
+    # The replacement is the untried castle nearest the camp itself when its
+    # cell is measured (owner 2026-12-15: 野営から最寄りの自城); without a
+    # position the failed castle stands in for it, as before.
+    anchor = position if position is not None else cells[goal]
     return min(fresh, key=lambda c: (
-        (cells[c][0] - cells[goal][0]) ** 2 + (cells[c][1] - cells[goal][1]) ** 2, c))
+        (cells[c][0] - anchor[0]) ** 2 + (cells[c][1] - anchor[1]) ** 2, c))
 
 
 def _picker_goal(mem, flags, recall):
@@ -701,6 +706,9 @@ def world_map_step(screen, mem, frame):
             routed = _hold_unrouted_sortie(mem, order)
             if routed is not None:
                 return routed
+        # A camp recall's first view opens on the camp: aim it at the nearest
+        # own castle before the first move (owner 2026-12-15).
+        rebind_recall_goal_from_view(mem, frame)
         return _y_jump_step(mem, frame)
     recall = _recall_owner_state(mem)
     if isinstance(recall, dict):

@@ -7,16 +7,17 @@ from ..os_layer.screen import Screen, camp_body_target, castle_roofs, own_camps
 from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer.commands import fort_list_batch, menu_to, pad
-from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_TOTAL_LIMIT,
+from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOTAL_LIMIT,
                                    _diag_actions, _drop_stale_y_jump,
                                    _ensure_recall_y_goal_failure, _start_y_jump,
                                    _y_jump_step, y_jump_unreachable)
+from ..os_layer import navigation as _navigation
 from ..os_layer.readers import (_canonical_general, _current, _cursor, _options,
                                 fort_list_open, is_camp_menu, is_fort_menu)
 from ..os_layer.world import NAME, _owned
 from ..strategy.orders import (_fort_recall_goal, _recall_goal, _recall_owned,
-                               _whitehouse_open, active_sortie_launch_priority,
-                               order_dispatch_starved)
+                               _recall_position, _whitehouse_open,
+                               active_sortie_launch_priority, order_dispatch_starved)
 from ..state.recall_phases import (RECALL_AWAIT_DISPATCH_STAGES, RECALL_MOVE_MODE_STAGES,
                                    RecallStage, RecallVerificationStatus,
                                    coerce_recall_stage, coerce_recall_verification_status)
@@ -1229,6 +1230,99 @@ def _y_route_budget_exhausted(mem):
             or int((mem.get('tally') or {}).get(f'yjump:{key}') or 0) >= Y_JUMP_TOTAL_LIMIT)
 
 
+# Routes that aim somewhere other than the nearest own castle, or whose marker
+# left the camp before the first Y view opened.
+VIEW_CAMP_EXCLUDED = ('hero', 'boss', 'boss_move', 'gather', 'relay',
+                      'move_visible', 'cliff_detour')
+VIEW_CAMP_WORLD_MAX = 1100   # world px: a reading beyond any chapter map is a misread
+
+
+def rebind_recall_goal_from_view(mem, frame):
+    """Aim a camp recall's first Y view at the own castle nearest the camp.
+
+    Owner 2026-12-15: 野営からの帰還はYマップで最寄りの自城へ — yet every
+    return went to アルマムーン. A camp in open ground or a SELECT-centred tent
+    rarely shows two unclipped roofs, so neither ``origin`` nor ``camp_world``
+    bound and ``_recall_goal`` fell back to the hero's castle or the chapter
+    home (live g1639 2026-12-15 02:46 UTC: ビーツ camped near [544,556] in
+    chapter 12; ヘリオポリス was nearest, アルマムーン fifth, and the monthly
+    recall jumped to アルマムーン).
+
+    いどう starts its marker on the camp (a 砦's sortie marker on the 砦) and
+    the whole-map view opens on that marker, so the first reading of the
+    recall's first jump is the camp's own world cell — the reading the
+    chapter-9/10 boss legs already use. Bind it, re-run the destination rule
+    (nearest reachable own castle: the chapter cliff filter and the failure
+    ledger still apply) and point the jump there before its first move.
+    Later views open where the previous jump stopped and are never read as
+    the camp; a cell measured on the field keeps its goal untouched.
+    """
+    jump = mem.get('y_jump')
+    if not (isinstance(jump, dict) and jump.get('step') == 'RECALL'
+            and jump.get('mode') == 'target' and not jump.get('moves')
+            and 'view_camp' not in jump):
+        return None
+    if chart.is_boss_castle(jump.get('goal') or '') or jump.get('goal_cell') is not None:
+        return None          # a boss redirect or a route's planned aim cell
+    state = _flow(mem).get('recall')
+    if not isinstance(state, dict) or any(state.get(key) for key in VIEW_CAMP_EXCLUDED):
+        return None
+    if (mem.get('y_jumps') or {}).get('RECALL:target') != 1:
+        return None
+    if _recall_position(state) is not None:
+        return None
+    chapter = mem.get('chapter') or 0
+    offset = Y_JUMP_OFFSET.get(chapter)
+    # Read through the jump's own reader bindings so this choice and the
+    # jump's first step always see the same opening cursor.
+    cursor = (_navigation.world_cursor(frame, chapter)
+              if frame is not None and offset else None)
+    if cursor is None:
+        return None          # the view is still fading in; _y_jump_step waits too
+    cell = [round((cursor[0] - offset[0]) * 8), round((cursor[1] - offset[1]) * 8)]
+    jump['view_camp'] = cell
+    if not all(0 <= axis <= VIEW_CAMP_WORLD_MAX for axis in cell):
+        return None
+    # The same view shows every owner; read it before choosing so the jump
+    # never aims at a castle this view already shows as lost.
+    flags = _navigation.world_flags(frame, chapter, cursor)
+    if flags and not jump.get('owners'):
+        jump['owners'] = True
+        _navigation._apply_world_flags(mem, flags)
+    state['camp_world'] = cell
+    state['camp_world_source'] = 'y_view'
+    previous = jump.get('goal')
+    # A chapter-11 back-half camp with no own back-half castle has every own
+    # castle across the chasm: its route is the relay leg, chosen before
+    # いどう. This view cannot walk that leg, so it keeps the opened goal.
+    relay = _relay_target(mem, state)
+    goal = None
+    if relay is None:
+        goal = _fort_recall_goal(mem, state) if state.get('fort') else _recall_goal(mem)
+        from .map import _goal_after_failures
+        goal = _goal_after_failures(mem, None, state, goal)
+    changed = (isinstance(goal, str) and goal != previous
+               and goal in (chart.castles(chapter) or {})
+               and not y_jump_unreachable(mem, goal))
+    if changed:
+        jump['goal'] = goal
+        state.update(goal=goal, picker_goal=goal, destination_selected=True)
+    _record(mem, 'camp_recall_goal_from_view', chart_step=None,
+            observed_metric={'camp': list(state.get('target') or ()),
+                             'view_cursor': [round(cursor[0], 1), round(cursor[1], 1)],
+                             'camp_world': list(cell), 'from': previous,
+                             'goal': goal if changed else previous,
+                             'nearest': goal, 'changed': changed,
+                             **({'fort': True} if state.get('fort') else {}),
+                             **({'relay': list(relay['cell'])} if relay else {})},
+            reason=('全体マップの初期カーソル（いどうの起点＝野営）で野営の位置を測り、'
+                    '最寄りの到達可能な自軍城へ帰還先を合わせる' if changed else
+                    '全体マップの初期カーソルで野営の位置を測ったが、関所の中継が必要なため開いた帰還先を保つ'
+                    if relay else
+                    '全体マップの初期カーソルで野営の位置を測り、開いた帰還先を保つ（最寄り・または代替なし）'))
+    return goal if changed else None
+
+
 def _y_route_step(screen, mem, state, frame=None):
     """Camp recall through the whole-map jump (owner 2026-11-19: no きかん)."""
     goal = state.get('goal')
@@ -1296,7 +1390,10 @@ def _y_route_step(screen, mem, state, frame=None):
         actions = _start_y_jump(mem, {'step': 'RECALL'}, goal, 'target',
                                 open_view=not already_open)
         if already_open:
-            return _y_jump_step(mem, frame) if frame is not None else []
+            if frame is None:
+                return []
+            rebind_recall_goal_from_view(mem, frame)
+            return _y_jump_step(mem, frame)
         return actions
     return []
 
