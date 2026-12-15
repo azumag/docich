@@ -2169,3 +2169,35 @@ def test_halo_population_history_prunes_regions_absent_from_current_census():
     updated = mod.update_halo_population_history(history, current_halo, "2026-12-06T12:05:00+09:00")
     assert [entry["regionId"] for entry in updated] == ["garden-2"]
     assert [(point["tick"], point["populationLiving"]) for point in updated[0]["points"]] == [(43, 2), (44, 3)]
+
+
+def test_metrics_history_cross_region_counts_are_bounded_and_consistent():
+    mod = runtime()
+    valid = [
+        {"tick": 1, "observedAt": "2026-12-06T12:00:00+09:00", "populationLiving": 10},
+        {
+            "tick": 2,
+            "observedAt": "2026-12-06T12:05:00+09:00",
+            "populationLiving": 11,
+            "births": 2,
+            "deaths": 1,
+            "crossRegionArrivals": 1,
+            "crossRegionDepartures": 1,
+        },
+    ]
+    assert mod.validate_metrics_history(valid)[-1]["crossRegionArrivals"] == 1
+
+    incomplete = copy.deepcopy(valid)
+    del incomplete[-1]["crossRegionDepartures"]
+    with pytest.raises(ValueError, match="cross-region migration is incomplete"):
+        mod.validate_metrics_history(incomplete)
+
+    too_many_arrivals = copy.deepcopy(valid)
+    too_many_arrivals[-1]["crossRegionArrivals"] = 3
+    with pytest.raises(ValueError, match="cross-region arrivals exceed"):
+        mod.validate_metrics_history(too_many_arrivals)
+
+    too_many_departures = copy.deepcopy(valid)
+    too_many_departures[-1]["crossRegionDepartures"] = 2
+    with pytest.raises(ValueError, match="cross-region departures exceed"):
+        mod.validate_metrics_history(too_many_departures)
