@@ -1650,7 +1650,14 @@ def _want_castle_jump(mem, order, source, goal):
     chapter = mem.get('chapter') or 0
     if chapter not in Y_JUMP_OFFSET:
         return False
-    if chapter not in sources.SOURCE_CASTLES or source not in sources.SOURCE_CASTLES[chapter]:
+    if chapter not in sources.SOURCE_CASTLES:
+        return False
+    # The public flag table omits special boss/temple cells, but a captured
+    # boss castle is still an own-castle row when the game lists it. Let the
+    # bounded row search prove that instead of falling into an unbounded
+    # manual walk that can never fail fast and replan (docich#7013).
+    if (source not in sources.SOURCE_CASTLES[chapter]
+            and source != chart.boss_castle(chapter)):
         return False
     if _plan_region(mem).get('active') != order['step']:
         return False
