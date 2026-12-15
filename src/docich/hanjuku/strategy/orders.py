@@ -1697,8 +1697,40 @@ def _relaunch_overdue_boss(mem):
         probes = chart.BOSS_CELL_PROBES.get(mem.get('chapter') or 0) or ()
         assigned = mem.setdefault('boss_step_probe', {})
         index = int(assigned.get(step) or 0)
-        # A candidate fixed by a measured entry is not abandoned: no shift and
-        # no budget reset, so BOSS_RELAUNCH_LIMIT applies as usual.
+        # A candidate fixed by a measured entry is trusted only while it keeps
+        # accepting armies. A wave can enter by crossing the boss building on
+        # its way to an off-entry candidate, and the entry text alone cannot
+        # distinguish that from an exact hit (#7005). If the pinned cell then
+        # misses repeatedly, unpin it before the probe-shift check below so
+        # the chapter resumes candidates instead of camping there forever.
+        confirmed = chart.confirmed_boss_probe(mem)
+        if not entered and probes and confirmed is not None:
+            fixed_cell = chart.confirmed_boss_probe_cell(mem)
+            aimed = sortie.get('aimed_probe_cell')
+            uses_fixed = (type(sortie.get('aimed_probe')) is int
+                          and sortie.get('aimed_probe') == confirmed)
+            if (not uses_fixed and isinstance(aimed, (list, tuple)) and len(aimed) == 2
+                    and fixed_cell is not None):
+                uses_fixed = list(aimed) == list(fixed_cell)
+            # A parallel wave launched before the pin can still be marching on
+            # another candidate. Its failure says nothing about the pinned cell.
+            if uses_fixed:
+                misses = mem.get('boss_probe_confirmed_misses')
+                misses = misses + 1 if type(misses) is int else 1
+                mem['boss_probe_confirmed_misses'] = misses
+                if misses >= BOSS_PROBE_CONFIRMED_OVERDUE_LIMIT:
+                    mem.pop('boss_probe_confirmed', None)
+                    mem.pop('boss_probe_confirmed_cell', None)
+                    mem.pop('boss_probe_confirmed_misses', None)
+                    _record(mem, 'boss_probe_confirmed_unfixed',
+                            chart_step=step, general=sortie.get('general'),
+                            observed_metric={**observed, 'probe_index': confirmed,
+                                             'confirmed_cell': list(fixed_cell or ()),
+                                             'overdues': misses},
+                            reason='固定したボス候補への行軍が繰り返し入城しないため、固定を外して候補巡回へ戻る')
+        # A candidate fixed by a measured entry is not abandoned on its first
+        # miss: no shift and no budget reset until the repeated-miss rule above
+        # unpins it, so BOSS_RELAUNCH_LIMIT applies as usual meanwhile.
         if (not entered and probes and index + 1 < len(probes)
                 and chart.confirmed_boss_probe(mem) is None):
             assigned[step] = index + 1
@@ -1737,6 +1769,7 @@ def _relaunch_overdue_boss(mem):
                         'ボス城への出撃が上限の観測内に入城しないため、チャートの指示から出し直す'))
 
 
+BOSS_PROBE_CONFIRMED_OVERDUE_LIMIT = 2         # pinned probe misses before it is unfixed
 MARCH_RELAUNCH_LIMIT = 2                       # non-boss sorties sent again per step
 
 

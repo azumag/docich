@@ -3958,6 +3958,7 @@ def _confirm_boss_probe(mem, step, boss_cell, general):
     else:
         cell = chart.boss_probe_cell(mem.get('chapter') or 0, boss_cell, index)
     mem['boss_probe_confirmed'] = index
+    mem.pop('boss_probe_confirmed_misses', None)
     if cell is not None:
         mem['boss_probe_confirmed_cell'] = list(cell)
     _record(mem, 'boss_probe_confirmed', chart_step=step, general=general,

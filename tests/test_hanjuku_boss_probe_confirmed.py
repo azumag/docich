@@ -59,6 +59,13 @@ def test_a_matched_entry_fixes_the_candidate_of_that_sortie(probe):
     assert row['observed_metric'] == {'probe_index': probe, 'cell': cell}
 
 
+def test_a_new_fix_starts_with_no_confirmed_probe_misses():
+    mem = memory(sorties={STEP: sortie(2)}, boss_probe_confirmed_misses=1)
+    enter(mem)
+    assert mem['boss_probe_confirmed'] == 2
+    assert 'boss_probe_confirmed_misses' not in mem
+
+
 def test_the_retired_attempt_that_enters_supplies_its_own_candidate():
     other = sortie(5, general='ヘルメス', tick=4900)
     mem = memory(sorties={STEP: other},
@@ -68,7 +75,7 @@ def test_the_retired_attempt_that_enters_supplies_its_own_candidate():
     assert mem['boss_probe_confirmed'] == 2
 
 
-def test_new_orders_and_relaunches_keep_the_fixed_candidate():
+def test_new_orders_keep_the_fixed_candidate_until_it_misses_twice():
     fixed = chart.boss_probe_cell(6, 'ボス', 2)
     mem = {'chapter': 6, 'tick': 1, '_records': [], 'boss_probe_confirmed': 2,
            'boss_probe_rotation': {'6': 5}}
@@ -88,14 +95,43 @@ def test_new_orders_and_relaunches_keep_the_fixed_candidate():
     assert _plan_region(mem)['orders'][STEP] == 'pending'
     assert mem['boss_step_probe'][STEP] == 2
     assert mem['boss_relaunch'][STEP] == O.BOSS_RELAUNCH_LIMIT   # not reset
+    assert mem['boss_probe_confirmed_misses'] == 1
     assert not records(mem, 'boss_cell_probe_shift')
 
-    # The next miss runs into the ordinary limit instead of shifting again.
+    # A second miss is evidence that the entry pinned a cell the march only
+    # crossed on the way there (#7005). The pin is dropped before shifting, so
+    # this step resumes the candidate rotation instead of camping forever.
     _plan_region(mem)['orders'][STEP] = 'launched'
     _world(mem)['sorties'] = {STEP: sortie(2, tick=tick - O.MARCH_ARRIVAL_CAP - 1)}
     O._relaunch_overdue_boss(mem)
-    assert records(mem, 'boss_relaunch_exhausted')
-    assert _plan_region(mem)['orders'][STEP] == 'launched'
+    assert 'boss_probe_confirmed' not in mem
+    assert 'boss_probe_confirmed_cell' not in mem
+    assert 'boss_probe_confirmed_misses' not in mem
+    [unfixed] = records(mem, 'boss_probe_confirmed_unfixed')
+    assert unfixed['observed_metric']['probe_index'] == 2
+    assert unfixed['observed_metric']['overdues'] == 2
+    assert mem['boss_step_probe'][STEP] == 3
+    assert mem['boss_relaunch'][STEP] == 1
+    assert records(mem, 'boss_cell_probe_shift')
+    assert not records(mem, 'boss_relaunch_exhausted')
+    assert _plan_region(mem)['orders'][STEP] == 'pending'
+
+
+def test_a_parallel_miss_on_another_candidate_does_not_unpin_the_fixed_cell():
+    fixed = chart.boss_probe_cell(6, 'ボス', 2)
+    tick = 100000
+    mem = {'chapter': 6, 'tick': tick, '_records': [], 'boss_probe_confirmed': 2,
+           'boss_probe_confirmed_cell': list(fixed),
+           'orders': {STEP: 'launched'},
+           'sorties': {STEP: sortie(5, tick=tick - O.MARCH_ARRIVAL_CAP - 1)},
+           'launched_orders': {}, 'boss_step_probe': {STEP: 5},
+           'boss_relaunch': {}}
+    O._relaunch_overdue_boss(mem)
+    assert mem['boss_probe_confirmed'] == 2
+    assert mem['boss_probe_confirmed_cell'] == list(fixed)
+    assert 'boss_probe_confirmed_misses' not in mem
+    assert not records(mem, 'boss_probe_confirmed_unfixed')
+    assert not records(mem, 'boss_cell_probe_shift')
 
 
 def test_the_fixed_boss_cell_does_not_redirect_a_camp_recall_home():
