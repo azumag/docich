@@ -26,7 +26,9 @@ EVAL_ARTIFACT_DIR_RE = re.compile(
 EVAL_DIR_OUTPUT_RE = re.compile(r"[A-Za-z0-9_.=-]+\.(?:json|pkl)\Z")
 EVAL_LOOSE_FILE_RE = re.compile(
     r"(?:ab|exp|lab|tsuitate-(?:ab|eval|lab|independent|fixedlab)|"
-    r"tsuitate-v[0-9]+-replaylab)[A-Za-z0-9_.=-]*\.(?:json|pkl)\Z")
+    r"tsuitate-v[0-9]+-replaylab|devin-(?:eval|lab)|"
+    r"dsh-(?:ab|v[0-9]+-lab|verify-lab)|"
+    r"eval-(?:v[0-9]+-(?:final|current)|time-test))[A-Za-z0-9_.=-]*\.(?:json|pkl)\Z")
 
 
 class ScanIncomplete(Exception):

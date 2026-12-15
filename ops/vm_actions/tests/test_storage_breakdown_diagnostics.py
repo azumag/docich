@@ -359,6 +359,38 @@ class StorageBreakdownTests(unittest.TestCase):
         self.write(sys_tmp / "scan-cross.out", 1024)
         self.write(sys_tmp / "remote.log.1-2-3", 2048)
         self.write(sys_tmp / "docich-cpu-profile-latest.json", 512)
+        self.write(sys_tmp / "feat72_cache.pkl", 1024)
+        self.write(sys_tmp / "ohlcv43_cache.pkl", 1024)
+        self.write(sys_tmp / "pursuit-1.png", 1024)
+        self.write(sys_tmp / "pursuit12-3.png", 1024)
+        self.write(sys_tmp / "decisions-6306.jsonl", 1024)
+        self.write(sys_tmp / "decisions-6306-full.jsonl", 1024)
+        self.write(sys_tmp / "ev42_hanjuku_decisions.jsonl", 1024)
+        self.write(sys_tmp / "devin-eval-sweep1.json", 1024)
+        self.write(sys_tmp / "dsh-ab-v29.json", 1024)
+        self.write(sys_tmp / "eval-v25-final.json", 1024)
+        self.write(sys_tmp / "devin-eval-old.json.gz", 1024)
+        self.write(sys_tmp / "audit-6296.jsonl", 1024)
+        self.write(sys_tmp / "decisions-6272.json", 1024)
+        self.write(sys_tmp / ".bun-1001-deadbeef.so", 1024)
+        self.write(sys_tmp / "bitbank_jpy_5m_3d.json", 1024)
+        self.write(sys_tmp / "i5871.json", 1024)
+        self.write(sys_tmp / "devin-export-20261212.json", 1024)
+        self.write(sys_tmp / "gen3.diff", 1024)
+        self.write(sys_tmp / "vmops-49194256045.log", 1024)
+        self.write(sys_tmp / "ci-watch-47991679282.log", 1024)
+        self.write(sys_tmp / "pr7052.diff", 1024)
+        self.write(sys_tmp / "docich-issue-6851.json", 1024)
+        self.write(sys_tmp / "gh-cli-cache/cache.bin", 1024)
+        self.write(sys_tmp / "node-compile-cache/cache.bin", 1024)
+        self.write(sys_tmp / "hanjuku-decision-sheets/sheet.bin", 1024)
+        self.write(sys_tmp / "docich-exp-code/work.bin", 1024)
+        self.write(sys_tmp / "issue-round-395/work.bin", 1024)
+        self.write(sys_tmp / "probe5754/data.bin", 1024)
+        self.write(sys_tmp / "vmops-48786228072/log.bin", 1024)
+        self.write(sys_tmp / "job148721470445/out.bin", 1024)
+        self.write(sys_tmp / "tsuitate-candidates/candidate.js", 1024)
+        self.write(sys_tmp / "pr6416-junit/result.xml", 1024)
 
         result = self.collect()
         item = result["sys_tmp"]
@@ -368,21 +400,36 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertTrue(item["scan_complete"])
         self.assertTrue(top["scan_complete"])
         self.assertEqual(shapes["devin_overflow"]["count"], 3)
-        self.assertEqual(shapes["evaluation_artifact"]["count"], 4)
+        self.assertEqual(shapes["evaluation_artifact"]["count"], 10)
         self.assertGreater(shapes["devin_overflow"]["allocated_bytes"],
                            shapes["evaluation_artifact"]["allocated_bytes"])
         self.assertGreater(shapes["git_worktree"]["allocated_bytes"], 0)
         self.assertEqual(top["fixed_shape_order"][:2],
                          ["devin_overflow", "evaluation_artifact"])
-        self.assertEqual(shapes["agent_ops_file"]["count"], 3)
-        self.assertEqual(shapes["agent_log_file"]["count"], 1)
+        self.assertEqual(shapes["agent_ops_file"]["count"], 8)
+        self.assertEqual(shapes["agent_log_file"]["count"], 3)
         self.assertEqual(shapes["runtime_probe_file"]["count"], 1)
+        self.assertEqual(shapes["cache_file"]["count"], 4)
+        self.assertEqual(shapes["visual_eval_evidence"]["count"], 2)
+        self.assertEqual(shapes["runtime_evidence_file"]["count"], 5)
+        self.assertEqual(shapes["cache_dir"]["count"], 4)
+        self.assertEqual(shapes["runtime_evidence_dir"]["count"], 2)
+        self.assertEqual(shapes["runtime_probe_dir"]["count"], 2)
+        self.assertEqual(shapes["agent_ops_dir"]["count"], 6)
+        self.assertEqual(shapes["agent_workspace_dir"]["count"], 4)
         self.assertEqual(shapes["other_file"]["count"], 2)
-        self.assertEqual(top["by_extension"]["png"]["count"], 1)
+        self.assertEqual(top["by_extension"]["png"]["count"], 3)
         self.assertEqual(top["git_worktree"]["count"], 1)
         encoded = json.dumps(result)
         for identity in ("devin-overflows-a", "clone-a", "content.txt", "data.bin",
-                         "issue6994-comment.md", "remote.log.1-2-3"):
+                         "issue6994-comment.md", "remote.log.1-2-3",
+                         "feat72_cache.pkl", "pursuit12-3.png",
+                         "decisions-6306.jsonl", "devin-eval-sweep1.json",
+                         "audit-6296.jsonl", ".bun-1001-deadbeef.so",
+                         "i5871.json", "vmops-49194256045.log",
+                         "gh-cli-cache", "docich-exp-code", "probe5754",
+                         "vmops-48786228072", "issue-round-395",
+                         "tsuitate-candidates", "pr6416-junit"):
             self.assertNotIn(identity, encoded)
 
     def test_sys_tmp_shape_scan_uses_the_same_entry_bound_as_the_total(self):
@@ -1214,13 +1261,15 @@ class StorageSummaryTests(unittest.TestCase):
             "scan_complete": False,
             "fixed_shape_order": [
                 "devin_overflow", "evaluation_artifact", "git_worktree",
-                "other_dir", "not-a-fixed-shape",
+                "other_dir", "cache_file", "visual_eval_evidence", "not-a-fixed-shape",
             ],
             "fixed_shapes": {
                 "devin_overflow": {"count": 20, "allocated_bytes": 9000},
                 "evaluation_artifact": {"count": 10, "allocated_bytes": 8000},
                 "git_worktree": {"count": 5, "allocated_bytes": 7000},
                 "other_dir": {"count": 4, "allocated_bytes": 6000},
+                "cache_file": {"count": 3, "allocated_bytes": 5000},
+                "visual_eval_evidence": {"count": 2, "allocated_bytes": 4000},
                 "not-a-fixed-shape": {"count": 99, "allocated_bytes": 9999},
             },
         }
@@ -1233,8 +1282,11 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_shape1_bytes=9000", context)
         self.assertIn("sys_tmp_shape2=evaluation_artifact", context)
         self.assertIn("sys_tmp_shape3=git_worktree", context)
-        self.assertIn("sys_tmp_shape_ranked=3", context)
-        self.assertNotIn("sys_tmp_shape4=", context)
+        self.assertIn("sys_tmp_shape4=other_dir", context)
+        self.assertIn("sys_tmp_shape5=cache_file", context)
+        self.assertIn("sys_tmp_shape_ranked=5", context)
+        self.assertNotIn("sys_tmp_shape6=", context)
+        self.assertNotIn("visual_eval_evidence", context)
         self.assertNotIn("not-a-fixed-shape", context)
 
     def test_renders_fixed_numeric_context_only(self):

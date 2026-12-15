@@ -1723,16 +1723,22 @@ path・ファイル名・内容・権限情報は出力しません。
 recursive な `fixed_shapes` と allocated bytes 降順の `fixed_shape_order` が含まれます。
 fixed shape は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`reproducible_env`、
 `pytest_run`、`git_worktree`、`worktree_rescue`、`agent_ops_file`、`agent_log_file`、
-`runtime_probe_file`、`other_dir`、`other_file`、`symlink` の closed vocabulary だけです。
-実際の path・ファイル名は出力しません。`agent_ops_file` は issue/PR/scan 系の固定 prefix、
-`agent_log_file` は remote/vmops の固定 log prefix、`runtime_probe_file` は docich probe の
-固定 file名だけを意味し、分類は観測専用で削除 allowlist ではありません。
+`runtime_probe_file`、`runtime_probe_dir`、`agent_ops_dir`、`cache_file`、
+`cache_dir`、`visual_eval_evidence`、`runtime_evidence_file`、`runtime_evidence_dir`、
+`agent_workspace_dir`、`other_dir`、`other_file`、`symlink` の closed vocabulary だけです。
+実際の path・ファイル名は出力しません。`agent_ops_file` / `agent_ops_dir` は issue/PR/scan/workflow 系の
+固定 prefix、`agent_log_file` は remote/vmops/workflow watch の固定 log prefix、
+`runtime_probe_file` / `runtime_probe_dir` は docich probe の固定 file名・directory名だけを意味し、
+分類は観測専用で削除 allowlist ではありません。`evaluation_artifact` には offline evaluation の
+固定 output prefix（lossless gzip 後の `.gz` を含む）が入り、`cache_file` / `cache_dir` は再生成可能な
+固定 cache shape、`visual_eval_evidence` と `runtime_evidence_*` は証拠 artifact、
+`agent_workspace_dir` は agent の固定 experiment workspace です。
 
 この分解は `sys_tmp` 本体と同じ 1 回の bounded scan で集計し、top-level entry を先に shape へ
 帰属させてから descendants を数えます。`scan_complete=false` のときの count/bytes は
 証明できた範囲の lower bound であり、回収量や完全な残量として読んではいけません。
-headroom compaction では大きい順に最大 3 件 + `other_shapes` 集計へ畳まれます。
-`summarize_storage.py` は alert context が膨らまないよう、大きい順に最大 3 件だけを
+headroom compaction では大きい順に最大 5 件 + `other_shapes` 集計へ畳まれます。
+`summarize_storage.py` は alert context が膨らまないよう、大きい順に最大 5 件だけを
 `sys_tmp_shape<N>` / `_bytes` / `_count` として投影します。
 
 ### opencode session ファイルのサブパス指標（#3140）
