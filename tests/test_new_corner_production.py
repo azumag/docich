@@ -114,6 +114,7 @@ def test_production_catalog_registers_geography_world_flag_gated():
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 6 and row.audio_enabled is True
+    assert row.production_enabled is True
     assert row.fetch_on_start is False and row.target_matches is None
 
 
@@ -124,6 +125,7 @@ def test_production_catalog_registers_international_politics_flag_gated():
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 4 and row.audio_enabled is False
+    assert row.production_enabled is False
     assert row.fetch_on_start is False and row.target_matches is None
 
 
@@ -162,7 +164,7 @@ def test_newcorner_catalog_row_requires_a_spec_id_and_derived_view(tmp_path):
 
 
 def _corner(duration=None, **overrides):
-    kwargs = {"duration_minutes": duration}
+    kwargs = {"duration_minutes": duration, "production_enabled": True}
     kwargs.update(overrides)
     return Corner(CORNER_ID, "newcorner", VIEW_NAME, **kwargs)
 
@@ -203,7 +205,7 @@ def test_international_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path,
     assert adapter.manager.duration_minutes == 4
     assert adapter.manager.eligible() is False
     monkeypatch.setenv(ENABLE_ENV, "1")
-    assert adapter.manager.eligible() is True
+    assert adapter.manager.eligible() is False
 
 
 def test_run_rotation_fails_closed_when_the_flag_is_off(tmp_path, monkeypatch):
@@ -304,7 +306,7 @@ def test_physics_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path, monke
     assert adapter.manager.duration_minutes == 4
     assert adapter.manager.eligible() is False
     monkeypatch.setenv(ENABLE_ENV, "1")
-    assert adapter.manager.eligible() is True
+    assert adapter.manager.eligible() is False
 
 
 def test_adapter_is_ineligible_for_english_when_flag_is_off(tmp_path, monkeypatch):
@@ -526,7 +528,7 @@ def test_engineering_adapter_uses_the_catalog_identity_and_flag_gate(tmp_path, m
     assert adapter.manager.duration_minutes == 4
     assert adapter.manager.eligible() is False
     monkeypatch.setenv(ENABLE_ENV, "1")
-    assert adapter.manager.eligible() is True
+    assert adapter.manager.eligible() is False
 
 
 def test_engineering_produced_record_passes_the_same_contract_as_the_fixture(tmp_path):
@@ -636,7 +638,7 @@ def test_additional_theme_candidates_and_adapter_gate(corner_id, view_name, firs
     assert adapter.manager.duration_minutes == 4
     assert adapter.manager.eligible() is False
     monkeypatch.setenv(ENABLE_ENV, "1")
-    assert adapter.manager.eligible() is True
+    assert adapter.manager.eligible() is False
 
 
 @pytest.mark.parametrize(("corner_id", "view_name", "first_theme"), ADDITIONAL_CORNERS)
@@ -1193,8 +1195,9 @@ def test_program_adapter_fails_closed_when_production_fails(tmp_path, monkeypatc
 class FakeRuntimeAdapter:
     agent_enabled = False
 
-    def __init__(self, spec):
+    def __init__(self, spec, payload_body=None):
         self.spec = spec
+        self.payload_body = payload_body
         self.name = "program" if spec.game == VIEW_NAME else "cli"
         self.requires_round_boundary = False
         self.request_round_boundary = None
@@ -1207,7 +1210,8 @@ class FakeRuntimeAdapter:
         self.live = True
         if self.spec.game == VIEW_NAME:
             self.spec.runtime_dir.mkdir(parents=True, exist_ok=True)
-            (self.spec.runtime_dir / "new_corner_record.json").write_bytes(_stored_body())
+            body = self.payload_body if self.payload_body is not None else _stored_body()
+            (self.spec.runtime_dir / "new_corner_record.json").write_bytes(body)
 
     def readiness(self, deadline, cancel):
         pass
@@ -1226,27 +1230,28 @@ class FakeRuntimeAdapter:
 
 
 class FakeFactory:
-    def __init__(self):
+    def __init__(self, payload_body=None):
         self.adapters = {}
+        self.payload_body = payload_body
 
     def __call__(self, spec):
         if spec.runtime_id not in self.adapters:
-            self.adapters[spec.runtime_id] = FakeRuntimeAdapter(spec)
+            self.adapters[spec.runtime_id] = FakeRuntimeAdapter(spec, self.payload_body)
         return self.adapters[spec.runtime_id]
 
 
-def _setup(tmp_path, *, duration=1):
+def _setup(tmp_path, *, duration=1, payload_body=None):
     state = tmp_path / "run"
     config = tmp_path / "config.toml"
     config.write_text(
         f'[paths]\nstate_dir="{state}"\n'
         '[corner_rotation]\nenabled=true\nschedule_mode="queue"\n'
         f'corners=[{{id="{CORNER_ID}",adapter="newcorner",game="{VIEW_NAME}",'
-        f'enabled=true,duration_minutes={duration}}}]\n'
+        f'enabled=true,duration_minutes={duration},production_enabled=true}}]\n'
     )
     g = load_global(tmp_path, config)
     now = [time.time()]
-    factory = FakeFactory()
+    factory = FakeFactory(payload_body)
     store = GameSwitchStore(g.state_dir)
     switch = GameSwitchCoordinator(
         store,
@@ -1444,6 +1449,91 @@ def test_new_corner_voice_markers_match_game_scoped_and_legacy_sources(tmp_path,
     assert not (queue / "comment_announce_1_new-corner.txt").exists()
     assert not (queue / "comment_announce_2_new-corner:geography-world-view.txt").exists()
     assert (queue / "comment_announce_3_new-corner:geography-world-view.playing").exists()
+
+
+def test_geography_world_dynamic_record_view_audio_end_to_end(tmp_path, monkeypatch):
+    """Dynamic theme -> verified material mock -> mapSpec record -> view -> audio completion."""
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "1")
+    labels = []
+    collected = []
+
+    def collect(queries, *, env, timeout_sec, max_sources, **kwargs):
+        collected.append(tuple(queries))
+        return _bundle()
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+        labels.append(label)
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    production_state = tmp_path / "production-state"
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=collect, generator=generate, clock=lambda: 1000.0,
+        state_dir=production_state,
+    )
+    assert result.status == "ok" and result.record is not None
+    assert labels == ["RADIO:new-corner-theme", "CORNER:new-corner-draft"]
+    assert collected == [tuple(_theme_payload()["searchQueries"])]
+
+    record = dict(result.record)
+    entry = validate_record(record, CORNER_ID)
+    assert entry["corner"] == CORNER_ID and entry["totalFrames"] == 10
+    body = json.dumps({"corner": CORNER_ID, "record": record}, ensure_ascii=False).encode("utf-8")
+
+    payload_path = tmp_path / "new_corner_record.json"
+    payload_path.write_bytes(body)
+    payload = load_payload(payload_path)
+    assert payload["ok"] is True and payload["mapSpec"]["center"] == [1.2644, 103.8203]
+    lease = str(uuid.uuid4())
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        handler_for(payload, "g4-view", generation=4, lease_id=lease),
+    )
+    worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+    worker.start()
+    try:
+        status, html = _get(server.server_port, "/broadcast")
+        assert status == 200 and 'id="map-canvas"' in html
+        status, api_body = _get(server.server_port, "/api/new-corner")
+        api = json.loads(api_body)
+        assert status == 200 and api["ok"] is True
+        assert api["runtime_id"] == "g4-view" and api["generation"] == 4
+        assert api["lease_id"] == lease and api["mapSpec"]["markers"]
+        assert len(api["frames"]) == 10
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(timeout=2)
+
+    manager_root = tmp_path / "manager"
+    manager_root.mkdir()
+    g, now, _factory, store, switch = _setup(
+        manager_root, duration=6, payload_body=body,
+    )
+    spoken = []
+
+    import docich.new_corner_narration as narration
+    monkeypatch.setattr(narration, "speech", lambda *_a, **_k: spoken.append(_a[1]) or "sent")
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _newcorner_adapter(
+        g, _corner(duration=6, audio_enabled=True), switch, now, sleep,
+    )
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status"] == "completed" and state["end_reason"] == "audio-completed"
+    assert len(spoken) == 10
+    runtime_dir = Path(g.state_dir) / "runtimes" / state["new_corner_runtime_identity"]["runtime_id"]
+    active = json.loads((runtime_dir / ACTIVE_FRAME_FILENAME).read_text(encoding="utf-8"))
+    assert active["active_frame_index"] == 9 and active["speaking"] is False
+    canonical, _ = store.canonical.load()
+    assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
 
 
 def test_frame_narration_text_removes_urls_and_bounds_length():

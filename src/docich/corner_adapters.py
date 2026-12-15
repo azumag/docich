@@ -1438,6 +1438,8 @@ class NewCornerAdapter:
             raise CornerExecutionError("NewCorner identity/safety contract mismatch")
         if type(corner.audio_enabled) is not bool:
             raise CornerExecutionError("NewCorner corner requires a boolean audio_enabled")
+        if type(corner.production_enabled) is not bool:
+            raise CornerExecutionError("NewCorner corner requires a boolean production_enabled")
         self.audio_enabled = corner.audio_enabled
         self.g, self.corner = g, corner
         self.manager = NewCornerManager(
@@ -1447,6 +1449,7 @@ class NewCornerAdapter:
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
             audio_enabled=self.audio_enabled,
+            production_corner_enabled=corner.production_enabled,
         )
         self.state_path = self.manager.state_path
 
