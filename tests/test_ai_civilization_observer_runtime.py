@@ -2201,3 +2201,165 @@ def test_metrics_history_cross_region_counts_are_bounded_and_consistent():
     too_many_departures[-1]["crossRegionDepartures"] = 2
     with pytest.raises(ValueError, match="cross-region departures exceed"):
         mod.validate_metrics_history(too_many_departures)
+
+
+def _resource_ready_observation(data):
+    inventories = {
+        "agent-1": {"wood": 1, "stone": 0, "food": 0},
+        "agent-3": {"wood": 2, "stone": 1, "food": 2},
+        "agent-4": {"wood": 0, "stone": 3, "food": 1},
+    }
+    energies = {"agent-1": 0, "agent-3": 5, "agent-4": 3}
+    for agent in data["snapshot"]["agents"]:
+        if agent["id"] in inventories:
+            agent["inventory"] = dict(inventories[agent["id"]])
+            agent["energy"] = energies[agent["id"]]
+    data["snapshot"]["factions"][0]["resources"] = {"wood": 10, "stone": 20, "food": 5}
+    resources = [
+        {"kind": "wood", "amount": 3, "maxAmount": 5},
+        {"kind": "stone", "amount": 2, "maxAmount": 4},
+        {"kind": "food", "amount": 4, "maxAmount": 8},
+    ]
+    for tile, resource in zip(data["snapshot"]["tiles"], resources):
+        tile["resource"] = dict(resource)
+    return data
+
+
+def test_resource_metrics_aggregate_tile_storage_and_living_agent_inventories():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    baseline = mod.normalize_observation(data)["metrics"]["resources"]
+    assert baseline["agentFieldsPresent"] is False
+    assert baseline["carried"] == {"wood": 0, "stone": 0, "food": 0}
+    assert baseline["factionResourcesPresent"] is False
+
+    enriched = _resource_ready_observation(copy.deepcopy(data))
+    metrics = mod.normalize_observation(enriched)["metrics"]["resources"]
+    assert metrics == {
+        "agentFieldsPresent": True,
+        "carried": {"wood": 3, "stone": 4, "food": 3},
+        "noCarriedFoodAgents": 1,
+        "energyZeroAgents": 1,
+        "factionResourcesPresent": True,
+        "stored": {"wood": 10, "stone": 20, "food": 5},
+        "tile": {"wood": 3, "stone": 2, "food": 4},
+        "tileCapacity": {"wood": 5, "stone": 4, "food": 8},
+    }
+
+
+def test_resource_metrics_fail_closed_on_malformed_or_partial_fields():
+    mod = runtime()
+
+    def broken(mutate, match):
+        data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+        mutate(data)
+        with pytest.raises(ValueError, match=match):
+            mod.normalize_observation(data)
+
+    broken(
+        lambda data: data["snapshot"]["tiles"][0]["resource"].update({"amount": 6}),
+        "exceeds its capacity",
+    )
+    broken(
+        lambda data: data["snapshot"]["tiles"][0]["resource"].pop("maxAmount"),
+        "resource fields are invalid",
+    )
+    broken(
+        lambda data: data["snapshot"]["agents"][0].pop("inventory"),
+        "agent resource fields are incomplete",
+    )
+    broken(
+        lambda data: data["snapshot"]["factions"].append({"id": "faction-b", "name": "B"}),
+        "faction resource fields are incomplete",
+    )
+
+
+def test_previous_resource_metrics_are_validated_against_the_living_set():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    resources = copy.deepcopy(current["metrics"]["resources"])
+    resources["agentFieldsPresent"] = True
+    resources["noCarriedFoodAgents"] = len(current["livingAgentIds"]) + 1
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "resources": resources,
+        },
+    }
+    with pytest.raises(ValueError, match="resource census exceeds"):
+        mod.diff_observation(data, previous)
+
+
+def _previous_record_for(data, current, resources):
+    return {
+        "tick": current["tick"] - 1,
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "resources": copy.deepcopy(resources),
+        },
+    }
+
+
+def test_resource_energy_zero_transitions_are_exact_topics_and_focus():
+    mod = runtime()
+    data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+    data["events"] = []
+    data["snapshot"]["events"] = []
+    current = mod.normalize_observation(data)
+    before = copy.deepcopy(current["metrics"]["resources"])
+    before["energyZeroAgents"] = 0
+    previous = _previous_record_for(data, current, before)
+
+    diff = mod.diff_observation(data, previous)
+    assert diff["resourceDeltas"] == {
+        "classificationPresent": True,
+        "energyZeroBefore": 0,
+        "energyZeroAfter": 1,
+        "energyZeroDelta": 1,
+    }
+    topics = mod.select_topics(diff)
+    assert topics[0]["kind"] == "resource_pressure"
+    assert topics[0]["title"] == "エネルギー0の個体が新たに観測された（0→1体）"
+    assert "エネルギー0の個体数が続くか" in mod.next_focus(diff, topics)
+
+    recovered = copy.deepcopy(data)
+    for agent in recovered["snapshot"]["agents"]:
+        if agent.get("hp", 0) > 0:
+            agent["energy"] = 5
+    recovered_current = mod.normalize_observation(recovered)
+    before_recovery = copy.deepcopy(recovered_current["metrics"]["resources"])
+    before_recovery["energyZeroAgents"] = 1
+    recovery_diff = mod.diff_observation(
+        recovered,
+        _previous_record_for(recovered, recovered_current, before_recovery),
+    )
+    recovery_topics = mod.select_topics(recovery_diff)
+    assert recovery_topics[0]["kind"] == "resource_pressure"
+    assert recovery_topics[0]["title"] == "エネルギー0の個体が観測上いなくなった（1→0体）"
+    assert "エネルギー0の個体が再び現れるか" in mod.next_focus(recovery_diff, recovery_topics)
+
+
+def test_resource_energy_topics_require_comparable_agent_fields():
+    mod = runtime()
+    data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+    data["events"] = []
+    data["snapshot"]["events"] = []
+    current = mod.normalize_observation(data)
+    before = copy.deepcopy(current["metrics"]["resources"])
+    before.update({
+        "agentFieldsPresent": False,
+        "carried": {"wood": 0, "stone": 0, "food": 0},
+        "noCarriedFoodAgents": 0,
+        "energyZeroAgents": 0,
+    })
+    diff = mod.diff_observation(data, _previous_record_for(data, current, before))
+    assert diff["resourceDeltas"]["classificationPresent"] is False
+    assert not any(topic["kind"] == "resource_pressure" for topic in mod.select_topics(diff))

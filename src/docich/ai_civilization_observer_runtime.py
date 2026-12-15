@@ -66,6 +66,7 @@ OBSERVER_FACTION_CAP = 8
 OBSERVER_FACTION_NAME_MAX_CHARS = 80
 OBSERVER_FACTION_COUNT_MAX = 1_000_000
 OBSERVER_RESOURCE_KINDS = ("wood", "stone", "food")
+OBSERVER_RESOURCE_TOTAL_MAX = 1_000_000_000
 OBSERVER_FLOW_HISTORY_KEYS = (
     "newborns",
     "arrivals",
@@ -173,6 +174,7 @@ DERIVED_TOPIC_WEIGHTS = {
     "population_delta": 30,
     "cross_region_migration": 32,
     "halo_population_shift": 28,
+    "resource_pressure": 38,
 }
 DEATH_CAUSE_LABELS = {
     "natural_lifespan": "寿命",
@@ -782,6 +784,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    if "resources" in metrics:
+        if metrics["resources"] is None:
+            raise ObserverRuntimeError("previous resource metrics must be a bounded object")
+        resources = validate_resource_metrics(metrics["resources"])
+        if resources["noCarriedFoodAgents"] > len(ids) or resources["energyZeroAgents"] > len(ids):
+            raise ObserverRuntimeError("previous resource census exceeds its living id set")
     halo = None
     if "halo" in metrics:
         if metrics["halo"] is None:
@@ -2092,6 +2100,197 @@ def _faction_metric_entry(value, owner: str) -> dict:
     return entry
 
 
+def _resource_total(value, owner: str) -> int:
+    count = _as_int(value)
+    if count is None or not 0 <= count <= OBSERVER_RESOURCE_TOTAL_MAX:
+        raise ObserverRuntimeError(f"{owner} resource total is invalid")
+    return count
+
+
+def _resource_triple(value, owner: str) -> dict:
+    if not isinstance(value, dict) or set(value) != set(OBSERVER_RESOURCE_KINDS):
+        raise ObserverRuntimeError(f"{owner} resource fields are invalid")
+    return {
+        kind: _resource_total(value.get(kind), owner)
+        for kind in OBSERVER_RESOURCE_KINDS
+    }
+
+
+def validate_resource_metrics(value) -> dict:
+    """Bounded center-region resource and food-security census.
+
+    ``agentFieldsPresent`` / ``factionResourcesPresent`` distinguish data that
+    is unavailable in a legacy/minimal snapshot from a true zero.  Tile
+    resources are always part of the WorldState tiles: absence of a tile
+    ``resource`` object is a real zero, while a malformed present object fails.
+    """
+
+    required = {
+        "agentFieldsPresent", "carried", "noCarriedFoodAgents", "energyZeroAgents",
+        "factionResourcesPresent", "stored", "tile", "tileCapacity",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("resource metrics fields are invalid")
+    if type(value.get("agentFieldsPresent")) is not bool or type(value.get("factionResourcesPresent")) is not bool:
+        raise ObserverRuntimeError("resource metrics presence flags are invalid")
+    result = {
+        "agentFieldsPresent": value["agentFieldsPresent"],
+        "carried": _resource_triple(value.get("carried"), "stored"),
+        "factionResourcesPresent": value["factionResourcesPresent"],
+        "stored": _resource_triple(value.get("stored"), "stored"),
+        "tile": _resource_triple(value.get("tile"), "stored"),
+        "tileCapacity": _resource_triple(value.get("tileCapacity"), "stored"),
+    }
+    for key in ("noCarriedFoodAgents", "energyZeroAgents"):
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("resource metrics agent count is invalid")
+        result[key] = count
+    for kind in OBSERVER_RESOURCE_KINDS:
+        if result["tile"][kind] > result["tileCapacity"][kind]:
+            raise ObserverRuntimeError("resource metrics tile amount exceeds its capacity")
+    if not result["agentFieldsPresent"]:
+        if any(result["carried"].values()) or result["noCarriedFoodAgents"] or result["energyZeroAgents"]:
+            raise ObserverRuntimeError("unobservable agent resources must not carry fabricated counts")
+    if not result["factionResourcesPresent"] and any(result["stored"].values()):
+        raise ObserverRuntimeError("unobservable faction resources must not carry fabricated counts")
+    return result
+
+
+def _tile_resource_totals(snapshot: dict) -> tuple[dict, dict]:
+    tiles = snapshot.get("tiles")
+    if not isinstance(tiles, list):
+        raise ObserverRuntimeError("snapshot tiles must be a list")
+    tile = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
+    capacity = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
+    for row in tiles:
+        if not isinstance(row, dict):
+            raise ObserverRuntimeError("snapshot tile must be an object")
+        if "resource" not in row:
+            continue
+        resource = row["resource"]
+        if not isinstance(resource, dict) or set(resource) != {"kind", "amount", "maxAmount"}:
+            raise ObserverRuntimeError("snapshot tile resource fields are invalid")
+        kind = resource.get("kind")
+        if kind not in OBSERVER_RESOURCE_KINDS:
+            raise ObserverRuntimeError("snapshot tile resource kind is invalid")
+        amount = _resource_total(resource.get("amount"), "snapshot tile")
+        maximum = _resource_total(resource.get("maxAmount"), "snapshot tile")
+        if amount > maximum:
+            raise ObserverRuntimeError("snapshot tile resource exceeds its capacity")
+        tile[kind] += amount
+        capacity[kind] += maximum
+        if tile[kind] > OBSERVER_RESOURCE_TOTAL_MAX or capacity[kind] > OBSERVER_RESOURCE_TOTAL_MAX:
+            raise ObserverRuntimeError("snapshot tile resources exceed the bounded total")
+    return tile, capacity
+
+
+def _agent_resource_inventory(value) -> dict:
+    return _resource_triple(value, "snapshot agent inventory")
+
+
+def resource_metrics(snapshot: dict) -> dict:
+    """Derive aggregate resource facts without retaining per-agent inventories."""
+
+    tile, capacity = _tile_resource_totals(snapshot)
+
+    carried = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
+    no_food = 0
+    energy_zero = 0
+    complete_agents = 0
+    missing_agents = 0
+    agents = snapshot.get("agents")
+    if not isinstance(agents, list):
+        raise ObserverRuntimeError("snapshot agents must be a list")
+    for agent in agents:
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        has_inventory = "inventory" in agent
+        has_energy = "energy" in agent
+        inventory = None
+        energy = None
+        if has_inventory:
+            inventory = _agent_resource_inventory(agent.get("inventory"))
+        if has_energy:
+            energy = _resource_total(agent.get("energy"), "snapshot agent energy")
+        if not has_inventory or not has_energy:
+            missing_agents += 1
+            continue
+        complete_agents += 1
+        for kind in OBSERVER_RESOURCE_KINDS:
+            carried[kind] += inventory[kind]
+            if carried[kind] > OBSERVER_RESOURCE_TOTAL_MAX:
+                raise ObserverRuntimeError("snapshot carried resources exceed the bounded total")
+        if inventory["food"] == 0:
+            no_food += 1
+        if energy == 0:
+            energy_zero += 1
+    if missing_agents and complete_agents:
+        raise ObserverRuntimeError("snapshot agent resource fields are incomplete")
+    agent_fields_present = missing_agents == 0
+
+    stored = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
+    factions = snapshot.get("factions")
+    if not isinstance(factions, list):
+        raise ObserverRuntimeError("snapshot factions must be a list")
+    faction_resource_count = 0
+    for faction in factions:
+        if not isinstance(faction, dict):
+            raise ObserverRuntimeError("snapshot faction must be an object")
+        if "resources" not in faction:
+            continue
+        faction_resource_count += 1
+        resources = _resource_triple(faction.get("resources"), "snapshot faction")
+        for kind in OBSERVER_RESOURCE_KINDS:
+            stored[kind] += resources[kind]
+            if stored[kind] > OBSERVER_RESOURCE_TOTAL_MAX:
+                raise ObserverRuntimeError("snapshot stored resources exceed the bounded total")
+    if faction_resource_count not in (0, len(factions)):
+        raise ObserverRuntimeError("snapshot faction resource fields are incomplete")
+    faction_resources_present = bool(factions) and faction_resource_count == len(factions)
+
+    return validate_resource_metrics({
+        "agentFieldsPresent": agent_fields_present,
+        "carried": carried if agent_fields_present else {kind: 0 for kind in OBSERVER_RESOURCE_KINDS},
+        "noCarriedFoodAgents": no_food if agent_fields_present else 0,
+        "energyZeroAgents": energy_zero if agent_fields_present else 0,
+        "factionResourcesPresent": faction_resources_present,
+        "stored": stored if faction_resources_present else {kind: 0 for kind in OBSERVER_RESOURCE_KINDS},
+        "tile": tile,
+        "tileCapacity": capacity,
+    })
+
+
+def resource_deltas(previous_metrics, current_metrics) -> dict:
+    """Exact observation-to-observation movement in the aggregate resource census."""
+
+    empty = {
+        "classificationPresent": False,
+        "energyZeroBefore": 0,
+        "energyZeroAfter": 0,
+        "energyZeroDelta": 0,
+    }
+    if not isinstance(previous_metrics, dict) or not isinstance(current_metrics, dict):
+        return empty
+    if "resources" not in previous_metrics or "resources" not in current_metrics:
+        return empty
+    previous = validate_resource_metrics(previous_metrics["resources"])
+    current = validate_resource_metrics(current_metrics["resources"])
+    if not previous["agentFieldsPresent"] or not current["agentFieldsPresent"]:
+        return empty
+    before = previous["energyZeroAgents"]
+    after = current["energyZeroAgents"]
+    return {
+        "classificationPresent": True,
+        "energyZeroBefore": before,
+        "energyZeroAfter": after,
+        "energyZeroDelta": after - before,
+    }
+
+
 def validate_faction_metrics(value) -> dict:
     """Bounded per-faction census persisted inside ``metrics``."""
 
@@ -2260,6 +2459,7 @@ def normalize_observation(observation: dict) -> dict:
             "lineage": lineage_metrics(snapshot),
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
+            "resources": resource_metrics(snapshot),
             "halo": halo_metrics(snapshot, observation.get("halo")),
         },
         "events": tuple(observation["events"]),
@@ -2843,6 +3043,7 @@ def diff_observation(
             current["haloAgentIds"],
         )
         halo_deltas = halo_population_deltas(previous["metrics"], current["metrics"])
+        resource_delta = resource_deltas(previous["metrics"], current["metrics"])
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=previous_tick,
@@ -2867,6 +3068,12 @@ def diff_observation(
             "regions": (),
         }
         halo_deltas = {"classificationPresent": False, "totalDelta": 0, "regions": ()}
+        resource_delta = {
+            "classificationPresent": False,
+            "energyZeroBefore": 0,
+            "energyZeroAfter": 0,
+            "energyZeroDelta": 0,
+        }
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=None,
@@ -2890,6 +3097,7 @@ def diff_observation(
         "demographicFlow": flow,
         "crossRegionFlow": cross_region,
         "haloPopulationDeltas": halo_deltas,
+        "resourceDeltas": resource_delta,
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
@@ -3040,6 +3248,34 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
             }
         )
     covered_event_ids = set(_covered_event_ids(diff))
+    resource_delta = diff.get("resourceDeltas")
+    if isinstance(resource_delta, dict) and resource_delta.get("classificationPresent") is True:
+        before = resource_delta["energyZeroBefore"]
+        after = resource_delta["energyZeroAfter"]
+        delta = resource_delta["energyZeroDelta"]
+        if delta > 0:
+            if before == 0:
+                title = f"エネルギー0の個体が新たに観測された（0→{after}体）"
+                score = DERIVED_TOPIC_WEIGHTS["resource_pressure"]
+            else:
+                title = f"エネルギー0の個体が増加（{before}→{after}体）"
+                score = DERIVED_TOPIC_WEIGHTS["resource_pressure"] - 4
+            candidates.append({
+                "kind": "resource_pressure",
+                "eventId": None,
+                "score": score,
+                "tick": tick,
+                "title": title,
+            })
+        elif before > 0 and after == 0:
+            candidates.append({
+                "kind": "resource_pressure",
+                "eventId": None,
+                "score": DERIVED_TOPIC_WEIGHTS["resource_pressure"] - 13,
+                "tick": tick,
+                "title": f"エネルギー0の個体が観測上いなくなった（{before}→0体）",
+            })
+
     for event in diff["unseenEvents"]:
         kind = event["kind"]
         # Confirmed resident deaths are already represented by the aggregate
@@ -3106,6 +3342,11 @@ def topic_seeds(topics) -> tuple:
 def has_changes(diff: dict) -> bool:
     if diff["births"] or diff["deaths"] or diff["populationDelta"]:
         return True
+    resource_delta = diff.get("resourceDeltas")
+    if (isinstance(resource_delta, dict)
+            and resource_delta.get("classificationPresent") is True
+            and resource_delta.get("energyZeroDelta")):
+        return True
     return bool(newsworthy_faction_deltas(diff.get("factionDeltas"))) or bool(diff["unseenEvents"])
 
 
@@ -3123,6 +3364,12 @@ def next_focus(diff: dict, topics=()) -> tuple:
         focus.append(f"勢力{faction['name']}の人口推移")
     if diff["populationDelta"]:
         focus.append(f"{diff['regionId']} の人口推移")
+    resource_delta = diff.get("resourceDeltas")
+    if isinstance(resource_delta, dict) and resource_delta.get("classificationPresent") is True:
+        if resource_delta.get("energyZeroDelta", 0) > 0:
+            focus.append("エネルギー0の個体数が続くか")
+        elif resource_delta.get("energyZeroBefore", 0) > 0 and resource_delta.get("energyZeroAfter") == 0:
+            focus.append("エネルギー0の個体が再び現れるか")
     shown = {topic["title"] for topic in topics}
     for event in diff["unseenEvents"]:
         if event["message"] in shown:
