@@ -117,7 +117,27 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
 
-    def test_sys_tmp_test_artifacts_removes_idle_devin_overflow_children_only(self):
+    def test_sys_tmp_test_artifacts_apply_batches_candidates(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        paths = []
+        for index in range(130):
+            path = p / f'vmops-gw-batch{index:03d}'
+            path.mkdir()
+            data = path / 'data.bin'
+            data.write_text('x')
+            stamp = time.time() - 3 * 86400
+            os.utime(data, (stamp, stamp))
+            os.utime(path, (stamp, stamp))
+            paths.append(path)
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
+        self.assertTrue(all(not path.exists() for path in paths))
+
+    def test_sys_tmp_test_artifacts_removes_idle_devin_overflow_children_of_any_size(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
         p = Path(tempdir.name)
@@ -138,7 +158,7 @@ class StagedTests(unittest.TestCase):
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertFalse(old.exists(), applied.stdout + applied.stderr)
         self.assertTrue(recent.exists())
-        self.assertTrue(small.exists())
+        self.assertFalse(small.exists())
         self.assertTrue(outside.exists())
         self.assertTrue(root.exists())
 

@@ -83,63 +83,9 @@ is_older_than() {
   (( now - mtime > days * 86400 ))
 }
 
-artifact_refs() {
-  local ps_out line proc_out path
-  if ! ps_out="$(ps -eww -o args= 2>/dev/null)"; then
-    return 1
-  fi
-  while IFS= read -r line; do
-    [[ "$line" == *storage_reclaim_staged* ]] && continue
-    for path in "$@"; do
-      if [[ "$line" == *"$path"* ]]; then printf '%s\n' "$path"; fi
-    done
-  done <<< "$ps_out"
-  if [[ -d /proc ]]; then
-    if ! proc_out="$(sudo -n python3 -c 'import os
-for pid in os.listdir("/proc"):
-    if not pid.isdigit():
-        continue
-    proc = "/proc/" + pid
-    try:
-        print(os.readlink(proc + "/cwd"))
-    except FileNotFoundError:
-        pass
-    try:
-        fds = os.listdir(proc + "/fd")
-    except FileNotFoundError:
-        continue
-    for fd in fds:
-        try:
-            print(os.readlink(proc + "/fd/" + fd))
-        except FileNotFoundError:
-            pass' 2>/dev/null)"; then
-      return 1
-    fi
-    while IFS= read -r line; do
-      [[ -n "$line" ]] || continue
-      for path in "$@"; do
-        if [[ "$line" == "$path" || "$line" == "$path"/* ]]; then printf '%s\n' "$path"; fi
-      done
-    done <<< "$proc_out"
-  fi
-}
-
-ref_listed() {
-  local needle="$1" refs="$2" line
-  while IFS= read -r line; do
-    [[ "$line" == "$needle" ]] && return 0
-  done <<< "$refs"
-  return 1
-}
-
-sys_tmp_candidate_idle() {
-  local path="$1" recent
-  [[ -d "$path" && ! -L "$path" && -O "$path" ]] || return 1
-  is_older_than "$path" 1 || return 1
-  if ! recent="$(find "$path" -mindepth 1 -mtime -1 -print -quit 2>/dev/null)"; then
-    return 2
-  fi
-  [[ -z "$recent" ]]
+rm_batch() {
+  [[ $# -eq 0 ]] && return 0
+  rm -rf -- "$@" 2>/dev/null
 }
 
 should_run() {
@@ -357,54 +303,45 @@ fi
 
 if should_run sys_tmp_test_artifacts; then
   rc_all=0; reason="none"; found=0; targeted=0
-  candidates=()
-  possible=("$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/playwright_chromiumdev_profile-*)
-  for artifact in "$sys_tmp"/devin-overflows-*/*/content.txt; do
-    [[ -f "$artifact" && ! -L "$artifact" ]] || continue
-    child="$(dirname "$artifact")"
-    overflow_root="$(dirname "$child")"
-    [[ -d "$overflow_root" && ! -L "$overflow_root" && -O "$overflow_root" ]] || continue
-    size="$(stat -c %s "$artifact" 2>/dev/null || printf '0')"
-    [[ "$size" =~ ^[0-9]+$ ]] || size=0
-    (( size >= 65536 )) || continue
-    possible+=("$child")
-  done
-  for path in "${possible[@]}"; do
-    [[ -e "$path" || -L "$path" ]] || continue
-    found=1
-    base="$(basename "$path")"
-    parent="$(basename "$(dirname "$path")")"
-    if [[ "$parent" =~ ^devin-overflows-[A-Za-z0-9_.=-]+$ ]]; then
-      [[ "$base" =~ ^[A-Za-z0-9_.=-]+$ && "$path" == "$sys_tmp/$parent/$base" ]] || continue
-      canonical_path="$(readlink -f "$path" 2>/dev/null || true)"
-      [[ "$canonical_path" == "$path" ]] || continue
-    else
-      [[ "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
-    fi
-    if sys_tmp_candidate_idle "$path"; then idle_rc=0; else idle_rc=$?; fi
-    if [[ $idle_rc -eq 0 ]]; then
-      candidates+=("$path")
-    elif [[ $idle_rc -eq 2 ]]; then
-      rc_all=1; reason="command_failed"
-    fi
-  done
-  if [[ ${#candidates[@]} -gt 0 && $rc_all -eq 0 ]]; then
-    if ! refs="$(artifact_refs "${candidates[@]}")"; then
-      rc_all=1; reason="command_failed"
-    else
-      for path in "${candidates[@]}"; do
-        ref_listed "$path" "$refs" && continue
-        if sys_tmp_candidate_idle "$path"; then idle_rc=0; else idle_rc=$?; fi
-        if [[ $idle_rc -eq 2 ]]; then
-          rc_all=1; reason="command_failed"; continue
-        fi
-        [[ $idle_rc -eq 0 ]] || continue
+  batch=(); ready=()
+  scanner="${STORAGE_RECLAIM_SCANNER:-ops/vm_actions/scan_sys_tmp_test_artifacts.py}"
+  if [[ ! -f "$scanner" ]]; then
+    rc_all=1; reason="command_failed"
+  elif scan_out="$(sudo -n python3 "$scanner" --sys-tmp "$sys_tmp" --scan-ready --owner-uid "$(id -u)" 2>/dev/null)"; then
+    while IFS= read -r path; do
+      [[ -n "$path" ]] || continue
+      parent_path="${path%/*}"
+      parent="${parent_path##*/}"
+      base="${path##*/}"
+      valid=0
+      if [[ "$parent" =~ ^devin-overflows-[A-Za-z0-9_.=-]+$ ]]; then
+        [[ "$base" =~ ^[A-Za-z0-9_.=-]+$ && "$path" == "$sys_tmp/$parent/$base" ]] && valid=1
+      elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]]; then
+        valid=1
+      fi
+      if [[ $valid -ne 1 ]]; then
+        rc_all=1; reason="command_failed"; continue
+      fi
+      found=1
+      ready+=("$path")
+    done <<< "$scan_out"
+    if [[ $rc_all -eq 0 ]]; then
+      for path in "${ready[@]}"; do
         targeted=$(( targeted + 1 ))
-        if [[ "$apply" == 1 ]] && ! rm -rf -- "$path" 2>/dev/null; then
-          rc_all=1; reason="command_failed"
+        if [[ "$apply" == 1 ]]; then
+          batch+=("$path")
+          if [[ ${#batch[@]} -ge 128 ]]; then
+            rm_batch "${batch[@]}" || { rc_all=1; reason="command_failed"; }
+            batch=()
+          fi
         fi
       done
     fi
+    if [[ "$apply" == 1 && ${#batch[@]} -gt 0 ]]; then
+      rm_batch "${batch[@]}" || { rc_all=1; reason="command_failed"; }
+    fi
+  else
+    rc_all=1; reason="command_failed"
   fi
   if [[ $rc_all -ne 0 ]]; then
     stage_line sys_tmp_test_artifacts failed "$reason"
@@ -413,6 +350,7 @@ if should_run sys_tmp_test_artifacts; then
   else
     stage_line sys_tmp_test_artifacts ok none
   fi
+
 fi
 
 exit 0
