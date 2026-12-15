@@ -226,17 +226,16 @@ def terminal(runtime_dir: Path, identity: dict):
            and all(c in '0123456789abcdef' for c in digest))
     kind=reason
     loop_evidence=state.get('terminal_evidence') == hanjuku_repetition.EVIDENCE
-    if reason=='game_clear':
-        valid=valid and state.get('clear_ending_seen') is True
-        if state.get('terminal_evidence') == CLEAR_STALL_EVIDENCE:
-            # The clear fallback keeps the stall's own proof: re-verify it,
-            # and that it happened on an ending scene after an accepted read.
-            kind=state.get('clear_stall_reason')
-            loop_evidence=state.get('repetition_evidence') is not None
-            valid=(valid and kind in ('screen_stalled','input_stalled')
-                   and isinstance(state.get('clear_ending_evidence'),dict)
-                   and state.get('gameplay_seen') is True
-                   and state.get('phase') in CLEAR_SCAN_PHASES)
+    if reason=='game_clear' and state.get('terminal_evidence') == CLEAR_STALL_EVIDENCE:
+        # The clear fallback keeps the stall's own proof: re-verify it, and
+        # that it happened on an ending scene after an accepted read.
+        kind=state.get('clear_stall_reason')
+        loop_evidence=state.get('repetition_evidence') is not None
+        valid=(valid and kind in ('screen_stalled','input_stalled')
+               and state.get('clear_ending_seen') is True
+               and isinstance(state.get('clear_ending_evidence'),dict)
+               and state.get('gameplay_seen') is True
+               and state.get('phase') in CLEAR_SCAN_PHASES)
     if kind=='screen_stalled':
         valid=valid and state.get('unchanged_seconds',0)>=STALL_SECONDS
         if loop_evidence:
