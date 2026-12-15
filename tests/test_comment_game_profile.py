@@ -388,6 +388,52 @@ def test_hanjuku_profile_fails_closed_for_a_broken_or_symlinked_decisions_log(tm
     _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
 
 
+def test_hanjuku_profile_reads_recent_events_from_rotated_previous_log(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    _write_hanjuku_decisions(tmp_path, identity, [])
+    previous = tmp_path / "runtimes" / identity["runtime_id"] / "hanjuku_decisions.previous.jsonl"
+    row = _hanjuku_decision(identity, "battle_result", at - 20,
+                            ally="どうし", enemy="四季王", outcome="loss")
+    previous.write_text(json.dumps(row, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert "直前の戦闘: 味方「どうし」が敵「四季王」に敗北。" in profile["game_state"]
+    assert "直前の戦闘: 味方「どうし」が敵「四季王」に敗北。" in profile["ui_memo"]
+
+
+def test_hanjuku_profile_ignores_only_a_trailing_unterminated_decision_row(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    row = _hanjuku_decision(identity, "castle_lost_observed", at - 5, castle="ベルン")
+    path = tmp_path / "runtimes" / identity["runtime_id"] / "hanjuku_decisions.jsonl"
+    path.write_text(json.dumps(row, ensure_ascii=False) + "\n" + '{"event":"decision", broken',
+                    encoding="utf-8")
+
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert "第3話" in profile["game_state"]
+    assert "直前にベルン城を喪失。" in profile["game_state"]
+
+
+def test_hanjuku_profile_does_not_use_a_valid_unterminated_decision_row(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    row = _hanjuku_decision(identity, "castle_lost_observed", at - 5, castle="ベルン")
+    path = tmp_path / "runtimes" / identity["runtime_id"] / "hanjuku_decisions.jsonl"
+    path.write_text(json.dumps(row, ensure_ascii=False), encoding="utf-8")
+
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert "第3話" in profile["game_state"]
+    assert "直前にベルン城を喪失。" not in profile["game_state"]
+
+
+def test_hanjuku_profile_fails_closed_for_a_symlinked_previous_decisions_log(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    _write_hanjuku_decisions(tmp_path, identity, [])
+    target = tmp_path / "previous-target.jsonl"
+    target.write_text("", encoding="utf-8")
+    previous = tmp_path / "runtimes" / identity["runtime_id"] / "hanjuku_decisions.previous.jsonl"
+    previous.symlink_to(target)
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
 def test_hanjuku_profile_fails_closed_for_a_symlinked_runtime(tmp_path):
     identity, at = _write_hanjuku_runtime(tmp_path)
     runtime_dir = tmp_path / "runtimes" / identity["runtime_id"]

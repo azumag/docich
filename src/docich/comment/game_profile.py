@@ -654,10 +654,17 @@ def _read_hanjuku_decision_rows(path: Path):
             tail = stream.read()
     except OSError:
         return None
+    newline_terminated = tail.endswith(b"\n")
     if offset:
         tail = tail.partition(b"\n")[2]
+    lines = tail.splitlines()
+    if lines and not newline_terminated:
+        # append_log writes one JSON object plus '\n' atomically. A final
+        # unterminated line is still being appended; only newline-terminated
+        # corrupt rows make the log unsafe.
+        lines = lines[:-1]
     rows = []
-    for raw in tail.splitlines():
+    for raw in lines:
         try:
             row = json.loads(raw)
         except (ValueError, UnicodeError):
@@ -690,9 +697,15 @@ def _hanjuku_decision_event_sentence(row: dict) -> str:
 
 
 def _hanjuku_recent_event_facts(runtime_dir: Path, active: dict, now_sec: float):
-    rows = _read_hanjuku_decision_rows(runtime_dir / "hanjuku_decisions.jsonl")
-    if rows is None:
-        return None
+    rows = []
+    # append_log rotates the active file into .previous before opening a new
+    # active file. Read both tails so events just before rotation remain
+    # available inside the short recent-event window.
+    for name in ("hanjuku_decisions.previous.jsonl", "hanjuku_decisions.jsonl"):
+        part = _read_hanjuku_decision_rows(runtime_dir / name)
+        if part is None:
+            return None
+        rows.extend(part)
     kinds = {"battle_result", "battle_start", "defense_observed",
              "castle_lost_observed", "castle_owned_observed", "battle_egg_dropped"}
     candidates = []
