@@ -185,6 +185,13 @@ def _note_egg_selected(mem):
         if battle.get('egg_resummon_last_resort_armed'):
             battle.pop('egg_resummon_last_resort_armed', None)
             battle['egg_resummon_last_resort_used'] = True
+            # g1639 2026-12-15 22:44 ミモザ: the resummon fired because the
+            # total cap had blocked the egg, and the cap (41 > 40) then made the
+            # very first monster menu return it (HP 100 vs 47), so the general
+            # fell at HP 8. The one resummon starts a fresh bounded count; the
+            # total_cap block and the once-per-battle flag stop any further one.
+            battle['monster_menu_choices'] = 0
+            battle.pop('monster_menu_total_cap_logged', None)
     # 今回の選択で出る召喚獣は新しい個体として扱う。前回の停滞帰還ラッチや
     # 実効なしカウントが残ると、同じ敵HPの1ターン目から即「もどれ」になる。
     for key in ('monster_stall', 'monster_no_damage',
