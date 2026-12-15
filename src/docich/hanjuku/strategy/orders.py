@@ -6,6 +6,7 @@ last-castle guard. Returns plans and records; never pad input.
 """
 from __future__ import annotations
 
+import math
 from collections import Counter
 from copy import deepcopy
 
@@ -4264,6 +4265,25 @@ def _recall_owned(mem, chapter, owned, origin=None):
     return reachable or owned
 
 
+def _recall_position(state):
+    """The recalled unit's measured world cell as ints, or None.
+
+    The bound ``origin`` wins; otherwise the camp's own cell ``camp_world``
+    (field cursor arithmetic, or the Y view's opening cursor that いどう places
+    on the camp). The destination distance and the reachability filter of
+    ``_recall_owned`` must judge from the same position: with only
+    ``camp_world`` known the cliff filter used to see no position at all.
+    """
+    if not isinstance(state, dict):
+        return None
+    for key in ('origin', 'camp_world'):
+        value = state.get(key)
+        if (isinstance(value, (list, tuple)) and len(value) == 2
+                and all(type(axis) in (int, float) and math.isfinite(axis) for axis in value)):
+            return [round(axis) for axis in value]
+    return None
+
+
 def _ch9_leg_ends(mem, state, owned):
     """Keep a cliff-west ch9 camper on the road leg it was marching.
 
@@ -4296,9 +4316,11 @@ def _recall_goal(mem, flags=None):
     chapter = mem.get('chapter') or 0
     cells = chart.castles(chapter)
     state = _flow(mem).get('recall') or {}
+    # The cliff filter judges from the camp's measured cell even when only
+    # camp_world bound (owner 2026-12-15: 崖や障害物を挟む城は除く).
     owned = _recall_owned(mem, chapter, sorted(c for c in _owned(mem) if c in cells
                                              and (flags is None or flags.get(c) == 'own')),
-                          origin=state.get('origin'))
+                          origin=_recall_position(state))
     owned = _ch9_leg_ends(mem, state, owned)
     # Owner 2026-11-18 02:3x: a general who sortied into the back half must
     # come back through the shared hub, always and first. The two-leg plan is
@@ -4397,24 +4419,24 @@ def _fort_recall_goal(mem, state):
     2026-11-02 17:25-17:33 (ヘパイストス, HP19/49, in a 砦 with キール) opened the
     picker with no own castle in view and got アルマムーン for that reason.
 
-    Position, in order: the measured camp cell (origin); the latest departure
-    of a general seen in this 砦 — the fort holds them together, so a mate's
-    record locates it as well as his own; the home castle only when neither
-    exists. Any own castle supplies him.
+    Position, in order: the measured camp cell (origin, else camp_world — the
+    Y view opens on the 砦's own sortie marker); the latest departure of a
+    general seen in this 砦 — the fort holds them together, so a mate's record
+    locates it as well as his own; the home castle only when neither exists.
+    Any own castle supplies him.
     """
     chapter = mem.get('chapter') or 0
     cells = chart.castles(chapter)
+    origin = _recall_position(state)
     owned = _recall_owned(mem, chapter, sorted(c for c in _owned(mem) if c in cells),
-                          origin=state.get('origin'))
+                          origin=origin)
     if not owned:
         return None
 
     def nearest(x, y):
         return min(owned, key=lambda c: ((cells[c][0] - x) ** 2 + (cells[c][1] - y) ** 2, c))
 
-    origin = state.get('origin')
-    if (isinstance(origin, (list, tuple)) and len(origin) == 2
-            and all(type(value) is int for value in origin)):
+    if origin is not None:
         return nearest(*origin)
     general = state.get('general')
     members = [name for name in (state.get('fort_members') or ()) if isinstance(name, str)]
