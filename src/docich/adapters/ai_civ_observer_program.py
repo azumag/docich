@@ -279,6 +279,60 @@ def _role_metrics_suffix(metrics) -> str:
     return suffix
 
 
+_AGENT_ACTIVITY_LABELS = {
+    "gathering": "採取",
+    "hauling": "搬送",
+    "construction": "建設",
+    "trading": "交易",
+    "moving": "移動",
+    "recovery": "休息",
+    "waiting": "待機",
+    "resource_shortage": "資源難",
+    "other": "その他",
+}
+
+
+def _agent_activity_suffix(metrics) -> str:
+    """Compact fixed-category activity census; raw upstream status is never shown."""
+
+    activity = metrics.get("agentActivity")
+    if not isinstance(activity, dict) or activity.get("activityPresent") is not True:
+        return ""
+    observed = activity.get("observedAgents")
+    enabled = activity.get("autonomyEnabled")
+    disabled = activity.get("autonomyDisabled")
+    counts = activity.get("counts")
+    if (not isinstance(counts, dict) or not counts
+            or type(observed) is not int or isinstance(observed, bool) or observed <= 0
+            or type(enabled) is not int or isinstance(enabled, bool) or enabled < 0
+            or type(disabled) is not int or isinstance(disabled, bool) or disabled < 0
+            or enabled + disabled != observed):
+        return ""
+    rows = []
+    for category, count in counts.items():
+        label = _AGENT_ACTIVITY_LABELS.get(category)
+        if label is None or type(count) is not int or isinstance(count, bool) or count <= 0:
+            return ""
+        rows.append((category, label, count))
+    if sum(row[2] for row in rows) != observed:
+        return ""
+    order = {category: index for index, category in enumerate(_AGENT_ACTIVITY_LABELS)}
+    rows.sort(key=lambda row: (-row[2], order[row[0]]))
+    shown = rows[:2]
+    parts = [f"{label}{count}" for _category, label, count in shown]
+    hidden_count = sum(row[2] for row in rows[2:])
+    if hidden_count:
+        parts.append(f"他{hidden_count}")
+    population = metrics.get("populationLiving")
+    coverage = ""
+    if type(population) is int and not isinstance(population, bool) and observed != population:
+        coverage = f"（観測{observed}/{population}体）"
+    return (
+        f" / 行動{coverage} " + "・".join(parts)
+        + f" / 自律{enabled}・外部{disabled}"
+    )
+
+
 def _resource_amount(value) -> int | None:
     return value if type(value) is int and not isinstance(value, bool) and value >= 0 else None
 
@@ -815,7 +869,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         window_counts += f" / {activity_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}",
+        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}",
         window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]

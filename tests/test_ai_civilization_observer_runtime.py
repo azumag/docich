@@ -2555,6 +2555,113 @@ def test_role_shift_requires_complete_coverage_and_ignores_proportional_growth()
     assert incomplete == {"classificationPresent": False, "rows": ()}
 
 
+def test_agent_activity_metrics_are_fixed_aggregate_counts_without_raw_status():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    statuses = {
+        "agent-1": ("inventory full", True),
+        "agent-2": ("\x00 malformed but dead", "not-a-bool"),
+        "agent-3": ("gathering food", True),
+        "agent-4": ("waiting in crowd", False),
+    }
+    for agent in data["snapshot"]["agents"]:
+        status, autonomy = statuses[agent["id"]]
+        agent["status"] = status
+        agent["autonomy"] = autonomy
+
+    activity = mod.normalize_observation(data)["metrics"]["agentActivity"]
+
+    assert activity == {
+        "activityPresent": True,
+        "observedAgents": 3,
+        "autonomyEnabled": 2,
+        "autonomyDisabled": 1,
+        "counts": {"gathering": 1, "hauling": 1, "waiting": 1},
+    }
+    serialized = json.dumps(activity, ensure_ascii=False)
+    assert "inventory full" not in serialized
+    assert "gathering food" not in serialized
+    assert "agent-1" not in serialized
+
+
+def test_agent_activity_classification_covers_upstream_generated_statuses():
+    mod = runtime()
+    cases = {
+        "gathering wood": "gathering",
+        "seeking food": "gathering",
+        "stone secured for founding camp": "gathering",
+        "inventory full": "hauling",
+        "24 resources await storage": "hauling",
+        "preparing camp": "construction",
+        "building workshop 2/6": "construction",
+        "missing materials for storehouse": "construction",
+        "waiting to cross region for trade with agent-global:garden-2:x": "trading",
+        "locating trade counterparty agent-global:garden-2:x": "trading",
+        "trade failed": "trading",
+        "moving to 13,7": "moving",
+        "resting during pregnancy": "recovery",
+        "path blocked": "waiting",
+        "no food known": "resource_shortage",
+        "wood depleted": "resource_shortage",
+        "a future upstream status": "other",
+    }
+    for status, expected in cases.items():
+        assert mod._activity_category(status) == expected, status
+
+
+def test_agent_activity_metrics_fail_closed_on_partial_or_malformed_live_fields():
+    mod = runtime()
+    partial = copy.deepcopy(load_fixture())
+    partial["snapshot"]["agents"][0]["autonomy"] = True
+    with pytest.raises(ValueError, match="autonomy/status fields are incomplete"):
+        mod.normalize_observation(partial)
+
+    malformed = copy.deepcopy(load_fixture())
+    malformed["snapshot"]["agents"][0].update({"autonomy": "yes", "status": "idle"})
+    with pytest.raises(ValueError, match="autonomy is invalid"):
+        mod.normalize_observation(malformed)
+
+    malformed = copy.deepcopy(load_fixture())
+    malformed["snapshot"]["agents"][0].update({"autonomy": True, "status": "x" * 257})
+    with pytest.raises(ValueError, match="status is invalid"):
+        mod.normalize_observation(malformed)
+
+    inconsistent = {
+        "activityPresent": True,
+        "observedAgents": 2,
+        "autonomyEnabled": 1,
+        "autonomyDisabled": 1,
+        "counts": {"waiting": 1},
+    }
+    with pytest.raises(ValueError, match="counts are inconsistent"):
+        mod.validate_agent_activity_metrics(inconsistent)
+
+    unknown = {
+        "activityPresent": True,
+        "observedAgents": 1,
+        "autonomyEnabled": 1,
+        "autonomyDisabled": 0,
+        "counts": {"combat": 1},
+    }
+    with pytest.raises(ValueError, match="category is invalid"):
+        mod.validate_agent_activity_metrics(unknown)
+
+
+def test_previous_agent_activity_census_is_bounded_to_living_ids():
+    mod = runtime()
+    data = load_fixture()
+    previous = copy.deepcopy(data["previous"])
+    previous["metrics"]["agentActivity"] = {
+        "activityPresent": True,
+        "observedAgents": len(previous["livingAgentIds"]) + 1,
+        "autonomyEnabled": len(previous["livingAgentIds"]) + 1,
+        "autonomyDisabled": 0,
+        "counts": {"waiting": len(previous["livingAgentIds"]) + 1},
+    }
+    with pytest.raises(ValueError, match="agent activity census exceeds"):
+        mod.validate_previous(previous, data["snapshot"]["regionId"])
+
+
 def test_structure_metrics_are_fixed_type_status_aggregate_counts():
     mod = runtime()
     data = copy.deepcopy(load_fixture())
