@@ -408,6 +408,7 @@ KEY_OWNERSHIP = {
     'carry_tracking': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # carry追跡の手順状態
     'castle_jump': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城ジャンプナビゲーション状態
     'castle_jump_skip': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スキップ
+    'castle_unlisted_sources': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 一覧走査で不在と実測した出撃元
     'castle_jump_y': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上 Y 経路退避
     'castle_jump_menu_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # Xメニュー失敗回数(step別)
     'castle_jump_stall_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # #5275/#5276 城ジャンプ再開ループの停滞回数(step別)

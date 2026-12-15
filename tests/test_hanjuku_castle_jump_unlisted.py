@@ -25,6 +25,7 @@ def test_an_unlisted_source_abandons_the_order():
     assert mem['plan']['orders'][STEP] == 'failed'
     assert mem['plan']['active'] is None
     assert mem['castle_jump_skip']['step'] == STEP
+    assert mem['castle_unlisted_sources'] == {'ボス': 100}
     decisions = [r['decision'] for r in mem['_records']]
     assert 'castle_jump_unlisted' in decisions
 
@@ -43,6 +44,24 @@ def test_an_unlisted_source_failure_enters_the_retry_suppression_window():
 
     assert mem['plan']['orders'][STEP] == 'failed'
     assert 'plan_step_rearmed' not in [r['decision'] for r in mem['_records']]
+
+
+def test_an_unlisted_source_invalidates_the_plan_that_reuses_it():
+    mem = _mem(M.CASTLE_JUMP_SCROLL_LIMIT)
+    mem['plan']['chart_plan'] = {'orders': [
+        {'step': STEP, 'source': 'ボス', 'target': '敵城', 'purpose': 'attack'},
+        {'step': 'A:y', 'source': 'ボス', 'target': '敵城2', 'purpose': 'attack'},
+        {'step': 'A:z', 'source': '別城', 'target': '敵城', 'purpose': 'attack'},
+    ]}
+    mem['chart_plan_tick'] = 90
+    screen = Screen([], None, '', kind='map')
+    assert M._end_castle_jump(screen, mem, 'castle_missing') == []
+    assert mem['plan']['chart_plan'] is None
+    assert 'chart_plan_tick' not in mem
+    invalidated = [r for r in mem['_records'] if r['decision'] == 'chart_plan_invalidated']
+    assert len(invalidated) == 1
+    assert invalidated[0]['observed_metric']['source'] == 'ボス'
+    assert invalidated[0]['observed_metric']['affected_count'] == 2
 
 
 def test_a_short_scroll_keeps_the_order():

@@ -1791,6 +1791,29 @@ def _end_castle_jump(screen, mem, why):
                 _plan_region(mem)['active'] = None
                 mem['castle_jump_skip'] = {'step': step_key,
                                            'tick': int(mem.get('tick') or 0)}
+                source = jump.get('source')
+                if isinstance(source, str) and source:
+                    unlisted = mem.get('castle_unlisted_sources')
+                    unlisted = dict(unlisted) if isinstance(unlisted, dict) else {}
+                    unlisted[source] = int(mem.get('tick') or 0)
+                    while len(unlisted) > 16:
+                        unlisted.pop(next(iter(unlisted)))
+                    mem['castle_unlisted_sources'] = unlisted
+                    plan = _plan_region(mem).get('chart_plan') or {}
+                    statuses = _plan_region(mem).get('orders') or {}
+                    affected = [row.get('step') for row in plan.get('orders') or ()
+                                if isinstance(row, dict) and _source(row, mem) == source
+                                and (statuses.get(row.get('step')) in (None, 'pending')
+                                     or row.get('step') == step_key)]
+                    if affected:
+                        _plan_region(mem)['chart_plan'] = None
+                        mem.pop('chart_plan_tick', None)
+                        _record(mem, 'chart_plan_invalidated', chart_step=None,
+                                target=source,
+                                observed_metric={'source': source,
+                                                 'orders': affected[:8],
+                                                 'affected_count': len(affected)},
+                                reason='出撃元の行が城一覧に無いと実測されたため、その出撃元を含む計画を破棄して組み直す')
                 _record(mem, 'castle_jump_unlisted', chart_step=step_key,
                         target=jump.get('source'), screen=screen.kind,
                         observed_metric={'scrolls': jump.get('scrolls'), 'why': why},
