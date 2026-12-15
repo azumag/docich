@@ -54,6 +54,8 @@ MAX_PAYLOAD_BYTES = 256 * 1024
 MAX_BASEMAP_BYTES = 128 * 1024
 BASEMAP_PATH = Path(__file__).resolve().parent / "assets" / "ne_110m_land_simplified.json"
 MAX_BASEMAP_POINTS = 12000
+ACTIVE_FRAME_FILENAME = "active_frame.json"
+MAX_ACTIVE_FRAME_BYTES = 4096
 
 
 def view_name_for(corner_id: str) -> str:
@@ -220,6 +222,11 @@ function drawMap(spec,frame){
  });
  document.getElementById('map-attribution').textContent=(baseMap.attribution||'Natural Earth')+' / 概略図・航海測量用ではありません';
 }
+function activeIndex(payload){
+ const frame=payload&&payload.activeFrame;
+ if(!frame||!Number.isInteger(frame.index)||frame.index<0||frame.index>=payload.frames.length)return null;
+ return frame.index;
+}
 function render(data,index){
  const frame=data.frames[index];
  document.getElementById('frame-kind').textContent=(KIND[frame.kind]||frame.kind)+`（${index+1}/${data.frames.length}）`;
@@ -242,7 +249,7 @@ function render(data,index){
  document.getElementById('counter').textContent=`${index+1} / ${data.frames.length}`;
  showUnavailable(false);
 }
-let data=null;let baseMap=null;let page=0;let timer=null;
+let data=null;let baseMap=null;let page=0;let timer=null;let activeOwned=false;let polling=false;
 async function load(){
  try{
   const response=await fetch('/api/new-corner',{cache:'no-store',signal:AbortSignal.timeout(2500)});
@@ -256,6 +263,8 @@ async function load(){
    if(!Array.isArray(baseMap.polygons))throw new Error('basemap invalid');
   }
   data=payload;
+  const synced=activeIndex(data);
+  if(synced!==null){activeOwned=true;page=synced;}
   document.getElementById('eyebrow').textContent=(data.corner||'').toUpperCase();
   document.getElementById('title').textContent=data.title;
   document.getElementById('question').textContent=data.question||'';
@@ -267,7 +276,25 @@ async function load(){
   showUnavailable(false);render(data,page);
  }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='内容を再確認中';}
 }
-function schedule(){if(timer)clearInterval(timer);timer=setInterval(()=>{if(!data)return;page=(page+1)%data.frames.length;render(data,page);},__PAGE_SECONDS__*1000);}
+async function pollActive(){
+ if(!data||polling)return;polling=true;
+ try{
+  const response=await fetch('/api/new-corner',{cache:'no-store',signal:AbortSignal.timeout(1500)});
+  if(!response.ok)throw new Error('unavailable');
+  const payload=await response.json();
+  const synced=activeIndex(payload);
+  if(synced!==null){
+   activeOwned=true;
+   if(synced!==page){page=synced;render(data,page);}
+  }else activeOwned=false;
+ }catch(_){/* keep the last good frame during one transient read failure */}
+ finally{polling=false;}
+}
+function schedule(){
+ if(timer)clearInterval(timer);
+ timer=setInterval(()=>{if(!data||activeOwned)return;page=(page+1)%data.frames.length;render(data,page);},__PAGE_SECONDS__*1000);
+ setInterval(pollActive,1000);pollActive();
+}
 load().then(schedule);
 </script></html>'''.replace("__PAGE_SECONDS__", str(PAGE_SECONDS))
 
@@ -382,8 +409,36 @@ def load_payload(payload_file) -> dict:
     }
 
 
+
+
+def read_active_frame(path, frame_count: int) -> dict | None:
+    """Read the manager-published frame pointer without failing the board."""
+
+    if path is None or type(frame_count) is not int or frame_count < 1:
+        return None
+    try:
+        raw = Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+    if len(raw.encode("utf-8")) > MAX_ACTIVE_FRAME_BYTES:
+        return None
+    try:
+        data = json.loads(raw, parse_constant=lambda _v: (_ for _ in ()).throw(ValueError("nonfinite")))
+    except ValueError:
+        return None
+    index = data.get("active_frame_index") if isinstance(data, dict) else None
+    if (type(index) is not int or isinstance(index, bool)
+            or not 0 <= index < frame_count):
+        return None
+    return {
+        "index": index,
+        "speaking": data.get("speaking") is True,
+        "updatedAt": data.get("updated_at") if type(data.get("updated_at")) in (int, float) else None,
+    }
+
+
 def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
-                lease_id=None, base_map=None) -> type:
+                lease_id=None, base_map=None, active_frame_file=None) -> type:
     if not isinstance(runtime_id, str) or re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", runtime_id) is None:
         raise NewCornerViewError("invalid runtime id")
     if generation is not None and (type(generation) is not int or generation < 1):
@@ -439,6 +494,9 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
                 return
             data = dict(payload)
             data.update(runtime_id=runtime_id, generation=generation, lease_id=lease_id)
+            active = read_active_frame(active_frame_file, len(data.get("frames") or ()))
+            if active is not None:
+                data["activeFrame"] = active
             self.reply(200, json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8"),
                        "application/json; charset=utf-8")
 
@@ -446,13 +504,14 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
 
 
 def serve(payload: dict, *, port: int = DEFAULT_PORT, runtime_id: str = "preview",
-          generation=None, lease_id=None) -> None:
+          generation=None, lease_id=None, active_frame_file=None) -> None:
     if type(port) is not int or not 1024 <= port <= 65535:
         raise NewCornerViewError("invalid port")
     # No --host switch: the listener can never bind publicly by configuration.
     with ThreadingHTTPServer(
         ("127.0.0.1", port),
-        handler_for(payload, runtime_id, generation=generation, lease_id=lease_id),
+        handler_for(payload, runtime_id, generation=generation, lease_id=lease_id,
+                    active_frame_file=active_frame_file),
     ) as server:
         server.serve_forever(poll_interval=0.2)
 
@@ -468,7 +527,8 @@ def main(argv=None) -> int:
     try:
         payload = load_payload(args.payload_file)
         serve(payload, port=args.port, runtime_id=args.runtime_id,
-              generation=args.generation, lease_id=args.lease_id)
+              generation=args.generation, lease_id=args.lease_id,
+              active_frame_file=Path(args.payload_file).with_name(ACTIVE_FRAME_FILENAME))
     except (OSError, NewCornerViewError, CornerRuntimeError):
         # Fixed, non-sensitive line only.
         print(json.dumps({"ok": False, "reason": "view-unavailable"}))

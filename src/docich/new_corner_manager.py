@@ -43,7 +43,7 @@ from .game_switch import (
     atomic_write_json,
 )
 from .new_corner_production import production_enabled
-from .new_corner_view import view_name_for
+from .new_corner_view import ACTIVE_FRAME_FILENAME, view_name_for
 
 STATE_FILENAME = "new_corner.json"
 #: ``new_corner.json`` 内の runtime identity 鍵（diagnostics 投影が
@@ -229,6 +229,7 @@ class NewCornerManager:
         }
 
     def _mark_interrupted(self, state, reason):
+        self._cancel_narration()
         state.update(status="interrupted", completed_at=self.clock(), end_reason=reason)
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
@@ -328,7 +329,183 @@ class NewCornerManager:
             ends_at=started + self.duration_minutes * 60,
         )
         self._save(state)
+        self._init_narration(state)
         return "queued" if canonical.get("phase") == "draining" else None
+
+    def _payload_file(self, identity):
+        try:
+            from .naming import runtime_directory
+
+            runtime_id = identity.get("runtime_id") if isinstance(identity, dict) else None
+            if not isinstance(runtime_id, str) or not runtime_id:
+                return None
+            return runtime_directory(Path(self.g.state_dir), runtime_id) / "new_corner_record.json"
+        except Exception:
+            return None
+
+    def _active_frame_file(self, state):
+        path = self._payload_file(state.get(RUNTIME_IDENTITY_KEY))
+        return path.with_name(ACTIVE_FRAME_FILENAME) if path is not None else None
+
+    def _read_payload(self, state):
+        path = self._payload_file(state.get(RUNTIME_IDENTITY_KEY))
+        if path is None:
+            return None
+        try:
+            from .new_corner_view import load_payload
+
+            return load_payload(path)
+        except Exception:
+            return None
+
+    def _cancel_narration(self):
+        try:
+            from .new_corner_narration import cancel_pending
+
+            return cancel_pending(self.g)
+        except Exception:
+            return 0
+
+    def _write_active_frame(self, state, frame_index, speaking):
+        try:
+            from .new_corner_narration import write_active_frame
+
+            path = self._active_frame_file(state)
+            if path is not None:
+                write_active_frame(path, frame_index, speaking, clock=self.clock)
+        except Exception:
+            pass
+
+    def _voice_queue_observable(self):
+        try:
+            from .new_corner_narration import voice_queue_dir
+
+            return voice_queue_dir(self.g).is_dir()
+        except Exception:
+            return False
+
+    def _narration_audio_finished(self, pending):
+        now = self.clock()
+        timeout_at = pending.get("timeout_at")
+        if type(timeout_at) in (int, float) and now >= timeout_at:
+            return True
+        if pending.get("wait") == "queue":
+            try:
+                from .new_corner_narration import voice_items_in_flight
+
+                return voice_items_in_flight(self.g) == 0
+            except Exception:
+                return True
+        fallback_until = pending.get("fallback_until")
+        return type(fallback_until) not in (int, float) or now >= fallback_until
+
+    def _init_narration(self, state):
+        if not self.audio_enabled:
+            return
+        request_id = state.get("rotation_request_id")
+        if not isinstance(request_id, str) or state.get("announce_request_id") == request_id:
+            return
+        state["announce_request_id"] = request_id
+        state["narration_next_frame"] = 0
+        state["narration_slides_completed"] = 0
+        state["narration"] = {"enqueued": 0, "delivery_failed": 0, "skipped": 0, "frames": 0}
+        self._save(state)
+        self._narrate_due(state)
+
+    def _narrate_due(self, state):
+        """Publish and narrate at most one frame after the prior audio drains."""
+        if not self.audio_enabled:
+            return
+        try:
+            payload = self._read_payload(state)
+            frames = payload.get("frames") if isinstance(payload, dict) else None
+            if not isinstance(frames, list) or not frames:
+                state["narration_error"] = "payload-unavailable"
+                self._save(state)
+                return
+            state.pop("narration_error", None)
+            frame_count = len(frames)
+            state["narration_frame_count"] = frame_count
+
+            pending = state.get("narration_pending")
+            if isinstance(pending, dict):
+                pending_index = pending.get("frame_index")
+                if type(pending_index) is not int or isinstance(pending_index, bool):
+                    pending_index = 0
+                if self._narration_audio_finished(pending):
+                    self._write_active_frame(state, pending_index, False)
+                    state["narration_slides_completed"] = max(
+                        int(state.get("narration_slides_completed", 0) or 0), pending_index + 1)
+                    state["narration_next_frame"] = pending_index + 1
+                    state.pop("narration_pending", None)
+                    self._save(state)
+                else:
+                    self._write_active_frame(state, pending_index, pending.get("speaking") is True)
+                    return
+            elif pending is not None:
+                state.pop("narration_pending", None)
+                self._save(state)
+
+            idx = state.get("narration_next_frame", 0)
+            if type(idx) is not int or isinstance(idx, bool) or idx < 0:
+                idx = 0
+            if idx >= frame_count:
+                state["narration_completed"] = True
+                self._save(state)
+                return
+
+            from .new_corner_narration import (
+                VOICE_DRAIN_TIMEOUT_S,
+                estimated_speech_seconds,
+                frame_narration_text,
+                speech,
+            )
+
+            frame = frames[idx] if isinstance(frames[idx], dict) else {}
+            speech_text = frame_narration_text(frame)
+            fallback_seconds = estimated_speech_seconds(speech_text) or 12.0
+            now = self.clock()
+            ends_at = state.get("ends_at")
+            if type(ends_at) in (int, float) and now + fallback_seconds > ends_at:
+                state["narration_cutoff"] = True
+                self._save(state)
+                return
+
+            request_id = state.get("rotation_request_id")
+            request = f"{request_id}:{idx}" if isinstance(request_id, str) else f"frame:{idx}"
+            identity = state.get(RUNTIME_IDENTITY_KEY)
+            fence = None
+            if isinstance(identity, dict) and type(ends_at) in (int, float):
+                fence = {**identity, "expires_at": ends_at}
+            speech_status = speech(
+                self.g, speech_text, audio_enabled=True, request_id=request,
+                runtime_fence=fence,
+            )
+            narr = state.get("narration")
+            if not isinstance(narr, dict):
+                narr = {"enqueued": 0, "delivery_failed": 0, "skipped": 0, "frames": 0}
+            if speech_status == "sent":
+                narr["enqueued"] = narr.get("enqueued", 0) + 1
+            elif speech_status == "failed":
+                narr["delivery_failed"] = narr.get("delivery_failed", 0) + 1
+            else:
+                narr["skipped"] = narr.get("skipped", 0) + 1
+            narr["frames"] = idx + 1
+            state["narration"] = narr
+
+            queue_observable = speech_status == "sent" and self._voice_queue_observable()
+            state["narration_pending"] = {
+                "frame_index": idx,
+                "speaking": speech_status == "sent",
+                "wait": "queue" if queue_observable else "estimate",
+                "started_at": now,
+                "fallback_until": now + fallback_seconds,
+                "timeout_at": now + max(VOICE_DRAIN_TIMEOUT_S, fallback_seconds + 5.0),
+            }
+            self._write_active_frame(state, idx, speech_status == "sent")
+            self._save(state)
+        except Exception:
+            pass
 
     @staticmethod
     def _matches_active(canonical, identity):
@@ -351,6 +528,7 @@ class NewCornerManager:
                 return self._restore(state, end_reason="manual")
             canonical = self._canonical()
             if canonical is None:
+                self._narrate_due(state)
                 ends_at = state.get("ends_at")
                 wait = self.poll_s if type(ends_at) not in (int, float) else max(0.05, ends_at - self.clock())
                 self.sleep(min(self.poll_s, wait))
@@ -375,9 +553,12 @@ class NewCornerManager:
                 raise NewCornerError("new-corner runtime ownership is in an unsafe switch phase")
             if not self._matches_active(canonical, identity):
                 return self._mark_interrupted(state, "operator-moved-during-new-corner")
+            self._narrate_due(state)
             ends_at = state.get("ends_at")
             if type(ends_at) not in (int, float) or isinstance(ends_at, bool) or ends_at < 0:
                 raise NewCornerError("new-corner end time is invalid")
+            if state.get("narration_completed") is True:
+                return self._restore(state, end_reason="audio-completed")
             remaining = ends_at - self.clock()
             if remaining <= 0:
                 return self._restore(state, end_reason="duration")
@@ -426,6 +607,7 @@ class NewCornerManager:
         return self._restored_owner_matches(state, canonical, result)
 
     def _restore(self, state, *, end_reason="duration"):
+        self._cancel_narration()
         identity = state.get(RUNTIME_IDENTITY_KEY)
         if (not isinstance(identity, dict)
                 or set(identity) != set(RUNTIME_IDENTITY_KEYS)
