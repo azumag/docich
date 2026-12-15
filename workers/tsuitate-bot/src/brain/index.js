@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v29";
+export const BRAIN_VERSION = "tsuitate-brain-v30";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -48,6 +48,8 @@ const KING_FOUL_HYPOTHESIS_SUPPORT = 4;
 const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
 const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
 const CHECK_STALE_EVIDENCE_AGE_LIMIT = 4;
+const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
+const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.1;
 const PAST_RAY_FOUL_REPEAT_COUNT = 2;
 const PAST_RAY_FOUL_SCORE_PENALTY = 1;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
@@ -725,7 +727,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses) : { fraction: null, uncovered: null };
     const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
       ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
-    return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0 };
+    return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0, coverage };
   });
   // A drop needs its destination to be empty, while a path-safe non-king move
   // to the same unknown square can capture a hidden occupant. Defer only that
@@ -748,7 +750,12 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     scored.filter((candidate) => evidenceSet.has(candidate.usi))
       .sort((a, b) => (evidenceAge.get(a.usi.slice(2, 4)) - evidenceAge.get(b.usi.slice(2, 4)))
         || b.score - a.score)
-      .forEach((candidate, index) => { candidate.priority = 100 - index; });
+      .forEach((candidate, index) => {
+        if (candidate.coverage.fraction !== null
+            && candidate.coverage.fraction >= CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD) {
+          candidate.priority = 100 - index;
+        }
+      });
   }
   // 脱出候補がどれも露出過多（閾値以上）のときは、ブロック・捕獲になり得る
   // 移動を先に試し、玉の移動は後ろに回す。残り予算が少ないときは後回しに
@@ -797,12 +804,10 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       }
     }
   }
-  const topPriority = Math.max(...scored.map((candidate) => candidate.priority));
-  const pool = scored.filter((candidate) => candidate.priority === topPriority);
-  let selected;
-  if (legacy || hash(`${seed}:explore`) / 2 ** 32 < selectedProfile.exploration) {
-    selected = pool[hash(seed) % pool.length];
-  } else {
+  const selectFrom = (pool) => {
+    if (legacy || hash(`${seed}:explore`) / 2 ** 32 < selectedProfile.exploration) {
+      return pool[hash(seed) % pool.length];
+    }
     const maximum = Math.max(...pool.map((candidate) => candidate.score));
     const best = pool.filter((candidate) => candidate.score === maximum);
     const tiedDrops = best.filter((candidate) => candidate.usi[1] === "*");
@@ -814,7 +819,18 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       ? Math.min(...tiedDrops.map(forwardRank)) : null;
     const selectable = minimumForwardRank === null ? best
       : tiedDrops.filter((candidate) => forwardRank(candidate) === minimumForwardRank);
-    selected = selectable[hash(seed) % selectable.length];
+    return selectable[hash(seed) % selectable.length];
+  };
+  const topPriority = Math.max(...scored.map((candidate) => candidate.priority));
+  const pool = scored.filter((candidate) => candidate.priority === topPriority);
+  let selected = selectFrom(pool);
+  if (observation.inCheck === true && observation.attemptBudget === 1
+      && selected.role !== "K" && selected.usi[1] !== "*" && selected.priority > 0 && selected.priority < 100
+      && selected.coverage.fraction !== null
+      && selected.coverage.fraction < FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD) {
+    const fallbackPool = scored.filter((candidate) => candidate.priority >= 0 && candidate.priority < 100
+      && candidate.role === "K");
+    if (fallbackPool.length) selected = selectFrom(fallbackPool);
   }
   return {
     usi: selected.usi, features: selected.features, score: selected.score,
