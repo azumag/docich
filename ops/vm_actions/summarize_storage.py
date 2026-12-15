@@ -99,6 +99,23 @@ RUN_SOREN_LIVE_CATEGORIES = (
     "docich_run_soren_live_profiles",
 )
 
+# Fixed recursive /tmp shape families (azumag/docich#6851). Shape names are a
+# closed vocabulary, and only the three largest non-empty families are rendered
+# so the identity-free alert context stays bounded.
+SYS_TMP_FIXED_SHAPES = frozenset({
+    "devin_overflow",
+    "evaluation_artifact",
+    "test_artifact",
+    "reproducible_env",
+    "pytest_run",
+    "git_worktree",
+    "worktree_rescue",
+    "other_dir",
+    "other_file",
+    "symlink",
+})
+SYS_TMP_SHAPE_RANK_LIMIT = 3
+
 SUPPORTED_BREAKDOWN_VERSIONS = (1, 2)
 
 # Fixed on-disk formats of the strategy permanent archive. The split is what
@@ -193,6 +210,25 @@ def render(data):
             parts.append(f"{category}_complete={int(complete)}")
             parts.append(f"{category}_bytes={_uint(item, 'allocated_bytes')}")
             parts.append(f"{category}_count={_uint(item, 'count')}")
+
+    top_level = breakdown.get("sys_tmp_top_level")
+    fixed_shapes = top_level.get("fixed_shapes") if isinstance(top_level, dict) else None
+    if isinstance(fixed_shapes, dict):
+        complete = isinstance(top_level, dict) and top_level.get("scan_complete") is True
+        parts.append(f"sys_tmp_shapes_complete={int(complete)}")
+        order = top_level.get("fixed_shape_order")
+        order = order if isinstance(order, list) else []
+        rank = 0
+        for shape in order:
+            if shape not in SYS_TMP_FIXED_SHAPES or rank >= SYS_TMP_SHAPE_RANK_LIMIT:
+                continue
+            item = fixed_shapes.get(shape)
+            item = item if isinstance(item, dict) else {}
+            rank += 1
+            parts.append(f"sys_tmp_shape{rank}={shape}")
+            parts.append(f"sys_tmp_shape{rank}_bytes={_uint(item, 'allocated_bytes')}")
+            parts.append(f"sys_tmp_shape{rank}_count={_uint(item, 'count')}")
+        parts.append(f"sys_tmp_shape_ranked={rank}")
 
     formats = breakdown.get("strategy_archive_formats")
     formats = formats if isinstance(formats, dict) else {}

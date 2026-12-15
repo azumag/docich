@@ -1708,6 +1708,21 @@ path・ファイル名・内容・権限情報は出力しません。
   unreadable な root は共通の incomplete フラグを永久に立てるため bytes の帰属になりません。
   `/tmp` の一時 `.so` family は既存の tmp shared objects 投影が担当します。
 
+### `/tmp` fixed shape 分解（#6851）
+
+`sys_tmp_top_level` には、従来の top-level `git_worktree` / `by_extension` / `other` に加えて、
+recursive な `fixed_shapes` と allocated bytes 降順の `fixed_shape_order` が含まれます。
+fixed shape は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`reproducible_env`、
+`pytest_run`、`git_worktree`、`worktree_rescue`、`other_dir`、`other_file`、`symlink` の
+closed vocabulary だけです。実際の path・ファイル名は出力しません。
+
+この分解は `sys_tmp` 本体と同じ 1 回の bounded scan で集計し、top-level entry を先に shape へ
+帰属させてから descendants を数えます。`scan_complete=false` のときの count/bytes は
+証明できた範囲の lower bound であり、回収量や完全な残量として読んではいけません。
+headroom compaction では大きい順に最大 3 件 + `other_shapes` 集計へ畳まれます。
+`summarize_storage.py` は alert context が膨らまないよう、大きい順に最大 3 件だけを
+`sys_tmp_shape<N>` / `_bytes` / `_count` として投影します。
+
 ### opencode session ファイルのサブパス指標（#3140）
 
 `storage_breakdown` の version 2 には、opencode 既定データディレクトリ（`~/.local/share/opencode/`）

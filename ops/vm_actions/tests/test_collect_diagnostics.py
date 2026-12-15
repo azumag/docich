@@ -6723,6 +6723,28 @@ def test_headroom_compaction_omits_storage_defaults_without_scan_ambiguity():
     assert compacted['sys_tmp_reclaim_candidates'] == {'scan_complete': True}
 
 
+def test_headroom_compaction_bounds_sys_tmp_fixed_shapes():
+    module = load_collector()
+    section = _headroom_storage_section()
+    shapes = {
+        name: {'count': 100 + index, 'allocated_bytes': 100000 - index}
+        for index, name in enumerate(module.SYS_TMP_FIXED_SHAPES)
+    }
+    order = list(shapes)
+    section['sys_tmp_top_level']['fixed_shapes'] = shapes
+    section['sys_tmp_top_level']['fixed_shape_order'] = order
+
+    compacted = module._compact_storage_headroom(copy.deepcopy(section))
+    top = compacted['sys_tmp_top_level']
+
+    assert len(top['fixed_shape_order']) == module.SYS_TMP_SHAPE_KEEP
+    assert top['fixed_shape_order'] == order[:module.SYS_TMP_SHAPE_KEEP]
+    assert 'other_shapes' in top['fixed_shapes']
+    assert top['fixed_shapes']['other_shapes']['omitted_shapes'] == (
+        len(module.SYS_TMP_FIXED_SHAPES) - module.SYS_TMP_SHAPE_KEEP)
+    assert 'scan_complete' in top
+
+
 def test_headroom_compaction_leaves_small_payloads_untouched():
     module = load_collector()
     payload = {'storage_breakdown': _headroom_storage_section(),

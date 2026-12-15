@@ -650,7 +650,7 @@ def _storage_remaining_usage(total, parts):
     return remaining
 
 
-def _storage_tree_usage(path, *, max_entries=STORAGE_MAX_ENTRIES):
+def _storage_tree_usage(path, *, max_entries=STORAGE_MAX_ENTRIES, entry_observer=None):
     path = Path(path)
     result = _storage_base_result()
     try:
@@ -669,9 +669,11 @@ def _storage_tree_usage(path, *, max_entries=STORAGE_MAX_ENTRIES):
         result["count"] += 1
         if key in seen:
             result["hardlink_duplicates"] += 1
-            return
+            return 0
         seen.add(key)
-        result["allocated_bytes"] += _storage_allocated_bytes(st)
+        allocated = _storage_allocated_bytes(st)
+        result["allocated_bytes"] += allocated
+        return allocated
 
     account(root_st)
     if stat.S_ISLNK(root_st.st_mode):
@@ -683,9 +685,9 @@ def _storage_tree_usage(path, *, max_entries=STORAGE_MAX_ENTRIES):
             result["scan_complete"] = False
         return result
 
-    stack = [path]
+    stack = [(path, None, True)]
     while stack:
-        current = stack.pop()
+        current, current_shape, is_root = stack.pop()
         try:
             entries = os.scandir(current)
         except OSError:
@@ -704,12 +706,18 @@ def _storage_tree_usage(path, *, max_entries=STORAGE_MAX_ENTRIES):
                     except OSError:
                         result["scan_complete"] = False
                         continue
-                    account(st)
+                    allocated = account(st)
+                    shape = current_shape
+                    if entry_observer is not None:
+                        try:
+                            shape = entry_observer(entry, st, shape, is_root, allocated)
+                        except Exception:
+                            result["scan_complete"] = False
                     if stat.S_ISLNK(st.st_mode):
                         result["symlink_entries"] += 1
                         continue
                     if stat.S_ISDIR(st.st_mode):
-                        stack.append(Path(entry.path))
+                        stack.append((Path(entry.path), shape, False))
         except OSError:
             result["scan_complete"] = False
     return result
@@ -953,75 +961,120 @@ def _storage_db_family(db_path):
     }
 
 
-def _classify_sys_tmp_top_level(path, *, max_entries=STORAGE_MAX_ENTRIES):
-    """Identity-free top-level classification of a /tmp-style directory.
+SYS_TMP_FIXED_SHAPES = (
+    "devin_overflow",
+    "evaluation_artifact",
+    "test_artifact",
+    "reproducible_env",
+    "pytest_run",
+    "git_worktree",
+    "worktree_rescue",
+    "other_dir",
+    "other_file",
+    "symlink",
+)
+SYS_TMP_OVERFLOW_ROOT_RE = re.compile(r"devin-overflows-[A-Za-z0-9_.=-]+\Z")
+SYS_TMP_TEST_ARTIFACT_RE = re.compile(
+    r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+\Z")
+SYS_TMP_REPRODUCIBLE_RE = re.compile(
+    r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
+SYS_TMP_EVAL_DIR_RE = re.compile(
+    r"(?:tsuitate-exp|tsuitate-variant-labs|tsuitate-independent-eval|tsuitate-ab|"
+    r"tsuitate-eval-[0-9]{8}(?:-verify)?)\Z")
+SYS_TMP_EVAL_FILE_RE = re.compile(
+    r"(?:ab|exp|lab|tsuitate-lab)[A-Za-z0-9_.=-]*\.(?:json|pkl)(?:\.gz)?\Z")
+SYS_TMP_PYTEST_RUN_RE = re.compile(r"pytest-of-[A-Za-z0-9_.=-]+\Z")
+SYS_TMP_WORKTREE_RESCUE_RE = re.compile(r"worktree-rescue-[A-Za-z0-9_.=-]+\Z")
 
-    Returns counts and bytes per class so a runaway can be coarsely attributed
-    without SSH: (1) git worktree/clone (directory containing a ``.git``
-    marker), (2) files grouped by extension, (3) everything else. No names or
-    content are reported. Partial scans set ``scan_complete=False``.
+
+def _sys_tmp_shape(entry, st):
+    """Fixed shape of one top-level /tmp entry; the name never leaves the scan."""
+    name = entry.name
+    if stat.S_ISLNK(st.st_mode):
+        return "symlink", False, True
+    if stat.S_ISDIR(st.st_mode):
+        complete = True
+        try:
+            has_git = (Path(entry.path) / ".git").exists()
+        except OSError:
+            has_git = False
+            complete = False
+        if SYS_TMP_OVERFLOW_ROOT_RE.fullmatch(name):
+            shape = "devin_overflow"
+        elif SYS_TMP_EVAL_DIR_RE.fullmatch(name):
+            shape = "evaluation_artifact"
+        elif SYS_TMP_TEST_ARTIFACT_RE.fullmatch(name):
+            shape = "test_artifact"
+        elif SYS_TMP_REPRODUCIBLE_RE.fullmatch(name):
+            shape = "reproducible_env"
+        elif SYS_TMP_PYTEST_RUN_RE.fullmatch(name):
+            shape = "pytest_run"
+        elif SYS_TMP_WORKTREE_RESCUE_RE.fullmatch(name):
+            shape = "worktree_rescue"
+        else:
+            shape = "git_worktree" if has_git else "other_dir"
+        return shape, has_git, complete
+    if SYS_TMP_EVAL_FILE_RE.fullmatch(name):
+        return "evaluation_artifact", False, True
+    return "other_file", False, True
+
+
+def _scan_sys_tmp_usage_and_top_level(path, *, max_entries=STORAGE_MAX_ENTRIES):
+    """Measure /tmp once while classifying fixed shapes recursively.
+
+    The legacy direct keys keep their old meaning (top-level entries only).
+    ``fixed_shapes`` is recursive and ranked by allocated bytes so a partial
+    outer scan still exposes the largest reviewed artifact families without
+    exposing a path, filename or content. Counts/bytes are proven lower bounds
+    whenever ``scan_complete`` is false.
     """
-    path = Path(path)
     result = {"git_worktree": {"count": 0, "allocated_bytes": 0},
               "by_extension": {},
               "other": {"count": 0, "allocated_bytes": 0},
+              "fixed_shapes": {name: {"count": 0, "allocated_bytes": 0}
+                               for name in SYS_TMP_FIXED_SHAPES},
               "scan_complete": True}
-    try:
-        root_st = os.lstat(path)
-    except FileNotFoundError:
-        return result
-    except OSError:
-        result["scan_complete"] = False
-        return result
-    if not stat.S_ISDIR(root_st.st_mode):
-        result["scan_complete"] = False
-        return result
+    shapes_complete = True
 
-    seen = 0
-    try:
-        entries = os.scandir(path)
-    except OSError:
-        result["scan_complete"] = False
-        return result
-    with entries:
-        for entry in entries:
-            if seen >= max_entries:
-                result["scan_complete"] = False
-                break
-            seen += 1
-            try:
-                st = entry.stat(follow_symlinks=False)
-            except (FileNotFoundError, OSError):
-                result["scan_complete"] = False
-                continue
-            if stat.S_ISLNK(st.st_mode):
-                result["other"]["count"] += 1
-                result["other"]["allocated_bytes"] += _storage_allocated_bytes(st)
-                continue
-            if stat.S_ISDIR(st.st_mode):
-                try:
-                    has_git = (Path(entry.path) / ".git").exists()
-                except OSError:
-                    has_git = False
-                    result["scan_complete"] = False
-                if has_git:
-                    result["git_worktree"]["count"] += 1
-                    result["git_worktree"]["allocated_bytes"] += _storage_allocated_bytes(st)
-                else:
-                    result["other"]["count"] += 1
-                    result["other"]["allocated_bytes"] += _storage_allocated_bytes(st)
-                continue
-            # file
-            name = entry.name
-            ext = ""
-            if "." in name and not name.startswith("."):
-                ext = name.rsplit(".", 1)[-1].lower()[:16]
-            if not ext:
-                ext = "(none)"
-            bucket = result["by_extension"].setdefault(ext, {"count": 0, "allocated_bytes": 0})
+    def observe(entry, st, shape, is_root_child, allocated):
+        nonlocal shapes_complete
+        if is_root_child:
+            shape, has_git, shape_complete = _sys_tmp_shape(entry, st)
+            shapes_complete = shapes_complete and shape_complete
+            direct_bytes = _storage_allocated_bytes(st)
+            if stat.S_ISLNK(st.st_mode) or stat.S_ISDIR(st.st_mode):
+                key = "git_worktree" if stat.S_ISDIR(st.st_mode) and has_git else "other"
+                result[key]["count"] += 1
+                result[key]["allocated_bytes"] += direct_bytes
+            else:
+                name = entry.name
+                ext = ""
+                if "." in name and not name.startswith("."):
+                    ext = name.rsplit(".", 1)[-1].lower()[:16]
+                if not ext:
+                    ext = "(none)"
+                bucket = result["by_extension"].setdefault(
+                    ext, {"count": 0, "allocated_bytes": 0})
+                bucket["count"] += 1
+                bucket["allocated_bytes"] += direct_bytes
+        bucket = result["fixed_shapes"].get(shape)
+        if bucket is not None:
             bucket["count"] += 1
-            bucket["allocated_bytes"] += _storage_allocated_bytes(st)
-    return result
+            bucket["allocated_bytes"] += allocated
+        return shape
+
+    usage = _storage_tree_usage(
+        path, max_entries=max_entries, entry_observer=observe)
+    result["scan_complete"] = bool(usage["scan_complete"] and shapes_complete)
+    ranked = sorted(
+        result["fixed_shapes"].items(),
+        key=lambda item: (item[1]["allocated_bytes"], item[1]["count"], item[0]),
+        reverse=True,
+    )
+    result["fixed_shape_order"] = [
+        name for name, bucket in ranked if bucket["count"] or bucket["allocated_bytes"]
+    ]
+    return usage, result
 
 # Case A of azumag/docich#2735: dry-run evidence only. A top-level /tmp entry is
 # counted as a reclaim candidate when every gate passes; nothing is read for
@@ -1481,6 +1534,8 @@ def _collect_storage_breakdown(
     default_log = _storage_tree_usage(
         default_db.parent / "log", max_entries=max_entries
     )
+    sys_tmp_usage, sys_tmp_top_level = _scan_sys_tmp_usage_and_top_level(
+        sys_tmp, max_entries=max_entries)
 
     return {
         "version": 2,
@@ -1555,8 +1610,8 @@ def _collect_storage_breakdown(
         "system_journal": _storage_tree_usage(var_log / "journal", max_entries=max_entries),
         "system_log": _storage_tree_usage(var_log, max_entries=max_entries),
         "swapfile": _storage_file_usage(swap_file),
-        "sys_tmp": _storage_tree_usage(sys_tmp, max_entries=max_entries),
-        "sys_tmp_top_level": _classify_sys_tmp_top_level(sys_tmp, max_entries=max_entries),
+        "sys_tmp": sys_tmp_usage,
+        "sys_tmp_top_level": sys_tmp_top_level,
         "sys_tmp_reclaim_candidates": _sweep_sys_tmp_reclaim_candidates(
             sys_tmp, max_entries=max_entries
         ),
@@ -19222,6 +19277,7 @@ HEADROOM_AUX_SECTIONS = (
 HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3
 SYS_TMP_EXTENSION_KEEP = 4
+SYS_TMP_SHAPE_KEEP = 3
 _STORAGE_ZERO_DEFAULT_KEYS = frozenset({
     "allocated_bytes", "count", "hardlink_duplicates", "present_count",
     "symlink_entries",
@@ -19271,7 +19327,7 @@ def _compact_storage_defaults(value):
 
 
 def _compact_storage_headroom(section):
-    """Compact storage defaults and bound the extension histogram."""
+    """Compact storage defaults and bound the /tmp histograms."""
     if not isinstance(section, dict):
         return section
     top_level = section.get("sys_tmp_top_level")
@@ -19294,6 +19350,25 @@ def _compact_storage_headroom(section):
                 "omitted_extensions": len(rest),
             }
             top_level["by_extension"] = keep
+    if isinstance(top_level, dict) and isinstance(top_level.get("fixed_shapes"), dict):
+        shapes = top_level["fixed_shapes"]
+        order = top_level.get("fixed_shape_order")
+        ranked = [name for name in order if name in shapes] if isinstance(order, list) else []
+        ranked.extend(name for name in shapes if name not in ranked)
+        if len(ranked) > SYS_TMP_SHAPE_KEEP:
+            keep_names = ranked[:SYS_TMP_SHAPE_KEEP]
+            rest_names = ranked[SYS_TMP_SHAPE_KEEP:]
+            rest = [shapes.get(name) for name in rest_names]
+            rest = [bucket for bucket in rest if isinstance(bucket, dict)]
+            kept = {name: shapes[name] for name in keep_names}
+            kept["other_shapes"] = {
+                "count": sum(int(bucket.get("count") or 0) for bucket in rest),
+                "allocated_bytes": sum(int(bucket.get("allocated_bytes") or 0)
+                                       for bucket in rest),
+                "omitted_shapes": len(rest_names),
+            }
+            top_level["fixed_shapes"] = kept
+            top_level["fixed_shape_order"] = keep_names
     return _compact_storage_defaults(section)
 
 
