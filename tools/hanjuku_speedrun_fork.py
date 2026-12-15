@@ -1985,9 +1985,9 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "                    ('rta_failed', lambda: rta_hook.observe(runtime, records, state, meta, "
          "screenshot=Path(obs['screenshot']))),\n", 1),
         ("    if status_panel_feedback(state, actions):\n"
-         "        return 500\n",
+         "        return 250\n",
          "    if status_panel_feedback(state, actions):\n"
-         "        return 500\n"
+         "        return 250\n"
          "    if (state.get('phase') in {'concert', 'event', 'dialogue'}\n"
          "            and state.get('screen_kind') == 'text'\n"
          "            and isinstance((state.get('policy') or {}).get('event_text_watch'), dict)):\n"

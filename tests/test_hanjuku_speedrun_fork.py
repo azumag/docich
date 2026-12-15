@@ -104,7 +104,7 @@ BRAIN_BOT_PY = textwrap.dedent('''\
 
     def observation_interval_ms(state, actions=None):
         if status_panel_feedback(state, actions):
-            return 500
+            return 250
         return 1500
 
 
