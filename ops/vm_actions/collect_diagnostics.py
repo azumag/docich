@@ -9033,7 +9033,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1994-roster-probe-loop-guard",
             "hanjuku-chart-v1995-menu-open-retry",
             "hanjuku-chart-v1996-pending-open-clock",
-            "hanjuku-chart-v1997-voicing-context-match",
+            "hanjuku-chart-v1997-open-pending-priority",
+            "hanjuku-chart-v1998-voicing-context-match",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
