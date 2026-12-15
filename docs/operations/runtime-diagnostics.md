@@ -1753,7 +1753,10 @@ headroom compaction では大きい順に最大 5 件 + `other_shapes` 集計へ
 closed vocabulary の shape 名と count/allocated bytes だけで残り、`breakdown_omitted_shapes`
 はその先に残った nonempty shape 数です。実際の path・ファイル名はここにも出しません。
 `summarize_storage.py` は alert context が膨らまないよう、大きい順に最大 5 件だけを
-`sys_tmp_shape<N>` / `_bytes` / `_count` として投影します。
+`sys_tmp_shape<N>` / `_bytes` / `_count` として投影します。畳まれた側の
+`shape_breakdown` はさらに最大 3 件だけを `sys_tmp_other_shape<N>` / `_bytes` / `_count`
+として投影し、投影されなかった nonempty shape 数を `sys_tmp_other_shape_omitted` に入れます。
+compaction 前の診断でも、top 5 に入らなかった nonempty fixed shape を同じ上限で投影します。
 
 ### opencode session ファイルのサブパス指標（#3140）
 
