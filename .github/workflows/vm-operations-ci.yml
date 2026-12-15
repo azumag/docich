@@ -117,6 +117,7 @@ jobs:
           ops/vm_actions/authorize_tsuitate_start_query.py
           ops/vm_actions/gateway.py
           ops/vm_actions/stage_repair.py
+          ops/vm_actions/scan_sys_tmp_test_artifacts.py
           ops/vm_actions/collect_diagnostics.py
           ops/vm_actions/recover_soren_game.py
           ops/vm_actions/gameswitch_recover.py

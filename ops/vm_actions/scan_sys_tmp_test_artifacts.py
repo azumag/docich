@@ -1,0 +1,291 @@
+#!/usr/bin/env python3
+"""Enumerate fixed-shape idle test artifacts under /tmp without shell fan-out."""
+
+import argparse
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+
+IDLE_SECONDS = 86400
+MAX_TOP_LEVEL_ENTRIES = 100000
+MAX_SCANNED_ENTRIES = 500000
+MAX_ENTRIES_PER_CANDIDATE = 10000
+NAME_RE = re.compile(r"[A-Za-z0-9_.=-]+\Z")
+DIRECT_RE = re.compile(r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+\Z")
+OVERFLOW_ROOT_RE = re.compile(r"devin-overflows-[A-Za-z0-9_.=-]+\Z")
+
+
+class ScanIncomplete(Exception):
+    pass
+
+
+def _lstat(path):
+    try:
+        return path.lstat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ScanIncomplete() from exc
+
+
+def _owned_dir(path, euid):
+    info = _lstat(path)
+    return (info is not None and stat.S_ISDIR(info.st_mode)
+            and not path.is_symlink() and info.st_uid == euid)
+
+
+def _valid_name(name):
+    return bool(NAME_RE.fullmatch(name))
+
+
+def _idle_tree(path, now, budget):
+    """True when path and every bounded descendant are idle for one day."""
+    info = _lstat(path)
+    if info is None or now - info.st_mtime <= IDLE_SECONDS:
+        return False
+    stack = [path]
+    scanned = 0
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    scanned += 1
+                    budget[0] += 1
+                    if scanned > MAX_ENTRIES_PER_CANDIDATE or budget[0] > MAX_SCANNED_ENTRIES:
+                        raise ScanIncomplete()
+                    try:
+                        child_info = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError as exc:
+                        raise ScanIncomplete() from exc
+                    if now - child_info.st_mtime <= IDLE_SECONDS:
+                        return False
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+        except NotADirectoryError:
+            return False
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            raise ScanIncomplete() from exc
+    return True
+
+
+def _scan_entry(budget):
+    budget[0] += 1
+    if budget[0] > MAX_SCANNED_ENTRIES:
+        raise ScanIncomplete()
+
+
+def _direct_candidates(sys_tmp, euid, budget):
+    direct = []
+    overflow_children = []
+    top_level = 0
+    try:
+        with os.scandir(sys_tmp) as entries:
+            for entry in entries:
+                top_level += 1
+                if top_level > MAX_TOP_LEVEL_ENTRIES:
+                    raise ScanIncomplete()
+                _scan_entry(budget)
+                name = entry.name
+                if not _valid_name(name):
+                    continue
+                path = Path(entry.path)
+                if DIRECT_RE.fullmatch(name):
+                    if _owned_dir(path, euid):
+                        direct.append(path)
+                elif OVERFLOW_ROOT_RE.fullmatch(name) and _owned_dir(path, euid):
+                    try:
+                        with os.scandir(path) as children:
+                            for child in children:
+                                _scan_entry(budget)
+                                if not _valid_name(child.name):
+                                    continue
+                                child_path = Path(child.path)
+                                if not _owned_dir(child_path, euid):
+                                    continue
+                                content = child_path / "content.txt"
+                                info = _lstat(content)
+                                if (info is not None and stat.S_ISREG(info.st_mode)
+                                        and not content.is_symlink()):
+                                    overflow_children.append(child_path)
+                    except FileNotFoundError:
+                        continue
+    except OSError as exc:
+        raise ScanIncomplete() from exc
+    return direct + overflow_children
+
+
+def _canonical_sys_tmp(sys_tmp):
+    path = str(Path(sys_tmp))
+    if not Path(path).is_absolute():
+        raise ScanIncomplete()
+    return os.path.realpath(path)
+
+
+def _valid_candidate(sys_tmp, path):
+    try:
+        rel = Path(path).relative_to(Path(sys_tmp))
+    except ValueError:
+        return False
+    parts = rel.parts
+    if len(parts) == 1:
+        return bool(re.fullmatch(
+            r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+",
+            parts[0]))
+    return (len(parts) == 2
+            and bool(re.fullmatch(r"devin-overflows-[A-Za-z0-9_.=-]+", parts[0]))
+            and bool(re.fullmatch(r"[A-Za-z0-9_.=-]+", parts[1])))
+
+
+def _referenced_candidate(target, candidates, sys_tmp):
+    current = target.rstrip("/") or target
+    prefix = sys_tmp.rstrip("/") + "/"
+    while current.startswith(prefix):
+        if current in candidates:
+            return current
+        parent = os.path.dirname(current)
+        if parent == current or parent == sys_tmp.rstrip("/"):
+            break
+        current = parent
+    return None
+
+
+def _validated_candidates(sys_tmp, paths):
+    sys_tmp = _canonical_sys_tmp(sys_tmp)
+    candidates = set()
+    for raw in paths:
+        path = os.path.realpath(str(Path(raw)))
+        if not _valid_candidate(sys_tmp, path):
+            raise ScanIncomplete()
+        candidates.add(path)
+    return sys_tmp, candidates
+
+
+def _reference_set(sys_tmp, candidates, include_cmdline=False):
+    referenced = set()
+    candidate_bytes = tuple(os.fsencode(path) for path in candidates)
+    sys_tmp_bytes = os.fsencode(sys_tmp.rstrip("/") + "/")
+    skipped_cmdline_pids = {os.getpid(), os.getppid()}
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return referenced
+    try:
+        proc_entries = list(proc.iterdir())
+    except OSError as exc:
+        raise ScanIncomplete() from exc
+    for entry in proc_entries:
+        if not entry.name.isdigit():
+            continue
+        if include_cmdline and int(entry.name) not in skipped_cmdline_pids:
+            try:
+                cmdline = (entry / "cmdline").read_bytes()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise ScanIncomplete() from exc
+            if sys_tmp_bytes in cmdline:
+                for candidate in candidate_bytes:
+                    if candidate in cmdline:
+                        referenced.add(os.fsdecode(candidate))
+        targets = []
+        try:
+            targets.append(os.readlink(entry / "cwd"))
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ScanIncomplete() from exc
+        fd_dir = entry / "fd"
+        try:
+            fd_names = list(os.listdir(fd_dir))
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise ScanIncomplete() from exc
+        for fd in fd_names:
+            try:
+                targets.append(os.readlink(fd_dir / fd))
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise ScanIncomplete() from exc
+        for target in targets:
+            matched = _referenced_candidate(target, candidates, sys_tmp)
+            if matched is not None:
+                referenced.add(matched)
+    return referenced
+
+
+def scan_refs(sys_tmp, paths):
+    sys_tmp, candidates = _validated_candidates(sys_tmp, paths)
+    return sorted(_reference_set(sys_tmp, candidates))
+
+
+def scan_ready(sys_tmp, paths, owner_uid, now=None):
+    import time
+    now = time.time() if now is None else now
+    sys_tmp, candidates = _validated_candidates(sys_tmp, paths)
+    referenced = _reference_set(sys_tmp, candidates, include_cmdline=True)
+    budget = [0]
+    ready = []
+    for raw in sorted(candidates - referenced):
+        path = Path(raw)
+        if _owned_dir(path, owner_uid) and _idle_tree(path, now, budget):
+            ready.append(raw)
+    return ready
+
+
+def scan(sys_tmp, owner_uid=None, now=None):
+    import time
+    now = time.time() if now is None else now
+    sys_tmp = Path(_canonical_sys_tmp(sys_tmp))
+    euid = os.geteuid() if owner_uid is None else owner_uid
+    budget = [0]
+    result = []
+    for path in _direct_candidates(sys_tmp, euid, budget):
+        if _idle_tree(path, now, budget):
+            result.append(str(path))
+    return sorted(result)
+
+
+def scan_ready_tree(sys_tmp, owner_uid):
+    candidates = scan(sys_tmp, owner_uid=owner_uid)
+    return scan_ready(sys_tmp, candidates, owner_uid)
+
+
+def main(argv):
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--sys-tmp", default="/tmp")
+    parser.add_argument("--refs", action="store_true")
+    parser.add_argument("--ready", action="store_true")
+    parser.add_argument("--scan-ready", action="store_true")
+    parser.add_argument("--owner-uid", type=int)
+    parser.add_argument("paths", nargs="*")
+    args = parser.parse_args(argv)
+    if sum((args.refs, args.ready, args.scan_ready)) > 1 or (args.scan_ready and args.paths):
+        return 64
+    try:
+        if args.refs:
+            output = scan_refs(args.sys_tmp, args.paths)
+        elif args.ready:
+            owner_uid = os.geteuid() if args.owner_uid is None else args.owner_uid
+            output = scan_ready(args.sys_tmp, args.paths, owner_uid)
+        elif args.scan_ready:
+            owner_uid = os.geteuid() if args.owner_uid is None else args.owner_uid
+            output = scan_ready_tree(args.sys_tmp, owner_uid)
+        else:
+            output = scan(args.sys_tmp)
+    except ScanIncomplete:
+        return 2
+    for path in output:
+        print(path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
