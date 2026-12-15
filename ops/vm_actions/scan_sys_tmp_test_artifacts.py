@@ -11,6 +11,7 @@ from pathlib import Path
 IDLE_SECONDS = 86400
 COMPRESSIBLE_ARTIFACT_IDLE_SECONDS = 3 * 86400
 REPRODUCIBLE_IDLE_SECONDS = 7 * 86400
+CACHE_FILE_IDLE_SECONDS = 7 * 86400
 COMPRESSIBLE_MIN_BYTES = 65536
 MAX_TOP_LEVEL_ENTRIES = 100000
 MAX_SCANNED_ENTRIES = 500000
@@ -36,6 +37,9 @@ RUNTIME_EVIDENCE_FILE_RE = re.compile(
     r"|(?:ev|dec)(?:-(?:prev|cur))?-[0-9]+\.jsonl"
     r"|audit-[0-9]+\.jsonl|evidence-[0-9]+-decisions\.jsonl"
     r"|issue[0-9]+-runtime-evidence\.txt|g[0-9]+-final-timeline\.txt)\Z")
+CACHE_FILE_RE = re.compile(
+    r"(?:(?:feat[0-9]+_cache|ohlcv[0-9]+_cache)\.pkl"
+    r"|(?:bitbank_jpy_[0-9]+m_[0-9]+d|free_strategy_[A-Za-z0-9_.=-]*ohlcv_cache)\.json)\Z")
 AGENT_LOG_FILE_RE = re.compile(
     r"(?:remote\.log\.[A-Za-z0-9_.=-]+|vmops_watch\.log|pytest-extra\.err"
     r"|(?:vmops|deploy|diag|run|storage|vmrun)-?[0-9]{5,}(?:[-_a-z0-9]+)?\.log"
@@ -117,6 +121,13 @@ def _idle_file(path, now, idle_seconds):
     return info is not None and now - info.st_mtime > idle_seconds
 
 
+def _deletable_cache_file(path, euid):
+    if not _owned_file(path, euid):
+        return False
+    info = _lstat(path)
+    return info is not None and info.st_nlink == 1
+
+
 def _compressible_file(path, euid):
     if not _owned_file(path, euid):
         return False
@@ -158,6 +169,9 @@ def _direct_candidates(sys_tmp, euid, budget):
                         direct.append(path)
                 elif _compressible_loose_file(name):
                     if _compressible_file(path, euid):
+                        direct.append(path)
+                elif CACHE_FILE_RE.fullmatch(name):
+                    if _deletable_cache_file(path, euid):
                         direct.append(path)
                 elif EVAL_ARTIFACT_DIR_RE.fullmatch(name) and _owned_dir(path, euid):
                     try:
@@ -222,6 +236,7 @@ def _valid_candidate(sys_tmp, path):
         return bool(re.fullmatch(
             r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+",
             parts[0]) or REPRODUCIBLE_DIR_RE.fullmatch(parts[0])
+            or CACHE_FILE_RE.fullmatch(parts[0])
             or _compressible_loose_file(parts[0]))
     if _eval_file_candidate(parts):
         return True
@@ -237,6 +252,8 @@ def _candidate_idle_seconds(sys_tmp, path):
         return IDLE_SECONDS
     if len(rel.parts) == 1 and REPRODUCIBLE_DIR_RE.fullmatch(rel.parts[0]):
         return REPRODUCIBLE_IDLE_SECONDS
+    if len(rel.parts) == 1 and CACHE_FILE_RE.fullmatch(rel.parts[0]):
+        return CACHE_FILE_IDLE_SECONDS
     if _eval_file_candidate(rel.parts):
         return COMPRESSIBLE_ARTIFACT_IDLE_SECONDS
     if len(rel.parts) == 1 and _compressible_loose_file(rel.parts[0]):
@@ -348,6 +365,8 @@ def scan_ready(sys_tmp, paths, owner_uid, now=None):
     for raw in sorted(candidates - referenced):
         path = Path(raw)
         idle_seconds = _candidate_idle_seconds(sys_tmp, raw)
+        if CACHE_FILE_RE.fullmatch(path.name) and not _deletable_cache_file(path, owner_uid):
+            continue
         if _owned_candidate(path, owner_uid) and _idle_candidate(path, now, budget, idle_seconds):
             ready.append(raw)
     return ready

@@ -79,6 +79,30 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(set(result.stdout.splitlines()), {
                 os.path.realpath(old_sudachi), os.path.realpath(old_pytest)})
 
+    def test_scan_cache_files_require_seven_idle_days_and_single_link(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            old_feat = root / 'feat72_cache.pkl'
+            old_ohlcv = root / 'ohlcv43_cache.pkl'
+            old_bitbank = root / 'bitbank_jpy_5m_3d.json'
+            old_free = root / 'free_strategy_lab_ohlcv_cache.json'
+            recent = root / 'feat73_cache.pkl'
+            hardlinked = root / 'ohlcv44_cache.pkl'
+            hardlink_copy = root / 'ohlcv44-copy.pkl'
+            other = root / 'strategy_cache.pkl'
+            for path in (old_feat, old_ohlcv, old_bitbank, old_free, recent, hardlinked, other):
+                path.write_bytes(b'x')
+            os.link(hardlinked, hardlink_copy)
+            for path in (old_feat, old_ohlcv, old_bitbank, old_free, hardlinked, other):
+                age(path, 8)
+            age(recent, 3)
+
+            result = self.run_scanner('--sys-tmp', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(set(result.stdout.splitlines()), {
+                os.path.realpath(old_feat), os.path.realpath(old_ohlcv),
+                os.path.realpath(old_bitbank), os.path.realpath(old_free)})
+
     def test_scan_rejects_recent_nested_file(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
