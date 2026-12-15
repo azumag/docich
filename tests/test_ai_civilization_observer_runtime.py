@@ -549,6 +549,81 @@ def test_runtime_same_tick_introduces_remaining_events_across_reloads():
     assert mod.should_persist(data, loaded3) is False
 
 
+def test_runtime_exchange_activity_counts_only_public_events_inside_the_window():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {"id": "evt-before", "tick": 30, "kind": "trade_completed", "message": "before"},
+        {"id": "evt-talk", "tick": 31, "kind": "agent_conversation", "message": "talk"},
+        {"id": "evt-trade", "tick": 40, "kind": "trade_completed", "message": "trade"},
+        {"id": "evt-failed", "tick": 42, "kind": "trade_failed", "message": "failed"},
+        {"id": "evt-other", "tick": 41, "kind": "resource_gathered", "message": "other"},
+    ]
+
+    diff = mod.diff_observation(data, data["previous"])
+    assert diff["eventActivity"] == {
+        "classificationPresent": True,
+        "agentConversationEvents": 1,
+        "tradeCompletedEvents": 1,
+        "tradeFailedEvents": 1,
+    }
+    assert "会話・交易イベントが継続するか" in mod.next_focus(diff)
+
+    first = mod.diff_observation(data, None)
+    assert first["eventActivity"]["classificationPresent"] is False
+
+    invalid = copy.deepcopy(data)
+    invalid["events"][1]["tick"] = "31"
+    with pytest.raises(ValueError, match="event tick is invalid"):
+        mod.diff_observation(invalid, invalid["previous"])
+
+
+def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_ACTIVITY_HISTORY_KEYS} == {
+        "agentConversationEvents": 1,
+        "tradeCompletedEvents": 0,
+        "tradeFailedEvents": 0,
+    }
+
+    base_point = {
+        "tick": 1,
+        "observedAt": "2026-10-16T00:00:00+09:00",
+        "populationLiving": 3,
+        "births": 0,
+        "deaths": 0,
+    }
+    partial = dict(base_point, agentConversationEvents=1)
+    with pytest.raises(ValueError, match="exchange activity is incomplete"):
+        mod.validate_metrics_history([partial])
+
+    excessive = dict(
+        base_point,
+        agentConversationEvents=mod.OBSERVATION_MAX_EVENTS_PER_RUN,
+        tradeCompletedEvents=1,
+        tradeFailedEvents=0,
+    )
+    with pytest.raises(ValueError, match="exceeds the event bound"):
+        mod.validate_metrics_history([excessive])
+
+    valid = dict(
+        base_point,
+        agentConversationEvents=2,
+        tradeCompletedEvents=1,
+        tradeFailedEvents=0,
+    )
+    assert mod.validate_metrics_history([valid])[0]["tradeCompletedEvents"] == 1
+
+
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
     mod = runtime()
     data = mod.load_observation(FIXTURE)

@@ -33,6 +33,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVATION_MAX_TOTAL_BYTES,
     OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
+    OBSERVER_ACTIVITY_HISTORY_KEYS,
     build_diary_draft,
     build_record,
     chronicle_summary,
@@ -365,6 +366,40 @@ def _resource_trend_lines(history) -> list[str]:
     return lines
 
 
+def _activity_trend_text(history) -> str | None:
+    """Zero-based compact trade/conversation event trends from metrics history."""
+
+    series = []
+    for key, label in (
+        ("agentConversationEvents", "会話"),
+        ("tradeCompletedEvents", "成立"),
+        ("tradeFailedEvents", "失敗"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            series.append((label, values))
+    if not series:
+        return None
+    maximum = max(value for _, values in series for value in values)
+    return (
+        f"交流・交易推移(最大{maximum}): "
+        + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in series)
+    )
+
+
+def _activity_current_text(activity) -> str | None:
+    if not isinstance(activity, dict) or activity.get("classificationPresent") is not True:
+        return None
+    values = []
+    for key in OBSERVER_ACTIVITY_HISTORY_KEYS:
+        count = activity.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        values.append(count)
+    conversation, completed, failed = values
+    return f"交流・交易: 会話{conversation}・交易成立{completed}・失敗{failed}（公開イベント窓）"
+
+
 def _halo_population_history_text(history) -> str | None:
     """Compact per-neighbor census sparklines from the bounded rolling history."""
 
@@ -575,10 +610,14 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     health = draft.get("health") if isinstance(draft.get("health"), dict) else {}
     paused = health.get("paused")
     paused_text = "停止中" if paused is True else "進行中" if paused is False else "不明"
+    activity_current = _activity_current_text(draft.get("eventActivity"))
+    window_counts = f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}"
+    if activity_current is not None:
+        window_counts += f" / {activity_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
         f"人口: {population_text} 体{migration_text}",
-        f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}",
+        window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]
     lineage = metrics.get("lineage") if isinstance(metrics.get("lineage"), dict) else {}
@@ -598,6 +637,12 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     trend_text = _population_trend_text(draft.get("metricsHistory"))
     if trend_text is not None:
         current_metrics.insert(3, trend_text)
+    activity_trend = _activity_trend_text(draft.get("metricsHistory"))
+    if activity_trend is not None:
+        # Keep this bounded series as its own line; appending it to the already
+        # dense population/flow graph would make the 180-character display clip
+        # hide the newest activity information.
+        current_metrics.insert(4, activity_trend)
     faction_text = _faction_metrics_text(metrics)
     if faction_text is not None:
         current_metrics.append(faction_text)
@@ -675,6 +720,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
             "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分で、跨地域流入/流出の推移は下限的証拠である。"
             "資源・食料 census は中心snapshot時点の集計で、energy0は飢餓確定ではない。"
+            "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

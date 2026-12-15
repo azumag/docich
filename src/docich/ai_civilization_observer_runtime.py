@@ -82,6 +82,12 @@ OBSERVER_RESOURCE_HISTORY_KEYS = (
     + OBSERVER_RESOURCE_HISTORY_AGENT_KEYS
     + OBSERVER_RESOURCE_HISTORY_STORED_KEYS
 )
+OBSERVER_ACTIVITY_EVENT_KINDS = {
+    "agentConversationEvents": "agent_conversation",
+    "tradeCompletedEvents": "trade_completed",
+    "tradeFailedEvents": "trade_failed",
+}
+OBSERVER_ACTIVITY_HISTORY_KEYS = tuple(OBSERVER_ACTIVITY_EVENT_KINDS)
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 OBSERVER_FOCUS_LIVING_CAP = 3
 OBSERVER_FOCUS_TRACK_CAP = 4
@@ -240,6 +246,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_FLOW_HISTORY_KEYS)
         | set(OBSERVER_CROSS_REGION_HISTORY_KEYS)
         | set(OBSERVER_RESOURCE_HISTORY_KEYS)
+        | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
@@ -271,6 +278,12 @@ def _metrics_history_entry(value) -> dict:
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history resource count is invalid")
             entry[key] = count
+    for key in OBSERVER_ACTIVITY_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
+                raise ObserverRuntimeError("metrics history activity count is invalid")
+            entry[key] = count
     flow_present = [key in value for key in OBSERVER_FLOW_HISTORY_KEYS]
     if any(flow_present):
         if not all(flow_present) or "births" not in entry or "deaths" not in entry:
@@ -301,6 +314,12 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history resource agent counts exceed its population")
     if all(tile_present) and entry["tileFood"] > entry["tileFoodCapacity"]:
         raise ObserverRuntimeError("metrics history tile food exceeds its capacity")
+    activity_present = [key in value for key in OBSERVER_ACTIVITY_HISTORY_KEYS]
+    if any(activity_present):
+        if not all(activity_present) or "births" not in entry or "deaths" not in entry:
+            raise ObserverRuntimeError("metrics history exchange activity is incomplete")
+        if sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS) > OBSERVATION_MAX_EVENTS_PER_RUN:
+            raise ObserverRuntimeError("metrics history exchange activity exceeds the event bound")
     return entry
 
 
@@ -3035,6 +3054,41 @@ def demographic_flow(
     }
 
 
+def event_activity(events, *, previous_tick: int | None, current_tick: int) -> dict:
+    """Count selected public interaction events inside the exact observation window.
+
+    These are aggregate counts of the bounded public event tail, not raw messages
+    or a claim that the tail necessarily contains every upstream event.  A strict
+    previous/current tick boundary prevents overlap between successive windows.
+    """
+
+    empty = {"classificationPresent": False}
+    empty.update({key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS})
+    if previous_tick is None:
+        return empty
+    previous_tick = _as_int(previous_tick)
+    current_tick = _as_int(current_tick)
+    if previous_tick is None or current_tick is None or current_tick < previous_tick:
+        raise ObserverRuntimeError("exchange activity observation window is invalid")
+
+    counts = {key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS}
+    kind_to_key = {kind: key for key, kind in OBSERVER_ACTIVITY_EVENT_KINDS.items()}
+    for event in events:
+        if not isinstance(event, dict):
+            raise ObserverRuntimeError("exchange activity events must be objects")
+        key = kind_to_key.get(event.get("kind"))
+        if key is None:
+            continue
+        event_tick = _as_int(event.get("tick"))
+        if event_tick is None or event_tick < 0:
+            raise ObserverRuntimeError("exchange activity event tick is invalid")
+        if previous_tick < event_tick <= current_tick:
+            counts[key] += 1
+    result = {"classificationPresent": True}
+    result.update(counts)
+    return result
+
+
 def diff_observation(
     observation: dict,
     previous: dict | None = None,
@@ -3112,6 +3166,11 @@ def diff_observation(
             departed_agent_ids=departed_agent_ids,
             events=current["events"],
         )
+        activity = event_activity(
+            current["events"],
+            previous_tick=previous_tick,
+            current_tick=current["tick"],
+        )
     else:
         birth_agent_ids = ()
         departed_agent_ids = ()
@@ -3142,6 +3201,7 @@ def diff_observation(
             departed_agent_ids=(),
             events=(),
         )
+        activity = event_activity((), previous_tick=None, current_tick=current["tick"])
 
     return {
         "tick": current["tick"],
@@ -3158,6 +3218,7 @@ def diff_observation(
         "crossRegionFlow": cross_region,
         "haloPopulationDeltas": halo_deltas,
         "resourceDeltas": resource_delta,
+        "eventActivity": activity,
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
@@ -3407,6 +3468,11 @@ def has_changes(diff: dict) -> bool:
             and resource_delta.get("classificationPresent") is True
             and resource_delta.get("energyZeroDelta")):
         return True
+    activity = diff.get("eventActivity")
+    if (isinstance(activity, dict)
+            and activity.get("classificationPresent") is True
+            and any(activity.get(key, 0) for key in OBSERVER_ACTIVITY_HISTORY_KEYS)):
+        return True
     return bool(newsworthy_faction_deltas(diff.get("factionDeltas"))) or bool(diff["unseenEvents"])
 
 
@@ -3430,6 +3496,10 @@ def next_focus(diff: dict, topics=()) -> tuple:
             focus.append("エネルギー0の個体数が続くか")
         elif resource_delta.get("energyZeroBefore", 0) > 0 and resource_delta.get("energyZeroAfter") == 0:
             focus.append("エネルギー0の個体が再び現れるか")
+    activity = diff.get("eventActivity")
+    if (isinstance(activity, dict) and activity.get("classificationPresent") is True
+            and any(activity.get(key, 0) for key in OBSERVER_ACTIVITY_HISTORY_KEYS)):
+        focus.append("会話・交易イベントが継続するか")
     shown = {topic["title"] for topic in topics}
     for event in diff["unseenEvents"]:
         if event["message"] in shown:
@@ -3480,6 +3550,7 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "populationDelta": diff["populationDelta"],
         "births": diff["births"],
         "deaths": diff["deaths"],
+        "eventActivity": dict(diff.get("eventActivity") or {}),
         "metricsHistory": [dict(entry) for entry in diff.get("metricsHistory", ())],
         "haloPopulationHistory": [
             {"regionId": entry["regionId"], "direction": entry["direction"], "points": [dict(point) for point in entry["points"]]}
@@ -3536,6 +3607,13 @@ def build_record(
             if type(cross_region.get(source_key)) is not int or isinstance(cross_region.get(source_key), bool):
                 raise ObserverRuntimeError("cross-region migration history fields are incomplete")
             current_point[key] = cross_region[source_key]
+    activity = diff.get("eventActivity")
+    if isinstance(activity, dict) and activity.get("classificationPresent") is True:
+        for key in OBSERVER_ACTIVITY_HISTORY_KEYS:
+            count = activity.get(key)
+            if type(count) is not int or isinstance(count, bool):
+                raise ObserverRuntimeError("exchange activity history fields are incomplete")
+            current_point[key] = count
     resources = metrics.get("resources")
     if isinstance(resources, dict):
         resources = validate_resource_metrics(resources)
@@ -3557,6 +3635,9 @@ def build_record(
         for key in OBSERVER_RESOURCE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick resource history changed inconsistently")
+        # Activity counts are window increments, not a same-tick census.  Once
+        # the baseline advances to this tick the same events are outside the
+        # new zero-length window, so the original point is intentionally kept.
     history = history[-OBSERVER_METRICS_HISTORY_CAP:]
 
     journal = list(validate_journal(diff.get("journal")))
