@@ -9096,6 +9096,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2002-card-return-audit",
             "hanjuku-chart-v2003-boss-window-guard",
             "hanjuku-chart-v2004-boss-window-choice-guard",
+            "hanjuku-chart-v2005-summon-reconcile-copy-count",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
