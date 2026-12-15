@@ -15,3 +15,16 @@ def test_a_healthy_army_or_an_unread_count_is_not():
     assert not replan._army_below_floor({'soldiers_seen': replan.ARMY_FLOOR})
     assert not replan._army_below_floor({'soldiers_seen': 124})
     assert not replan._army_below_floor({})
+
+
+def test_opening_chapters_keep_attacking_above_the_lower_floor():
+    for chapter in (1, 2):
+        assert not replan._army_below_floor({'chapter': chapter, 'soldiers_seen': 15})
+        assert replan._army_below_floor({'chapter': chapter, 'soldiers_seen': 10})
+        assert replan.army_floor({'chapter': chapter}) == replan.EARLY_ARMY_FLOOR
+
+
+def test_chapter_three_keeps_the_original_floor():
+    assert replan._army_below_floor({'chapter': 3, 'soldiers_seen': 15})
+    assert not replan._army_below_floor({'chapter': 3, 'soldiers_seen': 20})
+    assert replan.army_floor({'chapter': 3}) == replan.ARMY_FLOOR

@@ -263,3 +263,43 @@ def test_a_multi_defender_castle_gets_more_than_four_wave_sorties():
     from docich.hanjuku.strategy import replan
 
     assert replan.INTERIM_WAVE_LIMIT >= 6
+
+
+def attack_order(mem):
+    candidates = replan.interim_candidates(mem)
+    return list(dict.fromkeys(o['target'] for o in candidates.values()
+                              if o.get('purpose') == 'attack'))
+
+
+def mostly_captured_memory(chapter, remaining):
+    from docich import hanjuku_chart as chart
+    castles = list(chart.castles(chapter))
+    home = chart.home_castle(chapter)
+    captured = [c for c in castles if c not in remaining and c != home
+                and not chart.is_boss_castle(c)]
+    generals = [f'g{i:02d}' for i in range(30)]
+    return memory(chapter=chapter, captured=captured, lost=[],
+                  garrison={home: generals}, soldiers_seen=50)
+
+
+def test_chapter_one_interim_puts_initial_weak_castles_before_spensonia():
+    remaining = {'キカンドン', 'ナキューメラ', 'ジョンリギ', 'スペンソニア'}
+    mem = mostly_captured_memory(1, remaining)
+
+    targets = attack_order(mem)
+
+    strong = targets.index('スペンソニア')
+    assert strong >= 0
+    assert max(targets.index(c) for c in
+               ('キカンドン', 'ナキューメラ', 'ジョンリギ')) < strong
+
+
+def test_chapter_two_interim_puts_initial_weak_castles_before_auspasia():
+    remaining = {'フーリック', 'ハドリバーグ', 'アウスパジア'}
+    mem = mostly_captured_memory(2, remaining)
+
+    targets = attack_order(mem)
+
+    strong = targets.index('アウスパジア')
+    assert strong >= 0
+    assert max(targets.index(c) for c in ('フーリック', 'ハドリバーグ')) < strong

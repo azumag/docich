@@ -1905,6 +1905,16 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home):
 
 
 ARMY_FLOOR = 20   # docich#4681: below this the army refills before attacking
+# Owner 2026-12-16: the cash-starved opening chapters must keep taking the
+# nearby weak castles instead of stopping every attack below twenty soldiers.
+EARLY_ARMY_FLOOR = 12
+
+
+def army_floor(mem):
+    """Measured army size below which ordinary attacks stop this chapter."""
+    chapter = mem.get('chapter') if isinstance(mem, dict) else None
+    return EARLY_ARMY_FLOOR if chapter in (1, 2) else ARMY_FLOOR
+
 
 def _army_below_floor(mem):
     '''docich#4681: is the country's measured army too thin to attack?
@@ -1917,7 +1927,7 @@ def _army_below_floor(mem):
     count = mem.get('soldiers_seen')
     if type(count) is not int:
         return False
-    return count < ARMY_FLOOR
+    return count < army_floor(mem)
 
 def interim_candidates(mem, allow_sole=False) -> dict:
     """Deterministic off-chart sorties while a chart is pending.
@@ -2009,8 +2019,23 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     if mechanical:
         # Owner 2026-11-02 (スピードランチャート廃止): lost castles first (home,
         # then the rest), then the others nearest an owned castle first.
-        rest = sorted((c for c in targets if c not in lost),
-                      key=lambda c: (min((_distance(chapter, o, c) for o in owned), default=0), c))
+        # Owner 2026-12-16: chapters 1-2 first take the chart's initial
+        # cardless castles. Their early army is thin, so distant strongholds
+        # must not consume it before the close weak castles become tax income.
+        priority_orders = chart.orders(chapter) or chart.all_orders(chapter)
+        initial_weak = {o.get('target') for o in priority_orders
+                        if o.get('after') is None and not o.get('cards')}
+        hard_targets = {row.get('target') for row in mem.get('sortie_history') or ()
+                        if isinstance(row, dict)
+                        and row.get('outcome') in ('lost', 'retreated')}
+
+        def _interim_target_key(c):
+            distance = min((_distance(chapter, o, c) for o in owned), default=0)
+            if chapter in (1, 2):
+                return (c not in initial_weak, distance, c in hard_targets, c)
+            return (distance, c)
+
+        rest = sorted((c for c in targets if c not in lost), key=_interim_target_key)
         targets = [*(c for c in targets if c in lost), *rest]
     if chart.corridor(chapter):
         # A single-road chapter (owner 2026-11-09, chapter 9): only the next
