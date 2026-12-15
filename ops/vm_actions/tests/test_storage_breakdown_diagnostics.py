@@ -352,6 +352,11 @@ class StorageBreakdownTests(unittest.TestCase):
         self.write(repo / "data.bin", 16 * 1024)
         self.write(sys_tmp / "plain/data.bin", 8 * 1024)
         self.write(sys_tmp / "capture.png", 4 * 1024)
+        self.write(sys_tmp / "issue6994-comment.md", 1024)
+        self.write(sys_tmp / "pr_newcorner_batch_body.md", 1024)
+        self.write(sys_tmp / "scan-cross.out", 1024)
+        self.write(sys_tmp / "remote.log.1-2-3", 2048)
+        self.write(sys_tmp / "docich-cpu-profile-latest.json", 512)
 
         result = self.collect()
         item = result["sys_tmp"]
@@ -367,10 +372,15 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertGreater(shapes["git_worktree"]["allocated_bytes"], 0)
         self.assertEqual(top["fixed_shape_order"][:2],
                          ["devin_overflow", "evaluation_artifact"])
+        self.assertEqual(shapes["agent_ops_file"]["count"], 3)
+        self.assertEqual(shapes["agent_log_file"]["count"], 1)
+        self.assertEqual(shapes["runtime_probe_file"]["count"], 1)
+        self.assertEqual(shapes["other_file"]["count"], 1)
         self.assertEqual(top["by_extension"]["png"]["count"], 1)
         self.assertEqual(top["git_worktree"]["count"], 1)
         encoded = json.dumps(result)
-        for identity in ("devin-overflows-a", "clone-a", "content.txt", "data.bin"):
+        for identity in ("devin-overflows-a", "clone-a", "content.txt", "data.bin",
+                         "issue6994-comment.md", "remote.log.1-2-3"):
             self.assertNotIn(identity, encoded)
 
     def test_sys_tmp_shape_scan_uses_the_same_entry_bound_as_the_total(self):

@@ -969,6 +969,9 @@ SYS_TMP_FIXED_SHAPES = (
     "pytest_run",
     "git_worktree",
     "worktree_rescue",
+    "agent_ops_file",
+    "agent_log_file",
+    "runtime_probe_file",
     "other_dir",
     "other_file",
     "symlink",
@@ -985,6 +988,25 @@ SYS_TMP_EVAL_FILE_RE = re.compile(
     r"(?:ab|exp|lab|tsuitate-lab)[A-Za-z0-9_.=-]*\.(?:json|pkl)(?:\.gz)?\Z")
 SYS_TMP_PYTEST_RUN_RE = re.compile(r"pytest-of-[A-Za-z0-9_.=-]+\Z")
 SYS_TMP_WORKTREE_RESCUE_RE = re.compile(r"worktree-rescue-[A-Za-z0-9_.=-]+\Z")
+# Agent-operated hosts accumulate small issue/PR/scan scratch files in /tmp.
+# These fixed prefixes are useful as a storage family, but the filenames stay
+# local to the scanner and never enter diagnostics.
+SYS_TMP_AGENT_OPS_FILE_RE = re.compile(
+    r"(?:issue[-_]?[0-9]+(?:[-_a-z0-9]+)?\.(?:json|md)"
+    r"|pr(?:[0-9]+[-_]body|[-_][a-z0-9_-]+[-_]body|[-_]body[-_a-z0-9]+)\.md"
+    r"|(?:scan|pr-scan)(?:[-_a-z0-9]+)?[-.](?:out|err)"
+    r"|open-issues(?:-digest)?\.(?:jsonl|graphql|err)"
+    r"|docich_issues?\.json"
+    r"|docich_issue_comments\.json"
+    r"|moyo_(?:health|snapshot|meta)\.json"
+    r"|g[0-9]+snap\.json"
+    r"|corner-comments\.txt"
+    r"|hanjuku-new-issues\.txt"
+    r"|devin-edit-[A-Za-z0-9_.=-]+)\Z")
+SYS_TMP_AGENT_LOG_FILE_RE = re.compile(
+    r"(?:remote\.log\.[A-Za-z0-9_.=-]+|vmops_watch\.log|pytest-extra\.err)\Z")
+SYS_TMP_RUNTIME_PROBE_FILE_RE = re.compile(
+    r"docich-(?:audio-gap-latest|cpu-profile-latest|storage-reclaim-staged)\.json\Z")
 
 
 def _sys_tmp_shape(entry, st):
@@ -1016,6 +1038,12 @@ def _sys_tmp_shape(entry, st):
         return shape, has_git, complete
     if SYS_TMP_EVAL_FILE_RE.fullmatch(name):
         return "evaluation_artifact", False, True
+    if SYS_TMP_AGENT_OPS_FILE_RE.fullmatch(name):
+        return "agent_ops_file", False, True
+    if SYS_TMP_AGENT_LOG_FILE_RE.fullmatch(name):
+        return "agent_log_file", False, True
+    if SYS_TMP_RUNTIME_PROBE_FILE_RE.fullmatch(name):
+        return "runtime_probe_file", False, True
     return "other_file", False, True
 
 
