@@ -82,6 +82,14 @@ OBSERVER_FOCUS_FAMILY_KEY_CHARS = 16
 OBSERVER_MAX_HALO_REGIONS = 6
 OBSERVER_HALO_RADIUS = 1
 OBSERVER_HALO_DIRECTIONS = ("east", "northEast", "northWest", "west", "southWest", "southEast")
+OBSERVER_HALO_DIRECTION_TOPIC_LABELS = {
+    "east": "東",
+    "northEast": "北東",
+    "northWest": "北西",
+    "west": "西",
+    "southWest": "南西",
+    "southEast": "南東",
+}
 OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000
 
 CORNER_ID = "ai-civilization-observer"
@@ -129,6 +137,7 @@ DERIVED_TOPIC_KINDS = (
     "faction_decline",
     "population_delta",
     "cross_region_migration",
+    "halo_population_shift",
 )
 
 # This slice's importance policy for upstream event kinds (protocol.ts
@@ -160,7 +169,8 @@ DERIVED_TOPIC_WEIGHTS = {
     "faction_growth": 45,
     "faction_decline": 45,
     "population_delta": 30,
-    "cross_region_migration": 25,
+    "cross_region_migration": 32,
+    "halo_population_shift": 28,
 }
 DEATH_CAUSE_LABELS = {
     "natural_lifespan": "寿命",
@@ -1374,6 +1384,55 @@ def cross_region_flow(previous_center_living, current_center_living, previous_en
     }
 
 
+def halo_population_deltas(previous_metrics, current_metrics) -> dict:
+    """Conservative inter-observation population movement for repeated halo regions.
+
+    Neighbor ticks are not atomic, so tiny differences can reflect snapshot
+    ordering rather than a trend.  Report a region only when the absolute
+    change is at least 5 or at least 10% of the larger census.  Regions whose
+    topology entry appears or disappears are skipped rather than synthesized.
+    """
+
+    empty = {"classificationPresent": False, "totalDelta": 0, "regions": ()}
+    if not isinstance(previous_metrics, dict) or not isinstance(current_metrics, dict):
+        return empty
+    if "halo" not in previous_metrics or "halo" not in current_metrics:
+        return empty
+    previous = validate_halo_metrics(previous_metrics.get("halo"))
+    current = validate_halo_metrics(current_metrics.get("halo"))
+    if not previous["haloPresent"] or not current["haloPresent"]:
+        return empty
+    before = {
+        (entry["regionId"], entry["direction"]): entry["populationLiving"]
+        for entry in previous["regions"]
+    }
+    rows = []
+    total = 0
+    for entry in current["regions"]:
+        key = (entry["regionId"], entry["direction"])
+        if key not in before:
+            continue
+        population_before = before[key]
+        population_after = entry["populationLiving"]
+        delta = population_after - population_before
+        larger = max(population_before, population_after)
+        if not delta or (abs(delta) < 5 and abs(delta) * 100 < larger * 10):
+            continue
+        total += delta
+        rows.append({
+            "regionId": entry["regionId"],
+            "direction": entry["direction"],
+            "populationBefore": population_before,
+            "populationAfter": population_after,
+            "populationDelta": delta,
+        })
+    return {
+        "classificationPresent": True,
+        "totalDelta": total,
+        "regions": tuple(rows),
+    }
+
+
 def _focus_text(value, owner: str) -> str:
     if (not isinstance(value, str) or not 1 <= len(value) <= OBSERVER_FOCUS_TEXT_MAX_CHARS
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
@@ -2352,6 +2411,7 @@ def diff_observation(
             previous_halo_ids,
             current["haloAgentIds"],
         )
+        halo_deltas = halo_population_deltas(previous["metrics"], current["metrics"])
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=previous_tick,
@@ -2375,6 +2435,7 @@ def diff_observation(
             "departures": 0,
             "regions": (),
         }
+        halo_deltas = {"classificationPresent": False, "totalDelta": 0, "regions": ()}
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=None,
@@ -2397,6 +2458,7 @@ def diff_observation(
         "departedAgentIds": departed_agent_ids,
         "demographicFlow": flow,
         "crossRegionFlow": cross_region,
+        "haloPopulationDeltas": halo_deltas,
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
@@ -2484,6 +2546,35 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                     f"{faction['populationBefore']}→{faction['populationAfter']}"
                     f"（{faction['populationDelta']:+d}）"
                 ),
+            }
+        )
+    halo_deltas = diff.get("haloPopulationDeltas")
+    if (isinstance(halo_deltas, dict)
+            and halo_deltas.get("classificationPresent") is True
+            and halo_deltas.get("regions")):
+        direction_order = {direction: index for index, direction in enumerate(OBSERVER_HALO_DIRECTIONS)}
+        rows = sorted(
+            halo_deltas["regions"],
+            key=lambda row: (
+                -abs(row["populationDelta"]),
+                direction_order.get(row["direction"], len(direction_order)),
+                row["regionId"],
+            ),
+        )
+        parts = [
+            f"{OBSERVER_HALO_DIRECTION_TOPIC_LABELS.get(row['direction'], row['direction'])}"
+            f"{row['populationDelta']:+d}（{row['populationBefore']}→{row['populationAfter']}）"
+            for row in rows[:2]
+        ]
+        if len(rows) > 2:
+            parts.append(f"他{len(rows) - 2}地域")
+        candidates.append(
+            {
+                "kind": "halo_population_shift",
+                "eventId": None,
+                "score": DERIVED_TOPIC_WEIGHTS["halo_population_shift"],
+                "tick": tick,
+                "title": "周辺リージョン人口に観測間変化: " + "・".join(parts),
             }
         )
     cross_region = diff.get("crossRegionFlow")
@@ -2652,6 +2743,7 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "deaths": diff["deaths"],
         "metricsHistory": [dict(entry) for entry in diff.get("metricsHistory", ())],
         "predictionReviews": [dict(review) for review in diff.get("predictionReviews", ())],
+        "haloPopulationDeltas": [dict(row) for row in diff.get("haloPopulationDeltas", {}).get("regions", ())],
         "worldMap": render_world_map(observation["snapshot"], topics),
         "topics": [dict(topic) for topic in topics],
         "nextFocus": list(focus),

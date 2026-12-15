@@ -1781,3 +1781,77 @@ def test_previous_halo_ids_require_census_metrics():
     del previous["metrics"]["halo"]
     with pytest.raises(ValueError, match="require their census"):
         mod.diff_observation(current, previous)
+
+
+def _add_halo_agents(snapshot, count, prefix="agent-halo-new"):
+    for index in range(count):
+        snapshot["agents"].append({
+            "id": f"{prefix}-{index}",
+            "hp": 1,
+            "factionId": "faction-a",
+            "position": {"x": 1, "y": 1},
+        })
+
+
+def test_halo_population_shift_is_reported_only_above_noise_threshold():
+    mod, previous, current = _cross_region_pair()
+    neighbor = current["halo"]["neighbors"][0]["snapshot"]
+    _add_halo_agents(neighbor, 5)
+
+    diff = mod.diff_observation(current, previous)
+
+    assert diff["haloPopulationDeltas"] == {
+        "classificationPresent": True,
+        "totalDelta": 5,
+        "regions": ({
+            "regionId": "garden-2",
+            "direction": "east",
+            "populationBefore": 2,
+            "populationAfter": 7,
+            "populationDelta": 5,
+        },),
+    }
+    assert any(
+        topic["kind"] == "halo_population_shift"
+        and topic["title"] == "周辺リージョン人口に観測間変化: 東+5（2→7）"
+        for topic in mod.select_topics(diff)
+    )
+
+
+def test_halo_population_shift_suppresses_small_snapshot_ordering_noise():
+    mod = runtime()
+    base = _halo_observation(load_fixture())
+    base["events"] = []
+    neighbor = base["halo"]["neighbors"][0]["snapshot"]
+    _add_halo_agents(neighbor, 18, prefix="agent-halo-base")
+    assert len([agent for agent in neighbor["agents"] if agent.get("hp", 0) > 0]) == 20
+    previous = mod.build_record(
+        base,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(base, None),
+        topics=[],
+    )
+    current = copy.deepcopy(base)
+    current["snapshot"]["tick"] += 1
+    current["halo"]["neighbors"][0]["snapshot"]["tick"] += 1
+    _add_halo_agents(current["halo"]["neighbors"][0]["snapshot"], 1)
+
+    diff = mod.diff_observation(current, previous)
+
+    assert diff["haloPopulationDeltas"]["regions"] == ()
+    assert not any(topic["kind"] == "halo_population_shift" for topic in mod.select_topics(diff))
+
+
+def test_halo_population_shift_counts_large_relative_small_region_change():
+    mod, previous, current = _cross_region_pair()
+    previous_neighbor_count = len(previous["haloAgentIds"][0]["agentIds"])
+    assert previous_neighbor_count == 2
+    neighbor = current["halo"]["neighbors"][0]["snapshot"]
+    # From 2 to 3 is below the absolute-5 floor but is a 50% change, so it is
+    # still meaningful for a small settlement rather than ordering noise.
+    _add_halo_agents(neighbor, 1)
+
+    diff = mod.diff_observation(current, previous)
+
+    assert diff["haloPopulationDeltas"]["regions"][0]["populationDelta"] == 1
