@@ -108,6 +108,59 @@ def source_keep(mem, source):
         return CH12_HOME_KEEP
     return max(0, chart.sender_min(chapter) - 1)
 
+
+def sender_roster(mem, castle, garrison=None):
+    """第12話の送出判定に使う在城名簿（計画層と実行ゲートの共通正本）。
+
+    計画層（``replan._sender_residents``）と実行ゲート（``orders._ready`` の
+    本城残留判定）はこの関数だけを呼び、同じ人数で判定する。
+
+    1ページ読み（``garrison_partial``）は在城の下限にすぎない。載っている者は
+    居るが、載っていない者が去ったことは示さない（画面外の行にいるだけかも
+    しれない）。出発は ``orders._garrison_move`` が完全読みからも除くので、
+    完全読みより新しい1ページ読みは完全読みに足す（和集合）。完全読みの方が
+    新しければ完全読みだけ、完全読みが無ければ1ページ読みを下限として使う。
+    他城の完全読みに載っている者は数えない。1ページ読みにしか無い名前は
+    ``replan._partial_residents`` と同じく常に除く。完全読みの名前は、その
+    他城の読みの方が新しいときに除く（刻みの無い読みは現在の tick 扱い）。
+
+    2026-12-15 本番 g1639 第12話: 本城アルマムーンの一覧を最後まで読んで
+    18〜20名を記録した直後、名指しの将軍で止まった1ページ読み（4名）が
+    「新しい読み」として完全読みを置き換えた。その将軍が出発すると3名
+    （CH12_HOME_KEEP）と判定され、以後の本城発の注文は ch12_home_keep_three
+    で全て保留された。出撃と補強は、ハブのヘリオポリスと前線の城から
+    抜かれ続けた。
+    """
+    world = _world(mem)
+    if garrison is None:
+        garrison = world.get('garrison') or {}
+    if not isinstance(garrison, dict):
+        garrison = {}
+    now = int(mem.get('tick') or 0)
+    ticks = world.get('garrison_tick') or {}
+
+    def read_tick(name):
+        tick = ticks.get(name)
+        return tick if type(tick) is int else now
+
+    others = {c: set(m) for c, m in garrison.items()
+              if c != castle and isinstance(m, (list, tuple))}
+    raw_page = (world.get('garrison_partial') or {}).get(castle)
+    page = [g for g in dict.fromkeys(raw_page if isinstance(raw_page, list) else ())
+            if isinstance(g, str) and not any(g in members for members in others.values())]
+    full = garrison.get(castle)
+    if not isinstance(full, (list, tuple)):
+        return page or None
+    since = read_tick(castle)
+    names = [g for g in dict.fromkeys(full)
+             if not any(g in members and read_tick(other) > since
+                        for other, members in others.items())]
+    page_tick = (world.get('garrison_partial_tick') or {}).get(castle)
+    full_tick = ticks.get(castle)
+    if page and type(page_tick) is int and (type(full_tick) is not int or page_tick > full_tick):
+        names += [g for g in page if g not in names]
+    return names
+
 # ボスへ一直線に行けない城（間にジョンリギ/スペンソニアがある）。
 CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキューメラ', 'ジョンリギ'})
 
