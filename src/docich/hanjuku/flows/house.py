@@ -1280,6 +1280,31 @@ def _level_due(mem):
             and not _level_given_up(mem))
 
 
+def _level_change_signature(mem, income=None):
+    """The facts that can change the country level page.
+
+    Castle ownership and verified construction both change the income/level
+    input; the measured income row is the direct receipt.  Comparing these
+    before opening page 2 avoids a duplicate deep scan in a quiet month.
+    """
+    from ..os_layer.world import _owned
+    if income is None:
+        row = mem.get('country_income')
+        income = row.get('income') if isinstance(row, dict) else None
+    built = _world(mem).get('chikujou_verified') or []
+    return {'chapter': mem.get('chapter'),
+            'owned': sorted(c for c in _owned(mem) if isinstance(c, str)),
+            'built': sorted(c for c in built if isinstance(c, str)),
+            'income': income}
+
+
+def _unchanged_level_scan(mem, income):
+    seen = mem.get('hanjuku_level_seen') or {}
+    baseline = seen.get('baseline')
+    return (type(income) is int and isinstance(baseline, dict)
+            and baseline == _level_change_signature(mem, income))
+
+
 def _status_row_value(screen, label, *, unit=False):
     """Digits printed after ``label`` on the same status-page row.
 
@@ -1892,12 +1917,29 @@ def _step_once(screen, mem, frame):
         if type(wages) is int and 0 <= wages <= 99999:
             mem['country_wages'] = {'scope': [mem.get('chapter'), mem.get('month')],
                                     'tick': int(mem.get('tick') or 0), 'wages': wages}
+        if page1 and _unchanged_level_scan(mem, income):
+            # The first page is the monthly receipt for counts/income.  When
+            # it matches the baseline measured with the last level page and
+            # neither ownership nor verified construction changed, page 2 has
+            # no new evidence: settle the monthly due and close here.
+            prior = mem.get('hanjuku_level_seen') or {}
+            mem['hanjuku_level_seen'] = {
+                'scope': [mem.get('chapter'), mem.get('month')],
+                'tick': int(mem.get('tick') or 0),
+                'baseline': prior.get('baseline'), 'reused': True}
+            _record(mem, 'hanjuku_level_scan_reused', screen=screen.kind,
+                    observed_metric={'income': income,
+                                     'owned': len((_level_change_signature(mem, income) or {}).get('owned') or ())},
+                    reason='城の増減・増築・収入に変化がないため国ステータス2頁目の重複確認を省略する')
+            _phase(state, 'leave_status')
+            return [pad('b')]
         read = _country_status_level(screen)
         if isinstance(read, dict) and type(read['level']) is int:
             scope = [mem.get('chapter'), mem.get('month')]
             mem['hanjuku_level'] = read['level']
             mem['hanjuku_value'] = read.get('value')
-            mem['hanjuku_level_seen'] = {'scope': scope, 'tick': int(mem.get('tick') or 0)}
+            mem['hanjuku_level_seen'] = {'scope': scope, 'tick': int(mem.get('tick') or 0),
+                                         'baseline': _level_change_signature(mem)}
             mem.pop('hanjuku_level_unread', None)
             _record(mem, 'hanjuku_level_observed', screen=screen.kind,
                     observed_metric={'level': read['level'], 'value': read.get('value'),

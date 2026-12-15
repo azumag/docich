@@ -1478,6 +1478,7 @@ def world_survey_unknown_hold_step(screen, mem, generic):
                 and generic[0].get('buttons') == ['a'])
     opened, tick = mem.get('world_map_tick'), mem.get('tick')
     if (screen.kind != 'unknown' or not confirms or isinstance(mem.get('y_jump'), dict)
+            or isinstance(mem.get('y_jump_target_confirmed'), dict)
             or type(opened) is not int or type(tick) is not int
             or not 0 < tick - opened <= WORLD_SURVEY_UNKNOWN_HOLD_TICKS):
         return None

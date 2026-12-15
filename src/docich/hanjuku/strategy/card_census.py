@@ -107,6 +107,28 @@ def due(mem):
     return value if isinstance(value, dict) else None
 
 
+def ledger_satisfied(mem):
+    """Whether the field-stock ledger is fully measured and has no open doubt.
+
+    Purchases and carries update individual entries exactly, so they do not by
+    themselves make a complete ledger stale.  The full-read reservation is
+    still needed when a kind is absent (unmeasured), a merchant refusal only
+    inferred 99 (``card_stock_inferred_full``), or a purchase/carry ended as
+    UNSEEN (``card_bought_unseen``).
+    """
+    stock = mem.get('card_stock')
+    if not isinstance(stock, dict):
+        return False
+    from .kit import CARD_IDS
+    if any(type(stock.get(card)) is not int or stock.get(card) < 0 for card in CARD_IDS):
+        return False
+    if mem.get('card_bought_unseen'):
+        return False
+    if mem.get('card_stock_inferred_full'):
+        return False
+    return True
+
+
 def book(mem, reason, *, month=None, tick=None):
     """Reserve a full read. Keeps the earliest booked month for ``overdue``.
 
@@ -159,6 +181,8 @@ def demand(mem, reason='unknown_priority_stock'):
     """
     if not isinstance(reason, str) or not reason:
         return None
+    if ledger_satisfied(mem):
+        return None       # exact purchase/carry ledger updates need no full reread
     disabled = _flow(mem).get('card_census_disabled')
     if _chapter_disabled(mem):
         month = mem.get('month')

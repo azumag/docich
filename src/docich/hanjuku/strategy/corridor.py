@@ -1041,8 +1041,9 @@ def _roster_probe(mem, routes_by, target, lost):
         return None
     now = int(mem.get('tick') or 0)
     stale = {source: entry for source, entry in drained.items()
-             if not isinstance(entry, dict) or type(entry.get('tick')) is not int
-             or now - entry['tick'] >= REPROBE_MIN_TICKS}
+             if not routes.roster_fresh(mem, source)
+             and (not isinstance(entry, dict) or type(entry.get('tick')) is not int
+                  or now - entry['tick'] >= REPROBE_MIN_TICKS)}
     if not stale:
         return None
     source = min(stale, key=lambda c: (len(routes_by[c]),
@@ -1066,7 +1067,7 @@ def _drained_probe(mem, routes_by, target, lost):
     if not routes_by:
         return None
     routable = {source: route for source, route in routes_by.items()
-                if route and len(route) >= 2}
+                if route and len(route) >= 2 and not routes.roster_fresh(mem, source)}
     if not routable:
         return None
     if not all(_drained(mem, source, 'move') or _drained(mem, source, 'attack')
@@ -1556,6 +1557,8 @@ def _hero_locate_order(mem, routes_by, target, lost, visited=()):
 
     def fresh(castle):
         tick = read.get(castle)
+        if ((_world(mem).get('garrison_fresh') or {}).get(castle)) is not None:
+            return routes.roster_fresh(mem, castle, within=HERO_LOCATE_SPACING)
         return type(tick) is int and now - tick < HERO_LOCATE_SPACING
 
     # The post first (that is where a working rule keeps him), then the front
