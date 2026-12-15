@@ -6439,11 +6439,8 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
         rows = _read_decisions(runtime, since, float(now) + 1, identity)
     except (OSError, ValueError):
         rows = []
-    counts = {}
+    counts = _decision_counts(rows)
     battle_counts = _battle_counts(rows, tally)
-    for row in rows:
-        name = str(row.get('decision') or 'unknown')
-        counts[name] = counts.get(name, 0) + 1
     window = max(0.0, float(accum))
     signature = f'progress_stalled_30m:ch{chapter}'
     detail = (f"{int(window)}秒 進捗キーが変わりません（chapter={chapter} / "

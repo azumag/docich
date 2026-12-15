@@ -2839,6 +2839,8 @@ def order_start_blocker(order, mem, *, status=None, owned=None):
     source = _source(order, mem)
     if source not in owned:
         return 'source_not_owned'
+    if routes.source_unlisted(mem, source):
+        return 'source_unlisted'
     if not _source_list_open(order, mem):
         return 'source_list_closed'
     if _last_castle_held(mem, order):
@@ -3178,6 +3180,20 @@ def next_order(mem):
                                                     and isinstance(o.get('source'), str)
                                                     and o['source'] not in chapter_owned})[:6]},
                 reason='保存計画が自軍でない城を出撃元にしているため破棄し、現在の所有状況で組み直す')
+    stored_plan = _plan_region(mem).get('chart_plan') or {}
+    if stored_plan and any(
+            isinstance(o, dict) and routes.source_unlisted(mem, _source(o, mem))
+            for o in stored_plan.get('orders') or ()):
+        _plan_region(mem)['chart_plan'] = None
+        mem.pop('chart_plan_tick', None)
+        unlisted_sources = sorted({
+            o.get('source')
+            for o in stored_plan.get('orders') or ()
+            if isinstance(o, dict) and routes.source_unlisted(mem, _source(o, mem))
+        })
+        _record(mem, 'chart_plan_dropped_unlisted_source',
+                observed_metric={'sources': unlisted_sources[:6]},
+                reason='保存計画が城一覧に無いと実測された出撃元を使っているため破棄し、別の城で組み直す')
     status = _plan_region(mem).setdefault('orders', {})
     from . import corridor
     if corridor.mechanical(mem):

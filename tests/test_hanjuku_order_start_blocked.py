@@ -94,6 +94,20 @@ class OrderStartBlockedTest(unittest.TestCase):
         self.assertIsNotNone(orders.next_order(mem))
         self.assertEqual(blocked_records(mem), [])
 
+    def test_a_measured_unlisted_source_is_a_named_start_gate(self):
+        mem = held_mem(castle_unlisted_sources={HOME: 900})
+        order = held_order('A:p:M9')
+        self.assertEqual(orders.order_start_blocker(order, mem), 'source_unlisted')
+
+    def test_next_order_drops_a_plan_that_reuses_an_unlisted_source(self):
+        mem = held_mem(castle_unlisted_sources={HOME: 900})
+        mem['chart_plan_tick'] = 900
+        orders.next_order(mem)
+        self.assertIsNone((mem.get('plan') or {}).get('chart_plan'))
+        self.assertNotIn('chart_plan_tick', mem)
+        decisions = [r['decision'] for r in mem['_records']]
+        self.assertIn('chart_plan_dropped_unlisted_source', decisions)
+
     def test_the_recorder_is_bounded_and_skips_empty_input(self):
         mem = held_mem()
         orders._record_order_start_blocked(mem, {}, {})
