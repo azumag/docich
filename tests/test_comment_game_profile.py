@@ -182,6 +182,19 @@ def _write_hanjuku_runtime(state_dir, *, active_update=None, run_update=None,
     return identity, now + 0.1
 
 
+def _write_hanjuku_decisions(state_dir, identity, rows):
+    path = state_dir / "runtimes" / identity["runtime_id"] / "hanjuku_decisions.jsonl"
+    with path.open("w", encoding="utf-8") as stream:
+        for row in rows:
+            stream.write(json.dumps(row, ensure_ascii=False) + "\n")
+    return path
+
+
+def _hanjuku_decision(identity, decision, at, **fields):
+    return {"schema": 1, "event": "decision", "decision": decision, "at": at,
+            **identity, **fields}
+
+
 def _assert_hanjuku_fallback(profile):
     fallback = game_profile.build("hanjuku-hero")
     assert profile["game_state"] == fallback["game_state"]
@@ -203,7 +216,8 @@ def test_hanjuku_profile_uses_fresh_measured_runtime_facts(tmp_path):
     assert state.startswith("現在のメイン画面: hanjuku-hero — 半熟英雄(SFCエミュレータ)。")
     assert state.endswith("このメモにない細かい画面表示や未確認の勝敗・理由は推測して補わないでください。")
     assert ui_memo.startswith("【現在のメイン画面（半熟英雄の実測状況）】")
-    assert "ゲームに関係ない雑談には無理にゲームの話を混ぜず" in ui_memo
+    assert "ゲームと無関係な話題には無理にゲームを混ぜないが" in ui_memo
+    assert "対象を明示しない驚き・感嘆の短いリアクション" in ui_memo
     assert len(state) <= 1200 and len(ui_memo) <= 700
     for ch in "$`\\<>\x7f":
         assert ch not in state and ch not in ui_memo
@@ -268,9 +282,39 @@ def test_hanjuku_profile_fails_closed_for_identity_mismatch(tmp_path, side, key,
 
 
 @pytest.mark.parametrize("field", ["terminal_reason", "terminal_candidate"])
-def test_hanjuku_profile_fails_closed_while_terminal(tmp_path, field):
-    _identity, at = _write_hanjuku_runtime(tmp_path, run_update={field: "game_over"})
+def test_hanjuku_profile_keeps_a_fresh_game_over_terminal_state(tmp_path, field):
+    value = "game_over" if field == "terminal_reason" else True
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path, run_update={"playing": False, field: value})
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert "直前にゲームオーバー（タイトル画面へ復帰）。" in profile["game_state"]
+    assert "直前にゲームオーバー（タイトル画面へ復帰）。" in profile["ui_memo"]
+    assert profile["ui_memo"]
+    assert "第3話" in profile["game_state"]
+
+
+@pytest.mark.parametrize(("reason", "needle"), [
+    ("game_clear", "クリアエンディング（めでたし）"),
+    ("screen_stalled", "画面停滞"),
+    ("input_stalled", "入力停滞"),
+])
+def test_hanjuku_profile_keeps_other_fresh_terminal_states(tmp_path, reason, needle):
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path, run_update={"playing": False, "terminal_reason": reason})
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert needle in profile["game_state"] and needle in profile["ui_memo"]
+
+
+def test_hanjuku_profile_fails_closed_for_an_unmapped_terminal_reason(tmp_path):
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path, run_update={"playing": False, "terminal_reason": "manual_saved_stop"})
     _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+def test_hanjuku_profile_fails_closed_when_the_terminal_state_is_stale(tmp_path):
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path, run_update={"playing": False, "terminal_reason": "game_over"})
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at + 31))
 
 
 @pytest.mark.parametrize("playing", [False, None, 1])
@@ -289,6 +333,53 @@ def test_hanjuku_profile_omits_lingering_battle_dict_on_non_combat_screens(tmp_p
     assert "月次コマンド画面。" in profile["game_state"]
     assert "戦闘中" not in profile["game_state"]
     assert "戦闘中" not in profile["ui_memo"]
+
+
+def test_hanjuku_profile_adds_only_recent_same_runtime_decision_events(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    rows = [
+        _hanjuku_decision(identity, "battle_result", at - 120,
+                          ally="古い味方", enemy="古い敵", outcome="loss"),
+        _hanjuku_decision({**identity, "runtime_id": "g2-abcdef99"}, "battle_result", at - 5,
+                          ally="別runtime", enemy="敵", outcome="loss"),
+        _hanjuku_decision(identity, "battle_result", at - 10,
+                          ally="どうし", enemy="四季王", outcome="loss"),
+        _hanjuku_decision(identity, "castle_lost_observed", at - 5, castle="ベルン"),
+        _hanjuku_decision(identity, "castle_owned_observed", at - 30, castle="アクス"),
+    ]
+    _write_hanjuku_decisions(tmp_path, identity, rows)
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    for text in (profile["game_state"], profile["ui_memo"]):
+        assert "直前の戦闘: 味方「どうし」が敵「四季王」に敗北。" in text
+        assert "直前にベルン城を喪失。" in text
+        assert "直前にアクス城を確保。" not in text  # only the newest two events
+        assert "古い味方" not in text and "別runtime" not in text
+
+
+def test_hanjuku_profile_omits_the_start_row_when_the_same_battle_has_a_result(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    rows = [
+        _hanjuku_decision(identity, "battle_start", at - 20, ally="どうし", enemy="四季王"),
+        _hanjuku_decision(identity, "battle_result", at - 10,
+                          ally="どうし", enemy="四季王", outcome="win"),
+    ]
+    _write_hanjuku_decisions(tmp_path, identity, rows)
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert "直前の戦闘: 味方「どうし」が敵「四季王」に勝利。" in profile["game_state"]
+    assert "直前の戦闘開始: 味方「どうし」対敵「四季王」。" not in profile["game_state"]
+
+
+def test_hanjuku_profile_fails_closed_for_a_broken_or_symlinked_decisions_log(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    path = _write_hanjuku_decisions(tmp_path, identity, [])
+    path.write_text('{"event":"decision", broken\n', encoding="utf-8")
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+    path.unlink()
+    target = tmp_path / "decisions-target.jsonl"
+    target.write_text("", encoding="utf-8")
+    path.symlink_to(target)
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
 
 
 def test_hanjuku_profile_fails_closed_for_a_symlinked_runtime(tmp_path):

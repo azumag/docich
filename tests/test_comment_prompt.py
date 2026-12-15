@@ -37,6 +37,14 @@ def test_full_prompt_is_byte_identical_to_the_legacy_shell(case, tmp_path):
     assert (len(raw), hashlib.sha256(raw).hexdigest()) == (case["bytes"], case["sha256"])
 
 
+def test_chitchat_template_uses_ui_memo_for_targetless_surprise_reactions():
+    text = prompt.asset("comment_response_chitchat.md")
+    assert "short targetless surprise or reaction" in text
+    assert "なぜですか？" in text and "どうしましたか？" in text
+    assert "何かありましたか？" in text
+    assert "do not force a game topic" in text
+
+
 def test_announcement_template_is_wired_and_renders(tmp_path):
     assert prompt.category_template("announcement") == "comment_response_announcement.md"
     ctx = dict(GOLDEN["contexts"]["main"])

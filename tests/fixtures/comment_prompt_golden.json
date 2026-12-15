@@ -1,7 +1,7 @@
 {
  "provenance": {
   "source": "azumag/soviet_now broadcast/comment.sh prompt stage (see scripts/golden/comment_prompt_golden.py)",
-  "soviet_now_commit": "e8b0e52e2473ee88f4b47817cd800ed52be5d7a5",
+  "soviet_now_commit": "39d5df974bf9889b13f1a6dadc2e1afbacd11396",
   "generated_by": "executing the legacy shell functions / verbatim inline python / envsubst; expected = stdout",
   "purpose": "docich.comment.prompt must reproduce these bytes (#829 PR-3a)"
  },
@@ -623,8 +623,8 @@
   {
    "mode": "main",
    "category": "chitchat",
-   "sha256": "ef69ffc65759687092f81093307682a991886efe49f30dd5d177fb095f4e198b",
-   "bytes": 23914
+   "sha256": "d8d857582884f56ce0d5051527927a03bd6c9af85b4316d13e43a6c3e9b0b213",
+   "bytes": 24431
   },
   {
    "mode": "main",
@@ -713,8 +713,8 @@
   {
    "mode": "soren91",
    "category": "chitchat",
-   "sha256": "a56f4cdc25d054bad1271742821633c1495936c4de01a82be42e342a4700e5ed",
-   "bytes": 25213
+   "sha256": "b681a302f455a2780fdda2d7114b473553b089f6b2949405b8170fb24fb3c02e",
+   "bytes": 25730
   },
   {
    "mode": "soren91",
