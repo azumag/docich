@@ -24,6 +24,7 @@ from .ai_civilization_observer_runtime import (
     OBSERVATION_HTTP_TIMEOUT_S,
     OBSERVATION_TOTAL_FETCH_BUDGET_S,
     OBSERVER_HALO_DIRECTIONS,
+    OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT,
     validate_observation,
 )
 
@@ -157,6 +158,43 @@ def _halo_neighbor_requests(meta: dict, observed_region: str) -> tuple:
     return tuple(result)
 
 
+def _world_layout(meta: dict, observed_region: str, neighbor_requests: tuple) -> dict | None:
+    """Extract bounded public global-cell origins when meta provides them.
+
+    Older/meta-minimal responses may have no layout.  In that case the combined
+    map is simply unavailable; a malformed present origin is contradictory and
+    fails closed.
+    """
+
+    topology = meta.get("world", {}).get("regionTopology") if isinstance(meta.get("world"), dict) else None
+    if not isinstance(topology, dict) or not isinstance(topology.get("regions"), list):
+        return None
+    entries = {}
+    for entry in topology["regions"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
+            raise AiCivObserverFetchError("observer meta halo topology is invalid")
+        if entry["id"] in entries:
+            raise AiCivObserverFetchError("observer meta halo topology regions must be unique")
+        entries[entry["id"]] = entry
+
+    rows = []
+    for region in (observed_region, *(neighbor for _direction, neighbor in neighbor_requests)):
+        entry = entries.get(region)
+        if entry is None or "globalCellOrigin" not in entry:
+            return None
+        origin = entry["globalCellOrigin"]
+        if not isinstance(origin, dict) or set(origin) != {"x", "y"}:
+            raise AiCivObserverFetchError("observer meta global cell origin is invalid")
+        x = origin.get("x")
+        y = origin.get("y")
+        if (type(x) is not int or isinstance(x, bool)
+                or type(y) is not int or isinstance(y, bool)
+                or abs(x) > OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT or abs(y) > OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT):
+            raise AiCivObserverFetchError("observer meta global cell origin is invalid")
+        rows.append({"regionId": region, "globalCellOrigin": {"x": x, "y": y}})
+    return {"schemaVersion": 1, "coordinateSpace": "global-grid", "regions": rows}
+
+
 def fetch_observation(
     base_url: str,
     *,
@@ -228,7 +266,8 @@ def fetch_observation(
     )
     responses = [meta_response, health_response, snapshot_response]
     halo_neighbors = []
-    for direction, neighbor_region in _halo_neighbor_requests(meta, observed_region):
+    neighbor_requests = _halo_neighbor_requests(meta, observed_region)
+    for direction, neighbor_region in neighbor_requests:
         neighbor_url = f"{base}/api/world/snapshot?{urlencode({'region': neighbor_region})}"
         neighbor_response = transport(
             neighbor_url,
@@ -263,6 +302,9 @@ def fetch_observation(
             "radius": 1,
             "neighbors": halo_neighbors,
         }
+    world_layout = _world_layout(meta, observed_region, neighbor_requests)
+    if world_layout is not None:
+        observation["worldLayout"] = world_layout
     return FetchedObservation(
         observation=validate_observation(observation),
         responses=tuple(responses),

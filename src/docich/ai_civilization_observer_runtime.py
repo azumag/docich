@@ -193,6 +193,12 @@ STRUCTURE_SYMBOLS = {
 }
 AGENT_SYMBOL = "A"
 MAP_LEGEND = "地図: ~=水 .=平地 T=森 ^=丘 A=生存agent C=キャンプ S=倉庫 M=市場 W=作業場 1-3=topic"
+COMBINED_MAP_LEGEND = (
+    "周辺合成地図(概略): ~=水 .=平地 T=森 ^=丘 A=中心agent a=周辺agent "
+    "C=キャンプ S=倉庫 M=市場 W=作業場 1-3=topic"
+)
+COMBINED_MAP_UNAVAILABLE = "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。"
+OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT = 10000
 
 
 class ObserverRuntimeError(ValueError):
@@ -904,6 +910,48 @@ def validate_halo(value, center_region: str) -> dict:
     }
 
 
+def validate_world_layout(value, center_region: str, halo) -> dict:
+    """Validate optional public global-cell origins used only for map composition."""
+
+    if not isinstance(value, dict) or set(value) != {"schemaVersion", "coordinateSpace", "regions"}:
+        raise ObserverRuntimeError("observation world layout fields are invalid")
+    if value.get("schemaVersion") != 1:
+        raise ObserverRuntimeError("unsupported observation world layout schema version")
+    if value.get("coordinateSpace") != "global-grid":
+        raise ObserverRuntimeError("observation world layout coordinate space is unsupported")
+    regions = value.get("regions")
+    if not isinstance(regions, list) or not 1 <= len(regions) <= OBSERVATION_MAX_REGIONS:
+        raise ObserverRuntimeError("observation world layout regions exceed the bounded count")
+    expected = {center_region}
+    if halo is not None:
+        expected.update(neighbor["regionId"] for neighbor in halo["neighbors"])
+    rows = []
+    seen = set()
+    for entry in regions:
+        if not isinstance(entry, dict) or set(entry) != {"regionId", "globalCellOrigin"}:
+            raise ObserverRuntimeError("observation world layout region fields are invalid")
+        region_id = entry.get("regionId")
+        if (not isinstance(region_id, str) or not 1 <= len(region_id) <= 64
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in region_id)):
+            raise ObserverRuntimeError("observation world layout region id is invalid")
+        if region_id in seen:
+            raise ObserverRuntimeError("observation world layout regions must be unique")
+        seen.add(region_id)
+        origin = entry.get("globalCellOrigin")
+        if not isinstance(origin, dict) or set(origin) != {"x", "y"}:
+            raise ObserverRuntimeError("observation world layout origin is invalid")
+        x = _as_int(origin.get("x"))
+        y = _as_int(origin.get("y"))
+        if (x is None or y is None
+                or abs(x) > OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT
+                or abs(y) > OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT):
+            raise ObserverRuntimeError("observation world layout origin exceeds the bounded coordinates")
+        rows.append({"regionId": region_id, "globalCellOrigin": {"x": x, "y": y}})
+    if seen != expected:
+        raise ObserverRuntimeError("observation world layout does not match the observed regions")
+    return {"schemaVersion": 1, "coordinateSpace": "global-grid", "regions": rows}
+
+
 def validate_observation(data: dict) -> dict:
     """Validate one bounded observation, fail closed."""
 
@@ -924,6 +972,10 @@ def validate_observation(data: dict) -> dict:
     region_id = validate_world_snapshot(data["snapshot"])
     if "halo" in data:
         data["halo"] = validate_halo(data["halo"], region_id)
+    if "worldLayout" in data:
+        data["worldLayout"] = validate_world_layout(
+            data["worldLayout"], region_id, data.get("halo")
+        )
 
     health = data["health"]
     if not isinstance(health, dict) or _as_int(health.get("tick")) is None:
@@ -2061,15 +2113,8 @@ def _map_position(value, *, width: int, height: int, owner: str) -> tuple[int, i
     return x, y
 
 
-def render_world_map(snapshot: dict, topics=()) -> str:
-    """Render one bounded ASCII map from the authoritative snapshot.
-
-    The map is deterministic evidence, not an LLM input fixture.  Terrain forms
-    the base layer, structures overwrite terrain, living agents overwrite both,
-    and positional topic events are numbered in topic order.  Invalid
-    coordinates fail closed because a partial map would present a misleading
-    world state.
-    """
+def _validated_map_layers(snapshot: dict) -> dict:
+    """Validate common bounded map inputs once and return positioned layers."""
 
     width = _as_int(snapshot.get("width"))
     height = _as_int(snapshot.get("height"))
@@ -2081,7 +2126,7 @@ def render_world_map(snapshot: dict, topics=()) -> str:
     if not isinstance(tiles, list) or len(tiles) != width * height:
         raise ObserverRuntimeError("snapshot tiles do not cover the bounded map exactly")
 
-    grid = [["?" for _ in range(width)] for _ in range(height)]
+    tile_symbols = {}
     occupied = set()
     for tile in tiles:
         if not isinstance(tile, dict):
@@ -2093,10 +2138,11 @@ def render_world_map(snapshot: dict, topics=()) -> str:
         terrain = tile.get("terrain")
         if not isinstance(terrain, str) or not 1 <= len(terrain) <= 32:
             raise ObserverRuntimeError("snapshot tile terrain is invalid")
-        grid[y][x] = TERRAIN_SYMBOLS.get(terrain, "?")
+        tile_symbols[(x, y)] = TERRAIN_SYMBOLS.get(terrain, "?")
     if len(occupied) != width * height:
         raise ObserverRuntimeError("snapshot tiles do not cover the bounded map exactly")
 
+    structure_entries = []
     structures = snapshot.get("structures")
     if not isinstance(structures, list):
         raise ObserverRuntimeError("snapshot structures must be a list")
@@ -2109,8 +2155,9 @@ def render_world_map(snapshot: dict, topics=()) -> str:
         kind = structure.get("type")
         if not isinstance(kind, str) or not 1 <= len(kind) <= 32:
             raise ObserverRuntimeError("snapshot structure type is invalid")
-        grid[y][x] = STRUCTURE_SYMBOLS.get(kind, "#")
+        structure_entries.append((x, y, STRUCTURE_SYMBOLS.get(kind, "#")))
 
+    agent_positions = []
     for agent in snapshot.get("agents", []):
         if not isinstance(agent, dict):
             raise ObserverRuntimeError("snapshot agent must be an object")
@@ -2120,39 +2167,255 @@ def render_world_map(snapshot: dict, topics=()) -> str:
         x, y = _map_position(
             agent.get("position"), width=width, height=height, owner="living snapshot agent"
         )
+        agent_positions.append((x, y))
+
+    return {
+        "width": width,
+        "height": height,
+        "tiles": tile_symbols,
+        "structures": structure_entries,
+        "agents": agent_positions,
+    }
+
+
+def _topic_marker_positions(snapshot: dict, topics=()) -> list:
+    """Resolve positional topic events in topic order, validating event identity."""
+
+    if not topics:
+        return []
+    events = snapshot.get("events")
+    if not isinstance(events, list):
+        raise ObserverRuntimeError("snapshot events must be a list")
+    events_by_id = {}
+    for event in events:
+        if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
+            raise ObserverRuntimeError("snapshot event identity is invalid")
+        if event["id"] in events_by_id:
+            raise ObserverRuntimeError("snapshot event identities must be unique")
+        events_by_id[event["id"]] = event
+    markers = []
+    width = _as_int(snapshot.get("width"))
+    height = _as_int(snapshot.get("height"))
+    for index, topic in enumerate(topics[:OBSERVER_TOPIC_COUNT], start=1):
+        if not isinstance(topic, dict):
+            raise ObserverRuntimeError("map topic must be an object")
+        event_id = topic.get("eventId")
+        if event_id is None:
+            continue
+        event = events_by_id.get(event_id)
+        if event is None:
+            raise ObserverRuntimeError("map topic event is absent from the authoritative snapshot")
+        position = event.get("position")
+        if position is None:
+            continue
+        x, y = _map_position(position, width=width, height=height, owner="topic event")
+        markers.append((x, y, str(index)))
+    return markers
+
+
+def render_world_map(snapshot: dict, topics=()) -> str:
+    """Render one bounded ASCII map from the authoritative snapshot.
+
+    The map is deterministic evidence, not an LLM input fixture.  Terrain forms
+    the base layer, structures overwrite terrain, living agents overwrite both,
+    and positional topic events are numbered in topic order.  Invalid
+    coordinates fail closed because a partial map would present a misleading
+    world state.
+    """
+
+    layers = _validated_map_layers(snapshot)
+    width = layers["width"]
+    height = layers["height"]
+    grid = [["?" for _ in range(width)] for _ in range(height)]
+    for (x, y), symbol in layers["tiles"].items():
+        grid[y][x] = symbol
+    for x, y, symbol in layers["structures"]:
+        grid[y][x] = symbol
+    for x, y in layers["agents"]:
         grid[y][x] = AGENT_SYMBOL
 
-    if topics:
-        events = snapshot.get("events")
-        if not isinstance(events, list):
-            raise ObserverRuntimeError("snapshot events must be a list")
-        events_by_id = {}
-        for event in events:
-            if not isinstance(event, dict) or not isinstance(event.get("id"), str) or not event["id"]:
-                raise ObserverRuntimeError("snapshot event identity is invalid")
-            if event["id"] in events_by_id:
-                raise ObserverRuntimeError("snapshot event identities must be unique")
-            events_by_id[event["id"]] = event
-        markers = []
-        for index, topic in enumerate(topics[:OBSERVER_TOPIC_COUNT], start=1):
-            if not isinstance(topic, dict):
-                raise ObserverRuntimeError("map topic must be an object")
-            event_id = topic.get("eventId")
-            if event_id is None:
-                continue
-            event = events_by_id.get(event_id)
-            if event is None:
-                raise ObserverRuntimeError("map topic event is absent from the authoritative snapshot")
-            position = event.get("position")
-            if position is None:
-                continue
-            x, y = _map_position(position, width=width, height=height, owner="topic event")
-            markers.append((x, y, str(index)))
-        # Later topics are drawn first so the highest-priority topic wins overlaps.
-        for x, y, symbol in reversed(markers):
-            grid[y][x] = symbol
+    markers = _topic_marker_positions(snapshot, topics)
+    # Later topics are drawn first so the highest-priority topic wins overlaps.
+    for x, y, symbol in reversed(markers):
+        grid[y][x] = symbol
 
     return MAP_LEGEND + "\n" + "\n".join("".join(row) for row in grid)
+
+
+def _hex_grid_geometry(width: int, height: int) -> tuple[int, int, int]:
+    center_x = (width - 1) // 2
+    center_y = (height - 1) // 2
+    radius = max(1, min(center_x, width - 1 - center_x, center_y, height - 1 - center_y))
+    return center_x, center_y, radius
+
+
+def _hex_grid_distance(a: tuple[int, int], b: tuple[int, int]) -> int:
+    dq = a[0] - b[0]
+    dr = a[1] - b[1]
+    ds = -dq - dr
+    return max(abs(dq), abs(dr), abs(ds))
+
+
+def _is_active_hex_cell(width: int, height: int, x: int, y: int) -> bool:
+    center_x, center_y, radius = _hex_grid_geometry(width, height)
+    return _hex_grid_distance((x, y), (center_x, center_y)) <= radius
+
+
+def _hex_region_direction_offsets(radius: int) -> dict:
+    return {
+        "east": (radius * 2 + 1, -radius),
+        "northEast": (radius + 1, -radius * 2 - 1),
+        "northWest": (-radius, -radius - 1),
+        "west": (-radius * 2 - 1, radius),
+        "southWest": (-radius - 1, radius * 2 + 1),
+        "southEast": (radius, radius + 1),
+    }
+
+
+def _majority_symbol(counts: dict, order: str) -> str:
+    def key(symbol):
+        try:
+            rank = order.index(symbol)
+        except ValueError:
+            rank = len(order)
+        return (-counts[symbol], rank, symbol)
+
+    return min(counts, key=key)
+
+
+def render_halo_world_map(observation: dict, topics=()) -> str:
+    """Render a coarse combined center+halo map from public global-cell coordinates.
+
+    Rectangular snapshot envelopes overlap in the compatibility layout.  Only
+    tiles inside each region's active axial hex are composited as terrain.
+    Living agents and structures must also stay inside that active hex; otherwise
+    the rectangular compatibility corners would overlap neighboring regions and
+    the composite would be misleading.  The resulting lattice is aggregated into
+    the normal 64x32 display bound, so this is a coarse overview and not a
+    replacement for the center detail map.
+    """
+
+    halo = observation.get("halo")
+    layout = observation.get("worldLayout")
+    if halo is None or layout is None or not halo.get("neighbors"):
+        return COMBINED_MAP_UNAVAILABLE
+
+    center_snapshot = observation["snapshot"]
+    width = _as_int(center_snapshot.get("width"))
+    height = _as_int(center_snapshot.get("height"))
+    if (width is None or height is None
+            or not 1 <= width <= OBSERVER_MAP_MAX_WIDTH
+            or not 1 <= height <= OBSERVER_MAP_MAX_HEIGHT):
+        raise ObserverRuntimeError("snapshot dimensions exceed the bounded map")
+    _center_x, _center_y, radius = _hex_grid_geometry(width, height)
+    expected_offsets = _hex_region_direction_offsets(radius)
+
+    entries = {entry["regionId"]: entry["globalCellOrigin"] for entry in layout["regions"]}
+    center_region = center_snapshot["regionId"]
+    center_origin = entries[center_region]
+    regions = [(center_region, None, center_snapshot)]
+    for neighbor in halo["neighbors"]:
+        regions.append((neighbor["regionId"], neighbor["direction"], neighbor["snapshot"]))
+
+    terrain = {}
+    structures = []
+    agents = []
+    for region_id, direction, snapshot in regions:
+        if _as_int(snapshot.get("width")) != width or _as_int(snapshot.get("height")) != height:
+            raise ObserverRuntimeError("halo map snapshots must share one rectangular extent")
+        origin = entries[region_id]
+        if direction is not None:
+            actual = (origin["x"] - center_origin["x"], origin["y"] - center_origin["y"])
+            if actual != expected_offsets[direction]:
+                raise ObserverRuntimeError("halo map topology and global cell origins are inconsistent")
+
+        layers = _validated_map_layers(snapshot)
+        for (x, y), symbol in layers["tiles"].items():
+            if not _is_active_hex_cell(width, height, x, y):
+                continue
+            global_position = (origin["x"] + x, origin["y"] + y)
+            if global_position in terrain:
+                raise ObserverRuntimeError("halo map active cells overlap in the shared cell lattice")
+            terrain[global_position] = symbol
+        for x, y, symbol in layers["structures"]:
+            if not _is_active_hex_cell(width, height, x, y):
+                raise ObserverRuntimeError("halo map structure is outside the active hex")
+            structures.append((origin["x"] + x, origin["y"] + y, symbol))
+        for x, y in layers["agents"]:
+            if not _is_active_hex_cell(width, height, x, y):
+                raise ObserverRuntimeError("halo map living agent is outside the active hex")
+            agents.append((origin["x"] + x, origin["y"] + y, AGENT_SYMBOL if direction is None else "a"))
+
+    markers = []
+    for x, y, symbol in _topic_marker_positions(center_snapshot, topics):
+        if _is_active_hex_cell(width, height, x, y):
+            markers.append((center_origin["x"] + x, center_origin["y"] + y, symbol))
+
+    all_x = (
+        [x for x, _y in terrain]
+        + [x for x, _y, _symbol in structures]
+        + [x for x, _y, _symbol in agents]
+        + [x for x, _y, _symbol in markers]
+    )
+    all_y = (
+        [y for _x, y in terrain]
+        + [y for _x, y, _symbol in structures]
+        + [y for _x, y, _symbol in agents]
+        + [y for _x, y, _symbol in markers]
+    )
+    if not all_x or not all_y:
+        raise ObserverRuntimeError("halo map has no active terrain cells")
+    min_x, max_x = min(all_x), max(all_x)
+    min_y, max_y = min(all_y), max(all_y)
+    source_width = max_x - min_x + 1
+    source_height = max_y - min_y + 1
+    output_width = min(OBSERVER_MAP_MAX_WIDTH, source_width)
+    output_height = min(OBSERVER_MAP_MAX_HEIGHT, source_height)
+
+    def bucket_x(x):
+        return (x - min_x) * output_width // source_width
+
+    def bucket_y(y):
+        return (y - min_y) * output_height // source_height
+
+    terrain_counts = {}
+    for (x, y), symbol in terrain.items():
+        key = (bucket_x(x), bucket_y(y))
+        counts = terrain_counts.setdefault(key, {})
+        counts[symbol] = counts.get(symbol, 0) + 1
+    structure_counts = {}
+    for x, y, symbol in structures:
+        key = (bucket_x(x), bucket_y(y))
+        counts = structure_counts.setdefault(key, {})
+        counts[symbol] = counts.get(symbol, 0) + 1
+    agent_buckets = {}
+    for x, y, symbol in agents:
+        key = (bucket_x(x), bucket_y(y))
+        if key not in agent_buckets or symbol == AGENT_SYMBOL:
+            agent_buckets[key] = symbol
+    marker_buckets = {}
+    for x, y, symbol in markers:
+        key = (bucket_x(x), bucket_y(y))
+        marker_buckets[key] = min(symbol, marker_buckets.get(key, symbol))
+
+    rows = []
+    for y in range(output_height):
+        row = []
+        for x in range(output_width):
+            key = (x, y)
+            if key in terrain_counts:
+                symbol = _majority_symbol(terrain_counts[key], "~.T^?")
+            else:
+                symbol = " "
+            if key in structure_counts:
+                symbol = _majority_symbol(structure_counts[key], "CSMW#")
+            if key in agent_buckets:
+                symbol = agent_buckets[key]
+            if key in marker_buckets:
+                symbol = marker_buckets[key]
+            row.append(symbol)
+        rows.append("".join(row).rstrip())
+    return COMBINED_MAP_LEGEND + "\n" + "\n".join(rows)
 
 
 def review_predictions(previous_seeds, current: dict) -> tuple:
@@ -2745,6 +3008,7 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "predictionReviews": [dict(review) for review in diff.get("predictionReviews", ())],
         "haloPopulationDeltas": [dict(row) for row in diff.get("haloPopulationDeltas", {}).get("regions", ())],
         "worldMap": render_world_map(observation["snapshot"], topics),
+        "haloWorldMap": render_halo_world_map(observation, topics),
         "topics": [dict(topic) for topic in topics],
         "nextFocus": list(focus),
         "lines": lines,
@@ -2955,6 +3219,7 @@ def render_overlay(draft: dict) -> dict:
         "metricsHistory": [dict(entry) for entry in draft.get("metricsHistory", ())],
         "predictionReviews": [dict(review) for review in draft.get("predictionReviews", ())],
         "worldMap": draft["worldMap"],
+        "haloWorldMap": draft.get("haloWorldMap", COMBINED_MAP_UNAVAILABLE),
         "topics": [dict(topic) for topic in draft["topics"]],
         "nextFocus": list(draft["nextFocus"]),
     }

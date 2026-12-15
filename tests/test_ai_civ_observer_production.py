@@ -810,6 +810,7 @@ def test_full_shared_lifecycle_promotes_pending_only_after_matching_broadcast(tm
 
 def _halo_transport(calls):
     center = _snapshot()
+    center["structures"][0]["position"] = {"x": 1, "y": 2}
     neighbor = json.loads(json.dumps(center))
     neighbor["regionId"] = "garden-2"
     neighbor["tick"] = center["tick"] + 1
@@ -818,8 +819,8 @@ def _halo_transport(calls):
         {"id": "agent-halo-2", "hp": 10, "factionId": "faction-b", "position": {"x": 2, "y": 1}},
     ]
     neighbor["structures"] = [
-        {"id": "halo-active", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
-        {"id": "halo-building", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
+        {"id": "halo-active", "type": "camp", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "halo-building", "type": "storehouse", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
     ]
 
     def transport(url, *, timeout_s, headers):
@@ -832,8 +833,8 @@ def _halo_transport(calls):
                 "world": {
                     "regionTopology": {
                         "regions": [
-                            {"id": "garden-1", "neighbors": {"east": "garden-2"}},
-                            {"id": "garden-2", "neighbors": {"west": "garden-1"}},
+                            {"id": "garden-1", "globalCellOrigin": {"x": 0, "y": 0}, "neighbors": {"east": "garden-2"}},
+                            {"id": "garden-2", "globalCellOrigin": {"x": 3, "y": -1}, "neighbors": {"west": "garden-1"}},
                         ],
                     },
                 },
@@ -885,6 +886,10 @@ def test_neighbor_halo_census_uses_only_passive_snapshots(tmp_path, monkeypatch)
 
     metrics = payload["record"]["observation"]["currentMetrics"]
     assert "周辺リージョン1地域: 人口2体（東2）/構造物1・建設1" in metrics
+    halo_map = payload["record"]["observation"]["haloWorldMap"]
+    assert halo_map.startswith("周辺合成地図(概略):")
+    assert "公開座標がない" not in halo_map
+    assert "A" in halo_map
     assert any("region=garden-2" in url for url in payload["record"]["observation"]["primarySources"])
     assert "完全な集合一致がそろった場合だけ移住示唆" in payload["record"]["observation"]["limitations"]
 
@@ -909,6 +914,34 @@ def test_malformed_halo_topology_fails_closed(tmp_path):
         return FetchResponse(url=url, status=200, text=json.dumps(body))
 
     with pytest.raises(AiCivObserverFetchError, match="halo regions"):
+        client_fetch_observation(BASE_URL, region_id="garden-1", transport=transport)
+
+
+def test_malformed_halo_layout_origin_fails_closed():
+    center = _snapshot()
+    neighbor = json.loads(json.dumps(center))
+    neighbor["regionId"] = "garden-2"
+
+    def transport(url, *, timeout_s, headers):
+        if url.startswith(f"{BASE_URL}/api/meta"):
+            body = {
+                "service": "moyo-garden",
+                "version": "0.2.0",
+                "defaultRegion": "garden-1",
+                "world": {"regionTopology": {"regions": [
+                    {"id": "garden-1", "globalCellOrigin": {"x": 0, "y": 0}, "neighbors": {"east": "garden-2"}},
+                    {"id": "garden-2", "globalCellOrigin": {"x": "3", "y": -1}, "neighbors": {"west": "garden-1"}},
+                ]}},
+            }
+        elif url.startswith(f"{BASE_URL}/api/world/snapshot"):
+            body = neighbor if "region=garden-2" in url else center
+        elif url.startswith(f"{BASE_URL}/api/health"):
+            body = _health()
+        else:
+            raise AssertionError(f"unexpected URL {url}")
+        return FetchResponse(url=url, status=200, text=json.dumps(body))
+
+    with pytest.raises(AiCivObserverFetchError, match="global cell origin"):
         client_fetch_observation(BASE_URL, region_id="garden-1", transport=transport)
 
 

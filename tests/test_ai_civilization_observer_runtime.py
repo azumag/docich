@@ -1557,8 +1557,8 @@ def _halo_observation(data):
         {"id": "agent-halo-dead", "hp": 0, "factionId": "faction-b", "position": {"x": 3, "y": 1}},
     ]
     neighbor["structures"] = [
-        {"id": "halo-active", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
-        {"id": "halo-building", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
+        {"id": "halo-active", "type": "camp", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "halo-building", "type": "storehouse", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
     ]
     result["halo"] = {
         "schemaVersion": 1,
@@ -1855,3 +1855,122 @@ def test_halo_population_shift_counts_large_relative_small_region_change():
     diff = mod.diff_observation(current, previous)
 
     assert diff["haloPopulationDeltas"]["regions"][0]["populationDelta"] == 1
+
+
+def _halo_layout_observation(data):
+    result = _halo_observation(data)
+    # The shared 4x4 fixture uses a rectangular-envelope corner for its center
+    # structure.  The combined hex map correctly rejects inactive-corner
+    # entities, so this focused fixture keeps the same structure inside the
+    # active axial hex.
+    result["snapshot"]["structures"][0]["position"] = {"x": 1, "y": 2}
+    result["worldLayout"] = {
+        "schemaVersion": 1,
+        "coordinateSpace": "global-grid",
+        "regions": [
+            {"regionId": "garden-1", "globalCellOrigin": {"x": 0, "y": 0}},
+            {"regionId": "garden-2", "globalCellOrigin": {"x": 3, "y": -1}},
+        ],
+    }
+    return result
+
+
+def test_halo_world_layout_validates_and_renders_combined_overview():
+    mod = runtime()
+    data = mod.validate_observation(_halo_layout_observation(load_fixture()))
+
+    rendered = mod.render_halo_world_map(data)
+    lines = rendered.splitlines()
+
+    assert lines[0].startswith("周辺合成地図(概略):")
+    assert len(lines) <= mod.OBSERVER_MAP_MAX_HEIGHT + 1
+    assert all(len(line) <= mod.OBSERVER_MAP_MAX_WIDTH for line in lines[1:])
+    assert "A" in rendered
+
+
+def test_halo_world_layout_requires_exact_observed_region_set():
+    mod = runtime()
+    data = _halo_layout_observation(load_fixture())
+    data["worldLayout"]["regions"].pop()
+
+    with pytest.raises(mod.ObserverRuntimeError, match="does not match the observed regions"):
+        mod.validate_observation(data)
+
+
+def test_halo_world_layout_rejects_direction_inconsistent_origin():
+    mod = runtime()
+    data = mod.validate_observation(_halo_layout_observation(load_fixture()))
+    data["worldLayout"]["regions"][1]["globalCellOrigin"] = {"x": 2, "y": -1}
+
+    with pytest.raises(mod.ObserverRuntimeError, match="topology and global cell origins"):
+        mod.render_halo_world_map(data)
+
+
+def _large_passive_snapshot(region_id):
+    return {
+        "schemaVersion": 1,
+        "worldId": "world-1",
+        "regionId": region_id,
+        "revision": 1,
+        "tick": 1,
+        "seed": 1,
+        "rngState": 1,
+        "width": 40,
+        "height": 24,
+        "tiles": [
+            {"x": x, "y": y, "terrain": "plain"}
+            for y in range(24)
+            for x in range(40)
+        ],
+        "factions": [],
+        "agents": [
+            {"id": f"agent-{region_id}", "hp": 1, "position": {"x": 19, "y": 11}},
+        ],
+        "structures": [],
+        "events": [],
+        "processedCommandIds": [],
+    }
+
+
+def test_combined_halo_map_stays_within_display_bounds_for_full_radius_one_halo():
+    mod = runtime()
+    center = _large_passive_snapshot("center")
+    offsets = {
+        "east": (23, -11),
+        "northEast": (12, -23),
+        "northWest": (-11, -12),
+        "west": (-23, 11),
+        "southWest": (-12, 23),
+        "southEast": (11, 12),
+    }
+    neighbors = []
+    layout_regions = [{"regionId": "center", "globalCellOrigin": {"x": 0, "y": 0}}]
+    for direction, (dx, dy) in offsets.items():
+        region_id = f"region-{direction}"
+        neighbors.append({
+            "regionId": region_id,
+            "direction": direction,
+            "snapshot": _large_passive_snapshot(region_id),
+        })
+        layout_regions.append({"regionId": region_id, "globalCellOrigin": {"x": dx, "y": dy}})
+    observation = {
+        "snapshot": center,
+        "halo": {"schemaVersion": 1, "centerRegion": "center", "radius": 1, "neighbors": neighbors},
+        "worldLayout": {"schemaVersion": 1, "coordinateSpace": "global-grid", "regions": layout_regions},
+    }
+
+    rendered = mod.render_halo_world_map(observation)
+    lines = rendered.splitlines()
+
+    assert len(lines) == mod.OBSERVER_MAP_MAX_HEIGHT + 1
+    assert all(len(line) <= mod.OBSERVER_MAP_MAX_WIDTH for line in lines[1:])
+    assert "A" in rendered
+
+
+def test_combined_halo_map_rejects_living_entities_in_inactive_envelope_corners():
+    mod = runtime()
+    data = mod.validate_observation(_halo_layout_observation(load_fixture()))
+    data["snapshot"]["structures"][0]["position"] = {"x": 2, "y": 2}
+
+    with pytest.raises(mod.ObserverRuntimeError, match="outside the active hex"):
+        mod.render_halo_world_map(data)

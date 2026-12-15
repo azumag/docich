@@ -494,6 +494,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
         "individualSpotlights": focus_lines,
         "worldMap": draft["worldMap"],
+        "haloWorldMap": draft.get("haloWorldMap", "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。"),
         "predictionReview": prediction_reviews,
         "weeklySummary": weekly_lines,
         "longTermChronicle": chronicle_lines,
@@ -505,7 +506,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "中心リージョンの詳細に加え、公開metaが示す隣接リージョンのpassive snapshotを census として使う。"
             "人口件数は中心リージョンの agent id 集合差分が正本で、birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
-            "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆として扱い、証明や halo を含めた合成地図にはしない。周辺人口変化は出生・死亡・移住を分離しない観測間差分である。"
+            "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分である。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"
