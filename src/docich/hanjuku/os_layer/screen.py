@@ -684,6 +684,50 @@ def panel_name_reads_as(field, name, side: str) -> bool:
     return agreed >= 2
 
 
+# A fading upper tile can drop the dakuten/handakuten marks while the lower
+# kana tile still reads. The reverse substitution is not generally safe, so
+# callers may use this only as a unique candidate match, never as free OCR.
+DAKUTEN_DROP = dict(zip(
+    'ガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴ',
+    'カキクケコサシスセソタチツテトハヒフヘホハヒフヘホウ'))
+
+
+def panel_name_reads_as_dakuten_drop(field, name, side: str) -> bool:
+    """``name`` with one or more dakuten marks faded from a complete field.
+
+    The geometry is the strict ``panel_name_reads_as`` geometry: every glyph
+    belongs to the candidate's own cell, no unexpected readable glyph exists,
+    and a blank inside a spaced name remains significant. Unlike an occluded
+    fragment, a missing cell does not fit here. At least two glyphs must be
+    exact and at least one must be the candidate's dakuten/handakuten glyph
+    read as its unvoiced base; otherwise this is not evidence of the fade.
+    """
+    if not field or not isinstance(name, str) or side not in PANEL_NAME_FIELDS:
+        return False
+    x0, x1 = PANEL_NAME_FIELDS[side]
+    expected = {x0 + 8 * i: ch for i, ch in enumerate(name) if ch != ' '}
+    blanks = {x0 + 8 * i for i, ch in enumerate(name) if ch == ' '}
+    if not expected or max(expected) >= x1:
+        return False
+    cells = dict(field)
+    exact = 0
+    dropped = 0
+    for x, ch in expected.items():
+        got = cells.get(x)
+        if got is None:
+            return False
+        if got == ch:
+            exact += 1
+        elif got == DAKUTEN_DROP.get(ch):
+            dropped += 1
+        elif got != UNKNOWN:
+            return False
+    if any(x not in expected and (got != UNKNOWN or x in blanks)
+           for x, got in cells.items()):
+        return False
+    return exact >= 2 and dropped >= 1
+
+
 # ぶつかり合いの連打ゲージ (青ゲージ)。gcgx battle.html: ぶつかった際にバーが
 # 青くなるので、その間にA連打で踏ん張って前進しやすくなる。実測 (g809
 # decision-001/026/029/031、g684 frame-089/094 の白兵パネル): 各HP表示の下

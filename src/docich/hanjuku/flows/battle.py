@@ -16,11 +16,12 @@ from dataclasses import asdict, replace as _replace
 
 from ..judgment.battle import _general_egg_rescue_recheck
 from . import egg_bait
-from ..os_layer.screen import Screen, _card_picker_rows, panel_name_reads_as
+from ..os_layer.screen import (Screen, _card_picker_rows, DAKUTEN_DROP,
+                               panel_name_reads_as, panel_name_reads_as_dakuten_drop)
 from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_experience as experience
 from ... import hanjuku_reference as reference
-from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
+from ...hanjuku_egg_reference import GENERAL_HP, enemy_egg_triggers, general_max_hp
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
 from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
@@ -1256,16 +1257,49 @@ def _note_occlusion_readthrough(mem, names, match):
         if isinstance(pending, dict) and pending.get('pair') == pair:
             return
         mem['battle_occlusion_readthrough_pending'] = {'pair': pair}
+    match_kind = match.get('match_kind') or 'occlusion'
     _record(mem, 'battle_occlusion_readthrough', enemy=names['enemy'], ally=names['ally'],
             side=match['side'], fragment=match['fragment'], adopted_name=match['adopted_name'],
-            match_source=source,
+            match_source=source, match_kind=match_kind,
             observed_metric={'side': match['side'], 'fragment': match['fragment'],
-                             'adopted_name': match['adopted_name'], 'match_source': source},
-            reason='遮蔽された戦闘パネル名を開いている記録・待機中の読み・戦闘文脈と照合して採用')
+                             'adopted_name': match['adopted_name'], 'match_source': source,
+                             'match_kind': match_kind},
+            reason=('濁点/半濁点の落ちた戦闘パネル名を厳密な位置照合で採用'
+                    if match_kind == 'dakuten_drop' else
+                    '遮蔽された戦闘パネル名を開いている記録・待機中の読み・戦闘文脈と照合して採用'))
+
+
+def _roster_dakuten_candidates(b, side):
+    """Unique roster name a complete field can be with faded dakuten marks.
+
+    Unlike a sprite fragment, this reading must account for every glyph of
+    the candidate at its own cell. The measured HP must also fit that
+    general's maximum. Global roster normalization has no collisions in the
+    shipped table; if a future name creates one, multiple fits fail closed.
+    """
+    field = b.enemy_field if side == 'enemy' else b.ally_field
+    visible = getattr(b, side)
+    hp = b.enemy_hp if side == 'enemy' else b.ally_hp
+    if (not field or not isinstance(visible, str) or not visible or UNKNOWN in visible
+            or visible in GENERAL_HP):
+        return {}
+    if type(hp) is not int or hp < 0:
+        return {}
+    unvoiced = ''.join(DAKUTEN_DROP.get(ch, ch) for ch in visible)
+    fits = {}
+    for name in GENERAL_HP:
+        if name == visible or ''.join(DAKUTEN_DROP.get(ch, ch) for ch in name) != unvoiced:
+            continue
+        maximum = general_max_hp(name)
+        if maximum is None or hp > maximum:
+            continue
+        if panel_name_reads_as_dakuten_drop(field, name, side):
+            fits[name] = 'roster_dakuten_drop'
+    return fits
 
 
 def _read_through_occlusion(mem, b):
-    """(battle, unresolved) for a panel whose name field a sprite partly hides.
+    """(battle, unresolved) for a panel whose name field is hidden or faded.
 
     g1639 2026-12-15: soldiers flying over the panel read ラ ターシュ as
     'ターシ'/'ラ'/'ターシュ' (11:40:39-41) and レモン as 'モン' (11:43:48).
@@ -1278,27 +1312,66 @@ def _read_through_occlusion(mem, b):
     or the attacked castle's garrison for the defender), so a sprite neither
     splits the live fight nor restarts a pending opening. Otherwise the
     reading is unresolved and no path may open or rebind a record from it.
+
+    A complete field can also fade only the dakuten/handakuten marks
+    (#6972). That is not an unknown cell: the lower kana reads as another
+    readable glyph, so strict matching would otherwise fix the wrong name.
+    Accept that fade only through the same strict cell geometry, at least
+    two exact glyphs, a unique record/pending/context candidate, or one
+    unique roster candidate whose HP maximum fits the measured HP.
     """
     names = {'enemy': b.enemy, 'ally': b.ally}
     readthrough = None
     for side, occluded, field in (('enemy', b.enemy_occluded, b.enemy_field),
                                   ('ally', b.ally_occluded, b.ally_field)):
-        if not occluded:
-            continue
         record, pending = _occlusion_candidates(mem, side)
-        adopted, match_source = None, None
-        if panel_name_reads_as(field, record, side):
-            adopted, match_source = record, 'record'
+
+        def fit(name):
+            if not isinstance(name, str) or not name:
+                return None
+            if panel_name_reads_as(field, name, side):
+                return 'occlusion'
+            if panel_name_reads_as_dakuten_drop(field, name, side):
+                return 'dakuten_drop'
+            return None
+
+        adopted, match_source, match_kind = None, None, None
+        record_kind = fit(record)
+        if occluded:
+            if record_kind is not None:
+                adopted, match_source, match_kind = record, 'record', record_kind
+            else:
+                fits = {}
+                for name, source in pending.items():
+                    kind = fit(name)
+                    if kind is not None:
+                        fits[name] = (source, kind)
+                if len(fits) != 1:
+                    return b, True
+                adopted, (match_source, match_kind) = next(iter(fits.items()))
         else:
-            fits = {name: source for name, source in pending.items()
-                    if panel_name_reads_as(field, name, side)}
-            if len(fits) != 1:
-                return b, True
-            adopted, match_source = next(iter(fits.items()))
+            if record_kind == 'dakuten_drop':
+                adopted, match_source, match_kind = record, 'record', record_kind
+            else:
+                fits = {}
+                for name, source in pending.items():
+                    kind = fit(name)
+                    if kind == 'dakuten_drop':
+                        fits[name] = (source, kind)
+                if len(fits) == 1:
+                    adopted, (match_source, match_kind) = next(iter(fits.items()))
+                elif not fits:
+                    roster = _roster_dakuten_candidates(b, side)
+                    if len(roster) == 1:
+                        adopted, match_source = next(iter(roster.items()))
+                        match_kind = 'dakuten_drop'
+        if adopted is None or adopted == getattr(b, side):
+            continue
         names[side] = adopted
         if readthrough is None:
             readthrough = {'side': side, 'fragment': getattr(b, side),
-                           'adopted_name': adopted, 'match_source': match_source}
+                           'adopted_name': adopted, 'match_source': match_source,
+                           'match_kind': match_kind}
     if (names['enemy'], names['ally']) == (b.enemy, b.ally):
         return b, False
     _note_occlusion_readthrough(mem, names, readthrough)
