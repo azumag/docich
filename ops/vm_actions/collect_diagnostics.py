@@ -68,7 +68,9 @@ Observed sources (all read-only):
     that runtime's own decision log, projected in memory to the fixed
     screen-kind vocabulary, allowlisted pad button names, counts, ages and the
     trailing identical-signature run, so a corner that keeps repeating one
-    operation stays diagnosable. Reasons, chart steps, names, hashes, runtime
+    operation stays diagnosable. The same pass also projects fixed counters and
+    ages for battle-occlusion, successor-capture, transition-frame and
+    card-return audit evidence. Reasons, chart steps, names, hashes, runtime
     identifiers and log bodies are never read out.
   - run-soren-live/speedrun/hanjuku-speedrun/ timer, records, attempts.jsonl
     and attempts/*/{manifest,archive_state}.json, projected to fixed enums,
@@ -15984,24 +15986,61 @@ HANJUKU_EGG_OUTCOME_COUNTERS = (
 )
 
 
-def _hanjuku_egg_outcome_counts(runtime, active, now):
+def _empty_hanjuku_battle_observability(status='unavailable'):
+    return {
+        'status': status,
+        'window_rows': 0,
+        'occlusion_readthrough': 0,
+        'occlusion_context_match': 0,
+        'occlusion_voiced_mark_fade': 0,
+        'capture_evidence': 0,
+        'capture_sources': {'roof': 0, 'world_map': 0, 'other': 0},
+        'transition_frames': 0,
+        'transition_unknown_screen': 0,
+        'transition_dark80': 0,
+        'card_return_rows': 0,
+        'card_return_uncredited': 0,
+        'card_return_missing': 0,
+        'card_return_receipt_missing': 0,
+        'last_age_sec': {
+            'occlusion_readthrough': None,
+            'capture_evidence': None,
+            'transition_frame': None,
+            'card_return': None,
+        },
+    }
+
+
+def _hanjuku_egg_outcome_counts(runtime, active, now, *, include_battle_observability=False):
     """Fixed egg/battle outcome counters per bot version, no names emitted.
 
     Counts the active runtime's own decision-log tails (previous, then
     current; at most 4 MiB each) against the pinned active identity. Only
     ``decision`` rows with a finite numeric ``at`` count. The ally name is
     compared in-process for the hero subset and never leaves this function;
-    only version keys and integer counters are returned.
+    only version keys and integer counters are returned. The optional battle
+    observability projection reuses the same pass and emits only counts,
+    fixed source tokens and ages for the #6972 follow-up signals.
     """
-    unavailable = {'status': 'unavailable', 'window_rows': 0, 'window_sec': 0,
-                   'versions_omitted': 0, 'versions': {}}
+    def unavailable_result():
+        out = {'status': 'unavailable', 'window_rows': 0, 'window_sec': 0,
+               'versions_omitted': 0, 'versions': {}}
+        if include_battle_observability:
+            out['battle_observability'] = _empty_hanjuku_battle_observability()
+        return out
+
     if type(now) not in (int, float) or not math.isfinite(now):
-        return unavailable
+        return unavailable_result()
     try:
         versions = {}
         window_rows = 0
         min_at = None
         opened_any = False
+        battle_obs = _empty_hanjuku_battle_observability('ok')
+        battle_last_at = {}
+
+        def remember_signal(key, at):
+            battle_last_at[key] = max(at, battle_last_at.get(key, at))
         for filename in ('hanjuku_decisions.previous.jsonl',
                          'hanjuku_decisions.jsonl'):
             fd = None
@@ -16057,6 +16096,48 @@ def _hanjuku_egg_outcome_counts(runtime, active, now):
                 metric = row.get('observed_metric')
                 metric = metric if isinstance(metric, dict) else {}
                 decision = row.get('decision')
+                if include_battle_observability:
+                    battle_obs['window_rows'] += 1
+                    if decision == 'battle_occlusion_readthrough':
+                        battle_obs['occlusion_readthrough'] += 1
+                        remember_signal('occlusion_readthrough', at)
+                        source = row.get('match_source') or metric.get('match_source')
+                        if source in {'attack_plan', 'garrison'}:
+                            battle_obs['occlusion_context_match'] += 1
+                        if metric.get('evidence') == 'voiced_mark_fade':
+                            battle_obs['occlusion_voiced_mark_fade'] += 1
+                    elif decision == 'attack_successor_capture_evidence':
+                        battle_obs['capture_evidence'] += 1
+                        remember_signal('capture_evidence', at)
+                        source = metric.get('capture_source')
+                        source = source if source in {'roof', 'world_map'} else 'other'
+                        battle_obs['capture_sources'][source] += 1
+                    elif decision == 'battle_transition_frame':
+                        battle_obs['transition_frames'] += 1
+                        remember_signal('transition_frame', at)
+                        if row.get('screen') == 'unknown':
+                            battle_obs['transition_unknown_screen'] += 1
+                        dark = metric.get('dark25')
+                        if (type(dark) in (int, float) and math.isfinite(dark)
+                                and dark >= 0.8):
+                            battle_obs['transition_dark80'] += 1
+                    elif decision == 'sortie_outcome':
+                        returned = metric.get('cards_returned')
+                        if isinstance(returned, list) and returned:
+                            battle_obs['card_return_rows'] += 1
+                            remember_signal('card_return', at)
+                            uncredited = metric.get('card_stock_uncredited')
+                            if (isinstance(uncredited, dict) and any(
+                                    type(value) is int and value > 0
+                                    for value in uncredited.values())):
+                                battle_obs['card_return_uncredited'] += 1
+                            audit = metric.get('card_return_audit')
+                            if isinstance(audit, dict):
+                                missing = audit.get('missing_cards')
+                                if isinstance(missing, list) and missing:
+                                    battle_obs['card_return_missing'] += 1
+                                if type(audit.get('receipt_confirm_tick')) is not int:
+                                    battle_obs['card_return_receipt_missing'] += 1
                 if decision == 'battle_egg_before_retreat':
                     counters['egg_rescue'] += 1
                     general = row.get('general')
@@ -16089,16 +16170,22 @@ def _hanjuku_egg_outcome_counts(runtime, active, now):
                         if is_hero:
                             counters['hero_losses'] += 1
         if not opened_any:
-            return unavailable
+            return unavailable_result()
         ranked = sorted(versions.items(),
                         key=lambda item: (item[1]['rows'], item[0]), reverse=True)
         window_sec = 0 if min_at is None else max(0, int(now - min_at))
-        return {'status': 'ok', 'window_rows': window_rows,
-                'window_sec': window_sec,
-                'versions_omitted': max(0, len(ranked) - HANJUKU_EGG_OUTCOME_MAX_VERSIONS),
-                'versions': dict(ranked[:HANJUKU_EGG_OUTCOME_MAX_VERSIONS])}
+        for key, signal_at in battle_last_at.items():
+            if key in battle_obs['last_age_sec']:
+                battle_obs['last_age_sec'][key] = max(0, int(now - signal_at))
+        result = {'status': 'ok', 'window_rows': window_rows,
+                  'window_sec': window_sec,
+                  'versions_omitted': max(0, len(ranked) - HANJUKU_EGG_OUTCOME_MAX_VERSIONS),
+                  'versions': dict(ranked[:HANJUKU_EGG_OUTCOME_MAX_VERSIONS])}
+        if include_battle_observability:
+            result['battle_observability'] = battle_obs
+        return result
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):
-        return unavailable
+        return unavailable_result()
 
 
 def _recent_hanjuku_decisions(runtime, active, clock, *, limit=8):
@@ -16908,7 +16995,11 @@ def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
         assessment = _project_hanjuku_card_assessment(mem.get('last_card_assessment'), mem.get('tick'))
         refill = _project_hanjuku_refill(mem, active)
         house_deferral = _project_hanjuku_house_deferral(mem, active)
-        egg_outcomes = _hanjuku_egg_outcome_counts(runtime, active, now)
+        egg_scan = _hanjuku_egg_outcome_counts(
+            runtime, active, now, include_battle_observability=True)
+        battle_observability = egg_scan.pop(
+            'battle_observability', _empty_hanjuku_battle_observability())
+        egg_outcomes = egg_scan
         if mem['chapter'] != 1:
             again, _ = _read_hanjuku_record(root / 'game_switch.json')
             if again.get('phase') != 'ready' or again.get('active') != active:
@@ -16921,7 +17012,8 @@ def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
                                'sortie_launch': _hanjuku_sortie_launch(rows),
                                'camp': _hanjuku_camp_tail(rows)},
                     'last_card_assessment': assessment, 'refill': refill,
-                    'last_house_deferral': house_deferral, 'egg_outcomes': egg_outcomes}
+                    'last_house_deferral': house_deferral, 'egg_outcomes': egg_outcomes,
+                    'battle_observability': battle_observability}
         captured = mem.get('captured', [])
         world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
         garrison = mem.get('garrison', world.get('garrison', {}))
@@ -16964,7 +17056,8 @@ def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
                    remaining_castles=[c for c in HANJUKU_TACTICAL_CASTLES[1:-1] if c not in captured],
                    castles=rows, home_lost_record=mem.get('home_lost') is True,
                    last_card_assessment=assessment, refill=refill,
-                   last_house_deferral=house_deferral, egg_outcomes=egg_outcomes)
+                   last_house_deferral=house_deferral, egg_outcomes=egg_outcomes,
+                   battle_observability=battle_observability)
         return out
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):
         return out

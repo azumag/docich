@@ -530,6 +530,71 @@ class HanjukuDecisionDiagnosticsTests(unittest.TestCase):
                      "どうし", "しゅじんこう"):
             self.assertNotIn(name, encoded)
 
+    def test_battle_observability_reuses_the_decision_tail_without_private_values(self):
+        rows = [
+            self.decision(decision="battle_occlusion_readthrough", at=90,
+                          match_source="attack_plan",
+                          adopted_name="PRIVATE_NAME", fragment="PRIVATE_FRAGMENT",
+                          observed_metric={
+                              "match_source": "attack_plan",
+                              "evidence": "voiced_mark_fade",
+                              "adopted_name": "PRIVATE_NAME"}),
+            self.decision(decision="attack_successor_capture_evidence", at=91,
+                          castle="PRIVATE_CASTLE",
+                          observed_metric={"capture_source": "world_map"}),
+            self.decision(decision="battle_transition_frame", at=92,
+                          screen="unknown", phase="transition",
+                          observed_metric={"dark25": 0.91}),
+            self.decision(decision="battle_transition_frame", at=93,
+                          screen="text", phase="transition",
+                          observed_metric={"dark25": 0.1}),
+            self.decision(decision="sortie_outcome", at=94,
+                          general="PRIVATE_GENERAL",
+                          observed_metric={
+                              "cards_returned": ["PRIVATE_CARD"],
+                              "card_stock_uncredited": {"PRIVATE_CARD": 1},
+                              "card_return_audit": {
+                                  "missing_cards": ["PRIVATE_CARD"]}}),
+            self.decision(decision="sortie_outcome", at=95,
+                          observed_metric={
+                              "cards_returned": ["PRIVATE_CARD"],
+                              "card_stock_uncredited": {},
+                              "card_return_audit": {
+                                  "receipt_confirm_tick": 900,
+                                  "missing_cards": []}}),
+        ]
+        self.write(rows)
+
+        output = self.module._hanjuku_egg_outcome_counts(
+            self.runtime, self.identity, 100, include_battle_observability=True)
+        battle = output["battle_observability"]
+
+        self.assertEqual(battle["status"], "ok")
+        self.assertEqual(battle["window_rows"], 6)
+        self.assertEqual(battle["occlusion_readthrough"], 1)
+        self.assertEqual(battle["occlusion_context_match"], 1)
+        self.assertEqual(battle["occlusion_voiced_mark_fade"], 1)
+        self.assertEqual(battle["capture_evidence"], 1)
+        self.assertEqual(battle["capture_sources"],
+                         {"roof": 0, "world_map": 1, "other": 0})
+        self.assertEqual(battle["transition_frames"], 2)
+        self.assertEqual(battle["transition_unknown_screen"], 1)
+        self.assertEqual(battle["transition_dark80"], 1)
+        self.assertEqual(battle["card_return_rows"], 2)
+        self.assertEqual(battle["card_return_uncredited"], 1)
+        self.assertEqual(battle["card_return_missing"], 1)
+        self.assertEqual(battle["card_return_receipt_missing"], 1)
+        self.assertEqual(battle["last_age_sec"], {
+            "occlusion_readthrough": 10,
+            "capture_evidence": 9,
+            "transition_frame": 7,
+            "card_return": 5,
+        })
+        encoded = json.dumps(output, ensure_ascii=False)
+        for private in ("PRIVATE_NAME", "PRIVATE_FRAGMENT", "PRIVATE_CASTLE",
+                        "PRIVATE_GENERAL", "PRIVATE_CARD"):
+            self.assertNotIn(private, encoded)
+
     def test_egg_outcome_counts_read_previous_and_current_tails(self):
         v1974 = "hanjuku-chart-v1974-dying-egg-rescue"
         previous = self.runtime / "hanjuku_decisions.previous.jsonl"
@@ -617,6 +682,7 @@ class HanjukuDecisionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(egg["status"], "ok")
         self.assertEqual(egg["versions"][v1974]
                          ["hero_loss_egg_available_unused"], 1)
+        self.assertEqual(output["battle_observability"]["status"], "ok")
 
     def test_egg_outcome_counts_cap_versions_at_eight(self):
         rows = [self.decision(decision="order_start", at=99)]
