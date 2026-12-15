@@ -320,6 +320,56 @@ def _reproductive_metrics_suffix(metrics) -> str:
     )
 
 
+def _reproductive_history_suffix(history) -> str:
+    """Compact aggregate reproductive-count trend; empty when unobserved or invalid."""
+
+    if not isinstance(history, (list, tuple)):
+        return ""
+    keys = (
+        "reproductiveRoleObservedAgents", "gestationalAgents", "partnerAgents",
+        "birthExperiencedAgents", "postpartumCooldownAgents",
+    )
+    rows = []
+    for entry in history:
+        if not isinstance(entry, dict) or "birthExperiencedAgents" not in entry:
+            continue
+        if any(key not in entry for key in keys):
+            return ""
+        values = {}
+        population = entry.get("populationLiving")
+        for key in keys:
+            value = entry.get(key)
+            if type(value) is not int or isinstance(value, bool) or not 0 <= value <= 10000:
+                return ""
+            values[key] = value
+        if (type(population) is not int or isinstance(population, bool)
+                or values["reproductiveRoleObservedAgents"] > population
+                or values["birthExperiencedAgents"] > population):
+            return ""
+        if (values["gestationalAgents"] + values["partnerAgents"]
+                != values["reproductiveRoleObservedAgents"]):
+            return ""
+        if values["postpartumCooldownAgents"] > values["birthExperiencedAgents"]:
+            return ""
+        rows.append(values)
+    if len(rows) < 2:
+        return ""
+    rows = rows[-8:]
+    series = {
+        "観測": [row["reproductiveRoleObservedAgents"] for row in rows],
+        "産経": [row["birthExperiencedAgents"] for row in rows],
+        "産後": [row["postpartumCooldownAgents"] for row in rows],
+    }
+    maximum = max(value for values in series.values() for value in values)
+    if maximum == 0:
+        return ""
+    rendered = " ".join(
+        f"{label}{_count_sparkline(values, maximum)}({values[0]}→{values[-1]})"
+        for label, values in series.items()
+    )
+    return f" / 生殖推移(最大{maximum}) {rendered}"
+
+
 def _agent_activity_suffix(metrics) -> str:
     """Compact fixed-category activity census; raw upstream status is never shown."""
 
@@ -965,7 +1015,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         window_counts += f" / {activity_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}",
+        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}",
         window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]

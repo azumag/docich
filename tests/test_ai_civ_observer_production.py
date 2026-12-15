@@ -698,8 +698,28 @@ def test_record_payload_integrates_trait_history_into_the_lineage_line():
         text = "{}"
 
     history = [
-        {"traitObservedAgents": 2, "traitVitalityAverageMilli": 1000, "traitCarryingCapacityAverageMilli": 1020},
-        {"traitObservedAgents": 2, "traitVitalityAverageMilli": 1020, "traitCarryingCapacityAverageMilli": 1000},
+        {
+            "populationLiving": 3,
+            "traitObservedAgents": 2,
+            "traitVitalityAverageMilli": 1000,
+            "traitCarryingCapacityAverageMilli": 1020,
+            "reproductiveRoleObservedAgents": 1,
+            "gestationalAgents": 1,
+            "partnerAgents": 0,
+            "birthExperiencedAgents": 0,
+            "postpartumCooldownAgents": 0,
+        },
+        {
+            "populationLiving": 3,
+            "traitObservedAgents": 2,
+            "traitVitalityAverageMilli": 1020,
+            "traitCarryingCapacityAverageMilli": 1000,
+            "reproductiveRoleObservedAgents": 2,
+            "gestationalAgents": 1,
+            "partnerAgents": 1,
+            "birthExperiencedAgents": 1,
+            "postpartumCooldownAgents": 0,
+        },
     ]
     draft = {
         "regionId": "garden-1",
@@ -752,7 +772,7 @@ def test_record_payload_integrates_trait_history_into_the_lineage_line():
         and "形質推移・体力▁█(1.00→1.02)・携行█▁(1.02→1.00)" in item
         for item in payload["observation"]["currentMetrics"]
     )
-    assert "人口: 3 体 / 生殖2/3(妊娠側1・相手側1)・出産経験1・産後待機0" in payload["observation"]["currentMetrics"]
+    assert "人口: 3 体 / 生殖2/3(妊娠側1・相手側1)・出産経験1・産後待機0 / 生殖推移(最大2) 観測▅█(1→2) 産経▁▅(0→1) 産後▁▁(0→0)" in payload["observation"]["currentMetrics"]
 
 
 def test_trait_history_suffix_renders_only_bounded_average_trends():
@@ -807,6 +827,42 @@ def test_trait_metrics_suffix_renders_only_aggregate_ratios():
     assert suffix == " / 形質 観測2/3体・体力1.00(0.90〜1.10)・携行1.00(0.95〜1.05)"
     assert "agent-" not in suffix
     assert _trait_metrics_suffix({"populationLiving": 3, "traits": {"traitsPresent": False}}) == ""
+
+
+def test_reproductive_history_suffix_renders_only_bounded_count_trends():
+    from docich.adapters.ai_civ_observer_program import _reproductive_history_suffix
+
+    rows = [
+        {
+            "populationLiving": 31,
+            "reproductiveRoleObservedAgents": 4,
+            "gestationalAgents": 2,
+            "partnerAgents": 2,
+            "birthExperiencedAgents": 2,
+            "postpartumCooldownAgents": 0,
+        },
+        {
+            "populationLiving": 31,
+            "reproductiveRoleObservedAgents": 4,
+            "gestationalAgents": 2,
+            "partnerAgents": 2,
+            "birthExperiencedAgents": 2,
+            "postpartumCooldownAgents": 0,
+        },
+    ]
+    suffix = _reproductive_history_suffix(rows)
+
+    assert suffix == " / 生殖推移(最大4) 観測██(4→4) 産経▅▅(2→2) 産後▁▁(0→0)"
+    assert "agent-" not in suffix
+
+    incomplete = [dict(row) for row in rows]
+    del incomplete[-1]["gestationalAgents"]
+    assert _reproductive_history_suffix(incomplete) == ""
+
+    zero_rows = [dict(row, reproductiveRoleObservedAgents=0, gestationalAgents=0,
+                      partnerAgents=0, birthExperiencedAgents=0,
+                      postpartumCooldownAgents=0) for row in rows]
+    assert _reproductive_history_suffix(zero_rows) == ""
 
 
 def test_reproductive_metrics_suffix_renders_only_bounded_counts():

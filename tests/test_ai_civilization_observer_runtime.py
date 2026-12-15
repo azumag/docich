@@ -2468,6 +2468,105 @@ def _trait_ready_observation(data):
     return data
 
 
+def test_metrics_history_reproductive_fields_are_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-15T12:00:00+09:00",
+        "populationLiving": 4,
+        "reproductiveRoleObservedAgents": 3,
+        "gestationalAgents": 2,
+        "partnerAgents": 1,
+        "birthExperiencedAgents": 2,
+        "postpartumCooldownAgents": 1,
+    }
+    assert mod.validate_metrics_history([valid])[0]["postpartumCooldownAgents"] == 1
+
+    partial = dict(valid)
+    del partial["partnerAgents"]
+    with pytest.raises(ValueError, match="reproductive census is incomplete"):
+        mod.validate_metrics_history([partial])
+
+    too_many = dict(valid, reproductiveRoleObservedAgents=5, gestationalAgents=4)
+    with pytest.raises(ValueError, match="reproductive census exceeds its population"):
+        mod.validate_metrics_history([too_many])
+
+    wrong_roles = dict(valid, gestationalAgents=3)
+    with pytest.raises(ValueError, match="reproductive roles are inconsistent"):
+        mod.validate_metrics_history([wrong_roles])
+
+    wrong_cooldown = dict(valid, postpartumCooldownAgents=3)
+    with pytest.raises(ValueError, match="postpartum census is inconsistent"):
+        mod.validate_metrics_history([wrong_cooldown])
+
+
+def _reproductive_ready_observation(data):
+    roles = {
+        "agent-1": {"reproductiveRole": "gestational", "lastBirthTick": 10},
+        "agent-3": {"reproductiveRole": "partner"},
+        "agent-4": {"reproductiveRole": "gestational", "lastBirthTick": 20},
+    }
+    for agent in data["snapshot"]["agents"]:
+        if agent["id"] in roles:
+            agent.update(roles[agent["id"]])
+    return data
+
+
+def test_reproductive_history_is_stored_backfilled_once_and_drift_fails_closed():
+    mod = runtime()
+    data = _reproductive_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    expected = {
+        "reproductiveRoleObservedAgents": 3,
+        "gestationalAgents": 2,
+        "partnerAgents": 1,
+        "birthExperiencedAgents": 2,
+        "postpartumCooldownAgents": 2,
+    }
+    assert {key: latest[key] for key in mod.OBSERVER_REPRODUCTIVE_HISTORY_KEYS} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["birthExperiencedAgents"] += 1
+    with pytest.raises(ValueError, match="reproductive history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+    rollout_legacy = copy.deepcopy(record)
+    for history_entry in rollout_legacy["metricsHistory"]:
+        for key in mod.OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
+            history_entry.pop(key, None)
+    same_tick_diff = mod.diff_observation(data, rollout_legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+    )
+    assert {key: rebuilt["metricsHistory"][-1][key] for key in mod.OBSERVER_REPRODUCTIVE_HISTORY_KEYS} == expected
+
+    absent_diff = mod.diff_observation(load_fixture(), load_fixture()["previous"])
+    absent_record = mod.build_record(
+        load_fixture(),
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=absent_diff,
+    )
+    absent_latest = absent_record["metricsHistory"][-1]
+    assert {key: absent_latest[key] for key in mod.OBSERVER_REPRODUCTIVE_HISTORY_KEYS} == {
+        "reproductiveRoleObservedAgents": 0,
+        "gestationalAgents": 0,
+        "partnerAgents": 0,
+        "birthExperiencedAgents": 0,
+        "postpartumCooldownAgents": 0,
+    }
+
+
 def test_trait_metrics_are_aggregate_milli_stats_and_ignore_dead_agents():
     mod = runtime()
     data = _trait_ready_observation(copy.deepcopy(load_fixture()))
