@@ -50,6 +50,15 @@ HEADER_TEMPLATE = (
     '(see docs/features/hanjuku-speedrun-corner.md).'
 )
 CHART_EDITION_COMMENT = '# スピードランは版を固定する。意味は設計書 §2.7'
+PERIODIC_PERSONA_BACKFILL_OLD = (
+    'ソ連の放送局の現場解説員。淡々とした「です・ます」調の報道スタイルで、'
+    '司令部の戦況と戦略意図を視聴者にわかりやすく解説する。'
+)
+PERIODIC_PERSONA_BACKFILL_NEW = (
+    'ソ連の放送局の現場解説員。淡々とした通常の「です・ます」調の報道スタイルで、'
+    '軍隊・演説調の「〜であります」という言い回しは使わない。'
+    '司令部の戦況と戦略意図を視聴者にわかりやすく解説する。'
+)
 
 #: Operator-only modules that stay in the original package.  Copied code that
 #: imports one of these keeps the original absolute module name.
@@ -244,6 +253,39 @@ TEST_SKIPS: dict[str, str] = {
 #: contract as :data:`SOURCE_PATCHES`: the exact count is checked so an
 #: upstream change is an error instead of a silent miss.
 TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    # Backfill the periodic-commentary military-polite regression coverage into
+    # the frozen copy.  When the copy is regenerated from a newer original that
+    # already carries the test, TEST_SOURCE_PATCH_GUARDS skips this patch.
+    'tests/test_hanjuku_periodic_commentary.py': (
+        ("    assert '一般的なカタカナ語' in prompt\n"
+         "    assert '史実' not in prompt and 'ソ連史' not in prompt\n",
+         "    assert '一般的なカタカナ語' in prompt\n"
+         "    assert '「〜であります」「〜でありました」「〜でありましょう」' in prompt\n"
+         "    assert '通常の報道解説の「〜です」「〜ます」で書く' in prompt\n"
+         "    assert '史実' not in prompt and 'ソ連史' not in prompt\n", 1),
+        ("    assert periodic.style_ok(LONG_A) is True\n"
+         "\n"
+         "\n"
+         "def test_focus_prefers_a_confirmed_outcome_over_a_plan():",
+         "    assert periodic.style_ok(LONG_A) is True\n"
+         "\n"
+         "\n"
+         "def test_military_polite_is_rejected_without_false_positives():\n"
+         "    assert '「〜であります」という言い回しは使わない' in periodic.DEFAULT_PERSONA\n"
+         "    for text in ('前線は守り寄りであります。',\n"
+         "                 '前線は守り寄りでありました。',\n"
+         "                 '前線は守り寄りでありますな。'):\n"
+         "        assert periodic.style_ok(text) is False\n"
+         "        assert periodic.valid_text(text, []) is False\n"
+         "    for text in ('前線は厳しい状態ではありません。',\n"
+         "                 '補給の余裕があります。',\n"
+         "                 '反撃の余力もあります。'):\n"
+         "        assert periodic.style_ok(text) is True\n"
+         "        assert periodic.valid_text(text, []) is True\n"
+         "\n"
+         "\n"
+         "def test_focus_prefers_a_confirmed_outcome_over_a_plan():", 1),
+    ),
     # The speedrun config intentionally disables [hanjuku.predictions] (§2.5),
     # but the prediction module is part of the copied logic.  Enable it only
     # inside these test fixtures so the copy's logic is still exercised.
@@ -396,6 +438,13 @@ TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          '"""A newer original-corner runtime; the copy must ignore it."""', 1),
         ("'hanjuku-speedrun'", "'hanjuku-hero'", 2),
     ),
+}
+
+#: Test patches that only backfill an older frozen source.  They are skipped
+#: when a newer original already carries the regression test.
+TEST_SOURCE_PATCH_GUARDS = {
+    'tests/test_hanjuku_periodic_commentary.py': (
+        lambda text: 'test_military_polite_is_rejected_without_false_positives' not in text),
 }
 
 #: ROM-derived names stay tied to the ROM file: the copy reads the same
@@ -1245,6 +1294,57 @@ _BOT_VERSION_PATCH_RE = re.compile(
 # Each entry is (exact source text, replacement, expected occurrences); a
 # mismatch is an error, so a change in the original is noticed, not skipped.
 SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    # Backfill the periodic-commentary military-polite prohibition into the
+    # frozen copy.  This mirrors the normal corner's user-visible commentary
+    # guard without syncing the rest of the frozen source.  When generation
+    # later uses an original source that already has the guard, the file guard
+    # below skips these exact-match backfills.
+    'src/docich/hanjuku_periodic.py': (
+        ("DEFAULT_PERSONA = (\n"
+         "    'ソ連の放送局の現場解説員。淡々とした「です・ます」調の報道スタイルで、'\n"
+         "    '司令部の戦況と戦略意図を視聴者にわかりやすく解説する。'\n"
+         "    '将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、'\n"
+         "    '戦況に自然にハマるときだけ、文末や合間に軽く1回添える。'\n"
+         ")\n",
+         "DEFAULT_PERSONA = (\n"
+         "    'ソ連の放送局の現場解説員。淡々とした通常の「です・ます」調の報道スタイルで、'\n"
+         "    '軍隊・演説調の「〜であります」という言い回しは使わない。'\n"
+         "    '司令部の戦況と戦略意図を視聴者にわかりやすく解説する。'\n"
+         "    '将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、'\n"
+         "    '戦況に自然にハマるときだけ、文末や合間に軽く1回添える。'\n"
+         ")\n", 1),
+        ("        '- 全文「です・ます」調で統一する。同じ文末を連続させない。',\n"
+         "        '- 細かい数値（HP・ダメージ・残金など）を並べない。戦況が伝わる主要数字だけ、'\n",
+         "        '- 全文「です・ます」調で統一する。同じ文末を連続させない。',\n"
+         "        '- 「〜であります」「〜でありました」「〜でありましょう」のような軍隊・演説調の言い回しは使わない。'\n"
+         "        '通常の報道解説の「〜です」「〜ます」で書く。',\n"
+         "        '- 細かい数値（HP・ダメージ・残金など）を並べない。戦況が伝わる主要数字だけ、'\n", 1),
+        ("    r'長く残|ゆっくり|落ち着き|帳面|土台|足元|心を定め|区切りをつけ|時を待つ|長い戦い')\n"
+         "\n"
+         "\n"
+         "def style_ok(text):",
+         "    r'長く残|ゆっくり|落ち着き|帳面|土台|足元|心を定め|区切りをつけ|時を待つ|長い戦い')\n"
+         "\n"
+         "MILITARY_POLITE = re.compile(r'でありま(?:す|した|しょう|せん)')\n"
+         "\n"
+         "\n"
+         "def style_ok(text):", 1),
+        ("    return (len(BOILERPLATE.findall(text)) <= 1\n"
+         "            and not HEDGING.search(text)\n"
+         "            and not DELEGATION.search(text)\n"
+         "            and len(PURPLE.findall(text)) <= 2)",
+         "    return (len(BOILERPLATE.findall(text)) <= 1\n"
+         "            and not HEDGING.search(text)\n"
+         "            and not DELEGATION.search(text)\n"
+         "            and not MILITARY_POLITE.search(text)\n"
+         "            and len(PURPLE.findall(text)) <= 2)", 1),
+        ("    if re.search(r'(?:この|直近の?)[0-9]+分', normalized):\n"
+         "        return False",
+         "    if MILITARY_POLITE.search(normalized):\n"
+         "        return False\n"
+         "    if re.search(r'(?:この|直近の?)[0-9]+分', normalized):\n"
+         "        return False", 1),
+    ),
     # Speedrun-only gameplay patch: the frozen original corner keeps its card
     # timing, while the copy treats a dying confirmed-egg holder as an urgent
     # egg rescue even when planned cards exist (docich#6212).
@@ -1382,6 +1482,7 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
 #: one-line stubs; they are left untouched instead of failing the exact-count
 #: check (the real module always has ``append_log`` and is checked normally).
 SOURCE_PATCH_GUARDS = {
+    'src/docich/hanjuku_periodic.py': lambda text: 'MILITARY_POLITE' not in text,
     'src/docich/hanjuku_run.py': lambda text: 'def append_log(' in text,
     # A source ref that already carries the copy-aware isolation filter (for
     # example the feature branch before the main ref catches up) needs no
@@ -1457,6 +1558,9 @@ def _apply_source_patches(path: str, text: str) -> str:
 
 
 def _apply_test_source_patches(path: str, text: str) -> str:
+    guard = TEST_SOURCE_PATCH_GUARDS.get(path)
+    if guard is not None and not guard(text):
+        return text
     for old, new, count in TEST_SOURCE_PATCHES.get(path, ()):
         found = text.count(old)
         if found != count:
@@ -1672,6 +1776,10 @@ def _transform_config(data: bytes, sha: str) -> bytes:
     lines = _replace_toml_key(lines, 'hanjuku.predictions', 'enabled', 'false')
     lines = _replace_toml_key(lines, 'twitch', 'title_prefix', '"[半熟英雄RTA]"')
     result = ''.join(lines)
+    # The frozen source predates the normal corner's periodic-persona wording.
+    # Backfill only that exact sentence pair; newer sources pass through unchanged.
+    result = result.replace(
+        PERIODIC_PERSONA_BACKFILL_OLD, PERIODIC_PERSONA_BACKFILL_NEW, 1)
     if not result.startswith(_MARKER_PREFIX):
         result = HEADER_TEMPLATE.format(sha=sha) + '\n' + result
     return result.encode('utf-8')

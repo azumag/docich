@@ -499,6 +499,8 @@ def test_prompt_contains_situation_and_avoid_list(live):
     assert '例1（準備・戦略判断）' in prompt
     assert '例2（戦闘・押し込まれ時）' in prompt
     assert '一般的なカタカナ語' in prompt
+    assert '「〜であります」「〜でありました」「〜でありましょう」' in prompt
+    assert '通常の報道解説の「〜です」「〜ます」で書く' in prompt
     assert '史実' not in prompt and 'ソ連史' not in prompt
     assert value['focus']['feature'] in prompt
     assert 'macro_angles' in prompt and '全項目ではなくこの1〜2点' in prompt
@@ -539,6 +541,20 @@ def test_style_rejects_report_formula():
     assert periodic.style_ok('あ' * 81 + '。') is True
     assert periodic.style_ok('あ' * 121 + '。') is False
     assert periodic.style_ok(LONG_A) is True
+
+
+def test_military_polite_is_rejected_without_false_positives():
+    assert '「〜であります」という言い回しは使わない' in periodic.DEFAULT_PERSONA
+    for text in ('前線は守り寄りであります。',
+                 '前線は守り寄りでありました。',
+                 '前線は守り寄りでありますな。'):
+        assert periodic.style_ok(text) is False
+        assert periodic.valid_text(text, []) is False
+    for text in ('前線は厳しい状態ではありません。',
+                 '補給の余裕があります。',
+                 '反撃の余力もあります。'):
+        assert periodic.style_ok(text) is True
+        assert periodic.valid_text(text, []) is True
 
 
 def test_focus_prefers_a_confirmed_outcome_over_a_plan():
