@@ -26,7 +26,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _boss_companion_unfit, _sortie_key, _sortie_ordered,
                                _spawned_boss_open,
                                drop_retired_step_context,
-                               _distance, _hero_egg_broken, _holds_egg,
+                               _distance, _hero_egg_broken, _hero_station, _holds_egg,
                                _hero_source_alternative, _orders, _plan_pending, _ready, _reserved_targets,
                                _reserved_target_counts, _sortie_reserved_target,
                                RETAKE_WAVE_CONCURRENT_LIMIT,
@@ -1001,6 +1001,71 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
     return moves
 
 
+def _ch12_home_hub_gather(mem, owned, busy, heading=()):
+    """第12話: 主人公がハブに居る間、本城の余剰を全員ハブへ移す移動と、本城の予約。
+
+    オーナー 2026-12-15: 主人公がハブのヘリオポリスへ移った後も、本城
+    アルマムーンからの出撃計画がほとんど立たず、将軍が本城に滞留していた。
+    本城の将軍は CH12_HOME_KEEP（3名）を残して全員ハブへ移動させることを
+    最優先にし、各城への出撃・分散はその後ハブから行う。
+
+    返り値は ``(moves, reserved)``。``moves`` は本城→ハブの移動（余剰全員、
+    強い順）。ただしハブから直接送れない自城（第12話はワフェルダ）が空なら、
+    余剰のうち1名はその城へ送る（``ch12_hub_gather_fill``）。
+    ``reserved`` は本城の名簿全員で、呼び出し側はこれを計画内の
+    予約に加え、本城から他の注文（攻撃・ボス波・中継）を出さない。主人公の
+    居場所が分からないとき（``_hero_station`` は本城を返す）や、本城が
+    3名以下のときは ``([], set())`` で、従来どおりに計画する。
+    """
+    if (mem.get('chapter') or 0) != 12:
+        return [], set()
+    home, hub = chart.home_castle(12), chart.hero_hub(12)
+    if not hub or hub == home or home not in owned or hub not in owned:
+        return [], set()
+    if not routes.transfer_allowed(mem, home, hub):
+        return [], set()
+    if _hero_station(mem, owned) != hub:
+        return [], set()
+    names = routes.sender_roster(mem, home) or ()
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    roster = [g for g in dict.fromkeys(names)
+              if isinstance(g, str) and g != NAME and g not in busy and g not in unknown]
+    room = len(roster) - routes.source_keep(mem, home)
+    if room <= 0:
+        return [], set()
+    # ハブから直接送れない自城（第12話はワフェルダ: 地形でヘリオポリスと
+    # 結べない）が空なら、その城だけは本城の余剰から1名ずつ埋める。ハブからの
+    # 分散では届かず、集結中は本城も予約されるので、ここで埋めないと誰も
+    # 送られない。ボスだけが残った局面は空城移動をしない（オーナー 2026-11-05）。
+    world_garrison = _world(mem).get('garrison') or {}
+    normal_left = any(c not in owned for c in chart.castles(12) if not chart.is_boss_castle(c))
+    fill = [c for c in sorted(owned, key=lambda c: _distance(12, home, c))
+            if normal_left and c not in (home, hub) and not chart.is_boss_castle(c)
+            and not routes.transfer_allowed(mem, hub, c)
+            and routes.transfer_allowed(mem, home, c)
+            and isinstance(world_garrison.get(c), list) and not world_garrison.get(c)
+            and c not in heading and not routes.unread_dispatches(mem, c)][:room]
+    keep = routes.source_keep(mem, home)
+    spare = _sortie_ordered(mem, roster)[:room]          # 強い順
+    to_hub, to_fill = spare[:room - len(fill)], spare[room - len(fill):]
+    # 空城の補充を先に出す（守りの穴を先に塞ぐ）。送るのは余剰のうち弱い側で、
+    # 強い将軍はハブへ集めて出撃に回す。
+    moves = [{'general': general, 'source': home, 'target': target, 'cards': [],
+              'after': None, 'purpose': 'move', 'ch12_hub_gather_fill': True,
+              'note': f'暫定: ハブから直接送れない空の{target}へ、'
+                      f'{_general_label(general)}を{home}から移動'}
+             for general, target in zip(to_fill, fill)]
+    moves += [{'general': general, 'source': home, 'target': hub, 'cards': [],
+               'after': None, 'purpose': 'move', 'ch12_hub_gather': True,
+               'note': f'暫定: 本城を{keep}名にするため'
+                       f'{_general_label(general)}を{home}からハブの{hub}へ集める'}
+              for general in to_hub]
+    moves = _filter_failed_move_legs(mem, moves)
+    if not moves:
+        return [], set()
+    return moves, set(roster)
+
+
 def routes_len(mem, donor, target, owned):
     route = routes.path(mem, donor, target, owned)
     return len(route) if route else 0
@@ -1821,6 +1886,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     owned = _owned(mem) & set(castles)
     busy, _ = _en_route(mem)
     heading = _reserved_targets(mem)
+    # オーナー 2026-12-15（第12話）: 主人公がハブに居る間は、本城の余剰を全員
+    # ハブへ移す移動を計画の先頭に置き、本城の名簿は他の注文に使わない。
+    hub_gather, hub_reserved = _ch12_home_hub_gather(mem, owned, busy, heading)
     chart_orders = {}
     for order in chart.orders(chapter):
         chart_orders.setdefault(order['target'], order)
@@ -1965,7 +2033,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     sorties = {'retake': [], 'attack': []}
     # #3266: a concrete general chosen for one target is already unavailable
     # to later targets in the same plan; otherwise every retake names the first spare.
-    planned_busy = set()
+    # 第12話でハブ集結中は、本城の名簿全員（集結で残す3名も）を予約済みにする。
+    planned_busy = set(hub_reserved)
     planned_probe_sources = set()
     # Sources the stale-roster reread below picked: their order is a
     # read-only roster probe, so the deploy flow reads the list and backs out
@@ -2441,6 +2510,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     route = routes.path(mem, donor, target, owned)
                     if not route or len(route) <= 2 or routes.allowed(mem, donor, target):
                         continue
+                    if hub_gather and donor == home:
+                        continue    # 本城の余剰はハブ集結に回す（中継・プローブを出さない）
                     hop = route[1]
                     proj = _ch12_projected(hop)
                     if proj is None:
@@ -2887,7 +2958,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # is actually read.
     # Any order out of the due castle already opens its list, which consumes
     # the due at the read — a second probe for the same source is noise.
-    opened = {o.get('source') for o in (*sorties['retake'], *sorties['attack'],
+    opened = {o.get('source') for o in (*hub_gather, *sorties['retake'], *sorties['attack'],
                                       *moves, *gather_rest, *staffing, *rotation,
                                       *boss_wave_orders, *wave_orders)}
     due_orders = []
@@ -2928,6 +2999,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # owner 2026-11-27: この月に「移動元に残す将軍がいない」で失敗した leg は
     # 再計画しない（毎回新しい step 名で同じ失敗を繰り返していた）。
     moves = _filter_failed_move_legs(mem, moves)
+    if hub_gather:
+        # 集結中は本城に4名以上いるので、本城へ入る移動は出さない。ハブ→本城は
+        # 集結と打ち消し合い（下の逆向き除去は先に登録した側を残すため、ここで
+        # 除かないと集結が消える）、他の城から本城へ入った将軍も次の計画で
+        # ハブへ戻され、往復になる。
+        moves = [m for m in moves if m.get('target') != home]
     for move_order in moves:
         key = (move_order.get('source'), move_order.get('target'))
         if (key[1], key[0]) in pairs:
@@ -2992,7 +3069,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # 落ちると出撃増にならない。切り詰め側でも第12話の攻撃・奪還を保護する）。
     wave_block = ((*wave_orders, *stage_more, *rotation) if chapter == 12
                   else (*stage_more, *rotation, *wave_orders))
-    for order in (*due_orders, *front, *staffing, *waves, *boss_wave_orders,
+    # 第12話のハブ集結（本城→ハブ）は奪還・ボス波・中継より先に並べる
+    # （オーナー 2026-12-15: 集結を優先し、各城への分散はその後ハブから）。
+    for order in (*due_orders, *hub_gather, *front, *staffing, *waves, *boss_wave_orders,
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):
