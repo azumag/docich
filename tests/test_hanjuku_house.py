@@ -47,6 +47,25 @@ def roster(names=('どうし', 'ゼウス', 'ヴィーナス'), selected=0):
     return c.frame()
 
 
+def castle_status_panel(names, castle='アルマムーン'):
+    c = Canvas()
+    c.text(24, 31, 'しゅつげき')
+    c.text(24, 47, 'ステータス')
+    c.text(120, 31, castle)
+    c.text(120 + 8 * len(castle), 31, 'じょう')
+    c.text(120, 47, 'しゅうにゅう')
+    c.text(176, 47, '22')
+    c.text(200, 47, 'G')
+    c.text(120, 63, 'レベル')
+    c.text(176, 63, '1')
+    c.text(120, 79, 'しょうぐん')
+    c.text(176, 79, str(len(names)))
+    c.text(200, 79, 'めい')
+    for i, name in enumerate(names[:4]):
+        c.text(144, 95 + i * 16, name)
+    return c.frame()
+
+
 def gifts(gold=250, selected=0, price=50):
     c = Canvas()
     c.text(72, 15, f'2ねん6のつき{gold}G')
@@ -793,3 +812,17 @@ def test_a_boss_wave_defers_the_house_scan():
     assert house.step(Screen([], None, '', kind='text'), mem, None) is None
     assert 'house' not in mem
     assert any(r['decision'] == 'house_scan_deferred_for_boss' for r in mem['_records'])
+
+
+def test_castle_check_confirms_visible_co_residents_and_consumes_their_queue():
+    mem = memory('castle_check_read', castle_current='ゼウス',
+                 castle_queue=['ヴィーナス', 'アポロン'], castle_targets=['ヘラ'],
+                 seen=['ゼウス', 'ヴィーナス', 'アポロン', 'ヘラ'])
+    screen = parse(castle_status_panel(['ゼウス', 'ヴィーナス', 'アポロン']))
+    assert house._castle_check_step(screen, mem, None) == [p.pad('b')]
+    state = _state_flow(mem)['house']
+    assert state['castle_checked'] == ['ゼウス', 'ヴィーナス', 'アポロン']
+    assert state['castle_queue'] == []
+    assert state['castle_targets'] == ['ヘラ']
+    assert _world(mem)['garrison']['アルマムーン'] == ['ゼウス', 'ヴィーナス', 'アポロン']
+    assert any(r['decision'] == 'house_castle_check_co_residents' for r in mem['_records'])

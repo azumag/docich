@@ -813,6 +813,26 @@ _RECAP_OWNER_TEST_NEW_PATCH = r'''def test_recap_matches_owner_report_case_and_d
 #: contract as :data:`SOURCE_PATCHES`: the exact count is checked so an
 #: upstream change is an error instead of a silent miss.
 TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    'tests/test_hanjuku_ch6_boss_cell_measured.py': (
+        ('"""The chapter-6 secret base is aimed at the tile that actually admitted an army.\n'
+         '\n'
+         'The Y view puts the centre of the dark forest ring (the 完熟秘密基地) at pixel\n'
+         '(166.7, 67.5), which is the chart cell (818, 184). Armies aimed there never\n'
+         'entered. The only measured entry (v449, 2026-11-05, ブリオッシュ) used the\n'
+         'candidate one tile east, so the cell is (882, 184).\n'
+         '"""',
+         '"""The pinned speedrun fork keeps its own chapter-6 secret-base cell.\n'
+         '\n'
+         'The original corner later moved its cell to the measured entry tile (882, 184),\n'
+         'but original-corner chart corrections do not rewrite the pinned fork unless\n'
+         'they are explicitly ported. The copy keeps (818, 176).\n'
+         '"""', 1),
+        ('def test_the_ch6_boss_cell_is_the_tile_that_admitted_the_army():\n'
+         '    # One 8 px tile = 64 chart units east of the measured forest centre.\n'
+         "    assert chart.castles(6)['ボス'] == (FOREST_CENTRE_CELL[0] + 64, FOREST_CENTRE_CELL[1])",
+         'def test_the_ch6_boss_cell_keeps_the_pinned_speedrun_cell():\n'
+         "    assert chart.castles(6)['ボス'] == (818, 176)", 1),
+    ),
     'tests/test_hanjuku_commentary_evidence.py': (
         ("    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n",
          "    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n"
@@ -1936,6 +1956,20 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "    if re.search(r'(?:この|直近の?)[0-9]+分', normalized):\n"
          "        return False", 1),
     ),
+    # The pinned speedrun fork owns its chapter-6 secret-base cell.  The
+    # original corner later moved its own cell to the measured entry tile;
+    # that correction is not a chart fact for the copy unless explicitly
+    # ported, so keep the fork's (818, 176) while copying the surrounding
+    # logic updates.
+    'src/docich/hanjuku_chart.py': (
+        ("# candidate, so the cell is (882, 184). That is a single measurement, not yet\n"
+         "# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.\n",
+         "# candidate, so the original corner uses (882, 184). The pinned speedrun fork\n"
+         "# deliberately keeps its own cell (818, 176); original-corner chart corrections\n"
+         "# are copied only when explicitly ported to the fork.\n", 1),
+        ("SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}",
+         "SECRET_BASE_CELLS = {6: {'ボス': (818, 176)}}", 1),
+    ),
     # Speedrun-only gameplay patch: the frozen original corner keeps its card
     # timing, while the copy treats a dying confirmed-egg holder as an urgent
     # egg rescue even when planned cards exist (docich#6212).
@@ -2073,6 +2107,7 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
 #: one-line stubs; they are left untouched instead of failing the exact-count
 #: check (the real module always has ``append_log`` and is checked normally).
 SOURCE_PATCH_GUARDS = {
+    'src/docich/hanjuku_chart.py': lambda text: 'SECRET_BASE_CELLS' in text,
     'src/docich/hanjuku_commentary.py': lambda text: '_RECAP_TERMINAL_WINDOW_SEC' not in text,
     'src/docich/hanjuku_periodic.py': lambda text: 'MILITARY_POLITE' not in text,
     'src/docich/hanjuku_run.py': lambda text: 'def append_log(' in text,
@@ -2089,6 +2124,7 @@ SOURCE_PATCH_GUARDS = {
 #: fixture repository is allowed to lack them (it has no writer to hook), but
 #: the checkout that owns this tool must never ship a copy without it.
 REQUIRED_SOURCE_PATCH_MARKERS = {
+    'src/docich/hanjuku_speedrun/hanjuku_chart.py': "SECRET_BASE_CELLS = {6: {'ボス': (818, 176)}}",
     'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py': 'battle_card_missing_egg_rescue',
     'src/docich/hanjuku_speedrun/hanjuku/version.py': '-speedrun-',
     'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py': '_critical_survival_needed(cur) or _dying_with_egg(mem, cur)',

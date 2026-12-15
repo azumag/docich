@@ -2300,9 +2300,25 @@ def _castle_check_step(screen, mem, frame):
         else:
             _world(mem).setdefault('garrison', {})[castle] = names
             if name in names:
-                _record_castle_location(mem, name, castle,
-                                        {'source': 'castle_status', 'members': names[:8]})
-                state.setdefault('castle_checked', []).append(name)
+                queue = list(state.get('castle_queue') or [])
+                deferred = list(state.get('castle_targets') or [])
+                unchecked = {n for n in [*queue, *deferred] if isinstance(n, str)}
+                confirmed = [name]
+                confirmed.extend(other for other in names
+                                 if other != name and other in unchecked)
+                checked = state.setdefault('castle_checked', [])
+                for resident in confirmed:
+                    _record_castle_location(mem, resident, castle,
+                                            {'source': 'castle_status', 'members': names[:8]})
+                    if resident not in checked:
+                        checked.append(resident)
+                extra = set(confirmed[1:])
+                if extra:
+                    state['castle_queue'] = [n for n in queue if n not in extra]
+                    state['castle_targets'] = [n for n in deferred if n not in extra]
+                    _record(mem, 'castle_check_co_residents', general=name, castle=castle,
+                            observed_metric={'confirmed': confirmed, 'members': names[:8]},
+                            reason='同じ城ステータス画面に表示された未確認将軍を一括確定し、重複する城確認を省略する')
             else:
                 _record(mem, 'castle_check_absent', general=name, castle=castle,
                         observed_metric={'members': names[:8]},

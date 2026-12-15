@@ -10,7 +10,8 @@ from .. import decision_log
 from ..os_layer import roster as receipts
 from ..os_layer import status_return
 from ..os_layer.commands import menu_move, menu_to, move_actions, pad
-from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers
+from ..os_layer.font import UNKNOWN
+from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers, _name_read_cleanly
 from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
 from ..os_layer.world import NAME
 from ..state.camp_policy import (BOSS_CAMP_EXEMPT_MONTHS,
@@ -1248,6 +1249,56 @@ def _marker(mem, frame, general=None):
     if len(near) == 1:
         result['castle_candidate'] = near[0]
     return result
+
+
+def _castle_status_residents(screen, state):
+    """Cleanly readable resident names on the visible castle-status page.
+
+    Unlike the full-roster reader used by ``house.castle_check``, a bad row is
+    skipped rather than discarding the other clean rows: the unread resident
+    simply keeps its own locate task for a later opening.
+    """
+    names = []
+    for row in screen.lines:
+        if not 95 <= row.y <= 159 or (row.y - 95) % 16:
+            continue
+        cells = dict(row.cells)
+        if cells.get(144) == UNKNOWN:
+            continue
+        name = dict(row.spans()).get(144)
+        if not name or not _name_read_cleanly(row, name):
+            continue
+        names.append(name)
+    names = house._general_names(list(dict.fromkeys(names)))
+    valid = set((state.get('statuses') or {})) | set(state.get('names') or ())
+    return [name for name in names if name in valid]
+
+
+def _confirm_castle_co_residents(mem, state, castle, primary, screen):
+    """Assign the other visible residents and consume their locate tasks."""
+    residents = _castle_status_residents(screen, state)
+    confirmed = []
+    for other in residents:
+        if other == primary:
+            continue
+        if _assign(mem, other, castle, evidence='native_castle_status_co_resident'):
+            confirmed.append(other)
+    if not confirmed:
+        return
+    wanted = set(confirmed)
+    remaining = []
+    consumed = []
+    for task in state.get('tasks') or ():
+        if (isinstance(task, dict) and task.get('kind') == 'locate'
+                and task.get('name') in wanted):
+            consumed.append(task['name'])
+        else:
+            remaining.append(task)
+    state['tasks'] = remaining
+    _log(mem, 'post_month_co_residents_confirmed', general=primary, castle=castle,
+         observed_metric={'residents': residents, 'confirmed': confirmed,
+                          'tasks_consumed': consumed},
+         reason='同じ城ステータス画面に表示された在城将軍を一括確定し、重複する所在確認を省略する')
 
 
 def _assign(mem, name, castle, *, evidence):
@@ -2628,6 +2679,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         castle = map_registration._label(screen, mem.get('chapter'))
         if castle is not None:
             if _assign(mem, name, castle, evidence='native_castle_name'):
+                _confirm_castle_co_residents(mem, state, castle, name, screen)
                 _task_complete(mem, state, result='castle_verified')
                 return [pad('b')]
             # The panel named the castle. Waiting out STATUS_RETRIES here only
