@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import math
 from pathlib import Path
 
 
@@ -729,6 +730,7 @@ GEOGRAPHY_WORLD_SPEC = CornerRuntimeSpec(
         "topicId",
         "region",
         "mapFocus",
+        "mapSpec",
         "thirtySecondSummary",
         "oneLineSummary",
         "terrainClimate",
@@ -903,6 +905,142 @@ class CornerRuntimeError(ValueError):
     """Invalid fixture, unknown corner, or an inconsistent overlay frame set."""
 
 
+MAP_MARKER_KINDS = {"city", "port", "chokepoint", "resource", "landmark"}
+MAP_ROUTE_KINDS = {"sea", "land", "canal", "river", "corridor"}
+MAP_ZONE_KINDS = {"mountain", "climate", "resource", "border"}
+MAX_MAP_MARKERS = 8
+MAX_MAP_ROUTES = 5
+MAX_MAP_ZONES = 4
+
+
+def _map_number(value, minimum: float, maximum: float) -> float:
+    if type(value) not in (int, float) or not math.isfinite(value):
+        raise CornerRuntimeError("mapSpec contains a non-finite coordinate")
+    number = float(value)
+    if not minimum <= number <= maximum:
+        raise CornerRuntimeError("mapSpec coordinate is outside the geographic range")
+    return number
+
+
+def _map_label(value) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > 80:
+        raise CornerRuntimeError("mapSpec label is invalid")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in value):
+        raise CornerRuntimeError("mapSpec label contains control characters")
+    lowered = value.lower()
+    if "https://" in lowered or "http://" in lowered:
+        raise CornerRuntimeError("mapSpec label must not contain a URL")
+    return value
+
+
+def validate_map_spec(value) -> dict:
+    """Validate and normalize the bounded offline-map overlay contract.
+
+    The fixture/runtime schema uses ``[lat, lon]`` for centers and route
+    points, and GeoJSON-style ``[minLon, minLat, maxLon, maxLat]`` for bbox.
+    """
+
+    if not isinstance(value, dict):
+        raise CornerRuntimeError("geography mapSpec must be an object")
+    required = {"center", "bbox", "markers", "routes", "zones"}
+    if set(value) != required:
+        raise CornerRuntimeError("geography mapSpec keys do not match the fixed schema")
+
+    center = value["center"]
+    if not isinstance(center, (list, tuple)) or len(center) != 2:
+        raise CornerRuntimeError("geography mapSpec center is invalid")
+    center_out = [
+        _map_number(center[0], -90.0, 90.0),
+        _map_number(center[1], -180.0, 180.0),
+    ]
+
+    bbox = value["bbox"]
+    if not isinstance(bbox, (list, tuple)) or len(bbox) != 4:
+        raise CornerRuntimeError("geography mapSpec bbox is invalid")
+    bbox_out = [
+        _map_number(bbox[0], -180.0, 180.0),
+        _map_number(bbox[1], -90.0, 90.0),
+        _map_number(bbox[2], -180.0, 180.0),
+        _map_number(bbox[3], -90.0, 90.0),
+    ]
+    if not bbox_out[0] < bbox_out[2] or not bbox_out[1] < bbox_out[3]:
+        raise CornerRuntimeError("geography mapSpec bbox corners are inverted")
+    if not (bbox_out[1] <= center_out[0] <= bbox_out[3]
+            and bbox_out[0] <= center_out[1] <= bbox_out[2]):
+        raise CornerRuntimeError("geography mapSpec center is outside bbox")
+
+    markers = value["markers"]
+    routes = value["routes"]
+    zones = value["zones"]
+    if not isinstance(markers, (list, tuple)) or len(markers) > MAX_MAP_MARKERS:
+        raise CornerRuntimeError("geography mapSpec markers exceed the bounded schema")
+    if not isinstance(routes, (list, tuple)) or len(routes) > MAX_MAP_ROUTES:
+        raise CornerRuntimeError("geography mapSpec routes exceed the bounded schema")
+    if not isinstance(zones, (list, tuple)) or len(zones) > MAX_MAP_ZONES:
+        raise CornerRuntimeError("geography mapSpec zones exceed the bounded schema")
+
+    markers_out = []
+    for marker in markers:
+        if not isinstance(marker, dict) or set(marker) != {"label", "lat", "lon", "kind"}:
+            raise CornerRuntimeError("geography mapSpec marker is invalid")
+        if marker["kind"] not in MAP_MARKER_KINDS:
+            raise CornerRuntimeError("geography mapSpec marker kind is invalid")
+        markers_out.append({
+            "label": _map_label(marker["label"]),
+            "lat": _map_number(marker["lat"], -90.0, 90.0),
+            "lon": _map_number(marker["lon"], -180.0, 180.0),
+            "kind": marker["kind"],
+        })
+
+    routes_out = []
+    for route in routes:
+        if not isinstance(route, dict) or set(route) != {"label", "points", "kind"}:
+            raise CornerRuntimeError("geography mapSpec route is invalid")
+        if route["kind"] not in MAP_ROUTE_KINDS:
+            raise CornerRuntimeError("geography mapSpec route kind is invalid")
+        points = route["points"]
+        if not isinstance(points, (list, tuple)) or len(points) < 2:
+            raise CornerRuntimeError("geography mapSpec route points are invalid")
+        points_out = []
+        for point in points:
+            if not isinstance(point, (list, tuple)) or len(point) != 2:
+                raise CornerRuntimeError("geography mapSpec route point is invalid")
+            points_out.append([
+                _map_number(point[0], -90.0, 90.0),
+                _map_number(point[1], -180.0, 180.0),
+            ])
+        routes_out.append({
+            "label": _map_label(route["label"]),
+            "points": points_out,
+            "kind": route["kind"],
+        })
+
+    zones_out = []
+    for zone in zones:
+        if not isinstance(zone, dict) or set(zone) != {"label", "lat", "lon", "radiusKm", "kind"}:
+            raise CornerRuntimeError("geography mapSpec zone is invalid")
+        if zone["kind"] not in MAP_ZONE_KINDS:
+            raise CornerRuntimeError("geography mapSpec zone kind is invalid")
+        radius = _map_number(zone["radiusKm"], 0.0, math.inf)
+        if radius <= 0:
+            raise CornerRuntimeError("geography mapSpec zone radius is invalid")
+        zones_out.append({
+            "label": _map_label(zone["label"]),
+            "lat": _map_number(zone["lat"], -90.0, 90.0),
+            "lon": _map_number(zone["lon"], -180.0, 180.0),
+            "radiusKm": radius,
+            "kind": zone["kind"],
+        })
+
+    return {
+        "center": center_out,
+        "bbox": bbox_out,
+        "markers": markers_out,
+        "routes": routes_out,
+        "zones": zones_out,
+    }
+
+
 def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
@@ -939,6 +1077,8 @@ def _container(data: dict, spec: CornerRuntimeSpec) -> dict:
         raise CornerRuntimeError(
             f"corner fixture must contain a {spec.container} object"
         )
+    if spec.corner_id == "geography-world":
+        validate_map_spec(value.get("mapSpec"))
     return value
 
 
@@ -1071,7 +1211,7 @@ def render_overlay(data: dict, corner_id: str | None = None) -> dict:
     labels = _labels(data, spec)
     urls = citation_urls(data, spec.corner_id)
 
-    return {
+    overlay = {
         "corner": spec.corner_id,
         "title": container[spec.title_key],
         "isSynthetic": True,
@@ -1085,6 +1225,9 @@ def render_overlay(data: dict, corner_id: str | None = None) -> dict:
         "uncertainty": container.get("uncertainty"),
         "figureOrDiagram": container.get("figureOrDiagram"),
     }
+    if spec.corner_id == "geography-world":
+        overlay["mapSpec"] = validate_map_spec(container.get("mapSpec"))
+    return overlay
 
 
 def progress_frames(data: dict, corner_id: str | None = None) -> tuple:

@@ -361,7 +361,11 @@ def _bundle(status="ok", items=None):
 
 
 def _generation_payload(corner_id=CORNER_ID):
-    return {key: ("項目 " + key) for key in generated_keys(corner_id)}
+    payload = {key: ("項目 " + key) for key in generated_keys(corner_id)}
+    if corner_id == CORNER_ID:
+        fixture = load_corner_fixture(CORNER_ID)
+        payload["mapSpec"] = fixture["topic"]["mapSpec"]
+    return payload
 
 
 def _theme_payload(**overrides):
@@ -462,6 +466,10 @@ def test_produced_record_passes_the_same_contract_as_the_fixture():
     assert topic["citationKeepUrl"] is True
     assert topic["segmentLabels"] == ["fact", "analysis", "forecast"]
     assert topic["mapFocus"] == "項目 mapFocus"  # model-provided section
+    assert topic["mapSpec"]["center"] == [1.2644, 103.8203]
+    assert len(topic["mapSpec"]["markers"]) <= 8
+    assert len(topic["mapSpec"]["routes"]) <= 5
+    assert len(topic["mapSpec"]["zones"]) <= 4
     entry = validate_record(record, CORNER_ID)
     assert entry["corner"] == CORNER_ID and entry["totalFrames"] >= 3
 
@@ -553,6 +561,7 @@ def test_engineering_produced_record_passes_the_same_contract_as_the_fixture(tmp
     payload = load_payload(payload_path)
     assert payload["ok"] is True and payload["corner"] == ENGINEERING_ID
     assert payload["view"] == ENGINEERING_VIEW
+    assert payload["mapSpec"] is None
     assert payload["isSynthetic"] is False
     assert payload["citationUrls"] == ["https://example.org/engineering/verified-material"]
     assert len(payload["frames"]) == 13
@@ -824,11 +833,47 @@ def test_explicit_geography_theme_id_keeps_the_fixed_selection_path(tmp_path):
     assert not (tmp_path / "geography_world_theme_history.json").exists()
 
 
+
+
+def test_geography_generation_prompt_defines_the_map_spec_schema():
+    prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        prompts.append(prompt_text)
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert len(prompts) == 1
+    for required in (
+        "mapSpec", "center is [lat,lon]", "bbox is [minLon,minLat,maxLon,maxLat]",
+        "at most 8 objects", "at most 5 objects", "at most 4 objects",
+        "radiusKm", "latitude is within +/-90", "longitude within +/-180",
+    ):
+        assert required in prompts[0]
+
+
 def test_produce_record_rejects_bad_model_output():
     for output in (
         "not json",
         json.dumps({"region": "only-one-key"}),
         json.dumps({**_generation_payload(), "mapFocus": "see https://leak.example/x"}),
+        json.dumps({**_generation_payload(), "mapSpec": {
+            **_generation_payload()["mapSpec"], "center": [91.0, 103.8],
+        }}),
+        json.dumps({**_generation_payload(), "mapSpec": {
+            **_generation_payload()["mapSpec"],
+            "markers": [
+                {"label": f"extra{index}", "lat": 1.0, "lon": 103.0, "kind": "city"}
+                for index in range(9)
+            ],
+        }}),
         json.dumps({**_generation_payload(), "extra": "unexpected"}),
     ):
         result = produce_record(
@@ -876,7 +921,11 @@ def test_view_payload_rederives_frames_from_a_produced_record(tmp_path):
     assert payload["isSynthetic"] is False
     assert payload["view"] == VIEW_NAME
     assert payload["frames"][0]["kind"] == "start"
+    assert payload["frames"][0]["key"] == "start"
+    assert payload["frames"][1]["key"] == "mapFocus"
     assert payload["frames"][-1]["kind"] == "end"
+    assert payload["mapSpec"]["bbox"] == [100.0, -4.0, 108.0, 6.0]
+    assert len(payload["mapSpec"]["markers"]) <= 8
     assert payload["citationUrls"] == ["https://geo.example/verified/singapore"]
     assert payload["statusEntry"]["totalFrames"] == len(payload["frames"])
     assert payload["pageSeconds"] == 12
@@ -945,16 +994,53 @@ def test_view_serves_the_board_with_runtime_identity(served):
     assert status == 200
     data = json.loads(body)
     assert data["ok"] is True and data["corner"] == CORNER_ID
+    assert data["mapSpec"]["center"] == [1.2644, 103.8203]
+    assert data["frames"][1]["key"] == "mapFocus"
     assert data["runtime_id"] == "g4-view" and data["generation"] == 4
     assert data["lease_id"] == lease
     status, body = _get(port, "/broadcast")
     assert status == 200 and 'lang="ja"' in body
 
 
+def test_view_serves_the_offline_basemap_and_map_markup(served):
+    _, port, _ = served
+    status, body = _get(port, "/api/new-corner-basemap")
+    assert status == 200
+    basemap = json.loads(body)
+    assert basemap["schema"] == "docich-world-basemap/v1"
+    assert "Natural Earth" in basemap["attribution"]
+    assert basemap["polygons"]
+    status, html = _get(port, "/broadcast")
+    assert status == 200
+    for required in (
+        'id="map-panel"', 'id="map-canvas"', 'id="map-legend"',
+        "/api/new-corner-basemap", "focusSets", "drawMap",
+    ):
+        assert required in html
+    assert "tile.openstreetmap" not in html
+    assert "unpkg.com" not in html and "cdn.jsdelivr" not in html
+
+
 def test_view_rejects_unknown_paths_and_non_loopback_hosts(served):
     _, port, _ = served
     assert _get(port, "/api/other")[0] == 404
     assert _get(port, "/api/new-corner", host="evil.example:1")[0] == 403
+
+
+def test_view_responses_keep_the_strict_offline_csp(served):
+    _, port, _ = served
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        connection.request("GET", "/broadcast")
+        response = connection.getresponse()
+        response.read()
+        csp = response.getheader("Content-Security-Policy")
+    finally:
+        connection.close()
+    assert csp == (
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+        "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
+    )
 
 
 def test_view_identity_helpers_and_handler_bounds():
