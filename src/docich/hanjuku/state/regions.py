@@ -263,6 +263,7 @@ KEY_OWNERSHIP = {
     'boss_last_general_used': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #5082 同上: 発行済み例外注文(エピソードあたり1件)
     'boss_probe_confirmed': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 実測入城で固定したボス候補index
     'boss_probe_confirmed_cell': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 実測入城で固定したボス候補の絶対セル
+    'boss_probe_confirmed_misses': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 固定候補が入城しなかったoverdue累計
     'boss_probe_rotation': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボスプローブ割当の戦略管理
     'boss_relaunch': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボス再出撃の戦略管理
     'boss_stale_wait': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #4561 枯渇後のYビュー測定待ち
