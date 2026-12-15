@@ -19319,7 +19319,7 @@ def _section_omission_stub(key, value):
         # fat envelope cannot blank the chapter/month/phase evidence an
         # operator reads to tell whether the game is still moving.
         stub["basis"] = "bot_record"
-        for keep in ("policy", "chart_worker", "egg_outcomes"):
+        for keep in ("policy", "chart_worker", "egg_outcomes", "battle_observability"):
             entry = value.get(keep)
             if isinstance(entry, dict):
                 stub[keep] = entry
@@ -19777,6 +19777,10 @@ def _diagnostics_budget(payload):
         egg_outcomes = summary.get('egg_outcomes') if isinstance(summary, dict) else None
         if isinstance(egg_outcomes, dict):
             payload['hanjuku_tactical']['egg_outcomes'] = egg_outcomes
+        battle_observability = (summary.get('battle_observability')
+                                if isinstance(summary, dict) else None)
+        if isinstance(battle_observability, dict):
+            payload['hanjuku_tactical']['battle_observability'] = battle_observability
     # Keep the bounded CPU overview (meta/host) and PulseAudio counts ahead of
     # their per-component/per-stream details and the latest NetHack result.
     # ``encoder`` and ``pulse_sink_inputs.attribution`` are never reduced here
