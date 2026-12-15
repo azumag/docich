@@ -263,6 +263,18 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     metrics = draft["metrics"]
     population = metrics.get("populationLiving")
     population_text = str(population) if type(population) is int else "不明"
+    migration = metrics.get("migration") if isinstance(metrics.get("migration"), dict) else {}
+    migration_text = ""
+    migration_counts = [
+        migration.get("agentsInvolved"),
+        migration.get("pioneerAgents"),
+        migration.get("familyFollowers"),
+    ]
+    if all(type(count) is int and count >= 0 for count in migration_counts):
+        migration_text = (
+            f" / 移住関連{migration_counts[0]}体"
+            f"（開拓{migration_counts[1]}・家族移動{migration_counts[2]}）"
+        )
     delta = draft.get("populationDelta")
     births = draft.get("births")
     deaths = draft.get("deaths")
@@ -286,7 +298,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     paused_text = "停止中" if paused is True else "進行中" if paused is False else "不明"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体",
+        f"人口: {population_text} 体{migration_text}",
         f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}",
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]

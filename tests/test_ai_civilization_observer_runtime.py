@@ -968,6 +968,62 @@ def test_runtime_lineage_metrics_fail_closed_on_malformed_present_fields():
     }}))
 
 
+def test_runtime_migration_metrics_count_only_living_route_markers():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-1"]["settlementMigrationOriginRegionId"] = "garden-1"
+    agents["agent-3"]["settlementFamilyTargetRegionId"] = "garden-2"
+    agents["agent-4"]["settlementMigrationOriginRegionId"] = "garden-3"
+    agents["agent-4"]["settlementFamilyTargetRegionId"] = "garden-4"
+    agents["agent-2"]["settlementMigrationOriginRegionId"] = "dead-agents-are-not-active"
+
+    assert mod.normalize_observation(data)["metrics"]["migration"] == {
+        "pioneerAgents": 2,
+        "familyFollowers": 2,
+        "agentsInvolved": 3,
+    }
+
+
+def test_runtime_migration_metrics_fail_closed_on_malformed_or_inconsistent_state():
+    mod = runtime()
+
+    def broken(mutate):
+        data = copy.deepcopy(load_fixture())
+        agent = next(agent for agent in data["snapshot"]["agents"] if agent["id"] == "agent-1")
+        mutate(agent)
+        with pytest.raises(ValueError):
+            mod.normalize_observation(data)
+
+    broken(lambda agent: agent.update({"settlementMigrationOriginRegionId": None}))
+    broken(lambda agent: agent.update({"settlementMigrationOriginRegionId": ""}))
+    broken(lambda agent: agent.update({"settlementFamilyTargetRegionId": "bad\nregion"}))
+
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": dict(current["metrics"]),
+    }
+    previous["metrics"]["migration"] = {
+        "pioneerAgents": 2,
+        "familyFollowers": 2,
+        "agentsInvolved": 4,
+    }
+    with pytest.raises(ValueError, match="migration census exceeds"):
+        mod.diff_observation(data, previous)
+
+    previous["metrics"]["migration"] = {
+        "pioneerAgents": 2,
+        "familyFollowers": 2,
+        "agentsInvolved": 1,
+    }
+    with pytest.raises(ValueError, match="consistent agent census"):
+        mod.diff_observation(data, previous)
+
+
 def test_runtime_faction_metrics_are_bounded_counts_from_the_snapshot():
     mod = runtime()
     data = mod.load_observation(FIXTURE)
