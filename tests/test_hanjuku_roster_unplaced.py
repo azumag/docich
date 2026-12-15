@@ -42,7 +42,8 @@ def test_the_retake_opens_a_list_that_may_hold_them():
     mem = live()
     orders = list(p.interim_candidates(mem).values())
     assert orders, 'the 11:04-11:48 hold: no interim candidate at all'
-    retake = orders[0]
+    assert orders[0].get('hero_hub_move') is True and orders[0].get('hub_first') is True
+    retake = orders[1]
     assert retake['target'] == 'フヌイヌム' and retake['purpose'] == 'retake'
     # A month-roster name does not prove castle membership. Owner 2026-11-17:
     # the hero alone satisfies the guard, so a measured spare at the hero's

@@ -909,6 +909,10 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2033-fast-observation'
     state['bot_version']='hanjuku-chart-v2033-speedrun-fast-observation'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2033-speedrun-fast-observation'
+    state['bot_version']='hanjuku-chart-v2034-hero-hub-unread'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2034-hero-hub-unread'
+    state['bot_version']='hanjuku-chart-v2034-speedrun-hero-hub-unread'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2034-speedrun-hero-hub-unread'
     assert 'SECRET' not in json.dumps(output)
     state.update(end_reason='SECRET-OUTCOME',bot_phase='SECRET-PHASE',bot_actions_sent='SECRET-COUNT',screen_unchanged_seconds=float('nan'))
     output=module._project_corner_state(state)
