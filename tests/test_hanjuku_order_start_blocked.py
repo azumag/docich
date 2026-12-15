@@ -11,6 +11,7 @@ import unittest
 
 from docich import hanjuku_chart as chart
 from docich.hanjuku import month_audit
+from docich.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku.strategy import orders
 
 CH = 1
@@ -29,11 +30,15 @@ def held_order(step, **overrides):
 
 
 def held_mem(garrison=None, **overrides):
-    """Every castle held so no base chart order re-enters the sequence,
+    """Enough ordinary castles held to keep the chart out of its boss endgame,
     while the adopted plan still holds pending orders — a normal-phase
-    dispatch stall (not the boss-only endgame)."""
-    mem = {'chapter': CH, 'tick': 10_000, 'orders': {}, '_records': [],
-           'captured': list(CASTLES), 'lost': [],
+    dispatch stall. The boss castle itself is never a held ordinary castle
+    (docich#7026), so this fixture leaves one ordinary castle uncaptured
+    instead of using the boss row as the holdout."""
+    mem = {'chapter': CH, 'tick': 10_000,
+           'orders': {'1-B1': 'done'}, '_records': [],
+           'captured': [c for c in CASTLES if not chart.is_boss_castle(c)],
+           'lost': [],
            'chart_plan': {'request_id': 'p', 'orders': [
                # 'retake' at an owned target stops at target_already_owned.
                held_order('A:p:M1', purpose='retake', target=HOME),
@@ -80,7 +85,7 @@ class OrderStartBlockedTest(unittest.TestCase):
         orders.next_order(mem)
         # Settling one order changes the blocked signature, so the new
         # picture is recorded even though the window has not expired.
-        mem['orders'] = {'A:p:M2': 'done'}
+        _plan_region(mem)['orders'].update({'A:p:M2': 'done'})
         orders.next_order(mem)
         records = blocked_records(mem)
         self.assertEqual(len(records), 2)

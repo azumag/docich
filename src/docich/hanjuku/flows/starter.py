@@ -38,9 +38,7 @@ def _chapter_boss_finished(mem, chapter):
     battle = mem.get('battle')
     if isinstance(battle, dict) and boss and battle.get('enemy') == boss:
         return True
-    if mem.get('boss_defeated') == chapter:
-        return True
-    return chart.boss_castle(chapter) in (mem.get('captured') or ())
+    return mem.get('boss_defeated') == chapter
 
 
 def _sortie_key(name, scan_index):
