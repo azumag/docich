@@ -2709,7 +2709,14 @@ def _finish_month_sub(screen, mem, shop) -> bool:
         # admission. Payment alone is not a roster increase.
         garrison = _world(mem).get('garrison') or {}
         placements = {c for c, gs in garrison.items() if NAME in (gs or ())}
-        placements.add(chart.home_castle(mem.get('chapter') or 0))
+        # The recruit joins the castle the newest evidence puts the hero in
+        # (``_hero_station``: complete list, monthly status post, arrived hero
+        # march); it falls back to home only while nothing places him. Popping
+        # home unconditionally wiped a crowded home roster every month after
+        # the hero had moved to the chapter's hub (2026-12-15 ch12 g1639: the
+        # 18-name アルマムーン read fell back to a 3-name page and every home
+        # send was held while the recruits joined ヘリオポリス).
+        placements.add(_hero_station(mem, _owned(mem)))
         for c in placements:
             garrison.pop(c, None)
         if paid:

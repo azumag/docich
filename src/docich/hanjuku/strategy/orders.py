@@ -949,31 +949,19 @@ def _ready(order, mem) -> bool:
     # ここは通るため律速にならず、3名以下でだけ効く。主人公の集結移動も対象に
     # 含める（本城3名で主人公が出ると2名に減り、残留3名の指示を実質緩和するため。
     # 2026-12-14 レビュー必須2）。読み取り専用プローブだけは送出ではないため対象外。
-    # partial は1ページ分の下限値であり、このゲートはページ内の人数で判定する
-    # （滞留が多い局面では1ページ分しか押し出せず、次ページの読み直しを待つ）。
-    # 名簿は古い完全読みより新しい1ページ読み（garrison_partial、スクロール済みの
-    # 本城ではそちらが実態）を優先する（replan._freshest_residents と同じ規則）。
+    # 名簿は計画層（replan._sender_residents）と同じ routes.sender_roster で解決する。
+    # 1ページ読み（garrison_partial）は下限なので、完全読みより新しくても完全読みを
+    # 置き換えず足し合わせる。完全読みが無いときだけ1ページ分の人数で判定する。
+    # 2026-12-15 本番 g1639: 名指しで止まった4名のページが18名の完全読みを置き換え、
+    # 1名出発しただけで本城3名と判定し、本城発の注文を全て保留していた。
     if (mem.get('chapter') or 0) == 12:
         _home = chart.home_castle(12)
         _src = _source(order, mem)
         if (_home and _src == _home
                 and order.get('roster_probe') is not True):
-            _world_now = _world(mem)
-            _names = (_world_now.get('garrison') or {}).get(_home)
-            _partial = (_world_now.get('garrison_partial') or {}).get(_home)
-            if _partial:
-                _ftick = (_world_now.get('garrison_tick') or {}).get(_home)
-                _ptick = (_world_now.get('garrison_partial_tick') or {}).get(_home)
-                if type(_ptick) is int and (type(_ftick) is not int or _ptick > _ftick):
-                    _names = _partial
+            _names = routes.sender_roster(mem, _home)
             if isinstance(_names, list):
                 _uniq = {n for n in _names if isinstance(n, str)}
-                if _names is _partial:
-                    # 1ページ読みに残る旧在籍を除く（replan._partial_residents と同じ規則）。
-                    # 他城の完全読みに載っている者は本城の人数に数えない。
-                    _elsewhere = {n for _c, _members in (_world_now.get('garrison') or {}).items()
-                                  if _c != _home for n in (_members or ())}
-                    _uniq -= _elsewhere
                 if len(_uniq) <= routes.source_keep(mem, _home):
                     _step = str(order.get('step'))
                     _marks = mem.setdefault('ch12_home_keep_three', {})
