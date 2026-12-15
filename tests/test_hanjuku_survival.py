@@ -386,6 +386,27 @@ def test_clipped_command_close_lets_the_survival_owner_reopen_on_the_battle_pane
     assert cur['command_open_pending']['owner'] == 'survival'
 
 
+def test_hp1_conservation_does_not_starve_an_open_already_in_flight():
+    mem = memory(30, 1)
+    cur = mem['battle']
+    p._human_menu_open(cur, 'survival', mem)
+    assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+    assert cur['command_open_pending']['waits'] == 1
+    assert any(r['decision'] == 'battle_command_open_wait' for r in mem['_records'])
+    assert not any(r['decision'] == 'battle_hp1_resource_hold' for r in mem['_records'])
+
+
+def test_one_hit_finish_does_not_starve_an_open_already_in_flight():
+    mem = memory(30, 3)
+    cur = mem['battle']
+    cur['enemy_soldiers'] = 0
+    p._human_menu_open(cur, 'survival', mem)
+    assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+    assert cur['command_open_pending']['waits'] == 1
+    assert any(r['decision'] == 'battle_command_open_wait' for r in mem['_records'])
+    assert not any(r['decision'] == 'battle_one_hit_finish' for r in mem['_records'])
+
+
 def test_exhausted_opening_owner_cancels_its_wait_without_another_b():
     mem = memory()
     p._human_menu_open(mem['battle'], 'survival')

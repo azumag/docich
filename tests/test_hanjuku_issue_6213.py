@@ -7,6 +7,7 @@ kind='battle' のまま HP パネルが未読可だと、battle_step の早期 r
 """
 from pathlib import Path
 import sys
+import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as p
@@ -24,6 +25,7 @@ def unreadable_battle(mem):
 def _pending(mem, owner='retreat'):
     cur = mem['battle']
     cur['command_open_pending'] = {'owner': owner, 'waits': 0,
+                                   'issued_at': time.monotonic(),
                                    'ally_hp': cur['ally_hp'],
                                    'enemy_hp': cur['enemy_hp']}
     return cur
@@ -42,18 +44,15 @@ def test_unreadable_panel_retries_command_open_before_settling_owner():
     cur['hero_retreat'] = {'opens': 1}
     frame = unreadable_battle(mem)
 
+    assert p.battle_step(frame, mem) == []
     for retry in range(1, p.COMMAND_OPEN_RETRIES + 1):
-        for _ in range(p.COMMAND_OPEN_UNREADABLE_WAITS):
-            assert _aged_battle_step(frame, mem) == []
-            assert cur.get('command_open_pending')
-            assert cur['command_open_pending']['unreadable_waits'] <= p.COMMAND_OPEN_UNREADABLE_WAITS
-        assert _aged_battle_step(frame, mem) == [p.pad('b')]
+        cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+        assert p.battle_step(frame, mem) == [p.pad('b')]
         assert cur['command_open_pending']['open_retries'] == retry
 
-    for _ in range(p.COMMAND_OPEN_UNREADABLE_WAITS):
-        assert _aged_battle_step(frame, mem) == []
     # 有界な再送後も未読可なら pending を清算し、記録が残る。
-    assert _aged_battle_step(frame, mem) == []
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+    assert p.battle_step(frame, mem) == []
     assert 'command_open_pending' not in cur
     assert cur['command_open_unreadable_expired'] is True
     assert cur['hero_retreat']['unavailable'] is True
@@ -62,6 +61,40 @@ def test_unreadable_panel_retries_command_open_before_settling_owner():
     retries = [rec for rec in mem['_records'] if rec.get('decision') == 'battle_command_open_retry']
     assert len(retries) == p.COMMAND_OPEN_RETRIES
     assert retries[0]['observed_metric']['evidence'] == 'unreadable_panel_wait_exceeded'
+
+
+def test_unreadable_panel_without_open_clock_uses_the_legacy_frame_fallback():
+    mem = survival_memory(12, 50)
+    cur = _pending(mem, 'retreat')
+    cur['command_open_pending'].pop('issued_at')
+    frame = unreadable_battle(mem)
+
+    for _ in range(p.COMMAND_OPEN_UNREADABLE_WAITS):
+        assert p.battle_step(frame, mem) == []
+    assert p.battle_step(frame, mem) == [p.pad('b')]
+    assert cur['command_open_pending']['open_retries'] == 1
+
+
+def test_unreadable_panel_uses_the_wallclock_deadline_without_a_frame_minimum():
+    """A present ``issued_at`` is the primary open clock.
+
+    docich#6974's lethal window lasted about twelve seconds. Requiring eight
+    unreadable frames before the measured 5.5 s deadline can consume that whole
+    window at the production observation cadence, even though the count exists
+    only as a legacy fallback for pendings without a timestamp.
+    """
+    mem = survival_memory(12, 50)
+    cur = mem['battle']
+    p._human_menu_open(cur, 'retreat', mem)
+    cur['hero_retreat'] = {'opens': 1}
+    frame = unreadable_battle(mem)
+
+    assert p.battle_step(frame, mem) == []
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+    assert p.battle_step(frame, mem) == [p.pad('b')]
+    retry = [rec for rec in mem['_records'] if rec.get('decision') == 'battle_command_open_retry']
+    assert retry[-1]['observed_metric']['evidence'] == 'unreadable_panel_wait_exceeded'
+    assert retry[-1]['observed_metric']['open_elapsed_s'] >= p.COMMAND_OPEN_CONFIRM_SECONDS
 
 
 def test_unreadable_panel_falls_back_to_power_mash_after_pending_expiry():
@@ -73,7 +106,7 @@ def test_unreadable_panel_falls_back_to_power_mash_after_pending_expiry():
     cur['power_mash'] = True          # 白兵は既に押し込み済み
     frame = unreadable_battle(mem)
 
-    settle_frames = ((p.COMMAND_OPEN_UNREADABLE_WAITS + 1) * (p.COMMAND_OPEN_RETRIES + 1))
+    settle_frames = p.COMMAND_OPEN_RETRIES + 1
     for _ in range(settle_frames):
         actions = _aged_battle_step(frame, mem)
     assert 'command_open_pending' not in cur
