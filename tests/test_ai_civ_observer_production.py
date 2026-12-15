@@ -547,6 +547,16 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "populationLiving": 11,
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
             "roles": {"rolesPresent": True, "observedAgents": 11, "counts": {"forager": 8, "builder": 3}},
+            "structures": {
+                "observedStructures": 4,
+                "active": 3,
+                "building": 1,
+                "counts": {
+                    "camp": {"active": 2, "building": 0},
+                    "storehouse": {"active": 1, "building": 0},
+                    "workshop": {"active": 0, "building": 1},
+                },
+            },
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -657,6 +667,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "食料: 携帯7・備蓄5・地表4/9",
         "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8",
         "個体状態: 携帯食0が2体・エネルギー0が1体",
+        "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4）",
         "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅",
     ]

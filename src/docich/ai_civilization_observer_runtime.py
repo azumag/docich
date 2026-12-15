@@ -113,6 +113,9 @@ OBSERVER_VITALS_HISTORY_KEYS = (
 )
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 OBSERVER_AGENT_ROLES = ("builder", "woodcutter", "miner", "forager", "scout", "trader")
+OBSERVER_STRUCTURE_TYPES = ("camp", "storehouse", "market", "workshop")
+OBSERVER_STRUCTURE_STATUSES = ("active", "building")
+OBSERVER_MAX_STRUCTURES = 1000
 OBSERVER_ROLE_CAP = len(OBSERVER_AGENT_ROLES)
 OBSERVER_ROLE_NAME_MAX_CHARS = 32
 OBSERVER_ROLE_SHIFT_MIN_SHARE_PERMILLE = 30
@@ -184,6 +187,7 @@ DERIVED_TOPIC_KINDS = (
     "halo_population_shift",
     "health_pressure",
     "role_shift",
+    "structure_shift",
 )
 
 # This slice's importance policy for upstream event kinds (protocol.ts
@@ -220,6 +224,7 @@ DERIVED_TOPIC_WEIGHTS = {
     "resource_pressure": 38,
     "health_pressure": 37,
     "role_shift": 26,
+    "structure_shift": 18,
 }
 DEATH_CAUSE_LABELS = {
     "natural_lifespan": "寿命",
@@ -932,6 +937,10 @@ def validate_previous(previous: dict, region_id: str) -> None:
         roles = validate_role_metrics(metrics["roles"])
         if roles["observedAgents"] > len(ids):
             raise ObserverRuntimeError("previous role census exceeds its living id set")
+    if "structures" in metrics:
+        if metrics["structures"] is None:
+            raise ObserverRuntimeError("previous structure metrics must be a bounded object")
+        validate_structure_metrics(metrics["structures"])
     resources = None
     if "resources" in metrics:
         if metrics["resources"] is None:
@@ -1587,6 +1596,129 @@ def role_deltas(previous_metrics: dict | None, current_metrics: dict | None) -> 
         })
     rows.sort(key=lambda row: (-abs(row["shareDeltaPermille"]), row["role"]))
     return {"classificationPresent": True, "rows": tuple(rows)}
+
+
+def validate_structure_metrics(value) -> dict:
+    """Bounded aggregate census of structures by fixed upstream type/status.
+
+    The census carries no structure ids, faction ids, positions, storage, or
+    per-structure progress.  Empty type rows are rejected so stored metrics
+    have one canonical shape.
+    """
+
+    required = {"observedStructures", "active", "building", "counts"}
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("structure metrics fields are invalid")
+    observed = _as_int(value.get("observedStructures"))
+    active = _as_int(value.get("active"))
+    building = _as_int(value.get("building"))
+    if (observed is None or active is None or building is None
+            or not 0 <= observed <= OBSERVER_MAX_STRUCTURES
+            or not 0 <= active <= OBSERVER_MAX_STRUCTURES
+            or not 0 <= building <= OBSERVER_MAX_STRUCTURES):
+        raise ObserverRuntimeError("structure metrics census is invalid")
+    counts = value.get("counts")
+    if not isinstance(counts, dict) or len(counts) > len(OBSERVER_STRUCTURE_TYPES):
+        raise ObserverRuntimeError("structure metrics type counts are invalid")
+    validated = {}
+    active_sum = 0
+    building_sum = 0
+    for structure_type, row in counts.items():
+        if structure_type not in OBSERVER_STRUCTURE_TYPES or not isinstance(row, dict) or set(row) != {"active", "building"}:
+            raise ObserverRuntimeError("structure metrics type row is invalid")
+        row_active = _as_int(row.get("active"))
+        row_building = _as_int(row.get("building"))
+        if (row_active is None or row_building is None
+                or not 0 <= row_active <= OBSERVER_MAX_STRUCTURES
+                or not 0 <= row_building <= OBSERVER_MAX_STRUCTURES
+                or row_active + row_building == 0):
+            raise ObserverRuntimeError("structure metrics type count is invalid")
+        validated[structure_type] = {"active": row_active, "building": row_building}
+        active_sum += row_active
+        building_sum += row_building
+    if active_sum != active or building_sum != building or active_sum + building_sum != observed:
+        raise ObserverRuntimeError("structure metrics counts are inconsistent")
+    ordered = {
+        structure_type: validated[structure_type]
+        for structure_type in OBSERVER_STRUCTURE_TYPES
+        if structure_type in validated
+    }
+    return {
+        "observedStructures": observed,
+        "active": active,
+        "building": building,
+        "counts": ordered,
+    }
+
+
+def structure_metrics(snapshot: dict) -> dict:
+    """Count snapshot structures by their upstream fixed type and status."""
+
+    structures = snapshot.get("structures", [])
+    if not isinstance(structures, list):
+        raise ObserverRuntimeError("snapshot structures must be a list")
+    if len(structures) > OBSERVER_MAX_STRUCTURES:
+        raise ObserverRuntimeError("snapshot structures exceed the bounded census")
+    counts = {}
+    active = 0
+    building = 0
+    for structure in structures:
+        if not isinstance(structure, dict):
+            raise ObserverRuntimeError("snapshot structure must be an object")
+        structure_type = structure.get("type")
+        status = structure.get("status")
+        if structure_type not in OBSERVER_STRUCTURE_TYPES or status not in OBSERVER_STRUCTURE_STATUSES:
+            raise ObserverRuntimeError("snapshot structure type or status is invalid")
+        row = counts.setdefault(structure_type, {"active": 0, "building": 0})
+        row[status] += 1
+        if status == "active":
+            active += 1
+        else:
+            building += 1
+    return validate_structure_metrics({
+        "observedStructures": len(structures),
+        "active": active,
+        "building": building,
+        "counts": counts,
+    })
+
+
+def structure_deltas(previous_metrics: dict | None, current_metrics: dict | None) -> dict:
+    """Exact aggregate structure-count shift, without per-structure attribution."""
+
+    absent = {
+        "classificationPresent": False,
+        "activeDelta": 0,
+        "buildingDelta": 0,
+        "rows": (),
+    }
+    if not isinstance(previous_metrics, dict) or not isinstance(current_metrics, dict):
+        return absent
+    if "structures" not in previous_metrics or "structures" not in current_metrics:
+        return absent
+    previous = validate_structure_metrics(previous_metrics["structures"])
+    current = validate_structure_metrics(current_metrics["structures"])
+    rows = []
+    for structure_type in OBSERVER_STRUCTURE_TYPES:
+        for status in OBSERVER_STRUCTURE_STATUSES:
+            before = previous["counts"].get(structure_type, {}).get(status, 0)
+            after = current["counts"].get(structure_type, {}).get(status, 0)
+            if before == after:
+                continue
+            rows.append({
+                "type": structure_type,
+                "status": status,
+                "before": before,
+                "after": after,
+                "delta": after - before,
+            })
+    rows.sort(key=lambda row: (-abs(row["delta"]), row["type"], row["status"]))
+    return {
+        "classificationPresent": True,
+        "activeDelta": current["active"] - previous["active"],
+        "buildingDelta": current["building"] - previous["building"],
+        "rows": tuple(rows),
+    }
 
 
 def validate_halo_metrics(value) -> dict:
@@ -3030,6 +3162,7 @@ def normalize_observation(observation: dict) -> dict:
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
             "roles": role_metrics(snapshot),
+            "structures": structure_metrics(snapshot),
             "resources": resource_metrics(snapshot),
             "vitals": vitals_metrics(snapshot),
             "social": social_metrics(snapshot),
@@ -3652,6 +3785,7 @@ def diff_observation(
         )
         halo_deltas = halo_population_deltas(previous["metrics"], current["metrics"])
         role_delta = role_deltas(previous["metrics"], current["metrics"])
+        structure_delta = structure_deltas(previous["metrics"], current["metrics"])
         resource_delta = resource_deltas(previous["metrics"], current["metrics"])
         vitals_delta = vitals_deltas(
             previous["metrics"], current["metrics"],
@@ -3687,6 +3821,7 @@ def diff_observation(
         }
         halo_deltas = {"classificationPresent": False, "totalDelta": 0, "regions": ()}
         role_delta = {"classificationPresent": False, "rows": ()}
+        structure_delta = {"classificationPresent": False, "activeDelta": 0, "buildingDelta": 0, "rows": ()}
         resource_delta = {
             "classificationPresent": False,
             "energyZeroBefore": 0,
@@ -3719,6 +3854,7 @@ def diff_observation(
         "crossRegionFlow": cross_region,
         "haloPopulationDeltas": halo_deltas,
         "roleDeltas": role_delta,
+        "structureDeltas": structure_delta,
         "resourceDeltas": resource_delta,
         "vitalsDeltas": vitals_delta,
         "eventActivity": activity,
@@ -3883,6 +4019,33 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
             "tick": tick,
             "title": "役割構成比が変化: " + "・".join(parts),
         })
+    structure_delta = diff.get("structureDeltas")
+    construction_event_visible = any(
+        event.get("kind") in {"construction_started", "construction_completed"}
+        for event in diff.get("unseenEvents", ())
+    )
+    if (isinstance(structure_delta, dict)
+            and structure_delta.get("classificationPresent") is True
+            and structure_delta.get("rows")
+            and not construction_event_visible):
+        rows = list(structure_delta["rows"])
+        status_labels = {"active": "稼働", "building": "建設中"}
+        parts = [
+            (
+                f"{row['type']}{status_labels[row['status']]}"
+                f"{row['before']}→{row['after']}（{row['delta']:+d}）"
+            )
+            for row in rows[:3]
+        ]
+        if len(rows) > 3:
+            parts.append(f"他{len(rows) - 3}種別")
+        candidates.append({
+            "kind": "structure_shift",
+            "eventId": None,
+            "score": DERIVED_TOPIC_WEIGHTS["structure_shift"],
+            "tick": tick,
+            "title": "構造物censusが変化: " + "・".join(parts),
+        })
     if diff["populationDelta"]:
         sign = "増加" if diff["populationDelta"] > 0 else "減少"
         candidates.append(
@@ -4043,6 +4206,11 @@ def has_changes(diff: dict) -> bool:
             and role_delta.get("classificationPresent") is True
             and role_delta.get("rows")):
         return True
+    structure_delta = diff.get("structureDeltas")
+    if (isinstance(structure_delta, dict)
+            and structure_delta.get("classificationPresent") is True
+            and structure_delta.get("rows")):
+        return True
     activity = diff.get("eventActivity")
     if (isinstance(activity, dict)
             and activity.get("classificationPresent") is True
@@ -4082,6 +4250,11 @@ def next_focus(diff: dict, topics=()) -> tuple:
             and role_delta.get("classificationPresent") is True
             and role_delta.get("rows")):
         focus.append("役割構成比の変化が定着するか")
+    structure_delta = diff.get("structureDeltas")
+    if (isinstance(structure_delta, dict)
+            and structure_delta.get("classificationPresent") is True
+            and structure_delta.get("rows")):
+        focus.append("構造物の増設・完成が続くか")
     activity = diff.get("eventActivity")
     if (isinstance(activity, dict) and activity.get("classificationPresent") is True
             and any(activity.get(key, 0) for key in OBSERVER_ACTIVITY_HISTORY_KEYS)):
