@@ -9136,7 +9136,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2012-stale-camp-pre-recall",
             "hanjuku-chart-v2013-boss-source-castle-jump",
             "hanjuku-chart-v2014-progress-boss-entry",
-            "hanjuku-chart-v2015-castle-jump-retry-window",
+            "hanjuku-chart-v2015-recruit-boss-captured",
+            "hanjuku-chart-v2016-castle-jump-retry-window",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
