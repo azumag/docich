@@ -33,7 +33,7 @@ from ..strategy.bargains import (HOLD_CAP, RICH_MERCHANT_GOLD,
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS,
                                    MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT,
                                 MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, RECRUIT_MINIMUM_GOLD,
-                                LOW_ARMY, SOLDIER_ENOUGH,
+                                low_army_threshold, soldier_enough,
                                 WAGE_SPEND_HOLD, _affordable_repair_reserve, _army_count_increment, _batch_active, _chikujou_affordable, _chikujou_candidates, _chikujou_reserve,
                                 _collapsed_army, _collapsed_refill_budget,
                                 _defer_recruit_cash, _defer_recruit_for_egg, _depleted_eggs, _egg_before_soldiers,
@@ -799,7 +799,7 @@ def month_step(screen: Screen, mem):
         if (shop and shop.get('recruit') in ('opened', 'pending', 'check', 'unverified')
                 and type(gold) is int
                 and gold >= RECRUIT_COST and (shop.get('recruit_priority')
-                                             or shop.get('soldiers', 0) >= SOLDIER_ENOUGH or _soldiers_enough(mem, shop, screen.header))):
+                                             or shop.get('soldiers', 0) >= soldier_enough(mem) or _soldiers_enough(mem, shop, screen.header))):
             _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': gold, 'presses': 0,
                                 'key': shop['key'], 'left_menu': False}
             shop['recruit'] = 'opened'
@@ -1267,7 +1267,7 @@ def _refill_month_outcome(mem, shop, header):
         refill_outcome(mem, shop, 'unverified', qty=receipt.get('qty'),
                        reason='兵士補充の支払いを照合できないまま月を終える。購入人数を加算しない')
     elif not shop.get('refill_outcome') and _soldier_count_scope(mem, header) is not None:
-        if current and count >= SOLDIER_ENOUGH:
+        if current and count >= soldier_enough(mem):
             summary['outcome'] = 'not_needed'
             return summary
         gold = (header or {}).get('gold')
@@ -1278,7 +1278,7 @@ def _refill_month_outcome(mem, shop, header):
         elif type(gold) is not int or gold < 0 or repair is None:
             refill_outcome(mem, shop, 'unverified', reason='所持金または修理予約を読めないため補充しない')
         else:
-            low_army = count <= LOW_ARMY
+            low_army = count <= low_army_threshold(mem)
             effective_repair = (_affordable_repair_reserve(shop, gold) if low_army
                                 else repair)
             held = {'wage_hold': WAGE_SPEND_HOLD, 'repair': repair,
@@ -1478,10 +1478,10 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
             if spare is not True:
                 _defer_recruit_cash(mem, shop, gold, evidence)
                 continue
-            # Owner rule (2026-09-27): recruit only when the soldiers got
-            # their full 99 and the fee plus necessary reservations is still left.
+            # Owner rule (2026-09-27): recruit only when the soldiers reached
+            # their chapter standard and the fee plus necessary reservations is still left.
             floor = _recruit_cash_floor(shop)
-            if (type(gold) is not int or (not shop.get('recruit_priority') and shop.get('soldiers', 0) < SOLDIER_ENOUGH
+            if (type(gold) is not int or (not shop.get('recruit_priority') and shop.get('soldiers', 0) < soldier_enough(mem)
                     and not _soldiers_enough(mem, shop, screen.header))
                     or floor is None or gold < floor):
                 house_repair = _house_repair_reserve(shop)

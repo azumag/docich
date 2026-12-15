@@ -61,10 +61,27 @@ def shop_price_ceiling(name):
 # 兵士は1G=1人で2桁入力が上限。チャート計画の無い月の残金はここまでの補充に使う。
 SOLDIER_CAP = 99
 SOLDIER_ENOUGH = 50   # owner 2026-10-11: with this many on hand, buy no more soldiers
+# Owner 2026-12-16: chapters 1-2 are cash-starved; their standard refill stops
+# in the low thirties instead of pulling every month toward fifty soldiers.
+EARLY_SOLDIER_ENOUGH = 32
 SOLDIER_TOPUP = 100   # the wider target _soldier_target asks for when cash allows
 # Owner 2026-10-17: 兵士がこの人数以下の月は、卵・将軍・切り札より補充を最優先する。
+# Chapter 3+ keeps the original 20; chapters 1-2 use the lower early-game threshold.
 LOW_ARMY = 20
+EARLY_LOW_ARMY = 12
 LOW_ARMY_KEY = 'low_army_refill'
+
+
+def soldier_enough(mem):
+    """Standard on-hand army target for this run's chapter."""
+    chapter = mem.get('chapter') if isinstance(mem, dict) else None
+    return EARLY_SOLDIER_ENOUGH if chapter in (1, 2) else SOLDIER_ENOUGH
+
+
+def low_army_threshold(mem):
+    """Measured army size that takes the month's cash before other goals."""
+    chapter = mem.get('chapter') if isinstance(mem, dict) else None
+    return EARLY_LOW_ARMY if chapter in (1, 2) else LOW_ARMY
 
 
 def _soldier_count_scope(mem, header):
@@ -103,14 +120,14 @@ def _low_army_planned(mem, shop, header):
     """A low-army refill was planned for this run/chapter/month's measured count."""
     state = shop.get(LOW_ARMY_KEY) if isinstance(shop, dict) else None
     return (isinstance(state, dict) and _soldier_count_current(mem, header)
-            and mem['soldiers_seen'] <= LOW_ARMY
+            and mem['soldiers_seen'] <= low_army_threshold(mem)
             and state.get('scope') == _soldier_count_scope(mem, header))
 
 
 def _low_army_refill(mem, shop, header):
-    """A measured army of LOW_ARMY or fewer takes the month's cash first.
+    """A measured army at the chapter low-water mark takes the month's cash first.
 
-    Owner (2026-10-17): 兵士が20人以下の時は卵や将軍、切り札より補充を最優先。
+    Owner (2026-10-17): 兵士が章別の少数閾値以下の時は卵や将軍、切り札より補充を最優先。
     Only the house repair money stays in hand; the
     egg recovery hold, the hiring fee and unbought merchant cards wait for what
     the refill leaves (the merchant visit waits until the refill is settled).
@@ -127,7 +144,7 @@ def _low_army_refill(mem, shop, header):
             and (check.get('stage') == 'unverified'
                  or (check.get('stage') == 'closing' and check.get('result') == 'unverified'))):
         return  # an aborted inspection/refill cannot renew its monthly budget
-    if (not _soldier_count_current(mem, header) or mem['soldiers_seen'] > LOW_ARMY
+    if (not _soldier_count_current(mem, header) or mem['soldiers_seen'] > low_army_threshold(mem)
             or not shop or shop.get('key') != _month_key(header)
             or shop.get('soldier_receipt') or _flow(mem).get('month_sub')
             or shop.get('recruit') in ('opened', 'unverified')
@@ -167,14 +184,14 @@ def _low_army_refill(mem, shop, header):
                                  'cards_after': [row[0] for row in cards
                                                  if isinstance(row, (list, tuple)) and row]
                                                 if isinstance(cards, (list, tuple)) else None},
-                reason='実兵数が20人以下のため、卵回復・将軍募集・切り札購入より先に、修理費だけを残した資金で兵士を補充する')
+                reason=f'実兵数が{low_army_threshold(mem)}人以下のため、卵回復・将軍募集・切り札購入より先に、修理費だけを残した資金で兵士を補充する')
 
 
 def _soldier_target(mem, shop, header):
-    """Normally 50 on hand; about 100 only after necessities and spare cash."""
+    """Chapter standard on hand; about 100 only after necessities and spare cash."""
     gold = (header or {}).get('gold')
     if type(gold) is not int:
-        return SOLDIER_ENOUGH
+        return soldier_enough(mem)
     cards = [] if shop.get('merchant_done') else shop.get('items') or []
     if (not isinstance(cards, (list, tuple))
             or any(not isinstance(row, (list, tuple)) or len(row) != 2
@@ -182,10 +199,10 @@ def _soldier_target(mem, shop, header):
                    or type(row[1]) is not int or row[1] < 0 for row in cards)
             or any(type(n) is not int or n < 0
                    for n in (shop.get('reserve', 0), shop.get('recruit_reserve', 0)))):
-        return SOLDIER_ENOUGH
+        return soldier_enough(mem)
     repair = _house_repair_reserve(shop)
     if type(repair) is not int:
-        return SOLDIER_ENOUGH
+        return soldier_enough(mem)
     egg = (0 if shop.get('egg') in ('done', 'not_needed') else
            max(shop.get('reserve', 0), EGG_RECOVER_COST * len(_egg_recovery_targets(mem))))
     held = (egg + repair + shop.get('recruit_reserve', 0)
@@ -197,7 +214,7 @@ def _soldier_target(mem, shop, header):
     known = (key is not None and mem.get('soldiers_seen_key') == key
              and type(count) is int and count >= 0)
     extra = max(0, 100 - count) if known else 100
-    return 100 if gold - held >= extra + RECRUIT_COST else SOLDIER_ENOUGH
+    return 100 if gold - held >= extra + RECRUIT_COST else soldier_enough(mem)
 
 
 def _soldier_wage_hold(mem):
@@ -586,7 +603,7 @@ def _extras_reserve(mem, header):
     # including armies below fifty. An unknown count cannot waive recovery.
     # Owner (2026-10-15): a known skip may release this hold for a measured
     # insufficient army, once, through refresh_soldier_egg_deferral.
-    # Owner (2026-10-17): a measured army of LOW_ARMY or fewer is refilled
+    # Owner (2026-10-17): a measured army at the chapter low-water mark is refilled
     # ahead of this hold (_low_army_refill); the hold itself is kept.
     if type(gold) is not int or gold < 0 or not cost:
         reserve = 0
@@ -1001,7 +1018,7 @@ def _stop_unneeded_recruit(mem, shop):
         # shop uses), keep the recruit open: the general brings its soldiers.
         count_now = mem.get('soldiers_seen')
         if (_soldier_target(mem, shop, mem.get('header') if isinstance(mem.get('header'), dict) else None)
-                > SOLDIER_ENOUGH and type(count_now) is int and count_now < SOLDIER_TOPUP):
+                > soldier_enough(mem) and type(count_now) is int and count_now < SOLDIER_TOPUP):
             _record(mem, 'recruit_soldier_topup', month=shop.get('key'),
                     observed_metric={'soldiers': count_now, 'gold': mem.get('gold')},
                     reason='将軍数は足りているが兵士が薄く余剰金があるため、兵士補充を兼ねて募集を続ける')
@@ -1288,13 +1305,13 @@ def _prioritise_recruit(mem, shop, gold):
     if (shop.get('recruit') == 'deferred_army'
             and _recruit_shortage(mem) is not None
             and ((type(mem.get('soldiers_seen')) is int
-                  and mem['soldiers_seen'] >= SOLDIER_ENOUGH)
+                  and mem['soldiers_seen'] >= soldier_enough(mem))
                  or shop.get('soldiers_done') is True)):
         shop['recruit'] = 'pending'
         shop.pop('recruit_measured_budget', None)
         _record(mem, 'recruit_army_rechecked', month=shop.get('key'),
                 observed_metric={'soldiers': mem.get('soldiers_seen'),
-                                 'enough': SOLDIER_ENOUGH},
+                                 'enough': soldier_enough(mem)},
                 reason='兵士補充が完了したため、同じ月の募集保留を再計画する')
     # Recovery may finish later in this *same* monthly visit. An older
     # deferred_egg must no longer cancel recruitment after a verified

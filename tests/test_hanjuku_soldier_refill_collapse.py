@@ -187,10 +187,10 @@ def _held_zero_plan(gold, count):
     """A month whose count was read before the plan, zeroed by the egg hold."""
     identity = {'game': 'hanjuku-hero', 'generation': 6,
                 'runtime_id': 'release-test', 'lease_id': 'release-test'}
-    mem = {'chapter': 1, 'month': '1-7', '_run_identity': dict(identity),
+    mem = {'chapter': 3, 'month': '1-7', '_run_identity': dict(identity),
            'egg_uses': {'ゼウス': 1, 'どうし': 1},
            'soldiers_seen': count, 'soldiers_seen_key': '1-7',
-           'soldiers_seen_scope': [dict(identity), 1, '1-7']}
+           'soldiers_seen_scope': [dict(identity), 3, '1-7']}
     screen = parse(month_canvas(gold, on='たまごのかいふく'))
     state = e._soldier_refill_plan(mem, screen.header, '1-7')
     assert state['soldiers'] == 0 and state['soldiers_done'] is True
@@ -241,12 +241,15 @@ def test_release_after_egg_and_recruit_holds_buys_after_the_recruit():
     identity = {'game': 'hanjuku-hero', 'generation': 6,
                 'runtime_id': 'release-test', 'lease_id': 'release-test'}
     mem = _short_recruit_memory()
-    mem.update({'_run_identity': dict(identity), 'egg_uses': {'ゼウス': 1},
+    mem.update({'chapter': 3, '_run_identity': dict(identity), 'egg_uses': {'ゼウス': 1},
                 'soldiers_seen': 37, 'soldiers_seen_key': '1-7',
-                'soldiers_seen_scope': [dict(identity), 1, '1-7'],
+                'soldiers_seen_scope': [dict(identity), 3, '1-7'],
                 # the national status was read first, as in the real month
                 'country_general_count': {'identity': dict(identity), 'count': 2,
-                                          'scope': [1, '1-7']}})
+                                          'scope': [3, '1-7']}})
+    mem['recruit_roster']['chapter'] = 3
+    for income in mem['castle_income'].values():
+        income['chapter'] = 3
     screen = parse(month_canvas(71, on='たまごのかいふく'))
     state = e._soldier_refill_plan(mem, screen.header, '1-7')
     assert (state['reserve'], state['recruit_reserve'], state['soldiers']) == (50, 21, 0)

@@ -190,19 +190,19 @@ def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards_after_chiku
     mem = _planned_mem()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 130})
     assert shop['items'] == [] and shop['bargain_deferred'] == 'chikujou_pending'
-    assert shop['soldiers'] == 50 and shop['soldiers_done'] is False
+    assert shop['soldiers'] == 32 and shop['soldiers_done'] is False
     rec = next(r for r in mem['_records'] if r['decision'] == 'month_plan')
     assert rec['strategy_variant'] == 'soldier_refill_only'
     assert rec['deviation_reason'] == 'chart_month_uncovered'
-    assert rec['plan'] == {'cards': [], 'soldiers': 50}
+    assert rec['plan'] == {'cards': [], 'soldiers': 32}
 
     # 切り札計画は築城確定後の残金で初めて作る。
     shop['chikujou'] = 'done'
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 130})
-    assert shop['items'] == [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]
+    assert shop['items'] == [['イッテツーン', 1], ['ブラッキー', 1]]
     extra = mem['_records'][-1]
     assert extra['strategy_variant'] == 'spare_cash_strong_cards'
-    assert extra['plan'] == {'cards': [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]}
+    assert extra['plan'] == {'cards': [['イッテツーン', 1], ['ブラッキー', 1]]}
     # No gold left: the month closes without opening the refill.
     assert policy._plan({'chapter': 1}, {'year': 1, 'month': 8, 'gold': 0})['soldiers_done'] is True
     c = Canvas()
@@ -2479,10 +2479,10 @@ def test_an_empty_egg_reserves_its_recovery_ahead_of_soldiers():
             and shop['recruit'] == 'deferred_roster')
     # An unknown army count cannot waive the egg's recovery budget.
     shop = policy._plan({'chapter': 1, 'egg_uses': {'ココット': 0}}, {'year': 1, 'month': 7, 'gold': 130})
-    assert shop['soldiers'] == 50 and shop['egg'] == 'pending' and shop['reserve'] == 50
+    assert shop['soldiers'] == 32 and shop['egg'] == 'pending' and shop['reserve'] == 50
     # No empty egg: soldiers keep the whole gold as before.
     shop = policy._plan({'chapter': 1, 'egg_uses': {'どうし': 4}}, {'year': 1, 'month': 7, 'gold': 130})
-    assert shop['soldiers'] == 50 and shop['egg'] is None and shop['recruit'] == 'deferred_roster'
+    assert shop['soldiers'] == 32 and shop['egg'] is None and shop['recruit'] == 'deferred_roster'
     # The owner now prioritizes affordable egg recovery even before a later chart purchase.
     mem = {'chapter': 3, 'egg_uses': {'どうし': 0}, 'soldiers_seen': 60, 'soldiers_seen_key': '1-7'}
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 475})
@@ -2807,7 +2807,7 @@ def test_soldiers_may_spend_the_balance_down_to_zero():
     # choosing the weakest general, not by keeping 30G back from the army.
     mem = {'chapter': 1}
     shop = policy._plan(mem, {'year': 2, 'month': 4, 'gold': 40})
-    assert shop['soldiers'] == 40
+    assert shop['soldiers'] == 32
     shop = policy._plan({'chapter': 1}, {'year': 2, 'month': 4, 'gold': 0})
     assert shop['soldiers'] == 0
 
@@ -2980,11 +2980,15 @@ def test_month_background_does_not_end_active_recruit_dialogue(monkeypatch):
 
 
 def test_recruit_overlay_recovery_keeps_army_and_budget_guards():
-    for gold,soldiers in ((49,99),(158,49)):
-        sc=recruit_overlay_screen();sc.header['gold']=gold
-        mem=recruit_overlay_memory();mem['shop']['soldiers']=soldiers
-        assert policy.month_step(sc,mem)==[policy.pad('b')]
-        assert not _flow(mem).get('month_sub')
+    sc=recruit_overlay_screen();sc.header['gold']=49
+    mem=recruit_overlay_memory();mem['shop']['soldiers']=99
+    assert policy.month_step(sc,mem)==[policy.pad('b')]
+    assert not _flow(mem).get('month_sub')
+
+    sc=recruit_overlay_screen();sc.header['gold']=158
+    mem=recruit_overlay_memory();mem['shop']['soldiers']=49
+    assert policy.month_step(sc,mem)==[policy.pad('a')]
+    assert _flow(mem).get('month_sub', {}).get('kind') == 'recruit'
 
 
 def test_unknown_month_dialogue_is_not_a_recruit_recovery():
@@ -3282,7 +3286,7 @@ def test_a_depleted_hero_egg_reserves_before_soldiers():
     reserve, _ = policy._extras_reserve(mem, {'year': 1, 'month': 8, 'gold': 100})
     assert reserve == 50
     shop = policy._plan(dict(mem), {'year': 1, 'month': 8, 'gold': 100})
-    assert shop['reserve'] == 50 and shop['egg'] == 'pending' and shop['soldiers'] == 50
+    assert shop['reserve'] == 50 and shop['egg'] == 'pending' and shop['soldiers'] == 32
     # Another general's egg without the hero and without the count: unchanged.
     other = {'chapter': 1, 'egg_uses': {'ココット': 1}}
     assert policy._extras_reserve(other, {'year': 1, 'month': 8, 'gold': 100})[0] == 50
@@ -4126,12 +4130,17 @@ def test_recruit_intro_with_upper_background_hand_resumes_only_guarded_flow():
     assert policy.month_step(sc, mem) == [policy.pad('a')]
     assert _flow(mem)['month_sub']['kind'] == 'recruit'
     assert not policy.month_menu_ready(sc)
-    for gold, soldiers in ((49, 99), (158, 49)):
-        sc.header['gold'] = gold
-        guarded = recruit_overlay_memory()
-        guarded['shop']['soldiers'] = soldiers
-        assert policy.month_step(sc, guarded) == [policy.pad('b')]
-        assert not _flow(guarded).get('month_sub')
+    sc.header['gold'] = 49
+    guarded = recruit_overlay_memory()
+    guarded['shop']['soldiers'] = 99
+    assert policy.month_step(sc, guarded) == [policy.pad('b')]
+    assert not _flow(guarded).get('month_sub')
+
+    sc.header['gold'] = 158
+    guarded = recruit_overlay_memory()
+    guarded['shop']['soldiers'] = 49
+    assert policy.month_step(sc, guarded) == [policy.pad('a')]
+    assert _flow(guarded).get('month_sub', {}).get('kind') == 'recruit'
 
 
 @pytest.mark.parametrize('hand', [None, (115, 41, 132, 54)])
@@ -4194,7 +4203,7 @@ def _fewer_generals_than_castles_memory():
     return mem
 
 
-@pytest.mark.parametrize('gold,soldiers,reserved', [(154, 50, 50), (101, 50, 50), (79, 29, 50), (46, 0, 46)])
+@pytest.mark.parametrize('gold,soldiers,reserved', [(154, 32, 50), (101, 32, 50), (79, 29, 50), (46, 0, 46)])
 def test_short_generals_reserve_fee_before_soldiers(gold, soldiers, reserved):
     mem = _short_recruit_memory()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': gold})
@@ -4210,14 +4219,14 @@ def test_short_generals_recruit_without_the_old_99_refill_gate():
     policy._plan(mem, {'year': 1, 'month': 7, 'gold': 101})['egg'] = 'not_needed'
     actions = policy.month_step(parse(month_canvas(101, on='しょうぐんぼしゅう')), mem)
     assert actions == [policy.pad('a')]
-    assert mem['shop']['soldiers'] == 50 and not mem['shop']['soldiers_done']
+    assert mem['shop']['soldiers'] == 32 and not mem['shop']['soldiers_done']
     assert _flow(mem)['month_sub']['kind'] == 'recruit'
     # Stale background menu cannot launch soldiers while recruitment is opening.
     assert policy.month_step(parse(month_canvas(101, on='しょうぐんぼしゅう')), mem) == []
     # Payment is observed before the remaining soldier refill opens.
     actions = policy.month_step(parse(month_canvas(51, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['recruit'] == 'done' and mem['shop']['recruit_reserve'] == 0
-    assert mem['shop']['soldiers'] == 50
+    assert mem['shop']['soldiers'] == 32
     assert 'month_sub' not in _flow(mem)
 
 
@@ -4242,7 +4251,7 @@ def test_same_month_cached_shop_is_migrated_only_once():
                    'recruit': 'skipped', 'chikujou': 'check'}
     policy.month_step(parse(month_canvas(101)), mem)
     policy.month_step(parse(month_canvas(101)), mem)
-    assert mem['shop']['soldiers'] == 50
+    assert mem['shop']['soldiers'] == 32
     assert sum(r['decision'] == 'recruit_priority_plan' for r in mem['_records']) == 1
 
 
@@ -4445,7 +4454,7 @@ def test_hotloaded_broken_hero_sortie_is_cancelled_before_commit(kind):
     assert mem['_records'][0]['decision'] == 'hero_broken_egg_sortie_held'
 
 
-@pytest.mark.parametrize('gold,soldiers,recruit', [(136, 36, 50), (101, 1, 50), (79, 0, 29)])
+@pytest.mark.parametrize('gold,soldiers,recruit', [(136, 32, 50), (101, 1, 50), (79, 0, 29)])
 def test_broken_hero_keeps_house_fee_before_recruit_and_soldiers(gold, soldiers, recruit):
     mem = _broken_hero_memory()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': gold})
@@ -4486,20 +4495,20 @@ def test_cached_month_plan_protects_newly_observed_broken_hero_once():
                    'recruit_priority': True, 'recruit_budget_version': 1,
                    'recruit_reserve': 50, 'recruit': 'check', 'egg': None}
     for _ in range(2): policy._plan(mem, {'year': 1, 'month': 7, 'gold': 136})
-    assert mem['shop']['soldiers'] == 36 and mem['shop']['hero_repair_reserve'] == 50
+    assert mem['shop']['soldiers'] == 32 and mem['shop']['hero_repair_reserve'] == 50
     assert sum(r['decision'] == 'hero_repair_funds_reserved' for r in mem['_records']) == 1
 
 
 def test_post_recruit_extra_deduction_reclamps_soldiers_to_keep_house_and_wage():
     mem = _broken_hero_memory()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 136})
-    assert shop['soldiers'] == 36
+    assert shop['soldiers'] == 32
     shop['recruit'] = 'opened'
     _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 136, 'recruit_paid_gold': 86,
                         'left_menu': True, 'key': '1-7'}
     policy._finish_month_sub(parse(month_canvas(84)), mem, shop)
-    assert shop['soldiers'] == 34 and shop['recruit_reserve'] == 0
-    assert 84 - shop['soldiers'] == 50  # only the house fee is kept
+    assert shop['soldiers'] == 32 and shop['recruit_reserve'] == 0
+    assert 84 - shop['soldiers'] >= 50  # the house fee stays protected
 
 
 def test_actual_castle_upgrade_quote_cannot_consume_hero_repair_fund():
@@ -4653,15 +4662,15 @@ def test_missing_priority_recruit_menu_has_a_bound_and_keeps_the_fee():
     assert [a['buttons'] for a in actions if a.get('type') == 'pad'] == [['a']]
     assert mem['shop']['recruit'] == 'unverified'
     assert mem['shop']['recruit_reserve'] == 50
-    assert mem['shop']['soldiers'] == 50
+    assert mem['shop']['soldiers'] == 32
     assert any(r['decision'] == 'recruit_menu_unconfirmed' for r in mem['_records'])
 
 
-@pytest.mark.parametrize('after,expected', [(106, 50), (94, 50), (30, 30), (18, 18)])
+@pytest.mark.parametrize('after,expected', [(106, 32), (94, 32), (30, 30), (18, 18)])
 def test_paid_recruit_actual_balance_replans_without_a_wage_hold(after, expected):
     mem = _short_recruit_memory()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 156})
-    assert shop['soldiers'] == 50 and not shop.get('hero_repair_reserve')
+    assert shop['soldiers'] == 32 and not shop.get('hero_repair_reserve')
     shop['recruit'] = 'opened'
     _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'recruit_paid_gold': 106,
                         'left_menu': True, 'key': '1-7'}
@@ -4679,7 +4688,7 @@ def test_unverified_recruit_cannot_release_its_reserved_fee_or_rewrite_soldiers(
     _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'left_menu': True, 'key': '1-7'}
     assert policy._finish_month_sub(parse(month_canvas(94)), mem, shop)
     assert shop['recruit'] == 'unverified' and shop['recruit_reserve'] == 50
-    assert shop['soldiers'] == 50
+    assert shop['soldiers'] == 32
 
 
 def test_paid_recruit_never_refills_again_after_soldiers_already_finished():
@@ -4689,7 +4698,7 @@ def test_paid_recruit_never_refills_again_after_soldiers_already_finished():
     _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'recruit_paid_gold': 106,
                         'left_menu': True, 'key': '1-7'}
     assert policy._finish_month_sub(parse(month_canvas(94)), mem, shop)
-    assert shop['soldiers_done'] and shop['soldiers'] == 50
+    assert shop['soldiers_done'] and shop['soldiers'] == 32
 
 
 def test_chart_card_command_without_cursor_never_confirms_and_has_a_bound():

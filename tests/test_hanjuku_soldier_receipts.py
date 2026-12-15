@@ -11,7 +11,7 @@ from test_hanjuku_chart_bot import Canvas, MONTH_GRID, month_canvas
 
 
 def memory(count=20, seen_month='1-8'):
-    mem = {'chapter': 1, 'month': '1-8', 'gold': 79,
+    mem = {'chapter': 3, 'month': '1-8', 'gold': 79,
            'shop': {'key': '1-8', 'items': [], 'merchant_done': True,
                     'soldiers': 24, 'soldiers_done': False, 'gold_start': 79,
                     'egg': None, 'recruit': None, 'chikujou': 'skipped'}}

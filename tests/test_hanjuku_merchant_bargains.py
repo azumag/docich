@@ -16,6 +16,7 @@ def ready(monkeypatch):
     # These unit cases are after all charted purchases. The future-chart
     # guard and the actual monthly _plan integration are tested separately.
     mem = memory(complete=True)
+    mem['chapter'] = 3  # most cases pin the chapter-3+ full priority-card contract
     mem['egg_uses'] = {}
     mem['egg_zero_owners'] = []
     mem['shop'].update(items=[], want=None, soldiers=50, soldiers_done=False,
@@ -709,3 +710,43 @@ def test_cheap_vendor_state_is_not_latched_when_stock_is_unreadable(ready):
     assert 'cheap_vendor' not in shop
     assert 'cheap_vendor_tier' not in shop
     assert 'cheap_vendor_bought_start' not in shop
+
+
+@pytest.mark.parametrize('chapter', [1, 2])
+def test_early_chapters_limit_surplus_cards_to_ultra_cost_effective_kinds(ready, chapter):
+    ready['chapter'] = chapter
+    rows = (('ファバード', 40), ('エンジェリン', 32), ('ゼンマイン', 32),
+            ('イッテツーン', 1), ('ブラッキー', 3))
+    b.plan_bargains(ready, ready['shop'], listing(gold=200, rows=rows).header,
+                    listed=dict(rows))
+    planned = dict(ready['shop']['items'])
+    assert planned and set(planned) <= set(b.EARLY_CHAPTER_BARGAIN_CARDS)
+    assert 'イッテツーン' in planned and 'ブラッキー' in planned
+    for name in ('ファバード', 'エンジェリン', 'ゼンマイン'):
+        assert name not in planned
+
+
+def test_early_chapter_surplus_filter_keeps_chart_required_cards_and_recruit_reserve(ready):
+    ready['chapter'] = 2
+    shop = ready['shop']
+    shop.update(items=[['クースカン', 2]], recruit_priority=True, recruit='pending',
+                recruit_reserve=50)
+    before_items = list(shop['items'])
+    b.plan_bargains(ready, shop, listing(gold=300).header)
+    assert shop['items'][:len(before_items)] == before_items
+    assert ['クースカン', 2] in shop['items']
+    assert shop['recruit_priority'] is True
+    assert shop['recruit'] == 'pending' and shop['recruit_reserve'] == 50
+    extras = dict(shop['items'][len(before_items):])
+    assert set(extras) <= set(b.EARLY_CHAPTER_BARGAIN_CARDS)
+
+
+def test_chapter_three_surplus_order_remains_the_full_priority_list(ready):
+    assert ready['chapter'] == 3
+    assert b._surplus_bargain_order(ready) == b.BARGAIN_ORDER
+    assert len(b.BARGAIN_ORDER) == 16
+    rows = (('ファバード', 40), ('ミックミー', 40), ('イッテツーン', 1))
+    b.plan_bargains(ready, ready['shop'], listing(gold=200, rows=rows).header,
+                    listed=dict(rows))
+    planned = dict(ready['shop']['items'])
+    assert 'ファバード' in planned and 'ミックミー' in planned

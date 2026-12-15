@@ -17,9 +17,10 @@ from ..os_layer.roster import fixed_wage, run_identity
 from ..strategy.bargains import (HOLD_CAP, held, hold_room, merchant_card_spendable,
                                  note_card_bought, plan_bargains, unknown_stock_ask)
 from ..strategy.boss_cards import UNSEEN, note_card_purchase
-from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_ENOUGH, SOLDIER_RECEIPT_PENDING_LIMIT, _army_count_increment, _egg_before_soldiers, _limit_soldier_refill,
+from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_RECEIPT_PENDING_LIMIT, _army_count_increment, _egg_before_soldiers, _limit_soldier_refill,
                                 _merchant_spendable, _month_key, _refresh_egg_priority, _reserve_general_repair,
-                                _soldier_count_current, _soldier_count_scope, _soldiers_enough, refill_outcome)
+                                _soldier_count_current, _soldier_count_scope, _soldiers_enough, refill_outcome,
+                                soldier_enough)
 
 
 def _merchant_quote_decline(screen, mem, shop, want, reason):
@@ -663,7 +664,7 @@ def quantity_step(screen: Screen, mem, soldiers=False):
             if not shop.get('soldiers_done'):
                 _record(mem, 'soldier_refill_skip', month=shop.get('key'),
                         observed_metric={'soldiers': mem.get('soldiers_seen'),
-                                         'planned': shop.get('soldiers'), 'enough': SOLDIER_ENOUGH},
+                                         'planned': shop.get('soldiers'), 'enough': soldier_enough(mem)},
                         reason='当月の兵士数が十分なため兵士補充を行わず資金を残す')
             shop['soldiers'] = 0
             shop['soldiers_done'] = True

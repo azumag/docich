@@ -226,9 +226,9 @@ def test_refill_open_attempt_limit_is_not_a_purchase():
 
 def test_unconfirmed_editor_payment_ends_unverified_not_paid():
     identity = dict(IDENTITY)
-    mem = {'chapter': 1, 'month': '1-8', 'gold': 79, '_run_identity': identity,
-           'soldiers_seen': 20, 'soldiers_seen_key': '1-8', 'soldiers_seen_scope': [identity, 1, '1-8'],
-           'army_count_check': {'scope': [identity, 1, '1-8'], 'stage': 'measured', 'result': 'measured'},
+    mem = {'chapter': 3, 'month': '1-8', 'gold': 79, '_run_identity': identity,
+           'soldiers_seen': 20, 'soldiers_seen_key': '1-8', 'soldiers_seen_scope': [identity, 3, '1-8'],
+           'army_count_check': {'scope': [identity, 3, '1-8'], 'stage': 'measured', 'result': 'measured'},
            'shop': {'key': '1-8', 'items': [], 'merchant_done': True, 'soldiers': 24,
                     'soldiers_done': False, 'gold_start': 79, 'egg': None, 'recruit': None,
                     'chikujou': 'skipped'}}
