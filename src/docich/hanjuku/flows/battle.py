@@ -23,7 +23,7 @@ from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
-from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
+from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW,
                                OPENING_RESOURCE_MENU_LIMIT,
                                CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
@@ -59,7 +59,8 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
 from ..judgment.retreat import retreat_allowed_general
 from ..os_layer.commands import _human_menu_open, pad
 from ..os_layer.navigation import forget_target_placement
-from ..os_layer.readers import STATUS_NAMES
+from ..os_layer.readers import STATUS_NAMES, _duel_named_opponent
+from ..identity import run_identity
 from ..os_layer.world import NAME, CAPTURE_READ_DELAY, garrison_lost
 from ..strategy.campaign import _castle_label, observe_chapter_castle, observe_chapter_general
 from ..strategy.kit import _is_boss_order
@@ -2357,8 +2358,34 @@ def _power_mash(mem, cur, *, taps=POWER_TAPS, frames=3, wait_ms=50):
 
 def note_duel_event(screen, mem):
     flat = ''.join((screen.text or '').split())
-    if flat and any(tok in flat for tok in DUEL_EVENT_TOKENS):
-        mem['duel_event'] = {'tick': int(mem.get('tick') or 0), 'text': flat[-40:]}
+    if not (flat and any(tok in flat for tok in DUEL_EVENT_TOKENS)):
+        return
+    raw_tick = mem.get('tick')
+    tick = raw_tick if type(raw_tick) is int and raw_tick >= 0 else 0
+    betrayal = 'うらぎ' in flat
+    identity = run_identity(mem.get('_run_identity'))
+    chapter = mem.get('chapter')
+    opponent = None if betrayal else _duel_named_opponent(screen)
+    opponent_tick = tick if opponent is not None else None
+    if opponent is None and not betrayal:
+        prev = mem.get('duel_event')
+        if (isinstance(prev, dict) and not prev.get('betrayal')
+                and isinstance(prev.get('opponent'), str)
+                and prev.get('chapter') == chapter
+                and prev.get('identity') == identity):
+            prev_tick = prev.get('opponent_tick', prev.get('tick'))
+            if type(prev_tick) is int and 0 <= tick - prev_tick <= DUEL_EVENT_WINDOW:
+                opponent = prev['opponent']
+                opponent_tick = prev_tick
+    event = {'tick': tick, 'text': flat[-40:]}
+    if betrayal:
+        event['betrayal'] = True
+    if opponent is not None:
+        event['opponent'] = opponent
+        event['opponent_tick'] = opponent_tick
+        event['chapter'] = chapter
+        event['identity'] = identity
+    mem['duel_event'] = event
 
 
 def _card_flow_has_selection(cur, card_flow):
