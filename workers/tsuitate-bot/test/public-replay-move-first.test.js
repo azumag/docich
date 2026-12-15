@@ -6,8 +6,9 @@ const profile = { ...LINEAR_PROFILE, exploration: 0 };
 
 /**
  * Own-view only: a gote king on 6a, a pawn on 3c and a gold in hand while in
- * check. 3c3d travels the king's diagonal and can block; G*5a can only block.
- * v14 chose the gold drop first; v15 prefers the non-king move.
+ * check. The distant pawn response has no adjacent single-checker coverage, so
+ * v30 first uses the final attempt on a king response. Once the king responses
+ * are unavailable, the non-king move still precedes the drop.
  */
 const state = {
   ruleset: "tsuitate-9x9",
@@ -22,30 +23,26 @@ const state = {
   knownEnemies: [],
 };
 
-test("v19 prefers a non-king move over a drop in the check response pool", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v29");
+test("v30 uses king responses before a coverageless final move, but not before drops", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v30");
   const choice = chooseMove(state, { profile, seed: "fixture:42" });
-  assert.equal(choice.usi, "3c3d");
-  assert.equal(choice.features.kingMove, 0);
-  // Hypothesis coverage can prefer a king escape over a blind drop once the
-  // non-king move has been rejected. The drop is still deferred, not forbidden:
-  // it returns when the visible king escapes are excluded as well.
-  const retry = chooseMove(state, {
+  assert.equal(choice.usi, "6a5b");
+  assert.equal(choice.features.kingMove, 1);
+  const kingEscapes = ["6a5b", "6a5a", "6a6b", "6a7b", "6a7a"];
+  const blocked = chooseMove(state, {
     profile,
     seed: "fixture:42",
-    forbiddenMoves: [choice.usi],
-    foulMoves: [choice.usi],
+    forbiddenMoves: kingEscapes,
+    foulMoves: kingEscapes,
   });
-  assert.equal(retry.usi, "6a5b");
-  assert.equal(retry.features.kingMove, 1);
-  const kingEscapes = ["6a7a", "6a5a", "6a7b", "6a6b", "6a5b"];
-  const excluded = [choice.usi, ...kingEscapes];
+  assert.equal(blocked.usi, "3c3d");
+  assert.equal(blocked.features.kingMove, 0);
   const fallback = chooseMove(state, {
     profile,
     seed: "fixture:42",
-    forbiddenMoves: excluded,
-    foulMoves: excluded,
+    forbiddenMoves: [...kingEscapes, "3c3d"],
+    foulMoves: [...kingEscapes, "3c3d"],
   });
   assert.equal(fallback.usi, "G*5a");
-  assert.equal(fallback.features.kingMove, 0);
+  assert.equal(fallback.features.drop, 1);
 });
