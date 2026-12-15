@@ -53,8 +53,10 @@ def test_boss_only_phase_needs_every_normal_castle_and_a_remaining_boss():
     assert orders.boss_only_phase(mem) is False
 
 
-def test_boss_only_phase_is_false_once_the_boss_is_held():
-    assert orders.boss_only_phase(boss_phase_mem(captured=[*NON_BOSS, BOSS])) is False
+def test_boss_only_phase_is_false_only_once_the_boss_is_defeated():
+    # docich#7026: boss sites are assault targets, not ownable castles.  A
+    # stale/false captured row must not make the remaining boss disappear.
+    assert orders.boss_only_phase(boss_phase_mem(captured=[*NON_BOSS, BOSS])) is True
     assert orders.boss_only_phase(boss_phase_mem(boss_defeated=CH)) is False
 
 

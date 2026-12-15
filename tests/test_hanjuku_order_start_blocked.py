@@ -29,11 +29,12 @@ def held_order(step, **overrides):
 
 
 def held_mem(garrison=None, **overrides):
-    """Every castle held so no base chart order re-enters the sequence,
-    while the adopted plan still holds pending orders — a normal-phase
-    dispatch stall (not the boss-only endgame)."""
+    """Every ordinary castle held and the boss already beaten, so no base
+    chart order re-enters the sequence, while the adopted plan still holds
+    pending orders — a normal-phase dispatch stall (not the boss-only endgame).
+    Boss sites are assault targets, not capturable ordinary castles (#7026)."""
     mem = {'chapter': CH, 'tick': 10_000, 'orders': {}, '_records': [],
-           'captured': list(CASTLES), 'lost': [],
+           'captured': list(NON_BOSS), 'lost': [], 'boss_defeated': CH,
            'chart_plan': {'request_id': 'p', 'orders': [
                # 'retake' at an owned target stops at target_already_owned.
                held_order('A:p:M1', purpose='retake', target=HOME),
@@ -122,7 +123,7 @@ class OrderStartBlockedTest(unittest.TestCase):
     def test_boss_phase_coverage_is_not_double_counted(self):
         # In the boss-only phase the boss recorder owns boss-castle steps;
         # the generic record keeps only the other pending orders.
-        mem = held_mem(captured=list(NON_BOSS))
+        mem = held_mem(captured=list(NON_BOSS), boss_defeated=None)
         self.assertTrue(orders.boss_only_phase(mem))
         orders._record_order_start_blocked(
             mem, {'B:site': 'general_en_route', 'A:p:M1': 'not_ready'},

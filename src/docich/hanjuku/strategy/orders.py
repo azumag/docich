@@ -727,6 +727,8 @@ def _boss_target_unlocked(order, mem):
         # probe was held as boss_target_locked every observation).
         return True
     chapter = mem.get('chapter')
+    if type(chapter) is int and mem.get('boss_defeated') == chapter:
+        return False
     if chapter == 9:
         # The moving boss may only be attacked at a cell measured on this
         # month's Y view; the orchestrator clears the registry when the
@@ -3232,8 +3234,11 @@ def next_order(mem):
     # (g438 03:48: the plan's only order sent the dead ココット from an empty
     # ジョンリギ, so the bot idled with every castle but the boss's taken while
     # the base 1-B1 boss sortie was never looked at).
-    base = [o for o in chart.orders(mem.get('chapter') or 0)
-            if o['step'] not in steps and o['target'] not in owned] if _plan_region(mem).get('chart_plan') else []
+    chapter = mem.get('chapter') or 0
+    boss_done = type(chapter) is int and mem.get('boss_defeated') == chapter
+    base = [o for o in chart.orders(chapter)
+            if o['step'] not in steps and o['target'] not in owned
+            and not (boss_done and chart.is_boss_castle(o.get('target')))] if _plan_region(mem).get('chart_plan') else []
     chart_steps = {o['step'] for o in chart.orders(mem.get('chapter') or 0)}
     order_sequence = (*current, *retries, *base)
     # A resumed picker that closed without a verified target leaves an owed

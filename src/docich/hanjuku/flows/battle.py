@@ -3074,23 +3074,27 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                       and type(ally_hp) is int and type(enemy_hp) is int
                       and cur.get('side') == 'defense' and outcome == 'loss' else None)
     defense_retained = observed_owner == 'own'
+    boss_site = (type(mem.get('chapter') or 0) is int
+                 and castle in (set(chart.boss_sites(mem.get('chapter') or 0) or ())
+                                | {chart.boss_castle(mem.get('chapter') or 0)}))
     if (outcome == 'win' and castle and cur.get('side') == 'attack' and not seasonal_boss
             and not attack_continues):
         _clear_attack_successor_capture_watch(mem, cur, castle)
-        (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(castle, castle), None)
-        captured = mem.setdefault('captured', [])
-        if castle not in captured:
-            captured.append(castle)
-        mem['lost'] = [c for c in mem.get('lost') or [] if c != castle]
-        # The winner occupies the castle it took.
-        _world(mem).setdefault('garrison', {})[castle] = []
-        _garrison_move(mem, cur.get('ally'), target=castle)
-        # Our own general stands there now: the remembered defender is stale.
-        _drop_defender_record(mem, [castle])
-        # Read the taken castle's own list: residents that retreated come
-        # back, and the capture is the receipt for who is really there.
-        mem.setdefault('roster_read_due', {})[castle] = (
-            int(mem.get('tick') or 0) + CAPTURE_READ_DELAY)
+        if not boss_site:
+            (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(castle, castle), None)
+            captured = mem.setdefault('captured', [])
+            if castle not in captured:
+                captured.append(castle)
+            mem['lost'] = [c for c in mem.get('lost') or [] if c != castle]
+            # The winner occupies the castle it took.
+            _world(mem).setdefault('garrison', {})[castle] = []
+            _garrison_move(mem, cur.get('ally'), target=castle)
+            # Our own general stands there now: the remembered defender is stale.
+            _drop_defender_record(mem, [castle])
+            # Read the taken castle's own list: residents that retreated come
+            # back, and the capture is the receipt for who is really there.
+            mem.setdefault('roster_read_due', {})[castle] = (
+                int(mem.get('tick') or 0) + CAPTURE_READ_DELAY)
     if (outcome == 'win' and castle and cur.get('side') == 'defense' and not seasonal_boss
             # g1075 2026-10-29 23:58: a recruit had cleared アルマムーン's list
             # and the joiner's win made it [ビシソワーズ]; the hero's castle
@@ -3297,7 +3301,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         # enemy general debut) may advance and reset route state; the defeat
         # is the context a further-jump general needs (observe_chapter_general).
         mem['boss_defeated'] = mem.get('chapter')
-    elif outcome == 'win' and castle and cur.get('side') == 'attack' and not seasonal_boss:
+    elif (outcome == 'win' and castle and cur.get('side') == 'attack' and not seasonal_boss
+          and not boss_site):
         resulting = f'captured:{castle}'
     elif (outcome == 'loss' and castle and cur.get('side') == 'defense' and not seasonal_boss
           and not (defense_continues or defense_retained)):

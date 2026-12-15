@@ -32,15 +32,13 @@ def _record(mem, decision, **kwargs):
 
 
 def _chapter_boss_finished(mem, chapter):
-    """True when this chapter's boss is the battle in memory or already beaten."""
+    """True only on direct boss evidence; a boss-castle capture row is not ownership."""
     from ... import hanjuku_chart as chart
     boss = chart.BOSSES.get(chapter)
     battle = mem.get('battle')
     if isinstance(battle, dict) and boss and battle.get('enemy') == boss:
         return True
-    if mem.get('boss_defeated') == chapter:
-        return True
-    return chart.boss_castle(chapter) in (mem.get('captured') or ())
+    return mem.get('boss_defeated') == chapter
 
 
 def _sortie_key(name, scan_index):

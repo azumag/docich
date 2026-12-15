@@ -281,16 +281,16 @@ def test_no_relay_outside_its_case(case):
     assert relay_of(candidates(mem)) == []
 
 
-def test_a_measured_unlisted_boss_source_is_not_replanned():
-    # docich#7021: ボス発の読み取り専用probeは城一覧にボス行が無いため失敗し、
-    # PLAN_STALE_TICKS ごとに同じ出撃元へ戻っていた。一覧不在の実測がある章内は
-    # ボスを出撃元に使わず、通常城からの奪還・移送へ進む。
+def test_a_false_or_unlisted_boss_source_is_not_replanned():
+    # docich#7021/#7026: ボス発の読み取り専用probeは城一覧にボス行が無いため失敗し、
+    # PLAN_STALE_TICKS ごとに同じ出撃元へ戻っていた。ボス城は所有城ではないので、
+    # 誤った captured 行だけでも出撃元にせず、一覧不在の実測があっても通常城からの
+    # 奪還・移送へ進む。
     captured = ['ワフェルダ', 'ブラックランド', 'アファニア', 'ヘリオポリス',
                 'ユーフォニア', 'アトランテ', 'ディランダ', 'ラグナグ', 'ボス']
     lost = ['ファンゴル', 'バラタリア']
     baseline = state({HOME: ['k1', 'k2']}, captured=captured, lost=lost)
-    assert any(o.get('source') == 'ボス' and o.get('source_probe') is True
-               for o in candidates(baseline)), candidates(baseline)
+    assert not any(o.get('source') == 'ボス' for o in candidates(baseline)), candidates(baseline)
 
     mem = state({HOME: ['k1', 'k2']}, captured=captured, lost=lost,
                 castle_unlisted_sources={'ボス': 900})

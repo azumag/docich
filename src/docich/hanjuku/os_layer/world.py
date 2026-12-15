@@ -423,6 +423,60 @@ def garrison_lost(mem, castle):
     return members
 
 
+def repair_false_boss_capture(mem):
+    """Remove ownership artifacts a boss castle cannot legitimately have.
+
+    Boss castles/sites are special assault targets, not ownable towns: roof
+    ownership already ignores them, but older battle-end bookkeeping added the
+    castle to ``captured`` after a defender defeat.  That one row then made the
+    boss castle look like a usable roster/source and hid it from boss-target
+    planning.  Drop the ownership row and the derived roster/read markers;
+    residents falsely placed there become location-unknown rather than being
+    erased.
+    """
+    chapter = mem.get('chapter') or 0
+    if type(chapter) is not int or chapter <= 0:
+        return []
+    sites = set(chart.boss_sites(chapter) or ()) | {chart.boss_castle(chapter)}
+    if not sites:
+        return []
+    captured = mem.get('captured')
+    captured_hits = [c for c in captured if c in sites] if isinstance(captured, list) else []
+    lost = mem.get('lost')
+    lost_hits = [c for c in lost if c in sites] if isinstance(lost, list) else []
+    world = _world(mem)
+    dropped = {}
+    derived = set()
+    for castle in sorted(sites):
+        garrison = world.get('garrison') or {}
+        partial = world.get('garrison_partial') or {}
+        if castle in garrison or castle in partial:
+            members = garrison_lost(mem, castle)
+            dropped[castle] = members[:8]
+            derived.add('garrison')
+        for key in ('roster_read_due', 'castle_income', 'castle_ownership', 'castle_defenders'):
+            for mapping in (mem.get(key), world.get(key)):
+                if not isinstance(mapping, dict):
+                    continue
+                names = {castle, STATUS_NAMES.get(castle, castle)}
+                if any(name in mapping for name in names):
+                    for name in names:
+                        mapping.pop(name, None)
+                    derived.add(key)
+    if not (captured_hits or lost_hits or dropped or derived):
+        return []
+    if isinstance(captured, list):
+        mem['captured'] = [c for c in captured if c not in sites]
+    if isinstance(lost, list):
+        mem['lost'] = [c for c in lost if c not in sites]
+    _record(mem, 'false_boss_capture_removed',
+            observed_metric={'captured': captured_hits, 'lost': lost_hits,
+                             'dropped_garrison': dropped,
+                             'derived': sorted(derived)},
+            reason='ボス城は所有城ではないため、誤って保存された占領・在城・名簿確認状態を除去する')
+    return sorted(set(captured_hits) | set(lost_hits) | set(dropped))
+
+
 def expire_unknown_locations(mem, now=None, ttl=None):
     """Let a stale location mark go so the army is not permanently crippled."""
     world = _world(mem)
@@ -929,9 +983,12 @@ def sortie_leg(mem, step=None, general=None):
 
 
 def _owned(mem):
-    """Captured castles plus the home castle, unless the Y map showed it taken (g407 03:53)."""
-    home = set() if mem.get('home_lost') else {chart.home_castle(mem.get('chapter') or 0)}
-    return set(mem.get('captured') or []) | home
+    """Captured ordinary castles plus home; boss sites are assault targets, never owned."""
+    chapter = mem.get('chapter') or 0
+    home = set() if mem.get('home_lost') else {chart.home_castle(chapter)}
+    bosses = (set(chart.boss_sites(chapter) or ()) | {chart.boss_castle(chapter)}
+              if type(chapter) is int and chapter > 0 else set())
+    return (set(mem.get('captured') or []) | home) - bosses
 
 
 def _hero_castle(mem):

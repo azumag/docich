@@ -355,6 +355,8 @@ def normalize_castle_names(mem):
                 if c != row['castle']:
                     row['castle'] = c
                     changed = True
+    from ..os_layer.world import repair_false_boss_capture
+    repair_false_boss_capture(mem)
     if changed:
         _record(mem, 'castle_names_normalized',
                 reason='城名の半角/全角の揺れで分裂した状態を章の正準名へ統合した')
