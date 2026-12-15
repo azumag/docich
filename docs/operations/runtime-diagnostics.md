@@ -1713,8 +1713,11 @@ path・ファイル名・内容・権限情報は出力しません。
 `sys_tmp_top_level` には、従来の top-level `git_worktree` / `by_extension` / `other` に加えて、
 recursive な `fixed_shapes` と allocated bytes 降順の `fixed_shape_order` が含まれます。
 fixed shape は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`reproducible_env`、
-`pytest_run`、`git_worktree`、`worktree_rescue`、`other_dir`、`other_file`、`symlink` の
-closed vocabulary だけです。実際の path・ファイル名は出力しません。
+`pytest_run`、`git_worktree`、`worktree_rescue`、`agent_ops_file`、`agent_log_file`、
+`runtime_probe_file`、`other_dir`、`other_file`、`symlink` の closed vocabulary だけです。
+実際の path・ファイル名は出力しません。`agent_ops_file` は issue/PR/scan 系の固定 prefix、
+`agent_log_file` は remote/vmops の固定 log prefix、`runtime_probe_file` は docich probe の
+固定 file名だけを意味し、分類は観測専用で削除 allowlist ではありません。
 
 この分解は `sys_tmp` 本体と同じ 1 回の bounded scan で集計し、top-level entry を先に shape へ
 帰属させてから descendants を数えます。`scan_complete=false` のときの count/bytes は
