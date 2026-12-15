@@ -257,6 +257,43 @@ def _faction_metrics_text(metrics) -> str | None:
     return "勢力: " + " / ".join(parts)
 
 
+_FOCUS_LIFE_STAGE_LABELS = {
+    "infant": "幼",
+    "juvenile": "若",
+    "adult": "成",
+    "elder": "老",
+}
+
+
+def _focus_agent_lines(tracks) -> list[str]:
+    rows = []
+    for track in tracks or []:
+        if not isinstance(track, dict):
+            continue
+        agent_id = track.get("id")
+        if not isinstance(agent_id, str) or not agent_id:
+            continue
+        name = track.get("displayName") if isinstance(track.get("displayName"), str) else agent_id
+        name = _clip(name, 32)
+        observations = track.get("observations")
+        observation_text = f"{observations}観測" if type(observations) is int else "観測数不明"
+        if track.get("status") == "departed":
+            rows.append(f"{name}（{observation_text}、現在は観測外）")
+            continue
+        details = [observation_text]
+        life_stage = _FOCUS_LIFE_STAGE_LABELS.get(track.get("lifeStage"))
+        if life_stage:
+            details.append(life_stage)
+        generation = track.get("generation")
+        if type(generation) is int and not isinstance(generation, bool):
+            details.append(f"世代{generation}")
+        faction_id = track.get("factionId")
+        if isinstance(faction_id, str) and faction_id:
+            details.append(_clip(faction_id, 24))
+        rows.append(f"{name}（{'、'.join(details)}）")
+    return _list(rows, fallback="注目個体はまだ選ばれていない。")
+
+
 def observer_record_payload(draft: dict, responses, *, narration_status="deterministic") -> dict:
     """Convert the observer draft into the generic bounded corner record."""
 
@@ -351,6 +388,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         draft.get("longTermChronicle") or [],
         fallback="長期文明史年表はまだない。",
     )
+    focus_lines = _focus_agent_lines(draft.get("focusAgentTracks"))
 
     urls = []
     for response in responses:
@@ -364,6 +402,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "question": f"{draft['regionId']} のAI社会で前回から何が変わったか",
         "summary": _clip(summary_source, 300),
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
+        "individualSpotlights": focus_lines,
         "worldMap": draft["worldMap"],
         "predictionReview": prediction_reviews,
         "weeklySummary": weekly_lines,
@@ -574,6 +613,7 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             draft["weeklySummary"] = list(weekly_summary(observer_record["journal"], observed_at))
             draft["chronicle"] = [dict(entry) for entry in observer_record["chronicle"]]
             draft["longTermChronicle"] = list(chronicle_summary(observer_record["chronicle"]))
+            draft["focusAgentTracks"] = [dict(entry) for entry in observer_record["focusAgentTracks"]]
             narration_status = "deterministic-disabled"
             agents = str(config.get("narration_agents") or "").strip()
             if agents:

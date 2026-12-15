@@ -69,6 +69,10 @@ OBSERVER_FLOW_HISTORY_KEYS = (
     "unattributedDepartures",
 )
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
+OBSERVER_FOCUS_LIVING_CAP = 3
+OBSERVER_FOCUS_TRACK_CAP = 4
+OBSERVER_FOCUS_TEXT_MAX_CHARS = 80
+OBSERVER_FOCUS_OBSERVATION_CAP = 1_000_000
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -733,6 +737,16 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    if "focusAgentTracks" in previous:
+        if previous["focusAgentTracks"] is None:
+            raise ObserverRuntimeError("previous focus-agent tracks must be a bounded list")
+        focus_tracks = validate_focus_agent_tracks(previous["focusAgentTracks"])
+        living_ids_for_focus = set(ids)
+        for track in focus_tracks:
+            if track["status"] == "living" and track["id"] not in living_ids_for_focus:
+                raise ObserverRuntimeError("living focus-agent track must be in the previous living set")
+            if track["status"] == "departed" and track["id"] in living_ids_for_focus:
+                raise ObserverRuntimeError("departed focus-agent track must be absent from the previous living set")
     if "metricsHistory" in previous:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
@@ -1036,6 +1050,210 @@ def migration_metrics(snapshot: dict) -> dict:
         "familyFollowers": family_followers,
         "agentsInvolved": agents_involved,
     })
+
+
+def _focus_text(value, owner: str) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= OBSERVER_FOCUS_TEXT_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"{owner} focus-agent text is invalid")
+    return value
+
+
+def _focus_track_entry(value) -> dict:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("focus-agent tracks must be objects")
+    required = {"id", "status", "firstSeenTick", "lastSeenTick", "observations"}
+    allowed = required | {"displayName", "factionId", "lifeStage", "generation", "birthTick", "departedTick"}
+    if not required <= set(value) or not set(value) <= allowed:
+        raise ObserverRuntimeError("focus-agent track fields are invalid")
+    status = value.get("status")
+    if status not in ("living", "departed"):
+        raise ObserverRuntimeError("focus-agent track status is invalid")
+    first_seen = _lineage_tick(value.get("firstSeenTick"), "focus-agent track")
+    last_seen = _lineage_tick(value.get("lastSeenTick"), "focus-agent track")
+    if first_seen > last_seen:
+        raise ObserverRuntimeError("focus-agent track tick order is invalid")
+    observations = _as_int(value.get("observations"))
+    if observations is None or not 1 <= observations <= OBSERVER_FOCUS_OBSERVATION_CAP:
+        raise ObserverRuntimeError("focus-agent observation count is invalid")
+    entry = {
+        "id": _lineage_reference(value.get("id"), "focus-agent track"),
+        "status": status,
+        "firstSeenTick": first_seen,
+        "lastSeenTick": last_seen,
+        "observations": observations,
+    }
+    if "displayName" in value:
+        entry["displayName"] = _focus_text(value.get("displayName"), "focus-agent track")
+    if "factionId" in value:
+        entry["factionId"] = _faction_text(value.get("factionId"), "focus-agent track")
+    if "lifeStage" in value:
+        if value.get("lifeStage") not in OBSERVER_LIFE_STAGES:
+            raise ObserverRuntimeError("focus-agent life stage is invalid")
+        entry["lifeStage"] = value["lifeStage"]
+    if "generation" in value:
+        generation = _as_int(value.get("generation"))
+        if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+            raise ObserverRuntimeError("focus-agent generation is invalid")
+        entry["generation"] = generation
+    if "birthTick" in value:
+        entry["birthTick"] = _lineage_tick(value.get("birthTick"), "focus-agent track")
+    if status == "departed":
+        departed_tick = _lineage_tick(value.get("departedTick"), "focus-agent track")
+        if departed_tick < last_seen:
+            raise ObserverRuntimeError("focus-agent departure precedes its last living observation")
+        entry["departedTick"] = departed_tick
+    elif "departedTick" in value:
+        raise ObserverRuntimeError("living focus-agent track cannot carry a departure tick")
+    return entry
+
+
+def validate_focus_agent_tracks(value) -> tuple:
+    """Bounded ordered focus-agent tracks persisted between observations."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_FOCUS_TRACK_CAP:
+        raise ObserverRuntimeError("focus-agent tracks exceed the bounded cap")
+    entries = tuple(_focus_track_entry(entry) for entry in value)
+    ids = [entry["id"] for entry in entries]
+    if len(ids) != len(set(ids)):
+        raise ObserverRuntimeError("focus-agent track ids must be unique")
+    return entries
+
+
+def _focus_current_entries(snapshot: dict) -> dict:
+    """Small display-safe facts for living agents, keyed by canonical agent id."""
+
+    entries = {}
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        agent_id = _lineage_reference(agent.get("id"), "focus snapshot agent")
+        if agent_id in entries:
+            raise ObserverRuntimeError("focus snapshot agent ids must be unique")
+        entry = {}
+        if "name" in agent:
+            entry["displayName"] = _focus_text(agent.get("name"), "focus snapshot agent")
+        if "factionId" in agent:
+            entry["factionId"] = _faction_text(agent.get("factionId"), "focus snapshot agent")
+        if "lifeStage" in agent:
+            if agent.get("lifeStage") not in OBSERVER_LIFE_STAGES:
+                raise ObserverRuntimeError("focus snapshot life stage is invalid")
+            entry["lifeStage"] = agent["lifeStage"]
+        if "birthTick" in agent:
+            entry["birthTick"] = _lineage_tick(agent.get("birthTick"), "focus snapshot agent")
+        if "lineage" in agent:
+            lineage = agent.get("lineage")
+            if not isinstance(lineage, dict):
+                raise ObserverRuntimeError("focus snapshot lineage is invalid")
+            generation = _as_int(lineage.get("generation"))
+            if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+                raise ObserverRuntimeError("focus snapshot generation is invalid")
+            entry["generation"] = generation
+        entries[agent_id] = entry
+    return entries
+
+
+def select_focus_agent_ids(snapshot: dict, diff: dict, topics, previous_tracks) -> tuple:
+    """Choose at most three living agents for the viewer-facing focus slots.
+
+    Two slots prefer continuity with the previous display.  The remaining slot
+    can be taken by a currently topical event actor or a newborn, then by the
+    oldest observable resident as a deterministic baseline character.
+    """
+
+    entries = _focus_current_entries(snapshot)
+    selected = []
+
+    def add(agent_id: str) -> None:
+        if agent_id in entries and agent_id not in selected and len(selected) < OBSERVER_FOCUS_LIVING_CAP:
+            selected.append(agent_id)
+
+    continuity_cap = OBSERVER_FOCUS_LIVING_CAP - 1
+    for track in validate_focus_agent_tracks(previous_tracks):
+        if len(selected) >= continuity_cap:
+            break
+        add(track["id"])
+
+    events_by_id = {}
+    for event in diff.get("unseenEvents", ()):
+        if isinstance(event, dict) and isinstance(event.get("id"), str):
+            events_by_id[event["id"]] = event
+    for topic in tuple(topics or ())[:OBSERVER_TOPIC_COUNT]:
+        if not isinstance(topic, dict):
+            continue
+        event = events_by_id.get(topic.get("eventId"))
+        if event is None or "agentId" not in event:
+            continue
+        agent_id = _lineage_reference(event.get("agentId"), "focus topic event")
+        add(agent_id)
+
+    for agent_id in tuple(diff.get("birthAgentIds") or ()):
+        if isinstance(agent_id, str):
+            add(agent_id)
+
+    def fallback_key(item):
+        agent_id, entry = item
+        return (entry.get("birthTick", 1_000_000_000), agent_id)
+
+    for agent_id, _entry in sorted(entries.items(), key=fallback_key):
+        add(agent_id)
+    return tuple(selected)
+
+
+def update_focus_agent_tracks(previous_tracks, snapshot: dict, diff: dict, topics) -> tuple:
+    """Advance bounded individual tracking without inventing unseen facts.
+
+    Living tracks count distinct observation ticks.  A previously tracked agent
+    absent from the living set is shown once as ``departed``; the observer does
+    not claim death, because disappearance can also mean migration or an
+    observation-window boundary.  The departed notice is retained for exactly
+    one later observation tick and then dropped.
+    """
+
+    previous = validate_focus_agent_tracks(previous_tracks)
+    current_entries = _focus_current_entries(snapshot)
+    current_tick = _lineage_tick(snapshot.get("tick"), "focus snapshot")
+    selected = select_focus_agent_ids(snapshot, diff, topics, previous)
+    selected_set = set(selected)
+    previous_by_id = {entry["id"]: entry for entry in previous}
+    result = []
+    for agent_id in selected:
+        current = dict(current_entries[agent_id])
+        prior = previous_by_id.get(agent_id)
+        if prior is None:
+            first_seen = current_tick
+            observations = 1
+        else:
+            if current_tick < prior["lastSeenTick"]:
+                raise ObserverRuntimeError("focus-agent observation tick regressed")
+            first_seen = prior["firstSeenTick"]
+            observations = prior["observations"] if current_tick == prior["lastSeenTick"] else prior["observations"] + 1
+        current.update({
+            "id": agent_id,
+            "status": "living",
+            "firstSeenTick": first_seen,
+            "lastSeenTick": current_tick,
+            "observations": observations,
+        })
+        result.append(current)
+
+    for prior in previous:
+        agent_id = prior["id"]
+        if agent_id in selected_set:
+            continue
+        if prior["status"] == "living" and agent_id not in current_entries:
+            departed = dict(prior)
+            departed["status"] = "departed"
+            departed["departedTick"] = current_tick
+            result.append(departed)
+        elif prior["status"] == "departed" and prior["departedTick"] == current_tick:
+            result.append(dict(prior))
+    return validate_focus_agent_tracks(result[:OBSERVER_FOCUS_TRACK_CAP])
 
 
 def _faction_text(value, owner: str, *, maximum=OBSERVER_FACTION_NAME_MAX_CHARS) -> str:
@@ -1574,8 +1792,10 @@ def diff_observation(
     metrics_history = ()
     journal = ()
     chronicle = ()
+    focus_tracks = ()
     if basis:
         validate_previous(previous, current["regionId"])
+        focus_tracks = validate_focus_agent_tracks(previous.get("focusAgentTracks"))
         metrics_history = validate_metrics_history(previous.get("metricsHistory"))
         if not metrics_history:
             metrics_history = _seed_metrics_history(previous)
@@ -1646,6 +1866,7 @@ def diff_observation(
         "metricsHistory": metrics_history,
         "journal": journal,
         "chronicle": chronicle,
+        "focusAgentTracks": focus_tracks,
         "unseenEvents": unseen,
         "seenEventIds": tuple(seen_event_ids),
     }
@@ -1966,6 +2187,12 @@ def build_record(
     # the chronicle must count only topics introduced by this observation run.
     chronicle_input["topics"] = journal_entry["topics"]
     chronicle = list(update_chronicle(diff.get("chronicle"), chronicle_input))
+    focus_tracks = list(update_focus_agent_tracks(
+        diff.get("focusAgentTracks"),
+        observation["snapshot"],
+        diff,
+        topics,
+    ))
 
     return {
         "schemaVersion": RECORD_SCHEMA_VERSION,
@@ -1977,6 +2204,7 @@ def build_record(
         "metricsHistory": history,
         "journal": journal,
         "chronicle": chronicle,
+        "focusAgentTracks": focus_tracks,
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
         "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],

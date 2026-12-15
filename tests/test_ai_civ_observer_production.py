@@ -282,6 +282,11 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
         item == "勢力: A=3人/構1・建0"
         for item in record["observation"]["currentMetrics"]
     )
+    assert record["observation"]["individualSpotlights"] == [
+        "agent-1（1観測、faction-a）",
+        "agent-4（1観測、faction-a）",
+        "agent-3（1観測、faction-a）",
+    ]
     assert any(
         "人口3→3" in item and "観測1件" in item
         for item in record["observation"]["longTermChronicle"]
@@ -316,6 +321,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert stored["regionId"] == "garden-1"
     assert stored["tick"] == _snapshot()["tick"]
     assert stored["livingAgentIds"]
+    assert [track["id"] for track in stored["focusAgentTracks"]] == ["agent-1", "agent-4", "agent-3"]
     assert not pending_path(g.state_dir).exists()
 
 
@@ -458,6 +464,28 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
         },
         "metricsHistory": history,
+        "focusAgentTracks": [
+            {
+                "id": "agent-1",
+                "status": "living",
+                "firstSeenTick": 1,
+                "lastSeenTick": 2,
+                "observations": 2,
+                "displayName": "Azure 35",
+                "factionId": "azure",
+                "lifeStage": "juvenile",
+                "generation": 2,
+            },
+            {
+                "id": "agent-2",
+                "status": "departed",
+                "firstSeenTick": 1,
+                "lastSeenTick": 1,
+                "observations": 1,
+                "departedTick": 2,
+                "displayName": "Azure 9",
+            },
+        ],
         "worldMap": "地図:",
         "topics": [],
         "lines": [],
@@ -470,6 +498,10 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
         for item in payload["observation"]["currentMetrics"]
     )
+    assert payload["observation"]["individualSpotlights"] == [
+        "Azure 35（2観測、若、世代2、azure）",
+        "Azure 9（1観測、現在は観測外）",
+    ]
 
 
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
