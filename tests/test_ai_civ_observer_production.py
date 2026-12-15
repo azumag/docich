@@ -501,6 +501,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "socialMemoryEntries": 6,
             "socialReciprocalPairs": 1,
             "socialMemoryFullAgents": 0,
+            "observedStructures": 3,
+            "buildingStructures": 0,
         },
         {
             "tick": 2,
@@ -528,6 +530,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "socialMemoryEntries": 8,
             "socialReciprocalPairs": 2,
             "socialMemoryFullAgents": 1,
+            "observedStructures": 4,
+            "buildingStructures": 1,
         },
     ]
     draft = {
@@ -667,7 +671,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "食料: 携帯7・備蓄5・地表4/9",
         "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8",
         "個体状態: 携帯食0が2体・エネルギー0が1体",
-        "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4）",
+        "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
         "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅",
     ]

@@ -283,7 +283,7 @@ def _resource_amount(value) -> int | None:
     return value if type(value) is int and not isinstance(value, bool) and value >= 0 else None
 
 
-def _structure_metrics_text(structures) -> str | None:
+def _structure_metrics_text(structures, history=()) -> str | None:
     """Compact aggregate structure census; never renders positions or factions."""
 
     if not isinstance(structures, dict):
@@ -316,7 +316,18 @@ def _structure_metrics_text(structures) -> str | None:
     ]
     active_text = "・".join(active_parts) if active_parts else "稼働なし"
     building_text = "・".join(building_parts) if building_parts else "建設中なし"
-    return f"構造物: {active_text} / {building_text}（計{observed}）"
+    text = f"構造物: {active_text} / {building_text}（計{observed}）"
+    totals = _trailing_resource_series(history, "observedStructures")
+    building_series = _trailing_resource_series(history, "buildingStructures")
+    if len(totals) >= 2 and len(building_series) >= 2:
+        maximum = max(max(totals), max(building_series))
+        if maximum > 0:
+            text += (
+                f" / 推移(最大{maximum}): "
+                f"計{_count_sparkline(totals, maximum)} "
+                f"建設{_count_sparkline(building_series, maximum)}"
+            )
+    return text
 
 
 def _resource_part(triple: dict | None, kind: str, *, present: bool) -> str:
@@ -418,7 +429,7 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None) 
     vitals_trend = _vitals_trend_text(history)
     if vitals_trend is not None:
         lines.append(vitals_trend)
-    structure_text = _structure_metrics_text(structures)
+    structure_text = _structure_metrics_text(structures, history)
     if structure_text is not None:
         lines.append(structure_text)
     lines.extend(_resource_trend_lines(history))
