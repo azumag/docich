@@ -51,6 +51,44 @@ CHAIN_SUMMARY_KEYS = (
 BUDGET_EXHAUSTED_DETAIL_COMPONENTS = ("radio_prepass", "radio_main")
 BUDGET_EXHAUSTED_DETAIL_MAX_COUNT = 99
 BUDGET_EXHAUSTED_DETAIL_MAX_LAST_BUDGET_SEC = 240
+QUEUE_ACQUIRED_LANES = ("comment", "radio", "improve", "other")
+RADIO_CORRELATION_COUNT_KEYS = (
+    "generation_started",
+    "model_attempts",
+    "model_failures",
+    "queue_acquired",
+    "queue_giveups",
+    "gate_giveups",
+    "budget_exhausted",
+    "queued",
+    "render_ready",
+    "playback_started",
+    "playback_completed",
+    "playback_retried",
+    "playback_discarded",
+)
+RADIO_CORRELATION_INCOMPLETE_KEYS = (
+    "started_not_queued",
+    "queued_not_render_ready",
+    "render_ready_not_playback_started",
+    "playback_started_not_completed",
+)
+RADIO_CORRELATION_DURATION_KEYS = (
+    "generation_to_queue_sec",
+    "generation_to_playback_start_sec",
+    "queue_to_playback_start_sec",
+    "render_to_playback_start_sec",
+    "playback_sec",
+)
+RADIO_CORRELATION_WORKER_KEYS = (
+    "pid_present",
+    "alive",
+    "zombie",
+    "stale_pid_file",
+    "paused",
+)
+RADIO_CORRELATION_MAX_GROUPS = 512
+RADIO_CORRELATION_MAX_STAGE_SEC = 86400
 IMPROVEMENT_BLOCKERS = (
     "rate_limit_backoff",
     "peak_hour_defer",
@@ -320,6 +358,148 @@ def attribute_queue_giveup_holders(data):
     return counts, sampled, malformed, wait_max, consistent, exact
 
 
+def queue_acquired_detail_metrics(data):
+    """Project successful queue waits to fixed lane/counter metrics."""
+    ai = data.get("ai") if isinstance(data, dict) else None
+    ai = ai if isinstance(ai, dict) else {}
+
+    def strict_nonnegative(mapping, name):
+        value = mapping.get(name) if isinstance(mapping, dict) else None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        return value
+
+    sampled_raw = strict_nonnegative(ai, "queue_acquired_detail_sampled")
+    malformed_raw = strict_nonnegative(ai, "queue_acquired_detail_malformed")
+    missing_raw = strict_nonnegative(ai, "queue_acquired_detail_missing")
+    wait_sum_raw = strict_nonnegative(ai, "queue_acquired_detail_wait_sum_sec")
+    wait_max_raw = strict_nonnegative(ai, "queue_acquired_detail_wait_max_sec")
+    sampled = sampled_raw or 0
+    malformed = malformed_raw or 0
+    missing = missing_raw or 0
+    wait_sum = wait_sum_raw or 0
+    wait_max = wait_max_raw or 0
+    raw_lanes = ai.get("queue_acquired_detail_lanes")
+    raw_lanes = raw_lanes if isinstance(raw_lanes, dict) else {}
+    lanes = {lane: strict_nonnegative(raw_lanes, lane) for lane in QUEUE_ACQUIRED_LANES}
+    consistent = all(value is not None for value in (sampled_raw, malformed_raw, missing_raw, wait_sum_raw, wait_max_raw))
+    consistent = consistent and all(value is not None for value in lanes.values())
+    lanes = {lane: value if value is not None else 0 for lane, value in lanes.items()}
+    if sum(lanes.values()) != sampled:
+        consistent = False
+    if wait_max > QUEUE_GIVEUP_WAIT_CAP_SEC or wait_sum > sampled * QUEUE_GIVEUP_WAIT_CAP_SEC or wait_max > wait_sum:
+        consistent = False
+    if not consistent:
+        lanes = {lane: 0 for lane in QUEUE_ACQUIRED_LANES}
+        wait_sum = 0
+        wait_max = 0
+    return sampled, malformed, missing, wait_sum, wait_max, lanes, consistent
+
+
+def radio_generation_correlation_metrics(data):
+    """Project radio generation/playback correlation without exposing IDs."""
+    ai = data.get("ai") if isinstance(data, dict) else None
+    corr = ai.get("radio_generation_correlation") if isinstance(ai, dict) else None
+    present = isinstance(corr, dict)
+    corr = corr if isinstance(corr, dict) else {}
+
+    def strict_nonnegative(mapping, name):
+        value = mapping.get(name) if isinstance(mapping, dict) else None
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            return None
+        return value
+
+    tracked = strict_nonnegative(corr, "tracked_generations")
+    invalid_ids = strict_nonnegative(corr, "invalid_generation_ids")
+    overflow = strict_nonnegative(corr, "id_overflow")
+    raw_counts = corr.get("counts") if isinstance(corr.get("counts"), dict) else {}
+    raw_incomplete = corr.get("incomplete") if isinstance(corr.get("incomplete"), dict) else {}
+    raw_durations = corr.get("durations") if isinstance(corr.get("durations"), dict) else {}
+    raw_worker = corr.get("radio_worker") if isinstance(corr.get("radio_worker"), dict) else {}
+    raw_overlap = corr.get("improvement_overlap") if isinstance(corr.get("improvement_overlap"), dict) else {}
+    worker = {key: raw_worker.get(key) for key in RADIO_CORRELATION_WORKER_KEYS}
+    counts = {key: strict_nonnegative(raw_counts, key) for key in RADIO_CORRELATION_COUNT_KEYS}
+    incomplete = {key: strict_nonnegative(raw_incomplete, key) for key in RADIO_CORRELATION_INCOMPLETE_KEYS}
+    overlap_keys = ("tracked_generations", "playback_started", "playback_completed", "queue_giveups", "gate_giveups")
+    overlap = {key: strict_nonnegative(raw_overlap, key) for key in overlap_keys}
+    durations = {}
+    consistent = present
+    for name in RADIO_CORRELATION_DURATION_KEYS:
+        row = raw_durations.get(name)
+        values = {
+            key: strict_nonnegative(row, key)
+            for key in ("count", "sum", "max")
+        }
+        durations[name] = values
+        if any(value is None for value in values.values()):
+            consistent = False
+            continue
+        if (
+            values["count"] > RADIO_CORRELATION_MAX_GROUPS
+            or values["max"] > RADIO_CORRELATION_MAX_STAGE_SEC
+            or values["sum"] > values["count"] * RADIO_CORRELATION_MAX_STAGE_SEC
+            or values["max"] > values["sum"]
+            or (values["count"] == 0 and (values["sum"] != 0 or values["max"] != 0))
+        ):
+            consistent = False
+    if tracked is None or invalid_ids is None or overflow is None or tracked > RADIO_CORRELATION_MAX_GROUPS:
+        consistent = False
+    if any(value is None or value > RADIO_CORRELATION_MAX_GROUPS for value in counts.values()):
+        consistent = False
+    if any(value is None or value > RADIO_CORRELATION_MAX_GROUPS for value in incomplete.values()):
+        consistent = False
+    if any(value is None or value > RADIO_CORRELATION_MAX_GROUPS for value in overlap.values()):
+        consistent = False
+    if any(not isinstance(value, bool) for value in worker.values()):
+        consistent = False
+    basis = raw_overlap.get("basis")
+    if basis not in ("none", "current", "last"):
+        consistent = False
+        basis = "none"
+
+    zero_counts = {key: 0 for key in RADIO_CORRELATION_COUNT_KEYS}
+    zero_incomplete = {key: 0 for key in RADIO_CORRELATION_INCOMPLETE_KEYS}
+    zero_overlap = {key: 0 for key in overlap_keys}
+    zero_worker = {key: False for key in RADIO_CORRELATION_WORKER_KEYS}
+    zero_durations = {
+        name: {"count": 0, "sum": 0, "max": 0}
+        for name in RADIO_CORRELATION_DURATION_KEYS
+    }
+    if not present:
+        consistent = True
+        worker = zero_worker
+        basis = "none"
+    if not consistent:
+        tracked = invalid_ids = overflow = 0
+        counts = zero_counts
+        incomplete = zero_incomplete
+        overlap = zero_overlap
+        worker = zero_worker
+        durations = zero_durations
+        basis = "none"
+    else:
+        counts = {key: value or 0 for key, value in counts.items()}
+        incomplete = {key: value or 0 for key, value in incomplete.items()}
+        overlap = {key: value or 0 for key, value in overlap.items()}
+        durations = {
+            name: {key: value or 0 for key, value in row.items()}
+            for name, row in durations.items()
+        }
+    return {
+        "present": int(present),
+        "consistent": int(consistent),
+        "tracked_generations": tracked or 0,
+        "invalid_generation_ids": invalid_ids or 0,
+        "id_overflow": overflow or 0,
+        "counts": counts,
+        "incomplete": incomplete,
+        "durations": durations,
+        "worker": worker,
+        "overlap": overlap,
+        "basis": basis,
+    }
+
+
 def render(data):
     severity, summary = summarize(data)
     invalid_output_counts = invalid_output_component_metrics(data)
@@ -365,6 +545,46 @@ def render(data):
             f",ai_budget_exhausted_detail_{component}_last_budget_max_sec="
             f"{row['last_budget_max_sec']}"
         )
+    (
+        acquired_sampled,
+        acquired_malformed,
+        acquired_missing,
+        acquired_wait_sum,
+        acquired_wait_max,
+        acquired_lanes,
+        acquired_consistent,
+    ) = queue_acquired_detail_metrics(data)
+    summary += f",ai_queue_acquired_detail_sampled={acquired_sampled}"
+    summary += f",ai_queue_acquired_detail_malformed={acquired_malformed}"
+    summary += f",ai_queue_acquired_detail_missing={acquired_missing}"
+    summary += f",ai_queue_acquired_detail_wait_sum_sec={acquired_wait_sum}"
+    summary += f",ai_queue_acquired_detail_wait_max_sec={acquired_wait_max}"
+    summary += f",ai_queue_acquired_detail_attribution_consistent={int(acquired_consistent)}"
+    summary += "," + ",".join(
+        f"ai_queue_acquired_lane_{lane}={acquired_lanes[lane]}"
+        for lane in QUEUE_ACQUIRED_LANES
+    )
+    radio_corr = radio_generation_correlation_metrics(data)
+    summary += f",ai_radio_corr_present={radio_corr['present']}"
+    summary += f",ai_radio_corr_consistent={radio_corr['consistent']}"
+    summary += f",ai_radio_corr_tracked_generations={radio_corr['tracked_generations']}"
+    summary += f",ai_radio_corr_invalid_generation_ids={radio_corr['invalid_generation_ids']}"
+    summary += f",ai_radio_corr_id_overflow={radio_corr['id_overflow']}"
+    for key in RADIO_CORRELATION_COUNT_KEYS:
+        summary += f",ai_radio_corr_count_{key}={radio_corr['counts'][key]}"
+    for key in RADIO_CORRELATION_INCOMPLETE_KEYS:
+        summary += f",ai_radio_corr_incomplete_{key}={radio_corr['incomplete'][key]}"
+    for key in RADIO_CORRELATION_DURATION_KEYS:
+        row = radio_corr["durations"][key]
+        summary += f",ai_radio_corr_duration_{key}_count={row['count']}"
+        summary += f",ai_radio_corr_duration_{key}_sum={row['sum']}"
+        summary += f",ai_radio_corr_duration_{key}_max={row['max']}"
+    for key in RADIO_CORRELATION_WORKER_KEYS:
+        summary += f",ai_radio_corr_radio_worker_{key}={int(radio_corr['worker'][key])}"
+    for key, value in radio_corr["overlap"].items():
+        summary += f",ai_radio_corr_improvement_overlap_{key}={value}"
+    for basis in ("none", "current", "last"):
+        summary += f",ai_radio_corr_improvement_basis_{basis}={int(radio_corr['basis'] == basis)}"
     summary += "," + ",".join(_improvement_metrics(data))
     summary += f",corner_paper_improve_stale={_paper_improve_stale(data)}"
     counts, consistent, exact = attribute_queue_giveups(data)

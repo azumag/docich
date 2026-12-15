@@ -2917,6 +2917,112 @@ class CollectorContractTests(CollectorFixture):
         self.assertEqual(fail_event["provider"], "opencode")
         self.assertEqual(data["status"], "warn")
 
+    def test_queue_acquired_detail_is_fixed_aggregate_only(self):
+        self.write_required_alive()
+        self.write_stats(
+            [
+                self.event("queue_acquired", label="QUEUE", agent="", error="wait=4;lane=radio"),
+                self.event("queue_acquired", label="QUEUE", agent="", error="wait=9;lane=improve"),
+                self.event("queue_acquired", label="QUEUE", agent="", error="wait=abc;lane=radio"),
+                self.event("queue_acquired", label="QUEUE", agent=""),
+            ]
+        )
+        proc = self.run_collector()
+        data = json.loads(proc.stdout)
+        ai = data["ai"]
+        self.assertEqual(ai["queue_acquired_detail_sampled"], 2)
+        self.assertEqual(ai["queue_acquired_detail_malformed"], 1)
+        self.assertEqual(ai["queue_acquired_detail_missing"], 1)
+        self.assertEqual(ai["queue_acquired_detail_wait_sum_sec"], 13)
+        self.assertEqual(ai["queue_acquired_detail_wait_max_sec"], 9)
+        self.assertEqual(ai["queue_acquired_detail_lanes"]["radio"], 1)
+        self.assertEqual(ai["queue_acquired_detail_lanes"]["improve"], 1)
+        self.assertNotIn("queue_acquired", [e["event"] for e in ai["recent_events"]])
+
+    def test_radio_generation_correlation_tracks_lifecycle_and_improvement_overlap(self):
+        self.write_required_alive()
+        rg = "rg12345-678-9"
+        base = self.now - 500
+        self.write_stats(
+            [
+                self.event("radio_generation_started", label="RADIO_ITEM", agent="", ts=base, radio_generation=rg),
+                self.event("queue_acquired", label="QUEUE", agent="", ts=base + 20, error="wait=20;lane=radio", radio_generation=rg),
+                self.event("attempt", label="RADIO", ts=base + 30, radio_generation=rg),
+                self.event("ok", label="RADIO", agent="opencode:m1", rc="0", ts=base + 70, radio_generation=rg),
+                self.event("radio_item_queued", label="RADIO_ITEM", agent="", ts=base + 80, radio_generation=rg),
+                self.event("radio_item_render_ready", label="RADIO_ITEM", agent="", ts=base + 200, radio_generation=rg),
+                self.event("radio_item_playback_started", label="RADIO_ITEM", agent="", ts=base + 300, radio_generation=rg),
+                self.event("radio_item_playback_completed", label="RADIO_ITEM", agent="", ts=base + 350, radio_generation=rg),
+            ]
+        )
+        state = self.soren / "tmp" / "state"
+        (state / "improve_last_run.json").write_text(
+            json.dumps({
+                "schema_version": 1,
+                "started_at": self.now - 600,
+                "ended_at": self.now - 100,
+                "duration_sec": 500,
+            }),
+            encoding="utf-8",
+        )
+        proc = self.run_collector()
+        self.assertNotIn(rg, proc.stdout)
+        data = json.loads(proc.stdout)
+        corr = data["ai"]["radio_generation_correlation"]
+        self.assertEqual(corr["tracked_generations"], 1)
+        self.assertEqual(corr["counts"]["generation_started"], 1)
+        self.assertEqual(corr["counts"]["queue_acquired"], 1)
+        self.assertEqual(corr["counts"]["model_attempts"], 1)
+        self.assertEqual(corr["counts"]["queued"], 1)
+        self.assertEqual(corr["counts"]["render_ready"], 1)
+        self.assertEqual(corr["counts"]["playback_started"], 1)
+        self.assertEqual(corr["counts"]["playback_completed"], 1)
+        self.assertEqual(corr["radio_worker"]["alive"], True)
+        self.assertEqual(corr["radio_worker"]["paused"], False)
+        self.assertEqual(corr["durations"]["generation_to_queue_sec"], {"count": 1, "sum": 80, "max": 80})
+        self.assertEqual(corr["durations"]["queue_to_playback_start_sec"], {"count": 1, "sum": 220, "max": 220})
+        self.assertEqual(corr["durations"]["render_to_playback_start_sec"], {"count": 1, "sum": 100, "max": 100})
+        self.assertEqual(corr["durations"]["playback_sec"], {"count": 1, "sum": 50, "max": 50})
+        self.assertEqual(corr["incomplete"]["started_not_queued"], 0)
+        overlap = corr["improvement_overlap"]
+        self.assertEqual(overlap["basis"], "last")
+        self.assertEqual(overlap["started_at"], self.now - 600)
+        self.assertEqual(overlap["ended_at"], self.now - 100)
+        self.assertEqual(overlap["tracked_generations"], 1)
+        self.assertEqual(overlap["playback_started"], 1)
+        self.assertEqual(overlap["playback_completed"], 1)
+
+    def test_radio_generation_correlation_separates_incomplete_stages_and_giveups(self):
+        self.write_required_alive()
+        base = self.now - 400
+        stopped = "rg111-222-333"
+        waiting = "rg444-555-666"
+        self.write_stats(
+            [
+                self.event("radio_generation_started", label="RADIO_ITEM", agent="", ts=base, radio_generation=stopped),
+                self.event("queue_giveup", label="RADIO", ts=base + 10, radio_generation=stopped),
+                self.event("radio_generation_started", label="RADIO_ITEM", agent="", ts=base + 20, radio_generation=waiting),
+                self.event("radio_item_queued", label="RADIO_ITEM", agent="", ts=base + 30, radio_generation=waiting),
+                self.event("radio_item_render_ready", label="RADIO_ITEM", agent="", ts=base + 40, radio_generation=waiting),
+                self.event("queue_giveup_detail", label="QUEUE_GIVEUP", agent="", ts=base + 50, error="wait=7;holder=radio_main", radio_generation=stopped),
+                self.event("radio_generation_started", label="RADIO_ITEM", agent="", ts=base + 60, radio_generation="bad-id"),
+            ]
+        )
+        proc = self.run_collector()
+        self.assertNotIn(stopped, proc.stdout)
+        self.assertNotIn(waiting, proc.stdout)
+        self.assertNotIn("bad-id", proc.stdout)
+        data = json.loads(proc.stdout)
+        corr = data["ai"]["radio_generation_correlation"]
+        self.assertEqual(corr["tracked_generations"], 2)
+        self.assertEqual(corr["invalid_generation_ids"], 1)
+        self.assertEqual(corr["counts"]["queue_giveups"], 1)
+        self.assertEqual(corr["counts"]["render_ready"], 1)
+        self.assertEqual(corr["incomplete"]["started_not_queued"], 1)
+        self.assertEqual(corr["incomplete"]["queued_not_render_ready"], 0)
+        self.assertEqual(corr["incomplete"]["render_ready_not_playback_started"], 1)
+        self.assertEqual(data["ai"]["queue_giveup_detail_holders"]["radio_main"], 1)
+
     def test_malformed_telemetry_is_counted_not_fatal(self):
         self.write_required_alive()
         stats = self.soren / "tmp" / "state" / "ai_stats"

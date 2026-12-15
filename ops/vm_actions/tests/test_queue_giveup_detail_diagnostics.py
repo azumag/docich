@@ -156,6 +156,120 @@ class QueueGiveupDetailDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("SECRET_EXTRA_HOLDER", summary)
         self.assertNotIn("private", summary)
 
+    def test_queue_acquired_and_radio_correlation_summary_are_fixed_metrics(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {"queue_giveups_15m": 0},
+            "ai": {
+                "recent_events": [],
+                "queue_acquired_detail_sampled": 2,
+                "queue_acquired_detail_malformed": 1,
+                "queue_acquired_detail_missing": 0,
+                "queue_acquired_detail_wait_sum_sec": 13,
+                "queue_acquired_detail_wait_max_sec": 9,
+                "queue_acquired_detail_lanes": {
+                    "comment": 0,
+                    "radio": 1,
+                    "improve": 1,
+                    "other": 0,
+                    "raw_SECRET_lane": 99,
+                },
+                "radio_generation_correlation": {
+                    "window_sec": 900,
+                    "window_scoped": True,
+                    "tracked_generations": 1,
+                    "invalid_generation_ids": 0,
+                    "id_overflow": 0,
+                    "counts": {
+                        "generation_started": 1,
+                        "model_attempts": 1,
+                        "model_failures": 0,
+                        "queue_acquired": 1,
+                        "queue_giveups": 0,
+                        "gate_giveups": 0,
+                        "budget_exhausted": 0,
+                        "queued": 1,
+                        "render_ready": 1,
+                        "playback_started": 1,
+                        "playback_completed": 1,
+                        "playback_retried": 0,
+                        "playback_discarded": 0,
+                    },
+                    "incomplete": {
+                        "started_not_queued": 0,
+                        "queued_not_render_ready": 0,
+                        "render_ready_not_playback_started": 0,
+                        "playback_started_not_completed": 0,
+                    },
+                    "durations": {
+                        "generation_to_queue_sec": {"count": 1, "sum": 80, "max": 80},
+                        "generation_to_playback_start_sec": {"count": 1, "sum": 300, "max": 300},
+                        "queue_to_playback_start_sec": {"count": 1, "sum": 220, "max": 220},
+                        "render_to_playback_start_sec": {"count": 1, "sum": 100, "max": 100},
+                        "playback_sec": {"count": 1, "sum": 50, "max": 50},
+                    },
+                    "radio_worker": {
+                        "pid_present": True,
+                        "alive": True,
+                        "zombie": False,
+                        "stale_pid_file": False,
+                        "paused": False,
+                    },
+                    "improvement_overlap": {
+                        "basis": "last",
+                        "started_at": 100,
+                        "ended_at": 200,
+                        "tracked_generations": 1,
+                        "playback_started": 1,
+                        "playback_completed": 1,
+                        "queue_giveups": 0,
+                        "gate_giveups": 0,
+                    },
+                },
+            },
+            "improvement": {},
+            "corners": {},
+            "storage_artifacts": {},
+            "bundle_storage": {},
+        }
+        _severity, summary = attribution.render(data)
+        self.assertIn("ai_queue_acquired_detail_sampled=2", summary)
+        self.assertIn("ai_queue_acquired_detail_wait_max_sec=9", summary)
+        self.assertIn("ai_queue_acquired_lane_radio=1", summary)
+        self.assertIn("ai_radio_corr_present=1", summary)
+        self.assertIn("ai_radio_corr_consistent=1", summary)
+        self.assertIn("ai_radio_corr_tracked_generations=1", summary)
+        self.assertIn("ai_radio_corr_count_playback_completed=1", summary)
+        self.assertIn("ai_radio_corr_radio_worker_alive=1", summary)
+        self.assertIn("ai_radio_corr_radio_worker_paused=0", summary)
+        self.assertIn("ai_radio_corr_duration_queue_to_playback_start_sec_max=220", summary)
+        self.assertIn("ai_radio_corr_improvement_overlap_tracked_generations=1", summary)
+        self.assertIn("ai_radio_corr_improvement_basis_last=1", summary)
+        self.assertNotIn("raw_SECRET_lane", summary)
+        self.assertNotIn("rg123", summary)
+
+    def test_malformed_radio_correlation_summary_fails_closed(self):
+        data = {
+            "ai": {
+                "radio_generation_correlation": {
+                    "tracked_generations": 999999,
+                    "invalid_generation_ids": 0,
+                    "id_overflow": 0,
+                    "counts": {"generation_started": "raw"},
+                    "incomplete": {},
+                    "durations": {},
+                    "improvement_overlap": {"basis": "raw_SECRET_basis"},
+                }
+            }
+        }
+        metrics = attribution.radio_generation_correlation_metrics(data)
+        self.assertEqual(metrics["present"], 1)
+        self.assertEqual(metrics["consistent"], 0)
+        self.assertEqual(metrics["tracked_generations"], 0)
+        self.assertEqual(metrics["basis"], "none")
+        self.assertTrue(all(value == 0 for value in metrics["counts"].values()))
+
     def test_inconsistent_holder_map_fails_closed(self):
         data = {
             "queues": {"queue_giveups_15m": 1},
