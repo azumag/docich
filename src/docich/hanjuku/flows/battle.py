@@ -31,7 +31,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT,
                                _retreat_cards_to_spend, _retreat_immediate_loss,
                                HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR,
-                               MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
+                               MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _card_actor_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
                                _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_selection_copy_entries,
@@ -1394,7 +1394,7 @@ def battle_step(screen: Screen, mem):
                     unclassified.remove(card)
                 cur['card_consumption_complete'] = True
                 _record(mem, 'battle_card_effect_confirmed',
-                        **_battle_labels(cur), card=card,
+                        **_card_actor_labels(cur), card=card,
                         observed_metric={'enemy_hp_at_open': opening, 'enemy_hp': b.enemy_hp},
                         expected_metric='敵HPの低下',
                         reason='告知が読めなかった切り札について、メニューが閉じた後の敵HP低下で使用を確定する')
@@ -2059,7 +2059,7 @@ def battle_step(screen: Screen, mem):
             drop_evidence = _egg_drop_evidence(cur, tactic['card'])
             if drop_evidence and not drop_evidence['drops']:
                 drop_evidence = None
-            _record(mem, 'battle_card', **_battle_labels(cur), card=tactic['card'], enemy=b.enemy,
+            _record(mem, 'battle_card', **_card_actor_labels(cur), card=tactic['card'], enemy=b.enemy,
                     enemy_hp=b.enemy_hp, ally_hp=b.ally_hp, reason=note,
                     expected_metric='選択後の実使用告知と敵HP減少',
                     observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,

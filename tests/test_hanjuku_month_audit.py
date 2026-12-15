@@ -1646,6 +1646,34 @@ def test_boss_entry_accepts_a_resource_use_from_the_same_step(runtime_dir):
     assert _boss_kinds(runtime_dir) == []
 
 
+def test_boss_entry_card_use_matches_the_measured_general_over_a_stale_chain_step(runtime_dir):
+    # docich#6994: a chained boss sortie can keep the launch/re-arm step on its
+    # card flow. The measured battle actor is the identity that matters when
+    # parallel boss windows overlap.
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    use = {'decision': 'battle_card_selected', 'chart_step': 'A:1:other',
+           'general': 'アテナ', 'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_card_use_from_another_general_does_not_close_the_window(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    foreign_use = {'decision': 'battle_card_selected', 'chart_step': 'A:1:boss',
+                   'general': 'リーキ', 'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), foreign_use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['resources'] == ['card']
+
+
 def test_boss_entry_confirmed_card_use_closes_the_card_window(runtime_dir):
     value = _confirmed_card_boss_state(state(5, '3-4', 10))
     use = {'decision': 'battle_card', 'at': 1030.0, 'observed_metric': {'card': 'クースカン'}}
