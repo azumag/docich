@@ -144,13 +144,28 @@ def test_dirty_marked_during_post_recall_floor_is_merged_when_roster_opens():
 def test_intact_camp_waits_for_the_scan_instead_of_pre_scan_recall():
     mem = _persistent_memory('ヘパイストス', 'ゼウス')
     mem['general_statuses']['statuses']['ヘパイストス'].update(
-        location='camp', castle=None, broken=False, hp=49, max_hp=49)
+        location='camp', castle=None, broken=False, hp=49, max_hp=49,
+        observed_tick=100)
     receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
     post.arm(mem)
     state = _flow(mem)['post_month_status']
     assert state['stage'] == 'await_map'
     assert state['tasks'] == []
     assert state['scan_after_tasks'] is False
+
+
+def test_a_stale_intact_camp_recall_precedes_the_scan():
+    mem = _persistent_memory('ヘパイストス', 'ゼウス', tick=1000)
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=False, hp=49, max_hp=49,
+        observed_tick=100)
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    assert state['stage'] == 'process'
+    assert state['tasks'] == [
+        {'kind': 'recall', 'name': 'ヘパイストス', 'pre_scan': True}]
+    assert state['scan_after_tasks'] is True
+    assert 'ヘパイストス' in state['dirty']
 
 
 def test_floor_yield_arms_only_the_current_dispatch_frame():
