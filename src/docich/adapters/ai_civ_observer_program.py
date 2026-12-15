@@ -714,6 +714,37 @@ def _population_trend_text(history) -> str | None:
     return text
 
 
+def _milli_ratio_text(value) -> str:
+    if type(value) is not int or isinstance(value, bool) or not 0 <= value <= 10000:
+        return "不明"
+    return f"{value / 1000:.2f}"
+
+
+def _trait_metrics_suffix(metrics) -> str:
+    """Compact aggregate heritable-trait census; never renders per-agent ratios."""
+
+    traits = metrics.get("traits")
+    if not isinstance(traits, dict) or traits.get("traitsPresent") is not True:
+        return ""
+    observed = traits.get("observedAgents")
+    if type(observed) is not int or isinstance(observed, bool) or observed <= 0:
+        return ""
+    population = metrics.get("populationLiving")
+    denominator = str(population) if type(population) is int and not isinstance(population, bool) else "不明"
+
+    def part(label, trait):
+        average = _milli_ratio_text(traits.get(f"{trait}AverageMilli"))
+        minimum = _milli_ratio_text(traits.get(f"{trait}MinMilli"))
+        maximum = _milli_ratio_text(traits.get(f"{trait}MaxMilli"))
+        return f"・{label}{average}({minimum}〜{maximum})"
+
+    return (
+        f" / 形質 観測{observed}/{denominator}体"
+        + part("体力", "vitality")
+        + part("携行", "carryingCapacity")
+    )
+
+
 def _faction_metrics_text(metrics) -> str | None:
     """One compact line summarizing the bounded faction power census."""
 
@@ -886,6 +917,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             f"年齢 幼{stages.get('infant', 0)}・若{stages.get('juvenile', 0)}・"
             f"成{stages.get('adult', 0)}・老{stages.get('elder', 0)} / "
             f"最大兄弟グループ{lineage.get('largestSiblingGroup', 0)}体"
+            + _trait_metrics_suffix(metrics)
         )
     trend_text = _population_trend_text(draft.get("metricsHistory"))
     if trend_text is not None:
@@ -984,6 +1016,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
             "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
             "HP census は生存個体のaggregateで、HP低下の原因を戦闘・飢餓・病気へ断定しない。"
+            "遺伝形質 census は optional field を公開した生存個体だけを分母にしたaggregateで、個体の適性や進化方向を断定しない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

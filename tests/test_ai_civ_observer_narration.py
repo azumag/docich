@@ -25,6 +25,16 @@ def draft():
                 "lifeStages": {"infant": 1, "juvenile": 2, "adult": 8, "elder": 1},
             },
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
+            "traits": {
+                "traitsPresent": True,
+                "observedAgents": 10,
+                "vitalityAverageMilli": 1000,
+                "vitalityMinMilli": 900,
+                "vitalityMaxMilli": 1100,
+                "carryingCapacityAverageMilli": 1010,
+                "carryingCapacityMinMilli": 950,
+                "carryingCapacityMaxMilli": 1050,
+            },
             "roles": {"rolesPresent": True, "observedAgents": 12, "counts": {"forager": 9, "builder": 3}},
             "agentActivity": {
                 "activityPresent": True,
@@ -132,6 +142,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "carriedFood" not in seen["prompt_text"]
     assert "lineage" in seen["prompt_text"]
     assert "migration" in seen["prompt_text"]
+    assert "traits" in seen["prompt_text"]
+    assert "never claim individual fitness, genes, or an evolutionary direction" in seen["prompt_text"]
+    assert "vitalityAverageMilli" in seen["prompt_text"]
     assert "roles" in seen["prompt_text"]
     assert "agentActivity" in seen["prompt_text"]
     assert "raw status text, goals, names, positions" in seen["prompt_text"]
@@ -220,6 +233,25 @@ def test_invalid_lineage_metrics_fail_closed_before_generation():
     broken["metrics"]["lineage"]["maxGeneration"] = "2"
     result = generate_narration(
         broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_trait_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["traits"]["vitalityAverageMilli"] = 800
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    zeroed = draft()
+    for key in ("vitalityAverageMilli", "vitalityMinMilli", "vitalityMaxMilli"):
+        zeroed["metrics"]["traits"][key] = 0
+    result = generate_narration(
+        zeroed, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_input"

@@ -691,6 +691,30 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     ]
 
 
+
+
+def test_trait_metrics_suffix_renders_only_aggregate_ratios():
+    from docich.adapters.ai_civ_observer_program import _trait_metrics_suffix
+
+    suffix = _trait_metrics_suffix({
+        "populationLiving": 3,
+        "traits": {
+            "traitsPresent": True,
+            "observedAgents": 2,
+            "vitalityAverageMilli": 1000,
+            "vitalityMinMilli": 900,
+            "vitalityMaxMilli": 1100,
+            "carryingCapacityAverageMilli": 1000,
+            "carryingCapacityMinMilli": 950,
+            "carryingCapacityMaxMilli": 1050,
+        },
+    })
+
+    assert suffix == " / 形質 観測2/3体・体力1.00(0.90〜1.10)・携行1.00(0.95〜1.05)"
+    assert "agent-" not in suffix
+    assert _trait_metrics_suffix({"populationLiving": 3, "traits": {"traitsPresent": False}}) == ""
+
+
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
     import docich.adapters.ai_civ_observer_program as program
 

@@ -63,6 +63,9 @@ OBSERVER_LINEAGE_MAX_GENERATION = 1024
 OBSERVER_LINEAGE_ID_MAX_CHARS = 160
 OBSERVER_LIFE_STAGES = ("infant", "juvenile", "adult", "elder")
 OBSERVER_REPRODUCTIVE_ROLES = ("gestational", "partner")
+OBSERVER_TRAIT_KEYS = ("vitality", "carryingCapacity")
+OBSERVER_TRAIT_MIN_MILLI = 900
+OBSERVER_TRAIT_MAX_MILLI = 1100
 OBSERVER_FACTION_CAP = 8
 OBSERVER_FACTION_NAME_MAX_CHARS = 80
 OBSERVER_FACTION_COUNT_MAX = 1_000_000
@@ -980,6 +983,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         roles = validate_role_metrics(metrics["roles"])
         if roles["observedAgents"] > len(ids):
             raise ObserverRuntimeError("previous role census exceeds its living id set")
+    if "traits" in metrics:
+        if metrics["traits"] is None:
+            raise ObserverRuntimeError("previous heritable trait metrics must be a bounded object")
+        traits = validate_trait_metrics(metrics["traits"])
+        if traits["observedAgents"] > len(ids):
+            raise ObserverRuntimeError("previous heritable trait census exceeds its living id set")
     if "agentActivity" in metrics:
         if metrics["agentActivity"] is None:
             raise ObserverRuntimeError("previous agent activity metrics must be a bounded object")
@@ -1401,7 +1410,7 @@ def lineage_metrics(snapshot: dict) -> dict:
             continue
         present_keys = {
             "birthTick", "lifeStage", "reproductiveRole", "parents",
-            "lineage", "pregnancy", "lastBirthTick",
+            "heritableTraits", "lineage", "pregnancy", "lastBirthTick",
         }
         demographics_present = demographics_present or any(key in agent for key in present_keys)
 
@@ -1468,6 +1477,12 @@ def lineage_metrics(snapshot: dict) -> dict:
                 generation = _as_int(pregnancy.get("partnerGeneration"))
                 if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
                     raise ObserverRuntimeError("snapshot pregnancy partner generation is invalid")
+            if "partnerTraits" in pregnancy:
+                partner_traits = pregnancy.get("partnerTraits")
+                if not isinstance(partner_traits, dict) or set(partner_traits) != set(OBSERVER_TRAIT_KEYS):
+                    raise ObserverRuntimeError("snapshot pregnancy partner traits are invalid")
+                for trait in OBSERVER_TRAIT_KEYS:
+                    _trait_milli(partner_traits.get(trait), "snapshot pregnancy partner")
             if "partnerParents" in pregnancy:
                 partner_parents = pregnancy.get("partnerParents")
                 if not isinstance(partner_parents, (list, tuple)) or len(partner_parents) != 2:
@@ -1486,6 +1501,99 @@ def lineage_metrics(snapshot: dict) -> dict:
         "pregnancies": pregnancies,
         "lifeStages": stages,
     }
+
+
+def _trait_milli(value, owner: str) -> int:
+    if (not isinstance(value, (int, float)) or isinstance(value, bool)
+            or not math.isfinite(value)):
+        raise ObserverRuntimeError(f"{owner} heritable trait value is invalid")
+    if not OBSERVER_TRAIT_MIN_MILLI <= value * 1000 <= OBSERVER_TRAIT_MAX_MILLI:
+        raise ObserverRuntimeError(f"{owner} heritable trait value is outside the bounded ratio")
+    milli = int(value * 1000 + 0.5)
+    if not OBSERVER_TRAIT_MIN_MILLI <= milli <= OBSERVER_TRAIT_MAX_MILLI:
+        raise ObserverRuntimeError(f"{owner} heritable trait value is outside the bounded ratio")
+    return milli
+
+
+def validate_trait_metrics(value) -> dict:
+    """Bounded aggregate census of optional heritable trait multipliers.
+
+    The census intentionally keeps only milli-ratio aggregate statistics.  It
+    carries no agent ids, names, family references, or per-agent trait values.
+    Missing optional upstream fields mean "not observable" for legacy founder
+    agents; a present malformed object fails closed.
+    """
+
+    required = {
+        "traitsPresent", "observedAgents",
+        "vitalityAverageMilli", "vitalityMinMilli", "vitalityMaxMilli",
+        "carryingCapacityAverageMilli", "carryingCapacityMinMilli", "carryingCapacityMaxMilli",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("heritable trait metrics fields are invalid")
+    present = value.get("traitsPresent")
+    observed = _as_int(value.get("observedAgents"))
+    if (type(present) is not bool or observed is None
+            or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS):
+        raise ObserverRuntimeError("heritable trait census is invalid")
+    result = {"traitsPresent": present, "observedAgents": observed}
+    for trait in OBSERVER_TRAIT_KEYS:
+        prefix = f"{trait}"
+        for suffix in ("AverageMilli", "MinMilli", "MaxMilli"):
+            key = f"{prefix}{suffix}"
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_TRAIT_MAX_MILLI:
+                raise ObserverRuntimeError("heritable trait census ratio is invalid")
+            result[key] = count
+    if observed == 0:
+        if present or any(result[key] for key in result if key.endswith("Milli")):
+            raise ObserverRuntimeError("empty heritable trait census is inconsistent")
+        return result
+    if not present:
+        raise ObserverRuntimeError("heritable trait census presence is inconsistent")
+    for trait in OBSERVER_TRAIT_KEYS:
+        average = result[f"{trait}AverageMilli"]
+        minimum = result[f"{trait}MinMilli"]
+        maximum = result[f"{trait}MaxMilli"]
+        if (not OBSERVER_TRAIT_MIN_MILLI <= minimum <= average <= maximum <= OBSERVER_TRAIT_MAX_MILLI):
+            raise ObserverRuntimeError("heritable trait census range is inconsistent")
+    return result
+
+
+def trait_metrics(snapshot: dict) -> dict:
+    """Count living agents carrying complete optional heritable trait fields."""
+
+    values = {trait: [] for trait in OBSERVER_TRAIT_KEYS}
+    observed = 0
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0 or "heritableTraits" not in agent:
+            continue
+        traits = agent.get("heritableTraits")
+        if not isinstance(traits, dict) or set(traits) != set(OBSERVER_TRAIT_KEYS):
+            raise ObserverRuntimeError("snapshot agent heritable traits are invalid")
+        observed += 1
+        for trait in OBSERVER_TRAIT_KEYS:
+            values[trait].append(_trait_milli(traits.get(trait), "snapshot agent"))
+    result = {
+        "traitsPresent": bool(observed),
+        "observedAgents": observed,
+        "vitalityAverageMilli": 0,
+        "vitalityMinMilli": 0,
+        "vitalityMaxMilli": 0,
+        "carryingCapacityAverageMilli": 0,
+        "carryingCapacityMinMilli": 0,
+        "carryingCapacityMaxMilli": 0,
+    }
+    for trait, series in values.items():
+        if not series:
+            continue
+        result[f"{trait}AverageMilli"] = (sum(series) + len(series) // 2) // len(series)
+        result[f"{trait}MinMilli"] = min(series)
+        result[f"{trait}MaxMilli"] = max(series)
+    return validate_trait_metrics(result)
 
 
 def _migration_region_reference(value, owner: str) -> str:
@@ -3359,6 +3467,7 @@ def normalize_observation(observation: dict) -> dict:
             "populationLiving": len(living),
             "regionPopulation": {region_id: len(living)},
             "lineage": lineage_metrics(snapshot),
+            "traits": trait_metrics(snapshot),
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
             "roles": role_metrics(snapshot),
