@@ -1209,6 +1209,36 @@ def _occlusion_candidates(mem, side):
     return cur.get(side), names
 
 
+def _note_occlusion_readthrough(mem, names, match):
+    """File the first accepted occluded-name read-through for one battle.
+
+    The record is observability only. A match against the open battle is
+    latched on that battle record; a match against a pending two-panel opening
+    is carried into the battle when that opening completes. Neither latch
+    affects recognition, inputs, or battle settlement.
+    """
+    if match is None:
+        return
+    pair = [names['enemy'], names['ally']]
+    source = match['match_source']
+    cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else None
+    if cur is not None and pair == [cur.get('enemy'), cur.get('ally')]:
+        if cur.get('occlusion_readthrough_logged'):
+            return
+        cur['occlusion_readthrough_logged'] = True
+    else:
+        pending = mem.get('battle_occlusion_readthrough_pending')
+        if isinstance(pending, dict) and pending.get('pair') == pair:
+            return
+        mem['battle_occlusion_readthrough_pending'] = {'pair': pair}
+    _record(mem, 'battle_occlusion_readthrough', enemy=names['enemy'], ally=names['ally'],
+            side=match['side'], fragment=match['fragment'], adopted_name=match['adopted_name'],
+            match_source=source,
+            observed_metric={'side': match['side'], 'fragment': match['fragment'],
+                             'adopted_name': match['adopted_name'], 'match_source': source},
+            reason='遮蔽された戦闘パネル名を開いている記録または待機中の読みと照合して採用')
+
+
 def _read_through_occlusion(mem, b):
     """(battle, unresolved) for a panel whose name field a sprite partly hides.
 
@@ -1224,20 +1254,27 @@ def _read_through_occlusion(mem, b):
     or rebind a record from it.
     """
     names = {'enemy': b.enemy, 'ally': b.ally}
+    readthrough = None
     for side, occluded, field in (('enemy', b.enemy_occluded, b.enemy_field),
                                   ('ally', b.ally_occluded, b.ally_field)):
         if not occluded:
             continue
         record, pending = _occlusion_candidates(mem, side)
+        adopted, match_source = None, None
         if panel_name_reads_as(field, record, side):
-            names[side] = record
-            continue
-        fits = {name for name in pending if panel_name_reads_as(field, name, side)}
-        if len(fits) != 1:
-            return b, True
-        names[side] = fits.pop()
+            adopted, match_source = record, 'record'
+        else:
+            fits = {name for name in pending if panel_name_reads_as(field, name, side)}
+            if len(fits) != 1:
+                return b, True
+            adopted, match_source = fits.pop(), 'pending'
+        names[side] = adopted
+        if readthrough is None:
+            readthrough = {'side': side, 'fragment': getattr(b, side),
+                           'adopted_name': adopted, 'match_source': match_source}
     if (names['enemy'], names['ally']) == (b.enemy, b.ally):
         return b, False
+    _note_occlusion_readthrough(mem, names, readthrough)
     return _replace(b, enemy=names['enemy'], ally=names['ally']), False
 
 
@@ -1357,6 +1394,10 @@ def battle_step(screen: Screen, mem):
                                'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
                                'card_consumption_complete': True, 'card_evidence_version': 1,
                                **context}
+        pending_readthrough = mem.pop('battle_occlusion_readthrough_pending', None)
+        if (isinstance(pending_readthrough, dict)
+                and pending_readthrough.get('pair') == [b.enemy, b.ally]):
+            cur['occlusion_readthrough_logged'] = True
         if ally_hp_unread:
             cur['ally_hp_unread'] = True
         # docich#6220: a defender-successor handoff already measured this

@@ -9028,6 +9028,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1989-spaced-name-successor",
             "hanjuku-chart-v1990-camp-recall-y-view-nearest",
             "hanjuku-chart-v1991-ch12-home-roster-union",
+            "hanjuku-chart-v1992-occlusion-read-log",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
