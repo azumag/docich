@@ -303,13 +303,26 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
                     if job['kind'] not in ('recall', 'boss_move')]
 
 
-def _pre_scan_recalls(tasks, statuses):
+def _camp_row_stale(row, mem):
+    """A measured camp row old enough that the general may already have moved."""
+    if not isinstance(row, dict) or row.get('location') != 'camp':
+        return False
+    observed = row.get('observed_tick')
+    if type(observed) is not int:
+        observed = row.get('tick')
+    now = mem.get('tick') if isinstance(mem, dict) else None
+    return (type(observed) is int and type(now) is int
+            and 0 <= now - observed >= CAMP_ROW_STALE_TICKS)
+
+
+def _pre_scan_recalls(tasks, statuses, mem):
     urgent = []
     for job in tasks:
         name = job.get('name') if isinstance(job, dict) else None
         row = statuses.get(name) if isinstance(name, str) else None
         if (job.get('kind') == 'recall' and isinstance(row, dict)
-                and row.get('location') == 'camp' and row.get('broken') is True):
+                and row.get('location') == 'camp'
+                and (row.get('broken') is True or _camp_row_stale(row, mem))):
             urgent.append({**job, 'pre_scan': True})
     return urgent
 
@@ -480,18 +493,15 @@ def arm(mem):
     # them here spent minutes per month re-reading data that was seconds old
     # (g1163 2026-11-09: the house pass ran at 09:55 and this walk at 09:58).
     freshly_read = _house_freshly_read(mem)
-    tick = mem.get('tick')
     for name, row in statuses.items():
         if name in freshly_read:
             continue
         location = row.get('location')
-        observed = row.get('tick')
         # A camp row never turns dirty on its own, yet the general may have
         # walked home at any time: g1190 2026-11-17 kept マフィン camped in the
         # cache for ~29,500 ticks while the recall flow re-requested the same
         # camp every month. Re-read a camp that was last measured long ago.
-        camp_stale = (location == 'camp' and type(observed) is int
-                      and type(tick) is int and tick - observed >= CAMP_ROW_STALE_TICKS)
+        camp_stale = _camp_row_stale(row, mem)
         if (location in ('march', 'unknown') or camp_stale
                 or location == 'castle'
                    and (not row.get('castle') or row['castle'] not in owned)):
@@ -579,7 +589,7 @@ def arm(mem):
     tasks = _tasks(statuses, list(statuses), mem.get('boss_camp_exempt'),
                    camp_stays=_camp_stays(mem), road=_road_skips_checks(mem),
                    boss_unlocked=boss_unlocked, chapter=mem.get('chapter'), mem=mem)
-    pre_scan_recalls = (_pre_scan_recalls(tasks, statuses)
+    pre_scan_recalls = (_pre_scan_recalls(tasks, statuses, mem)
                         if scan and not manifest_due else [])
     if not scan and not manifest_due and not tasks:
         # Common case: zero input and zero roster navigation this month.
@@ -2371,7 +2381,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                 _stage(state, 'await_map')
                 _log(mem, 'post_month_scan_resumed_after_recall',
                      observed_metric={'reopen': list(state.get('dirty') or ())},
-                     reason='壊れた野営将軍の先行的な帰還タスクを終えたため、最新の再確認対象を残りの月次確認へ引き継ぐ')
+                     reason='先行的な野営帰還タスクを終えたため、最新の再確認対象を残りの月次確認へ引き継ぐ')
                 return []
             _finish(mem, state)
             return []
