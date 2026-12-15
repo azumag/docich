@@ -360,21 +360,29 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
         last_at,last_obs,input_idle=now,observations_now,False
     if not reason and input_idle:
         reason='input_stalled'
-    if reason == 'game_over':
+    if reason in ('game_over', 'game_clear'):
         # Owner rule (2026-09-28): narrate a grounded recap of the run when it
-        # ends. Written BEFORE the terminal state is persisted so the adapter's
-        # narration claim in the same capture tick can deliver it. A recap
-        # failure must never block the terminal latch.
+        # ends. Owner 2026-12-15: a clear (めでたし) instead gets a long,
+        # celebratory reflection. Written BEFORE the terminal state is
+        # persisted so the adapter's narration claim in the same capture tick
+        # can deliver it. A recap failure must never block the terminal latch.
         try:
-            from .hanjuku_commentary import COMMENTARY_VERSION, summarize_recap
-            key, text = summarize_recap(runtime_dir, {**old, 'terminal_reason': reason})
+            from .hanjuku_commentary import (
+                COMMENTARY_VERSION, summarize_clear_reflection, summarize_recap)
+            if reason == 'game_clear':
+                key, text = summarize_clear_reflection(
+                    runtime_dir, {**old, 'terminal_reason': reason})
+                decision, why = 'game_clear_reflection', 'クリアの感想'
+            else:
+                key, text = summarize_recap(runtime_dir, {**old, 'terminal_reason': reason})
+                decision, why = 'game_over_recap', 'ゲームオーバーの振り返り実況'
             if text:
                 append_log(runtime_dir, 'hanjuku_commentary', {
                     'schema': 1, 'seq': _next_commentary_seq(runtime_dir), 'at': wall,
                     'key': key, 'text': text, 'commentary_version': COMMENTARY_VERSION,
-                    'status': 'candidate', 'held_reason': None, 'decision': 'game_over_recap',
+                    'status': 'candidate', 'held_reason': None, 'decision': decision,
                     'chart_step': None, 'strategy_variant': None,
-                    'reason': 'ゲームオーバーの振り返り実況', 'terminal_recap': True, **identity})
+                    'reason': why, 'terminal_recap': True, **identity})
         except Exception:
             pass
     # A single battle panel can blink away during a fight. Count an opening

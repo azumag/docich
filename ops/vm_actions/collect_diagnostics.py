@@ -9142,6 +9142,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2018-last-resort-resummon-turns",
             "hanjuku-chart-v2019-boss-castle-not-captured",
             "hanjuku-chart-v2021-okunote-defense-only",
+            "hanjuku-chart-v2022-clear-reflection",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
