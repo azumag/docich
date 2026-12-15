@@ -1,4 +1,4 @@
-"""第12話: 主人公がハブに居る間は、本城の将軍を3名残して全員ハブへ集める（v2007）。
+"""第12話: 主人公がハブに居る間は、本城の将軍を3名残して全員ハブへ集める（v2007、本城経由の中継は v2010）。
 
 オーナー 2026-12-15: 主人公がハブのヘリオポリスへ移った後も、本城アルマムーン
 からの出撃計画がほとんど立たず、将軍が本城に滞留していた。本城の将軍は
@@ -206,3 +206,76 @@ def test_nothing_is_moved_into_home_while_gathering(empty):
     assert gather_of(cands), cands
     assert not [o for o in cands if o.get('target') == HOME
                 and o.get('roster_probe') is not True], cands
+
+
+# オーナー 2026-12-15（選択肢1）: 本城が3名まで減った後にワフェルダが空になったら、
+# ハブから本城を経由して送る。1手目はハブ→本城、着いて本城が4名になると、
+# 本城→ワフェルダの空城補充（ch12_hub_gather_fill）が出る（v2010）。
+
+def relay_of(cands):
+    return [o for o in cands if o.get('ch12_home_relay') is True]
+
+
+def _relay_state(**kw):
+    mem = hub_state(['k1', 'k2', 'k3'], hub=[HERO] + [f'u{i}' for i in range(6)], **kw)
+    return _empty(mem, 'ワフェルダ')
+
+
+def test_an_empty_wafelda_is_relayed_from_the_hub_through_home():
+    assert routes.transfer_allowed({'chapter': 12}, HUB, HOME) is True
+    cands = candidates(_relay_state())
+    relay = relay_of(cands)
+    assert [(o['source'], o['target'], o['purpose']) for o in relay] == [(HUB, HOME, 'move')], cands
+    assert relay[0]['general'] not in (HERO, 'k1', 'k2', 'k3'), relay
+    # 計画の先頭（読み取り専用プローブを除く）に立つ。
+    real = [o for o in cands if o.get('roster_probe') is not True]
+    assert real[0] == relay[0], cands
+    # 同じ将軍を他の注文に重ねて使わない。
+    assert sum(1 for o in cands if o.get('general') == relay[0]['general']) == 1, cands
+    # 本城は3名なので集結・補充は出ない（着いてからの補充は次のテスト）。
+    assert not gather_of(cands), cands
+    assert not [o for o in cands if o.get('ch12_hub_gather_fill') is True], cands
+
+
+def test_the_relay_passes_the_execution_gate():
+    mem = _relay_state()
+    relay = relay_of(candidates(mem))
+    assert len(relay) == 1
+    mem['orders'] = {'12-R1': 'pending'}
+    assert orders._ready(dict(relay[0], step='12-R1'), mem) is True
+
+
+def test_on_arrival_home_has_four_and_fills_wafelda():
+    # 中継の将軍が着いて本城4名: 本城→ワフェルダの補充が1件だけ出て、本城は3名に戻る。
+    mem = hub_state(['k1', 'k2', 'k3', 'r1'], hub=[HERO] + [f'u{i}' for i in range(5)])
+    cands = candidates(_empty(mem, 'ワフェルダ'))
+    fill = [o for o in cands if o.get('ch12_hub_gather_fill') is True]
+    assert [(o['source'], o['target']) for o in fill] == [(HOME, 'ワフェルダ')], cands
+    assert not gather_of(cands) and not relay_of(cands), cands
+
+
+def test_no_second_relay_while_one_is_on_the_way_to_home():
+    mem = _relay_state()
+    mem['world']['sorties'] = {'I:relay': {'general': 'u9', 'source': HUB, 'target': HOME,
+                                           'purpose': 'move', 'status': 'en_route',
+                                           'tick': 990, 'cards': []}}
+    assert relay_of(candidates(mem)) == []
+
+
+@pytest.mark.parametrize('case', ['wafelda_staffed', 'boss_only', 'hero_at_home', 'hub_alone'])
+def test_no_relay_outside_its_case(case):
+    if case == 'wafelda_staffed':
+        mem = hub_state(['k1', 'k2', 'k3'], hub=[HERO] + [f'u{i}' for i in range(6)])
+    elif case == 'boss_only':
+        # ボスだけが残った局面は空城移動をしない（オーナー 2026-11-05）。
+        mem = _empty(hub_state(['k1', 'k2', 'k3'], captured=ALL_NORMAL,
+                               hub=[HERO] + [f'u{i}' for i in range(6)]), 'ワフェルダ')
+    elif case == 'hero_at_home':
+        garrison = {c: [f'守り{c}'] for c in CAP6}
+        garrison[HOME] = [HERO, 'k1', 'k2']
+        garrison[HUB] = [f'u{i}' for i in range(6)]
+        mem = _empty(state(garrison), 'ワフェルダ')
+    else:
+        # ハブに主人公しか居なければ送れる将軍が居ない。
+        mem = _empty(hub_state(['k1', 'k2', 'k3'], hub=[HERO]), 'ワフェルダ')
+    assert relay_of(candidates(mem)) == []
