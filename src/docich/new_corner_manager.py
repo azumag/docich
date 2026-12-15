@@ -99,7 +99,8 @@ class NewCornerManager:
 
     def __init__(self, g, corner_id, *, duration_minutes=DEFAULT_DURATION_MINUTES,
                  audio_enabled=False, coordinator=None, clock=time.time,
-                 sleep=time.sleep, poll_s=1.0, require_production_flag=True):
+                 sleep=time.sleep, poll_s=1.0, require_production_flag=True,
+                 production_corner_enabled=True):
         self.corner_id = corner_id
         self.view_name = view_name_for(corner_id)
         if type(duration_minutes) is not int or not 1 <= duration_minutes <= MAX_DURATION_MINUTES:
@@ -111,11 +112,14 @@ class NewCornerManager:
             raise NewCornerError("new-corner poll interval must be positive")
         if type(require_production_flag) is not bool:
             raise NewCornerError("new-corner production-flag gate must be a boolean")
+        if type(production_corner_enabled) is not bool:
+            raise NewCornerError("new-corner per-corner production gate must be a boolean")
         self.g = g
         self.duration_minutes = duration_minutes
         self.audio_enabled = audio_enabled
         self.clock, self.sleep, self.poll_s = clock, sleep, float(poll_s)
         self.require_production_flag = require_production_flag
+        self.production_corner_enabled = production_corner_enabled
         self.path = Path(g.state_dir) / STATE_FILENAME
         self.state_path = self.path
         self.store = GameSwitchStore(g.state_dir)
@@ -140,7 +144,8 @@ class NewCornerManager:
         self.coordinator = coordinator
 
     def production_gate_open(self):
-        return not self.require_production_flag or production_enabled(os.environ)
+        return (not self.require_production_flag
+                or (self.production_corner_enabled and production_enabled(os.environ)))
 
     def eligible(self):
         return self.duration_minutes is not None and self.production_gate_open()
