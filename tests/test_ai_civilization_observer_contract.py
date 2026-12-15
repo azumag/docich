@@ -180,15 +180,17 @@ def test_generic_runtime_fixture_passes_the_broadcast_contract():
     frames = progress_frames(data, "ai-civilization-observer")
     entry = validate_status(data, frames, "ai-civilization-observer")
     assert entry["corner"] == "ai-civilization-observer"
-    assert entry["totalFrames"] == 14
+    assert entry["totalFrames"] == 15
     assert entry["citationUrls"]
     assert frames[2]["key"] == "individualSpotlights"
     assert any("Azure 35" in item for item in frames[2]["text"])
     assert frames[3]["key"] == "worldMap"
     assert "~~~~" in frames[3]["text"]
-    assert frames[4]["key"] == "predictionReview"
-    assert any("人口は前回注目時" in item for item in frames[4]["text"])
-    assert frames[5]["key"] == "weeklySummary"
-    assert any("直近7日の観測" in item for item in frames[5]["text"])
-    assert frames[6]["key"] == "longTermChronicle"
-    assert any("2026-W51" in item for item in frames[6]["text"])
+    assert frames[4]["key"] == "haloWorldMap"
+    assert "周辺合成地図" in frames[4]["text"]
+    assert frames[5]["key"] == "predictionReview"
+    assert any("人口は前回注目時" in item for item in frames[5]["text"])
+    assert frames[6]["key"] == "weeklySummary"
+    assert any("直近7日の観測" in item for item in frames[6]["text"])
+    assert frames[7]["key"] == "longTermChronicle"
+    assert any("2026-W51" in item for item in frames[7]["text"])

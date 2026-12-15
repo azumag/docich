@@ -122,7 +122,7 @@ function render(data,index){
  document.getElementById('heading').textContent=frame.heading||'';
  const textEl=document.getElementById('text');
  textEl.textContent=lines(frame.text);
- const isMap=frame.key==='worldMap';
+ const isMap=frame.key==='worldMap'||frame.key==='haloWorldMap';
  textEl.style.fontFamily=isMap?'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace':'';
  textEl.style.fontSize=isMap?'11px':'';
  textEl.style.lineHeight=isMap?'1.2':'';

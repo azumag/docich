@@ -63,7 +63,7 @@ sparkline は全系列共通の zero-based 件数スケールで最大値を併�
 `x-moyo-prefetch: 1` を付けて passive census を行う。`/api/world/window` は upstream で center region の activity を記録し得るため使わない。
 `metrics.halo` には隣接 region ごとの tick・living 人口・active/building 構造物数・中心との重複件数・移住 marker census だけを保持し、
 neighbor の座標履歴は永続化しない。これらの snapshot は独立した非原子的な tick なので、跨リージョン移住の厳密な
-到着証明や halo を含めた合成地図には使わない。表示は deterministic な集計行に限定し、neighbor の生 census は LLM narration input へ渡さない。
+到着証明や厳密な同時刻地図には使わない。集計行と、座標整合を検証できた場合の概略合成地図に限定し、neighbor の生 census は LLM narration input へ渡さない。
 中心 region の tick/living set が同じでも、隣接 census が変化した場合は次回比較の正本を古いまま残さず record を更新する。
 同日追記15: 隣接 census の比較基線として、neighbor ごとの完全な living agent id 集合を `haloAgentIds` に bounded 保存する
 （region 数最大6、id 総数上限 `OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000`）。id は overlay へ出さず、LLM narration input にも渡さない。
@@ -75,7 +75,13 @@ neighbor の座標履歴は永続化しない。これらの snapshot は独立�
 `halo_population_shift` topic と deterministic な集計行へ出す。neighbor tick は非原子的なので小さな差は snapshot 順序のノイズになりうる。
 このため報告対象は絶対値5以上または大きい側の人口に対して10%以上の変化に限定し、topology から外れた region の増減は捏造しない。
 この値は移住量そのものではなく、出生・死亡・移住を分離しない周辺人口変化である。
-未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、halo を含めた合成地図、視聴者指定の注目対象。manual slot の本番受入までは
+同日追記17: 公開 meta の `globalCellOrigin` から center+halo だけの bounded `worldLayout` を観測内へ付加し、
+active axial hex tile を共有 global cell lattice へ投影した粗い `haloWorldMap` frame を表示する。矩形 storage envelope は重なりうるため、
+地形は active hex 内だけを合成し、living agent/構造物も active hex 内にあることを検証する。active hex 外の positional topic marker は合成地図へ重ねない。direction と origin の差分が
+hex lattice の期待値と一致しない場合、active cell が重複する場合、region 集合が観測対象と一致しない場合は fail-closed。
+合成結果は最大64x32へ deterministic に集約する粗い概略であり、非原子的な snapshot を同時刻の証明としては使わない。
+中心 agent は `A`、周辺 agent は `a` で示す。`worldLayout` は合成地図用の観測メタデータであり、record へ永続化しない。
+未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 
 以下は当初の企画・入力契約メモである。`/api/events` を許可する記述は、現在の実装では
@@ -122,7 +128,7 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 
 ### 取得対象
 
-1. `/api/meta`: 利用可能領域・既定領域・version の確認のみ。
+1. `/api/meta`: 利用可能領域・既定領域・version・region topology / `globalCellOrigin` の確認。
 2. `/api/health`: tick / paused / tickMode / catch-up 観測（`virtualTicksDue` / `simulationLagMs` / `lastSimulatedAt`）の観測。mutation しない。`alarm` フィールドは上流に存在しない。
 3. `/api/world/snapshot`: 完全 WorldState。観測・差分計算に使う。
 4. 公開 meta が示す隣接 region ごとの `/api/world/snapshot`: 人口・構造物・移住 marker の census にだけ使う。
@@ -138,7 +144,8 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 - `OBSERVATION_HTTP_TIMEOUT_S = 4`（socket timeout、weather precedent; wall-clock 厳密上限ではないことを明記）
 - `OBSERVATION_TOTAL_FETCH_BUDGET_S = 45`（全 GET の合計上限）
 - `OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900` 以降の snapshot は再取得が必要
-- `OBSERVER_MAP_MAX_WIDTH = 64` / `OBSERVER_MAP_MAX_HEIGHT = 32`（ASCII map frame の入力上限。tile は `width * height` を exact cover し、座標は重複なし）
+- `OBSERVER_MAP_MAX_WIDTH = 64` / `OBSERVER_MAP_MAX_HEIGHT = 32`（ASCII map frame の入力・合成地図の表示上限。tile は `width * height` を exact cover し、座標は重複なし）
+- `OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT = 10000`（公開 `globalCellOrigin` の bounded 座標上限）
 - `OBSERVER_PREDICTION_SEED_CAP = 3` / `OBSERVER_PREDICTION_AGENT_CAP = 100`（次回答え合わせ用 seed の永続上限）
 - `OBSERVER_JOURNAL_CAP = 24` / `OBSERVER_JOURNAL_TOPIC_CAP = 6` / `OBSERVER_WEEKLY_WINDOW_S = 604800`（週次総集編の rolling journal と表示窓）
 - `OBSERVER_CHRONICLE_CAP = 12` / `OBSERVER_CHRONICLE_TOPIC_CAP = 6` / `OBSERVER_CHRONICLE_OBSERVATION_CAP = 5000`（直近12週の圧縮年表）
@@ -160,6 +167,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `metrics.migration`: living agent の `settlementMigrationOriginRegionId` / `settlementFamilyTargetRegionId` から観測側で導出する現在進行中の移住・開拓 census。開拓 marker を持つ個体数、家族移動 target を持つ個体数、およびその和集合の対象個体数だけを保持する。これらは transient な経路 marker であり、完了した移住・方向・目的地の良し悪しを証明しない。present な値が空・非文字列・制御文字を含む場合は fail-closed とし、保存済み census でも件数整合と living id 集合の上限を検証する。
 - `regionPopulation`: center region について `{<observed regionId>: living}` の **単一 entry のみ**。center の人口差分・living id 追跡は単一 region のまま。
 - `metrics.halo`: 公開 meta が示す隣接 region の passive snapshot から観測側で導出する現在時点 census。region ごとの tick、living 人口、active/building 構造物数、center との living-id 重複件数、移住 marker census を保持する。neighbor の完全な living id 集合・座標履歴・個体名は永続化しない。独立した非原子的な tick なので、重複件数は同時存在の証明ではなく跨リージョン移住の厳密な到着証明にも使わない。malformed な region/direction/tick/count/migration census は fail-closed とする。
+- `worldLayout`: 公開 meta の `globalCellOrigin` から client が観測対象 center+halo だけへ絞り込む合成地図用メタデータ。region 集合は観測対象と完全一致し、origin は整数かつ bounded。direction ごとの origin 差分は active hex radius から計算した lattice offset と一致しなければならない。地形合成には active axial hex 内の tile だけを使い、矩形 storage envelope の inactive corner による重複を防ぐ。独立した非原子的な snapshot なので、表示は粗い概略であり厳密な同時刻地図ではない。
 - `events`: **上流 `WorldState.events`（`WorldEvent[]`）を正規化**。上流の実フィールドは `id` / `tick` / `kind` / `message` / `agentId?` / `factionId?` / `position?` / `data?`。ローカル storage にも上流名をそのまま使う（`type`/`summary`/`actorId`/`location` という別名は使わない）。`recentEvents` は WorldState のフィールドではなく、`/api/agents/:id/perception` 応答のフィールドであるため MVP 入力には使わない（perception 全 agent fan-out は bounded 範囲外）。
 - 上流 `EventKind` には出生 event kind は無い一方、`agent_died` / `pregnancy_lost` は存在する。出生は agent 集合差分と `birthTick` から導出する。死亡も event だけでは event log truncation と移住を区別できないため、人口整合の件数は agent 集合差分を正本とし、`agent_died` は死亡確認と二重紹介防止の補助証拠に使う。
 
@@ -304,6 +312,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
 - `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。中心 region が同一 tick でも halo census が変化した場合は record を更新し、古い census を次回比較の正本にしない。
 - `haloAgentIds` は neighbor ごとの完全な living agent id 集合で、`metrics.halo` の region/population census と完全一致しなければならない。id 総数上限 `OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000`、region/direction は一意。跨リージョン snapshot は非原子的なので id が複数 region に重複することは許容するが、その id は移住推定から外す。center に新しく現れた id が前回ちょうど1つの neighbor にあり現在の全 neighbor に無い場合だけ流入示唆、center から消えた id が現在ちょうど1つの neighbor にあり前回の全 neighbor に無かった場合だけ流出示唆として数える。これは下限的な証拠であり、人口整合の births/deaths 件数を変更しない。
+- `worldLayout` が present なら schemaVersion1・`global-grid`・一意な region・bounded integer origin を検証し、region 集合が観測 center+halo と一致しない場合は fail-closed とする。合成時は全 snapshot の矩形 extent が一致すること、neighbor の origin 差分が direction の hex lattice offset と一致すること、active hex tile が共有 lattice 上で重複しないこと、living agent/構造物が active hex 内にあることを検証する。表示は最大64x32への集約で、agent/構造物/topic marker は terrain より優先する。
 - 周辺リージョン人口変化は、前回・今回の両方に同じ region/direction がある census だけを比較する。neighbor tick が非原子的なので、絶対値5未満かつ大きい側の10%未満の差は snapshot 順序ノイズとして topic にしない。これは出生・死亡・移住を分離しない観測間変化であり、移住量や厳密な増減率の証明ではない。
 - `focusAgentTracks` は注目個体表示用の bounded state で、living 最大3件と直近1観測だけの departed notice を含む最大4件。id は一意、観測回数・tick 順・living/departed と前回 living 集合の整合を検証し、矛盾なら fail-closed とする。living でも注目枠から外れた個体は departed 扱いせず静かに追跡を終える。departed は死亡確認ではなく、観測外・移出・死亡の区別が付かない表示である。
 - `focusFamilyTracks` は注目家系表示用の bounded state で、active 最大2件と直近1観測だけの unobserved notice を含む最大3件。digest key は一意、観測回数・tick順・active なら現在リージョン living 数を超えないことを検証し、矛盾なら fail-closed とする。注目枠から外れたが観測内に残る家系は unobserved 扱いせず追跡を終える。unobserved は親や子孫の死亡・家系消滅の確認ではない。
