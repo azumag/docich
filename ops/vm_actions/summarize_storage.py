@@ -115,7 +115,6 @@ SYS_TMP_FIXED_SHAPES = frozenset({
     "runtime_probe_file",
     "runtime_probe_dir",
     "agent_ops_dir",
-    "agent_eval_file",
     "cache_file",
     "cache_dir",
     "visual_eval_evidence",

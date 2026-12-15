@@ -976,7 +976,6 @@ SYS_TMP_FIXED_SHAPES = (
     "runtime_probe_file",
     "runtime_probe_dir",
     "agent_ops_dir",
-    "agent_eval_file",
     "cache_file",
     "cache_dir",
     "visual_eval_evidence",
@@ -1000,7 +999,10 @@ SYS_TMP_EVAL_DIR_RE = re.compile(
     r"tsuitate-v[0-9]+-candidates-[0-9]{8}|tsuitate-ab-results-final)\Z")
 SYS_TMP_EVAL_FILE_RE = re.compile(
     r"(?:ab|exp|lab|tsuitate-(?:ab|eval|lab|independent|fixedlab)|"
-    r"tsuitate-v[0-9]+-replaylab)[A-Za-z0-9_.=-]*\.(?:json|pkl)(?:\.gz)?\Z")
+    r"tsuitate-v[0-9]+-replaylab|devin-(?:eval|lab)|"
+    r"dsh-(?:ab|v[0-9]+-lab|verify-lab)|"
+    r"eval-(?:v[0-9]+-(?:final|current)|time-test))[A-Za-z0-9_.=-]*"
+    r"\.(?:json|pkl)(?:\.gz)?\Z")
 SYS_TMP_PYTEST_RUN_RE = re.compile(r"pytest-of-[A-Za-z0-9_.=-]+\Z")
 SYS_TMP_WORKTREE_RESCUE_RE = re.compile(r"worktree-rescue-[A-Za-z0-9_.=-]+\Z")
 # Agent-operated hosts accumulate small issue/PR/scan scratch files in /tmp.
@@ -1036,10 +1038,6 @@ SYS_TMP_AGENT_LOG_FILE_RE = re.compile(
     r"|watch-main-ci\.log|ci-watch-[0-9]+\.log|vmopsci[0-9]+-watch\.log|(?:j|op)[0-9]+\.log)\Z")
 SYS_TMP_RUNTIME_PROBE_FILE_RE = re.compile(
     r"docich-(?:audio-gap-latest|cpu-profile-latest|storage-reclaim-staged)\.json\Z")
-SYS_TMP_AGENT_EVAL_FILE_RE = re.compile(
-    r"(?:devin-(?:eval|lab)|dsh-(?:ab|v[0-9]+-lab|verify-lab)|"
-    r"eval-(?:v[0-9]+-(?:final|current)|time-test))[A-Za-z0-9_.=-]*"
-    r"\.(?:json|pkl)(?:\.gz)?\Z")
 SYS_TMP_CACHE_FILE_RE = re.compile(
     r"(?:(?:feat[0-9]+_cache|ohlcv[0-9]+_cache)\.pkl"
     r"|(?:bitbank_jpy_[0-9]+m_[0-9]+d|free_strategy_[A-Za-z0-9_.=-]*ohlcv_cache)\.json"
@@ -1112,8 +1110,6 @@ def _sys_tmp_shape(entry, st):
         return "agent_log_file", False, True
     if SYS_TMP_RUNTIME_PROBE_FILE_RE.fullmatch(name):
         return "runtime_probe_file", False, True
-    if SYS_TMP_AGENT_EVAL_FILE_RE.fullmatch(name):
-        return "agent_eval_file", False, True
     if SYS_TMP_CACHE_FILE_RE.fullmatch(name):
         return "cache_file", False, True
     if SYS_TMP_VISUAL_EVAL_FILE_RE.fullmatch(name):

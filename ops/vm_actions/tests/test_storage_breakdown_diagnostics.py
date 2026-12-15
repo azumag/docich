@@ -400,7 +400,7 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertTrue(item["scan_complete"])
         self.assertTrue(top["scan_complete"])
         self.assertEqual(shapes["devin_overflow"]["count"], 3)
-        self.assertEqual(shapes["evaluation_artifact"]["count"], 6)
+        self.assertEqual(shapes["evaluation_artifact"]["count"], 10)
         self.assertGreater(shapes["devin_overflow"]["allocated_bytes"],
                            shapes["evaluation_artifact"]["allocated_bytes"])
         self.assertGreater(shapes["git_worktree"]["allocated_bytes"], 0)
@@ -412,7 +412,6 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(shapes["cache_file"]["count"], 4)
         self.assertEqual(shapes["visual_eval_evidence"]["count"], 2)
         self.assertEqual(shapes["runtime_evidence_file"]["count"], 5)
-        self.assertEqual(shapes["agent_eval_file"]["count"], 4)
         self.assertEqual(shapes["cache_dir"]["count"], 4)
         self.assertEqual(shapes["runtime_evidence_dir"]["count"], 2)
         self.assertEqual(shapes["runtime_probe_dir"]["count"], 2)
@@ -1262,15 +1261,15 @@ class StorageSummaryTests(unittest.TestCase):
             "scan_complete": False,
             "fixed_shape_order": [
                 "devin_overflow", "evaluation_artifact", "git_worktree",
-                "other_dir", "agent_eval_file", "cache_file", "not-a-fixed-shape",
+                "other_dir", "cache_file", "visual_eval_evidence", "not-a-fixed-shape",
             ],
             "fixed_shapes": {
                 "devin_overflow": {"count": 20, "allocated_bytes": 9000},
                 "evaluation_artifact": {"count": 10, "allocated_bytes": 8000},
                 "git_worktree": {"count": 5, "allocated_bytes": 7000},
                 "other_dir": {"count": 4, "allocated_bytes": 6000},
-                "agent_eval_file": {"count": 3, "allocated_bytes": 5000},
-                "cache_file": {"count": 2, "allocated_bytes": 4000},
+                "cache_file": {"count": 3, "allocated_bytes": 5000},
+                "visual_eval_evidence": {"count": 2, "allocated_bytes": 4000},
                 "not-a-fixed-shape": {"count": 99, "allocated_bytes": 9999},
             },
         }
@@ -1284,10 +1283,10 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_shape2=evaluation_artifact", context)
         self.assertIn("sys_tmp_shape3=git_worktree", context)
         self.assertIn("sys_tmp_shape4=other_dir", context)
-        self.assertIn("sys_tmp_shape5=agent_eval_file", context)
+        self.assertIn("sys_tmp_shape5=cache_file", context)
         self.assertIn("sys_tmp_shape_ranked=5", context)
         self.assertNotIn("sys_tmp_shape6=", context)
-        self.assertNotIn("cache_file", context)
+        self.assertNotIn("visual_eval_evidence", context)
         self.assertNotIn("not-a-fixed-shape", context)
 
     def test_renders_fixed_numeric_context_only(self):

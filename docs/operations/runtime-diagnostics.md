@@ -1723,14 +1723,14 @@ path・ファイル名・内容・権限情報は出力しません。
 recursive な `fixed_shapes` と allocated bytes 降順の `fixed_shape_order` が含まれます。
 fixed shape は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`reproducible_env`、
 `pytest_run`、`git_worktree`、`worktree_rescue`、`agent_ops_file`、`agent_log_file`、
-`runtime_probe_file`、`runtime_probe_dir`、`agent_ops_dir`、`agent_eval_file`、`cache_file`、
+`runtime_probe_file`、`runtime_probe_dir`、`agent_ops_dir`、`cache_file`、
 `cache_dir`、`visual_eval_evidence`、`runtime_evidence_file`、`runtime_evidence_dir`、
 `agent_workspace_dir`、`other_dir`、`other_file`、`symlink` の closed vocabulary だけです。
 実際の path・ファイル名は出力しません。`agent_ops_file` / `agent_ops_dir` は issue/PR/scan/workflow 系の
 固定 prefix、`agent_log_file` は remote/vmops/workflow watch の固定 log prefix、
 `runtime_probe_file` / `runtime_probe_dir` は docich probe の固定 file名・directory名だけを意味し、
-分類は観測専用で削除 allowlist ではありません。`agent_eval_file` は offline evaluation の
-固定 output prefix（lossless gzip 後の `.gz` を含む）、`cache_file` / `cache_dir` は再生成可能な
+分類は観測専用で削除 allowlist ではありません。`evaluation_artifact` には offline evaluation の
+固定 output prefix（lossless gzip 後の `.gz` を含む）が入り、`cache_file` / `cache_dir` は再生成可能な
 固定 cache shape、`visual_eval_evidence` と `runtime_evidence_*` は証拠 artifact、
 `agent_workspace_dir` は agent の固定 experiment workspace です。
 
