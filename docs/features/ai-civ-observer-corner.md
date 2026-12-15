@@ -86,6 +86,10 @@ hex lattice の期待値と一致しない場合、active cell が重複する�
 同じ neighbor tick の再観測は冪等に扱い、人口が変わる場合や tick が後退する場合は矛盾データとして fail-closed とする。topology から外れた region は履歴を延長せず落とす。
 legacy record では既存の最新 census から先頭1点だけを導出し、過去を捏造しない。表示は deterministic な `周辺人口推移` sparkline（最大3地域、直近最大12点）で、
 この推移は移住量の証明ではなく出生・死亡・移住を分離しない周辺人口履歴である。raw な neighbor census/history は LLM narration input へ渡さない。
+同日追記19: conservative な跨リージョン移住示唆の件数を、`metricsHistory` の観測点へ `crossRegionArrivals` / `crossRegionDepartures` として bounded に保持する。
+これらは完全一致した個体集合から数えた下限的証拠であり、移住の全量や厳密な証明ではない。人口整合の正本である `births` / `deaths` は変えず、
+跨地域流入が window births、跨地域流出が window deaths を超える保存状態は fail-closed とする。legacy entry から件数を捏造せず、完全一致の分類が得られた観測から表示を始める。
+表示は既存の人口推移行にある demographic-flow sparkline と同じ zero-based 件数スケールへ `跨地域流入` / `跨地域流出` を追加し、個体 id や neighbor の生 census は表示・LLM narration input に出さない。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 

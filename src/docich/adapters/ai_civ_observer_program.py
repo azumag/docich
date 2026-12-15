@@ -167,12 +167,16 @@ def _count_sparkline(values, maximum: int) -> str:
 def _flow_sparkline_text(history) -> str | None:
     """Compact per-window demographic-flow trends on a shared count scale."""
 
+    cross_keys = {"crossRegionArrivals", "crossRegionDepartures"}
     series = []
+    cross_series_present = False
     for key, label in (
         ("newborns", "出生"),
         ("arrivals", "流入"),
         ("confirmedDeaths", "死亡確認"),
         ("unattributedDepartures", "未確認消失"),
+        ("crossRegionArrivals", "跨地域流入"),
+        ("crossRegionDepartures", "跨地域流出"),
     ):
         values = []
         for entry in history:
@@ -183,6 +187,7 @@ def _flow_sparkline_text(history) -> str | None:
                 return None
             values.append(count)
         if len(values) >= 2:
+            cross_series_present = cross_series_present or key in cross_keys
             series.append((label, values[-12:]))
     if not series:
         return None
@@ -191,7 +196,8 @@ def _flow_sparkline_text(history) -> str | None:
         f"{label}{_count_sparkline(values, maximum)}"
         for label, values in series
     )
-    return f"窓内訳(最大{maximum}) {rendered}"
+    prefix = "窓内訳・移住示唆" if cross_series_present else "窓内訳"
+    return f"{prefix}(最大{maximum}) {rendered}"
 
 
 _HALO_DIRECTION_LABELS = {
@@ -548,7 +554,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "中心リージョンの詳細に加え、公開metaが示す隣接リージョンのpassive snapshotを census として使う。"
             "人口件数は中心リージョンの agent id 集合差分が正本で、birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
-            "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分である。"
+            "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分で、跨地域流入/流出の推移は下限的証拠である。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

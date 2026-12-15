@@ -393,6 +393,8 @@ def test_population_trend_includes_classified_flow_sparklines():
             "arrivals": 1,
             "confirmedDeaths": 1,
             "unattributedDepartures": 0,
+            "crossRegionArrivals": 1,
+            "crossRegionDepartures": 1,
         },
         {
             "tick": 2,
@@ -403,12 +405,16 @@ def test_population_trend_includes_classified_flow_sparklines():
             "arrivals": 0,
             "confirmedDeaths": 0,
             "unattributedDepartures": 0,
+            "crossRegionArrivals": 0,
+            "crossRegionDepartures": 0,
         },
     ])
     assert text is not None
     assert "人口推移:" in text
-    assert "窓内訳(最大1) 出生" in text
+    assert "窓内訳・移住示唆(最大1) 出生" in text
     assert "流入" in text
+    assert "跨地域流入" in text
+    assert "跨地域流出" in text
     assert "死亡確認" in text
 
     legacy = _population_trend_text([
@@ -435,6 +441,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "arrivals": 1,
             "confirmedDeaths": 1,
             "unattributedDepartures": 0,
+            "crossRegionArrivals": 1,
+            "crossRegionDepartures": 1,
         },
         {
             "tick": 2,
@@ -446,6 +454,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "arrivals": 0,
             "confirmedDeaths": 0,
             "unattributedDepartures": 0,
+            "crossRegionArrivals": 0,
+            "crossRegionDepartures": 0,
         },
     ]
     draft = {
@@ -531,7 +541,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "health": {},
     }
     payload = observer_record_payload(draft, [Response()])
-    assert any("窓内訳(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
+    assert any("窓内訳・移住示唆(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
+    assert any("跨地域流入" in item for item in payload["observation"]["currentMetrics"])
     assert any(
         item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
         for item in payload["observation"]["currentMetrics"]
@@ -1027,6 +1038,9 @@ def test_cross_region_movement_evidence_reaches_second_observation_topics(tmp_pa
         (center["tick"] + 1, 2),
     ]
     assert "周辺人口推移: 東▁▁（2→2）" in payload["record"]["observation"]["currentMetrics"]
+    latest_metrics = stored_pending["record"]["metricsHistory"][-1]
+    assert latest_metrics["crossRegionArrivals"] == 1
+    assert latest_metrics["crossRegionDepartures"] == 1
     ids = stored_pending["record"]["haloAgentIds"][0]["agentIds"]
     assert "agent-halo-1" not in ids
     assert "agent-1" in ids

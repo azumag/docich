@@ -72,6 +72,7 @@ OBSERVER_FLOW_HISTORY_KEYS = (
     "confirmedDeaths",
     "unattributedDepartures",
 )
+OBSERVER_CROSS_REGION_HISTORY_KEYS = ("crossRegionArrivals", "crossRegionDepartures")
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 OBSERVER_FOCUS_LIVING_CAP = 3
 OBSERVER_FOCUS_TRACK_CAP = 4
@@ -224,7 +225,11 @@ def _metrics_history_entry(value) -> dict:
         raise ObserverRuntimeError("metrics history entries must be objects")
     if not {"tick", "observedAt", "populationLiving"} <= set(value):
         raise ObserverRuntimeError("metrics history entries are missing required fields")
-    allowed = {"tick", "observedAt", "populationLiving", "births", "deaths"} | set(OBSERVER_FLOW_HISTORY_KEYS)
+    allowed = (
+        {"tick", "observedAt", "populationLiving", "births", "deaths"}
+        | set(OBSERVER_FLOW_HISTORY_KEYS)
+        | set(OBSERVER_CROSS_REGION_HISTORY_KEYS)
+    )
     if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
     tick = _as_int(value.get("tick"))
@@ -238,7 +243,7 @@ def _metrics_history_entry(value) -> dict:
         "observedAt": value["observedAt"],
         "populationLiving": population,
     }
-    for key in ("births", "deaths") + OBSERVER_FLOW_HISTORY_KEYS:
+    for key in ("births", "deaths") + OBSERVER_FLOW_HISTORY_KEYS + OBSERVER_CROSS_REGION_HISTORY_KEYS:
         if key in value:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
@@ -252,6 +257,14 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history arrivals do not match its window births")
         if entry["deaths"] != entry["confirmedDeaths"] + entry["unattributedDepartures"]:
             raise ObserverRuntimeError("metrics history departures do not match its window deaths")
+    cross_present = [key in value for key in OBSERVER_CROSS_REGION_HISTORY_KEYS]
+    if any(cross_present):
+        if not all(cross_present) or "births" not in entry or "deaths" not in entry:
+            raise ObserverRuntimeError("metrics history cross-region migration is incomplete")
+        if entry["crossRegionArrivals"] > entry["births"]:
+            raise ObserverRuntimeError("metrics history cross-region arrivals exceed its window births")
+        if entry["crossRegionDepartures"] > entry["deaths"]:
+            raise ObserverRuntimeError("metrics history cross-region departures exceed its window deaths")
     return entry
 
 
@@ -3209,6 +3222,13 @@ def build_record(
             if key not in flow:
                 raise ObserverRuntimeError("demographic flow history fields are incomplete")
             current_point[key] = flow[key]
+    cross_region = diff.get("crossRegionFlow")
+    if isinstance(cross_region, dict) and cross_region.get("classificationPresent") is True:
+        for key in OBSERVER_CROSS_REGION_HISTORY_KEYS:
+            source_key = "arrivals" if key == "crossRegionArrivals" else "departures"
+            if type(cross_region.get(source_key)) is not int or isinstance(cross_region.get(source_key), bool):
+                raise ObserverRuntimeError("cross-region migration history fields are incomplete")
+            current_point[key] = cross_region[source_key]
     current_point = _metrics_history_entry(current_point)
     if not history or current["tick"] > history[-1]["tick"]:
         history.append(current_point)
