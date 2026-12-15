@@ -26,7 +26,8 @@ from .os_layer import readers
 from .os_layer.navigation import observe_jump_foreground
 from .os_layer.phase import classify, shop_exit_confirmation
 from .version import BOT_VERSION
-from .state.regions import flow as _flow, owned_value
+from .state.regions import flow as _flow, owned_value, world as _world
+from .os_layer.world import SORTIE_BUSY_TICKS
 from .state.session_phases import ArmyCheckStage, CardCensusStage, PostMonthStage
 
 
@@ -1226,6 +1227,28 @@ def plain_text_hold(screen) -> bool:
     frames in half an hour).
     """
     return getattr(screen, 'kind', None) == 'text' and getattr(screen, 'hand', None) is None
+
+
+def _boss_window_blind_a_guard(mem):
+    """Whether an unresolved measured boss entry forbids the legacy blind A."""
+    cur = mem.get('battle')
+    if (isinstance(cur, dict) and (cur.get('summon_scene') is True
+            or cur.get('entry_evidence') == 'measured_boss_entry'
+            or cur.get('panel') in {'boss_entry_seed', 'boss_entry_measured'})):
+        return True
+    now = mem.get('tick')
+    if type(now) is not int:
+        return False
+    entries = _world(mem).get('boss_entry_last') or {}
+    for entry in entries.values() if isinstance(entries, dict) else ():
+        if (not isinstance(entry, dict) or entry.get('side') != 'attack'
+                or entry.get('entry_evidence') != 'measured_boss_entry'
+                or not entry.get('castle')):
+            continue
+        tick = entry.get('tick')
+        if type(tick) is int and 0 <= now - tick <= SORTIE_BUSY_TICKS:
+            return True
+    return False
 
 
 # A map with no cursor sprite cannot be steered: nav_step has no cell to read
@@ -2977,7 +3000,11 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # bounded advance path (legacy confirm + event_text_advance + concert
         # picker guard). The generic unreadable-screen hold suppressed that
         # input and froze the corner for 100+ observations.
-        event_phase = phase in EVENT_TEXT_ADVANCE_PHASES
+        # #6991: that exemption is not safe while a measured boss entry is still
+        # unresolved. There the same unchecked legacy confirm can land in the
+        # next egg/command box, so the plain-text hold owns pacing instead.
+        event_phase = (phase in EVENT_TEXT_ADVANCE_PHASES
+                       and not _boss_window_blind_a_guard(mem))
         if (kind in {'unknown'} or plain_text) \
                 and not event_phase \
                 and (mem.get('chapter') or mem.get('resume_chapter_pending')) \
@@ -3036,6 +3063,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                      or mem.get('bijin_gift_hold') is True
                      or (mem.get('trade_guard') or {}).get('held') is True
                      or bool(mem.get('battle'))
+                     or _boss_window_blind_a_guard(mem)
                      or menu_open_grace_active(mem))
     # A stale battle record must not block a plain narration line: the
     # reviewed battle menus are other kinds (yes_no/card/skill), while a

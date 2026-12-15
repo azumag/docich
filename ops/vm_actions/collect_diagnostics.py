@@ -9094,6 +9094,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2000-ch12-boss-cell-east",
             "hanjuku-chart-v2001-transition-frame-log",
             "hanjuku-chart-v2002-card-return-audit",
+            "hanjuku-chart-v2003-boss-window-guard",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
