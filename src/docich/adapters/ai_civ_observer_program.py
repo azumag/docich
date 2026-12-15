@@ -258,6 +258,26 @@ def _halo_population_delta_text(draft) -> str | None:
     return "周辺人口変化: " + "・".join(parts)
 
 
+def _role_metrics_suffix(metrics) -> str:
+    roles = metrics.get("roles")
+    if not isinstance(roles, dict):
+        return ""
+    counts = roles.get("counts")
+    observed = roles.get("observedAgents")
+    population = metrics.get("populationLiving")
+    if (not isinstance(counts, dict) or not counts
+            or type(observed) is not int or isinstance(observed, bool) or observed <= 0):
+        return ""
+    rows = sorted(counts.items(), key=lambda row: (-row[1], row[0]))
+    parts = [f"{role}{count}" for role, count in rows[:3]]
+    if len(rows) > 3:
+        parts.append(f"他{len(rows) - 3}役割")
+    suffix = " / 役割 " + "・".join(parts)
+    if type(population) is int and not isinstance(population, bool) and observed != population:
+        suffix += f"（観測{observed}/{population}体）"
+    return suffix
+
+
 def _resource_amount(value) -> int | None:
     return value if type(value) is int and not isinstance(value, bool) and value >= 0 else None
 
@@ -744,7 +764,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         window_counts += f" / {activity_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体{migration_text}",
+        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}",
         window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]
@@ -853,6 +873,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
             "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分で、跨地域流入/流出の推移は下限的証拠である。"
             "資源・食料 census は中心snapshot時点の集計で、energy0は飢餓確定ではない。"
+            "役割 census は生存個体のaggregateで、構成比変化は出生・死亡・移住・役割変更のどれ由来かを区別しない。"
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
             "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
             "HP census は生存個体のaggregateで、HP低下の原因を戦闘・飢餓・病気へ断定しない。"
