@@ -712,8 +712,9 @@ def test_cheap_vendor_state_is_not_latched_when_stock_is_unreadable(ready):
     assert 'cheap_vendor_bought_start' not in shop
 
 
-def test_early_chapters_limit_surplus_cards_to_ultra_cost_effective_kinds(ready):
-    ready['chapter'] = 1
+@pytest.mark.parametrize('chapter', [1, 2])
+def test_early_chapters_limit_surplus_cards_to_ultra_cost_effective_kinds(ready, chapter):
+    ready['chapter'] = chapter
     rows = (('ファバード', 40), ('エンジェリン', 32), ('ゼンマイン', 32),
             ('イッテツーン', 1), ('ブラッキー', 3))
     b.plan_bargains(ready, ready['shop'], listing(gold=200, rows=rows).header,
