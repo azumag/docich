@@ -1974,3 +1974,198 @@ def test_combined_halo_map_rejects_living_entities_in_inactive_envelope_corners(
 
     with pytest.raises(mod.ObserverRuntimeError, match="outside the active hex"):
         mod.render_halo_world_map(data)
+
+
+def _halo_record(mod, data, observed_at="2026-12-06T12:00:00+09:00"):
+    return mod.build_record(
+        data,
+        observed_at=observed_at,
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(data, None),
+        topics=[],
+    )
+
+
+def test_halo_population_history_is_seeded_appended_and_same_tick_idempotent():
+    mod = runtime()
+    first = _halo_observation(load_fixture())
+    record = _halo_record(mod, first)
+
+    entry = record["haloPopulationHistory"][0]
+    assert entry["regionId"] == "garden-2"
+    assert entry["direction"] == "east"
+    assert [(point["tick"], point["populationLiving"]) for point in entry["points"]] == [(43, 2)]
+
+    current = copy.deepcopy(first)
+    current["snapshot"]["tick"] += 1
+    neighbor = current["halo"]["neighbors"][0]["snapshot"]
+    neighbor["tick"] += 1
+    _add_halo_agents(neighbor, 1)
+    updated = mod.build_record(
+        current,
+        observed_at="2026-12-06T12:05:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(current, record),
+        topics=[],
+    )
+    points = updated["haloPopulationHistory"][0]["points"]
+    assert [(point["tick"], point["populationLiving"]) for point in points] == [(43, 2), (44, 3)]
+
+    same_tick = mod.build_record(
+        current,
+        observed_at="2026-12-06T12:06:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(current, updated),
+        topics=[],
+    )
+    assert same_tick["haloPopulationHistory"][0]["points"] == points
+
+
+def test_halo_population_history_bootstraps_legacy_census_and_is_capped():
+    mod = runtime()
+    first = _halo_observation(load_fixture())
+    record = _halo_record(mod, first)
+    legacy = copy.deepcopy(record)
+    del legacy["haloPopulationHistory"]
+
+    same = copy.deepcopy(first)
+    assert mod.should_persist(same, legacy) is True
+
+    current = copy.deepcopy(first)
+    current["snapshot"]["tick"] += 1
+    current["halo"]["neighbors"][0]["snapshot"]["tick"] += 1
+    diff = mod.diff_observation(current, legacy)
+    assert [(point["tick"], point["populationLiving"]) for point in diff["haloPopulationHistory"][0]["points"]] == [(43, 2)]
+
+    legacy["haloPopulationHistory"] = [{
+        "regionId": "garden-2",
+        "direction": "east",
+        "points": [
+            {
+                "tick": tick,
+                "observedAt": "2026-12-06T11:00:00+09:00",
+                "populationLiving": 2,
+            }
+            for tick in range(20, 43)
+        ] + [{
+            "tick": 43,
+            "observedAt": "2026-12-06T12:00:00+09:00",
+            "populationLiving": 2,
+        }],
+    }]
+    updated = mod.build_record(
+        current,
+        observed_at="2026-12-06T12:05:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(current, legacy),
+        topics=[],
+    )
+    points = updated["haloPopulationHistory"][0]["points"]
+    assert len(points) == mod.OBSERVER_HALO_POPULATION_HISTORY_CAP
+    assert points[0]["tick"] == 21
+    assert points[-1]["tick"] == 44
+
+
+def test_halo_population_history_rejects_census_mismatch_same_tick_change_and_regression():
+    mod = runtime()
+    first = _halo_observation(load_fixture())
+    record = _halo_record(mod, first)
+
+    mismatched = copy.deepcopy(record)
+    mismatched["haloPopulationHistory"][0]["points"][-1]["populationLiving"] = 99
+    with pytest.raises(ValueError, match="must end at its census"):
+        mod.diff_observation(first, mismatched)
+
+    same_tick_changed = copy.deepcopy(first)
+    same_tick_changed["halo"]["neighbors"][0]["snapshot"]["agents"].pop(0)
+    with pytest.raises(ValueError, match="same-tick halo population"):
+        mod.build_record(
+            same_tick_changed,
+            observed_at="2026-12-06T12:05:00+09:00",
+            source_base_url="https://moyo.bluemoon.works",
+            diff=mod.diff_observation(same_tick_changed, record),
+            topics=[],
+        )
+
+    regressed = copy.deepcopy(record)
+    current = copy.deepcopy(first)
+    current["halo"]["neighbors"][0]["snapshot"]["tick"] -= 1
+    with pytest.raises(ValueError, match="tick regressed"):
+        mod.build_record(
+            current,
+            observed_at="2026-12-06T12:05:00+09:00",
+            source_base_url="https://moyo.bluemoon.works",
+            diff=mod.diff_observation(current, regressed),
+            topics=[],
+        )
+
+
+def test_halo_population_history_validation_is_exact_bounded_and_ordered():
+    mod = runtime()
+    valid = [{
+        "regionId": "garden-2",
+        "direction": "east",
+        "points": [{
+            "tick": 43,
+            "observedAt": "2026-12-06T12:00:00+09:00",
+            "populationLiving": 2,
+        }],
+    }]
+    assert mod.validate_halo_population_history(valid)[0]["points"][0]["populationLiving"] == 2
+
+    extra_field = copy.deepcopy(valid)
+    extra_field[0]["unexpected"] = True
+    with pytest.raises(ValueError, match="entry fields"):
+        mod.validate_halo_population_history(extra_field)
+
+    duplicated_tick = copy.deepcopy(valid)
+    duplicated_tick[0]["points"].append(dict(duplicated_tick[0]["points"][0]))
+    with pytest.raises(ValueError, match="unique and ordered"):
+        mod.validate_halo_population_history(duplicated_tick)
+
+    duplicated_direction = valid + [copy.deepcopy(valid[0])]
+    duplicated_direction[1]["regionId"] = "garden-3"
+    with pytest.raises(ValueError, match="regions must be unique"):
+        mod.validate_halo_population_history(duplicated_direction)
+
+    too_many_points = copy.deepcopy(valid)
+    too_many_points[0]["points"] = [
+        {"tick": tick, "observedAt": "2026-12-06T12:00:00+09:00", "populationLiving": 2}
+        for tick in range(mod.OBSERVER_HALO_POPULATION_HISTORY_CAP + 1)
+    ]
+    with pytest.raises(ValueError, match="bounded cap"):
+        mod.validate_halo_population_history(too_many_points)
+
+
+def test_halo_population_history_prunes_regions_absent_from_current_census():
+    mod = runtime()
+    history = (
+        {
+            "regionId": "garden-2",
+            "direction": "east",
+            "points": [{"tick": 43, "observedAt": "2026-12-06T12:00:00+09:00", "populationLiving": 2}],
+        },
+        {
+            "regionId": "garden-3",
+            "direction": "northEast",
+            "points": [{"tick": 44, "observedAt": "2026-12-06T12:00:00+09:00", "populationLiving": 8}],
+        },
+    )
+    current_halo = {
+        "haloPresent": True,
+        "radius": 1,
+        "regions": [{
+            "regionId": "garden-2",
+            "direction": "east",
+            "tick": 44,
+            "populationLiving": 3,
+            "activeStructures": 1,
+            "buildingStructures": 0,
+            "sharedWithCenter": 0,
+            "migration": {"pioneerAgents": 0, "familyFollowers": 0, "agentsInvolved": 0},
+        }],
+    }
+
+    updated = mod.update_halo_population_history(history, current_halo, "2026-12-06T12:05:00+09:00")
+    assert [entry["regionId"] for entry in updated] == ["garden-2"]
+    assert [(point["tick"], point["populationLiving"]) for point in updated[0]["points"]] == [(43, 2), (44, 3)]

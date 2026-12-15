@@ -248,6 +248,47 @@ def _halo_population_delta_text(draft) -> str | None:
     return "周辺人口変化: " + "・".join(parts)
 
 
+def _halo_population_history_text(history) -> str | None:
+    """Compact per-neighbor census sparklines from the bounded rolling history."""
+
+    if not isinstance(history, (list, tuple)) or not history:
+        return None
+    eligible = []
+    for entry in history:
+        if not isinstance(entry, dict):
+            return None
+        direction = entry.get("direction")
+        points = entry.get("points")
+        if not isinstance(direction, str) or not isinstance(points, (list, tuple)):
+            return None
+        normalized = []
+        for point in points:
+            if not isinstance(point, dict):
+                return None
+            tick = point.get("tick")
+            population = point.get("populationLiving")
+            if (type(tick) is not int or isinstance(tick, bool) or tick < 0
+                    or type(population) is not int or isinstance(population, bool) or population < 0):
+                return None
+            normalized.append((tick, population))
+        ticks = [tick for tick, _ in normalized]
+        if ticks != sorted(set(ticks)):
+            return None
+        if len(normalized) >= 2:
+            shown = normalized[-12:]
+            values = [population for _, population in shown]
+            eligible.append(
+                f"{_HALO_DIRECTION_LABELS.get(direction, direction)}"
+                f"{_sparkline(values)}（{values[0]}→{values[-1]}）"
+            )
+    if not eligible:
+        return None
+    text = "周辺人口推移: " + "・".join(eligible[:3])
+    if len(eligible) > 3:
+        text += f"・他{len(eligible) - 3}地域"
+    return text
+
+
 def _population_trend_text(history) -> str | None:
     """Render bounded stored population and demographic-flow text graphs."""
 
@@ -425,19 +466,16 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     ]
     lineage = metrics.get("lineage") if isinstance(metrics.get("lineage"), dict) else {}
     if lineage.get("demographicsPresent") is True:
+        stages = lineage.get("lifeStages") if isinstance(lineage.get("lifeStages"), dict) else {}
         current_metrics.append(
             "系譜: "
             f"記録{lineage.get('lineageRecords', 0)}体 / "
             f"両親{lineage.get('parented', 0)}体 / "
             f"最大世代深度{lineage.get('maxGeneration', 0)} / "
             f"父母ペア{lineage.get('familyGroups', 0)}組 / "
-            f"妊娠{lineage.get('pregnancies', 0)}件"
-        )
-        stages = lineage.get("lifeStages") if isinstance(lineage.get("lifeStages"), dict) else {}
-        current_metrics.append(
-            "年齢構成: "
-            f"幼{stages.get('infant', 0)} / 若{stages.get('juvenile', 0)} / "
-            f"成{stages.get('adult', 0)} / 老{stages.get('elder', 0)}、"
+            f"妊娠{lineage.get('pregnancies', 0)}件 / "
+            f"年齢 幼{stages.get('infant', 0)}・若{stages.get('juvenile', 0)}・"
+            f"成{stages.get('adult', 0)}・老{stages.get('elder', 0)} / "
             f"最大兄弟グループ{lineage.get('largestSiblingGroup', 0)}体"
         )
     trend_text = _population_trend_text(draft.get("metricsHistory"))
@@ -452,6 +490,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     halo_delta_text = _halo_population_delta_text(draft)
     if halo_delta_text is not None:
         current_metrics.append(halo_delta_text)
+    halo_history_text = _halo_population_history_text(draft.get("haloPopulationHistory"))
+    if halo_history_text is not None:
+        # Keep the compact rolling history inside the bounded visible list.
+        current_metrics.insert(4, halo_history_text)
     narration = draft.get("narration") if isinstance(draft.get("narration"), dict) else {}
     summary_source = narration.get("summary")
     if not isinstance(summary_source, str) or not summary_source.strip():
@@ -701,6 +743,10 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             # The narration and overlay must see the same bounded trend that is
             # about to be persisted, including the current observation point.
             draft["metricsHistory"] = [dict(entry) for entry in observer_record["metricsHistory"]]
+            draft["haloPopulationHistory"] = [
+                {"regionId": entry["regionId"], "direction": entry["direction"], "points": [dict(point) for point in entry["points"]]}
+                for entry in observer_record["haloPopulationHistory"]
+            ]
             draft["journal"] = [dict(entry) for entry in observer_record["journal"]]
             draft["weeklySummary"] = list(weekly_summary(observer_record["journal"], observed_at))
             draft["chronicle"] = [dict(entry) for entry in observer_record["chronicle"]]
