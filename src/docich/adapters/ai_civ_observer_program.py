@@ -30,6 +30,8 @@ from ..ai_civ_observer_narration import (
 from ..ai_civilization_observer_runtime import (
     CORNER_ID,
     OBSERVATION_MAX_BYTES,
+    OBSERVATION_MAX_TOTAL_BYTES,
+    OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     build_diary_draft,
     build_record,
@@ -55,11 +57,14 @@ SOURCE_PRIORITY = ["moyogarden-passive-snapshot", "moyogarden-health", "moyogard
 SOURCE_ACCESS_NOTE = (
     "Read-only passive GET observation. /api/events is intentionally not "
     "called because upstream currently marks activity there; events are "
-    "filtered from the passive snapshot instead."
+    "filtered from passive snapshots instead. Adjacent-region census also uses "
+    "individual passive snapshots, never /api/world/window."
 )
 MATERIAL_CONTRACT = {
     "observerContract": "ai-civ-observer-v1",
     "maxResponseBytes": OBSERVATION_MAX_BYTES,
+    "maxTotalObservationBytes": OBSERVATION_MAX_TOTAL_BYTES,
+    "maxHaloRegions": OBSERVER_MAX_HALO_REGIONS,
     "passiveSnapshotHeader": "x-moyo-prefetch: 1",
     "eventsEndpointUsed": False,
 }
@@ -189,6 +194,35 @@ def _flow_sparkline_text(history) -> str | None:
     return f"窓内訳(最大{maximum}) {rendered}"
 
 
+_HALO_DIRECTION_LABELS = {
+    "east": "東",
+    "northEast": "北東",
+    "northWest": "北西",
+    "west": "西",
+    "southWest": "南西",
+    "southEast": "南東",
+}
+
+
+def _halo_metrics_text(metrics) -> str | None:
+    halo = metrics.get("halo")
+    if not isinstance(halo, dict) or halo.get("haloPresent") is not True:
+        return None
+    regions = list(halo.get("regions", []))
+    if not regions:
+        return None
+    population_by_direction = "・".join(
+        f"{_HALO_DIRECTION_LABELS.get(entry.get('direction'), entry.get('direction'))}{entry['populationLiving']}"
+        for entry in regions
+    )
+    return (
+        f"周辺リージョン{len(regions)}地域: "
+        f"人口{sum(entry['populationLiving'] for entry in regions)}体（{population_by_direction}）"
+        f"/構造物{sum(entry['activeStructures'] for entry in regions)}"
+        f"・建設{sum(entry['buildingStructures'] for entry in regions)}"
+    )
+
+
 def _population_trend_text(history) -> str | None:
     """Render bounded stored population and demographic-flow text graphs."""
 
@@ -255,6 +289,68 @@ def _faction_metrics_text(metrics) -> str | None:
             part += f"・資{entry['credits']}"
         parts.append(part)
     return "勢力: " + " / ".join(parts)
+
+
+_FOCUS_LIFE_STAGE_LABELS = {
+    "infant": "幼",
+    "juvenile": "若",
+    "adult": "成",
+    "elder": "老",
+}
+
+
+def _focus_agent_rows(tracks) -> list[str]:
+    rows = []
+    for track in tracks or []:
+        if not isinstance(track, dict):
+            continue
+        agent_id = track.get("id")
+        if not isinstance(agent_id, str) or not agent_id:
+            continue
+        name = track.get("displayName") if isinstance(track.get("displayName"), str) else agent_id
+        name = _clip(name, 32)
+        observations = track.get("observations")
+        observation_text = f"{observations}観測" if type(observations) is int else "観測数不明"
+        if track.get("status") == "departed":
+            rows.append(f"{name}（{observation_text}、現在は観測外）")
+            continue
+        details = [observation_text]
+        life_stage = _FOCUS_LIFE_STAGE_LABELS.get(track.get("lifeStage"))
+        if life_stage:
+            details.append(life_stage)
+        generation = track.get("generation")
+        if type(generation) is int and not isinstance(generation, bool):
+            details.append(f"世代{generation}")
+        faction_id = track.get("factionId")
+        if isinstance(faction_id, str) and faction_id:
+            details.append(_clip(faction_id, 24))
+        rows.append(f"{name}（{'、'.join(details)}）")
+    return rows
+
+
+def _focus_family_rows(tracks) -> list[str]:
+    rows = []
+    for track in tracks or []:
+        if not isinstance(track, dict):
+            continue
+        label = track.get("label") if isinstance(track.get("label"), str) else "家系"
+        label = _clip(label, 32)
+        observations = track.get("observations")
+        observation_text = f"{observations}観測" if type(observations) is int else "観測数不明"
+        child_count = track.get("childCount")
+        child_text = f"子{child_count}体" if type(child_count) is int else "子数不明"
+        max_generation = track.get("maxGeneration")
+        generation_text = f"最大世代{max_generation}" if type(max_generation) is int else "世代不明"
+        if track.get("status") == "unobserved":
+            rows.append(f"{label}系（最後は{child_text}、現在は観測内で子孫不明）")
+        else:
+            rows.append(f"{label}系（{child_text}、{generation_text}、{observation_text}）")
+    return rows
+
+
+def _focus_spotlight_lines(agent_tracks, family_tracks) -> list[str]:
+    rows = _focus_agent_rows(agent_tracks) + _focus_family_rows(family_tracks)
+    return _list(rows, fallback="注目個体・家系はまだ選ばれていない。")
 
 
 def observer_record_payload(draft: dict, responses, *, narration_status="deterministic") -> dict:
@@ -325,6 +421,9 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     faction_text = _faction_metrics_text(metrics)
     if faction_text is not None:
         current_metrics.append(faction_text)
+    halo_text = _halo_metrics_text(metrics)
+    if halo_text is not None:
+        current_metrics.append(halo_text)
     narration = draft.get("narration") if isinstance(draft.get("narration"), dict) else {}
     summary_source = narration.get("summary")
     if not isinstance(summary_source, str) or not summary_source.strip():
@@ -351,6 +450,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         draft.get("longTermChronicle") or [],
         fallback="長期文明史年表はまだない。",
     )
+    focus_lines = _focus_spotlight_lines(draft.get("focusAgentTracks"), draft.get("focusFamilyTracks"))
 
     urls = []
     for response in responses:
@@ -364,6 +464,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "question": f"{draft['regionId']} のAI社会で前回から何が変わったか",
         "summary": _clip(summary_source, 300),
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
+        "individualSpotlights": focus_lines,
         "worldMap": draft["worldMap"],
         "predictionReview": prediction_reviews,
         "weeklySummary": weekly_lines,
@@ -373,9 +474,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "whyItMatters": _clip(why_source, 800),
         "nextFocus": _list(focus_source, fallback="大きな変化がないか、次回も同じ指標を定点観測する。"),
         "limitations": (
-            "1リージョンの公開スナップショットだけを使う。人口件数は agent id 集合差分が正本で、"
-            "birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
+            "中心リージョンの詳細に加え、公開metaが示す隣接リージョンのpassive snapshotを census として使う。"
+            "人口件数は中心リージョンの agent id 集合差分が正本で、birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
+            "周辺リージョンは独立した非原子的な tick のため、跨リージョン移住の厳密な追跡や halo を含めた合成地図にはしない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"
@@ -574,6 +676,8 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             draft["weeklySummary"] = list(weekly_summary(observer_record["journal"], observed_at))
             draft["chronicle"] = [dict(entry) for entry in observer_record["chronicle"]]
             draft["longTermChronicle"] = list(chronicle_summary(observer_record["chronicle"]))
+            draft["focusAgentTracks"] = [dict(entry) for entry in observer_record["focusAgentTracks"]]
+            draft["focusFamilyTracks"] = [dict(entry) for entry in observer_record["focusFamilyTracks"]]
             narration_status = "deterministic-disabled"
             agents = str(config.get("narration_agents") or "").strip()
             if agents:

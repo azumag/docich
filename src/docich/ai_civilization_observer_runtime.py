@@ -12,7 +12,8 @@ Safety boundary (unchanged from the contract):
   activity can be triggered.  Fetching stays behind the contract's allowlisted
   GET endpoints and is a separate work unit.
 * bounded: every upstream value is checked against the contract limits
-  (512 KiB responses, 200 events/page, 1000 events/run, 1 region, 10000 tracked
+  (512 KiB responses, 4.5 MiB total observation, 200 events/page,
+  1000 events/run, center + at most 6 halo regions, 10000 tracked
   agent ids, 500 seen event ids, 3 topics).
 * deterministic and offline: no clock, no randomness.  ``observed_at`` is an
   explicit caller input so a test (or a replay) gets byte-identical output.
@@ -26,6 +27,7 @@ consume.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -33,9 +35,10 @@ from pathlib import Path
 
 
 OBSERVATION_MAX_BYTES = 524288
+OBSERVATION_MAX_TOTAL_BYTES = OBSERVATION_MAX_BYTES * 9
 OBSERVATION_MAX_EVENTS_PER_PAGE = 200
 OBSERVATION_MAX_EVENTS_PER_RUN = 1000
-OBSERVATION_MAX_REGIONS = 1
+OBSERVATION_MAX_REGIONS = 7  # center + at most six passive halo neighbors
 OBSERVATION_HTTP_TIMEOUT_S = 4
 OBSERVATION_TOTAL_FETCH_BUDGET_S = 45
 OBSERVATION_SNAPSHOT_STALE_AFTER_S = 900
@@ -69,6 +72,16 @@ OBSERVER_FLOW_HISTORY_KEYS = (
     "unattributedDepartures",
 )
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
+OBSERVER_FOCUS_LIVING_CAP = 3
+OBSERVER_FOCUS_TRACK_CAP = 4
+OBSERVER_FOCUS_TEXT_MAX_CHARS = 80
+OBSERVER_FOCUS_OBSERVATION_CAP = 1_000_000
+OBSERVER_FOCUS_FAMILY_ACTIVE_CAP = 2
+OBSERVER_FOCUS_FAMILY_TRACK_CAP = 3
+OBSERVER_FOCUS_FAMILY_KEY_CHARS = 16
+OBSERVER_MAX_HALO_REGIONS = 6
+OBSERVER_HALO_RADIUS = 1
+OBSERVER_HALO_DIRECTIONS = ("east", "northEast", "northWest", "west", "southWest", "southEast")
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -704,6 +717,9 @@ def validate_previous(previous: dict, region_id: str) -> None:
 
     if not isinstance(previous, dict):
         raise ObserverRuntimeError("previous record must be an object")
+    previous_tick = _as_int(previous.get("tick"))
+    if previous_tick is None or previous_tick < 0:
+        raise ObserverRuntimeError("previous record tick is invalid")
     ids = previous.get("livingAgentIds")
     if not isinstance(ids, list) or any(not isinstance(x, str) or not x for x in ids):
         raise ObserverRuntimeError("previous record must retain living agent ids")
@@ -733,6 +749,32 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    if "halo" in metrics:
+        if metrics["halo"] is None:
+            raise ObserverRuntimeError("previous halo metrics must be a bounded object")
+        halo = validate_halo_metrics(metrics["halo"])
+        if any(entry["sharedWithCenter"] > len(ids) for entry in halo["regions"]):
+            raise ObserverRuntimeError("previous halo shared population exceeds its living id set")
+    if "focusAgentTracks" in previous:
+        if previous["focusAgentTracks"] is None:
+            raise ObserverRuntimeError("previous focus-agent tracks must be a bounded list")
+        focus_tracks = validate_focus_agent_tracks(previous["focusAgentTracks"])
+        living_ids_for_focus = set(ids)
+        for track in focus_tracks:
+            if track["status"] == "living" and track["id"] not in living_ids_for_focus:
+                raise ObserverRuntimeError("living focus-agent track must be in the previous living set")
+            if track["status"] == "departed" and track["id"] in living_ids_for_focus:
+                raise ObserverRuntimeError("departed focus-agent track must be absent from the previous living set")
+            if track["lastSeenTick"] > previous_tick or track.get("departedTick", track["lastSeenTick"]) > previous_tick:
+                raise ObserverRuntimeError("focus-agent track must not extend beyond the previous tick")
+    if "focusFamilyTracks" in previous:
+        if previous["focusFamilyTracks"] is None:
+            raise ObserverRuntimeError("previous focus family tracks must be a bounded list")
+        for track in validate_focus_family_tracks(previous["focusFamilyTracks"]):
+            if track["status"] == "active" and track["childCount"] > len(ids):
+                raise ObserverRuntimeError("focus family child count exceeds the previous living set")
+            if track["lastSeenTick"] > previous_tick or track.get("unobservedTick", track["lastSeenTick"]) > previous_tick:
+                raise ObserverRuntimeError("focus family track must not extend beyond the previous tick")
     if "metricsHistory" in previous:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
@@ -766,22 +808,9 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("population prediction must match the previous living set")
 
 
-def validate_observation(data: dict) -> dict:
-    """Validate one bounded observation, fail closed."""
+def validate_world_snapshot(snapshot: dict) -> str:
+    """Validate the bounded WorldState shape shared by center and halo regions."""
 
-    if not isinstance(data, dict):
-        raise ObserverRuntimeError("observation must be a JSON object")
-    missing = [key for key in OBSERVATION_REQUIRED if key not in data]
-    if missing:
-        raise ObserverRuntimeError(f"observation is missing required keys: {missing}")
-    if data.get("schemaVersion") != 1:
-        raise ObserverRuntimeError("unsupported observation schema version")
-    if not isinstance(data.get("source"), str) or not data["source"]:
-        raise ObserverRuntimeError("observation must name its source")
-    if not isinstance(data.get("scenario"), str) or not data["scenario"]:
-        raise ObserverRuntimeError("observation must name its scenario")
-
-    snapshot = data["snapshot"]
     if not isinstance(snapshot, dict):
         raise ObserverRuntimeError("observation must contain a snapshot object")
     if _bounded_bytes(snapshot) > OBSERVATION_MAX_BYTES:
@@ -797,6 +826,77 @@ def validate_observation(data: dict) -> dict:
     region_id = snapshot.get("regionId")
     if not isinstance(region_id, str) or not region_id:
         raise ObserverRuntimeError("snapshot must name its region")
+    return region_id
+
+
+def validate_halo(value, center_region: str) -> dict:
+    """Validate optional passive snapshots for adjacent regions."""
+
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("observation halo must be an object")
+    if value.get("schemaVersion") != 1:
+        raise ObserverRuntimeError("unsupported observation halo schema version")
+    if value.get("centerRegion") != center_region:
+        raise ObserverRuntimeError("observation halo center does not match its snapshot")
+    radius = _as_int(value.get("radius"))
+    if radius != OBSERVER_HALO_RADIUS:
+        raise ObserverRuntimeError("observation halo radius is outside the reviewed bound")
+    neighbors = value.get("neighbors")
+    if not isinstance(neighbors, list) or len(neighbors) > OBSERVER_MAX_HALO_REGIONS:
+        raise ObserverRuntimeError("observation halo exceeds the bounded region count")
+    validated = []
+    seen = set()
+    seen_directions = set()
+    for neighbor in neighbors:
+        if not isinstance(neighbor, dict) or set(neighbor) != {"regionId", "direction", "snapshot"}:
+            raise ObserverRuntimeError("observation halo neighbor fields are invalid")
+        region_id = neighbor.get("regionId")
+        if (not isinstance(region_id, str) or not 1 <= len(region_id) <= 64
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in region_id)):
+            raise ObserverRuntimeError("observation halo region id is invalid")
+        direction = neighbor.get("direction")
+        if direction not in OBSERVER_HALO_DIRECTIONS:
+            raise ObserverRuntimeError("observation halo direction is invalid")
+        if region_id in seen or region_id == center_region or direction in seen_directions:
+            raise ObserverRuntimeError("observation halo regions must be unique neighbors")
+        seen.add(region_id)
+        seen_directions.add(direction)
+        snapshot_region = validate_world_snapshot(neighbor.get("snapshot"))
+        if snapshot_region != region_id:
+            raise ObserverRuntimeError("observation halo snapshot region changed during the fetch")
+        validated.append({
+            "regionId": region_id,
+            "direction": direction,
+            "snapshot": neighbor["snapshot"],
+        })
+    return {
+        "schemaVersion": 1,
+        "centerRegion": center_region,
+        "radius": radius,
+        "neighbors": validated,
+    }
+
+
+def validate_observation(data: dict) -> dict:
+    """Validate one bounded observation, fail closed."""
+
+    if not isinstance(data, dict):
+        raise ObserverRuntimeError("observation must be a JSON object")
+    if _bounded_bytes(data) > OBSERVATION_MAX_TOTAL_BYTES:
+        raise ObserverRuntimeError("observation exceeds the total byte bound")
+    missing = [key for key in OBSERVATION_REQUIRED if key not in data]
+    if missing:
+        raise ObserverRuntimeError(f"observation is missing required keys: {missing}")
+    if data.get("schemaVersion") != 1:
+        raise ObserverRuntimeError("unsupported observation schema version")
+    if not isinstance(data.get("source"), str) or not data["source"]:
+        raise ObserverRuntimeError("observation must name its source")
+    if not isinstance(data.get("scenario"), str) or not data["scenario"]:
+        raise ObserverRuntimeError("observation must name its scenario")
+
+    region_id = validate_world_snapshot(data["snapshot"])
+    if "halo" in data:
+        data["halo"] = validate_halo(data["halo"], region_id)
 
     health = data["health"]
     if not isinstance(health, dict) or _as_int(health.get("tick")) is None:
@@ -833,11 +933,11 @@ def validate_observation(data: dict) -> dict:
 
 
 def load_observation(path: Path) -> dict:
-    # A valid observation can carry a 512 KiB snapshot plus a 512 KiB event
-    # page, so the file-level guard is intentionally looser than one response;
-    # the per-part bounds are enforced by validate_observation.
+    # A valid observation can carry the center snapshot, up to six bounded
+    # halo snapshots, and the event tail.  validate_observation also enforces
+    # the same serialized total, but reject oversized files before decoding.
     raw = Path(path).read_bytes()
-    if len(raw) > OBSERVATION_MAX_BYTES * 4:
+    if len(raw) > OBSERVATION_MAX_TOTAL_BYTES:
         raise ObserverRuntimeError("observation file exceeds the bounded read size")
     return validate_observation(json.loads(raw.decode("utf-8")))
 
@@ -1036,6 +1136,505 @@ def migration_metrics(snapshot: dict) -> dict:
         "familyFollowers": family_followers,
         "agentsInvolved": agents_involved,
     })
+
+
+def validate_halo_metrics(value) -> dict:
+    """Bounded current census of passive adjacent-region snapshots."""
+
+    if not isinstance(value, dict) or set(value) != {"haloPresent", "radius", "regions"}:
+        raise ObserverRuntimeError("halo metrics fields are invalid")
+    present = value.get("haloPresent")
+    radius = _as_int(value.get("radius"))
+    regions = value.get("regions")
+    if type(present) is not bool or radius is None or not isinstance(regions, list):
+        raise ObserverRuntimeError("halo metrics shape is invalid")
+    if not present:
+        if radius != 0 or regions:
+            raise ObserverRuntimeError("absent halo metrics must be empty")
+        return {"haloPresent": False, "radius": 0, "regions": []}
+    if radius != OBSERVER_HALO_RADIUS or len(regions) > OBSERVER_MAX_HALO_REGIONS:
+        raise ObserverRuntimeError("halo metrics exceed the bounded region count")
+    validated = []
+    seen = set()
+    seen_directions = set()
+    required = {
+        "regionId", "direction", "tick", "populationLiving",
+        "activeStructures", "buildingStructures", "sharedWithCenter", "migration",
+    }
+    for entry in regions:
+        if not isinstance(entry, dict) or set(entry) != required:
+            raise ObserverRuntimeError("halo region metrics fields are invalid")
+        region_id = entry.get("regionId")
+        if (not isinstance(region_id, str) or not 1 <= len(region_id) <= 64
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in region_id)):
+            raise ObserverRuntimeError("halo region id is invalid")
+        if region_id in seen:
+            raise ObserverRuntimeError("halo region ids must be unique")
+        seen.add(region_id)
+        if entry.get("direction") not in OBSERVER_HALO_DIRECTIONS:
+            raise ObserverRuntimeError("halo region direction is invalid")
+        if entry["direction"] in seen_directions:
+            raise ObserverRuntimeError("halo region directions must be unique")
+        seen_directions.add(entry["direction"])
+        tick = _as_int(entry.get("tick"))
+        if tick is None or tick < 0:
+            raise ObserverRuntimeError("halo region tick is invalid")
+        row = {
+            "regionId": region_id,
+            "direction": entry["direction"],
+            "tick": tick,
+            "migration": validate_migration_metrics(entry.get("migration")),
+        }
+        for key in ("populationLiving", "activeStructures", "buildingStructures", "sharedWithCenter"):
+            count = _as_int(entry.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("halo region count is invalid")
+            row[key] = count
+        if row["sharedWithCenter"] > row["populationLiving"]:
+            raise ObserverRuntimeError("halo shared population is inconsistent")
+        validated.append(row)
+    return {"haloPresent": True, "radius": radius, "regions": validated}
+
+
+def halo_metrics(snapshot: dict, halo) -> dict:
+    """Summarize adjacent regions without persisting their full agent id sets."""
+
+    if halo is None:
+        return {"haloPresent": False, "radius": 0, "regions": []}
+    center_living = set(living_agent_ids(snapshot))
+    rows = []
+    for neighbor in halo.get("neighbors", []):
+        neighbor_snapshot = neighbor["snapshot"]
+        living = living_agent_ids(neighbor_snapshot)
+        if len(living) > OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("halo living agent id set exceeds the tracking cap")
+        active_structures = 0
+        building_structures = 0
+        structures = neighbor_snapshot.get("structures")
+        if not isinstance(structures, list):
+            raise ObserverRuntimeError("halo snapshot structures must be a list")
+        for structure in structures:
+            if not isinstance(structure, dict):
+                raise ObserverRuntimeError("halo snapshot structure must be an object")
+            status = structure.get("status")
+            if status == "active":
+                active_structures += 1
+            elif status == "building":
+                building_structures += 1
+            else:
+                raise ObserverRuntimeError("halo snapshot structure status is invalid")
+        rows.append({
+            "regionId": neighbor["regionId"],
+            "direction": neighbor["direction"],
+            "tick": _as_int(neighbor_snapshot.get("tick")),
+            "populationLiving": len(living),
+            "activeStructures": active_structures,
+            "buildingStructures": building_structures,
+            "sharedWithCenter": len(center_living & set(living)),
+            "migration": migration_metrics(neighbor_snapshot),
+        })
+    return validate_halo_metrics({
+        "haloPresent": True,
+        "radius": halo["radius"],
+        "regions": rows,
+    })
+
+
+def _focus_text(value, owner: str) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= OBSERVER_FOCUS_TEXT_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"{owner} focus-agent text is invalid")
+    return value
+
+
+def _focus_track_entry(value) -> dict:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("focus-agent tracks must be objects")
+    required = {"id", "status", "firstSeenTick", "lastSeenTick", "observations"}
+    allowed = required | {"displayName", "factionId", "lifeStage", "generation", "birthTick", "departedTick"}
+    if not required <= set(value) or not set(value) <= allowed:
+        raise ObserverRuntimeError("focus-agent track fields are invalid")
+    status = value.get("status")
+    if status not in ("living", "departed"):
+        raise ObserverRuntimeError("focus-agent track status is invalid")
+    first_seen = _lineage_tick(value.get("firstSeenTick"), "focus-agent track")
+    last_seen = _lineage_tick(value.get("lastSeenTick"), "focus-agent track")
+    if first_seen > last_seen:
+        raise ObserverRuntimeError("focus-agent track tick order is invalid")
+    observations = _as_int(value.get("observations"))
+    if observations is None or not 1 <= observations <= OBSERVER_FOCUS_OBSERVATION_CAP:
+        raise ObserverRuntimeError("focus-agent observation count is invalid")
+    entry = {
+        "id": _lineage_reference(value.get("id"), "focus-agent track"),
+        "status": status,
+        "firstSeenTick": first_seen,
+        "lastSeenTick": last_seen,
+        "observations": observations,
+    }
+    if "displayName" in value:
+        entry["displayName"] = _focus_text(value.get("displayName"), "focus-agent track")
+    if "factionId" in value:
+        entry["factionId"] = _faction_text(value.get("factionId"), "focus-agent track")
+    if "lifeStage" in value:
+        if value.get("lifeStage") not in OBSERVER_LIFE_STAGES:
+            raise ObserverRuntimeError("focus-agent life stage is invalid")
+        entry["lifeStage"] = value["lifeStage"]
+    if "generation" in value:
+        generation = _as_int(value.get("generation"))
+        if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+            raise ObserverRuntimeError("focus-agent generation is invalid")
+        entry["generation"] = generation
+    if "birthTick" in value:
+        entry["birthTick"] = _lineage_tick(value.get("birthTick"), "focus-agent track")
+    if status == "departed":
+        departed_tick = _lineage_tick(value.get("departedTick"), "focus-agent track")
+        if departed_tick < last_seen:
+            raise ObserverRuntimeError("focus-agent departure precedes its last living observation")
+        entry["departedTick"] = departed_tick
+    elif "departedTick" in value:
+        raise ObserverRuntimeError("living focus-agent track cannot carry a departure tick")
+    return entry
+
+
+def validate_focus_agent_tracks(value) -> tuple:
+    """Bounded ordered focus-agent tracks persisted between observations."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_FOCUS_TRACK_CAP:
+        raise ObserverRuntimeError("focus-agent tracks exceed the bounded cap")
+    entries = tuple(_focus_track_entry(entry) for entry in value)
+    ids = [entry["id"] for entry in entries]
+    if len(ids) != len(set(ids)):
+        raise ObserverRuntimeError("focus-agent track ids must be unique")
+    return entries
+
+
+def _focus_current_entries(snapshot: dict) -> dict:
+    """Small display-safe facts for living agents, keyed by canonical agent id."""
+
+    entries = {}
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        agent_id = _lineage_reference(agent.get("id"), "focus snapshot agent")
+        if agent_id in entries:
+            raise ObserverRuntimeError("focus snapshot agent ids must be unique")
+        entry = {}
+        if "name" in agent:
+            entry["displayName"] = _focus_text(agent.get("name"), "focus snapshot agent")
+        if "factionId" in agent:
+            entry["factionId"] = _faction_text(agent.get("factionId"), "focus snapshot agent")
+        if "lifeStage" in agent:
+            if agent.get("lifeStage") not in OBSERVER_LIFE_STAGES:
+                raise ObserverRuntimeError("focus snapshot life stage is invalid")
+            entry["lifeStage"] = agent["lifeStage"]
+        if "birthTick" in agent:
+            entry["birthTick"] = _lineage_tick(agent.get("birthTick"), "focus snapshot agent")
+        if "lineage" in agent:
+            lineage = agent.get("lineage")
+            if not isinstance(lineage, dict):
+                raise ObserverRuntimeError("focus snapshot lineage is invalid")
+            generation = _as_int(lineage.get("generation"))
+            if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+                raise ObserverRuntimeError("focus snapshot generation is invalid")
+            entry["generation"] = generation
+        entries[agent_id] = entry
+    return entries
+
+
+def select_focus_agent_ids(snapshot: dict, diff: dict, topics, previous_tracks) -> tuple:
+    """Choose at most three living agents for the viewer-facing focus slots.
+
+    Two slots prefer continuity with the previous display.  The remaining slot
+    can be taken by a currently topical event actor or a newborn, then by the
+    oldest observable resident as a deterministic baseline character.
+    """
+
+    entries = _focus_current_entries(snapshot)
+    selected = []
+
+    def add(agent_id: str) -> None:
+        if agent_id in entries and agent_id not in selected and len(selected) < OBSERVER_FOCUS_LIVING_CAP:
+            selected.append(agent_id)
+
+    continuity_cap = OBSERVER_FOCUS_LIVING_CAP - 1
+    for track in validate_focus_agent_tracks(previous_tracks):
+        if len(selected) >= continuity_cap:
+            break
+        add(track["id"])
+
+    events_by_id = {}
+    for event in diff.get("unseenEvents", ()):
+        if isinstance(event, dict) and isinstance(event.get("id"), str):
+            events_by_id[event["id"]] = event
+    for topic in tuple(topics or ())[:OBSERVER_TOPIC_COUNT]:
+        if not isinstance(topic, dict):
+            continue
+        event = events_by_id.get(topic.get("eventId"))
+        if event is None or "agentId" not in event:
+            continue
+        agent_id = _lineage_reference(event.get("agentId"), "focus topic event")
+        add(agent_id)
+
+    for agent_id in tuple(diff.get("birthAgentIds") or ()):
+        if isinstance(agent_id, str):
+            add(agent_id)
+
+    def fallback_key(item):
+        agent_id, entry = item
+        return (entry.get("birthTick", 1_000_000_000), agent_id)
+
+    for agent_id, _entry in sorted(entries.items(), key=fallback_key):
+        add(agent_id)
+    return tuple(selected)
+
+
+def update_focus_agent_tracks(previous_tracks, snapshot: dict, diff: dict, topics) -> tuple:
+    """Advance bounded individual tracking without inventing unseen facts.
+
+    Living tracks count distinct observation ticks.  A previously tracked agent
+    absent from the living set is shown once as ``departed``; the observer does
+    not claim death, because disappearance can also mean migration or an
+    observation-window boundary.  The departed notice is retained for exactly
+    one later observation tick and then dropped.
+    """
+
+    previous = validate_focus_agent_tracks(previous_tracks)
+    current_entries = _focus_current_entries(snapshot)
+    current_tick = _lineage_tick(snapshot.get("tick"), "focus snapshot")
+    selected = select_focus_agent_ids(snapshot, diff, topics, previous)
+    selected_set = set(selected)
+    previous_by_id = {entry["id"]: entry for entry in previous}
+    result = []
+    for agent_id in selected:
+        current = dict(current_entries[agent_id])
+        prior = previous_by_id.get(agent_id)
+        if prior is None:
+            first_seen = current_tick
+            observations = 1
+        else:
+            if current_tick < prior["lastSeenTick"]:
+                raise ObserverRuntimeError("focus-agent observation tick regressed")
+            first_seen = prior["firstSeenTick"]
+            observations = prior["observations"] if current_tick == prior["lastSeenTick"] else prior["observations"] + 1
+        current.update({
+            "id": agent_id,
+            "status": "living",
+            "firstSeenTick": first_seen,
+            "lastSeenTick": current_tick,
+            "observations": observations,
+        })
+        result.append(current)
+
+    for prior in previous:
+        agent_id = prior["id"]
+        if agent_id in selected_set:
+            continue
+        if prior["status"] == "living" and agent_id not in current_entries:
+            departed = dict(prior)
+            departed["status"] = "departed"
+            departed["departedTick"] = current_tick
+            result.append(departed)
+        elif prior["status"] == "departed" and prior["departedTick"] == current_tick:
+            result.append(dict(prior))
+    return validate_focus_agent_tracks(result[:OBSERVER_FOCUS_TRACK_CAP])
+
+
+def _focus_family_key_for_parents(parents) -> str:
+    pair = tuple(_lineage_reference(parent, "focus family parents") for parent in parents)
+    if len(pair) != 2 or pair[0] == pair[1]:
+        raise ObserverRuntimeError("focus family parents must be a distinct pair")
+    material = "\x1f".join(pair).encode("utf-8")
+    return hashlib.sha256(material).hexdigest()[:OBSERVER_FOCUS_FAMILY_KEY_CHARS]
+
+
+def _focus_family_key(value) -> str:
+    if (not isinstance(value, str) or len(value) != OBSERVER_FOCUS_FAMILY_KEY_CHARS
+            or any(ch not in "0123456789abcdef" for ch in value)):
+        raise ObserverRuntimeError("focus family key is invalid")
+    return value
+
+
+def _focus_family_track_entry(value) -> dict:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("focus family tracks must be objects")
+    required = {
+        "key", "status", "firstSeenTick", "lastSeenTick",
+        "observations", "childCount",
+    }
+    allowed = required | {"label", "unobservedTick", "maxGeneration"}
+    if not required <= set(value) or not set(value) <= allowed:
+        raise ObserverRuntimeError("focus family track fields are invalid")
+    status = value.get("status")
+    if status not in ("active", "unobserved"):
+        raise ObserverRuntimeError("focus family track status is invalid")
+    first_seen = _lineage_tick(value.get("firstSeenTick"), "focus family track")
+    last_seen = _lineage_tick(value.get("lastSeenTick"), "focus family track")
+    if first_seen > last_seen:
+        raise ObserverRuntimeError("focus family track tick order is invalid")
+    observations = _as_int(value.get("observations"))
+    if observations is None or not 1 <= observations <= OBSERVER_FOCUS_OBSERVATION_CAP:
+        raise ObserverRuntimeError("focus family observation count is invalid")
+    child_count = _as_int(value.get("childCount"))
+    if child_count is None or not 0 <= child_count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("focus family child count is invalid")
+    max_generation = None
+    if "maxGeneration" in value:
+        max_generation = _as_int(value.get("maxGeneration"))
+        if max_generation is None or not 0 <= max_generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+            raise ObserverRuntimeError("focus family generation is invalid")
+    if status == "active" and child_count == 0:
+        raise ObserverRuntimeError("active focus family must have observable children")
+    entry = {
+        "key": _focus_family_key(value.get("key")),
+        "status": status,
+        "firstSeenTick": first_seen,
+        "lastSeenTick": last_seen,
+        "observations": observations,
+        "childCount": child_count,
+    }
+    if max_generation is not None:
+        entry["maxGeneration"] = max_generation
+    if "label" in value:
+        entry["label"] = _focus_text(value.get("label"), "focus family track")
+    if status == "unobserved":
+        unobserved_tick = _lineage_tick(value.get("unobservedTick"), "focus family track")
+        if unobserved_tick < last_seen:
+            raise ObserverRuntimeError("focus family unobserved tick precedes its last active observation")
+        entry["unobservedTick"] = unobserved_tick
+    elif "unobservedTick" in value:
+        raise ObserverRuntimeError("active focus family cannot carry an unobserved tick")
+    return entry
+
+
+def validate_focus_family_tracks(value) -> tuple:
+    """Bounded ordered family tracks persisted between observations."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_FOCUS_FAMILY_TRACK_CAP:
+        raise ObserverRuntimeError("focus family tracks exceed the bounded cap")
+    entries = tuple(_focus_family_track_entry(entry) for entry in value)
+    keys = [entry["key"] for entry in entries]
+    if len(keys) != len(set(keys)):
+        raise ObserverRuntimeError("focus family track keys must be unique")
+    return entries
+
+
+def _focus_family_groups(snapshot: dict) -> dict:
+    """Current living child counts keyed by a deterministic family digest."""
+
+    groups = {}
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0 or "parents" not in agent:
+            continue
+        parents = agent.get("parents")
+        if not isinstance(parents, (list, tuple)):
+            raise ObserverRuntimeError("focus family parents must be a pair")
+        key = _focus_family_key_for_parents(parents)
+        agent_id = _lineage_reference(agent.get("id"), "focus family child")
+        if "name" in agent:
+            label = _focus_text(agent.get("name"), "focus family child")
+        else:
+            short_id = agent_id.rsplit(":", 1)[-1][-OBSERVER_FOCUS_TEXT_MAX_CHARS:]
+            label = _focus_text(short_id, "focus family child")
+        birth_tick = (
+            _lineage_tick(agent.get("birthTick"), "focus family child")
+            if "birthTick" in agent else 1_000_000_000
+        )
+        generation = None
+        if "lineage" in agent:
+            lineage = agent.get("lineage")
+            if not isinstance(lineage, dict):
+                raise ObserverRuntimeError("focus family lineage is invalid")
+            generation = _as_int(lineage.get("generation"))
+            if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+                raise ObserverRuntimeError("focus family generation is invalid")
+        group = groups.setdefault(key, {
+            "key": key,
+            "childCount": 0,
+            "maxGeneration": None,
+            "label": label,
+            "labelSort": (birth_tick, agent_id),
+        })
+        group["childCount"] += 1
+        if generation is not None:
+            group["maxGeneration"] = generation if group["maxGeneration"] is None else max(
+                group["maxGeneration"], generation,
+            )
+        if (birth_tick, agent_id) < group["labelSort"]:
+            group["label"] = label
+            group["labelSort"] = (birth_tick, agent_id)
+    for group in groups.values():
+        del group["labelSort"]
+    return groups
+
+
+def select_focus_family_keys(snapshot: dict) -> tuple:
+    """Choose the largest currently observable parent-pair sibling groups."""
+
+    groups = _focus_family_groups(snapshot)
+    ranked = sorted(
+        groups.values(),
+        key=lambda group: (-group["childCount"], -(group["maxGeneration"] if group["maxGeneration"] is not None else -1), group["key"]),
+    )
+    return tuple(group["key"] for group in ranked[:OBSERVER_FOCUS_FAMILY_ACTIVE_CAP])
+
+
+def update_focus_family_tracks(previous_tracks, snapshot: dict) -> tuple:
+    """Advance bounded family tracking without persisting parent identifiers."""
+
+    previous = validate_focus_family_tracks(previous_tracks)
+    groups = _focus_family_groups(snapshot)
+    current_tick = _lineage_tick(snapshot.get("tick"), "focus family snapshot")
+    selected = select_focus_family_keys(snapshot)
+    selected_set = set(selected)
+    previous_by_key = {entry["key"]: entry for entry in previous}
+    result = []
+    for key in selected:
+        group = groups[key]
+        prior = previous_by_key.get(key)
+        if prior is None:
+            first_seen = current_tick
+            observations = 1
+            label = group["label"]
+        else:
+            if current_tick < prior["lastSeenTick"]:
+                raise ObserverRuntimeError("focus family observation tick regressed")
+            first_seen = prior["firstSeenTick"]
+            observations = prior["observations"] if current_tick == prior["lastSeenTick"] else prior["observations"] + 1
+            label = prior.get("label", group["label"])
+        result.append({
+            "key": key,
+            "status": "active",
+            "firstSeenTick": first_seen,
+            "lastSeenTick": current_tick,
+            "observations": observations,
+            "childCount": group["childCount"],
+            "label": label,
+        })
+        if group["maxGeneration"] is not None:
+            result[-1]["maxGeneration"] = group["maxGeneration"]
+
+    for prior in previous:
+        key = prior["key"]
+        if key in selected_set:
+            continue
+        if prior["status"] == "active" and key not in groups:
+            unobserved = dict(prior)
+            unobserved["status"] = "unobserved"
+            unobserved["unobservedTick"] = current_tick
+            result.append(unobserved)
+        elif prior["status"] == "unobserved" and prior["unobservedTick"] == current_tick:
+            result.append(dict(prior))
+    return validate_focus_family_tracks(result[:OBSERVER_FOCUS_FAMILY_TRACK_CAP])
 
 
 def _faction_text(value, owner: str, *, maximum=OBSERVER_FACTION_NAME_MAX_CHARS) -> str:
@@ -1251,6 +1850,7 @@ def normalize_observation(observation: dict) -> dict:
             "lineage": lineage_metrics(snapshot),
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
+            "halo": halo_metrics(snapshot, observation.get("halo")),
         },
         "events": tuple(observation["events"]),
         "health": dict(observation["health"]),
@@ -1574,8 +2174,12 @@ def diff_observation(
     metrics_history = ()
     journal = ()
     chronicle = ()
+    focus_tracks = ()
+    focus_family_tracks = ()
     if basis:
         validate_previous(previous, current["regionId"])
+        focus_tracks = validate_focus_agent_tracks(previous.get("focusAgentTracks"))
+        focus_family_tracks = validate_focus_family_tracks(previous.get("focusFamilyTracks"))
         metrics_history = validate_metrics_history(previous.get("metricsHistory"))
         if not metrics_history:
             metrics_history = _seed_metrics_history(previous)
@@ -1646,6 +2250,8 @@ def diff_observation(
         "metricsHistory": metrics_history,
         "journal": journal,
         "chronicle": chronicle,
+        "focusAgentTracks": focus_tracks,
+        "focusFamilyTracks": focus_family_tracks,
         "unseenEvents": unseen,
         "seenEventIds": tuple(seen_event_ids),
     }
@@ -1966,6 +2572,16 @@ def build_record(
     # the chronicle must count only topics introduced by this observation run.
     chronicle_input["topics"] = journal_entry["topics"]
     chronicle = list(update_chronicle(diff.get("chronicle"), chronicle_input))
+    focus_tracks = list(update_focus_agent_tracks(
+        diff.get("focusAgentTracks"),
+        observation["snapshot"],
+        diff,
+        topics,
+    ))
+    focus_family_tracks = list(update_focus_family_tracks(
+        diff.get("focusFamilyTracks"),
+        observation["snapshot"],
+    ))
 
     return {
         "schemaVersion": RECORD_SCHEMA_VERSION,
@@ -1977,6 +2593,8 @@ def build_record(
         "metricsHistory": history,
         "journal": journal,
         "chronicle": chronicle,
+        "focusAgentTracks": focus_tracks,
+        "focusFamilyTracks": focus_family_tracks,
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
         "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],
@@ -2008,6 +2626,11 @@ def should_persist(observation: dict, previous: dict | None) -> bool:
         return True
     if list(previous.get("livingAgentIds") or ()) != list(current["livingAgentIds"]):
         return True
+    previous_metrics = previous.get("metrics") if isinstance(previous.get("metrics"), dict) else {}
+    current_halo = current["metrics"]["halo"]
+    if "halo" in previous_metrics or current_halo["haloPresent"]:
+        if previous_metrics.get("halo") != current_halo:
+            return True
     # Same tick / region / living set: persist only if a new topic would be
     # introduced, i.e. the persisted seen-event set would grow.
     if "seenEventIds" not in previous:

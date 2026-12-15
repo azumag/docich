@@ -1271,3 +1271,409 @@ def test_runtime_chronicle_is_capped_and_fail_closed_on_inconsistent_state():
     previous["chronicle"] = [dict(entries[0], lastTick=100)]
     with pytest.raises(ValueError, match="chronicle"):
         mod.diff_observation(data, previous)
+
+
+def _focus_record(mod, data, previous, *, observed_at="2026-12-15T00:00:00+09:00"):
+    diff = mod.diff_observation(data, previous)
+    topics = mod.select_topics(diff)
+    return mod.build_record(
+        data,
+        observed_at=observed_at,
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=topics,
+    )
+
+
+def test_runtime_focus_agents_continue_and_make_room_for_newborns():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    record = _focus_record(mod, data, data["previous"])
+    tracks = record["focusAgentTracks"]
+    assert [track["id"] for track in tracks] == ["agent-3", "agent-4", "agent-1"]
+    assert [track["observations"] for track in tracks] == [1, 1, 1]
+    assert all(track["status"] == "living" for track in tracks)
+    assert all(track["factionId"] == "faction-a" for track in tracks)
+
+    same_tick = _focus_record(mod, data, record, observed_at="2026-12-15T00:01:00+09:00")
+    assert [track["observations"] for track in same_tick["focusAgentTracks"]] == [1, 1, 1]
+
+    second = _next_fixture_observation(data, tick=43, add_agent_id="agent-5")
+    second_record = _focus_record(mod, second, record, observed_at="2026-12-15T00:05:00+09:00")
+    second_tracks = second_record["focusAgentTracks"]
+    assert [track["id"] for track in second_tracks] == ["agent-3", "agent-4", "agent-5"]
+    assert [track["observations"] for track in second_tracks] == [2, 2, 1]
+    assert all(track["status"] == "living" for track in second_tracks)
+
+
+def test_runtime_focus_agent_departure_is_shown_once_without_claiming_death():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    record = _focus_record(mod, data, data["previous"])
+
+    departed_observation = copy.deepcopy(data)
+    departed_observation["health"]["tick"] = 43
+    departed_observation["snapshot"]["tick"] = 43
+    departed_observation["events"] = []
+    departed_observation["snapshot"]["events"] = []
+    agent3 = next(agent for agent in departed_observation["snapshot"]["agents"] if agent["id"] == "agent-3")
+    agent3["hp"] = 0
+    departed_record = _focus_record(mod, departed_observation, record, observed_at="2026-12-15T00:05:00+09:00")
+    departed_tracks = {track["id"]: track for track in departed_record["focusAgentTracks"]}
+    assert departed_tracks["agent-3"]["status"] == "departed"
+    assert departed_tracks["agent-3"]["lastSeenTick"] == 42
+    assert departed_tracks["agent-3"]["departedTick"] == 43
+
+    later_observation = copy.deepcopy(departed_observation)
+    later_observation["health"]["tick"] = 44
+    later_observation["snapshot"]["tick"] = 44
+    later_record = _focus_record(mod, later_observation, departed_record, observed_at="2026-12-15T00:10:00+09:00")
+    assert "agent-3" not in {track["id"] for track in later_record["focusAgentTracks"]}
+
+
+def test_runtime_focus_agent_reappearance_resumes_as_living_evidence():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    record = _focus_record(mod, data, data["previous"])
+
+    departed_observation = copy.deepcopy(data)
+    departed_observation["health"]["tick"] = 43
+    departed_observation["snapshot"]["tick"] = 43
+    departed_observation["events"] = []
+    departed_observation["snapshot"]["events"] = []
+    agent3 = next(agent for agent in departed_observation["snapshot"]["agents"] if agent["id"] == "agent-3")
+    agent3["hp"] = 0
+    departed_record = _focus_record(mod, departed_observation, record)
+
+    returned_observation = copy.deepcopy(departed_observation)
+    returned_observation["health"]["tick"] = 44
+    returned_observation["snapshot"]["tick"] = 44
+    next(agent for agent in returned_observation["snapshot"]["agents"] if agent["id"] == "agent-3")["hp"] = 5
+    returned_record = _focus_record(mod, returned_observation, departed_record)
+    returned = next(track for track in returned_record["focusAgentTracks"] if track["id"] == "agent-3")
+    assert returned["status"] == "living"
+    assert returned["firstSeenTick"] == 42
+    assert returned["observations"] == 2
+    assert "departedTick" not in returned
+
+
+def test_runtime_focus_agent_tracks_are_bounded_and_consistent_with_previous_state():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    valid_track = {
+        "id": "agent-1",
+        "status": "living",
+        "firstSeenTick": 30,
+        "lastSeenTick": 30,
+        "observations": 1,
+    }
+    previous = copy.deepcopy(data["previous"])
+    previous["focusAgentTracks"] = [valid_track]
+    mod.validate_previous(previous, data["snapshot"]["regionId"])
+
+    missing_living = copy.deepcopy(previous)
+    missing_living["focusAgentTracks"] = [dict(valid_track, id="agent-absent")]
+    with pytest.raises(ValueError, match="living focus-agent"):
+        mod.validate_previous(missing_living, data["snapshot"]["regionId"])
+
+    inconsistent_departed = copy.deepcopy(previous)
+    inconsistent_departed["focusAgentTracks"] = [dict(
+        valid_track,
+        status="departed",
+        departedTick=31,
+    )]
+    with pytest.raises(ValueError, match="departed focus-agent"):
+        mod.validate_previous(inconsistent_departed, data["snapshot"]["regionId"])
+
+    malformed_departed = copy.deepcopy(valid_track)
+    malformed_departed["status"] = "departed"
+    with pytest.raises(ValueError, match="demographic tick"):
+        mod.validate_focus_agent_tracks([malformed_departed])
+
+    over_cap = [dict(valid_track, id=f"agent-{index}") for index in range(mod.OBSERVER_FOCUS_TRACK_CAP + 1)]
+    with pytest.raises(ValueError, match="bounded cap"):
+        mod.validate_focus_agent_tracks(over_cap)
+
+
+def test_runtime_focus_agent_snapshot_fields_fail_closed_when_malformed():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+
+    bad_name = copy.deepcopy(data)
+    next(agent for agent in bad_name["snapshot"]["agents"] if agent["id"] == "agent-1")["name"] = "bad\nname"
+    with pytest.raises(ValueError, match="focus-agent text"):
+        _focus_record(mod, bad_name, data["previous"])
+
+    duplicate = copy.deepcopy(data)
+    duplicate["snapshot"]["agents"].append(copy.deepcopy(duplicate["snapshot"]["agents"][0]))
+    with pytest.raises(ValueError, match="must be unique"):
+        _focus_record(mod, duplicate, data["previous"])
+
+    bad_generation = copy.deepcopy(data)
+    next(agent for agent in bad_generation["snapshot"]["agents"] if agent["id"] == "agent-1")["lineage"] = {
+        "generation": -1,
+    }
+    with pytest.raises(ValueError):
+        _focus_record(mod, bad_generation, data["previous"])
+
+
+def _family_fixture_observation(data):
+    family_data = copy.deepcopy(data)
+    by_id = {agent["id"]: agent for agent in family_data["snapshot"]["agents"]}
+    by_id["agent-1"].update({
+        "name": "Alpha",
+        "parents": ["mother-a", "father-a"],
+        "lineage": {"generation": 1, "grandparents": []},
+    })
+    by_id["agent-3"].update({
+        "name": "Beta",
+        "parents": ["mother-a", "father-a"],
+        "lineage": {"generation": 1, "grandparents": []},
+    })
+    by_id["agent-4"].update({
+        "name": "Gamma",
+        "parents": ["mother-b", "father-b"],
+        "lineage": {"generation": 2, "grandparents": []},
+    })
+    return family_data
+
+
+def test_runtime_focus_families_track_parent_pairs_without_parent_ids():
+    mod = runtime()
+    data = _family_fixture_observation(mod.load_observation(FIXTURE))
+    record = _focus_record(mod, data, data["previous"])
+    tracks = record["focusFamilyTracks"]
+    assert len(tracks) == 2
+    assert all(len(track["key"]) == mod.OBSERVER_FOCUS_FAMILY_KEY_CHARS for track in tracks)
+    assert all(track["status"] == "active" for track in tracks)
+    assert tracks[0]["childCount"] == 2
+    assert tracks[0]["maxGeneration"] == 1
+    assert tracks[0]["label"] == "Alpha"
+    assert tracks[1]["childCount"] == 1
+    assert tracks[1]["maxGeneration"] == 2
+    assert tracks[1]["label"] == "Gamma"
+    assert all(track["observations"] == 1 for track in tracks)
+    assert "mother-a" not in json.dumps(record["focusFamilyTracks"])
+
+    second = _next_fixture_observation(data, tick=43, add_agent_id="agent-5")
+    next(agent for agent in second["snapshot"]["agents"] if agent["id"] == "agent-5").update({
+        "name": "Delta",
+        "parents": ["mother-a", "father-a"],
+        "lineage": {"generation": 1, "grandparents": []},
+    })
+    second_record = _focus_record(mod, second, record, observed_at="2026-12-15T00:05:00+09:00")
+    second_tracks = second_record["focusFamilyTracks"]
+    assert second_tracks[0]["key"] == tracks[0]["key"]
+    assert second_tracks[0]["childCount"] == 3
+    assert second_tracks[0]["observations"] == 2
+    assert second_tracks[0]["label"] == "Alpha"
+    assert second_tracks[1]["key"] == tracks[1]["key"]
+    assert second_tracks[1]["observations"] == 2
+
+    same_tick = _focus_record(mod, second, second_record, observed_at="2026-12-15T00:06:00+09:00")
+    assert [track["observations"] for track in same_tick["focusFamilyTracks"]] == [2, 2]
+
+
+def test_runtime_focus_family_unobserved_notice_is_bounded_and_not_extinction():
+    mod = runtime()
+    data = _family_fixture_observation(mod.load_observation(FIXTURE))
+    record = _focus_record(mod, data, data["previous"])
+    family_key = record["focusFamilyTracks"][0]["key"]
+
+    unobserved_observation = copy.deepcopy(data)
+    unobserved_observation["health"]["tick"] = 43
+    unobserved_observation["snapshot"]["tick"] = 43
+    unobserved_observation["events"] = []
+    unobserved_observation["snapshot"]["events"] = []
+    for agent_id in ("agent-1", "agent-3"):
+        next(agent for agent in unobserved_observation["snapshot"]["agents"] if agent["id"] == agent_id)["hp"] = 0
+    unobserved_record = _focus_record(mod, unobserved_observation, record, observed_at="2026-12-15T00:05:00+09:00")
+    unobserved = next(track for track in unobserved_record["focusFamilyTracks"] if track["key"] == family_key)
+    assert unobserved["status"] == "unobserved"
+    assert unobserved["childCount"] == 2
+    assert unobserved["unobservedTick"] == 43
+
+    later_observation = copy.deepcopy(unobserved_observation)
+    later_observation["health"]["tick"] = 44
+    later_observation["snapshot"]["tick"] = 44
+    later_record = _focus_record(mod, later_observation, unobserved_record, observed_at="2026-12-15T00:10:00+09:00")
+    assert family_key not in {track["key"] for track in later_record["focusFamilyTracks"]}
+
+
+def test_runtime_focus_family_tracks_are_bounded_and_fail_closed():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    valid_track = {
+        "key": "a" * mod.OBSERVER_FOCUS_FAMILY_KEY_CHARS,
+        "status": "active",
+        "firstSeenTick": 30,
+        "lastSeenTick": 30,
+        "observations": 1,
+        "childCount": 2,
+        "maxGeneration": 1,
+        "label": "Alpha",
+    }
+    previous = copy.deepcopy(data["previous"])
+    previous["focusFamilyTracks"] = [valid_track]
+    mod.validate_previous(previous, data["snapshot"]["regionId"])
+
+    inconsistent = copy.deepcopy(previous)
+    inconsistent["focusFamilyTracks"] = [dict(valid_track, childCount=4)]
+    with pytest.raises(ValueError, match="exceeds the previous living set"):
+        mod.validate_previous(inconsistent, data["snapshot"]["regionId"])
+
+    with pytest.raises(ValueError, match="key"):
+        mod.validate_focus_family_tracks([dict(valid_track, key="not-a-family-key")])
+    with pytest.raises(ValueError, match="active focus family"):
+        mod.validate_focus_family_tracks([dict(valid_track, childCount=0)])
+    over_cap = [dict(valid_track, key=f"{index:x}" * mod.OBSERVER_FOCUS_FAMILY_KEY_CHARS) for index in range(4)]
+    with pytest.raises(ValueError, match="bounded cap"):
+        mod.validate_focus_family_tracks(over_cap)
+
+    malformed = _family_fixture_observation(data)
+    next(agent for agent in malformed["snapshot"]["agents"] if agent["id"] == "agent-1")["parents"] = ["mother-a"]
+    with pytest.raises(ValueError, match="parents"):
+        _focus_record(mod, malformed, data["previous"])
+
+
+def test_runtime_focus_family_does_not_fabricate_missing_generation():
+    mod = runtime()
+    data = _family_fixture_observation(mod.load_observation(FIXTURE))
+    for agent in data["snapshot"]["agents"]:
+        agent.pop("lineage", None)
+    record = _focus_record(mod, data, data["previous"])
+    assert record["focusFamilyTracks"]
+    assert all("maxGeneration" not in track for track in record["focusFamilyTracks"])
+
+
+def _halo_observation(data):
+    result = copy.deepcopy(data)
+    neighbor = copy.deepcopy(result["snapshot"])
+    neighbor["regionId"] = "garden-2"
+    neighbor["tick"] = result["snapshot"]["tick"] + 1
+    neighbor["agents"] = [
+        {"id": "agent-halo-1", "hp": 10, "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "agent-halo-2", "hp": 10, "factionId": "faction-b", "position": {"x": 2, "y": 1}},
+        {"id": "agent-halo-dead", "hp": 0, "factionId": "faction-b", "position": {"x": 3, "y": 1}},
+    ]
+    neighbor["structures"] = [
+        {"id": "halo-active", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "halo-building", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
+    ]
+    result["halo"] = {
+        "schemaVersion": 1,
+        "centerRegion": "garden-1",
+        "radius": 1,
+        "neighbors": [
+            {"regionId": "garden-2", "direction": "east", "snapshot": neighbor},
+        ],
+    }
+    return result
+
+
+def test_halo_census_summarizes_adjacent_passive_snapshots():
+    normalized = runtime().normalize_observation(_halo_observation(load_fixture()))
+
+    halo = normalized["metrics"]["halo"]
+    assert halo["haloPresent"] is True
+    assert halo["radius"] == 1
+    assert halo["regions"] == [{
+        "regionId": "garden-2",
+        "direction": "east",
+        "tick": 43,
+        "populationLiving": 2,
+        "activeStructures": 1,
+        "buildingStructures": 1,
+        "sharedWithCenter": 0,
+        "migration": {"pioneerAgents": 0, "familyFollowers": 0, "agentsInvolved": 0},
+    }]
+
+
+def test_halo_counts_shared_living_ids_without_persisting_neighbor_ids():
+    data = _halo_observation(load_fixture())
+    data["halo"]["neighbors"][0]["snapshot"]["agents"][0]["id"] = "agent-1"
+    normalized = runtime().normalize_observation(data)
+
+    assert normalized["metrics"]["halo"]["regions"][0]["sharedWithCenter"] == 1
+    encoded = json.dumps(normalized["metrics"]["halo"], ensure_ascii=False)
+    assert "agent-halo-1" not in encoded and "agent-1" not in encoded
+
+
+def test_halo_validation_fails_closed_on_region_mismatch_and_duplicate_neighbors():
+    data = _halo_observation(load_fixture())
+    data["halo"]["neighbors"][0]["regionId"] = "garden-3"
+    with pytest.raises(ValueError, match="halo snapshot region"):
+        runtime().validate_observation(data)
+
+    data = _halo_observation(load_fixture())
+    data["halo"]["neighbors"].append(copy.deepcopy(data["halo"]["neighbors"][0]))
+    with pytest.raises(ValueError, match="unique neighbors"):
+        runtime().validate_observation(data)
+
+
+def test_previous_halo_metrics_are_validated_fail_closed():
+    mod = runtime()
+    halo_data = _halo_observation(load_fixture())
+    previous = mod.build_record(
+        halo_data,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(halo_data, None),
+        topics=[],
+    )
+    previous["metrics"]["halo"]["regions"][0]["sharedWithCenter"] = 99
+    with pytest.raises(ValueError, match="halo shared population"):
+        mod.validate_previous(previous, "garden-1")
+
+
+def test_observation_total_byte_bound_includes_halo_snapshots():
+    mod = runtime()
+    data = _halo_observation(load_fixture())
+    padding = "x" * mod.OBSERVATION_MAX_TOTAL_BYTES
+    data["halo"]["neighbors"][0]["snapshot"]["events"].append({
+        "id": "padding", "tick": 43, "kind": "unknown", "message": padding,
+    })
+    with pytest.raises(ValueError, match="total byte bound"):
+        mod.validate_observation(data)
+
+
+def test_halo_rejects_duplicate_directions():
+    mod = runtime()
+    data = _halo_observation(load_fixture())
+    duplicate = copy.deepcopy(data["halo"]["neighbors"][0])
+    duplicate["regionId"] = "garden-3"
+    duplicate["snapshot"]["regionId"] = "garden-3"
+    data["halo"]["neighbors"].append(duplicate)
+    with pytest.raises(ValueError, match="unique neighbors"):
+        mod.validate_observation(data)
+
+    record_data = _halo_observation(load_fixture())
+    record = mod.build_record(
+        record_data,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(record_data, None),
+        topics=[],
+    )
+    record["metrics"]["halo"]["regions"].append(dict(record["metrics"]["halo"]["regions"][0], regionId="garden-3"))
+    with pytest.raises(ValueError, match="directions must be unique"):
+        mod.validate_previous(record, "garden-1")
+
+
+def test_same_center_tick_still_persists_when_halo_census_changes():
+    mod = runtime()
+    first = _halo_observation(load_fixture())
+    first["events"] = []
+    record = mod.build_record(
+        first,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(first, None),
+        topics=[],
+    )
+    same = copy.deepcopy(first)
+    assert mod.should_persist(same, record) is False
+
+    changed = copy.deepcopy(first)
+    changed["halo"]["neighbors"][0]["snapshot"]["agents"].pop(0)
+    assert mod.should_persist(changed, record) is True

@@ -282,6 +282,11 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
         item == "勢力: A=3人/構1・建0"
         for item in record["observation"]["currentMetrics"]
     )
+    assert record["observation"]["individualSpotlights"] == [
+        "agent-1（1観測、faction-a）",
+        "agent-4（1観測、faction-a）",
+        "agent-3（1観測、faction-a）",
+    ]
     assert any(
         "人口3→3" in item and "観測1件" in item
         for item in record["observation"]["longTermChronicle"]
@@ -316,6 +321,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert stored["regionId"] == "garden-1"
     assert stored["tick"] == _snapshot()["tick"]
     assert stored["livingAgentIds"]
+    assert [track["id"] for track in stored["focusAgentTracks"]] == ["agent-1", "agent-4", "agent-3"]
     assert not pending_path(g.state_dir).exists()
 
 
@@ -458,6 +464,51 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
         },
         "metricsHistory": history,
+        "focusAgentTracks": [
+            {
+                "id": "agent-1",
+                "status": "living",
+                "firstSeenTick": 1,
+                "lastSeenTick": 2,
+                "observations": 2,
+                "displayName": "Azure 35",
+                "factionId": "azure",
+                "lifeStage": "juvenile",
+                "generation": 2,
+            },
+            {
+                "id": "agent-2",
+                "status": "departed",
+                "firstSeenTick": 1,
+                "lastSeenTick": 1,
+                "observations": 1,
+                "departedTick": 2,
+                "displayName": "Azure 9",
+            },
+        ],
+        "focusFamilyTracks": [
+            {
+                "key": "a" * 16,
+                "status": "active",
+                "firstSeenTick": 1,
+                "lastSeenTick": 2,
+                "observations": 2,
+                "childCount": 3,
+                "maxGeneration": 2,
+                "label": "Azure 35",
+            },
+            {
+                "key": "b" * 16,
+                "status": "unobserved",
+                "firstSeenTick": 1,
+                "lastSeenTick": 1,
+                "observations": 1,
+                "childCount": 2,
+                "maxGeneration": 1,
+                "label": "Azure 9",
+                "unobservedTick": 2,
+            },
+        ],
         "worldMap": "地図:",
         "topics": [],
         "lines": [],
@@ -470,6 +521,12 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
         for item in payload["observation"]["currentMetrics"]
     )
+    assert payload["observation"]["individualSpotlights"] == [
+        "Azure 35（2観測、若、世代2、azure）",
+        "Azure 9（1観測、現在は観測外）",
+        "Azure 35系（子3体、最大世代2、2観測）",
+        "Azure 9系（最後は子2体、現在は観測内で子孫不明）",
+    ]
 
 
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
@@ -739,3 +796,107 @@ def test_full_shared_lifecycle_promotes_pending_only_after_matching_broadcast(tm
     assert stored == {"marker": "integration-broadcast"}
     canonical, _missing = store.canonical.load()
     assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
+
+
+def _halo_transport(calls):
+    center = _snapshot()
+    neighbor = json.loads(json.dumps(center))
+    neighbor["regionId"] = "garden-2"
+    neighbor["tick"] = center["tick"] + 1
+    neighbor["agents"] = [
+        {"id": "agent-halo-1", "hp": 10, "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "agent-halo-2", "hp": 10, "factionId": "faction-b", "position": {"x": 2, "y": 1}},
+    ]
+    neighbor["structures"] = [
+        {"id": "halo-active", "status": "active", "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "halo-building", "status": "building", "factionId": "faction-a", "position": {"x": 2, "y": 1}},
+    ]
+
+    def transport(url, *, timeout_s, headers):
+        calls.append({"url": url, "headers": dict(headers or {}), "timeout_s": timeout_s})
+        if url.startswith(f"{BASE_URL}/api/meta"):
+            body = {
+                "service": "moyo-garden",
+                "version": "0.2.0",
+                "defaultRegion": "garden-1",
+                "world": {
+                    "regionTopology": {
+                        "regions": [
+                            {"id": "garden-1", "neighbors": {"east": "garden-2"}},
+                            {"id": "garden-2", "neighbors": {"west": "garden-1"}},
+                        ],
+                    },
+                },
+            }
+        elif url.startswith(f"{BASE_URL}/api/health"):
+            body = _health()
+        elif url.startswith(f"{BASE_URL}/api/world/snapshot"):
+            body = neighbor if "region=garden-2" in url else center
+        elif url.startswith(f"{BASE_URL}/api/events"):
+            raise AssertionError("/api/events must not be called")
+        elif url.startswith(f"{BASE_URL}/api/world/window"):
+            raise AssertionError("the activity-marking window endpoint must not be called")
+        else:
+            raise AssertionError(f"unexpected URL {url}")
+        return FetchResponse(url=url, status=200, text=json.dumps(body, ensure_ascii=False))
+
+    return transport
+
+
+def test_neighbor_halo_census_uses_only_passive_snapshots(tmp_path, monkeypatch):
+    import docich.adapters.ai_civ_observer_program as program
+
+    calls = []
+
+    def fake_fetch(base_url, *, region_id, previous):
+        return client_fetch_observation(
+            base_url,
+            region_id=region_id,
+            previous=previous,
+            transport=_halo_transport(calls),
+        )
+
+    monkeypatch.setattr(program, "fetch_observation", fake_fetch)
+    g = _global(tmp_path)
+    adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path, generation=8, runtime_id="g8-h1a2l3o4"))
+    payload = adapter.write_session_payload()
+
+    assert [call["url"].split("?")[0] for call in calls] == [
+        f"{BASE_URL}/api/meta",
+        f"{BASE_URL}/api/health",
+        f"{BASE_URL}/api/world/snapshot",
+        f"{BASE_URL}/api/world/snapshot",
+    ]
+    assert "region=garden-1" in calls[2]["url"]
+    assert "region=garden-2" in calls[3]["url"]
+    assert calls[2]["headers"] == {"X-Moyo-Prefetch": "1"}
+    assert calls[3]["headers"] == {"X-Moyo-Prefetch": "1"}
+    assert not any("/api/events" in call["url"] or "/api/world/window" in call["url"] for call in calls)
+
+    metrics = payload["record"]["observation"]["currentMetrics"]
+    assert "周辺リージョン1地域: 人口2体（東2）/構造物1・建設1" in metrics
+    assert any("region=garden-2" in url for url in payload["record"]["observation"]["primarySources"])
+    assert "跨リージョン移住の厳密な追跡" in payload["record"]["observation"]["limitations"]
+
+
+def test_malformed_halo_topology_fails_closed(tmp_path):
+    center = _snapshot()
+
+    def transport(url, *, timeout_s, headers):
+        if url.startswith(f"{BASE_URL}/api/meta"):
+            body = {
+                "service": "moyo-garden",
+                "version": "0.2.0",
+                "defaultRegion": "garden-1",
+                "world": {"regionTopology": {"regions": [{"id": "garden-1", "neighbors": {"east": "garden-1"}}]}},
+            }
+        elif url.startswith(f"{BASE_URL}/api/world/snapshot"):
+            body = center
+        elif url.startswith(f"{BASE_URL}/api/health"):
+            body = _health()
+        else:
+            raise AssertionError(f"unexpected URL {url}")
+        return FetchResponse(url=url, status=200, text=json.dumps(body))
+
+    with pytest.raises(AiCivObserverFetchError, match="halo regions"):
+        client_fetch_observation(BASE_URL, region_id="garden-1", transport=transport)
