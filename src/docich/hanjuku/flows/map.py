@@ -43,6 +43,7 @@ from ..strategy.orders import (BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIM
                                _boss_companion_wait_expired, _broken_hero_order,
                                clear_sortie_launch_priority,
                                drop_retired_step_context, _finish_order,
+                               note_roster_probe_failed,
                                _garrison_move, _give_up_source, _launch_probe_matches_live_sortie,
                                _near_goal, _order, _order_for_step, _ready,
                                _recall_goal, _retire_unentered_sortie,
@@ -1775,6 +1776,9 @@ def _end_castle_jump(screen, mem, why):
                 and int(jump.get('scrolls') or 0) >= CASTLE_JUMP_SCROLL_LIMIT):
             step_key = jump.get('step')
             if isinstance(step_key, str) and step_key:
+                # Before any interim pop: a roster_probe failure counts
+                # toward its same-month re-issue block.
+                note_roster_probe_failed(mem, step_key)
                 _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
                 _plan_region(mem)['active'] = None
                 mem['castle_jump_skip'] = {'step': step_key,
@@ -1807,6 +1811,7 @@ def _end_castle_jump(screen, mem, why):
             # long as the order lived (ch6 23-x: 113 failures on ユージア and no
             # sortie ever started). Give the step up instead: the planner picks
             # another source on the next rebuild.
+            note_roster_probe_failed(mem, step_key)
             _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
             _plan_region(mem)['active'] = None
             fails.pop(step_key, None)
@@ -1825,6 +1830,9 @@ def _end_castle_jump(screen, mem, why):
         # orders run.
         if (_plan_region(mem).get('active') == step_key
                 and n >= CASTLE_JUMP_ABANDON):
+            # Before the interim_order pop below, while the probe order
+            # is still resolvable.
+            note_roster_probe_failed(mem, step_key)
             _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
             _plan_region(mem)['active'] = None
             fails.pop(step_key, None)
@@ -1896,6 +1904,8 @@ def _castle_jump_y_fallback(screen, mem, jump, rows):
     if step_key is not None and n >= CASTLE_JUMP_ABANDON:
         # Same retirement as _end_castle_jump's abandon path: without this the
         # same stalled list is re-opened on every resume with no escape.
+        # Before the interim_order pop below.
+        note_roster_probe_failed(mem, step_key)
         _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
         if (_plan_region(mem).get('active') == step_key):
             _plan_region(mem)['active'] = None
@@ -2095,6 +2105,15 @@ def castle_jump_step(screen, mem, frame):
             return _end_castle_jump(screen, mem, 'castle_missing')
         move = menu_to(screen, target)
         if move == 'here':
+            # Evidence for the confirm record: the named row, the word as
+            # read, and where the hand stood when SELECT was sent. A
+            # hero_select jump never reaches this branch, so its confirm
+            # record carries none of these keys.
+            jump['select_rows'] = [word for _, word in rows]
+            jump['select_word'] = target
+            jump['select_hand_row'] = _castle_list_hand_row(screen, rows)
+            if screen.hand:
+                jump['select_hand'] = list(screen.hand)
             jump['phase'] = 'confirm'
             jump['age'] = 0
             return [pad('select')]
@@ -2142,7 +2161,11 @@ def castle_jump_step(screen, mem, frame):
                     **(jump.get('return_to') or {}),
                 }
                 _record(mem, 'cursor_reanchor_confirm', target=jump['source'],
-                        observed_metric={'cell': list(cell), 'screen_cursor': list(cursor)},
+                        observed_metric={'cell': list(cell), 'screen_cursor': list(cursor),
+                                         **{k: jump[k] for k in (
+                                             'select_rows', 'select_word',
+                                             'select_hand_row', 'select_hand')
+                                            if k in jump}},
                         reason='アルマムーンのSELECTで座標を復旧し中断した処理を再評価する')
                 return None
             hero_select = jump.get('mode') == 'hero_select'
@@ -2196,7 +2219,11 @@ def castle_jump_step(screen, mem, frame):
                                      # started from these frames (g1163
                                      # 2026-11-14 04:46-05:12).
                                      'camps': len(own_camps(frame)) if isinstance(frame, Frame) else 0,
-                                     **({'camp_skipped': True} if camp_skipped else {})},
+                                     **({'camp_skipped': True} if camp_skipped else {}),
+                                     **{k: jump[k] for k in (
+                                         'select_rows', 'select_word',
+                                         'select_hand_row', 'select_hand')
+                                        if k in jump}},
                     reason=('主人公の城へのSELECT後のフィールドなので、Aで城メニューを開き実ステータスで出撃元を照合する'
                             if hero_select else
                             'しろ一覧で城名を確認したSELECT後のフィールドなので、屋根が隠れてもAで城メニューを開き実ステータスで出撃元を照合する'))

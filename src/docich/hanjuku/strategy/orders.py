@@ -4017,6 +4017,68 @@ def _sortie_resume_reconcile(mem):
             row.pop('owed', None)
 
 
+ROSTER_PROBE_MONTH_FAIL_LIMIT = 2   # roster_probe の同一城・当月失敗上限（再発行ループ抑止）
+
+
+def _roster_probe_month(value):
+    """月キーを比較用に正規化する（数値は int、'42-6' 形式の文字列はそのまま）。"""
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return value
+
+
+def note_roster_probe_failed(mem, step, order=None):
+    """Record one same-month roster_probe failure for its source castle.
+
+    Called when a roster_probe order fails (``_finish_order``'s failed
+    branch, and the direct ``orders[step] = 'failed'`` retirements in the
+    castle-jump flow, always before the interim order is popped so the
+    probe identity is still resolvable). Two failures at one castle in
+    one month block re-issuing the probe there until the month changes;
+    ``roster_read_due`` itself is never popped here.
+    """
+    if order is None:
+        order = _order_for_step(mem, step)
+    if not (isinstance(order, dict) and order.get('roster_probe')):
+        return
+    source = order.get('source')
+    if not (isinstance(source, str) and source):
+        try:
+            source = _source(order, mem)
+        except Exception:
+            source = None
+    if not (isinstance(source, str) and source):
+        return
+    month = _roster_probe_month(mem.get('month'))
+    tick = mem.get('tick')
+    tick = tick if type(tick) is int else int(tick or 0)
+    failed = mem.setdefault('roster_probe_failed', {})
+    if not isinstance(failed, dict):
+        failed = mem['roster_probe_failed'] = {}
+    previous = failed.get(source)
+    if isinstance(previous, dict) and _roster_probe_month(previous.get('month')) == month:
+        count = int(previous.get('count') or 0) + 1
+    else:
+        count = 1
+    failed[source] = {'month': month, 'count': count, 'tick': tick, 'step': step}
+
+
+def roster_probe_blocked(mem, source):
+    """True when roster_probe already failed twice at source this month."""
+    if not (isinstance(source, str) and source):
+        return False
+    failed = mem.get('roster_probe_failed') or {}
+    if not isinstance(failed, dict):
+        return False
+    entry = failed.get(source)
+    if not isinstance(entry, dict):
+        return False
+    return (_roster_probe_month(entry.get('month'))
+            == _roster_probe_month(mem.get('month'))
+            and int(entry.get('count') or 0) >= ROSTER_PROBE_MONTH_FAIL_LIMIT)
+
+
 def _finish_order(mem, state, **fields):
     step = _plan_region(mem).get('active')
     if step and state in ('failed', 'done', 'launched', 'launched_unconfirmed'):
@@ -4063,6 +4125,11 @@ def _finish_order(mem, state, **fields):
             # 2026-11-05: the boss order failed 96 times in ten minutes because
             # no castle menu opened at either source).
             mem.setdefault('failed_local_step', {})[step.rsplit(':', 1)[-1]] = int(mem.get('tick') or 0)
+            # A failed roster_probe counts toward its source castle's
+            # same-month re-issue block. This runs before the interim
+            # order is popped below (RETIRED_ORDER_STATES), while the
+            # probe order is still resolvable via ``order`` above.
+            note_roster_probe_failed(mem, step, order if order else None)
             from . import goals
             goal_kind = {'retake': 'retake', 'move': 'move'}.get(order.get('purpose'))
             if goal_kind:

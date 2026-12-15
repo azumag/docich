@@ -99,6 +99,7 @@ KEY_OWNERSHIP = {
     # unchanged inside the same month/window.
     'unreadable_card_block': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 切り札一覧を読めない出撃元の停止 (v1592)
     'unreadable_card_strikes': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 不可読カード窓の連続回数 (docich#6044)
+    'roster_probe_failed': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # roster_probe の月内失敗台帳（城別・当月2回で再発行抑止）
     'sortie_launch_screen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # launch 不可画面の連続観測 (docich#6058)
     'attack':           {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'boss_entry_last':  {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},  # 将軍別に保持した実測ボス突入文 (並行突入の上書き対策)
