@@ -876,7 +876,7 @@ def test_neighbor_halo_census_uses_only_passive_snapshots(tmp_path, monkeypatch)
     metrics = payload["record"]["observation"]["currentMetrics"]
     assert "周辺リージョン1地域: 人口2体（東2）/構造物1・建設1" in metrics
     assert any("region=garden-2" in url for url in payload["record"]["observation"]["primarySources"])
-    assert "跨リージョン移住の厳密な追跡" in payload["record"]["observation"]["limitations"]
+    assert "完全な集合一致がそろった場合だけ移住示唆" in payload["record"]["observation"]["limitations"]
 
 
 def test_malformed_halo_topology_fails_closed(tmp_path):
@@ -900,3 +900,78 @@ def test_malformed_halo_topology_fails_closed(tmp_path):
 
     with pytest.raises(AiCivObserverFetchError, match="halo regions"):
         client_fetch_observation(BASE_URL, region_id="garden-1", transport=transport)
+
+
+def test_cross_region_movement_evidence_reaches_second_observation_topics(tmp_path, monkeypatch):
+    import docich.adapters.ai_civ_observer_program as program
+    from docich.adapters.ai_civ_observer_program import runtime_identity_from_spec
+
+    center = _snapshot()
+    neighbor = json.loads(json.dumps(center))
+    neighbor["regionId"] = "garden-2"
+    neighbor["tick"] = center["tick"] + 1
+    neighbor["agents"] = [
+        {"id": "agent-halo-1", "hp": 10, "factionId": "faction-a", "position": {"x": 1, "y": 1}},
+        {"id": "agent-halo-2", "hp": 10, "factionId": "faction-b", "position": {"x": 2, "y": 1}},
+    ]
+    state = {"center": center, "neighbor": neighbor}
+
+    def transport(url, *, timeout_s, headers):
+        if url.startswith(f"{BASE_URL}/api/meta"):
+            body = {
+                "service": "moyo-garden",
+                "version": "0.2.0",
+                "defaultRegion": "garden-1",
+                "world": {
+                    "regionTopology": {
+                        "regions": [
+                            {"id": "garden-1", "neighbors": {"east": "garden-2"}},
+                            {"id": "garden-2", "neighbors": {"west": "garden-1"}},
+                        ],
+                    },
+                },
+            }
+        elif url.startswith(f"{BASE_URL}/api/health"):
+            body = _health()
+        elif url.startswith(f"{BASE_URL}/api/world/snapshot"):
+            body = state["neighbor"] if "region=garden-2" in url else state["center"]
+        else:
+            raise AssertionError(f"unexpected URL {url}")
+        return FetchResponse(url=url, status=200, text=json.dumps(body, ensure_ascii=False))
+
+    monkeypatch.setattr(
+        program,
+        "fetch_observation",
+        lambda base_url, *, region_id, previous: client_fetch_observation(
+            base_url,
+            region_id=region_id,
+            previous=previous,
+            transport=transport,
+        ),
+    )
+    g = _global(tmp_path)
+    spec = _spec(tmp_path, generation=9, runtime_id="g9-x1r2e3g4")
+    first = AiCivObserverProgramViewAdapter(g, spec)
+    first.write_session_payload()
+    assert finalize_pending(g.state_dir, runtime_identity=runtime_identity_from_spec(spec)) is True
+
+    center = state["center"]
+    neighbor = state["neighbor"]
+    center["tick"] += 1
+    neighbor["tick"] += 1
+    halo_agent = next(agent for agent in neighbor["agents"] if agent["id"] == "agent-halo-1")
+    neighbor["agents"] = [agent for agent in neighbor["agents"] if agent["id"] != "agent-halo-1"]
+    center["agents"].append(dict(halo_agent, position={"x": 1, "y": 1}))
+    departed = next(agent for agent in center["agents"] if agent["id"] == "agent-1")
+    center["agents"] = [agent for agent in center["agents"] if agent["id"] != "agent-1"]
+    neighbor["agents"].append(dict(departed, position={"x": 1, "y": 1}))
+
+    second = AiCivObserverProgramViewAdapter(g, spec)
+    payload = second.write_session_payload()
+
+    assert "隣接地域との個体集合一致から、流入1・流出1の移住が示唆される（cross_region_migration）" in payload["record"]["observation"]["topics"]
+    stored_pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
+    ids = stored_pending["record"]["haloAgentIds"][0]["agentIds"]
+    assert "agent-halo-1" not in ids
+    assert "agent-1" in ids
+    assert all("agent-1" not in topic and "agent-halo-1" not in topic for topic in payload["record"]["observation"]["topics"])

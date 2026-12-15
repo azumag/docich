@@ -14,7 +14,7 @@ Safety boundary (unchanged from the contract):
 * bounded: every upstream value is checked against the contract limits
   (512 KiB responses, 4.5 MiB total observation, 200 events/page,
   1000 events/run, center + at most 6 halo regions, 10000 tracked
-  agent ids, 500 seen event ids, 3 topics).
+  center agent ids, 5000 halo agent ids, 500 seen event ids, 3 topics).
 * deterministic and offline: no clock, no randomness.  ``observed_at`` is an
   explicit caller input so a test (or a replay) gets byte-identical output.
 * fail closed: an observation that fails validation produces no overlay and no
@@ -82,6 +82,7 @@ OBSERVER_FOCUS_FAMILY_KEY_CHARS = 16
 OBSERVER_MAX_HALO_REGIONS = 6
 OBSERVER_HALO_RADIUS = 1
 OBSERVER_HALO_DIRECTIONS = ("east", "northEast", "northWest", "west", "southWest", "southEast")
+OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -127,6 +128,7 @@ DERIVED_TOPIC_KINDS = (
     "faction_growth",
     "faction_decline",
     "population_delta",
+    "cross_region_migration",
 )
 
 # This slice's importance policy for upstream event kinds (protocol.ts
@@ -158,6 +160,7 @@ DERIVED_TOPIC_WEIGHTS = {
     "faction_growth": 45,
     "faction_decline": 45,
     "population_delta": 30,
+    "cross_region_migration": 25,
 }
 DEATH_CAUSE_LABELS = {
     "natural_lifespan": "寿命",
@@ -749,12 +752,26 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    halo = None
     if "halo" in metrics:
         if metrics["halo"] is None:
             raise ObserverRuntimeError("previous halo metrics must be a bounded object")
         halo = validate_halo_metrics(metrics["halo"])
         if any(entry["sharedWithCenter"] > len(ids) for entry in halo["regions"]):
             raise ObserverRuntimeError("previous halo shared population exceeds its living id set")
+    if "haloAgentIds" in previous:
+        if previous["haloAgentIds"] is None:
+            raise ObserverRuntimeError("previous halo agent ids must be a bounded list")
+        halo_ids = validate_halo_agent_ids(previous["haloAgentIds"])
+        if halo is None:
+            raise ObserverRuntimeError("previous halo ids require their census metrics")
+        metric_regions = {entry["regionId"]: entry for entry in halo["regions"]}
+        id_regions = {entry["regionId"]: entry for entry in halo_ids}
+        if set(metric_regions) != set(id_regions):
+            raise ObserverRuntimeError("previous halo ids must match its census regions")
+        for region_id, entry in id_regions.items():
+            if len(entry["agentIds"]) != metric_regions[region_id]["populationLiving"]:
+                raise ObserverRuntimeError("previous halo ids must match its census population")
     if "focusAgentTracks" in previous:
         if previous["focusAgentTracks"] is None:
             raise ObserverRuntimeError("previous focus-agent tracks must be a bounded list")
@@ -1238,6 +1255,123 @@ def halo_metrics(snapshot: dict, halo) -> dict:
         "radius": halo["radius"],
         "regions": rows,
     })
+
+
+def validate_halo_agent_ids(value) -> tuple:
+    """Bounded per-neighbor living id sets used only for conservative movement evidence."""
+
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_MAX_HALO_REGIONS:
+        raise ObserverRuntimeError("halo agent id entries exceed the bounded region count")
+    rows = []
+    seen_regions = set()
+    seen_directions = set()
+    total = 0
+    for entry in value:
+        if not isinstance(entry, dict) or set(entry) != {"regionId", "direction", "agentIds"}:
+            raise ObserverRuntimeError("halo agent id entry fields are invalid")
+        region_id = entry.get("regionId")
+        if (not isinstance(region_id, str) or not 1 <= len(region_id) <= 64
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in region_id)):
+            raise ObserverRuntimeError("halo agent id region is invalid")
+        direction = entry.get("direction")
+        if direction not in OBSERVER_HALO_DIRECTIONS:
+            raise ObserverRuntimeError("halo agent id direction is invalid")
+        if region_id in seen_regions or direction in seen_directions:
+            raise ObserverRuntimeError("halo agent id regions must be unique")
+        seen_regions.add(region_id)
+        seen_directions.add(direction)
+        ids = entry.get("agentIds")
+        if (not isinstance(ids, (list, tuple)) or any(not isinstance(agent_id, str) or not agent_id for agent_id in ids)
+                or len(ids) != len(set(ids))):
+            raise ObserverRuntimeError("halo agent ids must be a unique bounded list")
+        total += len(ids)
+        if total > OBSERVER_MAX_HALO_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("halo agent ids exceed the tracking cap")
+        rows.append({"regionId": region_id, "direction": direction, "agentIds": tuple(ids)})
+    return tuple(rows)
+
+
+def halo_agent_id_entries(halo) -> tuple:
+    """Extract complete neighbor living-id sets without putting them in display metrics."""
+
+    if halo is None:
+        return ()
+    rows = []
+    total = 0
+    for neighbor in halo.get("neighbors", []):
+        ids = living_agent_ids(neighbor["snapshot"])
+        if len(ids) != len(set(ids)):
+            raise ObserverRuntimeError("halo living agent ids must be unique")
+        total += len(ids)
+        if total > OBSERVER_MAX_HALO_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("halo living agent id set exceeds the tracking cap")
+        rows.append({
+            "regionId": neighbor["regionId"],
+            "direction": neighbor["direction"],
+            "agentIds": ids,
+        })
+    return validate_halo_agent_ids(rows)
+
+
+def _halo_membership(entries) -> dict:
+    membership = {}
+    for entry in entries:
+        for agent_id in set(entry["agentIds"]):
+            membership.setdefault(agent_id, set()).add(entry["regionId"])
+    return membership
+
+
+def cross_region_flow(previous_center_living, current_center_living, previous_entries, current_entries) -> dict:
+    """Conservative lower-bound evidence for migration across the observed halo.
+
+    Snapshots for different regions are not atomic.  Count an arrival only when
+    the id is new in the center, was present in exactly one previous neighbor,
+    and is absent from every current neighbor.  Use the symmetric rule for a
+    departure.  Duplicated or ambiguous membership is therefore undercounted
+    rather than presented as proof.
+    """
+
+    previous_entries = validate_halo_agent_ids(previous_entries)
+    current_entries = validate_halo_agent_ids(current_entries)
+    previous_by_region = {entry["regionId"]: set(entry["agentIds"]) for entry in previous_entries}
+    current_by_region = {entry["regionId"]: set(entry["agentIds"]) for entry in current_entries}
+    previous_membership = _halo_membership(previous_entries)
+    current_membership = _halo_membership(current_entries)
+    previous_anywhere = set(previous_membership)
+    current_anywhere = set(current_membership)
+    arrived_ids = set(current_center_living) - set(previous_center_living)
+    departed_ids = set(previous_center_living) - set(current_center_living)
+    rows = []
+    total_arrivals = 0
+    total_departures = 0
+    for entry in current_entries:
+        region_id = entry["regionId"]
+        if region_id not in previous_by_region:
+            continue
+        arrivals = sum(
+            1 for agent_id in arrived_ids
+            if previous_membership.get(agent_id) == {region_id}
+            and agent_id not in current_anywhere
+        )
+        departures = sum(
+            1 for agent_id in departed_ids
+            if current_membership.get(agent_id) == {region_id}
+            and agent_id not in previous_anywhere
+        )
+        total_arrivals += arrivals
+        total_departures += departures
+        rows.append({
+            "regionId": region_id,
+            "direction": entry["direction"],
+            "arrivals": arrivals,
+            "departures": departures,
+        })
+    return {
+        "classificationPresent": bool(previous_entries and current_entries),
+        "arrivals": total_arrivals,
+        "departures": total_departures,
+        "regions": tuple(rows),
+    }
 
 
 def _focus_text(value, owner: str) -> str:
@@ -1844,6 +1978,7 @@ def normalize_observation(observation: dict) -> dict:
         "tick": _as_int(snapshot.get("tick")),
         "regionId": region_id,
         "livingAgentIds": living,
+        "haloAgentIds": halo_agent_id_entries(observation.get("halo")),
         "metrics": {
             "populationLiving": len(living),
             "regionPopulation": {region_id: len(living)},
@@ -2207,6 +2342,16 @@ def diff_observation(
         )
         faction_delta_rows = faction_deltas(previous["metrics"], current["metrics"])
         prediction_reviews = review_predictions(previous.get("predictionSeeds"), current)
+        previous_halo_ids = (
+            validate_halo_agent_ids(previous["haloAgentIds"])
+            if "haloAgentIds" in previous else ()
+        )
+        cross_region = cross_region_flow(
+            previous_living,
+            current_living,
+            previous_halo_ids,
+            current["haloAgentIds"],
+        )
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=previous_tick,
@@ -2224,6 +2369,12 @@ def diff_observation(
         population_delta = None
         faction_delta_rows = ()
         prediction_reviews = ()
+        cross_region = {
+            "classificationPresent": False,
+            "arrivals": 0,
+            "departures": 0,
+            "regions": (),
+        }
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=None,
@@ -2245,6 +2396,7 @@ def diff_observation(
         "birthAgentIds": birth_agent_ids,
         "departedAgentIds": departed_agent_ids,
         "demographicFlow": flow,
+        "crossRegionFlow": cross_region,
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
@@ -2331,6 +2483,22 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                     f"観測内の勢力{faction['name']}の人口が"
                     f"{faction['populationBefore']}→{faction['populationAfter']}"
                     f"（{faction['populationDelta']:+d}）"
+                ),
+            }
+        )
+    cross_region = diff.get("crossRegionFlow")
+    if (isinstance(cross_region, dict)
+            and cross_region.get("classificationPresent") is True
+            and (cross_region.get("arrivals", 0) > 0 or cross_region.get("departures", 0) > 0)):
+        candidates.append(
+            {
+                "kind": "cross_region_migration",
+                "eventId": None,
+                "score": DERIVED_TOPIC_WEIGHTS["cross_region_migration"],
+                "tick": tick,
+                "title": (
+                    "隣接地域との個体集合一致から、"
+                    f"流入{cross_region['arrivals']}・流出{cross_region['departures']}の移住が示唆される"
                 ),
             }
         )
@@ -2596,6 +2764,10 @@ def build_record(
         "focusAgentTracks": focus_tracks,
         "focusFamilyTracks": focus_family_tracks,
         "livingAgentIds": list(current["livingAgentIds"]),
+        "haloAgentIds": [
+            {"regionId": entry["regionId"], "direction": entry["direction"], "agentIds": list(entry["agentIds"])}
+            for entry in current["haloAgentIds"]
+        ],
         "topicSeeds": list(topic_seeds(topics)),
         "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],
         "seenEventIds": list(update_seen_event_ids(
@@ -2630,6 +2802,10 @@ def should_persist(observation: dict, previous: dict | None) -> bool:
     current_halo = current["metrics"]["halo"]
     if "halo" in previous_metrics or current_halo["haloPresent"]:
         if previous_metrics.get("halo") != current_halo:
+            return True
+    if "haloAgentIds" in previous or current["haloAgentIds"]:
+        previous_halo_ids = validate_halo_agent_ids(previous.get("haloAgentIds") or ())
+        if previous_halo_ids != current["haloAgentIds"]:
             return True
     # Same tick / region / living set: persist only if a new topic would be
     # introduced, i.e. the persisted seen-event set would grow.

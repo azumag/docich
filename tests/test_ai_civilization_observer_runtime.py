@@ -1677,3 +1677,107 @@ def test_same_center_tick_still_persists_when_halo_census_changes():
     changed = copy.deepcopy(first)
     changed["halo"]["neighbors"][0]["snapshot"]["agents"].pop(0)
     assert mod.should_persist(changed, record) is True
+
+
+def _cross_region_pair():
+    mod = runtime()
+    base = _halo_observation(load_fixture())
+    base["events"] = []
+    previous = mod.build_record(
+        base,
+        observed_at="2026-12-06T12:00:00+09:00",
+        source_base_url="https://moyo.bluemoon.works",
+        diff=mod.diff_observation(base, None),
+        topics=[],
+    )
+    current = copy.deepcopy(base)
+    current["snapshot"]["tick"] += 1
+    current["halo"]["neighbors"][0]["snapshot"]["tick"] += 1
+    return mod, previous, current
+
+
+def test_cross_region_flow_counts_only_conservative_exact_set_matches():
+    mod, previous, current = _cross_region_pair()
+    center = current["snapshot"]
+    neighbor = current["halo"]["neighbors"][0]["snapshot"]
+    halo_agent = next(agent for agent in neighbor["agents"] if agent["id"] == "agent-halo-1")
+    neighbor["agents"] = [agent for agent in neighbor["agents"] if agent["id"] != "agent-halo-1"]
+    center["agents"].append(dict(halo_agent, position={"x": 4, "y": 1}))
+    departed = next(agent for agent in center["agents"] if agent["id"] == "agent-1")
+    center["agents"] = [agent for agent in center["agents"] if agent["id"] != "agent-1"]
+    neighbor["agents"].append(dict(departed, position={"x": 4, "y": 1}))
+
+    diff = mod.diff_observation(current, previous)
+
+    assert diff["crossRegionFlow"] == {
+        "classificationPresent": True,
+        "arrivals": 1,
+        "departures": 1,
+        "regions": ({
+            "regionId": "garden-2",
+            "direction": "east",
+            "arrivals": 1,
+            "departures": 1,
+        },),
+    }
+    assert any(
+        topic["kind"] == "cross_region_migration"
+        and topic["title"] == "隣接地域との個体集合一致から、流入1・流出1の移住が示唆される"
+        for topic in mod.select_topics(diff)
+    )
+
+
+def test_cross_region_flow_skips_still_visible_or_ambiguous_ids():
+    mod, previous, current = _cross_region_pair()
+    center = current["snapshot"]
+    neighbor = current["halo"]["neighbors"][0]["snapshot"]
+    halo_agent = next(agent for agent in neighbor["agents"] if agent["id"] == "agent-halo-1")
+    center["agents"].append(dict(halo_agent, position={"x": 4, "y": 1}))
+    # The same id is still visible in the non-atomic neighbor snapshot, so the
+    # center arrival is evidence of duplication/ordering ambiguity rather than movement.
+
+    diff = mod.diff_observation(current, previous)
+
+    assert diff["crossRegionFlow"]["classificationPresent"] is True
+    assert diff["crossRegionFlow"]["arrivals"] == 0
+    assert diff["crossRegionFlow"]["departures"] == 0
+    assert not any(topic["kind"] == "cross_region_migration" for topic in mod.select_topics(diff))
+
+
+def test_previous_halo_ids_must_match_census_population():
+    mod, previous, current = _cross_region_pair()
+    previous["haloAgentIds"][0]["agentIds"] = previous["haloAgentIds"][0]["agentIds"][:-1]
+    with pytest.raises(ValueError, match="census population"):
+        mod.diff_observation(current, previous)
+
+
+def test_halo_id_cap_is_fail_closed():
+    mod = runtime()
+    data = _halo_observation(load_fixture())
+    data["halo"]["neighbors"][0]["snapshot"]["agents"] = [
+        {"id": f"agent-halo-{index}", "hp": 1, "factionId": "faction-a", "position": {"x": 1, "y": 1}}
+        for index in range(mod.OBSERVER_MAX_HALO_TRACKED_AGENT_IDS + 1)
+    ]
+    with pytest.raises(ValueError, match="halo living agent id set exceeds"):
+        mod.normalize_observation(data)
+
+
+def test_same_center_tick_persists_halo_id_composition_changes():
+    mod, previous, current = _cross_region_pair()
+    # Same center tick and same census counts, but a different living-id set in
+    # the neighbor: this is the comparison basis for later movement evidence.
+    same = copy.deepcopy(current)
+    same["snapshot"]["tick"] -= 1
+    same["halo"]["neighbors"][0]["snapshot"]["tick"] -= 1
+    assert mod.should_persist(same, previous) is False
+    neighbor = same["halo"]["neighbors"][0]["snapshot"]
+    replacement = dict(neighbor["agents"][0], id="agent-halo-replacement")
+    neighbor["agents"][0] = replacement
+    assert mod.should_persist(same, previous) is True
+
+
+def test_previous_halo_ids_require_census_metrics():
+    mod, previous, current = _cross_region_pair()
+    del previous["metrics"]["halo"]
+    with pytest.raises(ValueError, match="require their census"):
+        mod.diff_observation(current, previous)

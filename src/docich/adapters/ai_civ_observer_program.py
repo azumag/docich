@@ -477,7 +477,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "中心リージョンの詳細に加え、公開metaが示す隣接リージョンのpassive snapshotを census として使う。"
             "人口件数は中心リージョンの agent id 集合差分が正本で、birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
-            "周辺リージョンは独立した非原子的な tick のため、跨リージョン移住の厳密な追跡や halo を含めた合成地図にはしない。"
+            "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆として扱い、証明や halo を含めた合成地図にはしない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"
