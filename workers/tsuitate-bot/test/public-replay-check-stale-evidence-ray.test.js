@@ -35,7 +35,7 @@ function state(rayEvidenceAge) {
 }
 
 test("v28 reopens only stale check-time rays behind capture evidence", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v30");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v31");
   for (const age of [3, 4]) {
     const choice = chooseMove(state(age), { profile, seed: "fixture:50", recentMoves });
     assert.notEqual(choice.usi, "4i4b");

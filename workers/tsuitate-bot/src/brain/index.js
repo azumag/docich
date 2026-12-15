@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v30";
+export const BRAIN_VERSION = "tsuitate-brain-v31";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -41,6 +41,8 @@ const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 100;
 const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
 const FRESH_EVIDENCE_ESCAPE_WEIGHT = 5;
+const RECENT_EVIDENCE_ESCAPE_WEIGHT = 8;
+const ESCAPE_EVIDENCE_AGE_LIMIT = 1;
 // A failed king probe is only soft evidence: the foul may have come from a
 // second hidden attacker rather than the original checker. These factors
 // re-order hypotheses within the same turn; they never eliminate one.
@@ -49,7 +51,7 @@ const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
 const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
 const CHECK_STALE_EVIDENCE_AGE_LIMIT = 4;
 const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
-const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.1;
+const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.15;
 const PAST_RAY_FOUL_REPEAT_COUNT = 2;
 const PAST_RAY_FOUL_SCORE_PENALTY = 1;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
@@ -270,7 +272,9 @@ function checkResponses(observation, candidates) {
  */
 function escapeExposure(observation, king, destination) {
   const own = new Set(observation.pieces.map((piece) => piece.square));
-  const freshEnemy = new Set(observation.knownEnemies.filter((item) => item.age === 0).map((item) => item.square));
+  const recentEnemy = new Map(observation.knownEnemies
+    .filter((item) => item.age <= ESCAPE_EVIDENCE_AGE_LIMIT)
+    .map((item) => [item.square, item.age]));
   const tf = file(destination);
   const tr = rank(destination);
   const kf = file(king);
@@ -285,6 +289,8 @@ function escapeExposure(observation, king, destination) {
     }
     return 2;
   };
+  const evidenceWeight = (key) => (recentEnemy.get(key) === 0
+    ? FRESH_EVIDENCE_ESCAPE_WEIGHT : RECENT_EVIDENCE_ESCAPE_WEIGHT);
   let count = 0;
   for (const [dx, dy] of [...ORTHOGONALS, ...DIAGONALS]) {
     let x = tf;
@@ -294,8 +300,8 @@ function escapeExposure(observation, king, destination) {
       y += dy;
       if (!inBounds(x, y)) break;
       const key = square(x, y);
-      if (freshEnemy.has(key)) {
-        count += weight(key) * FRESH_EVIDENCE_ESCAPE_WEIGHT;
+      if (recentEnemy.has(key)) {
+        count += weight(key) * evidenceWeight(key);
         break;
       }
       if (own.has(key)) break;
@@ -306,7 +312,7 @@ function escapeExposure(observation, king, destination) {
     const x = tf + dx;
     const y = tr + dy;
     const key = square(x, y);
-    if (inBounds(x, y) && freshEnemy.has(key)) count += weight(key) * FRESH_EVIDENCE_ESCAPE_WEIGHT;
+    if (inBounds(x, y) && recentEnemy.has(key)) count += weight(key) * evidenceWeight(key);
     else if (inBounds(x, y) && !own.has(key)) count += weight(key);
   }
   return count;
