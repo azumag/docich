@@ -2456,6 +2456,200 @@ def test_previous_resource_metrics_are_validated_against_the_living_set():
         mod.diff_observation(data, previous)
 
 
+def _inventory_capacity_ready_observation(data):
+    data = _resource_ready_observation(data)
+    capacities = {"agent-1": 1, "agent-3": 8, "agent-4": 4}
+    for agent in data["snapshot"]["agents"]:
+        if agent["id"] in capacities:
+            agent["capacity"] = capacities[agent["id"]]
+        elif agent["id"] == "agent-2":
+            agent["capacity"] = 1
+            agent["inventory"] = {"wood": 999, "stone": 999, "food": 999}
+    return data
+
+
+def test_inventory_capacity_metrics_are_aggregate_and_ignore_dead_agents():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    baseline = mod.normalize_observation(data)["metrics"]["inventoryCapacity"]
+    assert baseline == {
+        "inventoryCapacityPresent": False,
+        "observedAgents": 0,
+        "totalCapacity": 0,
+        "totalLoad": 0,
+        "fullAgents": 0,
+        "minCapacity": 0,
+        "maxCapacity": 0,
+    }
+
+    enriched = _inventory_capacity_ready_observation(copy.deepcopy(data))
+    metrics = mod.normalize_observation(enriched)["metrics"]["inventoryCapacity"]
+    assert metrics == {
+        "inventoryCapacityPresent": True,
+        "observedAgents": 3,
+        "totalCapacity": 13,
+        "totalLoad": 10,
+        "fullAgents": 2,
+        "minCapacity": 1,
+        "maxCapacity": 8,
+    }
+    assert "agent-1" not in repr(metrics)
+
+
+def test_inventory_capacity_metrics_fail_closed_on_malformed_or_partial_fields():
+    mod = runtime()
+
+    def broken(mutate, match):
+        data = _inventory_capacity_ready_observation(copy.deepcopy(load_fixture()))
+        mutate(data)
+        with pytest.raises(ValueError, match=match):
+            mod.normalize_observation(data)
+
+    broken(
+        lambda data: data["snapshot"]["agents"][0].pop("capacity"),
+        "agent capacity fields are incomplete",
+    )
+    broken(
+        lambda data: data["snapshot"]["agents"][0].update({"capacity": 0}),
+        "agent capacity is invalid",
+    )
+    broken(
+        lambda data: data["snapshot"]["agents"][0]["inventory"].update({"food": 2}),
+        "inventory exceeds its capacity",
+    )
+
+    valid = {
+        "inventoryCapacityPresent": True,
+        "observedAgents": 3,
+        "totalCapacity": 13,
+        "totalLoad": 10,
+        "fullAgents": 2,
+        "minCapacity": 1,
+        "maxCapacity": 8,
+    }
+    missing_key = dict(valid)
+    missing_key.pop("totalLoad")
+    with pytest.raises(ValueError, match="inventory capacity metrics fields"):
+        mod.validate_inventory_capacity_metrics(missing_key)
+    for key, value in (
+        ("fullAgents", 4),
+        ("totalLoad", 14),
+        ("minCapacity", 9),
+        ("totalCapacity", 2),
+    ):
+        inconsistent = dict(valid, **{key: value})
+        with pytest.raises(ValueError, match="inventory capacity"):
+            mod.validate_inventory_capacity_metrics(inconsistent)
+
+
+def test_previous_inventory_capacity_metrics_must_match_the_living_set():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    inventory_capacity = copy.deepcopy(current["metrics"]["inventoryCapacity"])
+    inventory_capacity.update({
+        "inventoryCapacityPresent": True,
+        "observedAgents": len(current["livingAgentIds"]) + 1,
+        "totalCapacity": 96,
+        "totalLoad": 80,
+        "fullAgents": 1,
+        "minCapacity": 24,
+        "maxCapacity": 24,
+    })
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "inventoryCapacity": inventory_capacity,
+        },
+    }
+    with pytest.raises(ValueError, match="inventory capacity census must match"):
+        mod.diff_observation(data, previous)
+
+
+def test_inventory_capacity_history_is_stored_and_same_tick_backfilled_once():
+    mod = runtime()
+    data = _inventory_capacity_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=diff,
+    )
+    point = record["metricsHistory"][-1]
+    expected = {
+        "inventoryCapacityObservedAgents": 3,
+        "inventoryCapacityTotal": 13,
+        "inventoryLoadTotal": 10,
+        "inventoryFullAgents": 2,
+    }
+    assert {key: point[key] for key in expected} == expected
+
+    legacy = copy.deepcopy(record)
+    for key in expected:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=same_tick,
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert {key: point[key] for key in expected} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["inventoryFullAgents"] = 1
+    with pytest.raises(ValueError, match="inventory capacity history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_inventory_capacity_history_schema_is_fixed_and_bounded():
+    mod = runtime()
+    valid = [
+        {"tick": 1, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 0},
+        {
+            "tick": 2,
+            "observedAt": "2026-12-15T00:05:00+09:00",
+            "populationLiving": 3,
+            "inventoryCapacityObservedAgents": 3,
+            "inventoryCapacityTotal": 13,
+            "inventoryLoadTotal": 10,
+            "inventoryFullAgents": 2,
+        },
+    ]
+    assert mod.validate_metrics_history(valid)[-1]["inventoryCapacityTotal"] == 13
+
+    incomplete = copy.deepcopy(valid)
+    del incomplete[-1]["inventoryLoadTotal"]
+    with pytest.raises(ValueError, match="inventory capacity census is incomplete"):
+        mod.validate_metrics_history(incomplete)
+
+    wrong_denominator = copy.deepcopy(valid)
+    wrong_denominator[-1]["inventoryCapacityObservedAgents"] = 2
+    with pytest.raises(ValueError, match="inventory capacity census exceeds"):
+        mod.validate_metrics_history(wrong_denominator)
+
+    inconsistent = copy.deepcopy(valid)
+    inconsistent[-1]["inventoryLoadTotal"] = 14
+    with pytest.raises(ValueError, match="inventory capacity totals are inconsistent"):
+        mod.validate_metrics_history(inconsistent)
+
+    fabricated_empty = copy.deepcopy(valid)
+    fabricated_empty[0].update({
+        "inventoryCapacityObservedAgents": 0,
+        "inventoryCapacityTotal": 1,
+        "inventoryLoadTotal": 0,
+        "inventoryFullAgents": 0,
+    })
+    with pytest.raises(ValueError, match="empty inventory capacity census"):
+        mod.validate_metrics_history(fabricated_empty)
+
+
 def _trait_ready_observation(data):
     traits = {
         "agent-1": {"vitality": 1.0, "carryingCapacity": 0.95},

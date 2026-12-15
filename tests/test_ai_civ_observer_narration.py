@@ -58,6 +58,15 @@ def draft():
                     "workshop": {"active": 0, "building": 1},
                 },
             },
+            "inventoryCapacity": {
+                "inventoryCapacityPresent": True,
+                "observedAgents": 12,
+                "totalCapacity": 300,
+                "totalLoad": 260,
+                "fullAgents": 4,
+                "minCapacity": 24,
+                "maxCapacity": 32,
+            },
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -161,7 +170,10 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "resources" in seen["prompt_text"]
     assert "energyZeroAgents" in seen["prompt_text"]
     assert "not a confirmed starvation diagnosis" in seen["prompt_text"]
-    assert "inventory" not in seen["prompt_text"]
+    assert "inventoryCapacity" in seen["prompt_text"]
+    assert "fullAgents" in seen["prompt_text"]
+    assert "not proof of its cause" in seen["prompt_text"]
+    assert '"inventory"' not in seen["prompt_text"]
     assert "may not be used to invent named individuals or families" in seen["prompt_text"]
     assert "reproductiveRoleObservedAgents" in seen["prompt_text"]
     assert "not sex or gender identity" in seen["prompt_text"]
@@ -278,6 +290,22 @@ def test_invalid_trait_metrics_fail_closed_before_generation():
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_input"
+
+
+def test_invalid_inventory_capacity_metrics_fail_closed_before_generation():
+    for mutate in (
+        lambda metrics: metrics.pop("totalLoad"),
+        lambda metrics: metrics.update({"totalLoad": 301}),
+        lambda metrics: metrics.update({"fullAgents": 13}),
+        lambda metrics: metrics.update({"minCapacity": 33}),
+    ):
+        broken = draft()
+        mutate(broken["metrics"]["inventoryCapacity"])
+        result = generate_narration(
+            broken, agents=AGENT, env=enabled_env(),
+            generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+        )
+        assert result.status == "invalid_input"
 
 
 def test_invalid_migration_metrics_fail_closed_before_generation():

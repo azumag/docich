@@ -512,7 +512,58 @@ def _vitals_trend_text(history) -> str | None:
     return "HP推移: " + " / ".join(parts)
 
 
-def _resource_census_lines(resources, history=(), vitals=None, structures=None) -> list[str]:
+def _inventory_capacity_text(metrics) -> str | None:
+    """Compact aggregate carrying-capacity pressure; hidden while unobserved."""
+
+    if not isinstance(metrics, dict) or metrics.get("inventoryCapacityPresent") is not True:
+        return None
+    observed = _resource_amount(metrics.get("observedAgents"))
+    total_capacity = _resource_amount(metrics.get("totalCapacity"))
+    total_load = _resource_amount(metrics.get("totalLoad"))
+    full = _resource_amount(metrics.get("fullAgents"))
+    minimum = _resource_amount(metrics.get("minCapacity"))
+    maximum = _resource_amount(metrics.get("maxCapacity"))
+    values = (observed, total_capacity, total_load, full, minimum, maximum)
+    if any(value is None or value < 0 for value in values) or observed == 0:
+        return None
+    if full > observed or total_load > total_capacity or minimum > maximum:
+        return None
+    return (
+        f"携行容量: {total_load}/{total_capacity}・満載{full}/{observed}体"
+        f"（{minimum}〜{maximum}）"
+    )
+
+
+def _inventory_capacity_trend_text(history) -> str | None:
+    """Compact trailing capacity utilization/full-inventory trend."""
+
+    rows = []
+    for entry in reversed(history if isinstance(history, (list, tuple)) else ()):
+        if not isinstance(entry, dict):
+            break
+        observed = _resource_amount(entry.get("inventoryCapacityObservedAgents"))
+        capacity = _resource_amount(entry.get("inventoryCapacityTotal"))
+        load = _resource_amount(entry.get("inventoryLoadTotal"))
+        full = _resource_amount(entry.get("inventoryFullAgents"))
+        if any(value is None for value in (observed, capacity, load, full)):
+            break
+        if observed == 0 or full > observed or capacity < observed or load > capacity:
+            break
+        rows.append((observed, capacity, load, full))
+        if len(rows) == 8:
+            break
+    if len(rows) < 2:
+        return None
+    rows.reverse()
+    full_values = [row[3] for row in rows]
+    utilization = [round(row[2] * 100 / row[1]) for row in rows]
+    return (
+        f"携行容量推移: 満載{_count_sparkline(full_values, max(full_values))}"
+        f"（{full_values[0]}→{full_values[-1]}）・利用率{utilization[0]}%→{utilization[-1]}%"
+    )
+
+
+def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -555,6 +606,12 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None) 
             lines.append("個体状態: 携帯食・エネルギーの集計は未観測。")
     else:
         lines.append("個体状態: 携帯食・エネルギーは未観測。")
+    inventory_capacity_text = _inventory_capacity_text(inventory_capacity)
+    if inventory_capacity_text is not None:
+        lines.append(inventory_capacity_text)
+    inventory_capacity_trend = _inventory_capacity_trend_text(history)
+    if inventory_capacity_trend is not None:
+        lines.append(inventory_capacity_trend)
     vitals_current = _vitals_current_text(vitals)
     if vitals_current is not None:
         lines.append(vitals_current)
@@ -1093,6 +1150,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             draft.get("metricsHistory") or (),
             (draft.get("metrics") or {}).get("vitals"),
             (draft.get("metrics") or {}).get("structures"),
+            (draft.get("metrics") or {}).get("inventoryCapacity"),
         ),
         fallback="資源・食料 census はまだ観測できない。",
     )

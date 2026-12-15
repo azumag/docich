@@ -310,6 +310,56 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
         if not resource_input["factionResourcesPresent"] and any(resource_input["stored"].values()):
             raise ValueError("invalid_input")
 
+    inventory_capacity_input = None
+    inventory_capacity = metrics.get("inventoryCapacity")
+    if inventory_capacity is not None:
+        required = {
+            "inventoryCapacityPresent", "observedAgents", "totalCapacity", "totalLoad",
+            "fullAgents", "minCapacity", "maxCapacity",
+        }
+        if (not isinstance(inventory_capacity, Mapping) or set(inventory_capacity) != required
+                or type(inventory_capacity.get("inventoryCapacityPresent")) is not bool):
+            raise ValueError("invalid_input")
+        observed_capacity = inventory_capacity.get("observedAgents")
+        if (type(observed_capacity) is not int or isinstance(observed_capacity, bool)
+                or not 0 <= observed_capacity <= 10000):
+            raise ValueError("invalid_input")
+        inventory_capacity_input = {
+            "inventoryCapacityPresent": inventory_capacity["inventoryCapacityPresent"],
+            "observedAgents": observed_capacity,
+        }
+        for key in ("totalCapacity", "totalLoad"):
+            value = inventory_capacity.get(key)
+            if (type(value) is not int or isinstance(value, bool)
+                    or not 0 <= value <= 10_240_000):
+                raise ValueError("invalid_input")
+            inventory_capacity_input[key] = value
+        full = inventory_capacity.get("fullAgents")
+        if (type(full) is not int or isinstance(full, bool)
+                or not 0 <= full <= 10000):
+            raise ValueError("invalid_input")
+        inventory_capacity_input["fullAgents"] = full
+        for key in ("minCapacity", "maxCapacity"):
+            value = inventory_capacity.get(key)
+            if (type(value) is not int or isinstance(value, bool)
+                    or not 0 <= value <= 1024):
+                raise ValueError("invalid_input")
+            inventory_capacity_input[key] = value
+        if observed_capacity == 0:
+            if inventory_capacity_input["inventoryCapacityPresent"] or any(
+                inventory_capacity_input[key]
+                for key in ("totalCapacity", "totalLoad", "fullAgents", "minCapacity", "maxCapacity")
+            ):
+                raise ValueError("invalid_input")
+        elif (not inventory_capacity_input["inventoryCapacityPresent"]
+                or full > observed_capacity
+                or not 1 <= inventory_capacity_input["minCapacity"] <= inventory_capacity_input["maxCapacity"] <= 1024
+                or not observed_capacity * inventory_capacity_input["minCapacity"]
+                <= inventory_capacity_input["totalCapacity"]
+                <= observed_capacity * inventory_capacity_input["maxCapacity"]
+                or inventory_capacity_input["totalLoad"] > inventory_capacity_input["totalCapacity"]):
+            raise ValueError("invalid_input")
+
     migration_input = None
     migration = metrics.get("migration")
     if migration is not None:
@@ -468,6 +518,8 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
         result["traits"] = traits_input
     if resource_input is not None:
         result["resources"] = resource_input
+    if inventory_capacity_input is not None:
+        result["inventoryCapacity"] = inventory_capacity_input
     if migration_input is not None:
         result["migration"] = migration_input
     if roles_input is not None:
@@ -492,7 +544,9 @@ def _prompt(facts: Mapping[str, object]) -> str:
         "statistics for optional heritable multipliers; never claim individual fitness, genes, or an evolutionary "
         "direction from one census. resources contains only aggregate counts; "
         "energyZeroAgents is an exact count of agents observed at energy 0, not a confirmed starvation diagnosis, "
-        "and absent agent/faction fields mean unknown rather than zero. migration is only the current count of agents "
+        "and absent agent/faction fields mean unknown rather than zero. inventoryCapacity contains only aggregate "
+        "capacity/load/full-inventory counts; a full inventory is an exact current state, not proof of its cause. "
+        "migration is only the current count of agents "
         "carrying route markers, never proof of a completed move. roles is only an aggregate distribution of "
         "living agents by upstream role; composition changes may reflect births, deaths, migration, or reassignment, "
         "so never claim which individuals changed jobs. agentActivity is only an aggregate fixed-category census "
