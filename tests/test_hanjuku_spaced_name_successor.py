@@ -106,6 +106,49 @@ def test_a_covered_ally_name_fits_only_the_open_ally():
     assert not panel_name_reads_as(battle.ally_field, 'キッシュ', 'ally')
 
 
+def test_a_spaced_name_requires_the_blank_cell_to_match():
+    field = ((24, 'ラ'), (40, 'タ'), (48, 'ー'), (56, 'シ'), (64, 'ュ'))
+    assert panel_name_reads_as(field, 'ラ ターシュ', 'enemy')
+    assert not panel_name_reads_as(field, 'ラターシュ', 'enemy')
+    assert not panel_name_reads_as(field, 'ラ  ターシュ', 'enemy')
+    assert not panel_name_reads_as((*field, (32, 'X')), 'ラ ターシュ', 'enemy')
+    assert not panel_name_reads_as((*field, (32, '\ufffd')), 'ラ ターシュ', 'enemy')
+    assert panel_name_reads_as((*field, (72, '\ufffd')), 'ラ ターシュ', 'enemy')
+
+
+def test_the_attack_plan_general_can_resolve_a_first_covered_ally_name():
+    mem = {'chapter': 12, 'tick': 100,
+           'plan': {'attack': {'general': 'レモン', 'side': 'attack', 'castle': CASTLE}}}
+    assert policy.battle_step(screen(KAIN), mem) == []
+    assert mem['battle_seen'] == ['カイン', 'レモン'] and 'battle' not in mem
+    [readthrough] = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
+    assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
+            readthrough['match_source']) == ('ally', 'モン', 'レモン', 'attack_plan')
+    policy.battle_step(screen(KAIN), mem)
+    assert (mem['battle']['enemy'], mem['battle']['ally']) == ('カイン', 'レモン')
+    assert len(decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')) == 1
+
+
+def test_the_defense_garrison_can_resolve_a_first_covered_ally_name():
+    mem = {'chapter': 12, 'tick': 100,
+           'plan': {'attack': {'general': None, 'side': 'defense', 'castle': CASTLE}},
+           'world': {'garrison': {CASTLE: ['グレイ', 'レモン']}}}
+    assert policy.battle_step(screen(KAIN), mem) == []
+    assert mem['battle_seen'] == ['カイン', 'レモン'] and 'battle' not in mem
+    [readthrough] = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
+    assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
+            readthrough['match_source']) == ('ally', 'モン', 'レモン', 'garrison')
+
+
+def test_ambiguous_context_candidates_stay_unresolved():
+    mem = {'chapter': 12, 'tick': 100,
+           'plan': {'attack': {'general': None, 'side': 'defense', 'castle': CASTLE}},
+           'world': {'garrison': {CASTLE: ['レモン', 'ギモン']}}}
+    assert policy.battle_step(screen(KAIN), mem) == []
+    assert mem['battle_seen'] is None and 'battle' not in mem
+    assert decisions(mem.get('_records') or [], 'battle_occlusion_readthrough') == []
+
+
 def kishuu_handoff():
     state = attack_state('ハバティー', 'キッシュ', 26, start_enemy_hp=54)
     state, actions, records = step(state, PANEL)
@@ -132,11 +175,18 @@ def test_the_next_defender_continues_the_attack_on_the_closing_frame():
 
 def test_covered_panels_stay_on_the_open_fight():
     state, _, _ = kishuu_handoff()
-    for path, ally_hp in zip(COVERED, (26, 16, 6)):
+    for index, (path, ally_hp) in enumerate(zip(COVERED, (26, 16, 6))):
         state, actions, records = step(state, path)
         cur = state['policy']['battle']
         assert (cur['enemy'], cur['ally'], cur['ally_hp']) == ('ラ ターシュ', 'キッシュ', ally_hp)
         assert not decisions(records, 'battle_start') and not decisions(records, 'battle_result')
+        readthroughs = decisions(records, 'battle_occlusion_readthrough')
+        if index == 0:
+            [readthrough] = readthroughs
+            assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
+                    readthrough['match_source']) == ('enemy', 'ターシ', 'ラ ターシュ', 'record')
+        else:
+            assert readthroughs == []  # at most one observability row per battle
         assert actions  # v1987 sent nothing on these frames
 
 
@@ -181,6 +231,12 @@ def test_a_covered_name_confirms_the_pending_opening_instead_of_restarting_it():
     assert mem['battle_seen'] == ['カイン', 'レモン'] and 'battle' not in mem
     policy.battle_step(screen(KAIN), mem)
     assert (mem['battle']['enemy'], mem['battle']['ally']) == ('カイン', 'レモン')
+    readthroughs = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
+    [readthrough] = readthroughs
+    assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
+            readthrough['match_source']) == ('ally', 'モン', 'レモン', 'pending')
+    policy.battle_step(screen(KAIN), mem)
+    assert len(decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')) == 1
 
 
 def test_a_covered_name_that_fits_no_pending_reading_restarts_the_gate():

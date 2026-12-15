@@ -90,6 +90,12 @@ legacy record では既存の最新 census から先頭1点だけを導出し、
 これらは完全一致した個体集合から数えた下限的証拠であり、移住の全量や厳密な証明ではない。人口整合の正本である `births` / `deaths` は変えず、
 跨地域流入が window births、跨地域流出が window deaths を超える保存状態は fail-closed とする。legacy entry から件数を捏造せず、完全一致の分類が得られた観測から表示を始める。
 表示は既存の人口推移行にある demographic-flow sparkline と同じ zero-based 件数スケールへ `跨地域流入` / `跨地域流出` を追加し、個体 id や neighbor の生 census は表示・LLM narration input に出さない。
+同日追記20: center region の tiles / faction resources / living agent inventory+energy から bounded な `metrics.resources` census を導出し、
+`resourceCensus` frame へ食料・木材/石材・携帯食0/エネルギー0の個体数を表示する。tile の `resource` 欠損は実際の0として扱うが、agent/faction の optional fields が無い場合は0と混同せず未観測と表示する。
+`energyZeroAgents` は飢餓確定診断ではなく、その観測時点で energy がちょうど0だった living agent 数の exact な観測値である。raw inventory、agent id、個別位置は保存・表示・LLM narration input に出さない。
+前回・今回の両方で agent inventory+energy が比較できる場合だけ、energy0個体の増加・解消を exact な `resource_pressure` topic として選出する。携帯食0件数は画面では示すが、通常の食行動で短時間に変わりうるため現時点では topic 化しない。
+同日追記21: `metricsHistory` の観測点へ食料関連の aggregate census を bounded に保持する。tile food/capacity は常に記録し、faction resources や agent inventory+energy が観測できる場合だけ stored/carried/携帯食0/energy0 を記録する。
+legacy entry から値を捏造せず、一部だけの agent/tile/stored fields、tile food > capacity、人口を超える個体件数、前回 census と一致しない最新点、同じ tick で変化する resource 値は fail-closed とする。表示は `resourceCensus` frame 内の zero-based sparkline で、食料量系列と個体件数系列を別々の最大値付きスケールに分ける。raw inventory・agent id・neighbor census は表示・LLM narration input に出さない。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -224,6 +230,16 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       ]
     },
     "migration": {"pioneerAgents": 2, "familyFollowers": 3, "agentsInvolved": 4},
+    "resources": {
+      "agentFieldsPresent": true,
+      "carried": {"wood": 4, "stone": 1, "food": 23},
+      "noCarriedFoodAgents": 7,
+      "energyZeroAgents": 0,
+      "factionResourcesPresent": true,
+      "stored": {"wood": 20, "stone": 4, "food": 30},
+      "tile": {"wood": 80, "stone": 35, "food": 12},
+      "tileCapacity": {"wood": 120, "stone": 60, "food": 40}
+    },
     "halo": {
       "haloPresent": true,
       "radius": 1,
@@ -247,7 +263,10 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "tick": 123, "observedAt": "<ISO8601 JST>", "populationLiving": 100,
       "births": 4, "deaths": 1,
       "newborns": 3, "arrivals": 1,
-      "confirmedDeaths": 1, "unattributedDepartures": 0
+      "confirmedDeaths": 1, "unattributedDepartures": 0,
+      "tileFood": 12, "tileFoodCapacity": 40,
+      "storedFood": 30, "carriedFood": 23,
+      "noCarriedFoodAgents": 7, "energyZeroAgents": 0
     }
   ],
   "journal": [
@@ -315,10 +334,11 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 ```
 
 - 前回 diff は `observedAt` / `tick` / `metrics` / `livingAgentIds` / `seenEventIds` を使う。`births` / `deaths` はこの保存レコードの `livingAgentIds` と今回 snapshot の `agents[]` から観測側で導出する（前回 id 集合を持てない場合は `births`/`deaths` を計算できない旨を明記して MVP 対象外とする）。LLM 文言は保存しない。
-- `metricsHistory` は人口時系列と、計算可能な窓の新規/消失・分類済み内訳を保持する bounded rolling log で、上限 `OBSERVER_METRICS_HISTORY_CAP = 24`、古い順、tick 重複なし。内訳を持つ entry では `births = newborns + arrivals`、`deaths = confirmedDeaths + unattributedDepartures` が必須で、一部だけの内訳や不一致は fail-closed とする。既存の legacy record に履歴が無い場合は、その record の `observedAt` / `tick` / `populationLiving` から最初の1点を導出する。同じ tick の再観測では点を複製せず、tick が履歴より後退した場合は時系列を捏造できないため fail-closed とする。
+- `metricsHistory` は人口時系列と、計算可能な窓の新規/消失・分類済み内訳を保持する bounded rolling log で、上限 `OBSERVER_METRICS_HISTORY_CAP = 24`、古い順、tick 重複なし。内訳を持つ entry では `births = newborns + arrivals`、`deaths = confirmedDeaths + unattributedDepartures` が必須で、一部だけの内訳や不一致は fail-closed とする。食料関連の resource fields も aggregate だけを任意キーとして保持し、tile fields は一体、agent fields は `carriedFood` / `noCarriedFoodAgents` / `energyZeroAgents` が一体、stored/agent fields は tile fields を必要とする。tile food が capacity を超える場合、個体件数がその点の人口を超える場合、同じ tick で保存済み resource 値が変わる場合は fail-closed とする。既存の legacy record に履歴が無い場合は、その record の `observedAt` / `tick` / `populationLiving` から最初の1点を導出する。同じ tick の再観測では点を複製せず、tick が履歴より後退した場合は時系列を捏造できないため fail-closed とする。
 - `journal` は週次総集編用の bounded rolling log で、上限 `OBSERVER_JOURNAL_CAP = 24`、古い順、tick 重複なし。各 entry はその観測時の人口・前回比・新規/消失（計算可能な場合）と紹介 topic（最大 `OBSERVER_JOURNAL_TOPIC_CAP = 6`）を持つ。legacy record に journal が無い場合は、その record の `tick` / `observedAt` / `populationLiving` / `topicSeeds` から先頭 entry だけを導出する。同じ tick の再観測では entry を複製せず、新たに紹介した topic だけを bounded に merge する。`observedAt` は timezone 付き ISO8601、tick/時刻が後退する保存状態では fail-closed とする。
 - `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
+- `metrics.resources` は現在観測時点の bounded な center region の資源 census で、履歴ではない。wood/stone/food の carried/stored/tile/tileCapacity、携帯食0の living agent 数、energy0の living agent 数を集計だけで保持する。agent inventory+energy や faction resources が legacy/minimal snapshot に無い場合は presence flag で未観測と0を区別し、一部だけ欠ける場合や malformed な present field は fail-closed とする。tile amount は capacity を超えず、agent 件数は前回 living id 集合を超えない。`energyZeroAgents` は飢餓の確定診断ではなく exact な状態観測値である。
 - `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。中心 region が同一 tick でも halo census が変化した場合は record を更新し、古い census を次回比較の正本にしない。
 - `haloAgentIds` は neighbor ごとの完全な living agent id 集合で、`metrics.halo` の region/population census と完全一致しなければならない。id 総数上限 `OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000`、region/direction は一意。跨リージョン snapshot は非原子的なので id が複数 region に重複することは許容するが、その id は移住推定から外す。center に新しく現れた id が前回ちょうど1つの neighbor にあり現在の全 neighbor に無い場合だけ流入示唆、center から消えた id が現在ちょうど1つの neighbor にあり前回の全 neighbor に無かった場合だけ流出示唆として数える。これは下限的な証拠であり、人口整合の births/deaths 件数を変更しない。
 - `worldLayout` が present なら schemaVersion1・`global-grid`・一意な region・bounded integer origin を検証し、region 集合が観測 center+halo と一致しない場合は fail-closed とする。合成時は全 snapshot の矩形 extent が一致すること、neighbor の origin 差分が direction の hex lattice offset と一致すること、active hex tile が共有 lattice 上で重複しないこと、living agent/構造物が active hex 内にあることを検証する。表示は最大64x32への集約で、agent/構造物/topic marker は terrain より優先する。

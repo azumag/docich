@@ -664,6 +664,7 @@ def panel_name_reads_as(field, name, side: str) -> bool:
         return False
     x0, x1 = PANEL_NAME_FIELDS[side]
     expected = {x0 + 8 * i: ch for i, ch in enumerate(name) if ch != ' '}
+    blanks = {x0 + 8 * i for i, ch in enumerate(name) if ch == ' '}
     if not expected or max(expected) >= x1:
         return False
     cells = dict(field)
@@ -674,7 +675,11 @@ def panel_name_reads_as(field, name, side: str) -> bool:
             return False
         if got == ch:
             agreed += 1
-    if any(got != UNKNOWN and x not in expected for x, got in cells.items()):
+    # A readable glyph outside the name cannot fit. An UNKNOWN in one of the
+    # name's own blank cells cannot prove that blank either; UNKNOWN padding
+    # after the name may still be only a sprite over empty tiles.
+    if any(x not in expected and (got != UNKNOWN or x in blanks)
+           for x, got in cells.items()):
         return False
     return agreed >= 2
 

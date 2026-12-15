@@ -254,6 +254,117 @@ def _halo_population_delta_text(draft) -> str | None:
     return "周辺人口変化: " + "・".join(parts)
 
 
+def _resource_amount(value) -> int | None:
+    return value if type(value) is int and not isinstance(value, bool) and value >= 0 else None
+
+
+def _resource_part(triple: dict | None, kind: str, *, present: bool) -> str:
+    if not present or not isinstance(triple, dict):
+        return "未観測"
+    value = _resource_amount(triple.get(kind))
+    return str(value) if value is not None else "未観測"
+
+
+def _resource_census_lines(resources, history=()) -> list[str]:
+    """Compact aggregate resource facts; unknown data is never rendered as zero."""
+
+    if not isinstance(resources, dict):
+        return ["資源・食料 census はまだ観測できない。"]
+    agent_present = resources.get("agentFieldsPresent") is True
+    faction_present = resources.get("factionResourcesPresent") is True
+    carried = resources.get("carried")
+    stored = resources.get("stored")
+    tile = resources.get("tile")
+    capacity = resources.get("tileCapacity")
+    if not isinstance(tile, dict) or not isinstance(capacity, dict):
+        return ["資源・食料 census はまだ観測できない。"]
+
+    def tile_text(kind: str) -> str:
+        amount = _resource_amount(tile.get(kind))
+        maximum = _resource_amount(capacity.get(kind))
+        if amount is None or maximum is None:
+            return "未観測"
+        return f"{amount}/{maximum}"
+
+    lines = [
+        "食料: "
+        f"携帯{_resource_part(carried, 'food', present=agent_present)}・"
+        f"備蓄{_resource_part(stored, 'food', present=faction_present)}・"
+        f"地表{tile_text('food')}",
+        "木材: "
+        f"携帯{_resource_part(carried, 'wood', present=agent_present)}・"
+        f"備蓄{_resource_part(stored, 'wood', present=faction_present)}・"
+        f"地表{tile_text('wood')} / 石材: "
+        f"携帯{_resource_part(carried, 'stone', present=agent_present)}・"
+        f"備蓄{_resource_part(stored, 'stone', present=faction_present)}・"
+        f"地表{tile_text('stone')}",
+    ]
+    if agent_present:
+        no_food = _resource_amount(resources.get("noCarriedFoodAgents"))
+        zero_energy = _resource_amount(resources.get("energyZeroAgents"))
+        if no_food is not None and zero_energy is not None:
+            lines.append(f"個体状態: 携帯食0が{no_food}体・エネルギー0が{zero_energy}体")
+        else:
+            lines.append("個体状態: 携帯食・エネルギーの集計は未観測。")
+    else:
+        lines.append("個体状態: 携帯食・エネルギーは未観測。")
+    lines.extend(_resource_trend_lines(history))
+    return lines
+
+
+def _trailing_resource_series(history, key: str) -> list[int]:
+    """Trailing contiguous values for one resource-history series."""
+
+    if not isinstance(history, (list, tuple)):
+        return []
+    values = []
+    for entry in reversed(history):
+        if not isinstance(entry, dict) or key not in entry:
+            break
+        value = _resource_amount(entry.get(key))
+        if value is None:
+            return []
+        values.append(value)
+    values.reverse()
+    return values[-12:]
+
+
+def _resource_trend_lines(history) -> list[str]:
+    """Zero-based compact food-security trends inside the resource frame."""
+
+    food_series = []
+    for key, label in (
+        ("carriedFood", "携帯"),
+        ("storedFood", "備蓄"),
+        ("tileFood", "地表"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            food_series.append((label, values))
+    lines = []
+    if food_series:
+        maximum = max(value for _, values in food_series for value in values)
+        lines.append(
+            f"食料推移(最大{maximum}): "
+            + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in food_series)
+        )
+    agent_series = []
+    for key, label in (
+        ("noCarriedFoodAgents", "食0"),
+        ("energyZeroAgents", "エネ0"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            agent_series.append((label, values))
+    if agent_series:
+        maximum = max(value for _, values in agent_series for value in values)
+        lines.append(
+            f"個体状態推移(最大{maximum}): "
+            + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in agent_series)
+        )
+    return lines
+
+
 def _halo_population_history_text(history) -> str | None:
     """Compact per-neighbor census sparklines from the bounded rolling history."""
 
@@ -527,6 +638,13 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         fallback="長期文明史年表はまだない。",
     )
     focus_lines = _focus_spotlight_lines(draft.get("focusAgentTracks"), draft.get("focusFamilyTracks"))
+    resource_lines = _list(
+        _resource_census_lines(
+            (draft.get("metrics") or {}).get("resources"),
+            draft.get("metricsHistory") or (),
+        ),
+        fallback="資源・食料 census はまだ観測できない。",
+    )
 
     urls = []
     for response in responses:
@@ -540,6 +658,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "question": f"{draft['regionId']} のAI社会で前回から何が変わったか",
         "summary": _clip(summary_source, 300),
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
+        "resourceCensus": resource_lines,
         "individualSpotlights": focus_lines,
         "worldMap": draft["worldMap"],
         "haloWorldMap": draft.get("haloWorldMap", "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。"),
@@ -555,6 +674,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "人口件数は中心リージョンの agent id 集合差分が正本で、birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
             "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分で、跨地域流入/流出の推移は下限的証拠である。"
+            "資源・食料 census は中心snapshot時点の集計で、energy0は飢餓確定ではない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

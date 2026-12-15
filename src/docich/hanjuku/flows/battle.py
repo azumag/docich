@@ -1200,13 +1200,62 @@ _PENDING_PANEL_READINGS = ('successor_seen', 'attack_successor_seen', 'entry_suc
 
 
 def _occlusion_candidates(mem, side):
-    """(record name, pending names) a covered half of the panel may be."""
+    """(record name, {candidate name: source}) a covered half of the panel may be."""
     index = 0 if side == 'enemy' else 1
     cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     pending = [mem.get('battle_seen'), *(cur.get(key) for key in _PENDING_PANEL_READINGS)]
-    names = {reading[index] for reading in pending
-             if isinstance(reading, list) and len(reading) == 2 and isinstance(reading[index], str)}
+    names = {}
+    for reading in pending:
+        if isinstance(reading, list) and len(reading) == 2 and isinstance(reading[index], str):
+            names.setdefault(reading[index], 'pending')
+    if side != 'ally':
+        return cur.get(side), names
+
+    entry = _plan_region(mem).get('attack')
+    entry = entry if isinstance(entry, dict) else {}
+    battle_side = cur.get('side') or entry.get('side')
+    castle = cur.get('castle') or entry.get('castle')
+    if battle_side == 'attack':
+        general = entry.get('general')
+        if isinstance(general, str) and general:
+            names.setdefault(general, 'attack_plan')
+    elif battle_side == 'defense' and isinstance(castle, str) and castle:
+        members = (_world(mem).get('garrison') or {}).get(castle)
+        if isinstance(members, list):
+            for name in members:
+                if isinstance(name, str) and name:
+                    names.setdefault(name, 'garrison')
     return cur.get(side), names
+
+
+def _note_occlusion_readthrough(mem, names, match):
+    """File the first accepted occluded-name read-through for one battle.
+
+    The record is observability only. A match against the open battle is
+    latched on that battle record; a match against a pending two-panel opening
+    is carried into the battle when that opening completes. Neither latch
+    affects recognition, inputs, or battle settlement.
+    """
+    if match is None:
+        return
+    pair = [names['enemy'], names['ally']]
+    source = match['match_source']
+    cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else None
+    if cur is not None and pair == [cur.get('enemy'), cur.get('ally')]:
+        if cur.get('occlusion_readthrough_logged'):
+            return
+        cur['occlusion_readthrough_logged'] = True
+    else:
+        pending = mem.get('battle_occlusion_readthrough_pending')
+        if isinstance(pending, dict) and pending.get('pair') == pair:
+            return
+        mem['battle_occlusion_readthrough_pending'] = {'pair': pair}
+    _record(mem, 'battle_occlusion_readthrough', enemy=names['enemy'], ally=names['ally'],
+            side=match['side'], fragment=match['fragment'], adopted_name=match['adopted_name'],
+            match_source=source,
+            observed_metric={'side': match['side'], 'fragment': match['fragment'],
+                             'adopted_name': match['adopted_name'], 'match_source': source},
+            reason='遮蔽された戦闘パネル名を開いている記録・待機中の読み・戦闘文脈と照合して採用')
 
 
 def _read_through_occlusion(mem, b):
@@ -1219,25 +1268,34 @@ def _read_through_occlusion(mem, b):
     bound a successor fight to a general who does not exist. A hidden half is
     the open record's name when its readable glyphs sit on that name's own
     cells (``panel_name_reads_as``), else the one name a two-panel gate is
-    waiting for, so a sprite neither splits the live fight nor restarts a
-    pending opening. Otherwise the reading is unresolved and no path may open
-    or rebind a record from it.
+    waiting for or the battle context supplies (the attacker's sortie general,
+    or the attacked castle's garrison for the defender), so a sprite neither
+    splits the live fight nor restarts a pending opening. Otherwise the
+    reading is unresolved and no path may open or rebind a record from it.
     """
     names = {'enemy': b.enemy, 'ally': b.ally}
+    readthrough = None
     for side, occluded, field in (('enemy', b.enemy_occluded, b.enemy_field),
                                   ('ally', b.ally_occluded, b.ally_field)):
         if not occluded:
             continue
         record, pending = _occlusion_candidates(mem, side)
+        adopted, match_source = None, None
         if panel_name_reads_as(field, record, side):
-            names[side] = record
-            continue
-        fits = {name for name in pending if panel_name_reads_as(field, name, side)}
-        if len(fits) != 1:
-            return b, True
-        names[side] = fits.pop()
+            adopted, match_source = record, 'record'
+        else:
+            fits = {name: source for name, source in pending.items()
+                    if panel_name_reads_as(field, name, side)}
+            if len(fits) != 1:
+                return b, True
+            adopted, match_source = next(iter(fits.items()))
+        names[side] = adopted
+        if readthrough is None:
+            readthrough = {'side': side, 'fragment': getattr(b, side),
+                           'adopted_name': adopted, 'match_source': match_source}
     if (names['enemy'], names['ally']) == (b.enemy, b.ally):
         return b, False
+    _note_occlusion_readthrough(mem, names, readthrough)
     return _replace(b, enemy=names['enemy'], ally=names['ally']), False
 
 
@@ -1357,6 +1415,10 @@ def battle_step(screen: Screen, mem):
                                'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
                                'card_consumption_complete': True, 'card_evidence_version': 1,
                                **context}
+        pending_readthrough = mem.pop('battle_occlusion_readthrough_pending', None)
+        if (isinstance(pending_readthrough, dict)
+                and pending_readthrough.get('pair') == [b.enemy, b.ally]):
+            cur['occlusion_readthrough_logged'] = True
         if ally_hp_unread:
             cur['ally_hp_unread'] = True
         # docich#6220: a defender-successor handoff already measured this

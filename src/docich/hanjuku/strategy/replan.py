@@ -594,13 +594,16 @@ def _known_residents(mem, garrison, castle):
 
 
 def _sender_residents(mem, garrison, castle):
-    """送出判定用の名簿解決。第12話は実行ゲート(orders._ready)と同じ最新解決を使う。
+    """送出判定用の名簿解決。第12話は実行ゲート(orders._ready)と同じ解決を使う。
 
-    古い完全読み(garrison)が残る本城でも、新しい1ページ読み(partial)の実員で
-    計画層とゲートが一致する（2026-12-14 レビュー必須2）。他章は従来どおり。
+    第12話は ``routes.sender_roster``（完全読みに、それより新しい1ページ読みを
+    足した名簿）で、計画層とゲートが同じ人数で判定する（2026-12-14 レビュー
+    必須2）。1ページ読みは下限なので、完全読みを置き換えて人数を減らさない
+    （2026-12-15 本番 g1639: 本城18名を3名と判定して本城発の注文が止まった）。
+    他章は従来どおり。
     """
     if (mem.get('chapter') or 0) == 12:
-        return _freshest_residents(mem, garrison, castle)
+        return routes.sender_roster(mem, castle, garrison)
     return _known_residents(mem, garrison, castle)
 
 
