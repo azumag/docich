@@ -88,11 +88,11 @@ def test_bounded_opens_exhaust_and_return_to_melee():
     {'egg_battle': True},                     # our own egg is fighting instead
     {'ally': 'だいじん'}, {'ally': None},
     {'enemy': 'クイーン'},                    # boss kit keeps its own rules
-    {'side': 'attack'},                       # attack needs observed own-egg-empty
+    {'side': 'attack'},                       # owner 2026-12-15: not selectable on attack
     {'card_flow': {'stage': 'list', 'card': 'グリンボー'}},
 ])
 def test_exclusions_keep_old_policy(changes):
-    mem = memory(egg_empty=changes.get('side') != 'attack')
+    mem = memory(egg_empty=True)
     mem['battle'].update(changes)
     assert p._defender_summon_preempt(mem, mem['battle']) is None
 
@@ -110,10 +110,25 @@ def test_attack_side_without_observed_empty_egg_does_not_preempt():
     assert p._defender_summon_preempt(mem, mem['battle']) is None
 
 
-def test_attack_side_preempts_once_own_egg_is_observed_empty():
+def test_attack_side_never_preempts_even_with_an_empty_own_egg():
+    # Owner 2026-12-15: 攻撃側ではおくのてを選べない（ゲーム仕様）。
     mem = memory(side='attack', castle='けっかい', egg_empty=True)
-    window = p._defender_summon_preempt(mem, mem['battle'])
-    assert window['due'] and window['resources_basis'] == 'own_egg_empty_no_cards'
+    assert p._defender_summon_preempt(mem, mem['battle']) is None
+    mem['battle']['okunote_only_observed'] = True
+    assert p._defender_summon_preempt(mem, mem['battle']) is None
+
+
+def test_summon_last_resort_is_castle_defense_only():
+    # Owner 2026-12-15: 攻撃側ではおくのてを選べない（ゲーム仕様）。
+    from docich.hanjuku.judgment import battle as judgment
+    castle = next(iter(p.chart.castles(1)))
+    cur = {'side': 'defense', 'castle': castle, 'ally': 'トレビス', 'enemy': 'リーキ',
+           'okunote_only_observed': True, 'start_ally_hp': 66,
+           'start_enemy_hp': general_max_hp('リーキ')}
+    reading = {'ally_hp': 10, 'enemy_monster_hp': 240, 'enemy_monster': 'ダークエルフ'}
+    mem = {'chapter': 1, 'egg_zero_owners': ['トレビス']}
+    assert judgment._defender_summon_last_resort(mem, cur, reading)
+    assert not judgment._defender_summon_last_resort(mem, {**cur, 'side': 'attack'}, reading)
 
 
 # ---- owner 2026-11-02: 城防衛で対召喚獣戦、卵もない時はおくのて ----

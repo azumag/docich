@@ -4746,12 +4746,12 @@ def _defender_summon_preempt(mem, cur):
     # falling.  Owner 2026-11-03 unlimited redraws are otherwise preserved.
     if cur.get('okunote_summon_stalled'):
         return None
+    # Owner 2026-12-15: 攻撃側ではおくのてを選べない（ゲーム仕様）。自分の卵が
+    # 空でも攻撃側でメニューを開くと、無い行を探して入力を空振りするだけ。
     if (type(chapter) is not int or chapter not in range(1, 13)
-            or cur.get('side') not in ('defense', 'attack')
-            or (cur.get('side') == 'defense'
-                and cur.get('castle') not in (*chart.castles(chapter),
-                                             *chart.CASTLE_NAMES.get(chapter, ())))
-            or (cur.get('side') == 'attack' and not _own_egg_empty(mem, cur))
+            or cur.get('side') != 'defense'
+            or cur.get('castle') not in (*chart.castles(chapter),
+                                         *chart.CASTLE_NAMES.get(chapter, ()))
             or cur.get('ally') in (None, 'だいじん')
             or cur.get('enemy') in chart.BOSSES.values()
             # Our own egg still fighting keeps the old policy; once the egg
@@ -4826,7 +4826,9 @@ def _defender_summon_last_resort(mem, cur, reading):
     Monster HP is kept separate from both generals' ordinary HP. This uses
     a current bound reading, never the stale opponent HP from before summon.
     """
+    # Owner 2026-12-15: 攻撃側ではおくのてを選べない（ゲーム仕様）。
     if (not reading or not cur.get('okunote_only_observed')
+            or cur.get('side') == 'attack'
             or (cur.get('side') != 'defense' and not _own_egg_empty(mem, cur))
             or cur.get('ally') in (None, 'だいじん')
             or cur.get('castle') not in chart.castles(mem.get('chapter') or 0)
