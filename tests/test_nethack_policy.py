@@ -234,6 +234,40 @@ class TestNethackPolicyBrain(unittest.TestCase):
         self.assertEqual([a.text for a in brain.decide(obs)], ["#"])
         self.assertEqual(brain.last_decision.intent, "status_recovery")
 
+    def test_brain_does_not_latch_startup_on_cursor_identified_player(self) -> None:
+        # Regression (2026-12-16 production stall): a complete gameplay
+        # frame with two '@' glyphs left the player ambiguous, the startup
+        # gate held forever (intent=startup_exhausted, 0 actions) and the
+        # corner stalled.  The pane cursor from the adapter names the
+        # player, so the brain must reach gameplay policy and move.
+        brain = build_brain(SimpleNamespace(), self._game())
+        text = frame(map1=".@.@..")
+        obs = Observation(
+            game="nethack",
+            title="NetHack",
+            adapter="cli",
+            ts=1.0,
+            kind="text",
+            text=text,
+            meta={"pane_cursor": [3, 1]},
+        )
+        actions = brain.decide(obs)
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0].type, "text")
+        self.assertIn(actions[0].text, {"h", "j", "k", "l"})
+        self.assertEqual(brain.last_decision.intent, "explore_step")
+
+        # Without a cursor the same frame stays fail-closed (no guessing).
+        held = Observation(
+            game="nethack",
+            title="NetHack",
+            adapter="cli",
+            ts=2.0,
+            kind="text",
+            text=text,
+        )
+        self.assertEqual(brain.decide(held), [])
+
     def test_brain_is_restricted_to_cli_nethack(self) -> None:
         from docich.adapters import AdapterError
 
@@ -245,4 +279,3 @@ class TestNethackPolicyBrain(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

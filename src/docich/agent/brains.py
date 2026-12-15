@@ -350,7 +350,18 @@ class NethackPolicyBrain:
             return []
         self._unusable_streak = 0
         from ..nethack_observation import normalize_tty
-        normalized = normalize_tty(obs.text, cols=self.cols, rows=self.rows)
+        # The CLI adapter reports the pane cursor for NetHack frames; it only
+        # ever disambiguates multiple '@' glyphs (see normalize_tty).  Coerce
+        # defensively: meta can arrive as a JSON list from a serialized obs.
+        cursor = obs.meta.get("pane_cursor") if isinstance(obs.meta, dict) else None
+        pane_cursor = None
+        if isinstance(cursor, (tuple, list)) and len(cursor) == 2:
+            cx, cy = cursor
+            if type(cx) is int and type(cy) is int and cx >= 0 and cy >= 0:
+                pane_cursor = (cx, cy)
+        normalized = normalize_tty(
+            obs.text, cols=self.cols, rows=self.rows, pane_cursor=pane_cursor
+        )
         startup_before = dict(self.startup.__dict__)
         startup_actions = self.startup.consider(normalized)
         if startup_actions is not None:

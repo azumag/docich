@@ -323,6 +323,40 @@ class TestNethackObservation(unittest.TestCase):
         self.assertEqual(obs.local_map(), ())
         self.assertEqual(obs.visible_neighbors(), ())
 
+    def test_pane_cursor_disambiguates_multiple_player_glyphs(self) -> None:
+        # Production frame shape (2026-12-16 stall): a restored gameplay
+        # frame carried two '@' glyphs; the pane cursor sat on the player.
+        # The '@' glyphs are on pane row 1 (map row 0; pane row 0 is the
+        # message), cols 1 and 3.
+        text = (
+            "Hello docich, welcome back to NetHack!\n"
+            ".@.@....\n"
+            "........\n"
+            "HP:15(15) Pw:2(2) AC:7 Exp:1\n"
+            "Dlvl:2 T:652\n"
+        )
+        obs = normalize_tty(text, cols=80, rows=5, pane_cursor=(3, 1))
+        self.assertEqual(obs.player, (3, 0))
+        # A cursor naming neither candidate changes nothing.
+        self.assertIsNone(
+            normalize_tty(text, cols=80, rows=5, pane_cursor=(0, 1)).player
+        )
+        # A cursor on the message row (a pager) must not invent a player.
+        self.assertIsNone(
+            normalize_tty(text, cols=80, rows=5, pane_cursor=(1, 0)).player
+        )
+        # Malformed cursors are ignored, never trusted.
+        for bad in ((True, 2), (3, -1), ("3", 2)):
+            self.assertIsNone(
+                normalize_tty(text, cols=80, rows=5, pane_cursor=bad).player
+            )
+        # A single '@' needs no cursor and ignores a stray one.
+        single = text.replace(".@.@....", ".@......")
+        self.assertEqual(
+            normalize_tty(single, cols=80, rows=5, pane_cursor=(9, 9)).player,
+            (1, 0),
+        )
+
     def test_status_block_is_found_without_the_legacy_two_trailing_rows(self) -> None:
         # Real 3.6.7 frame: the status row is second-to-last because a message
         # and a trailing blank row follow it, and the row above the map is the

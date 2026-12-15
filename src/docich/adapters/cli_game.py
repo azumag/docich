@@ -265,6 +265,26 @@ class CliGameAdapter(Adapter):
                 text = self.ctx.tmux.capture_pane(session)
         else:
             text = self.ctx.tmux.capture_pane(session)
+        if self.ctx.game.name == "nethack":
+            # NetHack parks the pane cursor on the player square at the input
+            # wait.  Report it (fail-soft) so the brain can tell the player
+            # '@' from a second '@' glyph instead of holding forever; see
+            # nethack_observation.normalize_tty.
+            pane_cursor = getattr(self.ctx.tmux, "pane_cursor", None)
+            if callable(pane_cursor):
+                try:
+                    cursor = pane_cursor(session)
+                except Exception:  # noqa: BLE001 - cursor is advisory only
+                    cursor = None
+                if (
+                    isinstance(cursor, tuple)
+                    and len(cursor) == 2
+                    and type(cursor[0]) is int
+                    and type(cursor[1]) is int
+                    and cursor[0] >= 0
+                    and cursor[1] >= 0
+                ):
+                    meta["pane_cursor"] = [cursor[0], cursor[1]]
         if text == "":
             meta["warning"] = "capture が空です (セッション停止の可能性)"
         return Observation(
