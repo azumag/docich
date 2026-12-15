@@ -1986,6 +1986,10 @@ def test_a_missed_castle_menu_voids_the_source_verification(monkeypatch):
            'cursor': list(CASTLES['アルマムーン']), 'castle_verified': '1-A1',
            'expect_menu': True, '_records': [], 'select_used': True}
     screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+    # A verified named-row jump gets one settled-map retry; only the second
+    # miss voids the position estimate.
+    assert policy.map_step(screen, mem, FRAME) == [policy.pad('a')]
+    assert decisions(mem, 'castle_menu_open_retry') and mem.get('castle_verified') == '1-A1'
     policy.map_step(screen, mem, FRAME)
     assert decisions(mem, 'localize') and 'castle_verified' not in mem
 
