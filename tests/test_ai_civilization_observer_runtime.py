@@ -1019,8 +1019,85 @@ def test_runtime_lineage_metrics_are_bounded_demographic_counts():
         "familyGroups": 2,
         "largestSiblingGroup": 2,
         "pregnancies": 1,
+        "reproductiveRoleObservedAgents": 2,
+        "gestationalAgents": 1,
+        "partnerAgents": 1,
+        "birthExperiencedAgents": 0,
+        "postpartumCooldownAgents": 0,
         "lifeStages": {"infant": 1, "juvenile": 1, "adult": 1, "elder": 0},
     }
+
+
+def test_reproductive_census_counts_partial_optional_coverage_and_cooldown():
+    mod = runtime()
+    snapshot = {
+        "tick": 50_000,
+        "agents": [
+            {"id": "a", "hp": 10, "reproductiveRole": "gestational", "lastBirthTick": 10_000},
+            {"id": "b", "hp": 10, "reproductiveRole": "gestational", "lastBirthTick": 5_000},
+            {"id": "c", "hp": 10, "reproductiveRole": "partner"},
+            {"id": "d", "hp": 10},
+            {"id": "dead", "hp": 0, "reproductiveRole": "gestational", "lastBirthTick": 1},
+        ],
+    }
+
+    lineage = mod.lineage_metrics(snapshot)
+
+    assert lineage["reproductiveRoleObservedAgents"] == 3
+    assert lineage["gestationalAgents"] == 2
+    assert lineage["partnerAgents"] == 1
+    assert lineage["birthExperiencedAgents"] == 2
+    assert lineage["postpartumCooldownAgents"] == 1
+
+    future = copy.deepcopy(snapshot)
+    future["agents"][0]["lastBirthTick"] = 50_001
+    with pytest.raises(ValueError, match="last birth tick is in the future"):
+        mod.lineage_metrics(future)
+
+
+def test_validate_lineage_metrics_accepts_legacy_and_rejects_inconsistent_reproductive_census():
+    mod = runtime()
+    base = {
+        "demographicsPresent": True,
+        "lineageRecords": 2,
+        "parented": 2,
+        "maxGeneration": 1,
+        "familyGroups": 1,
+        "largestSiblingGroup": 2,
+        "pregnancies": 0,
+        "lifeStages": {"infant": 0, "juvenile": 0, "adult": 2, "elder": 0},
+    }
+    assert mod.validate_lineage_metrics(base)["lineageRecords"] == 2
+
+    reproductive = dict(base, **{
+        "reproductiveRoleObservedAgents": 3,
+        "gestationalAgents": 2,
+        "partnerAgents": 1,
+        "birthExperiencedAgents": 1,
+        "postpartumCooldownAgents": 1,
+    })
+    assert mod.validate_lineage_metrics(reproductive)["postpartumCooldownAgents"] == 1
+
+    partial = dict(reproductive)
+    del partial["gestationalAgents"]
+    with pytest.raises(ValueError, match="reproductive census is incomplete"):
+        mod.validate_lineage_metrics(partial)
+
+    wrong_roles = dict(reproductive, gestationalAgents=3)
+    with pytest.raises(ValueError, match="reproductive role counts are inconsistent"):
+        mod.validate_lineage_metrics(wrong_roles)
+
+    wrong_cooldown = dict(reproductive, postpartumCooldownAgents=2)
+    with pytest.raises(ValueError, match="postpartum counts are inconsistent"):
+        mod.validate_lineage_metrics(wrong_cooldown)
+
+    empty = dict(base, demographicsPresent=False, lineageRecords=0, parented=0,
+                 maxGeneration=0, familyGroups=0, largestSiblingGroup=0,
+                 reproductiveRoleObservedAgents=1, gestationalAgents=1,
+                 partnerAgents=0, birthExperiencedAgents=0,
+                 postpartumCooldownAgents=0)
+    with pytest.raises(ValueError, match="empty lineage census is inconsistent"):
+        mod.validate_lineage_metrics(empty)
 
 
 def test_runtime_lineage_metrics_fail_closed_on_malformed_present_fields():

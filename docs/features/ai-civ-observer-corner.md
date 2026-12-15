@@ -119,6 +119,10 @@ legacy entry から値を捏造せず、一部だけの agent/tile/stored fields
 保持するのは field を観測できた living agent 数と、2つの固定 trait ごとの milli-ratio 平均・最小・最大だけである。legacy founder など field を持たない個体は未観測の分母外として扱い、present な malformed/不完全/非 finite/0.9〜1.1 の upstream bounded ratio 外の値は fail-closed とする。
 これは現在時点のaggregate分布で、個体の適性・淘汰・進化方向を断定しない。表示は系譜行末尾の compact な観測分母と平均・範囲に限定し、LLM narration input にも同じ aggregate だけを渡す。
 同日追記31: `metricsHistory` にも遺伝形質 census の fixed keys（観測個体数と2 trait の平均 milli-ratio）を point-in-time 値として保持する。field を持たない観測点は0ではなく未観測の分母外だが、history point では `traitObservedAgents=0` と平均0を一体で記録して pre-history legacy point と区別する。一部だけの key、人口を超える分母、0分母で非0平均、0.9〜1.1 の upstream bounded ratio 外の平均、同じ tick で変化する census は fail-closed とする。同じ tick の pre-trait-history legacy point にだけ exact な census を一度backfillし、欠損した過去点を0で捏造しない。表示は系譜行末尾へ直近最大8観測の平均 sparkline と端点だけを compact に添える。平均推移は個体の適性・淘汰・進化方向を証明せず、LLM narration input には現在時点の census だけを渡す。
+同日追記32: `metrics.lineage` の optional reproductive fields（`reproductiveRole` / `lastBirthTick`）も bounded aggregate census へ具体化する。
+保持するのは role field を観測できた living agent 数、fixed enum `gestational` / `partner` の件数、`lastBirthTick` を持つ living agent 数、および現行 upstream の postpartum cooldown（5 compressed population days = 43200 ticks）内にある件数だけである。
+legacy resident など field を持たない個体は0ではなく未観測の分母外とし、living agent に present な malformed role や未来の `lastBirthTick` は fail-closed とし、死んだ agent は集計しない。個体 ID、親子関係、妊娠相手、raw tick は保存・表示・LLM input に出さない。
+`gestational` / `partner` は生殖 mechanics の役割であって sex/gender identity ではなく、`postpartumCooldownAgents` は妊娠 eligibility や関係成立の証明ではない。表示は人口行末尾の compact な観測分母・役割件数・出産経験・産後待機件数に限定し、LLM narration input にも同じ aggregate だけを渡す。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の本番チャット経路での受入観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -200,7 +204,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `population.living`: **観測側で導出**。`agents.filter(a => a.hp > 0).length`。上流 precedent: `src/settlement-migration.ts:646` が同式を使用。
 - `births`: **観測側で導出**。前回観測との agent-id 集合差分で、今回に新規出現した agent id の数（migration による流入も含まれる window 増分）。上流に累積カウンタはないため「観測窓ごとの増分」であり、前回 stored 値との累積解釈はしない。補助的には、窓内 `birthTick` を持つ newcomer を出生、それ以外の newcomer を流入として topic/draft に内訳表示するが、人口整合の births 件数そのものは変えない。
 - `deaths`: **観測側で導出**。前回観測の agent-id 集合に含まれ今回欠落、または `hp <= 0` になった agent の数（window 増分）。補助的には、窓内 `agent_died` event で確認できる消失だけを死亡確認とし、present な `data.cause` は固定 enum（寿命・食料不足・飢餓）として集計表示する。残りは流出または event log 欠損による未観測として扱う。証拠が無い流出を移住と断定せず、人口整合の deaths 件数そのものは変えない。
-- `metrics.lineage`: 上流 `Agent` の optional demographic/lineage fields から観測側で導出する。`lineage.generation` の最大値を `maxGeneration`、同一 `parents` pair を共有する living agent 群から `familyGroups` / `largestSiblingGroup`、living agent の `pregnancy` 件数、固定 enum の `lifeStage` 分布を集計する。個体名、親 ID、祖父母 ID、social memory は保存・表示しない。optional field が無い場合は未観測として扱い、存在する場合は型・bounded 上限・必須関係を検証して不正なら fail-closed とする。
+- `metrics.lineage`: 上流 `Agent` の optional demographic/lineage fields から観測側で導出する。`lineage.generation` の最大値を `maxGeneration`、同一 `parents` pair を共有する living agent 群から `familyGroups` / `largestSiblingGroup`、living agent の `pregnancy` 件数、固定 enum の `lifeStage` 分布を集計する。reproductive census は `reproductiveRole` を観測できた living agent 数と fixed enum ごとの件数、`lastBirthTick` を持つ living agent 数、現行 upstream cooldown 43200 ticks 内の件数だけを保持し、`gestational + partner = reproductiveRoleObservedAgents`、`postpartumCooldownAgents <= birthExperiencedAgents` が必須である。個体名、親 ID、祖父母 ID、生殖相手、raw tick、social memory は保存・表示しない。optional field が無い場合は未観測として扱い、存在する場合は型・bounded 上限・必須関係を検証して不正なら fail-closed とする。reproductive roles は sex/gender identity ではなく、cooldown 件数も妊娠 eligibility や関係成立の証明ではない。
 - `metrics.traits`: living agent の optional `heritableTraits` から観測側で導出する遺伝形質 census。field を持つ living agent 数と、`vitality` / `carryingCapacity` の milli-ratio 平均・最小・最大だけを保持する。legacy founder など field を持たない個体は0ではなく分母外とし、present な object が2キー一体でない、非 finite、0.9〜1.1 の upstream bounded ratio 外の場合は fail-closed とする。agent id・家族参照・個別 ratio は保存・表示しない。
 - `metrics.factions`: 上流 `factions` と living agent / structure の `factionId` から観測側で導出する。faction ごとの観測内人口、active/building 構造物数、利用可能なら `resources` / `credits` を bounded に保持する。living agent や構造物が未知 faction を参照する場合、faction id/name が不正な場合、present な resources/credits/status が malformed な場合は fail-closed とする。`factions` が空なら勢力情報は未観測であり、空 census から勢力 topic を捏造しない。
 - `metrics.migration`: living agent の `settlementMigrationOriginRegionId` / `settlementFamilyTargetRegionId` から観測側で導出する現在進行中の移住・開拓 census。開拓 marker を持つ個体数、家族移動 target を持つ個体数、およびその和集合の対象個体数だけを保持する。これらは transient な経路 marker であり、完了した移住・方向・目的地の良し悪しを証明しない。present な値が空・非文字列・制御文字を含む場合は fail-closed とし、保存済み census でも件数整合と living id 集合の上限を検証する。
@@ -239,6 +243,11 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "familyGroups": 5,
       "largestSiblingGroup": 3,
       "pregnancies": 1,
+      "reproductiveRoleObservedAgents": 92,
+      "gestationalAgents": 46,
+      "partnerAgents": 46,
+      "birthExperiencedAgents": 20,
+      "postpartumCooldownAgents": 4,
       "lifeStages": {"infant": 2, "juvenile": 4, "adult": 90, "elder": 4}
     },
     "traits": {
