@@ -3075,7 +3075,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                       and cur.get('side') == 'defense' and outcome == 'loss' else None)
     defense_retained = observed_owner == 'own'
     if (outcome == 'win' and castle and cur.get('side') == 'attack' and not seasonal_boss
-            and not attack_continues):
+            and not attack_continues and not chart.is_boss_castle(castle)):
         _clear_attack_successor_capture_watch(mem, cur, castle)
         (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(castle, castle), None)
         captured = mem.setdefault('captured', [])
@@ -3297,7 +3297,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         # enemy general debut) may advance and reset route state; the defeat
         # is the context a further-jump general needs (observe_chapter_general).
         mem['boss_defeated'] = mem.get('chapter')
-    elif outcome == 'win' and castle and cur.get('side') == 'attack' and not seasonal_boss:
+    elif (outcome == 'win' and castle and cur.get('side') == 'attack' and not seasonal_boss
+          and not chart.is_boss_castle(castle)):
         resulting = f'captured:{castle}'
     elif (outcome == 'loss' and castle and cur.get('side') == 'defense' and not seasonal_boss
           and not (defense_continues or defense_retained)):

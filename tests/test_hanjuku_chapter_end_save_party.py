@@ -106,3 +106,14 @@ def test_the_save_prompt_itself_never_advances_even_with_the_boss_beaten():
     _, got = decide(save_prompt(), boss_memory(boss_defeated=1))
     assert got['policy']['chapter'] == 1
     assert _plan_region(got['policy']).get('orders') == {'1-A1': 'launched'}
+
+
+def test_a_captured_boss_castle_alone_never_allows_the_pair():
+    # docich#7026: a win over one rotating boss-castle defender used to put the
+    # boss castle into captured while the chapter boss was still alive. Castle
+    # ownership is not boss-defeat evidence.
+    mem = state(chapter=1, month='2-12', tick=100, captured=['けっかい'])
+    _, got = decide(save_prompt(), mem)
+    _, got = decide(picture().frame(), got)
+    assert got['policy']['chapter'] == 1
+    assert 'chapter_end_save' not in got['policy']

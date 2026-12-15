@@ -172,6 +172,21 @@ def normalize_castle_names(mem):
                 mem[key] = out
                 changed = True
 
+    # docich#7026: boss-castle defenders are rotating guards, not the chapter
+    # boss. A win over one of them is not ownership of the boss castle, and a
+    # real boss defeat ends the chapter rather than making it a staffable
+    # holding. Remove legacy false positives once so boss targets are planned
+    # again and recruitment/ownership never treat the castle as a normal town.
+    captured = mem.get('captured')
+    if isinstance(captured, list):
+        boss_rows = [c for c in captured if chart.is_boss_castle(c)]
+        if boss_rows:
+            mem['captured'] = [c for c in captured if not chart.is_boss_castle(c)]
+            changed = True
+            _record(mem, 'boss_castle_capture_repaired',
+                    observed_metric={'castles': list(boss_rows)},
+                    reason='ボス城は通常の所有城ではないため、ボス未撃破の防衛勝利で残った所有記録を外す')
+
     def merge_map(mapping):
         nonlocal changed
         if not isinstance(mapping, dict):
