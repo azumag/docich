@@ -4876,11 +4876,22 @@ def _decision_rows(rows, limit):
             'chart_step': _bounded_text(row.get('chart_step'), 64),
             'screen_kind': _bounded_text(row.get('screen_kind'), 32),
             'general': _bounded_text(row.get('general'), 48),
+            'ally': _bounded_text(row.get('ally'), 48),
+            'enemy': _bounded_text(row.get('enemy'), 48),
+            'castle': _bounded_text(row.get('castle'), 48),
+            'side': _bounded_text(row.get('side'), 16),
+            'outcome': _bounded_text(row.get('outcome'), 16),
             'source': _bounded_text(row.get('source'), 48),
             'target': _bounded_text(row.get('target'), 48),
             'purpose': _bounded_text(row.get('purpose'), 32),
             'reason': _bounded_text(row.get('reason'), 120),
         }
+        metric = row.get('observed_metric')
+        if isinstance(metric, dict):
+            for key in ('ally_hp', 'enemy_hp'):
+                value = _bounded_int(metric.get(key), 0, 10 ** 6)
+                if value is not None:
+                    item[key] = value
         if row.get('decision') == 'order_start_blocked':
             # docich#6038: keep the per-order gate evidence in the bounded
             # row window so the audit record names the blocker, not only
@@ -6952,6 +6963,40 @@ def _bounded_chart_review(value):
     return {key: item for key, item in out.items() if item is not None} or None
 
 
+def _terminal_battle_summary(value):
+    """Bounded in-progress battle facts for a game-over postmortem.
+
+    A fatal hero defeat reaches the title screen before ``battle_end`` can
+    write ``battle_result``. The durable bot state often still has the live
+    battle record; keep only the identities, coarse resources and measured HP
+    needed to attribute that terminal fight.
+    """
+    if not isinstance(value, dict):
+        return None
+    out = {}
+    ally = value.get('ally') or value.get('general')
+    for key, source in (('ally', ally), ('enemy', value.get('enemy')),
+                        ('castle', value.get('castle')), ('side', value.get('side')),
+                        ('chart_step', value.get('step') or value.get('chart_step'))):
+        text = _bounded_text(source, 48 if key not in ('side',) else 16)
+        if text:
+            out[key] = text
+    for key in ('ally_hp', 'enemy_hp', 'start_ally_hp', 'start_enemy_hp'):
+        number = _bounded_int(value.get(key), 0, 10 ** 6)
+        if number is not None:
+            out[key] = number
+    for key in ('ally_hp_unread', 'ally_hp_positive_seen', 'ally_egg_summoned',
+                'ally_egg_lost', 'egg_summon_seen', 'egg_battle'):
+        if type(value.get(key)) is bool:
+            out[key] = value[key]
+    for key in ('cards_used', 'cards_selected', 'cards_missing', 'planned_cards'):
+        names = _names(value.get(key), limit=4)
+        if names:
+            out[key] = names
+            out[f'{key}_count'] = len(value.get(key) or ()) if isinstance(value.get(key), list) else len(names)
+    return out or None
+
+
 def record_game_over(runtime, *, run, identity, rotation_request_id=None,
                      terminal_evidence=None, chart_review=None, now=None, spawn=True):
     """Append one game-over incident and file it as a follow-up issue.
@@ -7025,6 +7070,7 @@ def record_game_over(runtime, *, run, identity, rotation_request_id=None,
             'captured': _names(mem.get('captured')),
             'lost': _names(mem.get('lost')),
             'home_lost': mem.get('home_lost') if type(mem.get('home_lost')) is bool else None,
+            'terminal_battle': _terminal_battle_summary(mem.get('battle')),
             'rotation_request_id': _bounded_text(rotation_request_id, 64),
             'chart_review': _bounded_chart_review(chart_review),
         },
@@ -7422,6 +7468,31 @@ def _render_game_over(record):
         f" / launch_events {((record.get('sorties') or {}).get('launch_events'))}",
         f"- 城: captured={over.get('captured') or '不明'} / lost={over.get('lost') or '不明'}"
         f" / home_lost={over.get('home_lost')}",
+    ]
+    terminal_battle = over.get('terminal_battle') or {}
+    if terminal_battle:
+        combatants = ' vs '.join(part for part in (terminal_battle.get('ally'), terminal_battle.get('enemy')) if part)
+        hp = '/'.join(str(terminal_battle[key]) for key in ('ally_hp', 'enemy_hp')
+                      if key in terminal_battle)
+        resources = []
+        if terminal_battle.get('ally_egg_summoned') is True:
+            resources.append('卵召喚済み' + ('/終了' if terminal_battle.get('ally_egg_lost') is True else ''))
+        for key, label in (('cards_used', '使用札'), ('cards_selected', '選択札'),
+                           ('cards_missing', '不足札'), ('planned_cards', '携行予定')):
+            if terminal_battle.get(key):
+                resources.append(f"{label}={terminal_battle[key]}")
+        lines += [
+            '',
+            '### 終端の進行中戦闘',
+            '',
+            f"- 戦闘: {_md(combatants or '不明')} / 城 {_md(terminal_battle.get('castle') or '不明')}"
+            f" / side {BT}{terminal_battle.get('side') or '不明'}{BT}"
+            f" / step {BT}{terminal_battle.get('chart_step') or '不明'}{BT}",
+            f"- HP: {hp or '不明'} / start {terminal_battle.get('start_ally_hp', '不明')}/{terminal_battle.get('start_enemy_hp', '不明')}"
+            f" / ally_hp_unread={terminal_battle.get('ally_hp_unread')}",
+            f"- 資源: {' / '.join(resources) if resources else '未観測'}",
+        ]
+    lines += [
         '',
         '### chart review',
         '',
@@ -7445,6 +7516,11 @@ def _render_game_over(record):
             f"{_clock(row.get('at'))}",
             f"{BT}{row.get('decision')}{BT}" if row.get('decision') else '',
             f"step={_md(row.get('chart_step'))}" if row.get('chart_step') else '',
+            f"{_md(row.get('ally'))}vs{_md(row.get('enemy'))}" if row.get('ally') and row.get('enemy') else '',
+            f"outcome={_md(row.get('outcome'))}" if row.get('outcome') else '',
+            f"castle={_md(row.get('castle'))}" if row.get('castle') else '',
+            f"side={_md(row.get('side'))}" if row.get('side') else '',
+            f"HP={row.get('ally_hp')}/{row.get('enemy_hp')}" if 'ally_hp' in row and 'enemy_hp' in row else '',
             f"target={_md(row.get('target'))}" if row.get('target') else '',
             f"reason={_md(row.get('reason'))}" if row.get('reason') else '',
         ) if part)
