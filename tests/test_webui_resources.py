@@ -76,7 +76,12 @@ def test_packaged_extraction_preserves_defaults_and_html(resources):
     assert status["status"] == "current"
     assert snap.html == webui.INDEX_HTML.encode()
     assert dict(snap.defaults) == dict(webui.DEFAULTS)
-    assert "vercel:poolside/laguna-s-2.1-free" in snap.defaults["AI_COMMON_AGENTS"]
+    assert not snap.defaults["AI_COMMON_AGENTS"].startswith("vercel:")
+    assert "vercel:" not in snap.defaults["AI_COMMON_AGENTS"]
+    assert snap.defaults["AI_COMMON_AGENTS"].split(",")[:2] == [
+        "amd:DeepSeek-V4-Flash",
+        "opencode-go:muse-ember-1.1-free",
+    ]
     for model in (
         "opencode-go:longcat-2.5-preview-free",
         "opencode-go:space-bunny-free",
@@ -514,9 +519,9 @@ def test_canonical_chain_defaults_are_valid_and_match_packaged_defaults():
         assert len(raws) == len(set(raws)), key
         assert ",".join(raws) == value, key
     assert counts == {
-        "AI_COMMON_AGENTS": 11,
+        "AI_COMMON_AGENTS": 6,
         "MODEL_IMPROVE_LIST": 4,
-        "PEAK_HOURS_AGENT_PREFERENCE": 9,
+        "PEAK_HOURS_AGENT_PREFERENCE": 4,
     }
     with pytest.raises(TypeError):
         CHAIN_DEFAULTS["AI_COMMON_AGENTS"] = "opencode:x"

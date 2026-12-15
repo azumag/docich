@@ -197,3 +197,8 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
 3. （2026-12-14）TOML チェーンからも longcat / space-bunny を外すか → **外す**。2 はシェル系の共通チェーンについての
    決定で、3 はその対象外だった docich 側の TOML チェーンにも同じ扱いを広げる。生成物の
    `hanjuku-speedrun.toml` は手編集せず、再生成で反映する。
+4. （2026-12-15）Vercel枠を一旦外し、AMD DeepSeek の次に `opencode-go:muse-ember-1.1-free` を指定するか →
+   **そうする**。docich 正本（`chain_defaults.py`→`defaults.json`）と `config.sh` の既定
+   （`AI_COMMON_AGENTS` / `PEAK_HOURS_AGENT_PREFERENCE` / `PEAK_HOURS_PRIORITY_AGENT`）から Vercel を外し、
+   AMD の直後へ muse-ember-1.1-free を置いた。Vercel の dispatch/backoff 実装と env での再有効化経路
+   （`VERCEL_FREE_AGENTS` / `VERCEL_CATEGORY_*_AGENTS` の明示設定）は残す。本番 VM の `.env` 実効値は未確認。

@@ -140,6 +140,19 @@ def test_webui_priority_default_excludes_deprecated_zen_muse_free():
         assert "contributor-free" not in priority
 
 
+def test_webui_chain_defaults_exclude_vercel_temporarily():
+    # Vercel枠は一旦既定から外す（2026-12-15決定）。dispatch/backoff実装と
+    # envでの再有効化経路は残るが、既定チェーンには入れない。
+    for chain in ("AI_COMMON_AGENTS", "PEAK_HOURS_AGENT_PREFERENCE"):
+        raws = _raws(chain)
+        assert all(not raw.startswith("vercel:") for raw in raws), chain
+        assert raws[:2] == [
+            "amd:DeepSeek-V4-Flash",
+            "opencode-go:muse-ember-1.1-free",
+        ], chain
+    assert webui.DEFAULTS["PEAK_HOURS_PRIORITY_AGENT"] == "amd:DeepSeek-V4-Flash"
+
+
 def test_config_toml_values_do_not_reintroduce_free_go_models():
     # 生成物（手編集禁止）で、再生成されるまで旧チェーンが残る。
     pending_regeneration = {"config/games/hanjuku-speedrun.toml"}

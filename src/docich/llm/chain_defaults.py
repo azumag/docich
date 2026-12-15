@@ -40,13 +40,8 @@ OWNED_KEYS = (
 _SH_SAFE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\-,]*$")
 
 _AI_COMMON_AGENTS = (
-    "vercel:poolside/laguna-s-2.1-free",
-    "vercel:inclusionai/ling-3.0-flash-fin",
-    "vercel:zai/glm-5.3-flash",
-    "vercel:xiaomi/mimo-v2.5",
-    "vercel:alibaba/qwen3.8-flash",
-    "vercel:xiaomi/mimo-v2.5-pro",
     "amd:DeepSeek-V4-Flash",
+    "opencode-go:muse-ember-1.1-free",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",
     "opencode-go:deepseek-v4.1-flash",
@@ -61,13 +56,8 @@ _MODEL_IMPROVE_LIST = (
 )
 
 _PEAK_HOURS_AGENT_PREFERENCE = (
-    "vercel:poolside/laguna-s-2.1-free",
-    "vercel:inclusionai/ling-3.0-flash-fin",
-    "vercel:zai/glm-5.3-flash",
-    "vercel:xiaomi/mimo-v2.5",
-    "vercel:alibaba/qwen3.8-flash",
-    "vercel:xiaomi/mimo-v2.5-pro",
     "amd:DeepSeek-V4-Flash",
+    "opencode-go:muse-ember-1.1-free",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",
 )
