@@ -464,6 +464,15 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
         },
         "metricsHistory": history,
+        "haloPopulationDeltas": [
+            {
+                "regionId": "garden-2",
+                "direction": "east",
+                "populationBefore": 65,
+                "populationAfter": 72,
+                "populationDelta": 7,
+            },
+        ],
         "focusAgentTracks": [
             {
                 "id": "agent-1",
@@ -521,6 +530,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
         for item in payload["observation"]["currentMetrics"]
     )
+    assert "周辺人口変化: 東+7（65→72）" in payload["observation"]["currentMetrics"]
     assert payload["observation"]["individualSpotlights"] == [
         "Azure 35（2観測、若、世代2、azure）",
         "Azure 9（1観測、現在は観測外）",

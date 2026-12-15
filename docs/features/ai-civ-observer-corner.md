@@ -71,6 +71,10 @@ neighbor の座標履歴は永続化しない。これらの snapshot は独立�
 移住示唆として数える。非原子的 snapshot で同じ id が neighbor に残る場合、複数 region に見える場合、比較 region が欠ける場合は数えない。
 したがって件数は移住の証明や全量ではなく下限的な証拠であり、人口整合の births/deaths 件数そのものは変えない。
 `cross_region_migration` topic では集合一致から示唆される流入/流出件数だけを示し、個体 id は出さない。
+同日追記16: 前回・今回の両方に同じ region/direction がある隣接 census だけを比較し、周辺リージョン人口の観測間変化を
+`halo_population_shift` topic と deterministic な集計行へ出す。neighbor tick は非原子的なので小さな差は snapshot 順序のノイズになりうる。
+このため報告対象は絶対値5以上または大きい側の人口に対して10%以上の変化に限定し、topology から外れた region の増減は捏造しない。
+この値は移住量そのものではなく、出生・死亡・移住を分離しない周辺人口変化である。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、halo を含めた合成地図、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -300,6 +304,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
 - `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。中心 region が同一 tick でも halo census が変化した場合は record を更新し、古い census を次回比較の正本にしない。
 - `haloAgentIds` は neighbor ごとの完全な living agent id 集合で、`metrics.halo` の region/population census と完全一致しなければならない。id 総数上限 `OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000`、region/direction は一意。跨リージョン snapshot は非原子的なので id が複数 region に重複することは許容するが、その id は移住推定から外す。center に新しく現れた id が前回ちょうど1つの neighbor にあり現在の全 neighbor に無い場合だけ流入示唆、center から消えた id が現在ちょうど1つの neighbor にあり前回の全 neighbor に無かった場合だけ流出示唆として数える。これは下限的な証拠であり、人口整合の births/deaths 件数を変更しない。
+- 周辺リージョン人口変化は、前回・今回の両方に同じ region/direction がある census だけを比較する。neighbor tick が非原子的なので、絶対値5未満かつ大きい側の10%未満の差は snapshot 順序ノイズとして topic にしない。これは出生・死亡・移住を分離しない観測間変化であり、移住量や厳密な増減率の証明ではない。
 - `focusAgentTracks` は注目個体表示用の bounded state で、living 最大3件と直近1観測だけの departed notice を含む最大4件。id は一意、観測回数・tick 順・living/departed と前回 living 集合の整合を検証し、矛盾なら fail-closed とする。living でも注目枠から外れた個体は departed 扱いせず静かに追跡を終える。departed は死亡確認ではなく、観測外・移出・死亡の区別が付かない表示である。
 - `focusFamilyTracks` は注目家系表示用の bounded state で、active 最大2件と直近1観測だけの unobserved notice を含む最大3件。digest key は一意、観測回数・tick順・active なら現在リージョン living 数を超えないことを検証し、矛盾なら fail-closed とする。注目枠から外れたが観測内に残る家系は unobserved 扱いせず追跡を終える。unobserved は親や子孫の死亡・家系消滅の確認ではない。
 - 保存契約では `livingAgentIds`（前回観測時の完全な living agent id 集合）を保持する。上限 `OBSERVER_MAX_TRACKED_AGENT_IDS`（MVP では 10000）以内の完全な集合がある場合に限り、`births = |currentAlive \\ previousLivingAgentIds|`、`deaths = |previousLivingAgentIds \\ currentAlive|` を same run で再計算できる。上限超過で完全な前回集合を保持できない場合は、前項の fallback に従い `births` / `deaths` は計算不能として MVP 対象外とする。ID を FIFO で削除した不完全な集合から正確な差分を報告しない。
