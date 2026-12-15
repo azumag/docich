@@ -18,9 +18,9 @@ def boss_entry_memory(tick=100, entry_tick=100):
                 'entry_evidence': 'measured_boss_entry', 'tick': entry_tick}}}
 
 
-def install_event_text(monkeypatch):
+def install_event_text(monkeypatch, hand=None):
     monkeypatch.setattr(screen_module, 'parse',
-                        lambda frame, phase=None: Screen([], None, 'ボスのもとへせめこんだ', kind='text'))
+                        lambda frame, phase=None: Screen([], hand, 'ボスのもとへせめこんだ', kind='text'))
     monkeypatch.setattr(orchestrator, 'classify', lambda frame: 'event')
 
 
@@ -63,3 +63,15 @@ def test_live_boss_entry_battle_record_also_suppresses_legacy_a(monkeypatch):
     actions, state = decide(solid(), {'policy': mem})
     assert actions == []
     assert state['policy']['unknown_hold_watch']['presses'] == 0
+
+
+def test_an_unrecognized_hand_cursor_does_not_reenable_the_blind_a(monkeypatch):
+    install_event_text(monkeypatch, hand=(80, 192))
+    state = {'policy': boss_entry_memory()}
+    frame = solid()
+    presses = []
+    for _ in range(6):
+        actions, state = decide(frame, state)
+        presses.append(actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}])
+    assert presses == [False, False, False, True, False, False]
+    assert state['policy']['unknown_hold_watch']['presses'] == 1
