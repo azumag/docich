@@ -166,7 +166,7 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(result.stdout.splitlines(), [os.path.realpath(idle)])
 
 
-    def test_scan_outputs_idle_compressible_eval_outputs_only(self):
+    def test_scan_outputs_idle_compressible_text_artifacts_only(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             loose = root / 'ab-case.json'
@@ -181,6 +181,9 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             recent = root / 'exp-recent.json'
             small = root / 'lab-small.json'
             evidence = root / 'decisions-6306.jsonl'
+            runtime_json = root / 'decisions-6306r-previous.json'
+            ops_log = root / 'vmops-49613626485.log'
+            recent_evidence = root / 'audit-6307.jsonl'
             tsuitate_records = root / 'tsuitate-records-6306.json'
             png = root / 'pursuit-1.png'
             eval_dir = root / 'tsuitate-exp'
@@ -195,7 +198,8 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             unrelated_json = unrelated / 'result.json'
             for path in (loose, tsuitate_eval, tsuitate_ab, replaylab, devin_eval,
                          dsh_ab, eval_final, devin_export, dsh_evidence, recent, small,
-                         evidence, tsuitate_records, png, in_dir, in_dated,
+                         evidence, runtime_json, ops_log, recent_evidence,
+                         tsuitate_records, png, in_dir, in_dated,
                          generator, has_gz, unrelated_json):
                 path.write_bytes(b'x' * 70000)
             (eval_dir / 'already.json.gz').write_bytes(b'gz')
@@ -203,6 +207,7 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                                (replaylab, 4), (devin_eval, 4), (dsh_ab, 4),
                                (eval_final, 4), (devin_export, 10), (dsh_evidence, 10),
                                (recent, 1), (small, 4), (evidence, 10),
+                               (runtime_json, 10), (ops_log, 4), (recent_evidence, 1),
                                (tsuitate_records, 10), (png, 10), (in_dir, 4),
                                (in_dated, 4), (generator, 4), (has_gz, 4),
                                (unrelated_json, 4)):
@@ -215,8 +220,9 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 os.path.realpath(loose), os.path.realpath(tsuitate_eval),
                 os.path.realpath(tsuitate_ab), os.path.realpath(replaylab),
                 os.path.realpath(devin_eval), os.path.realpath(dsh_ab),
-                os.path.realpath(eval_final), os.path.realpath(in_dir),
-                os.path.realpath(in_dated)})
+                os.path.realpath(eval_final), os.path.realpath(evidence),
+                os.path.realpath(runtime_json), os.path.realpath(ops_log),
+                os.path.realpath(in_dir), os.path.realpath(in_dated)})
 
     @unittest.skipUnless(os.path.isdir('/proc'), 'scan-ready mode requires Linux procfs')
     def test_scan_ready_filters_process_fd_reference_for_eval_file(self):
