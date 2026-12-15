@@ -88,6 +88,11 @@ rm_batch() {
   rm -rf -- "$@" 2>/dev/null
 }
 
+gzip_batch() {
+  [[ $# -eq 0 ]] && return 0
+  nice -n 19 gzip -q -- "$@" 2>/dev/null
+}
+
 should_run() {
   [[ "$stage_filter" == "all" || "$stage_filter" == "$1" ]] || return 1
   record_evidence
@@ -303,7 +308,7 @@ fi
 
 if should_run sys_tmp_test_artifacts; then
   rc_all=0; reason="none"; found=0; targeted=0
-  batch=(); ready=()
+  batch=(); compress_batch=(); ready=(); ready_compress=()
   scanner="${STORAGE_RECLAIM_SCANNER:-ops/vm_actions/scan_sys_tmp_test_artifacts.py}"
   if [[ ! -f "$scanner" ]]; then
     rc_all=1; reason="command_failed"
@@ -314,18 +319,25 @@ if should_run sys_tmp_test_artifacts; then
       parent="${parent_path##*/}"
       base="${path##*/}"
       valid=0
+      compress=0
       if [[ "$parent" =~ ^devin-overflows-[A-Za-z0-9_.=-]+$ ]]; then
         [[ "$base" =~ ^[A-Za-z0-9_.=-]+$ && "$path" == "$sys_tmp/$parent/$base" ]] && valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]]; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)$ ]]; then
         valid=1
+      elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(ab|exp|lab|tsuitate-lab)[A-Za-z0-9_.=-]*\.(json|pkl)$ && "$path" == "$sys_tmp/$base" ]]; then
+        valid=1; compress=1
+      elif [[ "$parent_path" != "$sys_tmp" && "$base" =~ ^[A-Za-z0-9_.=-]+\.(json|pkl)$ && "$path" == "$sys_tmp/$parent/$base" ]]; then
+        if [[ "$parent" =~ ^(tsuitate-exp|tsuitate-variant-labs|tsuitate-independent-eval|tsuitate-ab)$ || "$parent" =~ ^tsuitate-eval-[0-9]{8}(-verify)?$ ]]; then
+          valid=1; compress=1
+        fi
       fi
       if [[ $valid -ne 1 ]]; then
         rc_all=1; reason="command_failed"; continue
       fi
       found=1
-      ready+=("$path")
+      if [[ $compress -eq 1 ]]; then ready_compress+=("$path"); else ready+=("$path"); fi
     done <<< "$scan_out"
     if [[ $rc_all -eq 0 ]]; then
       for path in "${ready[@]}"; do
@@ -338,9 +350,23 @@ if should_run sys_tmp_test_artifacts; then
           fi
         fi
       done
+      for path in "${ready_compress[@]}"; do
+        targeted=$(( targeted + 1 ))
+        if [[ "$apply" == 1 ]]; then
+          [[ -O "$path" && -f "$path" && ! -L "$path" && ! -e "$path.gz" ]] || continue
+          compress_batch+=("$path")
+          if [[ ${#compress_batch[@]} -ge 64 ]]; then
+            gzip_batch "${compress_batch[@]}" || { rc_all=1; reason="command_failed"; }
+            compress_batch=()
+          fi
+        fi
+      done
     fi
     if [[ "$apply" == 1 && ${#batch[@]} -gt 0 ]]; then
       rm_batch "${batch[@]}" || { rc_all=1; reason="command_failed"; }
+    fi
+    if [[ "$apply" == 1 && ${#compress_batch[@]} -gt 0 ]]; then
+      gzip_batch "${compress_batch[@]}" || { rc_all=1; reason="command_failed"; }
     fi
   else
     rc_all=1; reason="command_failed"
