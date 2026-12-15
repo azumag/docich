@@ -256,7 +256,7 @@ owner-only `corner-rotation-operator.yml` の `resume-hanjuku-latest` は、今�
 
 ### 章末セーブ確認と先発隊による次章の確定
 
-実プレイ中の章送りは、章末の「セーブをしゅうりょうして よろしいですかな?」（実測 g1059 2026-10-28 05:21:42、g1153 2026-11-07 22:48:34）の直後に始まる先発隊の選択（同 05:21:45 / 22:48:37）を次章の開始として扱います。章の結果メニューやHUDの「2わ」より先に来るため、これが無いと次章の地図を旧章の座標のまま扱います（g1153はHUDまで8分、うち約3分は新章の地図で無入力）。確定は両方の実画面と、その章のボスが戦闘メモリにある・撃破済み・ボス城確保済みのいずれかを条件とし、章末セーブだけ、先発隊だけ、ボス未確認では章を進めません。詳細は `docs/operations/hanjuku-chapter-end-save-party-20261107.md`。
+実プレイ中の章送りは、章末の「セーブをしゅうりょうして よろしいですかな?」（実測 g1059 2026-10-28 05:21:42、g1153 2026-11-07 22:48:34）の直後に始まる先発隊の選択（同 05:21:45 / 22:48:37）を次章の開始として扱います。章の結果メニューやHUDの「2わ」より先に来るため、これが無いと次章の地図を旧章の座標のまま扱います（g1153はHUDまで8分、うち約3分は新章の地図で無入力）。確定は両方の実画面と、その章のボスが戦闘メモリにある・撃破済みのいずれかを条件とし、章末セーブだけ、先発隊だけ、ボス未確認では章を進めません。詳細は `docs/operations/hanjuku-chapter-end-save-party-20261107.md`。
 
 実装根拠: [RetroArch v1.18 task_save.c](https://github.com/libretro/RetroArch/blob/v1.18.0/tasks/task_save.c) のRASTATE/core deserialize、[command.c](https://github.com/libretro/RetroArch/blob/v1.18.0/command.c) の非同期LOAD_STATE_SLOT、[rzip_stream.c](https://github.com/libretro/RetroArch/blob/v1.18.0/libretro-common/streams/rzip_stream.c) のbounded形式を使用します。
 

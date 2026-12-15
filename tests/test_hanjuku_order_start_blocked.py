@@ -33,8 +33,9 @@ def held_mem(garrison=None, **overrides):
     """Enough ordinary castles held to keep the chart out of its boss endgame,
     while the adopted plan still holds pending orders — a normal-phase
     dispatch stall. The boss castle itself is never a held ordinary castle
-    (docich#7026), so this fixture leaves one ordinary castle uncaptured
-    instead of using the boss row as the holdout."""
+    (docich#7026); with every ordinary castle held the chart is in its boss
+    endgame, so the fixture marks that boss step done instead of using the
+    boss row as a held castle."""
     mem = {'chapter': CH, 'tick': 10_000,
            'orders': {'1-B1': 'done'}, '_records': [],
            'captured': [c for c in CASTLES if not chart.is_boss_castle(c)],
