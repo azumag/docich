@@ -712,6 +712,9 @@ def validate_previous(previous: dict, region_id: str) -> None:
 
     if not isinstance(previous, dict):
         raise ObserverRuntimeError("previous record must be an object")
+    previous_tick = _as_int(previous.get("tick"))
+    if previous_tick is None or previous_tick < 0:
+        raise ObserverRuntimeError("previous record tick is invalid")
     ids = previous.get("livingAgentIds")
     if not isinstance(ids, list) or any(not isinstance(x, str) or not x for x in ids):
         raise ObserverRuntimeError("previous record must retain living agent ids")
@@ -751,12 +754,16 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("living focus-agent track must be in the previous living set")
             if track["status"] == "departed" and track["id"] in living_ids_for_focus:
                 raise ObserverRuntimeError("departed focus-agent track must be absent from the previous living set")
+            if track["lastSeenTick"] > previous_tick or track.get("departedTick", track["lastSeenTick"]) > previous_tick:
+                raise ObserverRuntimeError("focus-agent track must not extend beyond the previous tick")
     if "focusFamilyTracks" in previous:
         if previous["focusFamilyTracks"] is None:
             raise ObserverRuntimeError("previous focus family tracks must be a bounded list")
         for track in validate_focus_family_tracks(previous["focusFamilyTracks"]):
             if track["status"] == "active" and track["childCount"] > len(ids):
                 raise ObserverRuntimeError("focus family child count exceeds the previous living set")
+            if track["lastSeenTick"] > previous_tick or track.get("unobservedTick", track["lastSeenTick"]) > previous_tick:
+                raise ObserverRuntimeError("focus family track must not extend beyond the previous tick")
     if "metricsHistory" in previous:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
