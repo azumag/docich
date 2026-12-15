@@ -2650,6 +2650,204 @@ def test_inventory_capacity_history_schema_is_fixed_and_bounded():
         mod.validate_metrics_history(fabricated_empty)
 
 
+def _energy_ready_observation(data):
+    data = _resource_ready_observation(data)
+    energies = {"agent-1": 0, "agent-3": 30, "agent-4": 80}
+    for agent in data["snapshot"]["agents"]:
+        if agent["id"] in energies:
+            agent["energy"] = energies[agent["id"]]
+    return data
+
+
+def test_energy_vitals_metrics_are_aggregate_and_ignore_dead_agents():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    baseline = mod.normalize_observation(data)["metrics"]["energyVitals"]
+    assert baseline == {
+        "energyVitalsPresent": False,
+        "observedAgents": 0,
+        "energyTotal": 0,
+        "energyMin": 0,
+        "energyMax": 0,
+        "energyExhaustedAgents": 0,
+        "energyLowAgents": 0,
+        "energyMidAgents": 0,
+        "energyHighAgents": 0,
+    }
+
+    enriched = _energy_ready_observation(copy.deepcopy(data))
+    metrics = mod.normalize_observation(enriched)["metrics"]["energyVitals"]
+    assert metrics == {
+        "energyVitalsPresent": True,
+        "observedAgents": 3,
+        "energyTotal": 110,
+        "energyMin": 0,
+        "energyMax": 80,
+        "energyExhaustedAgents": 1,
+        "energyLowAgents": 0,
+        "energyMidAgents": 1,
+        "energyHighAgents": 1,
+    }
+    assert "agent-1" not in repr(metrics)
+
+
+def test_energy_vitals_metrics_fail_closed_on_malformed_or_partial_fields():
+    mod = runtime()
+
+    valid = {
+        "energyVitalsPresent": True,
+        "observedAgents": 3,
+        "energyTotal": 110,
+        "energyMin": 0,
+        "energyMax": 80,
+        "energyExhaustedAgents": 1,
+        "energyLowAgents": 0,
+        "energyMidAgents": 1,
+        "energyHighAgents": 1,
+    }
+    missing_key = dict(valid)
+    missing_key.pop("energyTotal")
+    with pytest.raises(ValueError, match="energy vitals metrics fields"):
+        mod.validate_energy_vitals_metrics(missing_key)
+    for key, value in (
+        ("energyExhaustedAgents", 2),
+        ("energyTotal", 241),
+        ("energyMin", 81),
+        ("energyHighAgents", 4),
+    ):
+        inconsistent = dict(valid, **{key: value})
+        with pytest.raises(ValueError, match="energy vitals"):
+            mod.validate_energy_vitals_metrics(inconsistent)
+
+    partial = {
+        "agents": [
+            {"id": "live-1", "hp": 10, "energy": 30},
+            {"id": "live-2", "hp": 10},
+        ]
+    }
+    with pytest.raises(ValueError, match="energy fields are incomplete"):
+        mod.energy_vitals_metrics(partial)
+    invalid = {
+        "agents": [{"id": "live-1", "hp": 10, "energy": mod.OBSERVER_AGENT_ENERGY_MAX + 1}]
+    }
+    with pytest.raises(ValueError, match="agent energy is invalid"):
+        mod.energy_vitals_metrics(invalid)
+
+
+def test_previous_energy_vitals_metrics_must_match_the_living_set():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    energy_vitals = copy.deepcopy(current["metrics"]["energyVitals"])
+    energy_vitals.update({
+        "energyVitalsPresent": True,
+        "observedAgents": len(current["livingAgentIds"]) + 1,
+        "energyTotal": (len(current["livingAgentIds"]) + 1) * 100,
+        "energyMin": 100,
+        "energyMax": 100,
+        "energyHighAgents": len(current["livingAgentIds"]) + 1,
+    })
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "energyVitals": energy_vitals,
+        },
+    }
+    with pytest.raises(ValueError, match="energy vitals census must match"):
+        mod.diff_observation(data, previous)
+
+
+def test_energy_vitals_history_is_stored_and_same_tick_backfilled_once():
+    mod = runtime()
+    data = _energy_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=diff,
+    )
+    point = record["metricsHistory"][-1]
+    expected = {
+        "energyObservedAgents": 3,
+        "energyTotal": 110,
+        "energyExhaustedAgents": 1,
+        "energyLowAgents": 0,
+        "energyMidAgents": 1,
+        "energyHighAgents": 1,
+    }
+    assert {key: point[key] for key in expected} == expected
+
+    legacy = copy.deepcopy(record)
+    for key in expected:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=same_tick,
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert {key: point[key] for key in expected} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["energyExhaustedAgents"] = 0
+    drifted["metricsHistory"][-1]["energyLowAgents"] = 1
+    with pytest.raises(ValueError, match="energy vitals history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_energy_vitals_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = [
+        {"tick": 1, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 0},
+        {
+            "tick": 2,
+            "observedAt": "2026-12-15T00:05:00+09:00",
+            "populationLiving": 3,
+            "energyObservedAgents": 3,
+            "energyTotal": 110,
+            "energyExhaustedAgents": 1,
+            "energyLowAgents": 0,
+            "energyMidAgents": 1,
+            "energyHighAgents": 1,
+        },
+    ]
+    assert mod.validate_metrics_history(valid)[-1]["energyTotal"] == 110
+
+    incomplete = copy.deepcopy(valid)
+    del incomplete[-1]["energyLowAgents"]
+    with pytest.raises(ValueError, match="energy census is incomplete"):
+        mod.validate_metrics_history(incomplete)
+
+    wrong_denominator = copy.deepcopy(valid)
+    wrong_denominator[-1]["energyObservedAgents"] = 2
+    with pytest.raises(ValueError, match="energy census exceeds"):
+        mod.validate_metrics_history(wrong_denominator)
+
+    inconsistent = copy.deepcopy(valid)
+    inconsistent[-1]["energyTotal"] = 301
+    with pytest.raises(ValueError, match="energy total is inconsistent"):
+        mod.validate_metrics_history(inconsistent)
+
+    fabricated_empty = copy.deepcopy(valid)
+    fabricated_empty[0].update({
+        "energyObservedAgents": 0,
+        "energyTotal": 1,
+        "energyExhaustedAgents": 0,
+        "energyLowAgents": 0,
+        "energyMidAgents": 0,
+        "energyHighAgents": 0,
+    })
+    with pytest.raises(ValueError, match="empty energy census"):
+        mod.validate_metrics_history(fabricated_empty)
+
+
 def _trait_ready_observation(data):
     traits = {
         "agent-1": {"vitality": 1.0, "carryingCapacity": 0.95},

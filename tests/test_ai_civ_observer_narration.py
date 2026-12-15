@@ -67,6 +67,17 @@ def draft():
                 "minCapacity": 24,
                 "maxCapacity": 32,
             },
+            "energyVitals": {
+                "energyVitalsPresent": True,
+                "observedAgents": 12,
+                "energyTotal": 480,
+                "energyMin": 20,
+                "energyMax": 80,
+                "energyExhaustedAgents": 1,
+                "energyLowAgents": 2,
+                "energyMidAgents": 7,
+                "energyHighAgents": 2,
+            },
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -173,6 +184,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "inventoryCapacity" in seen["prompt_text"]
     assert "fullAgents" in seen["prompt_text"]
     assert "not proof of its cause" in seen["prompt_text"]
+    assert "energyVitals" in seen["prompt_text"]
+    assert "energyHighAgents" in seen["prompt_text"]
+    assert "not a diagnosis of starvation" in seen["prompt_text"]
     assert '"inventory"' not in seen["prompt_text"]
     assert "may not be used to invent named individuals or families" in seen["prompt_text"]
     assert "reproductiveRoleObservedAgents" in seen["prompt_text"]
@@ -301,6 +315,22 @@ def test_invalid_inventory_capacity_metrics_fail_closed_before_generation():
     ):
         broken = draft()
         mutate(broken["metrics"]["inventoryCapacity"])
+        result = generate_narration(
+            broken, agents=AGENT, env=enabled_env(),
+            generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+        )
+        assert result.status == "invalid_input"
+
+
+def test_invalid_energy_vitals_metrics_fail_closed_before_generation():
+    for mutate in (
+        lambda metrics: metrics.pop("energyTotal"),
+        lambda metrics: metrics.update({"energyTotal": 961}),
+        lambda metrics: metrics.update({"energyHighAgents": 3}),
+        lambda metrics: metrics.update({"energyMin": 81}),
+    ):
+        broken = draft()
+        mutate(broken["metrics"]["energyVitals"])
         result = generate_narration(
             broken, agents=AGENT, env=enabled_env(),
             generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),

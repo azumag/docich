@@ -512,6 +512,33 @@ def _vitals_trend_text(history) -> str | None:
     return "HP推移: " + " / ".join(parts)
 
 
+def _energy_vitals_text(metrics) -> str | None:
+    """Compact aggregate energy census; never renders per-agent values."""
+
+    if not isinstance(metrics, dict) or metrics.get("energyVitalsPresent") is not True:
+        return None
+    keys = (
+        "observedAgents", "energyTotal", "energyMin", "energyMax",
+        "energyExhaustedAgents", "energyLowAgents", "energyMidAgents", "energyHighAgents",
+    )
+    values = []
+    for key in keys:
+        value = _resource_amount(metrics.get(key))
+        if value is None:
+            return None
+        values.append(value)
+    observed, total, minimum, maximum, exhausted, low, mid, high = values
+    if observed == 0:
+        return None
+    if minimum > maximum or sum((exhausted, low, mid, high)) != observed:
+        return None
+    average = total / observed
+    return (
+        f"エネルギー: 平均{average:.1f}・範囲{minimum}〜{maximum}・"
+        f"0が{exhausted}体・1〜24が{low}体・75以上が{high}体"
+    )
+
+
 def _inventory_capacity_text(metrics) -> str | None:
     """Compact aggregate carrying-capacity pressure; hidden while unobserved."""
 
@@ -563,7 +590,7 @@ def _inventory_capacity_trend_text(history) -> str | None:
     )
 
 
-def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None) -> list[str]:
+def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None, energy_vitals=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -597,13 +624,19 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None, 
         f"備蓄{_resource_part(stored, 'stone', present=faction_present)}・"
         f"地表{tile_text('stone')}",
     ]
+    energy_current = _energy_vitals_text(energy_vitals)
     if agent_present:
         no_food = _resource_amount(resources.get("noCarriedFoodAgents"))
         zero_energy = _resource_amount(resources.get("energyZeroAgents"))
         if no_food is not None and zero_energy is not None:
-            lines.append(f"個体状態: 携帯食0が{no_food}体・エネルギー0が{zero_energy}体")
+            if energy_current is not None:
+                lines.append(f"個体状態: 携帯食0が{no_food}体 / {energy_current}")
+            else:
+                lines.append(f"個体状態: 携帯食0が{no_food}体・エネルギー0が{zero_energy}体")
         else:
             lines.append("個体状態: 携帯食・エネルギーの集計は未観測。")
+    elif energy_current is not None:
+        lines.append(f"個体状態: 携帯食は未観測 / {energy_current}")
     else:
         lines.append("個体状態: 携帯食・エネルギーは未観測。")
     inventory_capacity_text = _inventory_capacity_text(inventory_capacity)
@@ -671,10 +704,14 @@ def _resource_trend_lines(history) -> list[str]:
             agent_series.append((label, values))
     if agent_series:
         maximum = max(value for _, values in agent_series for value in values)
-        lines.append(
+        line = (
             f"個体状態推移(最大{maximum}): "
             + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in agent_series)
         )
+        energy_totals = _trailing_resource_series(history, "energyTotal")
+        if len(energy_totals) >= 2:
+            line += f" / エネ総量{_sparkline(energy_totals)}（{energy_totals[0]}→{energy_totals[-1]}）"
+        lines.append(line)
     return lines
 
 
@@ -1151,6 +1188,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             (draft.get("metrics") or {}).get("vitals"),
             (draft.get("metrics") or {}).get("structures"),
             (draft.get("metrics") or {}).get("inventoryCapacity"),
+            (draft.get("metrics") or {}).get("energyVitals"),
         ),
         fallback="資源・食料 census はまだ観測できない。",
     )
@@ -1189,6 +1227,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
             "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
             "HP census は生存個体のaggregateで、HP低下の原因を戦闘・飢餓・病気へ断定しない。"
+            "エネルギー census も生存個体のaggregateで、固定した数値帯の分布であり、飢餓・疲労・行動不能やその原因を断定しない。"
             "遺伝形質 census は optional field を公開した生存個体だけを分母にしたaggregateで、個体の適性や進化方向を断定しない。"
         ),
         "uncertainty": (

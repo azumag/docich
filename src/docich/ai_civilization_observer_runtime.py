@@ -91,6 +91,19 @@ OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS = (
     "inventoryLoadTotal",
     "inventoryFullAgents",
 )
+OBSERVER_AGENT_ENERGY_MAX = 100
+OBSERVER_ENERGY_TOTAL_MAX = OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_AGENT_ENERGY_MAX
+OBSERVER_ENERGY_BUCKET_KEYS = (
+    "energyExhaustedAgents",
+    "energyLowAgents",
+    "energyMidAgents",
+    "energyHighAgents",
+)
+OBSERVER_ENERGY_HISTORY_KEYS = (
+    "energyObservedAgents",
+    "energyTotal",
+    *OBSERVER_ENERGY_BUCKET_KEYS,
+)
 OBSERVER_FLOW_HISTORY_KEYS = (
     "newborns",
     "arrivals",
@@ -330,6 +343,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_TRAIT_HISTORY_KEYS)
         | set(OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
         | set(OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
+        | set(OBSERVER_ENERGY_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
@@ -420,6 +434,17 @@ def _metrics_history_entry(value) -> dict:
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history inventory capacity census is invalid")
             entry[key] = count
+    for key in OBSERVER_ENERGY_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVER_ENERGY_TOTAL_MAX
+                if key == "energyTotal"
+                else OBSERVER_MAX_TRACKED_AGENT_IDS
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history energy census is invalid")
+            entry[key] = count
     for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
         if key in value:
             count = _as_int(value.get(key))
@@ -478,6 +503,20 @@ def _metrics_history_entry(value) -> dict:
         elif (not observed_capacity <= capacity_total <= observed_capacity * OBSERVER_AGENT_CAPACITY_MAX
                 or load_total > capacity_total):
             raise ObserverRuntimeError("metrics history inventory capacity totals are inconsistent")
+    energy_present = [key in value for key in OBSERVER_ENERGY_HISTORY_KEYS]
+    if any(energy_present):
+        if not all(energy_present):
+            raise ObserverRuntimeError("metrics history energy census is incomplete")
+        observed_energy = entry["energyObservedAgents"]
+        energy_total = entry["energyTotal"]
+        bucket_sum = sum(entry[key] for key in OBSERVER_ENERGY_BUCKET_KEYS)
+        if observed_energy not in (0, population) or bucket_sum != observed_energy:
+            raise ObserverRuntimeError("metrics history energy census exceeds its population")
+        if observed_energy == 0:
+            if energy_total or bucket_sum:
+                raise ObserverRuntimeError("metrics history empty energy census is inconsistent")
+        elif energy_total > observed_energy * OBSERVER_AGENT_ENERGY_MAX:
+            raise ObserverRuntimeError("metrics history energy total is inconsistent")
     social_present = [key in value for key in OBSERVER_SOCIAL_HISTORY_KEYS]
     if any(social_present):
         if not all(social_present):
@@ -1121,6 +1160,13 @@ def validate_previous(previous: dict, region_id: str) -> None:
         inventory_capacity = validate_inventory_capacity_metrics(metrics["inventoryCapacity"])
         if inventory_capacity["inventoryCapacityPresent"] and inventory_capacity["observedAgents"] != len(ids):
             raise ObserverRuntimeError("previous inventory capacity census must match its living id set")
+    energy_vitals = None
+    if "energyVitals" in metrics:
+        if metrics["energyVitals"] is None:
+            raise ObserverRuntimeError("previous energy vitals metrics must be a bounded object")
+        energy_vitals = validate_energy_vitals_metrics(metrics["energyVitals"])
+        if energy_vitals["energyVitalsPresent"] and energy_vitals["observedAgents"] != len(ids):
+            raise ObserverRuntimeError("previous energy vitals census must match its living id set")
     vitals = None
     if "vitals" in metrics:
         if metrics["vitals"] is None:
@@ -1222,6 +1268,26 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key, expected in capacity_comparisons.items():
                     if latest[key] != expected:
                         raise ObserverRuntimeError("previous inventory capacity history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if energy_vitals is None and any(key in latest for key in OBSERVER_ENERGY_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous energy vitals history requires census metrics")
+        if energy_vitals is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            energy_comparisons = {
+                "energyObservedAgents": energy_vitals["observedAgents"],
+                "energyTotal": energy_vitals["energyTotal"],
+                "energyExhaustedAgents": energy_vitals["energyExhaustedAgents"],
+                "energyLowAgents": energy_vitals["energyLowAgents"],
+                "energyMidAgents": energy_vitals["energyMidAgents"],
+                "energyHighAgents": energy_vitals["energyHighAgents"],
+            }
+            if any(key in latest for key in OBSERVER_ENERGY_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_ENERGY_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous energy vitals history must end at its census")
+                for key, expected in energy_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous energy vitals history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if structures is None and any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS):
@@ -3394,6 +3460,95 @@ def inventory_capacity_metrics(snapshot: dict) -> dict:
     })
 
 
+def validate_energy_vitals_metrics(value) -> dict:
+    """Bounded aggregate energy census for living agents; no per-agent values."""
+
+    required = {
+        "energyVitalsPresent", "observedAgents", "energyTotal", "energyMin", "energyMax",
+        *OBSERVER_ENERGY_BUCKET_KEYS,
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("energy vitals metrics fields are invalid")
+    present = value.get("energyVitalsPresent")
+    if type(present) is not bool:
+        raise ObserverRuntimeError("energy vitals census presence is invalid")
+    result = {"energyVitalsPresent": present}
+    observed = _as_int(value.get("observedAgents"))
+    if observed is None or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("energy vitals census count is invalid")
+    result["observedAgents"] = observed
+    total = _as_int(value.get("energyTotal"))
+    if total is None or not 0 <= total <= OBSERVER_ENERGY_TOTAL_MAX:
+        raise ObserverRuntimeError("energy vitals census total is invalid")
+    result["energyTotal"] = total
+    for key in ("energyMin", "energyMax"):
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_AGENT_ENERGY_MAX:
+            raise ObserverRuntimeError("energy vitals census range is invalid")
+        result[key] = count
+    for key in OBSERVER_ENERGY_BUCKET_KEYS:
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("energy vitals census bucket count is invalid")
+        result[key] = count
+    if sum(result[key] for key in OBSERVER_ENERGY_BUCKET_KEYS) != observed:
+        raise ObserverRuntimeError("energy vitals census buckets do not match its census")
+    if observed == 0:
+        if present or any(result[key] for key in required if key not in {"energyVitalsPresent", "observedAgents"}):
+            raise ObserverRuntimeError("empty energy vitals census is inconsistent")
+        return result
+    if not present:
+        raise ObserverRuntimeError("energy vitals census presence is inconsistent")
+    if not 0 <= result["energyMin"] <= result["energyMax"] <= OBSERVER_AGENT_ENERGY_MAX:
+        raise ObserverRuntimeError("energy vitals census range is inconsistent")
+    if not observed * result["energyMin"] <= total <= observed * result["energyMax"]:
+        raise ObserverRuntimeError("energy vitals census total is inconsistent")
+    return result
+
+
+def energy_vitals_metrics(snapshot: dict) -> dict:
+    """Aggregate living-agent energy bands without retaining per-agent values."""
+
+    agents = snapshot.get("agents")
+    if not isinstance(agents, list):
+        raise ObserverRuntimeError("snapshot agents must be a list")
+    values = []
+    missing_agents = 0
+    for agent in agents:
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        if "energy" not in agent:
+            missing_agents += 1
+            continue
+        energy = _as_int(agent.get("energy"))
+        if energy is None or not 0 <= energy <= OBSERVER_AGENT_ENERGY_MAX:
+            raise ObserverRuntimeError("snapshot agent energy is invalid")
+        values.append(energy)
+    if missing_agents and values:
+        raise ObserverRuntimeError("snapshot agent energy fields are incomplete")
+    buckets = {key: 0 for key in OBSERVER_ENERGY_BUCKET_KEYS}
+    for energy in values:
+        if energy == 0:
+            buckets["energyExhaustedAgents"] += 1
+        elif energy < 25:
+            buckets["energyLowAgents"] += 1
+        elif energy < 75:
+            buckets["energyMidAgents"] += 1
+        else:
+            buckets["energyHighAgents"] += 1
+    return validate_energy_vitals_metrics({
+        "energyVitalsPresent": bool(values),
+        "observedAgents": len(values),
+        "energyTotal": sum(values),
+        "energyMin": min(values) if values else 0,
+        "energyMax": max(values) if values else 0,
+        **buckets,
+    })
+
+
 def resource_deltas(previous_metrics, current_metrics) -> dict:
     """Exact observation-to-observation movement in the aggregate resource census."""
 
@@ -3832,6 +3987,7 @@ def normalize_observation(observation: dict) -> dict:
             "structures": structure_metrics(snapshot),
             "resources": resource_metrics(snapshot),
             "inventoryCapacity": inventory_capacity_metrics(snapshot),
+            "energyVitals": energy_vitals_metrics(snapshot),
             "vitals": vitals_metrics(snapshot),
             "social": social_metrics(snapshot),
             "halo": halo_metrics(snapshot, observation.get("halo")),
@@ -5060,6 +5216,13 @@ def build_record(
         current_point["inventoryCapacityTotal"] = inventory_capacity["totalCapacity"]
         current_point["inventoryLoadTotal"] = inventory_capacity["totalLoad"]
         current_point["inventoryFullAgents"] = inventory_capacity["fullAgents"]
+    energy_vitals = metrics.get("energyVitals")
+    if isinstance(energy_vitals, dict):
+        energy_vitals = validate_energy_vitals_metrics(energy_vitals)
+        current_point["energyObservedAgents"] = energy_vitals["observedAgents"]
+        current_point["energyTotal"] = energy_vitals["energyTotal"]
+        for key in OBSERVER_ENERGY_BUCKET_KEYS:
+            current_point[key] = energy_vitals[key]
     vitals = metrics.get("vitals")
     if isinstance(vitals, dict):
         vitals = validate_vitals_metrics(vitals)
@@ -5164,6 +5327,22 @@ def build_record(
         for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick inventory capacity history changed inconsistently")
+        latest_energy_present = any(key in latest for key in OBSERVER_ENERGY_HISTORY_KEYS)
+        current_energy_present = any(key in current_point for key in OBSERVER_ENERGY_HISTORY_KEYS)
+        if not latest_energy_present and current_energy_present:
+            # Energy is required by the current protocol but absent from
+            # legacy/minimal observations.  A same-tick point without these
+            # keys can only predate this rollout, so backfill that exact
+            # census once rather than inventing older points.
+            for key in OBSERVER_ENERGY_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_energy_present = True
+        if latest_energy_present != current_energy_present:
+            raise ObserverRuntimeError("same-tick energy history presence changed inconsistently")
+        for key in OBSERVER_ENERGY_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick energy history changed inconsistently")
         latest_structure_present = any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         current_structure_present = any(key in current_point for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         if not latest_structure_present and current_structure_present:
