@@ -2570,6 +2570,86 @@ def test_previous_inventory_capacity_metrics_must_match_the_living_set():
         mod.diff_observation(data, previous)
 
 
+def test_inventory_capacity_history_is_stored_and_same_tick_backfilled_once():
+    mod = runtime()
+    data = _inventory_capacity_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=diff,
+    )
+    point = record["metricsHistory"][-1]
+    expected = {
+        "inventoryCapacityObservedAgents": 3,
+        "inventoryCapacityTotal": 13,
+        "inventoryLoadTotal": 10,
+        "inventoryFullAgents": 2,
+    }
+    assert {key: point[key] for key in expected} == expected
+
+    legacy = copy.deepcopy(record)
+    for key in expected:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=same_tick,
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert {key: point[key] for key in expected} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["inventoryFullAgents"] = 1
+    with pytest.raises(ValueError, match="inventory capacity history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_inventory_capacity_history_schema_is_fixed_and_bounded():
+    mod = runtime()
+    valid = [
+        {"tick": 1, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 0},
+        {
+            "tick": 2,
+            "observedAt": "2026-12-15T00:05:00+09:00",
+            "populationLiving": 3,
+            "inventoryCapacityObservedAgents": 3,
+            "inventoryCapacityTotal": 13,
+            "inventoryLoadTotal": 10,
+            "inventoryFullAgents": 2,
+        },
+    ]
+    assert mod.validate_metrics_history(valid)[-1]["inventoryCapacityTotal"] == 13
+
+    incomplete = copy.deepcopy(valid)
+    del incomplete[-1]["inventoryLoadTotal"]
+    with pytest.raises(ValueError, match="inventory capacity census is incomplete"):
+        mod.validate_metrics_history(incomplete)
+
+    wrong_denominator = copy.deepcopy(valid)
+    wrong_denominator[-1]["inventoryCapacityObservedAgents"] = 2
+    with pytest.raises(ValueError, match="inventory capacity census exceeds"):
+        mod.validate_metrics_history(wrong_denominator)
+
+    inconsistent = copy.deepcopy(valid)
+    inconsistent[-1]["inventoryLoadTotal"] = 14
+    with pytest.raises(ValueError, match="inventory capacity totals are inconsistent"):
+        mod.validate_metrics_history(inconsistent)
+
+    fabricated_empty = copy.deepcopy(valid)
+    fabricated_empty[0].update({
+        "inventoryCapacityObservedAgents": 0,
+        "inventoryCapacityTotal": 1,
+        "inventoryLoadTotal": 0,
+        "inventoryFullAgents": 0,
+    })
+    with pytest.raises(ValueError, match="empty inventory capacity census"):
+        mod.validate_metrics_history(fabricated_empty)
+
+
 def _trait_ready_observation(data):
     traits = {
         "agent-1": {"vitality": 1.0, "carryingCapacity": 0.95},

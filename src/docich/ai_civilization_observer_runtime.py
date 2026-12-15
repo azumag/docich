@@ -85,6 +85,12 @@ OBSERVER_RESOURCE_KINDS = ("wood", "stone", "food")
 OBSERVER_RESOURCE_TOTAL_MAX = 1_000_000_000
 OBSERVER_AGENT_CAPACITY_MAX = 1024
 OBSERVER_INVENTORY_CAPACITY_TOTAL_MAX = OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_AGENT_CAPACITY_MAX
+OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS = (
+    "inventoryCapacityObservedAgents",
+    "inventoryCapacityTotal",
+    "inventoryLoadTotal",
+    "inventoryFullAgents",
+)
 OBSERVER_FLOW_HISTORY_KEYS = (
     "newborns",
     "arrivals",
@@ -323,6 +329,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_VITALS_HISTORY_KEYS)
         | set(OBSERVER_TRAIT_HISTORY_KEYS)
         | set(OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
+        | set(OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
@@ -402,6 +409,17 @@ def _metrics_history_entry(value) -> dict:
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
                 raise ObserverRuntimeError("metrics history reproductive census is invalid")
             entry[key] = count
+    for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVER_MAX_TRACKED_AGENT_IDS
+                if key in ("inventoryCapacityObservedAgents", "inventoryFullAgents")
+                else OBSERVER_INVENTORY_CAPACITY_TOTAL_MAX
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history inventory capacity census is invalid")
+            entry[key] = count
     for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
         if key in value:
             count = _as_int(value.get(key))
@@ -444,6 +462,22 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history exchange activity is incomplete")
         if sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS) > OBSERVATION_MAX_EVENTS_PER_RUN:
             raise ObserverRuntimeError("metrics history exchange activity exceeds the event bound")
+    capacity_present = [key in value for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS]
+    if any(capacity_present):
+        if not all(capacity_present):
+            raise ObserverRuntimeError("metrics history inventory capacity census is incomplete")
+        observed_capacity = entry["inventoryCapacityObservedAgents"]
+        capacity_total = entry["inventoryCapacityTotal"]
+        load_total = entry["inventoryLoadTotal"]
+        full_agents = entry["inventoryFullAgents"]
+        if observed_capacity not in (0, population) or full_agents > observed_capacity:
+            raise ObserverRuntimeError("metrics history inventory capacity census exceeds its population")
+        if observed_capacity == 0:
+            if capacity_total or load_total or full_agents:
+                raise ObserverRuntimeError("metrics history empty inventory capacity census is inconsistent")
+        elif (not observed_capacity <= capacity_total <= observed_capacity * OBSERVER_AGENT_CAPACITY_MAX
+                or load_total > capacity_total):
+            raise ObserverRuntimeError("metrics history inventory capacity totals are inconsistent")
     social_present = [key in value for key in OBSERVER_SOCIAL_HISTORY_KEYS]
     if any(social_present):
         if not all(social_present):
@@ -1170,6 +1204,24 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("previous resource history requires observable agent fields")
             if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS) and not resources["factionResourcesPresent"]:
                 raise ObserverRuntimeError("previous resource history requires observable faction resources")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if inventory_capacity is None and any(key in latest for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous inventory capacity history requires census metrics")
+        if inventory_capacity is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            capacity_comparisons = {
+                "inventoryCapacityObservedAgents": inventory_capacity["observedAgents"],
+                "inventoryCapacityTotal": inventory_capacity["totalCapacity"],
+                "inventoryLoadTotal": inventory_capacity["totalLoad"],
+                "inventoryFullAgents": inventory_capacity["fullAgents"],
+            }
+            if any(key in latest for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous inventory capacity history must end at its census")
+                for key, expected in capacity_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous inventory capacity history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if structures is None and any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS):
@@ -5001,6 +5053,13 @@ def build_record(
             current_point["carriedFood"] = resources["carried"]["food"]
             current_point["noCarriedFoodAgents"] = resources["noCarriedFoodAgents"]
             current_point["energyZeroAgents"] = resources["energyZeroAgents"]
+    inventory_capacity = metrics.get("inventoryCapacity")
+    if isinstance(inventory_capacity, dict):
+        inventory_capacity = validate_inventory_capacity_metrics(inventory_capacity)
+        current_point["inventoryCapacityObservedAgents"] = inventory_capacity["observedAgents"]
+        current_point["inventoryCapacityTotal"] = inventory_capacity["totalCapacity"]
+        current_point["inventoryLoadTotal"] = inventory_capacity["totalLoad"]
+        current_point["inventoryFullAgents"] = inventory_capacity["fullAgents"]
     vitals = metrics.get("vitals")
     if isinstance(vitals, dict):
         vitals = validate_vitals_metrics(vitals)
@@ -5089,6 +5148,22 @@ def build_record(
         for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick reproductive history changed inconsistently")
+        latest_capacity_present = any(key in latest for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
+        current_capacity_present = any(key in current_point for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
+        if not latest_capacity_present and current_capacity_present:
+            # Capacity is a required current protocol field but absent from
+            # legacy/minimal observations.  A same-tick point without these
+            # keys can only predate this rollout, so backfill that exact
+            # census once rather than inventing older points.
+            for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_capacity_present = True
+        if latest_capacity_present != current_capacity_present:
+            raise ObserverRuntimeError("same-tick inventory capacity history presence changed inconsistently")
+        for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick inventory capacity history changed inconsistently")
         latest_structure_present = any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         current_structure_present = any(key in current_point for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
         if not latest_structure_present and current_structure_present:

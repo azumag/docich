@@ -534,6 +534,35 @@ def _inventory_capacity_text(metrics) -> str | None:
     )
 
 
+def _inventory_capacity_trend_text(history) -> str | None:
+    """Compact trailing capacity utilization/full-inventory trend."""
+
+    rows = []
+    for entry in reversed(history if isinstance(history, (list, tuple)) else ()):
+        if not isinstance(entry, dict):
+            break
+        observed = _resource_amount(entry.get("inventoryCapacityObservedAgents"))
+        capacity = _resource_amount(entry.get("inventoryCapacityTotal"))
+        load = _resource_amount(entry.get("inventoryLoadTotal"))
+        full = _resource_amount(entry.get("inventoryFullAgents"))
+        if any(value is None for value in (observed, capacity, load, full)):
+            break
+        if observed == 0 or full > observed or capacity < observed or load > capacity:
+            break
+        rows.append((observed, capacity, load, full))
+        if len(rows) == 8:
+            break
+    if len(rows) < 2:
+        return None
+    rows.reverse()
+    full_values = [row[3] for row in rows]
+    utilization = [round(row[2] * 100 / row[1]) for row in rows]
+    return (
+        f"携行容量推移: 満載{_count_sparkline(full_values, max(full_values))}"
+        f"（{full_values[0]}→{full_values[-1]}）・利用率{utilization[0]}%→{utilization[-1]}%"
+    )
+
+
 def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
@@ -580,6 +609,9 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None, 
     inventory_capacity_text = _inventory_capacity_text(inventory_capacity)
     if inventory_capacity_text is not None:
         lines.append(inventory_capacity_text)
+    inventory_capacity_trend = _inventory_capacity_trend_text(history)
+    if inventory_capacity_trend is not None:
+        lines.append(inventory_capacity_trend)
     vitals_current = _vitals_current_text(vitals)
     if vitals_current is not None:
         lines.append(vitals_current)

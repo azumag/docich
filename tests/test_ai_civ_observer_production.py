@@ -1452,3 +1452,26 @@ def test_inventory_capacity_line_hides_invalid_or_unobserved_census():
         "maxCapacity": 5,
     }
     assert _inventory_capacity_text(invalid) is None
+
+
+def test_inventory_capacity_trend_renders_only_contiguous_valid_rows():
+    from docich.adapters.ai_civ_observer_program import _inventory_capacity_trend_text
+
+    history = [
+        {
+            "inventoryCapacityObservedAgents": 3,
+            "inventoryCapacityTotal": 30,
+            "inventoryLoadTotal": 24,
+            "inventoryFullAgents": 1,
+        },
+        {
+            "inventoryCapacityObservedAgents": 3,
+            "inventoryCapacityTotal": 30,
+            "inventoryLoadTotal": 28,
+            "inventoryFullAgents": 2,
+        },
+    ]
+    assert _inventory_capacity_trend_text(history) == "携行容量推移: 満載▅█（1→2）・利用率80%→93%"
+    assert _inventory_capacity_trend_text(history[:1]) is None
+    broken = [dict(history[0]), {"populationLiving": 3}]
+    assert _inventory_capacity_trend_text(broken) is None
