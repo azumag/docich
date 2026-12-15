@@ -46,19 +46,26 @@ def test_a_long_gap_does_not_integrate():
     assert world != [104, 100]
 
 
-def test_the_jump_hold_slows_down_near_the_goal():
+def test_edge_scroll_keeps_the_visible_lower_bound():
+    mem = {'chapter': 6, 'tick': 21, 'cursor': [100, 100],
+           'nav_last': {'tick': 20, 'kind': 'map', 'screen': [150, 50],
+                        'expected': [70, 0]}}
+    world = W.update_world(screen((232, 50)), mem, FRAME)
+    assert world == [182, 100]      # max(70 estimated, 82 measured before the edge)
+
+
+def test_the_jump_hold_converges_near_the_goal():
     """Owner 2026-11-18: the cursor reached the castle, then overshot past it.
 
-    The old hold (two frames per view pixel) carried the cursor beyond the goal
-    and the next read steered it back the other way, so the sortie never
-    confirmed. Close range now uses about one frame per pixel.  The careful
-    band is limited to the overshoot-prone vicinity (<= 12 view px); mid range
-    approaches faster and the sign-flip damping still guards the landing.
+    Close range now stays just below the measured two frames per view pixel,
+    so an ordinary cursor lands inside the roof-sized tolerance in one move.
+    A faster cursor can still overshoot, but the sign-flip damping guards the
+    landing without reopening the view.
     """
     from docich.hanjuku.os_layer.navigation import _jump_hold_frames
-    assert _jump_hold_frames(2) < 2 * 2
-    assert _jump_hold_frames(8) == 11
-    assert _jump_hold_frames(12) == 17
+    assert _jump_hold_frames(2) == 4
+    assert _jump_hold_frames(8) == 14
+    assert _jump_hold_frames(12) == 22
     assert _jump_hold_frames(20) == 32
     assert _jump_hold_frames(32) == 48
     assert _jump_hold_frames(60) == 56
