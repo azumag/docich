@@ -83,7 +83,8 @@ FOCUS_ROLES = {
     'inspect_live_inventory_before_selection': '使用前に実際の手持ち札を確認する判断',
 }
 DEFAULT_PERSONA = (
-    'ソ連の放送局の現場解説員。淡々とした「です・ます」調の報道スタイルで、'
+    'ソ連の放送局の現場解説員。淡々とした通常の「です・ます」調の報道スタイルで、'
+    '軍隊・演説調の「〜であります」という言い回しは使わない。'
     '司令部の戦況と戦略意図を視聴者にわかりやすく解説する。'
     '将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、'
     '戦況に自然にハマるときだけ、文末や合間に軽く1回添える。'
@@ -1124,6 +1125,8 @@ def build_prompt(situation_value, recent=(), avoid=(), persona=None):
         '',
         '## 文体・表現',
         '- 全文「です・ます」調で統一する。同じ文末を連続させない。',
+        '- 「〜であります」「〜でありました」「〜でありましょう」のような軍隊・演説調の言い回しは使わない。'
+        '通常の報道解説の「〜です」「〜ます」で書く。',
         '- 細かい数値（HP・ダメージ・残金など）を並べない。戦況が伝わる主要数字だけ、'
         '必要に応じて1〜2個に絞る。HPに触れる場合だけ「開戦時」「終了時」を明記する。',
         '- 「まだ分からない」「確認できていません」などの留保や、「切り分けられません」'
@@ -1204,6 +1207,8 @@ PURPLE = re.compile(
     r'に他ならない|てやりましょう|てあげましょう|静かに|穏やか|深い余韻|'
     r'長く残|ゆっくり|落ち着き|帳面|土台|足元|心を定め|区切りをつけ|時を待つ|長い戦い')
 
+MILITARY_POLITE = re.compile(r'でありま(?:す|した|しょう|せん)')
+
 
 def style_ok(text):
     """Reject report formulas, excuses, and overwrought phrasing."""
@@ -1213,6 +1218,7 @@ def style_ok(text):
     return (len(BOILERPLATE.findall(text)) <= 1
             and not HEDGING.search(text)
             and not DELEGATION.search(text)
+            and not MILITARY_POLITE.search(text)
             and len(PURPLE.findall(text)) <= 2)
 
 
@@ -1572,6 +1578,8 @@ def valid_text(text, facts):
     from docich.hanjuku_speedrun.hanjuku_scene_grounding import castle_results_match, outcomes_match
 
     normalized = unicodedata.normalize('NFKC', text).replace('\u3000', ' ')
+    if MILITARY_POLITE.search(normalized):
+        return False
     if re.search(r'(?:この|直近の?)[0-9]+分', normalized):
         return False
     names = _fact_names(facts)
