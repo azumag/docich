@@ -693,9 +693,18 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   `attempt` / `ok` は件数のみ。`recent_events` は fail/winner/all_failed/
   queue_giveup/giveup 系のみ直近 20 件。error は 200 字に丸め・redact。
   fallback 成功は「同一 label に fail と別 agent の winner」の heuristic。
-- improve: `improve_state.json`、`tmp/improve.lock`、
-  `improve_monitor_status.json`、`rate_limit_backoff` と retry batch の存在のみ
-  （内容は読まない）。running かつ更新停滞／PID 死亡なら stale。
+  `queue_acquired` は `wait=<bounded int>;lane=<comment|radio|improve|other>` の
+  固定grammarだけを件数・合計/最大待ち・lane別件数へ集計し、recent_eventsへは出さない。
+  ラジオ生成の `radio_generation` は `rg<epoch>-<pid>-<random>` だけを受理し、ID自体は出さず、
+  生成開始・queue取得/giveup・model attempt/failure・deferred queue投入・render ready・
+  再生開始/完了/retry/discard を固定件数と stage別秒数へ集計する
+  （`ai.radio_generation_correlation`）。窓外で欠けたイベントは incomplete stage の
+  固定件数として扱い、radio worker は alive/paused/zombie/stale/pid_present の固定booleanだけを
+  併記する。本文・ファイル名・topic・provider・tokenは投影しない。
+- improve: `improve_state.json`、running/started_at と `improve_last_run.json` の
+  fixed epoch (`started_at` / `ended_at` / `duration_sec`) だけを相関集計へ使う。
+  `tmp/improve.lock`、`improve_monitor_status.json`、`rate_limit_backoff` と retry batch は
+  存在・時刻などの固定metadataのみ。running かつ更新停滞／PID 死亡なら stale。
 - corner: 本番 `state_dir` 配下の `game_switch.json` / `game-switch/requests/*.json` /
   `retro_corner.json` /
   `paper_corner.json` / `trading/presentation.json`。status・時刻・announce 件数のみで、

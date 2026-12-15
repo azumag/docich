@@ -288,6 +288,14 @@ QUEUE_GIVEUP_DETAIL_RE = re.compile(
     r"\Await=(0|[1-9][0-9]{0,4});holder="
     r"(radio_prepass|radio_main|news|jiji|celebration|other|unknown)\Z"
 )
+QUEUE_ACQUIRED_DETAIL_MAX_WAIT_SEC = 86400
+QUEUE_ACQUIRED_DETAIL_LANES = ("comment", "radio", "improve", "other")
+QUEUE_ACQUIRED_DETAIL_RE = re.compile(
+    r"\Await=(0|[1-9][0-9]{0,5});lane=(comment|radio|improve|other)\Z"
+)
+RADIO_GENERATION_RE = re.compile(r"\Arg[0-9]+-[0-9]+-[0-9]+\Z")
+RADIO_GENERATION_MAX_GROUPS = 512
+RADIO_GENERATION_MAX_STAGE_SEC = 86400
 BUDGET_EXHAUSTED_DETAIL_COMPONENTS = ("radio_prepass", "radio_main")
 BUDGET_EXHAUSTED_DETAIL_MAX_COUNT = 99
 BUDGET_EXHAUSTED_DETAIL_MAX_LAST_BUDGET_SEC = 240
@@ -4493,6 +4501,20 @@ def _parse_queue_giveup_detail(value):
     return wait_sec, holder
 
 
+def _parse_queue_acquired_detail(value):
+    """Parse the fixed successful-queue wait record, fail-closed."""
+    if not isinstance(value, str):
+        return None
+    match = QUEUE_ACQUIRED_DETAIL_RE.fullmatch(value)
+    if match is None:
+        return None
+    wait_raw, lane = match.groups()
+    wait_sec = int(wait_raw)
+    if wait_sec > QUEUE_ACQUIRED_DETAIL_MAX_WAIT_SEC:
+        return None
+    return wait_sec, lane
+
+
 def _parse_budget_exhausted_detail(value):
     """Parse Soren's fixed RADIO budget-exhaustion detail, fail-closed."""
     if not isinstance(value, str):
@@ -4522,6 +4544,235 @@ def _ai_component_bucket(label):
     if normalized.startswith(("improve", "improvement", "eloop")):
         return "improvement"
     return "other"
+
+
+RADIO_CORRELATION_EVENT_KINDS = frozenset({
+    "attempt", "ok", "fail", "winner", "all_failed",
+    "queue_acquired", "queue_giveup", "queue_giveup_detail", "gate_giveup",
+    "budget_exhausted",
+    "radio_generation_started", "radio_item_queued", "radio_item_render_ready",
+    "radio_item_playback_started", "radio_item_playback_completed",
+    "radio_item_playback_retried", "radio_item_playback_discarded",
+})
+
+
+def _radio_correlation_group():
+    return {"first_ts": None, "last_ts": None, "events": {}}
+
+
+def _radio_correlation_note(groups, group_id, kind, ts):
+    if len(groups) >= RADIO_GENERATION_MAX_GROUPS and group_id not in groups:
+        return False
+    group = groups.setdefault(group_id, _radio_correlation_group())
+    group["first_ts"] = ts if group["first_ts"] is None else min(group["first_ts"], ts)
+    group["last_ts"] = ts if group["last_ts"] is None else max(group["last_ts"], ts)
+    row = group["events"].setdefault(kind, {"count": 0, "first": ts, "last": ts})
+    row["count"] += 1
+    row["first"] = min(row["first"], ts)
+    row["last"] = max(row["last"], ts)
+    return True
+
+
+def _radio_correlation_first(group, kind):
+    row = group["events"].get(kind)
+    return row["first"] if isinstance(row, dict) else None
+
+
+def _radio_correlation_has(group, kind):
+    return kind in group["events"]
+
+
+def _duration_stats():
+    return {"count": 0, "sum": 0, "max": 0}
+
+
+def _duration_add(stats, start, end):
+    if not isinstance(start, int) or not isinstance(end, int):
+        return
+    value = end - start
+    if value < 0 or value > RADIO_GENERATION_MAX_STAGE_SEC:
+        return
+    stats["count"] += 1
+    stats["sum"] += value
+    stats["max"] = max(stats["max"], value)
+
+
+def _latest_improvement_run_window(soren, now):
+    """Return only the current/last fixed improvement time window.
+
+    ``improve_last_run.json`` is produced by soviet_now's terminal state wrapper.
+    Missing or malformed data is not fatal: correlation then remains an empty
+    fixed aggregate instead of guessing from free-text logs.
+    """
+    state_dir = soren / "tmp" / "state"
+    live = _read_json(state_dir / "improve_state.json") or {}
+    if isinstance(live, dict):
+        status = str(live.get("status") or "")
+        started = _parse_epoch(live.get("started_at"))
+        if status in ("running", "manual") and started is not None and started <= now + 60:
+            return {"basis": "current", "started_at": started, "ended_at": None}
+    recorded = _read_json(state_dir / "improve_last_run.json") or {}
+    if not isinstance(recorded, dict):
+        return None
+    started = _parse_epoch(recorded.get("started_at"))
+    ended = _parse_epoch(recorded.get("ended_at"))
+    duration = recorded.get("duration_sec")
+    if (
+        started is None
+        or ended is None
+        or ended < started
+        or ended > now + 60
+        or not isinstance(duration, int)
+        or duration != ended - started
+        or duration > 7 * 24 * 60 * 60
+    ):
+        return None
+    return {"basis": "last", "started_at": started, "ended_at": ended}
+
+
+def _radio_worker_correlation_snapshot(soren):
+    """Return fixed radio-worker liveness flags for correlation summaries."""
+    state_dir = soren / "tmp" / "state"
+    pid, stale = _parse_pid_file(soren / default_pid_relpath("radio_worker"))
+    alive = pid is not None and _pid_is_active(pid)
+    zombie = pid is not None and _process_is_zombie(pid)
+    return {
+        "pid_present": pid is not None,
+        "alive": bool(alive),
+        "zombie": bool(zombie),
+        "stale_pid_file": bool(stale),
+        "paused": (state_dir / "radio_worker.paused").is_file(),
+    }
+
+
+def _summarize_radio_generation_correlation(groups, invalid_ids, id_overflow, soren, now):
+    counts = {
+        "generation_started": 0,
+        "model_attempts": 0,
+        "model_failures": 0,
+        "queue_acquired": 0,
+        "queue_giveups": 0,
+        "gate_giveups": 0,
+        "budget_exhausted": 0,
+        "queued": 0,
+        "render_ready": 0,
+        "playback_started": 0,
+        "playback_completed": 0,
+        "playback_retried": 0,
+        "playback_discarded": 0,
+    }
+    incomplete = {
+        "started_not_queued": 0,
+        "queued_not_render_ready": 0,
+        "render_ready_not_playback_started": 0,
+        "playback_started_not_completed": 0,
+    }
+    durations = {
+        "generation_to_queue_sec": _duration_stats(),
+        "generation_to_playback_start_sec": _duration_stats(),
+        "queue_to_playback_start_sec": _duration_stats(),
+        "render_to_playback_start_sec": _duration_stats(),
+        "playback_sec": _duration_stats(),
+    }
+    improvement = _latest_improvement_run_window(soren, now)
+    overlap = {
+        "basis": improvement["basis"] if improvement else "none",
+        "started_at": improvement["started_at"] if improvement else None,
+        "ended_at": improvement["ended_at"] if improvement else None,
+        "tracked_generations": 0,
+        "playback_started": 0,
+        "playback_completed": 0,
+        "queue_giveups": 0,
+        "gate_giveups": 0,
+    }
+    improvement_start = improvement["started_at"] if improvement else None
+    improvement_end = (
+        improvement["ended_at"] if improvement and improvement["ended_at"] is not None
+        else now if improvement else None
+    )
+
+    for group in groups.values():
+        if _radio_correlation_has(group, "radio_generation_started"):
+            counts["generation_started"] += 1
+        if _radio_correlation_has(group, "attempt"):
+            counts["model_attempts"] += 1
+        if _radio_correlation_has(group, "fail") or _radio_correlation_has(group, "all_failed"):
+            counts["model_failures"] += 1
+        if _radio_correlation_has(group, "queue_acquired"):
+            counts["queue_acquired"] += 1
+        if _radio_correlation_has(group, "queue_giveup") or _radio_correlation_has(group, "queue_giveup_detail"):
+            counts["queue_giveups"] += 1
+        if _radio_correlation_has(group, "gate_giveup"):
+            counts["gate_giveups"] += 1
+        if _radio_correlation_has(group, "budget_exhausted"):
+            counts["budget_exhausted"] += 1
+        if _radio_correlation_has(group, "radio_item_queued"):
+            counts["queued"] += 1
+        if _radio_correlation_has(group, "radio_item_render_ready"):
+            counts["render_ready"] += 1
+        if _radio_correlation_has(group, "radio_item_playback_started"):
+            counts["playback_started"] += 1
+        if _radio_correlation_has(group, "radio_item_playback_completed"):
+            counts["playback_completed"] += 1
+        if _radio_correlation_has(group, "radio_item_playback_retried"):
+            counts["playback_retried"] += 1
+        if _radio_correlation_has(group, "radio_item_playback_discarded"):
+            counts["playback_discarded"] += 1
+
+        generation_started = _radio_correlation_first(group, "radio_generation_started")
+        queued = _radio_correlation_first(group, "radio_item_queued")
+        render_ready = _radio_correlation_first(group, "radio_item_render_ready")
+        playback_started = _radio_correlation_first(group, "radio_item_playback_started")
+        playback_completed = _radio_correlation_first(group, "radio_item_playback_completed")
+        _duration_add(durations["generation_to_queue_sec"], generation_started, queued)
+        _duration_add(durations["generation_to_playback_start_sec"], generation_started, playback_started)
+        _duration_add(durations["queue_to_playback_start_sec"], queued, playback_started)
+        _duration_add(durations["render_to_playback_start_sec"], render_ready, playback_started)
+        _duration_add(durations["playback_sec"], playback_started, playback_completed)
+
+        if generation_started is not None and queued is None:
+            incomplete["started_not_queued"] += 1
+        if queued is not None and render_ready is None:
+            incomplete["queued_not_render_ready"] += 1
+        if render_ready is not None and playback_started is None:
+            incomplete["render_ready_not_playback_started"] += 1
+        if (
+            playback_started is not None
+            and playback_completed is None
+            and not _radio_correlation_has(group, "radio_item_playback_discarded")
+        ):
+            incomplete["playback_started_not_completed"] += 1
+
+        if (
+            improvement_start is not None
+            and improvement_end is not None
+            and group["first_ts"] is not None
+            and group["last_ts"] is not None
+            and group["first_ts"] <= improvement_end
+            and group["last_ts"] >= improvement_start
+        ):
+            overlap["tracked_generations"] += 1
+            if _radio_correlation_has(group, "radio_item_playback_started"):
+                overlap["playback_started"] += 1
+            if _radio_correlation_has(group, "radio_item_playback_completed"):
+                overlap["playback_completed"] += 1
+            if _radio_correlation_has(group, "queue_giveup") or _radio_correlation_has(group, "queue_giveup_detail"):
+                overlap["queue_giveups"] += 1
+            if _radio_correlation_has(group, "gate_giveup"):
+                overlap["gate_giveups"] += 1
+
+    return {
+        "window_sec": DIAG_WINDOW_SEC,
+        "window_scoped": True,
+        "tracked_generations": len(groups),
+        "invalid_generation_ids": invalid_ids,
+        "id_overflow": id_overflow,
+        "counts": counts,
+        "incomplete": incomplete,
+        "durations": durations,
+        "radio_worker": _radio_worker_correlation_snapshot(soren),
+        "improvement_overlap": overlap,
+    }
 
 
 def _collect_ai(soren, now):
@@ -4556,6 +4807,15 @@ def _collect_ai(soren, now):
     queue_giveup_detail_malformed = 0
     queue_giveup_detail_wait_max_sec = 0
     queue_giveup_detail_holders = {holder: 0 for holder in QUEUE_GIVEUP_DETAIL_HOLDERS}
+    queue_acquired_detail_sampled = 0
+    queue_acquired_detail_malformed = 0
+    queue_acquired_detail_missing = 0
+    queue_acquired_detail_wait_sum_sec = 0
+    queue_acquired_detail_wait_max_sec = 0
+    queue_acquired_detail_lanes = {lane: 0 for lane in QUEUE_ACQUIRED_DETAIL_LANES}
+    radio_generation_groups = {}
+    radio_generation_invalid_ids = 0
+    radio_generation_id_overflow = 0
     by_label = {}
     recent = []
     malformed = 0
@@ -4579,6 +4839,31 @@ def _collect_ai(soren, now):
         label = _redact_text(str(event.get("label") or "unknown"), 80)
         agent = str(event.get("agent") or "")
         rc = str(event.get("rc") or "")
+        radio_generation = event.get("radio_generation")
+        if radio_generation is not None:
+            if not isinstance(radio_generation, str) or RADIO_GENERATION_RE.fullmatch(radio_generation) is None:
+                radio_generation_invalid_ids += 1
+            elif kind in RADIO_CORRELATION_EVENT_KINDS and not _radio_correlation_note(
+                radio_generation_groups, radio_generation, kind, ts
+            ):
+                radio_generation_id_overflow += 1
+        if kind == "queue_acquired":
+            # Successful queue acquisition carries only wait+fixed lane in the
+            # error field. Keep it out of recent_events just like giveup detail.
+            raw_detail = event.get("error")
+            if raw_detail is None:
+                queue_acquired_detail_missing += 1
+            else:
+                detail = _parse_queue_acquired_detail(raw_detail)
+                if detail is None:
+                    queue_acquired_detail_malformed += 1
+                else:
+                    wait_sec, lane = detail
+                    queue_acquired_detail_sampled += 1
+                    queue_acquired_detail_wait_sum_sec += wait_sec
+                    queue_acquired_detail_wait_max_sec = max(queue_acquired_detail_wait_max_sec, wait_sec)
+                    queue_acquired_detail_lanes[lane] += 1
+            continue
         if kind == "budget_exhausted":
             # Observability-only fixed counters. Never publish this event's
             # agent/provider/model/error or dynamic label into recent_events.
@@ -4695,6 +4980,13 @@ def _collect_ai(soren, now):
             }
             if len(anomalous) >= MAX_COMPONENTS:
                 break
+    radio_generation_correlation = _summarize_radio_generation_correlation(
+        radio_generation_groups,
+        radio_generation_invalid_ids,
+        radio_generation_id_overflow,
+        soren,
+        now,
+    )
     return {
         "window_sec": DIAG_WINDOW_SEC,
         "attempts": attempts,
@@ -4723,6 +5015,17 @@ def _collect_ai(soren, now):
         "queue_giveup_detail_malformed": queue_giveup_detail_malformed,
         "queue_giveup_detail_wait_max_sec": queue_giveup_detail_wait_max_sec,
         "queue_giveup_detail_holders": queue_giveup_detail_holders,
+        "queue_acquired_detail_sampled": queue_acquired_detail_sampled,
+        "queue_acquired_detail_malformed": queue_acquired_detail_malformed,
+        "queue_acquired_detail_missing": queue_acquired_detail_missing,
+        "queue_acquired_detail_wait_sum_sec": queue_acquired_detail_wait_sum_sec,
+        "queue_acquired_detail_wait_max_sec": queue_acquired_detail_wait_max_sec,
+        "queue_acquired_detail_lanes": queue_acquired_detail_lanes,
+        **(
+            {"radio_generation_correlation": radio_generation_correlation}
+            if radio_generation_groups or radio_generation_invalid_ids or radio_generation_id_overflow
+            else {}
+        ),
         "malformed_lines": malformed,
         "anomalous_components": anomalous,
         "recent_events": recent,
