@@ -299,26 +299,30 @@ class StagedTests(unittest.TestCase):
         in_dir = eval_dir / 'result.json'
         in_variant = variant_dir / 'threshold02.pkl'
         loose = p / 'ab-case.json'
+        tsuitate_eval = p / 'tsuitate-eval-candidates12-deadbeef.json'
         recent = p / 'exp-recent.json'
         evidence = p / 'decisions-6306.jsonl'
+        tsuitate_records = p / 'tsuitate-records-6306.json'
         generator = eval_dir / 'brain-variant.js'
         png = p / 'pursuit-1.png'
-        for path in (in_dir, in_variant, loose, recent, evidence, generator, png):
+        for path in (in_dir, in_variant, loose, tsuitate_eval, recent, evidence,
+                     tsuitate_records, generator, png):
             path.write_bytes(payload)
-        for path, age_days in ((in_dir, 4), (in_variant, 4), (loose, 4), (recent, 1),
-                               (evidence, 10), (generator, 4), (png, 10)):
+        for path, age_days in ((in_dir, 4), (in_variant, 4), (loose, 4),
+                               (tsuitate_eval, 4), (recent, 1), (evidence, 10),
+                               (tsuitate_records, 10), (generator, 4), (png, 10)):
             stamp = time.time() - age_days * 86400
             os.utime(path, (stamp, stamp))
         env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
         applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
-        for original in (in_dir, in_variant, loose):
+        for original in (in_dir, in_variant, loose, tsuitate_eval):
             self.assertFalse(original.exists(), applied.stdout + applied.stderr)
             compressed = Path(str(original) + '.gz')
             self.assertTrue(compressed.exists())
             self.assertEqual(gzip.decompress(compressed.read_bytes()), payload)
-        for kept in (recent, evidence, generator, png):
+        for kept in (recent, evidence, tsuitate_records, generator, png):
             self.assertTrue(kept.exists(), kept)
             self.assertFalse(Path(str(kept) + '.gz').exists(), kept)
         self.assertTrue(eval_dir.exists())

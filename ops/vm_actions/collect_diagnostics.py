@@ -987,7 +987,8 @@ SYS_TMP_EVAL_DIR_RE = re.compile(
     r"(?:tsuitate-exp|tsuitate-variant-labs|tsuitate-independent-eval|tsuitate-ab|"
     r"tsuitate-eval-[0-9]{8}(?:-verify)?)\Z")
 SYS_TMP_EVAL_FILE_RE = re.compile(
-    r"(?:ab|exp|lab|tsuitate-lab)[A-Za-z0-9_.=-]*\.(?:json|pkl)(?:\.gz)?\Z")
+    r"(?:ab|exp|lab|tsuitate-(?:ab|eval|lab|independent|fixedlab)|"
+    r"tsuitate-v[0-9]+-replaylab)[A-Za-z0-9_.=-]*\.(?:json|pkl)(?:\.gz)?\Z")
 SYS_TMP_PYTEST_RUN_RE = re.compile(r"pytest-of-[A-Za-z0-9_.=-]+\Z")
 SYS_TMP_WORKTREE_RESCUE_RE = re.compile(r"worktree-rescue-[A-Za-z0-9_.=-]+\Z")
 # Agent-operated hosts accumulate small issue/PR/scan scratch files in /tmp.
