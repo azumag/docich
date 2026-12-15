@@ -146,7 +146,15 @@ def update_world(screen: Screen, mem, frame, goal_name=None):
         moved = []
         for axis, bounds in ((0, EDGE_X), (1, EDGE_Y)):
             if _at_edge(s[axis], bounds) or _at_edge(last['screen'][axis], bounds):
-                moved.append(last['expected'][axis])      # camera scrolled: unmeasured
+                estimate = last['expected'][axis]          # camera scroll is unmeasured
+                visible = s[axis] - last['screen'][axis]
+                if estimate and visible and estimate * visible > 0:
+                    # Even while scrolling, the visible cursor displacement is a
+                    # measured lower bound.  Coarse accelerated holds estimate
+                    # conservatively, so keep the larger same-direction evidence.
+                    sign = 1 if estimate > 0 else -1
+                    estimate = sign * max(abs(estimate), abs(visible))
+                moved.append(estimate)
             else:
                 moved.append(s[axis] - last['screen'][axis])
         world = [world[0] + moved[0], world[1] + moved[1]]

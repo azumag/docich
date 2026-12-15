@@ -9522,6 +9522,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2026-early-economy",
             "hanjuku-chart-v2027-early-interim-order",
             "hanjuku-chart-v2028-clear-detect-gate",
+            "hanjuku-chart-v2029-map-coarse-navigation",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

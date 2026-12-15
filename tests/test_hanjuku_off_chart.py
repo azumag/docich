@@ -394,7 +394,10 @@ def test_unanchored_map_frames_keep_integrating_measured_motion(monkeypatch):
            'tick': 101,
            'nav_last': {'screen': [8, 180], 'expected': [-28, 0], 'search': False,
                         'tick': 100, 'kind': 'map'}}
-    for expected_x in (543, 515, 487):
+    # The first step consumes the pre-existing fine-hold expectation; the
+    # following long holds use the conservative acceleration estimate while
+    # the cursor is pinned at the unmeasurable screen edge.
+    for expected_x in (543, 473, 403):
         actions = policy.nav_step(map_screen(8, 180), mem, FRAME, goal)
         assert [a['buttons'][0] for a in actions] == ['left']
         assert mem['cursor'] == [expected_x, 282]

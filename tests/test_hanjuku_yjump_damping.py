@@ -55,6 +55,41 @@ def test_y_jump_overshoot_halves_gain_and_converges_instead_of_oscillating(monke
     assert not any(r['decision'] == 'y_jump_failed' for r in mem['_records'])
 
 
+def test_close_jump_lands_without_one_frame_roundtrip(monkeypatch):
+    goal_world = (568, 212)
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    goal_view = [goal_world[0] / 8 + ox, goal_world[1] / 8 + oy]
+    pos = [goal_view[0] - 10.0, goal_view[1]]
+
+    monkeypatch.setattr(nav, '_jump_goal_cell', lambda mem, jump, chapter: goal_world)
+    monkeypatch.setattr(nav, 'world_cursor', lambda frame, chapter=None: tuple(pos))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+
+    class DummyFrame:
+        def __init__(self, idx):
+            self._idx = idx
+
+        def digest(self):
+            return f'frame-{self._idx}'
+
+    mem = {
+        'chapter': 9,
+        'tick': 100,
+        '_records': [],
+        'y_jump': {'goal': 'オシロガ', 'mode': 'target', 'step': 'A:1:M1', 'wait': 0, 'moves': 0},
+    }
+    actions = nav._y_jump_step(mem, DummyFrame(0))
+    assert len(actions) == 1 and actions[0]['buttons'] == ['right']
+    frames = round(actions[0]['hold_ms'] * 60 / 1000)
+    assert frames > 1
+    pos[0] += frames * 0.5
+
+    confirmed = nav._y_jump_step(mem, DummyFrame(1))
+    assert confirmed == [nav.pad('a')]
+    assert any(r['decision'] == 'y_jump_confirm' and r['observed_metric']['moves'] == 1
+               for r in mem['_records'])
+
+
 def test_y_jump_damping_only_scales_overshooting_axis(monkeypatch):
     goal_world = (568, 212)
     ox, oy = nav.Y_JUMP_OFFSET[9]
