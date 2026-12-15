@@ -6238,6 +6238,56 @@ def test_compact_policy_projects_the_month_status_walk_outcome():
                                  'manifest_arrived': None, 'carry': None}
 
 
+def test_hanjuku_tactical_soft_budget_keeps_battle_observability():
+    module = load_collector()
+    battle = module._empty_hanjuku_battle_observability('ok')
+    battle.update(window_rows=9, occlusion_readthrough=2,
+                  capture_evidence=1, transition_frames=3,
+                  card_return_rows=4)
+    battle['capture_sources']['world_map'] = 1
+    battle['last_age_sec'] = {
+        'occlusion_readthrough': 10,
+        'capture_evidence': 20,
+        'transition_frame': 30,
+        'card_return': 40,
+    }
+    expected = copy.deepcopy(battle)
+    payload = {
+        'meta': {'docich_head': '0' * 40},
+        'ai': {'recent_events': [], 'anomalous_components': {}},
+        'workers': {'details': {}},
+        'soren91_drop_profile': {'profileStatus': 'ok', 'groups': {}, 'games': [],
+                                 'slowest': [], 'omittedComparisonGroups': 0,
+                                 'omittedGameGroups': 0},
+        'corners': {'status': 'ok'},
+        'hanjuku_tactical': {
+            'status': 'unsupported_chapter', 'chapter': 12, 'age_sec': 1,
+            'policy': {'chapter': 12},
+            'battle_observability': battle,
+        },
+        'storage_breakdown': {'filler': 'x' * (40 * 1024)},
+    }
+
+    decoded = json.loads(module._diagnostics_budget(payload))
+
+    tactical = decoded['hanjuku_tactical']
+    assert tactical['status'] == 'output_omitted'
+    assert tactical['battle_observability'] == expected
+
+
+def test_hanjuku_tactical_hard_stub_keeps_battle_observability():
+    module = load_collector()
+    battle = module._empty_hanjuku_battle_observability('ok')
+    battle['transition_frames'] = 1
+    battle['last_age_sec']['transition_frame'] = 12
+
+    stub = module._section_omission_stub(
+        'hanjuku_tactical', {'battle_observability': battle})
+
+    assert stub['status'] == 'output_omitted'
+    assert stub['battle_observability'] == battle
+
+
 def test_hanjuku_tactical_keeps_its_projection_at_the_hard_ceiling():
     # #4152: a fat envelope dropped ``hanjuku_tactical`` to a bare
     # ``output_omitted`` skeleton, so the live-status path could not read
