@@ -364,6 +364,21 @@ def _generation_payload(corner_id=CORNER_ID):
     return {key: ("項目 " + key) for key in generated_keys(corner_id)}
 
 
+def _theme_payload(**overrides):
+    payload = {
+        "id": "malacca-chokepoint-logistics",
+        "title": "マラッカ海峡と物流の要衝",
+        "domain": "strait-logistics",
+        "description": "狭い海峡が船舶交通を一点へ集中させる構造を見る。港と都市の発展を地形から読む。",
+        "searchQueries": [
+            "Malacca Strait shipping official statistics",
+            "Singapore port geography transport corridor",
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
 def _env(**extra):
     env = {ENABLE_ENV: "1", "DOCICH_ALLOW_REAL_AI": "1"}
     env.update(extra)
@@ -373,10 +388,15 @@ def _env(**extra):
 AGENTS = "openrouter-api:openai/gpt-4.1-nano,sarashina-api:sarashina3-nano"
 
 
-def _generator(output=None):
+def _generator(output=None, *, theme_output=None):
     def run(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
-        assert label.startswith("CORNER:")
         assert "openrouter-api" in agents
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(
+                returncode=0,
+                output=json.dumps(theme_output if theme_output is not None else _theme_payload()),
+            )
+        assert label.startswith("CORNER:")
         return DispatchResult(
             returncode=0,
             output=json.dumps(output if output is not None else _generation_payload()),
@@ -656,6 +676,152 @@ def test_world_history_production_keys_and_overlay_sections_are_explicit():
     overlay = validate_record(load_corner_fixture(WORLD_HISTORY_ID), WORLD_HISTORY_ID)
     assert overlay["corner"] == WORLD_HISTORY_ID
     assert overlay["totalFrames"] == 12
+
+
+def test_dynamic_theme_generation_feeds_search_queries_and_history(tmp_path):
+    labels = []
+    collected = []
+
+    def collect(queries, *, env, timeout_sec, max_sources, **kwargs):
+        collected.append(tuple(queries))
+        return _bundle()
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+        labels.append(label)
+        if label == "RADIO:new-corner-theme":
+            assert '"recentThemes":[]' in prompt_text.replace(" ", "")
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=collect, generator=generate, clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "ok" and result.record is not None
+    assert labels == ["RADIO:new-corner-theme", "CORNER:new-corner-draft"]
+    assert collected == [tuple(_theme_payload()["searchQueries"])]
+    assert result.record["topic"]["topicId"] == f"{CORNER_ID}-malacca-chokepoint-logistics"
+    history = json.loads((tmp_path / "geography_world_theme_history.json").read_text())
+    assert history == [{"id": "malacca-chokepoint-logistics",
+                        "title": "マラッカ海峡と物流の要衝"}]
+
+
+def test_dynamic_theme_retries_a_duplicate_once(tmp_path):
+    duplicate = _theme_payload(id="panama-canal-corridor", title="パナマ運河と両洋の結節")
+    (tmp_path / "geography_world_theme_history.json").write_text(
+        json.dumps([{"id": duplicate["id"], "title": duplicate["title"]}], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    theme_outputs = iter((duplicate, _theme_payload()))
+    labels = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+        labels.append(label)
+        if label == "RADIO:new-corner-theme":
+            assert "panama-canal-corridor" in prompt_text
+            assert "パナマ運河と両洋の結節" in prompt_text
+            return DispatchResult(returncode=0, output=json.dumps(next(theme_outputs)))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "ok"
+    assert labels == ["RADIO:new-corner-theme", "RADIO:new-corner-theme",
+                      "CORNER:new-corner-draft"]
+    history = json.loads((tmp_path / "geography_world_theme_history.json").read_text())
+    assert history[-1] == {"id": "malacca-chokepoint-logistics",
+                           "title": "マラッカ海峡と物流の要衝"}
+
+
+def test_dynamic_theme_fails_closed_when_the_retry_is_still_duplicate(tmp_path):
+    duplicate = _theme_payload()
+    (tmp_path / "geography_world_theme_history.json").write_text(
+        json.dumps([{"id": duplicate["id"], "title": "別タイトル"}], ensure_ascii=False),
+        encoding="utf-8",
+    )
+    labels = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+        labels.append(label)
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(duplicate))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "invalid_output"
+    assert labels == ["RADIO:new-corner-theme", "RADIO:new-corner-theme"]
+
+
+@pytest.mark.parametrize("raw_theme", (
+    "not json",
+    json.dumps(_theme_payload(description="地図は https://bad.example を見る。")),
+    json.dumps(_theme_payload(searchQueries=["Malacca https://bad.example"])),
+))
+def test_dynamic_theme_rejects_invalid_json_and_urls(raw_theme, tmp_path):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=raw_theme)
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "invalid_output"
+
+
+def test_dynamic_theme_history_is_trimmed_to_thirty_entries(tmp_path):
+    rows = [{"id": f"old-theme-{index}", "title": f"古いテーマ{index}"}
+            for index in range(30)]
+    (tmp_path / "geography_world_theme_history.json").write_text(
+        json.dumps(rows, ensure_ascii=False), encoding="utf-8")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(), clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "ok"
+    history = json.loads((tmp_path / "geography_world_theme_history.json").read_text())
+    assert len(history) == 30
+    assert {"id": "old-theme-0", "title": "古いテーマ0"} not in history
+    assert history[0] == {"id": "old-theme-1", "title": "古いテーマ1"}
+    assert history[-1] == {"id": "malacca-chokepoint-logistics",
+                           "title": "マラッカ海峡と物流の要衝"}
+
+
+def test_explicit_geography_theme_id_keeps_the_fixed_selection_path(tmp_path):
+    labels = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+        labels.append(label)
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    fixed = list_theme_candidates(CORNER_ID)[0]["id"]
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS, theme_id=fixed,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+        state_dir=tmp_path,
+    )
+
+    assert result.status == "ok"
+    assert result.record["topic"]["topicId"] == f"{CORNER_ID}-{fixed}"
+    assert labels == ["CORNER:new-corner-draft"]
+    assert not (tmp_path / "geography_world_theme_history.json").exists()
 
 
 def test_produce_record_rejects_bad_model_output():
