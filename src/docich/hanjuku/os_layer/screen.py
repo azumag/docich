@@ -2078,6 +2078,28 @@ def resume_sortie_panel(s: Screen) -> bool:
             and 127 in rows and rows[127].span(160, 208) == 'いかんッ!')
 
 
+def _active_castle_menu_rows(s: Screen) -> bool:
+    """The two-row castle menu with its hand, tolerant of one unread glyph.
+
+    The menu's rows have fixed positions (x=64, y=31/47). A castle-status
+    panel can keep those rows visible behind it, but then the menu has no
+    hand; a fort menu has the same first row and a different second row. This
+    helper therefore requires both the active hand and both fixed row
+    fragments, while allowing the final き (or other isolated tiles) to be
+    the unreadable glyph measured in production.
+    """
+    if not s.hand:
+        return False
+    x0, y0, _x1, _y1 = s.hand
+    row = y0 + 6
+    if not (39 <= x0 <= 46 and row in (31, 47)):
+        return False
+    rows = {line.y: line for line in s.lines}
+    first = rows.get(31).span(64, 112).replace(UNKNOWN, '').replace(' ', '') if rows.get(31) else ''
+    second = rows.get(47).span(64, 120).replace(UNKNOWN, '').replace(' ', '') if rows.get(47) else ''
+    return first.startswith('しゅつ') and second.startswith('ステータ')
+
+
 def classify_text(s: Screen) -> str:
     t = s.text
     from .starter_view import kind as starter_kind
@@ -2190,6 +2212,8 @@ def classify_text(s: Screen) -> str:
         return 'egg_battle_menu_pending'
     if s.monster_menu_drawing:
         return 'monster_menu_pending'
+    if _active_castle_menu_rows(s):
+        return 'castle_menu'
     if 'しゅつげき' in t and 'ステータス' in t:
         # The general list opens beside the castle menu; its hand is right of it.
         if s.hand and s.hand[0] > 100:

@@ -2670,6 +2670,28 @@ def _observe_garrison(screen, mem, order, *, complete=True):
         _continue_transit_sorties(mem, castle, present)
 
 
+def _fixed_castle_menu_move(screen, label):
+    """Move within the two fixed castle-menu rows when OCR loses a label.
+
+    ``classify_text`` can prove the active castle menu from its hand and row
+    fragments even when one kana tile is unreadable. The row meanings are part
+    of the game's fixed menu layout (しゅつげき at y=31, ステータス at y=47),
+    so the visible hand row is enough for navigation. This fallback is used
+    only after normal OCR-driven ``menu_to`` cannot decide.
+    """
+    rows = {'しゅつげき': 31, 'ステータス': 47}
+    if screen.kind != 'castle_menu' or not screen.hand or label not in rows:
+        return None
+    x0, y0, _x1, _y1 = screen.hand
+    row = y0 + 6
+    if not (39 <= x0 <= 46 and row in (31, 47)):
+        return None
+    target = rows[label]
+    if row == target:
+        return 'here'
+    return pad('down' if target > row else 'up')
+
+
 def _check_source_castle(screen, mem, order):
     """Read the castle's name (ステータス) before sending anyone from it.
 
@@ -2685,7 +2707,7 @@ def _check_source_castle(screen, mem, order):
     if m is None:
         if mem.get('castle_verified') == step:
             return None
-        move = menu_to(screen, 'ステータス')
+        move = menu_to(screen, 'ステータス') or _fixed_castle_menu_move(screen, 'ステータス')
         if move is None:
             return None                   # unreadable menu: the old path holds with evidence
         return _deploy_input(screen, mem, order, [pad('a')] if move == 'here' else [move],
@@ -3406,7 +3428,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         if checked is not None:
             return checked
         (mem.get('source_miss') or {}).pop(order['step'], None)
-        move = menu_to(screen, 'しゅつげき')
+        move = menu_to(screen, 'しゅつげき') or _fixed_castle_menu_move(screen, 'しゅつげき')
         if move is None:
             # No hand (or unreadable menu): hold with evidence instead of a
             # silent empty plan that never advances and never explains itself.

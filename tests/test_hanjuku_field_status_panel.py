@@ -39,6 +39,16 @@ def test_expected_castle_menu_open_is_not_closed_as_a_status_panel():
     assert O.status_panel_close_step(screen, mem, 'field_menu', []) == [O.pad('b')]
 
 
+def test_expired_expected_menu_status_panel_closes_despite_a_bounded_sortie_owner():
+    mem = {'_records': [], 'chapter': 12, 'tick': 100,
+           'expect_menu': True, 'expect_menu_reads': O.map_flow.MENU_OPEN_GRACE_READS}
+    screen = _screen('しゅつげステータス')
+    for _ in range(O.STATUS_PANEL_HOLD_LIMIT - 1):
+        assert O.status_panel_close_step(screen, mem, 'field_menu', [], bounded_wait=True) is None
+    assert O.status_panel_close_step(screen, mem, 'field_menu', [], bounded_wait=True) == [O.pad('b')]
+    assert any(r['decision'] == 'status_panel_close' for r in mem['_records'])
+
+
 def test_ordinary_dialogue_is_not_closed():
     mem = {'_records': [], 'chapter': 12, 'tick': 100}
     screen = _screen('かれは つぎの たたかいに そなえた')

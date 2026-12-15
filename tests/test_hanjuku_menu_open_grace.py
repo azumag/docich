@@ -37,6 +37,9 @@ def test_castle_menu_open_transition_protection_expires_bounded():
     assert state['policy']['expect_menu_reads'] == MENU_OPEN_GRACE_READS
     assert actions == [pad('a')]
     assert any(r['decision'] == 'no_input_fallback' for r in state['_records'])
+    expired = [r for r in state['_records'] if r['decision'] == 'castle_menu_open_expired']
+    assert len(expired) == 1
+    assert expired[0]['observed_metric']['text'].startswith('いばらが')
 
 
 def test_expired_grace_unreadable_frame_falls_back_at_the_grace_bound():

@@ -2194,6 +2194,7 @@ def castle_jump_step(screen, mem, frame):
             mem['expect_menu'] = True
             mem.pop('expect_menu_reads', None)
             mem.pop('expect_menu_count_tick', None)
+            mem.pop('expect_menu_retried', None)
             mem.pop('castle_jump', None)
             mem.pop('castle_jump_skip', None)
             # SELECT from the named row (or onto the hero's castle) put the
@@ -2962,11 +2963,29 @@ def map_step(screen: Screen, mem, frame):
                                      'screen_cursor': list(_cursor(screen) or ())},
                     reason='城メニューはSELECT後のカメラ移動で遅れて開くことがあるため、上限つきで表示を待つ')
             return []
+        missed = _order(mem)
+        if (missed is not None and mem.get('castle_verified') == missed.get('step')
+                and not mem.get('expect_menu_retried')):
+            # The first A can be lost while the SELECT jump is still settling,
+            # or while a status-like foreground is being closed. Once the field
+            # map is back, the named-row jump is still strong evidence for this
+            # castle; retry that same verified open once before throwing away
+            # the position estimate. Unverified arrivals keep the old immediate
+            # re-localization because a blind second A may hit the wrong cell.
+            mem['expect_menu_retried'] = True
+            mem.pop('expect_menu_reads', None)
+            mem.pop('expect_menu_count_tick', None)
+            _record(mem, 'castle_menu_open_retry', chart_step=missed.get('step'),
+                    observed_metric={'reads': reads, 'limit': MENU_OPEN_GRACE_READS,
+                                     'cursor': mem.get('cursor'),
+                                     'screen_cursor': list(_cursor(screen) or ())},
+                    reason='しろ一覧で確認した城メニューが開かなかったため、位置推定を捨てる前に落ち着いたマップでAを1回だけ送り直す')
+            return [pad('a')]
         mem.pop('expect_menu', None)
         mem.pop('expect_menu_reads', None)
         mem.pop('expect_menu_count_tick', None)
+        mem.pop('expect_menu_retried', None)
         mem['menu_miss'] = int(mem.get('menu_miss', 0)) + 1
-        missed = _order(mem)
         if missed is not None:
             misses = mem.setdefault('source_miss', {})
             misses[missed['step']] = misses.get(missed['step'], 0) + 1
@@ -3204,6 +3223,7 @@ def map_step(screen: Screen, mem, frame):
             mem['expect_menu'] = True
             mem.pop('expect_menu_reads', None)
             mem.pop('expect_menu_count_tick', None)
+            mem.pop('expect_menu_retried', None)
             # Only the しろ-list SELECT read the castle's name. A cursor placed
             # by estimate must prove the castle on its ステータス (g1546
             # 2026-12-09: イデ！'s generals were sent off as サヌト's).
@@ -3301,6 +3321,7 @@ def map_step(screen: Screen, mem, frame):
         mem['expect_menu'] = True
         mem.pop('expect_menu_reads', None)
         mem.pop('expect_menu_count_tick', None)
+        mem.pop('expect_menu_retried', None)
         # An arrival by estimate never inherits the しろ-list name check
         # (g1546 2026-12-09: イデ！ taken for サヌト after select_to_hero).
         mem.pop('castle_verified', None)
