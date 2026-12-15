@@ -275,10 +275,12 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   `battle_occlusion_readthrough`（件数、`attack_plan`/`garrison` 文脈一致件数、
   `voiced_mark_fade` 件数）、`attack_successor_capture_evidence`（件数と
   `roof`/`world_map`/`other` の固定source別件数）、`battle_transition_frame`
-  （件数、`screen=unknown` 件数、`dark25>=0.8` 件数）、返却札を持つ
-  `sortie_outcome`（件数、未計上件数、receipt不一致件数、receipt確認tick欠損件数）です。
+  （件数、`screen=unknown` 件数、`dark25>=0.8` 件数、battle panel欠損・hand欠損・
+  text存在件数、後継確認系/`command_open_pending`/`card_flow` のpending別件数）、
+  返却札を持つ `sortie_outcome`（件数、未計上件数、receipt不一致件数、
+  receipt確認tick欠損件数）です。
   各系列の最終発生からの秒数だけを `last_age_sec` に返し、将軍名・城名・札名・
-  fragment・log本文は出しません。`window_rows` と `status` は親の走査結果に従います。
+  fragment・card_flow段階・log本文は出しません。`window_rows` と `status` は親の走査結果に従います。
 - `prediction` は予想王の read-only 観測を、hard ceiling で落ちない top-level
   セクションとして持つ（#2805）。台帳・Soren handoff・半熟英雄の予想ラウンド・
   yoso コーナー実行・予想境界はすべて `corners` の中にあり、`corners` は
