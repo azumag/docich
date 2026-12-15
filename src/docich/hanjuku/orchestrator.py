@@ -1815,7 +1815,7 @@ def legacy_actions(frame: Frame, phase: str, state: dict, mem: dict | None = Non
     return [pad('a')]
 
 
-def _no_input_hold_max(kind, phase, screen, bounded_wait):
+def _no_input_hold_max(kind, phase, screen, bounded_wait, expect_menu_expired=False):
     """No-input bound for a frame no flow claimed.
 
     A readable field/menu message box is acknowledged after the short settle:
@@ -1828,6 +1828,16 @@ def _no_input_hold_max(kind, phase, screen, bounded_wait):
     if (kind == 'text' and phase in ('field', 'field_menu')
             and screen.text and not bounded_wait):
         return FIELD_TEXT_HOLD_MAX
+    if (expect_menu_expired and not bounded_wait
+            and phase in ('field', 'field_menu')
+            and kind in ('text', 'unknown')):
+        # A castle-open A (from castle-jump confirm or normal map navigation)
+        # already waited out its menu-open grace: a still-frozen unreadable or
+        # textless frame in the bounded window after expiry gets the grace
+        # bound, not the generic long bound. expect_menu is deliberately left
+        # in place (no_input_fallback does not pop it) so the next map frame
+        # runs map_step's expiry handling.
+        return map_flow.MENU_OPEN_GRACE_READS
     if kind in BATTLE_COMMAND_MENU_KINDS and not bounded_wait:
         return BATTLE_COMMAND_MENU_HOLD_MAX
     if kind in MAP_HOLD_KINDS and not bounded_wait:
@@ -3040,7 +3050,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             idle = field_idle_world_map_nudge(mem, phase, kind, streak)
             if idle is not None:
                 actions = idle
-    hold_max = _no_input_hold_max(kind, phase, screen, bounded_wait)
+    reads = int(mem.get('expect_menu_reads') or 0)
+    expect_menu_expired = (bool(mem.get('expect_menu'))
+                           and not menu_open_grace_active(mem)
+                           and map_flow.MENU_OPEN_GRACE_READS <= reads
+                           <= map_flow.MENU_OPEN_GRACE_READS + 20)
+    hold_max = _no_input_hold_max(kind, phase, screen, bounded_wait,
+                                  expect_menu_expired)
     army_owned = month_flow.army_count_owned(mem)
     recruit_guard = month_flow.recruit_input_guard(screen, mem)
     if (not actions and streak > hold_max and kind == 'month_menu'

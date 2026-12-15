@@ -1114,3 +1114,56 @@ def test_confirm_releases_an_interrupted_attack_message_to_its_owner():
     failed = [r for r in mem['_records'] if r.get('decision') == 'castle_jump_failed']
     assert failed[-1]['observed_metric']['why'] == 'interrupted:attack_started'
     assert M.castle_jump_step(screen, mem, None) is None
+
+
+# --- select evidence on the confirm records ---------------------------------
+def test_list_select_evidence_is_saved_on_the_jump_and_recorded_on_confirm():
+    mem = _memory()
+    mem['castle_jump'] = _jump('list', menu_presses=2)
+    screen = _castle_list(['アルマームン', 'ナキューメラ'], hand_y=39)
+    assert M.castle_jump_step(screen, mem, None) == [M.pad('select')]
+    jump = mem['castle_jump']
+    assert jump['phase'] == 'confirm'
+    assert jump['select_rows'] == ['アルマームン', 'ナキューメラ']
+    assert jump['select_word'] == 'アルマームン'
+    assert jump['select_hand_row'] == 0
+    assert jump['select_hand'] == list(screen.hand)
+
+    assert M.castle_jump_step(_screen('map', [], cursor=(80, 90)), mem, None) == [M.pad('a')]
+    confirm = [r for r in mem['_records'] if r['decision'] == 'castle_jump_confirm'][-1]
+    metric = confirm['observed_metric']
+    assert metric['select_rows'] == ['アルマームン', 'ナキューメラ']
+    assert metric['select_word'] == 'アルマームン'
+    assert metric['select_hand_row'] == 0
+    assert metric['select_hand'] == list(screen.hand)
+
+
+def test_list_select_evidence_is_recorded_on_reanchor_confirm():
+    mem = _memory()
+    _plan_region(mem)['active'] = None
+    mem['castle_jump'] = {'mode': 'reanchor', 'step': None, 'source': 'アルマムーン',
+                          'phase': 'list', 'age': 0, 'total': 0, 'tick': 0,
+                          'menu_presses': 2, 'selects': 0, 'scrolls': 0, 'waits': 0}
+    screen = _castle_list(['アルマームン', 'ナキューメラ'], hand_y=39)
+    assert M.castle_jump_step(screen, mem, None) == [M.pad('select')]
+    assert mem['castle_jump']['select_word'] == 'アルマームン'
+    assert M.castle_jump_step(_screen('map', [], cursor=(80, 90)), mem, None) is None
+    confirm = [r for r in mem['_records'] if r['decision'] == 'cursor_reanchor_confirm'][-1]
+    metric = confirm['observed_metric']
+    assert metric['select_rows'] == ['アルマームン', 'ナキューメラ']
+    assert metric['select_word'] == 'アルマームン'
+    assert metric['select_hand_row'] == 0
+    assert metric['select_hand'] == list(screen.hand)
+
+
+def test_hero_select_confirm_omits_list_select_evidence(monkeypatch):
+    mem = _hero_home_memory(monkeypatch)
+    order = _plan_region(mem)['chart_plan']['orders'][0]
+    assert M._start_castle_jump(mem, order, order['source']) == [M.pad('select')]
+    screen = _screen('map', [], cursor=(80, 90))
+    assert M.castle_jump_step(screen, mem, None) == []
+    assert M.castle_jump_step(screen, mem, None) == [M.pad('a')]
+    confirm = [r for r in mem['_records'] if r['decision'] == 'castle_jump_confirm'][-1]
+    assert confirm.get('strategy_variant') == 'hero_select'
+    for key in ('select_rows', 'select_word', 'select_hand_row', 'select_hand'):
+        assert key not in confirm['observed_metric'], key
