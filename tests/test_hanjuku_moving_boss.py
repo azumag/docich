@@ -152,7 +152,7 @@ def test_the_skull_hold_observes_again_quickly():
     entry = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(entry)
     state = {'policy': {'world_map_skull_hold': {'tick': 100}, 'tick': 101}}
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['tick'] = 105
     assert entry.observation_interval_ms(state) == 1500
 

@@ -4,7 +4,7 @@ from dataclasses import replace
 
 import pytest
 
-from docich.hanjuku.os_layer.commands import menu_navigation_reading, pad
+from docich.hanjuku.os_layer.commands import menu_navigation_feedback, menu_navigation_reading, pad
 from docich.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku.os_layer.screen import parse
 from test_hanjuku_castle_jump import (
@@ -60,7 +60,8 @@ def test_castle_feedback_requires_clean_names_panel_and_current_hand(change):
     else:
         screen = _castle_list(['アルマムーン', 'ゼウス'])
     assert menu_navigation_reading(screen) is None
-    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 1500
+    assert not menu_navigation_feedback(state(screen), [pad('down')])
+    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 250
 
 
 @pytest.mark.parametrize('actions', [
@@ -68,10 +69,14 @@ def test_castle_feedback_requires_clean_names_panel_and_current_hand(change):
     [pad('down'), pad('down')], [pad('down'), pad('select')],
     [{**pad('down'), 'hold_ms': 200}], [{**pad('down'), 'buttons': ['down', 'a']}],
 ])
-def test_castle_feedback_keeps_confirmations_batches_and_long_holds_at_normal_cadence(actions):
+def test_castle_feedback_keeps_confirmations_batches_and_long_holds_outside_movement_feedback(actions):
     screen = _castle_list(['アルマムーン', 'ナキューメラ'])
-    assert state(screen)['menu_navigation_reading'] is not None
-    assert entry.observation_interval_ms(state(screen), actions) == 1500
+    observed = state(screen)
+    assert observed['menu_navigation_reading'] is not None
+    assert not menu_navigation_feedback(observed, actions)
+    # Nonempty pad input on this text pane is still an active follow-up; only
+    # the fully idle case remains slow.
+    assert entry.observation_interval_ms(observed, actions) == (1500 if actions == [] else 250)
 
 
 @pytest.mark.parametrize('change', ['old_step', 'different_screen'])
@@ -82,7 +87,8 @@ def test_castle_feedback_cannot_reuse_a_previous_observation(change):
         saved['step'] += 1
     else:
         saved['screen_kind'] = 'map'
-    assert entry.observation_interval_ms(saved, [pad('down')]) == 1500
+    assert not menu_navigation_feedback(saved, [pad('down')])
+    assert entry.observation_interval_ms(saved, [pad('down')]) == (1500 if change == 'different_screen' else 250)
 
 
 def test_long_castle_list_scrolls_batches_then_selects_with_bounded_wait():
@@ -109,6 +115,6 @@ def test_long_castle_list_scrolls_batches_then_selects_with_bounded_wait():
     assert selected == 10
     assert mem['castle_jump']['phase'] == 'confirm'
     assert not [r for r in mem['_records'] if r['decision'] == 'castle_jump_failed']
-    # The nine-tap descent batch exceeds the released-batch cadence bound;
-    # the two-tap page turn and the one-row step up keep the fast one.
-    assert intervals == [1500, 250, 250, 1500]
+    # The nine-tap descent batch exceeds the released-batch feedback bound,
+    # but every input on this active text pane still gets a fast follow-up.
+    assert intervals == [250, 250, 250, 250]

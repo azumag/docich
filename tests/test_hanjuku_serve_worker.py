@@ -30,12 +30,12 @@ def menu_state():
 
 
 class TestServeCadence(unittest.TestCase):
-    def test_cursor_feedback_is_250_status_panel_500_default_1500(self):
+    def test_cursor_feedback_is_250_status_panel_250_default_1500(self):
         self.assertEqual(bot.observation_interval_ms(menu_state(), [pad('down')]), 250)
         panel = {'step': 8, 'screen_kind': 'text', 'policy': {},
                  'status_panel_feedback': {'step': 8, 'kind': 'text',
                                            'transition': 'general_status_open'}}
-        self.assertEqual(bot.observation_interval_ms(panel, [pad('a')]), 500)
+        self.assertEqual(bot.observation_interval_ms(panel, [pad('a')]), 250)
         self.assertEqual(bot.observation_interval_ms({'policy': {}}, []), 1500)
 
 

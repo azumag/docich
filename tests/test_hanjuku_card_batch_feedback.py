@@ -45,7 +45,11 @@ def test_measured_sortie_card_taps_get_fast_feedback_without_mutating_the_plan(c
     [policy.pad('down'), {**policy.pad('down'), 'buttons': None}],
 ])
 def test_only_existing_bounded_same_direction_tap_batches_are_fast(actions):
-    assert entry.observation_interval_ms(state(measured_card_select()), actions) == 1500
+    observed = state(measured_card_select())
+    assert not menu_navigation_feedback(observed, actions)
+    # card_select is an active transition screen even when this action shape is
+    # not valid batch feedback.
+    assert entry.observation_interval_ms(observed, actions) == 250
 
 
 @pytest.mark.parametrize('change', [
@@ -79,7 +83,8 @@ def test_unreadable_sortie_cursor_cannot_enable_batch_feedback():
     screen = measured_card_select()
     screen.hand = None
     assert state(screen)['menu_navigation_reading'] is None
-    assert entry.observation_interval_ms(state(screen), [policy.pad('down')] * 4) == 1500
+    assert not menu_navigation_feedback(state(screen), [policy.pad('down')] * 4)
+    assert entry.observation_interval_ms(state(screen), [policy.pad('down')] * 4) == 250
 
 
 def test_the_next_observation_replaces_a_previous_card_batch_reading():
@@ -87,7 +92,8 @@ def test_the_next_observation_replaces_a_previous_card_batch_reading():
     fixture = Path(__file__).parent / 'fixtures/hanjuku/g745-god-dialogue-8128.png'
     _, next_state = decide(read_png(fixture), observed)
     assert next_state['menu_navigation_reading'] is None
-    assert entry.observation_interval_ms(next_state, [policy.pad('down')] * 4) == 1500
+    assert not menu_navigation_feedback(next_state, [policy.pad('down')] * 4)
+    assert entry.observation_interval_ms(next_state, [policy.pad('down')] * 4) == 250
 
 
 def test_existing_discovery_and_rewind_keep_their_inputs_and_selection_state():
@@ -107,8 +113,9 @@ def test_existing_discovery_and_rewind_keep_their_inputs_and_selection_state():
     assert mem['rare_scan']['rewind'] == 3
     assert entry.observation_interval_ms(state(screen), rewind) == 250
     assert mem['picked'] == [] and not mem.get('rare_card_kit')
-    assert entry.observation_interval_ms(state(screen), []) == 1500
-    assert entry.observation_interval_ms(state(screen), [policy.pad('a')]) == 1500
+    assert entry.observation_interval_ms(state(screen), []) == 250
+    assert not menu_navigation_feedback(state(screen), [policy.pad('a')])
+    assert entry.observation_interval_ms(state(screen), [policy.pad('a')]) == 250
 
 
 def test_batch_action_plan_keeps_original_pixels_and_all_taps(tmp_path):

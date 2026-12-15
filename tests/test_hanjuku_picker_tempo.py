@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 
 from docich.hanjuku.flows import map as flow
-from docich.hanjuku.os_layer.commands import menu_navigation_reading, pad
+from docich.hanjuku.os_layer.commands import menu_navigation_feedback, menu_navigation_reading, pad
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku_bot import decide
 from test_hanjuku_menu_cursor_tempo import entry
@@ -134,7 +134,8 @@ def test_orchestrator_stamps_then_discards_the_transient_picker_evidence():
     following = read_png(FIX / 'g745-god-dialogue-8128.png')
     _, observed = decide(following, observed)
     assert observed['menu_navigation_reading'] is None
-    assert entry.observation_interval_ms(observed, actions) == 1500
+    assert not menu_navigation_feedback(observed, actions)
+    assert entry.observation_interval_ms(observed, actions) == 250
 
 
 def test_chapter_change_discards_pending_picker_evidence():

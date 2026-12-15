@@ -136,6 +136,10 @@ EXCLUDED_TESTS = {
         'tests the shared ops diagnostics collector, which is pinned to the '
         'original corner'
     ),
+    'tests/test_hanjuku_announce_clear_cli.py': (
+        'tests the shared original-corner CLI fallback; the copied corner has '
+        'its own runtime family and no hanjuku-hero run state'
+    ),
 }
 
 #: Files copied next to the tests.  They are the ``tests/`` helpers that the
@@ -1981,9 +1985,9 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "                    ('rta_failed', lambda: rta_hook.observe(runtime, records, state, meta, "
          "screenshot=Path(obs['screenshot']))),\n", 1),
         ("    if status_panel_feedback(state, actions):\n"
-         "        return 500\n",
+         "        return 250\n",
          "    if status_panel_feedback(state, actions):\n"
-         "        return 500\n"
+         "        return 250\n"
          "    if (state.get('phase') in {'concert', 'event', 'dialogue'}\n"
          "            and state.get('screen_kind') == 'text'\n"
          "            and isinstance((state.get('policy') or {}).get('event_text_watch'), dict)):\n"
@@ -2538,6 +2542,22 @@ def command_generate(args: argparse.Namespace) -> int:
         if relative == FORK_REL:
             continue
         _atomic_write(output_root / relative, all_files[relative])
+    # Excluded or renamed files must leave existing checkouts too.  Delete only
+    # paths the previous generated manifest owned; hand-added files are kept.
+    previous = set()
+    if fork is not None:
+        for key in ('files', 'test_files'):
+            entries = fork.get(key)
+            if isinstance(entries, dict):
+                previous.update(name for name in entries if isinstance(name, str))
+    for relative in sorted(previous - set(all_files) - {FORK_REL}):
+        path = PurePosixPath(relative)
+        if path.is_absolute() or '..' in path.parts:
+            continue
+        try:
+            (output_root / relative).unlink()
+        except FileNotFoundError:
+            pass
     # The manifest is the commit point: write it only after every source file.
     _atomic_write(output_root / FORK_REL, generated.files[FORK_REL])
     print(f'generated {len(all_files)} files from {sha}')

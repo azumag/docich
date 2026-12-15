@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from docich.hanjuku.flows.shop import quantity_step
-from docich.hanjuku.os_layer.commands import menu_navigation_reading, pad
+from docich.hanjuku.os_layer.commands import menu_navigation_feedback, menu_navigation_reading, pad
 from docich.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import parse
@@ -46,7 +46,8 @@ def test_native_editor_has_actual_digit_cursor_evidence_and_no_confirmation_feed
     for button in ('up', 'down', 'right'):
         assert entry.observation_interval_ms(state(screen), [pad(button)]) == 250
     for actions in ([], [pad('a')], [pad('b')], [pad('left')]):
-        assert entry.observation_interval_ms(state(screen), actions) == 1500
+        assert not menu_navigation_feedback(state(screen), actions)
+        assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
 
 
@@ -70,7 +71,8 @@ def test_hidden_tens_digit_can_only_get_feedback_for_the_observed_ones_cursor():
     assert reading['directions'] == ['up', 'down', 'left']
     for button in reading['directions']:
         assert entry.observation_interval_ms(state(screen), [pad(button)]) == 250
-    assert entry.observation_interval_ms(state(screen), [pad('right')]) == 1500
+    assert not menu_navigation_feedback(state(screen), [pad('right')])
+    assert entry.observation_interval_ms(state(screen), [pad('right')]) == 250
 
 
 def test_digit_changes_and_digit_switch_keep_existing_inputs_and_payment_separation():
@@ -88,7 +90,8 @@ def test_digit_changes_and_digit_switch_keep_existing_inputs_and_payment_separat
     screen = editor(24, ones=True)
     actions = quantity_step(screen, mem, soldiers=True)
     assert actions == [pad('a')]
-    assert entry.observation_interval_ms(state(screen), actions) == 1500
+    assert not menu_navigation_feedback(state(screen), actions)
+    assert entry.observation_interval_ms(state(screen), actions) == 250
     assert mem['shop']['soldier_receipt']['status'] == 'pending'
     assert mem['soldiers_seen'] == 20
 
@@ -98,7 +101,7 @@ def test_digit_changes_and_digit_switch_keep_existing_inputs_and_payment_separat
     'missing_digit', 'duplicate_number_row', 'duplicate_digit', 'no_hand',
     'wrong_y', 'wrong_x', 'wrong_kind', 'malformed_hand', 'bool_hand', 'wide_hand',
 ])
-def test_incomplete_blind_or_foreign_editors_never_enable_fast_feedback(change):
+def test_incomplete_blind_or_foreign_editors_never_enable_menu_feedback(change):
     screen = editor()
     if change == 'missing_prompt':
         screen.text = screen.text.replace('じゅうじキー', '')
@@ -137,7 +140,7 @@ def test_incomplete_blind_or_foreign_editors_never_enable_fast_feedback(change):
     else:
         screen.hand = (194, 197, True, 210)
     assert menu_navigation_reading(screen) is None
-    assert entry.observation_interval_ms(state(screen), [pad('up')]) == 1500
+    assert not menu_navigation_feedback(state(screen), [pad('up')])
 
 
 @pytest.mark.parametrize('actions', [
@@ -146,12 +149,12 @@ def test_incomplete_blind_or_foreign_editors_never_enable_fast_feedback(change):
     [{**pad('up'), 'hold_ms': 50}], [{**pad('up'), 'hold_ms': 200}],
     [{**pad('up'), 'buttons': ['up', 'a']}],
 ])
-def test_only_one_existing_hundred_ms_direction_input_is_fast(actions):
-    assert entry.observation_interval_ms(state(editor()), actions) == 1500
+def test_only_one_existing_hundred_ms_direction_input_counts_as_feedback(actions):
+    assert not menu_navigation_feedback(state(editor()), actions)
 
 
 @pytest.mark.parametrize('change', ['old_step', 'other_screen', 'wrong_cursor'])
-def test_stale_or_corrupt_editor_readings_are_slow(change):
+def test_stale_or_corrupt_editor_readings_are_not_feedback(change):
     observed = state(editor())
     if change == 'old_step':
         observed['step'] += 1
@@ -159,7 +162,7 @@ def test_stale_or_corrupt_editor_readings_are_slow(change):
         observed['screen_kind'] = 'text'
     else:
         observed['menu_navigation_reading']['cursor'] = [64, 199]
-    assert entry.observation_interval_ms(observed, [pad('up')]) == 1500
+    assert not menu_navigation_feedback(observed, [pad('up')])
 
 
 @pytest.mark.parametrize('name', ['g713-recovery-100g-112g.png',
@@ -168,18 +171,18 @@ def test_saved_payment_confirmation_is_not_a_digit_editor(name):
     screen = parse(read_png(FIX / name))
     reading = menu_navigation_reading(screen)
     assert not reading or reading.get('menu') != 'soldier_quantity'
-    # Payment confirmations on shop_* screens poll at 250 ms now; only a
-    # non-shop kind keeps the slow interval.
-    expected = (250 if screen.kind in {'shop_list', 'shop_quantity',
-                                     'shop_quantity_prompt'} else 1500)
-    assert entry.observation_interval_ms(state(screen), [pad('a')]) == expected
+    # Payment/month confirmations are active screens and poll at 250 ms even
+    # though they are not soldier digit-editor feedback.
+    assert not menu_navigation_feedback(state(screen), [pad('a')])
+    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 250
 
 
 def test_next_observation_discards_the_editor_reading_after_exit():
     frame = read_png(FIX / 'g745-god-dialogue-8128.png')
     _, observed = decide(frame, state(editor()))
     assert observed['menu_navigation_reading'] is None
-    assert entry.observation_interval_ms(observed, [pad('up')]) == 1500
+    assert not menu_navigation_feedback(observed, [pad('up')])
+    assert entry.observation_interval_ms(observed, [pad('up')]) == 250
 
 
 def test_action_plan_keeps_the_native_frame_and_single_input(tmp_path):

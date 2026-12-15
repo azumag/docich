@@ -353,6 +353,25 @@ def _single_pad(actions, button):
             and actions[0].get('buttons') == [button])
 
 
+def _has_pad_input(actions):
+    return (isinstance(actions, (list, tuple))
+            and any(isinstance(action, dict) and action.get('type') == 'pad'
+                    for action in actions))
+
+
+# Active menus/transitions must not fall back to the idle 1500 ms cycle.  The
+# *_pending spellings are the same command boxes while their pixels finish
+# sliding in, so they keep the active cadence too.
+ACTIVE_OBSERVATION_KINDS = frozenset({
+    'monster_menu', 'monster_menu_pending',
+    'egg_battle_menu', 'egg_battle_menu_pending', 'egg_choice_menu', 'okunote_menu',
+    'month_menu', 'yes_no', 'castle_menu', 'general_list', 'card_select',
+    'sortie_confirm', 'map_target', 'name_entry', 'starter_list',
+})
+ACTIVE_INPUT_KINDS = frozenset({'text', 'battle', 'battle_menu', 'month_menu', 'yes_no', 'unknown'})
+EGG_BATTLE_INPUT_KINDS = frozenset({'battle', 'battle_menu', 'text'})
+
+
 def observation_interval_ms(state, actions=None):
     """Short feedback for living melee and its in-flight rescue commands.
 
@@ -364,7 +383,7 @@ def observation_interval_ms(state, actions=None):
             or map_cursor_feedback(state, actions) or nav_hold_feedback(state, actions)):
         return 250
     if status_panel_feedback(state, actions):
-        return 500
+        return 250
     policy = state.get('policy') or {}
     hold = policy.get('world_map_skull_hold') or {}
     tick = policy.get('tick')
@@ -372,7 +391,7 @@ def observation_interval_ms(state, actions=None):
     # skull reading while it is still on screen (chapter 9 boss cell).
     if (isinstance(hold, dict) and type(hold.get('tick')) is int
             and type(tick) is int and 0 <= tick - hold['tick'] <= 3):
-        return 500
+        return 250
     policy=state.get('policy') or {}
     battle=policy.get('battle') or {}
     if policy.get('y_jump') or policy.get('world_map_wait'):
@@ -399,6 +418,19 @@ def observation_interval_ms(state, actions=None):
         return 250
     plan = policy.get('plan') if isinstance(policy.get('plan'), dict) else {}
     flow = policy.get('flow') if isinstance(policy.get('flow'), dict) else {}
+    screen_kind = state.get('screen_kind')
+    if screen_kind in ACTIVE_OBSERVATION_KINDS:
+        return 250
+    if flow.get('departure_request'):
+        return 250
+    if ((policy.get('egg_battle') or battle.get('egg_battle'))
+            and screen_kind in EGG_BATTLE_INPUT_KINDS):
+        return 250
+    if _has_pad_input(actions) and screen_kind in ACTIVE_INPUT_KINDS:
+        # A/B/カーソル入力を送った会話・戦闘・確認・フェード遷移だけを早く
+        # 読み直す。overtaken_confirm は decide_observation 側で従来どおり
+        # 送信前の追い越し確定を止める。完全アイドルは末尾の 1500ms のまま。
+        return 250
     if (isinstance(flow.get('card_census'), dict)
             or state.get('screen_kind') == 'field_card_list'
             or state.get('screen_kind') in {'shop_list', 'shop_quantity',

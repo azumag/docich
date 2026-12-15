@@ -65,10 +65,10 @@ def test_single_map_or_menu_pad_uses_two_fifty_ms_interval(button):
     assert entry.observation_interval_ms({'screen_kind': 'map', 'policy': {}}, actions) == 250
 
 
-def test_held_sortie_states_keep_normal_fifteen_hundred_ms_interval():
-    # castle_menu/castle_info now poll at 250 ms even without an active plan
-    # (see test_hanjuku_castle_menu_observe.py); held sortie states below
-    # still keep the slow cadence.
+def test_held_sortie_states_still_use_active_screen_cadence():
+    # castle_menu/castle_info already poll at 250 ms without an active plan.
+    # Visible sortie transition screens keep the same active cadence even while
+    # departure/boss-card holds stop inputs; the slow cycle is only for idle map.
     assert entry.observation_interval_ms({'screen_kind': 'castle_menu', 'policy': {}}, []) == 250
     assert entry.observation_interval_ms({
         'screen_kind': 'map_target',
@@ -76,7 +76,7 @@ def test_held_sortie_states_keep_normal_fifteen_hundred_ms_interval():
             'plan': {'active': 'I:c9:タオ>サヌト:1'},
             'flow': {'departure_request': {'step': 'I:c9:タオ>サヌト:1', 'status': 'requested'}},
         },
-    }, []) == 1500
+    }, []) == 250
     for hold_key in ('boss_card_hold', 'boss_stock_cancelled'):
         assert entry.observation_interval_ms({
             'screen_kind': 'card_select',
@@ -84,7 +84,8 @@ def test_held_sortie_states_keep_normal_fifteen_hundred_ms_interval():
                 'plan': {'active': '9-B1'},
                 hold_key: {'9-B1': 1},
             },
-        }, []) == 1500
+        }, []) == 250
+    assert entry.observation_interval_ms({'screen_kind': 'map', 'policy': {}}, []) == 1500
 
 @pytest.mark.parametrize('flow_state', [
     {'card_census': {'stage': 'menu', 'observations': 1}},

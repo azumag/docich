@@ -70,11 +70,10 @@ def test_unread_or_wrong_payment_layout_keeps_screen_kind_cadence(change):
     elif change == 'kind': screen.kind = 'text'
     reading = menu_navigation_reading(screen)
     assert not reading or reading.get('menu') != 'merchant_quantity'
-    # The screen kind still drives the cadence: every shop_* kind polls at
-    # 250 ms even when the digit reading is unusable; only a foreign kind
-    # keeps the slow interval.
-    expected = 1500 if change == 'kind' else 250
-    assert entry.observation_interval_ms(state(screen), [pad('up')]) == expected
+    # Every shop_* kind polls at 250 ms even when the digit reading is
+    # unusable. A directional input on the foreign text screen is also an
+    # active follow-up; the missing digit reading itself is asserted above.
+    assert entry.observation_interval_ms(state(screen), [pad('up')]) == 250
 
 
 def test_an_unreadable_merchant_quantity_is_cancelled_after_a_bound():
