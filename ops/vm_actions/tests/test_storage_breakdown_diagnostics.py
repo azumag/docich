@@ -342,6 +342,64 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertTrue(item["scan_complete"])
         self.assertEqual(item["hardlink_duplicates"], 1)
 
+    def test_sys_tmp_fixed_shapes_are_recursive_ranked_and_identity_free(self):
+        sys_tmp = self.base / "tmp"
+        self.write(sys_tmp / "devin-overflows-a/child/content.txt", 128 * 1024)
+        self.write(sys_tmp / "tsuitate-exp/out.json", 64 * 1024)
+        self.write(sys_tmp / "exp-loose.pkl.gz", 32 * 1024)
+        repo = sys_tmp / "clone-a"
+        (repo / ".git").mkdir(parents=True)
+        self.write(repo / "data.bin", 16 * 1024)
+        self.write(sys_tmp / "plain/data.bin", 8 * 1024)
+        self.write(sys_tmp / "capture.png", 4 * 1024)
+
+        result = self.collect()
+        item = result["sys_tmp"]
+        top = result["sys_tmp_top_level"]
+        shapes = top["fixed_shapes"]
+
+        self.assertTrue(item["scan_complete"])
+        self.assertTrue(top["scan_complete"])
+        self.assertEqual(shapes["devin_overflow"]["count"], 3)
+        self.assertEqual(shapes["evaluation_artifact"]["count"], 3)
+        self.assertGreater(shapes["devin_overflow"]["allocated_bytes"],
+                           shapes["evaluation_artifact"]["allocated_bytes"])
+        self.assertGreater(shapes["git_worktree"]["allocated_bytes"], 0)
+        self.assertEqual(top["fixed_shape_order"][:2],
+                         ["devin_overflow", "evaluation_artifact"])
+        self.assertEqual(top["by_extension"]["png"]["count"], 1)
+        self.assertEqual(top["git_worktree"]["count"], 1)
+        encoded = json.dumps(result)
+        for identity in ("devin-overflows-a", "clone-a", "content.txt", "data.bin"):
+            self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_shape_scan_uses_the_same_entry_bound_as_the_total(self):
+        sys_tmp = self.base / "tmp"
+        sys_tmp.mkdir()
+        for index in range(4):
+            self.write(sys_tmp / f"exp-{index}.json", 1024)
+
+        usage, top = collector._scan_sys_tmp_usage_and_top_level(sys_tmp, max_entries=2)
+
+        self.assertFalse(usage["scan_complete"])
+        self.assertFalse(top["scan_complete"])
+        self.assertLessEqual(usage["count"], 2)
+
+    def test_sys_tmp_shape_classification_covers_top_level_before_deep_cap(self):
+        sys_tmp = self.base / "tmp"
+        self.write(sys_tmp / "devin-overflows-a/child/content.txt", 4096)
+        self.write(sys_tmp / "tsuitate-exp/out.json", 4096)
+        self.write(sys_tmp / "exp-loose.pkl.gz", 4096)
+
+        usage, top = collector._scan_sys_tmp_usage_and_top_level(sys_tmp, max_entries=4)
+
+        self.assertFalse(usage["scan_complete"])
+        self.assertFalse(top["scan_complete"])
+        self.assertGreaterEqual(top["fixed_shapes"]["devin_overflow"]["count"], 1)
+        self.assertGreaterEqual(top["fixed_shapes"]["evaluation_artifact"]["count"], 2)
+        self.assertIn("devin_overflow", top["fixed_shape_order"])
+        self.assertIn("evaluation_artifact", top["fixed_shape_order"])
+
     # ---- new: strategy permanent archive format split ------------------
 
     def archive_dir(self):
@@ -1132,6 +1190,40 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("opencode_attr_corner_sessions=0", context)
         for metric in summary.OPENCODE_ATTRIBUTION_METRICS:
             self.assertIn(f"opencode_attr_corner_{metric}=0", context)
+
+    def test_sys_tmp_shape_vocabulary_matches_between_collector_and_summarizer(self):
+        self.assertEqual(frozenset(collector.SYS_TMP_FIXED_SHAPES),
+                         summary.SYS_TMP_FIXED_SHAPES)
+
+    def test_sys_tmp_shape_ranking_renders_only_fixed_top_three(self):
+        leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
+        breakdown = {"version": 2, "sys_tmp": leaf}
+        breakdown["sys_tmp_top_level"] = {
+            "scan_complete": False,
+            "fixed_shape_order": [
+                "devin_overflow", "evaluation_artifact", "git_worktree",
+                "other_dir", "not-a-fixed-shape",
+            ],
+            "fixed_shapes": {
+                "devin_overflow": {"count": 20, "allocated_bytes": 9000},
+                "evaluation_artifact": {"count": 10, "allocated_bytes": 8000},
+                "git_worktree": {"count": 5, "allocated_bytes": 7000},
+                "other_dir": {"count": 4, "allocated_bytes": 6000},
+                "not-a-fixed-shape": {"count": 99, "allocated_bytes": 9999},
+            },
+        }
+
+        available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertEqual(available, 1)
+        self.assertIn("sys_tmp_shapes_complete=0", context)
+        self.assertIn("sys_tmp_shape1=devin_overflow", context)
+        self.assertIn("sys_tmp_shape1_bytes=9000", context)
+        self.assertIn("sys_tmp_shape2=evaluation_artifact", context)
+        self.assertIn("sys_tmp_shape3=git_worktree", context)
+        self.assertIn("sys_tmp_shape_ranked=3", context)
+        self.assertNotIn("sys_tmp_shape4=", context)
+        self.assertNotIn("not-a-fixed-shape", context)
 
     def test_renders_fixed_numeric_context_only(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 123}
