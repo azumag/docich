@@ -2593,7 +2593,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     event_confirmation = (bool(month_confirmation_positions(screen))
                           and (trade_guard_pending
                                or readers._is_general_trade_prompt(screen.text)
-                               or readers._is_goninja_prompt(screen.text)))
+                               or readers._is_goninja_prompt(screen.text)
+                               or readers._is_duel_prompt(screen.text)))
     month_dialog = ((sub.get('kind') == 'recruit' and not readers.month_menu_ready(screen))
                     or (bool(sub) and bool(month_confirmation_positions(screen))))
     from .flows import camp_recheck as hanjuku_camp_recheck
@@ -2758,8 +2759,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         actions = month_flow.army_count_pending_step(screen, mem)
     if actions is None and event_confirmation:
-        # Owner (2026-10-06): trade refusal and the goninja cash floor outrank
-        # a remembered monthly recruit/exit that could accept this yes/no.
+        # Owner (2026-10-06): trade refusal, the goninja cash floor and the
+        # duel decline guard outrank a remembered monthly recruit/exit that
+        # could accept this yes/no.
         # Only both explicit choices plus event wording can take precedence;
         # regular paid prompts and recruitment introductions keep their owner.
         month_flow.interrupt_month_payment(mem)

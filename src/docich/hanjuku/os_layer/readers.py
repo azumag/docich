@@ -1485,6 +1485,14 @@ def _is_goninja_prompt(text: str) -> bool:
     return any(word in flat for word in ('うちとってみせる', 'うちとおす'))
 
 
+DUEL_PROMPT_TOKENS = ('ごあいて', 'はたしあい', 'ぶげいしゃ', 'いっきうち')
+
+
+def _is_duel_prompt(text: str) -> bool:
+    flat = ''.join((text or '').split())
+    return any(tok in flat for tok in DUEL_PROMPT_TOKENS)
+
+
 def _is_event_merchant_prompt(text: str) -> bool:
     """月イチ行商人の「なにか かてくれるちゅ～か?」。
 
@@ -1545,3 +1553,57 @@ _GENERAL_BY_FOLD = {name.translate(_KANA_FOLD): name for name in GENERAL_HP}
 
 def _canonical_general(word: str) -> str:
     return _GENERAL_BY_FOLD.get(word.translate(_KANA_FOLD), word)
+
+
+# 主人公(どうし/しゅじんこう)と非対戦の大臣は相手将軍として扱わない
+DUEL_OPPONENT_EXCLUDED = frozenset({'しゅじんこう', chart.HERO, 'だいじん'})
+
+
+def _general_boundary_pattern(name: str) -> re.Pattern[str]:
+    body = r'[ \u3000]?'.join(re.escape(part) for part in name.split(' '))
+    first, last = name[0], name[-1]
+    pre = r'(?<![\u3041-\u3096\ufffd])' if '\u3041' <= first <= '\u3096' else r'(?<![\u30a1-\u30f6\u30fc\ufffd])'
+    post = r'(?![\u3041-\u3096\ufffd])' if '\u3041' <= last <= '\u3096' else r'(?![\u30a1-\u30f6\u30fc\ufffd])'
+    return re.compile(pre + body + post)
+
+
+_DUEL_OPPONENT_CANDIDATES = tuple(sorted(
+    (name for name in reference.GENERAL_STATS if name not in DUEL_OPPONENT_EXCLUDED),
+    key=lambda name: len(name.replace(' ', '')), reverse=True))
+_DUEL_OPPONENT_EXACT = tuple(
+    (name, _general_boundary_pattern(name)) for name in _DUEL_OPPONENT_CANDIDATES)
+_DUEL_OPPONENT_FOLD = tuple(
+    (name, _general_boundary_pattern(name.translate(_KANA_FOLD)))
+    for name in _DUEL_OPPONENT_CANDIDATES
+    if len(name.replace(' ', '')) >= 4 and not re.search(r'[\u3041-\u3096]', name))
+
+
+def _duel_dialog_segments(screen_or_text) -> list[str]:
+    if isinstance(screen_or_text, str):
+        return [screen_or_text] if screen_or_text else []
+    lines = getattr(screen_or_text, 'lines', None) or ()
+    segments = []
+    for line in lines:
+        if line.y < 120:
+            continue
+        inner = tuple((x, ch) for x, ch in line.cells
+                      if not (ch == UNKNOWN and x in (0, 248)))
+        if inner:
+            segments.append(TextLine(line.y, inner).text)
+    # A parsed screen with lines keeps only the dialog band; header/upper-menu
+    # text must not become an opponent name. Only a lines-less synthetic
+    # Screen falls back to its aggregate text.
+    if lines:
+        return segments
+    text = getattr(screen_or_text, 'text', None) or ''
+    return [text] if text else []
+
+
+def _duel_named_opponent(screen_or_text) -> str | None:
+    segments = _duel_dialog_segments(screen_or_text)
+    if not segments:
+        return None
+    hits = {name for seg in segments for name, pat in _DUEL_OPPONENT_EXACT if pat.search(seg)}
+    folded = [seg.translate(_KANA_FOLD) for seg in segments]
+    hits |= {name for seg in folded for name, pat in _DUEL_OPPONENT_FOLD if pat.search(seg)}
+    return next(iter(hits)) if len(hits) == 1 else None

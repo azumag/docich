@@ -9,15 +9,19 @@ import random
 import re
 
 from ..os_layer.screen import HEADER as HEADER_RE, SUMMER_BONUS_CHOICES, Screen
+from ... import hanjuku_reference as reference
 from ..decision_log import _record
+from ..identity import run_identity
 from .shop import _observe_soldier_receipt
-from ..judgment.battle import _hold_general_loss_metric, _migrate_card_evidence
+from ..judgment.battle import DUEL_EVENT_WINDOW, _hold_general_loss_metric, _migrate_card_evidence
 from ..judgment.events import trade_accept_weak
 from ..os_layer.font import UNKNOWN
 from ..os_layer.commands import menu_confirm_batch, menu_to, pad
-from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _current, _egg_row, _is_bijin_request,
+from ..os_layer.readers import (CASTLE_STATUS, DUEL_OPPONENT_EXCLUDED, STATUS_NAMES, _current, _duel_named_opponent,
+                                _egg_row, _is_bijin_request, _is_duel_prompt,
                                 _is_event_merchant_prompt, _is_general_trade_prompt, _is_goninja_prompt,
                                 _options, _summer_bonus_rows, _trade_named_general)
+from ..os_layer.roster import LAST_COMPLETE_KEY, MAX_GENERALS, PENDING_JOINS_KEY
 from ..os_layer.world import _owned
 from ..state import egg_memory
 from ..state.lifecycle import SortieStatus, transition_sortie_status
@@ -92,6 +96,12 @@ YES_NO_ACCEPT_SETTLE = 3
 YES_NO_FORCED_MAX = 4          # forced presses per unchanged prompt episode
 DUEL_DECLINE_GOLD = 500        # owner 2026-11-25: funded 果し合い is declined (いかんッ!)
 DUEL_DECLINE_GENERALS = 20     # owner 2026-11-25: an ample army also declines the duel
+# owner 2026-12-15: 保険として主人公戦闘力(14)以上の相手も果たし合いを断る
+DUEL_HERO_COMBAT = reference.general_strength('しゅじんこう')[1]
+DUEL_DECLINE_OPPONENT_COMBAT = DUEL_HERO_COMBAT
+DUEL_DECLINE_VARIANTS = frozenset({
+    'decline_duel_funded', 'decline_duel_army', 'decline_duel_strong_opponent',
+})
 # 実機の断り行は標準の いかんッ! とは限らない（倒転王国 monthlyevent.html の
 # うんデヘヘ！/けえんな！）。かな書きの揺れ（けーんな）も候補に含める。
 BIJIN_DECLINE_TOKENS = ('いかんッ', 'けえんな', 'けーんな')
@@ -528,6 +538,102 @@ def _arm_chapter_end_save(mem):
     mem['chapter_end_save'] = {'chapter': chapter, 'tick': mem.get('tick')}
 
 
+def _duel_gold(screen, mem):
+    header = getattr(screen, 'header', None)
+    if isinstance(header, dict):
+        gold = header.get('gold')
+        if type(gold) is int and gold >= 0:
+            return gold, 'header'
+    saved = mem.get('gold') if isinstance(mem, dict) else None
+    if type(saved) is int and saved >= 0:
+        return saved, 'mem'
+    return None, None
+
+
+def _duel_generals(mem):
+    cur_id = run_identity(mem.get('_run_identity'))
+    cur_chapter = mem.get('chapter')
+    now = mem.get('tick')
+    counted = mem.get('country_general_count')
+    if (isinstance(counted, dict) and type(counted.get('count')) is int
+            and 0 <= counted['count'] <= MAX_GENERALS):
+        id_ok = (counted.get('identity') == cur_id if cur_id is not None
+                 else counted.get('identity') is None)
+        if 'scope' in counted or type(cur_chapter) is int:
+            scope = counted.get('scope')
+            scope_ok = (isinstance(scope, list) and len(scope) == 2
+                        and (type(cur_chapter) is not int
+                             or (type(scope[0]) is int and scope[0] == cur_chapter)))
+        else:
+            scope_ok = True
+        row_tick = counted.get('tick')
+        if type(now) is int:
+            tick_ok = type(row_tick) is int and 0 <= row_tick <= now
+        elif 'tick' in counted:
+            tick_ok = type(row_tick) is int and row_tick >= 0
+        else:
+            tick_ok = True
+        if id_ok and scope_ok and tick_ok:
+            return counted['count'], 'country_general_count'
+    record = mem.get(LAST_COMPLETE_KEY)
+    if (cur_id is not None and type(cur_chapter) is int and 1 <= cur_chapter <= 12
+            and isinstance(record, dict)
+            and type(record.get('schema')) is int and record.get('schema') == 1
+            and record.get('complete') is True
+            and record.get('identity') == cur_id
+            and type(record.get('chapter')) is int
+            and record.get('chapter') == cur_chapter):
+        rec_tick = record.get('tick')
+        names = record.get('names')
+        if (type(rec_tick) is int and rec_tick >= 0
+                and (type(now) is not int or rec_tick <= now)
+                and isinstance(names, list) and 1 <= len(names) <= MAX_GENERALS
+                and all(isinstance(n, str) and 1 <= len(n) <= 32 and UNKNOWN not in n
+                        for n in names)
+                and len(set(names)) == len(names)):
+            combined = set(names)
+            pending = mem.get(PENDING_JOINS_KEY)
+            if isinstance(pending, list):
+                for n in pending:
+                    if isinstance(n, str) and 1 <= len(n) <= 32 and UNKNOWN not in n:
+                        combined.add(n)
+            return min(len(combined), MAX_GENERALS), 'roster_last_complete'
+    return None, None
+
+
+def _duel_opponent(screen, mem):
+    name = _duel_named_opponent(screen)
+    source = 'screen' if name is not None else None
+    if name is None and isinstance(mem, dict):
+        event = mem.get('duel_event')
+        if isinstance(event, dict) and not event.get('betrayal'):
+            cand = event.get('opponent')
+            cur_id = run_identity(mem.get('_run_identity'))
+            cur_chapter = mem.get('chapter')
+            now = mem.get('tick')
+            opp_tick = event.get('opponent_tick', event.get('tick'))
+            id_ok = (event.get('identity') == cur_id if cur_id is not None
+                     else event.get('identity') is None)
+            ch_ok = (type(cur_chapter) is not int
+                     or (type(event.get('chapter')) is int
+                         and event.get('chapter') == cur_chapter))
+            tick_ok = (type(now) is not int
+                       or (type(opp_tick) is int and opp_tick >= 0
+                           and 0 <= now - opp_tick <= DUEL_EVENT_WINDOW))
+            if (isinstance(cand, str) and cand not in DUEL_OPPONENT_EXCLUDED
+                    and id_ok and ch_ok and tick_ok):
+                name, source = cand, 'duel_event'
+    if name is None:
+        return None, None, None
+    stats = reference.general_strength(name)
+    if not stats:
+        return None, None, None
+    combat = stats[1]
+    if type(combat) is not int:
+        return None, None, None
+    return name, combat, source
+
+
 def yes_no_step(screen: Screen, mem):
     text = screen.text
     metric = None
@@ -579,7 +685,7 @@ def yes_no_step(screen: Screen, mem):
         else:
             choice, reason, variant = ('いかんッ!', '所持金1000G未満のため美女の依頼を断る',
                                        'decline_bijin_below_floor')
-    elif 'はたしあい' in text or 'ごあいて' in text:
+    elif _is_duel_prompt(text):
         # Owner decision (2026-09-25): accept. A duel fought with the blue
         # gauge spent properly is a near-certain win. Owner correction
         # (2026-11-15): this is the castle-attack duel that recruits the
@@ -588,37 +694,59 @@ def yes_no_step(screen: Screen, mem):
         #
         # Owner correction (2026-11-25): however, when the treasury is ample
         # (500G+), decline the 果し合い with いかんッ! instead of うむッ! so the
-        # dangerous one-on-one is avoided. A betrayal event has no such
-        # choice and is simply accepted as unavoidable.
-        gold = (screen.header or {}).get('gold')
-        if type(gold) is not int:
-            gold = mem.get('gold') if type(mem.get('gold')) is int else None
-        generals = None
-        counted = mem.get('country_general_count')
-        if isinstance(counted, dict) and type(counted.get('count')) is int:
-            generals = counted['count']
-        command_owned = mem.get('army_count_owned')
-        if generals is None and type(command_owned) is int:
-            generals = command_owned
+        # dangerous one-on-one is avoided. The same applies with 20+ generals.
+        # A betrayal event (うらぎ) has no such choice and is simply accepted
+        # as unavoidable, so it is never a duel-decline target here.
+        #
+        # Insurance (owner 2026-12-15): an opponent whose combat power is at
+        # least the hero's (14) is also declined, since the hero would likely
+        # lose that one-on-one. An unread opponent fails open (accepted).
+        gold, gold_source = _duel_gold(screen, mem)
+        generals, generals_source = _duel_generals(mem)
+        opponent, opponent_combat, opponent_source = _duel_opponent(screen, mem)
+        duel_metric = {
+            'gold': gold, 'gold_source': gold_source,
+            'minimum_gold': DUEL_DECLINE_GOLD,
+            'generals': generals, 'generals_source': generals_source,
+            'minimum_generals': DUEL_DECLINE_GENERALS,
+            'opponent': opponent, 'opponent_combat': opponent_combat,
+            'opponent_source': opponent_source,
+            'hero_combat': DUEL_HERO_COMBAT,
+            'opponent_combat_floor': DUEL_DECLINE_OPPONENT_COMBAT,
+        }
         if gold is not None and gold >= DUEL_DECLINE_GOLD:
             choice, reason, variant = (
-                'いかんッ!', f'所持金が{DUEL_DECLINE_GOLD}G以上あるため果し合いを断り危険度を下げる',
+                'いかんッ!', f'所持金{gold}Gが{DUEL_DECLINE_GOLD}G以上あるため果し合いを断り危険度を下げる',
                 'decline_duel_funded')
-            metric = {'gold': gold, 'minimum_gold': DUEL_DECLINE_GOLD}
+            metric = duel_metric
         elif generals is not None and generals >= DUEL_DECLINE_GENERALS:
             choice, reason, variant = (
                 'いかんッ!', f'将軍が{generals}人（{DUEL_DECLINE_GENERALS}人以上）いるため果し合いを避ける',
                 'decline_duel_army')
-            metric = {'generals': generals, 'minimum_generals': DUEL_DECLINE_GENERALS}
+            metric = duel_metric
+        elif (opponent_combat is not None
+              and opponent_combat >= DUEL_DECLINE_OPPONENT_COMBAT):
+            choice, reason, variant = (
+                'いかんッ!',
+                f'相手将軍{opponent}の戦闘力{opponent_combat}が主人公の戦闘力{DUEL_HERO_COMBAT}以上あるため果し合いを断る',
+                'decline_duel_strong_opponent')
+            metric = duel_metric
         else:
             choice, reason = 'うむッ!', '一騎打ちは青ゲージを消費する前提で受ける'
             variant = 'accept_duel'
             # owner 2026-11-26 (#5694): 「なぜ断らなかったか」を後から説明できる
             # よう、判定に使った実測値（読めた/読めないを含む）を残す。
             metric = {'gold': gold, 'gold_read': type(gold) is int,
+                      'gold_source': gold_source,
                       'generals': generals, 'generals_read': type(generals) is int,
+                      'generals_source': generals_source,
                       'gold_floor': DUEL_DECLINE_GOLD,
-                      'generals_floor': DUEL_DECLINE_GENERALS}
+                      'generals_floor': DUEL_DECLINE_GENERALS,
+                      'opponent': opponent, 'opponent_read': opponent is not None,
+                      'opponent_combat': opponent_combat,
+                      'opponent_source': opponent_source,
+                      'hero_combat': DUEL_HERO_COMBAT,
+                      'opponent_combat_floor': DUEL_DECLINE_OPPONENT_COMBAT}
     elif mem.get('trade_guard') or _is_general_trade_prompt(text):
         # Owner rule (2026-09-28): the general trade (花いちもんめ) almost
         # always offers an unfair deal (odoru7094: ろくでもないのしか手に
@@ -664,6 +792,9 @@ def yes_no_step(screen: Screen, mem):
             # yes/no in the same scene (e.g. a chapter-end save) is not
             # hijacked into another trade refusal.
             mem.pop('trade_guard', None)
+        if variant in DUEL_DECLINE_VARIANTS:
+            # The duel is declined: the event must not bind a later battle.
+            mem.pop('duel_event', None)
         if variant == 'accept_event_merchant' and month is not None:
             mem['event_merchant_visit'] = month
         if variant == 'decline_event_merchant_done':
@@ -713,6 +844,8 @@ def yes_no_step(screen: Screen, mem):
         # answer still resolves the armed trade, so the guard must not
         # survive into the next prompt of this scene.
         mem.pop('trade_guard', None)
+    if variant in DUEL_DECLINE_VARIANTS:
+        mem.pop('duel_event', None)
     if variant == 'accept_event_merchant' and month is not None:
         mem['event_merchant_visit'] = month
     if variant == 'decline_event_merchant_done':
