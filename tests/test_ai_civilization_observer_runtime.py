@@ -2614,6 +2614,95 @@ def test_structure_metrics_fail_closed_on_unknown_type_status_or_inconsistent_co
         mod.validate_structure_metrics(unknown)
 
 
+def _structure_history_fields():
+    fields = {
+        "observedStructures": 4,
+        "activeStructures": 3,
+        "buildingStructures": 1,
+    }
+    for structure_type in runtime().OBSERVER_STRUCTURE_TYPES:
+        fields[f"{structure_type}ActiveStructures"] = 0
+        fields[f"{structure_type}BuildingStructures"] = 0
+    fields["campActiveStructures"] = 2
+    fields["storehouseActiveStructures"] = 1
+    fields["workshopBuildingStructures"] = 1
+    return fields
+
+
+def test_metrics_history_structure_fields_are_fixed_bounded_and_consistent():
+    mod = runtime()
+    entry = {
+        "tick": 1,
+        "observedAt": "2026-10-17T00:00:00+09:00",
+        "populationLiving": 3,
+        **_structure_history_fields(),
+    }
+
+    validated = mod.validate_metrics_history([entry])
+
+    assert validated[0]["observedStructures"] == 4
+    assert validated[0]["campActiveStructures"] == 2
+    assert validated[0]["workshopBuildingStructures"] == 1
+
+    partial = dict(entry)
+    partial.pop("marketActiveStructures")
+    with pytest.raises(ValueError, match="structure census is incomplete"):
+        mod.validate_metrics_history([partial])
+
+    inconsistent = dict(entry)
+    inconsistent["observedStructures"] = 5
+    with pytest.raises(ValueError, match="structure census is inconsistent"):
+        mod.validate_metrics_history([inconsistent])
+
+
+def test_structure_history_is_point_in_time_and_backfilled_once():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    first_diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=first_diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS} == {
+        "observedStructures": 1,
+        "activeStructures": 1,
+        "buildingStructures": 0,
+        "campActiveStructures": 1,
+        "campBuildingStructures": 0,
+        "storehouseActiveStructures": 0,
+        "storehouseBuildingStructures": 0,
+        "marketActiveStructures": 0,
+        "marketBuildingStructures": 0,
+        "workshopActiveStructures": 0,
+        "workshopBuildingStructures": 0,
+    }
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["observedStructures"] += 1
+    drifted["metricsHistory"][-1]["activeStructures"] += 1
+    drifted["metricsHistory"][-1]["campActiveStructures"] += 1
+    with pytest.raises(ValueError, match="structure history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+    rollout_legacy = copy.deepcopy(record)
+    for history_entry in rollout_legacy["metricsHistory"]:
+        for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS:
+            history_entry.pop(key, None)
+    same_tick_diff = mod.diff_observation(data, rollout_legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+    )
+    assert {key: rebuilt["metricsHistory"][-1][key] for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS} == {
+        key: latest[key] for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS
+    }
+
+
 def _previous_structure_record(data, current, structures):
     return {
         "tick": current["tick"] - 1,

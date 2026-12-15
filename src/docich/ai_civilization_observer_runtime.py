@@ -116,6 +116,13 @@ OBSERVER_AGENT_ROLES = ("builder", "woodcutter", "miner", "forager", "scout", "t
 OBSERVER_STRUCTURE_TYPES = ("camp", "storehouse", "market", "workshop")
 OBSERVER_STRUCTURE_STATUSES = ("active", "building")
 OBSERVER_MAX_STRUCTURES = 1000
+OBSERVER_STRUCTURE_HISTORY_TOTAL_KEYS = ("observedStructures", "activeStructures", "buildingStructures")
+OBSERVER_STRUCTURE_HISTORY_TYPE_KEYS = tuple(
+    f"{structure_type}{status.capitalize()}Structures"
+    for structure_type in OBSERVER_STRUCTURE_TYPES
+    for status in OBSERVER_STRUCTURE_STATUSES
+)
+OBSERVER_STRUCTURE_HISTORY_KEYS = OBSERVER_STRUCTURE_HISTORY_TOTAL_KEYS + OBSERVER_STRUCTURE_HISTORY_TYPE_KEYS
 OBSERVER_ROLE_CAP = len(OBSERVER_AGENT_ROLES)
 OBSERVER_ROLE_NAME_MAX_CHARS = 32
 OBSERVER_ROLE_SHIFT_MIN_SHARE_PERMILLE = 30
@@ -285,6 +292,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
+        | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
@@ -345,6 +353,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history vitals count is invalid")
+            entry[key] = count
+    for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_STRUCTURES:
+                raise ObserverRuntimeError("metrics history structure count is invalid")
             entry[key] = count
     flow_present = [key in value for key in OBSERVER_FLOW_HISTORY_KEYS]
     if any(flow_present):
@@ -414,6 +428,23 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history vitals range is inconsistent")
         elif not population * hp_min <= hp_total <= population * hp_max:
             raise ObserverRuntimeError("metrics history vitals total is inconsistent")
+    structure_present = [key in value for key in OBSERVER_STRUCTURE_HISTORY_KEYS]
+    if any(structure_present):
+        if not all(structure_present):
+            raise ObserverRuntimeError("metrics history structure census is incomplete")
+        observed = entry["observedStructures"]
+        active = entry["activeStructures"]
+        building = entry["buildingStructures"]
+        active_by_type = sum(
+            entry[f"{structure_type}ActiveStructures"]
+            for structure_type in OBSERVER_STRUCTURE_TYPES
+        )
+        building_by_type = sum(
+            entry[f"{structure_type}BuildingStructures"]
+            for structure_type in OBSERVER_STRUCTURE_TYPES
+        )
+        if observed != active + building or active_by_type != active or building_by_type != building:
+            raise ObserverRuntimeError("metrics history structure census is inconsistent")
     return entry
 
 
@@ -937,10 +968,11 @@ def validate_previous(previous: dict, region_id: str) -> None:
         roles = validate_role_metrics(metrics["roles"])
         if roles["observedAgents"] > len(ids):
             raise ObserverRuntimeError("previous role census exceeds its living id set")
+    structures = None
     if "structures" in metrics:
         if metrics["structures"] is None:
             raise ObserverRuntimeError("previous structure metrics must be a bounded object")
-        validate_structure_metrics(metrics["structures"])
+        structures = validate_structure_metrics(metrics["structures"])
     resources = None
     if "resources" in metrics:
         if metrics["resources"] is None:
@@ -1031,6 +1063,24 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("previous resource history requires observable agent fields")
             if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS) and not resources["factionResourcesPresent"]:
                 raise ObserverRuntimeError("previous resource history requires observable faction resources")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if structures is None and any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous structure history requires census metrics")
+        if structures is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            comparisons = {
+                "observedStructures": structures["observedStructures"],
+                "activeStructures": structures["active"],
+                "buildingStructures": structures["building"],
+            }
+            for structure_type in OBSERVER_STRUCTURE_TYPES:
+                row = structures["counts"].get(structure_type, {"active": 0, "building": 0})
+                comparisons[f"{structure_type}ActiveStructures"] = row["active"]
+                comparisons[f"{structure_type}BuildingStructures"] = row["building"]
+            for key, expected in comparisons.items():
+                if key in latest and latest[key] != expected:
+                    raise ObserverRuntimeError("previous structure history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if vitals is None and any(key in latest for key in OBSERVER_VITALS_HISTORY_KEYS):
@@ -4396,6 +4446,16 @@ def build_record(
         if social["socialMemoryPresent"]:
             for key in OBSERVER_SOCIAL_HISTORY_KEYS:
                 current_point[key] = social[key]
+    structures = metrics.get("structures")
+    if isinstance(structures, dict):
+        structures = validate_structure_metrics(structures)
+        current_point["observedStructures"] = structures["observedStructures"]
+        current_point["activeStructures"] = structures["active"]
+        current_point["buildingStructures"] = structures["building"]
+        for structure_type in OBSERVER_STRUCTURE_TYPES:
+            row = structures["counts"].get(structure_type, {"active": 0, "building": 0})
+            current_point[f"{structure_type}ActiveStructures"] = row["active"]
+            current_point[f"{structure_type}BuildingStructures"] = row["building"]
     current_point = _metrics_history_entry(current_point)
     if not history or current["tick"] > history[-1]["tick"]:
         history.append(current_point)
@@ -4421,6 +4481,22 @@ def build_record(
         for key in OBSERVER_VITALS_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick vitals history changed inconsistently")
+        latest_structure_present = any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
+        current_structure_present = any(key in current_point for key in OBSERVER_STRUCTURE_HISTORY_KEYS)
+        if not latest_structure_present and current_structure_present:
+            # Structures are a required snapshot field, so a same-tick point
+            # without them can only be a pre-structure-history record.
+            # Backfill the exact same-tick census once instead of waiting for
+            # a tick boundary after this rollout.
+            for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_structure_present = True
+        if latest_structure_present != current_structure_present:
+            raise ObserverRuntimeError("same-tick structure history presence changed inconsistently")
+        for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick structure history changed inconsistently")
         latest_social_present = any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         current_social_present = any(key in current_point for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         if latest_social_present != current_social_present:
