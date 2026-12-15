@@ -117,6 +117,30 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
 
+    def test_sys_tmp_test_artifacts_apply_removes_only_seven_day_reproducible_dirs(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        old_sudachi = p / 'sudachi-venv'
+        old_pytest = p / 'pytest-9-venv-docich6802'
+        recent_docich = p / 'docich-pr6268-inspect'
+        rescue = p / 'worktree-rescue-20261206'
+        for path, age_days in ((old_sudachi, 8), (old_pytest, 8), (recent_docich, 3), (rescue, 10)):
+            path.mkdir()
+            data = path / 'data.bin'
+            data.write_text('x')
+            stamp = time.time() - age_days * 86400
+            os.utime(data, (stamp, stamp))
+            os.utime(path, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertFalse(old_sudachi.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(old_pytest.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(recent_docich.exists())
+        self.assertTrue(rescue.exists())
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
+
     def test_sys_tmp_test_artifacts_apply_batches_candidates(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
