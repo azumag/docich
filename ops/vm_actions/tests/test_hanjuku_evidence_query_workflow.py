@@ -94,6 +94,13 @@ class AuthorizationTests(unittest.TestCase):
             ("export", "g12-12345678"),
         )
 
+    def test_github_final_newline_is_command_transport_framing(self):
+        self.assertEqual(self.auth.authorize(self.env("/hanjuku-evidence list\n")), ("list", ""))
+        self.assertEqual(
+            self.auth.authorize(self.env("/hanjuku-evidence export g12-12345678\r\n")),
+            ("export", "g12-12345678"),
+        )
+
     def test_wrong_owner_issue_event_or_ref_is_rejected(self):
         cases = {
             "GITHUB_ACTOR_ID": "1",
@@ -123,8 +130,10 @@ class AuthorizationTests(unittest.TestCase):
             "/hanjuku-evidence export g12-12345678;id",
             "/hanjuku-evidence",
             " /hanjuku-evidence list",
-            "/hanjuku-evidence list\n",
-            "/hanjuku-evidence export g12-12345678\n",
+            "/hanjuku-evidence list ",
+            "/hanjuku-evidence export g12-12345678\t",
+            "/hanjuku-evidence list\n\n",
+            "/hanjuku-evidence list\n/hanjuku-evidence list",
             "",
         ):
             with self.subTest(body=body), self.assertRaises(ValueError):
@@ -387,6 +396,65 @@ class WorkflowContractTests(unittest.TestCase):
                            SHA='a' * 40, REMOTE_SHA=remote, REMOTE_RC=rc)
                 result = subprocess.run(['bash', '-c', 'set -euo pipefail\n' + check + '\n[[ "$current" == "$SHA" ]]'], env=env)
                 self.assertEqual(result.returncode == 0, expected == 0)
+
+    def test_exact_production_wait_is_bounded_and_inside_the_current_main_gate(self):
+        # Owner comments can race the normal push deploy. The workflow may wait
+        # for production to converge to the immutable event SHA, but only inside
+        # the existing exact-current-main/exact-production fail-closed contract.
+        gate = self.workflow.index('- name: Require production to equal event SHA')
+        query = self.workflow.index('- name: List completed Hanjuku runtimes')
+        section = self.workflow[gate:query]
+        self.assertIn('deadline=$((SECONDS + 120))', section)
+        self.assertIn('while :; do', section)
+        self.assertIn('sleep 5', section)
+        self.assertIn('production is not exactly the event SHA', section)
+        self.assertLess(section.index('deadline='), section.index('while :; do'))
+        self.assertLess(section.index('while :; do'), section.index('sleep 5'))
+        self.assertNotIn('check_operator_parity.py', self.workflow)
+        self.assertNotIn('steps.parity.outputs.deployed_sha', self.workflow)
+
+    def test_exact_production_wait_retries_until_the_event_sha_is_deployed(self):
+        # Execute the workflow's actual shell block with fake git/ssh/sleep.
+        # The first production status is the previous SHA and the second is the
+        # immutable event SHA; the gate must retry once instead of failing the
+        # normal push-deploy race, while keeping the exact-equality contract.
+        block = next(
+            textwrap.dedent(candidate)
+            for candidate in re.findall(r"        run: \|\n((?:          [^\n]*\n|\n)+)", self.workflow)
+            if 'deadline=$((SECONDS + 120))' in candidate
+        )
+        old_sha = 'b' * 40
+        event_sha = 'a' * 40
+        with real_tempdir() as directory:
+            root = Path(directory)
+            for name in ('bin', 'runner/hanjuku-query/ssh', 'work'):
+                (root / name).mkdir(parents=True, exist_ok=True)
+            (root / 'runner/hanjuku-query/ssh/key').write_text('key', encoding='utf-8')
+            (root / 'runner/hanjuku-query/ssh/known_hosts').write_text('hosts', encoding='utf-8')
+            (root / 'bin/git').write_text(
+                '#!/bin/bash\nprintf "%s\\trefs/heads/main\\n" "$REMOTE_SHA"\n',
+                encoding='utf-8')
+            (root / 'bin/ssh').write_text(
+                '#!/bin/bash\n'
+                'n=$(cat "$COUNT_FILE" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$COUNT_FILE"\n'
+                'if [ "$n" -lt 2 ]; then\n'
+                f'  printf \'%s\\n\' \'{{"status":"configured","sha":"{old_sha}"}}\'\n'
+                'else\n'
+                f'  printf \'%s\\n\' \'{{"status":"configured","sha":"{event_sha}"}}\'\n'
+                'fi\n',
+                encoding='utf-8')
+            (root / 'bin/sleep').write_text('#!/bin/bash\nexit 0\n', encoding='utf-8')
+            for name in ('git', 'ssh', 'sleep'):
+                (root / 'bin' / name).chmod(0o700)
+            env = dict(os.environ,
+                       PATH=str(root / 'bin') + os.pathsep + os.environ['PATH'],
+                       RUNNER_TEMP=str(root / 'runner'), SHA=event_sha,
+                       REMOTE_SHA=event_sha, VM_SSH_USER='u', VM_SSH_HOST='h',
+                       HANJUKU_SSH_PORT='22', COUNT_FILE=str(root / 'count'))
+            result = subprocess.run(['bash', '-c', block], cwd=root / 'work', env=env,
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual((root / 'count').read_text(encoding='utf-8'), '2\n')
 
     def test_actions_are_commit_pinned(self):
         pins = re.findall(r"uses: [^@\n]+@([^\n]+)", self.workflow)

@@ -37,7 +37,13 @@ def authorize(env):
     sha = env.get("GITHUB_SHA", "")
     if not all(checks) or not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("authorization_denied")
+    # GitHub may preserve one final newline when the owner submits a one-line
+    # comment. That newline is transport framing, not another command token.
     body = env.get("COMMENT_BODY", "")
+    if body.endswith("\r\n"):
+        body = body[:-2]
+    elif body.endswith("\n"):
+        body = body[:-1]
     if body == "/hanjuku-evidence list":
         return "list", ""
     match = EXPORT.fullmatch(body)

@@ -1,7 +1,8 @@
 # Issueコメントから終了済み半熟英雄の証拠を取得する
 
 固定Issue [#1339](https://github.com/azumag/docich/issues/1339) にownerが次のいずれかを
-**完全一致の1行**でコメントする。証明書・秘密鍵・ローカル復号は不要。
+**完全一致の1行**でコメントする。GitHubが残す最後の1個の改行だけは投稿上の終端として許容するが、
+前後空白・追加行・引数の余分な空白は拒否する。証明書・秘密鍵・ローカル復号は不要。
 
 ```text
 /hanjuku-evidence list
@@ -33,6 +34,9 @@ GitHub connectorのworkflow artifacts一覧とdownloadを使う。export artifac
 認可はowner ID・comment author ID・固定Issue・protected main・workflow refを固定する。
 Actionsは実行前と公開直前に最新mainを照合し、gatewayはproduction configured SHAと
 root-owned導入コードの一致を検証する。mainが進んだ場合は失敗し、新しいコメントで再実行する。
+production configured SHAの照合では、通常のpush deployがevent SHAへ追従する時間だけを扱うため、
+mainがevent SHAのままであることを各回で再確認しながら最大120秒だけ再確認する。それでも一致しない場合、
+mainが進んだ場合、driftやrecovery_requiredの場合は失敗し、新しいコメントで再実行する。
 診断や汎用execへのfallbackはない。受信したZIPはmanifest・PNG/RGB SHA・runtime IDを
 検証してから公開する。画像とログ本文はActionsログへ出さない。
 
