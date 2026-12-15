@@ -153,6 +153,7 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             agents=agents,
             generation=self.spec.generation,
             root=self.g.repo_root,
+            state_dir=self.g.state_dir,
         )
         if not result.ok:
             raise AdapterError(f"new-corner record unavailable ({result.status})")
