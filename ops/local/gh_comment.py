@@ -22,6 +22,7 @@ import datetime
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -199,6 +200,62 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+_REPO_REF = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+
+
+def _graphql_failure(proc: subprocess.CompletedProcess) -> bool:
+    """Whether gh failed in its GraphQL transport/query layer."""
+    text = f"{proc.stdout or ''}\n{proc.stderr or ''}".lower()
+    return "graphql" in text or "something went wrong while executing your query" in text
+
+
+def _invoke_gh(cmd: list[str], *, input_text: str, env: Mapping[str, str] | None):
+    try:
+        return subprocess.run(
+            cmd,
+            input=input_text,
+            text=True,
+            capture_output=True,
+            env=dict(env) if env is not None else None,
+        )
+    except OSError:
+        return None
+
+
+def _rest_comment_proc(
+    *,
+    gh_bin: str,
+    repo: str | None,
+    number: str,
+    body: str,
+    env: Mapping[str, str] | None,
+):
+    """Post the exact scanned body through the REST issue-comment endpoint.
+
+    Pull-request conversation comments are issue comments in the REST API.
+    The fallback is deliberately narrow: it needs an explicit owner/repo and a
+    numeric issue/PR id, and it cannot emulate ``--edit-last``.
+    """
+    if not repo or not _REPO_REF.fullmatch(repo) or not str(number).isdigit():
+        return None
+    payload = json.dumps({"body": body}, ensure_ascii=False, allow_nan=False)
+    return _invoke_gh(
+        [
+            gh_bin,
+            "api",
+            f"repos/{repo}/issues/{number}/comments",
+            "-X",
+            "POST",
+            "--input",
+            "-",
+            "--jq",
+            ".html_url",
+        ],
+        input_text=payload,
+        env=env,
+    )
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -280,6 +337,32 @@ def main(
         )
         return EXIT_DETECTED
 
+    used_rest_fallback = False
+    if proc.returncode != 0 and _graphql_failure(proc):
+        # GitHub's GraphQL endpoint occasionally returns a transient internal
+        # error after the body was scanned but before the comment mutation is
+        # accepted. Retry the same mutation once; if it still fails, the REST
+        # issue-comment endpoint accepts exactly the same scanned body without
+        # weakening the pre-post scan gate.
+        retry = _invoke_gh(gh_cmd, input_text=body_text, env=env)
+        if retry is not None and retry.returncode == 0:
+            proc = retry
+        else:
+            rest = None
+            if not args.edit_last:
+                rest = _rest_comment_proc(
+                    gh_bin=gh_bin,
+                    repo=args.repo,
+                    number=str(args.number),
+                    body=body_text,
+                    env=env,
+                )
+            if rest is not None and rest.returncode == 0:
+                proc = rest
+                used_rest_fallback = True
+            elif retry is not None:
+                proc = retry
+
     if proc.stdout:
         sys.stdout.write(proc.stdout)
     if proc.stderr:
@@ -295,6 +378,12 @@ def main(
         )
         return proc.returncode
 
+    if used_rest_fallback:
+        print(
+            "gh_comment: posted through the REST issue-comment endpoint after a GraphQL failure; "
+            "the body is byte-identical to the scanned body.",
+            file=sys.stderr,
+        )
     if scanner_source == "repo-vendored":
         print(
             f"gh_comment: posted via repo-vendored scanner (sha256={evidence['body_sha256']}).",

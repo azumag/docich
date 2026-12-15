@@ -87,7 +87,7 @@
 | 環境条件 | 第1経路 | フォールバック | 逸脱記録 |
 |---|---|---|---|
 | `agent-guards` 配置済み・bash と gh が実行可 | `agent-guards/gh-comment` 経由で投稿（正規） | — | 不要 |
-| `agent-guards` 未配置・python3 と gh が実行可（Devin VM / 通常クローン等） | `python3 ops/local/gh_comment.py issue\|pr <番号> --body-file <file>`（repo 同梱ラッパー＋`ops/vm_actions/secret_scan.py`） | `ops/vm_actions/secret_scan.py` で走査し clean を確認 → `gh` 投稿 | 要 `[process-deviation]` |
+| `agent-guards` 未配置・python3 と gh が実行可（Devin VM / 通常クローン等） | `python3 ops/local/gh_comment.py issue\|pr <番号> --body-file <file>`（repo 同梱ラッパー＋`ops/vm_actions/secret_scan.py`。GraphQL失敗時は同一本文を1回再試行し、明示 `-R owner/repo` かつ非 `--edit-last` では REST issue-comment API へフォールバック） | `ops/vm_actions/secret_scan.py` で走査し clean を確認 → `gh` 投稿 | 要 `[process-deviation]` |
 | `agent-guards` 配置済みまたは repo 同梱スキャナ利用可・gh が実行不可（TLS 検証失敗等） | `secret_scan.py`（または `ops/local/gh_comment.py scan --json`）で走査し clean を証跡化 → 代理投稿（健全環境の gh / MCP）または curl / GitHub Web UI 等で投稿 | clean 証跡つき代理投稿依頼 | 要 `[process-deviation]` |
 | bash / python3 実行不可・`agent-guards` 未配置 | 実行可能な別環境で `secret_scan.py` を走査（リモートスキャン）→ MCP / 代理投稿 | スキャン結果を明記した代理投稿依頼 | 要 `[process-deviation]` |
 
