@@ -35,6 +35,9 @@ class Corner:
     # positional constructor shape of the existing catalog row type.
     games: tuple[str, ...] = ()
     target_matches_by_game: dict[str, int] | None = None
+    # newcorner only: the master env flag may start this prepared corner in
+    # production rotation. Unprepared rows stay registered but ineligible.
+    production_enabled: bool = False
 
 
 # Dispatch policies. "interval" keeps a fixed cadence: `interval_minutes` when
@@ -142,6 +145,7 @@ def load_catalog(g) -> tuple[Corner, ...]:
             "id", "adapter", "game", "enabled", "paused", "live_eligible", "target_matches",
             "games", "target_matches_by_game",
             "duration_minutes", "audio_enabled", "fetch_on_start", "manual_only",
+            "production_enabled",
         }:
             raise CornerCatalogError("invalid corner catalog entry")
         row = dict(row)
@@ -414,8 +418,11 @@ def load_catalog(g) -> tuple[Corner, ...]:
             or not 1 <= item.target_matches <= 100
         ):
             raise CornerCatalogError("target_matches requires game/text_game adapter and integer 1-100")
+        if item.production_enabled and item.adapter != "newcorner":
+            raise CornerCatalogError("production_enabled requires the newcorner adapter")
         if any(type(value) is not bool for value in
-               (item.enabled, item.paused, item.live_eligible, item.manual_only)) or item.live_eligible:
+               (item.enabled, item.paused, item.live_eligible, item.manual_only,
+                item.production_enabled)) or item.live_eligible:
             raise CornerCatalogError("corners must remain live_eligible=false")
         result.append(item)
     if len({c.id for c in result}) != len(result) or len({c.game for c in result}) != len(result):
