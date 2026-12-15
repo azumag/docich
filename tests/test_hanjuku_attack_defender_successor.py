@@ -154,6 +154,32 @@ def test_a_beaten_defender_misread_at_zero_is_not_a_new_defender():
     assert mem['battle']['enemy'] == 'リースリング'
 
 
+def test_an_unresolved_new_name_still_continues_the_attack():
+    # g1639 2026-12-15 11:40: the panel read ラ ターシュ as 'ラ'. A name off the
+    # roster has no max HP to check, but the old fight's 0 and the new HP
+    # above it already tell the two defenders apart. Requiring a roster name
+    # handed the panel to the finished-record fallback, which booked a capture.
+    mem = memory()
+    panel = Screen([], None, '', kind='battle', battle=Battle('ラ', 69, 'ココット', 24))
+    assert policy.battle_step(panel, mem) == []
+    policy.battle_step(panel, mem)
+    [handoff] = decisions(mem, 'attack_defender_successor')
+    assert (handoff['previous_enemy'], handoff['enemy']) == ('リースリング', 'ラ')
+    assert (mem['battle']['enemy'], mem['battle']['side'], mem['battle']['castle']) == (
+        'ラ', 'attack', CASTLE)
+    [result] = decisions(mem, 'battle_result')
+    assert result['resulting_event'] == f'attack_continues:{CASTLE}'
+    assert CASTLE not in mem['captured']
+
+
+def test_a_known_name_above_its_max_hp_is_not_the_next_defender():
+    mem = memory()
+    panel = Screen([], None, '', kind='battle', battle=Battle('バーミセリ', 90, 'ココット', 24))
+    for _ in range(2):
+        policy.battle_step(panel, mem)
+    assert not decisions(mem, 'attack_defender_successor')
+
+
 def test_the_continuous_attack_marker_reaches_the_next_battle_context():
     mem = memory()
     for screen in screens() * 2:

@@ -67,8 +67,10 @@ def test_a_new_opponent_after_a_finished_battle_is_a_new_battle():
     state, records = drive(state, NEXT_PANEL, times=1)
     assert not decisions(records, 'battle_result')
     assert state['policy']['battle']['enemy'] == 'ヘパイストス'
-    # Two matching panels close the old fight; the new one opens on the next reading.
-    state, records = drive(state, NEXT_PANEL, times=2)
+    # The second matching panel closes the old fight and opens the new one on
+    # the same reading: waiting for a third reading cost the melee window
+    # (g1639 2026-12-15 11:40/11:43).
+    state, records = drive(state, NEXT_PANEL, times=1)
     [result] = decisions(records, 'battle_result')
     assert (result['outcome'], result['enemy'], result['ally']) == ('win', 'ヘパイストス', 'アポロン')
     [start] = decisions(records, 'battle_start')

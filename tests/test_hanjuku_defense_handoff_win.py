@@ -65,6 +65,19 @@ def test_native_handoff_continues_the_defense_and_records_a_win():
     assert HOME in policy._owned(mem)
 
 
+def test_the_covered_successor_name_confirms_the_pending_reading():
+    # g1639 2026-12-15: a sprite over a name must not restart the two-panel
+    # gate. Frame 2's 「ク」 still shows ク and リー on クランベリー's own
+    # cells, so it confirms frame 1's pending successor reading.
+    mem = memory()
+    for screen in screens()[:2]:
+        policy.battle_step(screen, mem)
+        mem['tick'] += 1
+    [handoff] = decisions(mem, 'defender_successor')
+    assert handoff['previous_ally'] == 'クミン' and handoff['ally'] == 'クランベリー'
+    assert mem['battle']['ally'] == 'クランベリー'
+
+
 def test_one_zero_panel_is_not_enough_to_continue_the_defense():
     mem = memory()
     zero = Screen([], None, '', kind='battle', battle=Battle('カシュー', 0, 'クランベリー', 51))
