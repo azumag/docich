@@ -40,7 +40,9 @@ def test_profile_replaces_soviet_slots_without_inventing_screen_facts(tmp_path):
     state = profile["game_state"]
     assert "半熟英雄" in state
     assert "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません" in state
-    assert "推測して補わないでください" in state
+    assert "推測で補わず" in state
+    assert "確認できる事実の範囲で自然に答えてください" in state
+    assert "情報はこのメモにはありません" not in state
     for old, new in profile["persona_replace"]:
         assert old and new and "ソ連ゲーム" not in new
 
@@ -117,7 +119,8 @@ def test_doushi_profile_falls_back_when_runtime_payload_is_missing(tmp_path):
     profile = game_profile.build("doushi-view", state_dir=tmp_path)
     assert profile is not None
     assert "アリス" not in profile["game_state"]
-    assert "推測して補わないでください" in profile["game_state"]
+    assert "推測で補わず" in profile["game_state"]
+    assert "確認できる事実の範囲で自然に答えてください" in profile["game_state"]
     assert profile["ui_memo"] == ""
 
 
@@ -214,10 +217,13 @@ def test_hanjuku_profile_uses_fresh_measured_runtime_facts(tmp_path):
         assert needle in state, needle
         assert needle in ui_memo, needle
     assert state.startswith("現在のメイン画面: hanjuku-hero — 半熟英雄(SFCエミュレータ)。")
-    assert state.endswith("このメモにない細かい画面表示や未確認の勝敗・理由は推測して補わないでください。")
+    assert state.endswith("確認できる事実の範囲で自然に答えること。聞かれていないのに「確認できていません」と前置きしないでください。")
+    assert "推測して補わないでください" not in state
     assert ui_memo.startswith("【現在のメイン画面（半熟英雄の実測状況）】")
     assert "ゲームと無関係な話題には無理にゲームを混ぜないが" in ui_memo
     assert "対象を明示しない驚き・感嘆の短いリアクション" in ui_memo
+    assert "メモにない細かい数値・勝敗は作らず、確認できる事実の範囲で自然に答えること" in ui_memo
+    assert "聞かれていないのに「確認できていません」と前置きしないこと" in ui_memo
     assert len(state) <= 1200 and len(ui_memo) <= 700
     for ch in "$`\\<>\x7f":
         assert ch not in state and ch not in ui_memo
@@ -474,12 +480,13 @@ def test_hanjuku_rules_slot_has_confirmed_basic_rules_without_soviet_rules():
     for needle in ("realtime simulation RPG", "monthly command phases", "12 chapters",
                    "capture enemy castles", "defeat each chapter's boss", "eggs to summon egg monsters",
                    "trump cards", "reinforcements, purchases, and castle construction",
-                   "Never explain it with the Soviet game's rules", "say you do not have that information"):
+                   "Never explain it with the Soviet game's rules", "answer naturally within confirmed facts",
+                   "do not volunteer system-style uncertainty disclaimers"):
         assert needle in en
     for needle in ("リアルタイム＋月次コマンド制シミュレーションRPG", "全12話構成",
                    "敵城を制圧", "各話のボス撃破", "エッグモンスター召喚", "切り札",
                    "補充・購入・築城", "ソ連ゲームの国・併合・得点のルールで説明しない",
-                   "推測せず、分からないと伝える"):
+                   "推測で作らず、確認できる事実の範囲で自然に答える", "聞かれていないのに「確認できていません」と前置きしない"):
         assert needle in ja
     assert "no rules memo" not in en and "基本ルールのメモはありません" not in ja
     for text in (en, ja):
@@ -493,8 +500,10 @@ def test_speedrun_rules_slot_keeps_the_existing_fail_closed_contract():
     profile = game_profile.build(game_profile.SPEEDRUN)
     en, ja = profile["game_rules"], profile["game_rules_ja"]
     assert "PB is the fastest finished run" in en
-    assert "instead of guessing" in en
-    assert "区間ベスト" in ja and "メモにないことは推測で答えず" in ja
+    assert "answer naturally within confirmed facts" in en
+    assert "do not volunteer system-style uncertainty disclaimers" in en
+    assert "区間ベスト" in ja and "メモにないことは推測で作らず" in ja
+    assert "聞かれていないのに「確認できていません」と前置きしない" in ja
 
 
 def test_default_rules_slots_are_the_template_blocks_the_slots_replaced():
@@ -519,8 +528,8 @@ def test_hanjuku_profile_adds_the_ugokazaru_confirmed_memo_from_comment_text():
         assert "【言及された半熟英雄の確定データ】" in text
         for needle in ("ウゴカザル", "HP120", "威力0", "無力枠", "白兵で対処"):
             assert needle in text, (field, needle)
-    assert profile["game_state"].endswith("推測して補わないでください。")
-    assert profile["ui_memo"].endswith("メモにない細かい仕様は推測しないこと。")
+    assert profile["game_state"].endswith("確認できる事実の範囲で自然に答えてください。")
+    assert profile["ui_memo"].endswith("メモにない細かい仕様は推測せず、分かる範囲で自然に答えること。")
 
 
 def test_hanjuku_profile_uses_live_monster_panel_names_as_extraction_input(tmp_path):

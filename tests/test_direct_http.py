@@ -216,7 +216,10 @@ def test_screen_reply_falls_back_to_text_with_no_image_provider():
         env={"COMMENT_SCREEN_CONTEXT_ENABLED": "1", "DOCICH_LLM_IMAGE_AGENTS": agent.raw})
     assert reply.screen_status == "no_image_model" and reply.result.output == "text reply"
     sent = dispatcher.dispatch.call_args.args[0]
-    assert not sent.images and sent.agents == (agent,) and "確認できていません" in sent.prompt
+    assert not sent.images and sent.agents == (agent,)
+    assert "添付画像なし" in sent.prompt
+    assert "システム事情の弁解は口にしないこと" in sent.prompt
+    assert "【画面参照状態】今回は画面を確認できていません" not in sent.prompt
     capture.assert_not_called()
 
 

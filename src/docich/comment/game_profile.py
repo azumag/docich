@@ -60,7 +60,7 @@ PERSONA_REPLACE = (
 # must not be presented as the state of the current game.
 NON_SOVIET_STATE_SUFFIX = (
     "ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
-    "現在の戦闘・勝敗・操作の情報はこのメモにはありません。推測して補わないでください。"
+    "現在の戦闘・勝敗・操作について、メモにない細部は推測で補わず、確認できる事実の範囲で自然に答えてください。"
 )
 
 # The prompt templates carry the Soviet game's rules in this slot by default. Keep this
@@ -72,8 +72,10 @@ HANJUKU_RULES_EN = (
     "each chapter's boss. In battle, generals use normal attacks, eggs to summon egg monsters, "
     "and trump cards. During the monthly phase, spend funds on internal affairs such as "
     "reinforcements, purchases, and castle construction. Never explain it with the Soviet game's "
-    "rules (countries, merging, score). Do not guess current screen details, unconfirmed wins "
-    "or losses, or detailed mechanics missing from this memo; say you do not have that information."
+    "rules (countries, merging, score). Do not invent current screen details, unconfirmed wins "
+    "or losses, or detailed mechanics missing from this memo; answer naturally within confirmed "
+    "facts, and do not volunteer system-style uncertainty disclaimers when exact details were "
+    "not requested."
 )
 HANJUKU_RULES_JA = (
     "\t【現在のゲームの基本ルール（半熟英雄）】\n"
@@ -81,7 +83,7 @@ HANJUKU_RULES_JA = (
     "\t- 将軍を出撃させて敵城を制圧し、各話のボス撃破を目指す\n"
     "\t- 戦闘では通常攻撃のほか、たまご（エッグ）によるエッグモンスター召喚や切り札を使って戦う\n"
     "\t- 毎月の月次フェーズでは資金を使った補充・購入・築城などの内政を行う\n"
-    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測せず、分からないと伝えること"
+    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測で作らず、確認できる事実の範囲で自然に答えること。聞かれていないのに「確認できていません」と前置きしないこと"
 )
 
 HANJUKU_HOW_IT_WORKS = (
@@ -112,9 +114,9 @@ SPEEDRUN_RULES_EN = (
     "A game over or a stalled screen ends the attempt, and the next corner starts a new run "
     "from the beginning. Timing precision depends on the observation interval (about 1 "
     "second), so times are not frame-accurate.\n"
-    "Never explain this with the Soviet game's rules (countries, merging, score). If a "
-    "viewer asks something this memo does not cover, say you do not have that information "
-    "instead of guessing."
+    "Never explain this with the Soviet game's rules (countries, merging, score). Do not "
+    "guess facts missing from this memo; answer naturally within confirmed facts, and do "
+    "not volunteer system-style uncertainty disclaimers when exact details were not requested."
 )
 SPEEDRUN_RULES_JA = (
     "\t【現在のゲームの基本ルール（半熟英雄スピードラン）】\n"
@@ -123,7 +125,7 @@ SPEEDRUN_RULES_JA = (
     "\t- 色の意味: 黄=区間ベスト更新(PB更新も黄)、青=区間ベストではないがPB時の区間より速い、赤=PB時の区間より遅い、白=PB時と同じか比較なし\n"
     "\t- ゲームオーバーや画面停滞でその試走は終わり、次回は最初から走り直す\n"
     "\t- 計測精度は観測間隔(約1秒)に依存する\n"
-    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。ルールを聞かれても、メモにないことは推測で答えず、分からないと伝えること"
+    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。ルールを聞かれても、メモにないことは推測で作らず、確認できる事実の範囲で自然に答えること。聞かれていないのに「確認できていません」と前置きしないこと"
 )
 SPEEDRUN_OPS_LINE = (
     "- このコーナーは、BOTがクリアタイムを縮めるために改善を重ねていく計測コーナー"
@@ -133,7 +135,7 @@ SPEEDRUN_OPS_LINE = (
 # whose heartbeat is older than this is not presented as current.
 SPEEDRUN_STALE_MS = 30_000
 SPEEDRUN_NO_INFO = "いまは半熟英雄スピードランのコーナー中。計測情報なし"
-HANJUKU_GLOSSARY_SUFFIX = "メモにない細かい仕様は推測しないこと。"
+HANJUKU_GLOSSARY_SUFFIX = "メモにない細かい仕様は推測せず、分かる範囲で自然に答えること。"
 _SPEEDRUN_VERDICTS = {
     "gold": "区間ベスト更新",
     "blue": "PB時の区間より速い",
@@ -844,7 +846,9 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
 
         prefix = f"現在のメイン画面: {HANJUKU} — {HANJUKU_BLURB}。"
         suffix = ("ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
-                  "このメモにない細かい画面表示や未確認の勝敗・理由は推測して補わないでください。")
+                  "このメモにない細かい画面表示や未確認の勝敗・理由は推測で作らず、"
+                  "確認できる事実の範囲で自然に答えること。聞かれていないのに"
+                  "「確認できていません」と前置きしないでください。")
         game_state = _facts_with_required_suffix(prefix, facts, suffix, 1200)
         if not game_state:
             return empty
@@ -852,7 +856,9 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
         ui_suffix = ("ゲームと無関係な話題には無理にゲームを混ぜないが、対象を明示しない驚き・感嘆の短いリアクション"
                      "（例:『えー』『うわ』『まじか』『おお』等）は、直近の画面状況や終局イベントへの反応として"
                      "自然に受け止めてよい。ゲームの話題・質問・ツッコミやその短い反応のときだけ"
-                     "この実測状況を使って答え、メモにないことは推測しないこと。")
+                     "この実測状況を使って答え、メモにない細かい数値・勝敗は作らず、"
+                     "確認できる事実の範囲で自然に答えること。"
+                     "聞かれていないのに「確認できていません」と前置きしないこと。")
         ui_memo = _facts_with_required_suffix(
             "【現在のメイン画面（半熟英雄の実測状況）】", facts, ui_suffix, 700)
         if not ui_memo:
