@@ -118,6 +118,7 @@ legacy entry から値を捏造せず、一部だけの agent/tile/stored fields
 同日追記30: living agent の optional `heritableTraits`（`vitality` / `carryingCapacity`）から、個体 ID・名前・親子関係・個別 ratio を出さない bounded な `metrics.traits` census を導出する。
 保持するのは field を観測できた living agent 数と、2つの固定 trait ごとの milli-ratio 平均・最小・最大だけである。legacy founder など field を持たない個体は未観測の分母外として扱い、present な malformed/不完全/非 finite/0.9〜1.1 の upstream bounded ratio 外の値は fail-closed とする。
 これは現在時点のaggregate分布で、個体の適性・淘汰・進化方向を断定しない。表示は系譜行末尾の compact な観測分母と平均・範囲に限定し、LLM narration input にも同じ aggregate だけを渡す。
+同日追記31: `metricsHistory` にも遺伝形質 census の fixed keys（観測個体数と2 trait の平均 milli-ratio）を point-in-time 値として保持する。field を持たない観測点は0ではなく未観測の分母外だが、history point では `traitObservedAgents=0` と平均0を一体で記録して pre-history legacy point と区別する。一部だけの key、人口を超える分母、0分母で非0平均、0.9〜1.1 の upstream bounded ratio 外の平均、同じ tick で変化する census は fail-closed とする。同じ tick の pre-trait-history legacy point にだけ exact な census を一度backfillし、欠損した過去点を0で捏造しない。表示は系譜行末尾へ直近最大8観測の平均 sparkline と端点だけを compact に添える。平均推移は個体の適性・淘汰・進化方向を証明せず、LLM narration input には現在時点の census だけを渡す。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の本番チャット経路での受入観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -240,6 +241,16 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "pregnancies": 1,
       "lifeStages": {"infant": 2, "juvenile": 4, "adult": 90, "elder": 4}
     },
+    "traits": {
+      "traitsPresent": true,
+      "observedAgents": 96,
+      "vitalityAverageMilli": 1004,
+      "vitalityMinMilli": 912,
+      "vitalityMaxMilli": 1088,
+      "carryingCapacityAverageMilli": 998,
+      "carryingCapacityMinMilli": 905,
+      "carryingCapacityMaxMilli": 1094
+    },
     "factions": {
       "factionsPresent": true,
       "factions": [
@@ -327,6 +338,9 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "hpTotal": 8120, "hpMin": 4, "hpMax": 100,
       "hpUnder20Agents": 7, "hp20To69Agents": 41,
       "hp70To99Agents": 50, "hp100Agents": 2,
+      "traitObservedAgents": 96,
+      "traitVitalityAverageMilli": 1004,
+      "traitCarryingCapacityAverageMilli": 998,
       "observedStructures": 4, "activeStructures": 3, "buildingStructures": 1,
       "campActiveStructures": 2, "campBuildingStructures": 0,
       "storehouseActiveStructures": 1, "storehouseBuildingStructures": 0,
@@ -408,6 +422,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `metrics.agentActivity` は現在観測時点の bounded な活動・自律 census で、履歴ではない。fixed category `counts` の合計と `autonomyEnabled + autonomyDisabled` は `observedAgents` と一致し、`observedAgents` は前回 living id 集合を超えない。`status` / `goal` / agent id / position は保存せず、category は upstream free-form status から観測側で決定的に分類する。未知の文言は `other` とし、 malformed な現存 field や一部だけ欠ける field は fail-closed とする。この分布から個々の agent の行動や状態遷移を主張しない。
 - `metrics.structures` は現在観測時点の bounded な構造物 census で、履歴ではない。active/building 総数と type/status ごとの件数が `observedStructures` と一致しなければならない。前回・今回の両方に census がある場合だけ type/status ごとの exact な差分を比較する。直接の construction_started/completed event が未紹介 topic として見える場合は event を優先して `structure_shift` を出さず、イベント窓で見逃した変化だけを census topic の fallback にする。差分は aggregate の増減であり、個別構造物の位置・所属・同一性を証明しない。`metricsHistory` の構造物 keys はこの census の point-in-time 値で11キー一体、type/status 合計と全体の整合が取れない場合は fail-closed とし、同じ tick の再観測で同じ census が変わる場合も fail-closed とする。構造物は必須 snapshot field なので、同じ tick の pre-structure-history legacy point にだけ exact な census を一度backfillし、欠損した新規 point を0で捏造しない。
 - `metrics.vitals` は現在観測時点の bounded な living-agent HP census で、観測個体数・HP総量・最小/最大・固定 bucket（1-19 / 20-69 / 70-99 / 100）の件数だけを保持する。agent id と個別 HP は保存しない。bucket 合計は living id 集合の件数と一致し、生存個体がいる場合は 1 <= min <= max <= 100、HP総量は min/max の範囲と整合しなければならない。`metricsHistory` の HP fields はこの census の point-in-time 値で7キー一体、同じ tick の再観測で同じ census が変わる場合は fail-closed とする。HP は必須 snapshot field なので、同じ tick の pre-vitals legacy point にだけ exact な census を一度backfillし、欠損した新規 point を0で捏造しない。前回・今回で living id 集合が完全一致する場合だけ HP総量と HP20未満件数の exact な差分を `vitalsDeltas` へ導出する。これは健康状態の変化量であり、原因や戦闘の発生を証明しない。
+- `metrics.traits` は現在観測時点の bounded な遺伝形質 census で、履歴そのものではない。`metricsHistory` の trait fields はこの census の point-in-time 値で `traitObservedAgents` / `traitVitalityAverageMilli` / `traitCarryingCapacityAverageMilli` の3キー一体とする。分母はその点の人口を超えず、0分母では平均も0、観測がある点では平均は0.9〜1.1の bounded ratio 内でなければならない。同じ tick の再観測で同じ census が変わる場合は fail-closed とし、pre-trait-history legacy point にだけ exact な census を一度backfillする。min/max は現在時点の表示用で、history には平均と分母だけを保持する。
 - `metrics.social` は現在観測時点の bounded な社会関係 census で、上流 optional `socialMemory` を公開している living agent だけを `socialObservedAgents` の分母とする。legacy resident が field を持たず一部だけ提供される混合状態は valid で、未提供を0とみなさない。保持するのは field を持つ個体数、1件以上の memory を持つ個体数、directed memory 件数、現在 region 内で双方が観測できた reciprocal pair 数、上流 per-agent cap8 に達した個体数の aggregate だけであり、agent id、edge、familiarity、interaction tick は保存・表示・LLM入力へ出さない。1人最大8件、familiarity は0..32、interaction tick は現在 tick 以下、同一 owner 内の target 重複・self target・malformed entry は fail-closed とする。`metricsHistory` の social fields はこの census の point-in-time 値で5キー一体、件数・分母・population との整合が取れない場合は fail-closed とし、同じ tick の再観測で同じ census が変わる場合も fail-closed とする。これは地域外・未提供者を含む全関係や敵対関係の全量ではない。
 - `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。中心 region が同一 tick でも halo census が変化した場合は record を更新し、古い census を次回比較の正本にしない。
 - `haloAgentIds` は neighbor ごとの完全な living agent id 集合で、`metrics.halo` の region/population census と完全一致しなければならない。id 総数上限 `OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000`、region/direction は一意。跨リージョン snapshot は非原子的なので id が複数 region に重複することは許容するが、その id は移住推定から外す。center に新しく現れた id が前回ちょうど1つの neighbor にあり現在の全 neighbor に無い場合だけ流入示唆、center から消えた id が現在ちょうど1つの neighbor にあり前回の全 neighbor に無かった場合だけ流出示唆として数える。これは下限的な証拠であり、人口整合の births/deaths 件数を変更しない。
