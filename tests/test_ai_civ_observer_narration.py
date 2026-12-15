@@ -26,6 +26,16 @@ def draft():
             },
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
             "roles": {"rolesPresent": True, "observedAgents": 12, "counts": {"forager": 9, "builder": 3}},
+            "structures": {
+                "observedStructures": 4,
+                "active": 3,
+                "building": 1,
+                "counts": {
+                    "camp": {"active": 2, "building": 0},
+                    "storehouse": {"active": 1, "building": 0},
+                    "workshop": {"active": 0, "building": 1},
+                },
+            },
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -116,7 +126,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "lineage" in seen["prompt_text"]
     assert "migration" in seen["prompt_text"]
     assert "roles" in seen["prompt_text"]
+    assert "structures" in seen["prompt_text"]
     assert "never claim which individuals changed jobs" in seen["prompt_text"]
+    assert "never claim locations, owning factions" in seen["prompt_text"]
     assert "forager" in seen["prompt_text"]
     assert "resources" in seen["prompt_text"]
     assert "energyZeroAgents" in seen["prompt_text"]
@@ -236,6 +248,24 @@ def test_invalid_role_metrics_fail_closed_before_generation():
     unknown["metrics"]["roles"]["counts"] = {"engineer": 12}
     result = generate_narration(
         unknown, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_structure_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["structures"]["counts"]["castle"] = {"active": 1, "building": 0}
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    inconsistent = draft()
+    inconsistent["metrics"]["structures"]["observedStructures"] = 99
+    result = generate_narration(
+        inconsistent, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_input"

@@ -2555,6 +2555,154 @@ def test_role_shift_requires_complete_coverage_and_ignores_proportional_growth()
     assert incomplete == {"classificationPresent": False, "rows": ()}
 
 
+def test_structure_metrics_are_fixed_type_status_aggregate_counts():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["structures"].append({
+        "id": "structure-workshop-1",
+        "factionId": "faction-a",
+        "type": "workshop",
+        "position": {"x": 3, "y": 3},
+        "status": "building",
+        "progress": 1,
+        "requiredProgress": 6,
+    })
+
+    structures = mod.normalize_observation(data)["metrics"]["structures"]
+
+    assert structures == {
+        "observedStructures": 2,
+        "active": 1,
+        "building": 1,
+        "counts": {
+            "camp": {"active": 1, "building": 0},
+            "workshop": {"active": 0, "building": 1},
+        },
+    }
+    serialized = json.dumps(structures, ensure_ascii=False)
+    assert "structure-camp-1" not in serialized and "faction-a" not in serialized
+
+
+def test_structure_metrics_fail_closed_on_unknown_type_status_or_inconsistent_counts():
+    mod = runtime()
+    malformed = copy.deepcopy(load_fixture())
+    malformed["snapshot"]["structures"][0]["type"] = "castle"
+    with pytest.raises(ValueError, match="structure type or status is invalid"):
+        mod.normalize_observation(malformed)
+
+    malformed = copy.deepcopy(load_fixture())
+    malformed["snapshot"]["structures"][0]["status"] = "destroyed"
+    with pytest.raises(ValueError, match="structure status is invalid"):
+        mod.normalize_observation(malformed)
+
+    inconsistent = {
+        "observedStructures": 1,
+        "active": 1,
+        "building": 0,
+        "counts": {"camp": {"active": 1, "building": 1}},
+    }
+    with pytest.raises(ValueError, match="counts are inconsistent"):
+        mod.validate_structure_metrics(inconsistent)
+
+    unknown = {
+        "observedStructures": 1,
+        "active": 1,
+        "building": 0,
+        "counts": {"castle": {"active": 1, "building": 0}},
+    }
+    with pytest.raises(ValueError, match="type row is invalid"):
+        mod.validate_structure_metrics(unknown)
+
+
+def _previous_structure_record(data, current, structures):
+    return {
+        "tick": current["tick"] - 1,
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "structures": copy.deepcopy(structures),
+        },
+    }
+
+
+def test_structure_shift_is_an_exact_aggregate_topic_and_focus():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = []
+    data["snapshot"]["events"] = []
+    data["snapshot"]["structures"].append({
+        "id": "structure-workshop-1",
+        "factionId": "faction-a",
+        "type": "workshop",
+        "position": {"x": 3, "y": 3},
+        "status": "building",
+        "progress": 1,
+        "requiredProgress": 6,
+    })
+    current = mod.normalize_observation(data)
+    previous_structures = {
+        "observedStructures": 1,
+        "active": 1,
+        "building": 0,
+        "counts": {"camp": {"active": 1, "building": 0}},
+    }
+
+    diff = mod.diff_observation(data, _previous_structure_record(data, current, previous_structures))
+
+    assert diff["structureDeltas"] == {
+        "classificationPresent": True,
+        "activeDelta": 0,
+        "buildingDelta": 1,
+        "rows": (
+            {"type": "workshop", "status": "building", "before": 0, "after": 1, "delta": 1},
+        ),
+    }
+    topics = mod.select_topics(diff)
+    assert topics[0]["kind"] == "structure_shift"
+    assert topics[0]["title"] == "構造物censusが変化: workshop建設中0→1（+1）"
+    assert "構造物の増設・完成が続くか" in mod.next_focus(diff, topics)
+
+    data["snapshot"]["events"] = [{
+        "id": "event-construction-1",
+        "tick": data["snapshot"]["tick"],
+        "kind": "construction_started",
+        "message": "workshop construction started",
+    }]
+    data["events"] = list(data["snapshot"]["events"])
+    diff = mod.diff_observation(data, _previous_structure_record(data, current, previous_structures))
+    assert "structure_shift" not in {topic["kind"] for topic in mod.select_topics(diff)}
+
+
+def test_structure_metrics_missing_from_previous_record_defers_classification():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    current = mod.normalize_observation(data)
+    previous = {
+        "tick": current["tick"] - 1,
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+        },
+    }
+    diff = mod.diff_observation(data, previous)
+    assert diff["structureDeltas"]["classificationPresent"] is False
+    assert "structure_shift" not in {topic["kind"] for topic in mod.select_topics(diff)}
+
+    invalid = copy.deepcopy(previous)
+    invalid["metrics"]["structures"] = {
+        "observedStructures": 2,
+        "active": 1,
+        "building": 0,
+        "counts": {"camp": {"active": 1, "building": 0}},
+    }
+    with pytest.raises(ValueError, match="structure metrics counts are inconsistent"):
+        mod.diff_observation(data, invalid)
+
+
 def _previous_record_for(data, current, resources):
     return {
         "tick": current["tick"] - 1,

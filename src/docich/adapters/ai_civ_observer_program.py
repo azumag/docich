@@ -36,6 +36,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
     OBSERVER_SOCIAL_HISTORY_KEYS,
+    OBSERVER_STRUCTURE_TYPES,
     OBSERVER_TOPIC_COUNT,
     build_diary_draft,
     build_record,
@@ -134,7 +135,7 @@ def _why_it_matters(topics) -> str:
             "個体数や居住者集合の増減は、文明の成長・衰退・移住を追ううえで最も基本的な変化です。"
             "今後の定着や衰退を判断する基線になります。"
         )
-    if kinds & {"construction_completed", "construction_started", "trade_completed", "trade_failed", "resource_depleted"}:
+    if kinds & {"construction_completed", "construction_started", "structure_shift", "trade_completed", "trade_failed", "resource_depleted"}:
         return (
             "建設・交易・資源のイベントは、世界の中で何が作られ、何が不足し、"
             "どこへ活動が移りつつあるかを示します。"
@@ -282,6 +283,42 @@ def _resource_amount(value) -> int | None:
     return value if type(value) is int and not isinstance(value, bool) and value >= 0 else None
 
 
+def _structure_metrics_text(structures) -> str | None:
+    """Compact aggregate structure census; never renders positions or factions."""
+
+    if not isinstance(structures, dict):
+        return None
+    counts = structures.get("counts")
+    observed = _resource_amount(structures.get("observedStructures"))
+    active = _resource_amount(structures.get("active"))
+    building = _resource_amount(structures.get("building"))
+    if not isinstance(counts, dict) or observed is None or active is None or building is None:
+        return None
+    if observed == 0:
+        return "構造物: まだ観測されない。"
+
+    def row_count(structure_type, status):
+        row = counts.get(structure_type)
+        if not isinstance(row, dict):
+            return 0
+        value = _resource_amount(row.get(status))
+        return value or 0
+
+    active_parts = [
+        f"{structure_type}稼働{row_count(structure_type, 'active')}"
+        for structure_type in OBSERVER_STRUCTURE_TYPES
+        if row_count(structure_type, "active")
+    ]
+    building_parts = [
+        f"{structure_type}建設中{row_count(structure_type, 'building')}"
+        for structure_type in OBSERVER_STRUCTURE_TYPES
+        if row_count(structure_type, "building")
+    ]
+    active_text = "・".join(active_parts) if active_parts else "稼働なし"
+    building_text = "・".join(building_parts) if building_parts else "建設中なし"
+    return f"構造物: {active_text} / {building_text}（計{observed}）"
+
+
 def _resource_part(triple: dict | None, kind: str, *, present: bool) -> str:
     if not present or not isinstance(triple, dict):
         return "未観測"
@@ -332,7 +369,7 @@ def _vitals_trend_text(history) -> str | None:
     return "HP推移: " + " / ".join(parts)
 
 
-def _resource_census_lines(resources, history=(), vitals=None) -> list[str]:
+def _resource_census_lines(resources, history=(), vitals=None, structures=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -381,6 +418,9 @@ def _resource_census_lines(resources, history=(), vitals=None) -> list[str]:
     vitals_trend = _vitals_trend_text(history)
     if vitals_trend is not None:
         lines.append(vitals_trend)
+    structure_text = _structure_metrics_text(structures)
+    if structure_text is not None:
+        lines.append(structure_text)
     lines.extend(_resource_trend_lines(history))
     return lines
 
@@ -840,6 +880,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             (draft.get("metrics") or {}).get("resources"),
             draft.get("metricsHistory") or (),
             (draft.get("metrics") or {}).get("vitals"),
+            (draft.get("metrics") or {}).get("structures"),
         ),
         fallback="資源・食料 census はまだ観測できない。",
     )
@@ -874,6 +915,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分で、跨地域流入/流出の推移は下限的証拠である。"
             "資源・食料 census は中心snapshot時点の集計で、energy0は飢餓確定ではない。"
             "役割 census は生存個体のaggregateで、構成比変化は出生・死亡・移住・役割変更のどれ由来かを区別しない。"
+            "構造物 census は固定type/statusのaggregateで、位置・所属勢力・個別進捗やどの構造物が変化したかは示さない。"
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
             "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
             "HP census は生存個体のaggregateで、HP低下の原因を戦闘・飢餓・病気へ断定しない。"
