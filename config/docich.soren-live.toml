@@ -85,7 +85,7 @@ corners = [
   { id = "weather", adapter = "weather", game = "weather-view", enabled = true, duration_minutes = 4, fetch_on_start = true, audio_enabled = true },
   # 時事ニュースコーナー: soviet_now の「時事ニュース速報」アーカイブをまとめ、
   # 重要トピックをスライドで深掘りする。未解説速報がある時だけ適格。
-  { id = "jiji-news", adapter = "jiji_news", game = "jiji-news-view", enabled = true, duration_minutes = 6, audio_enabled = true },
+  { id = "jiji-news", adapter = "jiji_news", game = "jiji-news-view", enabled = true, duration_minutes = 9, audio_enabled = true },
   # 予想王: チャネルポイント予想の的中率ランキング（上位予想者のみ集計）。
   # 2026-10-14 オーナー承認で有効化（enabled = true）。
   # 2026-10-15 オーナー判断で読み上げを有効化（audio_enabled = true）。

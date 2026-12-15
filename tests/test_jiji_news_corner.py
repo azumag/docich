@@ -138,7 +138,7 @@ def test_production_catalog_enables_jiji_news_with_the_reviewed_row():
     assert (row.adapter, row.game) == ("jiji_news", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 6 and row.audio_enabled is True
+    assert row.duration_minutes == 9 and row.audio_enabled is True
     assert row.fetch_on_start is False
 
 def test_jiji_news_catalog_row_requires_identity_and_bounds(tmp_path):
@@ -245,6 +245,138 @@ def test_jiji_news_corner_manual_stop_interrupts_without_covering_minority(tmp_p
     assert not (Path(g.state_dir) / STOP_REQUEST_DIR / "jiji_news_corner.json").exists()
     # 2秒では7枚中過半数へ到達しないため、既解説台帳は更新しない。
     assert briefing.load_covered_ids(Path(g.state_dir)) == set()
+
+
+def test_jiji_news_corner_waits_for_actual_played_event_not_queue_capture(tmp_path, monkeypatch):
+    g, now, _factory, store, switch, soren_root, payload = _setup(tmp_path)
+    queue = soren_root / "tmp" / ".comment_queue"
+    queue.mkdir(parents=True, exist_ok=True)
+    say_queue = soren_root / "tmp" / ".say_queue"
+    say_queue.mkdir(parents=True, exist_ok=True)
+    played_log = say_queue / "played.log"
+    spoken = []
+    captured_without_receipt = []
+    logged = set()
+    first_capture = [True]
+    monkeypatch.setattr("docich.jiji_news_narration.estimated_speech_seconds", lambda _text: 100.0)
+
+    def speak(_g, text, **_kwargs):
+        spoken.append(text)
+        (queue / f"comment_{len(spoken):04d}_jiji-news.txt").write_text(text, encoding="utf-8")
+        return "sent"
+
+    monkeypatch.setattr("docich.jiji_news_narration.speech", speak)
+
+    orphaned_first = []
+
+    def write_played(playing_name):
+        with played_log.open("a", encoding="utf-8") as fh:
+            fh.write(f"[00:00:00] played [jiji-news] tmp/.comment_queue/{playing_name}\n")
+        logged.add(playing_name)
+
+    def sleep(seconds):
+        now[0] += seconds
+        # First slide: the worker claims and then drops the queue marker without
+        # a playback event. The next manager tick must still not advance.
+        if first_capture[0]:
+            first_capture[0] = False
+            txt = next(iter(list(queue.glob("*_jiji-news.txt"))), None)
+            if txt is not None:
+                playing = txt.with_suffix(".playing")
+                txt.rename(playing)
+                playing.unlink()
+                orphaned_first.append(playing.name)
+            return
+        if orphaned_first and orphaned_first[0] not in logged:
+            captured_without_receipt.append(len(spoken))
+            write_played(orphaned_first[0])
+        for txt in list(queue.glob("*_jiji-news.txt")):
+            playing = txt.with_suffix(".playing")
+            txt.rename(playing)
+            if playing.name not in logged:
+                write_played(playing.name)
+
+    adapter = _jiji_adapter(g, _corner(), switch, now, sleep, soren_root)
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    assert captured_without_receipt == [1]
+    assert len(spoken) == len(payload["slides"])
+    state = json.loads(adapter.state_path.read_text())
+    assert state["end_reason"] == "audio-completed"
+    assert state["narration_slides_completed"] == len(payload["slides"])
+    assert state["actual_elapsed_seconds"] >= 0
+
+
+def test_jiji_news_corner_extends_past_duration_until_slides_finish(tmp_path, monkeypatch):
+    g, now, _factory, _store, switch, soren_root, payload = _setup(tmp_path, duration=1)
+    monkeypatch.setattr("docich.jiji_news_narration.speech", lambda *_args, **_kwargs: "sent")
+    monkeypatch.setattr("docich.jiji_news_narration.estimated_speech_seconds", lambda _text: 10.0)
+
+    now[0] = time.time()
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _jiji_adapter(g, _corner(duration=1), switch, now, sleep, soren_root)
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    assert state["end_reason"] == "audio-completed"
+    assert state["narration_slides_completed"] == len(payload["slides"])
+    assert state["actual_elapsed_seconds"] > 60.0
+    assert state["actual_elapsed_seconds"] < 14 * 60
+
+
+def test_jiji_news_corner_hard_stops_at_max_duration_and_records_partial_progress(tmp_path, monkeypatch):
+    g, now, _factory, _store, switch, soren_root, payload = _setup(tmp_path, duration=1)
+    monkeypatch.setattr("docich.jiji_news_narration.speech", lambda *_args, **_kwargs: "sent")
+    monkeypatch.setattr("docich.jiji_news_narration.estimated_speech_seconds", lambda _text: 1000.0)
+    monkeypatch.setattr("docich.jiji_news_narration.playback_timeout_seconds", lambda _text: 5000.0)
+
+    now[0] = time.time()
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _jiji_adapter(g, _corner(duration=1), switch, now, sleep, soren_root)
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    assert state["end_reason"] == "max-duration"
+    assert state["narration_slide_count"] == len(payload["slides"])
+    assert state["narration_slides_completed"] == 0
+    assert state["actual_elapsed_seconds"] >= 14 * 60 - 1
+
+
+def test_jiji_news_corner_manual_stop_cancels_unplayed_queue_item(tmp_path, monkeypatch):
+    g, now, _factory, store, switch, soren_root, _payload = _setup(tmp_path, duration=6)
+    queue = soren_root / "tmp" / ".comment_queue"
+    queue.mkdir(parents=True, exist_ok=True)
+
+    def speak(_g, text, **_kwargs):
+        (queue / "comment_manual_jiji-news.txt").write_text(text, encoding="utf-8")
+        return "sent"
+
+    monkeypatch.setattr("docich.jiji_news_narration.speech", speak)
+    monkeypatch.setattr("docich.jiji_news_narration.estimated_speech_seconds", lambda _text: 100.0)
+
+    def sleep(seconds):
+        now[0] += seconds
+        path = Path(g.state_dir) / STOP_REQUEST_DIR / "jiji_news_corner.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"state_file": "jiji_news_corner.json", "requested_at": now[0]}))
+
+    adapter = _jiji_adapter(g, _corner(duration=6), switch, now, sleep, soren_root)
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    assert state["end_reason"] == "manual"
+    assert state["narration_slides_completed"] == 0
+    assert not (queue / "comment_manual_jiji-news.txt").exists()
 
 
 def test_jiji_news_corner_never_restores_over_an_operator_moved_runtime(tmp_path):
