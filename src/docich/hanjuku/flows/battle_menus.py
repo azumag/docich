@@ -5142,11 +5142,16 @@ def egg_battle_step(screen: Screen, mem):
                     # real list then proves either the still-carried row (and
                     # gets one bounded re-selection) or its consumed absence.
                     _note_card_spend_attempt(battle, card)
-                    battle['summon_card_resume'] = {
+                    resume = {
                         'card': card,
                         'tactic_id': interrupted_flow.get('tactic_id'),
                         'selected_interrupted': True,
+                        'announce_retry_card': card,
                     }
+                    names_at_select = interrupted_flow.get('names_at_select')
+                    if isinstance(names_at_select, list):
+                        resume['names_at_select'] = list(names_at_select)
+                    battle['summon_card_resume'] = resume
                     battle['card_flow'] = None
                     battle['card_consumption_complete'] = False
                     _record(mem, 'battle_summon_card_reconcile', **_battle_labels(battle),
@@ -5308,14 +5313,20 @@ def egg_battle_step(screen: Screen, mem):
             if move == 'here':
                 card = resume['card'] if resume else cards_left[0]
                 reconcile = bool(resume and resume.get('selected_interrupted'))
+                reconcile_flow = {}
+                if reconcile:
+                    reconcile_flow = {'announce_retried': True,
+                                      'announce_retry_card': resume.get('announce_retry_card') or card,
+                                      'summon_reconcile': True,
+                                      'tactic_id': resume.get('tactic_id')}
+                    names_at_select = resume.get('names_at_select')
+                    if isinstance(names_at_select, list):
+                        reconcile_flow['names_at_select'] = list(names_at_select)
                 _begin_card_flow(mem, battle, {'card': card, 'stage': 'list',
                                                'note': ('召喚会話で中断された携行切り札を再開'
                                                         if resume else '敵召喚獣戦の携行切り札を開幕使用'),
                                                'enemy_hp_at_open': battle.get('enemy_hp'),
-                                               **({'announce_retried': True,
-                                                   'summon_reconcile': True,
-                                                   'tactic_id': resume.get('tactic_id')}
-                                                  if reconcile else {})},
+                                               **reconcile_flow},
                                  source='summon_menu')
                 # A later card in the same fight needs its own bounded look at
                 # the box, which returns to the top page after the list closes
