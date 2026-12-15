@@ -83,6 +83,8 @@ OBSERVER_FACTION_NAME_MAX_CHARS = 80
 OBSERVER_FACTION_COUNT_MAX = 1_000_000
 OBSERVER_RESOURCE_KINDS = ("wood", "stone", "food")
 OBSERVER_RESOURCE_TOTAL_MAX = 1_000_000_000
+OBSERVER_AGENT_CAPACITY_MAX = 1024
+OBSERVER_INVENTORY_CAPACITY_TOTAL_MAX = OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_AGENT_CAPACITY_MAX
 OBSERVER_FLOW_HISTORY_KEYS = (
     "newborns",
     "arrivals",
@@ -1078,6 +1080,13 @@ def validate_previous(previous: dict, region_id: str) -> None:
         resources = validate_resource_metrics(metrics["resources"])
         if resources["noCarriedFoodAgents"] > len(ids) or resources["energyZeroAgents"] > len(ids):
             raise ObserverRuntimeError("previous resource census exceeds its living id set")
+    inventory_capacity = None
+    if "inventoryCapacity" in metrics:
+        if metrics["inventoryCapacity"] is None:
+            raise ObserverRuntimeError("previous inventory capacity metrics must be a bounded object")
+        inventory_capacity = validate_inventory_capacity_metrics(metrics["inventoryCapacity"])
+        if inventory_capacity["inventoryCapacityPresent"] and inventory_capacity["observedAgents"] != len(ids):
+            raise ObserverRuntimeError("previous inventory capacity census must match its living id set")
     vitals = None
     if "vitals" in metrics:
         if metrics["vitals"] is None:
@@ -3233,6 +3242,106 @@ def resource_metrics(snapshot: dict) -> dict:
     })
 
 
+def validate_inventory_capacity_metrics(value) -> dict:
+    """Bounded aggregate carrying-capacity/load census for living agents."""
+
+    required = {
+        "inventoryCapacityPresent", "observedAgents", "totalCapacity", "totalLoad",
+        "fullAgents", "minCapacity", "maxCapacity",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("inventory capacity metrics fields are invalid")
+    present = value.get("inventoryCapacityPresent")
+    if type(present) is not bool:
+        raise ObserverRuntimeError("inventory capacity census presence is invalid")
+    result = {"inventoryCapacityPresent": present}
+    observed = _as_int(value.get("observedAgents"))
+    if observed is None or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("inventory capacity census count is invalid")
+    result["observedAgents"] = observed
+    for key in ("totalCapacity", "totalLoad"):
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_INVENTORY_CAPACITY_TOTAL_MAX:
+            raise ObserverRuntimeError("inventory capacity census total is invalid")
+        result[key] = count
+    for key in ("fullAgents", "minCapacity", "maxCapacity"):
+        count = _as_int(value.get(key))
+        maximum = (
+            OBSERVER_MAX_TRACKED_AGENT_IDS
+            if key == "fullAgents"
+            else OBSERVER_AGENT_CAPACITY_MAX
+        )
+        if count is None or not 0 <= count <= maximum:
+            raise ObserverRuntimeError("inventory capacity census count is invalid")
+        result[key] = count
+    if observed == 0:
+        if present or any(result[key] for key in required if key not in {"inventoryCapacityPresent", "observedAgents"}):
+            raise ObserverRuntimeError("empty inventory capacity census is inconsistent")
+        return result
+    if not present:
+        raise ObserverRuntimeError("inventory capacity census presence is inconsistent")
+    if result["fullAgents"] > observed:
+        raise ObserverRuntimeError("inventory capacity full count exceeds its census")
+    if not 1 <= result["minCapacity"] <= result["maxCapacity"] <= OBSERVER_AGENT_CAPACITY_MAX:
+        raise ObserverRuntimeError("inventory capacity census range is inconsistent")
+    if not observed * result["minCapacity"] <= result["totalCapacity"] <= observed * result["maxCapacity"]:
+        raise ObserverRuntimeError("inventory capacity census total is inconsistent")
+    if result["totalLoad"] > result["totalCapacity"]:
+        raise ObserverRuntimeError("inventory capacity load exceeds its capacity")
+    return result
+
+
+def inventory_capacity_metrics(snapshot: dict) -> dict:
+    """Aggregate living-agent carrying capacity without retaining inventories."""
+
+    agents = snapshot.get("agents")
+    if not isinstance(agents, list):
+        raise ObserverRuntimeError("snapshot agents must be a list")
+    complete_agents = 0
+    missing_agents = 0
+    total_capacity = 0
+    total_load = 0
+    full_agents = 0
+    minimum = 0
+    maximum = 0
+    for agent in agents:
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        has_capacity = "capacity" in agent
+        has_inventory = "inventory" in agent
+        if not has_capacity or not has_inventory:
+            missing_agents += 1
+            continue
+        capacity = _as_int(agent.get("capacity"))
+        if capacity is None or not 1 <= capacity <= OBSERVER_AGENT_CAPACITY_MAX:
+            raise ObserverRuntimeError("snapshot agent capacity is invalid")
+        inventory = _agent_resource_inventory(agent.get("inventory"))
+        load = sum(inventory.values())
+        if load > capacity:
+            raise ObserverRuntimeError("snapshot agent inventory exceeds its capacity")
+        complete_agents += 1
+        total_capacity += capacity
+        total_load += load
+        full_agents += int(load >= capacity)
+        minimum = capacity if minimum == 0 else min(minimum, capacity)
+        maximum = max(maximum, capacity)
+    if missing_agents and complete_agents:
+        raise ObserverRuntimeError("snapshot agent capacity fields are incomplete")
+    present = complete_agents > 0
+    return validate_inventory_capacity_metrics({
+        "inventoryCapacityPresent": present,
+        "observedAgents": complete_agents,
+        "totalCapacity": total_capacity,
+        "totalLoad": total_load,
+        "fullAgents": full_agents,
+        "minCapacity": minimum,
+        "maxCapacity": maximum,
+    })
+
+
 def resource_deltas(previous_metrics, current_metrics) -> dict:
     """Exact observation-to-observation movement in the aggregate resource census."""
 
@@ -3670,6 +3779,7 @@ def normalize_observation(observation: dict) -> dict:
             "agentActivity": agent_activity_metrics(snapshot),
             "structures": structure_metrics(snapshot),
             "resources": resource_metrics(snapshot),
+            "inventoryCapacity": inventory_capacity_metrics(snapshot),
             "vitals": vitals_metrics(snapshot),
             "social": social_metrics(snapshot),
             "halo": halo_metrics(snapshot, observation.get("halo")),

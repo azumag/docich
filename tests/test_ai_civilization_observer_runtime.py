@@ -2456,6 +2456,120 @@ def test_previous_resource_metrics_are_validated_against_the_living_set():
         mod.diff_observation(data, previous)
 
 
+def _inventory_capacity_ready_observation(data):
+    data = _resource_ready_observation(data)
+    capacities = {"agent-1": 1, "agent-3": 8, "agent-4": 4}
+    for agent in data["snapshot"]["agents"]:
+        if agent["id"] in capacities:
+            agent["capacity"] = capacities[agent["id"]]
+        elif agent["id"] == "agent-2":
+            agent["capacity"] = 1
+            agent["inventory"] = {"wood": 999, "stone": 999, "food": 999}
+    return data
+
+
+def test_inventory_capacity_metrics_are_aggregate_and_ignore_dead_agents():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    baseline = mod.normalize_observation(data)["metrics"]["inventoryCapacity"]
+    assert baseline == {
+        "inventoryCapacityPresent": False,
+        "observedAgents": 0,
+        "totalCapacity": 0,
+        "totalLoad": 0,
+        "fullAgents": 0,
+        "minCapacity": 0,
+        "maxCapacity": 0,
+    }
+
+    enriched = _inventory_capacity_ready_observation(copy.deepcopy(data))
+    metrics = mod.normalize_observation(enriched)["metrics"]["inventoryCapacity"]
+    assert metrics == {
+        "inventoryCapacityPresent": True,
+        "observedAgents": 3,
+        "totalCapacity": 13,
+        "totalLoad": 10,
+        "fullAgents": 2,
+        "minCapacity": 1,
+        "maxCapacity": 8,
+    }
+    assert "agent-1" not in repr(metrics)
+
+
+def test_inventory_capacity_metrics_fail_closed_on_malformed_or_partial_fields():
+    mod = runtime()
+
+    def broken(mutate, match):
+        data = _inventory_capacity_ready_observation(copy.deepcopy(load_fixture()))
+        mutate(data)
+        with pytest.raises(ValueError, match=match):
+            mod.normalize_observation(data)
+
+    broken(
+        lambda data: data["snapshot"]["agents"][0].pop("capacity"),
+        "agent capacity fields are incomplete",
+    )
+    broken(
+        lambda data: data["snapshot"]["agents"][0].update({"capacity": 0}),
+        "agent capacity is invalid",
+    )
+    broken(
+        lambda data: data["snapshot"]["agents"][0]["inventory"].update({"food": 2}),
+        "inventory exceeds its capacity",
+    )
+
+    valid = {
+        "inventoryCapacityPresent": True,
+        "observedAgents": 3,
+        "totalCapacity": 13,
+        "totalLoad": 10,
+        "fullAgents": 2,
+        "minCapacity": 1,
+        "maxCapacity": 8,
+    }
+    missing_key = dict(valid)
+    missing_key.pop("totalLoad")
+    with pytest.raises(ValueError, match="inventory capacity metrics fields"):
+        mod.validate_inventory_capacity_metrics(missing_key)
+    for key, value in (
+        ("fullAgents", 4),
+        ("totalLoad", 14),
+        ("minCapacity", 9),
+        ("totalCapacity", 2),
+    ):
+        inconsistent = dict(valid, **{key: value})
+        with pytest.raises(ValueError, match="inventory capacity"):
+            mod.validate_inventory_capacity_metrics(inconsistent)
+
+
+def test_previous_inventory_capacity_metrics_must_match_the_living_set():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    inventory_capacity = copy.deepcopy(current["metrics"]["inventoryCapacity"])
+    inventory_capacity.update({
+        "inventoryCapacityPresent": True,
+        "observedAgents": len(current["livingAgentIds"]) + 1,
+        "totalCapacity": 96,
+        "totalLoad": 80,
+        "fullAgents": 1,
+        "minCapacity": 24,
+        "maxCapacity": 24,
+    })
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "inventoryCapacity": inventory_capacity,
+        },
+    }
+    with pytest.raises(ValueError, match="inventory capacity census must match"):
+        mod.diff_observation(data, previous)
+
+
 def _trait_ready_observation(data):
     traits = {
         "agent-1": {"vitality": 1.0, "carryingCapacity": 0.95},

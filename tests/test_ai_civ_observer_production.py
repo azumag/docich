@@ -568,6 +568,15 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
                     "workshop": {"active": 0, "building": 1},
                 },
             },
+            "inventoryCapacity": {
+                "inventoryCapacityPresent": True,
+                "observedAgents": 11,
+                "totalCapacity": 300,
+                "totalLoad": 280,
+                "fullAgents": 5,
+                "minCapacity": 24,
+                "maxCapacity": 32,
+            },
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -678,6 +687,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "食料: 携帯7・備蓄5・地表4/9",
         "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8",
         "個体状態: 携帯食0が2体・エネルギー0が1体",
+        "携行容量: 280/300・満載5/11体（24〜32）",
         "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
         "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅",
@@ -1410,8 +1420,35 @@ def test_vitals_census_lines_render_current_and_bounded_trend_without_agent_valu
         {"hpTotal": 22, "hpUnder20Agents": 3},
     ]
 
-    lines = _resource_census_lines(resources, history, vitals)
+    inventory_capacity = {
+        "inventoryCapacityPresent": True,
+        "observedAgents": 3,
+        "totalCapacity": 30,
+        "totalLoad": 28,
+        "fullAgents": 2,
+        "minCapacity": 8,
+        "maxCapacity": 12,
+    }
+    lines = _resource_census_lines(resources, history, vitals, None, inventory_capacity)
 
     assert "健康: HP平均7.3・範囲5〜10・20未満3体・70以上0体" in lines
+    assert "携行容量: 28/30・満載2/3体（8〜12）" in lines
     assert any(line.startswith("HP推移: 総量") and "25→22" in line for line in lines)
     assert not any("agent-1" in line or "agent-3" in line for line in lines)
+
+
+def test_inventory_capacity_line_hides_invalid_or_unobserved_census():
+    from docich.adapters.ai_civ_observer_program import _inventory_capacity_text
+
+    assert _inventory_capacity_text(None) is None
+    assert _inventory_capacity_text({"inventoryCapacityPresent": False}) is None
+    invalid = {
+        "inventoryCapacityPresent": True,
+        "observedAgents": 2,
+        "totalCapacity": 10,
+        "totalLoad": 11,
+        "fullAgents": 1,
+        "minCapacity": 5,
+        "maxCapacity": 5,
+    }
+    assert _inventory_capacity_text(invalid) is None
