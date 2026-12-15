@@ -313,6 +313,79 @@ def test_another_foreground_clears_the_old_opening(kind):
     assert 'command_open_pending' not in mem['battle']
 
 
+def test_clipped_command_menu_closes_on_the_opening_deadline_without_a_retry():
+    """A clipped command box owns its open receipt separately from transport retries.
+
+    docich#6974's lethal post-egg open had no retry/incomplete record before
+    the HP0 terminal cancel. At the ordinary ~1.5s observation cadence the
+    frame-counted incomplete-menu budget alone can consume the whole lethal
+    window. Once the clipped box has outlived the command-open wall-clock
+    deadline, close it so the survival owner can reopen a readable menu.
+    """
+    mem = memory(20, 25)
+    cur = mem['battle']
+    p._human_menu_open(cur, 'survival', mem)
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+    assert p.battle_menu_pending_step(mem) == [p.pad('b')]
+    assert 'command_open_pending' not in cur
+    assert not [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry']
+    incomplete = [r for r in mem['_records'] if r['decision'] == 'battle_command_incomplete']
+    assert incomplete[-1]['observed_metric']['evidence'] == 'clipped_command_open_expired'
+    assert incomplete[-1]['observed_metric']['owner'] == 'survival'
+
+
+def test_clipped_command_menu_waits_inside_the_opening_deadline():
+    mem = memory(20, 25)
+    cur = mem['battle']
+    p._human_menu_open(cur, 'survival', mem)
+    assert p.battle_menu_pending_step(mem) == []
+    assert cur.get('command_open_pending')
+    assert not [r for r in mem['_records'] if r['decision'] == 'battle_command_incomplete']
+
+
+def test_clipped_command_menu_uses_the_short_dying_egg_deadline():
+    mem = memory(20, 25)
+    cur = mem['battle']
+    cur['ally'] = 'ガルバンゾー'
+    mem['egg_uses'] = {'ガルバンゾー': 1}
+    cur['survival'] = {'opens': 1, 'pending_opens': 1, 'menu_ticks': 0}
+    p._human_menu_open(cur, 'survival', mem)
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS
+    assert p.battle_menu_pending_step(mem) == [p.pad('b')]
+    incomplete = [r for r in mem['_records'] if r['decision'] == 'battle_command_incomplete']
+    assert incomplete[-1]['observed_metric']['deadline_s'] == p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS
+
+
+def test_orchestrator_routes_an_expired_clipped_command_to_the_close_owner():
+    mem = memory(20, 25)
+    cur = mem['battle']
+    p._human_menu_open(cur, 'survival', mem)
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+    c = Canvas((0, 0, 0))
+    c.text(176, 192, 'たまごをつかう')
+    actions, state = decide(c.frame(), {'policy': mem})
+    assert actions == [p.pad('b')]
+    assert 'command_open_pending' not in state['policy']['battle']
+    assert any(r['decision'] == 'battle_command_incomplete'
+               and (r.get('observed_metric') or {}).get('evidence') == 'clipped_command_open_expired'
+               for r in state['_records'])
+
+
+def test_clipped_command_close_lets_the_survival_owner_reopen_on_the_battle_panel():
+    mem = memory(20, 25)
+    cur = mem['battle']
+    cur.update(ally='ガルバンゾー', start_ally_hp=30, start_enemy_hp=60)
+    mem['egg_uses'] = {'ガルバンゾー': 1}
+    cur['survival'] = {'opens': 1, 'pending_opens': 1, 'menu_ticks': 0}
+    p._human_menu_open(cur, 'survival', mem)
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS
+    assert p.battle_menu_pending_step(mem) == [p.pad('b')]
+
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+    assert cur['survival']['opens'] == 2
+    assert cur['command_open_pending']['owner'] == 'survival'
+
+
 def test_exhausted_opening_owner_cancels_its_wait_without_another_b():
     mem = memory()
     p._human_menu_open(mem['battle'], 'survival')

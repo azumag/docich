@@ -6,6 +6,7 @@ selects the option the judgment layer chose.
 from __future__ import annotations
 
 import re
+import time
 from collections import Counter
 from types import SimpleNamespace
 
@@ -31,7 +32,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _note_card_flow_event, _note_card_used,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
-                               _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
+                               _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow, _measured_boss_kit,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
@@ -44,7 +45,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
-                               _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
+                               _command_open_dying_egg, _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
                                _wounded_summoner, _summoner_return_risk, _rescue_rearm)
@@ -1850,12 +1851,42 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
 def battle_menu_pending_step(mem):
     if not mem.get('battle'):
         return []
+    cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    pending = cur.get('command_open_pending')
+    pending = pending if isinstance(pending, dict) else None
     ticks = mem['battle_menu_pending_ticks'] = mem.get('battle_menu_pending_ticks', 0) + 1
-    if ticks <= 8:
+    elapsed = None
+    deadline = None
+    if pending is not None:
+        issued_at = pending.get('issued_at')
+        if type(issued_at) in (int, float):
+            elapsed = max(0.0, time.monotonic() - float(issued_at))
+        # The clipped box proves that the open press reached the game, so this
+        # is not a transport retry. It is the close-and-reopen escape from an
+        # incomplete foreground. Use the same lethal egg window as the normal
+        # command-open owner; observation-count-only waiting consumed the whole
+        # lethal window in #6974 when battle frames were sampled more slowly.
+        deadline = (COMMAND_OPEN_CRITICAL_RETRY_SECONDS
+                    if _command_open_dying_egg(mem, cur, pending)
+                    else COMMAND_OPEN_CONFIRM_SECONDS)
+    if ticks <= 8 and not (pending is not None and elapsed is not None
+                           and elapsed >= deadline):
         return []
     mem.pop('battle_menu_pending_ticks', None)
-    _record(mem, 'battle_command_incomplete',
-            reason='表示途中の戦闘メニューが観測上限に達したため決定せず戻る')
+    metric = {'held': ticks - 1}
+    if pending is not None:
+        owner = pending.get('owner')
+        cur.pop('command_open_pending', None)
+        metric['owner'] = owner
+        if elapsed is not None:
+            metric['open_elapsed_s'] = round(elapsed, 3)
+        if deadline is not None:
+            metric['deadline_s'] = deadline
+        metric['evidence'] = 'clipped_command_open_expired'
+    _record(mem, 'battle_command_incomplete', observed_metric=metric,
+            reason=('表示途中の戦闘メニューが開放待ちの壁時計上限に達したため閉じて開き直しへ戻る'
+                    if pending is not None else
+                    '表示途中の戦闘メニューが観測上限に達したため決定せず戻る'))
     return [pad('b')]
 
 
