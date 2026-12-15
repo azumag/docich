@@ -216,6 +216,36 @@ class TestObserve(CliAdapterTestBase):
         self.assertIn(("capture_pane_colored", "docich-game"), tmux.calls)
         self.assertNotIn(("capture_pane", "docich-game"), tmux.calls)
 
+    def test_nethack_observe_reports_pane_cursor_meta(self):
+        tmux = FakeTmux(capture_return="screen")
+        seen = []
+
+        def pane_cursor(target):
+            seen.append(target)
+            return (3, 2)
+
+        tmux.pane_cursor = pane_cursor
+        ctx = self._make_ctx(cli_raw={"command": "nethack"}, tmux=tmux)
+        obs = cli_game.CliGameAdapter(ctx).observe()
+        self.assertEqual(seen, ["docich-game"])
+        self.assertEqual(obs.meta["pane_cursor"], [3, 2])
+
+    def test_other_games_do_not_report_pane_cursor_meta(self):
+        tmux = FakeTmux(capture_return="screen")
+        tmux.pane_cursor = lambda target: (3, 2)
+        ctx = self._make_ctx(
+            cli_raw={"command": "robots"}, tmux=tmux, game_name="gnurobots"
+        )
+        obs = cli_game.CliGameAdapter(ctx).observe()
+        self.assertNotIn("pane_cursor", obs.meta)
+
+    def test_nethack_observe_omits_unusable_pane_cursor(self):
+        tmux = FakeTmux(capture_return="screen")
+        tmux.pane_cursor = lambda target: "not-a-cursor"
+        ctx = self._make_ctx(cli_raw={"command": "nethack"}, tmux=tmux)
+        obs = cli_game.CliGameAdapter(ctx).observe()
+        self.assertNotIn("pane_cursor", obs.meta)
+
     def test_bastet_observation_falls_back_when_colored_capture_is_empty(self):
         tmux = FakeTmux(capture_return="plain fallback")
         ctx = self._make_ctx(cli_raw={"command": "bastet"}, tmux=tmux, game_name="bastet")

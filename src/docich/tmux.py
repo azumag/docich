@@ -1374,6 +1374,35 @@ class Tmux:
         r = self._run(["capture-pane", "-e", "-N", "-p", "-t", session])
         return r.stdout if r.returncode == 0 else ""
 
+    def pane_cursor(self, target: str) -> tuple[int, int] | None:
+        """Fail-soft ``(x, y)`` cursor position of the target pane, or None.
+
+        NetHack's tty port leaves the hardware cursor on the player square
+        while it waits for input, so the cursor disambiguates the player
+        ``@`` from a second ``@`` glyph (human-class monster / clone) on
+        screen.  Any probe failure returns None and callers keep their
+        previous fail-closed behaviour; this never raises.
+        """
+        try:
+            r = self._run(
+                ["display-message", "-p", "-t", target, "#{cursor_x},#{cursor_y}"],
+                timeout=1.0,
+            )
+        except Exception:  # noqa: BLE001 - a failed probe is simply "unknown"
+            return None
+        if r.returncode != 0:
+            return None
+        parts = (r.stdout or "").strip().split(",")
+        if len(parts) != 2:
+            return None
+        try:
+            x, y = int(parts[0]), int(parts[1])
+        except ValueError:
+            return None
+        if x < 0 or y < 0:
+            return None
+        return (x, y)
+
     def capture_pane_checked(self, target: str) -> str:
         validate_tmux_target(target)
         return self._checked(["capture-pane", "-p", "-t", target], "pane capture").stdout

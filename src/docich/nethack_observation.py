@@ -310,8 +310,16 @@ def normalize_tty(
     *,
     cols: int = DEFAULT_COLS,
     rows: int = DEFAULT_ROWS,
+    pane_cursor: tuple[int, int] | None = None,
 ) -> NethackObservation:
-    """Normalize one classic terminal frame using visible information only."""
+    """Normalize one classic terminal frame using visible information only.
+
+    ``pane_cursor`` is the terminal cursor in pane coordinates ``(x, y)``
+    (``y`` counts the message row as row 0).  NetHack leaves that cursor on
+    the player square while waiting for input, so it may disambiguate which
+    of several ``@`` glyphs is the player; it never invents a player where
+    no ``@`` glyph matches, and anything malformed is ignored.
+    """
     if type(cols) is not int or cols < 1:
         raise ValueError("cols must be a positive integer")
     if type(rows) is not int or rows < 3:
@@ -354,8 +362,28 @@ def normalize_tty(
             if char == "@":
                 players.append((x, y))
     # During menus/prompts '@' may be absent.  Multiple visible '@' glyphs are
-    # ambiguous, so fail soft rather than guessing which one is the player.
+    # ambiguous (the player plus a human-class monster/clone glyph), so fail
+    # soft rather than guessing -- unless the pane cursor, which NetHack
+    # parks on the player square at the input wait, names exactly one of
+    # them.  Map rows start at pane row 1 (row 0 is the message), hence the
+    # ``- 1`` on y.  A cursor that matches no candidate changes nothing.
     player = players[0] if len(players) == 1 else None
+    if (
+        player is None
+        and len(players) > 1
+        and isinstance(pane_cursor, (tuple, list))
+        and len(pane_cursor) == 2
+    ):
+        cursor_x, cursor_y = pane_cursor
+        if (
+            type(cursor_x) is int
+            and type(cursor_y) is int
+            and cursor_x >= 0
+            and cursor_y >= 1
+        ):
+            candidate = (cursor_x, cursor_y - 1)
+            if candidate in players:
+                player = candidate
 
     status = " ".join(status_lines)
     status_lower = status.lower()

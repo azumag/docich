@@ -80,7 +80,12 @@ def _is_confident_map(lines: tuple[str, ...]) -> bool:
         return False
     map_lines = lines[1:-2]
     body = "\n".join(map_lines)
-    if body.count("@") != 1:
+    # '@' is not unique to the player on a real map (human-class monsters and
+    # clones share the glyph, and a restored Dlvl:2 frame carried two), so a
+    # structured map with a few '@' glyphs is still a map for presentation.
+    # Gameplay player identity is never inferred from this count (see
+    # nethack_observation).  Zero '@' or a screen full of them is not a map.
+    if not 1 <= body.count("@") <= 4:
         return False
     structure = sum(body.count(char) for char in ".#-+<>^")
     structured_rows = sum(

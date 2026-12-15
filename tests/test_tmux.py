@@ -66,6 +66,33 @@ class TestColoredCapture(unittest.TestCase):
         self.assertEqual(args, ["tmux", "capture-pane", "-e", "-N", "-p", "-t", "docich-game"])
 
 
+class TestPaneCursor(unittest.TestCase):
+    @mock.patch("docich.tmux.procs.run")
+    def test_pane_cursor_parses_display_message(self, mock_run):
+        mock_run.return_value = _ok("63,17\n")
+        result = tmux_mod.Tmux().pane_cursor("docich-game")
+        self.assertEqual(result, (63, 17))
+        args = mock_run.call_args.args[0]
+        self.assertEqual(
+            args,
+            ["tmux", "display-message", "-p", "-t", "docich-game", "#{cursor_x},#{cursor_y}"],
+        )
+
+    @mock.patch("docich.tmux.procs.run")
+    def test_pane_cursor_fail_soft(self, mock_run):
+        tmux = tmux_mod.Tmux()
+        mock_run.return_value = subprocess.CompletedProcess(
+            args=[], returncode=1, stdout="", stderr="no session"
+        )
+        self.assertIsNone(tmux.pane_cursor("docich-game"))
+        mock_run.return_value = _ok("garbage\n")
+        self.assertIsNone(tmux.pane_cursor("docich-game"))
+        mock_run.return_value = _ok("-1,3\n")
+        self.assertIsNone(tmux.pane_cursor("docich-game"))
+        mock_run.side_effect = subprocess.TimeoutExpired(cmd="tmux", timeout=1.0)
+        self.assertIsNone(tmux.pane_cursor("docich-game"))
+
+
 class TestNewWindowArgs(unittest.TestCase):
     def setUp(self):
         self.tmux = tmux_mod.Tmux()

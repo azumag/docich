@@ -152,6 +152,22 @@ class TestNethackSpectator(unittest.TestCase):
         self.assertIn('data-glyph="}"', render_html(unknown))
         self.assertIn('href="#tile-other"', render_html(unknown))
 
+    def test_multiple_player_glyphs_on_a_structured_map_stay_a_map(self) -> None:
+        # Production frame (2026-12-16): two '@' glyphs on a structured
+        # dungeon map.  Classifying it as text froze the broadcast on the
+        # plain TTY instead of the 3D board.  Presentation must not infer
+        # which '@' is the player; it only needs the frame to be a map.
+        text = "msg\n.?@.########\n.-@######---\n#|......>|\n--------\nHP:15\nDlvl:2\n"
+        frame = parse_tty(text, cols=24, rows=6)
+        self.assertEqual(frame.frame_kind, "map")
+        players = [c for c in frame.cells if c.kind == "player"]
+        self.assertEqual(len(players), 2)
+        # A screen full of '@' glyphs is not a map.
+        noisy = parse_tty(
+            "msg\n@@@.@@@\n.@@@@@.\nHP:10\nDlvl:1\n", cols=8, rows=4
+        )
+        self.assertEqual(noisy.frame_kind, "text")
+
     def test_live_shell_is_fixed_incremental_and_epoch_pinned(self) -> None:
         shell = render_live_shell(
             runtime_id="g3-deadbeef",
