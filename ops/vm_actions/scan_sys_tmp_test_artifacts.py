@@ -9,9 +9,9 @@ import sys
 from pathlib import Path
 
 IDLE_SECONDS = 86400
-EVAL_COMPRESS_IDLE_SECONDS = 3 * 86400
+COMPRESSIBLE_ARTIFACT_IDLE_SECONDS = 3 * 86400
 REPRODUCIBLE_IDLE_SECONDS = 7 * 86400
-EVAL_MIN_COMPRESS_BYTES = 65536
+COMPRESSIBLE_MIN_BYTES = 65536
 MAX_TOP_LEVEL_ENTRIES = 100000
 MAX_SCANNED_ENTRIES = 500000
 MAX_ENTRIES_PER_CANDIDATE = 10000
@@ -29,6 +29,19 @@ EVAL_LOOSE_FILE_RE = re.compile(
     r"tsuitate-v[0-9]+-replaylab|devin-(?:eval|lab)|"
     r"dsh-(?:ab|v[0-9]+-lab|verify-lab)|"
     r"eval-(?:v[0-9]+-(?:final|current)|time-test))[A-Za-z0-9_.=-]*\.(?:json|pkl)\Z")
+RUNTIME_EVIDENCE_FILE_RE = re.compile(
+    r"(?:(?:decisions|events)(?:-window)?-[0-9]+r?(?:-(?:full|after|cur|previous))?\.jsonl"
+    r"|decisions-[0-9]+r?(?:-[0-9]+-window|-window|-previous)?\.json"
+    r"|ev[0-9]+_hanjuku_(?:decisions|events)\.jsonl"
+    r"|(?:ev|dec)(?:-(?:prev|cur))?-[0-9]+\.jsonl"
+    r"|audit-[0-9]+\.jsonl|evidence-[0-9]+-decisions\.jsonl"
+    r"|issue[0-9]+-runtime-evidence\.txt|g[0-9]+-final-timeline\.txt)\Z")
+AGENT_LOG_FILE_RE = re.compile(
+    r"(?:remote\.log\.[A-Za-z0-9_.=-]+|vmops_watch\.log|pytest-extra\.err"
+    r"|(?:vmops|deploy|diag|run|storage|vmrun)-?[0-9]{5,}(?:[-_a-z0-9]+)?\.log"
+    r"|vmops-diagnostics-[0-9]+\.log|diag-post-[0-9]+\.log"
+    r"|diag(?:-job)?\.log|deploy-fail\.log|vmops-success-full\.log"
+    r"|watch-main-ci\.log|ci-watch-[0-9]+\.log|vmopsci[0-9]+-watch\.log|(?:j|op)[0-9]+\.log)\Z")
 
 
 class ScanIncomplete(Exception):
@@ -104,13 +117,19 @@ def _idle_file(path, now, idle_seconds):
     return info is not None and now - info.st_mtime > idle_seconds
 
 
-def _compressible_eval_file(path, euid):
+def _compressible_file(path, euid):
     if not _owned_file(path, euid):
         return False
     info = _lstat(path)
-    if info is None or info.st_size < EVAL_MIN_COMPRESS_BYTES or info.st_nlink != 1:
+    if info is None or info.st_size < COMPRESSIBLE_MIN_BYTES or info.st_nlink != 1:
         return False
     return _lstat(Path(str(path) + ".gz")) is None
+
+
+def _compressible_loose_file(name):
+    return bool(EVAL_LOOSE_FILE_RE.fullmatch(name)
+                or RUNTIME_EVIDENCE_FILE_RE.fullmatch(name)
+                or AGENT_LOG_FILE_RE.fullmatch(name))
 
 
 def _scan_entry(budget):
@@ -137,8 +156,8 @@ def _direct_candidates(sys_tmp, euid, budget):
                 if DIRECT_RE.fullmatch(name) or REPRODUCIBLE_DIR_RE.fullmatch(name):
                     if _owned_dir(path, euid):
                         direct.append(path)
-                elif EVAL_LOOSE_FILE_RE.fullmatch(name):
-                    if _compressible_eval_file(path, euid):
+                elif _compressible_loose_file(name):
+                    if _compressible_file(path, euid):
                         direct.append(path)
                 elif EVAL_ARTIFACT_DIR_RE.fullmatch(name) and _owned_dir(path, euid):
                     try:
@@ -150,7 +169,7 @@ def _direct_candidates(sys_tmp, euid, budget):
                                 if not EVAL_DIR_OUTPUT_RE.fullmatch(child.name):
                                     continue
                                 child_path = Path(child.path)
-                                if _compressible_eval_file(child_path, euid):
+                                if _compressible_file(child_path, euid):
                                     direct.append(child_path)
                     except FileNotFoundError:
                         continue
@@ -203,7 +222,7 @@ def _valid_candidate(sys_tmp, path):
         return bool(re.fullmatch(
             r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+",
             parts[0]) or REPRODUCIBLE_DIR_RE.fullmatch(parts[0])
-            or EVAL_LOOSE_FILE_RE.fullmatch(parts[0]))
+            or _compressible_loose_file(parts[0]))
     if _eval_file_candidate(parts):
         return True
     return (len(parts) == 2
@@ -219,7 +238,9 @@ def _candidate_idle_seconds(sys_tmp, path):
     if len(rel.parts) == 1 and REPRODUCIBLE_DIR_RE.fullmatch(rel.parts[0]):
         return REPRODUCIBLE_IDLE_SECONDS
     if _eval_file_candidate(rel.parts):
-        return EVAL_COMPRESS_IDLE_SECONDS
+        return COMPRESSIBLE_ARTIFACT_IDLE_SECONDS
+    if len(rel.parts) == 1 and _compressible_loose_file(rel.parts[0]):
+        return COMPRESSIBLE_ARTIFACT_IDLE_SECONDS
     return IDLE_SECONDS
 
 

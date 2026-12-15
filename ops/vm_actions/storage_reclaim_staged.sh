@@ -328,6 +328,8 @@ if should_run sys_tmp_test_artifacts; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(ab|exp|lab|tsuitate-(ab|eval|lab|independent|fixedlab)|tsuitate-v[0-9]+-replaylab|devin-(eval|lab)|dsh-(ab|v[0-9]+-lab|verify-lab)|eval-(v[0-9]+-(final|current)|time-test))[A-Za-z0-9_.=-]*\.(json|pkl)$ && "$path" == "$sys_tmp/$base" ]]; then
         valid=1; compress=1
+      elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^((decisions|events)(-window)?-[0-9]+r?(-(full|after|cur|previous))?\.jsonl|decisions-[0-9]+r?(-[0-9]+-window|-window|-previous)?\.json|ev[0-9]+_hanjuku_(decisions|events)\.jsonl|(ev|dec)(-(prev|cur))?-[0-9]+\.jsonl|audit-[0-9]+\.jsonl|evidence-[0-9]+-decisions\.jsonl|issue[0-9]+-runtime-evidence\.txt|g[0-9]+-final-timeline\.txt|remote\.log\.[A-Za-z0-9_.=-]+|vmops_watch\.log|pytest-extra\.err|(vmops|deploy|diag|run|storage|vmrun)-?[0-9]{5,}([-_a-z0-9]+)?\.log|vmops-diagnostics-[0-9]+\.log|diag-post-[0-9]+\.log|diag(-job)?\.log|deploy-fail\.log|vmops-success-full\.log|watch-main-ci\.log|ci-watch-[0-9]+\.log|vmopsci[0-9]+-watch\.log|(j|op)[0-9]+\.log)$ && "$path" == "$sys_tmp/$base" ]]; then
+        valid=1; compress=1
       elif [[ "$parent_path" != "$sys_tmp" && "$base" =~ ^[A-Za-z0-9_.=-]+\.(json|pkl)$ && "$path" == "$sys_tmp/$parent/$base" ]]; then
         if [[ "$parent" =~ ^(tsuitate-exp|tsuitate-variant-labs|tsuitate-independent-eval|tsuitate-ab)$ || "$parent" =~ ^tsuitate-eval-[0-9]{8}(-verify)?$ ]]; then
           valid=1; compress=1

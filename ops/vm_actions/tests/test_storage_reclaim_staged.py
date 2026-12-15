@@ -76,6 +76,12 @@ class StagedTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn('refusing non-default snap cache root', r.stderr)
 
+    def test_gateway_stdin_payload_fits_cap(self):
+        preamble = b"APPLY=1\nSTORAGE_RECLAIM_RECORD=1\nSTORAGE_RECLAIM_RUN=99999999999-99\n"
+        payload = preamble + HELPER.read_bytes()
+        self.assertLessEqual(len(payload), 16384,
+                             f"helper + preamble = {len(payload)} bytes")
+
     def test_gateway_stdin_errexit_keeps_ineligible_candidates_nonfatal(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
@@ -287,7 +293,7 @@ class StagedTests(unittest.TestCase):
         self.assertIn('refusing non-default sys-tmp root', r.stderr)
 
 
-    def test_sys_tmp_eval_outputs_are_compressed_losslessly_and_inputs_kept(self):
+    def test_sys_tmp_text_artifacts_are_compressed_losslessly_and_inputs_kept(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
         p = Path(tempdir.name)
@@ -306,16 +312,20 @@ class StagedTests(unittest.TestCase):
         devin_export = p / 'devin-export-20261215.json'
         recent = p / 'exp-recent.json'
         evidence = p / 'decisions-6306.jsonl'
+        runtime_json = p / 'decisions-6306r-previous.json'
+        ops_log = p / 'vmops-49613626485.log'
+        recent_evidence = p / 'audit-6307.jsonl'
         tsuitate_records = p / 'tsuitate-records-6306.json'
         generator = eval_dir / 'brain-variant.js'
         png = p / 'pursuit-1.png'
         for path in (in_dir, in_variant, loose, tsuitate_eval, devin_eval, dsh_ab,
-                     eval_final, devin_export, recent, evidence,
-                     tsuitate_records, generator, png):
+                     eval_final, devin_export, recent, evidence, runtime_json,
+                     ops_log, recent_evidence, tsuitate_records, generator, png):
             path.write_bytes(payload)
         for path, age_days in ((in_dir, 4), (in_variant, 4), (loose, 4),
                                (tsuitate_eval, 4), (devin_eval, 4), (dsh_ab, 4),
                                (eval_final, 4), (devin_export, 10), (recent, 1), (evidence, 10),
+                               (runtime_json, 10), (ops_log, 4), (recent_evidence, 1),
                                (tsuitate_records, 10), (generator, 4), (png, 10)):
             stamp = time.time() - age_days * 86400
             os.utime(path, (stamp, stamp))
@@ -323,12 +333,13 @@ class StagedTests(unittest.TestCase):
         applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
-        for original in (in_dir, in_variant, loose, tsuitate_eval, devin_eval, dsh_ab, eval_final):
+        for original in (in_dir, in_variant, loose, tsuitate_eval, devin_eval, dsh_ab,
+                         eval_final, evidence, runtime_json, ops_log):
             self.assertFalse(original.exists(), applied.stdout + applied.stderr)
             compressed = Path(str(original) + '.gz')
             self.assertTrue(compressed.exists())
             self.assertEqual(gzip.decompress(compressed.read_bytes()), payload)
-        for kept in (devin_export, recent, evidence, tsuitate_records, generator, png):
+        for kept in (devin_export, recent, recent_evidence, tsuitate_records, generator, png):
             self.assertTrue(kept.exists(), kept)
             self.assertFalse(Path(str(kept) + '.gz').exists(), kept)
         self.assertTrue(eval_dir.exists())
