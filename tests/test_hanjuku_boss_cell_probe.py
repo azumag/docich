@@ -112,8 +112,8 @@ def test_an_arrived_boss_relaunch_keeps_the_same_candidate():
     assert not [r for r in mem['_records'] if r['decision'] == 'boss_cell_probe_shift']
 
 
-# Chapter 5's cell is WRAM-measured and chapter 9's boss moves, so neither may
-# probe. Chapters 6, 7, 8, 11 and 12 carry a source-map or Y-view estimate
+# Chapters 5 and 12 have WRAM-measured cells and chapter 9's boss moves, so
+# none may probe. Chapters 6, 7, 8 and 11 carry a source-map or Y-view estimate
 # and a miss there would re-send the same tile until the chapter can never end.
 # Chapter 10 left this list with #4922: its White House admits a march only
 # through the south gate, so the first hop is the fixed waypoint below and
@@ -121,7 +121,7 @@ def test_an_arrived_boss_relaunch_keeps_the_same_candidate():
 import pytest
 
 
-@pytest.mark.parametrize('chapter', [6, 7, 8, 11, 12])
+@pytest.mark.parametrize('chapter', [6, 7, 8, 11])
 def test_every_estimated_boss_cell_can_be_probed(chapter):
     cell = chart.castles(chapter)['ボス']
     assert N.boss_probe_cell({'chapter': chapter, 'boss_step_probe': {}}, 'ボス', 'A:x:M1') == cell
@@ -129,12 +129,12 @@ def test_every_estimated_boss_cell_can_be_probed(chapter):
                              'ボス', 'A:x:M1') == (cell[0] + 16, cell[1])
 
 
-@pytest.mark.parametrize('chapter', [5, 9])
+@pytest.mark.parametrize('chapter', [5, 9, 12])
 def test_a_measured_or_moving_boss_never_probes(chapter):
     assert chapter not in chart.BOSS_CELL_PROBES
 
 
-@pytest.mark.parametrize('chapter', [7, 12])
+@pytest.mark.parametrize('chapter', [7])
 def test_an_unentered_endgame_boss_relaunch_advances_its_candidate(chapter):
     cell = chart.castles(chapter)['ボス']
     mem = {'chapter': chapter, 'tick': 100000, '_records': [],
