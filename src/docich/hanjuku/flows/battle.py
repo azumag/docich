@@ -63,7 +63,7 @@ from ..os_layer.readers import STATUS_NAMES
 from ..os_layer.world import NAME, CAPTURE_READ_DELAY, garrison_lost
 from ..strategy.campaign import _castle_label, observe_chapter_castle, observe_chapter_general
 from ..strategy.kit import _is_boss_order
-from ..strategy.bargains import note_cards_returned
+from ..strategy.bargains import held, note_cards_returned
 from ..strategy.execution import bound_fields
 from ..strategy.orders import (LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie,
                                 clear_sortie_launch_priority,
@@ -2754,8 +2754,8 @@ def _launched_kit_cards(mem, step):
     return None
 
 
-def _launch_spent_counts(mem, cur, step):
-    """Per-sortie consumption without double-counting this battle's copy episodes."""
+def _launch_spent_detail(mem, cur, step):
+    """Per-sortie consumption inputs without double-counting copy episodes."""
     sortie = _sorties(mem).get(step)
     own = sortie.get('kit_spent') if isinstance(sortie, dict) else None
     ledger_rows = own if isinstance(own, list) else ((mem.get('kit_spent') or {}).get(step) or ())
@@ -2777,7 +2777,14 @@ def _launch_spent_counts(mem, cur, step):
         # Confirmed/unconfirmed rows describe that same episode; only a
         # selection-less legacy row adds consumption of its own.
         counts[card] += selected[card] or settled[card]
-    return counts
+    return {'counts': counts, 'ledger': ledger, 'selected': selected,
+            'used': used, 'unclassified': unclassified, 'unbooked': unbooked,
+            'booked_here': booked_here, 'before_this_battle': before_this_battle}
+
+
+def _launch_spent_counts(mem, cur, step):
+    """Per-sortie consumption without double-counting this battle's copy episodes."""
+    return _launch_spent_detail(mem, cur, step)['counts']
 
 
 def _launched_leftover_cards(mem, cur):
@@ -2828,6 +2835,42 @@ def _sortie_return_binding(mem, cur, step):
     return binding
 
 
+def _counter_metric(counter):
+    return {card: count for card, count in sorted(counter.items()) if count > 0}
+
+
+def _launched_return_detail(mem, cur, step):
+    """The physical unused card multiset plus its bounded audit inputs."""
+    binding = _sortie_return_binding(mem, cur, step)
+    cards = binding.get('cards') if isinstance(binding, dict) else None
+    if not isinstance(cards, list):
+        return [], None
+    missing = {card for card in (cur.get('cards_missing') or ()) if isinstance(card, str)}
+    spent_detail = _launch_spent_detail(mem, cur, step)
+    spent = Counter(spent_detail['counts'])
+    remaining = []
+    for card in cards:
+        if not isinstance(card, str) or card in missing:
+            continue
+        if spent.get(card, 0) > 0:
+            spent[card] -= 1
+            continue
+        remaining.append(card)
+    audit = {
+        'receipt_confirm_tick': binding.get('confirm_tick'),
+        'carried_cards': list(cards),
+        'carried_counts': _counter_metric(Counter(card for card in cards if isinstance(card, str))),
+        'ledger_counts': _counter_metric(spent_detail['ledger']),
+        'selected_counts': _counter_metric(spent_detail['selected']),
+        'used_counts': _counter_metric(spent_detail['used']),
+        'unclassified_counts': _counter_metric(spent_detail['unclassified']),
+        'unbooked_unclassified_counts': _counter_metric(spent_detail['unbooked']),
+        'spent_counts': _counter_metric(spent_detail['counts']),
+        'missing_cards': sorted(missing),
+    }
+    return remaining, audit
+
+
 def _launched_returning_cards(mem, cur, step):
     """The physical unused card multiset a finished launch can return.
 
@@ -2839,21 +2882,7 @@ def _launched_returning_cards(mem, cur, step):
     to credit a copy is safe, while crediting a used copy makes the merchant
     ask past the per-kind cap again.
     """
-    binding = _sortie_return_binding(mem, cur, step)
-    cards = binding.get('cards') if isinstance(binding, dict) else None
-    if not isinstance(cards, list):
-        return []
-    missing = {card for card in (cur.get('cards_missing') or ()) if isinstance(card, str)}
-    spent = _launch_spent_counts(mem, cur, step)
-    remaining = []
-    for card in cards:
-        if not isinstance(card, str) or card in missing:
-            continue
-        if spent.get(card, 0) > 0:
-            spent[card] -= 1
-            continue
-        remaining.append(card)
-    return remaining
+    return _launched_return_detail(mem, cur, step)[0]
 
 
 def _leftover_cards(mem, cur):
@@ -3391,8 +3420,11 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
             result = 'won' if won_battle else ('retreated' if retreat else 'lost')
             returned = []
             credited = {}
+            return_audit = None
+            stock_before = {}
             if result == 'won':
-                returned = _launched_returning_cards(mem, cur, step)
+                returned, return_audit = _launched_return_detail(mem, cur, step)
+                stock_before = {name: held(mem, name) for name in sorted(set(returned))}
                 credited = note_cards_returned(mem, returned)
             _sorties(mem).pop(step, None)
             clear_sortie_launch_priority(mem, step)
@@ -3408,7 +3440,13 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                     observed_metric={'outcome': result, 'ally_hp': ally_hp,
                                      'enemy_hp': enemy_hp,
                                      **({'cards_returned': list(returned),
+                                         'card_return_audit': return_audit,
+                                         'card_stock_before': dict(stock_before),
                                          'card_stock_credit': dict(credited),
+                                         'card_stock_uncredited': _counter_metric({
+                                             name: qty - credited.get(name, 0)
+                                             for name, qty in Counter(returned).items()
+                                             if qty > credited.get(name, 0)}),
                                          'card_stock_after': {name: stock.get(name)
                                                               for name in sorted(set(returned))}}
                                         if returned else {})},

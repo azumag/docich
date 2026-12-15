@@ -96,8 +96,16 @@ def test_a_win_returns_only_the_unused_launched_cards_to_field_stock():
     assert mem['card_stock'] == {'ファバード': 95, 'ゼンマイン': 83, 'イッテツーン': 97}
     metric = outcomes(mem)[-1]['observed_metric']
     assert metric['cards_returned'] == ['ファバード']
+    assert metric['card_stock_before'] == {'ファバード': 94}
     assert metric['card_stock_credit'] == {'ファバード': 1}
+    assert metric['card_stock_uncredited'] == {}
     assert metric['card_stock_after'] == {'ファバード': 95}
+    audit = metric['card_return_audit']
+    assert audit['receipt_confirm_tick'] == 900
+    assert audit['carried_counts'] == {'ファバード': 1, 'ゼンマイン': 1, 'イッテツーン': 1}
+    assert audit['ledger_counts'] == {'ゼンマイン': 1, 'イッテツーン': 1}
+    assert audit['spent_counts'] == {'ゼンマイン': 1, 'イッテツーン': 1}
+    assert audit['missing_cards'] == []
 
 
 def test_a_win_returns_duplicate_unused_copies_as_a_multiset():
@@ -108,7 +116,10 @@ def test_a_win_returns_duplicate_unused_copies_as_a_multiset():
     battle.battle_end(mem, 'field')
     assert mem['card_stock']['ファバード'] == 98
     assert 'ゼンマイン' not in mem['card_stock']
-    assert outcomes(mem)[-1]['observed_metric']['cards_returned'] == ['ファバード', 'ゼンマイン']
+    metric = outcomes(mem)[-1]['observed_metric']
+    assert metric['cards_returned'] == ['ファバード', 'ゼンマイン']
+    assert metric['card_stock_before'] == {'ファバード': 97, 'ゼンマイン': None}
+    assert metric['card_stock_uncredited'] == {'ゼンマイン': 1}
 
 
 def test_retrying_the_same_physical_copy_does_not_consume_its_namesake():
