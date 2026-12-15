@@ -1069,7 +1069,9 @@ def _mark_defense_seen(mem, cur):
 # after the retreat-open B, pending never aged, popped or recorded). Age
 # the pending on the unreadable frames themselves; past the bound the
 # unconfirmed open is settled and the reviewed unreadable-melee A burst
-# may resume. The bound covers the measured B-to-menu latency (max ~5 s).
+# may resume. Current pendings use their wall-clock ``issued_at`` against the
+# measured B-to-menu latency (max ~5 s); this frame count is only the legacy
+# fallback for a pending serialized before that clock existed.
 COMMAND_OPEN_UNREADABLE_WAITS = 8
 
 
@@ -1159,9 +1161,13 @@ def _unreadable_battle_frame(screen, mem, cur, *, transition_screen='battle_unre
                 return [pad('b')]
         waits = int(pending.get('unreadable_waits') or 0) + 1
         pending['unreadable_waits'] = waits
-        if waits <= COMMAND_OPEN_UNREADABLE_WAITS:
-            return []
-        if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
+        if elapsed is not None:
+            # The frame count is only a legacy no-clock fallback. At the
+            # production cadence eight frames can be twice the measured draw
+            # deadline and consume the whole lethal window (#6974).
+            if elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
+                return []
+        elif waits <= COMMAND_OPEN_UNREADABLE_WAITS:
             return []
         retry = _command_open_retry(mem, cur, pending, screen.kind,
                                     evidence='unreadable_panel_wait_exceeded')
@@ -1669,17 +1675,10 @@ def battle_step(screen: Screen, mem):
         # 読みで白兵追撃が復活し、開いた奪取フローを未確認扱いで閉じる。
         cur.pop('card_melee_followup', None)
         melee_followup = False
-    # An eligible carried egg-drop card opens before an easy melee finish:
-    # the owner's rule is unconditional once the enemy egg and max-HP
-    # remainder are known. A prior selection is not a new opening. At enemy
-    # HP1 outside a boss battle the 2026-11-25 conservation rule always wins:
-    # no card, okunote or egg is spent, even when soldiers still stand.
-    hold = _hp1_resource_hold(cur)
-    single_digit_finish = _single_digit_eggless_melee_finish(mem, cur) is not None
-    if _one_hit_lethal(cur) and (hold or not _egg_plan(mem, cur).get('dropper')):
-        return _one_hit_finish_step(mem, cur)
-    if hold:
-        return _hp1_hold_step(mem, cur)
+    # An open B already in flight belongs to the command-open owner before
+    # melee/resource policy. HP1 conservation and one-hit finish still close
+    # the fully opened menu unused; letting those melee branches run first
+    # only starves the pending clock without recording why (#6974).
     opening_wait = _command_open_wait(mem, cur, screen.kind)
     if opening_wait is not None:
         if opening_wait == COMMAND_OPEN_RETRY:
@@ -1695,6 +1694,17 @@ def battle_step(screen: Screen, mem):
                     reason='メニュー未確認のまま致死ペースの被弾が続くため、このフレームはBを再送せず白兵A連打で耐える')
             return _power_mash(mem, cur)
         return opening_wait
+    # An eligible carried egg-drop card opens before an easy melee finish:
+    # the owner's rule is unconditional once the enemy egg and max-HP
+    # remainder are known. A prior selection is not a new opening. At enemy
+    # HP1 outside a boss battle the 2026-11-25 conservation rule always wins:
+    # no card, okunote or egg is spent, even when soldiers still stand.
+    hold = _hp1_resource_hold(cur)
+    single_digit_finish = _single_digit_eggless_melee_finish(mem, cur) is not None
+    if _one_hit_lethal(cur) and (hold or not _egg_plan(mem, cur).get('dropper')):
+        return _one_hit_finish_step(mem, cur)
+    if hold:
+        return _hp1_hold_step(mem, cur)
     if _egg_rescue_pending(cur):
         return [{'type': 'wait', 'ms': 50}]
     dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due or denial_due)
