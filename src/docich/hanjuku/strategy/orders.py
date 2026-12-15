@@ -4066,6 +4066,19 @@ def _sortie_resume_reconcile(mem):
             row.pop('owed', None)
 
 
+def note_failed_local_step(mem, step):
+    """Record the content-name failure used by the replan suppression window.
+
+    ``_finish_order`` normally writes this marker, but bounded flow failures can
+    retire an order directly. Without the same marker the rebuilt plan re-arms
+    that order on the very next observation instead of letting later pending
+    orders run (docich#7021).
+    """
+    if not isinstance(step, str) or not step:
+        return
+    mem.setdefault('failed_local_step', {})[step.rsplit(':', 1)[-1]] = int(mem.get('tick') or 0)
+
+
 ROSTER_PROBE_MONTH_FAIL_LIMIT = 2   # roster_probe の同一城・当月失敗上限（再発行ループ抑止）
 
 
@@ -4173,7 +4186,7 @@ def _finish_order(mem, state, **fields):
             # new execution id, so it would be re-issued at once (g1133
             # 2026-11-05: the boss order failed 96 times in ten minutes because
             # no castle menu opened at either source).
-            mem.setdefault('failed_local_step', {})[step.rsplit(':', 1)[-1]] = int(mem.get('tick') or 0)
+            note_failed_local_step(mem, step)
             # A failed roster_probe counts toward its source castle's
             # same-month re-issue block. This runs before the interim
             # order is popped below (RETIRED_ORDER_STATES), while the
