@@ -1495,13 +1495,18 @@ def status_panel_close_step(screen, mem, phase, actions, *, bounded_wait=False):
     animates (every frame is a new digest, so the frozen-screen fallback never
     fires). B is the panel's own exit key; bounded so a real menu is untouched.
     """
-    if actions or bounded_wait or phase != 'field_menu' or screen.kind != 'text':
+    expired_menu_open = (bool(mem.get('expect_menu'))
+                         and int(mem.get('expect_menu_reads') or 0) >= map_flow.MENU_OPEN_GRACE_READS)
+    if actions or phase != 'field_menu' or screen.kind != 'text':
         mem.pop('status_panel_holds', None)
         return None
     if menu_open_grace_active(mem):
         # The castle menu can pass through a status-like text frame while it
         # opens. B at this point cancels the very menu the sortie is waiting
         # for; once the bounded grace expires the ordinary close resumes.
+        mem.pop('status_panel_holds', None)
+        return None
+    if bounded_wait and not expired_menu_open:
         mem.pop('status_panel_holds', None)
         return None
     text = ''.join((screen.text or '').split())
@@ -2406,12 +2411,19 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('expect_menu',None)
         mem.pop('expect_menu_reads',None)
         mem.pop('expect_menu_count_tick',None)
+        mem.pop('expect_menu_retried',None)
         mem.pop('menu_miss',None)   # a real menu proves the cell was correct
     elif mem.get('expect_menu'):
         # The open sequence crosses text/unknown/fade frames before either the
         # menu or the field returns. Count the whole transaction, not only map
         # frames, so the protection below stays bounded even if neither appears.
-        map_flow._count_menu_open_read(mem)
+        before = int(mem.get('expect_menu_reads') or 0)
+        reads = map_flow._count_menu_open_read(mem)
+        if before < map_flow.MENU_OPEN_GRACE_READS <= reads and kind in {'text', 'unknown'}:
+            decision_log._record(mem, 'castle_menu_open_expired', screen=kind, phase=phase,
+                    observed_metric={'reads': reads, 'limit': map_flow.MENU_OPEN_GRACE_READS,
+                                     'hand': list(screen.hand or ()), 'text': (screen.text or '')[:48]},
+                    reason='城メニュー表示待ちの上限に達したため、残っている文字盤の証拠を記録して通常の回復へ戻る')
     flow=(mem.get('battle') or {}).get('card_flow')
     # The persisted five-item scroll belongs to one battle menu only.  A stale
     # policy.battle can outlive its battle (g1190 ch12 2026-11-24), so expiry

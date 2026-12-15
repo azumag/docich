@@ -1193,6 +1193,43 @@ def test_bijin_request_speech_page_keeps_the_ordinary_progress():
     assert isinstance(mem.get('bijin_guard'), dict)
 
 
+def test_castle_menu_accepts_fixed_rows_when_one_kana_tile_is_unread():
+    c = Canvas()
+    c.text(64, 31, 'しゅつげ')       # live OCR can drop only the final き
+    c.text(64, 47, 'ステータス')
+    c.hand(42, 25)
+    s = parse(c.frame())
+    assert s.kind == 'castle_menu'
+    order = {'step': 'J1', 'source': 'アルマムーン', 'target': 'ナキューメラ',
+             'cards': [], 'note': 'test', 'after': None}
+    mem = {'chapter': 1, 'active': 'J1', 'orders': {'J1': 'pending'},
+           'chart_plan': {'orders': [order]}, 'captured': ['アルマムーン', 'ナキューメラ', 'キカンドン'],
+           'castle_verified': 'J1'}
+    assert policy.deploy_step(s, mem) == [policy.pad('a')]
+
+
+def test_castle_menu_fixed_rows_can_open_status_when_the_name_is_unverified():
+    c = Canvas()
+    c.text(64, 31, 'しゅつげ')
+    c.text(64, 47, 'ステータス')
+    c.hand(42, 25)
+    s = parse(c.frame())
+    assert s.kind == 'castle_menu'
+    order = {'step': 'J1', 'source': 'アルマムーン', 'target': 'ナキューメラ',
+             'cards': [], 'note': 'test', 'after': None}
+    mem = {'chapter': 1, 'active': 'J1', 'orders': {'J1': 'pending'},
+           'chart_plan': {'orders': [order]}, 'captured': ['アルマムーン', 'ナキューメラ', 'キカンドン']}
+    assert policy.deploy_step(s, mem) == [policy.pad('down')]
+
+
+def test_fort_menu_rows_are_not_promoted_to_a_castle_menu():
+    c = Canvas()
+    c.text(64, 31, 'しゅつげ')
+    c.text(64, 47, 'こうかん')
+    c.hand(42, 25)
+    assert parse(c.frame()).kind == 'text'
+
+
 def test_missing_chart_general_is_replaced_by_a_non_hero_present_at_the_source():
     c = Canvas()
     c.text(64, 31, 'しゅつげき')
@@ -1887,6 +1924,56 @@ def test_castle_menu_open_wait_covers_the_select_camera_pan():
     kinds = [r['decision'] for r in mem['_records']]
     assert 'localize' in kinds and 'nav_reset' in kinds
     assert 'expect_menu' not in mem and 'expect_menu_reads' not in mem
+
+
+def test_verified_castle_menu_miss_retries_a_once_before_relocalizing():
+    """A named しろ-list jump may lose its first A; retry it only on the settled map."""
+    from docich.hanjuku_pixels import Frame
+    from docich.hanjuku_screen import Screen
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    order = {'step': 'J1', 'source': 'アルマムーン', 'target': 'ナキューメラ',
+             'cards': [], 'note': 'test', 'after': None}
+    mem = {'chapter': 1, 'variant': 'chart', 'active': 'J1', 'tick': 20,
+           'orders': {'J1': 'pending'}, 'chart_plan': {'orders': [order]}, 'picked': [],
+           'cursor': list(policy.chart.castles(1)['アルマムーン']),
+           'expect_menu': True, 'expect_menu_reads': policy.MENU_OPEN_GRACE_READS - 1,
+           'castle_verified': 'J1', '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+
+    assert policy.map_step(screen, mem, frame) == [policy.pad('a')]
+    assert mem['expect_menu'] is True and mem['expect_menu_retried'] is True
+    kinds = [r['decision'] for r in mem['_records']]
+    assert kinds[-1] == 'castle_menu_open_retry'
+    assert 'localize' not in kinds and 'nav_reset' not in kinds
+
+    mem['expect_menu_reads'] = policy.MENU_OPEN_GRACE_READS - 1
+    mem.pop('expect_menu_count_tick', None)
+    mem['tick'] += 1
+    actions = policy.map_step(screen, mem, frame)
+    assert actions != [policy.pad('a')]
+    kinds = [r['decision'] for r in mem['_records']]
+    assert kinds.count('castle_menu_open_retry') == 1
+    assert 'localize' in kinds and 'nav_reset' in kinds
+    assert 'expect_menu' not in mem and 'expect_menu_retried' not in mem
+
+
+def test_unverified_castle_menu_miss_does_not_retry_the_blind_a():
+    from docich.hanjuku_pixels import Frame
+    from docich.hanjuku_screen import Screen
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    order = {'step': 'J1', 'source': 'アルマムーン', 'target': 'ナキューメラ',
+             'cards': [], 'note': 'test', 'after': None}
+    mem = {'chapter': 1, 'variant': 'chart', 'active': 'J1', 'tick': 20,
+           'orders': {'J1': 'pending'}, 'chart_plan': {'orders': [order]}, 'picked': [],
+           'cursor': list(policy.chart.castles(1)['アルマムーン']),
+           'expect_menu': True, 'expect_menu_reads': policy.MENU_OPEN_GRACE_READS - 1,
+           '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+
+    assert policy.map_step(screen, mem, frame) != [policy.pad('a')]
+    kinds = [r['decision'] for r in mem['_records']]
+    assert 'castle_menu_open_retry' not in kinds
+    assert 'localize' in kinds and 'nav_reset' in kinds
 
 
 def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam(monkeypatch):
