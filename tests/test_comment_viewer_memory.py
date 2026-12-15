@@ -27,6 +27,10 @@ class CommentViewerMemoryTests(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_emote_prefix_is_not_treated_as_part_of_viewer_name(self):
+        self.assertEqual(memory.normalize_name("[EMOTE] StampViewer"), "stampviewer")
+        self.assertEqual(memory.normalize_name("[BITS] [EMOTE] BitStampViewer"), "bitstampviewer")
+
     def write(self, name: str, text: str) -> Path:
         path = self.root / name
         path.write_text(text, encoding="utf-8")

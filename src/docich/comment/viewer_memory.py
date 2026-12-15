@@ -27,7 +27,7 @@ from typing import Any, Iterator
 VERSION = 1
 VALID_SOURCES = {"twitch", "youtube", "kick"}
 VALID_MODES = {"main", "soren91"}
-EVENT_PREFIX_RE = re.compile(r"^(?:\[(?:BITS|SUB|視聴記録)\]\s*)+", re.IGNORECASE)
+EVENT_PREFIX_RE = re.compile(r"^(?:\[(?:BITS|EMOTE|SUB|視聴記録)\]\s*)+", re.IGNORECASE)
 CARD_ACQUIRED_RE = re.compile(
     r"(?P<viewer>[^:\n]{1,80}?)\s*が\s*(?P<card>(?:【[^】]{1,80}】|\[[^\]]{1,80}\]).{1,240}?)\s*を獲得しました(?P<detail>.*)$"
 )
