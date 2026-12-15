@@ -3937,6 +3937,12 @@ def _confirm_boss_probe(mem, step, boss_cell, general):
     Read after ``_bind_sortie``: it may have promoted a retired attempt, whose
     candidate is the one this general actually marched on.
     """
+    if not chart.BOSS_CELL_PROBES.get(mem.get('chapter') or 0):
+        # A measured boss cell has no candidates to fix. A march launched by
+        # older code still carries its ``aimed_probe`` (chapter 12's waves at
+        # [482, 253] crossed the temple); recording that pin again would
+        # only mislead the logs.
+        return
     if chart.confirmed_boss_probe(mem) is not None:
         return
     sortie = _sorties(mem).get(step)
