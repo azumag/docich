@@ -650,15 +650,23 @@ class Battle:
         return any(ch == UNKNOWN for _, ch in self.ally_field)
 
 
+# A fade can leave the base kana while the voicing mark is too dim to read.
+# The mark cannot appear from nothing, so only expected voiced -> observed
+# unvoiced is compatible; the reverse remains a different readable glyph.
+VOICED_TO_UNVOICED = dict(zip(
+    'がぎぐげござじずぜぞだぢづでどばびぶべぼぱぴぷぺぽガギグゲゴザジズゼゾダヂヅデドバビブベボパピプペポヴ',
+    'かきくけこさしすせそたちつてとはひふへほはひふへほカキクケコサシスセソタチツテトハヒフヘホハヒフヘホウ'))
+
+
 def panel_name_reads_as(field, name, side: str) -> bool:
-    """An occluded name field is still ``name``, matched glyph by glyph.
+    """An occluded or faded name field is still ``name``, matched glyph by glyph.
 
     Every readable glyph sits on that name's own cell, every glyph of the
-    name is readable there or hidden (UNKNOWN), never blank, no readable glyph
-    stands where the name has none, and at least two glyphs agree. Callers
-    pass only names the panel already showed whole (the open record or a
-    pending two-panel reading); a field cannot name a general it never
-    showed whole.
+    name is readable there, hidden (UNKNOWN), or the unvoiced base left by a
+    faded voicing mark; it is never blank, no readable glyph stands where the
+    name has none, at least two glyphs agree, and at least two agree exactly.
+    Callers pass only names the panel already showed whole or the battle
+    context supplies; a field cannot name a general it never showed whole.
     """
     if not field or not isinstance(name, str) or side not in PANEL_NAME_FIELDS:
         return False
@@ -669,19 +677,26 @@ def panel_name_reads_as(field, name, side: str) -> bool:
         return False
     cells = dict(field)
     agreed = 0
+    exact = 0
     for x, ch in expected.items():
         got = cells.get(x)
-        if got is None or (got != UNKNOWN and got != ch):
+        if got is None:
             return False
         if got == ch:
             agreed += 1
+            exact += 1
+        elif got == UNKNOWN or VOICED_TO_UNVOICED.get(ch) == got:
+            if got != UNKNOWN:
+                agreed += 1
+        else:
+            return False
     # A readable glyph outside the name cannot fit. An UNKNOWN in one of the
     # name's own blank cells cannot prove that blank either; UNKNOWN padding
     # after the name may still be only a sprite over empty tiles.
     if any(x not in expected and (got != UNKNOWN or x in blanks)
            for x, got in cells.items()):
         return False
-    return agreed >= 2
+    return agreed >= 2 and exact >= 2
 
 
 # ぶつかり合いの連打ゲージ (青ゲージ)。gcgx battle.html: ぶつかった際にバーが
