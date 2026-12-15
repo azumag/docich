@@ -241,6 +241,7 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             storage_breakdown = data["diagnostics"].get("storage_breakdown")
             if isinstance(storage_breakdown, dict):
                 storage_breakdown.pop("sys_tmp", None)
+                storage_breakdown.pop("sys_tmp_top_level", None)
             # `allocated_bytes` is derived from `st_blocks * 512`
             # (collect_diagnostics._storage_allocated_bytes): the filesystem
             # can legitimately allocate or release one 512B block between two
