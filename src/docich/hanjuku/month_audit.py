@@ -4005,6 +4005,26 @@ def _positive_card_stock(mem):
     return positive
 
 
+def _fallback_carry_stock(stock, general):
+    """Positive stock this actor could legally use as an egg-safe fallback.
+
+    A card count is not a missed carry merely because it exists in the field:
+    fallback eligibility requires an egg-safe card and honors static actor
+    restrictions (for example an egg-holding general may not carry
+    バグストーム).  Planned-card absences are judged against the same fallback
+    set instead of the raw inventory.
+    """
+    from .. import hanjuku_reference as reference
+    usable = {}
+    for name, count in (stock or {}).items():
+        row = reference.CARDS.get(name)
+        if (not isinstance(row, dict) or row.get('egg_drop') != 0
+                or not reference.card_carry_allowed(name, general)):
+            continue
+        usable[name] = count
+    return usable
+
+
 def _sortie_plan_order(mem, step):
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
     chart = plan.get('chart_plan') if isinstance(plan.get('chart_plan'), dict) else {}
@@ -4124,8 +4144,12 @@ def _sortie_cards_event(record, mem, records=None):
     # kit planner only carries a card whose 卵落 is exactly 0. A stock holding
     # nothing eligible therefore cannot be a missed carry; flagging it was a
     # false 'sortie_without_cards' (g1190 ch2: イッテツーン/フットバース
-    # only, both 卵落 > 0, empty plan). A plan that names cards keeps them.
+    # only, both 卵落 > 0, empty plan). A plan that names cards keeps those
+    # cards while they are actually in stock; when they are absent, only a
+    # fallback card the actor could legally carry counts as a missed carry.
     normal_kit_audit = False
+    planned = _card_names(order.get('cards'))
+    general = record.get('general') or order.get('general')
     if not boss_order and not _card_names(order.get('cards')):
         # 通常キット注文 (kit_policy) は監査も純粋 selector で判定する:
         # selector が空を返す在庫 (ボス予約のみ・卵持ち将軍のバグストームのみ等) では
@@ -4152,9 +4176,10 @@ def _sortie_cards_event(record, mem, records=None):
                 return None
             stock = {name: count for name, count in stock.items() if name in chosen}
             normal_kit_audit = True
-    if not _card_names(order.get('cards')) and not normal_kit_audit:
-        stock = {name: count for name, count in stock.items()
-                 if (reference.CARDS.get(name) or {}).get('egg_drop') == 0}
+    if not planned and not normal_kit_audit:
+        stock = _fallback_carry_stock(stock, general)
+    elif planned and not any(card in stock for card in planned):
+        stock = _fallback_carry_stock(stock, general)
     if not stock:
         return None
     carried = _sortie_carried_cards(mem, step, record, records)
@@ -4164,8 +4189,14 @@ def _sortie_cards_event(record, mem, records=None):
     # dropped by design (bounded readings -> card_dropped) and the sortie
     # leaves without it. That is not a missed opportunity, so an empty kit
     # fully explained by those drops is not filed.
-    planned = _card_names(order.get('cards'))
-    dropped = _dropped_cards_for_step(records, step) if planned else []
+    dropped = []
+    if planned:
+        # card_drop is chapter-lifetime policy state; the decision rows passed
+        # to the month-end audit are only a short trailing window.  A drop at
+        # departure minutes earlier is the same measured absence and must not
+        # become a false missed-carry incident merely because its row aged out.
+        dropped = sorted(set((mem.get('card_drop') or {}).get(step) or ())
+                         | set(_dropped_cards_for_step(records, step)))
     if planned and dropped:
         remaining = list(planned)
         for name in dropped:
