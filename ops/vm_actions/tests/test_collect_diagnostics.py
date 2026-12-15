@@ -6952,7 +6952,41 @@ def test_headroom_compaction_bounds_sys_tmp_fixed_shapes():
     assert 'other_shapes' in top['fixed_shapes']
     assert top['fixed_shapes']['other_shapes']['omitted_shapes'] == (
         len(module.SYS_TMP_FIXED_SHAPES) - module.SYS_TMP_SHAPE_KEEP)
+    breakdown = top['fixed_shapes']['other_shapes']['shape_breakdown']
+    expected_names = order[module.SYS_TMP_SHAPE_KEEP:
+                           module.SYS_TMP_SHAPE_KEEP + module.SYS_TMP_OTHER_SHAPE_BREAKDOWN_KEEP]
+    assert [row['shape'] for row in breakdown] == expected_names
+    assert all(row['count'] > 0 and row['allocated_bytes'] > 0 for row in breakdown)
+    assert top['fixed_shapes']['other_shapes']['breakdown_omitted_shapes'] == (
+        len(module.SYS_TMP_FIXED_SHAPES) - module.SYS_TMP_SHAPE_KEEP
+        - module.SYS_TMP_OTHER_SHAPE_BREAKDOWN_KEEP)
     assert 'scan_complete' in top
+
+
+def test_headroom_compaction_other_shape_breakdown_skips_empty_shapes():
+    module = load_collector()
+    section = _headroom_storage_section()
+    shapes = {
+        name: {'count': 0, 'allocated_bytes': 0}
+        for name in module.SYS_TMP_FIXED_SHAPES
+    }
+    order = list(shapes)
+    for index, name in enumerate(order):
+        if index < module.SYS_TMP_SHAPE_KEEP:
+            shapes[name] = {'count': 1, 'allocated_bytes': 1000}
+    nonempty_rest = order[module.SYS_TMP_SHAPE_KEEP + 1:
+                          module.SYS_TMP_SHAPE_KEEP + 3]
+    for index, name in enumerate(nonempty_rest):
+        shapes[name] = {'count': 7 + index, 'allocated_bytes': 700 + index}
+    section['sys_tmp_top_level']['fixed_shapes'] = shapes
+    section['sys_tmp_top_level']['fixed_shape_order'] = order
+
+    compacted = module._compact_storage_headroom(copy.deepcopy(section))
+    other = compacted['sys_tmp_top_level']['fixed_shapes']['other_shapes']
+
+    assert [row['shape'] for row in other['shape_breakdown']] == nonempty_rest
+    assert other['shape_breakdown'][0]['count'] == 7
+    assert other['breakdown_omitted_shapes'] == 0
 
 
 def test_headroom_compaction_leaves_small_payloads_untouched():

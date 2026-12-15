@@ -19831,6 +19831,7 @@ HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3
 SYS_TMP_EXTENSION_KEEP = 4
 SYS_TMP_SHAPE_KEEP = 5
+SYS_TMP_OTHER_SHAPE_BREAKDOWN_KEEP = 5
 _STORAGE_ZERO_DEFAULT_KEYS = frozenset({
     "allocated_bytes", "count", "hardlink_duplicates", "present_count",
     "symlink_entries",
@@ -19914,11 +19915,27 @@ def _compact_storage_headroom(section):
             rest = [shapes.get(name) for name in rest_names]
             rest = [bucket for bucket in rest if isinstance(bucket, dict)]
             kept = {name: shapes[name] for name in keep_names}
+            rest_rows = []
+            nonempty_rest = 0
+            for name in rest_names:
+                bucket = shapes.get(name)
+                if not isinstance(bucket, dict):
+                    continue
+                count = int(bucket.get("count") or 0)
+                allocated = int(bucket.get("allocated_bytes") or 0)
+                if not count and not allocated:
+                    continue
+                nonempty_rest += 1
+                if len(rest_rows) < SYS_TMP_OTHER_SHAPE_BREAKDOWN_KEEP:
+                    rest_rows.append({"shape": name, "count": count,
+                                      "allocated_bytes": allocated})
             kept["other_shapes"] = {
                 "count": sum(int(bucket.get("count") or 0) for bucket in rest),
                 "allocated_bytes": sum(int(bucket.get("allocated_bytes") or 0)
                                        for bucket in rest),
                 "omitted_shapes": len(rest_names),
+                "shape_breakdown": rest_rows,
+                "breakdown_omitted_shapes": max(0, nonempty_rest - len(rest_rows)),
             }
             top_level["fixed_shapes"] = kept
             top_level["fixed_shape_order"] = keep_names

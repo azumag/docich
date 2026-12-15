@@ -1749,6 +1749,9 @@ fixed shape は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`re
 帰属させてから descendants を数えます。`scan_complete=false` のときの count/bytes は
 証明できた範囲の lower bound であり、回収量や完全な残量として読んではいけません。
 headroom compaction では大きい順に最大 5 件 + `other_shapes` 集計へ畳まれます。
+`other_shapes.shape_breakdown` には畳まれた側の nonempty fixed shape が最大 5 件、
+closed vocabulary の shape 名と count/allocated bytes だけで残り、`breakdown_omitted_shapes`
+はその先に残った nonempty shape 数です。実際の path・ファイル名はここにも出しません。
 `summarize_storage.py` は alert context が膨らまないよう、大きい順に最大 5 件だけを
 `sys_tmp_shape<N>` / `_bytes` / `_count` として投影します。
 
