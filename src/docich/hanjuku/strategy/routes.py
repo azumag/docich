@@ -16,7 +16,48 @@ from ..os_layer.world import SORTIE_BUSY_TICKS, _owned
 # often and blocking progress.  Back off to ~5 minutes between probes of the
 # same castle (200 observations at 1.5 s).
 PROBE_INTERVAL = 200
+ROSTER_FRESH_TICKS = 200         # a same-month complete list needs no second probe inside this window
 ROAD_ARRIVAL_PROBE_DELAY = 200   # ch9 road hop arrives well before SORTIE_BUSY_TICKS (800)
+
+
+def note_roster_fresh(mem, castle, roster):
+    """Mark a complete live general-list read as fresh evidence for ``castle``."""
+    if not isinstance(castle, str) or not castle or not isinstance(roster, list):
+        return
+    _world(mem).setdefault('garrison_fresh', {})[castle] = {
+        'month': mem.get('month'), 'tick': int(mem.get('tick') or 0),
+        'roster': list(roster)}
+
+
+def invalidate_roster_freshness(mem, *castles):
+    """Drop measured-roster freshness after a state-changing sortie/recruit event."""
+    fresh = _world(mem).get('garrison_fresh')
+    if not isinstance(fresh, dict):
+        return
+    for castle in castles:
+        if isinstance(castle, str) and castle:
+            fresh.pop(castle, None)
+
+
+def roster_fresh(mem, castle, *, within=ROSTER_FRESH_TICKS):
+    """Whether ``castle``'s complete roster is recent, same-month and untouched.
+
+    Movement/bookkeeping writes mutate ``world.garrison`` away from the
+    measured snapshot; recruitment and capture paths pop that roster.  Either
+    makes the freshness row mismatch.  An outstanding roster-read request also
+    wins over freshness because it records a later arrival/capture event.
+    """
+    row = (_world(mem).get('garrison_fresh') or {}).get(castle)
+    if not isinstance(row, dict) or row.get('month') != mem.get('month'):
+        return False
+    tick, now = row.get('tick'), mem.get('tick')
+    if type(tick) is not int or type(now) is not int or not 0 <= now - tick < within:
+        return False
+    current = (_world(mem).get('garrison') or {}).get(castle)
+    if not isinstance(current, list) or current != row.get('roster'):
+        return False
+    due = roster_read_due(mem)
+    return castle not in due
 
 
 ROAD_CHAPTERS = frozenset({3, 9})     # marches follow a road table, not a straight line

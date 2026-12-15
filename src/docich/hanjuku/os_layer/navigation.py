@@ -836,6 +836,13 @@ def _y_jump_step(mem, frame):
     if flags and not jump.get('owners'):
         jump['owners'] = True
         _apply_world_flags(mem, flags)          # the same view also shows every owner
+        expected = {name for name in chart.castles(chapter)
+                    if not chart.is_boss_castle(name)}
+        if expected and expected <= flags.keys() and not mem.get('world_map_pending'):
+            # A movement jump reads the same ownership flags as the periodic
+            # whole-map survey.  Reuse that complete observation instead of
+            # closing Y and immediately opening another survey-only view.
+            mem['world_map_tick'] = int(mem.get('tick') or 0)
     if cursor is None:
         jump.pop('last_cursor', None)
         jump['still'] = 0

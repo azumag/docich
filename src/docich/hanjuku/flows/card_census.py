@@ -219,6 +219,15 @@ def start_step(screen, mem, frame=None):
         # The month that re-armed the reservation only clears the lock; the
         # read starts from the next month so this map is never taken over.
         return None
+    if due.get('reason') == 'unknown_priority_stock' and booking.ledger_satisfied(mem):
+        # A sortie/merchant panel can fill the previously unknown kinds before
+        # the first free map.  The exact ledger is then enough; opening the
+        # field list again would be a duplicate census, not new evidence.
+        booking.clear(mem)
+        _record(mem, 'card_census_skipped', observed_metric={
+            'reason': due.get('reason'), 'month': mem.get('month')},
+            reason='未観測だった切り札種が個別の実測と台帳更新で揃ったため、全所持の重複読みを省略する')
+        return None
     if _busy(mem):
         return None
     _flow(mem)['card_census'] = {

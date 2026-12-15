@@ -2740,8 +2740,10 @@ def _finish_month_sub(screen, mem, shop) -> bool:
         # 18-name アルマムーン read fell back to a 3-name page and every home
         # send was held while the recruits joined ヘリオポリス).
         placements.add(_hero_station(mem, _owned(mem)))
+        from ..strategy import routes
         for c in placements:
             garrison.pop(c, None)
+            routes.invalidate_roster_freshness(mem, c)
         if paid:
             mem['recruit_verification'] = {
                 'month': sub.get('key'), 'candidates': sorted(set(sub.get('candidate_names', []))
@@ -2814,6 +2816,9 @@ def _finish_month_sub(screen, mem, shop) -> bool:
                 if castle not in tried:
                     tried.append(castle)
             if verified:
+                built = _world(mem).setdefault('chikujou_verified', [])
+                if chosen not in built:
+                    built.append(chosen)
                 upgrades = shop.setdefault('chikujou_upgrades', [])
                 if not any(item.get('castle') == chosen for item in upgrades):
                     upgrades.append({'castle': chosen, 'cost': cost,
