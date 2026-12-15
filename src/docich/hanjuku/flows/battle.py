@@ -1205,6 +1205,15 @@ _PENDING_PANEL_READINGS = ('successor_seen', 'attack_successor_seen', 'entry_suc
                            'finished_replacement_seen')
 
 
+def _known_panel_combatant(name):
+    """A complete readable combatant spelling the game can legitimately show."""
+    return (isinstance(name, str) and bool(name)
+            and (general_max_hp(name) is not None
+                 or name in reference.EGG_MONSTER_STATS
+                 or name in reference.BOSS_GENERALS
+                 or name in chart.BOSSES.values()))
+
+
 def _occlusion_candidates(mem, side):
     """(record name, {candidate name: source}) a covered half of the panel may be."""
     index = 0 if side == 'enemy' else 1
@@ -1260,8 +1269,9 @@ def _note_occlusion_readthrough(mem, names, match):
             side=match['side'], fragment=match['fragment'], adopted_name=match['adopted_name'],
             match_source=source,
             observed_metric={'side': match['side'], 'fragment': match['fragment'],
-                             'adopted_name': match['adopted_name'], 'match_source': source},
-            reason='遮蔽された戦闘パネル名を開いている記録・待機中の読み・戦闘文脈と照合して採用')
+                             'adopted_name': match['adopted_name'], 'match_source': source,
+                             **({'evidence': match['evidence']} if match.get('evidence') else {})},
+            reason='遮蔽・濁点落ちした戦闘パネル名を開いている記録・待機中の読み・戦闘文脈と照合して採用')
 
 
 def _read_through_occlusion(mem, b):
@@ -1283,9 +1293,12 @@ def _read_through_occlusion(mem, b):
     readthrough = None
     for side, occluded, field in (('enemy', b.enemy_occluded, b.enemy_field),
                                   ('ally', b.ally_occluded, b.ally_field)):
-        if not occluded:
-            continue
+        parsed = getattr(b, side)
         record, pending = _occlusion_candidates(mem, side)
+        if not occluded and (not isinstance(parsed, str) or not parsed
+                             or parsed == record or parsed in pending
+                             or _known_panel_combatant(parsed)):
+            continue
         adopted, match_source = None, None
         if panel_name_reads_as(field, record, side):
             adopted, match_source = record, 'record'
@@ -1293,12 +1306,19 @@ def _read_through_occlusion(mem, b):
             fits = {name: source for name, source in pending.items()
                     if panel_name_reads_as(field, name, side)}
             if len(fits) != 1:
-                return b, True
+                # A hidden cell cannot open or rebind a fight. A complete but
+                # merely faded/misread panel may still be a legitimate new
+                # combatant, so without one context match it stays unchanged.
+                if occluded:
+                    return b, True
+                continue
             adopted, match_source = next(iter(fits.items()))
         names[side] = adopted
-        if readthrough is None:
-            readthrough = {'side': side, 'fragment': getattr(b, side),
+        if readthrough is None and adopted != parsed:
+            readthrough = {'side': side, 'fragment': parsed,
                            'adopted_name': adopted, 'match_source': match_source}
+            if not occluded:
+                readthrough['evidence'] = 'voiced_mark_fade'
     if (names['enemy'], names['ally']) == (b.enemy, b.ally):
         return b, False
     _note_occlusion_readthrough(mem, names, readthrough)

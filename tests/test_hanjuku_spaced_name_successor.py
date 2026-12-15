@@ -116,6 +116,30 @@ def test_a_spaced_name_requires_the_blank_cell_to_match():
     assert panel_name_reads_as((*field, (72, '\ufffd')), 'ラ ターシュ', 'enemy')
 
 
+def test_a_faded_voicing_mark_matches_but_a_gained_mark_does_not():
+    faded = tuple((24 + 8 * i, ch) for i, ch in enumerate('カルバンゾー'))
+    assert panel_name_reads_as(faded, 'ガルバンゾー', 'enemy')
+    gained = tuple((24 + 8 * i, ch) for i, ch in enumerate('ガイン'))
+    assert not panel_name_reads_as(gained, 'カイン', 'enemy')
+    assert not panel_name_reads_as(((24, 'ハ'), (32, 'ハ')), 'ババ', 'enemy')
+
+
+def test_the_attack_plan_general_can_resolve_a_faded_voicing_mark():
+    ally_field = tuple((152 + 8 * i, ch) for i, ch in enumerate('カルバンゾー'))
+    observed = Screen([], None, '', kind='battle',
+                      battle=Battle('カイン', 74, 'カルバンゾー', 27, ally_field=ally_field))
+    mem = {'chapter': 12, 'tick': 100,
+           'plan': {'attack': {'general': 'ガルバンゾー', 'side': 'attack', 'castle': CASTLE}}}
+    assert policy.battle_step(observed, mem) == []
+    assert mem['battle_seen'] == ['カイン', 'ガルバンゾー'] and 'battle' not in mem
+    [readthrough] = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
+    assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
+            readthrough['match_source']) == ('ally', 'カルバンゾー', 'ガルバンゾー', 'attack_plan')
+    assert readthrough['observed_metric']['evidence'] == 'voiced_mark_fade'
+    policy.battle_step(observed, mem)
+    assert (mem['battle']['enemy'], mem['battle']['ally']) == ('カイン', 'ガルバンゾー')
+
+
 def test_the_attack_plan_general_can_resolve_a_first_covered_ally_name():
     mem = {'chapter': 12, 'tick': 100,
            'plan': {'attack': {'general': 'レモン', 'side': 'attack', 'castle': CASTLE}}}
