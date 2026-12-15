@@ -102,6 +102,11 @@ legacy entry から値を捏造せず、一部だけの agent/tile/stored fields
 `!civ clear` / `!文明解除` で解除する。指定は active game に依存せず次回 preflight で解決され、中心リージョンの living agent へ一意一致した場合は注目個体の先頭へ置く。
 地域は中心リージョン ID・`中心`、または halo の region ID・方向 (`east/northEast/northWest/west/southWest/southEast`・東/北東/北西/西/南西/南東) を指定でき、一致地域の passive census 行を spotlight へ出す。
 複数一致・未一致は固定の未適用表示に留め、地域を観測 center へ切り替えたり、upstream へ追加fetch / mutation / command を送ったりしない。query は80字までの表示用データで、LLM narration input には渡さない。
+同日追記24: living agent の `hp` から、個別値や agent id を残さない bounded な `metrics.vitals` census を導出する。
+保持するのは観測個体数・HP総量・最小/最大・`1-19` / `20-69` / `70-99` / `100` の固定 bucket 件数だけで、raw な個別 HP は保存・表示・LLM narration input に出さない。
+`metricsHistory` にも同じ aggregate を point-in-time 値として保持し、bucket 合計と人口、HP総量と最小/最大の整合が取れない保存状態や同じ tick で変化する census は fail-closed とする。
+前回・今回で living agent id 集合が完全一致する場合だけ、HP総量と HP20未満件数の exact な増減を比較し、低下・HP20未満増加・上昇を `health_pressure` topic として選出する。
+これは同じ居住者集合の HP 観測値の変化であり、原因を戦闘・飢餓・病気へ断定しない。表示は `resourceCensus` frame の HP 行と bounded な HP総量/HP20未満の推移に限定する。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の本番チャット経路での受入観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -236,6 +241,16 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       ]
     },
     "migration": {"pioneerAgents": 2, "familyFollowers": 3, "agentsInvolved": 4},
+    "vitals": {
+      "hpObservedAgents": 100,
+      "hpTotal": 8120,
+      "hpMin": 4,
+      "hpMax": 100,
+      "hpUnder20Agents": 7,
+      "hp20To69Agents": 41,
+      "hp70To99Agents": 50,
+      "hp100Agents": 2
+    },
     "resources": {
       "agentFieldsPresent": true,
       "carried": {"wood": 4, "stone": 1, "food": 23},
@@ -272,7 +287,10 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "confirmedDeaths": 1, "unattributedDepartures": 0,
       "tileFood": 12, "tileFoodCapacity": 40,
       "storedFood": 30, "carriedFood": 23,
-      "noCarriedFoodAgents": 7, "energyZeroAgents": 0
+      "noCarriedFoodAgents": 7, "energyZeroAgents": 0,
+      "hpTotal": 8120, "hpMin": 4, "hpMax": 100,
+      "hpUnder20Agents": 7, "hp20To69Agents": 41,
+      "hp70To99Agents": 50, "hp100Agents": 2
     }
   ],
   "journal": [
@@ -345,6 +363,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
 - `metrics.factions` は現在観測時点の bounded な勢力 census で、古い順の履歴ではない。前回 record にも同じ schema の census があり、少なくとも一方を含め観測内に複数 faction が見える場合だけ、faction ごとの観測内人口差分を `factionDeltas` へ導出する。一方の減少と他方の増加を伴う再配分、観測内人口が0になる消失、0からの再入は勢力交代として topic 化しうる。既存 faction の一方的な増減だけ、または単一 faction だけの差分は全体人口 topic の重複なので作らない。保存済み census は一意な faction id、件数上限、living id 集合との人口一致を検証し、矛盾なら fail-closed とする。legacy record に census が無い場合は過去の勢力差分を捏造せず、現在観測の census 保存後から比較を始める。
 - `metrics.resources` は現在観測時点の bounded な center region の資源 census で、履歴ではない。wood/stone/food の carried/stored/tile/tileCapacity、携帯食0の living agent 数、energy0の living agent 数を集計だけで保持する。agent inventory+energy や faction resources が legacy/minimal snapshot に無い場合は presence flag で未観測と0を区別し、一部だけ欠ける場合や malformed な present field は fail-closed とする。tile amount は capacity を超えず、agent 件数は前回 living id 集合を超えない。`energyZeroAgents` は飢餓の確定診断ではなく exact な状態観測値である。
+- `metrics.vitals` は現在観測時点の bounded な living-agent HP census で、観測個体数・HP総量・最小/最大・固定 bucket（1-19 / 20-69 / 70-99 / 100）の件数だけを保持する。agent id と個別 HP は保存しない。bucket 合計は living id 集合の件数と一致し、生存個体がいる場合は 1 <= min <= max <= 100、HP総量は min/max の範囲と整合しなければならない。`metricsHistory` の HP fields はこの census の point-in-time 値で7キー一体、同じ tick の再観測で同じ census が変わる場合は fail-closed とする。HP は必須 snapshot field なので、同じ tick の pre-vitals legacy point にだけ exact な census を一度backfillし、欠損した新規 point を0で捏造しない。前回・今回で living id 集合が完全一致する場合だけ HP総量と HP20未満件数の exact な差分を `vitalsDeltas` へ導出する。これは健康状態の変化量であり、原因や戦闘の発生を証明しない。
 - `metrics.social` は現在観測時点の bounded な社会関係 census で、上流 optional `socialMemory` を公開している living agent だけを `socialObservedAgents` の分母とする。legacy resident が field を持たず一部だけ提供される混合状態は valid で、未提供を0とみなさない。保持するのは field を持つ個体数、1件以上の memory を持つ個体数、directed memory 件数、現在 region 内で双方が観測できた reciprocal pair 数、上流 per-agent cap8 に達した個体数の aggregate だけであり、agent id、edge、familiarity、interaction tick は保存・表示・LLM入力へ出さない。1人最大8件、familiarity は0..32、interaction tick は現在 tick 以下、同一 owner 内の target 重複・self target・malformed entry は fail-closed とする。`metricsHistory` の social fields はこの census の point-in-time 値で5キー一体、件数・分母・population との整合が取れない場合は fail-closed とし、同じ tick の再観測で同じ census が変わる場合も fail-closed とする。これは地域外・未提供者を含む全関係や敵対関係の全量ではない。
 - `metrics.halo` は現在観測時点の bounded な隣接 region census で、古い順の履歴ではない。一意な region id/direction、最大6件、非負 tick/count、件数整合を検証し、矛盾なら fail-closed とする。中心 region が同一 tick でも halo census が変化した場合は record を更新し、古い census を次回比較の正本にしない。
 - `haloAgentIds` は neighbor ごとの完全な living agent id 集合で、`metrics.halo` の region/population census と完全一致しなければならない。id 総数上限 `OBSERVER_MAX_HALO_TRACKED_AGENT_IDS = 5000`、region/direction は一意。跨リージョン snapshot は非原子的なので id が複数 region に重複することは許容するが、その id は移住推定から外す。center に新しく現れた id が前回ちょうど1つの neighbor にあり現在の全 neighbor に無い場合だけ流入示唆、center から消えた id が現在ちょうど1つの neighbor にあり前回の全 neighbor に無かった場合だけ流出示唆として数える。これは下限的な証拠であり、人口整合の births/deaths 件数を変更しない。

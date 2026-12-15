@@ -98,6 +98,19 @@ OBSERVER_SOCIAL_HISTORY_KEYS = (
     "socialReciprocalPairs",
     "socialMemoryFullAgents",
 )
+OBSERVER_AGENT_HP_MAX = 100
+OBSERVER_VITALS_BUCKET_KEYS = (
+    "hpUnder20Agents",
+    "hp20To69Agents",
+    "hp70To99Agents",
+    "hp100Agents",
+)
+OBSERVER_VITALS_HISTORY_KEYS = (
+    "hpTotal",
+    "hpMin",
+    "hpMax",
+    *OBSERVER_VITALS_BUCKET_KEYS,
+)
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 OBSERVER_FOCUS_LIVING_CAP = 3
 OBSERVER_FOCUS_TRACK_CAP = 4
@@ -165,6 +178,7 @@ DERIVED_TOPIC_KINDS = (
     "population_delta",
     "cross_region_migration",
     "halo_population_shift",
+    "health_pressure",
 )
 
 # This slice's importance policy for upstream event kinds (protocol.ts
@@ -199,6 +213,7 @@ DERIVED_TOPIC_WEIGHTS = {
     "cross_region_migration": 32,
     "halo_population_shift": 28,
     "resource_pressure": 38,
+    "health_pressure": 37,
 }
 DEATH_CAUSE_LABELS = {
     "natural_lifespan": "寿命",
@@ -258,6 +273,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_RESOURCE_HISTORY_KEYS)
         | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
+        | set(OBSERVER_VITALS_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
@@ -305,6 +321,19 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history social count is invalid")
+            entry[key] = count
+    for key in OBSERVER_VITALS_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_AGENT_HP_MAX
+                if key == "hpTotal"
+                else OBSERVER_AGENT_HP_MAX
+                if key in ("hpMin", "hpMax")
+                else OBSERVER_MAX_TRACKED_AGENT_IDS
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history vitals count is invalid")
             entry[key] = count
     flow_present = [key in value for key in OBSERVER_FLOW_HISTORY_KEYS]
     if any(flow_present):
@@ -357,6 +386,23 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history social memory counts are inconsistent")
         if bool(entries_count) != bool(with_memory):
             raise ObserverRuntimeError("metrics history social memory presence is inconsistent")
+    vitals_present = [key in value for key in OBSERVER_VITALS_HISTORY_KEYS]
+    if any(vitals_present):
+        if not all(vitals_present):
+            raise ObserverRuntimeError("metrics history vitals census is incomplete")
+        hp_total = entry["hpTotal"]
+        hp_min = entry["hpMin"]
+        hp_max = entry["hpMax"]
+        bucket_sum = sum(entry[key] for key in OBSERVER_VITALS_BUCKET_KEYS)
+        if bucket_sum != population:
+            raise ObserverRuntimeError("metrics history vitals buckets do not match its population")
+        if population == 0:
+            if hp_total or hp_min or hp_max:
+                raise ObserverRuntimeError("metrics history empty vitals census is inconsistent")
+        elif not 1 <= hp_min <= hp_max <= OBSERVER_AGENT_HP_MAX:
+            raise ObserverRuntimeError("metrics history vitals range is inconsistent")
+        elif not population * hp_min <= hp_total <= population * hp_max:
+            raise ObserverRuntimeError("metrics history vitals total is inconsistent")
     return entry
 
 
@@ -881,6 +927,13 @@ def validate_previous(previous: dict, region_id: str) -> None:
         resources = validate_resource_metrics(metrics["resources"])
         if resources["noCarriedFoodAgents"] > len(ids) or resources["energyZeroAgents"] > len(ids):
             raise ObserverRuntimeError("previous resource census exceeds its living id set")
+    vitals = None
+    if "vitals" in metrics:
+        if metrics["vitals"] is None:
+            raise ObserverRuntimeError("previous vitals metrics must be a bounded object")
+        vitals = validate_vitals_metrics(metrics["vitals"])
+        if vitals["hpObservedAgents"] != len(ids):
+            raise ObserverRuntimeError("previous vitals census must match its living id set")
     social = None
     if "social" in metrics:
         if metrics["social"] is None:
@@ -957,6 +1010,20 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("previous resource history requires observable agent fields")
             if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS) and not resources["factionResourcesPresent"]:
                 raise ObserverRuntimeError("previous resource history requires observable faction resources")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if vitals is None and any(key in latest for key in OBSERVER_VITALS_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous vitals history requires census metrics")
+        if vitals is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if not all(key in latest for key in OBSERVER_VITALS_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous vitals history must end at its census")
+            vitals_comparisons = tuple(
+                (key, vitals[key]) for key in OBSERVER_VITALS_HISTORY_KEYS
+            )
+            for key, expected in vitals_comparisons:
+                if latest[key] != expected:
+                    raise ObserverRuntimeError("previous vitals history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if social is None and any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS):
@@ -2432,6 +2499,117 @@ def resource_deltas(previous_metrics, current_metrics) -> dict:
     }
 
 
+def validate_vitals_metrics(value) -> dict:
+    """Bounded aggregate HP census for living agents; no per-agent HP is kept."""
+
+    required = {
+        "hpObservedAgents",
+        "hpTotal",
+        "hpMin",
+        "hpMax",
+        *OBSERVER_VITALS_BUCKET_KEYS,
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("vitals metrics fields are invalid")
+    result = {}
+    observed = _as_int(value.get("hpObservedAgents"))
+    if observed is None or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("vitals metrics observed count is invalid")
+    result["hpObservedAgents"] = observed
+    hp_total = _as_int(value.get("hpTotal"))
+    if hp_total is None or not 0 <= hp_total <= OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_AGENT_HP_MAX:
+        raise ObserverRuntimeError("vitals metrics HP total is invalid")
+    hp_min = _as_int(value.get("hpMin"))
+    hp_max = _as_int(value.get("hpMax"))
+    for key in ("hpMin", "hpMax"):
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_AGENT_HP_MAX:
+            raise ObserverRuntimeError("vitals metrics HP range is invalid")
+        result[key] = count
+    result["hpTotal"] = hp_total
+    for key in OBSERVER_VITALS_BUCKET_KEYS:
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("vitals metrics bucket count is invalid")
+        result[key] = count
+    if sum(result[key] for key in OBSERVER_VITALS_BUCKET_KEYS) != observed:
+        raise ObserverRuntimeError("vitals metrics buckets do not match its observed count")
+    if observed == 0:
+        if hp_total or hp_min or hp_max:
+            raise ObserverRuntimeError("vitals metrics empty census is inconsistent")
+    elif not 1 <= hp_min <= hp_max <= OBSERVER_AGENT_HP_MAX:
+        raise ObserverRuntimeError("vitals metrics HP range is inconsistent")
+    elif not observed * hp_min <= hp_total <= observed * hp_max:
+        raise ObserverRuntimeError("vitals metrics HP total is inconsistent")
+    return result
+
+
+def vitals_metrics(snapshot: dict) -> dict:
+    """Derive exact aggregate HP buckets without retaining per-agent values."""
+
+    agents = snapshot.get("agents")
+    if not isinstance(agents, list):
+        raise ObserverRuntimeError("snapshot agents must be a list")
+    values = []
+    for agent in agents:
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        if hp > OBSERVER_AGENT_HP_MAX:
+            raise ObserverRuntimeError("snapshot agent HP exceeds the bounded maximum")
+        values.append(hp)
+    buckets = {key: 0 for key in OBSERVER_VITALS_BUCKET_KEYS}
+    for hp in values:
+        if hp < 20:
+            buckets["hpUnder20Agents"] += 1
+        elif hp < 70:
+            buckets["hp20To69Agents"] += 1
+        elif hp < 100:
+            buckets["hp70To99Agents"] += 1
+        else:
+            buckets["hp100Agents"] += 1
+    return validate_vitals_metrics({
+        "hpObservedAgents": len(values),
+        "hpTotal": sum(values),
+        "hpMin": min(values) if values else 0,
+        "hpMax": max(values) if values else 0,
+        **buckets,
+    })
+
+
+def vitals_deltas(previous_metrics, current_metrics, *, same_living_agents: bool) -> dict:
+    """Exact aggregate HP movement when the living-id set is unchanged."""
+
+    empty = {
+        "classificationPresent": False,
+        "hpTotalBefore": 0,
+        "hpTotalAfter": 0,
+        "hpTotalDelta": 0,
+        "hpUnder20Before": 0,
+        "hpUnder20After": 0,
+        "hpUnder20Delta": 0,
+    }
+    if (not same_living_agents or not isinstance(previous_metrics, dict)
+            or not isinstance(current_metrics, dict)
+            or "vitals" not in previous_metrics or "vitals" not in current_metrics):
+        return empty
+    previous = validate_vitals_metrics(previous_metrics["vitals"])
+    current = validate_vitals_metrics(current_metrics["vitals"])
+    if previous["hpObservedAgents"] != current["hpObservedAgents"]:
+        return empty
+    return {
+        "classificationPresent": True,
+        "hpTotalBefore": previous["hpTotal"],
+        "hpTotalAfter": current["hpTotal"],
+        "hpTotalDelta": current["hpTotal"] - previous["hpTotal"],
+        "hpUnder20Before": previous["hpUnder20Agents"],
+        "hpUnder20After": current["hpUnder20Agents"],
+        "hpUnder20Delta": current["hpUnder20Agents"] - previous["hpUnder20Agents"],
+    }
+
+
 def validate_social_metrics(value) -> dict:
     """Bounded aggregate census of upstream optional per-agent social memory.
 
@@ -2727,6 +2905,7 @@ def normalize_observation(observation: dict) -> dict:
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
             "resources": resource_metrics(snapshot),
+            "vitals": vitals_metrics(snapshot),
             "social": social_metrics(snapshot),
             "halo": halo_metrics(snapshot, observation.get("halo")),
         },
@@ -3347,6 +3526,10 @@ def diff_observation(
         )
         halo_deltas = halo_population_deltas(previous["metrics"], current["metrics"])
         resource_delta = resource_deltas(previous["metrics"], current["metrics"])
+        vitals_delta = vitals_deltas(
+            previous["metrics"], current["metrics"],
+            same_living_agents=previous_living == current_living,
+        )
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=previous_tick,
@@ -3382,6 +3565,7 @@ def diff_observation(
             "energyZeroAfter": 0,
             "energyZeroDelta": 0,
         }
+        vitals_delta = vitals_deltas(None, None, same_living_agents=False)
         flow = demographic_flow(
             observation["snapshot"],
             previous_tick=None,
@@ -3407,6 +3591,7 @@ def diff_observation(
         "crossRegionFlow": cross_region,
         "haloPopulationDeltas": halo_deltas,
         "resourceDeltas": resource_delta,
+        "vitalsDeltas": vitals_delta,
         "eventActivity": activity,
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
@@ -3586,6 +3771,42 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                 "title": f"エネルギー0の個体が観測上いなくなった（{before}→0体）",
             })
 
+    vitals_delta = diff.get("vitalsDeltas")
+    if isinstance(vitals_delta, dict) and vitals_delta.get("classificationPresent") is True:
+        total_before = vitals_delta["hpTotalBefore"]
+        total_after = vitals_delta["hpTotalAfter"]
+        under_before = vitals_delta["hpUnder20Before"]
+        under_after = vitals_delta["hpUnder20After"]
+        total_delta = vitals_delta["hpTotalDelta"]
+        under_delta = vitals_delta["hpUnder20Delta"]
+        if total_delta < 0 or under_delta > 0:
+            title = (
+                "同じ居住者集合のHP総量が低下"
+                if total_delta < 0
+                else "同じ居住者集合でHP20未満の個体数が増加"
+            )
+            candidates.append({
+                "kind": "health_pressure",
+                "eventId": None,
+                "score": DERIVED_TOPIC_WEIGHTS["health_pressure"],
+                "tick": tick,
+                "title": (
+                    f"{title}"
+                    f"（HP総量{total_before}→{total_after}、HP20未満{under_before}→{under_after}体）"
+                ),
+            })
+        elif total_delta > 0:
+            candidates.append({
+                "kind": "health_pressure",
+                "eventId": None,
+                "score": DERIVED_TOPIC_WEIGHTS["health_pressure"] - 14,
+                "tick": tick,
+                "title": (
+                    "同じ居住者集合のHP総量が上昇"
+                    f"（{total_before}→{total_after}、HP20未満{under_before}→{under_after}体）"
+                ),
+            })
+
     for event in diff["unseenEvents"]:
         kind = event["kind"]
         # Confirmed resident deaths are already represented by the aggregate
@@ -3657,6 +3878,11 @@ def has_changes(diff: dict) -> bool:
             and resource_delta.get("classificationPresent") is True
             and resource_delta.get("energyZeroDelta")):
         return True
+    vitals_delta = diff.get("vitalsDeltas")
+    if (isinstance(vitals_delta, dict)
+            and vitals_delta.get("classificationPresent") is True
+            and (vitals_delta.get("hpTotalDelta") or vitals_delta.get("hpUnder20Delta"))):
+        return True
     activity = diff.get("eventActivity")
     if (isinstance(activity, dict)
             and activity.get("classificationPresent") is True
@@ -3685,6 +3911,12 @@ def next_focus(diff: dict, topics=()) -> tuple:
             focus.append("エネルギー0の個体数が続くか")
         elif resource_delta.get("energyZeroBefore", 0) > 0 and resource_delta.get("energyZeroAfter") == 0:
             focus.append("エネルギー0の個体が再び現れるか")
+    vitals_delta = diff.get("vitalsDeltas")
+    if isinstance(vitals_delta, dict) and vitals_delta.get("classificationPresent") is True:
+        if vitals_delta.get("hpTotalDelta", 0) < 0 or vitals_delta.get("hpUnder20Delta", 0) > 0:
+            focus.append("同じ居住者のHP低下が続くか")
+        elif vitals_delta.get("hpTotalDelta", 0) > 0:
+            focus.append("同じ居住者のHP上昇が続くか")
     activity = diff.get("eventActivity")
     if (isinstance(activity, dict) and activity.get("classificationPresent") is True
             and any(activity.get(key, 0) for key in OBSERVER_ACTIVITY_HISTORY_KEYS)):
@@ -3815,6 +4047,11 @@ def build_record(
             current_point["carriedFood"] = resources["carried"]["food"]
             current_point["noCarriedFoodAgents"] = resources["noCarriedFoodAgents"]
             current_point["energyZeroAgents"] = resources["energyZeroAgents"]
+    vitals = metrics.get("vitals")
+    if isinstance(vitals, dict):
+        vitals = validate_vitals_metrics(vitals)
+        for key in OBSERVER_VITALS_HISTORY_KEYS:
+            current_point[key] = vitals[key]
     social = metrics.get("social")
     if isinstance(social, dict):
         social = validate_social_metrics(social)
@@ -3831,6 +4068,21 @@ def build_record(
         for key in OBSERVER_RESOURCE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick resource history changed inconsistently")
+        latest_vitals_present = any(key in latest for key in OBSERVER_VITALS_HISTORY_KEYS)
+        current_vitals_present = any(key in current_point for key in OBSERVER_VITALS_HISTORY_KEYS)
+        if not latest_vitals_present and current_vitals_present:
+            # HP is a required snapshot field, so a same-tick point without it
+            # can only be a pre-vitals record.  Backfill the exact same-tick
+            # census once instead of stalling the corner until the next tick.
+            for key in OBSERVER_VITALS_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_vitals_present = True
+        if latest_vitals_present != current_vitals_present:
+            raise ObserverRuntimeError("same-tick vitals history presence changed inconsistently")
+        for key in OBSERVER_VITALS_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick vitals history changed inconsistently")
         latest_social_present = any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         current_social_present = any(key in current_point for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         if latest_social_present != current_social_present:
