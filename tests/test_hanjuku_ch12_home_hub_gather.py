@@ -279,3 +279,29 @@ def test_no_relay_outside_its_case(case):
         # ハブに主人公しか居なければ送れる将軍が居ない。
         mem = _empty(hub_state(['k1', 'k2', 'k3'], hub=[HERO]), 'ワフェルダ')
     assert relay_of(candidates(mem)) == []
+
+
+def test_a_measured_unlisted_boss_source_is_not_replanned():
+    # docich#7021: ボス発の読み取り専用probeは城一覧にボス行が無いため失敗し、
+    # PLAN_STALE_TICKS ごとに同じ出撃元へ戻っていた。一覧不在の実測がある章内は
+    # ボスを出撃元に使わず、通常城からの奪還・移送へ進む。
+    captured = ['ワフェルダ', 'ブラックランド', 'アファニア', 'ヘリオポリス',
+                'ユーフォニア', 'アトランテ', 'ディランダ', 'ラグナグ', 'ボス']
+    lost = ['ファンゴル', 'バラタリア']
+    baseline = state({HOME: ['k1', 'k2']}, captured=captured, lost=lost)
+    assert any(o.get('source') == 'ボス' and o.get('source_probe') is True
+               for o in candidates(baseline)), candidates(baseline)
+
+    mem = state({HOME: ['k1', 'k2']}, captured=captured, lost=lost,
+                castle_unlisted_sources={'ボス': 900})
+    cands = candidates(mem)
+    assert not any(o.get('source') == 'ボス' for o in cands), cands
+    assert any(o.get('source') == 'ユーフォニア' and o.get('target') == 'バラタリア'
+               for o in cands), cands
+
+
+def test_an_unlisted_transfer_destination_is_not_replanned():
+    mem = _relay_state()
+    assert relay_of(candidates(mem)), candidates(mem)
+    mem = _relay_state(castle_unlisted_sources={HOME: 900})
+    assert relay_of(candidates(mem)) == []

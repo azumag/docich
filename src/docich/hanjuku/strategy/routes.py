@@ -95,6 +95,19 @@ DIRECT_BLOCKED_LEGS = {
 CH12_HOME_KEEP = 3
 
 
+def source_unlisted(mem, source):
+    """Whether a full castle-list scroll proved this source row absent.
+
+    ``castle_jump_unlisted`` records the negative measurement for the rest of
+    the chapter.  It is stronger than the step-scoped failure suppression: a
+    source that is not in the castle list cannot open its roster or launch a
+    sortie, so rebuilding the same source after ``PLAN_STALE_TICKS`` only
+    repeats the same bounded failure.
+    """
+    rows = mem.get('castle_unlisted_sources')
+    return isinstance(rows, dict) and isinstance(source, str) and source in rows
+
+
 def source_keep(mem, source):
     """Residents a source castle must keep after its sends in one plan.
 

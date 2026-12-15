@@ -3148,6 +3148,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # docich#3515: a roster probe for a blind launch must open even a
         # one-general castle: that singleton is exactly the phantom's source.
         # It reads and settles without sending.
+        if routes.source_unlisted(mem, order.get('source')):
+            continue        # a full list scroll already proved this source has no row
+        if (order.get('purpose') == 'move'
+                and routes.source_unlisted(mem, order.get('target'))):
+            continue        # an unlisted own castle is not a usable transfer destination
         present = (_world(mem).get('garrison') or {}).get(order['source'])
         if (isinstance(present, (list, tuple)) and len(set(present)) == 1
                 and not chart.guard_free(chapter)       # chapter 9: the last general may go
@@ -3202,11 +3207,13 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             site = order.get('target')
             src = order.get('source')
             if (chart.is_boss_castle(site) and src in owned
+                    and not routes.source_unlisted(mem, src)
                     and src not in boss_sources):
                 boss_sources.append(src)
         settled = all(c in owned for c in castles if not chart.is_boss_castle(c))
         donors = [c for c in sorted(owned, key=lambda c: (-len(set(garrison_map.get(c) or ())), c))
                   if len(set(garrison_map.get(c) or ())) >= 3
+                  and not routes.source_unlisted(mem, c)
                   and not chart.march_blocked(chapter, c, home, owned)]
         for src in boss_sources:
             kept = set(garrison_map.get(src) or ())
@@ -3312,6 +3319,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if isinstance(order.get('source'), str)
             }
             for candidate_source in owned:
+                if routes.source_unlisted(mem, candidate_source):
+                    continue        # the row is not in the castle list, so its roster cannot open
                 if roster_probe_blocked(mem, candidate_source):
                     continue        # same-month roster_probe failure limit reached
                 planned_source = candidate_source in already_sources
@@ -3405,6 +3414,8 @@ def _unblocked_boss_source_ready(mem, chapter, owned, boss_targets):
     busy, _ = _en_route(mem)
     unavailable = busy | set(_world(mem).get('general_location_unknown') or ()) | {NAME}
     for castle in owned:
+        if routes.source_unlisted(mem, castle):
+            continue
         names = [g for g in (garrison.get(castle) or ()) if g not in unavailable]
         if len(set(names)) >= 1 and len(set(garrison.get(castle) or ())) >= 2:
             if any(not _march_blocked(chapter, castle, target, owned) for target in boss_targets):
@@ -3437,7 +3448,8 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
     now = int(mem.get('tick') or 0)
     eligible = []
     for castle in owned:
-        if castle in busy_sources or roster_probe_blocked(mem, castle):
+        if (castle in busy_sources or routes.source_unlisted(mem, castle)
+                or roster_probe_blocked(mem, castle)):
             continue
         last_tick = garrison_tick.get(castle)
         if type(last_tick) is int and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL:
