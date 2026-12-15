@@ -9091,6 +9091,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1997-open-pending-priority",
             "hanjuku-chart-v1998-voicing-context-match",
             "hanjuku-chart-v1999-capture-aftermath-log",
+            "hanjuku-chart-v2000-ch12-boss-cell-east",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

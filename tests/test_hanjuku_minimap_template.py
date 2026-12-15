@@ -22,9 +22,12 @@ def _minimap_cells():
 # The pinned speedrun fork still owns the fallback table; it must not be
 # regenerated or hand-edited for an original-corner chart correction.
 # Chapter 6 (secret base) and chapter 10 (White House roof cell, #4922).
+# Chapter 12's temple cell moved east in the original chart (CH12_TEMPLE_CELLS);
+# the static fallback table stays at the pinned fork's cell.
 STATIC_FALLBACK_DIVERGENCES = {
     (6, 'ボス'): [818, 176],
     (10, 'ボス'): [488, 384],
+    (12, 'ボス'): [504, 272],
 }
 
 
