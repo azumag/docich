@@ -25,6 +25,7 @@ def draft():
                 "lifeStages": {"infant": 1, "juvenile": 2, "adult": 8, "elder": 1},
             },
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
+            "roles": {"rolesPresent": True, "observedAgents": 12, "counts": {"forager": 9, "builder": 3}},
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -114,6 +115,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "carriedFood" not in seen["prompt_text"]
     assert "lineage" in seen["prompt_text"]
     assert "migration" in seen["prompt_text"]
+    assert "roles" in seen["prompt_text"]
+    assert "never claim which individuals changed jobs" in seen["prompt_text"]
+    assert "forager" in seen["prompt_text"]
     assert "resources" in seen["prompt_text"]
     assert "energyZeroAgents" in seen["prompt_text"]
     assert "not a confirmed starvation diagnosis" in seen["prompt_text"]
@@ -214,6 +218,24 @@ def test_invalid_resource_metrics_fail_closed_before_generation():
     broken["metrics"]["resources"]["tile"]["food"] = 10
     result = generate_narration(
         broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_role_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["roles"]["counts"]["scout"] = 1
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    unknown = draft()
+    unknown["metrics"]["roles"]["counts"] = {"engineer": 12}
+    result = generate_narration(
+        unknown, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_input"

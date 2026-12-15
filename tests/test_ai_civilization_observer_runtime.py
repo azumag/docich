@@ -2379,6 +2379,182 @@ def test_previous_resource_metrics_are_validated_against_the_living_set():
         mod.diff_observation(data, previous)
 
 
+def _role_ready_observation(data):
+    roles = {"agent-1": "forager", "agent-3": "builder", "agent-4": "builder", "agent-2": "scout"}
+    for agent in data["snapshot"]["agents"]:
+        agent["role"] = roles[agent["id"]]
+    return data
+
+
+def test_role_metrics_are_aggregate_counts_and_ignore_dead_agents():
+    mod = runtime()
+    data = _role_ready_observation(copy.deepcopy(load_fixture()))
+
+    roles = mod.normalize_observation(data)["metrics"]["roles"]
+
+    assert roles == {
+        "rolesPresent": True,
+        "observedAgents": 3,
+        "counts": {"builder": 2, "forager": 1},
+    }
+    serialized = json.dumps(roles, ensure_ascii=False)
+    assert "agent-1" not in serialized and "agent-3" not in serialized
+
+    absent = mod.normalize_observation(load_fixture())["metrics"]["roles"]
+    assert absent == {"rolesPresent": False, "observedAgents": 0, "counts": {}}
+
+
+def test_role_metrics_fail_closed_on_malformed_or_excess_roles():
+    mod = runtime()
+    malformed = _role_ready_observation(copy.deepcopy(load_fixture()))
+    malformed["snapshot"]["agents"][0]["role"] = "engineer"
+    with pytest.raises(ValueError, match="agent role is invalid"):
+        mod.normalize_observation(malformed)
+
+    invalid_type = _role_ready_observation(copy.deepcopy(load_fixture()))
+    invalid_type["snapshot"]["agents"][0]["role"] = None
+    with pytest.raises(ValueError, match="agent role is invalid"):
+        mod.normalize_observation(invalid_type)
+
+    excess = {
+        "rolesPresent": True,
+        "observedAgents": 9,
+        "counts": {f"role-{index}": 1 for index in range(mod.OBSERVER_ROLE_CAP + 1)},
+    }
+    with pytest.raises(ValueError, match="bounded role count"):
+        mod.validate_role_metrics(excess)
+
+    inconsistent = {
+        "rolesPresent": True,
+        "observedAgents": 2,
+        "counts": {"forager": 1, "builder": 2},
+    }
+    with pytest.raises(ValueError, match="observed denominator"):
+        mod.validate_role_metrics(inconsistent)
+
+
+def test_previous_role_metrics_are_validated_against_the_living_set():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "roles": {
+                "rolesPresent": True,
+                "observedAgents": len(current["livingAgentIds"]) + 1,
+                "counts": {"forager": len(current["livingAgentIds"]) + 1},
+            },
+        },
+    }
+    with pytest.raises(ValueError, match="role census exceeds"):
+        mod.diff_observation(data, previous)
+
+
+def _previous_role_record(data, current, roles):
+    return {
+        "tick": current["tick"] - 1,
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "roles": copy.deepcopy(roles),
+        },
+    }
+
+
+def test_role_composition_shift_is_an_exact_aggregate_topic_and_focus():
+    mod = runtime()
+    data = _role_ready_observation(copy.deepcopy(load_fixture()))
+    data["events"] = []
+    data["snapshot"]["events"] = []
+    current = mod.normalize_observation(data)
+    previous_roles = {
+        "rolesPresent": True,
+        "observedAgents": 3,
+        "counts": {"builder": 1, "forager": 2},
+    }
+
+    diff = mod.diff_observation(data, _previous_role_record(data, current, previous_roles))
+
+    assert diff["roleDeltas"] == {
+        "classificationPresent": True,
+        "rows": (
+            {
+                "role": "builder",
+                "before": 1,
+                "after": 2,
+                "countDelta": 1,
+                "beforeSharePermille": 333,
+                "afterSharePermille": 667,
+                "shareDeltaPermille": 334,
+            },
+            {
+                "role": "forager",
+                "before": 2,
+                "after": 1,
+                "countDelta": -1,
+                "beforeSharePermille": 667,
+                "afterSharePermille": 333,
+                "shareDeltaPermille": -334,
+            },
+        ),
+    }
+    topics = mod.select_topics(diff)
+    assert topics[0]["kind"] == "role_shift"
+    assert topics[0]["title"] == (
+        "役割構成比が変化: builder 33.3%→66.7%（1→2体）・"
+        "forager 66.7%→33.3%（2→1体）"
+    )
+    assert "役割構成比の変化が定着するか" in mod.next_focus(diff, topics)
+
+
+def test_role_shift_requires_complete_coverage_and_ignores_proportional_growth():
+    mod = runtime()
+    proportional = mod.role_deltas(
+        {
+            "populationLiving": 100,
+            "roles": {"rolesPresent": True, "observedAgents": 100, "counts": {"forager": 90, "builder": 10}},
+        },
+        {
+            "populationLiving": 110,
+            "roles": {"rolesPresent": True, "observedAgents": 110, "counts": {"forager": 99, "builder": 11}},
+        },
+    )
+    assert proportional == {"classificationPresent": True, "rows": ()}
+
+    diluted = mod.role_deltas(
+        {
+            "populationLiving": 100,
+            "roles": {"rolesPresent": True, "observedAgents": 100, "counts": {"forager": 90, "builder": 10}},
+        },
+        {
+            "populationLiving": 200,
+            "roles": {"rolesPresent": True, "observedAgents": 200, "counts": {"forager": 90, "builder": 110}},
+        },
+    )
+    assert diluted["classificationPresent"] is True
+    assert [row["role"] for row in diluted["rows"]] == ["builder", "forager"]
+    assert diluted["rows"][1]["before"] == diluted["rows"][1]["after"] == 90
+
+    incomplete = mod.role_deltas(
+        {
+            "populationLiving": 100,
+            "roles": {"rolesPresent": True, "observedAgents": 99, "counts": {"forager": 89, "builder": 10}},
+        },
+        {
+            "populationLiving": 100,
+            "roles": {"rolesPresent": True, "observedAgents": 100, "counts": {"forager": 80, "builder": 20}},
+        },
+    )
+    assert incomplete == {"classificationPresent": False, "rows": ()}
+
+
 def _previous_record_for(data, current, resources):
     return {
         "tick": current["tick"] - 1,

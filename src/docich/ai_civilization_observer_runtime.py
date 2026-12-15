@@ -112,6 +112,10 @@ OBSERVER_VITALS_HISTORY_KEYS = (
     *OBSERVER_VITALS_BUCKET_KEYS,
 )
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
+OBSERVER_AGENT_ROLES = ("builder", "woodcutter", "miner", "forager", "scout", "trader")
+OBSERVER_ROLE_CAP = len(OBSERVER_AGENT_ROLES)
+OBSERVER_ROLE_NAME_MAX_CHARS = 32
+OBSERVER_ROLE_SHIFT_MIN_SHARE_PERMILLE = 30
 OBSERVER_FOCUS_LIVING_CAP = 3
 OBSERVER_FOCUS_TRACK_CAP = 4
 OBSERVER_FOCUS_TEXT_MAX_CHARS = 80
@@ -179,6 +183,7 @@ DERIVED_TOPIC_KINDS = (
     "cross_region_migration",
     "halo_population_shift",
     "health_pressure",
+    "role_shift",
 )
 
 # This slice's importance policy for upstream event kinds (protocol.ts
@@ -214,6 +219,7 @@ DERIVED_TOPIC_WEIGHTS = {
     "halo_population_shift": 28,
     "resource_pressure": 38,
     "health_pressure": 37,
+    "role_shift": 26,
 }
 DEATH_CAUSE_LABELS = {
     "natural_lifespan": "寿命",
@@ -920,6 +926,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    if "roles" in metrics:
+        if metrics["roles"] is None:
+            raise ObserverRuntimeError("previous role metrics must be a bounded object")
+        roles = validate_role_metrics(metrics["roles"])
+        if roles["observedAgents"] > len(ids):
+            raise ObserverRuntimeError("previous role census exceeds its living id set")
     resources = None
     if "resources" in metrics:
         if metrics["resources"] is None:
@@ -1462,6 +1474,119 @@ def migration_metrics(snapshot: dict) -> dict:
         "familyFollowers": family_followers,
         "agentsInvolved": agents_involved,
     })
+
+
+def _role_name(value) -> str:
+    if (not isinstance(value, str) or len(value) > OBSERVER_ROLE_NAME_MAX_CHARS
+            or value not in OBSERVER_AGENT_ROLES):
+        raise ObserverRuntimeError("snapshot agent role is invalid")
+    return value
+
+
+def validate_role_metrics(value) -> dict:
+    """Bounded aggregate census of living-agent labor roles.
+
+    The census carries no agent ids, names, goals, positions, or per-agent
+    values.  ``observedAgents`` is the exact denominator: living agents whose
+    optional upstream ``role`` field was present and valid.
+    """
+
+    if not isinstance(value, dict) or set(value) != {"rolesPresent", "observedAgents", "counts"}:
+        raise ObserverRuntimeError("role metrics fields are invalid")
+    present = value.get("rolesPresent")
+    observed = _as_int(value.get("observedAgents"))
+    counts = value.get("counts")
+    if type(present) is not bool or observed is None or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("role metrics census is invalid")
+    if not isinstance(counts, dict) or len(counts) > OBSERVER_ROLE_CAP:
+        raise ObserverRuntimeError("role metrics exceed the bounded role count")
+    validated = {}
+    for role, count in counts.items():
+        role = _role_name(role)
+        if type(count) is not int or isinstance(count, bool) or not 1 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("role metrics count is invalid")
+        validated[role] = count
+    if sum(validated.values()) != observed:
+        raise ObserverRuntimeError("role metrics counts must match the observed denominator")
+    if present != bool(observed):
+        raise ObserverRuntimeError("role metrics presence is inconsistent")
+    return {"rolesPresent": present, "observedAgents": observed, "counts": dict(sorted(validated.items()))}
+
+
+def role_metrics(snapshot: dict) -> dict:
+    """Count living agents by their upstream optional labor role."""
+
+    counts = {}
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0 or "role" not in agent:
+            continue
+        role = _role_name(agent.get("role"))
+        counts[role] = counts.get(role, 0) + 1
+        if len(counts) > OBSERVER_ROLE_CAP:
+            raise ObserverRuntimeError("snapshot agent roles exceed the bounded role count")
+    return validate_role_metrics({
+        "rolesPresent": bool(counts),
+        "observedAgents": sum(counts.values()),
+        "counts": counts,
+    })
+
+
+def _role_share_permille(count: int, observed: int) -> int:
+    return ((count * 1000) + (observed // 2)) // observed if observed else 0
+
+
+def role_deltas(previous_metrics: dict | None, current_metrics: dict | None) -> dict:
+    """Exact aggregate role-composition shift, without per-agent attribution.
+
+    A shift can reflect births, deaths, migration, or reassignment.  The topic
+    therefore reports composition only and never claims which individuals
+    changed jobs.  Both observations need complete role coverage before the
+    comparison is meaningful.
+    """
+
+    absent = {"classificationPresent": False, "rows": ()}
+    if not isinstance(previous_metrics, dict) or not isinstance(current_metrics, dict):
+        return absent
+    if "roles" not in previous_metrics or "roles" not in current_metrics:
+        return absent
+    previous = validate_role_metrics(previous_metrics["roles"])
+    current = validate_role_metrics(current_metrics["roles"])
+    previous_population = _as_int(previous_metrics.get("populationLiving"))
+    current_population = _as_int(current_metrics.get("populationLiving"))
+    if (previous_population is None or current_population is None
+            or previous["observedAgents"] != previous_population
+            or current["observedAgents"] != current_population
+            or previous_population == 0 or current_population == 0):
+        return absent
+
+    rows = []
+    for role in sorted(set(previous["counts"]) | set(current["counts"])):
+        before = previous["counts"].get(role, 0)
+        after = current["counts"].get(role, 0)
+        # Compare exact rational shares without floats.  Three percentage
+        # points is the noise floor: proportional population growth alone must
+        # not become a labor-composition story.
+        share_delta_exact = abs(after * previous_population - before * current_population)
+        if share_delta_exact * 1000 < (
+            OBSERVER_ROLE_SHIFT_MIN_SHARE_PERMILLE * previous_population * current_population
+        ):
+            continue
+        before_share = _role_share_permille(before, previous_population)
+        after_share = _role_share_permille(after, current_population)
+        rows.append({
+            "role": role,
+            "before": before,
+            "after": after,
+            "countDelta": after - before,
+            "beforeSharePermille": before_share,
+            "afterSharePermille": after_share,
+            "shareDeltaPermille": after_share - before_share,
+        })
+    rows.sort(key=lambda row: (-abs(row["shareDeltaPermille"]), row["role"]))
+    return {"classificationPresent": True, "rows": tuple(rows)}
 
 
 def validate_halo_metrics(value) -> dict:
@@ -2904,6 +3029,7 @@ def normalize_observation(observation: dict) -> dict:
             "lineage": lineage_metrics(snapshot),
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
+            "roles": role_metrics(snapshot),
             "resources": resource_metrics(snapshot),
             "vitals": vitals_metrics(snapshot),
             "social": social_metrics(snapshot),
@@ -3525,6 +3651,7 @@ def diff_observation(
             current["haloAgentIds"],
         )
         halo_deltas = halo_population_deltas(previous["metrics"], current["metrics"])
+        role_delta = role_deltas(previous["metrics"], current["metrics"])
         resource_delta = resource_deltas(previous["metrics"], current["metrics"])
         vitals_delta = vitals_deltas(
             previous["metrics"], current["metrics"],
@@ -3559,6 +3686,7 @@ def diff_observation(
             "regions": (),
         }
         halo_deltas = {"classificationPresent": False, "totalDelta": 0, "regions": ()}
+        role_delta = {"classificationPresent": False, "rows": ()}
         resource_delta = {
             "classificationPresent": False,
             "energyZeroBefore": 0,
@@ -3590,6 +3718,7 @@ def diff_observation(
         "demographicFlow": flow,
         "crossRegionFlow": cross_region,
         "haloPopulationDeltas": halo_deltas,
+        "roleDeltas": role_delta,
         "resourceDeltas": resource_delta,
         "vitalsDeltas": vitals_delta,
         "eventActivity": activity,
@@ -3618,6 +3747,10 @@ def _death_cause_text(flow: dict) -> str:
         if cause in causes
     ]
     return f"（{'・'.join(cause_parts)}）" if cause_parts else ""
+
+
+def _permille_percent_text(value: int) -> str:
+    return f"{value // 10}.{value % 10}%"
 
 
 def _demographic_flow_texts(diff: dict) -> tuple[str, str, bool]:
@@ -3728,6 +3861,28 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                 ),
             }
         )
+    role_delta = diff.get("roleDeltas")
+    if (isinstance(role_delta, dict)
+            and role_delta.get("classificationPresent") is True
+            and role_delta.get("rows")):
+        rows = list(role_delta["rows"])
+        parts = [
+            (
+                f"{row['role']} {_permille_percent_text(row['beforeSharePermille'])}"
+                f"→{_permille_percent_text(row['afterSharePermille'])}"
+                f"（{row['before']}→{row['after']}体）"
+            )
+            for row in rows[:2]
+        ]
+        if len(rows) > 2:
+            parts.append(f"他{len(rows) - 2}役割")
+        candidates.append({
+            "kind": "role_shift",
+            "eventId": None,
+            "score": DERIVED_TOPIC_WEIGHTS["role_shift"],
+            "tick": tick,
+            "title": "役割構成比が変化: " + "・".join(parts),
+        })
     if diff["populationDelta"]:
         sign = "増加" if diff["populationDelta"] > 0 else "減少"
         candidates.append(
@@ -3883,6 +4038,11 @@ def has_changes(diff: dict) -> bool:
             and vitals_delta.get("classificationPresent") is True
             and (vitals_delta.get("hpTotalDelta") or vitals_delta.get("hpUnder20Delta"))):
         return True
+    role_delta = diff.get("roleDeltas")
+    if (isinstance(role_delta, dict)
+            and role_delta.get("classificationPresent") is True
+            and role_delta.get("rows")):
+        return True
     activity = diff.get("eventActivity")
     if (isinstance(activity, dict)
             and activity.get("classificationPresent") is True
@@ -3917,6 +4077,11 @@ def next_focus(diff: dict, topics=()) -> tuple:
             focus.append("同じ居住者のHP低下が続くか")
         elif vitals_delta.get("hpTotalDelta", 0) > 0:
             focus.append("同じ居住者のHP上昇が続くか")
+    role_delta = diff.get("roleDeltas")
+    if (isinstance(role_delta, dict)
+            and role_delta.get("classificationPresent") is True
+            and role_delta.get("rows")):
+        focus.append("役割構成比の変化が定着するか")
     activity = diff.get("eventActivity")
     if (isinstance(activity, dict) and activity.get("classificationPresent") is True
             and any(activity.get(key, 0) for key in OBSERVER_ACTIVITY_HISTORY_KEYS)):

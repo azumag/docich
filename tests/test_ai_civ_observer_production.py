@@ -546,6 +546,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "metrics": {
             "populationLiving": 11,
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
+            "roles": {"rolesPresent": True, "observedAgents": 11, "counts": {"forager": 8, "builder": 3}},
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -647,7 +648,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "現在: 記憶8件・往復2組・保持5/9体・上限8到達1"
     ) in payload["observation"]["currentMetrics"]
     assert any(
-        item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
+        item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2） / 役割 forager8・builder3"
         for item in payload["observation"]["currentMetrics"]
     )
     assert "周辺人口変化: 東+7（65→72）" in payload["observation"]["currentMetrics"]
