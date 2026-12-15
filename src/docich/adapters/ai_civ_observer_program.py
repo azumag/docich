@@ -265,7 +265,7 @@ _FOCUS_LIFE_STAGE_LABELS = {
 }
 
 
-def _focus_agent_lines(tracks) -> list[str]:
+def _focus_agent_rows(tracks) -> list[str]:
     rows = []
     for track in tracks or []:
         if not isinstance(track, dict):
@@ -291,7 +291,32 @@ def _focus_agent_lines(tracks) -> list[str]:
         if isinstance(faction_id, str) and faction_id:
             details.append(_clip(faction_id, 24))
         rows.append(f"{name}（{'、'.join(details)}）")
-    return _list(rows, fallback="注目個体はまだ選ばれていない。")
+    return rows
+
+
+def _focus_family_rows(tracks) -> list[str]:
+    rows = []
+    for track in tracks or []:
+        if not isinstance(track, dict):
+            continue
+        label = track.get("label") if isinstance(track.get("label"), str) else "家系"
+        label = _clip(label, 32)
+        observations = track.get("observations")
+        observation_text = f"{observations}観測" if type(observations) is int else "観測数不明"
+        child_count = track.get("childCount")
+        child_text = f"子{child_count}体" if type(child_count) is int else "子数不明"
+        max_generation = track.get("maxGeneration")
+        generation_text = f"最大世代{max_generation}" if type(max_generation) is int else "世代不明"
+        if track.get("status") == "unobserved":
+            rows.append(f"{label}系（最後は{child_text}、現在は観測内で子孫不明）")
+        else:
+            rows.append(f"{label}系（{child_text}、{generation_text}、{observation_text}）")
+    return rows
+
+
+def _focus_spotlight_lines(agent_tracks, family_tracks) -> list[str]:
+    rows = _focus_agent_rows(agent_tracks) + _focus_family_rows(family_tracks)
+    return _list(rows, fallback="注目個体・家系はまだ選ばれていない。")
 
 
 def observer_record_payload(draft: dict, responses, *, narration_status="deterministic") -> dict:
@@ -388,7 +413,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         draft.get("longTermChronicle") or [],
         fallback="長期文明史年表はまだない。",
     )
-    focus_lines = _focus_agent_lines(draft.get("focusAgentTracks"))
+    focus_lines = _focus_spotlight_lines(draft.get("focusAgentTracks"), draft.get("focusFamilyTracks"))
 
     urls = []
     for response in responses:
@@ -614,6 +639,7 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             draft["chronicle"] = [dict(entry) for entry in observer_record["chronicle"]]
             draft["longTermChronicle"] = list(chronicle_summary(observer_record["chronicle"]))
             draft["focusAgentTracks"] = [dict(entry) for entry in observer_record["focusAgentTracks"]]
+            draft["focusFamilyTracks"] = [dict(entry) for entry in observer_record["focusFamilyTracks"]]
             narration_status = "deterministic-disabled"
             agents = str(config.get("narration_agents") or "").strip()
             if agents:

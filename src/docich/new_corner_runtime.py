@@ -833,7 +833,7 @@ AI_CIVILIZATION_OBSERVER_SPEC = CornerRuntimeSpec(
     summary_key="summary",
     sections=(
         Section("currentMetrics", "fact", "世界の主要指標"),
-        Section("individualSpotlights", "fact", "注目個体"),
+        Section("individualSpotlights", "fact", "注目個体・家系"),
         Section("worldMap", "fact", "世界の簡易地図"),
         Section("predictionReview", "fact", "前回の自動観測条件"),
         Section("weeklySummary", "fact", "直近7日の観測まとめ"),

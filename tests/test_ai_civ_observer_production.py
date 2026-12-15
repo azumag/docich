@@ -486,6 +486,29 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
                 "displayName": "Azure 9",
             },
         ],
+        "focusFamilyTracks": [
+            {
+                "key": "a" * 16,
+                "status": "active",
+                "firstSeenTick": 1,
+                "lastSeenTick": 2,
+                "observations": 2,
+                "childCount": 3,
+                "maxGeneration": 2,
+                "label": "Azure 35",
+            },
+            {
+                "key": "b" * 16,
+                "status": "unobserved",
+                "firstSeenTick": 1,
+                "lastSeenTick": 1,
+                "observations": 1,
+                "childCount": 2,
+                "maxGeneration": 1,
+                "label": "Azure 9",
+                "unobservedTick": 2,
+            },
+        ],
         "worldMap": "地図:",
         "topics": [],
         "lines": [],
@@ -501,6 +524,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     assert payload["observation"]["individualSpotlights"] == [
         "Azure 35（2観測、若、世代2、azure）",
         "Azure 9（1観測、現在は観測外）",
+        "Azure 35系（子3体、最大世代2、2観測）",
+        "Azure 9系（最後は子2体、現在は観測内で子孫不明）",
     ]
 
 
