@@ -81,6 +81,11 @@ active axial hex tile を共有 global cell lattice へ投影した粗い `haloW
 hex lattice の期待値と一致しない場合、active cell が重複する場合、region 集合が観測対象と一致しない場合は fail-closed。
 合成結果は最大64x32へ deterministic に集約する粗い概略であり、非原子的な snapshot を同時刻の証明としては使わない。
 中心 agent は `A`、周辺 agent は `a` で示す。`worldLayout` は合成地図用の観測メタデータであり、record へ永続化しない。
+同日追記18: `metrics.halo` の現在 census から、neighbor ごとの bounded rolling 人口履歴 `haloPopulationHistory`（region 最大6、各最大24点）を保存する。
+各点は neighbor 固有の tick・観測時刻・living 人口だけであり、neighbor 間の時系列は非原子的な snapshot の観測順であって厳密な同時系列ではない。
+同じ neighbor tick の再観測は冪等に扱い、人口が変わる場合や tick が後退する場合は矛盾データとして fail-closed とする。topology から外れた region は履歴を延長せず落とす。
+legacy record では既存の最新 census から先頭1点だけを導出し、過去を捏造しない。表示は deterministic な `周辺人口推移` sparkline（最大3地域、直近最大12点）で、
+この推移は移住量の証明ではなく出生・死亡・移住を分離しない周辺人口履歴である。raw な neighbor census/history は LLM narration input へ渡さない。
 未実装/残件: production manual slot での実表示/復帰観測、跨リージョン移住の厳密な証明、視聴者指定の注目対象。manual slot の本番受入までは
 `manual_only` を維持する。
 

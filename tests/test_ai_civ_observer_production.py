@@ -271,11 +271,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert record["observation"]["whyItMatters"] == "増加の定着を追う必要があります。"
     assert record["observation"]["nextFocus"] == ["新規個体が残るか"]
     assert any(
-        item == "系譜: 記録0体 / 両親0体 / 最大世代深度0 / 父母ペア0組 / 妊娠0件"
-        for item in record["observation"]["currentMetrics"]
-    )
-    assert any(
-        item == "年齢構成: 幼0 / 若0 / 成3 / 老0、最大兄弟グループ0体"
+        item == "系譜: 記録0体 / 両親0体 / 最大世代深度0 / 父母ペア0組 / 妊娠0件 / 年齢 幼0・若0・成3・老0 / 最大兄弟グループ0体"
         for item in record["observation"]["currentMetrics"]
     )
     assert any(
@@ -464,6 +460,16 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "migration": {"pioneerAgents": 1, "familyFollowers": 2, "agentsInvolved": 2},
         },
         "metricsHistory": history,
+        "haloPopulationHistory": [
+            {
+                "regionId": "garden-2",
+                "direction": "east",
+                "points": [
+                    {"tick": 70, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 65},
+                    {"tick": 71, "observedAt": "2026-12-15T00:05:00+09:00", "populationLiving": 72},
+                ],
+            },
+        ],
         "haloPopulationDeltas": [
             {
                 "regionId": "garden-2",
@@ -531,6 +537,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         for item in payload["observation"]["currentMetrics"]
     )
     assert "周辺人口変化: 東+7（65→72）" in payload["observation"]["currentMetrics"]
+    assert "周辺人口推移: 東▁█（65→72）" in payload["observation"]["currentMetrics"]
     assert payload["observation"]["individualSpotlights"] == [
         "Azure 35（2観測、若、世代2、azure）",
         "Azure 9（1観測、現在は観測外）",
@@ -1014,6 +1021,12 @@ def test_cross_region_movement_evidence_reaches_second_observation_topics(tmp_pa
 
     assert "隣接地域との個体集合一致から、流入1・流出1の移住が示唆される（cross_region_migration）" in payload["record"]["observation"]["topics"]
     stored_pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
+    history = stored_pending["record"]["haloPopulationHistory"][0]["points"]
+    assert [(point["tick"], point["populationLiving"]) for point in history] == [
+        (center["tick"], 2),
+        (center["tick"] + 1, 2),
+    ]
+    assert "周辺人口推移: 東▁▁（2→2）" in payload["record"]["observation"]["currentMetrics"]
     ids = stored_pending["record"]["haloAgentIds"][0]["agentIds"]
     assert "agent-halo-1" not in ids
     assert "agent-1" in ids

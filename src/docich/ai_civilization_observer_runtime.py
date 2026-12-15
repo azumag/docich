@@ -46,6 +46,7 @@ OBSERVER_MAX_TRACKED_AGENT_IDS = 10000
 OBSERVER_SEEN_EVENT_CAP = 500
 OBSERVER_TOPIC_COUNT = 3
 OBSERVER_METRICS_HISTORY_CAP = 24
+OBSERVER_HALO_POPULATION_HISTORY_CAP = 24
 OBSERVER_MAP_MAX_WIDTH = 64
 OBSERVER_MAP_MAX_HEIGHT = 32
 OBSERVER_PREDICTION_SEED_CAP = OBSERVER_TOPIC_COUNT
@@ -812,6 +813,27 @@ def validate_previous(previous: dict, region_id: str) -> None:
         if previous["metricsHistory"] is None:
             raise ObserverRuntimeError("previous metrics history must be a bounded list")
         validate_metrics_history(previous["metricsHistory"])
+    if "haloPopulationHistory" in previous:
+        if previous["haloPopulationHistory"] is None:
+            raise ObserverRuntimeError("previous halo population history must be a bounded list")
+        halo_history = validate_halo_population_history(previous["haloPopulationHistory"])
+        if halo is None:
+            if halo_history:
+                raise ObserverRuntimeError("previous halo population history requires census metrics")
+        else:
+            census = {
+                (entry["regionId"], entry["direction"]): entry
+                for entry in halo["regions"]
+            }
+            history_keys = {(entry["regionId"], entry["direction"]) for entry in halo_history}
+            if history_keys != set(census):
+                raise ObserverRuntimeError("previous halo population history must match its census regions")
+            for entry in halo_history:
+                current_census = census[(entry["regionId"], entry["direction"])]
+                latest = entry["points"][-1]
+                if (latest["tick"] != current_census["tick"]
+                        or latest["populationLiving"] != current_census["populationLiving"]):
+                    raise ObserverRuntimeError("previous halo population history must end at its census")
     if "journal" in previous:
         if previous["journal"] is None:
             raise ObserverRuntimeError("previous journal must be a bounded list")
@@ -1317,6 +1339,135 @@ def halo_metrics(snapshot: dict, halo) -> dict:
         "radius": halo["radius"],
         "regions": rows,
     })
+
+
+def _halo_history_region_id(value) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= 64
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError("halo population history region id is invalid")
+    return value
+
+
+def _halo_population_history_point(value) -> dict:
+    if not isinstance(value, dict) or set(value) != {"tick", "observedAt", "populationLiving"}:
+        raise ObserverRuntimeError("halo population history point fields are invalid")
+    tick = _as_int(value.get("tick"))
+    population = _as_int(value.get("populationLiving"))
+    if tick is None or tick < 0:
+        raise ObserverRuntimeError("halo population history tick is invalid")
+    if population is None or not 0 <= population <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("halo population history population is invalid")
+    _parse_journal_time(value.get("observedAt"))
+    return {"tick": tick, "observedAt": value["observedAt"], "populationLiving": population}
+
+
+def validate_halo_population_history(value) -> tuple:
+    """Bounded oldest-to-newest population history for each current halo region.
+
+    Neighbor ticks are independent and non-atomic.  The points are observational
+    census history only; no cross-region ordering or migration proof is implied.
+    """
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_MAX_HALO_REGIONS:
+        raise ObserverRuntimeError("halo population history exceeds the bounded region count")
+    entries = []
+    seen_regions = set()
+    seen_directions = set()
+    for item in value:
+        if not isinstance(item, dict) or set(item) != {"regionId", "direction", "points"}:
+            raise ObserverRuntimeError("halo population history entry fields are invalid")
+        region_id = _halo_history_region_id(item.get("regionId"))
+        direction = item.get("direction")
+        if direction not in OBSERVER_HALO_DIRECTIONS:
+            raise ObserverRuntimeError("halo population history direction is invalid")
+        if region_id in seen_regions or direction in seen_directions:
+            raise ObserverRuntimeError("halo population history regions must be unique")
+        seen_regions.add(region_id)
+        seen_directions.add(direction)
+        raw_points = item.get("points")
+        if (not isinstance(raw_points, (list, tuple))
+                or not 1 <= len(raw_points) <= OBSERVER_HALO_POPULATION_HISTORY_CAP):
+            raise ObserverRuntimeError("halo population history points exceed the bounded cap")
+        points = [_halo_population_history_point(point) for point in raw_points]
+        ticks = [point["tick"] for point in points]
+        if ticks != sorted(set(ticks)):
+            raise ObserverRuntimeError("halo population history ticks must be unique and ordered")
+        entries.append({"regionId": region_id, "direction": direction, "points": points})
+    return tuple(entries)
+
+
+def _seed_halo_population_history(previous: dict) -> tuple:
+    """Derive initial per-neighbor points from a legacy current census only."""
+
+    metrics = previous.get("metrics") if isinstance(previous.get("metrics"), dict) else {}
+    halo = metrics.get("halo")
+    if not isinstance(halo, dict):
+        return ()
+    try:
+        halo = validate_halo_metrics(halo)
+        if not halo["haloPresent"]:
+            return ()
+        return validate_halo_population_history([
+            {
+                "regionId": region["regionId"],
+                "direction": region["direction"],
+                "points": [{
+                    "tick": region["tick"],
+                    "observedAt": previous.get("observedAt"),
+                    "populationLiving": region["populationLiving"],
+                }],
+            }
+            for region in halo["regions"]
+        ])
+    except (ObserverRuntimeError, TypeError):
+        return ()
+
+
+def update_halo_population_history(history, current_halo, observed_at: str) -> tuple:
+    """Append the current bounded halo census to per-region rolling histories.
+
+    Regions absent from the current census are dropped rather than extrapolated.
+    A repeated neighbor tick is idempotent; a population change at that same tick
+    or a tick regression is inconsistent evidence and fails closed.
+    """
+
+    previous_entries = validate_halo_population_history(history)
+    halo = validate_halo_metrics(current_halo)
+    if not halo["haloPresent"]:
+        return ()
+    previous_by_key = {
+        (entry["regionId"], entry["direction"]): entry
+        for entry in previous_entries
+    }
+    rows = []
+    for region in halo["regions"]:
+        key = (region["regionId"], region["direction"])
+        prior = previous_by_key.get(key)
+        points = [dict(point) for point in prior["points"]] if prior is not None else []
+        point = _halo_population_history_point({
+            "tick": region["tick"],
+            "observedAt": observed_at,
+            "populationLiving": region["populationLiving"],
+        })
+        if points:
+            last = points[-1]
+            if point["tick"] < last["tick"]:
+                raise ObserverRuntimeError("halo population history tick regressed")
+            if point["tick"] == last["tick"]:
+                if point["populationLiving"] != last["populationLiving"]:
+                    raise ObserverRuntimeError("same-tick halo population changed inconsistently")
+            else:
+                points.append(point)
+        else:
+            points.append(point)
+        rows.append({
+            "regionId": region["regionId"],
+            "direction": region["direction"],
+            "points": points[-OBSERVER_HALO_POPULATION_HISTORY_CAP:],
+        })
+    return validate_halo_population_history(rows)
 
 
 def validate_halo_agent_ids(value) -> tuple:
@@ -2629,6 +2780,7 @@ def diff_observation(
 
     basis = previous is not None
     metrics_history = ()
+    halo_population_history = ()
     journal = ()
     chronicle = ()
     focus_tracks = ()
@@ -2640,6 +2792,9 @@ def diff_observation(
         metrics_history = validate_metrics_history(previous.get("metricsHistory"))
         if not metrics_history:
             metrics_history = _seed_metrics_history(previous)
+        halo_population_history = validate_halo_population_history(previous.get("haloPopulationHistory"))
+        if not halo_population_history:
+            halo_population_history = _seed_halo_population_history(previous)
         journal = validate_journal(previous.get("journal"))
         if not journal:
             journal = _seed_journal(previous)
@@ -2725,6 +2880,7 @@ def diff_observation(
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
+        "haloPopulationHistory": halo_population_history,
         "journal": journal,
         "chronicle": chronicle,
         "focusAgentTracks": focus_tracks,
@@ -3005,6 +3161,10 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "births": diff["births"],
         "deaths": diff["deaths"],
         "metricsHistory": [dict(entry) for entry in diff.get("metricsHistory", ())],
+        "haloPopulationHistory": [
+            {"regionId": entry["regionId"], "direction": entry["direction"], "points": [dict(point) for point in entry["points"]]}
+            for entry in diff.get("haloPopulationHistory", ())
+        ],
         "predictionReviews": [dict(review) for review in diff.get("predictionReviews", ())],
         "haloPopulationDeltas": [dict(row) for row in diff.get("haloPopulationDeltas", {}).get("regions", ())],
         "worldMap": render_world_map(observation["snapshot"], topics),
@@ -3096,6 +3256,11 @@ def build_record(
     # the chronicle must count only topics introduced by this observation run.
     chronicle_input["topics"] = journal_entry["topics"]
     chronicle = list(update_chronicle(diff.get("chronicle"), chronicle_input))
+    halo_population_history = list(update_halo_population_history(
+        diff.get("haloPopulationHistory"),
+        metrics["halo"],
+        observed_at,
+    ))
     focus_tracks = list(update_focus_agent_tracks(
         diff.get("focusAgentTracks"),
         observation["snapshot"],
@@ -3115,6 +3280,7 @@ def build_record(
         "tick": current["tick"],
         "metrics": metrics,
         "metricsHistory": history,
+        "haloPopulationHistory": halo_population_history,
         "journal": journal,
         "chronicle": chronicle,
         "focusAgentTracks": focus_tracks,
@@ -3163,6 +3329,8 @@ def should_persist(observation: dict, previous: dict | None) -> bool:
         previous_halo_ids = validate_halo_agent_ids(previous.get("haloAgentIds") or ())
         if previous_halo_ids != current["haloAgentIds"]:
             return True
+    if current_halo["haloPresent"] and "haloPopulationHistory" not in previous:
+        return True
     # Same tick / region / living set: persist only if a new topic would be
     # introduced, i.e. the persisted seen-event set would grow.
     if "seenEventIds" not in previous:
@@ -3217,6 +3385,10 @@ def render_overlay(draft: dict) -> dict:
         "previousTick": draft["previousTick"],
         "populationDelta": draft["populationDelta"],
         "metricsHistory": [dict(entry) for entry in draft.get("metricsHistory", ())],
+        "haloPopulationHistory": [
+            {"regionId": entry["regionId"], "direction": entry["direction"], "points": [dict(point) for point in entry["points"]]}
+            for entry in draft.get("haloPopulationHistory", ())
+        ],
         "predictionReviews": [dict(review) for review in draft.get("predictionReviews", ())],
         "worldMap": draft["worldMap"],
         "haloWorldMap": draft.get("haloWorldMap", COMBINED_MAP_UNAVAILABLE),
