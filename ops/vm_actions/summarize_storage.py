@@ -100,7 +100,7 @@ RUN_SOREN_LIVE_CATEGORIES = (
 )
 
 # Fixed recursive /tmp shape families (azumag/docich#6851). Shape names are a
-# closed vocabulary, and only the three largest non-empty families are rendered
+# closed vocabulary, and only the five largest non-empty families are rendered
 # so the identity-free alert context stays bounded.
 SYS_TMP_FIXED_SHAPES = frozenset({
     "devin_overflow",
@@ -113,11 +113,20 @@ SYS_TMP_FIXED_SHAPES = frozenset({
     "agent_ops_file",
     "agent_log_file",
     "runtime_probe_file",
+    "runtime_probe_dir",
+    "agent_ops_dir",
+    "agent_eval_file",
+    "cache_file",
+    "cache_dir",
+    "visual_eval_evidence",
+    "runtime_evidence_file",
+    "runtime_evidence_dir",
+    "agent_workspace_dir",
     "other_dir",
     "other_file",
     "symlink",
 })
-SYS_TMP_SHAPE_RANK_LIMIT = 3
+SYS_TMP_SHAPE_RANK_LIMIT = 5
 
 SUPPORTED_BREAKDOWN_VERSIONS = (1, 2)
 

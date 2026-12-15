@@ -974,6 +974,15 @@ SYS_TMP_FIXED_SHAPES = (
     "agent_ops_file",
     "agent_log_file",
     "runtime_probe_file",
+    "runtime_probe_dir",
+    "agent_ops_dir",
+    "agent_eval_file",
+    "cache_file",
+    "cache_dir",
+    "visual_eval_evidence",
+    "runtime_evidence_file",
+    "runtime_evidence_dir",
+    "agent_workspace_dir",
     "other_dir",
     "other_file",
     "symlink",
@@ -985,7 +994,10 @@ SYS_TMP_REPRODUCIBLE_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
 SYS_TMP_EVAL_DIR_RE = re.compile(
     r"(?:tsuitate-exp|tsuitate-variant-labs|tsuitate-independent-eval|tsuitate-ab|"
-    r"tsuitate-eval-[0-9]{8}(?:-verify)?)\Z")
+    r"tsuitate-eval-[0-9]{8}(?:-verify)?|tsuitate-candidates(?:-[0-9]{8})?|"
+    r"tsuitate-variants|tsuitate-brains|tsuitate-grid|"
+    r"tsuitate-history-[0-9]{8}-(?:snapshot|recent[0-9]+)|"
+    r"tsuitate-v[0-9]+-candidates-[0-9]{8}|tsuitate-ab-results-final)\Z")
 SYS_TMP_EVAL_FILE_RE = re.compile(
     r"(?:ab|exp|lab|tsuitate-(?:ab|eval|lab|independent|fixedlab)|"
     r"tsuitate-v[0-9]+-replaylab)[A-Za-z0-9_.=-]*\.(?:json|pkl)(?:\.gz)?\Z")
@@ -1000,6 +1012,16 @@ SYS_TMP_AGENT_OPS_FILE_RE = re.compile(
     r"|(?:scan|pr-scan)(?:[-_a-z0-9]+)?[-.](?:out|err)"
     r"|open-issues(?:-digest)?\.(?:jsonl|graphql|err)"
     r"|docich_issues?\.json"
+    r"|docich-issue-[0-9]+(?:[-_a-z0-9]+)?\.json"
+    r"|pr[0-9]+(?:-[A-Za-z0-9_.=-]+)?\.(?:diff|patch)"
+    r"|repo-probe\.txt"
+    r"|i[0-9]+\.json"
+    r"|devin-(?:export|tsuitate-export)(?:-[A-Za-z0-9_.=-]+)?\.json"
+    r"|gh-runs-[A-Za-z0-9_.=-]+\.json"
+    r"|docich-candidate-issues\.json"
+    r"|docich-live-heads\.txt"
+    r"|(?:gen[0-9]+|issue[0-9]+-generated)\.diff"
+    r"|pr-body-diff\.txt"
     r"|docich_issue_comments\.json"
     r"|moyo_(?:health|snapshot|meta)\.json"
     r"|g[0-9]+snap\.json"
@@ -1007,9 +1029,42 @@ SYS_TMP_AGENT_OPS_FILE_RE = re.compile(
     r"|hanjuku-new-issues\.txt"
     r"|devin-edit-[A-Za-z0-9_.=-]+)\Z")
 SYS_TMP_AGENT_LOG_FILE_RE = re.compile(
-    r"(?:remote\.log\.[A-Za-z0-9_.=-]+|vmops_watch\.log|pytest-extra\.err)\Z")
+    r"(?:remote\.log\.[A-Za-z0-9_.=-]+|vmops_watch\.log|pytest-extra\.err"
+    r"|(?:vmops|deploy|diag|run|storage|vmrun)-?[0-9]{5,}(?:[-_a-z0-9]+)?\.log"
+    r"|vmops-diagnostics-[0-9]+\.log|diag-post-[0-9]+\.log"
+    r"|diag(?:-job)?\.log|deploy-fail\.log|vmops-success-full\.log"
+    r"|watch-main-ci\.log|ci-watch-[0-9]+\.log|vmopsci[0-9]+-watch\.log|(?:j|op)[0-9]+\.log)\Z")
 SYS_TMP_RUNTIME_PROBE_FILE_RE = re.compile(
     r"docich-(?:audio-gap-latest|cpu-profile-latest|storage-reclaim-staged)\.json\Z")
+SYS_TMP_AGENT_EVAL_FILE_RE = re.compile(
+    r"(?:devin-(?:eval|lab)|dsh-(?:ab|v[0-9]+-lab|verify-lab)|"
+    r"eval-(?:v[0-9]+-(?:final|current)|time-test))[A-Za-z0-9_.=-]*"
+    r"\.(?:json|pkl)(?:\.gz)?\Z")
+SYS_TMP_CACHE_FILE_RE = re.compile(
+    r"(?:(?:feat[0-9]+_cache|ohlcv[0-9]+_cache)\.pkl"
+    r"|(?:bitbank_jpy_[0-9]+m_[0-9]+d|free_strategy_[A-Za-z0-9_.=-]*ohlcv_cache)\.json"
+    r"|\.bun-[0-9]+-[A-Za-z0-9_.=-]+\.(?:so|node))\Z")
+SYS_TMP_CACHE_DIR_RE = re.compile(r"(?:gh-cli-cache|node-compile-cache|__pycache__)\Z")
+SYS_TMP_VISUAL_EVAL_FILE_RE = re.compile(
+    r"pursuit(?:[0-9]+)?(?:-[0-9]+)+\.png\Z")
+SYS_TMP_RUNTIME_EVIDENCE_FILE_RE = re.compile(
+    r"(?:(?:decisions|events)(?:-window)?-[0-9]+r?(?:-(?:full|after|cur|previous))?\.jsonl"
+    r"|decisions-[0-9]+r?(?:-[0-9]+-window|-window|-previous)?\.json"
+    r"|ev[0-9]+_hanjuku_(?:decisions|events)\.jsonl"
+    r"|(?:ev|dec)(?:-(?:prev|cur))?-[0-9]+\.jsonl"
+    r"|audit-[0-9]+\.jsonl|evidence-[0-9]+-decisions\.jsonl"
+    r"|issue[0-9]+-runtime-evidence\.txt|g[0-9]+-final-timeline\.txt)\Z")
+SYS_TMP_RUNTIME_PROBE_DIR_RE = re.compile(
+    r"probe(?:[0-9]+[A-Za-z0-9_.=-]*|-ud-[A-Za-z0-9_.=-]+)\Z")
+SYS_TMP_AGENT_OPS_DIR_RE = re.compile(
+    r"(?:vmops|vmops(?:-diagnostics)?-?[0-9]{5,}(?:[-_a-z0-9]+)?|vmops-diag-gw-[A-Za-z0-9_.=-]+|"
+    r"(?:run|pr)[0-9]+logs|job[0-9]{5,}|pr[0-9]+-junit)\Z")
+SYS_TMP_RUNTIME_EVIDENCE_DIR_RE = re.compile(
+    r"(?:hanjuku-(?:decision|frame)-sheets|hanjuku-[0-9]+-evidence|issue[0-9]+-evidence|"
+    r"evidence-[0-9]+|adr[0-9]+_pr[0-9]+_frames|lawsim_shots)\Z")
+SYS_TMP_AGENT_WORKSPACE_DIR_RE = re.compile(
+    r"(?:docich-exp-code|soviet-audit-check|(?:docich-)?issue-round-[A-Za-z0-9_.=-]+|"
+    r"dsh-(?:spill|subprocess)-[A-Za-z0-9_.=-]+)\Z")
 
 
 def _sys_tmp_shape(entry, st):
@@ -1036,6 +1091,16 @@ def _sys_tmp_shape(entry, st):
             shape = "pytest_run"
         elif SYS_TMP_WORKTREE_RESCUE_RE.fullmatch(name):
             shape = "worktree_rescue"
+        elif SYS_TMP_CACHE_DIR_RE.fullmatch(name):
+            shape = "cache_dir"
+        elif SYS_TMP_RUNTIME_EVIDENCE_DIR_RE.fullmatch(name):
+            shape = "runtime_evidence_dir"
+        elif SYS_TMP_RUNTIME_PROBE_DIR_RE.fullmatch(name):
+            shape = "runtime_probe_dir"
+        elif SYS_TMP_AGENT_OPS_DIR_RE.fullmatch(name):
+            shape = "agent_ops_dir"
+        elif SYS_TMP_AGENT_WORKSPACE_DIR_RE.fullmatch(name):
+            shape = "agent_workspace_dir"
         else:
             shape = "git_worktree" if has_git else "other_dir"
         return shape, has_git, complete
@@ -1047,6 +1112,14 @@ def _sys_tmp_shape(entry, st):
         return "agent_log_file", False, True
     if SYS_TMP_RUNTIME_PROBE_FILE_RE.fullmatch(name):
         return "runtime_probe_file", False, True
+    if SYS_TMP_AGENT_EVAL_FILE_RE.fullmatch(name):
+        return "agent_eval_file", False, True
+    if SYS_TMP_CACHE_FILE_RE.fullmatch(name):
+        return "cache_file", False, True
+    if SYS_TMP_VISUAL_EVAL_FILE_RE.fullmatch(name):
+        return "visual_eval_evidence", False, True
+    if SYS_TMP_RUNTIME_EVIDENCE_FILE_RE.fullmatch(name):
+        return "runtime_evidence_file", False, True
     return "other_file", False, True
 
 
@@ -19426,7 +19499,7 @@ HEADROOM_AUX_SECTIONS = (
 HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3
 SYS_TMP_EXTENSION_KEEP = 4
-SYS_TMP_SHAPE_KEEP = 3
+SYS_TMP_SHAPE_KEEP = 5
 _STORAGE_ZERO_DEFAULT_KEYS = frozenset({
     "allocated_bytes", "count", "hardlink_duplicates", "present_count",
     "symlink_entries",
