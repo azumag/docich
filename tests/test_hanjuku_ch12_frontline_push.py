@@ -148,7 +148,10 @@ def test_staging_gathering_pushes_hero_plus_five_followers():
     assert len(named(cands)) == len(set(named(cands))), cands
 
 
-def test_staging_ready_boss_wave_first_then_followers_same_plan():
+def test_staging_ready_hub_gather_leads_then_boss_wave_same_plan():
+    # オーナー 2026-12-15: 主人公がハブに居る間は、本城の将軍を3名残して全員
+    # ハブへ集める移動を最優先にする（v2007）。ボス波はハブからその後に出す。
+    # 旧挙動はボス波が先頭で、本城からの追従はその後ろに6名までだった。
     garrison = {HOME: [f'g{i}' for i in range(9)],
                 'ヘリオポリス': [HERO, 's1'],
                 **{c: [f'守り{c}'] for c in ALL_NORMAL if c != 'ヘリオポリス'}}
@@ -159,10 +162,14 @@ def test_staging_ready_boss_wave_first_then_followers_same_plan():
     cands = candidates(mem)
     boss = [i for i, o in enumerate(cands)
             if chart.is_boss_castle(o.get('target')) and o.get('purpose') == 'attack']
-    followers = [i for i, o in enumerate(cands) if o.get('staging_follower') is True]
+    gather = [i for i, o in enumerate(cands) if o.get('ch12_hub_gather') is True]
+    assert len(gather) == 6, cands
+    assert all((cands[i]['source'], cands[i]['target']) == (HOME, 'ヘリオポリス')
+               for i in gather), cands
     assert boss and cands[boss[0]]['general'] == 's1', cands
-    assert followers and boss[0] < min(followers), cands
-    assert len(followers) == 6, cands
+    assert max(gather) < boss[0], cands
+    assert not any(o.get('source') == HOME for o in cands
+                   if o.get('ch12_hub_gather') is not True), cands
     assert len(named(cands)) == len(set(named(cands))), cands
 
 
@@ -389,8 +396,10 @@ def test_ch12_arrival_probe_is_not_advanced_to_200_ticks():
     assert routes.unread_dispatches(mem, 'ワフェルダ')
 
 
-def test_follower_with_stage_first_survives_retakes_stalled(monkeypatch):
-    # レビュー必須1回帰: stage_first付きフォロワーが retakes_stalled 時に消えない。
+def test_hub_gather_survives_retakes_stalled(monkeypatch):
+    # レビュー必須1回帰の後継: retakes_stalled でも本城→ハブの移動は消えない。
+    # オーナー 2026-12-15（v2007）: 主人公がハブに居る間は、ボス集結の追従ではなく
+    # ハブ集結（本城に3名を残して全員）が本城の将軍を運び、計画の先頭に立つ。
     monkeypatch.setattr(replan, '_retakes_stalled', lambda mem, blocking: True)
     garrison = {HOME: [f'g{i}' for i in range(9)], 'ヘリオポリス': ['s1'],
                 **{c: [f'守り{c}'] for c in ALL_NORMAL if c != 'ヘリオポリス'}}
@@ -401,9 +410,12 @@ def test_follower_with_stage_first_survives_retakes_stalled(monkeypatch):
                 boss_staging={'chapter': 12, 'phase': 'gathering', 'since': 0,
                               'started': 0, 'reverts': 0})
     cands = candidates(mem)
-    followers = [o for o in cands if o.get('staging_follower') is True]
-    assert len(followers) == 5, cands
-    assert any(o.get('stage_first') for o in followers), followers
+    gather = [o for o in cands if o.get('ch12_hub_gather') is True]
+    assert len(gather) == 6, cands
+    first = next(o for o in cands if o.get('roster_probe') is not True)
+    assert first.get('ch12_hub_gather') is True, cands
+    assert not any(o.get('staging_follower') is True and o.get('source') == HOME
+                   for o in cands), cands
 
 
 def test_planner_uses_freshest_roster_for_crowded_home():
