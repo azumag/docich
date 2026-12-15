@@ -138,6 +138,52 @@ def test_invalid_payload_fails_closed_and_muted_mode_still_completes(tmp_path):
     assert muted["slides_completed"] == len(_payload()["slides"])
 
 
+def test_queue_capture_alone_does_not_finish_slide_and_played_event_does(tmp_path):
+    g, queue = _g(tmp_path)
+    clock = FakeClock()
+    item = queue / "comment_exact_jiji-news.txt"
+    item.write_text("政府が重要政策を発表しました。", encoding="utf-8")
+    pending = {
+        "wait": "playback",
+        "queue_name": "comment_exact_jiji-news",
+        "played_log_offset": 0,
+        "fallback_until": 20.0,
+        "timeout_at": 180.0,
+    }
+
+    assert not narration.playback_wait_finished(g, pending, clock=clock)
+
+    # The worker claiming/renaming the item is not playback completion.
+    item.rename(queue / "comment_exact_jiji-news.playing")
+    clock.now = 1.0
+    assert not narration.playback_wait_finished(g, pending, clock=clock)
+
+    # Timeout is only a liveness escape after ownership evidence disappears;
+    # it must never prove that a still-playing item finished.
+    clock.now = 180.0
+    assert not narration.playback_wait_finished(g, pending, clock=clock)
+
+    # Even disappearance of the marker is only a fallback signal: the speech
+    # floor must also have elapsed before the slide may advance.
+    clock.now = 1.0
+    (queue / "comment_exact_jiji-news.playing").unlink()
+    assert not narration.playback_wait_finished(g, pending, clock=clock)
+    clock.now = 20.0
+    assert narration.playback_wait_finished(g, pending, clock=clock)
+
+    # A real terminal player event is authoritative and can finish before the
+    # conservative text-length fallback.
+    clock.now = 2.0
+    say_queue = g.webui.soren_root and Path(g.webui.soren_root) / "tmp" / ".say_queue"
+    say_queue.mkdir(parents=True, exist_ok=True)
+    (say_queue / "played.log").write_text(
+        "[00:00:02] played [jiji-news] tmp/.comment_queue/comment_exact_jiji-news.playing\n",
+        encoding="utf-8",
+    )
+    assert narration.playback_event_status(g, "comment_exact_jiji-news", offset=0) == "played"
+    assert narration.playback_wait_finished(g, pending, clock=clock)
+
+
 def test_direct_speech_send_is_sanitized_immediately_before_queueing(tmp_path, monkeypatch):
     g, _queue = _g(tmp_path)
     sent = []

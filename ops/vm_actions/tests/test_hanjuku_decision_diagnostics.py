@@ -544,10 +544,23 @@ class HanjukuDecisionDiagnosticsTests(unittest.TestCase):
                           observed_metric={"capture_source": "world_map"}),
             self.decision(decision="battle_transition_frame", at=92,
                           screen="unknown", phase="transition",
-                          observed_metric={"dark25": 0.91}),
+                          observed_metric={
+                              "dark25": 0.91,
+                              "battle_panel_present": False,
+                              "hand_present": False,
+                              "text_chars": 0,
+                              "pending": [
+                                  "successor_seen",
+                                  "command_open_pending",
+                                  "card_flow:PRIVATE_STAGE"]}),
             self.decision(decision="battle_transition_frame", at=93,
                           screen="text", phase="transition",
-                          observed_metric={"dark25": 0.1}),
+                          observed_metric={
+                              "dark25": 0.1,
+                              "battle_panel_present": True,
+                              "hand_present": True,
+                              "text_chars": 4,
+                              "pending": []}),
             self.decision(decision="sortie_outcome", at=94,
                           general="PRIVATE_GENERAL",
                           observed_metric={
@@ -580,6 +593,12 @@ class HanjukuDecisionDiagnosticsTests(unittest.TestCase):
         self.assertEqual(battle["transition_frames"], 2)
         self.assertEqual(battle["transition_unknown_screen"], 1)
         self.assertEqual(battle["transition_dark80"], 1)
+        self.assertEqual(battle["transition_panel_missing"], 1)
+        self.assertEqual(battle["transition_hand_missing"], 1)
+        self.assertEqual(battle["transition_text_present"], 1)
+        self.assertEqual(battle["transition_pending_successor"], 1)
+        self.assertEqual(battle["transition_pending_command_open"], 1)
+        self.assertEqual(battle["transition_pending_card_flow"], 1)
         self.assertEqual(battle["card_return_rows"], 2)
         self.assertEqual(battle["card_return_uncredited"], 1)
         self.assertEqual(battle["card_return_missing"], 1)
@@ -592,7 +611,7 @@ class HanjukuDecisionDiagnosticsTests(unittest.TestCase):
         })
         encoded = json.dumps(output, ensure_ascii=False)
         for private in ("PRIVATE_NAME", "PRIVATE_FRAGMENT", "PRIVATE_CASTLE",
-                        "PRIVATE_GENERAL", "PRIVATE_CARD"):
+                        "PRIVATE_GENERAL", "PRIVATE_CARD", "PRIVATE_STAGE"):
             self.assertNotIn(private, encoded)
 
     def test_egg_outcome_counts_read_previous_and_current_tails(self):

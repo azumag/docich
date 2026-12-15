@@ -275,10 +275,12 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   `battle_occlusion_readthrough`（件数、`attack_plan`/`garrison` 文脈一致件数、
   `voiced_mark_fade` 件数）、`attack_successor_capture_evidence`（件数と
   `roof`/`world_map`/`other` の固定source別件数）、`battle_transition_frame`
-  （件数、`screen=unknown` 件数、`dark25>=0.8` 件数）、返却札を持つ
-  `sortie_outcome`（件数、未計上件数、receipt不一致件数、receipt確認tick欠損件数）です。
+  （件数、`screen=unknown` 件数、`dark25>=0.8` 件数、battle panel欠損・hand欠損・
+  text存在件数、後継確認系/`command_open_pending`/`card_flow` のpending別件数）、
+  返却札を持つ `sortie_outcome`（件数、未計上件数、receipt不一致件数、
+  receipt確認tick欠損件数）です。
   各系列の最終発生からの秒数だけを `last_age_sec` に返し、将軍名・城名・札名・
-  fragment・log本文は出しません。`window_rows` と `status` は親の走査結果に従います。
+  fragment・card_flow段階・log本文は出しません。`window_rows` と `status` は親の走査結果に従います。
 - `prediction` は予想王の read-only 観測を、hard ceiling で落ちない top-level
   セクションとして持つ（#2805）。台帳・Soren handoff・半熟英雄の予想ラウンド・
   yoso コーナー実行・予想境界はすべて `corners` の中にあり、`corners` は
@@ -1747,8 +1749,14 @@ fixed shape は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`re
 帰属させてから descendants を数えます。`scan_complete=false` のときの count/bytes は
 証明できた範囲の lower bound であり、回収量や完全な残量として読んではいけません。
 headroom compaction では大きい順に最大 5 件 + `other_shapes` 集計へ畳まれます。
+`other_shapes.shape_breakdown` には畳まれた側の nonempty fixed shape が最大 5 件、
+closed vocabulary の shape 名と count/allocated bytes だけで残り、`breakdown_omitted_shapes`
+はその先に残った nonempty shape 数です。実際の path・ファイル名はここにも出しません。
 `summarize_storage.py` は alert context が膨らまないよう、大きい順に最大 5 件だけを
-`sys_tmp_shape<N>` / `_bytes` / `_count` として投影します。
+`sys_tmp_shape<N>` / `_bytes` / `_count` として投影します。畳まれた側の
+`shape_breakdown` はさらに最大 3 件だけを `sys_tmp_other_shape<N>` / `_bytes` / `_count`
+として投影し、投影されなかった nonempty shape 数を `sys_tmp_other_shape_omitted` に入れます。
+compaction 前の診断でも、top 5 に入らなかった nonempty fixed shape を同じ上限で投影します。
 
 ### opencode session ファイルのサブパス指標（#3140）
 

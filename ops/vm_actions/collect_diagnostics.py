@@ -16388,6 +16388,12 @@ def _empty_hanjuku_battle_observability(status='unavailable'):
         'transition_frames': 0,
         'transition_unknown_screen': 0,
         'transition_dark80': 0,
+        'transition_panel_missing': 0,
+        'transition_hand_missing': 0,
+        'transition_text_present': 0,
+        'transition_pending_successor': 0,
+        'transition_pending_command_open': 0,
+        'transition_pending_card_flow': 0,
         'card_return_rows': 0,
         'card_return_uncredited': 0,
         'card_return_missing': 0,
@@ -16511,6 +16517,27 @@ def _hanjuku_egg_outcome_counts(runtime, active, now, *, include_battle_observab
                         if (type(dark) in (int, float) and math.isfinite(dark)
                                 and dark >= 0.8):
                             battle_obs['transition_dark80'] += 1
+                        if metric.get('battle_panel_present') is False:
+                            battle_obs['transition_panel_missing'] += 1
+                        if metric.get('hand_present') is False:
+                            battle_obs['transition_hand_missing'] += 1
+                        text_chars = metric.get('text_chars')
+                        if type(text_chars) is int and text_chars > 0:
+                            battle_obs['transition_text_present'] += 1
+                        pending = metric.get('pending')
+                        pending = pending if isinstance(pending, list) else []
+                        successor_keys = {
+                            'successor_seen', 'attack_successor_seen',
+                            'entry_successor_seen', 'unlocated_successor_seen',
+                            'unlocated_zero_candidate', 'finished_replacement_seen'}
+                        if any(isinstance(item, str) and item in successor_keys
+                               for item in pending):
+                            battle_obs['transition_pending_successor'] += 1
+                        if 'command_open_pending' in pending:
+                            battle_obs['transition_pending_command_open'] += 1
+                        if any(isinstance(item, str) and item.startswith('card_flow:')
+                               for item in pending):
+                            battle_obs['transition_pending_card_flow'] += 1
                     elif decision == 'sortie_outcome':
                         returned = metric.get('cards_returned')
                         if isinstance(returned, list) and returned:
@@ -19805,6 +19832,7 @@ HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3
 SYS_TMP_EXTENSION_KEEP = 4
 SYS_TMP_SHAPE_KEEP = 5
+SYS_TMP_OTHER_SHAPE_BREAKDOWN_KEEP = 5
 _STORAGE_ZERO_DEFAULT_KEYS = frozenset({
     "allocated_bytes", "count", "hardlink_duplicates", "present_count",
     "symlink_entries",
@@ -19888,11 +19916,27 @@ def _compact_storage_headroom(section):
             rest = [shapes.get(name) for name in rest_names]
             rest = [bucket for bucket in rest if isinstance(bucket, dict)]
             kept = {name: shapes[name] for name in keep_names}
+            rest_rows = []
+            nonempty_rest = 0
+            for name in rest_names:
+                bucket = shapes.get(name)
+                if not isinstance(bucket, dict):
+                    continue
+                count = int(bucket.get("count") or 0)
+                allocated = int(bucket.get("allocated_bytes") or 0)
+                if not count and not allocated:
+                    continue
+                nonempty_rest += 1
+                if len(rest_rows) < SYS_TMP_OTHER_SHAPE_BREAKDOWN_KEEP:
+                    rest_rows.append({"shape": name, "count": count,
+                                      "allocated_bytes": allocated})
             kept["other_shapes"] = {
                 "count": sum(int(bucket.get("count") or 0) for bucket in rest),
                 "allocated_bytes": sum(int(bucket.get("allocated_bytes") or 0)
                                        for bucket in rest),
                 "omitted_shapes": len(rest_names),
+                "shape_breakdown": rest_rows,
+                "breakdown_omitted_shapes": max(0, nonempty_rest - len(rest_rows)),
             }
             top_level["fixed_shapes"] = kept
             top_level["fixed_shape_order"] = keep_names

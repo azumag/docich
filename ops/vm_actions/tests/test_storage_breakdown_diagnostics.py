@@ -1254,14 +1254,14 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertEqual(frozenset(collector.SYS_TMP_FIXED_SHAPES),
                          summary.SYS_TMP_FIXED_SHAPES)
 
-    def test_sys_tmp_shape_ranking_renders_only_fixed_top_three(self):
+    def test_sys_tmp_compacted_shape_breakdown_is_bounded(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
         breakdown = {"version": 2, "sys_tmp": leaf}
         breakdown["sys_tmp_top_level"] = {
             "scan_complete": False,
             "fixed_shape_order": [
                 "devin_overflow", "evaluation_artifact", "git_worktree",
-                "other_dir", "cache_file", "visual_eval_evidence", "not-a-fixed-shape",
+                "other_dir", "cache_file",
             ],
             "fixed_shapes": {
                 "devin_overflow": {"count": 20, "allocated_bytes": 9000},
@@ -1271,6 +1271,19 @@ class StorageSummaryTests(unittest.TestCase):
                 "cache_file": {"count": 3, "allocated_bytes": 5000},
                 "visual_eval_evidence": {"count": 2, "allocated_bytes": 4000},
                 "not-a-fixed-shape": {"count": 99, "allocated_bytes": 9999},
+                "other_shapes": {
+                    "count": 8,
+                    "allocated_bytes": 12000,
+                    "omitted_shapes": 6,
+                    "shape_breakdown": [
+                        {"shape": "visual_eval_evidence", "count": 2, "allocated_bytes": 4000},
+                        {"shape": "not-a-fixed-shape", "count": 1, "allocated_bytes": 500},
+                        {"shape": "runtime_evidence_file", "count": 3, "allocated_bytes": 3500},
+                        {"shape": "cache_dir", "count": 1, "allocated_bytes": 2500},
+                        {"shape": "test_artifact", "count": 1, "allocated_bytes": 1500},
+                    ],
+                    "breakdown_omitted_shapes": 2,
+                },
             },
         }
 
@@ -1286,8 +1299,50 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_shape5=cache_file", context)
         self.assertIn("sys_tmp_shape_ranked=5", context)
         self.assertNotIn("sys_tmp_shape6=", context)
-        self.assertNotIn("visual_eval_evidence", context)
-        self.assertNotIn("not-a-fixed-shape", context)
+        self.assertIn("sys_tmp_other_shape1=visual_eval_evidence", context)
+        self.assertIn("sys_tmp_other_shape1_bytes=4000", context)
+        self.assertIn("sys_tmp_other_shape1_count=2", context)
+        self.assertIn("sys_tmp_other_shape2=runtime_evidence_file", context)
+        self.assertIn("sys_tmp_other_shape2_bytes=3500", context)
+        self.assertIn("sys_tmp_other_shape3=cache_dir", context)
+        self.assertIn("sys_tmp_other_shape_ranked=3", context)
+        self.assertIn("sys_tmp_other_shape_omitted=3", context)
+        self.assertNotIn("sys_tmp_other_shape4=", context)
+        self.assertNotIn("sys_tmp_other_shape1=not-a-fixed-shape", context)
+        self.assertNotIn("sys_tmp_other_shape2=not-a-fixed-shape", context)
+        self.assertNotIn("sys_tmp_other_shape3=not-a-fixed-shape", context)
+
+    def test_sys_tmp_other_shapes_are_derived_from_uncompacted_order(self):
+        leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
+        breakdown = {"version": 2, "sys_tmp": leaf}
+        breakdown["sys_tmp_top_level"] = {
+            "scan_complete": True,
+            "fixed_shape_order": [
+                "devin_overflow", "evaluation_artifact", "git_worktree",
+                "other_dir", "cache_file", "visual_eval_evidence",
+                "runtime_evidence_file", "cache_dir", "test_artifact",
+            ],
+            "fixed_shapes": {
+                "devin_overflow": {"count": 20, "allocated_bytes": 9000},
+                "evaluation_artifact": {"count": 10, "allocated_bytes": 8000},
+                "git_worktree": {"count": 5, "allocated_bytes": 7000},
+                "other_dir": {"count": 4, "allocated_bytes": 6000},
+                "cache_file": {"count": 3, "allocated_bytes": 5000},
+                "visual_eval_evidence": {"count": 2, "allocated_bytes": 4000},
+                "runtime_evidence_file": {"count": 3, "allocated_bytes": 3500},
+                "cache_dir": {"count": 1, "allocated_bytes": 2500},
+                "test_artifact": {"count": 1, "allocated_bytes": 1500},
+            },
+        }
+
+        _available, _incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertIn("sys_tmp_other_shape1=visual_eval_evidence", context)
+        self.assertIn("sys_tmp_other_shape2=runtime_evidence_file", context)
+        self.assertIn("sys_tmp_other_shape3=cache_dir", context)
+        self.assertIn("sys_tmp_other_shape_ranked=3", context)
+        self.assertIn("sys_tmp_other_shape_omitted=1", context)
+        self.assertNotIn("sys_tmp_other_shape4=", context)
 
     def test_renders_fixed_numeric_context_only(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 123}
