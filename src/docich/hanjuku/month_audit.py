@@ -3216,15 +3216,39 @@ def _chikujou_event(record, after, before, records):
 
 
 def _chikujou_terminal_diagnostic(rows, month):
-    """Keep the last bounded build-list hold that explains an untried candidate."""
+    """Keep the last bounded build-list evidence that explains an untried candidate."""
     for row in reversed(rows):
-        if not isinstance(row, dict) or row.get('decision') != 'chikujou_held':
+        if not isinstance(row, dict):
             continue
         if month is not None and row.get('month') not in (None, month):
             continue
+        decision = row.get('decision')
         metric = row.get('observed_metric')
         if not isinstance(metric, dict):
             metric = {}
+        if decision == 'chikujou_held':
+            deviation_reason = row.get('deviation_reason')
+            hold_reason = row.get('reason')
+        elif decision == 'month_sub_abort':
+            # docich#6234 kept build_scroll on a generic abort, but the audit
+            # only read chikujou_held, so the exact scan state still never
+            # reached the filed issue (docich#7009). Surface the same bounded
+            # evidence here; it is diagnostic only, not proof that the row was absent.
+            scroll = metric.get('build_scroll')
+            if not isinstance(scroll, dict):
+                continue
+            scroll = dict(scroll)
+            if type(scroll.get('presses')) is int:
+                scroll['scrolls'] = scroll['presses']
+            if type(scroll.get('same')) is int:
+                scroll['stalled'] = scroll['same']
+            if isinstance(metric.get('text'), str):
+                scroll['text'] = metric['text']
+            metric = scroll
+            deviation_reason = 'month_sub_abort_scan_incomplete'
+            hold_reason = row.get('reason')
+        else:
+            continue
 
         def names(key, cap):
             value = metric.get(key)
@@ -3234,8 +3258,8 @@ def _chikujou_terminal_diagnostic(rows, month):
                     if isinstance(item, str)]
 
         diagnostic = {
-            'deviation_reason': _bounded_text(row.get('deviation_reason'), 80),
-            'reason': _bounded_text(row.get('reason'), 200),
+            'deviation_reason': _bounded_text(deviation_reason, 80),
+            'reason': _bounded_text(hold_reason, 200),
             'visible': names('visible', 4),
             'seen': names('seen', 16),
             'missing': names('missing', 8),
@@ -3258,6 +3282,12 @@ def _chikujou_terminal_diagnostic(rows, month):
             'action': _bounded_text(metric.get('action'), 8),
             'input_episodes': (metric.get('input_episodes')
                                if type(metric.get('input_episodes')) is int else None),
+            'since_new_row': (metric.get('since_new_row')
+                              if type(metric.get('since_new_row')) is int else None),
+            'end_down': metric.get('end_down') if type(metric.get('end_down')) is bool else None,
+            'end_up': metric.get('end_up') if type(metric.get('end_up')) is bool else None,
+            'catalog_unreliable': (metric.get('catalog_unreliable')
+                                   if type(metric.get('catalog_unreliable')) is bool else None),
             'screen_kind': _bounded_text(metric.get('screen_kind'), 32),
         }
         # docich#5993: the last scroll frames explain why the candidate row

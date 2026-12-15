@@ -1913,6 +1913,17 @@ def _chikujou_scroll_abort_state(state):
     return snapshot
 
 
+def _copy_chikujou_scroll_state(value):
+    """Carry the month-long castle-row scan across continuations of one list."""
+    if not isinstance(value, dict):
+        return None
+    copied = dict(value)
+    for key in ('seen_keys', 'seen'):
+        if isinstance(value.get(key), list):
+            copied[key] = list(value[key])
+    return copied
+
+
 CHIKUJOU_DEFER_LIMIT = 2   # 月内で築城探索を出撃へ譲る回数の上限(owner 2026-11-27 #5733)
 
 
@@ -2277,6 +2288,9 @@ def _chikujou_continue_list(screen, mem, sub):
                 'key': key, 'left_menu': True, 'chikujou_version': 2,
                 'rows_tried': list(shop.get('chikujou_tried') or []),
                 'chikujou_identity': identity, 'chikujou_chapter': mem.get('chapter')}
+    scroll_state = _copy_chikujou_scroll_state(sub.get('build_scroll'))
+    if scroll_state is not None:
+        next_sub['build_scroll'] = scroll_state
     shop['chikujou'] = 'opened'
     _flow(mem)['month_sub'] = next_sub
     _record(mem, 'chikujou_continue', month=key,
@@ -2336,6 +2350,9 @@ def _chikujou_continue_declined_list(screen, mem, sub):
                 'key': key, 'left_menu': True, 'chikujou_version': 2,
                 'rows_tried': list(shop.get('chikujou_tried') or []),
                 'chikujou_identity': identity, 'chikujou_chapter': mem.get('chapter')}
+    scroll_state = _copy_chikujou_scroll_state(sub.get('build_scroll'))
+    if scroll_state is not None:
+        next_sub['build_scroll'] = scroll_state
     shop['chikujou'] = 'opened'
     _flow(mem)['month_sub'] = next_sub
     _record(mem, 'chikujou_decline_continue', month=key,
