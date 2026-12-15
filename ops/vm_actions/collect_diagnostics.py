@@ -9025,6 +9025,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1985-hero-hub-pending-replan",
             "hanjuku-chart-v1986-continuous-attack-resource-check",
             "hanjuku-chart-v1987-chikujou-before-merchant",
+            "hanjuku-chart-v1989-spaced-name-successor",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

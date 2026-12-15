@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import re
 
-from .screen import (SUMMER_BONUS_CHOICES, Screen, card_select_header, castle_roofs,
-                     field_card_list_rows, month_confirmation_positions)
+from .screen import (SUMMER_BONUS_CHOICES, Screen, _general_name_spans, card_select_header,
+                     castle_roofs, field_card_list_rows, month_confirmation_positions)
 # The policy's map readers. Flows import them from here (not from .screen) so a
 # rebinding through the hanjuku_policy facade reaches every policy caller while
 # screen.parse keeps its own binding, as in the single-module policy.
@@ -42,33 +42,9 @@ ALL_CARD_NAMES = frozenset(reference.ALL_CARD_IDS) | EXTRA_CARD_NAMES
 
 
 # ---------------------------------------------------------------- menus
-_SPACED_GENERALS = tuple(sorted((name for name in GENERAL_HP if ' ' in name),
-                                key=len, reverse=True))
-
-
-def _general_name_spans(line):
-    spans = line.spans()
-    if not _SPACED_GENERALS or len(spans) < 2:
-        return spans
-    out, i = [], 0
-    while i < len(spans):
-        x, word = spans[i]
-        merged, end = word, i
-        while end + 1 < len(spans):
-            nx, next_word = spans[end + 1]
-            if nx != x + 8 * (len(merged) + 1):
-                break
-            trial = f'{merged} {next_word}'
-            if not any(name.startswith(trial) for name in _SPACED_GENERALS):
-                break
-            merged, end = trial, end + 1
-        if merged in _SPACED_GENERALS:
-            out.append((x, merged))
-            i = end + 1
-        else:
-            out.append((x, word))
-            i += 1
-    return out
+# The spaced-roster-name merge (docich#6715, _general_name_spans) lives in
+# .screen so the battle panel and the summon HP rows read ラ ターシュ with the
+# same rule as the menus here.
 
 
 def _options(screen: Screen) -> list[tuple[int, int, str]]:

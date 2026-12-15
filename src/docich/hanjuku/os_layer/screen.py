@@ -14,6 +14,7 @@ import re
 from .font import UNKNOWN, TextLine, attached_mark_cells, dark, joined, light, read_lines, row_masks, white
 from .pixels import Frame, band_bits, bit_points, near_bits, union_bits
 from ... import hanjuku_reference as _reference
+from ...hanjuku_egg_reference import GENERAL_HP
 
 HEADER = re.compile(r'(?:(\d+)わ)?(\d+)ねん(\d+)のつき(\d+)G')
 PRICE = re.compile(r'^(\S+?)(\d+)G$')
@@ -618,6 +619,12 @@ def _dome_camps(frame: Frame) -> list[dict]:
     return found
 
 
+# Name fields of the side-by-side battle panel: the enemy name starts at x=24
+# and the ally name at x=152, eight cells each up to the HP fields (88-111 /
+# 216-239). Measured on the g1639 2026-12-15 11:40-11:43 decision frames.
+PANEL_NAME_FIELDS = {'enemy': (24, 88), 'ally': (152, 216)}
+
+
 @dataclass
 class Battle:
     enemy: str | None
@@ -626,6 +633,50 @@ class Battle:
     ally_hp: int | None
     enemy_egg: bool = False
     ally_egg: bool = False
+    # (x, glyph) cells of each name field. UNKNOWN marks a tile that did not
+    # read: a soldier sprite flying over the panel turned 'ラ ターシュ' into
+    # 'ターシ'/'ラ'/'ターシュ' and 'レモン' into 'モン' (g1639 2026-12-15).
+    # Empty for a Battle built without pixels. Evidence for reading a covered
+    # name only: a panel still equals (and prints as) the names and HP it shows.
+    enemy_field: tuple = field(default=(), compare=False, repr=False)
+    ally_field: tuple = field(default=(), compare=False, repr=False)
+
+    @property
+    def enemy_occluded(self) -> bool:
+        return any(ch == UNKNOWN for _, ch in self.enemy_field)
+
+    @property
+    def ally_occluded(self) -> bool:
+        return any(ch == UNKNOWN for _, ch in self.ally_field)
+
+
+def panel_name_reads_as(field, name, side: str) -> bool:
+    """An occluded name field is still ``name``, matched glyph by glyph.
+
+    Every readable glyph sits on that name's own cell, every glyph of the
+    name is readable there or hidden (UNKNOWN), never blank, no readable glyph
+    stands where the name has none, and at least two glyphs agree. Callers
+    pass only names the panel already showed whole (the open record or a
+    pending two-panel reading); a field cannot name a general it never
+    showed whole.
+    """
+    if not field or not isinstance(name, str) or side not in PANEL_NAME_FIELDS:
+        return False
+    x0, x1 = PANEL_NAME_FIELDS[side]
+    expected = {x0 + 8 * i: ch for i, ch in enumerate(name) if ch != ' '}
+    if not expected or max(expected) >= x1:
+        return False
+    cells = dict(field)
+    agreed = 0
+    for x, ch in expected.items():
+        got = cells.get(x)
+        if got is None or (got != UNKNOWN and got != ch):
+            return False
+        if got == ch:
+            agreed += 1
+    if any(got != UNKNOWN and x not in expected for x, got in cells.items()):
+        return False
+    return agreed >= 2
 
 
 # ぶつかり合いの連打ゲージ (青ゲージ)。gcgx battle.html: ぶつかった際にバーが
@@ -950,6 +1001,56 @@ def _panel_egg(frame: Frame, side: str) -> bool:
     return colored >= PANEL_EGG_MIN_PIXELS
 
 
+# docich#6715: ラ ターシュ (#117) is the only roster name the game draws with a
+# blank cell. Runs of known glyphs split at that blank, so a reader taking the
+# first word saw 'ラ' and one joining the words saw 'ラターシュ'; neither is a
+# roster key. Two runs merge only across exactly one blank cell and only into
+# a roster spelling. A glyph hidden by a sprite reads as an unknown cell and
+# leaves a wider gap, so a covered name is never merged into a guess.
+_SPACED_GENERALS = tuple(sorted((name for name in GENERAL_HP if ' ' in name),
+                                key=len, reverse=True))
+
+
+def _general_name_spans(line):
+    spans = line.spans()
+    if not _SPACED_GENERALS or len(spans) < 2:
+        return spans
+    out, i = [], 0
+    while i < len(spans):
+        x, word = spans[i]
+        merged, end = word, i
+        while end + 1 < len(spans):
+            nx, next_word = spans[end + 1]
+            if nx != x + 8 * (len(merged) + 1):
+                break
+            trial = f'{merged} {next_word}'
+            if not any(name.startswith(trial) for name in _SPACED_GENERALS):
+                break
+            merged, end = trial, end + 1
+        if merged in _SPACED_GENERALS:
+            out.append((x, merged))
+            i = end + 1
+        else:
+            out.append((x, word))
+            i += 1
+    return out
+
+
+def _panel_general(line: TextLine, x0: int, x1: int, first_word: str) -> str:
+    """The battle panel half's general: a spaced roster name, else the first word.
+
+    g1639 2026-12-15 11:40: キッシュ beat ファンゴル's ハバティー and
+    the second defender ラ ターシュ came out. The panel read 'ラ', so the
+    next-defender handoff (which needs a roster name) never ran, the castle
+    was booked as captured, and the new fight opened only when キッシュ was
+    already at HP 0 with his egg and both cards unused.
+    """
+    for x, word in _general_name_spans(line):
+        if x0 <= x < x1:
+            return word if word in _SPACED_GENERALS else first_word
+    return first_word
+
+
 def _battle(frame: Frame) -> Battle | None:
     lines = read_lines(frame, predicate=dark, rect=(0, 160, 256, 200))
     for line in lines:
@@ -958,9 +1059,13 @@ def _battle(frame: Frame) -> Battle | None:
             enemy_hp, ally_hp = _human_hp(frame, line, 88), _human_hp(frame, line, 216)
             if (enemy_hp is not None and ally_hp is not None
                     and str(enemy_hp) == left[-1] and str(ally_hp) == right[-1]):
-                return Battle(left[0], enemy_hp, right[0], ally_hp,
+                fields = {side: tuple((x, ch) for x, ch in line.cells if x0 <= x < x1)
+                          for side, (x0, x1) in PANEL_NAME_FIELDS.items()}
+                return Battle(_panel_general(line, 0, 128, left[0]), enemy_hp,
+                              _panel_general(line, 128, 256, right[0]), ally_hp,
                               enemy_egg=_panel_egg(frame, 'enemy'),
-                              ally_egg=_panel_egg(frame, 'ally'))
+                              ally_egg=_panel_egg(frame, 'ally'),
+                              enemy_field=fields['enemy'], ally_field=fields['ally'])
     return None
 
 
@@ -1199,7 +1304,10 @@ def _egg_rows(frame: Frame) -> list[EggRow]:
         left, right = line.words(0, 128), line.words(128, 256)
         if len(left) >= 2 and len(right) >= 2:
             continue          # the standard side-by-side battle panel
-        spans = line.spans()
+        # The joined row name must be the roster spelling: 'ラターシュ' (both
+        # runs glued) matched no general, so the summon fight lost the enemy
+        # general's max HP and strength (g1639 2026-12-15 11:41, vs レモン).
+        spans = _general_name_spans(line)
         if len(spans) < 2 or not spans[-1][1].isdigit() or spans[0][1].isdigit():
             continue
         window = range(120, 248) if spans[0][0] >= 128 else range(0, 120)

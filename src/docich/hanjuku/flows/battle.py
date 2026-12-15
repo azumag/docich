@@ -12,11 +12,11 @@ from ..state.regions import world as _world, flow as _flow, journal as _journal,
 import re
 import time
 from collections import Counter
-from dataclasses import asdict
+from dataclasses import asdict, replace as _replace
 
 from ..judgment.battle import _general_egg_rescue_recheck
 from . import egg_bait
-from ..os_layer.screen import Screen, _card_picker_rows
+from ..os_layer.screen import Screen, _card_picker_rows, panel_name_reads_as
 from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_experience as experience
 from ... import hanjuku_reference as reference
@@ -281,13 +281,20 @@ def _attack_defender_successor(mem, cur, b):
     バーミセリ was judged from the old panel (24 vs 0) and recorded as
     captured:フヌイヌム. The new defender stands at HP above 0 where the
     beaten one read 0, so a misread of the old name cannot qualify.
+
+    An unresolved new name still continues the attack (g1639 2026-12-15
+    11:40: the panel read ラ ターシュ as 'ラ'). The old fight's 0 and the new
+    HP above it already separate the two defenders; requiring a roster name
+    only handed the panel to ``_finished_record_replaced``, which booked
+    captured:ファンゴル and opened the new fight after キッシュ was at HP 0.
+    A known name must still fit that general's max HP.
     """
     maximum = general_max_hp(b.enemy)
     eligible = (cur.get('side') == 'attack' and bool(cur.get('castle'))
                 and type(cur.get('enemy_hp')) is int and cur['enemy_hp'] == 0
                 and type(cur.get('ally_hp')) is int and cur['ally_hp'] > 0
                 and b.ally == cur.get('ally') and b.enemy != cur.get('enemy')
-                and maximum is not None and 0 < b.enemy_hp <= maximum
+                and 0 < b.enemy_hp and (maximum is None or b.enemy_hp <= maximum)
                 and b.ally_hp <= cur['ally_hp'])
     reading = [b.enemy, b.ally]
     if not eligible:
@@ -725,6 +732,12 @@ def _finished_record_replaced(mem, cur, b):
         return False
     battle_end(mem, 'battle', panel_changed=True)
     reset_battle_controls(mem)
+    # The two agreeing readings that close the old fight are the new fight's
+    # two-panel opening: open it on this frame like the successor handoffs.
+    # Waiting for two more readings cost the window a melee needs (g1639
+    # 2026-12-15 11:40/11:43: sprites over the names and fades kept the gate
+    # from agreeing until the ally was already at HP 0).
+    mem['battle_seen'] = reading
     return True
 
 
@@ -1181,10 +1194,63 @@ def _end_allied_egg_on_melee(mem, cur):
             reason='味方卵モンスターの召喚後に将軍の白兵パネルへ戻ったため、卵段階の終了として切り札優先へ進む')
 
 
+# Readings a two-panel gate is waiting to see again, each [enemy, ally].
+_PENDING_PANEL_READINGS = ('successor_seen', 'attack_successor_seen', 'entry_successor_seen',
+                           'finished_replacement_seen')
+
+
+def _occlusion_candidates(mem, side):
+    """(record name, pending names) a covered half of the panel may be."""
+    index = 0 if side == 'enemy' else 1
+    cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    pending = [mem.get('battle_seen'), *(cur.get(key) for key in _PENDING_PANEL_READINGS)]
+    names = {reading[index] for reading in pending
+             if isinstance(reading, list) and len(reading) == 2 and isinstance(reading[index], str)}
+    return cur.get(side), names
+
+
+def _read_through_occlusion(mem, b):
+    """(battle, unresolved) for a panel whose name field a sprite partly hides.
+
+    g1639 2026-12-15: soldiers flying over the panel read ラ ターシュ as
+    'ターシ'/'ラ'/'ターシュ' (11:40:39-41) and レモン as 'モン' (11:43:48).
+    Every such frame was a "different battle": the live fight sent nothing
+    while キッシュ fell 26->0, and two identical 'モン' readings would have
+    bound a successor fight to a general who does not exist. A hidden half is
+    the open record's name when its readable glyphs sit on that name's own
+    cells (``panel_name_reads_as``), else the one name a two-panel gate is
+    waiting for, so a sprite neither splits the live fight nor restarts a
+    pending opening. Otherwise the reading is unresolved and no path may open
+    or rebind a record from it.
+    """
+    names = {'enemy': b.enemy, 'ally': b.ally}
+    for side, occluded, field in (('enemy', b.enemy_occluded, b.enemy_field),
+                                  ('ally', b.ally_occluded, b.ally_field)):
+        if not occluded:
+            continue
+        record, pending = _occlusion_candidates(mem, side)
+        if panel_name_reads_as(field, record, side):
+            names[side] = record
+            continue
+        fits = {name for name in pending if panel_name_reads_as(field, name, side)}
+        if len(fits) != 1:
+            return b, True
+        names[side] = fits.pop()
+    if (names['enemy'], names['ally']) == (b.enemy, b.ally):
+        return b, False
+    return _replace(b, enemy=names['enemy'], ally=names['ally']), False
+
+
 def battle_step(screen: Screen, mem):
     b = screen.battle
-    if (b is None or not b.enemy or not b.ally or UNKNOWN in b.enemy or UNKNOWN in b.ally
-            or any(type(hp) is not int or hp < 0 for hp in (b.enemy_hp, b.ally_hp))):
+    unreadable = (b is None or not b.enemy or not b.ally or UNKNOWN in b.enemy or UNKNOWN in b.ally
+                  or any(type(hp) is not int or hp < 0 for hp in (b.enemy_hp, b.ally_hp)))
+    if not unreadable:
+        healed, unreadable = _read_through_occlusion(mem, b)
+        if healed is not b:
+            b = healed
+            screen = _replace(screen, battle=b)
+    if unreadable:
         mem['battle_seen'] = None
         mem.pop('melee_opening_candidate', None)
         if mem.get('battle'):
