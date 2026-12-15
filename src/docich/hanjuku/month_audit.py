@@ -4892,6 +4892,10 @@ def _decision_rows(rows, limit):
                 value = _bounded_int(metric.get(key), 0, 10 ** 6)
                 if value is not None:
                     item[key] = value
+        if row.get('decision') == 'battle_transition_frame':
+            bounded_metric = _bounded_battle_transition_metric(metric)
+            if bounded_metric:
+                item['observed_metric'] = bounded_metric
         if row.get('decision') == 'order_start_blocked':
             # docich#6038: keep the per-order gate evidence in the bounded
             # row window so the audit record names the blocker, not only
@@ -7446,6 +7450,56 @@ def _render_soren_deadline_misplacement(record):
     return '\n'.join(lines)
 
 
+def _bounded_battle_transition_metric(metric):
+    if not isinstance(metric, dict):
+        return None
+    out = {}
+    for key in ('dark25', 'battle_edge_dark70', 'battle_paper_left', 'battle_paper_right'):
+        value = metric.get(key)
+        if type(value) in (int, float) and 0 <= value <= 1:
+            out[key] = value
+    value = metric.get('text_chars')
+    if type(value) is int and 0 <= value <= 1000:
+        out['text_chars'] = value
+    for key in ('battle_panel_present', 'hand_present'):
+        if type(metric.get(key)) is bool:
+            out[key] = metric[key]
+    pending = metric.get('pending')
+    if isinstance(pending, list):
+        names = [item for item in pending[:6]
+                 if isinstance(item, str) and re.fullmatch(r'[a-z0-9_:-]{1,40}', item)]
+        if names:
+            out['pending'] = names
+    digest = metric.get('frame_sha256_12')
+    if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{12}', digest):
+        out['frame_sha256_12'] = digest
+    return out or None
+
+
+def _battle_transition_metric_detail(row):
+    if row.get('decision') != 'battle_transition_frame':
+        return ''
+    metric = _bounded_battle_transition_metric(row.get('observed_metric'))
+    if not metric:
+        return ''
+    parts = []
+    for key, label in (
+            ('dark25', 'dark'), ('battle_edge_dark70', 'edge'),
+            ('battle_paper_left', 'paperL'), ('battle_paper_right', 'paperR')):
+        if key in metric:
+            parts.append(f'{label}={metric[key]}')
+    if 'text_chars' in metric:
+        parts.append(f"text={metric['text_chars']}")
+    for key, label in (('battle_panel_present', 'panel'), ('hand_present', 'hand')):
+        if key in metric:
+            parts.append(f'{label}={int(metric[key])}')
+    if metric.get('pending'):
+        parts.append('pending=' + '+'.join(metric['pending']))
+    if metric.get('frame_sha256_12'):
+        parts.append(f"frame={metric['frame_sha256_12']}")
+    return 'visual<' + ','.join(parts) + '>' if parts else ''
+
+
 def _render_game_over(record):
     over = record.get('game_over') or {}
     evidence = record.get('evidence') or {}
@@ -7521,6 +7575,7 @@ def _render_game_over(record):
             f"castle={_md(row.get('castle'))}" if row.get('castle') else '',
             f"side={_md(row.get('side'))}" if row.get('side') else '',
             f"HP={row.get('ally_hp')}/{row.get('enemy_hp')}" if 'ally_hp' in row and 'enemy_hp' in row else '',
+            _battle_transition_metric_detail(row),
             f"target={_md(row.get('target'))}" if row.get('target') else '',
             f"reason={_md(row.get('reason'))}" if row.get('reason') else '',
         ) if part)
