@@ -42,14 +42,14 @@ h1{font-size:22px;line-height:1;margin:0;letter-spacing:.05em;color:#f2d28a}.eye
 #bullets li{position:relative;padding:8px 12px 8px 34px;border-left:3px solid #4f9ec3;background:rgba(16,30,48,.72);border-radius:0 8px 8px 0;font-size:19px;line-height:1.45;color:#e7eef7}
 #bullets li:before{content:"";position:absolute;left:13px;top:18px;width:8px;height:8px;border-radius:50%;background:#f2d28a}
 #highlight{margin-top:auto;border:1px solid rgba(242,210,138,.52);background:linear-gradient(90deg,rgba(242,210,138,.16),rgba(79,158,195,.1));border-radius:10px;padding:12px 16px;font-size:21px;line-height:1.45;font-weight:750;color:#ffe4a3}
-#footer{position:absolute;left:44px;right:44px;bottom:14px;height:28px;display:flex;align-items:center;justify-content:space-between;color:#7890a5;font-size:11px;white-space:nowrap;overflow:hidden}
-#sources{max-width:720px;overflow:hidden;text-overflow:ellipsis}#counter{color:#f2d28a;letter-spacing:.08em}
+#footer{position:absolute;left:44px;right:44px;bottom:14px;height:28px;display:flex;align-items:center;justify-content:flex-end;color:#7890a5;font-size:11px;white-space:nowrap;overflow:hidden}
+#counter{color:#f2d28a;letter-spacing:.08em}
 #unavailable{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:#070b12f2;color:#f2d28a;font-size:21px;text-align:center;padding:40px;line-height:1.8}#unavailable[hidden]{display:none}
 </style>
 <div id="stage">
 <header><div><span class="eyebrow">CURRENT AFFAIRS BRIEFING</span><h1>時事ニュースコーナー</h1></div><div id="progress"></div></header>
 <main id="slide"><div id="badge"></div><div id="title"></div><div id="topic"></div><ul id="bullets"></ul><div id="highlight"></div></main>
-<div id="footer"><span id="sources"></span><span id="counter"></span></div>
+<div id="footer"><span id="counter"></span></div>
 </div>
 <div id="unavailable" hidden>速報ブリーフィングを読み込めないため休止中</div>
 <script>
@@ -80,7 +80,6 @@ function render(data){
  document.getElementById('topic').textContent=slide.topic||'';
  document.getElementById('bullets').innerHTML=(slide.bullets||[]).map(x=>'<li>'+esc(x)+'</li>').join('');
  document.getElementById('highlight').textContent=slide.highlight||'';
- document.getElementById('sources').textContent='出典: '+((slide.sources||[]).join(' / ')||'速報アーカイブ');
  document.getElementById('counter').textContent=(idx+1)+' / '+slideCount+(serverSync?'':' （プレビュー巡回）');
  document.getElementById('progress').innerHTML=Array.from({length:slideCount},(_,i)=>'<span class="dot'+(i===idx?' on':'')+'"></span>').join('');
 }
@@ -187,6 +186,12 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
                 self.reply(404, b"not found", "text/plain; charset=utf-8")
                 return
             data = dict(payload)
+            # ``sources`` is internal verification metadata. The public view must
+            # synthesize without exposing publisher names, raw URLs or domains.
+            data["slides"] = [
+                {key: value for key, value in slide.items() if key != "sources"}
+                for slide in data.get("slides", []) if isinstance(slide, dict)
+            ]
             data.update(runtime_id=runtime_id, generation=generation, lease_id=lease_id,
                         fallback_slide_seconds=FALLBACK_SLIDE_SECONDS)
             progress = load_progress(progress_file)

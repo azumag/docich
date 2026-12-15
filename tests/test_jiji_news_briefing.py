@@ -308,3 +308,110 @@ def test_archive_excerpt_urls_and_markup_do_not_reach_fallback_speech():
     assert all("http" not in slide["speech_text"] for slide in slides)
     assert all("**" not in slide["speech_text"] for slide in slides)
     assert all("[1]" not in slide["speech_text"] for slide in slides)
+
+
+def test_multi_query_multi_domain_research_is_integrated_into_llm_context(tmp_path):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    records = [_record(1), _record(2)]
+    _write_archive(root, records)
+    calls = []
+    prompts = []
+
+    def collector(queries, **_kwargs):
+        calls.append(list(queries))
+        index = len(calls)
+        return {
+            "status": "ok",
+            "queries_used": list(queries),
+            "items": [
+                {"url": f"https://a{index}.example.com/1", "excerpt": "事実経緯と公式発表の数値。"},
+                {"url": f"https://news.a{index}.example.com/2", "excerpt": "同一ドメインの重複補足。"},
+                {"url": f"https://b{index}.example.org/1", "excerpt": "背景構造と関係者の論点。"},
+                {"url": f"https://c{index}.example.net/1", "excerpt": "今後のスケジュールと影響。"},
+            ],
+        }
+
+    def runner(prompt, *_args):
+        prompts.append(prompt)
+        return json.dumps({"slides": briefing.build_fallback_slides(records)}, ensure_ascii=False)
+
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture", llm_runner=runner, material_collector=collector,
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+    )
+
+    assert len(calls) == 2
+    assert all(len(queries) == 3 for queries in calls)
+    assert all("事実 経緯 公式発表 数値" in queries[0] for queries in calls)
+    assert all("背景 原因 構造 論点" in queries[1] for queries in calls)
+    assert all("影響 今後 スケジュール" in queries[2] for queries in calls)
+    assert payload["research"]["status"] == "ok"
+    assert payload["research"]["source_count"] == 6
+    assert payload["research"]["domain_count"] == 3
+    assert payload["research"]["query_count"] == 6
+    assert all(row["source_count"] == 3 and row["domain_count"] == 3 for row in payload["research"]["topics"])
+    assert "複数ソース統合リサーチJSON" in prompts[0]
+    assert "事実経緯と公式発表の数値" in prompts[0]
+    assert "背景構造と関係者の論点" in prompts[0]
+    research_json = prompts[0].split("複数ソース統合リサーチJSON: ", 1)[1]
+    assert "https://" not in research_json
+    assert "example.com" not in research_json
+
+
+def test_media_names_urls_and_attribution_are_removed_from_all_slide_text(tmp_path):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    records = [_record(1), _record(2)]
+    _write_archive(root, records)
+    slides = json.loads(json.dumps(briefing.build_fallback_slides(records), ensure_ascii=False))
+    slides[0]["title"] = "読売新聞によると重要政策"
+    slides[0]["bullets"] = [
+        "NHKが報じました。政府が重要政策を発表",
+        "【共同通信】制度背景を整理",
+        "Yahoo!ニュース https://example.com/raw example.com",
+    ]
+    slides[0]["highlight"] = "（朝日新聞）今後のスケジュールが焦点"
+    slides[0]["speech_text"] = "読売新聞によると、政府が重要政策を発表しました。https://example.com/source"
+    output = json.dumps({"slides": slides}, ensure_ascii=False)
+
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture", llm_runner=lambda *_args: output,
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+    )
+
+    forbidden = (
+        "読売新聞", "朝日新聞", "毎日新聞", "日本経済新聞", "日経", "産経新聞", "NHK",
+        "共同通信", "時事通信", "Yahoo!ニュース", "https://", "example.com", "によると", "報じました",
+    )
+    for slide in payload["slides"]:
+        visible = "\n".join([slide["title"], slide["highlight"], slide["speech_text"], *slide["bullets"]])
+        assert all(term not in visible for term in forbidden)
+    assert payload["slides"][0]["title"] == "重要政策"
+    assert "政府が重要政策を発表" in payload["slides"][0]["bullets"][0]
+
+
+def test_research_failure_is_structured_and_archive_fallback_stays_safe(tmp_path):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_archive(root, [_record(1), _record(2)])
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("network unavailable")
+
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture", llm_runner=lambda *_args: "not json",
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, material_collector=broken,
+        mark_covered=False,
+    )
+
+    assert payload["generation_source"] == "fallback"
+    assert payload["research"]["status"] == "unavailable"
+    assert payload["research"]["source_count"] == 0
+    assert payload["research"]["fallback_reason"] == "collector_error"

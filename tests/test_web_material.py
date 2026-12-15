@@ -249,3 +249,27 @@ def test_expired_deadline_returns_without_fetch():
     )
     assert result.status == "unavailable"
     assert broker.fetched == []
+
+
+def test_domain_diverse_collection_skips_duplicate_registered_domains_before_fetch():
+    first = "https://www.example.com/a"
+    duplicate = "https://news.example.com/b"
+    second = "https://example.org/c"
+    third = "https://example.net/d"
+    broker = Broker({
+        first: _receipt(first, "一つ目。"),
+        duplicate: _receipt(duplicate, "同じ登録ドメイン。"),
+        second: _receipt(second, "二つ目。"),
+        third: _receipt(third, "三つ目。"),
+    })
+
+    result = m.collect_verified_web_material(
+        ["公開情報"],
+        env={},
+        searcher=lambda *args: [first, duplicate, second, third],
+        broker=broker,
+        domain_diverse=True,
+    )
+
+    assert [item.url for item in result.items] == [first, second, third]
+    assert duplicate not in broker.fetched
