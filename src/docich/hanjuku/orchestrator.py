@@ -106,6 +106,61 @@ WORLD_MAP_NO_INPUT_RETRY = 4
 # blind Start; a new game from the title must never happen while a save exists.
 TITLE_CONTINUE_TRIES = 3
 
+BATTLE_TRANSITION_PENDING_KEYS = (
+    'successor_seen', 'attack_successor_seen', 'entry_successor_seen',
+    'unlocated_successor_seen', 'unlocated_zero_candidate', 'finished_replacement_seen')
+
+
+def _battle_transition_visuals(frame):
+    dark = lambda r, g, b: max(r, g, b) < 25
+    edge_dark = lambda r, g, b: max(r, g, b) < 70
+    paper = lambda r, g, b: r > 185 and g > 185 and b > 155
+    return {
+        'dark25': round(frame.fraction((0, 0, 256, 224), dark), 3),
+        'battle_edge_dark70': round(frame.fraction((8, 170, 9, 206), edge_dark), 3),
+        'battle_paper_left': round(frame.fraction((16, 174, 113, 191), paper), 3),
+        'battle_paper_right': round(frame.fraction((146, 174, 234, 191), paper), 3),
+        'frame_sha256_12': frame.digest()[:12],
+    }
+
+
+def _note_battle_transition_frame(mem, screen, frame, phase):
+    """Record visual evidence for an unknown/dark frame inside a live battle.
+
+    The record is diagnostic only: it does not own the frame, does not change
+    which confirmation readings are reset, and never plans input.
+    """
+    cur = mem.get('battle')
+    if not isinstance(cur, dict):
+        return
+    interesting = screen.kind == 'unknown' or phase == 'transition'
+    if not interesting:
+        cur.pop('battle_transition_frame_episode', None)
+        return
+    pending = [key for key in BATTLE_TRANSITION_PENDING_KEYS if cur.get(key)]
+    if isinstance(cur.get('command_open_pending'), dict):
+        pending.append('command_open_pending')
+    flow = cur.get('card_flow')
+    if isinstance(flow, dict) and isinstance(flow.get('stage'), str):
+        pending.append(f"card_flow:{flow['stage']}")
+    episode = f"{phase}/{screen.kind}"
+    if cur.get('battle_transition_frame_episode') == episode:
+        return
+    cur['battle_transition_frame_episode'] = episode
+    metric = _battle_transition_visuals(frame)
+    metric.update({
+        'pending': pending,
+        'text_chars': len(screen.text or ''),
+        'battle_panel_present': screen.battle is not None,
+        'hand_present': screen.hand is not None,
+    })
+    decision_log._record(mem, 'battle_transition_frame', **battle_judgment._battle_labels(cur),
+            ally=cur.get('ally'), enemy=cur.get('enemy'), castle=cur.get('castle'), side=cur.get('side'),
+            screen=screen.kind, phase=phase,
+            observed_metric=metric,
+            reason='戦闘確認の途中にunknown/暗転フレームが挟まったため、後で原因を特定できるよう視覚指標を記録する')
+
+
 def _chapter9_field_recall(mem):
     """docich#3958: let chapter 9's mechanical march see field camps again.
 
@@ -2103,6 +2158,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # frame and the read starts only when the map is actually free.
     card_census_flow.wait_step(screen, mem)
     kind=screen.kind
+    _note_battle_transition_frame(mem, screen, frame, phase)
     if kind != 'yes_no':
         # yes_no の保留回数は同一画面エピソードだけのもの。商店や別画面を
         # 挟んだ再表示へ forced 回数を持ち越すと、手を読み直す前に無入力
