@@ -40,6 +40,28 @@ sys.exit({exit_code})
     return gh_path, log_path
 
 
+def _make_graphql_failure_rest_success_gh(directory: Path) -> tuple[Path, Path]:
+    """Create a fake gh whose comment mutations fail and whose REST api succeeds."""
+    log_path = directory / "gh_invocations.jsonl"
+    gh_path = directory / "fake_gh_sequence.py"
+    script = f"""#!{sys.executable}
+import json, sys
+from pathlib import Path
+body = sys.stdin.read()
+log = Path({str(log_path)!r})
+with log.open('a', encoding='utf-8') as fh:
+    fh.write(json.dumps({{"argv": sys.argv[1:], "stdin": body}}) + "\\n")
+if sys.argv[1] == 'api':
+    print('https://github.com/azumag/docich/issues/3337#issuecomment-rest')
+    sys.exit(0)
+sys.stderr.write('GraphQL: Something went wrong while executing your query\\n')
+sys.exit(1)
+"""
+    gh_path.write_text(script, encoding="utf-8")
+    gh_path.chmod(gh_path.stat().st_mode | stat.S_IXUSR)
+    return gh_path, log_path
+
+
 def _write_dummy_scanner(path: Path, *, exit_code: int = 0, stderr_msg: str = "secret_scan: clean") -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -265,6 +287,70 @@ class TestGhCommentPostingAndScanOnly(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn(expected_sha, err.getvalue())
             self.assertIn("[process-deviation]", err.getvalue())
+
+    def test_graphql_failure_retries_once_then_posts_exact_body_through_rest(self) -> None:
+        body_text = "Clean evidence body with unicode 証跡.\n"
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            gh_bin, log_path = _make_graphql_failure_rest_success_gh(tmp)
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = gh_comment.main(
+                    ["issue", "3337", "--repo", "azumag/docich", "--body", body_text],
+                    repo_root=ROOT,
+                    cwd=tmp,
+                    env={},
+                    gh_bin=str(gh_bin),
+                )
+            self.assertEqual(rc, gh_comment.EXIT_OK, err.getvalue())
+            invocations = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(invocations), 3)
+            self.assertEqual(invocations[0]["argv"][:3], ["issue", "comment", "3337"])
+            self.assertEqual(invocations[1]["argv"][:3], ["issue", "comment", "3337"])
+            self.assertEqual(invocations[0]["stdin"], body_text)
+            self.assertEqual(invocations[1]["stdin"], body_text)
+            self.assertEqual(
+                invocations[2]["argv"],
+                [
+                    "api",
+                    "repos/azumag/docich/issues/3337/comments",
+                    "-X",
+                    "POST",
+                    "--input",
+                    "-",
+                    "--jq",
+                    ".html_url",
+                ],
+            )
+            self.assertEqual(json.loads(invocations[2]["stdin"]), {"body": body_text})
+            self.assertIn("https://github.com/azumag/docich/issues/3337#issuecomment-rest", out.getvalue())
+            self.assertIn("REST issue-comment endpoint", err.getvalue())
+
+    def test_edit_last_does_not_use_the_rest_post_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            gh_bin, log_path = _make_graphql_failure_rest_success_gh(tmp)
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                rc = gh_comment.main(
+                    [
+                        "issue",
+                        "3337",
+                        "--repo",
+                        "azumag/docich",
+                        "--edit-last",
+                        "--body",
+                        "clean edit body",
+                    ],
+                    repo_root=ROOT,
+                    cwd=tmp,
+                    env={},
+                    gh_bin=str(gh_bin),
+                )
+            self.assertEqual(rc, 1)
+            invocations = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(invocations), 2)
+            self.assertNotIn("api", [row["argv"][0] for row in invocations])
 
     def test_scan_subcommand_blocks_secrets(self) -> None:
         synthetic_aws = "AKIA" + "1234567890ABCDEF"
