@@ -212,6 +212,98 @@ def _short(text: str, limit: int = 64) -> str:
     return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
 
 
+_MARKDOWN_LINK = re.compile(r"\[([^\[\]]{1,160})\]\((?:https?://)?[^\s)]{1,600}\)")
+_URL = re.compile(r"https?://\S+", re.I)
+_REFERENCE_TAG = re.compile(
+    r"\[(?:\d{1,3}|出典\s*[:：][^\]]{0,160}|source\s*[:：][^\]]{0,160}|references?\s*[:：][^\]]{0,160})\]",
+    re.I,
+)
+_INTERNAL_LABEL = re.compile(
+    r"===[A-Z0-9_ -]{2,48}===|(?:^|\s)(?:RADIO|speech_text|title|bullets|highlight|sources)\s*[:：]",
+    re.I,
+)
+_META_OUTPUT = re.compile(
+    r"了解しました|以下が(?:\s*JSON|json)|Thinking|thought process|Traceback \(most recent call last\)|"
+    r"JSONDecodeError|ModuleNotFoundError|Permission denied|command not found|python3?:\s|bash:\s",
+    re.I,
+)
+_JSON_KEY = re.compile(r"[\"'][A-Za-z_][A-Za-z0-9_]{0,40}[\"']\s*[:：]")
+
+
+def sanitize_speech_text(text: str) -> str:
+    """Return the VOICEVOX-facing plain text for one news narration.
+
+    Display rows may carry citations and lightweight markup. Speech must not:
+    URLs, Markdown links/emphasis/headings/list markers, internal generation
+    labels, control characters and decorative ASCII are removed or normalized
+    here. The function never invents facts; callers supply a slide-specific
+    Japanese fallback when the cleaned result is empty or abnormal.
+    """
+    if not isinstance(text, str):
+        return ""
+    text = "".join(ch if ch in "\n\t" or ord(ch) >= 32 else " " for ch in text)
+    lines = []
+    for line in text.splitlines():
+        line = line.strip()
+        line = re.sub(r"^#{1,6}\s*", "", line)
+        line = re.sub(r"^[-*+]\s+", "", line)
+        line = re.sub(r"^\d{1,2}[.)]\s+", "", line)
+        lines.append(line)
+    text = " ".join(lines)
+    text = re.sub(r"```[A-Za-z0-9_-]*", " ", text)
+    text = _MARKDOWN_LINK.sub(lambda match: match.group(1), text)
+    text = _URL.sub(" ", text)
+    text = _REFERENCE_TAG.sub(" ", text)
+    text = _INTERNAL_LABEL.sub(" ", text)
+    text = re.sub(r"[*_`~\\{}<>|■◆◇▲△▼▽●○◎★☆]+", " ", text)
+    text = re.sub(r"\s+", " ", text)
+    text = re.sub(r"\s+([。、！？!?,.])", r"\1", text)
+    return text.strip(" 　\r\n\t")
+
+
+def _speech_text_machine_like(text: str) -> bool:
+    """Whether the original candidate is visibly agent output rather than prose."""
+    return (not isinstance(text, str) or not text.strip()
+            or bool(_META_OUTPUT.search(text) or _JSON_KEY.search(text)
+                    or "{" in text or "}" in text))
+
+
+def _speech_text_abnormal(text: str) -> bool:
+    """Whether a speech candidate still looks like agent machinery, not prose."""
+    if _speech_text_machine_like(text):
+        return True
+    compact = "".join(text.split())
+    if len(compact) < 8:
+        return True
+    japanese = sum(1 for ch in compact if "\u3040" <= ch <= "\u30ff" or "\u3400" <= ch <= "\u9fff")
+    asciiish = sum(1 for ch in compact if ord(ch) < 128)
+    return japanese / len(compact) < 0.25 and asciiish / len(compact) > 0.50
+
+
+def _fallback_speech_text(title: str, bullets: Sequence[str]) -> str:
+    parts = []
+    for item in [title, *(bullets or [])[:3]]:
+        clean = sanitize_speech_text(item).strip(" 。")
+        if clean and clean not in parts:
+            parts.append(clean)
+    return "。".join(parts[:4]) + "。" if parts else "このスライドの内容を確認します。"
+
+
+def _safe_slide_speech(speech: object, title: object, bullets: object) -> str:
+    fallback = _fallback_speech_text(
+        title if isinstance(title, str) else "",
+        bullets if isinstance(bullets, list) else [],
+    )
+    if not isinstance(speech, str):
+        return fallback
+    if _speech_text_machine_like(speech):
+        return fallback
+    clean = sanitize_speech_text(speech)
+    if not clean or _speech_text_abnormal(clean):
+        return fallback
+    return clean
+
+
 def _impact_score(record: dict) -> tuple[int, float]:
     text = f"{record.get('headline', '')} {record.get('summary', '')} {record.get('grounding_excerpt', '')}"
     score = sum(2 for term in _IMPACT_TERMS if term in text)
@@ -382,8 +474,11 @@ def validate_slides(slides: object) -> list[dict]:
                 or any(not _valid_slide_source(item) for item in sources)
                 or not isinstance(speech, str) or not speech or len(speech) > 800):
             raise JijiNewsBriefingError("invalid slide fields")
+        speech = _safe_slide_speech(speech, raw.get("title"), bullets)
+        if not speech or len(speech) > 800:
+            raise JijiNewsBriefingError("invalid slide speech")
         kinds.append(kind)
-        result.append(dict(raw, bullets=list(bullets), sources=list(sources)))
+        result.append(dict(raw, bullets=list(bullets), sources=list(sources), speech_text=speech))
     if kinds[0] != "digest" or kinds[-1] != "closing" or "deep_dive" not in kinds:
         raise JijiNewsBriefingError("invalid slide structure")
     return result
@@ -431,17 +526,23 @@ def build_llm_prompt(records: Sequence[dict], *, material: Mapping | None = None
 
 
 def _extract_json_object(text: str) -> dict | None:
+    """Parse only a whole-response JSON object, never surrounding agent prose.
+
+    Agent runners sometimes prepend «了解しました» / Thinking logs or append
+    errors after a fenced block. Slicing from the first ``{`` would adopt that
+    contaminated response, so the strict contract here is either exactly one
+    JSON object or exactly one fenced JSON block with no text around it.
+    """
     if not isinstance(text, str) or not text:
         return None
     text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
+    fenced = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", text, flags=re.S | re.I)
+    if fenced:
+        text = fenced.group(1).strip()
+    elif not (text.startswith("{") and text.endswith("}")):
         return None
     try:
-        value = json.loads(text[start:end + 1])
+        value = json.loads(text)
     except ValueError:
         return None
     return value if isinstance(value, dict) else None

@@ -136,3 +136,30 @@ def test_invalid_payload_fails_closed_and_muted_mode_still_completes(tmp_path):
     )
     assert muted["status"] == "completed"
     assert muted["slides_completed"] == len(_payload()["slides"])
+
+
+def test_direct_speech_send_is_sanitized_immediately_before_queueing(tmp_path, monkeypatch):
+    g, _queue = _g(tmp_path)
+    sent = []
+    monkeypatch.setattr(narration, "enqueue_audio_text",
+                        lambda _g, text, **_kwargs: sent.append(text))
+
+    status = narration.speech(
+        g,
+        "RADIO: **速報** [詳細](https://example.com/detail) https://example.com/source [1] 政府が重要政策を発表しました。",
+        audio_enabled=True,
+    )
+
+    assert status == "sent"
+    assert sent == ["速報 詳細 政府が重要政策を発表しました。"]
+
+
+def test_direct_speech_send_skips_agent_meta_or_json_fragments(tmp_path, monkeypatch):
+    g, _queue = _g(tmp_path)
+    sent = []
+    monkeypatch.setattr(narration, "enqueue_audio_text",
+                        lambda _g, text, **_kwargs: sent.append(text))
+
+    for dirty in ('{"key": "val"}', "了解しました。以下がJSONです。", "Thinking: use json"):
+        assert narration.speech(g, dirty, audio_enabled=True) == "skipped"
+    assert sent == []
