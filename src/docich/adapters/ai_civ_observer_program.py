@@ -34,6 +34,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
+    OBSERVER_SOCIAL_HISTORY_KEYS,
     build_diary_draft,
     build_record,
     chronicle_summary,
@@ -400,6 +401,73 @@ def _activity_current_text(activity) -> str | None:
     return f"交流・交易: 会話{conversation}・交易成立{completed}・失敗{failed}（公開イベント窓）"
 
 
+def _social_current_text(social) -> str | None:
+    """Compact aggregate social-memory census; never renders individual edges."""
+
+    if not isinstance(social, dict) or social.get("socialMemoryPresent") is not True:
+        return None
+    values = []
+    for key in OBSERVER_SOCIAL_HISTORY_KEYS:
+        count = social.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        values.append(count)
+    observed, with_memory, entries, reciprocal, full = values
+    if observed < 1 or with_memory > observed or full > with_memory:
+        return None
+    return (
+        f"社会関係: 記憶{entries}件・往復{reciprocal}組・"
+        f"保持{with_memory}/{observed}体（上限8到達{full}）"
+    )
+
+
+def _social_trend_text(history) -> str | None:
+    """Zero-based compact social-memory trends from metrics history."""
+
+    series = []
+    for key, label in (
+        ("socialObservedAgents", "対象"),
+        ("socialAgentsWithMemory", "保持"),
+        ("socialMemoryEntries", "記憶"),
+        ("socialReciprocalPairs", "往復"),
+        ("socialMemoryFullAgents", "上限"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            series.append((label, values))
+    if not series:
+        return None
+    maximum = max(value for _, values in series for value in values)
+    return (
+        f"関係推移(最大{maximum}): "
+        + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in series)
+    )
+
+
+def _activity_social_trend_text(history, social) -> str | None:
+    """Compact exchange/relationship trends on one bounded display line.
+
+    ``currentMetrics`` is capped at eight visible entries.  Combining these
+    aggregate series keeps the newer census from silently evicting the halo
+    delta line while still showing exact current social-memory counts.
+    """
+
+    parts = []
+    activity = _activity_trend_text(history)
+    if activity is not None:
+        parts.append(activity)
+    social_trend = _social_trend_text(history)
+    if social_trend is not None:
+        parts.append(social_trend)
+    current = _social_current_text(social)
+    if current is not None:
+        compact = current.removeprefix("社会関係: ").replace("（上限8到達", "・上限8到達").removesuffix("）")
+        parts.append(f"現在: {compact}")
+    if not parts:
+        return None
+    return " / ".join(parts)
+
+
 def _halo_population_history_text(history) -> str | None:
     """Compact per-neighbor census sparklines from the bounded rolling history."""
 
@@ -637,12 +705,14 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     trend_text = _population_trend_text(draft.get("metricsHistory"))
     if trend_text is not None:
         current_metrics.insert(3, trend_text)
-    activity_trend = _activity_trend_text(draft.get("metricsHistory"))
-    if activity_trend is not None:
+    activity_social_trend = _activity_social_trend_text(
+        draft.get("metricsHistory"), metrics.get("social")
+    )
+    if activity_social_trend is not None:
         # Keep this bounded series as its own line; appending it to the already
         # dense population/flow graph would make the 180-character display clip
         # hide the newest activity information.
-        current_metrics.insert(4, activity_trend)
+        current_metrics.insert(4, activity_social_trend)
     faction_text = _faction_metrics_text(metrics)
     if faction_text is not None:
         current_metrics.append(faction_text)
@@ -721,6 +791,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分で、跨地域流入/流出の推移は下限的証拠である。"
             "資源・食料 census は中心snapshot時点の集計で、energy0は飢餓確定ではない。"
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
+            "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

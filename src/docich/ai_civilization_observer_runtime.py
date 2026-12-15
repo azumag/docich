@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 from datetime import datetime
 from pathlib import Path
@@ -88,6 +89,15 @@ OBSERVER_ACTIVITY_EVENT_KINDS = {
     "tradeFailedEvents": "trade_failed",
 }
 OBSERVER_ACTIVITY_HISTORY_KEYS = tuple(OBSERVER_ACTIVITY_EVENT_KINDS)
+OBSERVER_SOCIAL_MEMORY_LIMIT = 8
+OBSERVER_SOCIAL_FAMILIARITY_MAX = 32
+OBSERVER_SOCIAL_HISTORY_KEYS = (
+    "socialObservedAgents",
+    "socialAgentsWithMemory",
+    "socialMemoryEntries",
+    "socialReciprocalPairs",
+    "socialMemoryFullAgents",
+)
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
 OBSERVER_FOCUS_LIVING_CAP = 3
 OBSERVER_FOCUS_TRACK_CAP = 4
@@ -247,6 +257,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_CROSS_REGION_HISTORY_KEYS)
         | set(OBSERVER_RESOURCE_HISTORY_KEYS)
         | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
+        | set(OBSERVER_SOCIAL_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
@@ -284,6 +295,17 @@ def _metrics_history_entry(value) -> dict:
             if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
                 raise ObserverRuntimeError("metrics history activity count is invalid")
             entry[key] = count
+    for key in OBSERVER_SOCIAL_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVER_MAX_TRACKED_AGENT_IDS
+                if key in ("socialObservedAgents", "socialAgentsWithMemory", "socialMemoryFullAgents")
+                else OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_SOCIAL_MEMORY_LIMIT
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history social count is invalid")
+            entry[key] = count
     flow_present = [key in value for key in OBSERVER_FLOW_HISTORY_KEYS]
     if any(flow_present):
         if not all(flow_present) or "births" not in entry or "deaths" not in entry:
@@ -320,6 +342,21 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history exchange activity is incomplete")
         if sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS) > OBSERVATION_MAX_EVENTS_PER_RUN:
             raise ObserverRuntimeError("metrics history exchange activity exceeds the event bound")
+    social_present = [key in value for key in OBSERVER_SOCIAL_HISTORY_KEYS]
+    if any(social_present):
+        if not all(social_present):
+            raise ObserverRuntimeError("metrics history social census is incomplete")
+        observed = entry["socialObservedAgents"]
+        with_memory = entry["socialAgentsWithMemory"]
+        entries_count = entry["socialMemoryEntries"]
+        reciprocal = entry["socialReciprocalPairs"]
+        full = entry["socialMemoryFullAgents"]
+        if observed > population or with_memory > observed or full > with_memory:
+            raise ObserverRuntimeError("metrics history social census exceeds its population")
+        if entries_count > observed * OBSERVER_SOCIAL_MEMORY_LIMIT or reciprocal * 2 > entries_count:
+            raise ObserverRuntimeError("metrics history social memory counts are inconsistent")
+        if bool(entries_count) != bool(with_memory):
+            raise ObserverRuntimeError("metrics history social memory presence is inconsistent")
     return entry
 
 
@@ -844,6 +881,13 @@ def validate_previous(previous: dict, region_id: str) -> None:
         resources = validate_resource_metrics(metrics["resources"])
         if resources["noCarriedFoodAgents"] > len(ids) or resources["energyZeroAgents"] > len(ids):
             raise ObserverRuntimeError("previous resource census exceeds its living id set")
+    social = None
+    if "social" in metrics:
+        if metrics["social"] is None:
+            raise ObserverRuntimeError("previous social metrics must be a bounded object")
+        social = validate_social_metrics(metrics["social"])
+        if social["socialObservedAgents"] > len(ids):
+            raise ObserverRuntimeError("previous social census exceeds its living id set")
     halo = None
     if "halo" in metrics:
         if metrics["halo"] is None:
@@ -913,6 +957,20 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 raise ObserverRuntimeError("previous resource history requires observable agent fields")
             if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS) and not resources["factionResourcesPresent"]:
                 raise ObserverRuntimeError("previous resource history requires observable faction resources")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if social is None and any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous social history requires census metrics")
+        if social is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            social_comparisons = tuple(
+                (key, social[key]) for key in OBSERVER_SOCIAL_HISTORY_KEYS
+            )
+            for key, expected in social_comparisons:
+                if key in latest and latest[key] != expected:
+                    raise ObserverRuntimeError("previous social history must end at its census")
+            if any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS) and not social["socialMemoryPresent"]:
+                raise ObserverRuntimeError("previous social history requires observable social memory")
     if "haloPopulationHistory" in previous:
         if previous["haloPopulationHistory"] is None:
             raise ObserverRuntimeError("previous halo population history must be a bounded list")
@@ -2370,6 +2428,132 @@ def resource_deltas(previous_metrics, current_metrics) -> dict:
     }
 
 
+def validate_social_metrics(value) -> dict:
+    """Bounded aggregate census of upstream optional per-agent social memory.
+
+    The census is aggregate-only: individual ids, directed edges, familiarity
+    values and interaction times are validated while deriving it but are never
+    persisted in the observer record.  ``socialMemoryPresent`` means at least
+    one living agent exposed the optional field; older residents may omit it,
+    so ``socialObservedAgents`` records the exact observation denominator.
+    """
+
+    required = {
+        "socialMemoryPresent",
+        "socialObservedAgents",
+        "socialAgentsWithMemory",
+        "socialMemoryEntries",
+        "socialReciprocalPairs",
+        "socialMemoryFullAgents",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("social metrics fields are invalid")
+    if type(value.get("socialMemoryPresent")) is not bool:
+        raise ObserverRuntimeError("social metrics presence flag is invalid")
+    result = {"socialMemoryPresent": value["socialMemoryPresent"]}
+    for key in OBSERVER_SOCIAL_HISTORY_KEYS:
+        maximum = (
+            OBSERVER_MAX_TRACKED_AGENT_IDS
+            if key in ("socialObservedAgents", "socialAgentsWithMemory", "socialMemoryFullAgents")
+            else OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_SOCIAL_MEMORY_LIMIT
+        )
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= maximum:
+            raise ObserverRuntimeError("social metrics count is invalid")
+        result[key] = count
+
+    observed = result["socialObservedAgents"]
+    with_memory = result["socialAgentsWithMemory"]
+    entries = result["socialMemoryEntries"]
+    reciprocal = result["socialReciprocalPairs"]
+    full = result["socialMemoryFullAgents"]
+    if not result["socialMemoryPresent"]:
+        if any(result[key] for key in OBSERVER_SOCIAL_HISTORY_KEYS):
+            raise ObserverRuntimeError("unobservable social memory must not carry fabricated counts")
+        return result
+    if observed < 1 or with_memory > observed or full > with_memory:
+        raise ObserverRuntimeError("social metrics census is inconsistent")
+    if entries > observed * OBSERVER_SOCIAL_MEMORY_LIMIT or reciprocal * 2 > entries:
+        raise ObserverRuntimeError("social memory counts are inconsistent")
+    if bool(entries) != bool(with_memory):
+        raise ObserverRuntimeError("social memory presence is inconsistent")
+    return result
+
+
+def _social_memory_id(value, owner: str) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= OBSERVER_LINEAGE_ID_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"{owner} social memory agent id is invalid")
+    return value
+
+
+def _social_memory_entries(value, *, owner_id: str, current_tick: int) -> frozenset:
+    if not isinstance(value, list) or len(value) > OBSERVER_SOCIAL_MEMORY_LIMIT:
+        raise ObserverRuntimeError("snapshot social memory exceeds the bounded per-agent cap")
+    targets = set()
+    for raw in value:
+        if not isinstance(raw, dict) or set(raw) != {"agentId", "familiarity", "lastInteractionTick"}:
+            raise ObserverRuntimeError("snapshot social memory entry fields are invalid")
+        target_id = _social_memory_id(raw.get("agentId"), "snapshot")
+        if target_id == owner_id or target_id in targets:
+            raise ObserverRuntimeError("snapshot social memory targets are invalid")
+        familiarity = raw.get("familiarity")
+        if (not isinstance(familiarity, (int, float)) or isinstance(familiarity, bool)
+                or not math.isfinite(familiarity)
+                or not 0 <= familiarity <= OBSERVER_SOCIAL_FAMILIARITY_MAX):
+            raise ObserverRuntimeError("snapshot social memory familiarity is invalid")
+        interaction_tick = _as_int(raw.get("lastInteractionTick"))
+        if interaction_tick is None or not 0 <= interaction_tick <= current_tick:
+            raise ObserverRuntimeError("snapshot social memory interaction tick is invalid")
+        targets.add(target_id)
+    return frozenset(targets)
+
+
+def social_metrics(snapshot: dict) -> dict:
+    """Aggregate optional social memory without retaining any relationship edge."""
+
+    current_tick = _as_int(snapshot.get("tick"))
+    if current_tick is None or current_tick < 0:
+        raise ObserverRuntimeError("snapshot tick is invalid")
+    agents = snapshot.get("agents")
+    if not isinstance(agents, list):
+        raise ObserverRuntimeError("snapshot agents must be a list")
+
+    observed = []
+    for agent in agents:
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        if "socialMemory" not in agent:
+            continue
+        owner_id = _social_memory_id(agent.get("id"), "snapshot")
+        targets = _social_memory_entries(
+            agent.get("socialMemory"), owner_id=owner_id, current_tick=current_tick
+        )
+        observed.append((owner_id, targets))
+
+    observed_ids = {owner_id for owner_id, _targets in observed}
+    pair_directions = {}
+    for owner_id, targets in observed:
+        for target_id in targets:
+            if target_id not in observed_ids:
+                continue
+            key = tuple(sorted((owner_id, target_id)))
+            pair_directions.setdefault(key, set()).add(owner_id)
+    reciprocal_pairs = sum(1 for directions in pair_directions.values() if len(directions) == 2)
+
+    return validate_social_metrics({
+        "socialMemoryPresent": bool(observed),
+        "socialObservedAgents": len(observed),
+        "socialAgentsWithMemory": sum(1 for _owner, targets in observed if targets),
+        "socialMemoryEntries": sum(len(targets) for _owner, targets in observed),
+        "socialReciprocalPairs": reciprocal_pairs,
+        "socialMemoryFullAgents": sum(1 for _owner, targets in observed if len(targets) == OBSERVER_SOCIAL_MEMORY_LIMIT),
+    })
+
+
 def validate_faction_metrics(value) -> dict:
     """Bounded per-faction census persisted inside ``metrics``."""
 
@@ -2539,6 +2723,7 @@ def normalize_observation(observation: dict) -> dict:
             "factions": faction_metrics(snapshot),
             "migration": migration_metrics(snapshot),
             "resources": resource_metrics(snapshot),
+            "social": social_metrics(snapshot),
             "halo": halo_metrics(snapshot, observation.get("halo")),
         },
         "events": tuple(observation["events"]),
@@ -3625,6 +3810,12 @@ def build_record(
             current_point["carriedFood"] = resources["carried"]["food"]
             current_point["noCarriedFoodAgents"] = resources["noCarriedFoodAgents"]
             current_point["energyZeroAgents"] = resources["energyZeroAgents"]
+    social = metrics.get("social")
+    if isinstance(social, dict):
+        social = validate_social_metrics(social)
+        if social["socialMemoryPresent"]:
+            for key in OBSERVER_SOCIAL_HISTORY_KEYS:
+                current_point[key] = social[key]
     current_point = _metrics_history_entry(current_point)
     if not history or current["tick"] > history[-1]["tick"]:
         history.append(current_point)
@@ -3635,6 +3826,13 @@ def build_record(
         for key in OBSERVER_RESOURCE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick resource history changed inconsistently")
+        latest_social_present = any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS)
+        current_social_present = any(key in current_point for key in OBSERVER_SOCIAL_HISTORY_KEYS)
+        if latest_social_present != current_social_present:
+            raise ObserverRuntimeError("same-tick social history presence changed inconsistently")
+        for key in OBSERVER_SOCIAL_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick social history changed inconsistently")
         # Activity counts are window increments, not a same-tick census.  Once
         # the baseline advances to this tick the same events are outside the
         # new zero-length window, so the original point is intentionally kept.

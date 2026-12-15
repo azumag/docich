@@ -457,6 +457,11 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentConversationEvents": 1,
             "tradeCompletedEvents": 0,
             "tradeFailedEvents": 0,
+            "socialObservedAgents": 8,
+            "socialAgentsWithMemory": 4,
+            "socialMemoryEntries": 6,
+            "socialReciprocalPairs": 1,
+            "socialMemoryFullAgents": 0,
         },
         {
             "tick": 2,
@@ -479,6 +484,11 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentConversationEvents": 2,
             "tradeCompletedEvents": 1,
             "tradeFailedEvents": 1,
+            "socialObservedAgents": 9,
+            "socialAgentsWithMemory": 5,
+            "socialMemoryEntries": 8,
+            "socialReciprocalPairs": 2,
+            "socialMemoryFullAgents": 1,
         },
     ]
     draft = {
@@ -506,6 +516,14 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
                 "stored": {"wood": 10, "stone": 20, "food": 5},
                 "tile": {"wood": 8, "stone": 6, "food": 4},
                 "tileCapacity": {"wood": 10, "stone": 8, "food": 9},
+            },
+            "social": {
+                "socialMemoryPresent": True,
+                "socialObservedAgents": 9,
+                "socialAgentsWithMemory": 5,
+                "socialMemoryEntries": 8,
+                "socialReciprocalPairs": 2,
+                "socialMemoryFullAgents": 1,
             },
         },
         "metricsHistory": history,
@@ -584,6 +602,11 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     assert any("跨地域流入" in item for item in payload["observation"]["currentMetrics"])
     assert any("交流・交易推移(最大2): 会話▅█ 成立▁▅ 失敗▁▅" in item for item in payload["observation"]["currentMetrics"])
     assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓）" in item for item in payload["observation"]["currentMetrics"])
+    assert (
+        "交流・交易推移(最大2): 会話▅█ 成立▁▅ 失敗▁▅ / "
+        "関係推移(最大9): 対象▇█ 保持▄▅ 記憶▆▇ 往復▂▃ 上限▁▂ / "
+        "現在: 記憶8件・往復2組・保持5/9体・上限8到達1"
+    ) in payload["observation"]["currentMetrics"]
     assert any(
         item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2）"
         for item in payload["observation"]["currentMetrics"]
