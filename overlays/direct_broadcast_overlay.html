@@ -1475,7 +1475,6 @@ html[data-hanjuku-battle="1"] .hanjuku-use-compare { margin-top: 3px; }
 html[data-hanjuku-battle="1"] .hanjuku-use-compare th,
 html[data-hanjuku-battle="1"] .hanjuku-use-compare td { padding: 1px 2px; line-height: 1.1; font-size: 12px; }
 html[data-hanjuku-battle="1"] .hanjuku-use-compare thead th { font-size: 11px; }
-html[data-hanjuku-summon="1"] .hanjuku-compare,
 html[data-hanjuku-summon="1"] .hanjuku-eggdrop,
 html[data-hanjuku-summon="1"] .hanjuku-card-table,
 html[data-hanjuku-summon="1"] .hanjuku-cardline,
@@ -2681,42 +2680,56 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       const fallbackGeneral = raw => ({name:String(raw || '').split(' / ')[0] || '不明'});
       const enemyInfo = value.duel.enemyInfo || fallbackGeneral(value.duel.enemy);
       const allyInfo = value.duel.allyInfo || fallbackGeneral(value.duel.ally);
-      const compare = elem('table', 'hanjuku-compare');
-      compare.appendChild(elem('thead')).appendChild(elem('tr'));
-      const headRow = compare.querySelector('tr');
-      for (const label of ['項目', '敵', '味方']) headRow.appendChild(elem('th', '', label));
-      const body = elem('tbody');
-      const thoughtCell = (info, hp, enemy) => {
-        const overridden = enemy && info.playerCastleDefense === true;
-        const cell = elem('td', overridden ? 'hanjuku-thought-overridden' : '');
-        for (const line of hbThoughtLines(info.thought, value.chapter, hp))
-          cell.appendChild(elem('div', 'hanjuku-thought-line', line));
-        if (overridden) cell.appendChild(elem('div', 'hanjuku-thought-ow', 'OW: 1'));
-        return cell;
-      };
-      for (const [label, pick, suffix] of [
-        ['将軍', g => g.name, ''],
-        ['最大HP', g => g.maxHp, ''],
-        ['戦闘', g => g.combat, ''],
-        ['対抗', g => g.counter, '%'],
-        ['思考', g => g.thought, ''],
-        ['エッグ', g => g.eggType, ''],
-        ['卵補正', g => g.eggBonus, ''],
-        ['得意', g => g.aptitude, ''],
-      ]) {
-        const tr = elem('tr');
-        tr.appendChild(elem('th', '', label));
-        if (label === '思考') {
-          tr.appendChild(thoughtCell(enemyInfo, value.enemyHp, true));
-          tr.appendChild(thoughtCell(allyInfo, value.allyHp, false));
-        } else {
-          tr.appendChild(elem('td', '', shownValue(pick(enemyInfo)) === '—' ? '—' : shownValue(pick(enemyInfo)) + suffix));
-          tr.appendChild(elem('td', '', shownValue(pick(allyInfo)) === '—' ? '—' : shownValue(pick(allyInfo)) + suffix));
+      const activeMonsters = value.duel.monsters || {};
+      const summonActive = Boolean(activeMonsters.enemy || activeMonsters.ally);
+      // In a summon battle the original general on a monster side is no longer
+      // the combatant.  Show only the side still fighting as a general; in a
+      // monster-vs-monster fight neither general row is relevant.
+      const generalColumns = [
+        {key:'enemy', label:'敵', info:enemyInfo, hp:value.enemyHp},
+        {key:'ally', label:'味方', info:allyInfo, hp:value.allyHp},
+      ].filter(column => !summonActive || !activeMonsters[column.key]);
+      let compare = null;
+      if (generalColumns.length) {
+        compare = elem('table', 'hanjuku-compare');
+        compare.appendChild(elem('thead')).appendChild(elem('tr'));
+        const headRow = compare.querySelector('tr');
+        for (const label of ['項目', ...generalColumns.map(column => column.label)])
+          headRow.appendChild(elem('th', '', label));
+        const body = elem('tbody');
+        const thoughtCell = (info, hp, enemy) => {
+          const overridden = enemy && info.playerCastleDefense === true;
+          const cell = elem('td', overridden ? 'hanjuku-thought-overridden' : '');
+          for (const line of hbThoughtLines(info.thought, value.chapter, hp))
+            cell.appendChild(elem('div', 'hanjuku-thought-line', line));
+          if (overridden) cell.appendChild(elem('div', 'hanjuku-thought-ow', 'OW: 1'));
+          return cell;
+        };
+        for (const [label, pick, suffix] of [
+          ['将軍', g => g.name, ''],
+          ['最大HP', g => g.maxHp, ''],
+          ['戦闘', g => g.combat, ''],
+          ['対抗', g => g.counter, '%'],
+          ['思考', g => g.thought, ''],
+          ['エッグ', g => g.eggType, ''],
+          ['卵補正', g => g.eggBonus, ''],
+          ['得意', g => g.aptitude, ''],
+        ]) {
+          const tr = elem('tr');
+          tr.appendChild(elem('th', '', label));
+          for (const column of generalColumns) {
+            if (label === '思考') {
+              tr.appendChild(thoughtCell(column.info, column.hp, column.key === 'enemy'));
+            } else {
+              const cellValue = shownValue(pick(column.info));
+              tr.appendChild(elem('td', '', cellValue === '—' ? '—' : cellValue + suffix));
+            }
+          }
+          body.appendChild(tr);
         }
-        body.appendChild(tr);
+        compare.appendChild(body);
+        section.appendChild(compare);
       }
-      compare.appendChild(body);
-      section.appendChild(compare);
 
       if (value.duel.eggInfo) {
         const info = value.duel.eggInfo;
@@ -2823,7 +2836,8 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
         else box.appendChild(elem('div', 'hanjuku-skill-list empty', '技情報 不明'));
         monsterGrid.appendChild(box);
       }
-      if (monsterGrid.children.length) section.insertBefore(monsterGrid, compare);
+      if (monsterGrid.children.length)
+        section.insertBefore(monsterGrid, compare || section.children[1] || null);
     }
     // The left gap no longer carries the status card. Keep the status on the
     // right whenever a live battle's reference block does not need the room.

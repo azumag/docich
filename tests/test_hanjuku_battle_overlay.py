@@ -352,6 +352,43 @@ def test_many_drop_cards_do_not_push_the_summon_table_outside_feed(overlay_url, 
     browser_factory(check)
 
 
+def test_single_general_side_stays_visible_in_a_summon_battle(overlay_url, browser_factory):
+    async def check(browser):
+        def without_monster_side(lines, side):
+            return [line for line in lines
+                    if not (line.lstrip().startswith('HANJUKU_MONSTER_JSON:')
+                            and f'"side":"{side}"' in line)]
+
+        cases = (
+            # Ally is the summon, so the enemy general is the only general combatant.
+            ('enemy', '敵', 'ギガメデス', 'しゅじんこう', 'ピスク'),
+            # Enemy is the summon, so the ally general is the only general combatant.
+            ('ally', '味方', 'しゅじんこう', 'ギガメデス', 'ワラワラ'),
+        )
+        for missing_side, label, general, hidden_general, monster in cases:
+            lines = without_monster_side(battle_lines(), missing_side)
+            context, page, errors = await _open_overlay(browser, overlay_url, _state(lines))
+            try:
+                await page.wait_for_selector(".hanjuku-monster-card")
+                assert errors == []
+                assert await page.locator(".hanjuku-monster-card").count() == 1
+                monster_text = await page.locator(".hanjuku-monster-grid").inner_text()
+                assert monster in monster_text
+                assert await page.locator(".hanjuku-compare").is_visible()
+                headers = await page.locator(".hanjuku-compare thead th").all_inner_texts()
+                assert headers == ['項目', label]
+                compare = await page.locator(".hanjuku-compare").inner_text()
+                assert general in compare
+                assert hidden_general not in compare
+                assert "最大HP" in compare and "戦闘" in compare and "思考" in compare
+                fit = await _feed_fit(page, ".hanjuku-compare tbody tr:last-child")
+                assert fit["panelBottom"] <= fit["feedBottom"] + 1
+                assert fit["bottom"] <= fit["feedBottom"] + 1
+            finally:
+                await context.close()
+    browser_factory(check)
+
+
 def test_summon_battle_prioritizes_monster_cards_inside_feed(overlay_url, browser_factory):
     async def check(browser):
         lines = battle_lines()
@@ -373,9 +410,14 @@ def test_summon_battle_prioritizes_monster_cards_inside_feed(overlay_url, browse
                 assert "全体" in monster_text and "将11" in monster_text and "モ22" in monster_text
                 hidden = await page.evaluate(
                     """() => Object.fromEntries(['.hanjuku-compare', '.hanjuku-eggdrop', '.hanjuku-card-table', '.hanjuku-egg-grid', '.hanjuku-use-compare']
-                      .map(sel => [sel, getComputedStyle(document.querySelector(sel)).display]))"""
+                      .map(sel => {
+                        const el = document.querySelector(sel);
+                        return [sel, el ? getComputedStyle(el).display : 'absent'];
+                      }))"""
                 )
-                assert set(hidden.values()) == {"none"}
+                assert hidden['.hanjuku-compare'] == 'absent'
+                assert all(hidden[sel] == 'none' for sel in
+                           ('.hanjuku-eggdrop', '.hanjuku-card-table', '.hanjuku-egg-grid', '.hanjuku-use-compare'))
                 fit = await _feed_fit(page, ".hanjuku-monster-grid .hanjuku-monster-card:last-child")
                 assert fit["panelBottom"] <= fit["feedBottom"] + 1
                 assert fit["bottom"] <= fit["feedBottom"] + 1
