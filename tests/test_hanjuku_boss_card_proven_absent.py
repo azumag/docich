@@ -2,7 +2,7 @@
 import pytest
 
 from docich import hanjuku_policy as policy
-from docich.hanjuku.flows.deploy import _card_proven_absent
+from docich.hanjuku.flows.deploy import _card_proven_absent, _card_scroll_frames
 from docich.hanjuku.strategy.kit import _deploy_cards
 from test_hanjuku_sortie_evidence import actor_panel, measured_card_select, menu
 from docich.hanjuku.state.regions import plan as _plan_region
@@ -111,6 +111,18 @@ def test_top_boundary_requires_two_delivered_ups_and_unchanged_panel():
     for _ in range(policy.CARD_MISS_LIMIT):
         assert policy.deploy_step(screen, mem) == []
     assert mem['card_drop'] == {'1-B1': ['クースカン']}
+
+
+def test_top_boundary_probe_stays_one_up_when_stock_would_batch_the_jump():
+    mem = memory()
+    mem['_run_identity'] = {'game': 'hanjuku-hero', 'runtime_id': 'synthetic',
+                            'generation': 1, 'lease_id': 'synthetic-lease'}
+    mem['card_stock'] = {'クースカン': 1, 'ブンシーン': 1}
+    screen = panel(('ゼンマイン', 'バルムンク', 'ミックミー', 'グルミー'), selected=0)
+    inventory = policy._measured_card_select(screen)
+    assert inventory is not None
+    assert _card_scroll_frames(mem, 'クースカン', inventory) == 2
+    assert policy.deploy_step(screen, mem) == [policy.pad('up')]
 
 
 def test_an_unselectable_required_card_is_dropped_not_cancelled():

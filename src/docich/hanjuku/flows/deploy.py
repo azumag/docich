@@ -4002,6 +4002,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 boundary['await_input'] = True
                 boundary.pop('request_trace', None)
             frames = _card_scroll_frames(mem, card, inventory)
+            if direction == 'up' and isinstance(boundary, dict):
+                frames = 1
             # The card list does not auto-repeat: a held direction moved exactly
             # one row in the live check (g1163 2026-11-09 11:46:26-27: the window
             # advanced one row per four-frame hold). Send distinct taps instead;
