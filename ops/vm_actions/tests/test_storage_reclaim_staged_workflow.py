@@ -47,10 +47,18 @@ class StagedVmOperationsReclaimTests(unittest.TestCase):
         self.assertIn("diagnostics docich production", text)
         self.assertIn("storage_reclaim_staged", text)
 
-    def test_legacy_outcome_is_recorded_not_hidden(self):
+    def test_reclaim_outcomes_are_recorded_and_do_not_block_legacy_reclaim(self):
         text = VM_OPERATIONS.read_text(encoding="utf-8")
+        agent = text.index("Run reviewed agent state reclaim")
+        legacy = text.index("Run reviewed storage reclaim")
+        agent_block = text[agent:legacy]
+        self.assertLess(agent, legacy)
+        self.assertIn("id: agent_state_reclaim", agent_block)
+        self.assertIn("continue-on-error: true", agent_block)
         self.assertIn("id: legacy_reclaim", text)
+        self.assertIn("steps.agent_state_reclaim.outcome", text)
         self.assertIn("steps.legacy_reclaim.outcome", text)
+        self.assertIn("Record reclaim outcomes", text)
         self.assertIn("GITHUB_STEP_SUMMARY", text)
 
 

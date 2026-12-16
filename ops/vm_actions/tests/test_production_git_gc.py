@@ -129,6 +129,26 @@ class MaintainTests(unittest.TestCase):
         self.assertEqual(ran['gc'], 'run')
         self.assertEqual(ran['trigger'], 'loose_threshold')
 
+    def test_oversized_canary_state_preserves_interval_rate_limit(self):
+        oversized = 'x' * (helper.CANARY_MAX_CHARS + 100)
+        state = {
+            'last_gc_epoch': 1000,
+            'canary': {
+                'epoch': 999,
+                'count_objects': oversized,
+                'fsck': {'status': 'error', 'exit_code': 1, 'output': oversized},
+            },
+        }
+        bounded = helper._write_state(self.state_file, state)
+        self.assertLessEqual(self.state_file.stat().st_size, helper.STATE_MAX_BYTES)
+        self.assertEqual(bounded['last_gc_epoch'], 1000)
+        v = helper.maintain(
+            self.repo, self.state_file, 86400, 3*1024*1024,
+            now=1060, loose_size_threshold_kib=10**9,
+            loose_count_threshold=10**9, pack_count_threshold=10**9)
+        self.assertEqual(v['gc'], 'skipped_interval')
+        self.assertEqual(v['last_gc_epoch'], 1000)
+
 
 class GatewayHookTests(unittest.TestCase):
     def setUp(self):

@@ -2006,6 +2006,8 @@ jobs:
           PY2
 
       - name: Run reviewed agent state reclaim
+        id: agent_state_reclaim
+        continue-on-error: true
         if: ${{ steps.auth.outputs.operation == 'reclaim' }}
         shell: bash
         env:
@@ -2051,12 +2053,17 @@ jobs:
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           { printf 'APPLY=%s\nVOICEVOX_ARCHIVE=%s\nAIVIS_ENGINE=%s\n' "$apply_flag" "$voicevox_flag" "$aivis_flag"; cat control/ops/vm_actions/storage_reclaim.sh; } | ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
-      - name: Record legacy reclaim outcome
+      - name: Record reclaim outcomes
         if: ${{ always() && steps.auth.outputs.operation == 'reclaim' }}
         shell: bash
         env:
+          AGENT_STATE_OUTCOME: ${{ steps.agent_state_reclaim.outcome }}
           LEGACY_OUTCOME: ${{ steps.legacy_reclaim.outcome }}
         run: |
+          echo "agent_state_reclaim outcome=${AGENT_STATE_OUTCOME}" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${AGENT_STATE_OUTCOME}" == "failure" ]]; then
+            echo "::warning::agent_state_reclaim failed; later storage reclaim still ran because the sections are independent"
+          fi
           echo "legacy_storage_reclaim outcome=${LEGACY_OUTCOME}" >> "$GITHUB_STEP_SUMMARY"
           if [[ "${LEGACY_OUTCOME}" == "failure" ]]; then
             echo "::warning::legacy storage_reclaim.sh failed; see staged stage= lines above for per-stage results"

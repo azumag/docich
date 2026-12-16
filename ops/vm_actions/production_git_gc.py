@@ -111,16 +111,74 @@ def _read_state(state_file: Path) -> dict:
         return {}
 
 
-def _write_state(state_file: Path, state: dict) -> None:
+def _state_size(state: dict) -> int:
+    return len(json.dumps(state, sort_keys=True).encode("utf-8"))
+
+
+def _json_copy(state: dict) -> dict:
+    try:
+        copied = json.loads(json.dumps(state))
+    except (TypeError, ValueError):
+        return {}
+    return copied if isinstance(copied, dict) else {}
+
+
+def _canary_text_fields(state: dict) -> list[tuple[dict, str]]:
+    canary = state.get("canary")
+    if not isinstance(canary, dict):
+        return []
+    fields = []
+    if isinstance(canary.get("count_objects"), str):
+        fields.append((canary, "count_objects"))
+    fsck = canary.get("fsck")
+    if isinstance(fsck, dict) and isinstance(fsck.get("output"), str):
+        fields.append((fsck, "output"))
+    return fields
+
+
+def _bounded_state(state: dict) -> dict:
+    bounded = _json_copy(state)
+    while _state_size(bounded) > STATE_MAX_BYTES:
+        fields = _canary_text_fields(bounded)
+        if not fields:
+            break
+        container, key = max(fields, key=lambda item: len(item[0][item[1]]))
+        current = container[key]
+        if not current:
+            break
+        keep = max(0, len(current) // 2)
+        if keep == len(current):
+            keep -= 1
+        container[key] = current[:keep]
+    if _state_size(bounded) <= STATE_MAX_BYTES:
+        return bounded
+    minimal = {}
+    last = bounded.get("last_gc_epoch")
+    if isinstance(last, (int, float)) and not isinstance(last, bool):
+        minimal["last_gc_epoch"] = last
+    canary = bounded.get("canary")
+    if isinstance(canary, dict):
+        fsck = canary.get("fsck") if isinstance(canary.get("fsck"), dict) else {}
+        minimal["canary"] = {
+            "epoch": canary.get("epoch") if isinstance(canary.get("epoch"), int) else 0,
+            "count_objects": "",
+            "fsck": {"status": fsck.get("status") if isinstance(fsck.get("status"), str) else "unavailable"},
+        }
+    return minimal
+
+
+def _write_state(state_file: Path, state: dict) -> dict:
+    bounded = _bounded_state(state)
     state_file.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".git-gc-", dir=state_file.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(state, handle, sort_keys=True)
+            json.dump(bounded, handle, sort_keys=True)
         os.replace(tmp, state_file)
     finally:
         if os.path.exists(tmp):
             os.unlink(tmp)
+    return bounded
 
 
 def _canary(root: Path) -> dict:
@@ -159,7 +217,8 @@ def maintain(root: Path, state_file: Path, min_interval_seconds: int,
     if canary is None:
         canary = _canary(root)
         state["canary"] = canary
-        _write_state(state_file, state)
+        state = _write_state(state_file, state)
+        canary = state.get("canary")
     # Cheap duplicate cleanup: remove only loose objects already present in a
     # pack.  It never drops unreachable objects, so it is safe on every path.
     prune_packed = "not_run"
@@ -200,7 +259,9 @@ def maintain(root: Path, state_file: Path, min_interval_seconds: int,
     parsed_after = _parse_count_objects(_count_objects(root))
     size_after = parsed_after["size_pack_kib"]
     state["last_gc_epoch"] = int(now)
-    _write_state(state_file, state)
+    state = _write_state(state_file, state)
+    canary = state.get("canary")
+    verdict["canary"] = canary
     verdict.update(gc="run", prune=PRUNE_MODES[prune_mode],
                    size_pack_kib=size_after, size_pack_kib_before=size_before,
                    loose_count=parsed_after["loose_count"],

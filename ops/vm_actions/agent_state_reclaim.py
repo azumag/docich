@@ -59,6 +59,14 @@ def _strip_deleted(value):
     return value[:-10] if value.endswith(" (deleted)") else value
 
 
+def _maps_path(line):
+    parts = line.strip().split(None, 5)
+    if len(parts) != 6:
+        return None
+    path = _strip_deleted(parts[5])
+    return path if path.startswith("/") else None
+
+
 def _process_references():
     """Resolve paths referenced by accessible /proc entries (never printed)."""
     refs = set()
@@ -90,9 +98,9 @@ def _process_references():
         try:
             with open(f"{base}/maps", "r", encoding="utf-8", errors="replace") as handle:
                 for line in handle:
-                    parts = line.rsplit(None, 1)
-                    if len(parts) == 2 and parts[1].startswith("/"):
-                        refs.add(parts[1])
+                    path = _maps_path(line)
+                    if path:
+                        refs.add(path)
         except OSError:
             pass
     return refs
@@ -372,6 +380,16 @@ def _reclaim_root_debug(root_debug, apply):
             stderr=subprocess.DEVNULL, check=False,
         )
         if check.returncode != 0:
+            probe = subprocess.run(
+                ["sudo", "-n", "test", "-e", "/"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, check=False,
+            )
+            if probe.returncode != 0:
+                result["errors"] = 1
+                result["reason"] = "sudo_denied"
+            else:
+                result["reason"] = "not_present"
             return result
         link = subprocess.run(
             ["sudo", "-n", "test", "-L", str(path)],

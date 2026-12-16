@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import subprocess
 import tempfile
 import time
 import unittest
@@ -187,6 +188,52 @@ class AgentStateReclaimTests(unittest.TestCase):
                 apply=True, cutoff_hours=48, now=self.now)
         self.assertFalse(self.root_debug.exists())
         self.assertEqual(applied['root_debug']['found'], 1)
+
+    def test_process_references_reads_space_and_deleted_maps_paths(self):
+        maps = (
+            '00400000-00452000 r-xp 00000000 08:02 123 /opt/agent tools/bin/devin (deleted)\n'
+            '00452000-00453000 rw-p 00000000 00:00 0 [heap]\n'
+            '7f000000-7f001000 r-xp 00000000 08:02 124 /lib/x86_64-linux-gnu/libc.so.6\n'
+        )
+
+        def listdir(path):
+            if path == '/proc':
+                return ['123']
+            raise OSError(path)
+
+        with mock.patch.object(helper.os, 'listdir', side_effect=listdir), \
+                mock.patch.object(helper, '_readlink', return_value=None), \
+                mock.patch('builtins.open', mock.mock_open(read_data=maps)):
+            refs = helper._process_references()
+        self.assertIn('/opt/agent tools/bin/devin', refs)
+        self.assertIn('/lib/x86_64-linux-gnu/libc.so.6', refs)
+        self.assertNotIn('(deleted)', refs)
+
+    def test_root_debug_default_distinguishes_sudo_denied_from_not_present(self):
+        test_cmd = ['sudo', '-n', 'test', '-d', helper.DEFAULT_ROOT_DEBUG]
+        probe_cmd = ['sudo', '-n', 'test', '-e', '/']
+
+        def fake_run_sudo_denied(cmd, **kwargs):
+            if cmd == test_cmd or cmd == probe_cmd:
+                return subprocess.CompletedProcess(cmd, 1)
+            raise AssertionError(cmd)
+
+        with mock.patch.object(helper.subprocess, 'run', side_effect=fake_run_sudo_denied):
+            denied = helper._reclaim_root_debug(helper.DEFAULT_ROOT_DEBUG, False)
+        self.assertEqual(denied['errors'], 1)
+        self.assertEqual(denied['reason'], 'sudo_denied')
+
+        def fake_run_not_present(cmd, **kwargs):
+            if cmd == test_cmd:
+                return subprocess.CompletedProcess(cmd, 1)
+            if cmd == probe_cmd:
+                return subprocess.CompletedProcess(cmd, 0)
+            raise AssertionError(cmd)
+
+        with mock.patch.object(helper.subprocess, 'run', side_effect=fake_run_not_present):
+            missing = helper._reclaim_root_debug(helper.DEFAULT_ROOT_DEBUG, False)
+        self.assertEqual(missing['errors'], 0)
+        self.assertEqual(missing['reason'], 'not_present')
 
     def test_cli_dry_run_is_json_and_does_not_delete(self):
         old = self.write_old('.t3/userdata/logs/server.log')
