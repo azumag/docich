@@ -55,6 +55,7 @@ KNOWN_FAILURE_KINDS = frozenset({
     "rate_limit",
     "timeout",
     "transport_error",
+    "truncated",
     "validator_failed",
 })
 

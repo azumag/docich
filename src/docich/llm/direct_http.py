@@ -26,7 +26,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
-MAX_RESPONSE_BYTES = 65536
+MAX_RESPONSE_BYTES = 65536  # The "chat" response cap (Discord imports this name).
 MAX_WORKER_INPUT_BYTES = 262144
 MAX_WORKER_OUTPUT_BYTES = 262144
 MAX_DIRECT_TIMEOUT_SEC = 45.0
@@ -40,6 +40,50 @@ class DirectChatError(RuntimeError):
 
 class DirectChatRateLimit(DirectChatError):
     """Fixed rate-limit signal; no provider body/headers cross the boundary."""
+
+
+class DirectChatTruncated(DirectChatError):
+    """Fixed signal for ``finish_reason == "length"``: the reply was cut off.
+
+    Still a failure (a cut-off JSON or script is never a reply); the subclass
+    only lets callers record *why* without any provider text.
+    """
+
+
+@dataclass(frozen=True)
+class DirectLimits:
+    """Per-use ceilings: output tokens, named-profile request body, response body."""
+
+    max_tokens: int
+    request_bytes: int
+    response_bytes: int
+
+
+# "chat": the original contract of Discord replies and the research answer.
+CHAT_LIMITS = DirectLimits(max_tokens=500, request_bytes=32768, response_bytes=MAX_RESPONSE_BYTES)
+# "generation": lane generation through providers._direct_chat (COMMENT / RADIO /
+# CORNER / IMPROVE / CC_TRANSLATION).  max_tokens is a safety ceiling, not a
+# per-corner budget; runaway output is bounded by the response cap and the
+# wall-clock timeout.  Both byte caps stay below the worker's stdin/stdout caps.
+GENERATION_LIMITS = DirectLimits(max_tokens=4096, request_bytes=196608, response_bytes=196608)
+DIRECT_LIMITS = MappingProxyType({"chat": CHAT_LIMITS, "generation": GENERATION_LIMITS})
+# The research proposal keeps its own, smaller request cap.
+STRICT_PROPOSAL_REQUEST_BYTES = 16384
+
+
+def _limits(name) -> DirectLimits:
+    if type(name) is not str or name not in DIRECT_LIMITS:
+        raise DirectChatError("LLM request failed")
+    return DIRECT_LIMITS[name]
+
+
+def _max_tokens(value, limits: DirectLimits) -> int:
+    """``None`` means the use's ceiling; anything else must fit under it."""
+    if value is None:
+        return limits.max_tokens
+    if type(value) is not int or not 1 <= value <= limits.max_tokens:
+        raise DirectChatError("LLM request failed")
+    return value
 
 
 @dataclass(frozen=True)
@@ -363,12 +407,17 @@ def direct_settings_from_env(profile: str, model: str, env: Mapping[str, str]) -
     return settings
 
 
-def post_chat_completion(settings, messages, *, max_tokens=500, timeout_sec=45, proxy_url=None,
-                         strict_proposal=False, session_id=None, raw_reply=False) -> str:
-    """Exactly one POST with no retry, redirect or ambient proxy."""
+def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45, proxy_url=None,
+                         strict_proposal=False, session_id=None, raw_reply=False,
+                         limits="chat") -> str:
+    """Exactly one POST with no retry, redirect or ambient proxy.
+
+    ``limits`` selects :data:`DIRECT_LIMITS`; ``max_tokens=None`` uses its ceiling.
+    """
     s = DirectChatSettings.from_profile(settings)
-    if (type(max_tokens) is not int or not 1 <= max_tokens <= 500
-            or type(timeout_sec) not in (int, float)
+    use = _limits(limits)
+    max_tokens = _max_tokens(max_tokens, use)
+    if (type(timeout_sec) not in (int, float)
             or not 0 < timeout_sec <= MAX_DIRECT_TIMEOUT_SEC):
         raise DirectChatError("LLM request failed")
     # Only the fixed namespace bridge may supply this explicit proxy. The
@@ -384,9 +433,13 @@ def post_chat_completion(settings, messages, *, max_tokens=500, timeout_sec=45, 
     # including the profiles whose request options are empty.
     if s.provider != "compatible" and (proxy_url is not None or strict_proposal or session_id is not None):
         raise DirectChatError("LLM request failed")
+    # Larger generation ceilings exist only for the named, finish-checked profiles.
+    if use is not CHAT_LIMITS and s.provider == "compatible":
+        raise DirectChatError("LLM request failed")
     body = json.dumps({"model": s.model, "messages": messages,
                        "stream": False, "max_tokens": max_tokens, **options}, ensure_ascii=False).encode()
-    if (strict_proposal and len(body) > 16384) or (s.provider != "compatible" and len(body) > 32768):
+    if ((strict_proposal and len(body) > STRICT_PROPOSAL_REQUEST_BYTES)
+            or (s.provider != "compatible" and len(body) > use.request_bytes)):
         raise DirectChatError("LLM request failed")
     headers = {"Content-Type": "application/json"}
     if s.api_key:
@@ -405,14 +458,18 @@ def post_chat_completion(settings, messages, *, max_tokens=500, timeout_sec=45, 
         if proxy_url is not None:
             handlers.append(_ResearchHTTPSHandler())
         with build_opener(*handlers).open(request, timeout=timeout_sec) as response:
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
-        if len(raw) > MAX_RESPONSE_BYTES:
+            raw = response.read(use.response_bytes + 1)
+        if len(raw) > use.response_bytes:
             raise ValueError("oversized response")
         result = strict_json(raw) if strict_proposal or s.provider != "compatible" else json.loads(raw)
         if strict_proposal and (type(result) is not dict or type(result.get("choices")) is not list
                                 or len(result["choices"]) != 1):
             raise ValueError("invalid research response")
         if s.provider != "compatible":
+            choices = result.get("choices")
+            if (type(choices) is list and len(choices) == 1 and type(choices[0]) is dict
+                    and choices[0].get("finish_reason") == "length"):
+                raise DirectChatTruncated("LLM reply truncated")
             usage = result.get("usage", {})
             if (type(result.get("choices")) is not list or len(result["choices"]) != 1
                     or result["choices"][0].get("finish_reason") != "stop"
@@ -442,6 +499,8 @@ def post_chat_completion(settings, messages, *, max_tokens=500, timeout_sec=45, 
                 raise ValueError("invalid chat response")
             return content  # Preserve caller-owned structured reply payloads.
         return clean_reply(message["content"])
+    except DirectChatTruncated:
+        raise
     except HTTPError as exc:
         limited = s.provider != "compatible" and exc.code == 429
         exc.close()
@@ -510,22 +569,29 @@ def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> 
     return bytes(output)
 
 
-def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_tokens=500) -> str:
-    """One persona API request in a child process, forcibly bounded by its caller."""
+def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_tokens=None,
+                       limits="chat") -> str:
+    """One persona API request in a child process, forcibly bounded by its caller.
+
+    ``limits`` selects :data:`DIRECT_LIMITS` (default ``"chat"``, the original
+    500-token / 32 KiB contract); ``max_tokens=None`` uses that ceiling.
+    """
     if not _valid_timeout(remaining):
         raise DirectChatError("LLM request failed")
     started = time.monotonic()
     profile = DirectChatSettings.from_profile(settings)
     direct_chat_options(profile)
+    use = _limits(limits)
+    max_tokens = _max_tokens(max_tokens, use)
     if (not _valid_messages(messages) or type(raw_reply) is not bool
-            or type(max_tokens) is not int or not 1 <= max_tokens <= 500):
+            or (use is not CHAT_LIMITS and profile.provider == "compatible")):
         raise DirectChatError("LLM request failed")
     try:
         payload = json.dumps({"base": profile.base_url, "model": profile.model,
                               "messages": messages, "timeout": remaining,
                               "provider": profile.provider, "upstream": profile.upstream,
                               "billing_mode": profile.billing_mode, "raw_reply": raw_reply,
-                              "max_tokens": max_tokens}, ensure_ascii=False).encode()
+                              "max_tokens": max_tokens, "limits": limits}, ensure_ascii=False).encode()
         if len(payload) > MAX_WORKER_INPUT_BYTES:
             raise ValueError("oversized request")
         argv = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), WORKER_MODE]
@@ -537,13 +603,18 @@ def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_to
         raise DirectChatError("LLM request failed") from None
     if value == {"error": "rate_limit"}:
         raise DirectChatRateLimit("LLM rate limited")
+    if value == {"error": "truncated"}:
+        raise DirectChatTruncated("LLM reply truncated")
     if type(value) is not dict or set(value) != {"reply"} or type(value["reply"]) is not str:
         raise DirectChatError("LLM request failed")
     return value["reply"]
 
 
 _REQUEST_FIELDS = frozenset({"base", "model", "messages", "timeout", "provider", "upstream",
-                             "billing_mode", "raw_reply", "max_tokens"})
+                             "billing_mode", "raw_reply", "max_tokens", "limits"})
+# A parent still running the previous module (until its process restarts after a
+# deploy) sends no "limits"; serve it exactly as before, with the chat limits.
+_LEGACY_REQUEST_FIELDS = _REQUEST_FIELDS - {"limits"}
 
 
 def _worker_main(argv, stdin, stdout, environ) -> int:
@@ -555,8 +626,11 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
         if len(raw) > MAX_WORKER_INPUT_BYTES:
             return 2
         payload = strict_json(raw)
+        if type(payload) is dict and set(payload) == _LEGACY_REQUEST_FIELDS:
+            payload = {**payload, "limits": "chat"}
         if (type(payload) is not dict or set(payload) != _REQUEST_FIELDS
                 or type(payload["raw_reply"]) is not bool
+                or type(payload["limits"]) is not str or payload["limits"] not in DIRECT_LIMITS
                 or not _valid_timeout(payload["timeout"])
                 or not _valid_messages(payload["messages"])
                 or API_KEY_ENV not in environ):
@@ -571,9 +645,12 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
         try:
             result = {"reply": post_chat_completion(
                 settings, payload["messages"], max_tokens=payload["max_tokens"],
-                timeout_sec=payload["timeout"], raw_reply=payload["raw_reply"])}
+                timeout_sec=payload["timeout"], raw_reply=payload["raw_reply"],
+                limits=payload["limits"])}
         except DirectChatRateLimit:
             result = {"error": "rate_limit"}
+        except DirectChatTruncated:
+            result = {"error": "truncated"}
         stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
         stdout.flush()
         return 0

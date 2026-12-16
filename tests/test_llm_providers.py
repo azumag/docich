@@ -148,7 +148,8 @@ def test_direct_chat_specs_preserve_legacy_cli_and_use_explicit_profiles():
             assert args[0].api_key == "SYNTHETIC_KEY"
             assert args[0].model == ("@" + model if provider == "cloudflare" else model)
             assert args[1] == [{"role": "user", "content": "safe prompt"}]
-            assert args[2] == 45 and answer.call_args.kwargs == {"raw_reply": True}
+            assert args[2] == 45 and answer.call_args.kwargs == {"raw_reply": True,
+                                                                  "limits": "generation"}
             assert answer.call_count == 1
             cli.assert_not_called()
         with mock.patch(TRANSPORT, return_value="radio direct") as answer:
@@ -423,3 +424,60 @@ def test_dispatcher_reports_rate_limit_when_every_direct_stage_fails(tmp_path):
                             prompt_text="synthetic", env=env)
     assert answer.call_count == 3
     assert (result.returncode, result.failure_kind, result.attempted) == (1, "rate_limit", 3)
+
+
+# --- 汎用生成は "generation" 上限、切れた応答は固定分類 "truncated" ----------------
+
+def _sarashina_env():
+    return {"SARASHINA_RELAY_TOKEN": "SYNTHETIC_KEY",
+            "DOCICH_CHAT_SARASHINA_UPSTREAM": "https://sarashina.example.test"}
+
+
+def test_direct_chat_requests_generation_limits_for_every_lane_and_cc_translation():
+    spec = parse_agents("sarashina-api:sarashina3-nano")[0]
+    long_prompt = "資料" * 20000  # over the old 32 KiB request cap
+    for label in ("COMMENT:test", "RADIO:test", "CORNER:test", "IMPROVE:test", "CC_TRANSLATION"):
+        request = DispatchRequest(label=label, prompt=long_prompt, agents=(spec,))
+        with mock.patch(TRANSPORT, return_value="x" * 6000) as answer:
+            result = call_agent(spec, request, timeout=5, env=_sarashina_env())
+        assert (result.returncode, len(result.output)) == (0, 6000), label
+        assert answer.call_args.kwargs == {"raw_reply": True, "limits": "generation"}, label
+        assert answer.call_args.args[1] == [{"role": "user", "content": long_prompt}]
+
+
+def test_direct_chat_maps_truncation_to_a_fixed_failure_kind():
+    from docich.llm.direct_http import DirectChatTruncated
+    from docich.llm.dispatch import KNOWN_FAILURE_KINDS
+    spec = parse_agents("sarashina-api:sarashina3-nano")[0]
+    with mock.patch(TRANSPORT, side_effect=DirectChatTruncated("LLM reply truncated")):
+        result = call_agent(spec, _request(spec), timeout=5, env=_sarashina_env())
+    assert (result.returncode, result.failure_kind, result.detail, result.output) == (
+        1, "truncated", "truncated", "")
+    assert "truncated" in KNOWN_FAILURE_KINDS
+    # Rate limits keep their own class and code.
+    with mock.patch(TRANSPORT, side_effect=DirectChatRateLimit("LLM rate limited")):
+        result = call_agent(spec, _request(spec), timeout=5, env=_sarashina_env())
+    assert (result.returncode, result.failure_kind) == (79, "rate_limit")
+
+
+def test_dispatcher_records_truncation_and_falls_back(tmp_path):
+    import json
+    from docich.llm.direct_http import DirectChatTruncated
+    from docich.llm.dispatch import Dispatcher
+
+    chain = parse_agents("sarashina-api:sarashina3-nano,sarashina-api:sarashina3-mini")
+    env = {**_sarashina_env(), "DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0"}
+
+    def transport(settings, messages, timeout, **_kwargs):
+        if settings.model == "sarashina3-nano":
+            raise DirectChatTruncated("LLM reply truncated")
+        return "second stage"
+
+    with mock.patch(TRANSPORT, side_effect=transport):
+        result = Dispatcher(env=env).dispatch(DispatchRequest("CORNER:test", "synthetic", chain))
+    assert (result.returncode, result.output, result.last_agent) == (
+        0, "second stage", "sarashina-api:sarashina3-mini")
+    events = [json.loads(line) for path in (tmp_path / "stats").glob("*")
+              for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    assert any(event.get("event") == "failure" and event.get("failure_kind") == "truncated"
+               and event.get("agent") == "sarashina-api:sarashina3-nano" for event in events)
