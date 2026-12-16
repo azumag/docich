@@ -138,6 +138,14 @@ def build_prompt_for(intake: CommentIntake, rows, *, game_context=None, env=None
         gacha_list_file = Path(gacha_list_file)
     base = prompt.build_prompt(category, ctx, comments_block=comments_block, classifications=classifications,
                                gacha_list_file=gacha_list_file)
+    try:
+        from . import pr_context
+
+        pr_context_text = pr_context.build_context(comments_block, env=env)
+    except Exception:
+        pr_context_text = ""
+    if pr_context_text:
+        base = base + "\n\n" + pr_context_text
     return prompt.with_reply_contract(base), category
 
 
