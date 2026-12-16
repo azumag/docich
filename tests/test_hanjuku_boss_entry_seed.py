@@ -64,6 +64,17 @@ def test_complete_panel_replaces_the_seed_by_explicit_handoff_once():
     assert sum(1 for r in mem['_records'] if r['decision'] == 'boss_battle_seed_handoff') == 1
 
 
+def test_critical_egg_opening_still_waits_for_the_seed_handoff_second_panel():
+    mem = {'chapter': 1, 'battle': seed_record(), 'egg_uses': {'ゼウス': 4}}
+    panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 9), kind='battle')
+    assert policy.battle_step(panel, mem) == []
+    assert mem['battle']['panel'] == 'boss_entry_seed'
+    assert mem['battle_seen'] == ['クイーン', 'ゼウス']
+    assert policy.battle_step(panel, mem) is not None
+    assert mem['battle']['panel'] == 'boss_entry_measured'
+    assert not mem['battle'].get('critical_opening_single_panel')
+
+
 def test_a_reading_latch_from_before_the_seed_does_not_open_the_first_panel():
     mem = {'chapter': 1, 'battle': seed_record(),
            'battle_seen': ['クイーン', 'ゼウス'], 'melee_opening_candidate': ['run', 'ゼウス', 'クイーン']}
