@@ -4237,6 +4237,18 @@ def test_runtime_social_memory_census_is_aggregate_and_mixed_presence_aware():
     serialized = json.dumps(social, ensure_ascii=False)
     assert "agent-1" not in serialized and "agent-3" not in serialized
 
+    recency = mod.normalize_observation(data)["metrics"]["socialRecency"]
+    assert recency == {
+        "socialRecencyPresent": True,
+        "socialRecencyMemoryEdges": 4,
+        "socialRecencyActiveEdges": 4,
+        "socialRecencyRecentEdges": 0,
+        "socialRecencyDormantEdges": 0,
+    }
+    serialized = json.dumps(recency, ensure_ascii=False)
+    assert "agent-1" not in serialized and "agent-3" not in serialized
+    assert "40" not in serialized and "41" not in serialized
+
     absent = mod.normalize_observation(load_fixture())["metrics"]["social"]
     assert absent == {
         "socialMemoryPresent": False,
@@ -4245,6 +4257,37 @@ def test_runtime_social_memory_census_is_aggregate_and_mixed_presence_aware():
         "socialMemoryEntries": 0,
         "socialReciprocalPairs": 0,
         "socialMemoryFullAgents": 0,
+    }
+    assert mod.normalize_observation(load_fixture())["metrics"]["socialRecency"] == {
+        "socialRecencyPresent": False,
+        "socialRecencyMemoryEdges": 0,
+        "socialRecencyActiveEdges": 0,
+        "socialRecencyRecentEdges": 0,
+        "socialRecencyDormantEdges": 0,
+    }
+
+
+def test_runtime_social_recency_bucket_boundaries_are_inclusive_and_aggregate():
+    mod = runtime()
+    snapshot = {
+        "tick": 1000,
+        "agents": [{
+            "id": "owner",
+            "hp": 1,
+            "socialMemory": [
+                {"agentId": "active-edge", "familiarity": 1, "lastInteractionTick": 904},
+                {"agentId": "recent-start", "familiarity": 1, "lastInteractionTick": 903},
+                {"agentId": "recent-end", "familiarity": 1, "lastInteractionTick": 40},
+                {"agentId": "dormant-edge", "familiarity": 1, "lastInteractionTick": 39},
+            ],
+        }],
+    }
+    assert mod.social_recency_metrics(snapshot) == {
+        "socialRecencyPresent": True,
+        "socialRecencyMemoryEdges": 4,
+        "socialRecencyActiveEdges": 1,
+        "socialRecencyRecentEdges": 2,
+        "socialRecencyDormantEdges": 1,
     }
 
 
@@ -4291,6 +4334,10 @@ def test_metrics_history_social_memory_fields_are_bounded_and_consistent():
         "socialMemoryEntries": 4,
         "socialReciprocalPairs": 1,
         "socialMemoryFullAgents": 0,
+        "socialRecencyMemoryEdges": 4,
+        "socialRecencyActiveEdges": 4,
+        "socialRecencyRecentEdges": 0,
+        "socialRecencyDormantEdges": 0,
     }]
     entry = mod.validate_metrics_history(valid)[-1]
     assert entry["socialMemoryEntries"] == 4
@@ -4321,6 +4368,22 @@ def test_metrics_history_social_memory_fields_are_bounded_and_consistent():
     with pytest.raises(ValueError, match="social memory presence"):
         mod.validate_metrics_history(inconsistent_presence)
 
+    incomplete_recency = copy.deepcopy(valid)
+    del incomplete_recency[-1]["socialRecencyDormantEdges"]
+    with pytest.raises(ValueError, match="social recency census is incomplete"):
+        mod.validate_metrics_history(incomplete_recency)
+
+    bad_bucket_sum = copy.deepcopy(valid)
+    bad_bucket_sum[-1]["socialRecencyActiveEdges"] = 3
+    with pytest.raises(ValueError, match="social recency counts are inconsistent"):
+        mod.validate_metrics_history(bad_bucket_sum)
+
+    mismatched_memory = copy.deepcopy(valid)
+    mismatched_memory[-1]["socialRecencyMemoryEdges"] = 3
+    mismatched_memory[-1]["socialRecencyActiveEdges"] = 3
+    with pytest.raises(ValueError, match="social recency counts are inconsistent"):
+        mod.validate_metrics_history(mismatched_memory)
+
 
 def test_build_record_persists_social_memory_history_points():
     mod = runtime()
@@ -4339,6 +4402,10 @@ def test_build_record_persists_social_memory_history_points():
     assert point["socialMemoryEntries"] == 4
     assert point["socialReciprocalPairs"] == 1
     assert point["socialMemoryFullAgents"] == 0
+    assert point["socialRecencyMemoryEdges"] == 4
+    assert point["socialRecencyActiveEdges"] == 4
+    assert point["socialRecencyRecentEdges"] == 0
+    assert point["socialRecencyDormantEdges"] == 0
 
     same_tick_diff = mod.diff_observation(data, record)
     rebuilt = mod.build_record(
@@ -4352,8 +4419,47 @@ def test_build_record_persists_social_memory_history_points():
 
     previous = copy.deepcopy(record)
     previous["metrics"]["social"]["socialMemoryEntries"] += 1
+    previous["metrics"]["socialRecency"]["socialRecencyMemoryEdges"] += 1
+    previous["metrics"]["socialRecency"]["socialRecencyActiveEdges"] += 1
     with pytest.raises(ValueError, match="social history must end at its census"):
         mod.diff_observation(data, previous)
+
+    mismatched_recency = copy.deepcopy(record)
+    mismatched_recency["metrics"]["socialRecency"]["socialRecencyMemoryEdges"] += 1
+    mismatched_recency["metrics"]["socialRecency"]["socialRecencyActiveEdges"] += 1
+    with pytest.raises(ValueError, match="social recency census must match its social memory census"):
+        mod.diff_observation(data, mismatched_recency)
+
+
+def test_same_tick_pre_recency_social_history_is_backfilled_once():
+    mod = runtime()
+    data = _social_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=(),
+    )
+    legacy = copy.deepcopy(record)
+    del legacy["metrics"]["socialRecency"]
+    for key in mod.OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS:
+        del legacy["metricsHistory"][-1][key]
+
+    same_tick_diff = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:05:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+        topics=(),
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert point["socialRecencyMemoryEdges"] == 4
+    assert point["socialRecencyActiveEdges"] == 4
+    assert point["socialRecencyRecentEdges"] == 0
+    assert point["socialRecencyDormantEdges"] == 0
 
 
 def test_same_tick_social_history_mismatch_fails_closed():

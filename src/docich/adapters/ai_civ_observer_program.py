@@ -36,6 +36,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
     OBSERVER_SOCIAL_HISTORY_KEYS,
+    OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS,
     OBSERVER_STRUCTURE_TYPES,
     OBSERVER_TOPIC_COUNT,
     OBSERVER_TRAIT_HISTORY_KEYS,
@@ -891,6 +892,23 @@ def _social_current_text(social) -> str | None:
     )
 
 
+def _social_recency_current_text(recency) -> str | None:
+    """Compact aggregate interaction-recency census; no edges or raw ticks."""
+
+    if not isinstance(recency, dict) or recency.get("socialRecencyPresent") is not True:
+        return None
+    values = []
+    for key in OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS:
+        count = recency.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        values.append(count)
+    memory, active, recent, dormant = values
+    if active + recent + dormant != memory:
+        return None
+    return f"鮮度: 96内{active}・97-960:{recent}・休眠{dormant}"
+
+
 def _social_trend_text(history) -> str | None:
     """Zero-based compact social-memory trends from metrics history."""
 
@@ -901,6 +919,9 @@ def _social_trend_text(history) -> str | None:
         ("socialMemoryEntries", "記憶"),
         ("socialReciprocalPairs", "往復"),
         ("socialMemoryFullAgents", "上限"),
+        ("socialRecencyActiveEdges", "96内"),
+        ("socialRecencyRecentEdges", "97-960"),
+        ("socialRecencyDormantEdges", "休眠"),
     ):
         values = _trailing_resource_series(history, key)
         if len(values) >= 2:
@@ -914,7 +935,7 @@ def _social_trend_text(history) -> str | None:
     )
 
 
-def _activity_social_trend_text(history, social) -> str | None:
+def _activity_social_trend_text(history, social, social_recency=None) -> str | None:
     """Compact exchange/relationship trends on one bounded display line.
 
     ``currentMetrics`` is capped at eight visible entries.  Combining these
@@ -933,6 +954,9 @@ def _activity_social_trend_text(history, social) -> str | None:
     if current is not None:
         compact = current.removeprefix("社会関係: ").replace("（上限8到達", "・上限8到達").removesuffix("）")
         parts.append(f"現在: {compact}")
+    recency_current = _social_recency_current_text(social_recency)
+    if recency_current is not None:
+        parts.append(recency_current)
     if not parts:
         return None
     return " / ".join(parts)
@@ -1254,7 +1278,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     if trend_text is not None:
         current_metrics.insert(3, trend_text)
     activity_social_trend = _activity_social_trend_text(
-        draft.get("metricsHistory"), metrics.get("social")
+        draft.get("metricsHistory"), metrics.get("social"), metrics.get("socialRecency")
     )
     if activity_social_trend is not None:
         # Keep this bounded series as its own line; appending it to the already
