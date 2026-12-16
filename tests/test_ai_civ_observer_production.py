@@ -1287,6 +1287,35 @@ def test_migration_marker_trend_renders_only_changed_bounded_counts():
     assert _migration_marker_trend_text(inconsistent) is None
 
 
+def test_role_trend_renders_only_changed_bounded_counts():
+    from docich.adapters.ai_civ_observer_program import _role_trend_text
+
+    def row(population, builder, forager):
+        return {
+            "populationLiving": population,
+            "roleObservedAgents": builder + forager,
+            "roleBuilderAgents": builder,
+            "roleWoodcutterAgents": 0,
+            "roleMinerAgents": 0,
+            "roleForagerAgents": forager,
+            "roleScoutAgents": 0,
+            "roleTraderAgents": 0,
+        }
+
+    base = row(3, 1, 2)
+    changed = row(3, 2, 1)
+
+    assert _role_trend_text([base, changed]) == "役割推移(最大2): builder▅█ forager█▅"
+    assert _role_trend_text([base, base]) is None
+
+    incomplete = [dict(base), dict(changed)]
+    del incomplete[-1]["roleForagerAgents"]
+    assert _role_trend_text(incomplete) is None
+
+    inconsistent = [dict(base), dict(changed, roleObservedAgents=4)]
+    assert _role_trend_text(inconsistent) is None
+
+
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
     import docich.adapters.ai_civ_observer_program as program
 
