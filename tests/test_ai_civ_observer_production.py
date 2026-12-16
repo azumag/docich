@@ -567,6 +567,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentDiedJuvenileEvents": 0,
             "agentDiedAdultEvents": 0,
             "agentDiedElderEvents": 0,
+            "pregnancyLostEvents": 0,
+            "pregnancyLostOutcomeClassifiedEvents": 0,
+            "pregnancyLostGestationalParentDiedEvents": 0,
+            "pregnancyLostDeathCauseClassifiedEvents": 0,
+            "pregnancyLostNaturalLifespanEvents": 0,
+            "pregnancyLostBasalFoodDeficitEvents": 0,
+            "pregnancyLostStarvationEvents": 0,
             "socialObservedAgents": 8,
             "socialAgentsWithMemory": 4,
             "socialMemoryEntries": 6,
@@ -678,6 +685,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentDiedJuvenileEvents": 0,
             "agentDiedAdultEvents": 0,
             "agentDiedElderEvents": 1,
+            "pregnancyLostEvents": 1,
+            "pregnancyLostOutcomeClassifiedEvents": 1,
+            "pregnancyLostGestationalParentDiedEvents": 1,
+            "pregnancyLostDeathCauseClassifiedEvents": 1,
+            "pregnancyLostNaturalLifespanEvents": 0,
+            "pregnancyLostBasalFoodDeficitEvents": 0,
+            "pregnancyLostStarvationEvents": 1,
             "socialObservedAgents": 9,
             "socialAgentsWithMemory": 5,
             "socialMemoryEntries": 8,
@@ -763,6 +777,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentDiedJuvenileEvents": 0,
             "agentDiedAdultEvents": 0,
             "agentDiedElderEvents": 1,
+            "pregnancyLostEvents": 1,
+            "pregnancyLostOutcomeClassifiedEvents": 1,
+            "pregnancyLostGestationalParentDiedEvents": 1,
+            "pregnancyLostDeathCauseClassifiedEvents": 1,
+            "pregnancyLostNaturalLifespanEvents": 0,
+            "pregnancyLostBasalFoodDeficitEvents": 0,
+            "pregnancyLostStarvationEvents": 1,
         },
         "metrics": {
             "populationLiving": 11,
@@ -927,6 +948,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     assert any("跨地域流入" in item for item in payload["observation"]["currentMetrics"])
     assert any("死亡推移(最大2): 計▁█ 寿命▁▅ 食不足▁▅ 飢餓▁▁" in item for item in payload["observation"]["currentMetrics"])
     assert any("死亡イベント2（寿命1・食料不足1 / 老1・段不明1）" in item for item in payload["observation"]["currentMetrics"])
+    assert any("妊娠喪失推移▁█（0→1）" in item for item in payload["observation"]["currentMetrics"])
+    assert any("妊娠喪失1（母体死1）" in item for item in payload["observation"]["currentMetrics"])
     assert any("会話話題推移(最大2): 資需▅█ 建搬▁▁ 交易▁▁ 目標▁▁" in item for item in payload["observation"]["currentMetrics"])
     assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓） / 話題: 警告1・不足1 / 交易資源: 供(食2)・求(石1)" in item for item in payload["observation"]["currentMetrics"])
     assert (
@@ -1962,6 +1985,33 @@ def test_activity_current_text_marks_unclassified_conversations_without_data():
     )
     broken_trade = dict(activity, tradeResourceClassifiedEvents=3)
     assert _activity_current_text(broken_trade) is None
+
+
+def test_pregnancy_loss_current_and_trend_render_fixed_aggregates_only():
+    from docich.adapters.ai_civ_observer_program import _pregnancy_loss_current_text, _pregnancy_loss_trend_text
+
+    activity = {
+        "classificationPresent": True,
+        "pregnancyLostEvents": 3,
+        "pregnancyLostOutcomeClassifiedEvents": 2,
+        "pregnancyLostGestationalParentDiedEvents": 2,
+        "pregnancyLostDeathCauseClassifiedEvents": 1,
+        "pregnancyLostNaturalLifespanEvents": 0,
+        "pregnancyLostBasalFoodDeficitEvents": 0,
+        "pregnancyLostStarvationEvents": 1,
+    }
+    assert _pregnancy_loss_current_text(activity) == "妊娠喪失3（母体死2・結果不明1）"
+    assert "parent-secret" not in _pregnancy_loss_current_text(activity)
+    assert "partner-secret" not in _pregnancy_loss_current_text(activity)
+
+    broken = dict(activity, pregnancyLostGestationalParentDiedEvents=1)
+    assert _pregnancy_loss_current_text(broken) is None
+
+    history = [
+        {"pregnancyLostEvents": 0},
+        {"pregnancyLostEvents": 2},
+    ]
+    assert _pregnancy_loss_trend_text(history) == "妊娠喪失推移▁█（0→2）"
 
 
 def test_mortality_current_and_trend_render_fixed_aggregates_only():

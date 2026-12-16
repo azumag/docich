@@ -831,6 +831,81 @@ def test_runtime_construction_activity_counts_fixed_types_without_ids_or_positio
         mod.diff_observation(malformed_data, malformed_data["previous"])
 
 
+def test_runtime_pregnancy_loss_activity_counts_fixed_outcomes_and_causes_only():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {
+            "id": "evt-before", "tick": 30, "kind": "pregnancy_lost", "message": "before",
+            "data": {"outcome": "gestational_parent_died", "parentDeathCause": "natural_lifespan"},
+        },
+        {
+            "id": "evt-loss", "tick": 31, "kind": "pregnancy_lost", "message": "raw parent text",
+            "agentId": "parent-secret", "position": {"x": 9, "y": 9},
+            "data": {
+                "outcome": "gestational_parent_died",
+                "parentId": "parent-secret",
+                "partnerId": "partner-secret",
+                "conceivedAtTick": 1,
+                "position": {"x": 9, "y": 9},
+                "parentDeathCause": "starvation",
+            },
+        },
+        {
+            "id": "evt-loss-two", "tick": 32, "kind": "pregnancy_lost", "message": "loss",
+            "agentId": "parent-secret-2",
+            "data": {"outcome": "gestational_parent_died"},
+        },
+        {"id": "evt-legacy", "tick": 33, "kind": "pregnancy_lost", "message": "legacy"},
+    ]
+
+    activity = mod.diff_observation(data, data["previous"])["eventActivity"]
+    assert activity["pregnancyLostEvents"] == 3
+    assert activity["pregnancyLostOutcomeClassifiedEvents"] == 2
+    assert activity["pregnancyLostGestationalParentDiedEvents"] == 2
+    assert activity["pregnancyLostDeathCauseClassifiedEvents"] == 1
+    assert activity["pregnancyLostNaturalLifespanEvents"] == 0
+    assert activity["pregnancyLostBasalFoodDeficitEvents"] == 0
+    assert activity["pregnancyLostStarvationEvents"] == 1
+    pregnancy_keys = {key: value for key, value in activity.items() if key.startswith("pregnancyLost")}
+    assert "parent-secret" not in json.dumps(pregnancy_keys)
+    assert "partner-secret" not in json.dumps(pregnancy_keys)
+    assert "position" not in json.dumps(pregnancy_keys)
+    assert "conceivedAtTick" not in json.dumps(pregnancy_keys)
+
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert latest["pregnancyLostEvents"] == 3
+    assert latest["pregnancyLostGestationalParentDiedEvents"] == 2
+    assert latest["pregnancyLostStarvationEvents"] == 1
+
+    missing_outcome = copy.deepcopy(data)
+    del missing_outcome["events"][1]["data"]["outcome"]
+    missing_outcome_activity = mod.diff_observation(missing_outcome, missing_outcome["previous"])["eventActivity"]
+    assert missing_outcome_activity["pregnancyLostOutcomeClassifiedEvents"] == 1
+
+    unknown_outcome = copy.deepcopy(data)
+    unknown_outcome["events"][1]["data"]["outcome"] = "miscarriage"
+    with pytest.raises(ValueError, match="pregnancy loss event outcome is invalid"):
+        mod.diff_observation(unknown_outcome, unknown_outcome["previous"])
+
+    unknown_cause = copy.deepcopy(data)
+    unknown_cause["events"][1]["data"]["parentDeathCause"] = "conflict"
+    with pytest.raises(ValueError, match="pregnancy loss parent death cause is invalid"):
+        mod.diff_observation(unknown_cause, unknown_cause["previous"])
+
+    malformed_data = copy.deepcopy(data)
+    malformed_data["events"][1]["data"] = []
+    with pytest.raises(ValueError, match="pregnancy loss event data is invalid"):
+        mod.diff_observation(malformed_data, malformed_data["previous"])
+
+
 def test_runtime_mortality_activity_counts_fixed_causes_and_life_stages_only():
     mod = runtime()
     data = copy.deepcopy(load_fixture())
@@ -1104,6 +1179,38 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     inconsistent_stage["agentDiedElderEvents"] = 0
     with pytest.raises(ValueError, match="mortality life stage counts are inconsistent"):
         mod.validate_metrics_history([inconsistent_stage])
+
+
+    pregnancy_loss_values = dict.fromkeys(mod.OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS, 0)
+    pregnancy_loss_values.update({
+        "pregnancyLostEvents": 2,
+        "pregnancyLostOutcomeClassifiedEvents": 2,
+        "pregnancyLostGestationalParentDiedEvents": 2,
+        "pregnancyLostDeathCauseClassifiedEvents": 1,
+        "pregnancyLostStarvationEvents": 1,
+    })
+    valid_pregnancy_loss = dict(valid, **pregnancy_loss_values)
+    assert mod.validate_metrics_history([valid_pregnancy_loss])[0]["pregnancyLostGestationalParentDiedEvents"] == 2
+
+    partial_pregnancy_loss = copy.deepcopy(valid_pregnancy_loss)
+    del partial_pregnancy_loss["pregnancyLostStarvationEvents"]
+    with pytest.raises(ValueError, match="pregnancy loss activity is incomplete"):
+        mod.validate_metrics_history([partial_pregnancy_loss])
+
+    excessive_pregnancy_loss = copy.deepcopy(valid_pregnancy_loss)
+    excessive_pregnancy_loss["pregnancyLostOutcomeClassifiedEvents"] = 3
+    with pytest.raises(ValueError, match="pregnancy loss counts exceed their events"):
+        mod.validate_metrics_history([excessive_pregnancy_loss])
+
+    inconsistent_outcome = copy.deepcopy(valid_pregnancy_loss)
+    inconsistent_outcome["pregnancyLostGestationalParentDiedEvents"] = 1
+    with pytest.raises(ValueError, match="pregnancy loss outcome counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent_outcome])
+
+    inconsistent_cause = copy.deepcopy(valid_pregnancy_loss)
+    inconsistent_cause["pregnancyLostStarvationEvents"] = 0
+    with pytest.raises(ValueError, match="pregnancy loss death cause counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent_cause])
 
 
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
