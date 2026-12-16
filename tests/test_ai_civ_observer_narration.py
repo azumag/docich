@@ -75,6 +75,16 @@ def draft():
                 "materialOnlyAgents": 2,
                 "mixedAgents": 3,
             },
+            "structureStorage": {
+                "structureStoragePresent": True,
+                "observedStructures": 3,
+                "capacityTotal": 740,
+                "storedWood": 180,
+                "storedStone": 80,
+                "storedFood": 30,
+                "fullStructures": 1,
+                "foodPositiveStructures": 2,
+            },
             "energyVitals": {
                 "energyVitalsPresent": True,
                 "observedAgents": 12,
@@ -171,7 +181,7 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "crossRegionArrivals" not in seen["prompt_text"]
     assert "crossRegionDepartures" not in seen["prompt_text"]
     assert "tileFood" not in seen["prompt_text"]
-    assert "storedFood" not in seen["prompt_text"]
+    assert '"storedFood": 5' not in seen["prompt_text"]
     assert "carriedFood" not in seen["prompt_text"]
     assert "lineage" in seen["prompt_text"]
     assert "migration" in seen["prompt_text"]
@@ -195,6 +205,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "inventoryComposition" in seen["prompt_text"]
     assert "mixedAgents" in seen["prompt_text"]
     assert "not intent, role, or what any individual carries" in seen["prompt_text"]
+    assert "structureStorage" in seen["prompt_text"]
+    assert "foodPositiveStructures" in seen["prompt_text"]
+    assert "not locations, owners, causes" in seen["prompt_text"]
     assert "energyVitals" in seen["prompt_text"]
     assert "energyHighAgents" in seen["prompt_text"]
     assert "not a diagnosis of starvation" in seen["prompt_text"]
@@ -342,6 +355,22 @@ def test_invalid_inventory_composition_metrics_fail_closed_before_generation():
     ):
         broken = draft()
         mutate(broken["metrics"]["inventoryComposition"])
+        result = generate_narration(
+            broken, agents=AGENT, env=enabled_env(),
+            generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+        )
+        assert result.status == "invalid_input"
+
+
+def test_invalid_structure_storage_metrics_fail_closed_before_generation():
+    for mutate in (
+        lambda metrics: metrics.pop("storedFood"),
+        lambda metrics: metrics.update({"capacityTotal": 1501}),
+        lambda metrics: metrics.update({"fullStructures": 4}),
+        lambda metrics: metrics.update({"structureStoragePresent": False}),
+    ):
+        broken = draft()
+        mutate(broken["metrics"]["structureStorage"])
         result = generate_narration(
             broken, agents=AGENT, env=enabled_env(),
             generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),

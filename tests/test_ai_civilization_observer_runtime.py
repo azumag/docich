@@ -3762,7 +3762,7 @@ def test_structure_history_is_point_in_time_and_backfilled_once():
 
     rollout_legacy = copy.deepcopy(record)
     for history_entry in rollout_legacy["metricsHistory"]:
-        for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS:
+        for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS + mod.OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS:
             history_entry.pop(key, None)
     same_tick_diff = mod.diff_observation(data, rollout_legacy)
     rebuilt = mod.build_record(
@@ -3774,6 +3774,185 @@ def test_structure_history_is_point_in_time_and_backfilled_once():
     assert {key: rebuilt["metricsHistory"][-1][key] for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS} == {
         key: latest[key] for key in mod.OBSERVER_STRUCTURE_HISTORY_KEYS
     }
+
+
+def _structure_storage_ready_observation(data):
+    structures = data["snapshot"]["structures"]
+    structures[0]["storage"] = {"wood": 80, "stone": 30, "food": 10}
+    structures.append({
+        "id": "structure-storehouse-1",
+        "factionId": "faction-a",
+        "type": "storehouse",
+        "position": {"x": 4, "y": 4},
+        "status": "active",
+        "progress": 9,
+        "requiredProgress": 9,
+        "storage": {"wood": 100, "stone": 50, "food": 20},
+    })
+    structures.append({
+        "id": "structure-market-1",
+        "factionId": "faction-a",
+        "type": "market",
+        "position": {"x": 5, "y": 5},
+        "status": "building",
+        "progress": 1,
+        "requiredProgress": 11,
+        "storage": {"wood": 0, "stone": 0, "food": 0},
+    })
+    return data
+
+
+def _structure_storage_expected():
+    return {
+        "structureStoragePresent": True,
+        "observedStructures": 2,
+        "capacityTotal": 620,
+        "storedWood": 180,
+        "storedStone": 80,
+        "storedFood": 30,
+        "fullStructures": 1,
+        "foodPositiveStructures": 2,
+    }
+
+
+def test_structure_storage_metrics_are_aggregate_and_ignore_building_structures():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    baseline = mod.normalize_observation(data)["metrics"]["structureStorage"]
+    assert baseline == {
+        "structureStoragePresent": False,
+        "observedStructures": 0,
+        "capacityTotal": 0,
+        "storedWood": 0,
+        "storedStone": 0,
+        "storedFood": 0,
+        "fullStructures": 0,
+        "foodPositiveStructures": 0,
+    }
+
+    enriched = _structure_storage_ready_observation(copy.deepcopy(data))
+    metrics = mod.normalize_observation(enriched)["metrics"]["structureStorage"]
+    assert metrics == _structure_storage_expected()
+    assert "structure-camp-1" not in repr(metrics)
+    assert "faction-a" not in repr(metrics)
+
+
+def test_structure_storage_metrics_fail_closed_on_malformed_or_partial_fields():
+    mod = runtime()
+    valid = _structure_storage_expected()
+    for key, value in (
+        ("capacityTotal", 119),
+        ("capacityTotal", 1001),
+        ("fullStructures", 3),
+        ("foodPositiveStructures", 3),
+    ):
+        inconsistent = dict(valid, **{key: value})
+        with pytest.raises(ValueError, match="structure storage"):
+            mod.validate_structure_storage_metrics(inconsistent)
+
+    partial = copy.deepcopy(load_fixture())
+    partial["snapshot"]["structures"][0]["storage"] = {"wood": 1, "stone": 0, "food": 0}
+    partial["snapshot"]["structures"].append({
+        "id": "structure-storehouse-1",
+        "factionId": "faction-a",
+        "type": "storehouse",
+        "position": {"x": 4, "y": 4},
+        "status": "active",
+        "progress": 9,
+        "requiredProgress": 9,
+    })
+    with pytest.raises(ValueError, match="storage fields are incomplete"):
+        mod.normalize_observation(partial)
+
+    over_capacity = _structure_storage_ready_observation(copy.deepcopy(load_fixture()))
+    over_capacity["snapshot"]["structures"][0]["storage"]["wood"] = 121
+    metrics = mod.normalize_observation(over_capacity)["metrics"]["structureStorage"]
+    assert metrics["storedWood"] == 221
+    assert metrics["fullStructures"] == 1
+
+
+def test_structure_storage_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    entry = {
+        "tick": 1,
+        "observedAt": "2026-12-16T00:00:00+09:00",
+        "populationLiving": 3,
+        **_structure_history_fields(),
+        "structureStorageObservedStructures": 2,
+        "structureStorageCapacityTotal": 620,
+        "structureStorageStoredWood": 180,
+        "structureStorageStoredStone": 80,
+        "structureStorageStoredFood": 30,
+        "structureStorageFullStructures": 1,
+        "structureStorageFoodPositiveStructures": 2,
+    }
+    # The type census helper is broader than this storage fixture; align its
+    # active rows with the two active structures being validated here.
+    entry["activeStructures"] = 2
+    entry["campActiveStructures"] = 1
+    entry["storehouseActiveStructures"] = 1
+    entry["workshopBuildingStructures"] = 0
+    entry["buildingStructures"] = 0
+    entry["observedStructures"] = 2
+
+    validated = mod.validate_metrics_history([entry])
+    assert validated[0]["structureStorageStoredFood"] == 30
+
+    partial = dict(entry)
+    partial.pop("structureStorageStoredFood")
+    with pytest.raises(ValueError, match="structure storage census is incomplete"):
+        mod.validate_metrics_history([partial])
+
+    inconsistent = dict(entry)
+    inconsistent["structureStorageCapacityTotal"] = 621
+    with pytest.raises(ValueError, match="structure storage capacity is inconsistent"):
+        mod.validate_metrics_history([inconsistent])
+
+    unknown = dict(entry)
+    unknown["structureStorageSecrets"] = 1
+    with pytest.raises(ValueError, match="unknown fields"):
+        mod.validate_metrics_history([unknown])
+
+
+def test_structure_storage_history_is_stored_and_same_tick_backfilled_once():
+    mod = runtime()
+    data = _structure_storage_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-16T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=diff,
+    )
+    point = record["metricsHistory"][-1]
+    expected = {
+        "structureStorageObservedStructures": 2,
+        "structureStorageCapacityTotal": 620,
+        "structureStorageStoredWood": 180,
+        "structureStorageStoredStone": 80,
+        "structureStorageStoredFood": 30,
+        "structureStorageFullStructures": 1,
+        "structureStorageFoodPositiveStructures": 2,
+    }
+    assert {key: point[key] for key in expected} == expected
+
+    legacy = copy.deepcopy(record)
+    for key in expected:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-16T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=same_tick,
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert {key: point[key] for key in expected} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["structureStorageStoredFood"] += 1
+    with pytest.raises(ValueError, match="structure storage history must end at its census"):
+        mod.diff_observation(data, drifted)
 
 
 def _previous_structure_record(data, current, structures):
