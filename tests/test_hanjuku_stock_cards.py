@@ -34,16 +34,15 @@ def test_a_fully_empty_stock_carries_nothing():
 
 
 def test_the_generic_opener_upgrades_to_the_carry_priority_kit_when_abundant():
-    # CARRY_PRIORITY_CARDS ではミックミーを携行優先札として扱わない。
-    # 在庫がある優先札はクースカンだけなので、ID合計39 < 48 の3枚へ組み替える。
+    # owner 2026-12-16: ミックミーも携行優先札。ID合計43 < 48 の3枚へ組み替える。
     mem = {'card_stock': {'クースカン': 4, 'ミックミー': 5, 'イッテツーン': 9}}
-    assert replan._stock_cards(mem, None) == ['クースカン', 'クースカン', 'クースカン']
+    assert replan._stock_cards(mem, None) == ['ミックミー', 'クースカン', 'クースカン']
 
 
 def test_the_upgrade_never_plans_a_card_the_stock_does_not_hold():
     # #4685 の退行防止: 在庫にないイッテツーンを混ぜてカード一覧で落とさない。
     mem = {'card_stock': {'ミックミー': 5}}
-    assert replan._stock_cards(mem, None) == ['ミックミー']
+    assert replan._stock_cards(mem, None) == ['ミックミー', 'ミックミー']
 
 
 def test_the_generic_opener_keeps_the_weak_kit_when_strong_stock_is_thin():
@@ -78,11 +77,11 @@ def test_the_upgrade_leaves_the_pending_boss_kit_its_copies(monkeypatch):
     monkeypatch.setattr(boss_cards, 'boss_kit',
                         lambda mem: ('x-B1', Counter({'クースカン': 1})))
     mem = {'card_stock': {'クースカン': 2, 'ミックミー': 5}}
-    assert replan._stock_cards(mem, None) == ['ミックミー', 'クースカン']
+    assert replan._stock_cards(mem, None) == ['ミックミー', 'クースカン', 'ミックミー']
     mem = {'card_stock': {'クースカン': 1, 'ミックミー': 5}}
-    assert replan._stock_cards(mem, None) == ['ミックミー']
+    assert replan._stock_cards(mem, None) == ['ミックミー', 'ミックミー']
     mem = {'card_stock': {'クースカン': 3, 'ミックミー': 5}}
-    assert replan._stock_cards(mem, None) == ['クースカン', 'クースカン']
+    assert replan._stock_cards(mem, None) == ['ミックミー', 'クースカン', 'クースカン']
 
 
 def test_generic_fallback_does_not_spend_boss_reserved_stock(monkeypatch):

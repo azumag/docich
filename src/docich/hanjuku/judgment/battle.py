@@ -20,7 +20,8 @@ from ..decision_log import _record
 from ..os_layer.readers import ALL_CARD_NAMES, CARD_NAMES
 from ..os_layer.world import LONG_MARCH_TICKS, NAME, SORTIE_BUSY_TICKS
 from .retreat import _is_hero_general
-from ..strategy.kit import CARD_IDS, ENEMY_EGG_CARD_ID_SUM, _deploy_cards, _is_boss_order
+from ..strategy.kit import (CARD_IDS, ENEMY_EGG_CARD_ID_SUM, _deploy_cards, _is_boss_order,
+                            strong_card_kit_cards)
 from ..strategy.orders import (MOVING_BOSS_LATE_ENTRY_TICKS, SITE_LATE_ENTRY_TICKS,
                                _order_for_step, _sortie_step_for, _tactics)
 
@@ -489,7 +490,7 @@ def _carried_card_provenance(mem, cur):
             roles = binding.get('roles') if isinstance(binding.get('roles'), dict) else {}
             add(roles.get('rare'), 'departure_role:rare')
             strong = roles.get('strong')
-            add([strong] if isinstance(strong, str) else [], 'departure_role:strong')
+            add(strong_card_kit_cards(strong), 'departure_role:strong')
             add(roles.get('override'), 'departure_role:override')
     sortie = _sorties(mem).get(step) if step else None
     if isinstance(sortie, dict):
@@ -868,15 +869,15 @@ def _strong_cards_carried(mem, cur):
     if bound is not None:
         if cur.get('ally') != bound['general']:
             return []
-        kit = bound['roles']['strong']
+        kit = strong_card_kit_cards(bound['roles']['strong'])
         carried = list(bound['cards'])
         for card in (mem.get('kit_spent') or {}).get(step) or ():
             if card in carried:
                 carried.remove(card)
-        return [kit] if kit is not None and kit in carried else []
+        return [card for card in kit if card in carried]
     if execution_claimed(mem, step):
         return []
-    kit = (mem.get('strong_card_kit') or {}).get(step)
+    kit = strong_card_kit_cards((mem.get('strong_card_kit') or {}).get(step))
     if not kit or not step:
         return []
     context = (_plan_region(mem).get('order_context') or {}).get(step) or {}
@@ -887,7 +888,7 @@ def _strong_cards_carried(mem, cur):
     for card in (mem.get('kit_spent') or {}).get(step) or ():
         if card in carried:
             carried.remove(card)
-    return [kit] if kit in carried else []
+    return [card for card in kit if card in carried]
 
 
 def _strong_enemy(mem, cur):

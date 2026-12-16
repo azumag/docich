@@ -37,9 +37,12 @@ def test_g825_missing_boss_card_is_dropped_and_the_sortie_continues():
     dropped = mem['_records'][-1]
     assert dropped['decision'] == 'card_dropped' and dropped['card'] == 'クースカン'
     assert _deploy_cards({'step': '1-B1', 'target': 'けっかい', 'general': 'どうし',
-                          'cards': ('クースカン', 'ノリウツール')}, mem) == ['ノリウツール']
-    # The next observation leaves the list for the carried-card confirmation.
-    assert policy.deploy_step(panel(), mem) == [policy.pad('b')]
+                          'cards': ('クースカン', 'ノリウツール')}, mem) == ['ノリウツール', 'バルムンク']
+    assert policy.deploy_step(panel(), mem) == [policy.pad('a')]
+    # クースカンを落とした残り枠は次の観測で埋まる。
+    assert mem['strong_card_kit']['1-B1'] == ['バルムンク', 'フットバース']
+    assert mem['picked'] == ['ノリウツール', 'バルムンク']
+    assert policy.deploy_step(panel(), mem) == [policy.pad('up')]
     assert _plan_region(mem)['orders']['1-B1'] == 'pending' and _plan_region(mem)['active'] == '1-B1'
 
 
@@ -74,7 +77,7 @@ def test_card_that_may_be_scrolled_off_is_dropped_without_cancelling_the_boss_ki
     mem['card_scroll'] = {'1-B1': policy.CARD_SCROLL_LIMIT}
     for _ in range(policy.CARD_MISS_LIMIT + 2):
         actions = policy.deploy_step(panel(names), mem)
-        assert actions == [] or actions == [policy.pad('b')]
+        assert actions in ([], [policy.pad('up')], [policy.pad('b')])
     assert mem.get('card_drop', {}).get('1-B1')
     assert _plan_region(mem)['active'] == '1-B1' and _plan_region(mem)['orders']['1-B1'] == 'pending'
     assert not mem.get('boss_stock_cancelled')
