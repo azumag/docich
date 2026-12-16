@@ -259,9 +259,11 @@ def test_boss_stock_cards_follow_the_unified_priority_and_reserve_scarce_cards()
     finally:
         chart.set_boss_cell(9, None)
     boss_attacks = [o for o in cands.values() if o.get('target') == 'ボス' and not o.get('source_probe')]
-    assert len(boss_attacks) == 2
+    # 第9話は guard-free なので、3名全員が波状攻撃へ出てもよい。
+    assert len(boss_attacks) == 3
     assert boss_attacks[0]['cards'] == ['バルムンク', 'ビッグウェイブ', 'ビッグウェイブ']
     assert boss_attacks[1]['cards'] == ['ビッグウェイブ', 'ビッグウェイブ', 'ビッグウェイブ']
+    assert boss_attacks[2]['cards'] == ['ビッグウェイブ', 'ビッグウェイブ', 'ビッグウェイブ']
 
 
 # ------------------------------------------------------------------ Step 5
