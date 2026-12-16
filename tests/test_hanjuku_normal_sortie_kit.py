@@ -452,6 +452,28 @@ def test_audit_keeps_the_confirmed_plan_when_the_snapshot_kit_is_empty():
     assert event['planned_cards'] == ['グリンボー']
 
 
+def test_audit_uses_launch_sortie_evidence_after_order_context_is_gone():
+    # launched sortie records copy order_context into evidence at departure.
+    # 月末監査で context / launched snapshot が整理済みでも、その証拠を
+    # 出撃時点の計画として使う。
+    from docich.hanjuku import month_audit as audit
+    mem = _mem({'グリンボー': 2, 'ダイチスイム': 1})
+    mem['plan'] = {'chart_plan': {'orders': [
+        {'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+         'source': 'アルマムーン', 'purpose': 'attack',
+         'cards': ['グリンボー', 'ダイチスイム']}],
+        'order_context': {}}}
+    mem['world'] = {'sorties': {'S1': {
+        'general': 'ココット', 'source': 'アルマムーン', 'target': 'キカンドン',
+        'status': 'arrived',
+        'evidence': {'expected_metric': {'general': 'ココット', 'cards': []},
+                     'observed_metric': {'general': 'ココット', 'cards': []}}}}}
+    record = {'decision': 'sortie_launch_confirmed', 'chart_step': 'S1',
+              'general': 'ココット', 'target': 'キカンドン',
+              'source': 'アルマムーン', 'purpose': 'attack'}
+    assert audit._sortie_cards_event(record, mem) is None
+
+
 def test_audit_snapshot_does_not_inherit_keys_added_by_a_replanned_order():
     from docich.hanjuku import month_audit as audit
     mem = _mem({})

@@ -4054,9 +4054,16 @@ def _sortie_plan_order(mem, step):
             order = {**planned, **snapshot}
     else:
         order = dict(planned)
-    contexts = plan.get('order_context')
-    context = contexts.get(step) if isinstance(contexts, dict) else None
-    expected = context.get('expected_metric') if isinstance(context, dict) else None
+    expected = None
+    sorties = world.get('sorties')
+    sortie = sorties.get(step) if isinstance(sorties, dict) else None
+    evidence = sortie.get('evidence') if isinstance(sortie, dict) else None
+    if isinstance(evidence, dict) and isinstance(evidence.get('expected_metric'), dict):
+        expected = evidence['expected_metric']
+    if not (isinstance(expected, dict) and isinstance(expected.get('cards'), list)):
+        contexts = plan.get('order_context')
+        context = contexts.get(step) if isinstance(contexts, dict) else None
+        expected = context.get('expected_metric') if isinstance(context, dict) else None
     if isinstance(expected, dict) and isinstance(expected.get('cards'), list):
         # Mechanical step ids do not include their cards. A rebuild may reuse
         # one after the sortie leaves; the confirmed attempt's expectation is
