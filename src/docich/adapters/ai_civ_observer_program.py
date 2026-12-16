@@ -35,6 +35,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
+    OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
     OBSERVER_AGENT_CAPACITY_MAX,
     OBSERVER_SOCIAL_HISTORY_KEYS,
     OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS,
@@ -737,6 +738,20 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None, 
         f"備蓄{_resource_part(stored, 'stone', present=faction_present)}・"
         f"地表{tile_text('stone')}",
     ]
+    tile_positive = resources.get("tilePositive")
+    tile_depleted = resources.get("tileDepleted")
+    if isinstance(tile_positive, dict) and isinstance(tile_depleted, dict):
+        availability_parts = []
+        availability_valid = True
+        for kind, label in (("wood", "木"), ("stone", "石"), ("food", "食")):
+            positive = _resource_amount(tile_positive.get(kind))
+            depleted = _resource_amount(tile_depleted.get(kind))
+            if positive is None or depleted is None:
+                availability_valid = False
+                break
+            availability_parts.append(f"{label}{positive}/{positive + depleted}")
+        if availability_valid:
+            lines[1] += " / 地表タイル: " + "・".join(availability_parts)
     energy_current = _energy_vitals_text(energy_vitals)
     if agent_present:
         no_food = _resource_amount(resources.get("noCarriedFoodAgents"))
@@ -848,6 +863,15 @@ def _resource_trend_lines(history) -> list[str]:
         if len(volume_totals) >= 2:
             resource_trend_parts.append(
                 f"交易量{_sparkline(volume_totals)}（{volume_totals[0]}→{volume_totals[-1]}）"
+            )
+    depleted_keys = [key for key in OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS if "Depleted" in key]
+    depleted_series = [_trailing_resource_series(history, key) for key in depleted_keys]
+    if depleted_series and all(len(values) == len(depleted_series[0]) for values in depleted_series):
+        depleted_totals = [sum(values) for values in zip(*depleted_series)]
+        if len(depleted_totals) >= 2:
+            resource_trend_parts.append(
+                f"枯渇タイル{_count_sparkline(depleted_totals, max(depleted_totals))}"
+                f"（{depleted_totals[0]}→{depleted_totals[-1]}）"
             )
     if resource_trend_parts:
         lines.append(" / ".join(resource_trend_parts))
@@ -1493,6 +1517,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "証拠のない移動は移住と断定せず、原因不明のまま残す。"
             "周辺リージョンは独立した非原子的な tick のため、完全な集合一致がそろった場合だけ移住示唆とし、厳密な証明にはしない。合成地図は active hex tile を共有 axial cell lattice へ投影した概略で、厳密な同時刻地図ではない。周辺人口変化は出生・死亡・移住を分離しない観測間差分で、跨地域流入/流出の推移は下限的証拠である。"
             "資源・食料 census は中心snapshot時点の集計で、energy0は飢餓確定ではない。"
+            "地表タイル件数は resource object の positive/depleted 状態を数えたaggregateで、座標・採取可能総量の分布・再生速度や枯渇原因を断定しない。"
             "役割 census は生存個体のaggregateで、構成比変化は出生・死亡・移住・役割変更のどれ由来かを区別しない。"
             "構造物 census は固定type/statusのaggregateで、位置・所属勢力・個別進捗やどの構造物が変化したかは示さない。"
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"

@@ -83,6 +83,7 @@ OBSERVER_FACTION_NAME_MAX_CHARS = 80
 OBSERVER_FACTION_COUNT_MAX = 1_000_000
 OBSERVER_RESOURCE_KINDS = ("wood", "stone", "food")
 OBSERVER_RESOURCE_TOTAL_MAX = 1_000_000_000
+OBSERVER_MAX_TILE_RESOURCE_OBJECTS = 4096
 OBSERVER_AGENT_CAPACITY_MAX = 1024
 OBSERVER_INVENTORY_CAPACITY_TOTAL_MAX = OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_AGENT_CAPACITY_MAX
 OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS = (
@@ -124,6 +125,11 @@ OBSERVER_RESOURCE_HISTORY_STORED_KEYS = ("storedFood",)
 OBSERVER_RESOURCE_HISTORY_TILE_MATERIAL_KEYS = ("tileWood", "tileStone")
 OBSERVER_RESOURCE_HISTORY_AGENT_MATERIAL_KEYS = ("carriedWood", "carriedStone")
 OBSERVER_RESOURCE_HISTORY_STORED_MATERIAL_KEYS = ("storedWood", "storedStone")
+OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS = tuple(
+    f"tile{kind.capitalize()}{state}Tiles"
+    for kind in OBSERVER_RESOURCE_KINDS
+    for state in ("Positive", "Depleted")
+)
 OBSERVER_RESOURCE_HISTORY_MATERIAL_KEYS = (
     OBSERVER_RESOURCE_HISTORY_TILE_MATERIAL_KEYS
     + OBSERVER_RESOURCE_HISTORY_AGENT_MATERIAL_KEYS
@@ -134,6 +140,7 @@ OBSERVER_RESOURCE_HISTORY_KEYS = (
     + OBSERVER_RESOURCE_HISTORY_AGENT_KEYS
     + OBSERVER_RESOURCE_HISTORY_STORED_KEYS
     + OBSERVER_RESOURCE_HISTORY_MATERIAL_KEYS
+    + OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS
 )
 OBSERVER_ACTIVITY_EVENT_KINDS = {
     "agentConversationEvents": "agent_conversation",
@@ -443,6 +450,8 @@ def _metrics_history_entry(value) -> dict:
             maximum = (
                 OBSERVER_MAX_TRACKED_AGENT_IDS
                 if key in ("noCarriedFoodAgents", "energyZeroAgents")
+                else OBSERVER_MAX_TILE_RESOURCE_OBJECTS
+                if key in OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS
                 else OBSERVER_RESOURCE_TOTAL_MAX
             )
             count = _as_int(value.get(key))
@@ -601,6 +610,16 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history resource agent counts exceed its population")
     if any(agent_material_present) and (not all(agent_material_present) or not all(agent_present + tile_present)):
         raise ObserverRuntimeError("metrics history agent material resource fields are incomplete")
+    availability_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS]
+    if any(availability_present):
+        if not all(availability_present) or not all(tile_present + tile_material_present):
+            raise ObserverRuntimeError("metrics history tile resource availability fields are incomplete")
+        for kind in OBSERVER_RESOURCE_KINDS:
+            suffix = kind.capitalize()
+            positive = entry[f"tile{suffix}PositiveTiles"]
+            amount = entry[f"tile{suffix}"]
+            if (positive == 0) != (amount == 0):
+                raise ObserverRuntimeError("metrics history tile resource availability is inconsistent")
     if all(tile_present) and entry["tileFood"] > entry["tileFoodCapacity"]:
         raise ObserverRuntimeError("metrics history tile food exceeds its capacity")
     activity_present = [key in value for key in OBSERVER_ACTIVITY_HISTORY_KEYS]
@@ -3590,6 +3609,22 @@ def _resource_triple(value, owner: str) -> dict:
     }
 
 
+def _tile_resource_object_count(value, owner: str) -> int:
+    count = _as_int(value)
+    if count is None or not 0 <= count <= OBSERVER_MAX_TILE_RESOURCE_OBJECTS:
+        raise ObserverRuntimeError(f"{owner} tile resource object count is invalid")
+    return count
+
+
+def _tile_resource_count_triple(value, owner: str) -> dict:
+    if not isinstance(value, dict) or set(value) != set(OBSERVER_RESOURCE_KINDS):
+        raise ObserverRuntimeError(f"{owner} tile resource count fields are invalid")
+    return {
+        kind: _tile_resource_object_count(value.get(kind), owner)
+        for kind in OBSERVER_RESOURCE_KINDS
+    }
+
+
 def validate_resource_metrics(value) -> dict:
     """Bounded center-region resource and food-security census.
 
@@ -3597,13 +3632,16 @@ def validate_resource_metrics(value) -> dict:
     is unavailable in a legacy/minimal snapshot from a true zero.  Tile
     resources are always part of the WorldState tiles: absence of a tile
     ``resource`` object is a real zero, while a malformed present object fails.
+    Positive/depleted tile counts are an optional newer census group so legacy
+    records remain valid only when the whole group is absent.
     """
 
     required = {
         "agentFieldsPresent", "carried", "noCarriedFoodAgents", "energyZeroAgents",
         "factionResourcesPresent", "stored", "tile", "tileCapacity",
     }
-    if not isinstance(value, dict) or set(value) != required:
+    count_keys = {"tilePositive", "tileDepleted"}
+    if not isinstance(value, dict) or not required <= set(value) or not set(value) <= required | count_keys:
         raise ObserverRuntimeError("resource metrics fields are invalid")
     if type(value.get("agentFieldsPresent")) is not bool or type(value.get("factionResourcesPresent")) is not bool:
         raise ObserverRuntimeError("resource metrics presence flags are invalid")
@@ -3620,6 +3658,15 @@ def validate_resource_metrics(value) -> dict:
         if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
             raise ObserverRuntimeError("resource metrics agent count is invalid")
         result[key] = count
+    tile_counts_present = [key in value for key in count_keys]
+    if any(tile_counts_present):
+        if not all(tile_counts_present):
+            raise ObserverRuntimeError("resource metrics tile availability fields are incomplete")
+        result["tilePositive"] = _tile_resource_count_triple(value.get("tilePositive"), "resource metrics")
+        result["tileDepleted"] = _tile_resource_count_triple(value.get("tileDepleted"), "resource metrics")
+        for kind in OBSERVER_RESOURCE_KINDS:
+            if (result["tilePositive"][kind] == 0) != (result["tile"][kind] == 0):
+                raise ObserverRuntimeError("resource metrics tile availability is inconsistent")
     for kind in OBSERVER_RESOURCE_KINDS:
         if result["tile"][kind] > result["tileCapacity"][kind]:
             raise ObserverRuntimeError("resource metrics tile amount exceeds its capacity")
@@ -3631,12 +3678,14 @@ def validate_resource_metrics(value) -> dict:
     return result
 
 
-def _tile_resource_totals(snapshot: dict) -> tuple[dict, dict]:
+def _tile_resource_totals(snapshot: dict) -> tuple[dict, dict, dict, dict]:
     tiles = snapshot.get("tiles")
     if not isinstance(tiles, list):
         raise ObserverRuntimeError("snapshot tiles must be a list")
     tile = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
     capacity = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
+    positive = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
+    depleted = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
     for row in tiles:
         if not isinstance(row, dict):
             raise ObserverRuntimeError("snapshot tile must be an object")
@@ -3654,9 +3703,15 @@ def _tile_resource_totals(snapshot: dict) -> tuple[dict, dict]:
             raise ObserverRuntimeError("snapshot tile resource exceeds its capacity")
         tile[kind] += amount
         capacity[kind] += maximum
+        if amount:
+            positive[kind] += 1
+        else:
+            depleted[kind] += 1
         if tile[kind] > OBSERVER_RESOURCE_TOTAL_MAX or capacity[kind] > OBSERVER_RESOURCE_TOTAL_MAX:
             raise ObserverRuntimeError("snapshot tile resources exceed the bounded total")
-    return tile, capacity
+        if positive[kind] + depleted[kind] > OBSERVER_MAX_TILE_RESOURCE_OBJECTS:
+            raise ObserverRuntimeError("snapshot tile resource objects exceed the bounded census")
+    return tile, capacity, positive, depleted
 
 
 def _agent_resource_inventory(value) -> dict:
@@ -3666,7 +3721,7 @@ def _agent_resource_inventory(value) -> dict:
 def resource_metrics(snapshot: dict) -> dict:
     """Derive aggregate resource facts without retaining per-agent inventories."""
 
-    tile, capacity = _tile_resource_totals(snapshot)
+    tile, capacity, tile_positive, tile_depleted = _tile_resource_totals(snapshot)
 
     carried = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
     no_food = 0
@@ -3735,6 +3790,8 @@ def resource_metrics(snapshot: dict) -> dict:
         "stored": stored if faction_resources_present else {kind: 0 for kind in OBSERVER_RESOURCE_KINDS},
         "tile": tile,
         "tileCapacity": capacity,
+        "tilePositive": tile_positive,
+        "tileDepleted": tile_depleted,
     })
 
 
@@ -5774,6 +5831,11 @@ def build_record(
         current_point["tileFoodCapacity"] = resources["tileCapacity"]["food"]
         current_point["tileWood"] = resources["tile"]["wood"]
         current_point["tileStone"] = resources["tile"]["stone"]
+        if "tilePositive" in resources:
+            for kind in OBSERVER_RESOURCE_KINDS:
+                suffix = kind.capitalize()
+                current_point[f"tile{suffix}PositiveTiles"] = resources["tilePositive"][kind]
+                current_point[f"tile{suffix}DepletedTiles"] = resources["tileDepleted"][kind]
         if resources["factionResourcesPresent"]:
             current_point["storedFood"] = resources["stored"]["food"]
             current_point["storedWood"] = resources["stored"]["wood"]
@@ -5882,6 +5944,18 @@ def build_record(
                 latest_material_present = True
             if latest_material_present != current_material_present:
                 raise ObserverRuntimeError("same-tick material resource history presence changed inconsistently")
+        latest_availability_present = any(key in latest for key in OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS)
+        current_availability_present = any(key in current_point for key in OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS)
+        if not latest_availability_present and current_availability_present:
+            # Tile availability is derived from the same already-validated
+            # resource objects.  Backfill this exact same-tick census once
+            # rather than inventing older points.
+            for key in OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_availability_present = True
+        if latest_availability_present != current_availability_present:
+            raise ObserverRuntimeError("same-tick tile availability history presence changed inconsistently")
         latest_vitals_present = any(key in latest for key in OBSERVER_VITALS_HISTORY_KEYS)
         current_vitals_present = any(key in current_point for key in OBSERVER_VITALS_HISTORY_KEYS)
         if not latest_vitals_present and current_vitals_present:
