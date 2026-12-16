@@ -494,6 +494,13 @@ RECRUIT_MINIMUM_GOLD = 60
 # Owner 2026-11-02: with cash to spare (1000G or more) a general shortage is
 # filled in one monthly visit instead of one general per month.
 RECRUIT_BATCH_GOLD = 1000
+# Owner 2026-12-16: below 1000G a shortage still takes several generals in one
+# visit when the cash is really spare. g1659 第2話 (2026-12-16): 3-4 generals
+# against a target of 15-19 with 200-470G every month, one hire a month only
+# replaced the month's losses, and month 4-6 ended with 215G unused. Each such
+# extra hire budgets the fee plus one maximal monthly wage: the measured
+# balance fell another 3-10G after the 50G fee (g1659, cause unverified).
+RECRUIT_HIRE_CASH = RECRUIT_COST + 15  # os_layer.roster.MAX_RECRUIT_WAGE
 
 
 def _batch_active(shop):
@@ -510,6 +517,37 @@ def _batch_continuing(shop):
 def _recruit_units(shop):
     """Recruit fees to keep aside: the whole batch, else one."""
     return shop['recruit_batch']['left'] if _batch_active(shop) else 1
+
+
+def _spare_recruit_cash(mem, shop, gold):
+    """Cash left for extra hires after egg/repair holds, pending cards and the
+    soldiers still missing to the chapter standard; None while unreadable.
+
+    The chapter standard (not _soldier_target's ~100) is kept: that wider
+    target shrinks as the recruit reserve grows, so it cannot size the fee
+    that shrinks it.
+    """
+    cards = [] if shop.get('merchant_done') else shop.get('items') or []
+    held = _month_held_reserve(shop)
+    if (type(gold) is not int or type(held) is not int
+            or not isinstance(cards, (list, tuple))
+            or any(not isinstance(row, (list, tuple)) or len(row) != 2
+                   or row[0] not in KNOWN_PRICES or type(row[1]) is not int or row[1] < 0
+                   for row in cards)):
+        return None, {}
+    card_cost = sum(KNOWN_PRICES[name] * qty for name, qty in cards)
+    key = shop.get('key')
+    parts = key.split('-') if isinstance(key, str) else []
+    header = ({'year': int(parts[0]), 'month': int(parts[1]), 'gold': gold}
+              if len(parts) == 2 and all(part.isdigit() for part in parts) else None)
+    current = header is not None and _soldier_count_current(mem, header)
+    keep = (max(0, soldier_enough(mem) - mem['soldiers_seen']) if current
+            else soldier_enough(mem))
+    spare = gold - held - card_cost - keep
+    return spare, {'held': held, 'card_cost': card_cost, 'soldier_keep': keep,
+                   'soldiers_measured': current, 'spare': spare}
+
+
 # 月イチイベント「ゴニンジャー」(gcgx event.html: 50Gで敵将軍の暗殺を依頼できる。
 # 成功率は低い)。隠密戦隊ごにんじゃーへの依頼料。
 GONINJA_COST = 50
@@ -1355,6 +1393,24 @@ def _prioritise_recruit(mem, shop, gold):
         _record(mem, 'recruit_batch_planned', month=shop.get('key'),
                 observed_metric={**shortage, 'gold': gold, 'need': need},
                 reason='資金に余裕(1000G以上)があり将軍が不足しているため、不足人数分をこの月の訪問で続けて募集する')
+    elif ('recruit_batch' not in shop and need > 1 and type(gold) is int
+            and gold < RECRUIT_BATCH_GOLD
+            and shop.get('recruit') not in ('opened', 'done', 'unverified')):
+        # Owner 2026-12-16: below 1000G, hire as many as the spare cash and
+        # the measured wage headroom carry. Unmeasured income/wages keep the
+        # single priority hire; so does spare cash for only one.
+        spare, evidence = _spare_recruit_cash(mem, shop, gold)
+        hires = _recruit_wage_hires(mem)
+        size = (min(need, hires, spare // RECRUIT_HIRE_CASH)
+                if type(spare) is int and spare > 0 else 0)
+        if size > 1:
+            shop['recruit_batch'] = {'left': size, 'initial': size, 'done': 0, 'gold_start': gold,
+                                     'spare_cash': True}
+            _record(mem, 'recruit_batch_planned', month=shop.get('key'),
+                    observed_metric={**shortage, 'gold': gold, 'need': need, 'batch': size,
+                                     'wage_hires': hires, 'hire_cash': RECRUIT_HIRE_CASH,
+                                     **evidence},
+                    reason='所持金は1000G未満だが将軍が不足しており、卵・修理・切り札・章の標準兵数を引いた余剰金と給与余力で雇える人数分を、この月の訪問で続けて募集する')
     if shop.get('recruit') not in ('opened', 'done', 'unverified'):
         shop['recruit'] = 'check'
     items = shop.get('items') or []
