@@ -228,7 +228,7 @@ def test_plain_auto_carry_keeps_the_legacy_egg_zero_rule():
 
 def test_card_panel_stock_replans_an_empty_marker_kit_before_closing():
     from test_hanjuku_sortie_evidence import measured_card_select
-    order = _marker_order(general='ゼウス')
+    order = _marker_order(general='ゼウス', note='test')
     mem = _mem({}, variant='chart', picked=[])
     _plan_region(mem)['active'] = 'S1'
     _plan_region(mem)['orders'] = {'S1': 'pending'}
