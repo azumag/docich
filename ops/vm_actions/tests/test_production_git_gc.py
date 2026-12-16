@@ -92,6 +92,43 @@ class MaintainTests(unittest.TestCase):
         v = helper.maintain(self.repo, self.state_file, 86400, 0)
         self.assertTrue(v['warn_size_exceeded'])
 
+    def test_loose_threshold_triggers_before_daily_interval_with_floor(self):
+        v = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024, now=1000)
+        self.assertEqual(v['gc'], 'run')
+        (self.repo / 'f.txt').write_text('v2\n')
+        subprocess.run(['git', '-C', str(self.repo), 'add', 'f.txt'], check=True)
+        subprocess.run(['git', '-C', str(self.repo), 'commit', '-qm', 'c2'], check=True)
+        skipped = helper.maintain(
+            self.repo, self.state_file, 86400, 3*1024*1024, 'post_deploy',
+            now=1000 + 60, loose_count_threshold=1,
+            trigger_min_interval_seconds=1800)
+        self.assertEqual(skipped['gc'], 'skipped_interval')
+        self.assertGreaterEqual(skipped['loose_count'], 1)
+        self.assertEqual(skipped['prune_packed'], 'ok')
+        ran = helper.maintain(
+            self.repo, self.state_file, 86400, 3*1024*1024, 'post_deploy',
+            now=1000 + 1800, loose_count_threshold=1,
+            trigger_min_interval_seconds=1800)
+        self.assertEqual(ran['gc'], 'run')
+        self.assertEqual(ran['trigger'], 'loose_threshold')
+        self.assertEqual(ran['prune'], '--prune=now')
+        self.assertEqual(ran['prune_packed'], 'ok')
+        self.assertEqual(ran['loose_count'], 0)
+
+    def test_size_and_pack_thresholds_trigger_gc(self):
+        v = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024, now=1000)
+        self.assertEqual(v['gc'], 'run')
+        (self.repo / 'f.txt').write_text('v3\n')
+        subprocess.run(['git', '-C', str(self.repo), 'add', 'f.txt'], check=True)
+        subprocess.run(['git', '-C', str(self.repo), 'commit', '-qm', 'c3'], check=True)
+        ran = helper.maintain(
+            self.repo, self.state_file, 86400, 3*1024*1024, 'post_deploy',
+            now=1000 + 1800, loose_size_threshold_kib=0,
+            loose_count_threshold=10**9, pack_count_threshold=10**9,
+            trigger_min_interval_seconds=1800)
+        self.assertEqual(ran['gc'], 'run')
+        self.assertEqual(ran['trigger'], 'loose_threshold')
+
 
 class GatewayHookTests(unittest.TestCase):
     def setUp(self):

@@ -1,0 +1,12 @@
+[Unit]
+Description=Bounded T3/Devin agent log and scratch retention independent of game progress
+
+[Service]
+Type=oneshot
+Environment=XDG_RUNTIME_DIR=%t
+WorkingDirectory=__DOCICH_ROOT__
+ExecStart=/bin/bash __DOCICH_ROOT__/ops/vm_actions/agent_state_reclaim_now.sh --scheduled
+TimeoutStartSec=600
+KillMode=control-group
+Nice=10
+IOSchedulingClass=idle
