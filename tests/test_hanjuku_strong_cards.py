@@ -110,15 +110,18 @@ def test_no_strong_card_when_the_planned_kit_uses_every_carry_slot():
     assert 'strong_card_kit' not in mem
 
 
-def test_no_strong_card_when_the_rare_kit_leads_or_a_planned_card_is_picked():
+def test_no_strong_card_when_the_rare_kit_leads():
     order, mem, inventory = _sortie('1-A2')
     mem['rare_card_kit'] = {'1-A2': ['キャトルミュー']}
     assert policy._strong_card_inventory(mem, order, inventory, ['キャトルミュー']) is False
     assert 'strong_card_kit' not in mem
 
-    order, mem, inventory = _sortie('1-A2', picked=('フットバース',))
-    assert policy._strong_card_inventory(mem, order, inventory, []) is False
-    assert 'strong_card_kit' not in mem
+
+def test_a_strong_card_can_join_after_a_planned_card_is_picked():
+    order, mem, inventory = _sortie('1-A2', picked=('フットバース',), remaining=2, count=2)
+    assert policy._strong_card_inventory(mem, order, inventory, []) is True
+    assert mem['strong_card_kit']['1-A2'] == 'クースカン'
+    assert policy._deploy_cards(order, mem) == ['フットバース', 'クースカン']
 
 
 def test_strong_card_is_kept_out_of_a_full_id_budget():
@@ -136,6 +139,14 @@ def test_strong_card_is_kept_out_of_a_full_id_budget():
     mem['card_stock'].update({'ゼンマイン': 4, 'ノリウツール': 1})
     assert policy._strong_card_inventory(mem, order, inventory, wanted) is True
     assert policy._deploy_cards(order, mem) == ['クースカン', 'ノリウツール', 'ゼンマイン']
+
+
+def test_picked_cards_count_toward_the_strong_card_id_budget():
+    order, mem, inventory = _sortie('1-A2', picked=('ファバード',), remaining=2,
+                                    stock=('ミックミー',), count=1)
+    order = {**order, 'target': 'キカンドン', 'cards': ('ファバード',)}
+    assert policy._strong_card_inventory(mem, order, inventory, []) is False
+    assert 'strong_card_kit' not in mem
 
 
 @pytest.mark.parametrize('cards, strong, expected', [

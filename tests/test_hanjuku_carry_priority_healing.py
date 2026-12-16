@@ -26,10 +26,10 @@ def inventory(rows):
     }
 
 
-def sortie(target='キカンドン', general='ココット', cards=(), stock=None, chapter=5):
+def sortie(target='キカンドン', general='ココット', cards=(), stock=None, chapter=5, step='x'):
     mem = {'chapter': chapter, 'tick': 1, 'month': '2-6', 'picked': [],
            'card_stock': dict(stock or {}), '_records': []}
-    order = {'step': 'x', 'general': general, 'source': 'プトレマイス',
+    order = {'step': step, 'general': general, 'source': 'プトレマイス',
              'cards': tuple(cards), 'target': target, 'after': None}
     _plan_region(mem)['sortie_general'] = {order['step']: general}
     return mem, order
@@ -100,14 +100,18 @@ def test_normal_additional_carry_priority_excludes_balmung_and_gates_bugstorm():
     assert 'バグストーム' not in boss
 
 
-def test_mickmee_joins_additional_carry_when_a_charted_slot_is_free():
-    mem, order = sortie(target='キカンドン', cards=('グリンボー', 'グリンボー', 'ファバード'),
-                        stock={'ミックミー': 2})
-    mem['card_drop'] = {'x': ['ファバード']}
+def test_mickmee_joins_zeus_when_favard_leaves_a_charted_slot_free():
+    mem, order = sortie(target='アルカ', general='ゼウス', cards=('グリンボー', 'グリンボー', 'ファバード'),
+                        stock={'ミックミー': 2}, chapter=4, step='4-C1')
+    mem['card_drop'] = {'4-C1': ['ファバード']}
+    mem['picked'] = ['グリンボー', 'グリンボー']
     inv = inventory([('ミックミー', 2)])
-    assert deploy._strong_card_inventory(mem, order, inv, ['グリンボー', 'グリンボー']) is True
-    assert mem['strong_card_kit']['x'] == 'ミックミー'
+    inv['remaining'] = 1
+    assert deploy._strong_card_inventory(mem, order, inv, []) is True
+    assert mem['strong_card_kit']['4-C1'] == 'ミックミー'
     assert deploy._deploy_cards(order, mem) == ['グリンボー', 'グリンボー', 'ミックミー']
+    rec = next(r for r in mem['_records'] if r['decision'] == 'strong_card_kit')
+    assert rec['observed_metric']['id_sum'] == 27
 
 
 def test_reserved_strong_card_fallback_does_not_crash_when_boss_kit_is_none(monkeypatch):

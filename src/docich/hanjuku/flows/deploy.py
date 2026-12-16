@@ -697,16 +697,17 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
         return False
     if (mem.get('rare_card_kit') or {}).get(step) is not None:
         return False                     # レア札キットが携行札の主導権を持つ
-    # 1枚でも選ぶ前 (予定札の内訳がまだ揃っている時点) だけ決める。
-    if mem.get('picked') or inventory['remaining'] - len(wanted) < 1:
+    # 選択後でも残枠があれば足す。ID合計には選択済みの札も数える。
+    if inventory['remaining'] - len(wanted) < 1:
         return False                     # 残り枠は予定札で埋まる
+    picked = [card for card in (mem.get('picked') or []) if card in CARD_IDS]
     stock = mem.get('card_stock') or {}
-    used = sum(CARD_IDS[c] for c in wanted)
+    used = sum(CARD_IDS[c] for c in [*picked, *wanted])
     boss = _is_boss_order(order, mem)
     held = [name for name in _strong_card_names(mem, order)
-            if name not in wanted and int(stock.get(name, 0) or 0) > 0
+            if name not in wanted and name not in picked and int(stock.get(name, 0) or 0) > 0
             and (boss or used + CARD_IDS.get(name, ENEMY_EGG_CARD_ID_SUM) < ENEMY_EGG_CARD_ID_SUM)
-            and len(wanted) + 1 <= CARRY_SLOTS]
+            and len(wanted) + 1 <= inventory['remaining']]
     # Copies the pending base boss kit still needs are not spare (g825).
     card = next((name for name in held if not boss_card_reserved(mem, order, name)), None)
     reserved = held[:held.index(card)] if card is not None else held  # passed over
