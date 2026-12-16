@@ -313,6 +313,10 @@ jobs:
           files = adv.get('files') if adv_status and type(adv.get('files')) is int else ''
           print(f'projection_advanced_status={adv_status}')
           print(f'projection_advanced_files={files}')
+          adv_from = adv.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(adv.get('from') or '')) else ''
+          adv_to = adv.get('to') if re.fullmatch(r'[0-9a-f]{40}', str(adv.get('to') or '')) else ''
+          print(f'projection_advanced_from={adv_from}')
+          print(f'projection_advanced_to={adv_to}')
           print(f"projection_advanced_error={re.sub(r'[^a-z_]', '', str(adv.get('error') or ''))[:32]}")
           PY
           if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
@@ -497,6 +501,10 @@ jobs:
           files = adv.get('files') if adv_status and type(adv.get('files')) is int else ''
           print(f'projection_advanced_status={adv_status}')
           print(f'projection_advanced_files={files}')
+          adv_from = adv.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(adv.get('from') or '')) else ''
+          adv_to = adv.get('to') if re.fullmatch(r'[0-9a-f]{40}', str(adv.get('to') or '')) else ''
+          print(f'projection_advanced_from={adv_from}')
+          print(f'projection_advanced_to={adv_to}')
           print(f"projection_advanced_error={re.sub(r'[^a-z_]', '', str(adv.get('error') or ''))[:32]}")
           PY
           if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
@@ -538,6 +546,96 @@ jobs:
         if: ${{ always() && steps.auth.outputs.operation == 'deploy' && steps.deploy_initial.outcome == 'failure' && steps.deploy_retry.outcome != 'success' }}
         shell: bash
         run: exit 1
+
+      - name: Restart chat workers after reviewed chat runtime update
+        if: ${{ !cancelled() && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
+          SOREN_ADVANCED_FILES: ${{ steps.deploy_retry.outputs.projection_advanced_files || steps.deploy_initial.outputs.projection_advanced_files }}
+          SOREN_ADVANCED_FROM: ${{ steps.deploy_retry.outputs.projection_advanced_from || steps.deploy_initial.outputs.projection_advanced_from }}
+          SOREN_ADVANCED_TO: ${{ steps.deploy_retry.outputs.projection_advanced_to || steps.deploy_initial.outputs.projection_advanced_to }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          base_sha="$SOREN_FROM"
+          if [[ ! "$base_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            base_sha="$BEFORE_SHA"
+          fi
+
+          restart_required=0
+          # The epoch is a per-deploy activation decision, so unlike the Soren
+          # projection range it is always compared against the immediate parent
+          # push. Using projection_base here would restart on every deferred
+          # deploy until the A/B gate clears.
+          if [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] && git -C candidate cat-file -e "$BEFORE_SHA^{commit}" 2>/dev/null \
+             && ! git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/chat_worker_restart_epoch; then
+            restart_required=1
+          fi
+
+          scope_base_sha="$base_sha"
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            # Compare only the bytes newly advanced by this deploy. The broad
+            # projection range contains already-activated history and would
+            # otherwise restart the workers on every later independent deploy.
+            scope_base_sha=""
+            if [[ "${SOREN_ADVANCED_FILES:-}" =~ ^[1-9][0-9]*$ ]] \
+               && [[ "$SOREN_ADVANCED_FROM" =~ ^[0-9a-f]{40}$ && "$SOREN_ADVANCED_TO" == "$SHA" ]] \
+               && git -C candidate cat-file -e "$SOREN_ADVANCED_FROM^{commit}" 2>/dev/null; then
+              scope_base_sha="$SOREN_ADVANCED_FROM"
+            elif [[ "${SOREN_ADVANCED_FILES:-}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::warning::Chat worker activation range could not be verified during A/B partial projection; restart postponed"
+            fi
+          fi
+
+          if [[ "$scope_base_sha" =~ ^[0-9a-f]{40}$ ]] && git -C candidate cat-file -e "$scope_base_sha^{commit}" 2>/dev/null \
+             && ! git -C candidate diff --quiet "$scope_base_sha" "$SHA" -- games/soviet_now; then
+            before_soren="$(git -C candidate rev-parse "$scope_base_sha:games/soviet_now")"
+            after_soren="$(git -C candidate rev-parse "$SHA:games/soviet_now")"
+            [[ "$before_soren" =~ ^[0-9a-f]{40}$ && "$after_soren" =~ ^[0-9a-f]{40}$ ]]
+            compare_json="$RUNNER_TEMP/soren-chat-compare.json"
+            gh api "repos/azumag/soviet_now/compare/$before_soren...$after_soren" > "$compare_json"
+            scope=skip
+            if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+              # During an A/B deferral only newly projected independent bytes can
+              # activate anything. Prove the co-change partition from reviewed
+              # commit-detail JSON; uncertainty never exposes paths and only
+              # postpones this optional activation.
+              detail_dir="$RUNNER_TEMP/soren-chat-commit-details"
+              mkdir -p "$detail_dir"
+              sha_list="$RUNNER_TEMP/soren-chat-commit-shas"
+              if python3 control/ops/vm_actions/extract_compare_commit_shas.py "$compare_json" > "$sha_list"; then
+                while IFS= read -r commit_sha; do
+                  gh api "repos/azumag/soviet_now/commits/$commit_sha" > "$detail_dir/$commit_sha"
+                done < "$sha_list"
+                scope="$(python3 control/ops/vm_actions/soren_chat_activation_scope.py deferred \
+                  "$compare_json" "$before_soren" "$after_soren" "$detail_dir")"
+              else
+                scope=unknown
+              fi
+              if [[ "$scope" == unknown ]]; then
+                echo "::warning::Chat worker activation scope could not be verified during A/B partial projection; restart postponed"
+              fi
+            else
+              scope="$(python3 control/ops/vm_actions/soren_chat_activation_scope.py applied \
+                "$compare_json" "$before_soren" "$after_soren")"
+            fi
+            if [[ "$scope" == restart ]]; then
+              restart_required=1
+            fi
+          fi
+
+          [[ "$restart_required" -eq 1 ]] || exit 0
+          bash -n control/ops/vm_actions/restart_chat_kick_workers.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/restart_chat_kick_workers.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       # Post-deploy hooks below all gate on `!cancelled() && (deploy succeeded)`.
       # An `if:` without any status check gets an implicit `success()`, which
