@@ -242,6 +242,11 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                           badge: getComputedStyle(panel.querySelector('.hanjuku-eggdrop-badge')).fontSize,
                           useTable: getComputedStyle(panel.querySelector('.hanjuku-use-compare tbody td')).fontSize,
                         },
+                        eggdropLayout: (() => {
+                          const badge = panel.querySelector('.hanjuku-eggdrop-badge').getBoundingClientRect();
+                          const formula = panel.querySelector('.hanjuku-eggdrop-formula').getBoundingClientRect();
+                          return {formulaTop: formula.top, badgeBottom: badge.bottom, formulaLeft: formula.left, badgeLeft: badge.left};
+                        })(),
                       };
                     }"""
                 )
@@ -249,6 +254,8 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 assert widths["summonMode"] in ("", None)
                 assert all(float(widths["fonts"][key].removesuffix('px')) >= 11 for key in ("card", "eggdrop", "badge", "useTable"))
                 assert widths["panel"][0] <= widths["panel"][1] + 1
+                assert widths["eggdropLayout"]["formulaTop"] >= widths["eggdropLayout"]["badgeBottom"] - 1
+                assert abs(widths["eggdropLayout"]["formulaLeft"] - widths["eggdropLayout"]["badgeLeft"]) <= 1
                 assert all(scroll <= client + 1 for scroll, client in widths["rows"])
                 fit = await _feed_fit(page, ".hanjuku-use-compare tbody tr:last-child")
                 assert fit["panelBottom"] <= fit["feedBottom"] + 1
