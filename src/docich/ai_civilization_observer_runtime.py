@@ -155,6 +155,18 @@ OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS = (
     "conversationTopicClassifiedEvents",
     *OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS,
 )
+OBSERVER_TRADE_RESOURCE_VOLUME_KEYS = (
+    "tradeOfferWood",
+    "tradeOfferStone",
+    "tradeOfferFood",
+    "tradeRequestWood",
+    "tradeRequestStone",
+    "tradeRequestFood",
+)
+OBSERVER_TRADE_RESOURCE_HISTORY_KEYS = (
+    "tradeResourceClassifiedEvents",
+    *OBSERVER_TRADE_RESOURCE_VOLUME_KEYS,
+)
 OBSERVER_SOCIAL_MEMORY_LIMIT = 8
 OBSERVER_SOCIAL_FAMILIARITY_MAX = 32
 OBSERVER_SOCIAL_HISTORY_KEYS = (
@@ -395,6 +407,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_RESOURCE_HISTORY_KEYS)
         | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS)
+        | set(OBSERVER_TRADE_RESOURCE_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
@@ -441,6 +454,17 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
                 raise ObserverRuntimeError("metrics history activity count is invalid")
+            entry[key] = count
+    for key in OBSERVER_TRADE_RESOURCE_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVATION_MAX_EVENTS_PER_RUN
+                if key == "tradeResourceClassifiedEvents"
+                else OBSERVER_RESOURCE_TOTAL_MAX
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history trade resource count is invalid")
             entry[key] = count
     for key in OBSERVER_SOCIAL_HISTORY_KEYS:
         if key in value:
@@ -594,6 +618,16 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history conversation topic counts are inconsistent")
         if classified > entry["agentConversationEvents"]:
             raise ObserverRuntimeError("metrics history conversation topic counts exceed conversation events")
+    trade_resource_present = [key in value for key in OBSERVER_TRADE_RESOURCE_HISTORY_KEYS]
+    if any(trade_resource_present):
+        if not all(trade_resource_present) or not all(activity_present):
+            raise ObserverRuntimeError("metrics history trade resource activity is incomplete")
+        classified_trade = entry["tradeResourceClassifiedEvents"]
+        if classified_trade > entry["tradeCompletedEvents"]:
+            raise ObserverRuntimeError("metrics history trade resource counts exceed completed trades")
+        volume_cap = classified_trade * OBSERVER_AGENT_CAPACITY_MAX
+        if any(entry[key] > volume_cap for key in OBSERVER_TRADE_RESOURCE_VOLUME_KEYS):
+            raise ObserverRuntimeError("metrics history trade resource volumes are inconsistent")
     capacity_present = [key in value for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS]
     if any(capacity_present):
         if not all(capacity_present):
@@ -4997,7 +5031,14 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     """
 
     empty = {"classificationPresent": False}
-    empty.update({key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS})
+    empty.update({
+        key: 0
+        for key in (
+            OBSERVER_ACTIVITY_HISTORY_KEYS
+            + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS
+            + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS
+        )
+    })
     if previous_tick is None:
         return empty
     previous_tick = _as_int(previous_tick)
@@ -5007,9 +5048,22 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
 
     counts = {key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS}
     topic_counts = {key: 0 for key in OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS}
+    trade_volumes = {key: 0 for key in OBSERVER_TRADE_RESOURCE_VOLUME_KEYS}
     topic_classified = 0
+    trade_classified = 0
     kind_to_key = {kind: key for key, kind in OBSERVER_ACTIVITY_EVENT_KINDS.items()}
     topic_to_key = {topic: key for key, topic in OBSERVER_CONVERSATION_TOPIC_EVENT_TYPES.items()}
+
+    def trade_amounts(value, owner):
+        if not isinstance(value, dict) or set(value) != set(OBSERVER_RESOURCE_KINDS):
+            raise ObserverRuntimeError(f"trade event {owner} resources are invalid")
+        result = {}
+        for kind in OBSERVER_RESOURCE_KINDS:
+            amount = _as_int(value.get(kind))
+            if amount is None or not 0 <= amount <= OBSERVER_AGENT_CAPACITY_MAX:
+                raise ObserverRuntimeError(f"trade event {owner} resource amount is invalid")
+            result[kind] = amount
+        return result
     for event in events:
         if not isinstance(event, dict):
             raise ObserverRuntimeError("exchange activity events must be objects")
@@ -5022,22 +5076,36 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
         if not previous_tick < event_tick <= current_tick:
             continue
         counts[key] += 1
-        if key != "agentConversationEvents":
-            continue
-        data = event.get("data")
-        if data is None:
-            continue
-        if not isinstance(data, dict):
-            raise ObserverRuntimeError("conversation event data is invalid")
-        topic_key = topic_to_key.get(data.get("topic"))
-        if topic_key is None:
-            raise ObserverRuntimeError("conversation event topic is invalid")
-        topic_counts[topic_key] += 1
-        topic_classified += 1
+        if key == "agentConversationEvents":
+            data = event.get("data")
+            if data is None:
+                continue
+            if not isinstance(data, dict):
+                raise ObserverRuntimeError("conversation event data is invalid")
+            topic_key = topic_to_key.get(data.get("topic"))
+            if topic_key is None:
+                raise ObserverRuntimeError("conversation event topic is invalid")
+            topic_counts[topic_key] += 1
+            topic_classified += 1
+        elif key == "tradeCompletedEvents":
+            data = event.get("data")
+            if data is None:
+                continue
+            if not isinstance(data, dict):
+                raise ObserverRuntimeError("trade event data is invalid")
+            offer = trade_amounts(data.get("offer"), "offer")
+            request = trade_amounts(data.get("request"), "request")
+            for kind in OBSERVER_RESOURCE_KINDS:
+                suffix = kind.capitalize()
+                trade_volumes[f"tradeOffer{suffix}"] += offer[kind]
+                trade_volumes[f"tradeRequest{suffix}"] += request[kind]
+            trade_classified += 1
     result = {"classificationPresent": True}
     result.update(counts)
     result["conversationTopicClassifiedEvents"] = topic_classified
     result.update(topic_counts)
+    result["tradeResourceClassifiedEvents"] = trade_classified
+    result.update(trade_volumes)
     return result
 
 
@@ -5694,7 +5762,7 @@ def build_record(
             current_point[key] = cross_region[source_key]
     activity = diff.get("eventActivity")
     if isinstance(activity, dict) and activity.get("classificationPresent") is True:
-        for key in OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS:
+        for key in OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS:
             count = activity.get(key)
             if type(count) is not int or isinstance(count, bool):
                 raise ObserverRuntimeError("exchange activity history fields are incomplete")
@@ -5959,9 +6027,10 @@ def build_record(
         for key in OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick social recency history changed inconsistently")
-        # Activity counts are window increments, not a same-tick census.  Once
-        # the baseline advances to this tick the same events are outside the
-        # new zero-length window, so the original point is intentionally kept.
+        # Activity counts, conversation topics and trade volumes are window
+        # increments, not a same-tick census.  Once the baseline advances to
+        # this tick the same events are outside the new zero-length window, so
+        # the original point is intentionally kept.
     history = history[-OBSERVER_METRICS_HISTORY_CAP:]
 
     journal = list(validate_journal(diff.get("journal")))
