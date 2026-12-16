@@ -45,6 +45,9 @@ _hanjuku_scene_cap() {
     fi
 }
 _hanjuku_scene_call() {
+    # $1 = candidate chain, $2 = seconds it may use. The local shadows the
+    # job budget, so _hanjuku_scene_cap bounds every wait by this call's share.
+    local scene_agents="$1" scene_budget="$2"
     # Only reduce waits for this short-lived request. Do not disable a gate,
     # change a provider/model chain, claim another slot or reset shared backoff.
     local queue_cap="${AI_GENERATION_QUEUE_MAX_WAIT_SEC:-0}" deadline=$(( $(date +%s) + scene_budget ))
@@ -66,7 +69,25 @@ _hanjuku_scene_call() {
     ai_generate_list 'RADIO:hanjuku-commentary' "$scene_prompt" "$scene_agents" \
         "$scene_budget" _hanjuku_scene_output_present "$scene_agent" "$scene_failure"
 }
-_hanjuku_scene_call >"$scene_output" 2>/dev/null
-scene_rc=$?
+scene_rc=1
+scene_rest="$scene_agents"
+scene_left="$scene_budget"
+# The periodic recap tries the free AMD model first. AMD can take the whole job
+# budget and the dispatcher hands the first candidate all remaining time, so AMD
+# gets half (without a same-model retry) and the paid fallbacks keep the rest.
+if [ -n "${HANJUKU_PERIODIC_AGENTS:-}" ] && [[ "$scene_agents" == amd:*,* ]]; then
+    scene_started=$(date +%s)
+    OPENCODE_ABORT_RETRY=0 _hanjuku_scene_call "${scene_agents%%,*}" $(( scene_budget / 2 )) >"$scene_output" 2>/dev/null
+    scene_rc=$?
+    scene_rest="${scene_agents#*,}"
+    scene_left=$(( scene_budget - ($(date +%s) - scene_started) ))
+fi
+# A gate or queue give-up means "do not generate now", not "try another model".
+if [ "$scene_rc" -ne 0 ] && [ "$scene_rc" != "${AI_GATE_GIVEUP_RC:-}" ] \
+   && [ "$scene_rc" != "${AI_QUEUE_GIVEUP_RC:-}" ] && [ "$scene_left" -ge 1 ]; then
+    : >"$scene_failure"
+    _hanjuku_scene_call "$scene_rest" "$scene_left" >"$scene_output" 2>/dev/null
+    scene_rc=$?
+fi
 [ "$scene_rc" -eq 0 ] || [ -s "$scene_failure" ] || printf 'generation_failed\n' >"$scene_failure"
 exit "$scene_rc"
