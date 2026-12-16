@@ -41,7 +41,7 @@ _SH_SAFE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\-,]*$")
 
 _AI_COMMON_AGENTS = (
     "amd:DeepSeek-V4-Flash",
-    "opencode-go:muse-ember-1.1-free",
+    "opencode-go:muse-ember-1.1",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",
     "opencode-go:deepseek-v4.1-flash",
@@ -57,7 +57,7 @@ _MODEL_IMPROVE_LIST = (
 
 _PEAK_HOURS_AGENT_PREFERENCE = (
     "amd:DeepSeek-V4-Flash",
-    "opencode-go:muse-ember-1.1-free",
+    "opencode-go:muse-ember-1.1",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",
 )

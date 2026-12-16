@@ -80,7 +80,7 @@ def test_packaged_extraction_preserves_defaults_and_html(resources):
     assert "vercel:" not in snap.defaults["AI_COMMON_AGENTS"]
     assert snap.defaults["AI_COMMON_AGENTS"].split(",")[:2] == [
         "amd:DeepSeek-V4-Flash",
-        "opencode-go:muse-ember-1.1-free",
+        "opencode-go:muse-ember-1.1",
     ]
     for model in (
         "opencode-go:longcat-2.5-preview-free",

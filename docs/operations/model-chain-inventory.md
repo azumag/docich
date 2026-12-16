@@ -202,3 +202,7 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
    （`AI_COMMON_AGENTS` / `PEAK_HOURS_AGENT_PREFERENCE` / `PEAK_HOURS_PRIORITY_AGENT`）から Vercel を外し、
    AMD の直後へ muse-ember-1.1-free を置いた。Vercel の dispatch/backoff 実装と env での再有効化経路
    （`VERCEL_FREE_AGENTS` / `VERCEL_CATEGORY_*_AGENTS` の明示設定）は残す。本番 VM の `.env` 実効値は未確認。
+5. （2026-12-17）OpenCode Go が `muse-ember-1.1-free` を廃止した（`ModelDeprecated`）。
+   `opencode-go:muse-ember-1.1` に置き換える。本番 VM の opencode 1.18.27 で応答を確認した。
+   `-free` と違い Go の利用枠を消費する可能性がある。生成物の `hanjuku-speedrun.toml` は
+   手編集せず、次の再生成で反映する。本番 `.env` はチェーンを上書きしているので別に置換する。
