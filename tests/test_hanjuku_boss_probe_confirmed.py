@@ -52,7 +52,7 @@ def records(mem, decision):
 @pytest.mark.parametrize('probe', [0, 2])
 def test_a_matched_entry_fixes_the_candidate_of_that_sortie(probe):
     mem = memory(sorties={STEP: sortie(probe)})
-    assert enter(mem) == [policy.pad('a')]
+    assert enter(mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert mem['boss_probe_confirmed'] == probe
     [row] = records(mem, 'boss_probe_confirmed')
     cell = list(chart.boss_probe_cell(6, 'ボス', probe))
@@ -147,7 +147,7 @@ def test_the_fixed_boss_cell_does_not_redirect_a_camp_recall_home():
 def test_an_ambiguous_entry_fixes_nothing():
     second = 'A:x:M2'
     mem = memory(sorties={STEP: sortie(2), second: sortie(3)})
-    assert enter(mem) == [policy.pad('a')]
+    assert enter(mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert records(mem, 'attack_observed')
     assert 'boss_probe_confirmed' not in mem
 
@@ -155,7 +155,7 @@ def test_an_ambiguous_entry_fixes_nothing():
 def test_a_released_entry_hold_fixes_nothing():
     mem = memory(sorties={},
                  boss_entry_hold={'text': MESSAGE, 'n': battle_flow.BOSS_ENTRY_HOLD_LIMIT - 1})
-    assert enter(mem) == [policy.pad('a')]
+    assert enter(mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     [row] = records(mem, 'attack_observed')
     assert row['deviation_reason'] == 'boss_entry_hold_released'
     assert 'boss_probe_confirmed' not in mem
