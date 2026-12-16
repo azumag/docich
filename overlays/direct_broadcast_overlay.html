@@ -646,17 +646,17 @@ html[data-hanjuku-active="1"] .feed-panel.panel-g { flex: 0 0 auto; }
 .hanjuku-status { margin-top: 8px; padding: 5px 7px; border: 1px solid #294b61; border-radius: 0; background: #082334; color: #80d8e9; font-size: 15px; line-height: 1.3; font-weight: 600; }
 .stale .hanjuku-status { background: #251a0b; border-color: #936a37; color: #f4c077; font-size: 12px; }
 .hanjuku-duel { border: 1px solid #583640; border-radius: 0; background: #2b1420; color: #ffc5c1; font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
-.hanjuku-battle-panel { margin-top: 4px; padding: 3px; border: 1px solid #294b61; background: #061521; color: #cde1ee; font-size: 9px; line-height: 1.25; overflow-wrap: anywhere; }
+.hanjuku-battle-panel { margin-top: 4px; padding: 4px; border: 1px solid #294b61; background: #061521; color: #cde1ee; font-size: 12px; line-height: 1.34; overflow-wrap: anywhere; }
 .hanjuku-battle-panel *, .hanjuku-battle-panel *::before, .hanjuku-battle-panel *::after { box-sizing: border-box; min-width: 0; }
 .hanjuku-compare { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .hanjuku-compare th, .hanjuku-compare td { padding: 1px 2px; line-height: 1.15; border-bottom: 1px solid rgba(60, 91, 111, .55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.hanjuku-compare thead th { color: #78d9e8; font-size: 8px; font-weight: 800; }
-.hanjuku-compare tbody th { width: 42px; color: #8ba9ba; font-size: 8px; font-weight: 600; }
-.hanjuku-compare tbody td { width: calc((100% - 42px) / 2); color: #e3f1f8; font-size: 9px; }
+.hanjuku-compare thead th { color: #78d9e8; font-size: 11px; font-weight: 800; }
+.hanjuku-compare tbody th { width: 48px; color: #8ba9ba; font-size: 11px; font-weight: 600; }
+.hanjuku-compare tbody td { width: calc((100% - 48px) / 2); color: #e3f1f8; font-size: 12px; }
 .hanjuku-compare tbody tr:last-child th, .hanjuku-compare tbody tr:last-child td { border-bottom: 0; }
 .hanjuku-eggdrop { display: flex; gap: 5px; align-items: center; margin-top: 5px; padding: 4px; border: 1px solid #3d6075; background: #071c2a; }
-.hanjuku-eggdrop-badge { flex: 0 0 auto; padding: 2px 4px; border: 1px solid currentColor; border-radius: 2px; font-size: 8px; font-weight: 800; }
-.hanjuku-eggdrop-formula { flex: 1 1 auto; color: #9fb9c9; font-size: 7.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hanjuku-eggdrop-badge { flex: 0 0 auto; padding: 3px 5px; border: 1px solid currentColor; border-radius: 2px; font-size: 13px; font-weight: 800; }
+.hanjuku-eggdrop-formula { flex: 1 1 auto; color: #c4d8e5; font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
 .hanjuku-eggdrop.is-good { border-color: #2b8b68; background: rgba(20, 83, 45, .28); }
 .hanjuku-eggdrop.is-good .hanjuku-eggdrop-badge, .hbadge.is-good { color: #86efac; border-color: #2b8b68; }
 .hanjuku-eggdrop.is-bad { border-color: #914252; background: rgba(88, 28, 45, .30); }
@@ -664,53 +664,53 @@ html[data-hanjuku-active="1"] .feed-panel.panel-g { flex: 0 0 auto; }
 .hanjuku-eggdrop.is-warn .hanjuku-eggdrop-badge, .hbadge.is-warn { color: #fde68a; border-color: #92722b; }
 .hanjuku-eggdrop.is-neutral .hanjuku-eggdrop-badge, .hbadge.is-neutral, .hbadge.is-unknown { color: #a9c0cf; border-color: #4a6678; }
 .hanjuku-card-table { margin-top: 5px; border: 1px solid #294b61; }
-.hanjuku-card-row { display: grid; grid-template-columns: minmax(52px, 1fr) 20px 24px 31px 24px minmax(54px, 1fr); gap: 3px; align-items: center; padding: 2px 3px; border-top: 1px solid rgba(55, 86, 106, .55); font-size: 7.5px; }
-.hanjuku-card-row.head { border-top: 0; background: #0a2231; color: #75d6e6; font-size: 7px; font-weight: 800; }
+.hanjuku-card-row { display: grid; grid-template-columns: minmax(58px, 1fr) 24px 29px 35px 28px minmax(58px, 1fr); gap: 3px; align-items: center; padding: 3px; border-top: 1px solid rgba(55, 86, 106, .55); font-size: 12px; }
+.hanjuku-card-row.head { border-top: 0; background: #0a2231; color: #75d6e6; font-size: 10.5px; font-weight: 800; }
 .hanjuku-card-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hanjuku-card-row .card-name { color: #f0f8fc; font-weight: 700; }
-.hbadge { display: inline-block; padding: 1px 2px; border: 1px solid #4a6678; border-radius: 2px; font-size: 7px; font-weight: 800; text-align: center; }
-.hanjuku-egg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
+.hbadge { display: inline-block; padding: 1px 2px; border: 1px solid #4a6678; border-radius: 2px; font-size: 11px; font-weight: 800; text-align: center; }
+.hanjuku-egg-grid { display: grid; grid-template-columns: 1fr; gap: 4px; margin-top: 5px; }
 .hanjuku-egg-panel { padding: 4px; border: 1px solid #2c566e; background: #071a27; }
 .hanjuku-egg-panel.enemy { border-left: 2px solid #c65d6c; }
 .hanjuku-egg-panel.ally { border-left: 2px solid #48a6df; }
 .hanjuku-egg-panel-head, .hanjuku-egg-meta, .hanjuku-egg-expected { display: flex; gap: 5px; align-items: center; }
-.hanjuku-egg-panel-head { justify-content: space-between; color: #e8f5fb; font-size: 9px; font-weight: 800; }
+.hanjuku-egg-panel-head { justify-content: space-between; color: #e8f5fb; font-size: 12px; font-weight: 800; }
 .hanjuku-egg-type, .hanjuku-egg-uses { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hanjuku-egg-meta { margin-top: 2px; color: #92adbe; font-size: 7px; }
+.hanjuku-egg-meta { margin-top: 2px; color: #a9c1d1; font-size: 10.5px; }
 .hanjuku-egg-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hanjuku-egg-expected { margin-top: 3px; font-size: 8px; font-weight: 800; }
+.hanjuku-egg-expected { margin-top: 3px; font-size: 12px; font-weight: 800; }
 .hanjuku-egg-expected.is-good { color: #86efac; }
 .hanjuku-egg-expected.is-warn { color: #fde68a; }
 .hanjuku-egg-expected.is-unknown, .hanjuku-egg-expected.is-neutral { color: #aabfd0; }
-.hanjuku-egg-expected-stats { margin-left: auto; color: #9bb4c4; font-size: 7px; font-weight: 600; }
-.hanjuku-egg-candidates { margin-top: 2px; color: #a9c0cf; font-size: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hanjuku-egg-expected-stats { margin-left: auto; color: #b4c9d8; font-size: 10.5px; font-weight: 600; }
+.hanjuku-egg-candidates { margin-top: 2px; color: #b8cddc; font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hanjuku-use-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin-top: 3px; }
-.hanjuku-use-cell { display: flex; min-width: 0; gap: 3px; align-items: center; padding: 2px 3px; border: 1px solid rgba(63, 96, 117, .65); background: #06131d; color: #bed4e2; font-size: 7.5px; }
-.hanjuku-use-cell b { flex: 0 0 11px; color: #6ecfe0; font-size: 8px; }
+.hanjuku-use-cell { display: flex; min-width: 0; gap: 3px; align-items: center; padding: 2px 3px; border: 1px solid rgba(63, 96, 117, .65); background: #06131d; color: #bed4e2; font-size: 11px; }
+.hanjuku-use-cell b { flex: 0 0 13px; color: #6ecfe0; font-size: 11px; }
 .hanjuku-use-cell span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hanjuku-use-cell.current { border-color: #facc15; background: rgba(113, 63, 18, .38); color: #fef3c7; box-shadow: inset 0 0 0 1px rgba(250, 204, 21, .24); }
 .hanjuku-use-cell.current b { color: #fde047; }
 .hanjuku-use-compare { width: 100%; margin-top: 4px; border-collapse: collapse; table-layout: fixed; border: 1px solid #294b61; }
-.hanjuku-use-compare th, .hanjuku-use-compare td { padding: 1px 2px; line-height: 1.15; border-top: 1px solid rgba(55, 86, 106, .55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 7.5px; text-align: left; }
-.hanjuku-use-compare thead th { border-top: 0; background: #0a2231; color: #75d6e6; font-size: 7px; font-weight: 800; }
-.hanjuku-use-compare tbody th { width: 20px; color: #6ecfe0; font-size: 8px; }
-.hanjuku-use-compare tbody td { width: calc((100% - 20px) / 2); color: #c7dce9; }
+.hanjuku-use-compare th, .hanjuku-use-compare td { padding: 2px; line-height: 1.2; border-top: 1px solid rgba(55, 86, 106, .55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; text-align: left; }
+.hanjuku-use-compare thead th { border-top: 0; background: #0a2231; color: #75d6e6; font-size: 10.5px; font-weight: 800; }
+.hanjuku-use-compare tbody th { width: 24px; color: #6ecfe0; font-size: 11px; }
+.hanjuku-use-compare tbody td { width: calc((100% - 24px) / 2); color: #c7dce9; }
 .hanjuku-use-compare td.current { border-color: #facc15; background: rgba(113, 63, 18, .38); color: #fef3c7; box-shadow: inset 0 0 0 1px rgba(250, 204, 21, .24); font-weight: 800; }
-.hanjuku-monster-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 5px; }
+.hanjuku-monster-grid { display: grid; grid-template-columns: 1fr; gap: 5px; margin-top: 5px; }
 .hanjuku-monster-card { min-width: 0; padding: 4px; border: 1px solid #315970; background: #081b28; }
 .hanjuku-monster-card.enemy { border-left: 2px solid #c65d6c; }
 .hanjuku-monster-card.ally { border-left: 2px solid #48a6df; }
-.hanjuku-monster-head { display: flex; justify-content: space-between; gap: 3px; color: #f0f8fc; font-size: 8px; font-weight: 800; }
+.hanjuku-monster-head { display: flex; justify-content: space-between; gap: 3px; color: #f0f8fc; font-size: 12px; font-weight: 800; }
 .hanjuku-monster-name, .hanjuku-monster-hp { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hanjuku-monster-hp { color: #fca5a5; font-size: 7px; }
+.hanjuku-monster-hp { color: #fca5a5; font-size: 11px; }
 .hanjuku-monster-stats { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
-.hanjuku-monster-stats span { padding: 1px 2px; border: 1px solid #385b70; color: #9db8ca; font-size: 6.5px; }
+.hanjuku-monster-stats span { padding: 1px 3px; border: 1px solid #385b70; color: #b5cbd9; font-size: 10px; }
 .hanjuku-skill-list { margin-top: 3px; border-top: 1px solid rgba(60, 91, 111, .55); }
-.hanjuku-skill-list.empty { padding-top: 2px; border-top: 0; color: #7891a2; font-size: 7px; }
-.hanjuku-skill-row { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; padding-top: 2px; font-size: 6.5px; }
+.hanjuku-skill-list.empty { padding-top: 2px; border-top: 0; color: #93aabb; font-size: 10px; }
+.hanjuku-skill-row { display: flex; flex-wrap: wrap; gap: 3px; align-items: center; padding-top: 2px; font-size: 10px; }
 .hanjuku-skill-row .skill-name { max-width: 100%; color: #e5f2f9; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hanjuku-skill-row .skill-power { color: #9fb9c9; }
-.skill-tag { padding: 0 2px; border: 1px solid #397f68; border-radius: 2px; color: #86efac; font-size: 6px; font-weight: 800; }
+.skill-tag { padding: 0 2px; border: 1px solid #397f68; border-radius: 2px; color: #86efac; font-size: 9px; font-weight: 800; }
 .skill-tag.danger { border-color: #9f3d51; color: #fda4af; }
 html[data-hanjuku-battle="1"] .feed-panel.panel-g { flex: 0 0 auto; overflow: visible; }
 html[data-hanjuku-battle="1"] .feed-panel.panel-g .feed-lines { overflow: visible; }
