@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v32";
+export const BRAIN_VERSION = "tsuitate-brain-v33";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -51,7 +51,10 @@ const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
 const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
 const CHECK_STALE_EVIDENCE_AGE_LIMIT = 4;
 const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
-const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.15;
+const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
+const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
+const FINAL_LOW_RISK_FALLBACK_LIMIT = 20;
+const DROP_HOME_RANK_WEIGHT = 0.04;
 const PAST_RAY_FOUL_REPEAT_COUNT = 2;
 const PAST_RAY_FOUL_SCORE_PENALTY = 1;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
@@ -830,6 +833,21 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const topPriority = Math.max(...scored.map((candidate) => candidate.priority));
   const pool = scored.filter((candidate) => candidate.priority === topPriority);
   let selected = selectFrom(pool);
+  if (observation.inCheck !== true && selected.usi[1] === "*") {
+    const forwardRank = (candidate) => {
+      const destination = candidate.usi.slice(2, 4);
+      return observation.color === "b" ? 10 - rank(destination) : rank(destination);
+    };
+    const dropPool = pool.filter((candidate) => candidate.usi[1] === "*");
+    if (dropPool.length) {
+      const dropScore = (candidate) => candidate.score - DROP_HOME_RANK_WEIGHT * forwardRank(candidate);
+      dropPool.sort((a, b) => dropScore(b) - dropScore(a) || b.score - a.score
+        || forwardRank(a) - forwardRank(b)
+        || hash(`${seed}:${a.usi}`) - hash(`${seed}:${b.usi}`)
+        || (a.usi < b.usi ? -1 : a.usi > b.usi ? 1 : 0));
+      selected = dropPool[0];
+    }
+  }
   if (observation.inCheck === true && observation.attemptBudget === 1
       && selected.role !== "K" && selected.usi[1] !== "*" && selected.priority > 0 && selected.priority < 100
       && selected.coverage.fraction !== null
@@ -845,13 +863,17 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
         hypothesisRisk: candidate.coverage.uncovered ?? 1,
         evidenceCapture: (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT ? 1 : 0,
       }));
-      if (Math.min(...fallbackRisk.map((entry) => entry.exposure)) < ESCAPE_EXPOSURE_LIMIT) {
+      const minimumCombinedRisk = Math.min(...fallbackRisk.map((entry) =>
+        entry.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * entry.hypothesisRisk));
+      const keepOriginalResponse = selected.coverage.fraction >= FINAL_LOW_COVERAGE_BASE_THRESHOLD
+    && minimumCombinedRisk >= FINAL_LOW_RISK_FALLBACK_LIMIT;
+      if (!keepOriginalResponse && Math.min(...fallbackRisk.map((entry) => entry.exposure)) < ESCAPE_EXPOSURE_LIMIT) {
         const rankedFallback = fallbackRisk.sort((a, b) => b.evidenceCapture - a.evidenceCapture
           || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
             - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
           || b.candidate.score - a.candidate.score);
         selected = rankedFallback[0].candidate;
-      } else {
+      } else if (!keepOriginalResponse) {
         selected = selectFrom(fallbackPool);
       }
     }
