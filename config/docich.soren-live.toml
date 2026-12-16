@@ -267,10 +267,8 @@ start_hour = 18
 duration_minutes = 30
 timezone = "Asia/Tokyo"
 
-# Direct HTTP チェーンの共通プリセット。コーナー側で "@名前" と書くと、ここの値に置き換わる
-# （src/docich/llm/policy.py resolve_toml_chain）。順序変更・差し込み・Cloudflare モデル変更は
-# この 1 行だけで参照する全コーナーへ反映される。amd-api が主力、cloudflare-api が 2 段目、
-# opencode-go-api（有料枠）は最後の非常用。Cloudflare は "@" なしの cf/... で書く。
+# Direct HTTP 共通プリセット。コーナーで "@名前" と書くとこの値になる（resolve_toml_chain）。
+# amd 主力 → cloudflare → opencode-go（有料・非常用）。cloudflare は "@" なしの cf/... で書く。
 [llm.chains]
 direct_default = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,opencode-go-api:deepseek-v4.1-flash"
 
@@ -278,11 +276,8 @@ direct_default = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepse
 # 感想戦を共通LLMで書くためのagent chain。空なら定型文だけを読む（課金実行なし）。
 # 非空のchainが課金LLM実行の合意（呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。
 # 入力は公開リプレイから検証済みの事実だけで、盤面・駒種・捕獲は渡さない。
-# "@direct_default" は [llm.chains] の 3 段 Direct HTTP チェーンを参照する（ADR 0008 段階 2）。
-# 未定義・不正なプリセットは "" 扱い（LLM を呼ばず決定論の感想戦）。CLI は起動しない。
-# 設定値はプロセス環境が優先。無いものだけを owner-only ファイルの決まったキーから補う（#7235）:
-# AMD の鍵は ~/.config/soren-litellm.env、接続先は ~/.config/docich/direct-chat.env、
-# Cloudflare と OpenCode Go は ~/soren/.env。全段失敗なら決定論の感想戦へ落ちる。
+# "@direct_default" は [llm.chains] の Direct HTTP 3 段を参照。不正な参照や全段失敗は決定論の
+# 感想戦。鍵と接続先は環境変数優先、無ければ owner-only ファイルから補う（#7235）。
 [tsuitate_corner]
 review_agents = "@direct_default"
 
