@@ -1407,7 +1407,10 @@ def _survival_menu(screen, mem, cur):
     # share the same finite ceiling (uses are bounded by the carried kit).
     uses = len(cur.get('cards_used') or [])
     card_check_limit = (6 if critical else 3) + uses
-    if (critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority')) and egg_ready and not safe_card:
+    post_egg_cards = ('きりふだ' in labels
+                      and _post_egg_card_priority_pending(mem, cur))
+    if ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority'))
+            and egg_ready and not safe_card and not post_egg_cards):
         label = 'たまごをつかう'
     elif (not cur.get('cards_empty_observed')
             and (('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
@@ -2217,6 +2220,16 @@ def _boss_card_priority_cards(mem, cur):
     if cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread'):
         return []
     return _summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur))
+
+
+def _post_egg_card_priority_pending(mem, cur):
+    """After the allied egg stage, inspect remaining carried cards before another egg."""
+    if not isinstance(cur, dict) or not cur.get('ally_egg_lost') or not _card_usable_here(cur):
+        return False
+    rescue = cur.get('survival') or {}
+    if rescue.get('cards_exhausted'):
+        return False
+    return bool(_remaining_carried_cards(mem, cur))
 
 
 def _summon_card_priority_pending(screen, mem, cur):
@@ -4803,6 +4816,10 @@ def egg_battle_step(screen: Screen, mem):
                 and not allied_monster_rows and general_visible):
             battle['ally_egg_lost'] = True
             battle['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
+            rescue = battle.get('survival')
+            if isinstance(rescue, dict):
+                rescue['egg_pending'] = False
+                rescue.pop('egg_wait', None)
             _record(mem, 'battle_ally_egg_ended', **_battle_labels(battle),
                     observed_metric={'ally': battle.get('ally'), 'enemy': battle.get('enemy'),
                                      'tick': battle['ally_egg_lost_tick']},

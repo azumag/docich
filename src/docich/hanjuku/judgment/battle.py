@@ -4084,6 +4084,10 @@ def _egg_rescue_pending(cur):
     rescue = cur.get('survival') or {}
     if not (rescue.get('egg_priority') and rescue.get('egg_pending')):
         return False
+    if cur.get('ally_egg_lost'):
+        rescue['egg_pending'] = False
+        rescue.pop('egg_wait', None)
+        return False
     rescue['egg_wait'] = int(rescue.get('egg_wait') or 0) + 1
     if rescue['egg_wait'] <= 3:
         return True
