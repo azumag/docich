@@ -2548,7 +2548,19 @@ def test_resource_metrics_aggregate_tile_storage_and_living_agent_inventories():
         "stored": {"wood": 10, "stone": 20, "food": 5},
         "tile": {"wood": 3, "stone": 2, "food": 4},
         "tileCapacity": {"wood": 5, "stone": 4, "food": 8},
+        "tilePositive": {"wood": 1, "stone": 1, "food": 1},
+        "tileDepleted": {"wood": 0, "stone": 0, "food": 0},
     }
+
+    partial = copy.deepcopy(metrics)
+    del partial["tilePositive"]
+    with pytest.raises(ValueError, match="tile availability fields are incomplete"):
+        mod.validate_resource_metrics(partial)
+
+    inconsistent = copy.deepcopy(metrics)
+    inconsistent["tilePositive"]["wood"] = 0
+    with pytest.raises(ValueError, match="tile availability is inconsistent"):
+        mod.validate_resource_metrics(inconsistent)
 
 
 def test_resource_metrics_fail_closed_on_malformed_or_partial_fields():
@@ -4269,6 +4281,12 @@ def test_metrics_history_resource_food_fields_are_bounded_and_consistent():
             "tileFoodCapacity": 9,
             "tileWood": 6,
             "tileStone": 4,
+            "tileWoodPositiveTiles": 1,
+            "tileWoodDepletedTiles": 0,
+            "tileStonePositiveTiles": 1,
+            "tileStoneDepletedTiles": 0,
+            "tileFoodPositiveTiles": 1,
+            "tileFoodDepletedTiles": 0,
             "storedFood": 5,
             "storedWood": 10,
             "storedStone": 15,
@@ -4284,6 +4302,8 @@ def test_metrics_history_resource_food_fields_are_bounded_and_consistent():
     assert entry["storedFood"] == 5
     assert entry["energyZeroAgents"] == 1
     assert entry["tileWood"] == 6
+    assert entry["tileWoodPositiveTiles"] == 1
+    assert entry["tileFoodDepletedTiles"] == 0
     assert entry["storedStone"] == 15
     assert entry["carriedWood"] == 5
 
@@ -4322,6 +4342,16 @@ def test_metrics_history_resource_food_fields_are_bounded_and_consistent():
     with pytest.raises(ValueError, match="agent resource fields are incomplete"):
         mod.validate_metrics_history(material_without_base)
 
+    incomplete_availability = copy.deepcopy(valid)
+    del incomplete_availability[-1]["tileFoodPositiveTiles"]
+    with pytest.raises(ValueError, match="tile resource availability fields are incomplete"):
+        mod.validate_metrics_history(incomplete_availability)
+
+    inconsistent_availability = copy.deepcopy(valid)
+    inconsistent_availability[-1]["tileWoodPositiveTiles"] = 0
+    with pytest.raises(ValueError, match="tile resource availability is inconsistent"):
+        mod.validate_metrics_history(inconsistent_availability)
+
 
 def test_build_record_persists_resource_food_history_points():
     mod = runtime()
@@ -4341,6 +4371,10 @@ def test_build_record_persists_resource_food_history_points():
     assert point["carriedFood"] == 3
     assert point["tileWood"] == 3
     assert point["tileStone"] == 2
+    assert point["tileWoodPositiveTiles"] == 1
+    assert point["tileWoodDepletedTiles"] == 0
+    assert point["tileStonePositiveTiles"] == 1
+    assert point["tileFoodPositiveTiles"] == 1
     assert point["storedWood"] == 10
     assert point["storedStone"] == 20
     assert point["carriedWood"] == 3
@@ -4366,7 +4400,7 @@ def test_same_tick_pre_material_resource_history_is_backfilled_once():
         topics=(),
     )
     legacy = copy.deepcopy(record)
-    for key in mod.OBSERVER_RESOURCE_HISTORY_MATERIAL_KEYS:
+    for key in mod.OBSERVER_RESOURCE_HISTORY_MATERIAL_KEYS + mod.OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS:
         del legacy["metricsHistory"][-1][key]
 
     same_tick_diff = mod.diff_observation(data, legacy)
@@ -4384,6 +4418,36 @@ def test_same_tick_pre_material_resource_history_is_backfilled_once():
     assert point["storedStone"] == 20
     assert point["carriedWood"] == 3
     assert point["carriedStone"] == 4
+
+
+def test_same_tick_pre_availability_resource_history_is_backfilled_once():
+    mod = runtime()
+    data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=(),
+    )
+    legacy = copy.deepcopy(record)
+    for key in mod.OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS:
+        del legacy["metricsHistory"][-1][key]
+
+    same_tick_diff = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:05:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+        topics=(),
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert point["tileWoodPositiveTiles"] == 1
+    assert point["tileWoodDepletedTiles"] == 0
+    assert point["tileStonePositiveTiles"] == 1
+    assert point["tileFoodPositiveTiles"] == 1
 
 
 def test_same_tick_resource_history_mismatch_fails_closed():
