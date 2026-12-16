@@ -3828,8 +3828,8 @@ def _probe_launch_markers(mem, markers):
     held nothing but the static house icon rolled a launch back, and the next
     source roster showed the general had left. Once the surveys carry no unit
     evidence the probe waits for that roster
-    (settle_launch_probes_from_roster) and only the wait expiring falls back
-    to the old rollback.
+    (settle_launch_probes_from_roster). The wait expiring is starvation
+    evidence only: the roster itself remains the launch-failure decider.
     """
     probes = _flow(mem).get('launch_probe') or {}
     if not probes:
@@ -3888,8 +3888,28 @@ def _probe_launch_markers(mem, markers):
                                          else 'portrait_march_kept'),
                         reason='行軍中の部隊表示が肖像で▲を検出できないため、出撃成立の巻き戻しをせず出撃元の一覧・到着・期限の実測に委ねる')
                 continue
-            probes.pop(step, None)
-            _rollback_unverified_launch(mem, step, probe, markers)
+            # The roster wait expiring is not launch-failure evidence: the
+            # monthly shop/status foreground can hold the map for longer than
+            # LAUNCH_PROBE_ROSTER_TICKS before the requested source roster is
+            # read (g1659 ch6 7-3, docich#7202). Keep the probe attached to
+            # the live sortie and leave the order launched. The roster read
+            # remains the decider: presence rolls the attempt back, absence
+            # confirms it. Re-arm the request because roster_read_due itself
+            # has a long stale TTL and may have expired while foreground work
+            # starved the probe.
+            _read_source_roster(mem, probe.get('source'))
+            if not probe.get('roster_wait_expired'):
+                probe['roster_wait_expired'] = True
+                _record(mem, 'sortie_launch_roster_wait_overdue', chart_step=step,
+                        general=probe.get('general'),
+                        observed_metric={'general': probe.get('general'),
+                                         'source': probe.get('source'),
+                                         'target': probe.get('target'),
+                                         'markers': [list(b) for b in markers],
+                                         'reads': probe.get('reads'),
+                                         'wait_ticks': now - since if type(since) is int else None},
+                        resulting_event='roster_wait',
+                        reason='出撃元一覧の実測がまだ無いため、未発射とは断定せず出撃成立の判定を一覧読取へ残す')
             continue
         baseline = probe.get('baseline') or []
         fresh = [b for b in markers
