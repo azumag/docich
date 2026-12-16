@@ -129,6 +129,19 @@ def attack_skills(name):
     return rows['skill1'][0], rows['skill2'][0]
 
 
+def test_frost_baby_defaults_to_ogyaa_in_monster_duels():
+    skills = attack_skills('フロストベビー')
+    evidence = {}
+    assert choose('フロストベビー', 'エッグスライム', *skills, evidence=evidence) == 'skill2'
+    assert evidence['rule'] == 'frost_baby_ogyaa'
+    assert evidence['choice'] == 'skill2'
+    assert choose('フロストベビー', 'クイーン', *skills) == 'skill2'
+    # 「基本」はモンスター戦の既定で、将軍戦の威力評価や低HPの止めは変えない。
+    assert choose('フロストベビー', 'キャンディー', *skills,
+                  battle={'enemy_soldiers': 0}) == 'skill1'
+    assert choose('フロストベビー', 'エッグスライム', *skills, enemy_hp=10) == 'skill1'
+
+
 def test_all_attack_wins_only_against_a_general_with_soldiers():
     cases = (
         ('レッドドラゴン', 'skill1', 'skill2'),
