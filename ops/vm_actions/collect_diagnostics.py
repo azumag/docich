@@ -9709,6 +9709,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2051-speedrun-strong-card-after-pick",
             "hanjuku-chart-v2052-carry-scan-fastpath",
             "hanjuku-chart-v2052-speedrun-carry-scan-fastpath",
+            "hanjuku-chart-v2056-egg-overlay-data",
+            "hanjuku-chart-v2056-speedrun-egg-overlay-data",
             "hanjuku-chart-v2053-ch4-hub-mihirgian",
             "hanjuku-chart-v2053-speedrun-ch4-hub-mihirgian",
             "hanjuku-chart-v2054-ch4-hub-victoria",

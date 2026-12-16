@@ -1205,6 +1205,16 @@ def _unreadable_battle_frame(screen, mem, cur, *, transition_screen='battle_unre
     return []
 
 
+def _clear_active_summon_state(cur):
+    """A complete general melee panel means no summon monster is still on field."""
+    if not isinstance(cur, dict):
+        return
+    for key in ('ally_monster', 'ally_monster_hp', 'ally_monster_observed_tick',
+                'enemy_monster', 'enemy_monster_hp', 'enemy_monster_observed_tick'):
+        cur.pop(key, None)
+    cur['summon_active'] = False
+
+
 def _end_allied_egg_on_melee(mem, cur):
     """A full general melee panel ends the allied egg monster stage."""
     if not isinstance(cur, dict) or not cur.get('ally_egg_summoned') or cur.get('ally_egg_lost'):
@@ -1584,11 +1594,13 @@ def battle_step(screen: Screen, mem):
         if egg_plan['threat']:
             _record(mem, 'battle_egg_plan', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
                     expected_metric='携行ID47以下による開幕卵の抑止と、卵落札での卵の落下',
-                    observed_metric=egg_plan,
+                    observed_metric={key: value for key, value in egg_plan.items()
+                                     if key not in ('enemy_egg_table', 'ally_egg_table')},
                     reason='将軍の最大HPと携行切り札の卵落・ID合計から卵ディニアル方針を決定')
     if (b.enemy, b.ally) != (cur['enemy'], cur['ally']):
         return []            # faded/partial panel: keep the last clear reading
     cur['away'] = 0
+    _clear_active_summon_state(cur)
     allied_egg_ended_now = _end_allied_egg_on_melee(mem, cur)
     # Keep the display projection on the same arithmetic as this observation:
     # consumed cards and the enemy-egg state must not stay at the opening
