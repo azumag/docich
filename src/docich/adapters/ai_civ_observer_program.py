@@ -811,12 +811,37 @@ def _resource_trend_lines(history) -> list[str]:
         if len(values) >= 2:
             food_series.append((label, values))
     lines = []
+    resource_trend_parts = []
     if food_series:
         maximum = max(value for _, values in food_series for value in values)
-        lines.append(
+        resource_trend_parts.append(
             f"食料推移(最大{maximum}): "
             + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in food_series)
         )
+
+    def combined_material_series(keys):
+        series = [_trailing_resource_series(history, key) for key in keys]
+        if not series or any(len(values) != len(series[0]) for values in series):
+            return []
+        return [sum(values) for values in zip(*series)]
+
+    material_series = []
+    for keys, label in (
+        (("carriedWood", "carriedStone"), "携帯"),
+        (("storedWood", "storedStone"), "備蓄"),
+        (("tileWood", "tileStone"), "地表"),
+    ):
+        values = combined_material_series(keys)
+        if len(values) >= 2:
+            material_series.append((label, values))
+    if material_series:
+        maximum = max(value for _, values in material_series for value in values)
+        resource_trend_parts.append(
+            f"資材推移(最大{maximum}): "
+            + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in material_series)
+        )
+    if resource_trend_parts:
+        lines.append(" / ".join(resource_trend_parts))
     agent_series = []
     for key, label in (
         ("noCarriedFoodAgents", "食0"),

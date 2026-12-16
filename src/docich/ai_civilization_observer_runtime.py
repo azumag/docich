@@ -121,10 +121,19 @@ OBSERVER_CROSS_REGION_HISTORY_KEYS = ("crossRegionArrivals", "crossRegionDepartu
 OBSERVER_RESOURCE_HISTORY_TILE_KEYS = ("tileFood", "tileFoodCapacity")
 OBSERVER_RESOURCE_HISTORY_AGENT_KEYS = ("carriedFood", "noCarriedFoodAgents", "energyZeroAgents")
 OBSERVER_RESOURCE_HISTORY_STORED_KEYS = ("storedFood",)
+OBSERVER_RESOURCE_HISTORY_TILE_MATERIAL_KEYS = ("tileWood", "tileStone")
+OBSERVER_RESOURCE_HISTORY_AGENT_MATERIAL_KEYS = ("carriedWood", "carriedStone")
+OBSERVER_RESOURCE_HISTORY_STORED_MATERIAL_KEYS = ("storedWood", "storedStone")
+OBSERVER_RESOURCE_HISTORY_MATERIAL_KEYS = (
+    OBSERVER_RESOURCE_HISTORY_TILE_MATERIAL_KEYS
+    + OBSERVER_RESOURCE_HISTORY_AGENT_MATERIAL_KEYS
+    + OBSERVER_RESOURCE_HISTORY_STORED_MATERIAL_KEYS
+)
 OBSERVER_RESOURCE_HISTORY_KEYS = (
     OBSERVER_RESOURCE_HISTORY_TILE_KEYS
     + OBSERVER_RESOURCE_HISTORY_AGENT_KEYS
     + OBSERVER_RESOURCE_HISTORY_STORED_KEYS
+    + OBSERVER_RESOURCE_HISTORY_MATERIAL_KEYS
 )
 OBSERVER_ACTIVITY_EVENT_KINDS = {
     "agentConversationEvents": "agent_conversation",
@@ -535,15 +544,24 @@ def _metrics_history_entry(value) -> dict:
     tile_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_TILE_KEYS]
     if any(tile_present) and not all(tile_present):
         raise ObserverRuntimeError("metrics history tile resource fields are incomplete")
+    tile_material_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_TILE_MATERIAL_KEYS]
+    if any(tile_material_present) and (not all(tile_material_present) or not all(tile_present)):
+        raise ObserverRuntimeError("metrics history tile material resource fields are incomplete")
     stored_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS]
+    stored_material_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_STORED_MATERIAL_KEYS]
     agent_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_AGENT_KEYS]
+    agent_material_present = [key in value for key in OBSERVER_RESOURCE_HISTORY_AGENT_MATERIAL_KEYS]
     if any(stored_present) and not all(stored_present + tile_present):
         raise ObserverRuntimeError("metrics history stored resource fields are incomplete")
+    if any(stored_material_present) and (not all(stored_material_present) or not all(stored_present + tile_present)):
+        raise ObserverRuntimeError("metrics history stored material resource fields are incomplete")
     if any(agent_present):
         if not all(agent_present + tile_present):
             raise ObserverRuntimeError("metrics history agent resource fields are incomplete")
         if entry["noCarriedFoodAgents"] > entry["populationLiving"] or entry["energyZeroAgents"] > entry["populationLiving"]:
             raise ObserverRuntimeError("metrics history resource agent counts exceed its population")
+    if any(agent_material_present) and (not all(agent_material_present) or not all(agent_present + tile_present)):
+        raise ObserverRuntimeError("metrics history agent material resource fields are incomplete")
     if all(tile_present) and entry["tileFood"] > entry["tileFoodCapacity"]:
         raise ObserverRuntimeError("metrics history tile food exceeds its capacity")
     activity_present = [key in value for key in OBSERVER_ACTIVITY_HISTORY_KEYS]
@@ -1377,21 +1395,31 @@ def validate_previous(previous: dict, region_id: str) -> None:
             comparisons = (
                 ("tileFood", resources["tile"]["food"]),
                 ("tileFoodCapacity", resources["tileCapacity"]["food"]),
+                ("tileWood", resources["tile"]["wood"]),
+                ("tileStone", resources["tile"]["stone"]),
             )
             if resources["factionResourcesPresent"]:
-                comparisons += (("storedFood", resources["stored"]["food"]),)
+                comparisons += (
+                    ("storedFood", resources["stored"]["food"]),
+                    ("storedWood", resources["stored"]["wood"]),
+                    ("storedStone", resources["stored"]["stone"]),
+                )
             if resources["agentFieldsPresent"]:
                 comparisons += (
                     ("carriedFood", resources["carried"]["food"]),
+                    ("carriedWood", resources["carried"]["wood"]),
+                    ("carriedStone", resources["carried"]["stone"]),
                     ("noCarriedFoodAgents", resources["noCarriedFoodAgents"]),
                     ("energyZeroAgents", resources["energyZeroAgents"]),
                 )
             for key, expected in comparisons:
                 if key in latest and latest[key] != expected:
                     raise ObserverRuntimeError("previous resource history must end at its census")
-            if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_AGENT_KEYS) and not resources["agentFieldsPresent"]:
+            agent_history_keys = OBSERVER_RESOURCE_HISTORY_AGENT_KEYS + OBSERVER_RESOURCE_HISTORY_AGENT_MATERIAL_KEYS
+            if any(key in latest for key in agent_history_keys) and not resources["agentFieldsPresent"]:
                 raise ObserverRuntimeError("previous resource history requires observable agent fields")
-            if any(key in latest for key in OBSERVER_RESOURCE_HISTORY_STORED_KEYS) and not resources["factionResourcesPresent"]:
+            stored_history_keys = OBSERVER_RESOURCE_HISTORY_STORED_KEYS + OBSERVER_RESOURCE_HISTORY_STORED_MATERIAL_KEYS
+            if any(key in latest for key in stored_history_keys) and not resources["factionResourcesPresent"]:
                 raise ObserverRuntimeError("previous resource history requires observable faction resources")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
@@ -5634,10 +5662,16 @@ def build_record(
         resources = validate_resource_metrics(resources)
         current_point["tileFood"] = resources["tile"]["food"]
         current_point["tileFoodCapacity"] = resources["tileCapacity"]["food"]
+        current_point["tileWood"] = resources["tile"]["wood"]
+        current_point["tileStone"] = resources["tile"]["stone"]
         if resources["factionResourcesPresent"]:
             current_point["storedFood"] = resources["stored"]["food"]
+            current_point["storedWood"] = resources["stored"]["wood"]
+            current_point["storedStone"] = resources["stored"]["stone"]
         if resources["agentFieldsPresent"]:
             current_point["carriedFood"] = resources["carried"]["food"]
+            current_point["carriedWood"] = resources["carried"]["wood"]
+            current_point["carriedStone"] = resources["carried"]["stone"]
             current_point["noCarriedFoodAgents"] = resources["noCarriedFoodAgents"]
             current_point["energyZeroAgents"] = resources["energyZeroAgents"]
     inventory_capacity = metrics.get("inventoryCapacity")
@@ -5721,6 +5755,23 @@ def build_record(
         for key in OBSERVER_RESOURCE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick resource history changed inconsistently")
+        for material_keys in (
+            OBSERVER_RESOURCE_HISTORY_TILE_MATERIAL_KEYS,
+            OBSERVER_RESOURCE_HISTORY_AGENT_MATERIAL_KEYS,
+            OBSERVER_RESOURCE_HISTORY_STORED_MATERIAL_KEYS,
+        ):
+            latest_material_present = any(key in latest for key in material_keys)
+            current_material_present = any(key in current_point for key in material_keys)
+            if not latest_material_present and current_material_present:
+                # Material totals are derived from the same already-validated tile,
+                # faction and agent aggregates.  Backfill this exact same-tick
+                # census once rather than inventing older points.
+                for key in material_keys:
+                    latest[key] = current_point[key]
+                history[-1] = _metrics_history_entry(latest)
+                latest_material_present = True
+            if latest_material_present != current_material_present:
+                raise ObserverRuntimeError("same-tick material resource history presence changed inconsistently")
         latest_vitals_present = any(key in latest for key in OBSERVER_VITALS_HISTORY_KEYS)
         current_vitals_present = any(key in current_point for key in OBSERVER_VITALS_HISTORY_KEYS)
         if not latest_vitals_present and current_vitals_present:
