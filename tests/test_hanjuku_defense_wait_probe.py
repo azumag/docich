@@ -15,6 +15,14 @@ from docich import hanjuku_chart as chart
 from docich import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku.strategy import replan
 
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    # These tests pin the pre-ch3-guard-free stuck-probe rule; production
+    # guard-free coverage lives in test_hanjuku_early_guard_free.py.
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 9}))
+
+
 CHAPTER = 3
 HOME = chart.home_castle(CHAPTER)
 OWNED = [HOME, 'グリン', 'コラダイン', 'パタゴーヌ', 'メガパタ']
