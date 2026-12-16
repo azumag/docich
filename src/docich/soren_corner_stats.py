@@ -1631,12 +1631,17 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
         if pending is None and isinstance(_policy_active_step(policy), str) and _policy_active_step(policy):
             pending = "sortie"
         battle = policy.get("battle") if isinstance(policy.get("battle"), dict) else None
-        # The new general/card/卵落 block is a live battle observation, so it
-        # follows the same 10-second battle-panel freshness as the HP row.
-        battle_stamp = battle.get("hp_observed_at") if battle else None
-        battle_recent = (type(battle_stamp) in (int, float) and math.isfinite(battle_stamp)
-                         and 0 <= now - battle_stamp <= 10)
-        duel = _hanjuku_duel(battle, identity) if battle_recent else None
+        # The general/card/egg reference block belongs to the battle the
+        # policy currently owns.  HP itself is read only while the combat panel
+        # is visible; command boxes, summon dialogue and animations can hide
+        # that panel for far longer than ten seconds even though the battle is
+        # still active.  Dropping the static egg/monster reference then made
+        # the overlay empty exactly when the summon started.  The surrounding
+        # snapshot is already freshness-gated, and battle_end removes this
+        # memory when the fight closes, so an owned battle is the correct
+        # lifetime for the reference projection.  Volatile HP/monster values
+        # remain separately stamped by their readers.
+        duel = _hanjuku_duel(battle, identity) if battle else None
         tick = policy.get("tick")
         orders = policy.get("orders") if isinstance(policy.get("orders"), dict) else None
         egg_uses = policy.get("egg_uses") if isinstance(policy.get("egg_uses"), dict) else {}

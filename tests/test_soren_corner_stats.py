@@ -860,9 +860,28 @@ class HanjukuStatusTest(unittest.TestCase):
         text = '\n'.join(sd.render_hanjuku_status(value))
         self.assertNotIn('敵将軍:', text)
         self.assertNotIn('切り札:', text)
-        # 観測が古い: 10秒の戦闘パネル境界を超えたら将軍・札・計算を出さない。
+        # HPパネルが召喚演出やコマンド箱で10秒以上見えなくても、所有中の
+        # 戦闘では静的な将軍・卵・札の参照表示を残す。戦闘終了時は battle
+        # 自体が外れるため、ここで参照だけを古いHP観測へ連動させない。
         self._policy(battle=dict(battle, hp_observed_at=now - 11))
-        self.assertIsNone(self.snapshot()['hanjuku']['duel'])
+        self.assertIsNotNone(self.snapshot()['hanjuku']['duel'])
+
+        # 召喚戦ではHPパネルが長時間隠れる。それでも戦闘を所有している限り、
+        # overlay がパースする卵出現表・召喚獣カードの機械行を出し続ける。
+        from docich import hanjuku_reference as reference
+        live_plan = dict(plan,
+                         enemy_egg_table=reference.egg_monster_table_for_general(
+                             'キッシュ', 3, 3, None, side='enemy', chapter=2),
+                         ally_egg_table=reference.egg_monster_table_for_general(
+                             'ココット', 3, 3, 5, side='ally', chapter=2))
+        live_battle = dict(battle, hp_observed_at=now - 30, egg_plan=live_plan,
+                           summon_active=True, enemy_monster='ダークエルフ',
+                           enemy_monster_hp=240, ally_monster='ワラワラ',
+                           ally_monster_hp=600)
+        self._policy(battle=live_battle)
+        live_text = '\n'.join(sd.render_hanjuku_status(self.snapshot()['hanjuku']))
+        self.assertEqual(live_text.count('HANJUKU_EGG_JSON:'), 2)
+        self.assertEqual(live_text.count('HANJUKU_MONSTER_JSON:'), 2)
 
     def test_right_status_reports_a_chart_owned_dropper_as_withheld_not_absent(self):
         import time
