@@ -271,8 +271,10 @@ timezone = "Asia/Tokyo"
 # 感想戦を共通LLMで書くためのagent chain。空なら定型文だけを読む（課金実行なし）。
 # 非空のchainが課金LLM実行の合意（呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。
 # 入力は公開リプレイから検証済みの事実だけで、盤面・駒種・捕獲は渡さない。
+# Direct HTTP（ADR 0008 段階 2）。DOCICH_CHAT_AMD_UPSTREAM と AMD_API_KEY（_FILE 可）が
+# プロセス環境に無いと毎回失敗し、決定論の感想戦へ落ちる（amd: と違い鍵ファイルは読まない）。
 [tsuitate_corner]
-review_agents = "amd:DeepSeek-V4-Flash"
+review_agents = "amd-api:DeepSeek-V4-Flash"
 
 # 分野横断の論文紹介コーナー (#1706)。manual_only = true の間は手動予約のみ。
 # discovery_queries で候補検索クエリを上書き可能。script_agents で原稿生成chainを指定。
