@@ -9709,6 +9709,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2053-speedrun-ch4-hub-mihirgian",
             "hanjuku-chart-v2054-ch4-hub-victoria",
             "hanjuku-chart-v2054-speedrun-ch4-hub-victoria",
+            "hanjuku-chart-v2057-critical-egg-opening",
+            "hanjuku-chart-v2057-speedrun-critical-egg-opening",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
