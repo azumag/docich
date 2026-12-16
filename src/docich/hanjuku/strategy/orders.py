@@ -121,6 +121,9 @@ def _order_hero_alternatives(order, mem, names, relaxed=True):
         return []
     fit = [name for name in candidates
            if reference.general_strength(name) is not None and not _boss_companion_unfit(mem, name)]
+    # Owner 2026-12-17: ボス弱い順は消耗順だけでなく将軍整理でもある。
+    # 時間に余裕のあるボスフェーズで弱い将軍をボスへ充てて消化し、後続で
+    # 強い将軍を引き当てやすくする。
     weak = _sortie_ordered(mem, fit, weakest_first=True)
     unavailable = _en_route(mem)[0] | set(_world(mem).get('general_location_unknown') or ())
     present = set(names or ()) - unavailable
