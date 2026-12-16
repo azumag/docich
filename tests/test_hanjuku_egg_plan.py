@@ -485,13 +485,14 @@ def test_thought_zero_chiffon_with_manekko_egg_can_be_dropped():
     assert record['observed_metric']['dropper'] == 'イッテツーン'
 
 
-def test_thought_zero_with_unknown_carried_kit_is_unknown_not_excluded():
+def test_thought_zero_with_unknown_carried_kit_is_fail_closed_not_excluded():
     state = {'chapter': 1, 'card_stock': {'イッテツーン': 1}}
     cur = {'enemy': 'シフォン', 'ally': 'ココット', 'side': 'attack', 'step': 'unknown'}
     plan = policy._egg_plan(state, cur)
     assert plan['threat'] is False
     assert plan['kit_known'] is False
-    assert plan['verdict'] == 'unknown'
+    assert plan['verdict'] == 'not_droppable'
+    assert plan['dropper'] is None
 
 
 @pytest.mark.parametrize('maximum', [90, 120, None])

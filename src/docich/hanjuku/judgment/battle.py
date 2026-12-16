@@ -2158,9 +2158,9 @@ def _egg_plan(mem, cur):
                        else 'used' if egg_state == 'used'
                        else 'dropped_unconfirmed' if egg_state == 'dropped_unconfirmed'
                        # 思考0は敵の自発使用がないだけで、卵落としの対象外ではない。
-                       # 携行が未確認のときだけ判定不能へ倒し、確認済みなら卵落札の
-                       # 有無だけで判定する。
-                       else 'unknown' if kit is None else 'not_droppable')
+                       # 携行が未確認でも実行面は fail-closed で not_droppable のままにし、
+                       # 思考トリガーだけを対象外の理由にしない。
+                       else 'not_droppable')
     # 出撃時の卵落計画 (#1553): 守備将軍の実測記録から出撃時に加えた卵落札。
     # 実測した敵が記録と一致する時だけ計画を残し、同じ算出 (max_hp_sum /
     # threshold) になったことを 'agreement' で残す。一致しない戦闘では計画を
