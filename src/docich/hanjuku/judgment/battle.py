@@ -2031,6 +2031,51 @@ def _egg_inventory(mem, cur, kit):
     return rows
 
 
+def _month_number(value):
+    """Calendar month number from the bot's year-month key, else None."""
+    if type(value) is int and 1 <= value <= 12:
+        return value
+    if isinstance(value, str):
+        tail = value.rsplit('-', 1)[-1]
+        if tail.isdigit():
+            month = int(tail)
+            if 1 <= month <= 12:
+                return month
+    return None
+
+
+def _battle_egg_table(mem, general, side):
+    """Static/dynamic egg appearance facts for one battle combatant.
+
+    The type and remaining count are measured through egg_memory when that
+    side has been observed. Enemy counts normally stay unknown; the reference
+    helper never invents them. A measured no-egg row overrides the static
+    initial equipment with '－' so the overlay does not offer a stale table.
+    """
+    canonical = 'しゅじんこう' if general == NAME else general
+    if not isinstance(canonical, str) or not canonical:
+        return None
+    observed_type = egg_memory.egg_type(mem, general)
+    uses = egg_memory.current_uses(mem, general)
+    if canonical != general:
+        if observed_type is None:
+            observed_type = egg_memory.egg_type(mem, canonical)
+        if uses is None:
+            uses = egg_memory.current_uses(mem, canonical)
+    rec = egg_memory.record(mem, general) or (
+        egg_memory.record(mem, canonical) if canonical != general else None)
+    if isinstance(rec, dict) and rec.get('present') is False:
+        observed_type = '－'
+    if side != 'ally':
+        # egg_uses/egg_memory are allied roster ledgers. Enemy use counts are
+        # not inferred from same-named allied records; a measured enemy-side
+        # count needs a separate battle observation before it can be shown.
+        uses = None
+    return reference.egg_monster_table_for_general(
+        canonical, mem.get('hanjuku_level'), _month_number(mem.get('month')),
+        uses, side=side, chapter=mem.get('chapter'), egg_type=observed_type)
+
+
 def _egg_plan(mem, cur):
     """将軍の最大HPと携行切り札の卵落を組み合わせた、この戦闘の卵ディニアル計画。
 
@@ -2096,7 +2141,9 @@ def _egg_plan(mem, cur):
             'enemy_profile': reference.general_profile(enemy if isinstance(enemy, str) else None),
             'ally_profile': reference.general_profile(
                 'しゅじんこう' if cur.get('ally') == NAME else
-                (cur.get('ally') if isinstance(cur.get('ally'), str) else None))}
+                (cur.get('ally') if isinstance(cur.get('ally'), str) else None)),
+            'enemy_egg_table': _battle_egg_table(mem, enemy, 'enemy'),
+            'ally_egg_table': _battle_egg_table(mem, cur.get('ally'), 'ally')}
     # The display validates profile identity against the live battle name.
     # Hero stats use the canonical table row, but its label and carried max
     # HP must match the value used by the battle plan.

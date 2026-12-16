@@ -247,6 +247,168 @@ EGG_MONSTER_STATS: dict[str, tuple[int, int, int, int, int]] = {
 }
 
 
+# 卵ごとの出現モンスター表。出典: https://gcgx.games/hanjuku/egg と
+# colorful_egg.html / evil_egg.html / wonder_egg.html / super_egg.html /
+# egg_sp.html / egg_other.html (2026-12-16 取得)。主表の列は残使用回数1..5。
+# ゲーム内の季節は info.html どおり 春=3-5月, 夏=6-8月, 秋=9-11月,
+# 冬=12/1/2月。補正後レベルは 0..15 に clamp する。gcgx には 16/17 の特別
+# 処理もあるが、配信投影が必要とするのは現行レベル表なのでここでは入力を
+# そのまま 0..15 へ収め、16/17 の特別分岐を推測では示さない。
+MAIN_EGG_APPEARANCE_TABLES: dict[str, dict[int, tuple[str, str, str, str, str]]] = {'イビル': {0: ('おやすみメリー', 'ファイナルゼリー', 'カメレオンマン', 'ウゴカザル', 'クレクレ'),
+         1: ('おやすみメリー', 'ファイナルゼリー', 'ダークエルフ', 'プチデビル', 'とうめいにんげん'),
+         2: ('おやすみメリー', 'やよい', 'ダークエルフ', 'キャンドロー', 'ラビットサタン'),
+         3: ('さんようちゅう', 'やよい', 'ウゴカザル', 'なめくじおとこ', 'スモーキーガスト'),
+         4: ('さんようちゅう', 'オイジュース', 'ウゴカザル', 'キノコやろう', 'フランソワーズ'),
+         5: ('さんようちゅう', 'オイジュース', 'プチデビル', 'ゲーラス', 'アモン'),
+         6: ('ムンクゴースト', 'カメレオンマン', 'プチデビル', 'クレクレ', 'アモン'),
+         7: ('ムンクゴースト', 'カメレオンマン', 'キャンドロー', 'とうめいにんげん', 'デビルウーマン'),
+         8: ('ムンクゴースト', 'ダークエルフ', 'なめくじおとこ', 'ラビットサタン', 'デビルウーマン'),
+         9: ('メイジュース', 'ダークエルフ', 'キノコやろう', 'スモーキーガスト', 'ルキュフェル'),
+         10: ('メイジュース', 'ウゴカザル', 'ゲーラス', 'フランソワーズ', 'ルキュフェル'),
+         11: ('メイジュース', 'ウゴカザル', 'クレクレ', 'アモン', 'バブリー'),
+         12: ('ファイナルゼリー', 'プチデビル', 'とうめいにんげん', 'デビルウーマン', 'バブリー'),
+         13: ('ファイナルゼリー', 'キャンドロー', 'ラビットサタン', 'ルキュフェル', 'バール'),
+         14: ('やよい', 'なめくじおとこ', 'スモーキーガスト', 'バブリー', 'バール'),
+         15: ('スプリミリョーネ', 'フォーリシア', 'ウイナッツォ', 'サマカンテ', 'バール')},
+ 'カラフル': {0: ('エッグスライム', 'モザイクマン', 'ウッドボール', 'おーでーん', 'グランドパパ'),
+          1: ('エッグスライム', 'モザイクマン', 'セクシーボンバー', 'バルーンフィンチ', 'ガートルード'),
+          2: ('エッグスライム', 'ケロベロス', 'セクシーボンバー', 'ボルシチ', 'デス'),
+          3: ('コロボックル', 'ケロベロス', 'おーでーん', 'くちびるナイト', 'さすらいマンボー'),
+          4: ('コロボックル', 'ランプキン', 'おーでーん', 'てつじん８ごう', 'しろまどうし'),
+          5: ('コロボックル', 'ランプキン', 'バルーンフィンチ', 'はんぎょじん', 'ワラワラ'),
+          6: ('バリゾーゴン', 'ウッドボール', 'バルーンフィンチ', 'グランドパパ', 'ワラワラ'),
+          7: ('バリゾーゴン', 'ウッドボール', 'ボルシチ', 'ガートルード', 'ピスクピグプレム'),
+          8: ('バリゾーゴン', 'セクシーボンバー', 'くちびるナイト', 'デス', 'ピスクピグプレム'),
+          9: ('ライトきょうだい', 'セクシーボンバー', 'てつじん８ごう', 'さすらいマンボー', 'ムーンマッスル'),
+          10: ('ライトきょうだい', 'おーでーん', 'はんぎょじん', 'しろまどうし', 'ムーンマッスル'),
+          11: ('ライトきょうだい', 'おーでーん', 'グランドパパ', 'ワラワラ', 'スカイプリンセス'),
+          12: ('モザイクマン', 'バルーンフィンチ', 'ガートルード', 'ピスクピグプレム', 'スカイプリンセス'),
+          13: ('モザイクマン', 'ボルシチ', 'デス', 'ムーンマッスル', 'ハデデス'),
+          14: ('ケロベロス', 'くちびるナイト', 'さすらいマンボー', 'スカイプリンセス', 'ハデデス'),
+          15: ('しんエッグマン', 'エッグベビー', 'おめでとり', 'あけまつ', 'キングエッグマン')},
+ 'スーパー': {0: ('コロコロムシ', 'フリージボーイ', 'エルフ', 'サンドワーム', 'ヒュドラ'),
+          1: ('コロコロムシ', 'フリージボーイ', 'サンドワーム', 'コーヒービート', 'ユニコーン'),
+          2: ('コロコロムシ', 'ニンニクマン', 'サンドワーム', 'なると', 'ガーコイル'),
+          3: ('あいのししゃ', 'ニンニクマン', 'コーヒービート', 'エクスカリバー', 'スロウケンタ'),
+          4: ('あいのししゃ', 'バッティングマン', 'コーヒービート', 'ヒュドラ', 'メデューサ'),
+          5: ('あいのししゃ', 'バッティングマン', 'なると', 'ユニコーン', 'たまごまじん'),
+          6: ('マミー', 'エルフ', 'なると', 'ガーコイル', 'アマゾン'),
+          7: ('マミー', 'エルフ', 'エクスカリバー', 'スロウケンタ', 'シカルドラゴン'),
+          8: ('マミー', 'サンドワーム', 'ヒュドラ', 'メデューサ', 'フロストベビー'),
+          9: ('メトロノーム', 'サンドワーム', 'ユニコーン', 'たまごまじん', 'フロストベビー'),
+          10: ('メトロノーム', 'コーヒービート', 'ガーコイル', 'アマゾン', 'アレス'),
+          11: ('メトロノーム', 'なると', 'スロウケンタ', 'シカルドラゴン', 'アレス'),
+          12: ('フリージボーイ', 'なると', 'メデューサ', 'フロストベビー', 'レッドドラゴン'),
+          13: ('なると', 'エクスカリバー', 'たまごまじん', 'アレス', 'レッドドラゴン'),
+          14: ('なると', 'ヒュドラ', 'アマゾン', 'レッドドラゴン', 'カバドラゴン'),
+          15: ('なると', 'にんげんライダー', 'フロストベビー', 'レッドドラゴン', 'カバドラゴン')},
+ 'ワンダー': {0: ('フラフラ', 'ドラゴンたろう', 'ハーフドラゴン', 'ドラゴンフライ', 'あ\u3000た\u3000し\u3000☆'),
+          1: ('フラフラ', 'ドラゴンたろう', 'コマイヌ', 'ローラーキラー', 'あ\u3000た\u3000し\u3000☆'),
+          2: ('フラフラ', 'ベビーモス', 'コマイヌ', 'タマゴキャリー', 'あ\u3000た\u3000し\u3000☆'),
+          3: ('ゾンビ', 'ベビーモス', 'ドラゴンフライ', 'ぼーぼーどり', 'あ\u3000た\u3000し\u3000☆'),
+          4: ('ゾンビ', 'モーグリ', 'ドラゴンフライ', 'マシンナイト', 'あ\u3000た\u3000し\u3000☆'),
+          5: ('ゾンビ', 'モーグリ', 'ローラーキラー', 'ダディ', 'あ\u3000た\u3000し\u3000☆'),
+          6: ('ニンフ', 'ハーフドラゴン', 'ローラーキラー', 'ドラゴンパピー', 'あ\u3000た\u3000し\u3000☆'),
+          7: ('ニンフ', 'ハーフドラゴン', 'タマゴキャリー', 'ヘビーモス', 'あ\u3000た\u3000し\u3000☆'),
+          8: ('ニンフ', 'コマイヌ', 'ぼーぼーどり', 'テュポーン', 'あ\u3000た\u3000し\u3000☆'),
+          9: ('エルフドラゴン', 'コマイヌ', 'マシンナイト', 'ハニワゴーレム', 'あ\u3000た\u3000し\u3000☆'),
+          10: ('エルフドラゴン', 'ドラゴンフライ', 'ダディ', 'ぞうさんだいおう', 'あ\u3000た\u3000し\u3000☆'),
+          11: ('エルフドラゴン', 'ドラゴンフライ', 'ドラゴンパピー', 'サイクロプス', 'あ\u3000た\u3000し\u3000☆'),
+          12: ('ドラゴンたろう', 'ローラーキラー', 'ヘビーモス', 'にんげんライダー', 'あ\u3000た\u3000し\u3000☆'),
+          13: ('ベビーモス', 'ローラーキラー', 'テュポーン', 'てんりゅう', 'あ\u3000た\u3000し\u3000☆'),
+          14: ('モーグリ', 'タマゴキャリー', 'ハニワゴーレム', 'ちきゅうちゃん', 'タマゴキャリー'),
+          15: ('マシンナイト', 'ダディ', 'てんりゅう', 'ちきゅうちゃん', 'タマゴキャリー')}}
+
+# いっぱつエッグ: egg_sp.html の「半熟レベル + 乱数(0..3)*25 + 10」表。
+# 乱数列ごとの候補であり、どの列が出るかは画面だけからは決まらない。
+IPPATSU_EGG_APPEARANCE_TABLE: dict[int, tuple[str, str, str, str]] = {0: ('おーでーん', 'ウゴカザル', 'ドラゴンフライ', 'コーヒービート'),
+ 1: ('バルーンフィンチ', 'プチデビル', 'ローラーキラー', 'なると'),
+ 2: ('ボルシチ', 'キャンドロー', 'タマゴキャリー', 'エクスカリバー'),
+ 3: ('くちびるナイト', 'なめくじおとこ', 'ぼーぼーどり', 'ヒュドラ'),
+ 4: ('てつじん８ごう', 'キノコやろう', 'マシンナイト', 'ユニコーン'),
+ 5: ('はんぎょじん', 'ゲーラス', 'ダディ', 'ガーコイル'),
+ 6: ('グランドパパ', 'クレクレ', 'ドラゴンパピー', 'スロウケンタ'),
+ 7: ('ガートルード', 'とうめいにんげん', 'ヘビーモス', 'メデューサ'),
+ 8: ('デス', 'ラビットサタン', 'テュポーン', 'たまごまじん'),
+ 9: ('さすらいマンボー', 'スモーキーガスト', 'ハニワゴーレム', 'アマゾン'),
+ 10: ('しろまどうし', 'フランソワーズ', 'あ\u3000た\u3000し\u3000♥', 'シカルドラゴン'),
+ 11: ('ワラワラ', 'アモン', 'ぞうさんだいおう', 'フロストベビー'),
+ 12: ('ピスクピグプレム', 'デビルウーマン', 'サイクロプス', 'アレス'),
+ 13: ('ムーンマッスル', 'ルキュフェル', 'にんげんライダー', 'レッドドラゴン'),
+ 14: ('スカイプリンセス', 'バブリー', 'てんりゅう', 'カバドラゴン'),
+ 15: ('ハデデス', 'バール', 'ちきゅうちゃん', 'ハデス')}
+
+# エラベルエッグ: egg_sp.html の No1..25 表。列はカラフル/イビル/ワンダー/
+# スーパーの基本卵に対応する。三択は乱数条件で絞られるため、予測不能な
+# ところを単一モンスターと表示しないための候補データである。
+ERABEL_EGG_COLUMNS: tuple[str, str, str, str] = ('カラフル', 'イビル', 'ワンダー', 'スーパー')
+ERABEL_EGG_APPEARANCE_TABLE: dict[int, tuple[str, str, str, str]] = {1: ('エッグスライム', 'おやすみメリー', 'フラフラ', 'コロコロムシ'),
+ 2: ('コロボックル', 'さんようちゅう', 'ゾンビ', 'あいのししゃ'),
+ 3: ('バリゾーゴン', 'ムンクゴースト', 'ニンフ', 'マミー'),
+ 4: ('ライトきょうだい', 'メイジュース', 'エルフドラゴン', 'メトロノーム'),
+ 5: ('モザイクマン', 'ファイナルゼリー', 'ドラゴンたろう', 'フリージボーイ'),
+ 6: ('ケロベロス', 'やよい', 'ベビーモス', 'ニンニクマン'),
+ 7: ('ランプキン', 'オイジュース', 'モーグリ', 'バッティングマン'),
+ 8: ('ウッドボール', 'カメレオンマン', 'ハーフドラゴン', 'エルフ'),
+ 9: ('セクシーボンバー', 'ダークエルフ', 'コマイヌ', 'サンドワーム'),
+ 10: ('おーでーん', 'ウゴカザル', 'ドラゴンフライ', 'コーヒービート'),
+ 11: ('バルーンフィンチ', 'プチデビル', 'ローラーキラー', 'なると'),
+ 12: ('ボルシチ', 'キャンドロー', 'タマゴキャリー', 'エクスカリバー'),
+ 13: ('くちびるナイト', 'なめくじおとこ', 'ぼーぼーどり', 'ヒュドラ'),
+ 14: ('てつじん８ごう', 'キノコやろう', 'マシンナイト', 'ユニコーン'),
+ 15: ('はんぎょじん', 'ゲーラス', 'ダディ', 'ガーコイル'),
+ 16: ('グランドパパ', 'クレクレ', 'ドラゴンパピー', 'スロウケンタ'),
+ 17: ('ガートルード', 'とうめいにんげん', 'ヘビーモス', 'メデューサ'),
+ 18: ('デス', 'ラビットサタン', 'テュポーン', 'たまごまじん'),
+ 19: ('さすらいマンボー', 'スモーキーガスト', 'ハニワゴーレム', 'アマゾン'),
+ 20: ('しろまどうし', 'フランソワーズ', 'あ\u3000た\u3000し\u3000☆', 'シカルドラゴン'),
+ 21: ('ワラワラ', 'アモン', 'ぞうさんだいおう', 'フロストベビー'),
+ 22: ('ピスクピグプレム', 'デビルウーマン', 'サイクロプス', 'アレス'),
+ 23: ('ムーンマッスル', 'ルキュフェル', 'にんげんライダー', 'レッドドラゴン'),
+ 24: ('スカイプリンセス', 'バブリー', 'てんりゅう', 'カバドラゴン'),
+ 25: ('ハデデス', 'バール', 'ちきゅうちゃん', 'ハデス')}
+
+# 卵の基本仕様。initial_uses は初期残回数、max_uses は天使の泉を含む上限。
+# まねっこ/スロットは相手や乱数依存なので deterministic な出現表を持たない。
+EGG_TYPE_RULES: dict[str, dict] = {
+    'カラフル': {'display': 'カラフルエッグ', 'kind': 'level_table', 'initial_uses': 4, 'max_uses': 5},
+    'イビル': {'display': 'イビルエッグ', 'kind': 'level_table', 'initial_uses': 4, 'max_uses': 5},
+    'ワンダー': {'display': 'ワンダーエッグ', 'kind': 'level_table', 'initial_uses': 4, 'max_uses': 5},
+    'スーパー': {'display': 'スーパーエッグ', 'kind': 'level_table', 'initial_uses': 4, 'max_uses': 5},
+    'エラベル': {'display': 'エラベルエッグ', 'kind': 'erabel_choice', 'initial_uses': 4, 'max_uses': 5},
+    'いっぱつ': {'display': 'いっぱつエッグ', 'kind': 'ippatsu_random', 'initial_uses': 1, 'max_uses': 1},
+    'キング': {'display': 'キングエッグ', 'kind': 'fixed', 'monster': 'キングエッグマン', 'initial_uses': 1, 'max_uses': 1},
+    'スロット': {'display': 'スロットエッグ', 'kind': 'slot_random', 'initial_uses': 4, 'max_uses': 5},
+    'サイバー': {'display': 'サイバーエッグ', 'kind': 'fixed_scaled_hp', 'monster': 'マシンナイト', 'initial_uses': 4, 'max_uses': 5},
+    'まねっこ': {'display': 'まねっこエッグ', 'kind': 'copy', 'initial_uses': 4, 'max_uses': 5},
+    'かどまつ': {'display': 'かどまつエッグ', 'kind': 'fixed_transform', 'monster': 'あけまつ', 'initial_uses': 4, 'max_uses': 5},
+    'くさってる': {'display': 'くさってるエッグ', 'kind': 'fixed', 'monster': 'ゾンビ', 'initial_uses': 4, 'max_uses': 5},
+    'おそなえ': {'display': 'おそなえエッグ', 'kind': 'fixed', 'monster': 'おめでとり', 'initial_uses': 4, 'max_uses': 5},
+    'ベビー': {'display': 'ベビーエッグ', 'kind': 'fixed', 'monster': 'エッグベビー', 'initial_uses': 4, 'max_uses': 5},
+    'かぼちゃ': {'display': 'カボチャエッグ', 'kind': 'fixed_scaled_hp', 'monster': 'ランプキン', 'initial_uses': 4, 'max_uses': 5},
+    '－': {'display': '－', 'kind': 'none', 'initial_uses': 0, 'max_uses': 0},
+}
+
+# egg_other.html「使用回数とHP」の実測表。マシンナイト/ランプキンは残使用
+# 回数ごとに最大HPが変わる。
+USE_SCALED_MONSTER_HP: dict[str, dict[int, int]] = {
+    'マシンナイト': {1: 620, 2: 744, 3: 868, 4: 992, 5: 1116},
+    'ランプキン': {1: 125, 2: 150, 3: 175, 4: 200, 5: 225},
+}
+
+_EGG_TYPE_ALIASES: dict[str, str] = {
+    'カボチャ': 'かぼちゃ', 'カボチャエッグ': 'かぼちゃ',
+    'くさってるエッグ': 'くさってる', '－': '－',
+}
+_EGG_TABLE_MONSTER_ALIASES: dict[str, str] = {
+    'あ　た　し　☆': 'あ た し ♥',
+    'あ　た　し　♥': 'あ た し ♥',
+    'タマゴキャリー': 'たまごキャリー',
+    'スプリミリョーネ': 'スプリミョーネ',
+    'フリージボーイ': 'フリージーボーイ',
+}
+
+
 def egg_monster_total(name):
     """Return the summed five stats for a known monster, else None."""
     stats = EGG_MONSTER_STATS.get(name) if isinstance(name, str) else None
@@ -1981,6 +2143,298 @@ def general_profile(name: str | None) -> dict | None:
             'aptitude': aptitude, 'debut': GENERAL_DEBUT.get(name),
             'personality': personality, 'hobby': hobby,
             'has_egg': (GENERAL_EGGS.get(name) or (None, None))[0]}
+
+
+def normalize_egg_type(value: str | None) -> str | None:
+    """Canonical short egg type used by the static tables, else None."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    text = _EGG_TYPE_ALIASES.get(text, text)
+    if text.endswith('エッグ'):
+        stem = text[:-3]
+        if stem in EGG_TYPE_RULES:
+            return stem
+    return text if text in EGG_TYPE_RULES else None
+
+
+def _valid_int(value, minimum, maximum):
+    return (type(value) is int and minimum <= value <= maximum)
+
+
+def hanjuku_season(month: int | None) -> str | None:
+    """Game season for a calendar month (gcgx info.html: 春3-5/夏6-8/秋9-11/冬12,1,2)."""
+    if not _valid_int(month, 1, 12):
+        return None
+    if 3 <= month <= 5:
+        return '春'
+    if 6 <= month <= 8:
+        return '夏'
+    if 9 <= month <= 11:
+        return '秋'
+    return '冬'
+
+
+def effective_hanjuku_level(base_level: int | None, egg_bonus: str | None,
+                            month: int | None) -> dict:
+    """Apply a general's egg level correction and clamp the result to 0..15.
+
+    Seasonal corrections such as ``'春+1'`` apply only in that game season.
+    A seasonal bonus with an unknown/invalid month is fail-closed: the applied
+    correction and effective level stay None rather than guessing whether the
+    season is active. ``base_level`` outside the game's 0..17 range is also
+    unknown; the correction itself may still be reported when deterministic.
+    """
+    valid_base = base_level if _valid_int(base_level, 0, 17) else None
+    valid_month = month if _valid_int(month, 1, 12) else None
+    season = hanjuku_season(valid_month)
+    raw = egg_bonus.strip() if isinstance(egg_bonus, str) else ''
+    seasonal = bool(len(raw) > 1 and raw[0] in '春夏秋冬')
+    digits = raw[1:] if seasonal else raw
+    try:
+        nominal = int(digits) if digits else 0
+    except ValueError:
+        nominal = None
+    active = None
+    correction = None
+    if nominal is not None:
+        if not seasonal:
+            active = None
+            correction = nominal
+        elif season is not None:
+            active = raw[0] == season
+            correction = nominal if active else 0
+    unclamped = (valid_base + correction
+                 if valid_base is not None and correction is not None else None)
+    effective = (min(15, max(0, unclamped)) if unclamped is not None else None)
+    unknown = None
+    if valid_base is None:
+        unknown = 'base_level_unknown'
+    elif correction is None:
+        unknown = 'correction_unknown'
+    return {'base_level': valid_base, 'egg_bonus': raw or None,
+            'month': valid_month, 'season': season,
+            'seasonal': seasonal, 'season_active': active,
+            'correction': correction, 'unclamped_level': unclamped,
+            'effective_level': effective,
+            'clamped': bool(unclamped is not None and effective != unclamped),
+            'unknown_reason': unknown}
+
+
+def eggman_variant(side: str | None, chapter: int | None) -> str | None:
+    """Zero-use Eggman variant (gcgx egg_other.html)."""
+    if side == 'enemy':
+        return 'ダークエッグマン'
+    if side != 'ally' or not _valid_int(chapter, 1, 12):
+        return None
+    if chapter <= 5:
+        return 'エッグマン'
+    if chapter <= 9:
+        return 'エッグマンナイト'
+    return 'しんエッグマン'
+
+
+def monster_reference(name: str | None) -> dict | None:
+    """Bounded static facts for one summon monster, including its skill rows.
+
+    ``vs_monster`` / ``vs_general`` are the wiki attack-data power columns,
+    ``hits`` is actions per use, and ``all`` / ``self_damage`` expose the
+    whole-target and self-destruct properties needed by the overlay. The enemy
+    zero-use ダークエッグマン shares エッグマン's stats and skills (gcgx
+    egg_other.html) without pretending it is a separate gcgx egg_all row.
+    """
+    if not isinstance(name, str) or not name:
+        return None
+    display = name
+    source = 'エッグマン' if name == 'ダークエッグマン' else name
+    source = _EGG_TABLE_MONSTER_ALIASES.get(source, source)
+    key = egg_monster_key(source) or (source if source in EGG_MONSTER_STATS else None)
+    if key is None and source in EGG_MONSTER_STATS:
+        key = source
+    stats = egg_monster_stats(key or source)
+    if stats is None and source in EGG_MONSTER_STATS:
+        stats = EGG_MONSTER_STATS[source]
+    attack_rows = MONSTER_ATTACK_DATA.get(key or source) or {}
+    skills = []
+    for slot in ('skill1', 'skill2'):
+        row = attack_rows.get(slot)
+        if not isinstance(row, tuple) or len(row) != 6:
+            continue
+        skill_name, vs_monster, vs_general, hits, is_all, self_damage = row
+        skills.append({'slot': int(slot[-1]), 'name': skill_name,
+                       'vs_monster': vs_monster, 'vs_general': vs_general,
+                       'hits': hits, 'all': bool(is_all),
+                       'self_damage': bool(self_damage)})
+    if stats is None and not skills:
+        return None
+    hp = attack = defense = accuracy = speed = None
+    if stats is not None:
+        hp, attack, defense, accuracy, speed = stats
+    return {'name': display, 'reference_name': key or source,
+            'hp': hp, 'attack': attack, 'defense': defense,
+            'accuracy': accuracy, 'speed': speed, 'skills': skills}
+
+
+def _copy_monster_reference(name, *, hp_override=None):
+    ref = monster_reference(name)
+    if ref is not None and type(hp_override) is int:
+        ref = dict(ref)
+        ref['hp'] = hp_override
+        ref['hp_scaled'] = True
+    return ref
+
+
+def _appearance_row(remaining_uses, *, monster=None, candidates=(), possible=True,
+                    current=False, note=None, scale_hp=False):
+    stats = _copy_monster_reference(
+        monster,
+        hp_override=(USE_SCALED_MONSTER_HP.get(monster) or {}).get(remaining_uses)
+        if scale_hp and isinstance(monster, str) else None)
+    candidate_rows = []
+    # Candidate rows are alternatives inside one random draw.  Keeping only
+    # their names avoids copying the same two-skill reference block dozens of
+    # times into battle memory; deterministic ``stats`` above still carries
+    # the expected monster's detail.
+    for candidate in candidates:
+        candidate_rows.append({'monster': candidate})
+    return {'remaining_uses': remaining_uses, 'monster': monster,
+            'stats': stats, 'candidates': candidate_rows,
+            'possible': bool(possible), 'current': bool(current),
+            'note': note}
+
+
+def _zero_use_row(side, chapter, *, current=False):
+    monster = eggman_variant(side, chapter)
+    return _appearance_row(0, monster=monster, possible=monster is not None,
+                           current=current,
+                           note=None if monster else 'zero_use_variant_unknown')
+
+
+def _erabel_candidate_names(level, remaining_uses):
+    """The Erabel row pool before its random no-duplicate three-choice draw.
+
+    gcgx egg_sp.html: ``乱数B/4 + 1 + 半熟レベル/2 + 使用回数*3`` selects the
+    No row and ``乱数A/4*25`` selects one of the four base-egg columns. The
+    exact draw is random, so the honest projection is the candidate pool, not
+    a single predicted monster.
+    """
+    if not _valid_int(level, 0, 15) or not _valid_int(remaining_uses, 1, 5):
+        return []
+    base = remaining_uses * 3 + level // 2 + 1
+    names = []
+    for offset in range(4):
+        no = base + offset
+        row = ERABEL_EGG_APPEARANCE_TABLE.get(no)
+        if row:
+            names.extend(row)
+    return list(dict.fromkeys(names))
+
+
+def _egg_appearance_row(egg_kind, canonical_type, level, use, *, side, chapter,
+                        current=False):
+    if use == 0:
+        return _zero_use_row(side, chapter, current=current)
+    if not _valid_int(use, 1, 5):
+        return _appearance_row(use, possible=False, current=current,
+                               note='remaining_uses_unknown')
+    if egg_kind == 'level_table':
+        rows = MAIN_EGG_APPEARANCE_TABLES.get(canonical_type) or {}
+        monster = (rows.get(level) or (None,) * 5)[use - 1] if level is not None else None
+        return _appearance_row(use, monster=monster, possible=monster is not None,
+                               current=current,
+                               note=None if monster else 'effective_level_unknown')
+    if egg_kind == 'ippatsu_random':
+        candidates = IPPATSU_EGG_APPEARANCE_TABLE.get(level, ()) if use == 1 else ()
+        return _appearance_row(use, candidates=candidates,
+                               possible=bool(candidates), current=current,
+                               note='random_candidate' if candidates else None)
+    if egg_kind == 'erabel_choice':
+        candidates = _erabel_candidate_names(level, use)
+        return _appearance_row(use, candidates=candidates,
+                               possible=bool(candidates), current=current,
+                               note='random_choice_candidates' if candidates else None)
+    if egg_kind in ('fixed', 'fixed_transform', 'fixed_scaled_hp'):
+        rule = EGG_TYPE_RULES.get(canonical_type) or {}
+        monster = rule.get('monster') if use <= int(rule.get('max_uses') or 0) else None
+        return _appearance_row(use, monster=monster, possible=monster is not None,
+                               current=current, scale_hp=egg_kind == 'fixed_scaled_hp',
+                               note='scaled_hp' if egg_kind == 'fixed_scaled_hp' and monster else None)
+    if egg_kind == 'copy':
+        return _appearance_row(use, possible=True, current=current,
+                               note='copies_opponent_or_lampkin_when_unknown')
+    if egg_kind == 'slot_random':
+        return _appearance_row(use, possible=True, current=current,
+                               note='slot_random_unknown')
+    return _appearance_row(use, possible=False, current=current, note='egg_kind_unknown')
+
+
+def egg_monster_table_for_general(general_name: str, base_level: int | None,
+                                  month: int | None, remaining_uses: int | None,
+                                  *, side: str, chapter: int | None,
+                                  egg_type: str | None = None) -> dict:
+    """Egg appearance projection for one general at the current corrected level.
+
+    The return value always distinguishes measured/current facts from random or
+    unknown outcomes. ``expected_monster`` is filled only for deterministic
+    eggs; random/copy/slot eggs expose candidates or notes instead. Level or
+    use-count uncertainty never falls back to a guessed monster.
+    """
+    canonical_general = ('しゅじんこう' if general_name == 'どうし' else general_name)
+    profile = general_profile(canonical_general if isinstance(canonical_general, str) else None)
+    raw_type = egg_type if isinstance(egg_type, str) and egg_type else (
+        profile.get('egg_type') if isinstance(profile, dict) else None)
+    canonical_type = normalize_egg_type(raw_type)
+    rule = EGG_TYPE_RULES.get(canonical_type or '') or {}
+    egg_bonus = profile.get('egg_bonus') if isinstance(profile, dict) else None
+    level_info = effective_hanjuku_level(base_level, egg_bonus, month)
+    uses = remaining_uses if _valid_int(remaining_uses, 0, 5) else None
+    valid_side = side if side in ('ally', 'enemy') else None
+    valid_chapter = chapter if _valid_int(chapter, 1, 12) else None
+    level = level_info.get('effective_level')
+    kind = rule.get('kind')
+    rows = []
+    if profile is not None and canonical_type and kind != 'none' and valid_side:
+        rows = [_egg_appearance_row(kind, canonical_type, level, use,
+                                    side=valid_side, chapter=valid_chapter,
+                                    current=(uses == use))
+                for use in range(5, -1, -1)]
+    current_row = next((row for row in rows if row['current']), None)
+    candidates = [row['monster'] for row in (current_row or {}).get('candidates', [])
+                  if isinstance(row, dict) and isinstance(row.get('monster'), str)]
+    result = {'general': general_name if isinstance(general_name, str) else None,
+              'profile_general': canonical_general if isinstance(canonical_general, str) else None,
+              'side': valid_side, 'chapter': valid_chapter,
+              'egg_type': rule.get('display') or raw_type,
+              'egg_type_key': canonical_type,
+              'egg_kind': kind,
+              'egg_bonus': egg_bonus,
+              'base_level': level_info.get('base_level'),
+              'month': level_info.get('month'),
+              'season': level_info.get('season'),
+              'correction': level_info.get('correction'),
+              'season_active': level_info.get('season_active'),
+              'effective_level': level,
+              'remaining_uses': uses,
+              'initial_uses': rule.get('initial_uses'),
+              'max_uses': rule.get('max_uses'),
+              'expected_monster': (current_row or {}).get('monster'),
+              'expected_stats': (current_row or {}).get('stats'),
+              'expected_candidates': candidates,
+              'table': rows,
+              'level_detail': level_info}
+    if profile is None:
+        result['unknown_reason'] = 'general_unknown'
+    elif not canonical_type or kind in (None, 'none'):
+        result['unknown_reason'] = 'egg_none_or_unknown'
+    elif valid_side is None:
+        result['unknown_reason'] = 'side_unknown'
+    elif uses is None:
+        result['unknown_reason'] = 'remaining_uses_unknown'
+    elif level is None and uses != 0:
+        result['unknown_reason'] = level_info.get('unknown_reason') or 'effective_level_unknown'
+    return result
 
 
 # 強制解雇で選ぶ「弱い将軍」の順序 (Issue #2367、owner 2026-10-20 20:45 採用)。

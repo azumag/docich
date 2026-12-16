@@ -85,6 +85,7 @@ def fit_dashboard_lines(lines, width=W):
         '  余白交戦兵数:', '  余白戦闘計画:', '  余白切り札:', '  余白戦闘判断:', '  余白卵対策:',
         '  余白進行:', '  余白判断:', '  余白進軍数:', '  余白帰還:', '  余白城座標:',
         '  出撃意図:', '  敵将軍:', '  味方将軍:', '  卵落:', '  切り札:', '  切り札在庫:',
+        '  HANJUKU_EGG_JSON:', '  HANJUKU_MONSTER_JSON:',
     )
     return [line if line.startswith(prefixes) else truncate_ansi_display(line, width) for line in lines]
 
@@ -590,6 +591,54 @@ def render_hanjuku_status(value):
         shown = len(duel.get('cards') or [])
         if type(total_cards) is int and total_cards > shown:
             out.append(f"  切り札在庫: ほか {total_cards - shown}枚（実測分・表示上限）")
+
+        def compact_stats(stats):
+            if not isinstance(stats, dict):
+                return None
+            skills = []
+            for skill in stats.get('skills') or []:
+                if not isinstance(skill, dict):
+                    continue
+                skills.append({key: skill.get(key) for key in
+                               ('slot', 'name', 'vs_monster', 'vs_general', 'hits', 'all', 'self_damage')})
+            return {key: stats.get(key) for key in
+                    ('name', 'hp', 'attack', 'defense', 'accuracy', 'speed', 'hp_scaled')} | {'skills': skills}
+
+        def compact_egg(egg):
+            if not isinstance(egg, dict):
+                return None
+            rows = []
+            for row in egg.get('table') or []:
+                if not isinstance(row, dict):
+                    continue
+                candidates = []
+                for candidate in row.get('candidates') or []:
+                    if isinstance(candidate, dict) and isinstance(candidate.get('monster'), str):
+                        candidates.append(candidate['monster'])
+                rows.append({'remaining_uses': row.get('remaining_uses'),
+                             'monster': row.get('monster'), 'candidates': candidates,
+                             'possible': row.get('possible'), 'current': row.get('current'),
+                             'note': row.get('note')})
+            return {key: egg.get(key) for key in
+                    ('side', 'egg_type', 'egg_type_key', 'egg_kind', 'egg_bonus',
+                     'base_level', 'month', 'season', 'correction', 'season_active',
+                     'effective_level', 'remaining_uses', 'initial_uses', 'max_uses',
+                     'expected_monster', 'expected_candidates', 'unknown_reason')} | {
+                         'expected_stats': compact_stats(egg.get('expected_stats')),
+                         'table': rows}
+
+        for side in ('enemy', 'ally'):
+            egg = compact_egg(duel.get(f'{side}_egg'))
+            if egg is not None:
+                out.append('  HANJUKU_EGG_JSON: '
+                           + json.dumps(egg, ensure_ascii=False, separators=(',', ':')))
+        for side in ('enemy', 'ally'):
+            monster = duel.get(f'{side}_monster')
+            if isinstance(monster, dict) and isinstance(monster.get('name'), str):
+                payload = {'side': side, 'name': monster.get('name'), 'hp': monster.get('hp'),
+                           'stats': compact_stats(monster.get('stats'))}
+                out.append('  HANJUKU_MONSTER_JSON: '
+                           + json.dumps(payload, ensure_ascii=False, separators=(',', ':')))
         return out
 
     # The general count comes from the game's own house roster. A partial page
