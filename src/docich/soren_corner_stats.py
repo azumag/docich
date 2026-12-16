@@ -22,6 +22,7 @@ import stat
 from pathlib import Path
 from typing import Mapping
 
+from . import hanjuku_reference as _hanjuku_reference
 from .hanjuku_family import is_hanjuku, module as hanjuku_family_module
 from .hanjuku.state.regions import peek_owned_value
 
@@ -699,7 +700,147 @@ def _hanjuku_profile(value):
     }
 
 
-def _hanjuku_duel(battle):
+def _hanjuku_skill(value):
+    """One bounded monster-skill row for the battle overlay."""
+    if not isinstance(value, Mapping):
+        return None
+    name = _hanjuku_text(value.get('name'), 32)
+    if not name:
+        return None
+    return {'slot': _hanjuku_bounded_int(value.get('slot'), 1, 2),
+            'name': name,
+            'vs_monster': _hanjuku_bounded_int(value.get('vs_monster'), 0, 999),
+            'vs_general': _hanjuku_bounded_int(value.get('vs_general'), 0, 999),
+            'hits': _hanjuku_bounded_int(value.get('hits'), 0, 99),
+            'all': value.get('all') is True,
+            'self_damage': value.get('self_damage') is True}
+
+
+def _hanjuku_monster_stats(value):
+    """Bounded static monster facts plus at most two measured skill rows."""
+    if not isinstance(value, Mapping):
+        return None
+    name = _hanjuku_name(value.get('name'), each=32)
+    if name is None:
+        return None
+    skills = []
+    for row in value.get('skills') or []:
+        skill = _hanjuku_skill(row)
+        if skill is not None:
+            skills.append(skill)
+        if len(skills) >= 2:
+            break
+    return {'name': name,
+            'reference_name': _hanjuku_name(value.get('reference_name'), each=32),
+            'hp': _hanjuku_bounded_int(value.get('hp'), 0, 9999),
+            'attack': _hanjuku_bounded_int(value.get('attack'), 0, 99),
+            'defense': _hanjuku_bounded_int(value.get('defense'), 0, 99),
+            'accuracy': _hanjuku_bounded_int(value.get('accuracy'), 0, 99),
+            'speed': _hanjuku_bounded_int(value.get('speed'), 0, 99),
+            'hp_scaled': value.get('hp_scaled') is True,
+            'skills': skills}
+
+
+def _hanjuku_egg_appearance_row(value):
+    if not isinstance(value, Mapping):
+        return None
+    uses = _hanjuku_bounded_int(value.get('remaining_uses'), 0, 5)
+    if uses is None:
+        return None
+    candidates = []
+    for row in value.get('candidates') or []:
+        if not isinstance(row, Mapping):
+            continue
+        monster = _hanjuku_name(row.get('monster'), each=32)
+        if monster is None:
+            continue
+        candidates.append({'monster': monster,
+                           'stats': _hanjuku_monster_stats(row.get('stats'))})
+        if len(candidates) >= 16:
+            break
+    return {'remaining_uses': uses,
+            'monster': _hanjuku_name(value.get('monster'), each=32),
+            'stats': _hanjuku_monster_stats(value.get('stats')),
+            'candidates': candidates,
+            'possible': value.get('possible') is True,
+            'current': value.get('current') is True,
+            'note': _hanjuku_text(value.get('note'), 64)}
+
+
+def _hanjuku_egg_table(value):
+    """The sanitized egg appearance table passed through from ``egg_plan``."""
+    if not isinstance(value, Mapping):
+        return None
+    side = value.get('side')
+    if side not in {'ally', 'enemy'}:
+        return None
+    rows = []
+    for row in value.get('table') or []:
+        item = _hanjuku_egg_appearance_row(row)
+        if item is not None:
+            rows.append(item)
+        if len(rows) >= 6:
+            break
+    candidates = []
+    for monster in value.get('expected_candidates') or []:
+        name = _hanjuku_name(monster, each=32)
+        if name and name not in candidates:
+            candidates.append(name)
+        if len(candidates) >= 16:
+            break
+    season = value.get('season')
+    if season not in {'春', '夏', '秋', '冬'}:
+        season = None
+    active = value.get('season_active')
+    return {'general': _hanjuku_name(value.get('general'), each=24),
+            'profile_general': _hanjuku_name(value.get('profile_general'), each=24),
+            'side': side,
+            'chapter': _hanjuku_bounded_int(value.get('chapter'), 1, 12),
+            'egg_type': _hanjuku_text(value.get('egg_type'), 32),
+            'egg_type_key': _hanjuku_text(value.get('egg_type_key'), 24),
+            'egg_kind': _hanjuku_text(value.get('egg_kind'), 32),
+            'egg_bonus': _hanjuku_text(value.get('egg_bonus'), 8),
+            'base_level': _hanjuku_bounded_int(value.get('base_level'), 0, 17),
+            'month': _hanjuku_bounded_int(value.get('month'), 1, 12),
+            'season': season,
+            'correction': _hanjuku_bounded_int(value.get('correction'), -9, 9),
+            'season_active': active if isinstance(active, bool) else None,
+            'effective_level': _hanjuku_bounded_int(value.get('effective_level'), 0, 15),
+            'remaining_uses': _hanjuku_bounded_int(value.get('remaining_uses'), 0, 5),
+            'initial_uses': _hanjuku_bounded_int(value.get('initial_uses'), 0, 5),
+            'max_uses': _hanjuku_bounded_int(value.get('max_uses'), 0, 5),
+            'expected_monster': _hanjuku_name(value.get('expected_monster'), each=32),
+            'expected_stats': _hanjuku_monster_stats(value.get('expected_stats')),
+            'expected_candidates': candidates,
+            'table': rows,
+            'unknown_reason': _hanjuku_text(value.get('unknown_reason'), 64)}
+
+
+def _hanjuku_reference_for(identity):
+    """The active game's reference module; never cross-read the pinned fork."""
+    if not isinstance(identity, Mapping):
+        return _hanjuku_reference
+    try:
+        return hanjuku_family_module(identity.get('game'), 'hanjuku_reference')
+    except (KeyError, ModuleNotFoundError):
+        return None
+
+
+def _hanjuku_active_monster(battle, side, reference_module=None):
+    """Observed active summon for one side, enriched only from static data."""
+    if side not in {'ally', 'enemy'} or battle.get('summon_active') is not True:
+        return None
+    name = _hanjuku_name(battle.get(f'{side}_monster'), each=32)
+    if name is None or reference_module is None:
+        return None
+    observed_hp = _hanjuku_bounded_int(battle.get(f'{side}_monster_hp'), 0, 9999)
+    reference = reference_module.monster_reference(name)
+    return {'name': name, 'hp': observed_hp,
+            'stats': _hanjuku_monster_stats(reference)}
+
+
+
+def _hanjuku_duel(battle, identity=None):
     """This battle's right-status projection: generals, cards, 卵落 (#2364).
 
     The plan is accepted only while it belongs to the currently displayed
@@ -761,9 +902,15 @@ def _hanjuku_duel(battle):
         enemy_profile = None
     if not ally_profile or ally_profile.get('name') != ally:
         ally_profile = None
+    reference_module = _hanjuku_reference_for(identity)
     return {
         'enemy': enemy, 'ally': ally,
         'enemy_profile': enemy_profile, 'ally_profile': ally_profile,
+        'enemy_egg': _hanjuku_egg_table(plan.get('enemy_egg_table')),
+        'ally_egg': _hanjuku_egg_table(plan.get('ally_egg_table')),
+        'summon_active': battle.get('summon_active') is True,
+        'enemy_monster': _hanjuku_active_monster(battle, 'enemy', reference_module),
+        'ally_monster': _hanjuku_active_monster(battle, 'ally', reference_module),
         'enemy_max_hp': _hanjuku_bounded_int(plan.get('enemy_max_hp'), 1, 9999),
         'ally_max_hp': _hanjuku_bounded_int(plan.get('ally_max_hp'), 1, 9999),
         'max_hp_sum': _hanjuku_bounded_int(plan.get('max_hp_sum'), 2, 19998),
@@ -1479,7 +1626,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
         battle_stamp = battle.get("hp_observed_at") if battle else None
         battle_recent = (type(battle_stamp) in (int, float) and math.isfinite(battle_stamp)
                          and 0 <= now - battle_stamp <= 10)
-        duel = _hanjuku_duel(battle) if battle_recent else None
+        duel = _hanjuku_duel(battle, identity) if battle_recent else None
         tick = policy.get("tick")
         orders = policy.get("orders") if isinstance(policy.get("orders"), dict) else None
         egg_uses = policy.get("egg_uses") if isinstance(policy.get("egg_uses"), dict) else {}
@@ -1539,7 +1686,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
                   "eggs": [row for row in
                            ({"general": _hanjuku_name(name), "uses": uses}
                             for name, uses in sorted(egg_uses.items(), key=lambda kv: str(kv[0]))
-                            if _hanjuku_name(name) and type(uses) is int and 0 <= uses <= 4)
+                            if _hanjuku_name(name) and type(uses) is int and 0 <= uses <= 5)
                            if row["general"]][:3],
                   "enemy": _hanjuku_name(battle.get("enemy")) if battle else None,
                   "ally": _hanjuku_name(battle.get("ally")) if battle else None,
