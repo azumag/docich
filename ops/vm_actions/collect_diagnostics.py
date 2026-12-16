@@ -9707,6 +9707,10 @@ def _project_corner_state(data):
             "hanjuku-chart-v2050-speedrun-mickmee-carry-fill",
             "hanjuku-chart-v2051-strong-card-after-pick",
             "hanjuku-chart-v2051-speedrun-strong-card-after-pick",
+            "hanjuku-chart-v2052-carry-scan-fastpath",
+            "hanjuku-chart-v2052-speedrun-carry-scan-fastpath",
+            "hanjuku-chart-v2053-strong-cards-fill",
+            "hanjuku-chart-v2053-speedrun-strong-cards-fill",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
