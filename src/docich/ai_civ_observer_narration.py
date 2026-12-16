@@ -364,6 +364,38 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
                 or inventory_capacity_input["totalLoad"] > inventory_capacity_input["totalCapacity"]):
             raise ValueError("invalid_input")
 
+    inventory_composition_input = None
+    inventory_composition = metrics.get("inventoryComposition")
+    if inventory_composition is not None:
+        required = {
+            "inventoryCompositionPresent", "observedAgents", "emptyAgents",
+            "foodOnlyAgents", "materialOnlyAgents", "mixedAgents",
+        }
+        if (not isinstance(inventory_composition, Mapping) or set(inventory_composition) != required
+                or type(inventory_composition.get("inventoryCompositionPresent")) is not bool):
+            raise ValueError("invalid_input")
+        inventory_composition_input = {
+            "inventoryCompositionPresent": inventory_composition["inventoryCompositionPresent"],
+        }
+        for key in ("observedAgents", "emptyAgents", "foodOnlyAgents", "materialOnlyAgents", "mixedAgents"):
+            value = inventory_composition.get(key)
+            if (type(value) is not int or isinstance(value, bool)
+                    or not 0 <= value <= OBSERVER_MAX_TRACKED_AGENT_IDS):
+                raise ValueError("invalid_input")
+            inventory_composition_input[key] = value
+        observed_composition = inventory_composition_input["observedAgents"]
+        composition_sum = sum(
+            inventory_composition_input[key]
+            for key in ("emptyAgents", "foodOnlyAgents", "materialOnlyAgents", "mixedAgents")
+        )
+        if composition_sum != observed_composition:
+            raise ValueError("invalid_input")
+        if observed_composition == 0:
+            if inventory_composition_input["inventoryCompositionPresent"] or composition_sum:
+                raise ValueError("invalid_input")
+        elif not inventory_composition_input["inventoryCompositionPresent"]:
+            raise ValueError("invalid_input")
+
     energy_vitals_input = None
     energy_vitals = metrics.get("energyVitals")
     if energy_vitals is not None:
@@ -575,6 +607,8 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
         result["resources"] = resource_input
     if inventory_capacity_input is not None:
         result["inventoryCapacity"] = inventory_capacity_input
+    if inventory_composition_input is not None:
+        result["inventoryComposition"] = inventory_composition_input
     if energy_vitals_input is not None:
         result["energyVitals"] = energy_vitals_input
     if migration_input is not None:
@@ -603,6 +637,8 @@ def _prompt(facts: Mapping[str, object]) -> str:
         "energyZeroAgents is an exact count of agents observed at energy 0, not a confirmed starvation diagnosis, "
         "and absent agent/faction fields mean unknown rather than zero. inventoryCapacity contains only aggregate "
         "capacity/load/full-inventory counts; a full inventory is an exact current state, not proof of its cause. "
+        "inventoryComposition contains only aggregate fixed-category counts; empty, food-only, material-only, "
+        "and mixed describe the current inventory shape, not intent, role, or what any individual carries. "
         "energyVitals contains only aggregate energy totals and fixed numeric bands; low or zero energy is "
         "an exact state, not a diagnosis of starvation, fatigue, inability to act, or its cause. "
         "migration is only the current count of agents "

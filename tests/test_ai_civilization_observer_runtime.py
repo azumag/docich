@@ -2650,6 +2650,177 @@ def test_inventory_capacity_history_schema_is_fixed_and_bounded():
         mod.validate_metrics_history(fabricated_empty)
 
 
+def test_inventory_composition_metrics_are_aggregate_and_ignore_dead_agents():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    baseline = mod.normalize_observation(data)["metrics"]["inventoryComposition"]
+    assert baseline == {
+        "inventoryCompositionPresent": False,
+        "observedAgents": 0,
+        "emptyAgents": 0,
+        "foodOnlyAgents": 0,
+        "materialOnlyAgents": 0,
+        "mixedAgents": 0,
+    }
+
+    enriched = _resource_ready_observation(copy.deepcopy(data))
+    metrics = mod.normalize_observation(enriched)["metrics"]["inventoryComposition"]
+    assert metrics == {
+        "inventoryCompositionPresent": True,
+        "observedAgents": 3,
+        "emptyAgents": 0,
+        "foodOnlyAgents": 0,
+        "materialOnlyAgents": 1,
+        "mixedAgents": 2,
+    }
+    assert "agent-1" not in repr(metrics)
+    assert "wood" not in repr(metrics)
+
+
+def test_inventory_composition_metrics_fail_closed_on_malformed_or_partial_fields():
+    mod = runtime()
+    valid = {
+        "inventoryCompositionPresent": True,
+        "observedAgents": 3,
+        "emptyAgents": 0,
+        "foodOnlyAgents": 0,
+        "materialOnlyAgents": 1,
+        "mixedAgents": 2,
+    }
+    missing_key = dict(valid)
+    missing_key.pop("mixedAgents")
+    with pytest.raises(ValueError, match="inventory composition metrics fields"):
+        mod.validate_inventory_composition_metrics(missing_key)
+    for key, value in (
+        ("emptyAgents", 1),
+        ("materialOnlyAgents", 4),
+        ("mixedAgents", -1),
+    ):
+        inconsistent = dict(valid, **{key: value})
+        with pytest.raises(ValueError, match="inventory composition"):
+            mod.validate_inventory_composition_metrics(inconsistent)
+
+    partial = {
+        "agents": [
+            {"id": "live-1", "hp": 10, "inventory": {"wood": 0, "stone": 0, "food": 1}},
+            {"id": "live-2", "hp": 10},
+        ]
+    }
+    with pytest.raises(ValueError, match="inventory fields are incomplete"):
+        mod.inventory_composition_metrics(partial)
+    invalid = {
+        "agents": [{"id": "live-1", "hp": 10, "inventory": {"wood": 0, "stone": 0}}]
+    }
+    with pytest.raises(ValueError, match="inventory"):
+        mod.inventory_composition_metrics(invalid)
+
+
+def test_previous_inventory_composition_metrics_must_match_the_living_set():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    current = mod.normalize_observation(data)
+    observed = len(current["livingAgentIds"]) + 1
+    inventory_composition = copy.deepcopy(current["metrics"]["inventoryComposition"])
+    inventory_composition.update({
+        "inventoryCompositionPresent": True,
+        "observedAgents": observed,
+        "emptyAgents": 0,
+        "foodOnlyAgents": observed,
+        "materialOnlyAgents": 0,
+        "mixedAgents": 0,
+    })
+    previous = {
+        "tick": current["tick"],
+        "regionId": current["regionId"],
+        "livingAgentIds": list(current["livingAgentIds"]),
+        "metrics": {
+            "populationLiving": len(current["livingAgentIds"]),
+            "regionPopulation": {current["regionId"]: len(current["livingAgentIds"])},
+            "inventoryComposition": inventory_composition,
+        },
+    }
+    with pytest.raises(ValueError, match="inventory composition census must match"):
+        mod.diff_observation(data, previous)
+
+
+def test_inventory_composition_history_is_stored_and_same_tick_backfilled_once():
+    mod = runtime()
+    data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=diff,
+    )
+    point = record["metricsHistory"][-1]
+    expected = {
+        "inventoryCompositionObservedAgents": 3,
+        "inventoryEmptyAgents": 0,
+        "inventoryFoodOnlyAgents": 0,
+        "inventoryMaterialOnlyAgents": 1,
+        "inventoryMixedAgents": 2,
+    }
+    assert {key: point[key] for key in expected} == expected
+
+    legacy = copy.deepcopy(record)
+    for key in expected:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.invalid",
+        diff=same_tick,
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert {key: point[key] for key in expected} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["inventoryFoodOnlyAgents"] = 1
+    drifted["metricsHistory"][-1]["inventoryMixedAgents"] = 1
+    with pytest.raises(ValueError, match="inventory composition history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_inventory_composition_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = [
+        {"tick": 1, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 0},
+        {
+            "tick": 2,
+            "observedAt": "2026-12-15T00:05:00+09:00",
+            "populationLiving": 3,
+            "inventoryCompositionObservedAgents": 3,
+            "inventoryEmptyAgents": 0,
+            "inventoryFoodOnlyAgents": 0,
+            "inventoryMaterialOnlyAgents": 1,
+            "inventoryMixedAgents": 2,
+        },
+    ]
+    assert mod.validate_metrics_history(valid)[-1]["inventoryMixedAgents"] == 2
+
+    incomplete = copy.deepcopy(valid)
+    del incomplete[-1]["inventoryMixedAgents"]
+    with pytest.raises(ValueError, match="inventory composition census is incomplete"):
+        mod.validate_metrics_history(incomplete)
+
+    wrong_denominator = copy.deepcopy(valid)
+    wrong_denominator[-1]["inventoryCompositionObservedAgents"] = 2
+    with pytest.raises(ValueError, match="inventory composition census exceeds"):
+        mod.validate_metrics_history(wrong_denominator)
+
+    inconsistent = copy.deepcopy(valid)
+    inconsistent[-1]["inventoryEmptyAgents"] = 1
+    with pytest.raises(ValueError, match="inventory composition census exceeds"):
+        mod.validate_metrics_history(inconsistent)
+
+    unknown = copy.deepcopy(valid)
+    unknown[-1]["inventorySecrets"] = 1
+    with pytest.raises(ValueError, match="unknown fields"):
+        mod.validate_metrics_history(unknown)
+
+
 def _energy_ready_observation(data):
     data = _resource_ready_observation(data)
     energies = {"agent-1": 0, "agent-3": 30, "agent-4": 80}

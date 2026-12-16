@@ -589,6 +589,14 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
                 "minCapacity": 24,
                 "maxCapacity": 32,
             },
+            "inventoryComposition": {
+                "inventoryCompositionPresent": True,
+                "observedAgents": 11,
+                "emptyAgents": 1,
+                "foodOnlyAgents": 6,
+                "materialOnlyAgents": 2,
+                "mixedAgents": 2,
+            },
             "energyVitals": {
                 "energyVitalsPresent": True,
                 "observedAgents": 11,
@@ -711,6 +719,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8",
         "個体状態: 携帯食0が2体 / エネルギー: 平均40.0・範囲20〜80・0が1体・1〜24が2体・75以上が2体",
         "携行容量: 280/300・満載5/11体（24〜32）",
+        "携行構成: 空1・食のみ6・資材のみ2・混在2",
         "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
         "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅ / エネ総量▁█（420→440）",
@@ -1477,7 +1486,15 @@ def test_vitals_census_lines_render_current_and_bounded_trend_without_agent_valu
         "minCapacity": 8,
         "maxCapacity": 12,
     }
-    lines = _resource_census_lines(resources, history, vitals, None, inventory_capacity, energy_vitals)
+    inventory_composition = {
+        "inventoryCompositionPresent": True,
+        "observedAgents": 3,
+        "emptyAgents": 0,
+        "foodOnlyAgents": 1,
+        "materialOnlyAgents": 0,
+        "mixedAgents": 2,
+    }
+    lines = _resource_census_lines(resources, history, vitals, None, inventory_capacity, energy_vitals, inventory_composition)
 
     assert "健康: HP平均7.3・範囲5〜10・20未満3体・70以上0体" in lines
     assert any(
@@ -1487,6 +1504,7 @@ def test_vitals_census_lines_render_current_and_bounded_trend_without_agent_valu
     )
     assert any(line.startswith("個体状態推移") and "エネ総量" in line and "100→110" in line for line in lines)
     assert "携行容量: 28/30・満載2/3体（8〜12）" in lines
+    assert "携行構成: 空0・食のみ1・資材のみ0・混在2" in lines
     assert any(line.startswith("HP推移: 総量") and "25→22" in line for line in lines)
     assert not any("agent-1" in line or "agent-3" in line for line in lines)
 
@@ -1506,6 +1524,47 @@ def test_inventory_capacity_line_hides_invalid_or_unobserved_census():
         "maxCapacity": 5,
     }
     assert _inventory_capacity_text(invalid) is None
+
+
+def test_inventory_composition_line_hides_invalid_or_unobserved_census():
+    from docich.adapters.ai_civ_observer_program import _inventory_composition_text
+
+    assert _inventory_composition_text(None) is None
+    assert _inventory_composition_text({"inventoryCompositionPresent": False}) is None
+    invalid = {
+        "inventoryCompositionPresent": True,
+        "observedAgents": 2,
+        "emptyAgents": 1,
+        "foodOnlyAgents": 1,
+        "materialOnlyAgents": 1,
+        "mixedAgents": 0,
+    }
+    assert _inventory_composition_text(invalid) is None
+
+
+def test_inventory_composition_trend_renders_only_contiguous_valid_rows():
+    from docich.adapters.ai_civ_observer_program import _inventory_composition_trend_text
+
+    history = [
+        {
+            "inventoryCompositionObservedAgents": 3,
+            "inventoryEmptyAgents": 1,
+            "inventoryFoodOnlyAgents": 1,
+            "inventoryMaterialOnlyAgents": 0,
+            "inventoryMixedAgents": 1,
+        },
+        {
+            "inventoryCompositionObservedAgents": 3,
+            "inventoryEmptyAgents": 0,
+            "inventoryFoodOnlyAgents": 1,
+            "inventoryMaterialOnlyAgents": 0,
+            "inventoryMixedAgents": 2,
+        },
+    ]
+    assert _inventory_composition_trend_text(history) == "携行構成推移: 空█▁（1→0）・混在▅█（1→2）"
+    assert _inventory_composition_trend_text(history[:1]) is None
+    broken = [dict(history[0]), {"populationLiving": 3}]
+    assert _inventory_composition_trend_text(broken) is None
 
 
 def test_inventory_capacity_trend_renders_only_contiguous_valid_rows():
