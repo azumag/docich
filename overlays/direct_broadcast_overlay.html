@@ -646,6 +646,75 @@ html[data-hanjuku-active="1"] .feed-panel.panel-g { flex: 0 0 auto; }
 .hanjuku-status { margin-top: 8px; padding: 5px 7px; border: 1px solid #294b61; border-radius: 0; background: #082334; color: #80d8e9; font-size: 15px; line-height: 1.3; font-weight: 600; }
 .stale .hanjuku-status { background: #251a0b; border-color: #936a37; color: #f4c077; font-size: 12px; }
 .hanjuku-duel { border: 1px solid #583640; border-radius: 0; background: #2b1420; color: #ffc5c1; font-size: 11px; font-weight: 500; overflow-wrap: anywhere; }
+.hanjuku-battle-panel { margin-top: 4px; padding: 3px; border: 1px solid #294b61; background: #061521; color: #cde1ee; font-size: 9px; line-height: 1.25; overflow-wrap: anywhere; }
+.hanjuku-battle-panel *, .hanjuku-battle-panel *::before, .hanjuku-battle-panel *::after { box-sizing: border-box; min-width: 0; }
+.hanjuku-compare { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.hanjuku-compare th, .hanjuku-compare td { padding: 1px 2px; line-height: 1.15; border-bottom: 1px solid rgba(60, 91, 111, .55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.hanjuku-compare thead th { color: #78d9e8; font-size: 8px; font-weight: 800; }
+.hanjuku-compare tbody th { width: 42px; color: #8ba9ba; font-size: 8px; font-weight: 600; }
+.hanjuku-compare tbody td { width: calc((100% - 42px) / 2); color: #e3f1f8; font-size: 9px; }
+.hanjuku-compare tbody tr:last-child th, .hanjuku-compare tbody tr:last-child td { border-bottom: 0; }
+.hanjuku-eggdrop { display: flex; gap: 5px; align-items: center; margin-top: 5px; padding: 4px; border: 1px solid #3d6075; background: #071c2a; }
+.hanjuku-eggdrop-badge { flex: 0 0 auto; padding: 2px 4px; border: 1px solid currentColor; border-radius: 2px; font-size: 8px; font-weight: 800; }
+.hanjuku-eggdrop-formula { flex: 1 1 auto; color: #9fb9c9; font-size: 7.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hanjuku-eggdrop.is-good { border-color: #2b8b68; background: rgba(20, 83, 45, .28); }
+.hanjuku-eggdrop.is-good .hanjuku-eggdrop-badge, .hbadge.is-good { color: #86efac; border-color: #2b8b68; }
+.hanjuku-eggdrop.is-bad { border-color: #914252; background: rgba(88, 28, 45, .30); }
+.hanjuku-eggdrop.is-bad .hanjuku-eggdrop-badge, .hbadge.is-bad { color: #fda4af; border-color: #914252; }
+.hanjuku-eggdrop.is-warn .hanjuku-eggdrop-badge, .hbadge.is-warn { color: #fde68a; border-color: #92722b; }
+.hanjuku-eggdrop.is-neutral .hanjuku-eggdrop-badge, .hbadge.is-neutral, .hbadge.is-unknown { color: #a9c0cf; border-color: #4a6678; }
+.hanjuku-card-table { margin-top: 5px; border: 1px solid #294b61; }
+.hanjuku-card-row { display: grid; grid-template-columns: minmax(52px, 1fr) 20px 24px 31px 24px minmax(54px, 1fr); gap: 3px; align-items: center; padding: 2px 3px; border-top: 1px solid rgba(55, 86, 106, .55); font-size: 7.5px; }
+.hanjuku-card-row.head { border-top: 0; background: #0a2231; color: #75d6e6; font-size: 7px; font-weight: 800; }
+.hanjuku-card-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hanjuku-card-row .card-name { color: #f0f8fc; font-weight: 700; }
+.hbadge { display: inline-block; padding: 1px 2px; border: 1px solid #4a6678; border-radius: 2px; font-size: 7px; font-weight: 800; text-align: center; }
+.hanjuku-egg-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 5px; }
+.hanjuku-egg-panel { padding: 4px; border: 1px solid #2c566e; background: #071a27; }
+.hanjuku-egg-panel.enemy { border-left: 2px solid #c65d6c; }
+.hanjuku-egg-panel.ally { border-left: 2px solid #48a6df; }
+.hanjuku-egg-panel-head, .hanjuku-egg-meta, .hanjuku-egg-expected { display: flex; gap: 5px; align-items: center; }
+.hanjuku-egg-panel-head { justify-content: space-between; color: #e8f5fb; font-size: 9px; font-weight: 800; }
+.hanjuku-egg-type, .hanjuku-egg-uses { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hanjuku-egg-meta { margin-top: 2px; color: #92adbe; font-size: 7px; }
+.hanjuku-egg-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hanjuku-egg-expected { margin-top: 3px; font-size: 8px; font-weight: 800; }
+.hanjuku-egg-expected.is-good { color: #86efac; }
+.hanjuku-egg-expected.is-warn { color: #fde68a; }
+.hanjuku-egg-expected.is-unknown, .hanjuku-egg-expected.is-neutral { color: #aabfd0; }
+.hanjuku-egg-expected-stats { margin-left: auto; color: #9bb4c4; font-size: 7px; font-weight: 600; }
+.hanjuku-egg-candidates { margin-top: 2px; color: #a9c0cf; font-size: 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hanjuku-use-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; margin-top: 3px; }
+.hanjuku-use-cell { display: flex; min-width: 0; gap: 3px; align-items: center; padding: 2px 3px; border: 1px solid rgba(63, 96, 117, .65); background: #06131d; color: #bed4e2; font-size: 7.5px; }
+.hanjuku-use-cell b { flex: 0 0 11px; color: #6ecfe0; font-size: 8px; }
+.hanjuku-use-cell span { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hanjuku-use-cell.current { border-color: #facc15; background: rgba(113, 63, 18, .38); color: #fef3c7; box-shadow: inset 0 0 0 1px rgba(250, 204, 21, .24); }
+.hanjuku-use-cell.current b { color: #fde047; }
+.hanjuku-use-compare { width: 100%; margin-top: 4px; border-collapse: collapse; table-layout: fixed; border: 1px solid #294b61; }
+.hanjuku-use-compare th, .hanjuku-use-compare td { padding: 1px 2px; line-height: 1.15; border-top: 1px solid rgba(55, 86, 106, .55); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 7.5px; text-align: left; }
+.hanjuku-use-compare thead th { border-top: 0; background: #0a2231; color: #75d6e6; font-size: 7px; font-weight: 800; }
+.hanjuku-use-compare tbody th { width: 20px; color: #6ecfe0; font-size: 8px; }
+.hanjuku-use-compare tbody td { width: calc((100% - 20px) / 2); color: #c7dce9; }
+.hanjuku-use-compare td.current { border-color: #facc15; background: rgba(113, 63, 18, .38); color: #fef3c7; box-shadow: inset 0 0 0 1px rgba(250, 204, 21, .24); font-weight: 800; }
+.hanjuku-monster-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 5px; }
+.hanjuku-monster-card { min-width: 0; padding: 4px; border: 1px solid #315970; background: #081b28; }
+.hanjuku-monster-card.enemy { border-left: 2px solid #c65d6c; }
+.hanjuku-monster-card.ally { border-left: 2px solid #48a6df; }
+.hanjuku-monster-head { display: flex; justify-content: space-between; gap: 3px; color: #f0f8fc; font-size: 8px; font-weight: 800; }
+.hanjuku-monster-name, .hanjuku-monster-hp { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hanjuku-monster-hp { color: #fca5a5; font-size: 7px; }
+.hanjuku-monster-stats { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 2px; }
+.hanjuku-monster-stats span { padding: 1px 2px; border: 1px solid #385b70; color: #9db8ca; font-size: 6.5px; }
+.hanjuku-skill-list { margin-top: 3px; border-top: 1px solid rgba(60, 91, 111, .55); }
+.hanjuku-skill-list.empty { padding-top: 2px; border-top: 0; color: #7891a2; font-size: 7px; }
+.hanjuku-skill-row { display: flex; flex-wrap: wrap; gap: 2px; align-items: center; padding-top: 2px; font-size: 6.5px; }
+.hanjuku-skill-row .skill-name { max-width: 100%; color: #e5f2f9; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hanjuku-skill-row .skill-power { color: #9fb9c9; }
+.skill-tag { padding: 0 2px; border: 1px solid #397f68; border-radius: 2px; color: #86efac; font-size: 6px; font-weight: 800; }
+.skill-tag.danger { border-color: #9f3d51; color: #fda4af; }
+html[data-hanjuku-battle="1"] .feed-panel.panel-g { flex: 0 0 auto; overflow: visible; }
+html[data-hanjuku-battle="1"] .feed-panel.panel-g .feed-lines { overflow: visible; }
+html[data-hanjuku-battle="1"] .feed-panel.panel-s { flex: 0 1 0; }
 .hanjuku-details { margin-top: 6px; padding-top: 0; border-top: 0; color: #b3c6d5; font-size: 11px; line-height: 1.55; overflow-wrap: anywhere; }
 .hanjuku-note { margin-top: 3px; color: #a1b8c9; font-size: 8px; line-height: 1.5; }
 html[data-soren-neutral="1"] #broadcast-sidebar,
@@ -1144,6 +1213,30 @@ html[data-prediction-active="1"] #feed { margin-top: 8px; height: 616px; }
 }
 .hanjuku-records { display: flex; flex-direction: column; gap: 4px; padding: 5px 10px; border: 1px solid #28404f; border-radius: 7px; background: #0b1c28; }
 .hanjuku-records > div { padding: 0; }
+/* Battle priority layout: keep the live-battle reference inside the fixed
+   sidebar. Non-battle status stays unchanged; only during a confirmed duel do
+   the general game KPIs become compact so OPS may be pushed offscreen first. */
+html[data-hanjuku-battle="1"] .hanjuku-period { margin-top: 2px; }
+html[data-hanjuku-battle="1"] .hanjuku-chapter { font-size: 18px; line-height: 1.1; }
+html[data-hanjuku-battle="1"] .hanjuku-month { font-size: 9px; }
+html[data-hanjuku-battle="1"] .hanjuku-kpis { gap: 1px 8px; margin-top: 2px; margin-bottom: 0; }
+html[data-hanjuku-battle="1"] .hanjuku-label { font-size: 8px; }
+html[data-hanjuku-battle="1"] .hanjuku-value,
+html[data-hanjuku-battle="1"] .hanjuku-kpi:nth-child(2) .hanjuku-value { font-size: 13px; line-height: 1.1; }
+html[data-hanjuku-battle="1"] .hanjuku-status { margin-top: 2px; font-size: 11px; }
+html[data-hanjuku-battle="1"] .hanjuku-duel { margin-top: 3px; font-size: 12px; line-height: 1.2; }
+html[data-hanjuku-battle="1"] .hanjuku-details { gap: 2px; margin-top: 2px; }
+html[data-hanjuku-battle="1"] .hanjuku-detail-row,
+html[data-hanjuku-battle="1"] .hanjuku-records,
+html[data-hanjuku-battle="1"] .hanjuku-group { padding: 3px 5px; }
+html[data-hanjuku-battle="1"] .hanjuku-group-title,
+html[data-hanjuku-battle="1"] .hanjuku-detail-label { margin-bottom: 1px; font-size: 9px; }
+html[data-hanjuku-battle="1"] .hanjuku-troops { font-size: 14px; }
+html[data-hanjuku-battle="1"] .hanjuku-castles,
+html[data-hanjuku-battle="1"] .hanjuku-orders { font-size: 10px; }
+html[data-hanjuku-battle="1"] .hanjuku-note { font-size: 8px; line-height: 1.25; }
+html[data-hanjuku-battle="1"] .hanjuku-kpi { display: flex; gap: 4px; align-items: baseline; }
+html[data-hanjuku-battle="1"] .hanjuku-detail-row { display: none; }
 html[data-soren-monitor="1"]:not([data-improve-active="1"]) .feed-panel.panel-g { flex: 1 1 0; }
 html[data-soren-monitor="1"]:not([data-improve-active="1"]) #feed-g { height: 100%; }
 html[data-soren-monitor="1"]:not([data-improve-active="1"]) .soren-monitor { height: 100%; min-height: 0; }
@@ -2084,6 +2177,187 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     container.replaceChildren(root);
     return true;
   }
+  /* hanjuku-battle-overlay-pure:begin */
+  // DOM-free parsing and display decisions for the compact battle overlay.
+  // tests/test_hanjuku_battle_overlay_view.mjs evaluates exactly this block.
+  function hbClean(value, maxLen) {
+    if (typeof value !== 'string') return null;
+    const text = value.replace(/[\x00-\x1f\x7f]/g, '').trim();
+    return text ? text.slice(0, maxLen || 80) : null;
+  }
+  function hbNumberLabel(value) {
+    if (value === '不明' || value === null || value === undefined) return null;
+    return /^\d{1,7}$/.test(String(value)) ? Number(value) : null;
+  }
+  function hbUnknownText(value, maxLen) {
+    return value === '不明' ? null : hbClean(value, maxLen || 80);
+  }
+  function hbParseGeneralLine(line) {
+    if (typeof line !== 'string') return null;
+    const parts = line.split(' / ').map(part => part.trim());
+    const name = hbClean(parts[0], 24);
+    if (!name) return null;
+    const out = {name, maxHp:null, combat:null, counter:null, thought:null,
+      eggType:null, eggBonus:null, aptitude:null};
+    for (const part of parts.slice(1)) {
+      let m = part.match(/^最大HP (\d+|不明)$/);
+      if (m) { out.maxHp = hbNumberLabel(m[1]); continue; }
+      m = part.match(/^戦闘 (\d+|不明)$/);
+      if (m) { out.combat = hbNumberLabel(m[1]); continue; }
+      m = part.match(/^対抗 (\d+|不明)%/);
+      if (m) { out.counter = hbNumberLabel(m[1]); continue; }
+      m = part.match(/^思考パターン (\d+|不明)$/);
+      if (m) { out.thought = hbNumberLabel(m[1]); continue; }
+      m = part.match(/^エッグ (.+)$/);
+      if (m) { out.eggType = hbUnknownText(m[1], 32); continue; }
+      m = part.match(/^卵補正 (.+)$/);
+      if (m) { out.eggBonus = hbUnknownText(m[1], 12); continue; }
+      m = part.match(/^得意 (.+)$/);
+      if (m) { out.aptitude = hbUnknownText(m[1], 32); }
+    }
+    return out;
+  }
+  function hbUseTone(text) {
+    if (typeof text === 'string' && text.startsWith('使用可')) return 'good';
+    if (typeof text === 'string' && text.startsWith('使用不可')) return 'bad';
+    return 'unknown';
+  }
+  function hbPredictionTone(text) {
+    if (typeof text !== 'string') return 'unknown';
+    if (text.startsWith('不成立')) return 'bad';
+    if (text.startsWith('成立')) return 'good';
+    return 'unknown';
+  }
+  function hbParseCardLine(line) {
+    if (typeof line !== 'string') return null;
+    const m = line.match(/^(.{1,24}) \/ ID (\d+|不明) \/ 卵落 (\d+|不明) \/ 在庫 (\d+|不明) \/ 携行 (\d+|不明) \/ (.+) \/ 予測 (.+)$/);
+    if (!m) return null;
+    return {name:hbClean(m[1], 24), id:hbNumberLabel(m[2]),
+      eggDrop:hbNumberLabel(m[3]), stock:hbNumberLabel(m[4]),
+      carried:hbNumberLabel(m[5]), use:hbClean(m[6], 48) || '不明',
+      prediction:hbClean(m[7], 48) || '不明',
+      useTone:hbUseTone(m[6]), predictionTone:hbPredictionTone(m[7])};
+  }
+  function hbVerdictTone(text) {
+    if (typeof text !== 'string') return 'unknown';
+    if (text.includes('不成立')) return 'bad';
+    if (text.includes('成立')) return 'good';
+    if (text.includes('対象外')) return 'neutral';
+    if (text.includes('保留')) return 'warn';
+    if (text.includes('判定不能') || text.includes('不明')) return 'bad';
+    return 'neutral';
+  }
+  function hbParseEggDropLine(line) {
+    if (typeof line !== 'string' || !line) return null;
+    const parts = line.split(' / ').map(part => part.trim()).filter(Boolean).slice(0, 12);
+    const rawPrediction = (parts.find(part => part.startsWith('予測 ')) || parts[0] || '').replace(/^予測\s*/, '');
+    const formula = parts.filter(part => !part.startsWith('予測 ') && !part.startsWith('敵卵 ') && !part.startsWith('実際の落下')).join(' / ');
+    const hp = formula.match(/^敵最大HP (\d+) \+ 味方最大HP (\d+) = (\d+) \/ 余り (\d+) \/ 条件 卵落>(\d+)$/);
+    const compactFormula = hp ? `HP${hp[1]}+${hp[2]}=${hp[3]} / 余り${hp[4]} / 卵落>${hp[5]}` : formula;
+    const prediction = rawPrediction.replace(/ 卵落\d+(?=）)/, '');
+    return {raw:hbClean(line, 700), parts, formula:hbClean(compactFormula, 180), prediction:hbClean(prediction, 80) || '不明',
+      tone:hbVerdictTone(line)};
+  }
+  function hbPlainObject(value) {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+  }
+  function hbStringList(value, limit, each) {
+    if (!Array.isArray(value)) return [];
+    const out = [];
+    for (const item of value) {
+      const text = hbClean(item, each || 32);
+      if (text && !out.includes(text)) out.push(text);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+  function hbBoundedInt(value, min, max) {
+    return Number.isInteger(value) && value >= min && value <= max ? value : null;
+  }
+  function hbSkill(value) {
+    if (!hbPlainObject(value)) return null;
+    const name = hbClean(value.name, 32);
+    if (!name) return null;
+    return {slot:hbBoundedInt(value.slot, 1, 2), name,
+      vs_monster:hbBoundedInt(value.vs_monster, 0, 999),
+      vs_general:hbBoundedInt(value.vs_general, 0, 999),
+      hits:hbBoundedInt(value.hits, 0, 99), all:value.all === true,
+      self_damage:value.self_damage === true};
+  }
+  function hbStats(value) {
+    if (!hbPlainObject(value)) return null;
+    const skills = [];
+    for (const row of Array.isArray(value.skills) ? value.skills : []) {
+      const skill = hbSkill(row);
+      if (skill) skills.push(skill);
+      if (skills.length >= 2) break;
+    }
+    return {name:hbClean(value.name, 32), hp:hbBoundedInt(value.hp, 0, 9999),
+      attack:hbBoundedInt(value.attack, 0, 99), defense:hbBoundedInt(value.defense, 0, 99),
+      accuracy:hbBoundedInt(value.accuracy, 0, 99), speed:hbBoundedInt(value.speed, 0, 99),
+      hp_scaled:value.hp_scaled === true, skills};
+  }
+  function hbEggJson(value) {
+    if (!hbPlainObject(value) || (value.side !== 'enemy' && value.side !== 'ally')) return null;
+    const table = [];
+    for (const row of Array.isArray(value.table) ? value.table : []) {
+      if (!hbPlainObject(row)) continue;
+      table.push({remaining_uses:hbBoundedInt(row.remaining_uses, 0, 5),
+        monster:hbClean(row.monster, 32), candidates:hbStringList(row.candidates, 16, 32),
+        possible:row.possible === true, current:row.current === true,
+        note:hbClean(row.note, 64)});
+      if (table.length >= 6) break;
+    }
+    return {side:value.side, egg_type:hbClean(value.egg_type, 32),
+      egg_type_key:hbClean(value.egg_type_key, 24), egg_kind:hbClean(value.egg_kind, 32),
+      egg_bonus:hbClean(value.egg_bonus, 12), base_level:hbBoundedInt(value.base_level, 0, 17),
+      month:hbBoundedInt(value.month, 1, 12), season:hbClean(value.season, 4),
+      correction:hbBoundedInt(value.correction, -9, 9), season_active:value.season_active === true ? true : value.season_active === false ? false : null,
+      effective_level:hbBoundedInt(value.effective_level, 0, 15),
+      remaining_uses:hbBoundedInt(value.remaining_uses, 0, 5),
+      initial_uses:hbBoundedInt(value.initial_uses, 0, 5), max_uses:hbBoundedInt(value.max_uses, 0, 5),
+      expected_monster:hbClean(value.expected_monster, 32), expected_stats:hbStats(value.expected_stats),
+      expected_candidates:hbStringList(value.expected_candidates, 16, 32),
+      unknown_reason:hbClean(value.unknown_reason, 64), table};
+  }
+  function hbMonsterJson(value) {
+    if (!hbPlainObject(value) || (value.side !== 'enemy' && value.side !== 'ally')) return null;
+    const name = hbClean(value.name, 32);
+    if (!name) return null;
+    return {side:value.side, name, hp:hbBoundedInt(value.hp, 0, 9999), stats:hbStats(value.stats)};
+  }
+  function hbParseJsonLines(lines, prefix, convert) {
+    const out = {};
+    for (const line of Array.isArray(lines) ? lines : []) {
+      if (typeof line !== 'string' || !line.startsWith(prefix)) continue;
+      try {
+        const row = convert(JSON.parse(line.slice(prefix.length).trim()));
+        if (row && !out[row.side]) out[row.side] = row;
+      } catch { /* malformed machine rows are ignored like unknown text rows */ }
+    }
+    return out;
+  }
+  function hbEggCell(row) {
+    if (!row) return '—';
+    if (row.monster) return row.monster;
+    if (row.candidates && row.candidates.length) return `候補${row.candidates.length}`;
+    if (row.note && row.note.includes('unknown')) return '不明';
+    if (row.possible) return '不定';
+    return '—';
+  }
+  function hbEggExpected(egg) {
+    if (!egg) return {text:'不明', tone:'unknown'};
+    if (egg.expected_monster) return {text:egg.expected_monster, tone:'good'};
+    if (egg.expected_candidates && egg.expected_candidates.length)
+      return {text:`候補${egg.expected_candidates.length}`, tone:'warn'};
+    if (egg.egg_kind === 'none') return {text:'なし', tone:'neutral'};
+    if (egg.unknown_reason) return {text:'不明', tone:'unknown'};
+    return {text:'不定', tone:'warn'};
+  }
+  function hbToneSymbol(tone) {
+    return tone === 'good' ? '○' : tone === 'bad' ? '×' : tone === 'warn' ? '!' : '？';
+  }
+  /* hanjuku-battle-overlay-pure:end */
   function hanjukuView(feed, now) {
     const text = String(feed?.text || '');
     if (!/^SOREN\/CORNER:.*\/ hanjuku-hero \//m.test(text)) return null;
@@ -2122,7 +2396,9 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     const eggPredict = pick(/^卵落: (.{1,700})$/);
     const cardStock = pick(/^切り札在庫: (.{1,200})$/);
     const cards = lines.filter(line => line.startsWith('切り札: '))
-      .map(line => line.slice('切り札: '.length)).slice(0, 16);
+      .map(line => hbParseCardLine(line.slice('切り札: '.length))).filter(Boolean).slice(0, 16);
+    const eggTables = hbParseJsonLines(lines, 'HANJUKU_EGG_JSON:', hbEggJson);
+    const monsters = hbParseJsonLines(lines, 'HANJUKU_MONSTER_JSON:', hbMonsterJson);
     const generalName = line => line ? line.split(' / ')[0].trim() : null;
     const orders = pick(/^出撃: 成立 (\d+) \/ 失敗 (\d+)$/);
     const screen = pick(/^画面: ([A-Za-z_]+|不明) \/ ([A-Za-z_]+|不明)/);
@@ -2227,6 +2503,10 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
       && generalName(enemyGeneral[1]) === enemyName
       && generalName(allyGeneral[1]) === allyName)
       ? {enemy: enemyGeneral[1], ally: allyGeneral[1], egg: eggPredict[1],
+         enemyInfo: hbParseGeneralLine(enemyGeneral[1]),
+         allyInfo: hbParseGeneralLine(allyGeneral[1]),
+         eggInfo: hbParseEggDropLine(eggPredict[1]),
+         eggTables, monsters,
          cards, note: cardStock?.[1] || null} : null;
     return {gap, fresh, duel:duelView, chapter:fresh && chapter >= 1 && chapter <= 12 ? chapter : null,
       gold:fresh ? number(values?.[2]) : null,
@@ -2267,6 +2547,12 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
   function renderHanjuku(container, value) {
     const node = (cls, text) => {
       const el = document.createElement('div'); el.className = cls;
+      if (text !== undefined) el.textContent = text;
+      return el;
+    };
+    const elem = (tag, cls, text) => {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
       if (text !== undefined) el.textContent = text;
       return el;
     };
@@ -2319,20 +2605,144 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
       section.appendChild(row);
     };
     if (value.duel) {
-      // #2364: both generals, the observed card stock and the shared 卵落
-      // prediction. These are live-battle observations, so they render only
-      // with a fresh 交戦HP pair and disappear with it on switch/end.
-      const section = group('交戦中の将軍・切り札（実測分）・卵落');
-      const line = (cls, text) => {
-        const row = node('hanjuku-detail-row hanjuku-duel-row');
-        row.appendChild(node(cls, text));
-        section.appendChild(row);
-      };
-      line('hanjuku-general', `敵将軍: ${value.duel.enemy}`);
-      line('hanjuku-general', `味方将軍: ${value.duel.ally}`);
-      line('hanjuku-eggpredict', `卵落: ${value.duel.egg}`);
-      for (const card of value.duel.cards) line('hanjuku-cardline', `切り札: ${card}`);
-      if (value.duel.note) line('hanjuku-cardline', value.duel.note);
+      // Compact live-battle board: machine rows carry egg/monster details,
+      // while the legacy text rows remain the identity and card evidence.
+      const section = group('戦闘状況');
+      section.classList.add('hanjuku-battle-panel');
+      const shownValue = v => v === null || v === undefined ? '—' : String(v);
+      const fallbackGeneral = raw => ({name:String(raw || '').split(' / ')[0] || '不明'});
+      const enemyInfo = value.duel.enemyInfo || fallbackGeneral(value.duel.enemy);
+      const allyInfo = value.duel.allyInfo || fallbackGeneral(value.duel.ally);
+      const compare = elem('table', 'hanjuku-compare');
+      compare.appendChild(elem('thead')).appendChild(elem('tr'));
+      const headRow = compare.querySelector('tr');
+      for (const label of ['項目', '敵', '味方']) headRow.appendChild(elem('th', '', label));
+      const body = elem('tbody');
+      for (const [label, pick, suffix] of [
+        ['将軍', g => g.name, ''],
+        ['最大HP', g => g.maxHp, ''],
+        ['戦闘', g => g.combat, ''],
+        ['対抗', g => g.counter, '%'],
+        ['思考', g => g.thought, ''],
+        ['エッグ', g => g.eggType, ''],
+        ['卵補正', g => g.eggBonus, ''],
+        ['得意', g => g.aptitude, ''],
+      ]) {
+        const tr = elem('tr');
+        tr.appendChild(elem('th', '', label));
+        tr.appendChild(elem('td', '', shownValue(pick(enemyInfo)) === '—' ? '—' : shownValue(pick(enemyInfo)) + suffix));
+        tr.appendChild(elem('td', '', shownValue(pick(allyInfo)) === '—' ? '—' : shownValue(pick(allyInfo)) + suffix));
+        body.appendChild(tr);
+      }
+      compare.appendChild(body);
+      section.appendChild(compare);
+
+      if (value.duel.eggInfo) {
+        const info = value.duel.eggInfo;
+        const drop = elem('div', `hanjuku-eggdrop is-${info.tone || 'neutral'}`);
+        drop.appendChild(elem('span', 'hanjuku-eggdrop-badge', `${hbToneSymbol(info.tone)} 卵落 ${info.prediction || '不明'}`));
+        if (info.formula) drop.appendChild(elem('span', 'hanjuku-eggdrop-formula', info.formula));
+        section.appendChild(drop);
+      }
+
+      if (value.duel.cards.length) {
+        const tableBox = elem('div', 'hanjuku-card-table');
+        const head = elem('div', 'hanjuku-card-row head');
+        for (const label of ['札', 'ID', '卵落', '携/在', '可否', '判定']) head.appendChild(elem('span', '', label));
+        tableBox.appendChild(head);
+        for (const card of value.duel.cards) {
+          const row = elem('div', 'hanjuku-card-row');
+          row.appendChild(elem('span', 'card-name', card.name || '不明'));
+          row.appendChild(elem('span', '', shownValue(card.id)));
+          row.appendChild(elem('span', '', shownValue(card.eggDrop)));
+          row.appendChild(elem('span', '', `${shownValue(card.carried)}/${shownValue(card.stock)}`));
+          row.appendChild(elem('span', `hbadge is-${card.useTone}`, hbToneSymbol(card.useTone)));
+          row.appendChild(elem('span', `hbadge is-${card.predictionTone}`, `${hbToneSymbol(card.predictionTone)} ${card.prediction}`));
+          tableBox.appendChild(row);
+        }
+        section.appendChild(tableBox);
+      }
+      if (value.duel.note) section.appendChild(node('hanjuku-cardline', value.duel.note));
+
+      const eggGrid = elem('div', 'hanjuku-egg-grid');
+      for (const [side, label] of [['enemy', '敵'], ['ally', '味方']]) {
+        const egg = value.duel.eggTables?.[side];
+        if (!egg) continue;
+        const box = elem('div', `hanjuku-egg-panel ${side}`);
+        const headLine = elem('div', 'hanjuku-egg-panel-head');
+        headLine.appendChild(elem('span', 'hanjuku-egg-type', `${label}卵 ${egg.egg_type || '不明'}`));
+        headLine.appendChild(elem('span', 'hanjuku-egg-uses', `残 ${shownValue(egg.remaining_uses)}/${shownValue(egg.initial_uses ?? egg.max_uses)}`));
+        box.appendChild(headLine);
+        const meta = elem('div', 'hanjuku-egg-meta');
+        meta.appendChild(elem('span', '', `補正 ${egg.egg_bonus || '—'}`));
+        meta.appendChild(elem('span', '', `Lv ${shownValue(egg.base_level)}→${shownValue(egg.effective_level)}`));
+        if (egg.season) meta.appendChild(elem('span', '', egg.season));
+        box.appendChild(meta);
+        const expected = hbEggExpected(egg);
+        const expectedRow = elem('div', `hanjuku-egg-expected is-${expected.tone}`);
+        expectedRow.appendChild(elem('span', 'hbadge', `${hbToneSymbol(expected.tone)} 次 ${expected.text}`));
+        if (egg.expected_stats?.hp !== null && egg.expected_stats?.hp !== undefined)
+          expectedRow.appendChild(elem('span', 'hanjuku-egg-expected-stats',
+            `HP${egg.expected_stats.hp} 攻${shownValue(egg.expected_stats.attack)}`));
+        box.appendChild(expectedRow);
+        if (egg.expected_candidates.length && egg.expected_candidates.length <= 4)
+          box.appendChild(elem('div', 'hanjuku-egg-candidates', egg.expected_candidates.join(' / ')));
+        eggGrid.appendChild(box);
+      }
+      if (eggGrid.children.length) {
+        section.appendChild(eggGrid);
+        const useCompare = elem('table', 'hanjuku-use-compare');
+        const useHead = elem('thead');
+        const useHeadRow = elem('tr');
+        for (const label of ['回', '敵', '味方']) useHeadRow.appendChild(elem('th', '', label));
+        useHead.appendChild(useHeadRow);
+        useCompare.appendChild(useHead);
+        const useBody = elem('tbody');
+        const rowFor = (side, uses) => (value.duel.eggTables?.[side]?.table || [])
+          .find(rowData => rowData.remaining_uses === uses);
+        for (const uses of [5, 4, 3, 2, 1, 0]) {
+          const tr = elem('tr');
+          tr.appendChild(elem('th', '', String(uses)));
+          for (const side of ['enemy', 'ally']) {
+            const rowData = rowFor(side, uses);
+            const td = elem('td', rowData?.current ? 'current' : '', hbEggCell(rowData));
+            tr.appendChild(td);
+          }
+          useBody.appendChild(tr);
+        }
+        useCompare.appendChild(useBody);
+        section.appendChild(useCompare);
+      }
+
+      const monsterGrid = elem('div', 'hanjuku-monster-grid');
+      for (const [side, label] of [['enemy', '敵'], ['ally', '味方']]) {
+        const monster = value.duel.monsters?.[side];
+        if (!monster) continue;
+        const stats = monster.stats || {};
+        const box = elem('div', `hanjuku-monster-card ${side}`);
+        const headLine = elem('div', 'hanjuku-monster-head');
+        headLine.appendChild(elem('span', 'hanjuku-monster-name', `${label} ${monster.name}`));
+        headLine.appendChild(elem('span', 'hanjuku-monster-hp',
+          `HP ${shownValue(monster.hp)}/${shownValue(stats.hp)}`));
+        box.appendChild(headLine);
+        const chips = elem('div', 'hanjuku-monster-stats');
+        for (const [statLabel, statValue] of [['攻', stats.attack], ['防', stats.defense], ['命', stats.accuracy], ['速', stats.speed]])
+          chips.appendChild(elem('span', '', `${statLabel}${shownValue(statValue)}`));
+        box.appendChild(chips);
+        const skills = elem('div', 'hanjuku-skill-list');
+        for (const skill of stats.skills || []) {
+          const row = elem('div', 'hanjuku-skill-row');
+          row.appendChild(elem('span', 'skill-name', skill.name || '不明'));
+          row.appendChild(elem('span', 'skill-power', `将${shownValue(skill.vs_general)} モ${shownValue(skill.vs_monster)} ×${shownValue(skill.hits)}`));
+          if (skill.all) row.appendChild(elem('span', 'skill-tag', '全体'));
+          if (skill.self_damage) row.appendChild(elem('span', 'skill-tag danger', '自爆'));
+          skills.appendChild(row);
+        }
+        if (skills.children.length) box.appendChild(skills);
+        else box.appendChild(elem('div', 'hanjuku-skill-list empty', '技情報 不明'));
+        monsterGrid.appendChild(box);
+      }
+      if (monsterGrid.children.length) section.appendChild(monsterGrid);
     }
     // The left gap no longer carries the status card. Keep the status on the
     // right whenever a live battle's reference block does not need the room.
@@ -2769,6 +3179,7 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     const hanjuku = hanjukuView(g, Date.now() / 1000);
     if (hanjuku && state.gameGapEnabled !== true) hanjuku.gap = null;
     document.documentElement.dataset.hanjukuActive = hanjuku ? '1' : '';
+    document.documentElement.dataset.hanjukuBattle = hanjuku?.duel ? '1' : '';
     renderHanjukuGap(hanjuku);
     const gKey = `${g?.updatedAt || 0}:${g?.text || ''}:${hanjuku?.fresh}:${Boolean(hanjuku?.gap)}`;
     const sKey = `${s?.updatedAt || 0}:${s?.text || ''}`;
