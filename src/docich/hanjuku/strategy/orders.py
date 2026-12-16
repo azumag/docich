@@ -192,13 +192,9 @@ def _boss_companion_source(order, mem):
         # boss weak-first key ranks within that band and a source outside it
         # never wins on the companion key alone.
         # owner 2026-11-28: 第4話でアルマムーンから各ボスへは直接行けない。
-        # ただし他に送れる城が無い場合は従来どおり home を使う（候補がゼロになると
-        # ボスへ一切出撃できなくなるため）。
-        blocked = set(routes.BOSS_BLOCKED_SOURCES.get(chapter, ()))
-        if blocked and (chapter == 2 or any(c not in blocked
-                           and _order_hero_alternatives(order, mem, garrison.get(c))
-                           for c in owned)):
-            owned = owned - blocked
+        # owner 2026-12-16: 対角の城から反対側の四季王城へも直接行けない。
+        # 到達可否は routes.allowed に一元化し、home fallback で迂回しない。
+        owned = {c for c in owned if routes.allowed(mem, c, order['target'])}
         best = {c: names[0] for c in owned
                 if (names := _order_hero_alternatives(order, mem, garrison.get(c), relaxed=False))}
         if not best:
@@ -208,8 +204,9 @@ def _boss_companion_source(order, mem):
             best = {c: names[0] for c in owned
                     if (names := _order_hero_alternatives(order, mem, garrison.get(c)))}
         home = chart.home_castle(chapter)
-        if not best and home in owned and garrison.get(home) is None:
-            return home     # no measured companion anywhere: read the home roster
+        if (not best and home in owned and garrison.get(home) is None
+                and routes.allowed(mem, home, order['target'])):
+            return home     # no measured companion anywhere: read a reachable home roster
         if not best:
             return None
         distances = {c: _distance(chapter, c, order['target']) for c in best}
@@ -3255,8 +3252,15 @@ def next_order(mem):
         may_run = (status.get(order['step']) in (None, 'pending')
                    or _boss_retry_due(order, mem))
         if ((order['step'] in chart_steps or _is_boss_order(order, mem))
-                and may_run and _ready(order, mem)):
-            _follow_general(mem, order, garrison, owned)
+                and may_run):
+            if _is_boss_order(order, mem):
+                # A stale source_override from an older policy can itself fail
+                # the route gate (第4話のアルマムーン直行など). Repair or clear
+                # it before readiness so the bad override cannot mask a legal
+                # companion source forever.
+                _follow_general(mem, order, garrison, owned)
+            if _ready(order, mem) and not _is_boss_order(order, mem):
+                _follow_general(mem, order, garrison, owned)
         if not may_run:
             continue
         blocker = order_start_blocker(order, mem, status=status, owned=owned)

@@ -240,7 +240,12 @@ def test_a_closed_site_does_not_stall_the_plan_or_attract_boss_orders(site):
     assert closed_sites(mem) == {site}
     assert not unlocked(mem, site) and not orders._ready(boss_order(site), mem)
     # Every other king's boss order stays startable: the closure removes one
-    # site from the rotation and nothing else.
+    # site from the rotation and nothing else.  The live fixture carries an
+    # obsolete home source override from the old fallback policy; the normal
+    # order picker repairs it before readiness through _follow_general.
+    garrison = (mem.get('world') or {}).get('garrison') or mem.get('garrison') or {}
+    for other in SITES:
+        orders._follow_general(mem, boss_order(other), garrison, set(chart.castles(4)))
     assert all(unlocked(mem, other) and orders._ready(boss_order(other), mem)
                for other in SITES if other != site)
     follow = orders.next_order(mem)

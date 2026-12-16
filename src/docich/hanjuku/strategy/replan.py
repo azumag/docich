@@ -2169,7 +2169,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     stale_reread_sources = set()
 
     def _boss_wave_pick(mem, owned, busy, allow_sole, prefer_not=(),
-                        allow_probe=True):
+                        allow_probe=True, boss_target=None):
         """(source, general) of the next sendable spare for the boss.
 
         Owner 2026-11-05: strength does not decide the boss fight (half-ripe
@@ -2217,13 +2217,13 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # never sends even a probe/wave from those sources. Chapter 1 in
             # particular must wait for the relay to スペンソニア instead of
             # falling back to アルマムーン/ナキューメラ/ジョンリギ.
-            # Chapter 4 keeps the fallback-to-home rule when no other owned
-            # castle is available (owner 2026-11-28, orders.py:188-195).
-            boss_target = chart.boss_castle(chapter)
-            allowed_owned = [c for c in owned if routes.allowed(mem, c, boss_target)]
-            if chapter in (1, 2, 10) or allowed_owned:
-                owned = allowed_owned
-        boss_xy = next((xy for name, xy in cells.items() if chart.is_boss_castle(name)), None)
+            # Chapter 4 has no home fallback either: the four site legs are
+            # judged individually, and unreachable diagonal pairs stay empty
+            # until reinforcement reaches a legal outer castle.
+            boss_target = boss_target or chart.boss_castle(chapter)
+            owned = [c for c in owned if routes.allowed(mem, c, boss_target)]
+        boss_xy = (cells.get(boss_target) if isinstance(boss_target, str) else None) or next(
+            (xy for name, xy in cells.items() if chart.is_boss_castle(name)), None)
         garrison = _world(mem).get('garrison') or {}
         unknown = set(_world(mem).get('general_location_unknown') or ())
         unavailable = set(busy) | unknown | {NAME}
@@ -2382,7 +2382,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     boss_card_reserve = Counter()
     planned_reserve = Counter()   # 通常キット (kit_policy) の計画済み控除 (同一計画内共有)
     for target in targets:
-        picked = (_boss_wave_pick(mem, owned, busy | planned_busy, allow_sole)
+        picked = (_boss_wave_pick(mem, owned, busy | planned_busy, allow_sole,
+                                  boss_target=target)
                   if chart.is_boss_castle(target) else
                   _interim_source(mem, target, chart_orders.get(target), owned,
                                   busy | planned_busy, allow_sole))
@@ -2495,7 +2496,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             more = _boss_wave_pick(
                 mem, owned, wave_busy, allow_sole, prefer_not=used_sources,
                 allow_probe=(extra == 0
-                             and not any(o.get('source_probe') for o in sorties['attack'])))
+                             and not any(o.get('source_probe') for o in sorties['attack'])),
+                boss_target=boss)
             if more is None:
                 break
             source2, general2 = more
@@ -2909,6 +2911,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # castle (owner 2026-10-30: 城に戻って出撃できる人員を探す).
     pending_sites = [o for o in chart.orders(chapter)
                      if o['target'] in chart.boss_sites(4)
+                     and not _site_king_down(mem, o['target'])
                      and (_plan_region(mem).get('orders') or {}).get(o['step']) in (None, 'pending')]
     if pending_sites and all(_boss_companion_source(o, mem) is None for o in pending_sites):
         unavailable = busy | set(_world(mem).get('general_location_unknown') or ())
@@ -2918,8 +2921,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         for site in sorted(pending_sites, key=lambda o: o['step']):
             if paired:
                 break
-            for sink in sorted(present, key=lambda c: _distance(chapter, c, site['target'])):
-                if paired or sink in heading or not present.get(sink):
+            sinks = sorted(present, key=lambda c: (
+                c != site.get('source'), _distance(chapter, c, site['target'])))
+            for sink in sinks:
+                if (paired or sink in heading or not present.get(sink)
+                        or not routes.allowed(mem, sink, site['target'])):
                     continue
                 egg_sink = sink != home and any(_holds_egg(mem, g) for g in present[sink])
                 home_sink = (sink == home and NAME in present[sink]
@@ -3292,6 +3298,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             site = order.get('target')
             src = order.get('source')
             if (chart.is_boss_castle(site) and src in owned
+                    and not _site_king_down(mem, site)
                     and not routes.source_unlisted(mem, src)
                     and src not in boss_sources):
                 boss_sources.append(src)
@@ -3495,7 +3502,8 @@ def _unblocked_boss_source_ready(mem, chapter, owned, boss_targets):
             if order.get('target') not in boss_targets:
                 continue
             src = _boss_companion_source(order, mem)
-            if src in owned and not _march_blocked(chapter, src, order['target'], owned):
+            if (src in owned and routes.allowed(mem, src, order['target'])
+                    and not _march_blocked(chapter, src, order['target'], owned)):
                 return True
         return False
     busy, _ = _en_route(mem)
@@ -3505,7 +3513,9 @@ def _unblocked_boss_source_ready(mem, chapter, owned, boss_targets):
             continue
         names = [g for g in (garrison.get(castle) or ()) if g not in unavailable]
         if len(set(names)) >= 1 and len(set(garrison.get(castle) or ())) >= 2:
-            if any(not _march_blocked(chapter, castle, target, owned) for target in boss_targets):
+            if any(routes.allowed(mem, castle, target)
+                   and not _march_blocked(chapter, castle, target, owned)
+                   for target in boss_targets):
                 return True
     return False
 
@@ -3542,7 +3552,9 @@ def _stale_boss_roster_probe(mem, chapter, castles, owned, busy_sources):
         last_tick = garrison_tick.get(castle)
         if type(last_tick) is int and 0 <= now - last_tick < STALE_ROSTER_PROBE_INTERVAL:
             continue
-        reachable = [t for t in boss_targets if not _march_blocked(chapter, castle, t, owned)]
+        reachable = [t for t in boss_targets
+                     if routes.allowed(mem, castle, t)
+                     and not _march_blocked(chapter, castle, t, owned)]
         if not reachable:
             continue
         eligible.append((last_tick if type(last_tick) is int else -1, castle, reachable[0]))
@@ -3765,11 +3777,10 @@ def _boss_last_general_source(mem, owned, free, reading):
     for castle in owned:
         if castle in besieged or not free.get(castle):
             continue
-        if chapter in (1, 2) and not routes.allowed(mem, castle, boss):
+        if chapter in routes.BOSS_BLOCKED_SOURCES and not routes.allowed(mem, castle, boss):
             # owner 2026-12-06: the bounded exception is still a boss march;
-            # a blocked source (第1話 アルマムーン/ナキューメラ/ジョンリギ)
-            # would camp on the cliff, so the starvation must break through
-            # the relay into スペンソニア instead.
+            # a blocked source would camp on the cliff, so the starvation must
+            # break through the relay into a reachable castle instead.
             continue
         alternatives = _order_hero_alternatives(stub, mem, free[castle])
         if not alternatives:

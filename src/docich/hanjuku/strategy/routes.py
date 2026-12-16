@@ -217,6 +217,14 @@ def sender_roster(mem, castle, garrison=None):
 
 # ボスへ一直線に行けない城（間にジョンリギ/スペンソニアがある）。
 CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキューメラ', 'ジョンリギ'})
+# owner 2026-12-16: 第4話は対角の城から反対側の四季王城へも直接行けない
+# （間にアルマムーンと他の城がある）。通常城への移動は塞がない。
+CHAPTER4_BLOCKED_BOSS_LEGS = frozenset({
+    ('アルカ', '四季王城(南東)'),
+    ('ネクスドリア', '四季王城(北西)'),
+    ('ミヒラギアン', '四季王城(北東)'),
+    ('フヌイヌム', '四季王城(南西)'),
+})
 
 # owner 2026-11-28: 第4話もアルマムーンから各ボス（四季王城 x4）へは直接つながらず、
 # 必ず他の城を経由する。
@@ -295,6 +303,8 @@ def allowed(mem, source, target):
         # owner 2026-12-06: ボス城への到達不可は章ごとの BOSS_BLOCKED_SOURCES で
         # 一元判定し、第2話グロン・第4話アルマムーンも同じ gate を通す。
         if chapter == 1 and (source, target) in CHAPTER1_BLOCKED_LEGS:
+            return False
+        if chapter == 4 and (source, target) in CHAPTER4_BLOCKED_BOSS_LEGS:
             return False
         if chart.is_boss_castle(target):
             return source not in BOSS_BLOCKED_SOURCES[chapter]
@@ -382,10 +392,6 @@ def order_allowed(mem, order, source):
         if order.get('roster_probe') is True:
             return True
         if chart.is_boss_castle(target):
-            # 第4話は従来どおり home fallback を残し、deploy gate では塞がない。
-            # 第2話（および第1話）だけ採用済み注文でも blocked source を拒否する。
-            if mem.get('chapter') == 4:
-                return True
             return allowed(mem, source, target)
         if mem.get('chapter') == 1:
             if order.get('purpose') == 'move':
