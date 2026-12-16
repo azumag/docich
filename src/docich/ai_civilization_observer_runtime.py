@@ -312,6 +312,33 @@ OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY = {
     "other": "agentActivityOtherAgents",
 }
 OBSERVER_AGENT_TASK_TYPES = ("move", "gather", "build", "deposit", "trade")
+OBSERVER_AGENT_TASK_SOURCES = ("autonomy", "external")
+OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORIES = tuple(
+    f"{task_type}_{source}"
+    for task_type in OBSERVER_AGENT_TASK_TYPES
+    for source in OBSERVER_AGENT_TASK_SOURCES
+) + ("unassigned",)
+OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY = {
+    "move_autonomy": "agentTaskAssignmentMoveAutonomyAgents",
+    "move_external": "agentTaskAssignmentMoveExternalAgents",
+    "gather_autonomy": "agentTaskAssignmentGatherAutonomyAgents",
+    "gather_external": "agentTaskAssignmentGatherExternalAgents",
+    "build_autonomy": "agentTaskAssignmentBuildAutonomyAgents",
+    "build_external": "agentTaskAssignmentBuildExternalAgents",
+    "deposit_autonomy": "agentTaskAssignmentDepositAutonomyAgents",
+    "deposit_external": "agentTaskAssignmentDepositExternalAgents",
+    "trade_autonomy": "agentTaskAssignmentTradeAutonomyAgents",
+    "trade_external": "agentTaskAssignmentTradeExternalAgents",
+    "unassigned": "agentTaskAssignmentUnassignedAgents",
+}
+OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORY_HISTORY_KEYS = tuple(
+    OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY[category]
+    for category in OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORIES
+)
+OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS = (
+    "agentTaskAssignmentObservedAgents",
+    *OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORY_HISTORY_KEYS,
+)
 _OBSERVER_TASK_ABSENT = object()
 OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS = tuple(
     OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]
@@ -613,6 +640,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
         | set(OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
+        | set(OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS)
         | set(OBSERVER_MIGRATION_HISTORY_KEYS)
         | set(OBSERVER_ROLE_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
@@ -782,6 +810,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
                 raise ObserverRuntimeError("metrics history agent activity census is invalid")
+            entry[key] = count
+    for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history agent task assignment census is invalid")
             entry[key] = count
     for key in OBSERVER_MIGRATION_HISTORY_KEYS:
         if key in value:
@@ -1083,6 +1117,14 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history agent activity census exceeds its population")
         if autonomy_sum != observed_activity or category_sum != observed_activity:
             raise ObserverRuntimeError("metrics history agent activity census counts are inconsistent")
+    task_assignment_present = [key in value for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS]
+    if any(task_assignment_present):
+        if not all(task_assignment_present):
+            raise ObserverRuntimeError("metrics history agent task assignment census is incomplete")
+        observed_tasks = entry["agentTaskAssignmentObservedAgents"]
+        category_sum = sum(entry[key] for key in OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORY_HISTORY_KEYS)
+        if observed_tasks != population or category_sum != observed_tasks:
+            raise ObserverRuntimeError("metrics history agent task assignment census counts are inconsistent")
     migration_present = [key in value for key in OBSERVER_MIGRATION_HISTORY_KEYS]
     if any(migration_present):
         if not all(migration_present):
@@ -1793,6 +1835,13 @@ def validate_previous(previous: dict, region_id: str) -> None:
         activity = validate_agent_activity_metrics(metrics["agentActivity"])
         if activity["observedAgents"] > len(ids):
             raise ObserverRuntimeError("previous agent activity census exceeds its living id set")
+    task_assignments = None
+    if "agentTaskAssignments" in metrics:
+        if metrics["agentTaskAssignments"] is None:
+            raise ObserverRuntimeError("previous agent task assignment metrics must be a bounded object")
+        task_assignments = validate_agent_task_assignment_metrics(metrics["agentTaskAssignments"])
+        if task_assignments["observedAgents"] != len(ids):
+            raise ObserverRuntimeError("previous agent task assignment census must match its living id set")
     structures = None
     if "structures" in metrics:
         if metrics["structures"] is None:
@@ -2066,6 +2115,23 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key in comparison_keys:
                     if latest[key] != activity_comparisons[key]:
                         raise ObserverRuntimeError("previous agent activity history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if task_assignments is None and any(key in latest for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous agent task assignment history requires census metrics")
+        if task_assignments is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            task_comparisons = {
+                "agentTaskAssignmentObservedAgents": task_assignments["observedAgents"],
+            }
+            for category, key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY.items():
+                task_comparisons[key] = task_assignments["counts"].get(category, 0)
+            if any(key in latest for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous agent task assignment history must end at its census")
+                for key, expected in task_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous agent task assignment history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if structures is None and any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS):
@@ -2836,6 +2902,88 @@ def _agent_status_text(value) -> str:
     return value.strip()
 
 
+def _task_tick(value, owner: str) -> int:
+    tick = _as_int(value)
+    if tick is None or not 0 <= tick <= 1_000_000_000:
+        raise ObserverRuntimeError(f"snapshot agent task {owner} is invalid")
+    return tick
+
+
+def _task_reference(value, owner: str) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= OBSERVER_LINEAGE_ID_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"snapshot agent task {owner} is invalid")
+    return value
+
+
+def _task_position(value, owner: str) -> None:
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError(f"snapshot agent task {owner} is invalid")
+    x = _as_int(value.get("x"))
+    y = _as_int(value.get("y"))
+    if (x is None or y is None
+            or not 0 <= x < OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT
+            or not 0 <= y < OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT):
+        raise ObserverRuntimeError(f"snapshot agent task {owner} is invalid")
+
+
+def _validated_agent_task(value) -> tuple[str, str]:
+    """Validate an upstream task and return only its fixed type/source enums.
+
+    Task objects can carry coordinates, structure ids, counterparty ids, and
+    inventory details.  Validation may inspect that shape, but callers receive
+    only the fixed enums so none of those raw values can persist.
+    """
+
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("snapshot agent task is invalid")
+    task_type = value.get("type")
+    if task_type not in OBSERVER_AGENT_TASK_TYPES:
+        raise ObserverRuntimeError("snapshot agent task type is invalid")
+    source = value.get("source")
+    if source not in OBSERVER_AGENT_TASK_SOURCES:
+        raise ObserverRuntimeError("snapshot agent task source is invalid")
+    issued = _task_tick(value.get("issuedAtTick"), "issued tick")
+    if "expiresAtTick" in value:
+        expires = _task_tick(value.get("expiresAtTick"), "expiry tick")
+        if expires < issued:
+            raise ObserverRuntimeError("snapshot agent task expiry tick is invalid")
+
+    if task_type == "move":
+        _task_position(value.get("target"), "target")
+    elif task_type == "gather":
+        resource = value.get("resource")
+        if resource not in OBSERVER_RESOURCE_KINDS:
+            raise ObserverRuntimeError("snapshot agent gather task resource is invalid")
+        if "target" in value:
+            _task_position(value.get("target"), "target")
+    elif task_type == "build":
+        if value.get("structureType") not in OBSERVER_STRUCTURE_TYPES:
+            raise ObserverRuntimeError("snapshot agent build task structure type is invalid")
+        if "target" in value:
+            _task_position(value.get("target"), "target")
+        if "structureId" in value:
+            _task_reference(value.get("structureId"), "structure id")
+        if "settlementPreviousRegionId" in value:
+            _task_reference(value.get("settlementPreviousRegionId"), "previous region id")
+    elif task_type == "deposit":
+        if "structureId" in value:
+            _task_reference(value.get("structureId"), "structure id")
+    elif task_type == "trade":
+        _task_reference(value.get("targetAgentId"), "target agent id")
+        _resource_triple(value.get("offer"), "snapshot agent trade task offer")
+        _resource_triple(value.get("request"), "snapshot agent trade task request")
+        if "routeRegionId" in value:
+            _task_reference(value.get("routeRegionId"), "route region id")
+        if "routeTarget" in value:
+            _task_position(value.get("routeTarget"), "route target")
+        if "handoffRetryBudget" in value:
+            budget = _as_int(value.get("handoffRetryBudget"))
+            if budget is None or not 0 <= budget <= 64:
+                raise ObserverRuntimeError("snapshot agent trade task retry budget is invalid")
+    return task_type, source
+
+
 def _gather_task_resource(value) -> str | None:
     """Fixed resource kind of an active gather task, or None for another task.
 
@@ -2845,17 +2993,10 @@ def _gather_task_resource(value) -> str | None:
     silently reclassified.
     """
 
-    if not isinstance(value, dict):
-        raise ObserverRuntimeError("snapshot agent task is invalid")
-    task_type = value.get("type")
-    if task_type not in OBSERVER_AGENT_TASK_TYPES:
-        raise ObserverRuntimeError("snapshot agent task type is invalid")
+    task_type, _source = _validated_agent_task(value)
     if task_type != "gather":
         return None
-    resource = value.get("resource")
-    if resource not in OBSERVER_RESOURCE_KINDS:
-        raise ObserverRuntimeError("snapshot agent gather task resource is invalid")
-    return resource
+    return value.get("resource")
 
 
 def _activity_category(status: str, task=_OBSERVER_TASK_ABSENT) -> str:
@@ -2989,6 +3130,66 @@ def agent_activity_metrics(snapshot: dict) -> dict:
         "observedAgents": enabled + disabled,
         "autonomyEnabled": enabled,
         "autonomyDisabled": disabled,
+        "counts": counts,
+    })
+
+
+def validate_agent_task_assignment_metrics(value) -> dict:
+    """Bounded aggregate current-task census of living agents.
+
+    The census keeps only fixed type/source enum counts plus the unassigned
+    count.  Coordinates, structure ids, counterparty ids, inventory details,
+    issue/expiry ticks, goals, names, positions, and agent ids never persist.
+    Unlike upstream free-form status, a missing task is meaningful: it is an
+    unassigned living agent rather than an unobserved field.
+    """
+
+    required = {"observedAgents", "counts"}
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("agent task assignment metrics fields are invalid")
+    observed = _as_int(value.get("observedAgents"))
+    if observed is None or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("agent task assignment census is invalid")
+    counts = value.get("counts")
+    if not isinstance(counts, dict) or len(counts) > len(OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORIES):
+        raise ObserverRuntimeError("agent task assignment counts exceed the bounded categories")
+    validated = {}
+    for category, count in counts.items():
+        if category not in OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORIES:
+            raise ObserverRuntimeError("agent task assignment category is invalid")
+        if type(count) is not int or isinstance(count, bool) or not 1 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("agent task assignment count is invalid")
+        validated[category] = count
+    if sum(validated.values()) != observed:
+        raise ObserverRuntimeError("agent task assignment census counts are inconsistent")
+    ordered = {
+        category: validated[category]
+        for category in OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORIES
+        if category in validated
+    }
+    return {"observedAgents": observed, "counts": ordered}
+
+
+def agent_task_assignment_metrics(snapshot: dict) -> dict:
+    """Count every living agent exactly once by fixed task type and source."""
+
+    counts = {}
+    observed = 0
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        observed += 1
+        if "task" not in agent:
+            category = "unassigned"
+        else:
+            task_type, source = _validated_agent_task(agent.get("task"))
+            category = f"{task_type}_{source}"
+        counts[category] = counts.get(category, 0) + 1
+    return validate_agent_task_assignment_metrics({
+        "observedAgents": observed,
         "counts": counts,
     })
 
@@ -5120,6 +5321,7 @@ def normalize_observation(observation: dict) -> dict:
             "migration": migration_metrics(snapshot),
             "roles": role_metrics(snapshot),
             "agentActivity": agent_activity_metrics(snapshot),
+            "agentTaskAssignments": agent_task_assignment_metrics(snapshot),
             "structures": structure_metrics(snapshot),
             "structureStorage": structure_storage_metrics(snapshot),
             "resources": resource_metrics(snapshot),
@@ -6701,6 +6903,12 @@ def build_record(
         current_point["agentActivityAutonomyDisabledAgents"] = agent_activity["autonomyDisabled"]
         for category, key in OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY.items():
             current_point[key] = agent_activity["counts"].get(category, 0)
+    agent_tasks = metrics.get("agentTaskAssignments")
+    if isinstance(agent_tasks, dict):
+        agent_tasks = validate_agent_task_assignment_metrics(agent_tasks)
+        current_point["agentTaskAssignmentObservedAgents"] = agent_tasks["observedAgents"]
+        for category, key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY.items():
+            current_point[key] = agent_tasks["counts"].get(category, 0)
     structure_storage = metrics.get("structureStorage")
     if isinstance(structure_storage, dict):
         structure_storage = validate_structure_storage_metrics(structure_storage)
@@ -6940,6 +7148,21 @@ def build_record(
         for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick agent activity history changed inconsistently")
+        latest_task_present = any(key in latest for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS)
+        current_task_present = any(key in current_point for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS)
+        if not latest_task_present and current_task_present:
+            # Task assignments are derived from the same already-validated
+            # snapshot.  Backfill this exact same-tick census once rather than
+            # inventing older points.
+            for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_task_present = True
+        if latest_task_present != current_task_present:
+            raise ObserverRuntimeError("same-tick agent task assignment history presence changed inconsistently")
+        for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick agent task assignment history changed inconsistently")
         latest_social_present = any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         current_social_present = any(key in current_point for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         if latest_social_present != current_social_present:

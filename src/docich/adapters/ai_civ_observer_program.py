@@ -39,6 +39,10 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_AGENT_ACTIVITY_CATEGORIES,
     OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY,
     OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS,
+    OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY,
+    OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS,
+    OBSERVER_AGENT_TASK_SOURCES,
+    OBSERVER_AGENT_TASK_TYPES,
     OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
     OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS,
     OBSERVER_INTERVENTION_HISTORY_KEYS,
@@ -323,6 +327,31 @@ _AGENT_ACTIVITY_LABELS = {
     "other": "その他",
 }
 
+_AGENT_TASK_TYPE_LABELS = {
+    "move": "移動",
+    "gather": "採取",
+    "build": "建設",
+    "deposit": "搬送",
+    "trade": "交易",
+}
+
+
+def _agent_task_assignment_totals(counts) -> tuple[dict, int, int]:
+    """Aggregate fixed type totals and external assignments from valid counts."""
+
+    type_totals = {}
+    external = 0
+    unassigned = counts.get("unassigned", 0)
+    for task_type in OBSERVER_AGENT_TASK_TYPES:
+        total = 0
+        for source in OBSERVER_AGENT_TASK_SOURCES:
+            count = counts.get(f"{task_type}_{source}", 0)
+            total += count
+            if source == "external":
+                external += count
+        type_totals[task_type] = total
+    return type_totals, external, unassigned
+
 
 def _reproductive_metrics_suffix(metrics) -> str:
     """Compact aggregate reproductive census; empty when upstream fields are absent."""
@@ -495,6 +524,45 @@ def _agent_activity_suffix(metrics) -> str:
         f" / 行動{coverage} " + "・".join(parts)
         + f" / 自律{enabled}・外部{disabled}"
     )
+
+
+def _agent_task_assignment_suffix(metrics) -> str:
+    """Compact fixed type/source task census; raw task fields are never shown."""
+
+    assignments = metrics.get("agentTaskAssignments")
+    if not isinstance(assignments, dict):
+        return ""
+    observed = assignments.get("observedAgents")
+    counts = assignments.get("counts")
+    if (not isinstance(counts, dict) or not counts
+            or type(observed) is not int or isinstance(observed, bool) or observed <= 0):
+        return ""
+    for category, count in counts.items():
+        if (category not in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY
+                or type(count) is not int or isinstance(count, bool) or count <= 0):
+            return ""
+    if sum(counts.values()) != observed:
+        return ""
+    totals = _agent_task_assignment_totals(counts)
+    type_totals, external, unassigned = totals
+    rows = [
+        (task_type, count)
+        for task_type in OBSERVER_AGENT_TASK_TYPES
+        if (count := type_totals[task_type]) > 0
+    ]
+    order = {task_type: index for index, task_type in enumerate(OBSERVER_AGENT_TASK_TYPES)}
+    rows.sort(key=lambda row: (-row[1], order[row[0]]))
+    parts = []
+    if unassigned:
+        parts.append(f"未{unassigned}")
+    parts.extend(f"{_AGENT_TASK_TYPE_LABELS[task_type]}{count}" for task_type, count in rows[:2])
+    hidden = sum(count for _task_type, count in rows[2:])
+    if hidden:
+        parts.append(f"他{hidden}")
+    if not parts:
+        return ""
+    external_text = f"・外部{external}" if external else ""
+    return f" / 任務 " + "・".join(parts) + external_text
 
 
 def _resource_amount(value) -> int | None:
@@ -1543,6 +1611,75 @@ def _agent_activity_trend_text(history) -> str | None:
     return f"行動推移(最大{maximum}) {rendered}"
 
 
+def _agent_task_assignment_trend_text(history) -> str | None:
+    """Changed fixed task type/source census trends, without raw task fields."""
+
+    if not isinstance(history, (list, tuple)):
+        return None
+    rows = []
+    for entry in history:
+        if not isinstance(entry, dict) or "agentTaskAssignmentObservedAgents" not in entry:
+            continue
+        if set(OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS) - set(entry):
+            return None
+        values = {}
+        for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS:
+            value = entry.get(key)
+            if type(value) is not int or isinstance(value, bool) or value < 0:
+                return None
+            values[key] = value
+        observed = values["agentTaskAssignmentObservedAgents"]
+        category_sum = sum(
+            values[OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY[category]]
+            for category in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY
+        )
+        population = entry.get("populationLiving")
+        if category_sum != observed or observed != population:
+            return None
+        rows.append(values)
+    if len(rows) < 2:
+        return None
+    rows = rows[-8:]
+
+    def source_key(task_type, source):
+        return OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY[f"{task_type}_{source}"]
+
+    def type_series(task_type):
+        return [
+            sum(row[source_key(task_type, source)] for source in OBSERVER_AGENT_TASK_SOURCES)
+            for row in rows
+        ]
+
+    candidates = []
+    for index, task_type in enumerate(OBSERVER_AGENT_TASK_TYPES):
+        values = type_series(task_type)
+        if len(set(values)) > 1 and max(values) > 0:
+            candidates.append((max(values) - min(values), index, _AGENT_TASK_TYPE_LABELS[task_type], values))
+    unassigned_key = OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY["unassigned"]
+    unassigned_values = [row[unassigned_key] for row in rows]
+    if len(set(unassigned_values)) > 1:
+        candidates.append((max(unassigned_values) - min(unassigned_values), 90, "未", unassigned_values))
+    external_values = [
+        sum(row[source_key(task_type, "external")] for task_type in OBSERVER_AGENT_TASK_TYPES)
+        for row in rows
+    ]
+    if len(set(external_values)) > 1 and max(external_values) > 0:
+        candidates.append((max(external_values) - min(external_values), 91, "外部", external_values))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda row: (-row[0], row[1]))
+    series = candidates[:3]
+    series.sort(key=lambda row: row[1])
+    maximum = max(value for _spread, _index, _label, values in series for value in values)
+    if maximum == 0:
+        return None
+    rendered = " ".join(
+        f"{label}{_count_sparkline(values, maximum)}({values[0]}→{values[-1]})"
+        for _spread, _index, label, values in series
+    )
+    return f"任務推移(最大{maximum}) {rendered}"
+
+
 def _activity_social_trend_text(history, social, social_recency=None) -> str | None:
     """Compact exchange/relationship trends on one bounded display line.
 
@@ -1552,6 +1689,9 @@ def _activity_social_trend_text(history, social, social_recency=None) -> str | N
     """
 
     parts = []
+    task_assignments = _agent_task_assignment_trend_text(history)
+    if task_assignments is not None:
+        parts.append(task_assignments)
     agent_activity = _agent_activity_trend_text(history)
     if agent_activity is not None:
         parts.append(agent_activity)
@@ -1981,7 +2121,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         window_counts += f" / {pregnancy_loss_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}{_lineage_history_suffix(draft.get('metricsHistory'))}",
+        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_agent_task_assignment_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}{_lineage_history_suffix(draft.get('metricsHistory'))}",
         window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]
