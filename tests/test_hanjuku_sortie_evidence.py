@@ -1095,8 +1095,8 @@ def test_a_card_absent_from_the_panel_is_left_behind_after_bounded_readings():
     assert rec['deviation_reason'] == 'ダイチスイムを選べないため携行せずに出撃する'
     assert policy._deploy_cards(policy._order(mem), mem) == ['ブラッキー', 'フットバース']
     assert policy.deploy_step(screen, mem) == [policy.pad('down')]
-    # 次の観測では、落とした札で空いた残り枠へ既存の強い札を残したまま追加する。
-    assert policy._deploy_cards(policy._order(mem), mem) == ['ブラッキー', 'フットバース', 'ノリウツール']
+    # ノリウツールはボスkitの現有枚数を崩さないため、残枠が増えてもこの通常出撃へは足さない。
+    assert policy._deploy_cards(policy._order(mem), mem) == ['ブラッキー', 'フットバース']
 
 
 def test_no_carry_slot_left_drops_every_remaining_card():

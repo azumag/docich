@@ -34,7 +34,7 @@ def _valid_roles(roles, cards):
     if roles['strong'] is not None:
         from .kit import strong_card_kit_cards
         strong = strong_card_kit_cards(roles['strong'])
-        if not strong or _role_cards(strong, cards) != strong:
+        if not strong or sorted(_role_cards(strong, cards) or []) != sorted(strong):
             return False
     for key in ('rare', 'override'):
         value = roles[key]
