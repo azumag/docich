@@ -141,6 +141,20 @@ OBSERVER_ACTIVITY_EVENT_KINDS = {
     "tradeFailedEvents": "trade_failed",
 }
 OBSERVER_ACTIVITY_HISTORY_KEYS = tuple(OBSERVER_ACTIVITY_EVENT_KINDS)
+OBSERVER_CONVERSATION_TOPIC_EVENT_TYPES = {
+    "conversationWarningEvents": "warning",
+    "conversationResourceReportEvents": "resource_report",
+    "conversationConstructionEvents": "construction",
+    "conversationLogisticsEvents": "logistics",
+    "conversationTradeEvents": "trade",
+    "conversationSupplyShortageEvents": "supply_shortage",
+    "conversationGoalEvents": "goal",
+}
+OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS = tuple(OBSERVER_CONVERSATION_TOPIC_EVENT_TYPES)
+OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS = (
+    "conversationTopicClassifiedEvents",
+    *OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS,
+)
 OBSERVER_SOCIAL_MEMORY_LIMIT = 8
 OBSERVER_SOCIAL_FAMILIARITY_MAX = 32
 OBSERVER_SOCIAL_HISTORY_KEYS = (
@@ -380,6 +394,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_CROSS_REGION_HISTORY_KEYS)
         | set(OBSERVER_RESOURCE_HISTORY_KEYS)
         | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
+        | set(OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
@@ -421,7 +436,7 @@ def _metrics_history_entry(value) -> dict:
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history resource count is invalid")
             entry[key] = count
-    for key in OBSERVER_ACTIVITY_HISTORY_KEYS:
+    for key in OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS:
         if key in value:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
@@ -570,6 +585,15 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history exchange activity is incomplete")
         if sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS) > OBSERVATION_MAX_EVENTS_PER_RUN:
             raise ObserverRuntimeError("metrics history exchange activity exceeds the event bound")
+    topic_present = [key in value for key in OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS]
+    if any(topic_present):
+        if not all(topic_present) or not all(activity_present):
+            raise ObserverRuntimeError("metrics history conversation topic activity is incomplete")
+        classified = entry["conversationTopicClassifiedEvents"]
+        if sum(entry[key] for key in OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS) != classified:
+            raise ObserverRuntimeError("metrics history conversation topic counts are inconsistent")
+        if classified > entry["agentConversationEvents"]:
+            raise ObserverRuntimeError("metrics history conversation topic counts exceed conversation events")
     capacity_present = [key in value for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS]
     if any(capacity_present):
         if not all(capacity_present):
@@ -4973,7 +4997,7 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     """
 
     empty = {"classificationPresent": False}
-    empty.update({key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS})
+    empty.update({key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS})
     if previous_tick is None:
         return empty
     previous_tick = _as_int(previous_tick)
@@ -4982,7 +5006,10 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
         raise ObserverRuntimeError("exchange activity observation window is invalid")
 
     counts = {key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS}
+    topic_counts = {key: 0 for key in OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS}
+    topic_classified = 0
     kind_to_key = {kind: key for key, kind in OBSERVER_ACTIVITY_EVENT_KINDS.items()}
+    topic_to_key = {topic: key for key, topic in OBSERVER_CONVERSATION_TOPIC_EVENT_TYPES.items()}
     for event in events:
         if not isinstance(event, dict):
             raise ObserverRuntimeError("exchange activity events must be objects")
@@ -4992,10 +5019,25 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
         event_tick = _as_int(event.get("tick"))
         if event_tick is None or event_tick < 0:
             raise ObserverRuntimeError("exchange activity event tick is invalid")
-        if previous_tick < event_tick <= current_tick:
-            counts[key] += 1
+        if not previous_tick < event_tick <= current_tick:
+            continue
+        counts[key] += 1
+        if key != "agentConversationEvents":
+            continue
+        data = event.get("data")
+        if data is None:
+            continue
+        if not isinstance(data, dict):
+            raise ObserverRuntimeError("conversation event data is invalid")
+        topic_key = topic_to_key.get(data.get("topic"))
+        if topic_key is None:
+            raise ObserverRuntimeError("conversation event topic is invalid")
+        topic_counts[topic_key] += 1
+        topic_classified += 1
     result = {"classificationPresent": True}
     result.update(counts)
+    result["conversationTopicClassifiedEvents"] = topic_classified
+    result.update(topic_counts)
     return result
 
 
@@ -5652,7 +5694,7 @@ def build_record(
             current_point[key] = cross_region[source_key]
     activity = diff.get("eventActivity")
     if isinstance(activity, dict) and activity.get("classificationPresent") is True:
-        for key in OBSERVER_ACTIVITY_HISTORY_KEYS:
+        for key in OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS:
             count = activity.get(key)
             if type(count) is not int or isinstance(count, bool):
                 raise ObserverRuntimeError("exchange activity history fields are incomplete")

@@ -878,10 +878,34 @@ def _activity_trend_text(history) -> str | None:
     if not series:
         return None
     maximum = max(value for _, values in series for value in values)
-    return (
+    text = (
         f"交流・交易推移(最大{maximum}): "
         + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in series)
     )
+
+    def combined_topic_series(keys):
+        series_for_group = [_trailing_resource_series(history, key) for key in keys]
+        if not series_for_group or any(len(values) != len(series_for_group[0]) for values in series_for_group):
+            return []
+        return [sum(values) for values in zip(*series_for_group)]
+
+    topic_series = []
+    for keys, label in (
+        (("conversationWarningEvents", "conversationResourceReportEvents", "conversationSupplyShortageEvents"), "資需"),
+        (("conversationConstructionEvents", "conversationLogisticsEvents"), "建搬"),
+        (("conversationTradeEvents",), "交易"),
+        (("conversationGoalEvents",), "目標"),
+    ):
+        values = combined_topic_series(keys)
+        if len(values) >= 2:
+            topic_series.append((label, values))
+    if topic_series:
+        maximum = max(value for _, values in topic_series for value in values)
+        text += (
+            f" / 会話話題推移(最大{maximum}): "
+            + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in topic_series)
+        )
+    return text
 
 
 def _activity_current_text(activity) -> str | None:
@@ -894,7 +918,37 @@ def _activity_current_text(activity) -> str | None:
             return None
         values.append(count)
     conversation, completed, failed = values
-    return f"交流・交易: 会話{conversation}・交易成立{completed}・失敗{failed}（公開イベント窓）"
+    text = f"交流・交易: 会話{conversation}・交易成立{completed}・失敗{failed}（公開イベント窓）"
+    if "conversationTopicClassifiedEvents" not in activity:
+        return text
+    classified = activity.get("conversationTopicClassifiedEvents")
+    if type(classified) is not int or isinstance(classified, bool) or not 0 <= classified <= conversation:
+        return None
+    topic_parts = []
+    topic_total = 0
+    for key, label in (
+        ("conversationWarningEvents", "警告"),
+        ("conversationResourceReportEvents", "資源"),
+        ("conversationConstructionEvents", "建設"),
+        ("conversationLogisticsEvents", "搬送"),
+        ("conversationTradeEvents", "交易"),
+        ("conversationSupplyShortageEvents", "不足"),
+        ("conversationGoalEvents", "目標"),
+    ):
+        count = activity.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        topic_total += count
+        if count:
+            topic_parts.append(f"{label}{count}")
+    if topic_total != classified:
+        return None
+    unclassified = conversation - classified
+    if unclassified:
+        topic_parts.append(f"未分類{unclassified}")
+    if topic_parts:
+        text += f" / 話題: {'・'.join(topic_parts)}"
+    return text
 
 
 def _social_current_text(social) -> str | None:
