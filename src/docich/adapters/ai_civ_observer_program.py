@@ -35,12 +35,14 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
+    OBSERVER_AGENT_CAPACITY_MAX,
     OBSERVER_SOCIAL_HISTORY_KEYS,
     OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS,
     OBSERVER_STRUCTURE_TYPES,
     OBSERVER_TOPIC_COUNT,
     OBSERVER_TRAIT_HISTORY_KEYS,
     OBSERVER_TRAIT_MAX_MILLI,
+    OBSERVER_TRADE_RESOURCE_VOLUME_KEYS,
     OBSERVER_TRAIT_MIN_MILLI,
     build_diary_draft,
     build_record,
@@ -840,6 +842,13 @@ def _resource_trend_lines(history) -> list[str]:
             f"資材推移(最大{maximum}): "
             + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in material_series)
         )
+    volume_series = [_trailing_resource_series(history, key) for key in OBSERVER_TRADE_RESOURCE_VOLUME_KEYS]
+    if volume_series and all(len(values) == len(volume_series[0]) for values in volume_series):
+        volume_totals = [sum(values) for values in zip(*volume_series)]
+        if len(volume_totals) >= 2:
+            resource_trend_parts.append(
+                f"交易量{_sparkline(volume_totals)}（{volume_totals[0]}→{volume_totals[-1]}）"
+            )
     if resource_trend_parts:
         lines.append(" / ".join(resource_trend_parts))
     agent_series = []
@@ -948,6 +957,40 @@ def _activity_current_text(activity) -> str | None:
         topic_parts.append(f"未分類{unclassified}")
     if topic_parts:
         text += f" / 話題: {'・'.join(topic_parts)}"
+    if "tradeResourceClassifiedEvents" not in activity:
+        return text
+    classified_trade = activity.get("tradeResourceClassifiedEvents")
+    if type(classified_trade) is not int or isinstance(classified_trade, bool) or not 0 <= classified_trade <= completed:
+        return None
+    volumes = {}
+    for key in OBSERVER_TRADE_RESOURCE_VOLUME_KEYS:
+        count = activity.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        volumes[key] = count
+    volume_cap = classified_trade * OBSERVER_AGENT_CAPACITY_MAX
+    if any(count > volume_cap for count in volumes.values()):
+        return None
+
+    def resource_parts(prefix):
+        return [
+            f"{label}{volumes[f'{prefix}{kind.capitalize()}']}"
+            for kind, label in (("wood", "木"), ("stone", "石"), ("food", "食"))
+            if volumes[f"{prefix}{kind.capitalize()}"]
+        ]
+
+    volume_parts = []
+    offer_parts = resource_parts("tradeOffer")
+    request_parts = resource_parts("tradeRequest")
+    if offer_parts:
+        volume_parts.append("供(" + "・".join(offer_parts) + ")")
+    if request_parts:
+        volume_parts.append("求(" + "・".join(request_parts) + ")")
+    unclassified_trade = completed - classified_trade
+    if unclassified_trade:
+        volume_parts.append(f"量不明{unclassified_trade}")
+    if volume_parts:
+        text += f" / 交易資源: {'・'.join(volume_parts)}"
     return text
 
 
@@ -1453,6 +1496,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "役割 census は生存個体のaggregateで、構成比変化は出生・死亡・移住・役割変更のどれ由来かを区別しない。"
             "構造物 census は固定type/statusのaggregateで、位置・所属勢力・個別進捗やどの構造物が変化したかは示さない。"
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
+            "交易資源量は成立イベントに offer/request があるものだけを fixed resource kind へ集計した窓内総量で、未分類・失敗・世界全体の流通量を含めない。"
             "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
             "HP census は生存個体のaggregateで、HP低下の原因を戦闘・飢餓・病気へ断定しない。"
             "エネルギー census も生存個体のaggregateで、固定した数値帯の分布であり、飢餓・疲労・行動不能やその原因を断定しない。"

@@ -570,6 +570,8 @@ def test_runtime_exchange_activity_counts_only_public_events_inside_the_window()
     assert activity["classificationPresent"] is True
     assert activity["conversationTopicClassifiedEvents"] == 0
     assert all(activity[key] == 0 for key in mod.OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS)
+    assert activity["tradeResourceClassifiedEvents"] == 0
+    assert all(activity[key] == 0 for key in mod.OBSERVER_TRADE_RESOURCE_VOLUME_KEYS)
     assert "会話・交易イベントが継続するか" in mod.next_focus(diff)
 
     first = mod.diff_observation(data, None)
@@ -612,6 +614,67 @@ def test_runtime_conversation_topic_activity_counts_fixed_enum_only():
         mod.diff_observation(malformed, malformed["previous"])
 
 
+def test_runtime_trade_resource_activity_sums_fixed_resource_kind_amounts_only():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {
+            "id": "evt-before",
+            "tick": 30,
+            "kind": "trade_completed",
+            "message": "before",
+            "data": {
+                "offer": {"wood": 9, "stone": 0, "food": 0},
+                "request": {"wood": 0, "stone": 9, "food": 0},
+            },
+        },
+        {
+            "id": "evt-trade",
+            "tick": 31,
+            "kind": "trade_completed",
+            "message": "trade",
+            "data": {
+                "targetAgentId": "agent-secret",
+                "offer": {"wood": 1, "stone": 2, "food": 3},
+                "request": {"wood": 4, "stone": 5, "food": 6},
+            },
+        },
+        {
+            "id": "evt-legacy",
+            "tick": 32,
+            "kind": "trade_completed",
+            "message": "legacy",
+        },
+    ]
+
+    activity = mod.diff_observation(data, data["previous"])["eventActivity"]
+    assert activity["tradeCompletedEvents"] == 2
+    assert activity["tradeResourceClassifiedEvents"] == 1
+    assert {key: activity[key] for key in mod.OBSERVER_TRADE_RESOURCE_VOLUME_KEYS} == {
+        "tradeOfferWood": 1,
+        "tradeOfferStone": 2,
+        "tradeOfferFood": 3,
+        "tradeRequestWood": 4,
+        "tradeRequestStone": 5,
+        "tradeRequestFood": 6,
+    }
+
+    malformed = copy.deepcopy(data)
+    malformed["events"][1]["data"]["offer"]["wood"] = -1
+    with pytest.raises(ValueError, match="trade event offer resource amount is invalid"):
+        mod.diff_observation(malformed, malformed["previous"])
+
+    incomplete = copy.deepcopy(data)
+    del incomplete["events"][1]["data"]["request"]["food"]
+    with pytest.raises(ValueError, match="trade event request resources are invalid"):
+        mod.diff_observation(incomplete, incomplete["previous"])
+
+    malformed_data = copy.deepcopy(data)
+    malformed_data["events"][1]["data"] = []
+    with pytest.raises(ValueError, match="trade event data is invalid"):
+        mod.diff_observation(malformed_data, malformed_data["previous"])
+
+
 def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     mod = runtime()
     data = mod.load_observation(FIXTURE)
@@ -630,6 +693,8 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     }
     assert latest["conversationTopicClassifiedEvents"] == 0
     assert all(latest[key] == 0 for key in mod.OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS)
+    assert latest["tradeResourceClassifiedEvents"] == 0
+    assert all(latest[key] == 0 for key in mod.OBSERVER_TRADE_RESOURCE_VOLUME_KEYS)
 
     base_point = {
         "tick": 1,
@@ -679,6 +744,27 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     excessive_topic["agentConversationEvents"] = 1
     with pytest.raises(ValueError, match="conversation topic counts exceed conversation events"):
         mod.validate_metrics_history([excessive_topic])
+
+    trade_volumes = dict.fromkeys(mod.OBSERVER_TRADE_RESOURCE_VOLUME_KEYS, 0)
+    trade_volumes["tradeOfferFood"] = 2
+    trade_volumes["tradeRequestStone"] = 1
+    valid_trade = dict(valid, tradeResourceClassifiedEvents=1, **trade_volumes)
+    assert mod.validate_metrics_history([valid_trade])[0]["tradeOfferFood"] == 2
+
+    partial_trade = copy.deepcopy(valid_trade)
+    del partial_trade["tradeRequestFood"]
+    with pytest.raises(ValueError, match="trade resource activity is incomplete"):
+        mod.validate_metrics_history([partial_trade])
+
+    excessive_trade = copy.deepcopy(valid_trade)
+    excessive_trade["tradeCompletedEvents"] = 0
+    with pytest.raises(ValueError, match="trade resource counts exceed completed trades"):
+        mod.validate_metrics_history([excessive_trade])
+
+    inconsistent_trade = copy.deepcopy(valid_trade)
+    inconsistent_trade["tradeOfferFood"] = mod.OBSERVER_AGENT_CAPACITY_MAX + 1
+    with pytest.raises(ValueError, match="trade resource volumes are inconsistent"):
+        mod.validate_metrics_history([inconsistent_trade])
 
 
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():

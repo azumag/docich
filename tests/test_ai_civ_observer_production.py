@@ -516,6 +516,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "conversationTradeEvents": 0,
             "conversationSupplyShortageEvents": 1,
             "conversationGoalEvents": 0,
+            "tradeResourceClassifiedEvents": 0,
+            "tradeOfferWood": 0,
+            "tradeOfferStone": 0,
+            "tradeOfferFood": 0,
+            "tradeRequestWood": 0,
+            "tradeRequestStone": 0,
+            "tradeRequestFood": 0,
             "socialObservedAgents": 8,
             "socialAgentsWithMemory": 4,
             "socialMemoryEntries": 6,
@@ -576,6 +583,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "conversationTradeEvents": 0,
             "conversationSupplyShortageEvents": 1,
             "conversationGoalEvents": 0,
+            "tradeResourceClassifiedEvents": 1,
+            "tradeOfferWood": 0,
+            "tradeOfferStone": 0,
+            "tradeOfferFood": 2,
+            "tradeRequestWood": 0,
+            "tradeRequestStone": 1,
+            "tradeRequestFood": 0,
             "socialObservedAgents": 9,
             "socialAgentsWithMemory": 5,
             "socialMemoryEntries": 8,
@@ -616,6 +630,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "conversationTradeEvents": 0,
             "conversationSupplyShortageEvents": 1,
             "conversationGoalEvents": 0,
+            "tradeResourceClassifiedEvents": 1,
+            "tradeOfferWood": 0,
+            "tradeOfferStone": 0,
+            "tradeOfferFood": 2,
+            "tradeRequestWood": 0,
+            "tradeRequestStone": 1,
+            "tradeRequestFood": 0,
         },
         "metrics": {
             "populationLiving": 11,
@@ -777,7 +798,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     assert any("窓内訳・移住示唆(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
     assert any("跨地域流入" in item for item in payload["observation"]["currentMetrics"])
     assert any("会話話題推移(最大2): 資需▅█ 建搬▁▁ 交易▁▁ 目標▁▁" in item for item in payload["observation"]["currentMetrics"])
-    assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓） / 話題: 警告1・不足1" in item for item in payload["observation"]["currentMetrics"])
+    assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓） / 話題: 警告1・不足1 / 交易資源: 供(食2)・求(石1)" in item for item in payload["observation"]["currentMetrics"])
     assert (
         "交流・交易推移(最大2): 会話▅█ 成立▁▅ 失敗▁▅ / "
         "会話話題推移(最大2): 資需▅█ 建搬▁▁ 交易▁▁ 目標▁▁ / "
@@ -799,7 +820,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "構造物保管: 食30・木180・石80 / 290/740・満杯1/3・食あり2",
         "構造物保管推移: 利用率28%→39%・食▅█（15→30）",
         "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
-        "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅ / 資材推移(最大30): 携帯▂▃ 備蓄▇█ 地表▄▄",
+        "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅ / 資材推移(最大30): 携帯▂▃ 備蓄▇█ 地表▄▄ / 交易量▁█（0→3）",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅ / エネ総量▁█（420→440）",
     ]
     assert payload["observation"]["individualSpotlights"] == [
@@ -1731,9 +1752,29 @@ def test_activity_current_text_marks_unclassified_conversations_without_data():
         "conversationTradeEvents": 0,
         "conversationSupplyShortageEvents": 1,
         "conversationGoalEvents": 0,
+        "tradeResourceClassifiedEvents": 0,
+        "tradeOfferWood": 0,
+        "tradeOfferStone": 0,
+        "tradeOfferFood": 0,
+        "tradeRequestWood": 0,
+        "tradeRequestStone": 0,
+        "tradeRequestFood": 0,
     }
     assert _activity_current_text(activity) == (
         "交流・交易: 会話2・交易成立0・失敗0（公開イベント窓） / 話題: 不足1・未分類1"
     )
     broken = dict(activity, conversationGoalEvents=1)
     assert _activity_current_text(broken) is None
+
+    activity.update({
+        "tradeCompletedEvents": 2,
+        "tradeResourceClassifiedEvents": 1,
+        "tradeOfferFood": 2,
+        "tradeRequestStone": 1,
+    })
+    assert _activity_current_text(activity) == (
+        "交流・交易: 会話2・交易成立2・失敗0（公開イベント窓） / 話題: 不足1・未分類1 / "
+        "交易資源: 供(食2)・求(石1)・量不明1"
+    )
+    broken_trade = dict(activity, tradeResourceClassifiedEvents=3)
+    assert _activity_current_text(broken_trade) is None
