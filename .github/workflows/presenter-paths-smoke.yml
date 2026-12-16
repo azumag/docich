@@ -126,6 +126,20 @@ jobs:
           if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
             sudo sed -i 's#azure.archive.ubuntu.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt
           fi
+          # packages.microsoft.com intermittently answers its index with 403
+          # Forbidden, and one failing repository fails the whole
+          # index refresh even though nothing in these jobs installs from
+          # it. Drop any source entry pointing at that host for the lifetime
+          # of the runner; the ubuntu archives carry every package needed.
+          # Guarded like the mirror swap so hermetic replays never touch a
+          # real sources directory.
+          if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+            for list in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              if [ -f "$list" ] && grep -q 'packages\.microsoft\.com' "$list"; then
+                sudo mv "$list" "$list.ci-disabled"
+              fi
+            done
+          fi
           # The actions/cache step above restores .deb files into ~/apt-debs
           # (it cannot write the root-owned archive directory itself). Seed
           # apt's real archives from it so the install below runs from the
@@ -193,6 +207,20 @@ jobs:
           # cli-nethack-presenter step above (#4624, #4625 run 44360312635).
           if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
             sudo sed -i 's#azure.archive.ubuntu.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt
+          fi
+          # packages.microsoft.com intermittently answers its index with 403
+          # Forbidden, and one failing repository fails the whole
+          # index refresh even though nothing in these jobs installs from
+          # it. Drop any source entry pointing at that host for the lifetime
+          # of the runner; the ubuntu archives carry every package needed.
+          # Guarded like the mirror swap so hermetic replays never touch a
+          # real sources directory.
+          if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+            for list in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              if [ -f "$list" ] && grep -q 'packages\.microsoft\.com' "$list"; then
+                sudo mv "$list" "$list.ci-disabled"
+              fi
+            done
           fi
           # Same apt-debs staging as the cli-nethack-presenter step above:
           # seed /var/cache/apt/archives from the restored cache so the
@@ -314,6 +342,20 @@ jobs:
           if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
             sudo sed -i 's#azure.archive.ubuntu.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt
           fi
+          # packages.microsoft.com intermittently answers its index with 403
+          # Forbidden, and one failing repository fails the whole
+          # index refresh even though nothing in these jobs installs from
+          # it. Drop any source entry pointing at that host for the lifetime
+          # of the runner; the ubuntu archives carry every package needed.
+          # Guarded like the mirror swap so hermetic replays never touch a
+          # real sources directory.
+          if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+            for list in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              if [ -f "$list" ] && grep -q 'packages\.microsoft\.com' "$list"; then
+                sudo mv "$list" "$list.ci-disabled"
+              fi
+            done
+          fi
           # Same apt-debs staging as the cli-nethack-presenter step above:
           # seed /var/cache/apt/archives from the restored cache so the
           # install runs from it, and harvest new downloads back for the
@@ -385,6 +427,20 @@ jobs:
           # cli-nethack-presenter step above (#4624, #4625 run 44360312635).
           if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
             sudo sed -i 's#azure.archive.ubuntu.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt
+          fi
+          # packages.microsoft.com intermittently answers its index with 403
+          # Forbidden, and one failing repository fails the whole
+          # index refresh even though nothing in these jobs installs from
+          # it. Drop any source entry pointing at that host for the lifetime
+          # of the runner; the ubuntu archives carry every package needed.
+          # Guarded like the mirror swap so hermetic replays never touch a
+          # real sources directory.
+          if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+            for list in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              if [ -f "$list" ] && grep -q 'packages\.microsoft\.com' "$list"; then
+                sudo mv "$list" "$list.ci-disabled"
+              fi
+            done
           fi
           # Same apt-debs staging as the cli-nethack-presenter step above:
           # seed /var/cache/apt/archives from the restored cache so the

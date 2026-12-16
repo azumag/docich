@@ -184,6 +184,21 @@ jobs:
             if [ "${GITHUB_ACTIONS:-}" = "true" ] && [ -f /etc/apt/apt-mirrors.txt ]; then
               sudo sed -i 's#azure.archive.ubuntu.com#archive.ubuntu.com#g' /etc/apt/apt-mirrors.txt
             fi
+            # packages.microsoft.com intermittently answers its index with
+            # 403 Forbidden (run 49799829108 shard 3/12), and a single failing
+            # repository fails the whole index refresh — burning the retry
+            # budget even though nothing in this job installs from it. Drop
+            # any source entry pointing at that host for the lifetime of the
+            # runner; the ubuntu archives carry every package the job needs.
+            # Guarded like the mirror swap so hermetic replays never touch a
+            # real sources directory.
+            if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+              for list in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+                if [ -f "$list" ] && grep -q 'packages\.microsoft\.com' "$list"; then
+                  sudo mv "$list" "$list.ci-disabled"
+                fi
+              done
+            fi
             # The actions/cache step above restores .deb files into ~/apt-debs
             # (it cannot write the root-owned archive directory itself). Seed
             # apt's real archives from it so the install runs from the cache,
