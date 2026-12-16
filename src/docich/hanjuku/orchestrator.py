@@ -2572,11 +2572,20 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # legacy A presses stalled the run). The open list itself is evidence
     # enough to let card_list_step back out with B.
     empty_card_text = battle_menus_flow._is_empty_card_list_text(screen)
-    card_list=bool(flow) and (
+    # A released/finished card_flow can leave the explicit empty-list text on
+    # screen after a frame drop or delayed input. Inside a live battle that
+    # text still belongs to card_list_step (B out), not to the summon dialogue
+    # pace that holds A forever. Outside a battle (sortie card_select, shop,
+    # etc.) this orphan route must stay off.
+    orphan_empty_card_list = (
+        isinstance(mem.get('battle'), dict)
+        and kind in {'battle','text','unknown'}
+        and empty_card_text)
+    card_list=orphan_empty_card_list or (bool(flow) and (
         (kind in {'text','unknown'} and (
             (flow.get('stage') == 'list' and (kind == 'text' or flow.get('survival')))
             or any(w in readers.ALL_CARD_NAMES for line in screen.lines for _,w in line.spans())))
-        or (kind in {'battle','text','unknown'} and empty_card_text))
+        or (kind in {'battle','text','unknown'} and empty_card_text)))
     # Egg/card announcements and fades inside a battle are not its end; only
     # a return to the map or a following event/menu closes the record.
     if kind != 'battle_menu_pending':
