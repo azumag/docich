@@ -212,6 +212,8 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 compare = await page.locator(".hanjuku-compare").inner_text()
                 assert "ギガメデス" in compare and "しゅじんこう" in compare
                 assert "最大HP" in compare and "卵補正" in compare and "得意" in compare
+                assert "接: X≦44" in compare
+                assert "壁: HPが4の倍数（現在114）" in compare
                 eggdrop = await page.locator(".hanjuku-eggdrop").inner_text()
                 assert "HP226+114=340" in eggdrop
                 assert "余り5" in eggdrop and "卵落>5" in eggdrop
@@ -265,6 +267,31 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 assert fit["bottom"] <= fit["feedBottom"] + 1
             finally:
                 await context.close()
+    browser_factory(check)
+
+
+def test_player_castle_defense_thought_override_is_marked(overlay_url, browser_factory):
+    async def check(browser):
+        lines = _melee_lines()
+        enemy_at = next(i for i, line in enumerate(lines) if line.startswith('  敵将軍:'))
+        ally_at = next(i for i, line in enumerate(lines) if line.startswith('  味方将軍:'))
+        lines[enemy_at] += ' / 自城防衛'
+        lines[ally_at] = lines[ally_at].replace('思考パターン 2', '思考パターン 3')
+        context, page, errors = await _open_overlay(browser, overlay_url, _state(lines))
+        try:
+            await page.wait_for_selector(".hanjuku-thought-overridden")
+            assert errors == []
+            compare = await page.locator(".hanjuku-compare").inner_text()
+            assert "接: X≦44" in compare
+            assert "OW: 1" in compare
+            assert "接壁: X≦44" in compare
+            assert "または HPが4の倍数（現在114）" in compare
+            assert await page.locator("td.hanjuku-thought-overridden").count() == 1
+            ow_color = await page.locator(".hanjuku-thought-ow").evaluate(
+                "el => getComputedStyle(el).color")
+            assert ow_color != "rgb(227, 241, 248)"
+        finally:
+            await context.close()
     browser_factory(check)
 
 

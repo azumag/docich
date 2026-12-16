@@ -913,9 +913,11 @@ def _hanjuku_duel(battle, identity=None):
     if not ally_profile or ally_profile.get('name') != ally:
         ally_profile = None
     reference_module = _hanjuku_reference_for(identity)
+    battle_side = battle.get('side') if battle.get('side') in {'attack', 'defense'} else None
     return {
         'enemy': enemy, 'ally': ally,
         'enemy_profile': enemy_profile, 'ally_profile': ally_profile,
+        'battle_side': battle_side,
         'enemy_egg': _hanjuku_egg_table(plan.get('enemy_egg_table')),
         'ally_egg': _hanjuku_egg_table(plan.get('ally_egg_table')),
         'summon_active': battle.get('summon_active') is True,
