@@ -508,6 +508,14 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentConversationEvents": 1,
             "tradeCompletedEvents": 0,
             "tradeFailedEvents": 0,
+            "conversationTopicClassifiedEvents": 1,
+            "conversationWarningEvents": 0,
+            "conversationResourceReportEvents": 0,
+            "conversationConstructionEvents": 0,
+            "conversationLogisticsEvents": 0,
+            "conversationTradeEvents": 0,
+            "conversationSupplyShortageEvents": 1,
+            "conversationGoalEvents": 0,
             "socialObservedAgents": 8,
             "socialAgentsWithMemory": 4,
             "socialMemoryEntries": 6,
@@ -560,6 +568,14 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentConversationEvents": 2,
             "tradeCompletedEvents": 1,
             "tradeFailedEvents": 1,
+            "conversationTopicClassifiedEvents": 2,
+            "conversationWarningEvents": 1,
+            "conversationResourceReportEvents": 0,
+            "conversationConstructionEvents": 0,
+            "conversationLogisticsEvents": 0,
+            "conversationTradeEvents": 0,
+            "conversationSupplyShortageEvents": 1,
+            "conversationGoalEvents": 0,
             "socialObservedAgents": 9,
             "socialAgentsWithMemory": 5,
             "socialMemoryEntries": 8,
@@ -592,6 +608,14 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "agentConversationEvents": 2,
             "tradeCompletedEvents": 1,
             "tradeFailedEvents": 1,
+            "conversationTopicClassifiedEvents": 2,
+            "conversationWarningEvents": 1,
+            "conversationResourceReportEvents": 0,
+            "conversationConstructionEvents": 0,
+            "conversationLogisticsEvents": 0,
+            "conversationTradeEvents": 0,
+            "conversationSupplyShortageEvents": 1,
+            "conversationGoalEvents": 0,
         },
         "metrics": {
             "populationLiving": 11,
@@ -752,10 +776,11 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     payload = observer_record_payload(draft, [Response()])
     assert any("窓内訳・移住示唆(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
     assert any("跨地域流入" in item for item in payload["observation"]["currentMetrics"])
-    assert any("交流・交易推移(最大2): 会話▅█ 成立▁▅ 失敗▁▅" in item for item in payload["observation"]["currentMetrics"])
-    assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓）" in item for item in payload["observation"]["currentMetrics"])
+    assert any("会話話題推移(最大2): 資需▅█ 建搬▁▁ 交易▁▁ 目標▁▁" in item for item in payload["observation"]["currentMetrics"])
+    assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓） / 話題: 警告1・不足1" in item for item in payload["observation"]["currentMetrics"])
     assert (
         "交流・交易推移(最大2): 会話▅█ 成立▁▅ 失敗▁▅ / "
+        "会話話題推移(最大2): 資需▅█ 建搬▁▁ 交易▁▁ 目標▁▁ / "
         "関係推移(最大9): 対象▇█ 保持▄▅ 記憶▆▇ 往復▂▃ 上限▁▂ 96内▅▆ 97-960▂▂ 休眠▁▂ / "
         "現在: 記憶8件・往復2組・保持5/9体・上限8到達1 / 鮮度: 96内6・97-960:1・休眠1"
     ) in payload["observation"]["currentMetrics"]
@@ -1688,3 +1713,27 @@ def test_inventory_capacity_trend_renders_only_contiguous_valid_rows():
     assert _inventory_capacity_trend_text(history[:1]) is None
     broken = [dict(history[0]), {"populationLiving": 3}]
     assert _inventory_capacity_trend_text(broken) is None
+
+
+def test_activity_current_text_marks_unclassified_conversations_without_data():
+    from docich.adapters.ai_civ_observer_program import _activity_current_text
+
+    activity = {
+        "classificationPresent": True,
+        "agentConversationEvents": 2,
+        "tradeCompletedEvents": 0,
+        "tradeFailedEvents": 0,
+        "conversationTopicClassifiedEvents": 1,
+        "conversationWarningEvents": 0,
+        "conversationResourceReportEvents": 0,
+        "conversationConstructionEvents": 0,
+        "conversationLogisticsEvents": 0,
+        "conversationTradeEvents": 0,
+        "conversationSupplyShortageEvents": 1,
+        "conversationGoalEvents": 0,
+    }
+    assert _activity_current_text(activity) == (
+        "交流・交易: 会話2・交易成立0・失敗0（公開イベント窓） / 話題: 不足1・未分類1"
+    )
+    broken = dict(activity, conversationGoalEvents=1)
+    assert _activity_current_text(broken) is None

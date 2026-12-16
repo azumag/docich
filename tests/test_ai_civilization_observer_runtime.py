@@ -561,12 +561,15 @@ def test_runtime_exchange_activity_counts_only_public_events_inside_the_window()
     ]
 
     diff = mod.diff_observation(data, data["previous"])
-    assert diff["eventActivity"] == {
-        "classificationPresent": True,
+    activity = diff["eventActivity"]
+    assert {key: activity[key] for key in mod.OBSERVER_ACTIVITY_HISTORY_KEYS} == {
         "agentConversationEvents": 1,
         "tradeCompletedEvents": 1,
         "tradeFailedEvents": 1,
     }
+    assert activity["classificationPresent"] is True
+    assert activity["conversationTopicClassifiedEvents"] == 0
+    assert all(activity[key] == 0 for key in mod.OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS)
     assert "会話・交易イベントが継続するか" in mod.next_focus(diff)
 
     first = mod.diff_observation(data, None)
@@ -576,6 +579,37 @@ def test_runtime_exchange_activity_counts_only_public_events_inside_the_window()
     invalid["events"][1]["tick"] = "31"
     with pytest.raises(ValueError, match="event tick is invalid"):
         mod.diff_observation(invalid, invalid["previous"])
+
+
+def test_runtime_conversation_topic_activity_counts_fixed_enum_only():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {"id": "evt-before", "tick": 30, "kind": "agent_conversation", "data": {"topic": "trade"}},
+        {"id": "evt-warning", "tick": 31, "kind": "agent_conversation", "data": {"topic": "warning"}},
+        {"id": "evt-report", "tick": 32, "kind": "agent_conversation", "data": {"topic": "resource_report"}},
+        {"id": "evt-shortage", "tick": 33, "kind": "agent_conversation", "data": {"topic": "supply_shortage"}},
+        {"id": "evt-goal", "tick": 34, "kind": "agent_conversation", "data": {"topic": "goal"}},
+    ]
+
+    activity = mod.diff_observation(data, data["previous"])["eventActivity"]
+    assert activity["agentConversationEvents"] == 4
+    assert activity["conversationTopicClassifiedEvents"] == 4
+    assert activity["conversationWarningEvents"] == 1
+    assert activity["conversationResourceReportEvents"] == 1
+    assert activity["conversationSupplyShortageEvents"] == 1
+    assert activity["conversationGoalEvents"] == 1
+    assert activity["conversationTradeEvents"] == 0
+
+    unknown = copy.deepcopy(data)
+    unknown["events"][1]["data"]["topic"] = "freeform"
+    with pytest.raises(ValueError, match="conversation event topic is invalid"):
+        mod.diff_observation(unknown, unknown["previous"])
+
+    malformed = copy.deepcopy(data)
+    malformed["events"][1]["data"] = ["warning"]
+    with pytest.raises(ValueError, match="conversation event data is invalid"):
+        mod.diff_observation(malformed, malformed["previous"])
 
 
 def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
@@ -594,6 +628,8 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
         "tradeCompletedEvents": 0,
         "tradeFailedEvents": 0,
     }
+    assert latest["conversationTopicClassifiedEvents"] == 0
+    assert all(latest[key] == 0 for key in mod.OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS)
 
     base_point = {
         "tick": 1,
@@ -622,6 +658,27 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
         tradeFailedEvents=0,
     )
     assert mod.validate_metrics_history([valid])[0]["tradeCompletedEvents"] == 1
+
+    topic_counts = dict.fromkeys(mod.OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS, 0)
+    topic_counts["conversationWarningEvents"] = 1
+    topic_counts["conversationResourceReportEvents"] = 1
+    valid_topics = dict(valid, conversationTopicClassifiedEvents=2, **topic_counts)
+    assert mod.validate_metrics_history([valid_topics])[0]["conversationWarningEvents"] == 1
+
+    partial_topic = copy.deepcopy(valid_topics)
+    del partial_topic["conversationGoalEvents"]
+    with pytest.raises(ValueError, match="conversation topic activity is incomplete"):
+        mod.validate_metrics_history([partial_topic])
+
+    inconsistent_topic = copy.deepcopy(valid_topics)
+    inconsistent_topic["conversationGoalEvents"] = 1
+    with pytest.raises(ValueError, match="conversation topic counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent_topic])
+
+    excessive_topic = copy.deepcopy(valid_topics)
+    excessive_topic["agentConversationEvents"] = 1
+    with pytest.raises(ValueError, match="conversation topic counts exceed conversation events"):
+        mod.validate_metrics_history([excessive_topic])
 
 
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
