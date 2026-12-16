@@ -22,7 +22,11 @@ from .llm.policy import direct_chain
 from .model_output_guard import extract_final_text
 from .ai_civilization_observer_runtime import (
     OBSERVER_AGENT_ACTIVITY_CATEGORIES,
+    OBSERVER_AGENT_ENERGY_MAX,
     OBSERVER_AGENT_ROLES,
+    OBSERVER_ENERGY_BUCKET_KEYS,
+    OBSERVER_ENERGY_TOTAL_MAX,
+    OBSERVER_MAX_TRACKED_AGENT_IDS,
     OBSERVER_STRUCTURE_TYPES,
     OBSERVER_TRAIT_KEYS,
     OBSERVER_TRAIT_MAX_MILLI,
@@ -360,6 +364,57 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
                 or inventory_capacity_input["totalLoad"] > inventory_capacity_input["totalCapacity"]):
             raise ValueError("invalid_input")
 
+    energy_vitals_input = None
+    energy_vitals = metrics.get("energyVitals")
+    if energy_vitals is not None:
+        required = {
+            "energyVitalsPresent", "observedAgents", "energyTotal", "energyMin", "energyMax",
+            *OBSERVER_ENERGY_BUCKET_KEYS,
+        }
+        if (not isinstance(energy_vitals, Mapping) or set(energy_vitals) != required
+                or type(energy_vitals.get("energyVitalsPresent")) is not bool):
+            raise ValueError("invalid_input")
+        observed_energy = energy_vitals.get("observedAgents")
+        if (type(observed_energy) is not int or isinstance(observed_energy, bool)
+                or not 0 <= observed_energy <= OBSERVER_MAX_TRACKED_AGENT_IDS):
+            raise ValueError("invalid_input")
+        energy_vitals_input = {
+            "energyVitalsPresent": energy_vitals["energyVitalsPresent"],
+            "observedAgents": observed_energy,
+        }
+        total_energy = energy_vitals.get("energyTotal")
+        if (type(total_energy) is not int or isinstance(total_energy, bool)
+                or not 0 <= total_energy <= OBSERVER_ENERGY_TOTAL_MAX):
+            raise ValueError("invalid_input")
+        energy_vitals_input["energyTotal"] = total_energy
+        for key in ("energyMin", "energyMax"):
+            value = energy_vitals.get(key)
+            if (type(value) is not int or isinstance(value, bool)
+                    or not 0 <= value <= OBSERVER_AGENT_ENERGY_MAX):
+                raise ValueError("invalid_input")
+            energy_vitals_input[key] = value
+        for key in OBSERVER_ENERGY_BUCKET_KEYS:
+            value = energy_vitals.get(key)
+            if (type(value) is not int or isinstance(value, bool)
+                    or not 0 <= value <= OBSERVER_MAX_TRACKED_AGENT_IDS):
+                raise ValueError("invalid_input")
+            energy_vitals_input[key] = value
+        bucket_sum = sum(energy_vitals_input[key] for key in OBSERVER_ENERGY_BUCKET_KEYS)
+        if bucket_sum != observed_energy:
+            raise ValueError("invalid_input")
+        if observed_energy == 0:
+            if energy_vitals_input["energyVitalsPresent"] or any(
+                energy_vitals_input[key]
+                for key in ("energyTotal", "energyMin", "energyMax", *OBSERVER_ENERGY_BUCKET_KEYS)
+            ):
+                raise ValueError("invalid_input")
+        elif (not energy_vitals_input["energyVitalsPresent"]
+                or not 0 <= energy_vitals_input["energyMin"] <= energy_vitals_input["energyMax"] <= OBSERVER_AGENT_ENERGY_MAX
+                or not observed_energy * energy_vitals_input["energyMin"]
+                <= energy_vitals_input["energyTotal"]
+                <= observed_energy * energy_vitals_input["energyMax"]):
+            raise ValueError("invalid_input")
+
     migration_input = None
     migration = metrics.get("migration")
     if migration is not None:
@@ -520,6 +575,8 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
         result["resources"] = resource_input
     if inventory_capacity_input is not None:
         result["inventoryCapacity"] = inventory_capacity_input
+    if energy_vitals_input is not None:
+        result["energyVitals"] = energy_vitals_input
     if migration_input is not None:
         result["migration"] = migration_input
     if roles_input is not None:
@@ -546,6 +603,8 @@ def _prompt(facts: Mapping[str, object]) -> str:
         "energyZeroAgents is an exact count of agents observed at energy 0, not a confirmed starvation diagnosis, "
         "and absent agent/faction fields mean unknown rather than zero. inventoryCapacity contains only aggregate "
         "capacity/load/full-inventory counts; a full inventory is an exact current state, not proof of its cause. "
+        "energyVitals contains only aggregate energy totals and fixed numeric bands; low or zero energy is "
+        "an exact state, not a diagnosis of starvation, fatigue, inability to act, or its cause. "
         "migration is only the current count of agents "
         "carrying route markers, never proof of a completed move. roles is only an aggregate distribution of "
         "living agents by upstream role; composition changes may reflect births, deaths, migration, or reassignment, "

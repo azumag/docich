@@ -493,6 +493,12 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "carriedFood": 3,
             "noCarriedFoodAgents": 0,
             "energyZeroAgents": 0,
+            "energyObservedAgents": 10,
+            "energyTotal": 420,
+            "energyExhaustedAgents": 0,
+            "energyLowAgents": 2,
+            "energyMidAgents": 7,
+            "energyHighAgents": 1,
             "agentConversationEvents": 1,
             "tradeCompletedEvents": 0,
             "tradeFailedEvents": 0,
@@ -522,6 +528,12 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "carriedFood": 7,
             "noCarriedFoodAgents": 2,
             "energyZeroAgents": 1,
+            "energyObservedAgents": 11,
+            "energyTotal": 440,
+            "energyExhaustedAgents": 1,
+            "energyLowAgents": 2,
+            "energyMidAgents": 6,
+            "energyHighAgents": 2,
             "agentConversationEvents": 2,
             "tradeCompletedEvents": 1,
             "tradeFailedEvents": 1,
@@ -576,6 +588,17 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
                 "fullAgents": 5,
                 "minCapacity": 24,
                 "maxCapacity": 32,
+            },
+            "energyVitals": {
+                "energyVitalsPresent": True,
+                "observedAgents": 11,
+                "energyTotal": 440,
+                "energyMin": 20,
+                "energyMax": 80,
+                "energyExhaustedAgents": 1,
+                "energyLowAgents": 2,
+                "energyMidAgents": 6,
+                "energyHighAgents": 2,
             },
             "resources": {
                 "agentFieldsPresent": True,
@@ -686,11 +709,11 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     assert payload["observation"]["resourceCensus"] == [
         "食料: 携帯7・備蓄5・地表4/9",
         "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8",
-        "個体状態: 携帯食0が2体・エネルギー0が1体",
+        "個体状態: 携帯食0が2体 / エネルギー: 平均40.0・範囲20〜80・0が1体・1〜24が2体・75以上が2体",
         "携行容量: 280/300・満載5/11体（24〜32）",
         "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
         "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅",
-        "個体状態推移(最大2): 食0▁█ エネ0▁▅",
+        "個体状態推移(最大2): 食0▁█ エネ0▁▅ / エネ総量▁█（420→440）",
     ]
     assert payload["observation"]["individualSpotlights"] == [
         "視聴者指定: !civ focus <個体/地域>（解除 !civ clear）",
@@ -1416,10 +1439,35 @@ def test_vitals_census_lines_render_current_and_bounded_trend_without_agent_valu
         "hp100Agents": 0,
     }
     history = [
-        {"hpTotal": 25, "hpUnder20Agents": 2},
-        {"hpTotal": 22, "hpUnder20Agents": 3},
+        {
+            "hpTotal": 25,
+            "hpUnder20Agents": 2,
+            "noCarriedFoodAgents": 1,
+            "energyZeroAgents": 0,
+            "energyTotal": 100,
+            "energyExhaustedAgents": 0,
+        },
+        {
+            "hpTotal": 22,
+            "hpUnder20Agents": 3,
+            "noCarriedFoodAgents": 1,
+            "energyZeroAgents": 1,
+            "energyTotal": 110,
+            "energyExhaustedAgents": 1,
+        },
     ]
 
+    energy_vitals = {
+        "energyVitalsPresent": True,
+        "observedAgents": 3,
+        "energyTotal": 110,
+        "energyMin": 0,
+        "energyMax": 80,
+        "energyExhaustedAgents": 1,
+        "energyLowAgents": 0,
+        "energyMidAgents": 1,
+        "energyHighAgents": 1,
+    }
     inventory_capacity = {
         "inventoryCapacityPresent": True,
         "observedAgents": 3,
@@ -1429,9 +1477,15 @@ def test_vitals_census_lines_render_current_and_bounded_trend_without_agent_valu
         "minCapacity": 8,
         "maxCapacity": 12,
     }
-    lines = _resource_census_lines(resources, history, vitals, None, inventory_capacity)
+    lines = _resource_census_lines(resources, history, vitals, None, inventory_capacity, energy_vitals)
 
     assert "健康: HP平均7.3・範囲5〜10・20未満3体・70以上0体" in lines
+    assert any(
+        line.startswith("個体状態: 携帯食0が")
+        and "エネルギー: 平均36.7・範囲0〜80・0が1体・1〜24が0体・75以上が1体" in line
+        for line in lines
+    )
+    assert any(line.startswith("個体状態推移") and "エネ総量" in line and "100→110" in line for line in lines)
     assert "携行容量: 28/30・満載2/3体（8〜12）" in lines
     assert any(line.startswith("HP推移: 総量") and "25→22" in line for line in lines)
     assert not any("agent-1" in line or "agent-3" in line for line in lines)
