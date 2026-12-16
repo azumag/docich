@@ -171,7 +171,10 @@ def test_stall_never_switches_into_the_zero_damage_skill_against_a_general():
 
 def test_every_summon_against_a_general_only_locks_a_damaging_or_lone_instant_row():
     # 全数照合: 全召喚獣 × 兵士 {6, 0} × {劣勢, 優勢}。
+    # v2044: 兵士6でも即死ロックは、相方が純0の4体
+    # (とうめいにんげん/ダークエルフ/マミー/クーモン)だけに限る。
     enemy = SimpleNamespace(name='ラズベリー', hp=100)
+    instant_locked_at_six = set()
     for name, data in reference.MONSTER_ATTACK_DATA.items():
         first, second = data['skill1'][0], data['skill2'][0]
         for soldiers in (6, 0):
@@ -195,10 +198,20 @@ def test_every_summon_against_a_general_only_locks_a_damaging_or_lone_instant_ro
                 row = data[choice]
                 skill_name, _vs_monster, vs_general = row[0], row[1], row[2]
                 if _fold_skill(skill_name) in _MONSTER_INSTANT_DEATH:
-                    assert soldiers == 0, name   # 即死は兵士なしの将軍だけ
+                    other_score = (evidence['score2'] if choice == 'skill1'
+                                   else evidence['score1'])
+                    # 即死ロックは兵士なし、または相方が純0で即死がそれを
+                    # 上回る (instant_death_over_zero) ときだけ。
+                    assert soldiers == 0 or (
+                        evidence['instant_death_over_zero'] and other_score == 0), (
+                        name, soldiers, evidence)
+                    if soldiers == 6:
+                        instant_locked_at_six.add(name)
                 else:
                     assert vs_general > 0, name
                     assert not (len(row) > 5 and row[5] is True), name
+    assert instant_locked_at_six == {
+        'とうめいにんげん', 'ダークエルフ', 'マミー', 'クーモン'}
 
 
 def test_woodball_self_destruct_is_not_blocked_by_general_zero_slots_on_stall():
@@ -253,15 +266,22 @@ def test_unread_soldiers_do_not_promote_instant_death_and_reevaluate_when_measur
     menus.monster_menu_step(sc_six, mem)
     assert mem['monster_menu_choice'] == 'skill1'
 
-    # 劣勢かつ敵兵数が未読のダークエルフ (ひとだまくん=即死 / ダークフォース=状態異常) は
-    # 即死ロックはしないが、劣勢フォールバックで状態異常技へ逃げず skill1 を選ぶ。
+    # 劣勢かつ敵兵数が未読のダークエルフ (ひとだまくん=即死 / ダークフォース=状態異常):
+    # v2044 では即死0.5が純0の状態異常を上回り (instant_death_over_zero)、
+    # 兵士未読でも即死ロックが立ち、状態異常技は一度も選ばれない。
     sc_de = view('ダークエルフ', 'ラズベリー', ('ひとだまくん', 'ダークフォース'),
                  ally_hp=60, enemy_hp=100, soldiers=None)
     mem_de = {'chapter': 3, 'tick': 1}
     choice_de, ev_de = step_once(sc_de, mem_de)
     assert choice_de == 'skill1'
-    assert ev_de['general_attack_lock'] is False
+    assert ev_de['general_attack_lock'] is True
+    assert ev_de['instant_death_over_zero'] is True
+    assert ev_de['general_zero_slots'] == ['skill2']
     assert ev_de['use_policy_while_behind'] is True
+    for _ in range(2):
+        choice_de, ev_de = step_once(sc_de, mem_de)
+        assert choice_de == 'skill1'
+        assert ev_de['general_zero_slots'] == ['skill2']
 
 
 def test_same_turn_stall_latch_does_not_resurrect_a_blocked_zero_skill():

@@ -1379,8 +1379,13 @@ MONSTER_SELF_DAMAGE_SKILLS: frozenset[str] = frozenset({
 
 # Skills whose attack-data row is 分類 即死 (instant death).  The wiki notes
 # that 即死 is guaranteed against a general and his soldiers but only a low
-# probability against an egg monster or boss, so the summon policy only values
-# them on a general turn.  ムシャムシャくう is the 将軍・兵士確定即死 variant.
+# probability against an egg monster or boss.  The summon policy therefore
+# scores them as the guaranteed top tier only against a measured lone
+# general, and as the 0.5 low candidate (above a pure-zero status row,
+# below positive damage) in every other case — general with soldiers,
+# unread soldier line, and monster/boss opponents (v2044; see
+# INSTANT_DEATH_CANDIDATE_SCORE in judgment/events.py).
+# ムシャムシャくう is the 将軍・兵士確定即死 variant.
 MONSTER_INSTANT_DEATH_SKILLS: frozenset[str] = frozenset({
     'タマシイヌキ', 'ひとだまくん', 'ムシャムシャくう', 'イタズラがき',
     'とっしん', 'ファラオのさばき', 'ホームラン', 'エクスカリバる',
