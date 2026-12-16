@@ -435,7 +435,7 @@ def test_answer_worker_carries_profile_not_ambient_credentials(monkeypatch):
         assert b"PRIVATE_BOT" not in raw and b"SYNTHETIC_KEY" not in raw
         assert payload["provider"] == "openrouter" and payload["upstream"] == "openai"
         assert payload["billing_mode"] == "credits_only" and payload["raw_reply"] is False
-        assert payload["max_tokens"] == 500
+        assert payload["max_tokens"] == 500 and payload["limits"] == "chat"
         assert argv[1:] == ["-I", "-B", str(Path(direct_http.__file__).resolve()), "complete"]
         assert 0 < timeout <= 3
         return b'{"reply":"synthetic"}'

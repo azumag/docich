@@ -634,7 +634,7 @@ def test_script_runs_directly_without_the_package(serve):
     base, calls = serve(body=REPLY)
     payload = {"base": base, "model": "synthetic", "messages": MESSAGES, "timeout": 20,
                "provider": "compatible", "upstream": "", "billing_mode": "", "raw_reply": False,
-               "max_tokens": 500}
+               "max_tokens": 500, "limits": "chat"}
     result = subprocess.run(
         [sys.executable, "-I", "-B", str(LLM_DIR / "direct_http.py"), "complete"],
         input=json.dumps(payload).encode(), env={direct_http.API_KEY_ENV: "SYNTHETIC_KEY"},
@@ -649,7 +649,7 @@ def test_script_runs_directly_without_the_package(serve):
 def _payload(**changes):
     value = {"base": "https://example.invalid/v1", "model": "synthetic", "messages": MESSAGES,
              "timeout": 3, "provider": "compatible", "upstream": "", "billing_mode": "",
-             "raw_reply": False, "max_tokens": 500}
+             "raw_reply": False, "max_tokens": 500, "limits": "chat"}
     value.update(changes)
     return json.dumps(value).encode()
 
@@ -668,6 +668,7 @@ def _worker(raw, argv=("complete",), environ=None):
     (_payload(extra=1), ("complete",), None), (_payload(raw_reply=1), ("complete",), None),
     (_payload(timeout=46), ("complete",), None), (_payload(timeout=True), ("complete",), None),
     (_payload(messages=[]), ("complete",), None), (_payload(model=1), ("complete",), None),
+    (_payload(limits=None), ("complete",), None), (_payload(limits="unbounded"), ("complete",), None),
     (b" " * (direct_http.MAX_WORKER_INPUT_BYTES + 1), ("complete",), None),
 ])
 def test_worker_rejects_invalid_input_without_post(monkeypatch, raw, argv, environ):
@@ -675,7 +676,8 @@ def test_worker_rejects_invalid_input_without_post(monkeypatch, raw, argv, envir
     assert _worker(raw, argv, environ) == (2, b"")
 
 
-@pytest.mark.parametrize("change", [dict(max_tokens=501), dict(provider="unknown"), dict(upstream="x")])
+@pytest.mark.parametrize("change", [dict(max_tokens=501), dict(provider="unknown"), dict(upstream="x"),
+                                    dict(limits="generation")])
 def test_worker_failure_emits_nothing(monkeypatch, change):
     monkeypatch.setattr(direct_http, "build_opener", lambda *a: pytest.fail("post"))
     assert _worker(_payload(**change)) == (1, b"")
@@ -730,3 +732,216 @@ def test_provider_sets():
     assert policy.DIRECT_CHAT_PROVIDERS == {"amd-api", "openrouter-api", "vercel-api",
                                             "cloudflare-api", "sarashina-api", "opencode-go-api"}
     assert policy.DIRECT_CHAT_PROVIDERS <= policy.SUPPORTED_PROVIDERS
+
+
+# --- per-use limits: "chat" (Discord / research) vs "generation" (lane generation) --
+
+def _reply(content="generated", *, finish="stop", tokens=3):
+    return json.dumps({"choices": [{"finish_reason": finish, "message": {"content": content}}],
+                       "usage": {"completion_tokens": tokens}}, ensure_ascii=False).encode()
+
+
+def _opener(body):
+    response = mock.MagicMock()
+    response.__enter__.return_value = response
+    response.read.side_effect = lambda size: body[:size]
+    opener = mock.Mock()
+    opener.open.return_value = response
+    return opener
+
+
+def _big_messages(size):
+    return [{"role": "user", "content": "x" * size}]
+
+
+def test_limits_table_keeps_the_chat_contract_and_fits_the_worker():
+    assert direct_http.CHAT_LIMITS == direct_http.DirectLimits(500, 32768, 65536)
+    assert direct_http.MAX_RESPONSE_BYTES == direct_http.CHAT_LIMITS.response_bytes
+    assert direct_http.STRICT_PROPOSAL_REQUEST_BYTES == 16384
+    generation = direct_http.GENERATION_LIMITS
+    assert generation.max_tokens > 500 and generation.request_bytes > 32768
+    assert generation.response_bytes > direct_http.MAX_RESPONSE_BYTES
+    # The isolated worker must be able to carry a full request and reply.
+    assert generation.request_bytes < direct_http.MAX_WORKER_INPUT_BYTES
+    assert generation.response_bytes < direct_http.MAX_WORKER_OUTPUT_BYTES
+    assert set(direct_http.DIRECT_LIMITS) == {"chat", "generation"}
+    with pytest.raises(TypeError):
+        direct_http.DIRECT_LIMITS["chat"] = generation
+
+
+@pytest.mark.parametrize("limits,max_tokens,ok", [
+    ("chat", None, True), ("chat", 500, True), ("chat", 501, False),
+    ("generation", None, True), ("generation", 501, True), ("generation", 4096, True),
+    ("generation", 4097, False), ("generation", 0, False), ("generation", True, False),
+    ("unbounded", None, False), (None, None, False),
+])
+def test_max_tokens_ceiling_per_use(limits, max_tokens, ok):
+    expected = {"chat": 500, "generation": 4096}.get(limits)
+    opener = _opener(_reply())
+    with mock.patch.object(direct_http, "build_opener", return_value=opener):
+        call = lambda: direct_http.post_chat_completion(profile("amd"), MESSAGES, max_tokens=max_tokens,
+                                                         limits=limits)
+        if not ok:
+            with pytest.raises(direct_http.DirectChatError):
+                call()
+            opener.open.assert_not_called()
+            return
+        assert call() == "generated"
+    sent = json.loads(opener.open.call_args.args[0].data)["max_tokens"]
+    assert sent == (max_tokens if max_tokens is not None else expected)
+
+
+def test_default_post_and_complete_keep_the_500_token_chat_contract(monkeypatch):
+    opener = _opener(_reply())
+    with mock.patch.object(direct_http, "build_opener", return_value=opener):
+        direct_http.post_chat_completion(profile("amd"), MESSAGES)
+    assert json.loads(opener.open.call_args.args[0].data)["max_tokens"] == 500
+    seen = []
+    monkeypatch.setattr(direct_http, "_run_isolated",
+                        lambda argv, payload, env, timeout: seen.append(json.loads(payload)) or b'{"reply":"ok"}')
+    assert direct_http.complete_chat_once(profile("amd"), MESSAGES, 10) == "ok"
+    assert (seen[0]["max_tokens"], seen[0]["limits"]) == (500, "chat")
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.complete_chat_once(profile("amd"), MESSAGES, 10, max_tokens=501)
+    assert direct_http.complete_chat_once(profile("amd"), MESSAGES, 10, limits="generation") == "ok"
+    assert (seen[1]["max_tokens"], seen[1]["limits"]) == (4096, "generation")
+
+
+def test_generation_limits_are_refused_for_the_compatible_profile(monkeypatch):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: pytest.fail("spawn"))
+    with mock.patch.object(direct_http, "build_opener") as opener:
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(profile("compatible"), MESSAGES, limits="generation")
+    opener.assert_not_called()
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.complete_chat_once(profile("compatible"), MESSAGES, 10, limits="generation")
+
+
+@pytest.mark.parametrize("limits,size,ok", [
+    ("chat", 32000, True), ("chat", 33000, False),
+    ("generation", 40000, True), ("generation", 190000, True), ("generation", 200000, False),
+])
+def test_named_request_body_cap_per_use(limits, size, ok):
+    opener = _opener(_reply())
+    with mock.patch.object(direct_http, "build_opener", return_value=opener):
+        call = lambda: direct_http.post_chat_completion(profile("amd"), _big_messages(size), limits=limits)
+        if ok:
+            assert call() == "generated"
+        else:
+            with pytest.raises(direct_http.DirectChatError):
+                call()
+            opener.open.assert_not_called()
+
+
+def test_strict_proposal_keeps_its_16_kib_request_cap():
+    research = profile("compatible")
+    with mock.patch.object(direct_http, "build_opener") as opener:
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(research, _big_messages(17000), max_tokens=256,
+                                             strict_proposal=True)
+    opener.assert_not_called()
+
+
+@pytest.mark.parametrize("limits,size,ok", [
+    ("chat", 60000, True), ("chat", 70000, False),
+    ("generation", 70000, True), ("generation", 190000, True), ("generation", 200000, False),
+])
+def test_response_cap_per_use(limits, size, ok):
+    body = _reply("y" * (size - 120), tokens=10)
+    assert abs(len(body) - size) < 200
+    opener = _opener(body)
+    with mock.patch.object(direct_http, "build_opener", return_value=opener):
+        call = lambda: direct_http.post_chat_completion(profile("amd"), MESSAGES, limits=limits,
+                                                         raw_reply=True)
+        if ok:
+            assert call().startswith("yyy")
+        else:
+            with pytest.raises(direct_http.DirectChatError):
+                call()
+    assert opener.open.return_value.read.call_args.args[0] == (
+        direct_http.DIRECT_LIMITS[limits].response_bytes + 1)
+
+
+def test_long_json_reply_over_500_tokens_is_accepted_only_under_generation():
+    slides = json.dumps({"slides": [{"title": f"見出し{i}", "body": "本文" * 300} for i in range(7)]},
+                        ensure_ascii=False)
+    body = _reply(slides, tokens=1800)
+    with mock.patch.object(direct_http, "build_opener", return_value=_opener(body)):
+        assert json.loads(direct_http.post_chat_completion(
+            profile("amd"), MESSAGES, limits="generation", raw_reply=True))["slides"][6]["title"] == "見出し6"
+    # The chat contract still rejects usage above its 500-token ceiling.
+    with mock.patch.object(direct_http, "build_opener", return_value=_opener(body)):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(profile("amd"), MESSAGES, raw_reply=True)
+
+
+@pytest.mark.parametrize("limits", ["chat", "generation"])
+def test_length_finish_is_a_distinct_failure(limits):
+    body = _reply('{"slides": [{"title": "途中', finish="length", tokens=10)
+    with mock.patch.object(direct_http, "build_opener", return_value=_opener(body)):
+        with pytest.raises(direct_http.DirectChatTruncated, match="^LLM reply truncated$"):
+            direct_http.post_chat_completion(profile("amd"), MESSAGES, limits=limits, raw_reply=True)
+    assert issubclass(direct_http.DirectChatTruncated, direct_http.DirectChatError)
+    assert not issubclass(direct_http.DirectChatTruncated, direct_http.DirectChatRateLimit)
+
+
+@pytest.mark.parametrize("finish", [None, "tool_calls", "content_filter"])
+def test_other_non_stop_finishes_stay_generic_failures(finish):
+    body = _reply("partial", finish=finish)
+    with mock.patch.object(direct_http, "build_opener", return_value=_opener(body)):
+        with pytest.raises(direct_http.DirectChatError) as caught:
+            direct_http.post_chat_completion(profile("amd"), MESSAGES, limits="generation")
+    assert type(caught.value) is direct_http.DirectChatError
+
+
+def test_worker_reports_truncation_as_a_fixed_token(serve):
+    base, calls = serve(body=_reply("PRIVATE_PARTIAL_TEXT", finish="length"))
+    with pytest.raises(direct_http.DirectChatTruncated):
+        direct_http.complete_chat_once(profile("sarashina", base_url=base), MESSAGES, 20,
+                                       limits="generation", raw_reply=True)
+    assert len(calls) == 1
+    raw, out = _worker(_payload(base=base, provider="sarashina", model="sarashina3-nano",
+                                limits="generation", max_tokens=4096, raw_reply=True))
+    assert (raw, json.loads(out)) == (0, {"error": "truncated"})
+
+
+def test_call_agent_generation_over_loopback_accepts_long_prompt_and_reply(serve):
+    """Real _direct_chat -> isolated worker -> POST; only the endpoint is local."""
+    long_reply = "長い台本です。" * 1200
+    base, calls = serve(body=_reply(long_reply, tokens=2500))
+    spec = AgentSpec("sarashina-api:sarashina3-nano", "sarashina-api", "sarashina3-nano")
+    env = {"SARASHINA_RELAY_TOKEN": "SYNTHETIC_KEY", "DOCICH_CHAT_SARASHINA_UPSTREAM": base}
+    prompt = "資料" * 20000  # ~120 KB of UTF-8: over the old 32 KiB request cap
+    result = call_agent(spec, DispatchRequest("CORNER:test", prompt, (spec,)), timeout=20, env=env)
+    assert (result.returncode, result.output) == (0, long_reply)
+    sent = json.loads(calls[0][2])
+    assert sent["max_tokens"] == direct_http.GENERATION_LIMITS.max_tokens
+    assert len(calls[0][2]) > 32768
+
+
+def test_call_agent_generation_truncation_is_classified(serve):
+    base, calls = serve(body=_reply("PRIVATE_PARTIAL_TEXT", finish="length"))
+    spec = AgentSpec("sarashina-api:sarashina3-nano", "sarashina-api", "sarashina3-nano")
+    env = {"SARASHINA_RELAY_TOKEN": "SYNTHETIC_KEY", "DOCICH_CHAT_SARASHINA_UPSTREAM": base}
+    result = call_agent(spec, DispatchRequest("RADIO:test", "synthetic", (spec,)), timeout=20, env=env)
+    assert (result.returncode, result.failure_kind, result.detail, result.output) == (
+        1, "truncated", "truncated", "")
+    assert "PRIVATE_PARTIAL_TEXT" not in repr(result)
+    assert len(calls) == 1
+
+
+def test_worker_serves_a_legacy_payload_without_limits_as_chat(serve):
+    """Deploy skew: a parent on the previous module sends the old nine fields."""
+    base, calls = serve(body=_reply("legacy reply", tokens=3))
+    legacy = json.loads(_payload(base=base, provider="sarashina", model="sarashina3-nano",
+                                 raw_reply=True))
+    del legacy["limits"]
+    code, out = _worker(json.dumps(legacy).encode())
+    assert (code, json.loads(out)) == (0, {"reply": "legacy reply"})
+    assert json.loads(calls[0][2])["max_tokens"] == 500
+    # Without "limits" the chat ceilings apply: 501 tokens is still refused.
+    calls.clear()
+    assert _worker(json.dumps({**legacy, "max_tokens": 501}).encode()) == (1, b"")
+    assert calls == []
+    # Unknown extra keys are still refused, with or without "limits".
+    assert _worker(json.dumps({**legacy, "extra": 1}).encode()) == (2, b"")
