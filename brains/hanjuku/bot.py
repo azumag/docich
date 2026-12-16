@@ -993,12 +993,12 @@ def main():
 # response per stdout line. The ~426 ms startup+import cost is paid once per
 # worker instead of once per observation. The worker exits cleanly after a
 # boundary response so hot-loaded code and memory are refreshed:
-#   - month boundary records (month_seen / month_done) or chapter_seen,
+#   - completed month records (month_done) or chapter_seen,
 #   - the version module file changing on disk (deploy detection),
 #   - the safety caps (SERVE_MAX_OBSERVATIONS / SERVE_MAX_SECONDS).
 SERVE_MAX_OBSERVATIONS = 300
 SERVE_MAX_SECONDS = 600
-RECYCLE_DECISIONS = frozenset({'month_seen', 'month_done', 'chapter_seen'})
+RECYCLE_DECISIONS = frozenset({'month_done', 'chapter_seen'})
 
 
 def _version_file_bytes():

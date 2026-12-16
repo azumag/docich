@@ -1042,7 +1042,7 @@ def _deploy_input(screen, mem, order, actions, reason):
     return actions
 
 
-DEPLOY_HOLD_LIMIT = 12   # consecutive unclassified sortie screens before cancelling
+DEPLOY_HOLD_LIMIT = 6   # consecutive unclassified sortie screens before cancelling
 
 
 def _empty_kit_blocks_departure(want, carried):
@@ -1098,7 +1098,7 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
 
 
 
-GENERAL_LIST_HOLD_LIMIT = 8
+GENERAL_LIST_HOLD_LIMIT = 4
 GENERAL_LIST_SCAN_RECOVERY_AFTER = 3   # strict failures before scan-backed narrowing
 STRICT_FAILURE_RECORD_LIMIT = 6
 # Selection-loop guard (owner 2026-11-29): a general-list selection had no counter that

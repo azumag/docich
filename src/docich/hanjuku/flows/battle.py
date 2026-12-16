@@ -1089,7 +1089,7 @@ def _mark_defense_seen(mem, cur):
 # may resume. Current pendings use their wall-clock ``issued_at`` against the
 # measured B-to-menu latency (max ~5 s); this frame count is only the legacy
 # fallback for a pending serialized before that clock existed.
-COMMAND_OPEN_UNREADABLE_WAITS = 8
+COMMAND_OPEN_UNREADABLE_WAITS = 4
 
 
 def _settle_unreadable_command_open(mem, cur, pending):
@@ -3672,7 +3672,7 @@ ATTACK = re.compile(r'(\S+?)しょうぐんが(\S+?)じょうにのりこんだ'
 DEFENSE = re.compile(r'(\S+?)じょうがてきにせめこまれ')
 BOSS_ENTRY_HOLD_LIMIT = 8   # unmatched boss entry messages before the screen is closed anyway
 ROAD_STALEMATE_LIMIT = 2    # unclosed road engagements on one march before it is settled as stopped
-OPENING_DIALOGUE_WAIT_LIMIT = 12   # consecutive taunt-visible panels before the existing judgment resumes (chosen bound, not measured)
+OPENING_DIALOGUE_WAIT_LIMIT = 6   # consecutive taunt-visible panels before the existing judgment resumes (chosen bound, not measured)
 
 
 def _boss_entry_cell(mem, general):

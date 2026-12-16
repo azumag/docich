@@ -44,10 +44,10 @@ POST_MONTH_SKIP_ARMS = 5
 MAIN_MENU_BLIND_UPS = 6
 MAX_SCAN = receipts.MAX_GENERALS
 MENU_RETRIES = 4
-STATUS_RETRIES = 12
+STATUS_RETRIES = 6
 STATUS_OPEN_GRACE = 4  # roster frames (~5s) to wait for an A-opened panel before skipping that general
 ROSTER_OPEN_GRACE = 4  # main-menu frames (~5s) allowed for the roster fade before reopening it
-MARKER_RETRIES = 4  # bounded roster frames before status A; avoids transient sprite misses
+MARKER_RETRIES = 2  # bounded roster frames before status A; avoids transient sprite misses
 NO_MARKER_RETRIES = 2  # a wholly absent selection triangle cannot resolve carry waiters
 # Chapter-start carry seeding is valid only before the new chapter's first
 # sortie or battle. Later absences can be deaths, camps or movements instead.
@@ -1108,7 +1108,10 @@ def _manifest_list_step(screen, mem, state):
     """
     from ..os_layer.readers import _current, _present_generals
     if screen.kind == 'castle_menu':
-        if state.get('phase_reads') in (3, 6):
+        # Open as soon as the castle menu is readable; the old (3, 6) gate
+        # spent two whole observations idle before the first input.  Resend
+        # only on alternating early frames when the menu did not transition.
+        if state.get('phase_reads') in (1, 3, 5):
             move = menu_to(screen, 'しゅつげき')
             actions = menu_confirm_actions(screen, 'しゅつげき', mem, move=move)
             if actions is not None:
