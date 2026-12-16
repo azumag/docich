@@ -45,6 +45,7 @@ def profile(provider="openrouter", **changes):
                        upstream="openai", billing_mode="credits_only"),
         "amd": dict(base_url="https://amd.example.test/v1", model="DeepSeek-V4-Flash"),
         "sarashina": dict(base_url="https://relay.example.test", model="sarashina3-nano"),
+        "opencode-go": dict(base_url="https://opencode.ai/zen/go/v1", model="deepseek-v4.1-flash"),
         "compatible": dict(base_url="https://example.invalid/v1", model="synthetic"),
     }[provider]
     return direct_http.DirectChatSettings(**{"api_key": "SYNTHETIC_KEY", "provider": provider,
@@ -253,6 +254,9 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
             "xiaomi/mimo-v2.5-pro", "alibaba/qwen3.8-flash"} <= direct_http.DIRECT_CHAT_MODELS["vercel"]
     assert direct_http.DIRECT_CHAT_MODELS["amd"] == {"DeepSeek-V4-Flash"}
     assert "@cf/zai-org/glm-4.7-flash" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
+    assert direct_http.DIRECT_CHAT_MODELS["opencode-go"] == {
+        "deepseek-v4.1-flash", "deepseek-v4-flash",
+        "muse-spark-1.3-contributor", "muse-spark-1.2-contributor", "mimo-v2.6-flash"}
 
 
 @pytest.mark.parametrize("name,model,ok", [
@@ -264,6 +268,8 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     ("openrouter", "openrouter/auto:free", False), ("openrouter", ":free", False),
     ("vercel", "vendor/model", True), ("vercel", "vendor/model:free", False),
     ("cloudflare", "@cf/vendor/model", True), ("cloudflare", "cf/vendor/model", False),
+    ("opencode-go", "deepseek-v4.1-flash", True), ("opencode-go", "deepseek-v4.1-flash:free", False),
+    ("opencode-go", "opencode-go/deepseek-v4.1-flash", False),
 ])
 def test_model_shape(name, model, ok):
     assert direct_http._model_shape_ok(name, model) is ok
@@ -286,10 +292,73 @@ def test_shape_gate_still_applies_to_an_allowlisted_variant(monkeypatch):
     ("amd", dict(api_key="")), ("amd", dict(api_key="has space")), ("amd", dict(api_key="x" * 4097)),
     ("amd", dict(base_url="http://127.0.0.1:8080/v1")), ("amd", dict(base_url="http://amd.example.test/v1")),
     ("compatible", dict(upstream="openai")), ("compatible", dict(billing_mode="credits_only")),
+    ("opencode-go", dict(base_url="https://opencode.ai/zen/v1")),
+    ("opencode-go", dict(base_url="https://opencode.ai/zen/go/v1/")),
+    ("opencode-go", dict(base_url="http://opencode.ai/zen/go/v1")),
+    ("opencode-go", dict(upstream="deepseek")), ("opencode-go", dict(billing_mode="credits_only")),
+    ("opencode-go", dict(model="auto")), ("opencode-go", dict(model="longcat-2.5-preview-free")),
+    ("opencode-go", dict(model="space-bunny-free")), ("opencode-go", dict(model="muse-ember-1.1-free")),
+    ("opencode-go", dict(model="muse-ember-1.1")), ("opencode-go", dict(model="omen-alpha")),
+    ("opencode-go", dict(model="deepseek-v4.1-flash:free")), ("opencode-go", dict(model="DeepSeek-V4-Flash")),
+    ("opencode-go", dict(api_key="")), ("opencode-go", dict(api_key="has space")),
 ])
 def test_invalid_profiles_fail(name, changes):
     with pytest.raises(direct_http.DirectChatError):
         direct_http.direct_chat_options(profile(name, **changes))
+
+
+def test_opencode_go_options_add_nothing_and_share_the_research_endpoint():
+    assert direct_http.direct_chat_options(profile("opencode-go")) == {}
+    assert direct_http.OPENCODE_GO_BASE_URL == research_api.BASE_URL == "https://opencode.ai/zen/go/v1"
+
+
+def test_opencode_go_settings_from_env_reads_key_or_file_and_fails_closed(tmp_path):
+    settings = direct_http.direct_settings_from_env(
+        "opencode-go", "deepseek-v4.1-flash", {"OPENCODE_GO_API_KEY": " SYNTHETIC_KEY "})
+    assert (settings.base_url, settings.provider, settings.model, settings.api_key,
+            settings.upstream, settings.billing_mode) == (
+        "https://opencode.ai/zen/go/v1", "opencode-go", "deepseek-v4.1-flash", "SYNTHETIC_KEY", "", "")
+    assert "SYNTHETIC_KEY" not in repr(settings)
+    # Operator env cannot move the fixed endpoint.
+    moved = {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY", "DOCICH_CHAT_OPENCODE_GO_UPSTREAM": "https://evil.test/v1",
+             "DOCICH_CHAT_OPENCODE-GO_UPSTREAM": "https://evil.test/v1"}
+    assert direct_http.direct_settings_from_env("opencode-go", "mimo-v2.6-flash", moved).base_url == \
+        "https://opencode.ai/zen/go/v1"
+
+    key_file = tmp_path / "go.key"
+    key_file.write_text("FILE_SYNTHETIC_KEY\n", encoding="utf-8")
+    key_file.chmod(0o600)
+    from_file = direct_http.direct_settings_from_env(
+        "opencode-go", "deepseek-v4-flash", {"OPENCODE_GO_API_KEY_FILE": str(key_file)})
+    assert from_file.api_key == "FILE_SYNTHETIC_KEY"
+
+    for env in ({}, {"OPENCODE_GO_API_KEY": ""},
+                {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY", "OPENCODE_GO_API_KEY_FILE": str(key_file)},
+                {"OPENCODE_GO_API_KEY_FILE": str(tmp_path / "missing.key")}):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.direct_settings_from_env("opencode-go", "deepseek-v4.1-flash", env)
+    for model in ("longcat-2.5-preview-free", "auto", "opencode-go/deepseek-v4.1-flash", ""):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.direct_settings_from_env("opencode-go", model, {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"})
+
+
+def test_opencode_go_request_names_itself_and_sends_no_research_headers():
+    response = mock.MagicMock()
+    response.__enter__.return_value = response
+    response.read.return_value = REPLY
+    opener = mock.Mock()
+    opener.open.return_value = response
+    with mock.patch.object(direct_http, "build_opener", return_value=opener) as build:
+        assert direct_http.post_chat_completion(profile("opencode-go"), MESSAGES) == "loopback reply"
+    request = opener.open.call_args.args[0]
+    assert request.full_url == "https://opencode.ai/zen/go/v1/chat/completions"
+    assert request.get_header("Authorization") == "Bearer SYNTHETIC_KEY"
+    assert request.get_header("User-agent") == "docich-direct/1.0"
+    assert request.get_header("X-opencode-session") is None
+    body = json.loads(request.data)
+    assert set(body) == {"model", "messages", "stream", "max_tokens"}
+    assert body["model"] == "deepseek-v4.1-flash"
+    assert isinstance(build.call_args.args[1], direct_http._NoRedirect)
 
 
 def test_amd_options_add_nothing():
@@ -349,7 +418,7 @@ def test_from_profile_copies_six_attributes_and_requires_strings():
 
 
 # sarashina and amd add no request options, so an options-based guard missed them.
-@pytest.mark.parametrize("name", ["openrouter", "vercel", "amd", "sarashina"])
+@pytest.mark.parametrize("name", ["openrouter", "vercel", "amd", "sarashina", "opencode-go"])
 @pytest.mark.parametrize("kwargs", [dict(proxy_url="http://127.0.0.1:3456"), dict(strict_proposal=True),
                                     dict(session_id="a" * 32)])
 def test_named_profiles_refuse_research_proposal_features(name, kwargs):
@@ -659,5 +728,5 @@ def test_comment_and_radio_timeout_defaults_are_unchanged():
 def test_provider_sets():
     assert "local" not in policy.SUPPORTED_PROVIDERS and "amd-api" in policy.SUPPORTED_PROVIDERS
     assert policy.DIRECT_CHAT_PROVIDERS == {"amd-api", "openrouter-api", "vercel-api",
-                                            "cloudflare-api", "sarashina-api"}
+                                            "cloudflare-api", "sarashina-api", "opencode-go-api"}
     assert policy.DIRECT_CHAT_PROVIDERS <= policy.SUPPORTED_PROVIDERS

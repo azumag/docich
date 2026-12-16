@@ -171,7 +171,8 @@ def test_provider_wrappers_fit_reserved_metadata_for_every_registered_model(prov
             "vercel": "https://ai-gateway.vercel.sh/v1",
             "cloudflare": "https://api.cloudflare.com/client/v4/accounts/" + "a"*32 + "/ai/v1",
             "sarashina": "https://relay.example.test",
-            "amd": "https://amd.example.test/v1"}[provider]
+            "amd": "https://amd.example.test/v1",
+            "opencode-go": "https://opencode.ai/zen/go/v1"}[provider]
     prompt = script._prompt("Public topic", "web", "ok", (material('"\\\n界' * 1000),))
     messages = [{"role": "user", "content": prompt}]
     projected_bytes = len(json.dumps({"messages": messages}, ensure_ascii=False).encode())
