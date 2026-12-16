@@ -42,6 +42,7 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             "ops/vm_actions/collect_diagnostics.py",
             "ops/vm_actions/recover_soren_game.py",
             "ops/vm_actions/runtime_registry.py",
+            "ops/vm_actions/scan_sys_tmp_test_artifacts.py",
             "src/docich/runtime_backend.py",
             "src/docich/stream_identity.py",
             "src/docich/pulse_volume.py",
@@ -324,6 +325,22 @@ class DiagnosticsGatewayTests(unittest.TestCase):
         before = self.snapshot(self.soren)
         try:
             path.write_bytes(original + b"\n# unreviewed audio-priority drift\n")
+            proc = self.call(f"diagnostics docich production {'b' * 40}")
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("VM operation rejected", proc.stderr.decode())
+            self.assertEqual(self.snapshot(self.soren), before)
+        finally:
+            path.write_bytes(original)
+
+    def test_sys_tmp_scanner_drift_is_refused_read_only(self):
+        # The collector exec_module's this reviewed scanner for aggregate-only
+        # reclaim pre-candidates. A drifted copy must never run inside the
+        # read-only diagnostics operation.
+        path = self.doc / "ops" / "vm_actions" / "scan_sys_tmp_test_artifacts.py"
+        original = path.read_bytes()
+        before = self.snapshot(self.soren)
+        try:
+            path.write_bytes(original + b"\n# unreviewed sys-tmp scanner drift\n")
             proc = self.call(f"diagnostics docich production {'b' * 40}")
             self.assertNotEqual(proc.returncode, 0)
             self.assertIn("VM operation rejected", proc.stderr.decode())

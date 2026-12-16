@@ -1758,6 +1758,14 @@ closed vocabulary の shape 名と count/allocated bytes だけで残り、`brea
 として投影し、投影されなかった nonempty shape 数を `sys_tmp_other_shape_omitted` に入れます。
 compaction 前の診断でも、top 5 に入らなかった nonempty fixed shape を同じ上限で投影します。
 
+### `/tmp` reviewed artifact pre-candidates（#7108）
+
+`sys_tmp_reclaim_precandidates` は、reviewed scanner `scan_sys_tmp_test_artifacts.py` と同じ fixed shape・所有権・idle gate を通った非 git artifact の **pre-candidate** だけを aggregate した読み取り専用指標です。scanner は collector と同じく gateway の drift-verified diagnostics input でなければならず、drift時は read-only diagnostics 自体が fail-closed で拒否されます。対象 family は `devin_overflow`、`evaluation_artifact`、`test_artifact`、`pytest_run`、`reproducible_env`、`cache_file`、`runtime_evidence_file`、`agent_log_file` の closed vocabulary だけで、candidate path・ファイル名・内容は出力しません。
+
+保持するのは `scan_complete`、`reference_gate=required`、総 `count` / `allocated_bytes`、削除方向の `delete_count` / `delete_allocated_bytes`、gzip 方向の `compress_count` / `compress_allocated_bytes`、family ごとの count/allocated bytes だけです。diagnostics envelope の byte budget を守るため、0 の count/bytes と空 family は省略し、完全 scan で候補0件なら key 自体も省略します。key 不在は新 collector の候補0件または旧 collector を意味し、どちらでも nonzero candidate の証拠が無いものとして扱います。diagnostics は非特権 probe として全プロセスの argv/cwd/fd を証明できないため、ここでは最終 reference scan を実行しません。したがってこの件数は owner-only reclaim helper が最終確認する前の上限に近い観測値であり、実際の削除対象として確定ではありません。削除・圧縮の可否は従来どおり owner-only staged helper の参照検査・冪等 gate が正本です。
+
+`summarize_storage.py` は key が存在する場合だけ、この aggregate を `sys_tmp_reclaim_pre_*` として alert context へ投影し、最終参照検査が未実施であることも `sys_tmp_reclaim_pre_gate=required` で示します。大きい family から最大2件だけを `sys_tmp_reclaim_pre_family<N>` / `_bytes` / `_count` で示します。投影されなかった nonempty family 数は `sys_tmp_reclaim_pre_family_omitted` に入ります。scanner 不在・scan 上限超過・usage 測定不能では `scan_complete=false` となり、共通の storage incomplete に反映されます。
+
 ### opencode session ファイルのサブパス指標（#3140）
 
 `storage_breakdown` の version 2 には、opencode 既定データディレクトリ（`~/.local/share/opencode/`）

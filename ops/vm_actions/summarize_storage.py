@@ -127,6 +127,17 @@ SYS_TMP_FIXED_SHAPES = frozenset({
 })
 SYS_TMP_SHAPE_RANK_LIMIT = 5
 SYS_TMP_OTHER_SHAPE_RANK_LIMIT = 3
+SYS_TMP_RECLAIM_PRE_FAMILIES = frozenset({
+    "devin_overflow",
+    "evaluation_artifact",
+    "test_artifact",
+    "pytest_run",
+    "reproducible_env",
+    "cache_file",
+    "runtime_evidence_file",
+    "agent_log_file",
+})
+SYS_TMP_RECLAIM_PRE_FAMILY_RANK_LIMIT = 2
 
 SUPPORTED_BREAKDOWN_VERSIONS = (1, 2)
 
@@ -280,6 +291,40 @@ def render(data):
                     f"sys_tmp_other_shape{other_rank}_count={_uint(row, 'count')}")
             parts.append(f"sys_tmp_other_shape_ranked={len(rest_rows)}")
             parts.append(f"sys_tmp_other_shape_omitted={omitted}")
+
+    precandidates = breakdown.get("sys_tmp_reclaim_precandidates")
+    if isinstance(precandidates, dict):
+        complete = precandidates.get("scan_complete") is True
+        incomplete = incomplete or not complete
+        parts.append(f"sys_tmp_reclaim_pre_complete={int(complete)}")
+        gate = precandidates.get("reference_gate")
+        parts.append(f"sys_tmp_reclaim_pre_gate={gate if gate == 'required' else 'unknown'}")
+        parts.append(f"sys_tmp_reclaim_pre_count={_uint(precandidates, 'count')}")
+        parts.append(f"sys_tmp_reclaim_pre_bytes={_uint(precandidates, 'allocated_bytes')}")
+        parts.append(f"sys_tmp_reclaim_pre_delete_count={_uint(precandidates, 'delete_count')}")
+        parts.append(
+            f"sys_tmp_reclaim_pre_delete_bytes={_uint(precandidates, 'delete_allocated_bytes')}")
+        parts.append(f"sys_tmp_reclaim_pre_compress_count={_uint(precandidates, 'compress_count')}")
+        parts.append(
+            f"sys_tmp_reclaim_pre_compress_bytes={_uint(precandidates, 'compress_allocated_bytes')}")
+        families = precandidates.get("families")
+        families = families if isinstance(families, dict) else {}
+        ranked = sorted(
+            ((name, item) for name, item in families.items()
+             if name in SYS_TMP_RECLAIM_PRE_FAMILIES and isinstance(item, dict)
+             and (_uint(item, "count") or _uint(item, "allocated_bytes"))),
+            key=lambda item: (_uint(item[1], "allocated_bytes"), _uint(item[1], "count"), item[0]),
+            reverse=True,
+        )
+        rank = 0
+        for name, item in ranked[:SYS_TMP_RECLAIM_PRE_FAMILY_RANK_LIMIT]:
+            rank += 1
+            parts.append(f"sys_tmp_reclaim_pre_family{rank}={name}")
+            parts.append(
+                f"sys_tmp_reclaim_pre_family{rank}_bytes={_uint(item, 'allocated_bytes')}")
+            parts.append(f"sys_tmp_reclaim_pre_family{rank}_count={_uint(item, 'count')}")
+        parts.append(f"sys_tmp_reclaim_pre_family_ranked={rank}")
+        parts.append(f"sys_tmp_reclaim_pre_family_omitted={max(0, len(ranked) - rank)}")
 
     formats = breakdown.get("strategy_archive_formats")
     formats = formats if isinstance(formats, dict) else {}

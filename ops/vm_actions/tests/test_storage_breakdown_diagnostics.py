@@ -1344,6 +1344,63 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_other_shape_omitted=1", context)
         self.assertNotIn("sys_tmp_other_shape4=", context)
 
+    def test_sys_tmp_reclaim_precandidates_render_bounded_family_context(self):
+        breakdown = self._complete_v2_breakdown()
+        breakdown["sys_tmp_reclaim_precandidates"] = {
+            "scan_complete": True,
+            "reference_gate": "required",
+            "count": 6,
+            "allocated_bytes": 6000,
+            "delete_count": 2,
+            "delete_allocated_bytes": 2000,
+            "compress_count": 4,
+            "compress_allocated_bytes": 4000,
+            "families": {
+                "evaluation_artifact": {"count": 3, "allocated_bytes": 3000},
+                "reproducible_env": {"count": 2, "allocated_bytes": 2000},
+                "agent_log_file": {"count": 1, "allocated_bytes": 1000},
+                "not-a-fixed-family": {"count": 99, "allocated_bytes": 9999},
+            },
+        }
+
+        available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertEqual(available, 1)
+        self.assertEqual(incomplete, 0)
+        self.assertIn("sys_tmp_reclaim_pre_complete=1", context)
+        self.assertIn("sys_tmp_reclaim_pre_gate=required", context)
+        self.assertIn("sys_tmp_reclaim_pre_count=6", context)
+        self.assertIn("sys_tmp_reclaim_pre_bytes=6000", context)
+        self.assertIn("sys_tmp_reclaim_pre_delete_count=2", context)
+        self.assertIn("sys_tmp_reclaim_pre_delete_bytes=2000", context)
+        self.assertIn("sys_tmp_reclaim_pre_compress_count=4", context)
+        self.assertIn("sys_tmp_reclaim_pre_compress_bytes=4000", context)
+        self.assertIn("sys_tmp_reclaim_pre_family1=evaluation_artifact", context)
+        self.assertIn("sys_tmp_reclaim_pre_family1_bytes=3000", context)
+        self.assertIn("sys_tmp_reclaim_pre_family2=reproducible_env", context)
+        self.assertIn("sys_tmp_reclaim_pre_family_ranked=2", context)
+        self.assertIn("sys_tmp_reclaim_pre_family_omitted=1", context)
+        self.assertNotIn("not-a-fixed-family", context)
+
+    def test_sys_tmp_reclaim_precandidate_incomplete_flags_storage_incomplete(self):
+        breakdown = self._complete_v2_breakdown()
+        breakdown["sys_tmp_reclaim_precandidates"] = {
+            "scan_complete": False,
+            "reference_gate": "required",
+            "count": 0,
+            "allocated_bytes": 0,
+            "delete_count": 0,
+            "delete_allocated_bytes": 0,
+            "compress_count": 0,
+            "compress_allocated_bytes": 0,
+            "families": {},
+        }
+
+        _available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertEqual(incomplete, 1)
+        self.assertIn("sys_tmp_reclaim_pre_complete=0", context)
+
     def test_renders_fixed_numeric_context_only(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 123}
         family = {
@@ -1667,6 +1724,98 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertEqual(context, "storage_breakdown_unavailable=1")
 
 
+class SysTmpReclaimPrecandidateTests(unittest.TestCase):
+    """Aggregate non-git artifact pre-candidates without exposing identities."""
+
+    NOW = 1_800_000_000
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.sys_tmp = Path(self.tmp.name) / "tmp"
+        self.sys_tmp.mkdir()
+
+    def write(self, rel, size):
+        path = self.sys_tmp / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"x" * size)
+        return path
+
+    def age_tree(self, path, age=8 * 86400):
+        mtime = self.NOW - age
+        for root, dirs, files in os.walk(path):
+            for name in dirs + files:
+                os.utime(Path(root) / name, (mtime, mtime), follow_symlinks=False)
+        os.utime(path, (mtime, mtime))
+
+    def scan(self):
+        return collector._scan_sys_tmp_reclaim_precandidates(
+            self.sys_tmp, now=self.NOW, owner_uid=os.geteuid()
+        )
+
+    def make_reviewed_artifacts(self):
+        self.write("vmops-gw-abc/data.bin", 1000)
+        self.write("sudachi-venv/data.bin", 1000)
+        self.write("pytest-abc-venv/data.bin", 1000)
+        self.write("feat1_cache.pkl", 1000)
+        self.write("exp-loose.json", 70000)
+        self.write("decisions-123r.jsonl", 70000)
+        self.write("vmops_watch.log", 70000)
+        self.write("devin-overflows-abc/child/content.txt", 1000)
+        self.write("tsuitate-exp/foo.json", 70000)
+        self.age_tree(self.sys_tmp)
+
+    def test_idle_reviewed_artifacts_are_aggregated_by_fixed_family(self):
+        self.make_reviewed_artifacts()
+
+        result = self.scan()
+
+        self.assertTrue(result["scan_complete"])
+        self.assertEqual(result["reference_gate"], "required")
+        self.assertEqual(result["count"], 9)
+        self.assertEqual(result["delete_count"], 5)
+        self.assertEqual(result["compress_count"], 4)
+        self.assertGreater(result["allocated_bytes"], 0)
+        families = result["families"]
+        self.assertEqual(families["devin_overflow"]["count"], 1)
+        self.assertEqual(families["evaluation_artifact"]["count"], 2)
+        self.assertEqual(families["test_artifact"]["count"], 1)
+        self.assertEqual(families["reproducible_env"]["count"], 1)
+        self.assertEqual(families["pytest_run"]["count"], 1)
+        self.assertEqual(families["cache_file"]["count"], 1)
+        self.assertEqual(families["runtime_evidence_file"]["count"], 1)
+        self.assertEqual(families["agent_log_file"]["count"], 1)
+        encoded = json.dumps(result)
+        for identity in (
+            "vmops-gw-abc", "sudachi-venv", "exp-loose.json",
+            "decisions-123r.jsonl", "devin-overflows-abc", "content.txt",
+            "tsuitate-exp", "foo.json", str(self.sys_tmp),
+        ):
+            self.assertNotIn(identity, encoded)
+
+    def test_recent_or_unreviewed_entries_are_not_precandidates(self):
+        self.write("vmops-gw-recent/data.bin", 1000)
+        self.write("plain-workdir/data.bin", 1000)
+        self.age_tree(self.sys_tmp, age=60)
+
+        result = self.scan()
+
+        self.assertTrue(result["scan_complete"])
+        self.assertEqual(result.get("count", 0), 0)
+        self.assertEqual(result.get("allocated_bytes", 0), 0)
+
+    def test_scanner_failure_is_contained_and_incomplete(self):
+        with patch.object(collector, "_load_sys_tmp_test_artifact_scanner", return_value=None):
+            result = self.scan()
+
+        self.assertFalse(result["scan_complete"])
+        self.assertEqual(result.get("count", 0), 0)
+
+    def test_precandidate_family_vocabulary_matches_summarizer(self):
+        self.assertEqual(frozenset(collector.SYS_TMP_RECLAIM_PRE_FAMILIES),
+                         summary.SYS_TMP_RECLAIM_PRE_FAMILIES)
+
+
 class SysTmpReclaimCandidateTests(unittest.TestCase):
     """Case A of azumag/docich#2735: identity-free dry-run candidate count.
 
@@ -1912,6 +2061,10 @@ class SysTmpReclaimCandidateTests(unittest.TestCase):
 
     def test_breakdown_carries_the_new_key_and_stays_identity_free(self):
         self.make_repo("in-breakdown")
+        artifact = self.sys_tmp / "vmops-gw-old"
+        artifact.mkdir()
+        (artifact / "data.bin").write_bytes(b"x" * 1024)
+        self.age_tree(artifact, collector.time.time() - 2 * 24 * 3600)
         soren = self.base / "home" / "soren"
         prod = self.base / "home" / "docich"
         soren.mkdir(parents=True)
@@ -1928,7 +2081,24 @@ class SysTmpReclaimCandidateTests(unittest.TestCase):
         self.assertIn("sys_tmp_reclaim_candidates", result)
         self.assertEqual(set(result["sys_tmp_reclaim_candidates"]),
                          {"count", "allocated_bytes", "scan_complete"})
+        self.assertIn("sys_tmp_reclaim_precandidates", result)
+        self.assertEqual(result["sys_tmp_reclaim_precandidates"]["reference_gate"], "required")
         self.assertNotIn("in-breakdown", json.dumps(result))
+
+    def test_breakdown_omits_a_complete_empty_precandidate_scan(self):
+        soren = self.base / "home" / "soren"
+        prod = self.base / "home" / "docich"
+        soren.mkdir(parents=True)
+        prod.mkdir(parents=True)
+
+        result = collector._collect_storage_breakdown(
+            soren, prod, home_root=self.base / "home",
+            voicevox_root=self.base / "voicevox",
+            sys_tmp=self.sys_tmp, var_log=self.base / "varlog",
+            swap_file=self.base / "swapfile",
+        )
+
+        self.assertNotIn("sys_tmp_reclaim_precandidates", result)
 
 
 if __name__ == "__main__":
