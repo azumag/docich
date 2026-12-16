@@ -134,7 +134,7 @@ def test_malformed_hand_does_not_create_a_navigation_reading(hand):
     assert menu_navigation_reading(screen) is None
 
 
-def test_cached_roster_walk_keeps_the_same_eight_single_row_inputs():
+def test_cached_roster_walk_keeps_fast_feedback_when_skip_rows_batch():
     from docich.hanjuku.flows import post_month_status as post
     from test_hanjuku_post_month_status import memory
     names = ('どうし', 'ゼウス', 'ヴィーナス', 'ココット', 'チコリ', 'ビーツ', 'リーキ', 'アテナ')
@@ -143,17 +143,33 @@ def test_cached_roster_walk_keeps_the_same_eight_single_row_inputs():
     owner = _flow(mem)['post_month_status']
     owner.update(stage='roster', statuses={name: {'location': 'castle'} for name in names})
     intervals = []
-    for selected in range(8):
-        frame = roster(names=names, selected=selected)
-        screen = parse(frame)
-        actions = post.step(screen, mem, frame)
-        assert actions == [pad('down')]
-        intervals.append(entry.observation_interval_ms(state(screen), actions))
-        assert owner['names'] == list(names[:selected + 1])
-        assert owner['stage'] == 'roster'  # never opens an individual status
-    assert intervals == [250] * 8
-    # Scheduling budget only; this does not simulate emulator response time.
-    assert sum(intervals) == 2000  # previously eight 1500ms observations
+
+    frame = roster(names=names, selected=0)
+    screen = parse(frame)
+    actions = post.step(screen, mem, frame)
+    downs = [action for action in actions if action.get('type') == 'pad']
+    waits = [action for action in actions if action.get('type') == 'wait']
+    assert len(downs) == 6 and all(action == pad('down') for action in downs)
+    assert len(waits) == 5 and all(action == {'type': 'wait', 'ms': 50} for action in waits)
+    intervals.append(entry.observation_interval_ms(state(screen), actions))
+    assert owner['names'] == list(names[:7])
+
+    frame = roster(names=names, selected=6)
+    screen = parse(frame)
+    actions = post.step(screen, mem, frame)
+    assert actions == [pad('down')]
+    intervals.append(entry.observation_interval_ms(state(screen), actions))
+    assert owner['names'] == list(names[:7])
+
+    frame = roster(names=names, selected=7)
+    screen = parse(frame)
+    actions = post.step(screen, mem, frame)
+    assert actions == [pad('down')]
+    intervals.append(entry.observation_interval_ms(state(screen), actions))
+    assert owner['names'] == list(names)
+    assert owner['stage'] == 'roster'  # never opens an individual status
+
+    assert intervals == [250] * 3
 
 
 def test_camp_commands_use_only_the_four_readable_rows():
