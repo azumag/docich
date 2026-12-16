@@ -1439,6 +1439,44 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
   text-overflow: ellipsis;
 }
 .next-corner-when { color: #fde68a; font-size: 17px; line-height: 21px; font-weight: 900; font-variant-numeric: tabular-nums; }
+
+/* Battle-phase priority: the fixed #feed is the hard clip boundary.  During a
+   confirmed duel, inventory KPIs and cumulative records are secondary chrome;
+   in a summon fight the white-melee planning blocks are hidden entirely so the
+   live monster cards stay inside the visible sidebar. */
+html[data-hanjuku-battle="1"] .hanjuku-head,
+html[data-hanjuku-battle="1"] .hanjuku-kpis,
+html[data-hanjuku-battle="1"] .hanjuku-records { display: none; }
+html[data-hanjuku-battle="1"] .hanjuku-card { padding-top: 2px; }
+html[data-hanjuku-battle="1"] .hanjuku-details { margin-top: 2px; }
+html[data-hanjuku-battle="1"] .hanjuku-compare th,
+html[data-hanjuku-battle="1"] .hanjuku-compare td { padding: 1px; line-height: 1.08; }
+html[data-hanjuku-battle="1"] .hanjuku-eggdrop { margin-top: 3px; padding: 3px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-table { margin-top: 3px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-row { padding: 2px 3px; }
+/* Sorted droppers are most actionable at the top.  Show the first four so a
+   long winning-kit list can never push the six-row summon table past #feed. */
+html[data-hanjuku-battle="1"] .hanjuku-card-table .hanjuku-card-row:nth-of-type(n+6) { display: none; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; margin-top: 3px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-panel { padding: 3px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-meta { margin-top: 1px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-expected { margin-top: 2px; }
+html[data-hanjuku-battle="1"] .hanjuku-use-compare { margin-top: 3px; }
+html[data-hanjuku-battle="1"] .hanjuku-use-compare th,
+html[data-hanjuku-battle="1"] .hanjuku-use-compare td { padding: 1px 2px; line-height: 1.1; }
+html[data-hanjuku-summon="1"] .hanjuku-compare,
+html[data-hanjuku-summon="1"] .hanjuku-eggdrop,
+html[data-hanjuku-summon="1"] .hanjuku-card-table,
+html[data-hanjuku-summon="1"] .hanjuku-cardline,
+html[data-hanjuku-summon="1"] .hanjuku-egg-grid,
+html[data-hanjuku-summon="1"] .hanjuku-use-compare { display: none; }
+html[data-hanjuku-summon="1"] .hanjuku-monster-grid { margin-top: 0; }
+html[data-hanjuku-summon="1"] .hanjuku-monster-card { padding: 5px; }
+html[data-hanjuku-summon="1"] .hanjuku-monster-head { font-size: 13px; }
+html[data-hanjuku-summon="1"] .hanjuku-monster-hp { font-size: 12px; }
+html[data-hanjuku-summon="1"] .hanjuku-monster-stats span { font-size: 11px; }
+html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
+
 </style>
 </head>
 <body>
@@ -2396,7 +2434,8 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     const eggPredict = pick(/^卵落: (.{1,700})$/);
     const cardStock = pick(/^切り札在庫: (.{1,200})$/);
     const cards = lines.filter(line => line.startsWith('切り札: '))
-      .map(line => hbParseCardLine(line.slice('切り札: '.length))).filter(Boolean).slice(0, 16);
+      .map(line => hbParseCardLine(line.slice('切り札: '.length))).filter(Boolean)
+      .filter(card => card.predictionTone === 'good').slice(0, 16);
     const eggTables = hbParseJsonLines(lines, 'HANJUKU_EGG_JSON:', hbEggJson);
     const monsters = hbParseJsonLines(lines, 'HANJUKU_MONSTER_JSON:', hbMonsterJson);
     const generalName = line => line ? line.split(' / ')[0].trim() : null;
@@ -2742,7 +2781,7 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
         else box.appendChild(elem('div', 'hanjuku-skill-list empty', '技情報 不明'));
         monsterGrid.appendChild(box);
       }
-      if (monsterGrid.children.length) section.appendChild(monsterGrid);
+      if (monsterGrid.children.length) section.insertBefore(monsterGrid, compare);
     }
     // The left gap no longer carries the status card. Keep the status on the
     // right whenever a live battle's reference block does not need the room.
@@ -3180,6 +3219,7 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     if (hanjuku && state.gameGapEnabled !== true) hanjuku.gap = null;
     document.documentElement.dataset.hanjukuActive = hanjuku ? '1' : '';
     document.documentElement.dataset.hanjukuBattle = hanjuku?.duel ? '1' : '';
+    document.documentElement.dataset.hanjukuSummon = (hanjuku?.duel?.monsters?.enemy || hanjuku?.duel?.monsters?.ally) ? '1' : '';
     renderHanjukuGap(hanjuku);
     const gKey = `${g?.updatedAt || 0}:${g?.text || ''}:${hanjuku?.fresh}:${Boolean(hanjuku?.gap)}`;
     const sKey = `${s?.updatedAt || 0}:${s?.text || ''}`;

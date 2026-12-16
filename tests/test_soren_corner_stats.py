@@ -778,7 +778,8 @@ class HanjukuStatusTest(unittest.TestCase):
         self.assertEqual((duel['enemy'], duel['ally']), ('キッシュ', 'ココット'))
         self.assertEqual((duel['max_hp_sum'], duel['remainder']), (50, 2))
         self.assertEqual([card['name'] for card in duel['cards']],
-                         ['ダイチスイム', 'ブラッキー', 'イッテツーン'])
+                         ['ブラッキー', 'イッテツーン'])
+        self.assertEqual(duel['cards_total'], 2)
         text = '\n'.join(sd.render_hanjuku_status(value))
         self.assertIn('敵将軍: キッシュ / 最大HP 26 / 戦闘 5 / 対抗 50%（召喚時）'
                       ' / 思考パターン 2 / エッグ スーパー / 卵補正 0 / 得意 洞窟'
@@ -791,10 +792,54 @@ class HanjukuStatusTest(unittest.TestCase):
                       ' / 実際の落下 未確認', text)
         self.assertIn('切り札: ブラッキー / ID 2 / 卵落 3 / 在庫 1 / 携行 1'
                       ' / 使用可 / 予測 成立（3>2）', text)
-        self.assertIn('切り札: ダイチスイム / ID 1 / 卵落 1 / 在庫 2 / 携行 2'
-                      ' / 使用可（残2） / 予測 不成立（1>2）', text)
+        self.assertNotIn('切り札: ダイチスイム', text)
         self.assertIn('切り札: イッテツーン / ID 0 / 卵落 8 / 在庫 1 / 携行 0'
                       ' / 使用不可（未携行） / 予測 成立（8>2）', text)
+        self.assertNotIn('切り札在庫: ほか', text)
+
+
+    def test_right_status_scans_all_cards_and_orders_successful_droppers(self):
+        import time
+        from docich.soren_corner_stats import _hanjuku_duel
+        rows = [dict(name=f'不成立{i}', id=i, egg_drop=99, drops=False, stock=1,
+                     carried=1, available=1, usable=True, unavailable=None)
+                for i in range(16)]
+        rows += [
+            dict(name='未携行高位', id=90, egg_drop=9, drops=True, stock=1,
+                 carried=0, available=0, usable=False, unavailable='not_carried'),
+            dict(name='使用可低位', id=3, egg_drop=4, drops=True, stock=1,
+                 carried=1, available=1, usable=True, unavailable=None),
+            dict(name='使用可高位', id=2, egg_drop=5, drops=True, stock=1,
+                 carried=1, available=1, usable=True, unavailable=None),
+            dict(name='判定不明', id=1, egg_drop=99, drops=None, stock=1,
+                 carried=1, available=1, usable=True, unavailable=None),
+        ]
+        plan = dict(enemy='敵', ally='味方', enemy_max_hp=30, ally_max_hp=20,
+                    max_hp_sum=50, remainder=2, egg_state='available', verdict='droppable',
+                    cards=rows)
+        duel = _hanjuku_duel(dict(enemy='敵', ally='味方', egg_plan=plan))
+        self.assertEqual([card['name'] for card in duel['cards']],
+                         ['使用可高位', '使用可低位', '未携行高位'])
+        self.assertEqual(duel['cards_total'], 3)
+
+    def test_right_status_caps_only_after_filtering_successful_droppers(self):
+        from docich.soren_corner_stats import _hanjuku_duel
+        rows = [dict(name=f'不成立{i}', id=i, egg_drop=1, drops=False, stock=1,
+                     carried=1, available=1, usable=True, unavailable=None)
+                for i in range(16)]
+        rows += [dict(name=f'成立{i}', id=20 + i, egg_drop=3, drops=True, stock=1,
+                      carried=1, available=1, usable=True, unavailable=None)
+                 for i in range(17)]
+        rows.append(dict(name='最後の最有力', id=0, egg_drop=9, drops=True, stock=1,
+                         carried=1, available=1, usable=True, unavailable=None))
+        plan = dict(enemy='敵', ally='味方', enemy_max_hp=30, ally_max_hp=20,
+                    max_hp_sum=50, remainder=2, egg_state='available', verdict='droppable',
+                    cards=rows)
+        duel = _hanjuku_duel(dict(enemy='敵', ally='味方', egg_plan=plan))
+        self.assertEqual(duel['cards_total'], 18)
+        self.assertEqual(len(duel['cards']), 16)
+        self.assertEqual(duel['cards'][0]['name'], '最後の最有力')
+        self.assertNotIn('不成立0', [card['name'] for card in duel['cards']])
 
     def test_right_status_drops_old_generals_cards_and_plan_on_change_or_stale(self):
         import time
@@ -853,8 +898,9 @@ class HanjukuStatusTest(unittest.TestCase):
         text = '\n'.join(sd.render_hanjuku_status(value))
         self.assertIn('敵将軍: 判定不能（将軍または最大HP不明）', text)
         self.assertIn('卵落: 判定不能（敵将軍の最大HP不明）', text)
-        self.assertIn('切り札: きらきら / ID 不明 / 卵落 不明 / 在庫 1 / 携行 0'
-                      ' / 使用不可（未携行） / 予測 判定不能', text)
+        self.assertNotIn('切り札: きらきら', text)
+        self.assertEqual(value['duel']['cards'], [])
+        self.assertEqual(value['duel']['cards_total'], 0)
         self.assertNotIn('最大HP 0', text)
 
     def test_right_status_keeps_seasonal_conditions_and_long_text(self):

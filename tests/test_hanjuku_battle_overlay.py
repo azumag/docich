@@ -123,15 +123,18 @@ def battle_lines(*, egg_state="available", machine=True):
     return lines
 
 
-def _state(lines):
+def _state(lines, *, prediction=False):
     now = time.time()
+    ops_text = "ops ok\n" + "\n".join(f"health{i}" for i in range(30))
+    if prediction:
+        ops_text = "予想対象：テスト\n" + ops_text
     return {
         "gameGapEnabled": False, "version": 1, "updatedAt": now, "nextCorner": None,
         "speedrunTimer": None,
         "feeds": {
             "showStatusG": {"text": "\n".join(lines), "segments": [],
                             "lineCount": len(lines), "updatedAt": now},
-            "showStatus": {"text": "ops ok\n" + "\n".join(f"health{i}" for i in range(30)),
+            "showStatus": {"text": ops_text,
                            "segments": [], "lineCount": 31, "updatedAt": now},
             "improve": {"active": False, "logLines": [], "lineCount": 0,
                         "updatedAt": now, "logUpdatedAt": now},
@@ -177,69 +180,150 @@ def browser_factory():
     return runner
 
 
-def test_compact_battle_egg_table_summon_cards_and_sidebar_fit(overlay_url, browser_factory):
+async def _feed_fit(page, bottom_selector):
+    return await page.evaluate(
+        """(bottomSelector) => {
+          const feedBottom = document.querySelector('#feed').getBoundingClientRect().bottom;
+          const panel = document.querySelector('.hanjuku-battle-panel');
+          const bottom = document.querySelector(bottomSelector);
+          return {
+            feedBottom,
+            panelBottom: panel.getBoundingClientRect().bottom,
+            bottom: bottom ? bottom.getBoundingClientRect().bottom : null,
+          };
+        }""", bottom_selector)
+
+
+def _melee_lines():
+    return [line for line in battle_lines()
+            if not line.lstrip().startswith('HANJUKU_MONSTER_JSON:')]
+
+
+def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_factory):
     async def check(browser):
-        context, page, errors = await _open_overlay(browser, overlay_url, _state(battle_lines()))
+        lines = _melee_lines()
+        for prediction in (False, True):
+            context, page, errors = await _open_overlay(
+                browser, overlay_url, _state(lines, prediction=prediction))
+            try:
+                await page.wait_for_selector(".hanjuku-battle-panel")
+                assert errors == []
+                assert await page.locator(".hanjuku-battle-panel").count() == 1
+                compare = await page.locator(".hanjuku-compare").inner_text()
+                assert "ギガメデス" in compare and "しゅじんこう" in compare
+                assert "最大HP" in compare and "卵補正" in compare and "得意" in compare
+                eggdrop = await page.locator(".hanjuku-eggdrop").inner_text()
+                assert "HP226+114=340" in eggdrop
+                assert "余り5" in eggdrop and "卵落>5" in eggdrop
+                assert "成立" in eggdrop
+                assert await page.locator(".hanjuku-card-row").count() == 2
+                card_table_text = await page.locator(".hanjuku-card-table").inner_text()
+                assert "ファバード" in card_table_text
+                assert "レクイエム" not in card_table_text
+                assert await page.locator(".hanjuku-card-table .hbadge.is-good").count() >= 2
+                assert await page.locator(".hanjuku-card-table .hbadge.is-bad").count() == 0
+                assert await page.locator(".hanjuku-egg-panel").count() == 2
+                assert await page.locator(".hanjuku-use-compare td.current").count() == 2
+                use_rows = await page.locator(".hanjuku-use-compare tbody tr th").all_inner_texts()
+                assert use_rows == ["5", "4", "3", "2", "1", "0"]
+                assert await page.locator(".hanjuku-monster-card").count() == 0
+                widths = await page.evaluate(
+                    """() => {
+                      const panel = document.querySelector('.hanjuku-battle-panel');
+                      const rows = [...panel.querySelectorAll('tr,.hanjuku-card-row,.hanjuku-egg-panel')];
+                      return {
+                        panel: [panel.scrollWidth, panel.clientWidth],
+                        rows: rows.map((row) => [row.scrollWidth, row.clientWidth]),
+                        battleMode: document.documentElement.dataset.hanjukuBattle,
+                        summonMode: document.documentElement.dataset.hanjukuSummon,
+                        fonts: {
+                          card: getComputedStyle(panel.querySelector('.hanjuku-card-row:not(.head)')).fontSize,
+                          eggdrop: getComputedStyle(panel.querySelector('.hanjuku-eggdrop-formula')).fontSize,
+                          badge: getComputedStyle(panel.querySelector('.hanjuku-eggdrop-badge')).fontSize,
+                          useTable: getComputedStyle(panel.querySelector('.hanjuku-use-compare tbody td')).fontSize,
+                        },
+                      };
+                    }"""
+                )
+                assert widths["battleMode"] == "1"
+                assert widths["summonMode"] in ("", None)
+                assert all(float(widths["fonts"][key].removesuffix('px')) >= 11 for key in ("card", "eggdrop", "badge", "useTable"))
+                assert widths["panel"][0] <= widths["panel"][1] + 1
+                assert all(scroll <= client + 1 for scroll, client in widths["rows"])
+                fit = await _feed_fit(page, ".hanjuku-use-compare tbody tr:last-child")
+                assert fit["panelBottom"] <= fit["feedBottom"] + 1
+                assert fit["bottom"] <= fit["feedBottom"] + 1
+            finally:
+                await context.close()
+    browser_factory(check)
+
+
+def _many_drop_card_lines():
+    lines = _melee_lines()
+    extras = [
+        f"  切り札: 成立札{i} / ID {20 + i} / 卵落 9 / 在庫 1 / 携行 1 / 使用可 / 予測 成立（9>5）"
+        for i in range(6)
+    ]
+    machine_at = next((i for i, line in enumerate(lines) if line.lstrip().startswith('HANJUKU_EGG_JSON:')), len(lines))
+    return lines[:machine_at] + extras + lines[machine_at:]
+
+
+def test_many_drop_cards_do_not_push_the_summon_table_outside_feed(overlay_url, browser_factory):
+    async def check(browser):
+        context, page, errors = await _open_overlay(
+            browser, overlay_url, _state(_many_drop_card_lines(), prediction=True))
         try:
-            await page.wait_for_selector(".hanjuku-battle-panel")
+            await page.wait_for_selector(".hanjuku-use-compare")
             assert errors == []
-            assert await page.locator(".hanjuku-battle-panel").count() == 1
-            compare = await page.locator(".hanjuku-compare").inner_text()
-            assert "ギガメデス" in compare and "しゅじんこう" in compare
-            assert "最大HP" in compare and "卵補正" in compare and "得意" in compare
-            eggdrop = await page.locator(".hanjuku-eggdrop").inner_text()
-            assert "HP226+114=340" in eggdrop
-            assert "余り5" in eggdrop and "卵落>5" in eggdrop
-            assert "成立" in eggdrop
-            assert await page.locator(".hanjuku-card-row").count() == 3
-            assert await page.locator(".hbadge.is-good").count() >= 2
-            assert await page.locator(".hbadge.is-bad").count() >= 2
-            assert await page.locator(".hanjuku-egg-panel").count() == 2
-            assert await page.locator(".hanjuku-use-compare td.current").count() == 2
-            rows = await page.locator(".hanjuku-use-compare tbody tr").all_inner_texts()
-            assert len(rows) == 6
-            assert rows[2].split()[0] == "3"  # enemy remaining use is highlighted
-            assert rows[3].split()[0] == "2"  # ally remaining use is highlighted
-            assert await page.locator(".hanjuku-monster-card").count() == 2
-            monster_text = await page.locator(".hanjuku-monster-grid").inner_text()
-            assert "HP 73/100" in monster_text and "HP 41/100" in monster_text
-            assert "全体" in monster_text and "将11" in monster_text and "モ22" in monster_text
-            widths = await page.evaluate(
-                """() => {
-                  const panel = document.querySelector('.hanjuku-battle-panel');
-                  const rows = [...panel.querySelectorAll('tr,.hanjuku-card-row,.hanjuku-egg-panel,.hanjuku-monster-card')];
-                  return {
-                    panel: [panel.scrollWidth, panel.clientWidth],
-                    rows: rows.map((row) => [row.scrollWidth, row.clientWidth]),
-                    battleBottom: panel.getBoundingClientRect().bottom,
-                    gameBottom: document.querySelector('.panel-g').getBoundingClientRect().bottom,
-                    battleMode: document.documentElement.dataset.hanjukuBattle,
-                    fonts: {
-                      card: getComputedStyle(panel.querySelector('.hanjuku-card-row:not(.head)')).fontSize,
-                      eggdrop: getComputedStyle(panel.querySelector('.hanjuku-eggdrop-formula')).fontSize,
-                      badge: getComputedStyle(panel.querySelector('.hanjuku-eggdrop-badge')).fontSize,
-                      useTable: getComputedStyle(panel.querySelector('.hanjuku-use-compare tbody td')).fontSize,
-                    },
-                    eggPanelWidth: panel.querySelector('.hanjuku-egg-panel').getBoundingClientRect().width,
-                    panelWidth: panel.getBoundingClientRect().width,
-                  };
-                }"""
+            visible_rows = await page.evaluate(
+                """() => [...document.querySelectorAll('.hanjuku-card-row')]
+                  .filter(row => row.offsetParent !== null).length"""
             )
-            assert widths["battleMode"] == "1"
-            assert all(float(widths["fonts"][key].removesuffix('px')) >= 11 for key in ("card", "eggdrop", "badge", "useTable"))
-            assert widths["eggPanelWidth"] >= widths["panelWidth"] * 0.9
-            assert widths["panel"][0] <= widths["panel"][1] + 1
-            assert all(scroll <= client + 1 for scroll, client in widths["rows"])
-            assert widths["battleBottom"] <= widths["gameBottom"] + 1
+            assert visible_rows == 5  # header + four highest-priority droppers
+            fit = await _feed_fit(page, ".hanjuku-use-compare tbody tr:last-child")
+            assert fit["panelBottom"] <= fit["feedBottom"] + 1
+            assert fit["bottom"] <= fit["feedBottom"] + 1
         finally:
             await context.close()
     browser_factory(check)
 
 
+def test_summon_battle_prioritizes_monster_cards_inside_feed(overlay_url, browser_factory):
+    async def check(browser):
+        lines = battle_lines()
+        for prediction in (False, True):
+            context, page, errors = await _open_overlay(
+                browser, overlay_url, _state(lines, prediction=prediction))
+            try:
+                await page.wait_for_selector(".hanjuku-monster-card")
+                assert errors == []
+                assert await page.locator(".hanjuku-monster-card").count() == 2
+                assert await page.evaluate("document.documentElement.dataset.hanjukuSummon") == "1"
+                panel_children = await page.locator(".hanjuku-battle-panel > *").evaluate_all(
+                    "els => els.slice(0, 3).map(el => el.className)")
+                assert any("hanjuku-monster-grid" in cls for cls in panel_children[:2])
+                monster_text = await page.locator(".hanjuku-monster-grid").inner_text()
+                assert "HP 73/100" in monster_text and "HP 41/100" in monster_text
+                assert "攻22" in monster_text and "防4" in monster_text
+                assert "命10" in monster_text and "速5" in monster_text
+                assert "全体" in monster_text and "将11" in monster_text and "モ22" in monster_text
+                hidden = await page.evaluate(
+                    """() => Object.fromEntries(['.hanjuku-compare', '.hanjuku-eggdrop', '.hanjuku-card-table', '.hanjuku-egg-grid', '.hanjuku-use-compare']
+                      .map(sel => [sel, getComputedStyle(document.querySelector(sel)).display]))"""
+                )
+                assert set(hidden.values()) == {"none"}
+                fit = await _feed_fit(page, ".hanjuku-monster-grid .hanjuku-monster-card:last-child")
+                assert fit["panelBottom"] <= fit["feedBottom"] + 1
+                assert fit["bottom"] <= fit["feedBottom"] + 1
+            finally:
+                await context.close()
+    browser_factory(check)
+
 def test_no_egg_drop_state_is_a_neutral_badge_without_fake_prediction(overlay_url, browser_factory):
     async def check(browser):
-        context, page, errors = await _open_overlay(
-            browser, overlay_url, _state(battle_lines(egg_state="none", machine=False)))
+        lines = [line for line in battle_lines(egg_state="none", machine=False)
+                 if "ファバード / ID 1" not in line]
+        context, page, errors = await _open_overlay(browser, overlay_url, _state(lines))
         try:
             await page.wait_for_selector(".hanjuku-battle-panel")
             assert errors == []
@@ -247,6 +331,7 @@ def test_no_egg_drop_state_is_a_neutral_badge_without_fake_prediction(overlay_ur
             text = await page.locator(".hanjuku-eggdrop").inner_text()
             assert "対象外" in text
             assert "成立（" not in text
+            assert await page.locator(".hanjuku-card-table").count() == 0
             assert await page.locator(".hanjuku-use-compare").count() == 0
             assert await page.locator(".hanjuku-monster-card").count() == 0
         finally:

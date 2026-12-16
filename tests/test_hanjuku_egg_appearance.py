@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from docich import hanjuku_reference as reference
 from docich import soren_corner_text as text_render
 from docich.hanjuku.flows.battle import _clear_active_summon_state
+from docich.hanjuku.flows import battle_menus
 from docich.hanjuku.flows.battle_menus import observe_summon_state
 from docich.hanjuku.os_layer.screen import EggRow
 from docich.soren_corner_stats import _hanjuku_duel
@@ -147,6 +148,33 @@ def test_summon_state_tracks_visible_monsters_and_clears_returned_generals():
     _clear_active_summon_state(battle)
     assert battle['summon_active'] is False
     assert 'enemy_monster' not in battle and 'ally_monster' not in battle
+
+
+class _MenuRow:
+    def __init__(self, y, x, known):
+        self.y = y
+        self.x = x
+        self.known = known
+
+    def spans(self):
+        return [(self.x, self.known)]
+
+
+def test_enemy_command_wait_still_observes_visible_summon_monsters():
+    attack = _MenuRow(192, 40, 'こうげき')
+    retreat = _MenuRow(208, 40, 'たいきゃく')
+    screen = SimpleNamespace(
+        kind='egg_battle_menu', text='ネバネバ!!', red_status_message='ネバネバ!!',
+        menu_rows=[], grey_menu_rows=[attack, retreat], menu_cursor=192,
+        egg_rows=[EggRow('ワラワラ', 600, 'ally', 164),
+                  EggRow('ダークエルフ', 240, 'enemy', 148)])
+    mem = {'tick': 8, 'battle': {}, 'egg_battle': True}
+    assert battle_menus.egg_battle_step(screen, mem) == []
+    assert mem['_records'][-1]['decision'] == 'egg_battle_status_locked_enemy_wait'
+    battle = mem['battle']
+    assert battle['summon_active'] is True
+    assert (battle['ally_monster'], battle['ally_monster_hp']) == ('ワラワラ', 600)
+    assert (battle['enemy_monster'], battle['enemy_monster_hp']) == ('ダークエルフ', 240)
 
 
 def test_duel_projection_and_machine_lines_carry_egg_tables_and_summon_stats():

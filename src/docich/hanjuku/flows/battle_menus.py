@@ -4758,6 +4758,10 @@ def egg_battle_step(screen: Screen, mem):
     A measured ゾンビ summon is the exception: it is met with melee and the
     egg is kept (owner 2026-11-24, ``MELEE_ONLY_SUMMONS``).
     """
+    # owner 2026-12-16: mirror visible monster HP before every enemy-command
+    # early return. The right overlay must not lose the summon state merely
+    # because this frame belongs to the enemy's command box.
+    observe_summon_state(screen, mem)
     enemy_status = _confused_enemy_left_command(screen)
     if enemy_status:
         decision = ('egg_battle_confused_enemy_wait' if enemy_status == 'confused'
