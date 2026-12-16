@@ -1924,9 +1924,6 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
         # recorded selection as consumption-unconfirmed without ever pressing it.
         mem.pop('summon_dialogue', None)
         return actions
-    if kind in ('egg_battle_menu_pending', 'monster_menu_pending'):
-        mem.pop('summon_dialogue', None)
-        return [] if not actions or a_advance_actions(actions) else actions
     if ((actions != [] and not a_advance_actions(actions))
             or phase not in ('dialogue', 'field', 'event', 'concert')
             or kind not in ('text', 'unknown') or not scene):
