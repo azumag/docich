@@ -9,7 +9,9 @@ import sys
 from pathlib import Path
 
 IDLE_SECONDS = 86400
+EVAL_ARTIFACT_IDLE_SECONDS = 86400
 COMPRESSIBLE_ARTIFACT_IDLE_SECONDS = 3 * 86400
+PYTEST_VENV_IDLE_SECONDS = 86400
 REPRODUCIBLE_IDLE_SECONDS = 7 * 86400
 CACHE_FILE_IDLE_SECONDS = 7 * 86400
 COMPRESSIBLE_MIN_BYTES = 65536
@@ -18,6 +20,7 @@ MAX_SCANNED_ENTRIES = 500000
 MAX_ENTRIES_PER_CANDIDATE = 10000
 NAME_RE = re.compile(r"[A-Za-z0-9_.=-]+\Z")
 DIRECT_RE = re.compile(r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+\Z")
+PYTEST_VENV_DIR_RE = re.compile(r"pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*\Z")
 REPRODUCIBLE_DIR_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
 OVERFLOW_ROOT_RE = re.compile(r"devin-overflows-[A-Za-z0-9_.=-]+\Z")
@@ -250,12 +253,14 @@ def _candidate_idle_seconds(sys_tmp, path):
         rel = Path(path).relative_to(Path(sys_tmp))
     except ValueError:
         return IDLE_SECONDS
+    if len(rel.parts) == 1 and PYTEST_VENV_DIR_RE.fullmatch(rel.parts[0]):
+        return PYTEST_VENV_IDLE_SECONDS
     if len(rel.parts) == 1 and REPRODUCIBLE_DIR_RE.fullmatch(rel.parts[0]):
         return REPRODUCIBLE_IDLE_SECONDS
     if len(rel.parts) == 1 and CACHE_FILE_RE.fullmatch(rel.parts[0]):
         return CACHE_FILE_IDLE_SECONDS
     if _eval_file_candidate(rel.parts):
-        return COMPRESSIBLE_ARTIFACT_IDLE_SECONDS
+        return EVAL_ARTIFACT_IDLE_SECONDS
     if len(rel.parts) == 1 and _compressible_loose_file(rel.parts[0]):
         return COMPRESSIBLE_ARTIFACT_IDLE_SECONDS
     return IDLE_SECONDS

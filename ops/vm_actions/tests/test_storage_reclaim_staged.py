@@ -147,6 +147,27 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(rescue.exists())
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
 
+    def test_sys_tmp_test_artifacts_removes_pytest_venvs_after_one_idle_day_only(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        old_pytest = p / 'pytest-9-venv-docich6802'
+        recent_pytest = p / 'pytest-10-venv-docich7108'
+        sudachi = p / 'sudachi-venv'
+        for path, age_days in ((old_pytest, 2), (recent_pytest, 0.5), (sudachi, 3)):
+            path.mkdir()
+            data = path / 'data.bin'
+            data.write_text('x')
+            stamp = time.time() - age_days * 86400
+            os.utime(data, (stamp, stamp))
+            os.utime(path, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        self.assertFalse(old_pytest.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(recent_pytest.exists())
+        self.assertTrue(sudachi.exists())
+
     def test_sys_tmp_test_artifacts_apply_removes_only_seven_day_cache_files(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)
@@ -333,6 +354,7 @@ class StagedTests(unittest.TestCase):
         devin_eval = p / 'devin-eval-sweep1.json'
         dsh_ab = p / 'dsh-ab-v28.json'
         eval_final = p / 'eval-v25-final.json'
+        day_old_eval = p / 'eval-v26-final.json'
         devin_export = p / 'devin-export-20261215.json'
         recent = p / 'exp-recent.json'
         evidence = p / 'decisions-6306.jsonl'
@@ -343,13 +365,14 @@ class StagedTests(unittest.TestCase):
         generator = eval_dir / 'brain-variant.js'
         png = p / 'pursuit-1.png'
         for path in (in_dir, in_variant, loose, tsuitate_eval, devin_eval, dsh_ab,
-                     eval_final, devin_export, recent, evidence, runtime_json,
+                     eval_final, day_old_eval, devin_export, recent, evidence, runtime_json,
                      ops_log, recent_evidence, tsuitate_records, generator, png):
             path.write_bytes(payload)
         for path, age_days in ((in_dir, 4), (in_variant, 4), (loose, 4),
                                (tsuitate_eval, 4), (devin_eval, 4), (dsh_ab, 4),
-                               (eval_final, 4), (devin_export, 10), (recent, 1), (evidence, 10),
-                               (runtime_json, 10), (ops_log, 4), (recent_evidence, 1),
+                               (eval_final, 4), (day_old_eval, 1.5), (devin_export, 10),
+                               (recent, 0.5), (evidence, 10),
+                               (runtime_json, 10), (ops_log, 4), (recent_evidence, 2),
                                (tsuitate_records, 10), (generator, 4), (png, 10)):
             stamp = time.time() - age_days * 86400
             os.utime(path, (stamp, stamp))
@@ -358,7 +381,7 @@ class StagedTests(unittest.TestCase):
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
         for original in (in_dir, in_variant, loose, tsuitate_eval, devin_eval, dsh_ab,
-                         eval_final, evidence, runtime_json, ops_log):
+                         eval_final, day_old_eval, evidence, runtime_json, ops_log):
             self.assertFalse(original.exists(), applied.stdout + applied.stderr)
             compressed = Path(str(original) + '.gz')
             self.assertTrue(compressed.exists())

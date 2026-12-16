@@ -60,14 +60,16 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(set(result.stdout.splitlines()), {
                 os.path.realpath(old), os.path.realpath(small), os.path.realpath(direct)})
 
-    def test_scan_reproducible_dirs_require_seven_idle_days(self):
+    def test_scan_reproducible_dirs_apply_policy_idle_windows(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             old_sudachi = root / 'sudachi-venv'
             old_pytest = root / 'pytest-9-venv-docich6802'
+            recent_pytest = root / 'pytest-10-venv-docich7108'
             recent_docich = root / 'docich-pr6268-inspect'
             rescue = root / 'worktree-rescue-20261206'
-            for path, days in ((old_sudachi, 8), (old_pytest, 8), (recent_docich, 3), (rescue, 10)):
+            for path, days in ((old_sudachi, 8), (old_pytest, 2), (recent_pytest, 0.5),
+                               (recent_docich, 3), (rescue, 10)):
                 path.mkdir()
                 data = path / 'data.bin'
                 data.write_text('x')
@@ -200,6 +202,7 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             devin_eval = root / 'devin-eval-sweep1.json'
             dsh_ab = root / 'dsh-ab-v28.json'
             eval_final = root / 'eval-v25-final.json'
+            day_old_eval = root / 'eval-v26-final.json'
             devin_export = root / 'devin-export-20261215.json'
             dsh_evidence = root / 'dsh-burial-evidence.json'
             recent = root / 'exp-recent.json'
@@ -221,17 +224,18 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             has_gz = eval_dir / 'already.json'
             unrelated_json = unrelated / 'result.json'
             for path in (loose, tsuitate_eval, tsuitate_ab, replaylab, devin_eval,
-                         dsh_ab, eval_final, devin_export, dsh_evidence, recent, small,
-                         evidence, runtime_json, ops_log, recent_evidence,
+                         dsh_ab, eval_final, day_old_eval, devin_export, dsh_evidence,
+                         recent, small, evidence, runtime_json, ops_log, recent_evidence,
                          tsuitate_records, png, in_dir, in_dated,
                          generator, has_gz, unrelated_json):
                 path.write_bytes(b'x' * 70000)
             (eval_dir / 'already.json.gz').write_bytes(b'gz')
             for path, days in ((loose, 4), (tsuitate_eval, 4), (tsuitate_ab, 4),
                                (replaylab, 4), (devin_eval, 4), (dsh_ab, 4),
-                               (eval_final, 4), (devin_export, 10), (dsh_evidence, 10),
-                               (recent, 1), (small, 4), (evidence, 10),
-                               (runtime_json, 10), (ops_log, 4), (recent_evidence, 1),
+                               (eval_final, 4), (day_old_eval, 1.5),
+                               (devin_export, 10), (dsh_evidence, 10),
+                               (recent, 0.5), (small, 4), (evidence, 10),
+                               (runtime_json, 10), (ops_log, 4), (recent_evidence, 2),
                                (tsuitate_records, 10), (png, 10), (in_dir, 4),
                                (in_dated, 4), (generator, 4), (has_gz, 4),
                                (unrelated_json, 4)):
@@ -244,7 +248,8 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 os.path.realpath(loose), os.path.realpath(tsuitate_eval),
                 os.path.realpath(tsuitate_ab), os.path.realpath(replaylab),
                 os.path.realpath(devin_eval), os.path.realpath(dsh_ab),
-                os.path.realpath(eval_final), os.path.realpath(evidence),
+                os.path.realpath(eval_final), os.path.realpath(day_old_eval),
+                os.path.realpath(evidence),
                 os.path.realpath(runtime_json), os.path.realpath(ops_log),
                 os.path.realpath(in_dir), os.path.realpath(in_dated)})
 
