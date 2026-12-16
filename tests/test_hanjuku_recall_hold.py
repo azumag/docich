@@ -87,9 +87,9 @@ def test_a_resumable_screen_clears_the_hold_and_continues_steps():
     text = Screen([], None, 'つぎのひはつづく', kind='text')
     assert recall_flow.camp_recall_step(text, mem, FRAME) is None
     assert _flow(mem)['recall']['hold_since'] == 300
-    assert recall_flow.camp_recall_step(camp_menu(1), mem, FRAME) == [recall_flow.pad('up')]
+    assert recall_flow.camp_recall_step(camp_menu(1), mem, FRAME) == [recall_flow.pad('up'), {'type': 'wait', 'ms': 40}, recall_flow.pad('a')]
     state = _flow(mem)['recall']
-    assert 'hold_since' not in state and state['steps'] == 6
+    assert 'hold_since' not in state and state['stage'] == recall_flow.RecallStage.DEST
 
 
 def test_a_camp_menu_is_never_treated_as_a_hold():

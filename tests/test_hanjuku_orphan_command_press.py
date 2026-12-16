@@ -18,8 +18,8 @@ def menu():
 def test_the_orphan_menu_presses_its_top_command_once():
     mem = {}
     for _ in range(3):
-        assert orphan_battle_menu_step(menu(), mem) == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
-    assert orphan_battle_menu_step(menu(), mem) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+        assert orphan_battle_menu_step(menu(), mem) == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 67}]
+    assert orphan_battle_menu_step(menu(), mem) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert mem['_records'][-1]['decision'] == 'battle_menu_orphan_command'
     # bounded: the next observation does not press again
     assert orphan_battle_menu_step(menu(), mem) == []

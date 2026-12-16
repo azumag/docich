@@ -2,9 +2,13 @@
 import json
 import pytest
 from docich import hanjuku_policy as policy
+
+
+def ordinary_pad(button):
+    return {'type': 'pad', 'buttons': [button], 'hold_ms': 100}
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
-from test_hanjuku_bijin_guard import bijin_pixels, decide_bijin
+from test_hanjuku_bijin_guard import bijin_pixels, decide_bijin, move_confirm
 
 
 def gifts(gold=1000, selected=0, house='いえ500G', prompt=True):
@@ -23,9 +27,7 @@ def gifts(gold=1000, selected=0, house='いえ500G', prompt=True):
 def test_boundary_question_then_house(gold):
     actions, state = decide_bijin(bijin_pixels(gold=f'1ねん 6のつき {gold}G'))
     if gold < 1000:
-        assert actions == [policy.pad('down')]
-        actions, state = decide_bijin(bijin_pixels(gold=f'1ねん 6のつき {gold}G', selected=1), state)
-        assert actions == [policy.pad('a')]
+        assert actions == move_confirm('down')
         assert state['_records'][-1]['strategy_variant'] == 'decline_bijin_below_floor'
     else:
         assert actions == [policy.pad('a')]
@@ -46,9 +48,9 @@ def test_unproven_house_purchase_never_falls_back_to_cheapest(gold, house):
     assert not mem.get('_records')
 
 
-def test_rich_request_moves_off_decline_row_before_accepting():
+def test_rich_request_batches_the_move_to_accept_row():
     actions, _ = decide_bijin(bijin_pixels(gold='1ねん 6のつき 1000G', selected=1))
-    assert actions == [policy.pad('up')]
+    assert actions == move_confirm('up')
 
 
 def test_public_pixel_path_selects_house_and_does_not_fallback_on_unread_menu():
@@ -96,7 +98,7 @@ def test_item_hold_survives_unread_observation_and_json_resume(gold, house):
     # A positively readable different page releases the episode.
     actions, state = decide(prose_pixels(), state)
     assert 'bijin_gift_hold' not in state['policy']
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
 
 
 @pytest.mark.parametrize('kind', ['map', 'map_target', 'world_map', 'month_menu',
@@ -134,9 +136,7 @@ def test_item_menu_hold_ends_with_the_cheapest_item_after_the_bound():
 def test_level_cap_declines_the_request_regardless_of_gold(level):
     mem = {'hanjuku_level': level}
     actions, state = decide_bijin(bijin_pixels(gold='1ねん 6のつき 2000G'), {'policy': dict(mem)})
-    assert actions == [policy.pad('down')]
-    actions, state = decide_bijin(bijin_pixels(gold='1ねん 6のつき 2000G', selected=1), state)
-    assert actions == [policy.pad('a')]
+    assert actions == move_confirm('down')
     assert state['_records'][-1]['strategy_variant'] == 'decline_bijin_level_cap'
 
 

@@ -17,11 +17,11 @@ FRAME = ROOT / 'tests' / 'fixtures' / 'hanjuku' / 'g1190-ch9-nebaneba-battle-men
 def test_a_plain_attack_menu_acts_instead_of_holding():
     screen = parse(read_png(FRAME))
     assert screen.kind == 'battle_menu'
-    assert orphan_battle_menu_step(screen, {}) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert orphan_battle_menu_step(screen, {}) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
 
 
 def test_the_decision_sends_the_attack_and_logs_the_reason():
     actions, result = decide(read_png(FRAME), {'policy': {'chapter': 9, 'month': '55-3',
                                                           'name': {'done': True}}})
-    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert result['_records'][-1]['decision'] == 'battle_menu_plain_command'

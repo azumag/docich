@@ -19,6 +19,10 @@ from docich.hanjuku_screen import find_hand, parse
 from test_hanjuku_chart_bot import Canvas, GREEN, MONTH_GRID
 
 
+def ordinary_pad(button):
+    return {'type': 'pad', 'buttons': [button], 'hold_ms': 100}
+
+
 def monthly_canvas(on='しょうにん'):
     """Native monthly rectangles, including a readable 2-11 / 59G header."""
     canvas = Canvas((50, 30, 10))
@@ -205,7 +209,12 @@ def test_paid_foreground_keeps_its_own_budget_handler(kind, button, decision):
                         'key': '2-11', 'left_menu': True, 'full_selected': False,
                         'chikujou_version': 2}
     actions, state = decide(canvas.frame(), {'policy': mem, 'screen_kind': 'month_menu'})
-    assert actions == [policy.pad(button)]
+    if kind == 'chikujou':
+        assert actions == [policy.pad('down'),
+                           {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS},
+                           policy.pad('a')]
+    else:
+        assert actions == [policy.pad(button)]
     records = state['_records']
     assert any(row['decision'] == decision for row in records)
     assert not any(row['decision'] in {'month_confirm', 'egg_recover_confirm', 'chikujou_confirm'}
@@ -270,7 +279,9 @@ def test_information_menu_is_foreground_even_when_monthly_labels_remain():
     assert _state_flow(state['policy'])['house']['phase'] == 'roster'
 
 
-def test_stuck_monthly_roster_dismisses_with_b_without_claiming_roster_opened():
+def test_stuck_monthly_roster_dismisses_with_b_without_claiming_roster_opened(monkeypatch):
+    from docich.hanjuku.os_layer import commands
+    monkeypatch.setattr(commands, 'menu_confirm_batch', lambda *a, **k: None)
     frame = monthly_canvas().frame()
     state = {'policy': monthly_memory('month_open')}
     plans = []
@@ -278,15 +289,17 @@ def test_stuck_monthly_roster_dismisses_with_b_without_claiming_roster_opened():
         actions, state = decide(frame, state)
         plans.append(actions)
         assert _state_flow(state['policy'])['house']['phase'] == 'month_open'
-    assert plans[0] == [policy.pad('down'),{'type':'wait','ms':60},
-                        policy.pad('down'),{'type':'wait','ms':60},policy.pad('down')]
+    assert plans[0] == [policy.pad('down'),{'type':'wait','ms':policy.MENU_NAV_RELEASE_MS},
+                        policy.pad('down'),{'type':'wait','ms':policy.MENU_NAV_RELEASE_MS},policy.pad('down')]
     assert plans.count([policy.pad('b')]) == 1
     assert all(policy.pad('a') not in actions for actions in plans)
     assert tuple(state['policy']['stats'][key] for key in ('battles', 'wins')) == (183, 183)
 
 
 @pytest.mark.parametrize('phase', ['month_open', 'open_roster'])
-def test_hotload_reobserves_legacy_exhausted_house_navigation(phase):
+def test_hotload_reobserves_legacy_exhausted_house_navigation(phase, monkeypatch):
+    from docich.hanjuku.os_layer import commands
+    monkeypatch.setattr(commands, 'menu_confirm_batch', lambda *a, **k: None)
     mem = monthly_memory(phase)
     legacy = {'direction': 'down', 'distance': 48, 'presses': 120}
     mem['house_nav'] = dict(legacy)
@@ -294,8 +307,8 @@ def test_hotload_reobserves_legacy_exhausted_house_navigation(phase):
     state = {'screen_kind': 'month_menu', 'phase': 'month_menu', 'phase_step': 200,
              'policy': mem}
     actions, state = decide(monthly_canvas().frame(), state)
-    assert actions == [policy.pad('down'),{'type':'wait','ms':60},
-                       policy.pad('down'),{'type':'wait','ms':60},policy.pad('down')]
+    assert actions == [policy.pad('down'),{'type':'wait','ms':policy.MENU_NAV_RELEASE_MS},
+                       policy.pad('down'),{'type':'wait','ms':policy.MENU_NAV_RELEASE_MS},policy.pad('down')]
     assert _state_flow(state['policy'])['house']['phase'] == 'month_open'
     assert state['policy']['gold'] == 59 and state['policy']['month'] == '2-11'
     assert tuple(state['policy']['stats'][key] for key in ('battles', 'wins')) == (183, 183)
@@ -324,8 +337,8 @@ def test_exhausted_navigation_does_not_poison_a_new_menu_context(change):
         mem['month'] = '2-12'
     else:
         mem['chapter'] = 2
-    expected = ([policy.pad('down'),{'type':'wait','ms':60},policy.pad('down'),
-                 {'type':'wait','ms':60},policy.pad('down')]
+    expected = ([policy.pad('down'),{'type':'wait','ms':policy.MENU_NAV_RELEASE_MS},policy.pad('down'),
+                 {'type':'wait','ms':policy.MENU_NAV_RELEASE_MS},policy.pad('down')]
                 if change == 'label' else policy.pad('down'))
     assert policy.guarded_menu_to(screen, mem, label, key='month_nav') == expected
 
@@ -339,7 +352,7 @@ def test_no_input_fallback_cannot_confirm_an_unread_monthly_selection():
              'screen_kind': 'month_menu', 'no_input_streak': NO_INPUT_HOLD_MAX,
              'no_input_frames': [frame.digest()]}
     actions, state = decide(frame, state)
-    assert actions == [policy.pad('b')]
+    assert actions == [ordinary_pad('b')]
     # docich#6053/#6058: an unowned month_menu now leaves through the bounded
     # month_menu_unowned_escape path instead of the generic no_input_fallback.
     decisions = [row['decision'] for row in state['_records']]

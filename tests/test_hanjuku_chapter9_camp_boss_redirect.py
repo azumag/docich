@@ -93,10 +93,18 @@ def test_other_chapters_still_recall_camps_home():
     assert not state.get('boss') and 'goal' not in state
 
 
+def confirm_ups(count):
+    actions = []
+    for _ in range(count):
+        actions += [pad('up'), {'type': 'wait', 'ms': 40}]
+    return actions + [pad('a')]
+
+
 def test_the_tent_menu_cursor_goes_to_idou_not_kikan():
     mem = mem9(recall={'stage': 'menu', 'steps': 0, 'boss': True, 'goal': BOSS})
-    assert recall._camp_recall_step(camp_menu(3), mem, None) == [pad('up')]   # きかん row -> up toward いどう
-    assert _flow(mem)['recall']['stage'] == 'menu'
+    assert recall._camp_recall_step(camp_menu(3), mem, None) == confirm_ups(3)
+    assert _flow(mem)['recall']['stage'] == 'dest'
+    mem = mem9(recall={'stage': 'menu', 'steps': 0, 'boss': True, 'goal': BOSS})
     assert recall._camp_recall_step(camp_menu(0), mem, None) == [pad('a')]
     assert _flow(mem)['recall']['stage'] == 'dest'
 

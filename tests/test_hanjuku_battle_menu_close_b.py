@@ -24,7 +24,7 @@ def test_a_persistent_commandless_menu_is_closed_with_b():
         actions = battle_menu_step(screen, mem)
         if actions:
             break
-    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 67}]
 
 
 def test_a_menu_with_an_attack_command_is_not_closed():

@@ -146,7 +146,7 @@ def test_unreadable_goninja_cursor_never_falls_back_to_accept(background, owner,
     state['no_input_frames'] = [frame.digest()]
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state)
-    assert actions == [policy.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     # docich#6053/#6058: an unowned month_menu now leaves through the
     # bounded month_menu_unowned_escape path instead of the generic
     # no_input_fallback. Both are a deliberate, recorded B; pin that a

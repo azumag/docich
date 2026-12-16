@@ -3507,6 +3507,8 @@ def test_the_idou_y_route_emits_no_kikan_incident(runtime_dir):
            'recall': {'stage': 'menu', 'steps': 0, 'target': [135, 125],
                       'general': 'カシュー'}}
     for selected in (3, 2, 1, 0):
+        mem.setdefault('recall', {})['stage'] = 'menu'
+        mem['recall']['steps'] = 0
         assert recall_flow.camp_recall_step(camp_menu(selected), mem, None)
     assert not any((r.get('observed_metric') or {}).get('choice') == 'きかん'
                    for r in mem['_records'])

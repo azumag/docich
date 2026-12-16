@@ -6,7 +6,8 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku_bot import decide
-from docich.hanjuku.flows import camp_recheck
+from docich.hanjuku.flows import camp_recheck, recall as recall_flow
+from docich.hanjuku.os_layer import commands
 from docich.hanjuku_screen import Screen, parse
 from test_hanjuku_chart_bot import Canvas, _camp_frame, camp_menu
 from test_hanjuku_house import roster, status
@@ -15,6 +16,21 @@ from docich.hanjuku.state.regions import world as _world, flow as _flow, journal
 ID = {'game': 'hanjuku-hero', 'runtime_id': 'recheck-test', 'generation': 1, 'lease_id': 'lease-test'}
 MAP = Screen([], None, '', kind='map', cursor=(26, 66))
 FRAME = _camp_frame()
+
+
+@pytest.fixture(autouse=True)
+def _movement_only_menu_batches(monkeypatch):
+    """Keep recheck tests focused on receipt logic; strict confirm batches are covered elsewhere."""
+    monkeypatch.setattr(commands, 'menu_confirm_batch', lambda *args, **kwargs: None)
+
+    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None):
+        if move is None:
+            move = recall_flow.menu_to(screen, label, exact=exact)
+        if move is None:
+            return None
+        return [commands.pad('a')] if move == 'here' else [move]
+
+    monkeypatch.setattr(recall_flow, 'menu_confirm_actions', movement_only)
 
 def _recall_owner(mem):
     return camp_recheck.active_owner_state(mem)
@@ -700,9 +716,13 @@ def test_decide_reads_status_then_returns_to_kikan_with_a_background_map_cursor(
         assert _recall_owner(state['policy'])['general'] == 'ゼウス'
 
     actions, state = decide(panel_over_map(selected=1), state, run_identity=ID)
-    assert actions in ([p.pad('down')], [p.pad('up')])
+    assert actions in ([p.pad('down')], [p.pad('up')],
+                       [p.pad('down'), {'type': 'wait', 'ms': 40}, p.pad('down')],
+                       [p.pad('up'), {'type': 'wait', 'ms': 40}, p.pad('up')])
     actions, state = decide(panel_over_map(selected=2), state, run_identity=ID)
-    assert actions in ([p.pad('down')], [p.pad('up')])
+    assert actions in ([p.pad('down')], [p.pad('up')],
+                       [p.pad('down'), {'type': 'wait', 'ms': 40}, p.pad('down')],
+                       [p.pad('up'), {'type': 'wait', 'ms': 40}, p.pad('up')])
     actions, state = decide(panel_over_map(selected=3), state, run_identity=ID)
     assert actions in ([p.pad('a')], [p.pad('up')])
     if owner == 'house':

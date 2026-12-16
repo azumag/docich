@@ -19,6 +19,11 @@ sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from docich.hanjuku.os_layer.commands import pad
+
+
+def _single_button(actions, button):
+    return (len(actions) == 1 and actions[0].get('type') == 'pad'
+            and actions[0].get('buttons') == [button])
 from docich.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku.strategy.orders import (
     LAUNCH_LATCH_FOREIGN_LIMIT,
@@ -158,7 +163,7 @@ def test_ownerless_month_menu_releases_the_latch_and_escapes_before_stall():
     assert releases, 'the launch latch never released on month_menu'
     assert escapes, 'the ownerless month menu never escaped with B'
     actions, _record = escapes[0]
-    assert actions == [pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert max_streak < 100, f'no-input streak reached {max_streak}: stall path still reachable'
     assert (state.get('policy') or {}).get('sortie_launch_pending') is None
 
@@ -183,12 +188,12 @@ def test_unowned_month_menu_escape_persists_b_then_drives_measured_exit():
                 for r in state.get('_records') or ()):
             escape_seen = True
         if isinstance(policy.get('month_menu_unowned_escape'), dict):
-            if actions == [pad('b')]:
+            if _single_button(actions, 'b'):
                 b_run += 1
             else:
                 b_run = 0
             max_b_run = max(max_b_run, b_run)
-            if actions and actions != [pad('b')]:
+            if actions and not _single_button(actions, 'b'):
                 saw_exit_drive = True
                 break
     assert escape_seen, 'the ownerless month menu never escaped'

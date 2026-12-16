@@ -175,7 +175,7 @@ def test_the_interrupted_recall_resumes_and_reaches_a_destination(monkeypatch):
     #    テストと同じ手法: 野営検出を observed_camps 引数で pin する）。
     camp = {'target': (141, 128), 'clipped': False}
     on_camp = Screen([], None, '', kind='map', cursor=(140, 127))
-    assert recall_flow._camp_recall_step(on_camp, mem, frame, observed_camps=[camp]) == [pad('a')]
+    assert recall_flow._camp_recall_step(on_camp, mem, frame, observed_camps=[camp]) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert _flow(mem)['recall']['stage'] == 'menu'
     assert mem['_records'][-1]['decision'] == 'camp_enter'
 
@@ -184,9 +184,11 @@ def test_the_interrupted_recall_resumes_and_reaches_a_destination(monkeypatch):
     # docich#5105 (owner 2026-11-19: きかん禁止・いどう→Y): the menu target
     # is いどう (row 0) for every recall — きかん is never selected again; the
     # dest stage hands the field cursor to the whole-map Y route.
-    for selected in (3, 2, 1):
-        assert recall_flow._camp_recall_step(camp_menu(selected), mem, frame) == [pad('up')]
-    assert recall_flow._camp_recall_step(camp_menu(0), mem, frame) == [pad('a')]
+    expected = []
+    for _ in range(3):
+        expected += [recall_flow.pad('up'), {'type': 'wait', 'ms': 40}]
+    expected.append(recall_flow.pad('a'))
+    assert recall_flow._camp_recall_step(camp_menu(3), mem, frame) == expected
     assert _flow(mem)['recall']['stage'] == 'dest'
 
     # 5. 帰還先決定: goal解決済みなら先にYジャンプ(RECALL)で自城へ戻り
@@ -196,9 +198,9 @@ def test_the_interrupted_recall_resumes_and_reaches_a_destination(monkeypatch):
                         lambda _f, exclude=None: [{'kind': 'own', 'target': (163, 115),
                                                    'clipped': False}])
     target = Screen([], None, '', kind='map_target', marker=(163, 115))
-    assert recall_flow._camp_recall_step(target, mem, frame) == [pad('y')]
+    assert recall_flow._camp_recall_step(target, mem, frame) == [recall_flow.pad('y')]
     complete_recall_y_jump(mem)
-    assert recall_flow._camp_recall_step(target, mem, frame) == [pad('a')]
+    assert recall_flow._camp_recall_step(target, mem, frame) == [recall_flow.pad('a')]
     done = _flow(mem)['recall']
     assert done['stage'] == 'await_dispatch' and done['target_cell'] == [163, 115]
     assert mem['_records'][-1]['decision'] == 'camp_recall_requested'

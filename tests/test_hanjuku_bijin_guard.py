@@ -11,6 +11,10 @@ import pytest
 from docich import hanjuku_policy as policy
 
 
+def ordinary_pad(button):
+    return {'type': 'pad', 'buttons': [button], 'hold_ms': 100}
+
+
 def bijin_pixels(*, question=True, gold='1ねん 6のつき 500G',
                  rows=('うんデヘヘ!', 'けえんな!'), selected=0, hand=True,
                  x=(40, 40), y=(183, 199), cursor=None, unread=False):
@@ -35,6 +39,10 @@ def bijin_pixels(*, question=True, gold='1ねん 6のつき 500G',
 
 def bijin_state():
     return {'policy': {'tick': 10}}
+
+
+def move_confirm(button):
+    return [policy.pad(button), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
 
 
 def prose_pixels(*, prose='むらの ひとは はなしている', prose_x=24, tiles=()):
@@ -65,10 +73,7 @@ def decide_bijin(frame, state=None):
 
 def test_bijin_question_and_choices_decline_in_the_public_pixel_decision_path():
     actions, state = decide_bijin(bijin_pixels())
-    assert actions == [policy.pad('down')]
-    assert state['policy']['bijin_guard']['chosen'] is False
-    actions, state = decide_bijin(bijin_pixels(selected=1), state)
-    assert actions == [policy.pad('a')]
+    assert actions == move_confirm('down')
     record = state['_records'][-1]
     assert record['strategy_variant'] == 'decline_bijin_below_floor'
     assert record['choice'] == 'けえんな!'
@@ -137,7 +142,7 @@ def test_an_expired_lead_in_without_any_seen_choice_releases_normally():
     # The question disappeared before any choice was read; the lease expires.
     state['policy']['tick'] = 10 + policy.BIJIN_GUARD_OBSERVATIONS + 1
     actions, state = decide_bijin(bijin_pixels(question=False, rows=(), hand=False), state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'bijin_guard' not in state['policy']
 
 
@@ -181,7 +186,7 @@ def test_a_readable_page_without_the_request_releases_the_held_episode():
     frame = prose_pixels()
     assert parse(frame).kind == 'text'
     actions, state = decide_bijin(frame, state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'bijin_guard' not in state['policy']
 
 
@@ -256,7 +261,7 @@ def test_a_completed_bijin_request_releases_its_guard():
     actions, state = decide_bijin(bijin_pixels(selected=1))
     assert state['policy']['bijin_guard']['chosen'] is True
     actions, state = decide_bijin(bijin_pixels(question=False, rows=(), hand=False), state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'bijin_guard' not in state['policy']
 
 
@@ -281,7 +286,7 @@ def test_a_bijin_hold_cannot_exempt_an_unrelated_unknown_screen():
     state['no_input_frames'] = [frame.digest()]
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'bijin_guard' not in state['policy']
     assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
 
@@ -329,14 +334,11 @@ def test_the_measured_monthly_event_phase_declines_below_the_floor():
     # generic concert A accepted the request whatever the gold was.
     frame = monthly_event_pixels(gold='1ねん 6のつき 999G')
     actions, state = decide_bijin_monthly(frame)
-    assert actions == [policy.pad('down')]
-    assert state['policy']['bijin_guard']['chosen'] is False
-    actions, state = decide_bijin_monthly(monthly_event_pixels(gold='1ねん 6のつき 999G',
-                                                               selected=1), state)
-    assert actions == [policy.pad('a')]
+    assert actions == move_confirm('down')
     record = state['_records'][-1]
     assert record['strategy_variant'] == 'decline_bijin_below_floor'
     assert record['choice'] == 'けえんな!'
+    assert state['policy']['bijin_guard']['chosen'] is True
 
 
 def test_native_choice_labels_alone_decline_when_the_question_is_unread():
@@ -346,11 +348,9 @@ def test_native_choice_labels_alone_decline_when_the_question_is_unread():
     from docich.hanjuku_screen import parse
     assert 'おねがい' not in parse(frame).text.replace(' ', '')
     actions, state = decide_bijin_monthly(frame)
-    assert actions == [policy.pad('down')]
-    actions, state = decide_bijin_monthly(
-        monthly_event_pixels(gold='1ねん 6のつき 500G', selected=1, unread=(64, 151)), state)
-    assert actions == [policy.pad('a')]
+    assert actions == move_confirm('down')
     assert state['_records'][-1]['strategy_variant'] == 'decline_bijin_below_floor'
+    assert state['policy']['bijin_guard']['chosen'] is True
 
 
 def test_at_the_floor_the_measured_event_accepts_for_the_house():
@@ -367,7 +367,7 @@ def test_yes_no_step_applies_the_floor_to_the_bijin_request_too():
     screen = parse(monthly_event_pixels(gold='1ねん 6のつき 999G', rows=rows))
     mem = {'_records': []}
     assert screen.kind == 'yes_no'
-    assert policy.yes_no_step(screen, mem) == [policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
+    assert policy.yes_no_step(screen, mem) == [policy.pad('down'), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
     screen = parse(monthly_event_pixels(gold='1ねん 6のつき 999G', rows=rows, selected=1))
     assert policy.yes_no_step(screen, mem) == [policy.pad('a')]
     record = mem['_records'][-1]

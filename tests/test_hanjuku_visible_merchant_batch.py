@@ -11,7 +11,11 @@ from docich.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import parse
 from test_hanjuku_menu_cursor_tempo import entry, state
-from test_hanjuku_visible_castle_batch import taps
+from test_hanjuku_visible_castle_batch import RELEASE, taps
+
+
+def confirm_taps(button, count):
+    return taps(button, count) + [dict(RELEASE), commands.pad('a')]
 
 FIX = Path(__file__).parent / 'fixtures/hanjuku'
 NAMES = ['デッドガン', 'ノリウツール', 'ブレイコウ', 'クースカン',
@@ -33,14 +37,14 @@ def memory(target=NAMES[-1], quantity=1):
                      'bargain_listing_planned': True, 'bargain_planned': True, 'egg': 'done'}}
 
 
-@pytest.mark.parametrize('origin,target,direction', [(0, 7, 'down'), (0, 3, 'down'),
-    (3, 7, 'down'), (6, 0, 'up'), (7, 0, 'up'), (7, 4, 'up')])
-def test_native_paths_have_three_taps_with_releases_and_fresh_feedback(origin, target, direction):
+@pytest.mark.parametrize('origin,target,direction,count', [(0, 7, 'down', 5), (0, 3, 'down', 3),
+    (3, 7, 'down', 4), (6, 0, 'up', 5), (7, 0, 'up', 5), (7, 4, 'up', 3)])
+def test_native_paths_have_bounded_taps_with_releases_and_fresh_feedback(origin, target, direction, count):
     screen = native(origin)
     before = deepcopy(screen)
     assert commands.menu_navigation_reading(screen)['cursor'] == [128, 39 + 16 * origin]
     actions = commands.merchant_list_batch(screen, NAMES[target])
-    assert actions == taps(direction, 3)
+    assert actions == taps(direction, count)
     assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
     # shop_list polls every transition (moves, select A, exit B) at 250 ms;
@@ -51,9 +55,9 @@ def test_native_paths_have_three_taps_with_releases_and_fresh_feedback(origin, t
         assert entry.observation_interval_ms(state(screen), [commands.pad(b)]) == 250
 
 
-def test_native_seven_row_trip_needs_three_movement_observations_then_actual_a():
+def test_native_seven_row_trip_batches_the_final_confirm_once_in_range():
     mem = memory()
-    for index, actions in [(0, taps('down', 3)), (3, taps('down', 3)), (6, [commands.pad('down')])]:
+    for index, actions in [(0, taps('down', 5)), (6, confirm_taps('down', 1))]:
         screen = native(index)
         assert shop_step(screen, mem) == actions
         assert entry.observation_interval_ms(state(screen), actions) == 250
@@ -61,18 +65,15 @@ def test_native_seven_row_trip_needs_three_movement_observations_then_actual_a()
         assert mem['shop']['items'] == [[NAMES[-1], 1]]
         assert not mem['shop'].get('bought') and not mem['shop'].get('last_buy')
         assert not mem.get('card_bought_since_read')
-    actions = shop_step(native(7), mem)
-    assert actions == [commands.pad('a')]
-    assert entry.observation_interval_ms(state(native(7)), actions) == 250
-    assert not mem['shop'].get('bought')  # opens a quantity editor; it is not payment
 
 
 @pytest.mark.parametrize('landed', [0, 3, 6, 7])
-def test_lost_or_extra_inputs_are_corrected_from_the_actual_next_cursor(landed):
+def test_lost_or_extra_inputs_are_corrected_from_the_actual_next_cursor(landed, monkeypatch):
+    monkeypatch.setattr(commands, 'menu_confirm_batch', lambda *args, **kwargs: None)
     mem = memory(target=NAMES[4])
-    assert shop_step(native(), mem) == taps('down', 3)
+    assert shop_step(native(), mem) == taps('down', 4)
     actions = shop_step(native(landed), mem)
-    expected = (taps('down', 3) if landed == 0 else [commands.pad('down')] if landed == 3
+    expected = (taps('down', 4) if landed == 0 else [commands.pad('down')] if landed == 3
                 else taps('up', 2) if landed == 6 else taps('up', 3))
     assert actions == expected
     assert not any(a.get('buttons') == ['a'] for a in actions)
@@ -136,7 +137,7 @@ def test_budget_month_and_holding_gates_still_run_before_the_batch(change):
 
 def test_returning_frame_rechecks_price_and_quantity_without_creating_a_purchase():
     mem = memory(quantity=99)
-    assert shop_step(native(), mem) == taps('down', 3)
+    assert shop_step(native(), mem) == taps('down', 5)
     assert mem['shop']['want'] == [NAMES[-1], 8, 22]  # 184 // 22
     screen = native(7)
     screen.header['gold'] = 21
@@ -146,7 +147,7 @@ def test_returning_frame_rechecks_price_and_quantity_without_creating_a_purchase
 
 def test_latest_visible_price_reclamps_the_quantity_before_opening_the_editor():
     mem = memory(quantity=99)
-    assert shop_step(native(), mem) == taps('down', 3)
+    assert shop_step(native(), mem) == taps('down', 5)
     screen = native(7)
     screen.lines = [replace(l, cells=tuple((x, '4' if x == 200 else '0' if x == 208 else ch)
                          for x, ch in l.cells)) if l.y == 151 else l for l in screen.lines]
@@ -160,7 +161,7 @@ def test_native_frame_reaches_the_entry_cadence_with_a_fresh_merchant_context():
     frame = read_png(FIX / 'local-shop-list-top.png')
     mem = memory()
     actions, observed = decide(frame, {'policy': mem}, run_identity=mem['_run_identity'])
-    assert actions == taps('down', 3)
+    assert actions == taps('down', 5)
     assert observed['menu_navigation_reading']['menu'] == 'merchant_list'
     assert observed['menu_navigation_reading']['step'] == observed['step']
     assert entry.observation_interval_ms(observed, actions) == 250

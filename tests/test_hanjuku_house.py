@@ -9,6 +9,8 @@ from test_hanjuku_chart_bot import Canvas as BaseCanvas, MARK
 from docich import hanjuku_house as house, hanjuku_policy as p
 from docich.hanjuku_screen import Screen, parse
 from docich.hanjuku_bot import classify, decide
+
+ORDINARY_A = {'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}
 from docich.hanjuku_pixels import Frame, read_png
 from docich.hanjuku.state.regions import flow as _flow, journal as _journal, world as _world
 
@@ -386,7 +388,7 @@ def test_returning_house_yields_frame_077_text_to_concert_fallback(monkeypatch):
         mem = memory('find_field', age=17, total=41)
         _state_flow(mem)['house']['returning'] = returning
         actions, state = decide(frame, {'step': 76, 'policy': mem})
-        assert actions == [p.pad('a')]
+        assert actions == [ORDINARY_A]
         house_state = _state_flow(state['policy'])['house']
         assert (house_state['phase'], house_state['age'], house_state['total']) == ('find_field', 17, 41)
         assert bool(house_state.get('returning')) is returning
@@ -721,7 +723,7 @@ def test_close_phase_concert_text_falls_back_to_ordinary():
     actions, state = decide(frame, {'step': 76, 'policy': mem})
     # The close phase's repeated B never cleared the concert (07:53:43 abort);
     # the ordinary fallback advances it while the house budget stays frozen.
-    assert actions == [p.pad('a')]
+    assert actions == [ORDINARY_A]
     house_state = _state_flow(state['policy'])['house']
     assert (house_state['phase'], house_state['age'], house_state['total']) == ('close', 20, 60)
 

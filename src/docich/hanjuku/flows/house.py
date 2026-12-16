@@ -10,6 +10,7 @@ import re
 import unicodedata
 
 from ..os_layer.font import UNKNOWN
+from ..os_layer.commands import pad
 from ...hanjuku_egg_stock import observed_uses
 from ..os_layer import roster as receipts
 # World facts shared with the economy strategy live in the OS layer.
@@ -598,16 +599,25 @@ def _phase(state, phase, **fields):
     state.update(phase=_coerce_phase(phase), age=0, **fields)
 
 
-def _choose(screen, label, *, mem=None):
-    from ..os_layer.commands import guarded_menu_to, menu_to, pad
+def _confirm_sent(actions):
+    return isinstance(actions, list) and bool(actions) and actions[-1] == pad('a')
+
+
+def _choose(screen, label, *, mem=None, confirm=True):
+    from ..os_layer.commands import guarded_menu_to, menu_confirm_actions, menu_to
     # g604 (2026-10-06): the monthly survey pressed the same direction at a
     # cursor box that never moved for hours. The monthly entry uses a bounded
     # guard; other house phases retain their own existing step limits.
     move = (guarded_menu_to(screen, mem, label, key='house_nav')
             if mem is not None else menu_to(screen, label))
-    if isinstance(move, list):
-        return move
-    return [pad('a')] if move == 'here' else [move] if move else []
+    if not confirm:
+        if move is None:
+            return []
+        if isinstance(move, list):
+            return move
+        return [pad('a')] if move == 'here' else [move]
+    actions = menu_confirm_actions(screen, label, mem if mem is not None else {}, move=move)
+    return actions if actions is not None else []
 
 
 def _goal_note(mem, state, outcome, name):
@@ -1757,9 +1767,8 @@ def _step_once(screen, mem, frame):
             state['age'] += 1
             if state['age'] >= STEP_LIMIT:
                 return _exit(mem, '月初の情報メニューへ移動できないため募集確認を有限に保留', limit='step')
-            reached = menu_to(screen, 'メインメニュー') == 'here'
             actions = _choose(screen, 'メインメニュー', mem=mem)
-            if reached and actions == [pad('a')]:
+            if _confirm_sent(actions):
                 _phase(state, 'open_roster')
             return actions
         if phase == 'open_roster':
@@ -1837,7 +1846,7 @@ def _step_once(screen, mem, frame):
                     # Issue #3011: the country-status page carries this
                     # month's hanjuku level; read it before leaving.
                     actions = _choose(screen, 'ステータス')
-                    if actions == [pad('a')]:
+                    if _confirm_sent(actions):
                         state['level_checked'] = True
                         _phase(state, 'level_status')
                     return actions
@@ -1847,7 +1856,7 @@ def _step_once(screen, mem, frame):
                     # 半熟レベルの頁へ直接開いた等で1頁目の将軍数を拾えないまま
                     # ではないか、同じ訪問でステータスを開き直して読む。
                     actions = _choose(screen, 'ステータス')
-                    if actions == [pad('a')]:
+                    if _confirm_sent(actions):
                         state['count_retry'] = int(state.get('count_retry') or 0) + 1
                         state['counts_unread_logged'] = False
                         _phase(state, 'level_status')
@@ -1859,7 +1868,7 @@ def _step_once(screen, mem, frame):
             # Status reading is free. Repair dispatch still checks funds in
             # _next_general; never keep a stale egg state just because we are poor.
             actions = _choose(screen, 'しょうぐん')
-            if actions == [pad('a')]:
+            if _confirm_sent(actions):
                 state['roster_opened'] = True
                 _phase(state, 'roster')
             return actions
@@ -2018,8 +2027,8 @@ def _step_once(screen, mem, frame):
                             reason='一覧を端まで読んでも敗北した将軍が居ないため、この本人だけ名簿から外す')
                     return []
                 return [pad('down')]  # the existing step budget bounds this search
-            actions = _choose(screen, target)
-            if actions == [pad('a')]:
+            actions = _choose(screen, target, confirm=False)
+            if _confirm_sent(actions):
                 state['selected'] = target
                 _capture_selection_marker(state, mem, frame, target)
                 _phase(state, 'status', status_reads=0)
@@ -2231,7 +2240,7 @@ def _castle_check_step(screen, mem, frame):
         if not screen.hand:
             return []
         actions = _choose(screen, 'しょうぐん', mem=mem)
-        if actions == [pad('a')]:
+        if _confirm_sent(actions):
             _phase(state, 'castle_check_pick')
         return actions
     if phase == 'castle_check_pick':
@@ -2266,7 +2275,7 @@ def _castle_check_step(screen, mem, frame):
     if phase == 'castle_check_menu':
         if screen.kind == 'castle_menu':
             actions = _choose(screen, 'ステータス', mem=mem)
-            if actions == [pad('a')]:
+            if _confirm_sent(actions):
                 _phase(state, 'castle_check_read')
             return actions
         if screen.kind == 'text' and is_camp_menu(screen):
@@ -2582,7 +2591,7 @@ def _repair_step(screen, mem, frame):
     if phase == 'castle_sortie':
         if screen.kind == 'castle_menu':
             actions = _choose(screen, 'しゅつげき')
-            if actions == [pad('a')]:
+            if _confirm_sent(actions):
                 _phase(state, 'castle_pick', pick_scan=None)
             return actions
         return []
@@ -2641,8 +2650,8 @@ def _repair_step(screen, mem, frame):
                         reason='主人公でも最後の自軍城でもないため、城を空けても卵修復を優先する')
         else:
             state.pop('sole_defender', None)
-        actions = _choose(screen, name)
-        if actions == [pad('a')]:
+        actions = _choose(screen, name, confirm=False)
+        if _confirm_sent(actions):
             _phase(state, 'castle_kit')
         return actions
     if phase == 'castle_kit':
@@ -2681,7 +2690,7 @@ def _repair_step(screen, mem, frame):
         if _defer_unsafe_house_route(mem):
             return []
         actions = _choose(screen, 'うむッ!')
-        if actions == [pad('a')]:
+        if _confirm_sent(actions):
             _phase(state, 'out_target')
         return actions
     if phase == 'out_target':
@@ -2882,7 +2891,7 @@ def _repair_step(screen, mem, frame):
     if phase == 'verify_open':
         if screen.kind == 'main_menu' and screen.hand:
             actions = _choose(screen, 'しょうぐん')
-            if actions == [pad('a')]:
+            if _confirm_sent(actions):
                 _phase(state, 'verify_pick', scrolls=0)
             return actions
         return []
@@ -2891,8 +2900,8 @@ def _repair_step(screen, mem, frame):
         if names is None:
             return []
         if name in names:
-            actions = _choose(screen, name)
-            if actions == [pad('a')]:
+            actions = _choose(screen, name, confirm=False)
+            if _confirm_sent(actions):
                 _phase(state, 'verify_status')
             return actions
         if state['scrolls'] >= ROSTER_LIMIT:
@@ -2959,7 +2968,7 @@ def _field_step(screen, mem, frame):
     if phase == 'field_roster_open':
         if screen.kind == 'main_menu' and screen.hand:
             actions = _choose(screen, 'しょうぐん')
-            if actions == [pad('a')]:
+            if _confirm_sent(actions):
                 _phase(state, 'field_pick', scrolls=0)
             return actions
         return []
@@ -2997,7 +3006,7 @@ def _field_step(screen, mem, frame):
     if phase == 'field_status':
         if is_camp_menu(screen):
             actions = _choose(screen, 'ステータス')
-            if actions == [pad('a')]:
+            if _confirm_sent(actions):
                 _phase(state, 'field_read')
             return actions
         if screen.kind in ('castle_menu', 'castle_info') or (screen.kind == 'map' and state['age'] > 4):
@@ -3034,7 +3043,7 @@ def _field_step(screen, mem, frame):
             return []
         label = 'きかん' if state.get('returning') else 'いどう'
         actions = _choose(screen, label)
-        if actions == [pad('a')]:
+        if _confirm_sent(actions):
             _phase(state, 'return_view' if state.get('returning') else 'out_target')
         return actions
     return []

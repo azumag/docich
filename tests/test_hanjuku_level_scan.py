@@ -123,9 +123,9 @@ def test_level_trigger_visits_status_and_skips_the_roster():
     assert _state_flow(mem)['house']['month_scan'] is True
     assert _state_flow(mem)['house']['level_only'] is True
     main = _main_on('しょうぐん')
-    assert house.step(parse(main), mem, main) == [p.pad('down')]
+    assert house.step(parse(main), mem, main) == [p.pad('down'), {'type': 'wait', 'ms': 40}, p.pad('a')]
     main = _main_on('ステータス')
-    assert house.step(parse(main), mem, main) == [p.pad('a')]
+    assert house.step(parse(main), mem, main) == []
     assert _state_flow(mem)['house']['phase'] == 'level_status'
     page1 = _country_page1()
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
@@ -161,9 +161,9 @@ def test_month_command_reads_headcount_without_opening_general_list():
     assert house.step(parse(menu), mem, menu) == [p.pad('a')]
     assert _state_flow(mem)['house']['level_only'] is True
     main = _main_on('しょうぐん')
-    assert house.step(parse(main), mem, main) == [p.pad('down')]
+    assert house.step(parse(main), mem, main) == [p.pad('down'), {'type': 'wait', 'ms': 40}, p.pad('a')]
     main = _main_on('ステータス')
-    assert house.step(parse(main), mem, main) == [p.pad('a')]
+    assert house.step(parse(main), mem, main) == []
     page1 = _country_page1(soldiers=70)
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     assert mem['country_general_count']['count'] == 10
@@ -285,12 +285,10 @@ def test_the_visit_reopens_status_when_the_level_read_left_the_count_unread():
     assert _state_flow(mem)['house']['phase'] == 'open_roster'
     # Count still unread → the visit re-opens ステータス instead of leaving.
     general = _main_on('しょうぐん')
-    assert house.step(parse(general), mem, general) == [p.pad('down')]
-    assert _state_flow(mem)['house'].get('count_retry', 0) == 0
-    assert _state_flow(mem)['house']['phase'] == 'open_roster'
-    assert house.step(parse(main), mem, main) == [p.pad('a')]
+    assert house.step(parse(general), mem, general) == [p.pad('down'), {'type': 'wait', 'ms': 40}, p.pad('a')]
     assert _state_flow(mem)['house']['phase'] == 'level_status'
     assert _state_flow(mem)['house']['count_retry'] == 1
+    assert house.step(parse(main), mem, main) == []
     page1 = _country_page1(soldiers=70)
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     assert mem['country_general_count']['count'] == 10

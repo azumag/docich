@@ -27,7 +27,7 @@ def test_orchestrator_chikujou_prompt_records_refused_and_skips_next_months(monk
     monkeypatch.setattr(hanjuku_screen, 'parse', lambda *a, **k: sc)
     mem = {'chapter': 9, 'captured': ['イソ', 'イデ！'], '_records': []}
     actions, state = decide(month_canvas(9999), {'policy': mem})
-    assert actions == [policy.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert state['_records'][0]['decision'] == 'chikujou_leftover'
 
     pol = state['policy']
@@ -82,7 +82,7 @@ def test_a_non_chikujou_month_sub_still_closes_the_prompt_with_b(monkeypatch):
     mem = {'chapter': 9, '_records': [],
            'month_sub': {'kind': 'recruit', 'key': '9-1', 'presses': 0}}
     actions, state = decide(month_canvas(9999), {'policy': mem})
-    assert actions == [policy.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert state['_records'][0]['decision'] == 'chikujou_leftover'
 
 
@@ -103,6 +103,6 @@ def test_a_bare_castle_list_is_closed_without_marking_refused(monkeypatch):
     monkeypatch.setattr(hanjuku_screen, 'parse', lambda *a, **k: sc)
     mem = {'chapter': 9, 'captured': ['イソ'], '_records': []}
     actions, state = decide(month_canvas(9999), {'policy': mem})
-    assert actions == [policy.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert state['_records'][0]['decision'] == 'chikujou_leftover'
     assert 'chikujou_refused' not in state['policy']

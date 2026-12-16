@@ -5,6 +5,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_policy as p, hanjuku_house as house, hanjuku_roster as r
 from docich.hanjuku_screen import Screen
+from docich.hanjuku.os_layer.commands import MENU_NAV_RELEASE_MS
 import pytest
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region, flow as _flow, journal as _journal
 
@@ -419,9 +420,9 @@ def test_field_scan_then_month_boundary_rescans_with_count_only(names):
     from docich.hanjuku_screen import parse
     from test_hanjuku_level_scan import _main_on, _country_page1, _country_page2
     main_frame=_main_on('しょうぐん')
-    assert house.step(parse(main_frame),mem,main_frame)==[p.pad('down')]
+    assert house.step(parse(main_frame),mem,main_frame)==[p.pad('down'), {'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, p.pad('a')]
     status_frame=_main_on('ステータス')
-    assert house.step(parse(status_frame),mem,status_frame)==[p.pad('a')]
+    assert house.step(parse(status_frame),mem,status_frame)==[]
     page1=_country_page1()
     assert house.step(parse(page1),mem,page1)==[p.pad('a')]
     page2=_country_page2()
@@ -526,9 +527,9 @@ def _month_roster(state, visited=None):
     month_frame = month_canvas(250, on='メインメニュー', month=7)
     assert house.step(parse(month_frame), mem, month_frame) == [p.pad('a')]
     main_frame = _main_on('しょうぐん')
-    assert house.step(parse(main_frame), mem, main_frame) == [p.pad('down')]
+    assert house.step(parse(main_frame), mem, main_frame) == [p.pad('down'), {'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, p.pad('a')]
     status_frame = _main_on('ステータス')
-    assert house.step(parse(status_frame), mem, status_frame) == [p.pad('a')]
+    assert house.step(parse(status_frame), mem, status_frame) == []
     if visited is None:
         page1 = _country_page1(soldiers=70)
     else:

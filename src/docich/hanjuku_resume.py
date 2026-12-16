@@ -605,6 +605,13 @@ def transition_rollback_claim(g, *, runtime_stopped: bool = False) -> str | None
         return ROLLED_BACK_UNCONSUMED
 
 
+# Filesystem timestamps can be truncated a fraction of a millisecond below the
+# request-time clock even when the write happened after the command.  Tolerate
+# only that small measurement skew; the multi-second stale-file proof tests
+# remain outside the window and still force a retry.
+_SAVE_MTIME_REQUEST_TOLERANCE_NS = 2_000_000
+
+
 def _fresh_roundtrip(adapter, saved, expected, deadline, cancel):
     from .adapters.retroarch import send_ra_cmd
     verified = False
@@ -623,7 +630,8 @@ def _fresh_roundtrip(adapter, saved, expected, deadline, cancel):
                 continue
             metadata = saved.stat()
             current = (metadata.st_dev, metadata.st_ino, metadata.st_size, metadata.st_mtime_ns, metadata.st_ctime_ns)
-            if metadata.st_mtime_ns < requested_ns or current == fingerprint:
+            if (metadata.st_mtime_ns + _SAVE_MTIME_REQUEST_TOLERANCE_NS < requested_ns
+                    or current == fingerprint):
                 continue
             try:
                 digest = core_digest(saved)

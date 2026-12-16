@@ -10,7 +10,8 @@ from ... import hanjuku_chart as chart
 from ...hanjuku_reference import weakest_general
 from ..decision_log import _record
 from .egg_recovery import MONTH_SUB_EXIT_KINDS
-from ..os_layer.commands import menu_to, merchant_list_batch, pad
+from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, menu_confirm_actions,
+                                 merchant_list_batch, menu_to, pad)
 from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import month_menu_ready
 from ..os_layer.roster import fixed_wage, run_identity
@@ -121,10 +122,9 @@ def _quote_stall_decline(screen, mem, shop, want, reason):
             gold=(screen.header or {}).get('gold'), deviation_reason=reason,
             reason='同じ値段確認が続きBでは閉じないため、いかんッ!を選んで購入を見送る')
     move = menu_to(screen, 'いかんッ!')
-    if move and move != 'here':
-        return [move]
-    if move == 'here':
-        return [pad('a')]
+    actions = menu_confirm_actions(screen, 'いかんッ!', mem, move=move)
+    if actions is not None:
+        return actions
     return [pad('b')]
 
 
@@ -347,6 +347,7 @@ def shop_step(screen: Screen, mem):
         shop['hold_limit_open'] = False   # the refusal is closed; a later one counts anew
     if kind == 'shop_exit_confirm':
         move = menu_to(screen, 'うむッ!')
+        actions = menu_confirm_actions(screen, 'うむッ!', mem, move=move)
         if shop:
             if _event_merchant_month(mem, shop, screen.header) is None:
                 shop['merchant_done'] = True
@@ -356,7 +357,7 @@ def shop_step(screen: Screen, mem):
             # rest of the month (g1190 63-5 shape).
             shop['want'] = None
         # Without a readable hand, the measured default cursor is うむッ (#960).
-        return [move] if move and move != 'here' else [pad('a')]
+        return actions if actions is not None else [pad('a')]
     if kind == 'shop_quantity_prompt':
         if _quote_prompt_visible(screen):
             # The quote can be classified as the underlying "how many?" prompt
@@ -447,10 +448,13 @@ def shop_step(screen: Screen, mem):
         shop['items'][0] = [name, n]
         shop['want'] = [name, n, price]
         move = menu_to(screen, name)
-        if move == 'here':
+        movement = merchant_list_batch(screen, name) or move
+        actions = menu_confirm_actions(screen, name, mem, move=movement,
+                                       release_ms=VISIBLE_LIST_RELEASE_MS)
+        if actions is not None:
             shop.pop('unread_selection', None)
-            return [pad('a')]
-        if move is None:
+            return actions
+        if actions is None:
             if shop.get('unread_selection') != name:
                 shop['unread_selection_count'] = 0
                 _record(mem, 'situation_held', screen=kind,
@@ -468,9 +472,6 @@ def shop_step(screen: Screen, mem):
                 _record_shop_exit(mem, shop, screen, 'selection_unreadable', listed=listed)
                 return _shop_list_exit(mem, shop, screen)
             return []
-        shop.pop('unread_selection', None)
-        shop.pop('unread_selection_count', None)
-        return merchant_list_batch(screen, name) or [move]
     if had_items is False:
         _record_shop_exit(mem, shop, screen, 'nothing_planned', listed=listed)
         if shop.get('merchant_done'):
@@ -729,12 +730,15 @@ def quantity_step(screen: Screen, mem, soldiers=False):
             if value == target and target:
                 if _quote_row_matches(screen, mem, shop, want, value):
                     move = menu_to(screen, 'うむッ!')
-                    if move == 'here' or not move:
+                    actions = menu_confirm_actions(screen, 'うむッ!', mem, move=move)
+                    if actions is None:
                         # No readable cursor still has the measured default on
                         # うむッ!; the row is recorded before that blind A.
                         _record_quote_purchase(screen, mem, shop, want, value)
                         return [pad('a')]
-                    return [move]
+                    if actions[-1] == pad('a'):
+                        _record_quote_purchase(screen, mem, shop, want, value)
+                    return actions
                 return _merchant_quote_decline(screen, mem, shop, want,
                                                'quote_or_reserved_funds')
             if _quote_stall_watch(shop, screen):

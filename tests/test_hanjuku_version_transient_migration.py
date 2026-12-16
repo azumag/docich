@@ -22,7 +22,7 @@ def state(version):
 
 def test_an_older_versions_orphan_flow_is_dropped_and_the_attack_is_sent():
     actions, result = decide(read_png(MENU), state('hanjuku-chart-v858-old'))
-    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert result['_records'][-1]['decision'] == 'battle_menu_plain_command'
     assert result['policy']['orphan_battle_menu'].get('plain_command') is True
 

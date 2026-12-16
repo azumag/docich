@@ -500,7 +500,7 @@ def test_stalled_month_menu_releases_the_army_check_with_b():
     state = {'policy': mem, 'phase': 'month_menu', 'no_input_streak': 1000,
              'no_input_frames': [frame.digest()]}
     actions, out = decide(frame, state, run_identity=IDENTITY)
-    assert actions == [p.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert 'army_count_check' not in _flow(out['policy'])
     assert out['policy']['shop']['soldiers_done'] is True
     assert not out['policy']['shop'].get('soldier_receipt')

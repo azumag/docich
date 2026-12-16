@@ -229,7 +229,7 @@ def test_the_final_no_input_fallback_also_moves_instead_of_confirming(monkeypatc
     frame = prompt_canvas()
     actions, state = decide(frame, {'policy': memory(), 'no_input_frames': [frame.digest()],
                                    'no_input_streak': NO_INPUT_HOLD_MAX})
-    assert actions == [p.pad('up')]
+    assert actions == [{'type': 'pad', 'buttons': ['up'], 'hold_ms': 100}]
     assert state['_records'][-1]['decision'] == 'no_input_fallback'
 
 
@@ -265,7 +265,7 @@ def test_a_late_frame_after_confirm_keeps_the_choice_until_the_menu_is_gone(monk
     result.text(24, 80, 'しょじきんが はんぶんに')
     result.text(24, 96, 'なってしまった!')
     actions, state = decide(result.frame(), state)
-    assert actions == [p.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert 'summer_bonus_plan' not in state['policy']
     assert 'summer_bonus_choice' not in state['policy']
 
@@ -286,7 +286,7 @@ def test_vacation_response_advances_and_clears_the_choice(monkeypatch):
     response = Canvas((16, 72, 57))
     response.text(24, 80, 'バカンス バカンス バカザンス')
     actions, state = decide(response.frame(), state)
-    assert actions == [p.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert state['screen_kind'] == 'summer_bonus_message'
     assert 'summer_bonus_plan' not in state['policy']
 
@@ -321,7 +321,7 @@ def test_the_first_post_choice_line_can_advance_before_the_final_result(choice, 
     response = Canvas((120, 120, 120))
     response.text(24, 80, text)
     actions, state = decide(response.frame(), state)
-    assert actions == [p.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert state['screen_kind'] == 'summer_bonus_message'
     assert 'summer_bonus_plan' not in state['policy']
 
@@ -353,7 +353,7 @@ def test_unreadable_response_after_confirm_still_advances(monkeypatch):
     # shaped like the captured response page: prose content plus the panel's
     # outer frame tiles on the band rows.
     actions, state = decide(_measured_response_frame(), state)
-    assert actions == [p.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert state['screen_kind'] == 'summer_bonus_message'
     assert 'summer_bonus_plan' not in state['policy']
     # The record should note the response was unread
@@ -378,7 +378,7 @@ def test_the_captured_bonus_response_page_advances_the_episode(monkeypatch):
     assert screen.hand is None
     assert not _summer_bonus_choice_band(screen)
     actions, state = decide(frame, state)
-    assert actions == [p.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert state['screen_kind'] == 'summer_bonus_message'
     assert 'summer_bonus_plan' not in state['policy']
     rec = next(r for r in state['_records'] if r.get('decision') == 'summer_bonus_message')

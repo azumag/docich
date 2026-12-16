@@ -116,7 +116,7 @@ def test_recall_fort_menu_not_closed_by_close_panel_even_during_sortie_yield(mon
         },
     }
     actions, updated = orchestrator.decide(BLANK_FRAME, state)
-    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert not any(r['decision'] == 'close_panel' for r in updated['_records'])
     recall_state = _flow(updated['policy'])['recall']
     assert recall_state['stage'] == 'fort_list'
@@ -190,7 +190,7 @@ def test_boss_redirect_dest_requires_ch9_y_jump_before_confirm(monkeypatch):
     # Once y_jumped['RECALL'] == BOSS, it confirms the move.
     mem['y_jumped'] = {'RECALL': BOSS}
     actions2 = recall_flow._boss_redirect_dest_step(picker, mem, BLANK_FRAME, state, (132, 113))
-    assert actions2 == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert actions2 == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
 
 
 def test_general_jump_yields_to_active_ch9_boss_pursuit_candidate():

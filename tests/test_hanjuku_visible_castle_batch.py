@@ -21,7 +21,7 @@ from test_agent_loop import FakeAdapter, FakeBrain
 
 
 NAMES = CHAPTER_6_LONG[:8]
-RELEASE = {'type': 'wait', 'ms': 50}
+RELEASE = {'type': 'wait', 'ms': commands.VISIBLE_LIST_RELEASE_MS}
 
 
 def taps(button, count):
@@ -154,7 +154,7 @@ def test_the_existing_sender_executes_all_taps_and_release_waits_in_order():
     adapter.act = lambda action: sent.append(action.buttons[0])
     with patch('docich.agent.loop.time.sleep', side_effect=lambda seconds: sent.append(seconds)):
         assert _run_iteration(adapter, FakeBrain(parse_actions(actions)), 1500) == 7
-    assert sent == ['down', 0.05, 'down', 0.05, 'down', 0.05, 'down']
+    assert sent == ['down', commands.VISIBLE_LIST_RELEASE_MS / 1000, 'down', commands.VISIBLE_LIST_RELEASE_MS / 1000, 'down', commands.VISIBLE_LIST_RELEASE_MS / 1000, 'down']
 
 
 @pytest.mark.parametrize('actions', [

@@ -763,6 +763,12 @@ def semantic_stall_observe(mem, phase, kind, screen, guarded=False):
     mem['semantic_stall_watch'] = {'key': key, 'n': n, 'reported': reported}
 
 
+def _single_pad(actions, button):
+    return (isinstance(actions, list) and len(actions) == 1
+            and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+            and actions[0].get('buttons') == [button])
+
+
 def pad(button, ms=100):
     return {'type':'pad','buttons':[button],'hold_ms':ms}
 
@@ -2858,13 +2864,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # Only this owner's freshly entered status stage may accelerate A.
         # A generic confirm, a pending/retried read, or another flow cannot
         # borrow an old marker. The next frame must still prove the panel.
-        if (kind == 'text' and actions == [pad('a')]
+        if (kind == 'text' and _single_pad(actions, 'a')
                 and monthly.get('stage') == PostMonthStage.STATUS and monthly.get('phase_reads') == 0
                 and monthly.get('selected') == screen.selected
                 and navigation and navigation.get('menu') == 'global_roster'):
             updated['status_panel_feedback'] = {
                 'step': step, 'kind': kind, 'transition': 'general_status_open'}
-        elif (kind == 'text' and actions == [pad('b')]
+        elif (kind == 'text' and _single_pad(actions, 'b')
                 and monthly.get('stage') == PostMonthStage.ROSTER_NEXT and monthly.get('phase_reads') == 0
                 and monthly.get('close_probe_pending') is True):
             updated['status_panel_feedback'] = {
@@ -3109,7 +3115,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     else:
         b_count=int(picker_watch.get('b_count') or 0)
         exhausted=bool(picker_watch.get('exhausted'))
-        if not exhausted and actions==[pad('b')]:
+        if not exhausted and _single_pad(actions, 'b'):
             b_count+=1
             if b_count>=CONCERT_PICKER_REPEAT_MAX:
                 exhausted=True

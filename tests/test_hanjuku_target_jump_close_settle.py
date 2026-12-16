@@ -36,7 +36,7 @@ def _residual_close(mode):
 
 def test_a_residual_target_close_marks_the_fade():
     mem, actions = _residual_close('target')
-    assert actions == [pad('y')]
+    assert actions == [{'type': 'pad', 'buttons': ['y'], 'hold_ms': 67}]
     assert 'y_jump' not in mem
     assert mem['y_jump_target_closed'] == {'step': 'A:abcb659f:Mc1e894', 'tick': 26490}
     assert mem['y_jump_last']['why'] == 'residual'
@@ -44,7 +44,7 @@ def test_a_residual_target_close_marks_the_fade():
 
 def test_a_map_jump_close_leaves_the_default_alone():
     mem, actions = _residual_close('map')
-    assert actions == [pad('y')]
+    assert actions == [{'type': 'pad', 'buttons': ['y'], 'hold_ms': 67}]
     assert 'y_jump_target_closed' not in mem
 
 

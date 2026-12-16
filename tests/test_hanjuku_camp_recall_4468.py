@@ -145,7 +145,7 @@ def test_confirmed_picker_moved_below_red_tent_is_not_aborted_as_field_badge(mon
     actions = recall_flow.camp_recall_step(screen_moved, mem, frame_red_above)
     assert not any(r.get('decision') == 'camp_recall_picker_not_open' for r in mem['_records'])
     assert 'recall' in _flow(mem)
-    assert actions == [{'type': 'pad', 'buttons': ['y'], 'hold_ms': 100}]
+    assert actions == [{'type': 'pad', 'buttons': ['y'], 'hold_ms': 67}]
 
 
 def test_menu_opened_picker_on_own_camp_under_red_roof_or_lava_is_confirmed():

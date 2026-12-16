@@ -1024,7 +1024,7 @@ def test_native_priest_stall_restores_without_inventing_chapter_or_old_payment(s
     assert checkpoint_policy(policy) == {'name': {'done': True}, 'resume_chapter_pending': True,
                       'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
     actions, state = decide(frame, {'policy': policy})
-    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert state['policy'].get('chapter') is None
     assert not _flow(state['policy']).get('month_sub') and not state['policy'].get('egg_uses')
     assert not state['policy'].get('orders')
@@ -1045,14 +1045,14 @@ def test_gift_menu_checkpoint_restores_existing_policy_without_guessing_chapter(
     actions,state=decide(frame,{'policy':policy})
     assert state['policy']['bijin_gift_hold'] is True
     assert state['policy'].get('chapter') is None
-    assert actions==([] if gold<1000 else [{'type':'pad','buttons':['down'],'hold_ms':100}])
+    assert actions==([] if gold<1000 else [{'type':'pad','buttons':['down'],'hold_ms':67}])
     if gold<1000:
         from docich.hanjuku.flows.prompts import BIJIN_GIFT_HOLD_MAX
         for _ in range(BIJIN_GIFT_HOLD_MAX-1):
             actions,state=decide(frame,state)
             assert actions==[]
         actions,state=decide(frame,state)
-        assert actions==[{'type':'pad','buttons':['a'],'hold_ms':100}]
+        assert actions==[{'type':'pad','buttons':['a'],'hold_ms':67}]
 
 
 @pytest.mark.parametrize('gold,house,prompt',[(None,'いえ500G',True),(907,'コート500G',False)])
