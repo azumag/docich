@@ -9737,6 +9737,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2070-wait-retry-tempo",
             "hanjuku-chart-v2071-launch-roster-wait",
             "hanjuku-chart-v2073-launch-card-stock",
+            "hanjuku-chart-v2074-card-up-receipt",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

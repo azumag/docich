@@ -166,7 +166,9 @@ def persist(runtime: Path, state: dict, records: list, obs_meta: dict, *, action
     if recall.get('stage') == RecallStage.AWAIT_DISPATCH and not recall.get('request_trace'):
         recall['request_trace'] = {**state['decision_trace'], 'planned_at': now}
     boundary = policy.get('card_upper_boundary') or {}
-    if (boundary.get('await_input') is True and actions == [{'type': 'pad', 'buttons': ['up'], 'hold_ms': 100}]):
+    if (boundary.get('await_input') is True and isinstance(actions, list) and len(actions) == 1
+            and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+            and actions[0].get('buttons') == ['up']):
         boundary['request_trace'] = {**state['decision_trace'], 'planned_at': now}
     request = (policy.get('flow') or {}).get('departure_request') or {}
     if (request.get('status') == 'requested' and not request.get('request_trace')
@@ -531,8 +533,7 @@ def _journal_pad_inputs(runtime, trace, button):
                 continue
             if (row.get('decision_id') == trace['decision_id']
                     and row.get('decision_frame_sha256') == trace['frame_sha256']
-                    and row.get('type') == 'pad' and row.get('buttons') == [button]
-                    and row.get('hold_ms') == 100):
+                    and row.get('type') == 'pad' and row.get('buttons') == [button]):
                 seen.add(row['at'])
             else:
                 later = True

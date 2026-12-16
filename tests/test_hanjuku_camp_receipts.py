@@ -169,12 +169,24 @@ def test_card_scroll_receipt_is_bound_to_run_frame_and_delivered_up(tmp_path):
     state = {'policy': {'card_upper_boundary': {'await_input': True, 'request_trace': trace}}}
     good = {'event': 'input_sent', 'decision_id': trace['decision_id'],
             'decision_frame_sha256': trace['frame_sha256'], 'at': 101,
-            'type': 'pad', 'buttons': ['up'], 'hold_ms': 100}
+            'type': 'pad', 'buttons': ['up'], 'hold_ms': 67}
     bad = [{**good, 'at': 99}, {**good, 'decision_id': 'different'},
            {**good, 'decision_frame_sha256': 'b' * 64}, {**good, 'buttons': ['a']}]
     (tmp_path / 'hanjuku_events.jsonl').write_text('\n'.join(json.dumps(x) for x in bad + [good, good]))
     assert module.card_scroll_receipt(tmp_path, state, {'hanjuku': ID})['up_inputs'] == 1
     assert module.card_scroll_receipt(tmp_path, state, {'hanjuku': {**ID, 'lease_id': 'other'}}) is None
+
+
+def test_card_scroll_trace_is_stamped_for_the_measured_tap(tmp_path):
+    module = command_bot()
+    frame = picker()
+    state = {'step': 77, 'screen_kind': 'card_select',
+             'policy': {'card_upper_boundary': {'await_input': True}}}
+    module.persist(tmp_path, state, [], {'hanjuku': ID}, actions=[p.pad('up')],
+                   frame_sha256=frame.digest(), frame=frame)
+    trace = state['policy']['card_upper_boundary'].get('request_trace') or {}
+    assert trace['decision_id'] == f"{ID['runtime_id']}:{ID['generation']}:77"
+    assert trace['frame_sha256'] == frame.digest()
 
 
 def test_missing_dispatch_receipt_demotes_to_stale_then_bounds_itself():
