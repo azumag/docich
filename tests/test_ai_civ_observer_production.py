@@ -1249,6 +1249,45 @@ def test_agent_activity_suffix_renders_fixed_gather_target_labels():
     assert _agent_activity_suffix(metrics) == " / 行動 食採4・木採2 / 自律5・外部1"
 
 
+def test_agent_task_assignment_suffix_renders_only_fixed_type_source_totals():
+    from docich.adapters.ai_civ_observer_program import _agent_task_assignment_suffix
+
+    metrics = {
+        "populationLiving": 3,
+        "agentTaskAssignments": {
+            "observedAgents": 3,
+            "counts": {"move_autonomy": 1, "gather_external": 1, "unassigned": 1},
+        },
+    }
+
+    assert _agent_task_assignment_suffix(metrics) == " / 任務 未1・移動1・採取1・外部1"
+
+
+def test_agent_task_assignment_trend_renders_changed_fixed_totals():
+    from docich.adapters.ai_civ_observer_program import _agent_task_assignment_trend_text
+    from docich.ai_civilization_observer_runtime import (
+        OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORY_HISTORY_KEYS,
+        OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS,
+    )
+
+    def row(move, gather_external, unassigned):
+        values = {
+            "populationLiving": 3,
+            "agentTaskAssignmentObservedAgents": 3,
+            **{key: 0 for key in OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORY_HISTORY_KEYS},
+        }
+        values["agentTaskAssignmentMoveAutonomyAgents"] = move
+        values["agentTaskAssignmentGatherExternalAgents"] = gather_external
+        values["agentTaskAssignmentUnassignedAgents"] = unassigned
+        assert set(OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS) <= set(values)
+        return values
+
+    base = row(1, 1, 1)
+    changed = row(0, 0, 3)
+
+    assert _agent_task_assignment_trend_text([base, changed]) == "任務推移(最大3) 移動▃▁(1→0) 採取▃▁(1→0) 未▃█(1→3)"
+
+
 def test_agent_activity_trend_renders_only_changed_bounded_categories():
     from docich.adapters.ai_civ_observer_program import _agent_activity_trend_text
 

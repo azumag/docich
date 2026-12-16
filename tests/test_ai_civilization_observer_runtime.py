@@ -4474,7 +4474,7 @@ def test_agent_activity_malformed_task_is_fail_closed():
     for task, match in (
         (None, "task is invalid"),
         ({"type": "combat"}, "task type is invalid"),
-        ({"type": "gather", "resource": "gold"}, "gather task resource is invalid"),
+        ({"type": "gather", "resource": "gold", "source": "autonomy", "issuedAtTick": 1}, "gather task resource is invalid"),
     ):
         data = copy.deepcopy(load_fixture())
         data["snapshot"]["agents"][0].update({"autonomy": True, "status": "idle", "task": task})
@@ -4657,6 +4657,181 @@ def test_agent_activity_history_schema_is_fixed_bounded_and_consistent():
 
     wrong_categories = dict(valid, agentActivityGatheringFoodAgents=0)
     with pytest.raises(ValueError, match="agent activity census counts are inconsistent"):
+        mod.validate_metrics_history([wrong_categories])
+
+
+def _task_assignment_ready_observation(data):
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-1"]["task"] = {
+        "type": "move",
+        "target": {"x": 987, "y": 654},
+        "source": "autonomy",
+        "issuedAtTick": 10,
+    }
+    agents["agent-3"]["task"] = {
+        "type": "gather",
+        "resource": "wood",
+        "target": {"x": 876, "y": 543},
+        "source": "external",
+        "issuedAtTick": 11,
+        "expiresAtTick": 20,
+    }
+    return data
+
+
+def test_agent_task_assignment_metrics_are_fixed_counts_without_raw_targets():
+    mod = runtime()
+    data = _task_assignment_ready_observation(copy.deepcopy(load_fixture()))
+
+    assignments = mod.normalize_observation(data)["metrics"]["agentTaskAssignments"]
+
+    assert assignments == {
+        "observedAgents": 3,
+        "counts": {"move_autonomy": 1, "gather_external": 1, "unassigned": 1},
+    }
+    serialized = json.dumps(assignments, ensure_ascii=False)
+    for raw in ("987", "654", "876", "543", "target", "agent-1", "agent-3", "issuedAtTick"):
+        assert raw not in serialized
+
+
+def test_agent_task_assignment_validation_covers_fixed_task_types_and_fail_closed_schema():
+    mod = runtime()
+    inventory = {"wood": 1, "stone": 0, "food": 0}
+    valid_tasks = (
+        ({"type": "move", "target": {"x": 1, "y": 2}, "source": "autonomy", "issuedAtTick": 1}, ("move", "autonomy")),
+        ({"type": "gather", "resource": "stone", "source": "external", "issuedAtTick": 1}, ("gather", "external")),
+        ({"type": "build", "structureType": "camp", "target": {"x": 1, "y": 2}, "source": "autonomy", "issuedAtTick": 1}, ("build", "autonomy")),
+        ({"type": "deposit", "structureId": "structure-1", "source": "external", "issuedAtTick": 1}, ("deposit", "external")),
+        ({"type": "trade", "targetAgentId": "agent-x", "offer": inventory, "request": inventory,
+          "source": "autonomy", "issuedAtTick": 1}, ("trade", "autonomy")),
+    )
+    for task, expected in valid_tasks:
+        assert mod._validated_agent_task(task) == expected
+
+    invalid_tasks = (
+        (None, "task is invalid"),
+        ({"type": "move", "target": {"x": 1, "y": 2}, "issuedAtTick": 1}, "task source is invalid"),
+        ({"type": "move", "target": {"x": 1, "y": 2}, "source": "autonomy"}, "task issued tick is invalid"),
+        ({"type": "move", "source": "autonomy", "issuedAtTick": 1}, "task target is invalid"),
+        ({"type": "build", "structureType": "castle", "source": "autonomy", "issuedAtTick": 1},
+         "build task structure type is invalid"),
+        ({"type": "trade", "targetAgentId": "agent-x", "offer": {"wood": 1}, "request": inventory,
+          "source": "autonomy", "issuedAtTick": 1}, "trade task offer resource fields are invalid"),
+    )
+    for task, match in invalid_tasks:
+        data = copy.deepcopy(load_fixture())
+        data["snapshot"]["agents"][0]["task"] = task
+        with pytest.raises(ValueError, match=match):
+            mod.normalize_observation(data)
+
+
+def test_agent_task_assignment_metrics_fail_closed_on_inconsistent_counts():
+    mod = runtime()
+    inconsistent = {
+        "observedAgents": 2,
+        "counts": {"unassigned": 1},
+    }
+    with pytest.raises(ValueError, match="counts are inconsistent"):
+        mod.validate_agent_task_assignment_metrics(inconsistent)
+
+    unknown = {
+        "observedAgents": 1,
+        "counts": {"combat_autonomy": 1},
+    }
+    with pytest.raises(ValueError, match="category is invalid"):
+        mod.validate_agent_task_assignment_metrics(unknown)
+
+
+def test_previous_agent_task_assignment_census_matches_living_ids():
+    mod = runtime()
+    data = load_fixture()
+    previous = copy.deepcopy(data["previous"])
+    previous["metrics"]["agentTaskAssignments"] = {
+        "observedAgents": len(previous["livingAgentIds"]) + 1,
+        "counts": {"unassigned": len(previous["livingAgentIds"]) + 1},
+    }
+    with pytest.raises(ValueError, match="agent task assignment census must match"):
+        mod.validate_previous(previous, data["snapshot"]["regionId"])
+
+
+def _task_assignment_history_values(**overrides):
+    values = {
+        "agentTaskAssignmentObservedAgents": 3,
+        "agentTaskAssignmentMoveAutonomyAgents": 1,
+        "agentTaskAssignmentMoveExternalAgents": 0,
+        "agentTaskAssignmentGatherAutonomyAgents": 0,
+        "agentTaskAssignmentGatherExternalAgents": 1,
+        "agentTaskAssignmentBuildAutonomyAgents": 0,
+        "agentTaskAssignmentBuildExternalAgents": 0,
+        "agentTaskAssignmentDepositAutonomyAgents": 0,
+        "agentTaskAssignmentDepositExternalAgents": 0,
+        "agentTaskAssignmentTradeAutonomyAgents": 0,
+        "agentTaskAssignmentTradeExternalAgents": 0,
+        "agentTaskAssignmentUnassignedAgents": 1,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_agent_task_assignment_history_is_stored_backfilled_once_and_drift_fails_closed():
+    mod = runtime()
+    data = _task_assignment_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    expected = _task_assignment_history_values()
+    assert {key: latest[key] for key in mod.OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS} == expected
+    serialized = json.dumps(latest, ensure_ascii=False)
+    assert "987" not in serialized
+    assert "654" not in serialized
+    assert "agent-1" not in serialized
+
+    legacy = copy.deepcopy(record)
+    for key in mod.OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick,
+    )
+    latest = rebuilt["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["agentTaskAssignmentMoveAutonomyAgents"] = 0
+    drifted["metricsHistory"][-1]["agentTaskAssignmentUnassignedAgents"] = 2
+    with pytest.raises(ValueError, match="agent task assignment history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_agent_task_assignment_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-16T00:00:00+09:00",
+        "populationLiving": 3,
+        **_task_assignment_history_values(),
+    }
+    assert mod.validate_metrics_history([valid])[0]["agentTaskAssignmentGatherExternalAgents"] == 1
+
+    incomplete = dict(valid)
+    del incomplete["agentTaskAssignmentMoveExternalAgents"]
+    with pytest.raises(ValueError, match="agent task assignment census is incomplete"):
+        mod.validate_metrics_history([incomplete])
+
+    wrong_denominator = dict(valid, agentTaskAssignmentObservedAgents=4)
+    with pytest.raises(ValueError, match="agent task assignment census counts are inconsistent"):
+        mod.validate_metrics_history([wrong_denominator])
+
+    wrong_categories = dict(valid, agentTaskAssignmentUnassignedAgents=0)
+    with pytest.raises(ValueError, match="agent task assignment census counts are inconsistent"):
         mod.validate_metrics_history([wrong_categories])
 
 

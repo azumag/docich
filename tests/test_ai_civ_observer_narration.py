@@ -48,6 +48,10 @@ def draft():
                 "autonomyDisabled": 1,
                 "counts": {"hauling": 8, "construction": 3, "trading": 1},
             },
+            "agentTaskAssignments": {
+                "observedAgents": 12,
+                "counts": {"gather_autonomy": 8, "deposit_autonomy": 2, "build_external": 1, "unassigned": 1},
+            },
             "structures": {
                 "observedStructures": 4,
                 "active": 3,
@@ -207,6 +211,10 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "agentActivity" in seen["prompt_text"]
     assert "raw status text, goals, names, positions" in seen["prompt_text"]
     assert "never claim what a specific agent is doing" in seen["prompt_text"]
+    assert "agentTaskAssignments" in seen["prompt_text"]
+    assert "targets, counterparties, coordinates" in seen["prompt_text"]
+    assert "never claim where or with whom a specific agent works" in seen["prompt_text"]
+    assert "gather_autonomy" in seen["prompt_text"]
     assert "structures" in seen["prompt_text"]
     assert "never claim which individuals changed jobs" in seen["prompt_text"]
     assert "never claim locations, owning factions" in seen["prompt_text"]
@@ -463,6 +471,33 @@ def test_invalid_agent_activity_metrics_fail_closed_before_generation():
     inconsistent["metrics"]["agentActivity"]["autonomyEnabled"] = 10
     result = generate_narration(
         inconsistent, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_agent_task_assignment_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["agentTaskAssignments"]["counts"]["combat_autonomy"] = 1
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    inconsistent = draft()
+    inconsistent["metrics"]["agentTaskAssignments"]["counts"]["unassigned"] = 0
+    result = generate_narration(
+        inconsistent, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    denominator = draft()
+    denominator["metrics"]["agentTaskAssignments"]["observedAgents"] = 11
+    denominator["metrics"]["agentTaskAssignments"]["counts"]["gather_autonomy"] = 7
+    result = generate_narration(
+        denominator, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_input"
