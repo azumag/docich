@@ -34,6 +34,46 @@ _INITIAL_WELCOME_RE = re.compile(
     r"^(?:Salutations|Konnichi wa|Aloha|Hello|Velkommen) "
     r"[A-Za-z0-9_]{1,31}, welcome to NetHack!"
 )
+_INTRO_HEADING_RE = re.compile(
+    r"^\s*It is written in the Book of [A-Za-z][A-Za-z '\-]{0,47}:\s*$"
+)
+_MORE_SUFFIX_RE = re.compile(r"--More--\s*$")
+
+
+def _pre_status_rows(obs: NethackObservation) -> list[str]:
+    # The smoke's tty is fixed at 80x24 and NetHack's two status rows are at
+    # the bottom in this controlled startup. Introductory pages can overlay
+    # random dungeon glyphs before --More--, so row-local probes must not
+    # depend on the exact map contents.
+    return obs.raw_text.splitlines()[:21]
+
+
+def _startup_pager_visible(obs: NethackObservation) -> bool:
+    """Recognize only the bounded startup pagers this driver is allowed to pass.
+
+    The production tty parser is deliberately stricter because arbitrary prose
+    before a lower ``--More--`` is ambiguous. In this controlled smoke the
+    introductory Book page is identified by its heading and fixed creation
+    anchors; once those match, random dungeon glyphs sharing the marker row
+    (for example gold ``$``) must not hold startup forever. Likewise, the
+    initial welcome can hard-wrap so the marker is attached to the role name
+    on the continuation row. No raw screen text is logged or returned here.
+    """
+    if obs.prompt == "more":
+        return True
+    rows = _pre_status_rows(obs)
+    has_more_suffix = any(_MORE_SUFFIX_RE.search(row.strip()) for row in rows[1:])
+    if not has_more_suffix:
+        return False
+    if _INITIAL_WELCOME_RE.match(obs.message):
+        return True
+    if not rows or not _INTRO_HEADING_RE.match(rows[0].strip()):
+        return False
+    body = rows[1:]
+    return bool(
+        any(re.search(r"After the Creation,.*\bMoloch\b", row) for row in body)
+        and any("Marduk the Creator" in row for row in body)
+    )
 
 
 def gameplay_ready(obs: NethackObservation) -> bool:
@@ -69,11 +109,14 @@ def drive_startup(
         last_obs = obs
         actions = startup.consider(obs)
         if actions is None and startup.state == "gameplay":
-            if gameplay_ready(obs):
-                return True
-            if obs.prompt == "more" and obs.raw_text not in answered_pagers:
+            startup_pager = _startup_pager_visible(obs)
+            if startup_pager and obs.raw_text not in answered_pagers:
                 answered_pagers.add(obs.raw_text)
                 actions = [Action(type="text", text=" ")]
+            elif startup_pager:
+                actions = []
+            elif gameplay_ready(obs):
+                return True
             else:
                 actions = []
         if actions:
