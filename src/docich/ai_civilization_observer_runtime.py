@@ -247,6 +247,11 @@ OBSERVER_VITALS_HISTORY_KEYS = (
     *OBSERVER_VITALS_BUCKET_KEYS,
 )
 OBSERVER_MIGRATION_METRIC_KEYS = ("pioneerAgents", "familyFollowers", "agentsInvolved")
+OBSERVER_MIGRATION_HISTORY_KEYS = (
+    "migrationPioneerAgents",
+    "migrationFamilyFollowerAgents",
+    "migrationAgentsInvolved",
+)
 OBSERVER_AGENT_ROLES = ("builder", "woodcutter", "miner", "forager", "scout", "trader")
 OBSERVER_AGENT_ACTIVITY_CATEGORIES = (
     "gathering",
@@ -550,6 +555,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
         | set(OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
+        | set(OBSERVER_MIGRATION_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS)
     )
@@ -711,6 +717,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
                 raise ObserverRuntimeError("metrics history agent activity census is invalid")
+            entry[key] = count
+    for key in OBSERVER_MIGRATION_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history migration census is invalid")
             entry[key] = count
     for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
         if key in value:
@@ -961,6 +973,15 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history agent activity census exceeds its population")
         if autonomy_sum != observed_activity or category_sum != observed_activity:
             raise ObserverRuntimeError("metrics history agent activity census counts are inconsistent")
+    migration_present = [key in value for key in OBSERVER_MIGRATION_HISTORY_KEYS]
+    if any(migration_present):
+        if not all(migration_present):
+            raise ObserverRuntimeError("metrics history migration census is incomplete")
+        pioneer = entry["migrationPioneerAgents"]
+        followers = entry["migrationFamilyFollowerAgents"]
+        involved = entry["migrationAgentsInvolved"]
+        if involved > population or not max(pioneer, followers) <= involved <= pioneer + followers:
+            raise ObserverRuntimeError("metrics history migration census counts are inconsistent")
     social_present = [key in value for key in OBSERVER_SOCIAL_HISTORY_KEYS]
     if any(social_present):
         if not all(social_present):
@@ -1624,6 +1645,7 @@ def validate_previous(previous: dict, region_id: str) -> None:
         if (factions["factionsPresent"]
                 and sum(entry["population"] for entry in factions["factions"]) != len(ids)):
             raise ObserverRuntimeError("previous faction population must match its living id set")
+    migration = None
     if "migration" in metrics:
         if metrics["migration"] is None:
             raise ObserverRuntimeError("previous migration metrics must be a bounded object")
@@ -1860,6 +1882,23 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key, expected in energy_comparisons.items():
                     if latest[key] != expected:
                         raise ObserverRuntimeError("previous energy vitals history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if migration is None and any(key in latest for key in OBSERVER_MIGRATION_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous migration history requires census metrics")
+        if migration is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            migration_comparisons = {
+                "migrationPioneerAgents": migration["pioneerAgents"],
+                "migrationFamilyFollowerAgents": migration["familyFollowers"],
+                "migrationAgentsInvolved": migration["agentsInvolved"],
+            }
+            if any(key in latest for key in OBSERVER_MIGRATION_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_MIGRATION_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous migration history must end at its census")
+                for key, expected in migration_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous migration history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if activity is None and any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS):
@@ -6431,6 +6470,12 @@ def build_record(
             row = structures["counts"].get(structure_type, {"active": 0, "building": 0})
             current_point[f"{structure_type}ActiveStructures"] = row["active"]
             current_point[f"{structure_type}BuildingStructures"] = row["building"]
+    migration = metrics.get("migration")
+    if isinstance(migration, dict):
+        migration = validate_migration_metrics(migration)
+        current_point["migrationPioneerAgents"] = migration["pioneerAgents"]
+        current_point["migrationFamilyFollowerAgents"] = migration["familyFollowers"]
+        current_point["migrationAgentsInvolved"] = migration["agentsInvolved"]
     agent_activity = metrics.get("agentActivity")
     if isinstance(agent_activity, dict):
         agent_activity = validate_agent_activity_metrics(agent_activity)
@@ -6626,6 +6671,21 @@ def build_record(
         for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick structure storage history changed inconsistently")
+        latest_migration_present = any(key in latest for key in OBSERVER_MIGRATION_HISTORY_KEYS)
+        current_migration_present = any(key in current_point for key in OBSERVER_MIGRATION_HISTORY_KEYS)
+        if not latest_migration_present and current_migration_present:
+            # Migration markers are derived from the same already-validated
+            # snapshot.  Backfill this exact same-tick census once rather than
+            # inventing older points.
+            for key in OBSERVER_MIGRATION_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_migration_present = True
+        if latest_migration_present != current_migration_present:
+            raise ObserverRuntimeError("same-tick migration history presence changed inconsistently")
+        for key in OBSERVER_MIGRATION_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick migration history changed inconsistently")
         latest_activity_present = any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         current_activity_present = any(key in current_point for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         if not latest_activity_present and current_activity_present:

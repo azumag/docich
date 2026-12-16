@@ -4426,6 +4426,86 @@ def test_agent_activity_history_schema_is_fixed_bounded_and_consistent():
         mod.validate_metrics_history([wrong_categories])
 
 
+def _migration_ready_observation(data):
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-1"]["settlementMigrationOriginRegionId"] = "garden-1"
+    agents["agent-3"]["settlementFamilyTargetRegionId"] = "garden-2"
+    return data
+
+
+def _migration_history_values(**overrides):
+    values = {
+        "migrationPioneerAgents": 1,
+        "migrationFamilyFollowerAgents": 1,
+        "migrationAgentsInvolved": 2,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_migration_history_is_stored_backfilled_once_and_drift_fails_closed():
+    mod = runtime()
+    data = _migration_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    expected = _migration_history_values()
+    assert {key: latest[key] for key in mod.OBSERVER_MIGRATION_HISTORY_KEYS} == expected
+    assert "garden-2" not in json.dumps(latest, ensure_ascii=False)
+
+    legacy = copy.deepcopy(record)
+    for key in mod.OBSERVER_MIGRATION_HISTORY_KEYS:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick,
+    )
+    latest = rebuilt["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_MIGRATION_HISTORY_KEYS} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["migrationPioneerAgents"] = 0
+    drifted["metricsHistory"][-1]["migrationAgentsInvolved"] = 1
+    with pytest.raises(ValueError, match="migration history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_migration_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-16T00:00:00+09:00",
+        "populationLiving": 3,
+        **_migration_history_values(),
+    }
+    assert mod.validate_metrics_history([valid])[0]["migrationAgentsInvolved"] == 2
+
+    incomplete = dict(valid)
+    del incomplete["migrationFamilyFollowerAgents"]
+    with pytest.raises(ValueError, match="migration census is incomplete"):
+        mod.validate_metrics_history([incomplete])
+
+    too_many = dict(valid, migrationAgentsInvolved=4, migrationFamilyFollowerAgents=3)
+    with pytest.raises(ValueError, match="migration census counts are inconsistent"):
+        mod.validate_metrics_history([too_many])
+
+    wrong_union = dict(valid, migrationAgentsInvolved=0)
+    with pytest.raises(ValueError, match="migration census counts are inconsistent"):
+        mod.validate_metrics_history([wrong_union])
+
+    impossible_union = dict(valid, migrationAgentsInvolved=3)
+    with pytest.raises(ValueError, match="migration census counts are inconsistent"):
+        mod.validate_metrics_history([impossible_union])
+
+
 def test_structure_metrics_are_fixed_type_status_aggregate_counts():
     mod = runtime()
     data = copy.deepcopy(load_fixture())

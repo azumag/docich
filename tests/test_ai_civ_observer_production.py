@@ -1262,6 +1262,31 @@ def test_agent_activity_trend_renders_only_changed_bounded_categories():
     assert _agent_activity_trend_text(inconsistent) is None
 
 
+def test_migration_marker_trend_renders_only_changed_bounded_counts():
+    from docich.adapters.ai_civ_observer_program import _migration_marker_trend_text
+
+    base = {
+        "migrationPioneerAgents": 1,
+        "migrationFamilyFollowerAgents": 2,
+        "migrationAgentsInvolved": 3,
+    }
+    changed = {
+        "migrationPioneerAgents": 0,
+        "migrationFamilyFollowerAgents": 2,
+        "migrationAgentsInvolved": 2,
+    }
+
+    assert _migration_marker_trend_text([base, changed]) == "移住標識推移(最大3): 開拓▃▁ 対象█▆"
+    assert _migration_marker_trend_text([base, base]) is None
+
+    incomplete = [dict(base), dict(changed)]
+    del incomplete[-1]["migrationFamilyFollowerAgents"]
+    assert _migration_marker_trend_text(incomplete) is None
+
+    inconsistent = [dict(base), dict(changed, migrationAgentsInvolved=3)]
+    assert _migration_marker_trend_text(inconsistent) is None
+
+
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
     import docich.adapters.ai_civ_observer_program as program
 
