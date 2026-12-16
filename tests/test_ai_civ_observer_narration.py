@@ -96,6 +96,21 @@ def draft():
                 "energyMidAgents": 7,
                 "energyHighAgents": 2,
             },
+            "social": {
+                "socialMemoryPresent": True,
+                "socialObservedAgents": 8,
+                "socialAgentsWithMemory": 8,
+                "socialMemoryEntries": 12,
+                "socialReciprocalPairs": 3,
+                "socialMemoryFullAgents": 1,
+            },
+            "socialRecency": {
+                "socialRecencyPresent": True,
+                "socialRecencyMemoryEdges": 12,
+                "socialRecencyActiveEdges": 7,
+                "socialRecencyRecentEdges": 4,
+                "socialRecencyDormantEdges": 1,
+            },
             "resources": {
                 "agentFieldsPresent": True,
                 "carried": {"wood": 3, "stone": 4, "food": 7},
@@ -211,6 +226,9 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "energyVitals" in seen["prompt_text"]
     assert "energyHighAgents" in seen["prompt_text"]
     assert "not a diagnosis of starvation" in seen["prompt_text"]
+    assert "socialMemoryEntries" not in seen["prompt_text"]
+    assert "socialRecencyMemoryEdges" not in seen["prompt_text"]
+    assert "socialRecencyActiveEdges" not in seen["prompt_text"]
     assert '"inventory"' not in seen["prompt_text"]
     assert "may not be used to invent named individuals or families" in seen["prompt_text"]
     assert "reproductiveRoleObservedAgents" in seen["prompt_text"]

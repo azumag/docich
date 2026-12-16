@@ -507,6 +507,10 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "socialMemoryEntries": 6,
             "socialReciprocalPairs": 1,
             "socialMemoryFullAgents": 0,
+            "socialRecencyMemoryEdges": 6,
+            "socialRecencyActiveEdges": 5,
+            "socialRecencyRecentEdges": 1,
+            "socialRecencyDormantEdges": 0,
             "observedStructures": 3,
             "buildingStructures": 0,
             "structureStorageObservedStructures": 2,
@@ -549,6 +553,10 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "socialMemoryEntries": 8,
             "socialReciprocalPairs": 2,
             "socialMemoryFullAgents": 1,
+            "socialRecencyMemoryEdges": 8,
+            "socialRecencyActiveEdges": 6,
+            "socialRecencyRecentEdges": 1,
+            "socialRecencyDormantEdges": 1,
             "observedStructures": 4,
             "buildingStructures": 1,
             "structureStorageObservedStructures": 3,
@@ -650,6 +658,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
                 "socialReciprocalPairs": 2,
                 "socialMemoryFullAgents": 1,
             },
+            "socialRecency": {
+                "socialRecencyPresent": True,
+                "socialRecencyMemoryEdges": 8,
+                "socialRecencyActiveEdges": 6,
+                "socialRecencyRecentEdges": 1,
+                "socialRecencyDormantEdges": 1,
+            },
         },
         "metricsHistory": history,
         "haloPopulationHistory": [
@@ -729,8 +744,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓）" in item for item in payload["observation"]["currentMetrics"])
     assert (
         "交流・交易推移(最大2): 会話▅█ 成立▁▅ 失敗▁▅ / "
-        "関係推移(最大9): 対象▇█ 保持▄▅ 記憶▆▇ 往復▂▃ 上限▁▂ / "
-        "現在: 記憶8件・往復2組・保持5/9体・上限8到達1"
+        "関係推移(最大9): 対象▇█ 保持▄▅ 記憶▆▇ 往復▂▃ 上限▁▂ 96内▅▆ 97-960▂▂ 休眠▁▂ / "
+        "現在: 記憶8件・往復2組・保持5/9体・上限8到達1 / 鮮度: 96内6・97-960:1・休眠1"
     ) in payload["observation"]["currentMetrics"]
     assert any(
         item == "人口: 11 体 / 移住関連2体（開拓1・家族移動2） / 役割 forager8・builder3 / 行動 搬送8・建設2・他1 / 自律10・外部1"
