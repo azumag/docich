@@ -122,6 +122,19 @@ def test_multiple_strong_cards_each_get_strong_only_battle_tactics():
     assert all(t['strong_only'] is True for t in tactics)
 
 
+def test_a_newly_freed_slot_extends_an_existing_strong_card_kit():
+    mem, order = sortie(cards=('ブラッキー',), stock={'フットバース': 1, 'ノリウツール': 1})
+    mem['picked'] = ['ブラッキー']
+    mem['strong_card_kit'] = {'x': 'フットバース'}
+    inv = inventory([('フットバース', 1), ('ノリウツール', 1)])
+    inv['remaining'] = 2
+    assert deploy._strong_card_inventory(mem, order, inv, ['フットバース']) is True
+    assert mem['strong_card_kit']['x'] == ['フットバース', 'ノリウツール']
+    assert deploy._deploy_cards(order, mem) == ['ブラッキー', 'フットバース', 'ノリウツール']
+    rec = next(r for r in mem['_records'] if r['decision'] == 'strong_card_kit')
+    assert rec['observed_metric']['chosen'] == ['ノリウツール']
+
+
 def test_mickmee_joins_zeus_when_favard_leaves_a_charted_slot_free():
     mem, order = sortie(target='アルカ', general='ゼウス', cards=('グリンボー', 'グリンボー', 'ファバード'),
                         stock={'ミックミー': 2}, chapter=4, step='4-C1')

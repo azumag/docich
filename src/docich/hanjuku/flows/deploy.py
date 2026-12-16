@@ -685,7 +685,8 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
 
     予定札(チャート/調整)は外さず、追加後も携行札のID合計が48未満を維持する
     (gcgx: 48以上だと敵がエッグを使う)。レア札キットの出撃と残枠なしの出撃には
-    追加しない。決定は一度だけ(order_start で破棄して次の出撃で選び直す)。
+    追加しない。予定札を落として残枠が増えた後は、携行済みの強い札を残したまま
+    追加候補を再評価する(order_start で破棄して次の出撃で選び直す)。
     在庫の根拠は直前に更新された ``card_stock`` の正数だけにする。
     追加した時だけ True を返し、呼び出し側が同じ観測の選択対象を並べ直す
     (予定札が先頭なので、強い切り札は残り枠が空いた時に選ばれる)。
@@ -693,8 +694,7 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
     step = order['step']
     if order.get('kit_policy') == 'normal_sortie':
         return False                     # 通常キットは selector が控除込みで選定済み
-    if (mem.get('strong_card_kit') or {}).get(step) is not None:
-        return False
+    existing = strong_card_kit_cards((mem.get('strong_card_kit') or {}).get(step))
     if (mem.get('rare_card_kit') or {}).get(step) is not None:
         return False                     # レア札キットが携行札の主導権を持つ
     # 選択後でも残枠があれば足す。ID合計には選択済みの札も数える。
@@ -703,13 +703,15 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
         return False                     # 残り枠は予定札で埋まる
     picked = [card for card in (mem.get('picked') or []) if card in CARD_IDS]
     stock = mem.get('card_stock') or {}
-    used = sum(CARD_IDS[c] for c in [*picked, *wanted])
+    budget_cards = [*picked, *wanted]
+    budget_cards.extend(card for card in existing if card not in budget_cards)
+    used = sum(CARD_IDS[c] for c in budget_cards)
     boss = _is_boss_order(order, mem)
     chosen, reserved = [], []
     for name in _strong_card_names(mem, order):
         if len(chosen) >= free_slots:
             break
-        if (name in wanted or name in picked or name in chosen
+        if (name in wanted or name in picked or name in chosen or name in existing
                 or int(stock.get(name, 0) or 0) <= 0):
             continue
         if not boss and used + CARD_IDS.get(name, ENEMY_EGG_CARD_ID_SUM) >= ENEMY_EGG_CARD_ID_SUM:
@@ -730,7 +732,8 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
                 reason='ボス注文に必要な枚数しかない切り札は、非ボスの出撃へ強い切り札として足さない')
     if not chosen:
         return False
-    mem.setdefault('strong_card_kit', {})[step] = chosen[0] if len(chosen) == 1 else list(chosen)
+    combined = [*existing, *chosen]
+    mem.setdefault('strong_card_kit', {})[step] = combined[0] if len(combined) == 1 else list(combined)
     carried = _deploy_cards(order, mem)
     _record(mem, 'strong_card_kit', **_deploy_context(order, mem), chart_step=step, card=chosen[0],
             observed_metric={'stock': {name: int(stock.get(name, 0) or 0) for name in chosen},
