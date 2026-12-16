@@ -163,7 +163,7 @@ def test_full_roster_scan_still_visits_each_row():
     RosterWalk(['アルファルファ', 'ゼウス', 'ラズベリー', 'キャンディー',
                 'ココット', 'リースリング']).run(mem)
     assert mem['general_list_scan']['end'] == 'wrapped'
-    assert _world(mem)['garrison']['アルマムーン'] == [
+    assert _world(mem)['garrison']['ネクスドリア'] == [
         'アルファルファ', 'ゼウス', 'ラズベリー', 'キャンディー', 'ココット', 'リースリング']
 
 

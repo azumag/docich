@@ -63,16 +63,21 @@ def test_fresh_roster_probe_closes_instead_of_reopening_the_list(monkeypatch):
 def test_a_fresh_roster_is_not_reselected_as_a_stale_probe(monkeypatch):
     from docich.hanjuku.strategy import replan
     mem = fresh_memory()
-    mem['country_general_count'] = {'count': 2}
+    source = 'スペンソニア'
+    mem['captured'].append(source)
+    mem['world']['garrison'][source] = ['B']
+    routes.note_roster_fresh(mem, source, ['B'])
+    mem['country_general_count'] = {'count': 3}
     monkeypatch.setattr(replan, '_unblocked_boss_source_ready', lambda *_: False)
     monkeypatch.setattr(replan, '_march_blocked', lambda *_: False)
+    owned = {HOME, source}
 
-    probe = replan._stale_boss_roster_probe(mem, 1, chart.castles(1), {HOME}, set())
+    probe = replan._stale_boss_roster_probe(mem, 1, chart.castles(1), owned, set())
     assert probe is None
 
-    routes.invalidate_roster_freshness(mem, HOME)
-    probe = replan._stale_boss_roster_probe(mem, 1, chart.castles(1), {HOME}, set())
-    assert probe is not None and probe['roster_probe'] is True
+    routes.invalidate_roster_freshness(mem, source)
+    probe = replan._stale_boss_roster_probe(mem, 1, chart.castles(1), owned, set())
+    assert probe is not None and probe['roster_probe'] is True and probe['source'] == source
 
 
 def test_stale_or_event_invalidated_roster_probe_still_runs(monkeypatch):
