@@ -9,6 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -342,7 +343,7 @@ def test_opencode_go_settings_from_env_reads_key_or_file_and_fails_closed(tmp_pa
             direct_http.direct_settings_from_env("opencode-go", model, {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"})
 
 
-def test_opencode_go_request_names_itself_and_sends_no_research_headers():
+def test_opencode_go_request_names_itself_and_sends_a_session_id():
     response = mock.MagicMock()
     response.__enter__.return_value = response
     response.read.return_value = REPLY
@@ -354,7 +355,7 @@ def test_opencode_go_request_names_itself_and_sends_no_research_headers():
     assert request.full_url == "https://opencode.ai/zen/go/v1/chat/completions"
     assert request.get_header("Authorization") == "Bearer SYNTHETIC_KEY"
     assert request.get_header("User-agent") == "docich-direct/1.0"
-    assert request.get_header("X-opencode-session") is None
+    assert re.fullmatch(r"[0-9a-f]{32}", request.get_header("X-opencode-session") or "")
     body = json.loads(request.data)
     assert set(body) == {"model", "messages", "stream", "max_tokens"}
     assert body["model"] == "deepseek-v4.1-flash"
@@ -945,3 +946,30 @@ def test_worker_serves_a_legacy_payload_without_limits_as_chat(serve):
     assert calls == []
     # Unknown extra keys are still refused, with or without "limits".
     assert _worker(json.dumps({**legacy, "extra": 1}).encode()) == (2, b"")
+
+
+def _sent_request(settings):
+    opener = _opener(REPLY)
+    with mock.patch.object(direct_http, "build_opener", return_value=opener):
+        direct_http.post_chat_completion(settings, MESSAGES)
+    return opener.open.call_args.args[0]
+
+
+def test_opencode_go_session_id_is_fresh_per_request():
+    first = _sent_request(profile("opencode-go")).get_header("X-opencode-session")
+    second = _sent_request(profile("opencode-go")).get_header("X-opencode-session")
+    assert re.fullmatch(r"[0-9a-f]{32}", first) and re.fullmatch(r"[0-9a-f]{32}", second)
+    assert first != second
+
+
+CLOUDFLARE_PROFILE = direct_http.DirectChatSettings(
+    api_key="SYNTHETIC_KEY", provider="cloudflare", model="@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+    base_url="https://api.cloudflare.com/client/v4/accounts/" + "0" * 32 + "/ai/v1")
+
+
+@pytest.mark.parametrize("name", ["amd", "cloudflare", "sarashina", "openrouter", "vercel"])
+def test_other_profiles_send_no_opencode_session(name):
+    settings = CLOUDFLARE_PROFILE if name == "cloudflare" else profile(name)
+    request = _sent_request(settings)
+    assert request.get_header("X-opencode-session") is None
+    assert request.get_header("User-agent") != "docich-direct/1.0"
