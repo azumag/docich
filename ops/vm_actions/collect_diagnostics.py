@@ -9696,6 +9696,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2045-speedrun-camp-world-recall",
             "hanjuku-chart-v2046-home-relay-guard",
             "hanjuku-chart-v2046-speedrun-home-relay-guard",
+            "hanjuku-chart-v2047-launch-order-audit",
+            "hanjuku-chart-v2047-speedrun-launch-order-audit",
             "hanjuku-chart-v2048-ch3-singleton-sortie",
             "hanjuku-chart-v2048-speedrun-ch3-singleton-sortie",
 
