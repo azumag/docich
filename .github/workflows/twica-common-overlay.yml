@@ -100,6 +100,18 @@ jobs:
           python3 -m venv .ci-twica-venv
           .ci-twica-venv/bin/python -m pip install -r requirements-test.txt -r requirements-twica-overlay.txt
           .ci-twica-venv/bin/python -m playwright install --with-deps chromium
+          # packages.microsoft.com intermittently answers its index with 403
+          # Forbidden, and one failing repository fails the whole index
+          # refresh even though nothing in this job installs from it (#7182).
+          # Drop any source entry pointing at that host for the lifetime of
+          # the runner; the ubuntu archives carry every package needed.
+          if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+            for list in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+              if [ -f "$list" ] && grep -q 'packages\.microsoft\.com' "$list"; then
+                sudo mv "$list" "$list.ci-disabled"
+              fi
+            done
+          fi
           sudo apt-get update
           sudo apt-get install -y ffmpeg xvfb
       - name: Unit, real Chromium, actual X11 stacking and FFmpeg output
