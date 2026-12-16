@@ -3233,6 +3233,15 @@ def next_order(mem):
             if o['step'] not in steps and o['target'] not in owned] if _plan_region(mem).get('chart_plan') else []
     chart_steps = {o['step'] for o in chart.orders(mem.get('chapter') or 0)}
     order_sequence = (*current, *retries, *base)
+    if (mem.get('chapter') or 0) == 4:
+        # owner 2026-12-16: once ビクトリア is ours, move the hero into the hub
+        # before sending the same hero from アルマムーン to マラコビア. The chart
+        # keeps 4-A2 before 4-H1 for readability, but 4-A2 now also starts at
+        # home, so without this priority both orders become ready together.
+        order_sequence = tuple(sorted(
+            order_sequence,
+            key=lambda order: 0 if order.get('step') == '4-H1' else 1,
+        ))
     # A resumed picker that closed without a verified target leaves an owed
     # same-month retry. Keep that exact step ahead of newer chart work; it
     # still passes every ordinary readiness/source/defender gate below.

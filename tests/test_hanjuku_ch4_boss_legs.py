@@ -20,6 +20,34 @@ def test_non_boss_legs_stay_allowed():
     assert routes.allowed(_mem(), 'アルマムーン', 'ビクトリア') is True
 
 
+
+
+def test_maracobia_victoria_is_blocked_in_both_directions_for_attack_and_move():
+    mem = _mem()
+    mem['captured'] = ['アルマムーン', 'ビクトリア', 'マラコビア']
+    for source, target in (('マラコビア', 'ビクトリア'), ('ビクトリア', 'マラコビア')):
+        assert routes.allowed(mem, source, target) is False, (source, target)
+        assert routes.transfer_allowed(mem, source, target) is False, (source, target)
+        assert routes.order_allowed(mem, {'purpose': 'attack', 'target': target}, source) is False
+        assert routes.order_allowed(mem, {'purpose': 'move', 'target': target}, source) is False
+
+
+def test_maracobia_victoria_transfer_relays_through_armamoon():
+    mem = _mem()
+    mem['captured'] = ['アルマムーン', 'ビクトリア', 'マラコビア']
+    owned = set(mem['captured'])
+    assert routes.transfer_hop(mem, 'ビクトリア', 'マラコビア', owned) == 'アルマムーン'
+    assert routes.transfer_hop(mem, 'マラコビア', 'ビクトリア', owned) == 'アルマムーン'
+
+
+def test_armamoon_to_each_hub_candidate_stays_allowed():
+    mem = _mem()
+    assert routes.allowed(mem, 'アルマムーン', 'ビクトリア') is True
+    assert routes.allowed(mem, 'アルマムーン', 'マラコビア') is True
+    assert routes.transfer_allowed(mem, 'アルマムーン', 'ビクトリア') is True
+    assert routes.transfer_allowed(mem, 'アルマムーン', 'マラコビア') is True
+
+
 def test_chapter_one_rule_is_unchanged():
     mem = _mem(1)
     assert routes.allowed(mem, 'アルマムーン', 'スペンソニア') is False
