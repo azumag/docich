@@ -32,7 +32,7 @@ from ..strategy.bargains import (HOLD_CAP, RICH_MERCHANT_GOLD,
                                  chikujou_blocks_merchant, held, plan_bargains)
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS,
                                    MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT,
-                                MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, RECRUIT_MINIMUM_GOLD,
+                                MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD,
                                 low_army_threshold, soldier_enough,
                                 WAGE_SPEND_HOLD, _affordable_repair_reserve, _army_count_increment, _batch_active, _chikujou_affordable, _chikujou_candidates, _chikujou_reserve,
                                 _collapsed_army, _collapsed_refill_budget,
@@ -44,7 +44,7 @@ from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_AB
                                 _prioritise_recruit, _recruit_cash_floor, _recruit_dialog_cash_ready,
                                 _recruit_egg_ready, _recruit_fee_observed, _recruit_spare_after_necessities, _recruit_units,
                                 _refresh_egg_priority, _release_egg_reserve, _soldier_count_current, _soldier_count_scope,
-                                _soldiers_enough, _stop_uneconomic_recruit, _stop_unneeded_recruit,
+                                _soldiers_enough, _spare_recruit_cash, _stop_uneconomic_recruit, _stop_unneeded_recruit,
                                 low_army_first, refill_outcome)
 
 
@@ -2621,18 +2621,29 @@ def _continue_recruit_batch(mem, shop, sub, paid, gold):
     batch['left'] -= 1
     batch['done'] = int(batch.get('done') or 0) + 1
     held = _month_held_reserve(shop)
-    if (batch['left'] > 0 and type(gold) is int and type(held) is int
-            and gold >= max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + held)):
+    affordable = (batch['left'] > 0 and type(gold) is int and type(held) is int
+                  and gold >= max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + held))
+    spare = None
+    if affordable and batch.get('spare_cash') is True:
+        # Owner 2026-12-16: a below-1000G batch only spends spare cash. The
+        # soldiers still missing to the chapter standard and pending cards
+        # stay in hand, and the next menu's payment gate must agree, so the
+        # round is not opened only to be backed out of.
+        spare = _spare_recruit_cash(mem, shop, gold)[0]
+        affordable = (type(spare) is int and spare >= RECRUIT_HIRE_CASH
+                      and _recruit_spare_after_necessities(mem, shop, gold)[0] is True)
+    if affordable:
         shop['recruit'] = 'pending'
         shop['recruit_reserve'] = RECRUIT_COST * batch['left']
         _record(mem, 'recruit_batch_continue', month=sub.get('key'),
                 observed_metric={'done': batch['done'], 'left': batch['left'], 'gold': gold,
-                                 'held': held},
+                                 'held': held, 'spare': spare},
                 reason='不足人数が残り、予約を引いても募集費が残るため、同じ月の訪問で次の将軍を募集する')
         return
     batch['left'] = 0
     _record(mem, 'recruit_batch_end', month=sub.get('key'),
-            observed_metric={'done': batch['done'], 'initial': batch.get('initial'), 'gold': gold},
+            observed_metric={'done': batch['done'], 'initial': batch.get('initial'), 'gold': gold,
+                             'spare': spare},
             reason='まとめ募集を終える(不足を満たした、または残金が募集費と予約に足りない)')
 
 
