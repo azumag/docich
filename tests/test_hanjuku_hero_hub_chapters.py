@@ -16,7 +16,7 @@ from test_hanjuku_off_chart import _move_list
 TARGET_HUBS = {
     1: 'ジョンリギ',
     2: 'ドミノーラ',
-    4: 'ビクトリア',
+    4: 'ミヒラギアン',
     5: 'カルーン',
     8: 'おかざき',
 }
@@ -165,7 +165,7 @@ def test_ch1_unread_hub_roster_after_capture_does_not_block_the_hero_move():
 
 
 def test_ch4_unread_hub_roster_can_use_a_planned_qualified_escort():
-    chapter, hub, home = 4, 'ビクトリア', chart.home_castle(4)
+    chapter, hub, home = 4, 'ミヒラギアン', chart.home_castle(4)
     mem = memory(chapter, (hub,), {
         home: ['どうし', 'g1', 'g2'],
         hub: None,
@@ -179,7 +179,7 @@ def test_ch4_unread_hub_roster_can_use_a_planned_qualified_escort():
 
 
 def test_ch4_empty_confirmed_hub_roster_still_holds_without_escort_cover():
-    chapter, hub, home = 4, 'ビクトリア', chart.home_castle(4)
+    chapter, hub, home = 4, 'ミヒラギアン', chart.home_castle(4)
     mem = memory(chapter, (hub,), {
         home: ['どうし', 'g1', 'g2'],
         hub: [],

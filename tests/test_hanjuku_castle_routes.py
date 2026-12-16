@@ -444,8 +444,11 @@ def test_a_castle_sent_moves_since_its_last_reading_is_not_refilled_in_chapter_4
     assert routes.incoming(mem, 'ビクトリア') == []        # both moves are past the busy window
     assert len(routes.unread_dispatches(mem, 'ビクトリア')) == 2
     moves = moves_into(mem, 'ビクトリア')
-    assert [o['general'] for o in moves] == ['どうし']
-    assert moves[0].get('hero_hub_move') is True       # 行軍中の2名を先行護衛とする月1回の hub 移動
+    assert moves == []                                  # 未読のビクトリアへの補充は抑止する
+    hero_moves = [o for o in replan.interim_candidates(mem).values()
+                  if o.get('hero_hub_move') is True]
+    assert [(o['general'], o['target']) for o in hero_moves] == [
+        ('どうし', chart.hero_hub(4))]                  # 主人公は新しいハブへ移る
     # Outside chapter 3 the list is opened once by a probe instead (g1097 2026-11-03):
     # the moved generals are otherwise invisible and never sortie.
     assert routes.probe_due(mem, 'ビクトリア')
@@ -472,8 +475,11 @@ def test_an_overdue_move_still_suppresses_refills_and_binds_on_later_read():
     assert {s for s, _ in routes.unread_dispatches(mem, 'ビクトリア')} == {
         'I:0fa434:2', 'I:49a839:1'}
     moves = moves_into(mem, 'ビクトリア')
-    assert [o['general'] for o in moves] == ['どうし']
-    assert moves[0].get('hero_hub_move') is True       # 一般の補充は抑止しつつ主人公移動は進める
+    assert moves == []                                  # 一般の補充は抑止
+    hero_moves = [o for o in replan.interim_candidates(mem).values()
+                  if o.get('hero_hub_move') is True]
+    assert [(o['general'], o['target']) for o in hero_moves] == [
+        ('どうし', chart.hero_hub(4))]                  # 主人公は新しいハブへ移る
     routes.observed_roster(mem, 'ビクトリア', ['アポロン'])
     assert _world(mem)['sorties'][step]['status'] == 'arrived'
     assert mem['_records'][-1]['decision'] == 'sortie_move_arrival_observed'

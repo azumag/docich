@@ -969,14 +969,25 @@ CHAPTER_3_ORDERS = (
 
 _H4 = HOME_CASTLES[4]
 CHAPTER_4_ORDERS = (
+    # owner 2026-12-16: 第4話はアルマムーンからボス城へ直接行けないため、
+    # ハブ候補のミヒラギアン/マラコビアを最優先で取り、ミヒラギアンが自城に
+    # なったら主人公をすぐ移して、そこを拠点にボス城と各城へ攻め込む。
+    {'step': '4-A1', 'general': HERO, 'source': _H4,
+     'cards': ('ブラッキー', 'クースカン', 'ファバード'),
+     'target': 'ミヒラギアン', 'after': None,
+     'note': 'ミヒラギアン城を優先攻略（ハブ候補）'},
+    {'step': '4-A2', 'general': HERO, 'source': 'ミヒラギアン',
+     'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
+     'target': 'マラコビア', 'after': ('captured', 'ミヒラギアン'),
+     'note': 'マラコビア城を優先攻略（第2ハブ候補）'},
+    {'step': '4-H1', 'general': HERO, 'source': _H4,
+     'cards': (), 'target': 'ミヒラギアン', 'after': ('captured', 'ミヒラギアン'),
+     'purpose': 'move',
+     'note': '主人公をハブのミヒラギアンへ移して将軍募集の拠点にする'},
     {'step': '4-C1', 'general': 'ココット', 'source': _H4,
      'cards': ('グリンボー', 'グリンボー', 'ファバード'),
      'target': 'アルカ', 'after': None,
      'note': 'ココット アルカ城へ 対ラビオリ ファバード迎撃'},
-    {'step': '4-A1', 'general': HERO, 'source': _H4,
-     'cards': ('ブラッキー', 'クースカン', 'ファバード'),
-     'target': 'ミヒラギアン', 'after': None,
-     'note': '主人公 ミヒラギアン城攻略'},
     {'step': '4-V1', 'general': 'ヴィーナス', 'source': _H4,
      'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
      'target': 'ビクトリア', 'after': None,
@@ -989,10 +1000,6 @@ CHAPTER_4_ORDERS = (
      'cards': ('ファバード', 'マグネガキン', 'マグネガキン'),
      'target': 'フヌイヌム', 'after': ('captured', 'アルカ'),
      'note': 'ココット 左上ボス城方面へ'},
-    {'step': '4-A2', 'general': HERO, 'source': 'ミヒラギアン',
-     'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
-     'target': 'マラコビア', 'after': ('captured', 'ミヒラギアン'),
-     'note': '主人公 左下ボス城方面へ'},
     # 四季王 (owner 2026-10-30): the four sites once every ordinary castle is
     # ours, never the hero (the boss companion rule picks the strongest fit
     # general) and never while a castle is lost. Nearest march first: each
@@ -1550,13 +1557,20 @@ def gateway(chapter):
 HERO_HUB_CASTLES = {
     1: 'ジョンリギ',
     2: 'ドミノーラ',
-    4: 'ビクトリア',
+    4: 'ミヒラギアン',
     5: 'カルーン',
     8: 'おかざき',
     # 第12話（owner 指示）: ボス集結の拠点ヘリオポリスはハブ移動の宛先でもある。
     # ボス開放（ステージング開始）を待たず、ヘリオポリスが自城になった時点で
     # 主人公（と先行将軍）が移る。ステージングの主人公移動とは同一注文に統合される。
     12: 'ヘリオポリス',
+}
+
+# 第4話はアルマムーンからボス城へ直接行けないので、ボス攻略の経路になる
+# ミヒラギアン/マラコビアの2城をハブ候補として先に確保する。hero_hub は
+# ミヒラギアンを主ハブにし、マラコビアも第2候補として優先攻略する。
+HERO_HUB_CANDIDATES = {
+    4: ('ミヒラギアン', 'マラコビア'),
 }
 
 
@@ -1566,6 +1580,15 @@ def hero_hub(chapter):
     if hub is not None:
         return hub
     return (GATEWAYS.get(chapter) or {}).get('hub')
+
+
+def hero_hub_candidates(chapter) -> tuple[str, ...]:
+    """Hub castles that count as priority targets for ``chapter``."""
+    listed = HERO_HUB_CANDIDATES.get(chapter)
+    if listed:
+        return tuple(listed)
+    hub = hero_hub(chapter)
+    return (hub,) if hub is not None else ()
 
 
 # Chapter 12 (owner 2026-11-24): a boss march straight from the home castle is
