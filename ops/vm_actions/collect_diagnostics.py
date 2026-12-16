@@ -9703,8 +9703,10 @@ def _project_corner_state(data):
             "hanjuku-chart-v2049-a-hold-fast-forward",
             "hanjuku-chart-v2049-speedrun-a-hold-fast-forward",
             "hanjuku-chart-v2050-postmonth-sortie-menu",
-            "hanjuku-chart-v2051-ch4-hub-mihirgian",
-            "hanjuku-chart-v2051-speedrun-ch4-hub-mihirgian",
+            "hanjuku-chart-v2052-carry-scan-fastpath",
+            "hanjuku-chart-v2052-speedrun-carry-scan-fastpath",
+            "hanjuku-chart-v2053-ch4-hub-mihirgian",
+            "hanjuku-chart-v2053-speedrun-ch4-hub-mihirgian",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
