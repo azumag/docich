@@ -24,7 +24,7 @@ const state = {
 };
 
 test("uses king responses before a coverageless final move, but not before drops", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v32");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v33");
   const choice = chooseMove(state, { profile, seed: "fixture:42" });
   assert.equal(choice.usi, "6a7a");
   assert.equal(choice.features.kingMove, 1);

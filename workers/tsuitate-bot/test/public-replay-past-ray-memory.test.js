@@ -30,7 +30,7 @@ const state = {
 };
 
 test("v29 keeps the two-foul threshold for cross-turn ray memory", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v32");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v33");
   const first = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: [] });
   assert.equal(first.usi, "3e1g+");
   const one = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: ["3e1g+"] });
