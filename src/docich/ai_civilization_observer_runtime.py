@@ -290,6 +290,24 @@ OBSERVER_MORTALITY_HISTORY_KEYS = (
     "agentDiedLifeStageClassifiedEvents",
     *OBSERVER_MORTALITY_LIFE_STAGE_KEYS,
 )
+OBSERVER_PREGNANCY_LOSS_OUTCOMES = ("gestational_parent_died",)
+OBSERVER_PREGNANCY_LOSS_OUTCOME_KEY_BY_OUTCOME = {
+    "gestational_parent_died": "pregnancyLostGestationalParentDiedEvents",
+}
+OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS = tuple(OBSERVER_PREGNANCY_LOSS_OUTCOME_KEY_BY_OUTCOME.values())
+OBSERVER_PREGNANCY_LOSS_CAUSE_KEY_BY_CAUSE = {
+    "natural_lifespan": "pregnancyLostNaturalLifespanEvents",
+    "basal_food_deficit": "pregnancyLostBasalFoodDeficitEvents",
+    "starvation": "pregnancyLostStarvationEvents",
+}
+OBSERVER_PREGNANCY_LOSS_CAUSE_KEYS = tuple(OBSERVER_PREGNANCY_LOSS_CAUSE_KEY_BY_CAUSE.values())
+OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS = (
+    "pregnancyLostEvents",
+    "pregnancyLostOutcomeClassifiedEvents",
+    *OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS,
+    "pregnancyLostDeathCauseClassifiedEvents",
+    *OBSERVER_PREGNANCY_LOSS_CAUSE_KEYS,
+)
 OBSERVER_STRUCTURE_STATUSES = ("active", "building")
 OBSERVER_MAX_STRUCTURES = 1000
 OBSERVER_STRUCTURE_HISTORY_TOTAL_KEYS = ("observedStructures", "activeStructures", "buildingStructures")
@@ -487,6 +505,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_RESOURCE_FLOW_HISTORY_KEYS)
         | set(OBSERVER_CONSTRUCTION_HISTORY_KEYS)
         | set(OBSERVER_MORTALITY_HISTORY_KEYS)
+        | set(OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
@@ -569,6 +588,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
                 raise ObserverRuntimeError("metrics history mortality count is invalid")
+            entry[key] = count
+    for key in OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
+                raise ObserverRuntimeError("metrics history pregnancy loss count is invalid")
             entry[key] = count
     for key in OBSERVER_SOCIAL_HISTORY_KEYS:
         if key in value:
@@ -815,6 +840,31 @@ def _metrics_history_entry(value) -> dict:
             combined_events += sum(entry[key] for key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS)
         if any(construction_present):
             combined_events += sum(entry[key] for key in OBSERVER_CONSTRUCTION_EVENT_COUNT_KEYS)
+        if combined_events > OBSERVATION_MAX_EVENTS_PER_RUN:
+            raise ObserverRuntimeError("metrics history public event activity exceeds the event bound")
+    pregnancy_loss_present = [key in value for key in OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS]
+    if any(pregnancy_loss_present):
+        if not all(pregnancy_loss_present):
+            raise ObserverRuntimeError("metrics history pregnancy loss activity is incomplete")
+        pregnancy_loss_total = entry["pregnancyLostEvents"]
+        for classified_key, type_keys, label in (
+            ("pregnancyLostOutcomeClassifiedEvents", OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS, "outcome"),
+            ("pregnancyLostDeathCauseClassifiedEvents", OBSERVER_PREGNANCY_LOSS_CAUSE_KEYS, "death cause"),
+        ):
+            classified = entry[classified_key]
+            if classified > pregnancy_loss_total:
+                raise ObserverRuntimeError("metrics history pregnancy loss counts exceed their events")
+            if sum(entry[key] for key in type_keys) != classified:
+                raise ObserverRuntimeError(f"metrics history pregnancy loss {label} counts are inconsistent")
+        combined_events = pregnancy_loss_total
+        if any(activity_present):
+            combined_events += sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS)
+        if any(resource_flow_present):
+            combined_events += sum(entry[key] for key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS)
+        if any(construction_present):
+            combined_events += sum(entry[key] for key in OBSERVER_CONSTRUCTION_EVENT_COUNT_KEYS)
+        if any(mortality_present):
+            combined_events += entry["agentDiedEvents"]
         if combined_events > OBSERVATION_MAX_EVENTS_PER_RUN:
             raise ObserverRuntimeError("metrics history public event activity exceeds the event bound")
     capacity_present = [key in value for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS]
@@ -5267,6 +5317,7 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
             + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS
             + OBSERVER_CONSTRUCTION_HISTORY_KEYS
             + OBSERVER_MORTALITY_HISTORY_KEYS
+            + OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS
         )
     })
     if previous_tick is None:
@@ -5293,6 +5344,11 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     mortality_stage_counts = {key: 0 for key in OBSERVER_MORTALITY_LIFE_STAGE_KEYS}
     mortality_cause_classified = 0
     mortality_stage_classified = 0
+    pregnancy_loss_count = 0
+    pregnancy_loss_outcome_counts = {key: 0 for key in OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS}
+    pregnancy_loss_cause_counts = {key: 0 for key in OBSERVER_PREGNANCY_LOSS_CAUSE_KEYS}
+    pregnancy_loss_outcome_classified = 0
+    pregnancy_loss_cause_classified = 0
     topic_classified = 0
     trade_classified = 0
     gathered_classified = 0
@@ -5338,7 +5394,9 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
         flow_key = flow_kind_to_key.get(event.get("kind"))
         construction_key = construction_kind_to_key.get(event.get("kind"))
         is_mortality = event.get("kind") == "agent_died"
-        if key is None and flow_key is None and construction_key is None and not is_mortality:
+        is_pregnancy_loss = event.get("kind") == "pregnancy_lost"
+        if (key is None and flow_key is None and construction_key is None
+                and not is_mortality and not is_pregnancy_loss):
             continue
         if event_tick is None or event_tick < 0:
             raise ObserverRuntimeError("exchange activity event tick is invalid")
@@ -5414,6 +5472,26 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
                 mortality_stage_counts[f"agentDied{life_stage.capitalize()}Events"] += 1
                 mortality_stage_classified += 1
             continue
+        if is_pregnancy_loss:
+            pregnancy_loss_count += 1
+            data = event.get("data")
+            if data is None:
+                continue
+            if not isinstance(data, dict):
+                raise ObserverRuntimeError("pregnancy loss event data is invalid")
+            outcome = data.get("outcome")
+            if outcome is not None:
+                if outcome not in OBSERVER_PREGNANCY_LOSS_OUTCOMES:
+                    raise ObserverRuntimeError("pregnancy loss event outcome is invalid")
+                pregnancy_loss_outcome_counts[OBSERVER_PREGNANCY_LOSS_OUTCOME_KEY_BY_OUTCOME[outcome]] += 1
+                pregnancy_loss_outcome_classified += 1
+            cause = data.get("parentDeathCause")
+            if cause is not None:
+                if cause not in OBSERVER_MORTALITY_DEATH_CAUSES:
+                    raise ObserverRuntimeError("pregnancy loss parent death cause is invalid")
+                pregnancy_loss_cause_counts[OBSERVER_PREGNANCY_LOSS_CAUSE_KEY_BY_CAUSE[cause]] += 1
+                pregnancy_loss_cause_classified += 1
+            continue
         counts[key] += 1
         if key == "agentConversationEvents":
             data = event.get("data")
@@ -5462,6 +5540,11 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     result.update(mortality_cause_counts)
     result["agentDiedLifeStageClassifiedEvents"] = mortality_stage_classified
     result.update(mortality_stage_counts)
+    result["pregnancyLostEvents"] = pregnancy_loss_count
+    result["pregnancyLostOutcomeClassifiedEvents"] = pregnancy_loss_outcome_classified
+    result.update(pregnancy_loss_outcome_counts)
+    result["pregnancyLostDeathCauseClassifiedEvents"] = pregnancy_loss_cause_classified
+    result.update(pregnancy_loss_cause_counts)
     return result
 
 
@@ -6120,7 +6203,8 @@ def build_record(
     if isinstance(activity, dict) and activity.get("classificationPresent") is True:
         for key in (OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS
                     + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS
-                    + OBSERVER_CONSTRUCTION_HISTORY_KEYS + OBSERVER_MORTALITY_HISTORY_KEYS):
+                    + OBSERVER_CONSTRUCTION_HISTORY_KEYS + OBSERVER_MORTALITY_HISTORY_KEYS
+                    + OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS):
             count = activity.get(key)
             if type(count) is not int or isinstance(count, bool):
                 raise ObserverRuntimeError("exchange activity history fields are incomplete")
