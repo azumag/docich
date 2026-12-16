@@ -1345,12 +1345,25 @@ jobs:
           # docich#6588: the live Soren projection range this deploy actually applied.
           SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
           SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
+          SOREN_ADVANCED_FILES: ${{ steps.deploy_retry.outputs.projection_advanced_files || steps.deploy_initial.outputs.projection_advanced_files }}
         run: |
           set -euo pipefail
           # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
-          # While the A/B gate defers the projection nothing changed there, so skip;
-          # the deploy that later applies it reports the full deferred range.
-          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+          # The inline broadcast rails are presentation-only and read the template
+          # at install time. A/B-independent broadcast files can therefore need a
+          # rail refresh even while game projection is deferred.
+          independent_advanced=0
+          if [[ "${SOREN_ADVANCED_FILES:-}" =~ ^[1-9][0-9]*$ ]]; then
+            independent_advanced=1
+          fi
+          refresh_epoch=0
+          if [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] \
+            && [[ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] \
+            && git -C candidate cat-file -e "$BEFORE_SHA^{commit}" \
+            && ! git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/soren_inline_overlay_refresh_epoch; then
+            refresh_epoch=1
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == deferred && "$independent_advanced" -eq 0 && "$refresh_epoch" -eq 0 ]]; then
             echo "Soren projection deferred by the A/B gate; restart postponed"
             exit 0
           fi
