@@ -62,6 +62,7 @@ class Classification(unittest.TestCase):
                     'broadcast/radio_engine.sh', 'prompts/radio_news.md', 'prompts/viewer_title.md',
                     'kick_new.sh', 'twitch_chat.sh', 'youtube_chat.sh', 'voicevox_tts.sh',
                     'english_tts.sh', 'direct_stream.sh', 'soren91/x.mjs', 'lib/comment_x.py',
+                    'status_dashboard.py',
                     'lib/direct_stream.py', 'tools/soren91_x.py',
                     'lib/jiji_breaking_archive.py'):
             with self.subTest(rel=rel):

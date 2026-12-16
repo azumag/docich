@@ -50,6 +50,7 @@ def test_protected_paths_match(path: str) -> None:
         "lib/kick_daemon_state.py",
         "kick_chat.sh",
         "show_status.sh",
+        "status_dashboard.py",
         "soren91/strategy.mjs",
         "README.md",
         "tests/test_kick_chat_daemon.mjs",
