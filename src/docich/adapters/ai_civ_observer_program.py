@@ -36,6 +36,9 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
+    OBSERVER_AGENT_ACTIVITY_CATEGORIES,
+    OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY,
+    OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS,
     OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
     OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS,
     OBSERVER_MORTALITY_CAUSE_KEYS,
@@ -1415,6 +1418,72 @@ def _social_trend_text(history) -> str | None:
     )
 
 
+def _agent_activity_trend_text(history) -> str | None:
+    """Changed fixed-category activity/autonomy census trends, without raw status."""
+
+    if not isinstance(history, (list, tuple)):
+        return None
+    rows = []
+    for entry in history:
+        if not isinstance(entry, dict) or "agentActivityObservedAgents" not in entry:
+            continue
+        if set(OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS) - set(entry):
+            return None
+        values = {}
+        for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS:
+            value = entry.get(key)
+            if type(value) is not int or isinstance(value, bool) or value < 0:
+                return None
+            values[key] = value
+        observed = values["agentActivityObservedAgents"]
+        autonomy_sum = (
+            values["agentActivityAutonomyEnabledAgents"]
+            + values["agentActivityAutonomyDisabledAgents"]
+        )
+        category_sum = sum(
+            values[OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]]
+            for category in OBSERVER_AGENT_ACTIVITY_CATEGORIES
+        )
+        if autonomy_sum != observed or category_sum != observed:
+            return None
+        rows.append(values)
+    if len(rows) < 2:
+        return None
+    rows = rows[-8:]
+
+    def series_for(key):
+        return [row[key] for row in rows]
+
+    series = []
+    for key, label in (
+        ("agentActivityAutonomyEnabledAgents", "自律"),
+        ("agentActivityAutonomyDisabledAgents", "外部"),
+    ):
+        values = series_for(key)
+        if len(set(values)) > 1:
+            series.append((label, values, 0))
+    category_rows = []
+    for index, category in enumerate(OBSERVER_AGENT_ACTIVITY_CATEGORIES):
+        key = OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]
+        values = series_for(key)
+        if len(set(values)) > 1 and max(values) > 0:
+            category_rows.append((max(values) - min(values), index, _AGENT_ACTIVITY_LABELS[category], values))
+    category_rows.sort(key=lambda row: (-row[0], row[1]))
+    for _spread, index, label, values in category_rows[:3]:
+        series.append((label, values, index + 2))
+    if not series:
+        return None
+    series.sort(key=lambda row: row[2])
+    maximum = max(value for _label, values, _index in series for value in values)
+    if maximum == 0:
+        return None
+    rendered = " ".join(
+        f"{label}{_count_sparkline(values, maximum)}({values[0]}→{values[-1]})"
+        for label, values, _index in series
+    )
+    return f"行動推移(最大{maximum}) {rendered}"
+
+
 def _activity_social_trend_text(history, social, social_recency=None) -> str | None:
     """Compact exchange/relationship trends on one bounded display line.
 
@@ -1424,6 +1493,9 @@ def _activity_social_trend_text(history, social, social_recency=None) -> str | N
     """
 
     parts = []
+    agent_activity = _agent_activity_trend_text(history)
+    if agent_activity is not None:
+        parts.append(agent_activity)
     activity = _activity_trend_text(history)
     if activity is not None:
         parts.append(activity)
