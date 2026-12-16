@@ -6369,8 +6369,18 @@ def monster_menu_step(screen: Screen, mem):
         # Against a general, a positively scored policy choice is locked:
         # experience exploration must not escape to its zero-damage partner.
         # The situation key and the win/loss recording below stay unchanged.
+        # v2044: an instant-death candidate (0.5) chosen over a pure-zero
+        # partner (``instant_death_over_zero``) is locked the same way, also
+        # against a monster/boss opponent, so learned exploration cannot
+        # route the summon back to the status row it already outranks.
+        # The stall ``blocked`` set below stays general-only (see
+        # ``general_blocked``), leaving the monster status skill its one
+        # attackless/stall try.
         general_lock = bool(policy_evidence and policy_evidence.get('general_attack_lock')
                             and default == policy_evidence.get('choice'))
+        policy_lock = bool(general_lock or (
+            policy_evidence and policy_evidence.get('instant_death_over_zero')
+            and default == policy_evidence.get('choice')))
         # Owner 2026-11-03: ランプキンは自分のHPが一桁になったら、倒される
         # 前に「たまごにもどる」で帰還する。攻撃継続より卵へ戻す判断を優先し、
         # ボス/HP1の強制スキル選択より先に適用する。
@@ -6388,7 +6398,7 @@ def monster_menu_step(screen: Screen, mem):
                   'retreat' if lampkin_return else
                   default if special_cycle else
                   'retreat' if powerless else 'skill1' if damage_first else 'skill2' if damage_second
-                  else chikyu or lampkin or (default if general_lock else
+                  else chikyu or lampkin or (default if policy_lock else
                                              experience.preferred(exp, key, default=default, kind='monster_menu')))
         # HP pools alone do not establish that this monster cannot win: a
         # living summon can attack, heal or disable the opponent. Returning
