@@ -1266,15 +1266,15 @@ def test_broken_or_depleted_hero_may_open_list_but_only_companion_can_commit():
 
 
 def test_priority_keeps_single_defender_and_explicit_nonhero_chart_role():
-    # Outside guard-free chapters 1/2/9, the retake guard still cancels a
+    # Outside guard-free chapters 1/2/3/9, the retake guard still cancels a
     # singleton before selection.
-    order = {'step': '3-retake', 'general': 'どうし', 'source': 'アルマムーン',
-             'target': 'グリン', 'purpose': 'retake', 'cards': [], 'after': None}
+    order = {'step': '4-retake', 'general': 'どうし', 'source': 'アルマムーン',
+             'target': 'ミヒラギアン', 'purpose': 'retake', 'cards': [], 'after': None}
     mem = memory()
-    mem.update(chapter=3, active='3-retake', orders={'3-retake': 'pending'},
-               captured=['コラダイン'], lost=['グリン'],
-               garrison={'アルマムーン': ['どうし'], 'コラダイン': ['ゼウス']},
-               chart_plan={'orders': [order]}, launched_orders={'3-retake': order})
+    mem.update(chapter=4, active='4-retake', orders={'4-retake': 'pending'},
+               captured=['アルカ'], lost=['ミヒラギアン'],
+               garrison={'アルマムーン': ['どうし'], 'アルカ': ['ゼウス']},
+               chart_plan={'orders': [order]}, launched_orders={'4-retake': order})
     assert policy.deploy_step(selected_list(['どうし']), mem) == [policy.pad('b'), policy.pad('b')]
     assert mem['_records'][-1]['decision'] == 'sortie_held_source_defender'
     # The new rule is scoped to a planned hero, not every chart actor.

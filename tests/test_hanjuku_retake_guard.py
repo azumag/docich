@@ -13,7 +13,7 @@ def ordinary_defender_rule(monkeypatch):
     """These legacy chapter-1/2 scenarios exercise the non-free defender rule.
 
     Chapters 1/2 are guard-free in production; the same rule remains live in
-    chapters 3-8 and 10-12, so pin the policy constant for these regression
+    chapters 4-8 and 10-12, so pin the policy constant for these regression
     fixtures while test_hanjuku_early_guard_free covers the production floor.
     """
     monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({9}))

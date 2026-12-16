@@ -3584,7 +3584,7 @@ def _defense_break_allowed(order, mem):
 
 def _reserve_source_guard(order, mem):
     if chart.guard_free(mem.get('chapter')):
-        return False        # chapter 9 (owner 2026-11-09): a castle may send its last general
+        return False        # guard-free chapters: a castle may send its last general
     if order.get('boss_last_general') is True:
         return False        # docich#5082: the boss-phase exception empties the source on purpose
     if _defense_break_allowed(order, mem):
