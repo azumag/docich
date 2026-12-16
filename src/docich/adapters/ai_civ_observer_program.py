@@ -50,6 +50,9 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_LINEAGE_HISTORY_KEYS,
     OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS,
     OBSERVER_MIGRATION_HISTORY_KEYS,
+    OBSERVER_ROLE_COUNT_HISTORY_KEYS,
+    OBSERVER_ROLE_HISTORY_KEY_BY_ROLE,
+    OBSERVER_ROLE_HISTORY_KEYS,
     OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
@@ -1602,6 +1605,51 @@ def _migration_marker_trend_text(history) -> str | None:
     )
 
 
+def _role_trend_text(history) -> str | None:
+    """Changed fixed labor-role census trends; never renders individual agents."""
+
+    if not isinstance(history, (list, tuple)):
+        return None
+    rows = []
+    for entry in history:
+        if not isinstance(entry, dict) or "roleObservedAgents" not in entry:
+            continue
+        if set(OBSERVER_ROLE_HISTORY_KEYS) - set(entry):
+            return None
+        values = {}
+        for key in OBSERVER_ROLE_HISTORY_KEYS:
+            value = entry.get(key)
+            if type(value) is not int or isinstance(value, bool) or value < 0:
+                return None
+            values[key] = value
+        population = entry.get("populationLiving")
+        if (type(population) is not int or isinstance(population, bool)
+                or values["roleObservedAgents"] > population):
+            return None
+        if sum(values[key] for key in OBSERVER_ROLE_COUNT_HISTORY_KEYS) != values["roleObservedAgents"]:
+            return None
+        rows.append(values)
+    if len(rows) < 2:
+        return None
+    rows = rows[-8:]
+    changing = []
+    for role, key in OBSERVER_ROLE_HISTORY_KEY_BY_ROLE.items():
+        values = [row[key] for row in rows]
+        if len(set(values)) > 1:
+            changing.append((role, values, max(values) - min(values)))
+    if not changing:
+        return None
+    changing.sort(key=lambda row: (-row[2], OBSERVER_ROLE_HISTORY_KEY_BY_ROLE[row[0]]))
+    series = [(role, values) for role, values, _spread in changing[:2]]
+    maximum = max(value for _label, values in series for value in values)
+    if maximum == 0:
+        return None
+    return (
+        f"役割推移(最大{maximum}): "
+        + " ".join(f"{role}{_count_sparkline(values, maximum)}" for role, values in series)
+    )
+
+
 def _population_trend_text(history) -> str | None:
     """Render bounded stored population and demographic-flow text graphs."""
 
@@ -1631,6 +1679,9 @@ def _population_trend_text(history) -> str | None:
     migration_text = _migration_marker_trend_text(history)
     if migration_text is not None:
         text += f" / {migration_text}"
+    role_text = _role_trend_text(history)
+    if role_text is not None:
+        text += f" / {role_text}"
     mortality_text = _mortality_trend_text(history)
     if mortality_text is not None:
         text += f" / {mortality_text}"

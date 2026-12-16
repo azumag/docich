@@ -253,6 +253,22 @@ OBSERVER_MIGRATION_HISTORY_KEYS = (
     "migrationAgentsInvolved",
 )
 OBSERVER_AGENT_ROLES = ("builder", "woodcutter", "miner", "forager", "scout", "trader")
+OBSERVER_ROLE_HISTORY_KEY_BY_ROLE = {
+    "builder": "roleBuilderAgents",
+    "woodcutter": "roleWoodcutterAgents",
+    "miner": "roleMinerAgents",
+    "forager": "roleForagerAgents",
+    "scout": "roleScoutAgents",
+    "trader": "roleTraderAgents",
+}
+OBSERVER_ROLE_COUNT_HISTORY_KEYS = tuple(
+    OBSERVER_ROLE_HISTORY_KEY_BY_ROLE[role]
+    for role in OBSERVER_AGENT_ROLES
+)
+OBSERVER_ROLE_HISTORY_KEYS = (
+    "roleObservedAgents",
+    *OBSERVER_ROLE_COUNT_HISTORY_KEYS,
+)
 OBSERVER_AGENT_ACTIVITY_CATEGORIES = (
     "gathering",
     "hauling",
@@ -556,6 +572,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
         | set(OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_MIGRATION_HISTORY_KEYS)
+        | set(OBSERVER_ROLE_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS)
     )
@@ -723,6 +740,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
                 raise ObserverRuntimeError("metrics history migration census is invalid")
+            entry[key] = count
+    for key in OBSERVER_ROLE_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history role census is invalid")
             entry[key] = count
     for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
         if key in value:
@@ -982,6 +1005,16 @@ def _metrics_history_entry(value) -> dict:
         involved = entry["migrationAgentsInvolved"]
         if involved > population or not max(pioneer, followers) <= involved <= pioneer + followers:
             raise ObserverRuntimeError("metrics history migration census counts are inconsistent")
+    role_present = [key in value for key in OBSERVER_ROLE_HISTORY_KEYS]
+    if any(role_present):
+        if not all(role_present):
+            raise ObserverRuntimeError("metrics history role census is incomplete")
+        observed_roles = entry["roleObservedAgents"]
+        role_sum = sum(entry[key] for key in OBSERVER_ROLE_COUNT_HISTORY_KEYS)
+        if observed_roles > population:
+            raise ObserverRuntimeError("metrics history role census exceeds its population")
+        if role_sum != observed_roles:
+            raise ObserverRuntimeError("metrics history role census counts are inconsistent")
     social_present = [key in value for key in OBSERVER_SOCIAL_HISTORY_KEYS]
     if any(social_present):
         if not all(social_present):
@@ -1652,6 +1685,7 @@ def validate_previous(previous: dict, region_id: str) -> None:
         migration = validate_migration_metrics(metrics["migration"])
         if migration["agentsInvolved"] > len(ids):
             raise ObserverRuntimeError("previous migration census exceeds its living id set")
+    roles = None
     if "roles" in metrics:
         if metrics["roles"] is None:
             raise ObserverRuntimeError("previous role metrics must be a bounded object")
@@ -1899,6 +1933,21 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key, expected in migration_comparisons.items():
                     if latest[key] != expected:
                         raise ObserverRuntimeError("previous migration history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if roles is None and any(key in latest for key in OBSERVER_ROLE_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous role history requires census metrics")
+        if roles is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            role_comparisons = {"roleObservedAgents": roles["observedAgents"]}
+            for role, key in OBSERVER_ROLE_HISTORY_KEY_BY_ROLE.items():
+                role_comparisons[key] = roles["counts"].get(role, 0)
+            if any(key in latest for key in OBSERVER_ROLE_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_ROLE_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous role history must end at its census")
+                for key, expected in role_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous role history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if activity is None and any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS):
@@ -6476,6 +6525,12 @@ def build_record(
         current_point["migrationPioneerAgents"] = migration["pioneerAgents"]
         current_point["migrationFamilyFollowerAgents"] = migration["familyFollowers"]
         current_point["migrationAgentsInvolved"] = migration["agentsInvolved"]
+    roles = metrics.get("roles")
+    if isinstance(roles, dict):
+        roles = validate_role_metrics(roles)
+        current_point["roleObservedAgents"] = roles["observedAgents"]
+        for role, key in OBSERVER_ROLE_HISTORY_KEY_BY_ROLE.items():
+            current_point[key] = roles["counts"].get(role, 0)
     agent_activity = metrics.get("agentActivity")
     if isinstance(agent_activity, dict):
         agent_activity = validate_agent_activity_metrics(agent_activity)
@@ -6686,6 +6741,21 @@ def build_record(
         for key in OBSERVER_MIGRATION_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick migration history changed inconsistently")
+        latest_role_present = any(key in latest for key in OBSERVER_ROLE_HISTORY_KEYS)
+        current_role_present = any(key in current_point for key in OBSERVER_ROLE_HISTORY_KEYS)
+        if not latest_role_present and current_role_present:
+            # Roles are derived from the same already-validated snapshot.
+            # Backfill this exact same-tick census once rather than inventing
+            # older points.
+            for key in OBSERVER_ROLE_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_role_present = True
+        if latest_role_present != current_role_present:
+            raise ObserverRuntimeError("same-tick role history presence changed inconsistently")
+        for key in OBSERVER_ROLE_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick role history changed inconsistently")
         latest_activity_present = any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         current_activity_present = any(key in current_point for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         if not latest_activity_present and current_activity_present:

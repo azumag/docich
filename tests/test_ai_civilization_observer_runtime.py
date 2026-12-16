@@ -4122,6 +4122,84 @@ def test_previous_role_metrics_are_validated_against_the_living_set():
         mod.diff_observation(data, previous)
 
 
+def _role_history_values(**overrides):
+    values = {
+        "roleObservedAgents": 3,
+        "roleBuilderAgents": 2,
+        "roleWoodcutterAgents": 0,
+        "roleMinerAgents": 0,
+        "roleForagerAgents": 1,
+        "roleScoutAgents": 0,
+        "roleTraderAgents": 0,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_role_history_is_stored_backfilled_once_and_drift_fails_closed():
+    mod = runtime()
+    data = _role_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    expected = _role_history_values()
+    assert {key: latest[key] for key in mod.OBSERVER_ROLE_HISTORY_KEYS} == expected
+
+    legacy = copy.deepcopy(record)
+    for key in mod.OBSERVER_ROLE_HISTORY_KEYS:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick,
+    )
+    latest = rebuilt["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_ROLE_HISTORY_KEYS} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["roleObservedAgents"] = 2
+    drifted["metricsHistory"][-1]["roleBuilderAgents"] = 1
+    with pytest.raises(ValueError, match="role history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_role_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-16T00:00:00+09:00",
+        "populationLiving": 3,
+        **_role_history_values(),
+    }
+    assert mod.validate_metrics_history([valid])[0]["roleObservedAgents"] == 3
+
+    partial_coverage = dict(valid, **_role_history_values(
+        roleObservedAgents=2,
+        roleBuilderAgents=1,
+    ))
+    assert mod.validate_metrics_history([partial_coverage])[0]["roleBuilderAgents"] == 1
+
+    incomplete = dict(valid)
+    del incomplete["roleBuilderAgents"]
+    with pytest.raises(ValueError, match="role census is incomplete"):
+        mod.validate_metrics_history([incomplete])
+
+    too_many = dict(valid, roleObservedAgents=4, roleBuilderAgents=3)
+    with pytest.raises(ValueError, match="role census exceeds its population"):
+        mod.validate_metrics_history([too_many])
+
+    wrong_sum = dict(valid, roleObservedAgents=2)
+    with pytest.raises(ValueError, match="role census counts are inconsistent"):
+        mod.validate_metrics_history([wrong_sum])
+
+
 def _previous_role_record(data, current, roles):
     return {
         "tick": current["tick"] - 1,
