@@ -36,6 +36,8 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
+    OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
+    OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS,
     OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
@@ -466,6 +468,22 @@ def _structure_metrics_text(structures, history=()) -> str | None:
                 f" / 推移(最大{maximum}): "
                 f"計{_count_sparkline(totals, maximum)} "
                 f"建設{_count_sparkline(building_series, maximum)}"
+            )
+    construction_series = []
+    for key, label in (
+        ("constructionStartedEvents", "開始"),
+        ("constructionProgressEvents", "進行"),
+        ("constructionCompletedEvents", "完成"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            construction_series.append((label, values))
+    if len(construction_series) == 3:
+        construction_max = max(value for _, values in construction_series for value in values)
+        if construction_max > 0:
+            text += (
+                f" / 建設イベント(最大{construction_max}): "
+                + " ".join(f"{label}{_count_sparkline(values, construction_max)}" for label, values in construction_series)
             )
     return text
 
@@ -1094,6 +1112,55 @@ def _activity_current_text(activity) -> str | None:
         volume_parts.append(f"量不明{unclassified_trade}")
     if volume_parts:
         text += f" / 交易資源: {'・'.join(volume_parts)}"
+    if "constructionStartedEvents" not in activity:
+        return text
+    construction_counts = []
+    for key in ("constructionStartedEvents", "constructionProgressEvents", "constructionCompletedEvents"):
+        count = activity.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        construction_counts.append(count)
+    started, progress, completed_construction = construction_counts
+    construction_parts = [f"開始{started}", f"進行{progress}", f"完成{completed_construction}"]
+
+    def type_parts(type_keys, classified_key, total):
+        classified = activity.get(classified_key)
+        if type(classified) is not int or isinstance(classified, bool) or not 0 <= classified <= total:
+            return None
+        values = []
+        for key in type_keys:
+            count = activity.get(key)
+            if type(count) is not int or isinstance(count, bool) or count < 0:
+                return None
+            values.append(count)
+        if sum(values) != classified:
+            return None
+        parts = [
+            f"{label}{count}"
+            for count, label in zip(values, OBSERVER_STRUCTURE_TYPES)
+            if count
+        ]
+        unclassified = total - classified
+        if unclassified:
+            parts.append(f"種不明{unclassified}")
+        return parts
+
+    started_types = type_parts(
+        OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS,
+        "constructionStartedClassifiedEvents", started,
+    )
+    completed_types = type_parts(
+        OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
+        "constructionCompletedClassifiedEvents", completed_construction,
+    )
+    if started_types is None or completed_types is None:
+        return None
+    if started_types:
+        construction_parts[0] += "(" + "・".join(started_types) + ")"
+    if completed_types:
+        construction_parts[2] += "(" + "・".join(completed_types) + ")"
+    if started or progress or completed_construction:
+        text += f" / 建設: {'・'.join(construction_parts)}"
     return text
 
 

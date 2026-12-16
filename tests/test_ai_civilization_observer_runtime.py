@@ -763,6 +763,74 @@ def test_runtime_resource_flow_activity_sums_fixed_kinds_without_positions_or_ac
         mod.diff_observation(zero_deposit, zero_deposit["previous"])
 
 
+def test_runtime_construction_activity_counts_fixed_types_without_ids_or_positions():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {
+            "id": "evt-before", "tick": 30, "kind": "construction_started", "message": "before",
+            "data": {"structureType": "camp"},
+        },
+        {
+            "id": "evt-start", "tick": 31, "kind": "construction_started", "message": "raw actor text",
+            "agentId": "agent-secret", "position": {"x": 9, "y": 9},
+            "data": {"structureId": "structure-secret", "structureType": "camp"},
+        },
+        {
+            "id": "evt-progress", "tick": 32, "kind": "construction_progress", "message": "progress",
+            "agentId": "agent-secret", "position": {"x": 8, "y": 8},
+            "data": {"structureId": "structure-secret", "progress": 4},
+        },
+        {
+            "id": "evt-complete", "tick": 33, "kind": "construction_completed", "message": "completed",
+            "agentId": "agent-secret", "position": {"x": 7, "y": 7},
+            "data": {"structureId": "structure-secret", "structureType": "market"},
+        },
+        {"id": "evt-legacy", "tick": 34, "kind": "construction_started", "message": "legacy"},
+    ]
+
+    activity = mod.diff_observation(data, data["previous"])["eventActivity"]
+    assert activity["constructionStartedEvents"] == 2
+    assert activity["constructionStartedClassifiedEvents"] == 1
+    assert activity["constructionStartedCampEvents"] == 1
+    assert activity["constructionStartedMarketEvents"] == 0
+    assert activity["constructionProgressEvents"] == 1
+    assert activity["constructionCompletedEvents"] == 1
+    assert activity["constructionCompletedClassifiedEvents"] == 1
+    assert activity["constructionCompletedMarketEvents"] == 1
+    assert activity["constructionCompletedCampEvents"] == 0
+    assert "agent-secret" not in json.dumps(activity)
+    assert "structure-secret" not in json.dumps(activity)
+    assert "position" not in activity
+
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert latest["constructionStartedCampEvents"] == 1
+    assert latest["constructionProgressEvents"] == 1
+    assert latest["constructionCompletedMarketEvents"] == 1
+
+    unknown_type = copy.deepcopy(data)
+    unknown_type["events"][1]["data"]["structureType"] = "castle"
+    with pytest.raises(ValueError, match="construction event constructionStartedEvents structure type is invalid"):
+        mod.diff_observation(unknown_type, unknown_type["previous"])
+
+    malformed_progress = copy.deepcopy(data)
+    malformed_progress["events"][2]["data"]["progress"] = "4"
+    with pytest.raises(ValueError, match="construction event progress is invalid"):
+        mod.diff_observation(malformed_progress, malformed_progress["previous"])
+
+    malformed_data = copy.deepcopy(data)
+    malformed_data["events"][1]["data"] = []
+    with pytest.raises(ValueError, match="construction event data is invalid"):
+        mod.diff_observation(malformed_data, malformed_data["previous"])
+
+
 def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     mod = runtime()
     data = mod.load_observation(FIXTURE)
@@ -908,6 +976,34 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     inconsistent_depletion["resourceDepletedStone"] = 0
     with pytest.raises(ValueError, match="resource depletion counts are inconsistent"):
         mod.validate_metrics_history([inconsistent_depletion])
+
+    construction_values = dict.fromkeys(mod.OBSERVER_CONSTRUCTION_HISTORY_KEYS, 0)
+    construction_values.update({
+        "constructionStartedEvents": 2,
+        "constructionStartedClassifiedEvents": 1,
+        "constructionStartedCampEvents": 1,
+        "constructionProgressEvents": 3,
+        "constructionCompletedEvents": 1,
+        "constructionCompletedClassifiedEvents": 1,
+        "constructionCompletedMarketEvents": 1,
+    })
+    valid_construction = dict(valid, **construction_values)
+    assert mod.validate_metrics_history([valid_construction])[0]["constructionStartedCampEvents"] == 1
+
+    partial_construction = copy.deepcopy(valid_construction)
+    del partial_construction["constructionCompletedMarketEvents"]
+    with pytest.raises(ValueError, match="construction activity is incomplete"):
+        mod.validate_metrics_history([partial_construction])
+
+    excessive_construction = copy.deepcopy(valid_construction)
+    excessive_construction["constructionStartedClassifiedEvents"] = 3
+    with pytest.raises(ValueError, match="construction counts exceed their events"):
+        mod.validate_metrics_history([excessive_construction])
+
+    inconsistent_construction = copy.deepcopy(valid_construction)
+    inconsistent_construction["constructionStartedCampEvents"] = 0
+    with pytest.raises(ValueError, match="construction type counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent_construction])
 
 
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():

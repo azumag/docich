@@ -544,6 +544,19 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "resourcesDepositedWood": 2,
             "resourcesDepositedStone": 0,
             "resourcesDepositedFood": 0,
+            "constructionStartedEvents": 0,
+            "constructionStartedClassifiedEvents": 0,
+            "constructionStartedCampEvents": 0,
+            "constructionStartedStorehouseEvents": 0,
+            "constructionStartedMarketEvents": 0,
+            "constructionStartedWorkshopEvents": 0,
+            "constructionProgressEvents": 0,
+            "constructionCompletedEvents": 0,
+            "constructionCompletedClassifiedEvents": 0,
+            "constructionCompletedCampEvents": 0,
+            "constructionCompletedStorehouseEvents": 0,
+            "constructionCompletedMarketEvents": 0,
+            "constructionCompletedWorkshopEvents": 0,
             "socialObservedAgents": 8,
             "socialAgentsWithMemory": 4,
             "socialMemoryEntries": 6,
@@ -632,6 +645,19 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "resourcesDepositedWood": 4,
             "resourcesDepositedStone": 0,
             "resourcesDepositedFood": 0,
+            "constructionStartedEvents": 2,
+            "constructionStartedClassifiedEvents": 1,
+            "constructionStartedCampEvents": 1,
+            "constructionStartedStorehouseEvents": 0,
+            "constructionStartedMarketEvents": 0,
+            "constructionStartedWorkshopEvents": 0,
+            "constructionProgressEvents": 3,
+            "constructionCompletedEvents": 1,
+            "constructionCompletedClassifiedEvents": 1,
+            "constructionCompletedCampEvents": 0,
+            "constructionCompletedStorehouseEvents": 0,
+            "constructionCompletedMarketEvents": 1,
+            "constructionCompletedWorkshopEvents": 0,
             "socialObservedAgents": 9,
             "socialAgentsWithMemory": 5,
             "socialMemoryEntries": 8,
@@ -694,6 +720,19 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "resourcesDepositedWood": 4,
             "resourcesDepositedStone": 0,
             "resourcesDepositedFood": 0,
+            "constructionStartedEvents": 2,
+            "constructionStartedClassifiedEvents": 1,
+            "constructionStartedCampEvents": 1,
+            "constructionStartedStorehouseEvents": 0,
+            "constructionStartedMarketEvents": 0,
+            "constructionStartedWorkshopEvents": 0,
+            "constructionProgressEvents": 3,
+            "constructionCompletedEvents": 1,
+            "constructionCompletedClassifiedEvents": 1,
+            "constructionCompletedCampEvents": 0,
+            "constructionCompletedStorehouseEvents": 0,
+            "constructionCompletedMarketEvents": 1,
+            "constructionCompletedWorkshopEvents": 0,
         },
         "metrics": {
             "populationLiving": 11,
@@ -878,7 +917,7 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "携行構成: 空1・食のみ6・資材のみ2・混在2",
         "構造物保管: 食30・木180・石80 / 290/740・満杯1/3・食あり2",
         "構造物保管推移: 利用率28%→39%・食▅█（15→30）",
-        "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
+        "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃ / 建設イベント(最大3): 開始▁▆ 進行▁█ 完成▁▃",
         "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅ / 資材推移(最大30): 携帯▂▃ 備蓄▇█ 地表▄▄ / 交易量▁█（0→3） / 枯渇タイル▅█（1→2） / 採取量▁█（1→4） / 保管量▁█（2→4） / 枯渇発生▁█（0→1）",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅ / エネ総量▁█（420→440）",
     ]
@@ -1891,3 +1930,80 @@ def test_activity_current_text_marks_unclassified_conversations_without_data():
     )
     broken_trade = dict(activity, tradeResourceClassifiedEvents=3)
     assert _activity_current_text(broken_trade) is None
+
+
+def test_activity_current_text_and_trend_render_fixed_construction_aggregates_only():
+    from docich.adapters.ai_civ_observer_program import _activity_current_text, _activity_trend_text
+
+    activity = {
+        "classificationPresent": True,
+        "agentConversationEvents": 0,
+        "tradeCompletedEvents": 0,
+        "tradeFailedEvents": 0,
+        "conversationTopicClassifiedEvents": 0,
+        "conversationWarningEvents": 0,
+        "conversationResourceReportEvents": 0,
+        "conversationConstructionEvents": 0,
+        "conversationLogisticsEvents": 0,
+        "conversationTradeEvents": 0,
+        "conversationSupplyShortageEvents": 0,
+        "conversationGoalEvents": 0,
+        "tradeResourceClassifiedEvents": 0,
+        "tradeOfferWood": 0,
+        "tradeOfferStone": 0,
+        "tradeOfferFood": 0,
+        "tradeRequestWood": 0,
+        "tradeRequestStone": 0,
+        "tradeRequestFood": 0,
+        "constructionStartedEvents": 2,
+        "constructionStartedClassifiedEvents": 1,
+        "constructionStartedCampEvents": 1,
+        "constructionStartedStorehouseEvents": 0,
+        "constructionStartedMarketEvents": 0,
+        "constructionStartedWorkshopEvents": 0,
+        "constructionProgressEvents": 3,
+        "constructionCompletedEvents": 1,
+        "constructionCompletedClassifiedEvents": 1,
+        "constructionCompletedCampEvents": 0,
+        "constructionCompletedStorehouseEvents": 0,
+        "constructionCompletedMarketEvents": 1,
+        "constructionCompletedWorkshopEvents": 0,
+    }
+    assert _activity_current_text(activity) == (
+        "交流・交易: 会話0・交易成立0・失敗0（公開イベント窓） / "
+        "建設: 開始2(camp1・種不明1)・進行3・完成1(market1)"
+    )
+    assert "structure-secret" not in _activity_current_text(activity)
+
+    broken = dict(activity, constructionStartedCampEvents=0)
+    assert _activity_current_text(broken) is None
+
+    history = [
+        {
+            "agentConversationEvents": 0,
+            "tradeCompletedEvents": 0,
+            "tradeFailedEvents": 0,
+            "constructionStartedEvents": 0,
+            "constructionProgressEvents": 0,
+            "constructionCompletedEvents": 0,
+        },
+        {
+            "agentConversationEvents": 0,
+            "tradeCompletedEvents": 0,
+            "tradeFailedEvents": 0,
+            "constructionStartedEvents": 2,
+            "constructionProgressEvents": 3,
+            "constructionCompletedEvents": 1,
+        },
+    ]
+    assert _activity_trend_text(history) is not None
+
+    from docich.adapters.ai_civ_observer_program import _structure_metrics_text
+    structures = {
+        "observedStructures": 1,
+        "active": 1,
+        "building": 0,
+        "counts": {"camp": {"active": 1, "building": 0}},
+    }
+    structure_text = _structure_metrics_text(structures, history)
+    assert "建設イベント(最大3): 開始▁▆ 進行▁█ 完成▁▃" in structure_text
