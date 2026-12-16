@@ -1,5 +1,5 @@
 [Unit]
-Description=Bounded T3/Devin agent log and scratch retention independent of game progress
+Description=Bounded T3/Devin agent and /tmp artifact retention independent of game progress
 
 [Service]
 Type=oneshot

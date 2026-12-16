@@ -1,5 +1,5 @@
 [Unit]
-Description=Hourly T3/Devin agent state retention
+Description=Hourly T3/Devin agent and /tmp artifact retention
 
 [Timer]
 OnActiveSec=1h
