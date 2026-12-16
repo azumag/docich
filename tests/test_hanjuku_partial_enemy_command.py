@@ -33,7 +33,9 @@ def test_original_partial_menu_withholds_a_without_inventing_ally_panel():
     assert len(s.egg_rows) == 1 and s.egg_rows[0].name == 'クランベリー'
     assert [r.known for r in s.menu_rows] == ['もうこうげき']
     assert egg_battle_step(s, m) == []
-    assert m['battle'] == before
+    for key, value in before.items():
+        assert m['battle'][key] == value
+    assert m['battle']['summon_active'] is False
     record = m['_records'][-1]
     assert record['decision'] == 'enemy_general_menu_pending'
     assert record['observed_metric']['ally_panel_unread'] is True
@@ -128,7 +130,11 @@ def test_original_sliding_complete_panels_wait_then_settle_without_own_input():
     s = parse(frame(6027)); m = memory(); before = deepcopy(m['battle'])
     assert [r.name for r in s.egg_rows] == ['はんぎょじん', 'ロックフォール']
     assert egg_battle_step(s, m) == []
-    assert m['battle'] == before
+    for key, value in before.items():
+        assert m['battle'][key] == value
+    assert m['battle']['summon_active'] is True
+    assert m['battle']['ally_monster'] == 'はんぎょじん'
+    assert m['battle']['ally_monster_hp'] == 300
     assert m['_records'][-1]['observed_metric']['ally_panel_unread'] is False
     # 6044 is an original wait with no input receipts, not an exact input sample.
     settled = parse(read_png(ROOT / 'g749-enemy-command-6044.png'))
