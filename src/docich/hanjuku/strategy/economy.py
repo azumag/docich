@@ -525,7 +525,10 @@ def _spare_recruit_cash(mem, shop, gold):
 
     The chapter standard (not _soldier_target's ~100) is kept: that wider
     target shrinks as the recruit reserve grows, so it cannot size the fee
-    that shrinks it.
+    that shrinks it. Only this month's measured army counts: an unmeasured
+    army may be a low one, which takes the month's cash before any recruit
+    (owner 2026-10-17), and its refill target must not be shrunk by a batch
+    reserve planned before the count arrived.
     """
     cards = [] if shop.get('merchant_done') else shop.get('items') or []
     held = _month_held_reserve(shop)
@@ -540,12 +543,13 @@ def _spare_recruit_cash(mem, shop, gold):
     parts = key.split('-') if isinstance(key, str) else []
     header = ({'year': int(parts[0]), 'month': int(parts[1]), 'gold': gold}
               if len(parts) == 2 and all(part.isdigit() for part in parts) else None)
-    current = header is not None and _soldier_count_current(mem, header)
-    keep = (max(0, soldier_enough(mem) - mem['soldiers_seen']) if current
-            else soldier_enough(mem))
+    if (header is None or not _soldier_count_current(mem, header)
+            or mem['soldiers_seen'] <= low_army_threshold(mem)):
+        return None, {}
+    keep = max(0, soldier_enough(mem) - mem['soldiers_seen'])
     spare = gold - held - card_cost - keep
     return spare, {'held': held, 'card_cost': card_cost, 'soldier_keep': keep,
-                   'soldiers_measured': current, 'spare': spare}
+                   'soldiers': mem['soldiers_seen'], 'spare': spare}
 
 
 # 月イチイベント「ゴニンジャー」(gcgx event.html: 50Gで敵将軍の暗殺を依頼できる。
@@ -1397,8 +1401,8 @@ def _prioritise_recruit(mem, shop, gold):
             and gold < RECRUIT_BATCH_GOLD
             and shop.get('recruit') not in ('opened', 'done', 'unverified')):
         # Owner 2026-12-16: below 1000G, hire as many as the spare cash and
-        # the measured wage headroom carry. Unmeasured income/wages keep the
-        # single priority hire; so does spare cash for only one.
+        # the measured wage headroom carry. Unmeasured income/wages/army, a
+        # low army and spare cash for only one keep the single priority hire.
         spare, evidence = _spare_recruit_cash(mem, shop, gold)
         hires = _recruit_wage_hires(mem)
         size = (min(need, hires, spare // RECRUIT_HIRE_CASH)
