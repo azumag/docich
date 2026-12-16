@@ -1,4 +1,5 @@
 import base64
+import json
 import shutil
 import subprocess
 import sys
@@ -53,8 +54,11 @@ class ReportScriptRuntimeTests(unittest.TestCase):
         self.worker = subprocess.Popen(["bash", str(self.soren / "workers/audio_worker.sh")])
         (self.soren / "tmp/state/audio_worker.pid").write_text(f"{self.worker.pid}\n")
 
-    def run_script(self, b64, timeout=20):
-        payload = f"TEXT_B64={b64}\n" + self.script.read_text()
+    def run_script(self, b64, timeout=20, meta_b64=None):
+        assignments = f"TEXT_B64={b64}\n"
+        if meta_b64 is not None:
+            assignments += f"PR_META_B64={meta_b64}\n"
+        payload = assignments + self.script.read_text()
         return subprocess.run(
             ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-s"],
             input=payload,
@@ -108,12 +112,92 @@ class ReportScriptRuntimeTests(unittest.TestCase):
             with self.subTest(bad=bad[:20]):
                 self.assertEqual(self.run_script(bad).returncode, 64)
 
+    @staticmethod
+    def meta_b64(number=123, audio="プルリクエスト123で、表示を直しました。"):
+        meta = {
+            "repo": "azumag/docich",
+            "number": number,
+            "title": f"fix: 表示{number}",
+            "merged_at": "2026-12-16T20:00:00Z",
+            "audio_text": audio,
+        }
+        return base64.b64encode(json.dumps(meta, ensure_ascii=False).encode()).decode()
+
+    def recent_file(self):
+        return self.soren / "tmp/state/recent_merged_prs.jsonl"
+
+    def recent_rows(self):
+        path = self.recent_file()
+        if not path.exists():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def test_valid_pr_meta_is_recorded_without_blocking_audio_queue(self):
+        self.start_worker()
+        result = self.run_script(self.b64("読み上げ文"), meta_b64=self.meta_b64())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.queue_files()), 1)
+        rows = self.recent_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["repo"], "azumag/docich")
+        self.assertEqual(rows[0]["number"], 123)
+        self.assertEqual(rows[0]["audio_text"], "プルリクエスト123で、表示を直しました。")
+
+    def test_pr_meta_deduplicates_and_rotates_to_fifty_rows(self):
+        self.start_worker()
+        rows = []
+        for number in range(1, 56):
+            rows.append({
+                "repo": "azumag/docich",
+                "number": number,
+                "title": f"old {number}",
+                "merged_at": "2026-12-16T19:00:00Z",
+                "audio_text": f"old audio {number}",
+            })
+        self.recent_file().write_text(
+            "".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+            encoding="utf-8",
+        )
+        result = self.run_script(self.b64("新しい文"), meta_b64=self.meta_b64(number=55, audio="new audio"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = self.recent_rows()
+        self.assertEqual(len(rows), 50)
+        self.assertNotIn(1, [row["number"] for row in rows])
+        self.assertEqual(rows[-1]["number"], 55)
+        self.assertEqual(rows[-1]["audio_text"], "new audio")
+        self.assertEqual([row["number"] for row in rows].count(55), 1)
+
+    def test_invalid_pr_meta_is_ignored_but_audio_still_queues(self):
+        self.start_worker()
+        bad = base64.b64encode(json.dumps({
+            "repo": "azumag/docich",
+            "number": 123,
+            "title": "bad\x07title",
+            "merged_at": "2026-12-16T20:00:00Z",
+            "audio_text": "audio",
+        }).encode()).decode()
+        result = self.run_script(self.b64("読み上げ文"), meta_b64=bad)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.queue_files()), 1)
+        self.assertFalse(self.recent_file().exists())
+        self.assertIn("pr metadata was not recorded", result.stderr)
+
+    def test_missing_pr_meta_keeps_backward_compatible_audio_queue(self):
+        self.start_worker()
+        result = self.run_script(self.b64("従来の文"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(len(self.queue_files()), 1)
+        self.assertFalse(self.recent_file().exists())
+
 
 class ReportScriptPolicyTests(unittest.TestCase):
     def test_script_is_fixed_and_treats_text_as_data(self):
         text = SCRIPT.read_text(encoding="utf-8")
         for required in (
             "TEXT_B64",
+            "PR_META_B64",
+            "DOCICH_RECENT_MERGED_PRS_FILE",
+            "rows = rows[-50:]",
             "base64.b64decode(sys.stdin.read(), validate=True)",
             "audio_worker is not running",
             "COMMENT_AUDIO_DEDUP_TTL_SEC=0 enqueue_audio_text",

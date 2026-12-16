@@ -159,12 +159,14 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           TEXT_B64: ${{ steps.report.outputs.text_b64 }}
+          PR_META_B64: ${{ steps.report.outputs.pr_meta_b64 }}
         run: |
           set -euo pipefail
           [[ "$TEXT_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]
+          [[ "$PR_META_B64" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           # The sentence reaches the VM only as validated base64 on one
           # assignment line ahead of the reviewed script; exec output is
           # withheld by the gateway.
-          { printf 'TEXT_B64=%s\n' "$TEXT_B64"; cat control/ops/vm_actions/report_pr_merge_audio.sh; } |
+          { printf 'TEXT_B64=%s\n' "$TEXT_B64"; printf 'PR_META_B64=%s\n' "$PR_META_B64"; cat control/ops/vm_actions/report_pr_merge_audio.sh; } |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"

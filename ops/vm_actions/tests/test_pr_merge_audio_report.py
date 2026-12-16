@@ -77,7 +77,7 @@ def run_report(tmp, pulls=None, *, raw=None, merge_sha=MERGE_SHA):
         [sys.executable, str(REPORT), str(path), "--merge-sha", merge_sha],
         capture_output=True,
         text=True,
-        env={"GITHUB_OUTPUT": str(out)},
+        env={"GITHUB_OUTPUT": str(out), "GITHUB_REPOSITORY": "azumag/docich"},
     )
     return result, out.read_text()
 
@@ -283,6 +283,22 @@ class ReportTests(unittest.TestCase):
         self.assertEqual(text, text.strip())
         self.assertTrue(0 < len(text) <= 240)
 
+    def test_pr_meta_output_is_minimal_base64_json(self):
+        result, output = run_report(self.tmp, [pr(title="**fix** https://example.com 召喚overlay")])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        meta_b64 = outputs(output)["pr_meta_b64"]
+        self.assertRegex(meta_b64, r"^[A-Za-z0-9+/]+={0,2}$")
+        meta = json.loads(base64.b64decode(meta_b64).decode("utf-8"))
+        self.assertEqual(set(meta), {"repo", "number", "title", "merged_at", "audio_text"})
+        self.assertEqual(meta["repo"], "azumag/docich")
+        self.assertEqual(meta["number"], 4686)
+        self.assertEqual(meta["merged_at"], "2026-11-19T07:00:00Z")
+        self.assertEqual(meta["audio_text"], decoded(output))
+        self.assertLessEqual(len(meta["title"]), 160)
+        self.assertLessEqual(len(meta["audio_text"]), 240)
+        self.assertNotIn("https://", meta["title"])
+        self.assertNotIn(meta["title"], result.stdout + result.stderr)
+
 
 class WorkflowPolicyTests(unittest.TestCase):
     def test_workflow_is_owner_only_protected_main_and_uses_reviewed_helpers(self):
@@ -308,6 +324,8 @@ class WorkflowPolicyTests(unittest.TestCase):
             "GH_TOKEN: ${{ github.token }}",
             "MERGE_SHA: ${{ github.sha }}",
             "TEXT_B64: ${{ steps.report.outputs.text_b64 }}",
+            "PR_META_B64: ${{ steps.report.outputs.pr_meta_b64 }}",
+            "printf 'PR_META_B64=%s\\n' \"$PR_META_B64\"",
             "exec docich production $SHA",
             "persist-credentials: false",
             "timeout-minutes: 8",

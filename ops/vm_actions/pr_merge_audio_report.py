@@ -450,6 +450,22 @@ def encode_for_vm(text: str) -> str:
     return base64.b64encode(text.encode("utf-8")).decode("ascii")
 
 
+def encode_pr_meta_for_vm(pr: dict, audio_text: str) -> str:
+    """Encode the minimum merge metadata the VM keeps for comment context."""
+    title = normalize_title(str(pr.get("title") or ""))[:160]
+    merged_at = str(pr.get("merged_at") or "")
+    merged_at = "".join(ch for ch in merged_at if unicodedata.category(ch)[0] != "C")[:64]
+    meta = {
+        "repo": os.environ.get("GITHUB_REPOSITORY", ""),
+        "number": int(pr["number"]),
+        "title": title,
+        "merged_at": merged_at,
+        "audio_text": audio_text[:MAX_CHARS],
+    }
+    raw = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(raw).decode("ascii")
+
+
 def _write_output(path: str, values: dict[str, str]) -> None:
     if not path:
         return
@@ -557,6 +573,7 @@ def main(argv: list[str] | None = None) -> int:
         {
             "found": "true",
             "text_b64": encode_for_vm(text),
+            "pr_meta_b64": encode_pr_meta_for_vm(pr, text),
             "source": source,
             "reason": reason,
         },

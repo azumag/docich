@@ -69,7 +69,7 @@ PR本文に次のセクションを置くと、その内容を最優先で使い
 
 ## 出力と失敗時の扱い
 
-- workflow の出力は `found`、`text_b64`、`source`（`override` / `ai` / `body` /
+- workflow の出力は `found`、`text_b64`、`pr_meta_b64`、`source`（`override` / `ai` / `body` /
   `title`）、`reason`（固定 enum）、`chars` だけです。本文・プロンプト・AI応答は
   Actions log / stdout / stderr に出しません。
 - AI の 401/403/404/429、timeout、空応答、不正JSON、日本語なしは
@@ -79,6 +79,26 @@ PR本文に次のセクションを置くと、その内容を最優先で使い
 - audio_worker 不在・enqueue 失敗は現行どおり workflow 失敗です（AI とは独立）。
 - 再実行すると AI を再呼び出しします（`temperature: 0` でも文面が変わり得ます）。
   enqueue 成功後の再実行は二重に読まれ得ます（重複抑制TTLは0）。
+
+## 直近PR履歴とコメント応答連携
+
+マージ報告1件ごとに、workflow は読み上げ文とは別に最小メタデータ
+`pr_meta_b64`（`repo`・`number`・正規化タイトル・`merged_at`・最終読み上げ文）を作ります。
+VM側の `ops/vm_actions/report_pr_merge_audio.sh` は base64・サイズ・UTF-8・JSON schema・
+制御文字を再検証し、`${DOCICH_RECENT_MERGED_PRS_FILE:-/home/ubuntu/soren/tmp/state/recent_merged_prs.jsonl}`
+へ atomic write で追記します。同一 `repo`+`number` は最新へ置き換え、直近50件だけを保持します。
+履歴保存は best-effort で、保存失敗や `PR_META_B64` 欠如でも音声 queue 投入は従来どおり動きます。
+
+コメント応答では `bin/docich-comment-pr-context`（`src/docich/comment/pr_context.py`）が
+直近24時間（`DOCICH_RECENT_PR_WINDOW_HOURS`）・最大8件の軽量一覧をプロンプト用テキストとして
+出力します。コメントがPR番号、直近マージ一般、またはタイトル/音声報告の固有語に触れた場合だけ
+最大2件のPR詳細を GitHub API から取得します。キャッシュは
+`${DOCICH_PR_DETAIL_CACHE_DIR:-/home/ubuntu/soren/tmp/state/pr_detail_cache}/{number}.json` に
+6時間保持します。PR本文はコードブロック・HTMLコメント・URL・トークン様文字列・制御文字を除去し、
+`音声サマリー` / `概要` / `目的` / `変更内容` を優先して700字以内、変更ファイル名は8件までに丸めます。
+詳細には外部引用データである境界文を付け、通信失敗・タイムアウト・レート制限では例外にせず
+軽量一覧だけへ fail-open します。`src/docich/comment/pipeline.py` は履歴ファイルがある環境で
+同じコンテキストをプロンプト末尾へ追加します。
 
 ## VM 前提と失敗時の扱い
 
@@ -109,7 +129,7 @@ PR本文に次のセクションを置くと、その内容を最優先で使い
 
 ## 検証
 
-- `python3 -m pytest -q ops/vm_actions/tests/test_pr_merge_audio_report.py ops/vm_actions/tests/test_pr_merge_audio_report_script.py ops/vm_actions/tests/test_pr_merge_audio_summary.py`
+- `python3 -m pytest -q ops/vm_actions/tests/test_pr_merge_audio_report.py ops/vm_actions/tests/test_pr_merge_audio_report_script.py ops/vm_actions/tests/test_pr_merge_audio_summary.py tests/test_comment_pr_context.py`
 - `python3 -m unittest ops.vm_actions.tests.test_pr_merge_audio_report ops.vm_actions.tests.test_pr_merge_audio_report_script ops.vm_actions.tests.test_pr_merge_audio_summary -v`
 - workflow の policy は `test_pr_merge_audio_report.py` の `WorkflowPolicyTests` が検証します。
 - AI の成功/429/timeout/不正応答/英語のみ/redaction は
