@@ -29,6 +29,15 @@ JSONLで保存し、必要なときに `gh` で修正用 issue を発行する�
 - `skipped`: ラン開始後の最初の月、章替わり、月の逆行、短すぎる月など。
 - `ok`: 出撃あり。記録しない。
 
+### 出撃元なしが確定している月は起票しない（v2040・docich#7107/#7116）
+
+通常月の `zero_sortie` でも、国ステータスの将軍総数と配置済み将軍数が一致し、
+確認済みの各城が1名以下しかいない場合は、名簿キャッシュ漏れや出撃ディスパッチ不良ではなく
+「守備を残せる出撃元が実際に無い」 resource constraint である。この月は
+`garrison_confirmed_singletons` を理由に confidence `medium` の `zero_unverified` へ格下げし、
+自動起票しない。総数不一致・未観測の月は従来どおり `zero_sortie` high のまま残し、
+`garrison_stale_possible` 側を調査する。
+
 ## 完全観測の条件
 
 - 監査状態が前月から継続している（ラン開始後の最初の月は partial）。

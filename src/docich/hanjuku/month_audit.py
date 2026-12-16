@@ -5100,6 +5100,25 @@ def _no_measured_sortie_source(context):
     return True
 
 
+def _confirmed_singleton_garrison(context):
+    """Every general is accounted for and no measured castle has a spare.
+
+    The country status count is the independent total.  When it matches the
+    located count, equality rules out an unread cache hiding additional
+    generals; singleton rosters are then a resource constraint the bot cannot
+    sortie out of while keeping defenders, not a stalled dispatch.  Missing
+    or mismatching totals keep the ordinary high-confidence zero audit.
+    """
+    world = (context or {}).get('world') or {}
+    garrison = world.get('garrison') if isinstance(world.get('garrison'), dict) else {}
+    staffed = [len(names) for names in garrison.values() if isinstance(names, (list, tuple))]
+    country_count = _bounded_int(world.get('country_general_count'), 0, 10 ** 6)
+    located_count = _bounded_int(world.get('located_general_count'), 0, 10 ** 6)
+    return (bool(staffed) and max(staffed) <= 1
+            and type(country_count) is int and type(located_count) is int
+            and country_count == located_count)
+
+
 def _signals(context, counts, confirmed, departures, battle_count):
     out = []
     flow = (context or {}).get('flow') or {}
@@ -6808,6 +6827,11 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         confidence = 'medium'
         if 'departure_input_unconfirmed' not in reasons:
             reasons.append('departure_input_unconfirmed')
+    if (boss_month is None and departures == 0 and confirmed == 0
+            and confidence == 'high' and _confirmed_singleton_garrison(context)):
+        confidence = 'medium'
+        if 'garrison_confirmed_singletons' not in reasons:
+            reasons.append('garrison_confirmed_singletons')
     if (departures == 0 and confirmed == 0 and confidence == 'high'
             and _live_march_wave(context)):
         # A wave launched in earlier months can still be marching when the

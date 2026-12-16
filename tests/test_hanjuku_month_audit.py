@@ -130,6 +130,41 @@ def test_a_live_preexisting_march_wave_is_not_high_confidence_zero(runtime_dir):
     assert record['auto_file'] is False
 
 
+def test_confirmed_singleton_garrison_zero_month_is_not_auto_filed(runtime_dir):
+    # docich#7116: with the country status count equal to the located count,
+    # singleton rosters are complete evidence of a resource constraint rather
+    # than a roster-cache or dispatch failure the bot could have acted on.
+    world = {'garrison': {'S': ['G'], 'T': ['H']}, 'sorties': {},
+             'launched_orders': {}, 'gold': 33,
+             'country_general_count': {'count': 2}}
+    old = run_month(runtime_dir, 1, '1-1', 1000, 100, world=world)
+    boundary(runtime_dir, old, state(1, '1-2', 200, launches=0, world=world), 1200)
+    old = run_month(runtime_dir, 1, '1-2', 1200, 100, launches=0, world=world)
+    boundary(runtime_dir, old, state(1, '1-3', 400, launches=0, world=world), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'zero_unverified'
+    assert record['confidence'] == 'medium'
+    assert 'garrison_confirmed_singletons' in record['confidence_reasons']
+    assert 'no_source' in record['signals']
+    assert 'garrison_confirmed_singletons' in record['signals']
+    assert record['auto_file'] is False
+
+
+def test_mismatching_general_count_keeps_singleton_zero_month_actionable(runtime_dir):
+    world = {'garrison': {'S': ['G'], 'T': ['H']}, 'sorties': {},
+             'launched_orders': {}, 'gold': 33,
+             'country_general_count': {'count': 3}}
+    old = run_month(runtime_dir, 1, '1-1', 1000, 100, world=world)
+    boundary(runtime_dir, old, state(1, '1-2', 200, launches=0, world=world), 1200)
+    old = run_month(runtime_dir, 1, '1-2', 1200, 100, launches=0, world=world)
+    boundary(runtime_dir, old, state(1, '1-3', 400, launches=0, world=world), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'zero_sortie'
+    assert record['confidence'] == 'high'
+    assert 'garrison_stale_possible' in record['signals']
+    assert record['auto_file'] is True
+
+
 def test_move_only_month_is_still_zero(runtime_dir):
     old = run_month(runtime_dir, 1, '1-1', 1000, 100)
     boundary(runtime_dir, old, state(1, '1-2', 200), 1200)
