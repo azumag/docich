@@ -23,10 +23,10 @@ const state = {
   knownEnemies: [],
 };
 
-test("v30 uses king responses before a coverageless final move, but not before drops", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v31");
+test("uses king responses before a coverageless final move, but not before drops", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v32");
   const choice = chooseMove(state, { profile, seed: "fixture:42" });
-  assert.equal(choice.usi, "6a5b");
+  assert.equal(choice.usi, "6a7a");
   assert.equal(choice.features.kingMove, 1);
   const kingEscapes = ["6a5b", "6a5a", "6a6b", "6a7b", "6a7a"];
   const blocked = chooseMove(state, {
