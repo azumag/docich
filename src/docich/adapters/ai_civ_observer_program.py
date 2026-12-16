@@ -49,6 +49,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS,
     OBSERVER_LINEAGE_HISTORY_KEYS,
     OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS,
+    OBSERVER_MIGRATION_HISTORY_KEYS,
     OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
@@ -1555,6 +1556,52 @@ def _halo_population_history_text(history) -> str | None:
     return text
 
 
+def _migration_marker_trend_text(history) -> str | None:
+    """Changed migration-route-marker census trends; never renders region ids."""
+
+    if not isinstance(history, (list, tuple)):
+        return None
+    rows = []
+    for entry in history:
+        if not isinstance(entry, dict) or "migrationAgentsInvolved" not in entry:
+            continue
+        if set(OBSERVER_MIGRATION_HISTORY_KEYS) - set(entry):
+            return None
+        values = {}
+        for key in OBSERVER_MIGRATION_HISTORY_KEYS:
+            value = entry.get(key)
+            if type(value) is not int or isinstance(value, bool) or value < 0:
+                return None
+            values[key] = value
+        pioneer = values["migrationPioneerAgents"]
+        followers = values["migrationFamilyFollowerAgents"]
+        involved = values["migrationAgentsInvolved"]
+        if not max(pioneer, followers) <= involved <= pioneer + followers:
+            return None
+        rows.append(values)
+    if len(rows) < 2:
+        return None
+    rows = rows[-8:]
+    series = []
+    for key, label in (
+        ("migrationPioneerAgents", "開拓"),
+        ("migrationFamilyFollowerAgents", "家族"),
+        ("migrationAgentsInvolved", "対象"),
+    ):
+        values = [row[key] for row in rows]
+        if len(set(values)) > 1:
+            series.append((label, values))
+    if not series:
+        return None
+    maximum = max(value for _label, values in series for value in values)
+    if maximum == 0:
+        return None
+    return (
+        f"移住標識推移(最大{maximum}): "
+        + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in series)
+    )
+
+
 def _population_trend_text(history) -> str | None:
     """Render bounded stored population and demographic-flow text graphs."""
 
@@ -1581,6 +1628,9 @@ def _population_trend_text(history) -> str | None:
     flow_text = _flow_sparkline_text(history)
     if flow_text is not None:
         text += f" / {flow_text}"
+    migration_text = _migration_marker_trend_text(history)
+    if migration_text is not None:
+        text += f" / {migration_text}"
     mortality_text = _mortality_trend_text(history)
     if mortality_text is not None:
         text += f" / {mortality_text}"
