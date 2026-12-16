@@ -259,6 +259,27 @@ OBSERVER_AGENT_ACTIVITY_CATEGORIES = (
     "resource_shortage",
     "other",
 )
+OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY = {
+    "gathering": "agentActivityGatheringAgents",
+    "hauling": "agentActivityHaulingAgents",
+    "construction": "agentActivityConstructionAgents",
+    "trading": "agentActivityTradingAgents",
+    "moving": "agentActivityMovingAgents",
+    "recovery": "agentActivityRecoveryAgents",
+    "waiting": "agentActivityWaitingAgents",
+    "resource_shortage": "agentActivityResourceShortageAgents",
+    "other": "agentActivityOtherAgents",
+}
+OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS = tuple(
+    OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]
+    for category in OBSERVER_AGENT_ACTIVITY_CATEGORIES
+)
+OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS = (
+    "agentActivityObservedAgents",
+    "agentActivityAutonomyEnabledAgents",
+    "agentActivityAutonomyDisabledAgents",
+    *OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS,
+)
 OBSERVER_AGENT_STATUS_MAX_CHARS = 256
 OBSERVER_STRUCTURE_TYPES = ("camp", "storehouse", "market", "workshop")
 OBSERVER_CONSTRUCTION_EVENT_KINDS = {
@@ -528,6 +549,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
         | set(OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
+        | set(OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS)
     )
@@ -683,6 +705,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history energy census is invalid")
+            entry[key] = count
+    for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history agent activity census is invalid")
             entry[key] = count
     for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
         if key in value:
@@ -919,6 +947,20 @@ def _metrics_history_entry(value) -> dict:
                 raise ObserverRuntimeError("metrics history empty energy census is inconsistent")
         elif energy_total > observed_energy * OBSERVER_AGENT_ENERGY_MAX:
             raise ObserverRuntimeError("metrics history energy total is inconsistent")
+    agent_activity_present = [key in value for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS]
+    if any(agent_activity_present):
+        if not all(agent_activity_present):
+            raise ObserverRuntimeError("metrics history agent activity census is incomplete")
+        observed_activity = entry["agentActivityObservedAgents"]
+        autonomy_sum = (
+            entry["agentActivityAutonomyEnabledAgents"]
+            + entry["agentActivityAutonomyDisabledAgents"]
+        )
+        category_sum = sum(entry[key] for key in OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS)
+        if observed_activity > population:
+            raise ObserverRuntimeError("metrics history agent activity census exceeds its population")
+        if autonomy_sum != observed_activity or category_sum != observed_activity:
+            raise ObserverRuntimeError("metrics history agent activity census counts are inconsistent")
     social_present = [key in value for key in OBSERVER_SOCIAL_HISTORY_KEYS]
     if any(social_present):
         if not all(social_present):
@@ -1601,6 +1643,7 @@ def validate_previous(previous: dict, region_id: str) -> None:
         traits = validate_trait_metrics(metrics["traits"])
         if traits["observedAgents"] > len(ids):
             raise ObserverRuntimeError("previous heritable trait census exceeds its living id set")
+    activity = None
     if "agentActivity" in metrics:
         if metrics["agentActivity"] is None:
             raise ObserverRuntimeError("previous agent activity metrics must be a bounded object")
@@ -1817,6 +1860,25 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key, expected in energy_comparisons.items():
                     if latest[key] != expected:
                         raise ObserverRuntimeError("previous energy vitals history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if activity is None and any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous agent activity history requires census metrics")
+        if activity is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            activity_comparisons = {
+                "agentActivityObservedAgents": activity["observedAgents"],
+                "agentActivityAutonomyEnabledAgents": activity["autonomyEnabled"],
+                "agentActivityAutonomyDisabledAgents": activity["autonomyDisabled"],
+            }
+            for category, key in OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY.items():
+                activity_comparisons[key] = activity["counts"].get(category, 0)
+            if any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous agent activity history must end at its census")
+                for key, expected in activity_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous agent activity history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if structures is None and any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS):
@@ -6369,6 +6431,14 @@ def build_record(
             row = structures["counts"].get(structure_type, {"active": 0, "building": 0})
             current_point[f"{structure_type}ActiveStructures"] = row["active"]
             current_point[f"{structure_type}BuildingStructures"] = row["building"]
+    agent_activity = metrics.get("agentActivity")
+    if isinstance(agent_activity, dict):
+        agent_activity = validate_agent_activity_metrics(agent_activity)
+        current_point["agentActivityObservedAgents"] = agent_activity["observedAgents"]
+        current_point["agentActivityAutonomyEnabledAgents"] = agent_activity["autonomyEnabled"]
+        current_point["agentActivityAutonomyDisabledAgents"] = agent_activity["autonomyDisabled"]
+        for category, key in OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY.items():
+            current_point[key] = agent_activity["counts"].get(category, 0)
     structure_storage = metrics.get("structureStorage")
     if isinstance(structure_storage, dict):
         structure_storage = validate_structure_storage_metrics(structure_storage)
@@ -6556,6 +6626,21 @@ def build_record(
         for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick structure storage history changed inconsistently")
+        latest_activity_present = any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
+        current_activity_present = any(key in current_point for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
+        if not latest_activity_present and current_activity_present:
+            # Activity/autonomy categories are derived from the same already-
+            # validated snapshot.  Backfill this exact same-tick census once
+            # rather than inventing older points.
+            for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_activity_present = True
+        if latest_activity_present != current_activity_present:
+            raise ObserverRuntimeError("same-tick agent activity history presence changed inconsistently")
+        for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick agent activity history changed inconsistently")
         latest_social_present = any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         current_social_present = any(key in current_point for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         if latest_social_present != current_social_present:

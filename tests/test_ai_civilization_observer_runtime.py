@@ -4329,6 +4329,103 @@ def test_previous_agent_activity_census_is_bounded_to_living_ids():
         mod.validate_previous(previous, data["snapshot"]["regionId"])
 
 
+def _activity_ready_observation(data):
+    statuses = {
+        "agent-1": ("inventory full", True),
+        "agent-2": ("\x00 malformed but dead", "not-a-bool"),
+        "agent-3": ("gathering food", True),
+        "agent-4": ("waiting in crowd", False),
+    }
+    for agent in data["snapshot"]["agents"]:
+        status, autonomy = statuses[agent["id"]]
+        agent["status"] = status
+        agent["autonomy"] = autonomy
+    return data
+
+
+def _activity_history_values(**overrides):
+    values = {
+        "agentActivityObservedAgents": 3,
+        "agentActivityAutonomyEnabledAgents": 2,
+        "agentActivityAutonomyDisabledAgents": 1,
+        "agentActivityGatheringAgents": 1,
+        "agentActivityHaulingAgents": 1,
+        "agentActivityConstructionAgents": 0,
+        "agentActivityTradingAgents": 0,
+        "agentActivityMovingAgents": 0,
+        "agentActivityRecoveryAgents": 0,
+        "agentActivityWaitingAgents": 1,
+        "agentActivityResourceShortageAgents": 0,
+        "agentActivityOtherAgents": 0,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_agent_activity_history_is_stored_backfilled_once_and_drift_fails_closed():
+    mod = runtime()
+    data = _activity_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    expected = _activity_history_values()
+    assert {key: latest[key] for key in mod.OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS} == expected
+    assert "inventory full" not in json.dumps(latest, ensure_ascii=False)
+    assert "gathering food" not in json.dumps(latest, ensure_ascii=False)
+
+    legacy = copy.deepcopy(record)
+    for key in mod.OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick,
+    )
+    latest = rebuilt["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["agentActivityGatheringAgents"] = 2
+    drifted["metricsHistory"][-1]["agentActivityHaulingAgents"] = 0
+    with pytest.raises(ValueError, match="agent activity history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_agent_activity_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-16T00:00:00+09:00",
+        "populationLiving": 3,
+        **_activity_history_values(),
+    }
+    assert mod.validate_metrics_history([valid])[0]["agentActivityWaitingAgents"] == 1
+
+    incomplete = dict(valid)
+    del incomplete["agentActivityMovingAgents"]
+    with pytest.raises(ValueError, match="agent activity census is incomplete"):
+        mod.validate_metrics_history([incomplete])
+
+    wrong_denominator = dict(valid, agentActivityObservedAgents=4)
+    with pytest.raises(ValueError, match="agent activity census exceeds its population"):
+        mod.validate_metrics_history([wrong_denominator])
+
+    wrong_autonomy = dict(valid, agentActivityAutonomyEnabledAgents=1)
+    with pytest.raises(ValueError, match="agent activity census counts are inconsistent"):
+        mod.validate_metrics_history([wrong_autonomy])
+
+    wrong_categories = dict(valid, agentActivityGatheringAgents=0)
+    with pytest.raises(ValueError, match="agent activity census counts are inconsistent"):
+        mod.validate_metrics_history([wrong_categories])
+
+
 def test_structure_metrics_are_fixed_type_status_aggregate_counts():
     mod = runtime()
     data = copy.deepcopy(load_fixture())

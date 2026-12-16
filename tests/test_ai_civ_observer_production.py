@@ -1232,6 +1232,36 @@ def test_reproductive_metrics_suffix_renders_only_bounded_counts():
     assert _reproductive_metrics_suffix(invalid) == ""
 
 
+def test_agent_activity_trend_renders_only_changed_bounded_categories():
+    from docich.adapters.ai_civ_observer_program import _agent_activity_trend_text
+
+    base = {
+        "agentActivityObservedAgents": 3,
+        "agentActivityAutonomyEnabledAgents": 2,
+        "agentActivityAutonomyDisabledAgents": 1,
+        "agentActivityGatheringAgents": 1,
+        "agentActivityHaulingAgents": 1,
+        "agentActivityConstructionAgents": 0,
+        "agentActivityTradingAgents": 0,
+        "agentActivityMovingAgents": 0,
+        "agentActivityRecoveryAgents": 0,
+        "agentActivityWaitingAgents": 1,
+        "agentActivityResourceShortageAgents": 0,
+        "agentActivityOtherAgents": 0,
+    }
+    changed = dict(base, agentActivityGatheringAgents=0, agentActivityHaulingAgents=2)
+
+    assert _agent_activity_trend_text([base, changed]) == "行動推移(最大2) 採取▅▁(1→0) 搬送▅█(1→2)"
+    assert _agent_activity_trend_text([base, base]) is None
+
+    incomplete = [dict(base), dict(changed)]
+    del incomplete[-1]["agentActivityMovingAgents"]
+    assert _agent_activity_trend_text(incomplete) is None
+
+    inconsistent = [dict(base), dict(changed, agentActivityAutonomyEnabledAgents=1)]
+    assert _agent_activity_trend_text(inconsistent) is None
+
+
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
     import docich.adapters.ai_civ_observer_program as program
 
