@@ -561,6 +561,56 @@ def _inventory_capacity_text(metrics) -> str | None:
     )
 
 
+def _inventory_composition_text(metrics) -> str | None:
+    """Compact aggregate inventory-shape census; no per-agent inventory."""
+
+    if not isinstance(metrics, dict) or metrics.get("inventoryCompositionPresent") is not True:
+        return None
+    keys = ("observedAgents", "emptyAgents", "foodOnlyAgents", "materialOnlyAgents", "mixedAgents")
+    values = []
+    for key in keys:
+        value = _resource_amount(metrics.get(key))
+        if value is None:
+            return None
+        values.append(value)
+    observed, empty, food_only, material_only, mixed = values
+    if observed == 0 or sum((empty, food_only, material_only, mixed)) != observed:
+        return None
+    return f"携行構成: 空{empty}・食のみ{food_only}・資材のみ{material_only}・混在{mixed}"
+
+
+def _inventory_composition_trend_text(history) -> str | None:
+    """Compact trailing inventory-shape trend with fixed categories."""
+
+    rows = []
+    for entry in reversed(history if isinstance(history, (list, tuple)) else ()):
+        if not isinstance(entry, dict):
+            break
+        observed = _resource_amount(entry.get("inventoryCompositionObservedAgents"))
+        empty = _resource_amount(entry.get("inventoryEmptyAgents"))
+        food_only = _resource_amount(entry.get("inventoryFoodOnlyAgents"))
+        material_only = _resource_amount(entry.get("inventoryMaterialOnlyAgents"))
+        mixed = _resource_amount(entry.get("inventoryMixedAgents"))
+        if any(value is None for value in (observed, empty, food_only, material_only, mixed)):
+            break
+        if observed == 0 or sum((empty, food_only, material_only, mixed)) != observed:
+            break
+        rows.append((empty, mixed))
+        if len(rows) == 8:
+            break
+    if len(rows) < 2:
+        return None
+    rows.reverse()
+    empty_values = [row[0] for row in rows]
+    mixed_values = [row[1] for row in rows]
+    return (
+        f"携行構成推移: 空{_count_sparkline(empty_values, max(empty_values))}"
+        f"（{empty_values[0]}→{empty_values[-1]}）・"
+        f"混在{_count_sparkline(mixed_values, max(mixed_values))}"
+        f"（{mixed_values[0]}→{mixed_values[-1]}）"
+    )
+
+
 def _inventory_capacity_trend_text(history) -> str | None:
     """Compact trailing capacity utilization/full-inventory trend."""
 
@@ -590,7 +640,7 @@ def _inventory_capacity_trend_text(history) -> str | None:
     )
 
 
-def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None, energy_vitals=None) -> list[str]:
+def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None, energy_vitals=None, inventory_composition=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -645,6 +695,12 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None, 
     inventory_capacity_trend = _inventory_capacity_trend_text(history)
     if inventory_capacity_trend is not None:
         lines.append(inventory_capacity_trend)
+    inventory_composition_text = _inventory_composition_text(inventory_composition)
+    if inventory_composition_text is not None:
+        lines.append(inventory_composition_text)
+    inventory_composition_trend = _inventory_composition_trend_text(history)
+    if inventory_composition_trend is not None:
+        lines.append(inventory_composition_trend)
     vitals_current = _vitals_current_text(vitals)
     if vitals_current is not None:
         lines.append(vitals_current)
@@ -1189,6 +1245,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             (draft.get("metrics") or {}).get("structures"),
             (draft.get("metrics") or {}).get("inventoryCapacity"),
             (draft.get("metrics") or {}).get("energyVitals"),
+            (draft.get("metrics") or {}).get("inventoryComposition"),
         ),
         fallback="資源・食料 census はまだ観測できない。",
     )
