@@ -1,7 +1,7 @@
-"""Hot-load marker.
+"""Hanjuku bot behaviour version.
 
 Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v2074-card-up-receipt'
+BOT_VERSION = 'hanjuku-chart-v2075-frost-baby-lone-general'

@@ -1,4 +1,5 @@
 """Regression contracts for issue #2835 opponent-aware summon attacks."""
+import time
 from types import SimpleNamespace
 
 from docich import hanjuku_reference as reference
@@ -140,6 +141,40 @@ def test_frost_baby_defaults_to_ogyaa_in_monster_duels():
     assert choose('フロストベビー', 'キャンディー', *skills,
                   battle={'enemy_soldiers': 0}) == 'skill1'
     assert choose('フロストベビー', 'エッグスライム', *skills, enemy_hp=10) == 'skill1'
+
+
+def test_frost_baby_uses_babuu_once_the_general_is_alone():
+    """Owner 2026-12-17: 兵士が残る将軍戦だけオギャー、単騎ではバブー。
+
+    兵士数の保持値が古いままだと城の装飾などで zero を確定できない
+    フィールドでも全体技へ固定される。正の保持値は短い鮮度で失効させ、
+    未読として単体技へ戻す。
+    """
+    skills = attack_skills('フロストベビー')
+    fresh = {
+        'enemy_soldiers': 3,
+        'enemy_soldiers_source': 'cached',
+        'enemy_soldiers_measured_at': time.time(),
+    }
+    fresh_evidence = {}
+    assert choose('フロストベビー', 'キャンディー', *skills,
+                  battle=fresh, evidence=fresh_evidence) == 'skill2'
+    assert fresh_evidence['enemy_soldiers'] == 3
+    assert fresh_evidence['enemy_soldiers_expired'] is False
+
+    stale = dict(fresh)
+    stale['enemy_soldiers_expired'] = True
+    stale_evidence = {}
+    assert choose('フロストベビー', 'キャンディー', *skills,
+                  battle=stale, evidence=stale_evidence) == 'skill1'
+    assert stale_evidence['enemy_soldiers'] is None
+    assert stale_evidence['enemy_soldiers_cached'] == 3
+    assert stale_evidence['enemy_soldiers_expired'] is True
+
+    measured_zero = dict(fresh)
+    measured_zero['enemy_soldiers'] = 0
+    assert choose('フロストベビー', 'キャンディー', *skills,
+                  battle=measured_zero) == 'skill1'
 
 
 def test_all_attack_wins_only_against_a_general_with_soldiers():

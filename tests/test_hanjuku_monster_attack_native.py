@@ -2,10 +2,11 @@
 from dataclasses import replace
 import json
 from pathlib import Path
+import time
 
 import pytest
 
-from docich.hanjuku.flows.battle_menus import monster_menu_step
+from docich.hanjuku.flows.battle_menus import _monster_enemy_soldiers, monster_menu_step
 from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
@@ -91,6 +92,48 @@ def test_native_menu_frost_baby_prefers_ogyaa_in_monster_duels():
     low_screen, low_mem = policy_case('フロストベビー', 'エッグスライム', skills, enemy_hp=10)
     assert monster_menu_step(low_screen, low_mem) == [pad('a')]
     assert low_mem['monster_menu_choice'] == 'skill1'
+
+
+def test_native_menu_frost_baby_expired_positive_soldier_count_redecides_to_babuu():
+    """Owner 2026-12-17: 将軍だけになったあとオギャーへ固定されない。
+
+    zero を確定できないフィールドでは正の兵士数が cached のまま残りうる。
+    その保持値が鮮度切れになったら int→None 遷移で選択cacheも破棄し、
+    単体技バブーへ再決定する。
+    """
+    from docich.hanjuku.flows.battle_menus import MONSTER_SOLDIER_COUNT_STALE_SECONDS
+
+    skills = ('バブー', 'オギャー')
+    screen, mem = policy_case('フロストベビー', 'キャンディー', skills,
+                              enemy_hp=100, enemy_soldiers=3)
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    assert type(mem['battle'].get('enemy_soldiers_measured_at')) is float
+
+    mem['tick'] = int(mem.get('tick') or 0) + 20
+    mem['battle']['enemy_soldiers_measured_at'] = (
+        time.time() - MONSTER_SOLDIER_COUNT_STALE_SECONDS - 0.1)
+    screen.field_soldiers = (None, None)
+
+    assert monster_menu_step(screen, mem) == [pad('a')]
+    assert mem['monster_menu_choice'] == 'skill1'
+    assert mem['battle']['enemy_soldiers_expired'] is True
+    evidence = mem['_records'][-1]['observed_metric']['monster_attack_policy']
+    assert evidence['enemy_soldiers'] is None
+    assert evidence['enemy_soldiers_expired'] is True
+
+
+def test_monster_enemy_soldier_zero_does_not_expire():
+    """Soldiers never join mid-battle, so a measured zero stays authoritative."""
+    screen, mem = policy_case('フロストベビー', 'キャンディー', ('バブー', 'オギャー'),
+                              enemy_soldiers=0)
+    enemy = screen.egg_rows[1]
+    assert _monster_enemy_soldiers(screen, mem, enemy) == 0
+    mem['battle']['enemy_soldiers_measured_at'] = time.time() - 3600
+    screen.field_soldiers = (None, None)
+    assert _monster_enemy_soldiers(screen, mem, enemy) == 0
+    assert mem['battle']['enemy_soldiers_source'] == 'cached'
+    assert 'enemy_soldiers_expired' not in mem['battle']
 
 
 def test_native_menu_general_count_switches_single_vs_all_target():
