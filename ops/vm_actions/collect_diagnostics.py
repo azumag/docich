@@ -9733,6 +9733,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2066-ch6-boss-cell-fixed",
             "hanjuku-chart-v2067-ch6-boss-cell-anchor",
             "hanjuku-chart-v2068-menu-confirm-tempo",
+            "hanjuku-chart-v2069-chapter-start-recruit",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

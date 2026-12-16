@@ -1128,6 +1128,8 @@ def month_step(screen: Screen, mem):
     if shop and _month_close_pending(shop):
         shop['closed'] = True
         shop['month_done_recorded'] = True
+        mem.pop('chapter_start_recruit_pending', None)
+        mem.pop('chapter_start_recruit_month', None)
         _note_chikujou_skip_unexplained(mem, shop)
         soldiers = _refill_month_outcome(mem, shop, screen.header)
         _note_merchant_cards_unbought(mem, shop, screen.header)
@@ -2648,13 +2650,15 @@ def _continue_recruit_batch(mem, shop, sub, paid, gold):
     affordable = (batch['left'] > 0 and type(gold) is int and type(held) is int
                   and gold >= max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + held))
     spare = None
-    if affordable and batch.get('spare_cash') is True:
+    if affordable and (batch.get('spare_cash') is True or batch.get('chapter_start_boost') is True):
         # Owner 2026-12-16: a below-1000G batch only spends spare cash. The
         # soldiers still missing to the chapter standard and pending cards
         # stay in hand, and the next menu's payment gate must agree, so the
-        # round is not opened only to be backed out of.
+        # round is not opened only to be backed out of.  Chapter-start batches
+        # use the same proof but count cash in 50G fees rather than fee+wage.
         spare = _spare_recruit_cash(mem, shop, gold)[0]
-        affordable = (type(spare) is int and spare >= RECRUIT_HIRE_CASH
+        hire_cash = RECRUIT_COST if batch.get('chapter_start_boost') is True else RECRUIT_HIRE_CASH
+        affordable = (type(spare) is int and spare >= hire_cash
                       and _recruit_spare_after_necessities(mem, shop, gold)[0] is True)
     if affordable:
         shop['recruit'] = 'pending'
