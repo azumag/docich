@@ -315,6 +315,101 @@ def test_review_label_is_a_dispatch_legal_identifier():
     assert tn.REVIEW_LABEL.startswith("CORNER")
 
 
+# --- 本番の感想戦チェーン: Direct HTTP（amd-api）と fail-closed（ADR 0008）--------
+
+LIVE_CONFIG = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
+_AMD_ENV = ("AMD_API_KEY", "AMD_API_KEY_FILE", "DOCICH_CHAT_AMD_UPSTREAM", "DOCICH_AMD_ENV_FILE")
+GOOD_REVIEW = "AIは反則を重ねてしまいましたが、持ち時間の使い方は落ち着いていました。次は反則を減らして勝ちを狙います。"
+
+
+def test_live_review_chain_is_the_direct_amd_api():
+    from docich.llm.direct_http import DIRECT_CHAT_MODELS
+    from docich.llm.policy import DIRECT_CHAT_PROVIDERS, direct_label_allowed, parse_agents
+
+    agents = tn.review_agents(SimpleNamespace(config_path=LIVE_CONFIG))
+    assert agents == "amd-api:DeepSeek-V4-Flash"
+    specs = parse_agents(agents, {})
+    assert [(spec.provider, spec.model) for spec in specs] == [("amd-api", "DeepSeek-V4-Flash")]
+    assert all(spec.provider in DIRECT_CHAT_PROVIDERS for spec in specs)
+    assert specs[0].model in DIRECT_CHAT_MODELS["amd"]
+    # 感想戦と区間解説は同じラベルで、どちらも direct API を使える。
+    assert tn.CHUNK_LABEL == tn.REVIEW_LABEL
+    assert direct_label_allowed(tn.REVIEW_LABEL)
+
+
+@pytest.fixture
+def live_dispatch(env, tmp_path, monkeypatch):
+    """The real run_prompt -> Dispatcher -> call_agent path, with no network or CLI.
+
+    Only the HTTP transport is replaced; starting the opencode CLI fails the test.
+    """
+    from docich.llm import direct_http, providers
+
+    for key in _AMD_ENV:
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setenv("DOCICH_LLM_STATE_DIR", str(tmp_path / "llm"))
+    monkeypatch.setenv("AI_GENERATION_QUEUE_ENABLED", "0")
+    calls = []
+
+    def no_cli(*_args, **_kwargs):
+        raise AssertionError("amd-api must never start the opencode CLI")
+
+    def transport(settings, messages, timeout, **_kwargs):
+        calls.append((settings.provider, settings.model, settings.base_url))
+        return transport.reply(settings)
+
+    monkeypatch.setattr(providers, "_process", no_cli)
+    monkeypatch.setattr(direct_http, "complete_chat_once", transport)
+    return SimpleNamespace(g=env.g, calls=calls, transport=transport, monkeypatch=monkeypatch)
+
+
+def _configure_amd(monkeypatch):
+    # Synthetic values only: the transport is replaced, nothing is sent.
+    monkeypatch.setenv("DOCICH_CHAT_AMD_UPSTREAM", "https://amd.example.invalid/v1")
+    monkeypatch.setenv("AMD_API_KEY", "synthetic-test-key")
+
+
+def test_live_review_without_amd_settings_falls_back_closed(live_dispatch):
+    live_dispatch.transport.reply = lambda _settings: GOOD_REVIEW
+
+    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
+                                         agents="amd-api:DeepSeek-V4-Flash")
+
+    assert (text, kind, failure) == (tn.fallback_text(SUMMARY, TERMINAL), "fallback", "provider")
+    assert live_dispatch.calls == []  # 設定不足は送信前に止まる
+
+
+def test_live_review_uses_the_direct_amd_transport(live_dispatch):
+    _configure_amd(live_dispatch.monkeypatch)
+    live_dispatch.transport.reply = lambda _settings: GOOD_REVIEW
+
+    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
+                                         agents="amd-api:DeepSeek-V4-Flash")
+
+    assert (text, kind, failure) == (GOOD_REVIEW, "ai", "none")
+    assert live_dispatch.calls == [("amd", "DeepSeek-V4-Flash", "https://amd.example.invalid/v1")]
+
+
+@pytest.mark.parametrize(("error", "expected"), [("failure", "provider"), ("rate_limit", "rate_limit")])
+def test_live_review_transport_failure_falls_back_closed(live_dispatch, error, expected):
+    from docich.llm import direct_http
+
+    _configure_amd(live_dispatch.monkeypatch)
+
+    def fail(_settings):
+        if error == "rate_limit":
+            raise direct_http.DirectChatRateLimit("synthetic 429")
+        raise direct_http.DirectChatError("synthetic outage")
+
+    live_dispatch.transport.reply = fail
+
+    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
+                                         agents="amd-api:DeepSeek-V4-Flash")
+
+    assert (text, kind, failure) == (tn.fallback_text(SUMMARY, TERMINAL), "fallback", expected)
+    assert len(live_dispatch.calls) == 1
+
+
 # --- 感想戦前のオーディオ境界待ち -----------------------------------------
 
 def _queue(tmp_path, *, queued=0, playing=0):
