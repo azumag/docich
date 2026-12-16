@@ -217,3 +217,18 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
    持ち時間（300秒）の半分までで同一モデルの再試行もせず、失敗したら残りを有料の後続に使う。
    本番の実測（12-12〜12-17 のラジオ）は AMD の成功が25〜277秒、30分実況の後続は中央値47秒・
    95% が137秒以内だった。
+8. （2026-12-17）Direct HTTP（`amd-api` / `opencode-go-api` / `cloudflare-api`）も、プロセスの環境変数に
+   無い値だけをオーナー管理ファイルから補う。corner-rotation（user systemd）・WebUI 手動実行
+   （`systemd-run --user`）・tmux では `soren-runtime.service` の環境変数が届かないため。
+   systemd unit は変えない。呼び出し元の値（`*_FILE` を含む）を常に優先し、補った値は
+   `_direct_chat()` のローカルな dict にだけ入れる（`os.environ` も子プロセスも変えない）。読むのは次のキーだけ。
+   - `amd-api`: `AMD_API_KEY` を `~/.config/soren-litellm.env`（`DOCICH_AMD_ENV_FILE`）から。
+     `DOCICH_CHAT_AMD_UPSTREAM` を `~/.config/docich/direct-chat.env`（`DOCICH_DIRECT_CHAT_ENV_FILE`）から。
+     接続先 URL は公開リポジトリに書かず、この owner-only ファイルにだけ置く。
+   - `opencode-go-api`: `OPENCODE_GO_API_KEY` を `~/soren/.env`（`DOCICH_SOREN_ENV_FILE`）から。
+     `soren-litellm.env` の同名キーは古い鍵なので読まない。
+   - `cloudflare-api`: `DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID` と、`CLOUDFLARE_API_TOKEN` か
+     `CLOUDFLARE_API_TOKEN_FILE` の片方を `~/soren/.env` から。
+   ファイルは symlink 不可・通常ファイル・group/other 権限なし・64 KiB 以下に限る。`openrouter-api` /
+   `vercel-api` / `sarashina-api` は補わない。本番に `direct-chat.env` と Cloudflare の資格情報が
+   あるかは、この変更とは別にオーナーが用意する（2026-12-17 時点ではどちらも VM に無い）。

@@ -481,3 +481,219 @@ def test_dispatcher_records_truncation_and_falls_back(tmp_path):
               for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     assert any(event.get("event") == "failure" and event.get("failure_kind") == "truncated"
                and event.get("agent") == "sarashina-api:sarashina3-nano" for event in events)
+
+
+# --- Direct HTTP: 未設定の値だけをオーナー管理ファイルから補完する ---
+# 値はすべて合成。HTTP 送信は TRANSPORT の差し替えで止める。
+
+AMD_SPEC = "amd-api:DeepSeek-V4-Flash"
+GO_SPEC = "opencode-go-api:deepseek-v4.1-flash"
+CF_SPEC = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
+CF_ACCOUNT = "a" * 32
+_DIRECT_NAMES = ("AMD_API_KEY", "AMD_API_KEY_FILE", "DOCICH_CHAT_AMD_UPSTREAM",
+                 "OPENCODE_GO_API_KEY", "OPENCODE_GO_API_KEY_FILE",
+                 "DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN",
+                 "CLOUDFLARE_API_TOKEN_FILE", "OPENROUTER_API_KEY", "AI_GATEWAY_API_KEY",
+                 "DOCICH_AMD_ENV_FILE", "DOCICH_SOREN_ENV_FILE", "DOCICH_DIRECT_CHAT_ENV_FILE")
+
+
+def _owner_file(path: Path, text: str, mode: int = 0o600) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    path.chmod(mode)
+    return path
+
+
+def _owner_files(home: Path, *, litellm=None, soren=None, direct=None, mode=0o600):
+    """Owner-managed files at their default places under a synthetic HOME."""
+    if litellm is not None:
+        _owner_file(home / ".config" / "soren-litellm.env", litellm, mode)
+    if soren is not None:
+        _owner_file(home / "soren" / ".env", soren, mode)
+    if direct is not None:
+        _owner_file(home / ".config" / "docich" / "direct-chat.env", direct, mode)
+
+
+def _direct_call(raw: str, env: dict):
+    spec = parse_agents(raw, {})[0]
+    with mock.patch.dict("os.environ", {}, clear=False) as ambient:
+        for name in _DIRECT_NAMES:
+            ambient.pop(name, None)
+        before = dict(ambient)
+        with mock.patch(TRANSPORT, return_value="direct ok") as answer:
+            result = call_agent(spec, _request(spec), timeout=5, env=env)
+        assert dict(ambient) == before  # os.environ is never written
+    return result, answer
+
+
+def _sent(answer):
+    answer.assert_called_once()
+    return answer.call_args.args[0]
+
+
+LITELLM = ('OPENROUTER_API_KEY=SYNTHETIC_OR\nAI_GATEWAY_API_KEY=SYN_VERCEL\n'
+           'OPENCODE_GO_API_KEY=SYN_GO_OLD\nAMD_API_KEY="SYNTHETIC_AMD"\n')
+DIRECT = "DOCICH_CHAT_AMD_UPSTREAM=https://amd.example.test/v1\n"
+
+
+def test_amd_api_fills_key_and_upstream_from_owner_files(tmp_path):
+    _owner_files(tmp_path, litellm=LITELLM, direct=DIRECT)
+    env = {"HOME": str(tmp_path)}
+    result, answer = _direct_call(AMD_SPEC, env)
+    assert (result.returncode, result.output) == (0, "direct ok")
+    settings = _sent(answer)
+    assert (settings.api_key, settings.base_url, settings.model) == (
+        "SYNTHETIC_AMD", "https://amd.example.test/v1", "DeepSeek-V4-Flash")
+    assert env == {"HOME": str(tmp_path)}  # the caller's dict is not changed either
+
+
+def test_direct_env_copies_only_the_profile_keys(tmp_path):
+    from docich.llm.contracts import AgentSpec
+    from docich.llm.providers import _direct_env
+
+    _owner_files(tmp_path, litellm=LITELLM, direct=DIRECT,
+                 soren="OPENCODE_GO_API_KEY=SYN_GO_NEW\nOPENROUTER_API_KEY=SYNTHETIC_OR\n")
+    env = {"HOME": str(tmp_path)}
+    amd = _direct_env(AgentSpec(raw=AMD_SPEC, provider="amd-api", model="DeepSeek-V4-Flash"), env)
+    assert amd == {**env, "AMD_API_KEY": "SYNTHETIC_AMD",
+                   "DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1"}
+    go = _direct_env(AgentSpec(raw=GO_SPEC, provider="opencode-go-api",
+                               model="deepseek-v4.1-flash"), env)
+    assert go == {**env, "OPENCODE_GO_API_KEY": "SYN_GO_NEW"}
+
+
+def test_opencode_go_api_reads_soren_env_not_litellm(tmp_path):
+    _owner_files(tmp_path, litellm=LITELLM,
+                 soren="FOO=bar\nexport OPENCODE_GO_API_KEY='SYN_GO_NEW'\n")
+    result, answer = _direct_call(GO_SPEC, {"HOME": str(tmp_path)})
+    assert result.returncode == 0
+    assert _sent(answer).api_key == "SYN_GO_NEW"
+
+
+def test_opencode_go_api_never_falls_back_to_litellm_key(tmp_path):
+    _owner_files(tmp_path, litellm=LITELLM)  # no soren/.env
+    result, answer = _direct_call(GO_SPEC, {"HOME": str(tmp_path)})
+    assert (result.returncode, result.failure_kind) == (1, "provider_failed")
+    answer.assert_not_called()
+
+
+def test_cloudflare_api_fills_account_and_token_from_soren_env(tmp_path):
+    _owner_files(tmp_path, soren=f"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID={CF_ACCOUNT}\n"
+                                 "CLOUDFLARE_API_TOKEN=SYNTHETIC_CF\n")
+    result, answer = _direct_call(CF_SPEC, {"HOME": str(tmp_path)})
+    assert result.returncode == 0
+    settings = _sent(answer)
+    assert settings.api_key == "SYNTHETIC_CF"
+    assert settings.base_url == f"https://api.cloudflare.com/client/v4/accounts/{CF_ACCOUNT}/ai/v1"
+
+
+def test_cloudflare_api_token_file_from_soren_env(tmp_path):
+    token = _owner_file(tmp_path / "secrets" / "cf_token", "SYN_CF_FILE\n")
+    _owner_files(tmp_path, soren=f"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID={CF_ACCOUNT}\n"
+                                 f"CLOUDFLARE_API_TOKEN_FILE={token}\n")
+    result, answer = _direct_call(CF_SPEC, {"HOME": str(tmp_path)})
+    assert result.returncode == 0
+    assert _sent(answer).api_key == "SYN_CF_FILE"
+
+
+def test_cloudflare_api_never_fills_both_token_forms(tmp_path):
+    token = _owner_file(tmp_path / "secrets" / "cf_token", "SYN_CF_FILE\n")
+    both = (f"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID={CF_ACCOUNT}\n"
+            f"CLOUDFLARE_API_TOKEN_FILE={token}\nCLOUDFLARE_API_TOKEN=SYNTHETIC_CF\n")
+    _owner_files(tmp_path, soren=both)
+    # Both forms in the file: only the value enters, so no exclusivity error.
+    result, answer = _direct_call(CF_SPEC, {"HOME": str(tmp_path)})
+    assert result.returncode == 0 and _sent(answer).api_key == "SYNTHETIC_CF"
+    # The caller already gives the file form: the file's value is not added.
+    env_token = _owner_file(tmp_path / "secrets" / "env_token", "SYN_CF_ENV\n")
+    result, answer = _direct_call(CF_SPEC, {"HOME": str(tmp_path),
+                                            "CLOUDFLARE_API_TOKEN_FILE": str(env_token)})
+    assert result.returncode == 0 and _sent(answer).api_key == "SYN_CF_ENV"
+
+
+def test_caller_env_wins_over_owner_files(tmp_path):
+    _owner_files(tmp_path, litellm=LITELLM, direct=DIRECT,
+                 soren=f"OPENCODE_GO_API_KEY=SYN_GO_NEW\n"
+                       f"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID={CF_ACCOUNT}\nCLOUDFLARE_API_TOKEN=SYNTHETIC_CF\n")
+    env = {"HOME": str(tmp_path), "AMD_API_KEY": "FROM_ENV",
+           "DOCICH_CHAT_AMD_UPSTREAM": "https://amd-env.example.test/v1"}
+    result, answer = _direct_call(AMD_SPEC, env)
+    assert result.returncode == 0
+    assert (_sent(answer).api_key, _sent(answer).base_url) == (
+        "FROM_ENV", "https://amd-env.example.test/v1")
+    key_file = _owner_file(tmp_path / "secrets" / "amd_key", "FROM_KEY_FILE\n")
+    result, answer = _direct_call(AMD_SPEC, {"HOME": str(tmp_path), "AMD_API_KEY_FILE": str(key_file)})
+    assert result.returncode == 0 and _sent(answer).api_key == "FROM_KEY_FILE"
+    result, answer = _direct_call(GO_SPEC, {"HOME": str(tmp_path), "OPENCODE_GO_API_KEY": "GO_ENV"})
+    assert result.returncode == 0 and _sent(answer).api_key == "GO_ENV"
+    other = "b" * 32
+    result, answer = _direct_call(CF_SPEC, {"HOME": str(tmp_path),
+                                            "DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID": other})
+    assert result.returncode == 0 and f"/accounts/{other}/" in _sent(answer).base_url
+
+
+def test_override_paths_replace_the_default_files(tmp_path):
+    _owner_files(tmp_path, litellm=LITELLM, direct=DIRECT, soren="OPENCODE_GO_API_KEY=DEFAULT\n")
+    alt_amd = _owner_file(tmp_path / "alt" / "amd.env", "AMD_API_KEY=ALT_AMD\n")
+    alt_direct = _owner_file(tmp_path / "alt" / "direct.env",
+                             "DOCICH_CHAT_AMD_UPSTREAM=https://alt.example.test/v1\n")
+    alt_soren = _owner_file(tmp_path / "alt" / "soren.env", "OPENCODE_GO_API_KEY=ALT_GO\n")
+    env = {"HOME": str(tmp_path), "DOCICH_AMD_ENV_FILE": str(alt_amd),
+           "DOCICH_DIRECT_CHAT_ENV_FILE": str(alt_direct), "DOCICH_SOREN_ENV_FILE": str(alt_soren)}
+    result, answer = _direct_call(AMD_SPEC, env)
+    assert (_sent(answer).api_key, _sent(answer).base_url) == ("ALT_AMD", "https://alt.example.test/v1")
+    result, answer = _direct_call(GO_SPEC, env)
+    assert _sent(answer).api_key == "ALT_GO"
+
+
+def test_loose_or_linked_owner_files_are_refused(tmp_path):
+    import pytest
+
+    _owner_files(tmp_path, litellm=LITELLM, direct=DIRECT, mode=0o644)
+    result, answer = _direct_call(AMD_SPEC, {"HOME": str(tmp_path)})
+    assert (result.returncode, result.failure_kind) == (1, "provider_failed")
+    answer.assert_not_called()
+
+    linked = tmp_path / "linked"
+    real = _owner_file(tmp_path / "real" / "soren.env", "OPENCODE_GO_API_KEY=SYN_GO_NEW\n")
+    (linked / "soren").mkdir(parents=True)
+    try:
+        (linked / "soren" / ".env").symlink_to(real)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    result, answer = _direct_call(GO_SPEC, {"HOME": str(linked)})
+    assert (result.returncode, result.failure_kind) == (1, "provider_failed")
+    answer.assert_not_called()
+
+
+def test_paid_gateways_and_sarashina_are_never_filled(tmp_path):
+    from docich.llm.contracts import AgentSpec
+    from docich.llm.providers import _direct_env
+
+    paid = "OPENROUTER_API_KEY=SYNTHETIC_OR\nAI_GATEWAY_API_KEY=SYN_VERCEL\n"
+    _owner_files(tmp_path, litellm=paid, soren=paid + "SARASHINA_RELAY_TOKEN=SYNTHETIC_SR\n",
+                 direct="DOCICH_CHAT_SARASHINA_UPSTREAM=http://127.0.0.1:9/v1\n")
+    env = {"HOME": str(tmp_path)}
+    for raw in ("openrouter-api:openai/gpt-4.1-nano", "sarashina-api:sarashina3-nano"):
+        spec = parse_agents(raw, {})[0]
+        assert _direct_env(spec, env) == env, raw
+        result, answer = _direct_call(raw, env)
+        assert (result.returncode, result.failure_kind) == (1, "provider_failed"), raw
+        answer.assert_not_called()
+    vercel = AgentSpec(raw="vercel-api:openai/gpt-4.1-nano", provider="vercel-api",
+                       model="openai/gpt-4.1-nano")
+    assert _direct_env(vercel, env) == env
+
+
+def test_env_value_from_file_bounds_and_parsing(tmp_path):
+    from docich.llm.providers import _env_value_from_file, _env_values_from_file
+
+    path = _owner_file(tmp_path / "f.env",
+                       "export A_KEY=first\nA_KEY=second\nB_KEY=has space\nC_KEY='quoted'\nD_KEY=\n")
+    assert _env_value_from_file(str(path), "A_KEY") == "second"
+    assert _env_values_from_file(str(path), ("B_KEY", "C_KEY", "D_KEY", "E_KEY")) == {"C_KEY": "quoted"}
+    big = _owner_file(tmp_path / "big.env", "A_KEY=x\n" + "#" * (64 * 1024))
+    assert _env_value_from_file(str(big), "A_KEY") == ""
+    assert _env_value_from_file(str(tmp_path / "missing.env"), "A_KEY") == ""
+    assert _env_value_from_file(str(path), "bad key") == ""
+    assert _env_value_from_file("", "A_KEY") == ""

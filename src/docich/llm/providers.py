@@ -142,37 +142,67 @@ def _opencode_session_title(label: str) -> str:
     return "docich:other"
 
 
-_AMD_KEY_LINE = re.compile(r"^(?:export )?AMD_API_KEY=(.*)$")
-_AMD_ENV_FILE_MAX_BYTES = 64 * 1024
+_ENV_FILE_MAX_BYTES = 64 * 1024
+_ENV_KEY_RE = re.compile(r"[A-Z][A-Z0-9_]{0,127}")
 
 
-def _amd_key_from_file(path: str) -> str:
-    """Return AMD_API_KEY from an owner-only env file, or "" when unusable."""
+def _env_values_from_file(path: str, keys) -> dict[str, str]:
+    """Return only ``keys`` from an owner-only ``KEY=VALUE`` file; unusable means {}.
+
+    The file is opened without following a symlink and must be a regular file
+    that neither group nor others can access, at most 64 KiB of UTF-8. Every
+    other assignment in the file is ignored, so no unrelated secret is ever
+    copied out. As with ``set -a; . file``, the last assignment of a key wins.
+    A value that is not printable ASCII (a space, an inline comment) is dropped.
+    """
+    wanted = tuple(keys)
+    if not path or any(not _ENV_KEY_RE.fullmatch(key) for key in wanted):
+        return {}
     descriptor = None
     try:
         descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
         info = os.fstat(descriptor)
         if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
-            return ""
-        raw = os.read(descriptor, _AMD_ENV_FILE_MAX_BYTES + 1)
-        if len(raw) > _AMD_ENV_FILE_MAX_BYTES:
-            return ""
+            return {}
+        raw = os.read(descriptor, _ENV_FILE_MAX_BYTES + 1)
+        if len(raw) > _ENV_FILE_MAX_BYTES:
+            return {}
         lines = raw.decode("utf-8").splitlines()
     except (OSError, UnicodeError):
-        return ""
+        return {}
     finally:
         if descriptor is not None:
             os.close(descriptor)
-    value = ""
+    found: dict[str, str] = {}
     for line in lines:
-        match = _AMD_KEY_LINE.match(line)
-        if match:
-            value = match.group(1).strip()
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        value = value[1:-1]
-    if any(not 33 <= ord(c) <= 126 for c in value):
-        return ""
-    return value
+        name, separator, value = line.removeprefix("export ").partition("=")
+        if separator and name in wanted:
+            found[name] = value.strip()
+    values = {}
+    for name, value in found.items():
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        if value and all(33 <= ord(c) <= 126 for c in value):
+            values[name] = value
+    return values
+
+
+def _env_value_from_file(path: str, key: str) -> str:
+    """Return one key from an owner-only env file, or "" when unusable."""
+    return _env_values_from_file(path, (key,)).get(key, "")
+
+
+def _home(env: dict[str, str]) -> str:
+    return env.get("HOME") or os.environ.get("HOME", "")
+
+
+def _owner_file(env: dict[str, str], override: str, *default: str) -> str:
+    """``env[override]`` if given, else ``$HOME/<default...>``; "" without a home."""
+    path = env.get(override, "")
+    if path:
+        return path
+    home = _home(env)
+    return os.path.join(home, *default) if home else ""
 
 
 def _amd_env(env: dict[str, str]) -> dict[str, str]:
@@ -184,14 +214,62 @@ def _amd_env(env: dict[str, str]) -> dict[str, str]:
     """
     if env.get("AMD_API_KEY", os.environ.get("AMD_API_KEY", "")):
         return env
-    path = env.get("DOCICH_AMD_ENV_FILE", "")
-    if not path:
-        home = env.get("HOME") or os.environ.get("HOME", "")
-        if not home:
-            return env
-        path = os.path.join(home, ".config", "soren-litellm.env")
-    value = _amd_key_from_file(path)
+    path = _owner_file(env, "DOCICH_AMD_ENV_FILE", ".config", "soren-litellm.env")
+    value = _env_value_from_file(path, "AMD_API_KEY")
     return {**env, "AMD_API_KEY": value} if value else env
+
+
+# Direct HTTP settings each profile may take from an owner-managed file when the
+# process env lacks them. One entry per value: (env names that mean "already
+# configured", file override env, default path under $HOME, keys to read; the
+# first key found is used, so a value and its _FILE form never both enter).
+# Only these three free/low-cost profiles are listed: openrouter, vercel and
+# sarashina are deliberately absent, so a paid gateway is never enabled here.
+_SOREN_ENV = ("DOCICH_SOREN_ENV_FILE", ("soren", ".env"))
+_DIRECT_ENV_SOURCES = {
+    "amd-api": (
+        (("AMD_API_KEY", "AMD_API_KEY_FILE"),
+         "DOCICH_AMD_ENV_FILE", (".config", "soren-litellm.env"), ("AMD_API_KEY",)),
+        (("DOCICH_CHAT_AMD_UPSTREAM",),
+         "DOCICH_DIRECT_CHAT_ENV_FILE", (".config", "docich", "direct-chat.env"),
+         ("DOCICH_CHAT_AMD_UPSTREAM",)),
+    ),
+    # soren/.env holds the current key; the copy in soren-litellm.env is older.
+    "opencode-go-api": (
+        (("OPENCODE_GO_API_KEY", "OPENCODE_GO_API_KEY_FILE"),
+         *_SOREN_ENV, ("OPENCODE_GO_API_KEY",)),
+    ),
+    "cloudflare-api": (
+        (("DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID",),
+         *_SOREN_ENV, ("DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID",)),
+        (("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN_FILE"),
+         *_SOREN_ENV, ("CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN_FILE")),
+    ),
+}
+
+
+def _direct_env(spec: AgentSpec, env: dict[str, str]) -> dict[str, str]:
+    """Return a copy of ``env`` with this profile's missing settings filled in.
+
+    The caller's env (a value or its ``*_FILE`` form) always wins. Nothing is
+    written to ``os.environ``, and only the listed keys are read, so other
+    secrets in the same files never reach this process's env or a child.
+    """
+    sources = _DIRECT_ENV_SOURCES.get(spec.provider, ())
+    filled = dict(env)
+    cache: dict[tuple[str, tuple[str, ...]], dict[str, str]] = {}
+    for configured, override, default, keys in sources:
+        if any(filled.get(name, "").strip() for name in configured):
+            continue
+        path = _owner_file(filled, override, *default)
+        if (path, keys) not in cache:
+            cache[(path, keys)] = _env_values_from_file(path, keys)
+        values = cache[(path, keys)]
+        for key in keys:
+            if values.get(key):
+                filled[key] = values[key]
+                break
+    return filled
 
 
 def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: dict[str, str]) -> ProviderResult:
@@ -266,7 +344,7 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
             raise ValueError("timeout")
         # Builds and validates the profile; fails before worker/key transmission.
         settings = _direct_http.direct_settings_from_env(
-            spec.provider.removesuffix("-api"), spec.model or "", env)
+            spec.provider.removesuffix("-api"), spec.model or "", _direct_env(spec, env))
         # Lane generation uses the "generation" ceilings, not the Discord chat ones.
         output = _direct_http.complete_chat_once(
             settings, [{"role": "user", "content": request.prompt}],
