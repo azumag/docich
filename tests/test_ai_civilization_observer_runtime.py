@@ -4124,8 +4124,14 @@ def test_metrics_history_resource_food_fields_are_bounded_and_consistent():
             "populationLiving": 10,
             "tileFood": 8,
             "tileFoodCapacity": 9,
+            "tileWood": 6,
+            "tileStone": 4,
             "storedFood": 5,
+            "storedWood": 10,
+            "storedStone": 15,
             "carriedFood": 7,
+            "carriedWood": 5,
+            "carriedStone": 3,
             "noCarriedFoodAgents": 2,
             "energyZeroAgents": 1,
         },
@@ -4134,6 +4140,9 @@ def test_metrics_history_resource_food_fields_are_bounded_and_consistent():
     assert entry["tileFood"] == 8
     assert entry["storedFood"] == 5
     assert entry["energyZeroAgents"] == 1
+    assert entry["tileWood"] == 6
+    assert entry["storedStone"] == 15
+    assert entry["carriedWood"] == 5
 
     incomplete_tile = copy.deepcopy(valid)
     del incomplete_tile[-1]["tileFoodCapacity"]
@@ -4155,6 +4164,21 @@ def test_metrics_history_resource_food_fields_are_bounded_and_consistent():
     with pytest.raises(ValueError, match="resource agent counts exceed"):
         mod.validate_metrics_history(too_many_agents)
 
+    incomplete_tile_material = copy.deepcopy(valid)
+    del incomplete_tile_material[-1]["tileStone"]
+    with pytest.raises(ValueError, match="tile material resource fields are incomplete"):
+        mod.validate_metrics_history(incomplete_tile_material)
+
+    incomplete_stored_material = copy.deepcopy(valid)
+    del incomplete_stored_material[-1]["storedWood"]
+    with pytest.raises(ValueError, match="stored material resource fields are incomplete"):
+        mod.validate_metrics_history(incomplete_stored_material)
+
+    material_without_base = copy.deepcopy(valid)
+    del material_without_base[-1]["carriedFood"]
+    with pytest.raises(ValueError, match="agent resource fields are incomplete"):
+        mod.validate_metrics_history(material_without_base)
+
 
 def test_build_record_persists_resource_food_history_points():
     mod = runtime()
@@ -4172,6 +4196,12 @@ def test_build_record_persists_resource_food_history_points():
     assert point["tileFoodCapacity"] == 8
     assert point["storedFood"] == 5
     assert point["carriedFood"] == 3
+    assert point["tileWood"] == 3
+    assert point["tileStone"] == 2
+    assert point["storedWood"] == 10
+    assert point["storedStone"] == 20
+    assert point["carriedWood"] == 3
+    assert point["carriedStone"] == 4
     assert point["noCarriedFoodAgents"] == 1
     assert point["energyZeroAgents"] == 1
 
@@ -4179,6 +4209,38 @@ def test_build_record_persists_resource_food_history_points():
     previous["metricsHistory"][-1]["tileFood"] += 1
     with pytest.raises(ValueError, match="resource history must end at its census"):
         mod.diff_observation(data, previous)
+
+
+def test_same_tick_pre_material_resource_history_is_backfilled_once():
+    mod = runtime()
+    data = _resource_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, None)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=(),
+    )
+    legacy = copy.deepcopy(record)
+    for key in mod.OBSERVER_RESOURCE_HISTORY_MATERIAL_KEYS:
+        del legacy["metricsHistory"][-1][key]
+
+    same_tick_diff = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-12-15T00:05:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+        topics=(),
+    )
+    point = rebuilt["metricsHistory"][-1]
+    assert point["tileWood"] == 3
+    assert point["tileStone"] == 2
+    assert point["storedWood"] == 10
+    assert point["storedStone"] == 20
+    assert point["carriedWood"] == 3
+    assert point["carriedStone"] == 4
 
 
 def test_same_tick_resource_history_mismatch_fails_closed():
