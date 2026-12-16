@@ -103,6 +103,55 @@ def test_post_start_pagers_are_advanced_before_the_movement_probe():
     assert [action.text for action in sent] == [" "]
 
 
+def test_intro_pager_with_random_map_glyphs_is_advanced_after_gameplay_state():
+    module = _module()
+    rows = gameplay_frame().splitlines()
+    rows[0] = "                   It is written in the Book of Offler:"
+    rows[1] = "                      After the Creation, the cruel god Moloch rebelled"
+    rows[2] = "                      against the authority of Marduk the Creator."
+    rows[16] = "          |...$.....  --More--"
+    intro = "\n".join(rows)
+    obs = module.normalize_tty(intro, cols=80, rows=24)
+    assert obs.prompt == "unknown"
+    assert obs.player is not None
+
+    frames = iter([intro, intro, gameplay_frame()])
+    sent = []
+
+    result = module.drive_startup(
+        lambda: next(frames, gameplay_frame()),
+        sent.append,
+        timeout_s=5.0,
+        clock=iter([0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]).__next__,
+        sleep=lambda _seconds: None,
+    )
+
+    assert result is True
+    assert [action.text for action in sent] == [" "]
+
+
+def test_wrapped_initial_welcome_pager_is_advanced_before_ready():
+    module = _module()
+    rows = gameplay_frame().splitlines()
+    rows[0] = "Hello runnerprobe1, welcome to NetHack!  You are a chaotic elven"
+    rows[1] = "Priestess.--More--"
+    welcome = "\n".join(rows)
+
+    frames = iter([welcome, welcome, gameplay_frame()])
+    sent = []
+
+    result = module.drive_startup(
+        lambda: next(frames, gameplay_frame()),
+        sent.append,
+        timeout_s=5.0,
+        clock=iter([0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5]).__next__,
+        sleep=lambda _seconds: None,
+    )
+
+    assert result is True
+    assert [action.text for action in sent] == [" "]
+
+
 def test_full_width_initial_welcome_does_not_block_controlled_startup():
     module = _module()
     banner = "Konnichi wa docich, welcome to NetHack!  You are a lawful female human Samurai."
