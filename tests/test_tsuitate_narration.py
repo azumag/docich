@@ -315,23 +315,39 @@ def test_review_label_is_a_dispatch_legal_identifier():
     assert tn.REVIEW_LABEL.startswith("CORNER")
 
 
-# --- 本番の感想戦チェーン: Direct HTTP（amd-api）と fail-closed（ADR 0008）--------
+# --- 本番の感想戦チェーン: Direct HTTP 3 段と fail-closed（ADR 0008）-------------
 
 LIVE_CONFIG = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
-_AMD_ENV = ("AMD_API_KEY", "AMD_API_KEY_FILE", "DOCICH_CHAT_AMD_UPSTREAM", "DOCICH_AMD_ENV_FILE")
+LIVE_CHAIN = ("amd-api:DeepSeek-V4-Flash,"
+              "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
+              "opencode-go-api:deepseek-v4.1-flash")
+# 3 段すべての設定値。プロセス環境から外し、補完ファイル（#7235）も存在しない
+# 一時パスへ向けるので、テスト機の実ファイルは読まれない。
+_DIRECT_ENV = ("AMD_API_KEY", "AMD_API_KEY_FILE", "DOCICH_CHAT_AMD_UPSTREAM",
+               "DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_TOKEN_FILE",
+               "OPENCODE_GO_API_KEY", "OPENCODE_GO_API_KEY_FILE")
+_OWNER_FILE_ENV = ("DOCICH_AMD_ENV_FILE", "DOCICH_DIRECT_CHAT_ENV_FILE", "DOCICH_SOREN_ENV_FILE")
 GOOD_REVIEW = "AIは反則を重ねてしまいましたが、持ち時間の使い方は落ち着いていました。次は反則を減らして勝ちを狙います。"
 
 
-def test_live_review_chain_is_the_direct_amd_api():
+def test_live_review_chain_is_the_three_stage_direct_chain():
     from docich.llm.direct_http import DIRECT_CHAT_MODELS
-    from docich.llm.policy import DIRECT_CHAT_PROVIDERS, direct_label_allowed, parse_agents
+    from docich.llm.policy import DIRECT_CHAT_PROVIDERS, direct_chain, direct_label_allowed, parse_agents
 
     agents = tn.review_agents(SimpleNamespace(config_path=LIVE_CONFIG))
-    assert agents == "amd-api:DeepSeek-V4-Flash"
+    assert agents == LIVE_CHAIN
+    assert direct_chain(agents, {}, max_agents=8) == LIVE_CHAIN
     specs = parse_agents(agents, {})
-    assert [(spec.provider, spec.model) for spec in specs] == [("amd-api", "DeepSeek-V4-Flash")]
+    assert [(spec.provider, spec.model) for spec in specs] == [
+        ("amd-api", "DeepSeek-V4-Flash"),
+        ("cloudflare-api", "cf/deepseek-ai/deepseek-v4.1-flash-1214"),
+        ("opencode-go-api", "deepseek-v4.1-flash"),
+    ]
     assert all(spec.provider in DIRECT_CHAT_PROVIDERS for spec in specs)
+    # Cloudflare は送信時に "@" を付けた ID で許可リストと照合される。
     assert specs[0].model in DIRECT_CHAT_MODELS["amd"]
+    assert "@" + specs[1].model in DIRECT_CHAT_MODELS["cloudflare"]
+    assert specs[2].model in DIRECT_CHAT_MODELS["opencode-go"]
     # 感想戦と区間解説は同じラベルで、どちらも direct API を使える。
     assert tn.CHUNK_LABEL == tn.REVIEW_LABEL
     assert direct_label_allowed(tn.REVIEW_LABEL)
@@ -345,14 +361,16 @@ def live_dispatch(env, tmp_path, monkeypatch):
     """
     from docich.llm import direct_http, providers
 
-    for key in _AMD_ENV:
+    for key in _DIRECT_ENV:
         monkeypatch.delenv(key, raising=False)
+    for key in _OWNER_FILE_ENV:
+        monkeypatch.setenv(key, str(tmp_path / "absent" / f"{key.lower()}.env"))
     monkeypatch.setenv("DOCICH_LLM_STATE_DIR", str(tmp_path / "llm"))
     monkeypatch.setenv("AI_GENERATION_QUEUE_ENABLED", "0")
     calls = []
 
     def no_cli(*_args, **_kwargs):
-        raise AssertionError("amd-api must never start the opencode CLI")
+        raise AssertionError("a direct chain must never start the opencode CLI")
 
     def transport(settings, messages, timeout, **_kwargs):
         calls.append((settings.provider, settings.model, settings.base_url))
@@ -369,14 +387,43 @@ def _configure_amd(monkeypatch):
     monkeypatch.setenv("AMD_API_KEY", "synthetic-test-key")
 
 
-def test_live_review_without_amd_settings_falls_back_closed(live_dispatch):
+def _configure_all_stages(monkeypatch):
+    _configure_amd(monkeypatch)
+    monkeypatch.setenv("DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID", "0" * 32)
+    monkeypatch.setenv("CLOUDFLARE_API_TOKEN", "synthetic-cf")
+    monkeypatch.setenv("OPENCODE_GO_API_KEY", "synthetic-go")
+
+
+@pytest.mark.parametrize("agents", ["amd-api:DeepSeek-V4-Flash", LIVE_CHAIN])
+def test_live_review_without_direct_settings_falls_back_closed(live_dispatch, agents):
     live_dispatch.transport.reply = lambda _settings: GOOD_REVIEW
 
-    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
-                                         agents="amd-api:DeepSeek-V4-Flash")
+    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL, agents=agents)
 
     assert (text, kind, failure) == (tn.fallback_text(SUMMARY, TERMINAL), "fallback", "provider")
-    assert live_dispatch.calls == []  # 設定不足は送信前に止まる
+    assert live_dispatch.calls == []  # 設定不足はどの段でも送信前に止まる
+
+
+def test_live_review_falls_back_through_all_three_stages_in_order(live_dispatch):
+    from docich.llm import direct_http
+
+    _configure_all_stages(live_dispatch.monkeypatch)
+
+    def reply(settings):
+        if settings.provider in {"amd", "cloudflare"}:
+            raise direct_http.DirectChatError("synthetic outage")
+        return GOOD_REVIEW
+
+    live_dispatch.transport.reply = reply
+
+    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL, agents=LIVE_CHAIN)
+
+    assert (text, kind, failure) == (GOOD_REVIEW, "ai", "none")
+    assert [call[:2] for call in live_dispatch.calls] == [
+        ("amd", "DeepSeek-V4-Flash"),
+        ("cloudflare", "@cf/deepseek-ai/deepseek-v4.1-flash-1214"),
+        ("opencode-go", "deepseek-v4.1-flash"),
+    ]
 
 
 def test_live_review_uses_the_direct_amd_transport(live_dispatch):
