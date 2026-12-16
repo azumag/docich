@@ -4806,7 +4806,7 @@ def test_agent_task_assignment_history_is_stored_backfilled_once_and_drift_fails
 
     drifted = copy.deepcopy(record)
     drifted["metricsHistory"][-1]["agentTaskAssignmentMoveAutonomyAgents"] = 0
-    drifted["metricsHistory"][-1]["agentTaskAssignmentUnassignedAgents"] = 2
+    drifted["metricsHistory"][-1]["agentTaskAssignmentGatherAutonomyAgents"] = 1
     with pytest.raises(ValueError, match="agent task assignment history must end at its census"):
         mod.diff_observation(data, drifted)
 
@@ -4833,6 +4833,168 @@ def test_agent_task_assignment_history_schema_is_fixed_bounded_and_consistent():
     wrong_categories = dict(valid, agentTaskAssignmentUnassignedAgents=0)
     with pytest.raises(ValueError, match="agent task assignment census counts are inconsistent"):
         mod.validate_metrics_history([wrong_categories])
+
+
+def test_agent_task_age_metrics_bucket_active_tasks_without_raw_ticks():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["tick"] = 2000
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-1"]["task"] = {
+        "type": "move", "target": {"x": 1, "y": 2}, "source": "autonomy", "issuedAtTick": 1990,
+    }
+    agents["agent-3"]["task"] = {
+        "type": "gather", "resource": "wood", "target": {"x": 1, "y": 2},
+        "source": "external", "issuedAtTick": 1500,
+    }
+    agents["agent-4"]["task"] = {
+        "type": "build", "structureType": "camp", "target": {"x": 1, "y": 2},
+        "source": "autonomy", "issuedAtTick": 100,
+    }
+
+    age = mod.normalize_observation(data)["metrics"]["agentTaskAge"]
+
+    assert age == {"observedAgents": 3, "counts": {"fresh": 1, "ongoing": 1, "stale": 1}}
+    serialized = json.dumps(age, ensure_ascii=False)
+    for raw in ("1990", "1500", "100", "agent-1", "agent-3", "agent-4", "issuedAtTick"):
+        assert raw not in serialized
+
+    no_tasks = copy.deepcopy(load_fixture())
+    assert mod.normalize_observation(no_tasks)["metrics"]["agentTaskAge"] == {
+        "observedAgents": 0,
+        "counts": {},
+    }
+
+
+def test_agent_task_age_extraction_is_fail_closed():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-1"]["task"] = {
+        "type": "move", "target": {"x": 1, "y": 2}, "source": "autonomy", "issuedAtTick": 999,
+    }
+    with pytest.raises(ValueError, match="issued tick is in the future"):
+        mod.normalize_observation(data)
+
+
+def test_agent_task_age_validation_fail_closed_schema():
+    mod = runtime()
+    valid = {"observedAgents": 2, "counts": {"fresh": 1, "stale": 1}}
+    assert mod.validate_agent_task_age_metrics(valid) == valid
+
+    bad = (
+        ({"observedAgents": 2}, "fields are invalid"),
+        (dict(valid, counts={"fresh": 1, "unknown": 1}), "bucket is invalid"),
+        (dict(valid, counts={"fresh": 0, "stale": 2}), "count is invalid"),
+        (dict(valid, observedAgents=1), "counts are inconsistent"),
+        ({"observedAgents": 0, "counts": {"fresh": 1}}, "counts are inconsistent"),
+        ({"observedAgents": -1, "counts": {}}, "census is invalid"),
+    )
+    for value, match in bad:
+        with pytest.raises(ValueError, match=match):
+            mod.validate_agent_task_age_metrics(value)
+
+
+def test_previous_agent_task_age_census_matches_assignment_census():
+    mod = runtime()
+    data = load_fixture()
+    previous = copy.deepcopy(data["previous"])
+    previous["metrics"]["agentTaskAssignments"] = {
+        "observedAgents": len(previous["livingAgentIds"]),
+        "counts": {"unassigned": len(previous["livingAgentIds"])},
+    }
+    previous["metrics"]["agentTaskAge"] = {
+        "observedAgents": 1,
+        "counts": {"fresh": 1},
+    }
+    with pytest.raises(ValueError, match="agent task age census must match its assigned task census"):
+        mod.validate_previous(previous, data["snapshot"]["regionId"])
+
+
+def _task_age_history_values(**overrides):
+    values = {
+        "agentTaskAgeObservedAgents": 2,
+        "agentTaskAgeFreshTasks": 2,
+        "agentTaskAgeOngoingTasks": 0,
+        "agentTaskAgeStaleTasks": 0,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_agent_task_age_history_is_stored_backfilled_once_and_drift_fails_closed():
+    mod = runtime()
+    data = _task_assignment_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    expected = _task_age_history_values()
+    assert {key: latest[key] for key in mod.OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS} == expected
+    serialized = json.dumps(latest, ensure_ascii=False)
+    assert "agent-1" not in serialized
+    assert "issuedAtTick" not in serialized
+
+    legacy = copy.deepcopy(record)
+    for key in mod.OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS:
+        legacy["metricsHistory"][-1].pop(key)
+    same_tick = mod.diff_observation(data, legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick,
+    )
+    latest = rebuilt["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["agentTaskAgeFreshTasks"] = 1
+    drifted["metricsHistory"][-1]["agentTaskAgeOngoingTasks"] = 1
+    with pytest.raises(ValueError, match="agent task age history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+
+def test_agent_task_age_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-16T00:00:00+09:00",
+        "populationLiving": 3,
+        **_task_age_history_values(),
+    }
+    assert mod.validate_metrics_history([valid])[0]["agentTaskAgeFreshTasks"] == 2
+
+    incomplete = dict(valid)
+    del incomplete["agentTaskAgeStaleTasks"]
+    with pytest.raises(ValueError, match="agent task age census is incomplete"):
+        mod.validate_metrics_history([incomplete])
+
+    wrong_denominator = dict(valid, agentTaskAgeObservedAgents=3)
+    with pytest.raises(ValueError, match="agent task age census counts are inconsistent"):
+        mod.validate_metrics_history([wrong_denominator])
+
+    over_population = dict(valid, agentTaskAgeObservedAgents=2,
+                             agentTaskAgeFreshTasks=2, agentTaskAgeOngoingTasks=2,
+                             agentTaskAgeStaleTasks=0, populationLiving=2)
+    # observedAgents (2) equals population here but the bucket sum (4) is wrong
+    with pytest.raises(ValueError, match="agent task age census counts are inconsistent"):
+        mod.validate_metrics_history([over_population])
+
+    assignment_keys = _task_assignment_history_values()
+    mismatched_assignment = dict(valid, **assignment_keys)
+    # Assignment census says 2 tasked (3 - 1 unassigned) which matches, so
+    # first prove the consistent pairing validates.
+    assert mod.validate_metrics_history([mismatched_assignment])[0]["agentTaskAgeObservedAgents"] == 2
+    inconsistent_pairing = dict(valid, **assignment_keys, agentTaskAgeObservedAgents=1,
+                                agentTaskAgeFreshTasks=1, agentTaskAgeOngoingTasks=0,
+                                agentTaskAgeStaleTasks=0)
+    with pytest.raises(ValueError, match="agent task age census must match its assigned task census"):
+        mod.validate_metrics_history([inconsistent_pairing])
 
 
 def _migration_ready_observation(data):

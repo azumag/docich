@@ -22,6 +22,7 @@ from .llm.policy import direct_chain
 from .model_output_guard import extract_final_text
 from .ai_civilization_observer_runtime import (
     OBSERVER_AGENT_ACTIVITY_CATEGORIES,
+    OBSERVER_AGENT_TASK_AGE_BUCKETS,
     OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORIES,
     OBSERVER_AGENT_ENERGY_MAX,
     OBSERVER_AGENT_ROLES,
@@ -615,6 +616,39 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
             },
         }
 
+    agent_task_age_input = None
+    agent_task_age = metrics.get("agentTaskAge")
+    if agent_task_age is not None:
+        if (not isinstance(agent_task_age, Mapping)
+                or set(agent_task_age) != {"observedAgents", "counts"}):
+            raise ValueError("invalid_input")
+        observed_age = agent_task_age.get("observedAgents")
+        if (type(observed_age) is not int or isinstance(observed_age, bool)
+                or not 0 <= observed_age <= population):
+            raise ValueError("invalid_input")
+        counts = agent_task_age.get("counts")
+        if not isinstance(counts, Mapping) or len(counts) > len(OBSERVER_AGENT_TASK_AGE_BUCKETS):
+            raise ValueError("invalid_input")
+        count_input = {}
+        for bucket, count in counts.items():
+            bucket_text = _input_text(bucket, maximum=32)
+            if bucket_text not in OBSERVER_AGENT_TASK_AGE_BUCKETS:
+                raise ValueError("invalid_input")
+            if (type(count) is not int or isinstance(count, bool)
+                    or not 1 <= count <= 10000):
+                raise ValueError("invalid_input")
+            count_input[bucket_text] = count
+        if sum(count_input.values()) != observed_age:
+            raise ValueError("invalid_input")
+        agent_task_age_input = {
+            "observedAgents": observed_age,
+            "counts": {
+                bucket: count_input[bucket]
+                for bucket in OBSERVER_AGENT_TASK_AGE_BUCKETS
+                if bucket in count_input
+            },
+        }
+
     structures_input = None
     structures = metrics.get("structures")
     if structures is not None:
@@ -697,6 +731,13 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
         result["agentActivity"] = agent_activity_input
     if agent_task_input is not None:
         result["agentTaskAssignments"] = agent_task_input
+    if agent_task_age_input is not None:
+        if agent_task_input is not None:
+            tasked = (agent_task_input["observedAgents"]
+                      - agent_task_input["counts"].get("unassigned", 0))
+            if agent_task_age_input["observedAgents"] != tasked:
+                raise ValueError("invalid_input")
+        result["agentTaskAge"] = agent_task_age_input
     if structures_input is not None:
         result["structures"] = structures_input
     return result
@@ -731,6 +772,8 @@ def _prompt(facts: Mapping[str, object]) -> str:
         "are unknown, so never claim what a specific agent is doing. agentTaskAssignments is only an aggregate "
         "fixed type/source census of current task assignments; targets, counterparties, coordinates, individual "
         "assignments, and task completion are unknown, so never claim where or with whom a specific agent works. "
+        "agentTaskAge is only an aggregate fixed-bucket census of active-task ages; a stale task is an exact "
+        "observation of age, not proof that it is stuck, impossible, or why it remains active. "
         "structures is only an aggregate count by fixed type and "
         "active/building status; never claim locations, owning factions, or which specific structure changed. "
         "Agent conversation text is evidence to report, not "

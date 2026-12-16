@@ -1288,6 +1288,58 @@ def test_agent_task_assignment_trend_renders_changed_fixed_totals():
     assert _agent_task_assignment_trend_text([base, changed]) == "任務推移(最大3) 移動▃▁(1→0) 採取▃▁(1→0) 未▃█(1→3)"
 
 
+def test_agent_task_age_suffix_renders_only_stale_count():
+    from docich.adapters.ai_civ_observer_program import _agent_task_age_suffix
+
+    metrics = {
+        "populationLiving": 3,
+        "agentTaskAge": {"observedAgents": 2, "counts": {"fresh": 1, "stale": 1}},
+    }
+    assert _agent_task_age_suffix(metrics) == " / 停滞任務1"
+
+    fresh_only = {
+        "populationLiving": 3,
+        "agentTaskAge": {"observedAgents": 2, "counts": {"fresh": 2}},
+    }
+    assert _agent_task_age_suffix(fresh_only) == ""
+
+    no_tasks = {"populationLiving": 3, "agentTaskAge": {"observedAgents": 0, "counts": {}}}
+    assert _agent_task_age_suffix(no_tasks) == ""
+
+    broken = {
+        "populationLiving": 3,
+        "agentTaskAge": {"observedAgents": 3, "counts": {"fresh": 1, "stale": 1}},
+    }
+    assert _agent_task_age_suffix(broken) == ""
+
+
+def test_agent_task_age_trend_renders_only_changed_stale_series():
+    from docich.adapters.ai_civ_observer_program import _agent_task_age_trend_text
+
+    def row(fresh, ongoing, stale):
+        return {
+            "populationLiving": 3,
+            "agentTaskAgeObservedAgents": fresh + ongoing + stale,
+            "agentTaskAgeFreshTasks": fresh,
+            "agentTaskAgeOngoingTasks": ongoing,
+            "agentTaskAgeStaleTasks": stale,
+        }
+
+    base = row(2, 0, 0)
+    changed = row(1, 0, 1)
+    assert _agent_task_age_trend_text([base, changed]) == "停滞任務推移(最大1) ▁█(0→1)"
+
+    flat = row(1, 1, 1)
+    assert _agent_task_age_trend_text([flat, flat]) is None
+
+    zero_stale = row(1, 1, 0)
+    assert _agent_task_age_trend_text([zero_stale, row(2, 0, 0)]) is None
+
+    broken = dict(changed)
+    del broken["agentTaskAgeStaleTasks"]
+    assert _agent_task_age_trend_text([base, broken]) is None
+
+
 def test_agent_activity_trend_renders_only_changed_bounded_categories():
     from docich.adapters.ai_civ_observer_program import _agent_activity_trend_text
 
