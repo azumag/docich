@@ -9723,6 +9723,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2059-speedrun-battle-ahold",
             "hanjuku-chart-v2060-ch4-blocked-legs",
             "hanjuku-chart-v2060-speedrun-ch4-blocked-legs",
+            "hanjuku-chart-v2061-summon-overlay-watch",
+            "hanjuku-chart-v2061-speedrun-summon-overlay-watch",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

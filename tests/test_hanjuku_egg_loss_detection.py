@@ -346,13 +346,15 @@ def test_t15_disabled_or_empty_egg_row_is_not_white_and_other_owners_stay_separa
     BM.egg_battle_step(empty, mem)
     assert mem['battle'].get('egg_white_seen') is not True
 
-    # The enemy general's command box returns before the summon evidence.
+    # The enemy general's command box still mirrors its visible summon rows
+    # before returning, so the overlay does not lose the live monster state.
     from test_hanjuku_enemy_general_command import memory as enemy_memory, native
     enemy = native(17492)
     mem = enemy_memory()
-    before = dict(mem['battle'])
     assert BM.egg_battle_step(enemy, mem) == []
-    assert mem['battle'] == before
+    assert mem['battle']['summon_active'] is True
+    assert mem['battle']['ally_monster'] == 'ヒュドラ'
+    assert mem['battle']['ally_monster_hp'] == 396
     assert mem['battle'].get('egg_summon_seen') is not True
     assert mem['battle'].get('egg_white_seen') is not True
     assert mem['battle'].get('egg_melee_only') is not True
