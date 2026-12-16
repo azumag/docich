@@ -1862,6 +1862,9 @@ def _summon_scene(mem):
 # Summon dialogue advances by itself (19:57:04: the last page went to the box
 # with no A). A page still there after this many looks gets its A.
 SUMMON_DIALOGUE_LOOKS = 4
+# An OCR-empty page has no text identity, so require twice the unchanged-frame
+# proof before treating it as a final page rather than a dark transition.
+SUMMON_DIALOGUE_EMPTY_LOOKS = SUMMON_DIALOGUE_LOOKS * 2
 
 
 def _summon_text_identity_extends(previous, current):
@@ -1929,9 +1932,9 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
             or kind not in ('text', 'unknown') or not scene):
         mem.pop('summon_dialogue', None)
         return actions
-    if screen.hand is not None or _card_picker_rows(screen) or not screen.text:
-        # A visible cursor/picker or an empty dark frame is not safe typewriter
-        # evidence. In particular, never let a generic hold-A cross into a box.
+    if screen.hand is not None or _card_picker_rows(screen):
+        # A visible cursor/picker is not safe typewriter evidence. In
+        # particular, never let a generic hold-A cross into a box.
         mem.pop('summon_dialogue', None)
         return [] if not actions or a_advance_actions(actions) else actions
     key = f'text:{screen.text}' if kind == 'text' and screen.text else digest
@@ -1942,10 +1945,16 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
         return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     looks = (seen['looks'] + 1 if isinstance(seen, dict) and seen.get('key') == key
              and type(seen.get('looks')) is int else 1)
-    if looks >= SUMMON_DIALOGUE_LOOKS:
+    advance_looks = SUMMON_DIALOGUE_LOOKS if screen.text else SUMMON_DIALOGUE_EMPTY_LOOKS
+    if looks >= advance_looks:
         mem.pop('summon_dialogue', None)
-        _record(mem, 'summon_dialogue_advanced',
-                reason='同じ召喚戦会話ページが自動送りの猶予を超えて残ったため、所有者としてA長押しを1回送る')
+        if screen.text:
+            _record(mem, 'summon_dialogue_advanced',
+                    reason='同じ召喚戦会話ページが自動送りの猶予を超えて残ったため、所有者としてA長押しを1回送る')
+        else:
+            _record(mem, 'summon_dialogue_advanced',
+                    observed_metric={'empty_text': True, 'unchanged_observations': looks},
+                    reason='文字を読めない召喚戦会話ページが同一画像のまま自動送りの猶予を超えたため、所有者としてA長押しを1回送る')
         return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     mem['summon_dialogue'] = {'key': key, 'looks': looks}
     if isinstance(battle, dict):

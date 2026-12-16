@@ -168,7 +168,7 @@ def test_event_and_concert_phase_boss_entry_dialogue_is_owned_and_paced():
 
 
 
-def test_summon_menu_latch_keeps_empty_dark_frames_fail_closed():
+def test_summon_menu_latch_keeps_changing_empty_dark_frames_fail_closed():
     screen = Screen([], None, '', kind='unknown')
     mem = {'_records': []}
     menus._summon_scene(mem)
@@ -176,9 +176,28 @@ def test_summon_menu_latch_keeps_empty_dark_frames_fail_closed():
     for index in range(8):
         assert menus.summon_dialogue_pace(
             screen, mem, 'field', 'unknown', [menus.pad('a')], f'changing-{index}') == []
-    for _ in range(menus.SUMMON_DIALOGUE_LOOKS + 1):
-        assert menus.summon_dialogue_pace(screen, mem, 'field', 'unknown', [], 'stalled') == []
     assert not any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
+
+
+def test_a_static_empty_summon_text_frame_gets_a_conservative_paced_advance():
+    # docich#7179: OCR cannot read this battle text page, but its unchanged
+    # frame is still proof that the typewriter is not moving. Holding every
+    # empty page forever let one card-flow battle reach the 101-observation
+    # no-input fallback; use a stricter digest-stability bound, then the same
+    # reviewed battle-text hold as a readable final page.
+    screen = Screen([], None, '', kind='text')
+    mem = {'battle': {'summon_scene': True,
+                      'card_flow': {'stage': 'announce', 'selection_planned': True,
+                                    'card': 'イッテツーン'}},
+           '_records': []}
+    action = [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+    empty_looks = menus.SUMMON_DIALOGUE_EMPTY_LOOKS
+    assert empty_looks > menus.SUMMON_DIALOGUE_LOOKS
+    for _ in range(empty_looks - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'dialogue', 'text', action, 'stalled') == []
+    assert menus.summon_dialogue_pace(screen, mem, 'dialogue', 'text', action, 'stalled') == action
+    advanced = next(r for r in mem['_records'] if r['decision'] == 'summon_dialogue_advanced')
+    assert advanced['observed_metric']['empty_text'] is True
 
 
 def test_pending_summon_scene_latch_is_transferred_to_the_battle():
