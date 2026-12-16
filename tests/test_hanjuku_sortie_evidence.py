@@ -1093,9 +1093,8 @@ def test_a_card_absent_from_the_panel_is_left_behind_after_bounded_readings():
     assert rec['decision'] == 'card_dropped' and rec['dropped'] == ['ダイチスイム', 'ダイチスイム']
     assert rec['observed_metric']['complete_list'] is False      # 4 rows may hide more
     assert rec['deviation_reason'] == 'ダイチスイムを選べないため携行せずに出撃する'
-    assert policy._deploy_cards(policy._order(mem), mem) == ['ブラッキー']
-    # Every remaining planned card is picked: on to the sortie confirmation.
-    assert policy.deploy_step(screen, mem) == [policy.pad('b')]
+    assert policy._deploy_cards(policy._order(mem), mem) == ['ブラッキー', 'フットバース']
+    assert policy.deploy_step(screen, mem) == [policy.pad('down')]
 
 
 def test_no_carry_slot_left_drops_every_remaining_card():
