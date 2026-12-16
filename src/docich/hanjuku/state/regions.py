@@ -314,6 +314,8 @@ KEY_OWNERSHIP = {
     'order_start_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 指示開始tickの計画簿記
     'plan': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 領域dict自体の防御的pop
     'recruit_hold': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 採用保留(経済戦略も書く計画ホールド)
+    'chapter_start_recruit_pending': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 章替わり直後の初回ツキイチ募集強化
+    'chapter_start_recruit_month': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # その強化を使った最初の月
     'recruit_payroll_pending': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 章突入時に前章rosterから設定され次章へ持ち越す
     'recruit_roster_floor': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 採用roster下限(リセット登録のみ)
     'retake_failures': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 奪還失敗の戦略記録

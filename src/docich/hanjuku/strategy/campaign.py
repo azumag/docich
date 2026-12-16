@@ -53,6 +53,8 @@ def _enter_chapter(mem, chapter, *, reason, evidence=None):
     # blanking 現在収入 / 総賃金.
     _reset_chapter_scope(mem)
     mem['chapter'] = chapter
+    if chapter >= 2:
+        mem['chapter_start_recruit_pending'] = True
     # S3: the chapter reset above drops ``card_stock`` (chapter lifetime), so
     # the field inventory of the new chapter is unknown. Book the full read;
     # the first free map after the month's actions performs it.
