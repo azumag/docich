@@ -132,8 +132,8 @@ def _valid_detail(detail, sha):
     return files
 
 
-def deferred_chat_runtime_projected(data, details, before, after, policy=None) -> bool:
-    """Whether a deferred/partial projection provably included a chat runtime file.
+def deferred_runtime_projected(data, details, before, after, is_runtime_path, policy=None) -> bool:
+    """Whether a deferred/partial projection provably included a runtime file.
 
     This mirrors the gateway's co-change hold using one verified commit-detail
     response per compared commit.  It is deliberately strict: malformed,
@@ -162,11 +162,16 @@ def deferred_chat_runtime_projected(data, details, before, after, policy=None) -
     for files in detail_files.values():
         for item in files:
             path = item.get('filename')
-            if (is_chat_runtime_path(path)
+            if (is_runtime_path(path)
                     and not policy._is_ab_protected_path(path)
                     and path not in holds):
                 return True
     return False
+
+
+def deferred_chat_runtime_projected(data, details, before, after, policy=None) -> bool:
+    """Whether a deferred/partial projection provably included a chat runtime file."""
+    return deferred_runtime_projected(data, details, before, after, is_chat_runtime_path, policy)
 
 
 def classify_applied(data, before, after) -> str:
