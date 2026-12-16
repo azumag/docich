@@ -79,6 +79,57 @@ class MaintainTests(unittest.TestCase):
         v = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024)
         self.assertEqual(v['gc'], 'run')
 
+    def test_state_written_by_maintain_stays_within_reader_budget(self):
+        # #7198: a state file larger than STATE_MAX_BYTES is discarded by the
+        # reader, which used to re-disable the rate limiting on every run when
+        # a large fsck log was recorded.  The written state must always fit.
+        v = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024)
+        self.assertEqual(v['gc'], 'run')
+        self.assertLessEqual(self.state_file.stat().st_size, helper.STATE_MAX_BYTES)
+        output = v['canary']['fsck'].get('output') or ''
+        self.assertLessEqual(len(output), helper.CANARY_MAX_CHARS)
+        # The next run must read last_gc_epoch back and skip, proving the
+        # written state survived the reader's size gate.
+        followup = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024)
+        self.assertEqual(followup['gc'], 'skipped_interval')
+        self.assertIsNotNone(followup['last_gc_epoch'])
+
+    def test_write_state_shrinks_oversized_canary_instead_of_wedging(self):
+        # #7198 regression shape: even if a caller hands _write_state a canary
+        # far beyond the budget, the persisted file must stay readable rather
+        # than silently re-disabling the interval gate.
+        huge = {
+            'canary': {
+                'epoch': 1,
+                'count_objects': 'x' * 3000,
+                'fsck': {'status': 'error', 'exit_code': 1, 'output': 'y' * 6000},
+            },
+            'last_gc_epoch': 123,
+        }
+        helper._write_state(self.state_file, huge)
+        self.assertLessEqual(self.state_file.stat().st_size, helper.STATE_MAX_BYTES)
+        state = helper._read_state(self.state_file)
+        self.assertEqual(state.get('last_gc_epoch'), 123)
+        self.assertIn('canary', state)
+        # The bulky diagnostics are exactly what gets dropped.
+        self.assertNotIn('output', state['canary'].get('fsck', {}))
+
+    def test_oversized_legacy_state_recovers_into_bounded_state(self):
+        # A production state already bloated past the budget reads as fresh:
+        # the run re-canaries once and the rewritten file must then keep the
+        # interval gate working on later runs.
+        self.state_file.parent.mkdir(parents=True)
+        legacy = {'canary': {'epoch': 1, 'count_objects': 'z' * 5000,
+                             'fsck': {'status': 'error', 'output': 'y' * 5000}},
+                  'last_gc_epoch': 1}
+        self.state_file.write_text(json.dumps(legacy))
+        self.assertGreater(self.state_file.stat().st_size, helper.STATE_MAX_BYTES)
+        first = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024)
+        self.assertEqual(first['gc'], 'run')
+        self.assertLessEqual(self.state_file.stat().st_size, helper.STATE_MAX_BYTES)
+        second = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024)
+        self.assertEqual(second['gc'], 'skipped_interval')
+
     def test_post_deploy_mode_uses_prune_now_knob(self):
         v = helper.maintain(self.repo, self.state_file, 86400, 3*1024*1024, 'post_deploy')
         self.assertEqual(v['prune'], '--prune=now')

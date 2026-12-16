@@ -59,6 +59,24 @@ def _strip_deleted(value):
     return value[:-10] if value.endswith(" (deleted)") else value
 
 
+def _maps_line_target(line):
+    """Protected path referenced by one /proc/<pid>/maps row, if any.
+
+    maps rows are six whitespace-separated columns (addr perms offset dev
+    inode pathname); splitting with a maxsplit of 5 keeps whitespace inside
+    the pathname in the last field.  rsplit(None, 1) instead picked only the
+    final token, so paths with spaces and entries carrying a trailing
+    " (deleted)" tag never matched the "/" test and silently dropped out of
+    the protected refs (docich#7198).
+    """
+    parts = line.strip().split(None, 5)
+    if len(parts) == 6:
+        target = _strip_deleted(parts[5].strip())
+        if target.startswith("/"):
+            return target
+    return None
+
+
 def _process_references():
     """Resolve paths referenced by accessible /proc entries (never printed)."""
     refs = set()
@@ -90,9 +108,9 @@ def _process_references():
         try:
             with open(f"{base}/maps", "r", encoding="utf-8", errors="replace") as handle:
                 for line in handle:
-                    parts = line.rsplit(None, 1)
-                    if len(parts) == 2 and parts[1].startswith("/"):
-                        refs.add(parts[1])
+                    target = _maps_line_target(line)
+                    if target is not None:
+                        refs.add(target)
         except OSError:
             pass
     return refs
@@ -369,9 +387,16 @@ def _reclaim_root_debug(root_debug, apply):
         check = subprocess.run(
             ["sudo", "-n", "test", "-d", str(path)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, check=False,
+            stderr=subprocess.PIPE, text=True, check=False,
         )
         if check.returncode != 0:
+            # `test -d` exits 1 silently when the directory is absent, but when
+            # sudo itself refuses (NOPASSWD not configured) it exits 1 with a
+            # diagnostic on stderr.  Surface that distinction: previously both
+            # cases returned the same empty result and a missing sudoers entry
+            # was indistinguishable from a clean VM (docich#7198).
+            if check.stderr.strip():
+                result["sudo_denied"] = True
             return result
         link = subprocess.run(
             ["sudo", "-n", "test", "-L", str(path)],
