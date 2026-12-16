@@ -4415,7 +4415,7 @@ def test_agent_activity_metrics_are_fixed_aggregate_counts_without_raw_status():
         "observedAgents": 3,
         "autonomyEnabled": 2,
         "autonomyDisabled": 1,
-        "counts": {"gathering": 1, "hauling": 1, "waiting": 1},
+        "counts": {"gathering_food": 1, "hauling": 1, "waiting": 1},
     }
     serialized = json.dumps(activity, ensure_ascii=False)
     assert "inventory full" not in serialized
@@ -4426,9 +4426,9 @@ def test_agent_activity_metrics_are_fixed_aggregate_counts_without_raw_status():
 def test_agent_activity_classification_covers_upstream_generated_statuses():
     mod = runtime()
     cases = {
-        "gathering wood": "gathering",
-        "seeking food": "gathering",
-        "stone secured for founding camp": "gathering",
+        "gathering wood": "gathering_wood",
+        "seeking food": "gathering_food",
+        "stone secured for founding camp": "gathering_stone",
         "inventory full": "hauling",
         "24 resources await storage": "hauling",
         "preparing camp": "construction",
@@ -4446,6 +4446,40 @@ def test_agent_activity_classification_covers_upstream_generated_statuses():
     }
     for status, expected in cases.items():
         assert mod._activity_category(status) == expected, status
+
+
+def test_agent_activity_gather_task_uses_only_the_fixed_resource_kind():
+    mod = runtime()
+    data = _activity_ready_observation(copy.deepcopy(load_fixture()))
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-3"]["task"] = {
+        "type": "gather",
+        "resource": "stone",
+        "target": {"x": 987, "y": 654},
+        "source": "autonomy",
+        "issuedAtTick": 12,
+    }
+
+    activity = mod.normalize_observation(data)["metrics"]["agentActivity"]
+
+    assert activity["counts"] == {"gathering_stone": 1, "hauling": 1, "waiting": 1}
+    serialized = json.dumps(activity, ensure_ascii=False)
+    assert "987" not in serialized
+    assert "654" not in serialized
+    assert "target" not in serialized
+
+
+def test_agent_activity_malformed_task_is_fail_closed():
+    mod = runtime()
+    for task, match in (
+        (None, "task is invalid"),
+        ({"type": "combat"}, "task type is invalid"),
+        ({"type": "gather", "resource": "gold"}, "gather task resource is invalid"),
+    ):
+        data = copy.deepcopy(load_fixture())
+        data["snapshot"]["agents"][0].update({"autonomy": True, "status": "idle", "task": task})
+        with pytest.raises(ValueError, match=match):
+            mod.normalize_observation(data)
 
 
 def test_agent_activity_metrics_fail_closed_on_partial_or_malformed_live_fields():
@@ -4520,7 +4554,10 @@ def _activity_history_values(**overrides):
         "agentActivityObservedAgents": 3,
         "agentActivityAutonomyEnabledAgents": 2,
         "agentActivityAutonomyDisabledAgents": 1,
-        "agentActivityGatheringAgents": 1,
+        "agentActivityGatheringAgents": 0,
+        "agentActivityGatheringWoodAgents": 0,
+        "agentActivityGatheringStoneAgents": 0,
+        "agentActivityGatheringFoodAgents": 1,
         "agentActivityHaulingAgents": 1,
         "agentActivityConstructionAgents": 0,
         "agentActivityTradingAgents": 0,
@@ -4563,9 +4600,23 @@ def test_agent_activity_history_is_stored_backfilled_once_and_drift_fails_closed
     latest = rebuilt["metricsHistory"][-1]
     assert {key: latest[key] for key in mod.OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS} == expected
 
+    pre_refinement = copy.deepcopy(record)
+    for key in mod.OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS:
+        pre_refinement["metricsHistory"][-1].pop(key)
+    pre_refinement["metricsHistory"][-1]["agentActivityGatheringAgents"] = 1
+    same_tick = mod.diff_observation(data, pre_refinement)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick,
+    )
+    latest = rebuilt["metricsHistory"][-1]
+    assert {key: latest[key] for key in mod.OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS} == expected
+
     drifted = copy.deepcopy(record)
-    drifted["metricsHistory"][-1]["agentActivityGatheringAgents"] = 2
-    drifted["metricsHistory"][-1]["agentActivityHaulingAgents"] = 0
+    drifted["metricsHistory"][-1]["agentActivityGatheringAgents"] = 1
+    drifted["metricsHistory"][-1]["agentActivityGatheringFoodAgents"] = 0
     with pytest.raises(ValueError, match="agent activity history must end at its census"):
         mod.diff_observation(data, drifted)
 
@@ -4580,6 +4631,17 @@ def test_agent_activity_history_schema_is_fixed_bounded_and_consistent():
     }
     assert mod.validate_metrics_history([valid])[0]["agentActivityWaitingAgents"] == 1
 
+    pre_refinement = dict(valid)
+    for key in mod.OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS:
+        pre_refinement.pop(key)
+    pre_refinement["agentActivityGatheringAgents"] = 1
+    assert mod.validate_metrics_history([pre_refinement])[0]["agentActivityGatheringAgents"] == 1
+
+    partial_refinement = dict(valid)
+    del partial_refinement["agentActivityGatheringWoodAgents"]
+    with pytest.raises(ValueError, match="agent activity census is incomplete"):
+        mod.validate_metrics_history([partial_refinement])
+
     incomplete = dict(valid)
     del incomplete["agentActivityMovingAgents"]
     with pytest.raises(ValueError, match="agent activity census is incomplete"):
@@ -4593,7 +4655,7 @@ def test_agent_activity_history_schema_is_fixed_bounded_and_consistent():
     with pytest.raises(ValueError, match="agent activity census counts are inconsistent"):
         mod.validate_metrics_history([wrong_autonomy])
 
-    wrong_categories = dict(valid, agentActivityGatheringAgents=0)
+    wrong_categories = dict(valid, agentActivityGatheringFoodAgents=0)
     with pytest.raises(ValueError, match="agent activity census counts are inconsistent"):
         mod.validate_metrics_history([wrong_categories])
 

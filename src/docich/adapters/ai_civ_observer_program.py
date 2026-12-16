@@ -310,6 +310,9 @@ def _role_metrics_suffix(metrics) -> str:
 
 _AGENT_ACTIVITY_LABELS = {
     "gathering": "採取",
+    "gathering_wood": "木採",
+    "gathering_stone": "石採",
+    "gathering_food": "食採",
     "hauling": "搬送",
     "construction": "建設",
     "trading": "交易",

@@ -269,8 +269,25 @@ OBSERVER_ROLE_HISTORY_KEYS = (
     "roleObservedAgents",
     *OBSERVER_ROLE_COUNT_HISTORY_KEYS,
 )
+OBSERVER_AGENT_ACTIVITY_BASE_CATEGORIES = (
+    "gathering",
+    "hauling",
+    "construction",
+    "trading",
+    "moving",
+    "recovery",
+    "waiting",
+    "resource_shortage",
+    "other",
+)
+OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_CATEGORIES = (
+    "gathering_wood",
+    "gathering_stone",
+    "gathering_food",
+)
 OBSERVER_AGENT_ACTIVITY_CATEGORIES = (
     "gathering",
+    *OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_CATEGORIES,
     "hauling",
     "construction",
     "trading",
@@ -282,6 +299,9 @@ OBSERVER_AGENT_ACTIVITY_CATEGORIES = (
 )
 OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY = {
     "gathering": "agentActivityGatheringAgents",
+    "gathering_wood": "agentActivityGatheringWoodAgents",
+    "gathering_stone": "agentActivityGatheringStoneAgents",
+    "gathering_food": "agentActivityGatheringFoodAgents",
     "hauling": "agentActivityHaulingAgents",
     "construction": "agentActivityConstructionAgents",
     "trading": "agentActivityTradingAgents",
@@ -291,15 +311,29 @@ OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY = {
     "resource_shortage": "agentActivityResourceShortageAgents",
     "other": "agentActivityOtherAgents",
 }
+OBSERVER_AGENT_TASK_TYPES = ("move", "gather", "build", "deposit", "trade")
+_OBSERVER_TASK_ABSENT = object()
 OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS = tuple(
     OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]
     for category in OBSERVER_AGENT_ACTIVITY_CATEGORIES
 )
-OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS = (
+OBSERVER_AGENT_ACTIVITY_BASE_CATEGORY_HISTORY_KEYS = tuple(
+    OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]
+    for category in OBSERVER_AGENT_ACTIVITY_BASE_CATEGORIES
+)
+OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS = tuple(
+    OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]
+    for category in OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_CATEGORIES
+)
+OBSERVER_AGENT_ACTIVITY_BASE_HISTORY_KEYS = (
     "agentActivityObservedAgents",
     "agentActivityAutonomyEnabledAgents",
     "agentActivityAutonomyDisabledAgents",
-    *OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS,
+    *OBSERVER_AGENT_ACTIVITY_BASE_CATEGORY_HISTORY_KEYS,
+)
+OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS = (
+    *OBSERVER_AGENT_ACTIVITY_BASE_HISTORY_KEYS,
+    *OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS,
 )
 OBSERVER_AGENT_STATUS_MAX_CHARS = 256
 OBSERVER_STRUCTURE_TYPES = ("camp", "storehouse", "market", "workshop")
@@ -1029,16 +1063,22 @@ def _metrics_history_entry(value) -> dict:
                 raise ObserverRuntimeError("metrics history empty energy census is inconsistent")
         elif energy_total > observed_energy * OBSERVER_AGENT_ENERGY_MAX:
             raise ObserverRuntimeError("metrics history energy total is inconsistent")
-    agent_activity_present = [key in value for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS]
-    if any(agent_activity_present):
+    agent_activity_present = [key in value for key in OBSERVER_AGENT_ACTIVITY_BASE_HISTORY_KEYS]
+    gather_target_present = [key in value for key in OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS]
+    if any(agent_activity_present) or any(gather_target_present):
         if not all(agent_activity_present):
+            raise ObserverRuntimeError("metrics history agent activity census is incomplete")
+        if any(gather_target_present) and not all(gather_target_present):
             raise ObserverRuntimeError("metrics history agent activity census is incomplete")
         observed_activity = entry["agentActivityObservedAgents"]
         autonomy_sum = (
             entry["agentActivityAutonomyEnabledAgents"]
             + entry["agentActivityAutonomyDisabledAgents"]
         )
-        category_sum = sum(entry[key] for key in OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS)
+        category_keys = OBSERVER_AGENT_ACTIVITY_BASE_CATEGORY_HISTORY_KEYS
+        if all(gather_target_present):
+            category_keys += OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS
+        category_sum = sum(entry[key] for key in category_keys)
         if observed_activity > population:
             raise ObserverRuntimeError("metrics history agent activity census exceeds its population")
         if autonomy_sum != observed_activity or category_sum != observed_activity:
@@ -2009,10 +2049,22 @@ def validate_previous(previous: dict, region_id: str) -> None:
             for category, key in OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY.items():
                 activity_comparisons[key] = activity["counts"].get(category, 0)
             if any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS):
-                if not all(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_AGENT_ACTIVITY_BASE_HISTORY_KEYS):
                     raise ObserverRuntimeError("previous agent activity history must end at its census")
-                for key, expected in activity_comparisons.items():
-                    if latest[key] != expected:
+                target_keys_present = [key in latest for key in OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS]
+                if any(target_keys_present) and not all(target_keys_present):
+                    raise ObserverRuntimeError("previous agent activity history must end at its census")
+                comparison_keys = list(OBSERVER_AGENT_ACTIVITY_BASE_HISTORY_KEYS)
+                if all(target_keys_present):
+                    comparison_keys.extend(OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS)
+                else:
+                    # Pre-refinement history used agentActivityGatheringAgents
+                    # for every gatherer.  The refined same-tick census is
+                    # backfilled atomically instead of comparing that changed
+                    # meaning as if it were drift.
+                    comparison_keys.remove("agentActivityGatheringAgents")
+                for key in comparison_keys:
+                    if latest[key] != activity_comparisons[key]:
                         raise ObserverRuntimeError("previous agent activity history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
@@ -2784,14 +2836,41 @@ def _agent_status_text(value) -> str:
     return value.strip()
 
 
-def _activity_category(status: str) -> str:
+def _gather_task_resource(value) -> str | None:
+    """Fixed resource kind of an active gather task, or None for another task.
+
+    Task targets can carry coordinates, structure ids, or counterparty ids.  The
+    observer inspects only the fixed type/resource enum and never persists the
+    remainder.  Unknown or malformed task data is fail-closed rather than being
+    silently reclassified.
+    """
+
+    if not isinstance(value, dict):
+        raise ObserverRuntimeError("snapshot agent task is invalid")
+    task_type = value.get("type")
+    if task_type not in OBSERVER_AGENT_TASK_TYPES:
+        raise ObserverRuntimeError("snapshot agent task type is invalid")
+    if task_type != "gather":
+        return None
+    resource = value.get("resource")
+    if resource not in OBSERVER_RESOURCE_KINDS:
+        raise ObserverRuntimeError("snapshot agent gather task resource is invalid")
+    return resource
+
+
+def _activity_category(status: str, task=_OBSERVER_TASK_ABSENT) -> str:
     """Map upstream free-form status text to a bounded observer category.
 
     Upstream status strings can embed coordinates, target names, or agent ids.
     The stored census therefore uses only these fixed categories and never the
     raw text. Unknown future wording becomes ``other`` instead of inventing a
-    more specific activity.
+    more specific activity.  A valid active gather task can refine the generic
+    gathering category into its fixed resource kind without exposing its target.
     """
+    if task is not _OBSERVER_TASK_ABSENT:
+        task_resource = _gather_task_resource(task)
+        if task_resource is not None:
+            return f"gathering_{task_resource}"
     text = status.lower()
     parts = text.split()
     if text.startswith("resting "):
@@ -2806,10 +2885,13 @@ def _activity_category(status: str) -> str:
     if (text in {"inventory full", "returning resources", "no storage available",
                  "resources deposited"} or text.endswith(" resources await storage")):
         return "hauling"
-    if (text.startswith("gathering ")
-            or any(text == f"seeking {kind}" for kind in OBSERVER_RESOURCE_KINDS)
-            or any(text == f"{kind} secured for founding camp" for kind in OBSERVER_RESOURCE_KINDS)):
+    if text.startswith("gathering "):
+        if len(parts) >= 2 and parts[1] in OBSERVER_RESOURCE_KINDS:
+            return f"gathering_{parts[1]}"
         return "gathering"
+    for kind in OBSERVER_RESOURCE_KINDS:
+        if text == f"seeking {kind}" or text == f"{kind} secured for founding camp":
+            return f"gathering_{kind}"
     if (text.startswith("preparing ") or text.startswith("building ")
             or text.endswith(" complete") or text.endswith(" completed")
             or text.endswith(" already available") or text.startswith("no local site for ")
@@ -2893,7 +2975,10 @@ def agent_activity_metrics(snapshot: dict) -> dict:
         autonomy = agent.get("autonomy")
         if type(autonomy) is not bool:
             raise ObserverRuntimeError("snapshot agent autonomy is invalid")
-        category = _activity_category(_agent_status_text(agent.get("status")))
+        if "task" in agent:
+            category = _activity_category(_agent_status_text(agent.get("status")), agent.get("task"))
+        else:
+            category = _activity_category(_agent_status_text(agent.get("status")))
         counts[category] = counts.get(category, 0) + 1
         if autonomy:
             enabled += 1
@@ -6835,10 +6920,17 @@ def build_record(
                 raise ObserverRuntimeError("same-tick role history changed inconsistently")
         latest_activity_present = any(key in latest for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         current_activity_present = any(key in current_point for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
-        if not latest_activity_present and current_activity_present:
+        missing_refinement = (
+            latest_activity_present
+            and current_activity_present
+            and any(key not in latest for key in OBSERVER_AGENT_ACTIVITY_GATHER_TARGET_HISTORY_KEYS)
+        )
+        if (not latest_activity_present and current_activity_present) or missing_refinement:
             # Activity/autonomy categories are derived from the same already-
             # validated snapshot.  Backfill this exact same-tick census once
-            # rather than inventing older points.
+            # rather than inventing older points.  A pre-refinement point also
+            # receives the full refined key group atomically because its old
+            # gathering key used the pre-split meaning.
             for key in OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS:
                 latest[key] = current_point[key]
             history[-1] = _metrics_history_entry(latest)

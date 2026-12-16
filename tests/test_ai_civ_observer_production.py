@@ -1232,6 +1232,23 @@ def test_reproductive_metrics_suffix_renders_only_bounded_counts():
     assert _reproductive_metrics_suffix(invalid) == ""
 
 
+def test_agent_activity_suffix_renders_fixed_gather_target_labels():
+    from docich.adapters.ai_civ_observer_program import _agent_activity_suffix
+
+    metrics = {
+        "populationLiving": 6,
+        "agentActivity": {
+            "activityPresent": True,
+            "observedAgents": 6,
+            "autonomyEnabled": 5,
+            "autonomyDisabled": 1,
+            "counts": {"gathering_food": 4, "gathering_wood": 2},
+        },
+    }
+
+    assert _agent_activity_suffix(metrics) == " / 行動 食採4・木採2 / 自律5・外部1"
+
+
 def test_agent_activity_trend_renders_only_changed_bounded_categories():
     from docich.adapters.ai_civ_observer_program import _agent_activity_trend_text
 
@@ -1239,7 +1256,10 @@ def test_agent_activity_trend_renders_only_changed_bounded_categories():
         "agentActivityObservedAgents": 3,
         "agentActivityAutonomyEnabledAgents": 2,
         "agentActivityAutonomyDisabledAgents": 1,
-        "agentActivityGatheringAgents": 1,
+        "agentActivityGatheringAgents": 0,
+        "agentActivityGatheringWoodAgents": 0,
+        "agentActivityGatheringStoneAgents": 0,
+        "agentActivityGatheringFoodAgents": 1,
         "agentActivityHaulingAgents": 1,
         "agentActivityConstructionAgents": 0,
         "agentActivityTradingAgents": 0,
@@ -1249,9 +1269,9 @@ def test_agent_activity_trend_renders_only_changed_bounded_categories():
         "agentActivityResourceShortageAgents": 0,
         "agentActivityOtherAgents": 0,
     }
-    changed = dict(base, agentActivityGatheringAgents=0, agentActivityHaulingAgents=2)
+    changed = dict(base, agentActivityGatheringFoodAgents=0, agentActivityHaulingAgents=2)
 
-    assert _agent_activity_trend_text([base, changed]) == "行動推移(最大2) 採取▅▁(1→0) 搬送▅█(1→2)"
+    assert _agent_activity_trend_text([base, changed]) == "行動推移(最大2) 食採▅▁(1→0) 搬送▅█(1→2)"
     assert _agent_activity_trend_text([base, base]) is None
 
     incomplete = [dict(base), dict(changed)]
