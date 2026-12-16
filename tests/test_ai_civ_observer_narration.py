@@ -52,6 +52,10 @@ def draft():
                 "observedAgents": 12,
                 "counts": {"gather_autonomy": 8, "deposit_autonomy": 2, "build_external": 1, "unassigned": 1},
             },
+            "agentTaskAge": {
+                "observedAgents": 11,
+                "counts": {"fresh": 8, "ongoing": 2, "stale": 1},
+            },
             "structures": {
                 "observedStructures": 4,
                 "active": 3,
@@ -214,6 +218,10 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "agentTaskAssignments" in seen["prompt_text"]
     assert "targets, counterparties, coordinates" in seen["prompt_text"]
     assert "never claim where or with whom a specific agent works" in seen["prompt_text"]
+    assert "agentTaskAge" in seen["prompt_text"]
+    assert "stale task is an exact" in seen["prompt_text"]
+    assert "not proof that it is stuck" in seen["prompt_text"]
+    assert '"stale": 1' in seen["prompt_text"]
     assert "gather_autonomy" in seen["prompt_text"]
     assert "structures" in seen["prompt_text"]
     assert "never claim which individuals changed jobs" in seen["prompt_text"]
@@ -498,6 +506,41 @@ def test_invalid_agent_task_assignment_metrics_fail_closed_before_generation():
     denominator["metrics"]["agentTaskAssignments"]["counts"]["gather_autonomy"] = 7
     result = generate_narration(
         denominator, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_agent_task_age_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["agentTaskAge"]["counts"]["ancient"] = 1
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    inconsistent = draft()
+    inconsistent["metrics"]["agentTaskAge"]["counts"]["stale"] = 2
+    result = generate_narration(
+        inconsistent, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    denominator = draft()
+    denominator["metrics"]["agentTaskAge"]["observedAgents"] = 12
+    denominator["metrics"]["agentTaskAge"]["counts"]["fresh"] = 9
+    result = generate_narration(
+        denominator, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+    mismatch = draft()
+    mismatch["metrics"]["agentTaskAge"] = {"observedAgents": 10, "counts": {"fresh": 10}}
+    result = generate_narration(
+        mismatch, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
     )
     assert result.status == "invalid_input"

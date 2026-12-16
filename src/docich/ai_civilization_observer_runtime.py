@@ -339,6 +339,22 @@ OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS = (
     "agentTaskAssignmentObservedAgents",
     *OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORY_HISTORY_KEYS,
 )
+OBSERVER_AGENT_TASK_AGE_FRESH_TICKS = 96
+OBSERVER_AGENT_TASK_AGE_ONGOING_TICKS = 960
+OBSERVER_AGENT_TASK_AGE_BUCKETS = ("fresh", "ongoing", "stale")
+OBSERVER_AGENT_TASK_AGE_HISTORY_KEY_BY_BUCKET = {
+    "fresh": "agentTaskAgeFreshTasks",
+    "ongoing": "agentTaskAgeOngoingTasks",
+    "stale": "agentTaskAgeStaleTasks",
+}
+OBSERVER_AGENT_TASK_AGE_BUCKET_HISTORY_KEYS = tuple(
+    OBSERVER_AGENT_TASK_AGE_HISTORY_KEY_BY_BUCKET[bucket]
+    for bucket in OBSERVER_AGENT_TASK_AGE_BUCKETS
+)
+OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS = (
+    "agentTaskAgeObservedAgents",
+    *OBSERVER_AGENT_TASK_AGE_BUCKET_HISTORY_KEYS,
+)
 _OBSERVER_TASK_ABSENT = object()
 OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEYS = tuple(
     OBSERVER_AGENT_ACTIVITY_CATEGORY_HISTORY_KEY_BY_CATEGORY[category]
@@ -641,6 +657,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
         | set(OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS)
+        | set(OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS)
         | set(OBSERVER_MIGRATION_HISTORY_KEYS)
         | set(OBSERVER_ROLE_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
@@ -816,6 +833,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
                 raise ObserverRuntimeError("metrics history agent task assignment census is invalid")
+            entry[key] = count
+    for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history agent task age census is invalid")
             entry[key] = count
     for key in OBSERVER_MIGRATION_HISTORY_KEYS:
         if key in value:
@@ -1125,6 +1148,19 @@ def _metrics_history_entry(value) -> dict:
         category_sum = sum(entry[key] for key in OBSERVER_AGENT_TASK_ASSIGNMENT_CATEGORY_HISTORY_KEYS)
         if observed_tasks != population or category_sum != observed_tasks:
             raise ObserverRuntimeError("metrics history agent task assignment census counts are inconsistent")
+    task_age_present = [key in value for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS]
+    if any(task_age_present):
+        if not all(task_age_present):
+            raise ObserverRuntimeError("metrics history agent task age census is incomplete")
+        observed_age = entry["agentTaskAgeObservedAgents"]
+        age_sum = sum(entry[key] for key in OBSERVER_AGENT_TASK_AGE_BUCKET_HISTORY_KEYS)
+        if observed_age > population or age_sum != observed_age:
+            raise ObserverRuntimeError("metrics history agent task age census counts are inconsistent")
+        if all(task_assignment_present):
+            tasked = (entry["agentTaskAssignmentObservedAgents"]
+                      - entry["agentTaskAssignmentUnassignedAgents"])
+            if observed_age != tasked:
+                raise ObserverRuntimeError("metrics history agent task age census must match its assigned task census")
     migration_present = [key in value for key in OBSERVER_MIGRATION_HISTORY_KEYS]
     if any(migration_present):
         if not all(migration_present):
@@ -1842,6 +1878,17 @@ def validate_previous(previous: dict, region_id: str) -> None:
         task_assignments = validate_agent_task_assignment_metrics(metrics["agentTaskAssignments"])
         if task_assignments["observedAgents"] != len(ids):
             raise ObserverRuntimeError("previous agent task assignment census must match its living id set")
+    task_age = None
+    if "agentTaskAge" in metrics:
+        if metrics["agentTaskAge"] is None:
+            raise ObserverRuntimeError("previous agent task age metrics must be a bounded object")
+        task_age = validate_agent_task_age_metrics(metrics["agentTaskAge"])
+        if task_age["observedAgents"] > len(ids):
+            raise ObserverRuntimeError("previous agent task age census exceeds its living id set")
+        if task_assignments is not None:
+            tasked = task_assignments["observedAgents"] - task_assignments["counts"].get("unassigned", 0)
+            if task_age["observedAgents"] != tasked:
+                raise ObserverRuntimeError("previous agent task age census must match its assigned task census")
     structures = None
     if "structures" in metrics:
         if metrics["structures"] is None:
@@ -2132,6 +2179,23 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key, expected in task_comparisons.items():
                     if latest[key] != expected:
                         raise ObserverRuntimeError("previous agent task assignment history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if task_age is None and any(key in latest for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous agent task age history requires census metrics")
+        if task_age is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            age_comparisons = {
+                "agentTaskAgeObservedAgents": task_age["observedAgents"],
+            }
+            for bucket, key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEY_BY_BUCKET.items():
+                age_comparisons[key] = task_age["counts"].get(bucket, 0)
+            if any(key in latest for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous agent task age history must end at its census")
+                for key, expected in age_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous agent task age history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if structures is None and any(key in latest for key in OBSERVER_STRUCTURE_HISTORY_KEYS):
@@ -3189,6 +3253,76 @@ def agent_task_assignment_metrics(snapshot: dict) -> dict:
             category = f"{task_type}_{source}"
         counts[category] = counts.get(category, 0) + 1
     return validate_agent_task_assignment_metrics({
+        "observedAgents": observed,
+        "counts": counts,
+    })
+
+
+def validate_agent_task_age_metrics(value) -> dict:
+    """Bounded aggregate age census of active tasks on living agents.
+
+    Only fixed age-bucket counts persist.  Raw issued/expiry ticks, agent ids,
+    targets, and positions never persist.  The denominator is living agents
+    carrying a task, so it may be smaller than the population; unassigned
+    agents have no task age and stay outside the denominator.
+    """
+
+    required = {"observedAgents", "counts"}
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("agent task age metrics fields are invalid")
+    observed = _as_int(value.get("observedAgents"))
+    if observed is None or not 0 <= observed <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+        raise ObserverRuntimeError("agent task age census is invalid")
+    counts = value.get("counts")
+    if not isinstance(counts, dict) or len(counts) > len(OBSERVER_AGENT_TASK_AGE_BUCKETS):
+        raise ObserverRuntimeError("agent task age counts exceed the bounded buckets")
+    validated = {}
+    for bucket, count in counts.items():
+        if bucket not in OBSERVER_AGENT_TASK_AGE_BUCKETS:
+            raise ObserverRuntimeError("agent task age bucket is invalid")
+        if type(count) is not int or isinstance(count, bool) or not 1 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("agent task age count is invalid")
+        validated[bucket] = count
+    if sum(validated.values()) != observed:
+        raise ObserverRuntimeError("agent task age census counts are inconsistent")
+    if observed == 0 and validated:
+        raise ObserverRuntimeError("agent task age census counts are inconsistent")
+    ordered = {
+        bucket: validated[bucket]
+        for bucket in OBSERVER_AGENT_TASK_AGE_BUCKETS
+        if bucket in validated
+    }
+    return {"observedAgents": observed, "counts": ordered}
+
+
+def agent_task_age_metrics(snapshot: dict) -> dict:
+    """Bucket active-task ages of living agents without persisting raw ticks."""
+
+    tick = _as_int(snapshot.get("tick"))
+    if tick is None or tick < 0:
+        raise ObserverRuntimeError("snapshot tick must be a non-negative integer")
+    counts = {}
+    observed = 0
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0 or "task" not in agent:
+            continue
+        _validated_agent_task(agent.get("task"))
+        issued = agent["task"]["issuedAtTick"]
+        age = tick - issued
+        if age < 0:
+            raise ObserverRuntimeError("snapshot agent task issued tick is in the future")
+        observed += 1
+        if age <= OBSERVER_AGENT_TASK_AGE_FRESH_TICKS:
+            bucket = "fresh"
+        elif age <= OBSERVER_AGENT_TASK_AGE_ONGOING_TICKS:
+            bucket = "ongoing"
+        else:
+            bucket = "stale"
+        counts[bucket] = counts.get(bucket, 0) + 1
+    return validate_agent_task_age_metrics({
         "observedAgents": observed,
         "counts": counts,
     })
@@ -5322,6 +5456,7 @@ def normalize_observation(observation: dict) -> dict:
             "roles": role_metrics(snapshot),
             "agentActivity": agent_activity_metrics(snapshot),
             "agentTaskAssignments": agent_task_assignment_metrics(snapshot),
+            "agentTaskAge": agent_task_age_metrics(snapshot),
             "structures": structure_metrics(snapshot),
             "structureStorage": structure_storage_metrics(snapshot),
             "resources": resource_metrics(snapshot),
@@ -6909,6 +7044,12 @@ def build_record(
         current_point["agentTaskAssignmentObservedAgents"] = agent_tasks["observedAgents"]
         for category, key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY.items():
             current_point[key] = agent_tasks["counts"].get(category, 0)
+    task_age = metrics.get("agentTaskAge")
+    if isinstance(task_age, dict):
+        task_age = validate_agent_task_age_metrics(task_age)
+        current_point["agentTaskAgeObservedAgents"] = task_age["observedAgents"]
+        for bucket, key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEY_BY_BUCKET.items():
+            current_point[key] = task_age["counts"].get(bucket, 0)
     structure_storage = metrics.get("structureStorage")
     if isinstance(structure_storage, dict):
         structure_storage = validate_structure_storage_metrics(structure_storage)
@@ -7160,6 +7301,21 @@ def build_record(
             latest_task_present = True
         if latest_task_present != current_task_present:
             raise ObserverRuntimeError("same-tick agent task assignment history presence changed inconsistently")
+        latest_age_present = any(key in latest for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS)
+        current_age_present = any(key in current_point for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS)
+        if not latest_age_present and current_age_present:
+            # Task ages are derived from the same already-validated snapshot.
+            # Backfill this exact same-tick census once rather than inventing
+            # older points.
+            for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_age_present = True
+        if latest_age_present != current_age_present:
+            raise ObserverRuntimeError("same-tick agent task age history presence changed inconsistently")
+        for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick agent task age history changed inconsistently")
         for key in OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick agent task assignment history changed inconsistently")

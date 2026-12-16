@@ -41,6 +41,10 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS,
     OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEY_BY_CATEGORY,
     OBSERVER_AGENT_TASK_ASSIGNMENT_HISTORY_KEYS,
+    OBSERVER_AGENT_TASK_AGE_BUCKETS,
+    OBSERVER_AGENT_TASK_AGE_BUCKET_HISTORY_KEYS,
+    OBSERVER_AGENT_TASK_AGE_HISTORY_KEY_BY_BUCKET,
+    OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS,
     OBSERVER_AGENT_TASK_SOURCES,
     OBSERVER_AGENT_TASK_TYPES,
     OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
@@ -563,6 +567,29 @@ def _agent_task_assignment_suffix(metrics) -> str:
         return ""
     external_text = f"・外部{external}" if external else ""
     return f" / 任務 " + "・".join(parts) + external_text
+
+
+def _agent_task_age_suffix(metrics) -> str:
+    """Compact stale-task count; raw issued ticks are never shown."""
+
+    age = metrics.get("agentTaskAge")
+    if not isinstance(age, dict):
+        return ""
+    observed = age.get("observedAgents")
+    counts = age.get("counts")
+    if (not isinstance(counts, dict)
+            or type(observed) is not int or isinstance(observed, bool) or observed < 0):
+        return ""
+    for bucket, count in counts.items():
+        if (bucket not in OBSERVER_AGENT_TASK_AGE_BUCKETS
+                or type(count) is not int or isinstance(count, bool) or count <= 0):
+            return ""
+    if sum(counts.values()) != observed:
+        return ""
+    stale = counts.get("stale", 0)
+    if not stale:
+        return ""
+    return f" / 停滞任務{stale}"
 
 
 def _resource_amount(value) -> int | None:
@@ -1680,6 +1707,46 @@ def _agent_task_assignment_trend_text(history) -> str | None:
     return f"任務推移(最大{maximum}) {rendered}"
 
 
+def _agent_task_age_trend_text(history) -> str | None:
+    """Stale-task trend across the bounded census history; never raw ticks."""
+
+    if not isinstance(history, (list, tuple)):
+        return None
+    rows = []
+    for entry in history:
+        if not isinstance(entry, dict) or "agentTaskAgeObservedAgents" not in entry:
+            continue
+        if set(OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS) - set(entry):
+            return None
+        values = {}
+        for key in OBSERVER_AGENT_TASK_AGE_HISTORY_KEYS:
+            value = entry.get(key)
+            if type(value) is not int or isinstance(value, bool) or value < 0:
+                return None
+            values[key] = value
+        observed = values["agentTaskAgeObservedAgents"]
+        bucket_sum = sum(values[key] for key in OBSERVER_AGENT_TASK_AGE_BUCKET_HISTORY_KEYS)
+        population = entry.get("populationLiving")
+        if bucket_sum != observed:
+            return None
+        if (type(population) is not int or isinstance(population, bool)
+                or observed > population):
+            return None
+        rows.append(values)
+    if len(rows) < 2:
+        return None
+    rows = rows[-8:]
+    stale_key = OBSERVER_AGENT_TASK_AGE_HISTORY_KEY_BY_BUCKET["stale"]
+    stale_values = [row[stale_key] for row in rows]
+    if len(set(stale_values)) <= 1:
+        return None
+    maximum = max(stale_values)
+    if maximum == 0:
+        return None
+    return (f"停滞任務推移(最大{maximum}) "
+            f"{_count_sparkline(stale_values, maximum)}({stale_values[0]}→{stale_values[-1]})")
+
+
 def _activity_social_trend_text(history, social, social_recency=None) -> str | None:
     """Compact exchange/relationship trends on one bounded display line.
 
@@ -1692,6 +1759,9 @@ def _activity_social_trend_text(history, social, social_recency=None) -> str | N
     task_assignments = _agent_task_assignment_trend_text(history)
     if task_assignments is not None:
         parts.append(task_assignments)
+    task_age = _agent_task_age_trend_text(history)
+    if task_age is not None:
+        parts.append(task_age)
     agent_activity = _agent_activity_trend_text(history)
     if agent_activity is not None:
         parts.append(agent_activity)
@@ -2121,7 +2191,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         window_counts += f" / {pregnancy_loss_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_agent_task_assignment_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}{_lineage_history_suffix(draft.get('metricsHistory'))}",
+        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_agent_task_assignment_suffix(metrics)}{_agent_task_age_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}{_lineage_history_suffix(draft.get('metricsHistory'))}",
         window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]
