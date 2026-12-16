@@ -1453,6 +1453,35 @@ def test_stray_menu_backout_yields_to_an_active_sortie_order():
     assert state['stage'] == 'task_menu'
 
 
+def test_empty_process_finishes_before_a_boss_dispatch_yield():
+    # Live g1659 2026-12-16 17:34 JST: the scan completed with no tasks, but
+    # the boss-dispatch yield consumed every following map frame.  The owner
+    # therefore never reached this release and stayed alive to close the
+    # sortie castle menu.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='process', tasks=[], complete=True)
+    assert post.step(Screen([], None, '', kind='map'), mem, None,
+                     boss_dispatch=True) == []
+    assert 'post_month_status' not in _flow(mem)
+    assert any(r['decision'] == 'post_month_sequence_finished' for r in mem['_records'])
+
+
+def test_process_does_not_close_an_active_sortie_castle_menu():
+    # The same g1659 loop: process had no work left, yet every deploy-owned
+    # グリン castle_menu was backed out before the map release could run.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='process', tasks=[], steps=0)
+    _plan_region(mem)['active'] = 'A:add9c9b9:Mce15c8'
+    assert post.step(_castle_menu_with_hand(), mem, None) is None
+    assert state['stage'] == 'process'
+    _plan_region(mem).pop('active', None)
+    assert post.step(_castle_menu_with_hand(), mem, None) == [pad('b')]
+
+
 def test_stray_menu_back_out_is_bounded():
     mem = memory()
     post.arm(mem)
