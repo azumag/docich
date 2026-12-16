@@ -291,7 +291,7 @@ def _seen_amd_key(tmp_path, provider, *, mode=0o600, extra_env=None):
     with mock.patch.dict("os.environ", {}, clear=False) as ambient:
         ambient.pop("AMD_API_KEY", None)
         result = call_agent(spec, _request(spec), timeout=10, env=env)
-    assert result.rc == 0
+    assert result.returncode == 0
     return result.output.strip().removeprefix("key=")
 
 
