@@ -870,31 +870,41 @@ def _hanjuku_duel(battle, identity=None):
                                            'dropped_unconfirmed'} else 'unknown'
     excluded = plan.get('excluded')
     excluded = excluded if excluded in {'boss', 'enemy_unknown', 'ally_unknown'} else None
-    cards = []
+    # owner 2026-12-16: the overlay is an actionable battle panel, not a card
+    # inventory. Scan the whole audited plan, but project only rows whose egg-drop
+    # arithmetic already succeeded; otherwise the first sixteen inventory rows can
+    # hide the one usable dropper behind non-dropping cards.
+    drop_cards = []
     for row in plan.get('cards') or []:
-        if not isinstance(row, Mapping):
+        if not isinstance(row, Mapping) or row.get('drops') is not True:
             continue
         name = _hanjuku_name(row.get('name'), each=24)
-        if name is None or any(card['name'] == name for card in cards):
+        if name is None or any(card['name'] == name for card in drop_cards):
             continue
-        drops, usable = row.get('drops'), row.get('usable')
+        usable = row.get('usable')
         unavailable = row.get('unavailable')
         if unavailable not in {'not_carried', 'used', 'kit_unknown'}:
             unavailable = None
-        cards.append({
+        drop_cards.append({
             'name': name,
             'id': _hanjuku_bounded_int(row.get('id'), 0, 99),
             'egg_drop': _hanjuku_bounded_int(row.get('egg_drop'), 0, 99),
-            'drops': drops if isinstance(drops, bool) else None,
+            'drops': True,
             'stock': _hanjuku_bounded_int(row.get('stock'), 0, 99),
             'carried': _hanjuku_bounded_int(row.get('carried'), 0, 99),
             'available': _hanjuku_bounded_int(row.get('available'), 0, 99),
             'usable': usable if isinstance(usable, bool) else None,
             'unavailable': unavailable,
         })
-        if len(cards) >= 16:
-            break
-    total_cards = len(plan.get('cards') or []) if isinstance(plan.get('cards'), list) else 0
+    drop_cards.sort(key=lambda card: (
+        card['usable'] is not True,
+        card['egg_drop'] is None,
+        -(card['egg_drop'] or 0),
+        card['id'] is None,
+        card['id'] if type(card['id']) is int else 0,
+    ))
+    total_cards = len(drop_cards)
+    cards = drop_cards[:16]
     # A cached profile must belong to the same general as the HP row.
     enemy_profile = _hanjuku_profile(plan.get('enemy_profile'))
     ally_profile = _hanjuku_profile(plan.get('ally_profile'))

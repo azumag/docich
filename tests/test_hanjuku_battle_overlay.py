@@ -191,9 +191,12 @@ def test_compact_battle_egg_table_summon_cards_and_sidebar_fit(overlay_url, brow
             assert "HP226+114=340" in eggdrop
             assert "余り5" in eggdrop and "卵落>5" in eggdrop
             assert "成立" in eggdrop
-            assert await page.locator(".hanjuku-card-row").count() == 3
-            assert await page.locator(".hbadge.is-good").count() >= 2
-            assert await page.locator(".hbadge.is-bad").count() >= 2
+            assert await page.locator(".hanjuku-card-row").count() == 2
+            card_table_text = await page.locator(".hanjuku-card-table").inner_text()
+            assert "ファバード" in card_table_text
+            assert "レクイエム" not in card_table_text
+            assert await page.locator(".hanjuku-card-table .hbadge.is-good").count() >= 2
+            assert await page.locator(".hanjuku-card-table .hbadge.is-bad").count() == 0
             assert await page.locator(".hanjuku-egg-panel").count() == 2
             assert await page.locator(".hanjuku-use-compare td.current").count() == 2
             rows = await page.locator(".hanjuku-use-compare tbody tr").all_inner_texts()
@@ -238,8 +241,9 @@ def test_compact_battle_egg_table_summon_cards_and_sidebar_fit(overlay_url, brow
 
 def test_no_egg_drop_state_is_a_neutral_badge_without_fake_prediction(overlay_url, browser_factory):
     async def check(browser):
-        context, page, errors = await _open_overlay(
-            browser, overlay_url, _state(battle_lines(egg_state="none", machine=False)))
+        lines = [line for line in battle_lines(egg_state="none", machine=False)
+                 if "ファバード / ID 1" not in line]
+        context, page, errors = await _open_overlay(browser, overlay_url, _state(lines))
         try:
             await page.wait_for_selector(".hanjuku-battle-panel")
             assert errors == []
@@ -247,6 +251,7 @@ def test_no_egg_drop_state_is_a_neutral_badge_without_fake_prediction(overlay_ur
             text = await page.locator(".hanjuku-eggdrop").inner_text()
             assert "対象外" in text
             assert "成立（" not in text
+            assert await page.locator(".hanjuku-card-table").count() == 0
             assert await page.locator(".hanjuku-use-compare").count() == 0
             assert await page.locator(".hanjuku-monster-card").count() == 0
         finally:

@@ -2396,7 +2396,8 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     const eggPredict = pick(/^卵落: (.{1,700})$/);
     const cardStock = pick(/^切り札在庫: (.{1,200})$/);
     const cards = lines.filter(line => line.startsWith('切り札: '))
-      .map(line => hbParseCardLine(line.slice('切り札: '.length))).filter(Boolean).slice(0, 16);
+      .map(line => hbParseCardLine(line.slice('切り札: '.length))).filter(Boolean)
+      .filter(card => card.predictionTone === 'good').slice(0, 16);
     const eggTables = hbParseJsonLines(lines, 'HANJUKU_EGG_JSON:', hbEggJson);
     const monsters = hbParseJsonLines(lines, 'HANJUKU_MONSTER_JSON:', hbMonsterJson);
     const generalName = line => line ? line.split(' / ')[0].trim() : null;
