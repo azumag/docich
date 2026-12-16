@@ -9687,6 +9687,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2040-speedrun-singleton-zero-evidence",
             "hanjuku-chart-v2041-spare-cash-recruit-batch",
             "hanjuku-chart-v2041-speedrun-spare-cash-recruit-batch",
+            "hanjuku-chart-v2042-boss-after-egg-card",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
