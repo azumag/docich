@@ -4142,6 +4142,7 @@ def roster_probe_blocked(mem, source):
 
 
 def _finish_order(mem, state, **fields):
+    terminal_decision = fields.pop('terminal_decision', None)
     step = _plan_region(mem).get('active')
     if step and state in ('failed', 'done', 'launched', 'launched_unconfirmed'):
         flow_state = _flow(mem)
@@ -4180,7 +4181,7 @@ def _finish_order(mem, state, **fields):
                     own.extend(missing.elements())
             (mem.get('kit_spent') or {}).pop(step, None)
             (mem.get('sortie_confirm_miss') or {}).pop(step, None)
-        _record(mem, 'order_' + state, chart_step=step, **fields)
+        _record(mem, terminal_decision or 'order_' + state, chart_step=step, **fields)
         if state == 'failed':
             # Remember the content name: a rebuilt plan gives the same content a
             # new execution id, so it would be re-issued at once (g1133

@@ -149,9 +149,12 @@ MIN_MONTH_SECONDS = 120
 MAX_GAP_SECONDS = 60
 MIN_OBSERVATIONS = 20
 # A boss phase needs a fair window inside the closed month before the audit
-# can claim a missing boss sortie: the order dispatcher alone allows ~90 s
-# (ORDER_DISPATCH_STARVE_TICKS) for a pending order to reach order_start.
-MIN_BOSS_PHASE_SECONDS = 90
+# can claim a missing boss sortie.  Dense 250 ms observations make the
+# observation count cheap, but a carry-over sortie plus an unavoidable monthly
+# battle can consume most of a shorter late-month window before boss roster
+# preparation can even start (docich#7084).  A persistent stall still spans
+# the boundary and is judged with the whole following month.
+MIN_BOSS_PHASE_SECONDS = 180
 MIN_BOSS_PHASE_OBSERVATIONS = 20
 MAX_READ_BYTES = 2 * 1024 * 1024
 MAX_RECORD_BYTES = 32 * 1024

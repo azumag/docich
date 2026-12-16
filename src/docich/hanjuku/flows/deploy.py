@@ -3703,8 +3703,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 return _general_selection_actions(screen, chosen, move) if move else []
             from ..strategy import routes
             home = chart.home_castle(mem.get('chapter') or 1)
+            source = _source(order, mem)
             if (not _plan_region(mem).get('source_override', {}).get(order['step'])
-                    and home in _owned(mem)
+                    and home != source and home in _owned(mem)
                     and routes.order_allowed(mem, order, home)):
                 _plan_region(mem).setdefault('source_override', {})[order['step']] = home
                 _plan_region(mem).setdefault('general_override', {}).pop(order['step'], None)
@@ -3715,9 +3716,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 _plan_region(mem)['active'] = None
                 return [pad('b'), pad('b')]
         if move is None:
-            _finish_order(mem, 'failed', deviation_reason=f"{order['general']}が出撃一覧に見えない",
+            # No departure input was sent: the freshly read list refuted the
+            # planned actor.  Retire the stale order so the plan rebuilds from
+            # this roster, but do not call the non-launch a failed sortie.
+            _finish_order(mem, 'failed', terminal_decision='sortie_actor_missing',
+                          deviation_reason=f"{order['general']}が出撃一覧に見えない",
                           observed_metric=[w for _, _, w in _options(screen)][:12],
-                          reason='チャートの将軍が出撃元の城にいない')
+                          reason='チャートの将軍が出撃元の城にいないため、未送信の古い指示を終了し実名簿で選び直す')
             return [pad('b')]
         _note_general_select(screen, mem, order,
                              'a' if move == 'here' else 'move',
