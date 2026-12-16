@@ -41,7 +41,7 @@ const state = {
 };
 
 test("v26 admits hypothesis responses after a failed king probe at budget two", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v31");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v32");
   const first = chooseMove(state, { profile, seed: "fixture:75" });
   assert.equal(first.usi, "7h8i");
   const second = chooseMove({ ...state, attemptBudget: 2 }, {

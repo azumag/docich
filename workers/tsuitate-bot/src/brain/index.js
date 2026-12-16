@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v31";
+export const BRAIN_VERSION = "tsuitate-brain-v32";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -836,7 +836,25 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       && selected.coverage.fraction < FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD) {
     const fallbackPool = scored.filter((candidate) => candidate.priority >= 0 && candidate.priority < 100
       && candidate.role === "K");
-    if (fallbackPool.length) selected = selectFrom(fallbackPool);
+    if (fallbackPool.length) {
+      const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+      const kingEvidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
+      const fallbackRisk = fallbackPool.map((candidate) => ({
+        candidate,
+        exposure: kingPiece ? escapeExposure(observation, kingPiece.square, candidate.usi.slice(2, 4)) : 0,
+        hypothesisRisk: candidate.coverage.uncovered ?? 1,
+        evidenceCapture: (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT ? 1 : 0,
+      }));
+      if (Math.min(...fallbackRisk.map((entry) => entry.exposure)) < ESCAPE_EXPOSURE_LIMIT) {
+        const rankedFallback = fallbackRisk.sort((a, b) => b.evidenceCapture - a.evidenceCapture
+          || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
+            - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
+          || b.candidate.score - a.candidate.score);
+        selected = rankedFallback[0].candidate;
+      } else {
+        selected = selectFrom(fallbackPool);
+      }
+    }
   }
   return {
     usi: selected.usi, features: selected.features, score: selected.score,
