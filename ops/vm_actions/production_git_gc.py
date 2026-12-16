@@ -45,7 +45,13 @@ from pathlib import Path
 PRUNE_MODES = {"grace": "--prune=2.weeks.ago", "post_deploy": "--prune=now"}
 GIT_TIMEOUT = 600
 FSCK_TIMEOUT = 300
-CANARY_MAX_CHARS = 64 * 1024
+# Every state write must stay below STATE_MAX_BYTES, because _read_state
+# discards an oversized file as corrupt — a state that grows past it once
+# would disable the gc rate limiting on every later run (docich#7198).  The
+# canary fields are therefore capped well below the state budget: worst case
+# canary is roughly 2 x CANARY_MAX_CHARS plus small scalar keys, which keeps
+# the serialized state inside STATE_MAX_BYTES with room to spare.
+CANARY_MAX_CHARS = 1024
 STATE_MAX_BYTES = 4096
 LOOSE_SIZE_GC_KIB = 128 * 1024
 LOOSE_COUNT_GC_THRESHOLD = 2000
@@ -113,10 +119,31 @@ def _read_state(state_file: Path) -> dict:
 
 def _write_state(state_file: Path, state: dict) -> None:
     state_file.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(state, sort_keys=True)
+    if len(payload.encode("utf-8")) > STATE_MAX_BYTES:
+        # Defensive invariant: never persist a state the reader will discard.
+        # The canary is diagnostic-only, so drop its bulky fields first; if the
+        # remainder still does not fit, skip the write entirely — losing one
+        # epoch marker is safe (the next run re-canaries) while persisting an
+        # unreadable state would silently re-disable the rate limiting.
+        shrunk = dict(state)
+        canary = shrunk.get("canary")
+        if isinstance(canary, dict):
+            canary = dict(canary)
+            canary.pop("count_objects", None)
+            fsck = canary.get("fsck")
+            if isinstance(fsck, dict):
+                fsck = dict(fsck)
+                fsck.pop("output", None)
+                canary["fsck"] = fsck
+            shrunk["canary"] = canary
+            payload = json.dumps(shrunk, sort_keys=True)
+        if len(payload.encode("utf-8")) > STATE_MAX_BYTES:
+            return
     fd, tmp = tempfile.mkstemp(prefix=".git-gc-", dir=state_file.parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(state, handle, sort_keys=True)
+            handle.write(payload)
         os.replace(tmp, state_file)
     finally:
         if os.path.exists(tmp):

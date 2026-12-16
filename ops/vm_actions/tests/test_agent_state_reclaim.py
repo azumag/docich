@@ -202,6 +202,63 @@ class AgentStateReclaimTests(unittest.TestCase):
         self.assertNotIn(str(self.home), payload)
         self.assertNotIn('server.log', payload)
 
+    def test_maps_line_target_handles_plain_rows(self):
+        row = ('00400000-00452000 r-xp 00000000 08:01 1234'
+               '                          /usr/bin/python3.10\n')
+        self.assertEqual(helper._maps_line_target(row), '/usr/bin/python3.10')
+        # Rows without a pathname (anonymous mappings) protect nothing.
+        anon = '00452000-00453000 rw-p 00000000 00:00 0\n'
+        self.assertIsNone(helper._maps_line_target(anon))
+        # Non-absolute special files such as [heap]/[stack] protect nothing.
+        heap = '00e0c000-00e2d000 rw-p 00000000 00:00 0               [heap]\n'
+        self.assertIsNone(helper._maps_line_target(heap))
+
+    def test_maps_line_target_handles_deleted_and_whitespace_paths(self):
+        # #7198: the previous rsplit(None, 1) parsing read only the final
+        # token, so both of these rows dropped out of the protected refs.
+        deleted = ('7f1a2b000000-7f1a2b100000 r-xp 00000000 08:01 55'
+                   '                  /home/u/bin/agent worker (deleted)\n')
+        self.assertEqual(
+            helper._maps_line_target(deleted), '/home/u/bin/agent worker')
+        plain_deleted = ('7f1a2b000000-7f1a2b100000 r-xp 00000000 08:01 55'
+                         '            /home/u/bin/agent (deleted)\n')
+        self.assertEqual(helper._maps_line_target(plain_deleted), '/home/u/bin/agent')
+        spaced = ('7f1a2b000000-7f1a2b100000 r-xp 00000000 08:01 55'
+                  '                    /home/u/my logs/active log.so\n')
+        self.assertEqual(
+            helper._maps_line_target(spaced), '/home/u/my logs/active log.so')
+
+    def test_root_debug_sudo_denial_is_distinguished(self):
+        # #7198: a missing sudoers entry must not look identical to a clean
+        # VM. `test -d` fails silently for an absent directory, while sudo
+        # itself writes a diagnostic when it refuses the command.
+        def fake_run(cmd, **kwargs):
+            completed = mock.Mock()
+            completed.stdout = ''
+            if cmd[:2] == ['sudo', '-n'] and 'test' in cmd:
+                completed.returncode = 1
+                completed.stderr = 'sudo: a password is required\n'
+            else:
+                completed.returncode = 0
+                completed.stderr = ''
+            return completed
+        with mock.patch.object(helper.subprocess, 'run', side_effect=fake_run), \
+                mock.patch.object(helper, '_process_references', return_value=set()), \
+                mock.patch.object(helper, '_systemd_unit_text', return_value=''):
+            result = helper._reclaim_root_debug(helper.DEFAULT_ROOT_DEBUG, apply=False)
+        self.assertTrue(result.get('sudo_denied'))
+        self.assertEqual(result['errors'], 0)
+        # A silent exit-1 (directory genuinely absent) reports no sudo flag.
+        def absent_run(cmd, **kwargs):
+            completed = mock.Mock()
+            completed.stdout = ''
+            completed.stderr = ''
+            completed.returncode = 1 if cmd[:2] == ['sudo', '-n'] else 0
+            return completed
+        with mock.patch.object(helper.subprocess, 'run', side_effect=absent_run):
+            result = helper._reclaim_root_debug(helper.DEFAULT_ROOT_DEBUG, apply=False)
+        self.assertNotIn('sudo_denied', result)
+
 
 if __name__ == '__main__':
     unittest.main()

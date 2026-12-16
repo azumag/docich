@@ -77,6 +77,20 @@ class AgentStateRetentionWiringTests(unittest.TestCase):
             workflow.index("Run reviewed agent state reclaim"),
         )
 
+    def test_agent_state_reclaim_failure_does_not_abort_storage_reclaim(self):
+        # docich#7198: a partial failure inside the agent state helper used to
+        # exit the step non-zero and abort every later reclaim step. The step
+        # must continue-on-error with its outcome recorded, and the storage
+        # reclaim must still run after it.
+        workflow = WORKFLOW.read_text(encoding="utf-8")
+        step_start = workflow.index("Run reviewed agent state reclaim")
+        step_end = workflow.index("Run reviewed storage reclaim")
+        step = workflow[step_start:step_end]
+        self.assertIn("continue-on-error: true", step)
+        self.assertIn("id: agent_state_reclaim", step)
+        self.assertIn("Record agent state reclaim outcome", step)
+        self.assertIn("agent_state_reclaim outcome=", step)
+
 
 if __name__ == "__main__":
     unittest.main()

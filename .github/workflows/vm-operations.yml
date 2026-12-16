@@ -2006,6 +2006,13 @@ jobs:
           PY2
 
       - name: Run reviewed agent state reclaim
+        id: agent_state_reclaim
+        # A partial failure inside the helper (e.g. one section erroring)
+        # exits non-zero; without continue-on-error that aborted every later
+        # step of the reclaim job, including the independent storage reclaim
+        # below (docich#7198). The outcome is recorded in the summary, not
+        # hidden.
+        continue-on-error: true
         if: ${{ steps.auth.outputs.operation == 'reclaim' }}
         shell: bash
         env:
@@ -2021,6 +2028,17 @@ jobs:
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           { printf 'APPLY=%s\n' "$apply_flag"; cat control/ops/vm_actions/agent_state_reclaim_now.sh; } |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Record agent state reclaim outcome
+        if: ${{ always() && steps.auth.outputs.operation == 'reclaim' }}
+        shell: bash
+        env:
+          AGENT_STATE_OUTCOME: ${{ steps.agent_state_reclaim.outcome }}
+        run: |
+          echo "agent_state_reclaim outcome=${AGENT_STATE_OUTCOME}" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "${AGENT_STATE_OUTCOME}" == "failure" ]]; then
+            echo "::warning::agent_state_reclaim reported errors; see the section counts in its JSON verdict above"
+          fi
 
       - name: Run reviewed storage reclaim
         id: legacy_reclaim
