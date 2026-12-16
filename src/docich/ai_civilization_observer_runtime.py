@@ -174,6 +174,33 @@ OBSERVER_TRADE_RESOURCE_HISTORY_KEYS = (
     "tradeResourceClassifiedEvents",
     *OBSERVER_TRADE_RESOURCE_VOLUME_KEYS,
 )
+OBSERVER_RESOURCE_FLOW_EVENT_KINDS = {
+    "resourceGatheredEvents": "resource_gathered",
+    "resourceDepletedEvents": "resource_depleted",
+    "resourcesDepositedEvents": "resources_deposited",
+}
+OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS = tuple(
+    f"resourceGathered{kind.capitalize()}" for kind in OBSERVER_RESOURCE_KINDS
+)
+OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS = tuple(
+    f"resourceDepleted{kind.capitalize()}" for kind in OBSERVER_RESOURCE_KINDS
+)
+OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS = tuple(
+    f"resourcesDeposited{kind.capitalize()}" for kind in OBSERVER_RESOURCE_KINDS
+)
+OBSERVER_RESOURCE_FLOW_HISTORY_KEYS = (
+    "resourceGatheredEvents",
+    "resourceGatheredClassifiedEvents",
+    *OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS,
+    "resourceDepletedEvents",
+    "resourceDepletedClassifiedEvents",
+    *OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
+    "resourcesDepositedEvents",
+    "resourcesDepositedClassifiedEvents",
+    *OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
+)
+OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS = tuple(OBSERVER_RESOURCE_FLOW_EVENT_KINDS)
+OBSERVER_RESOURCE_FLOW_VALUE_MAX = OBSERVATION_MAX_EVENTS_PER_RUN * OBSERVER_AGENT_CAPACITY_MAX
 OBSERVER_SOCIAL_MEMORY_LIMIT = 8
 OBSERVER_SOCIAL_FAMILIARITY_MAX = 32
 OBSERVER_SOCIAL_HISTORY_KEYS = (
@@ -415,6 +442,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_ACTIVITY_HISTORY_KEYS)
         | set(OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS)
         | set(OBSERVER_TRADE_RESOURCE_HISTORY_KEYS)
+        | set(OBSERVER_RESOURCE_FLOW_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
@@ -474,6 +502,17 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history trade resource count is invalid")
+            entry[key] = count
+    for key in OBSERVER_RESOURCE_FLOW_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVATION_MAX_EVENTS_PER_RUN
+                if key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS or "ClassifiedEvents" in key
+                else OBSERVER_RESOURCE_FLOW_VALUE_MAX
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history resource flow count is invalid")
             entry[key] = count
     for key in OBSERVER_SOCIAL_HISTORY_KEYS:
         if key in value:
@@ -630,7 +669,7 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history exchange activity exceeds the event bound")
     topic_present = [key in value for key in OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS]
     if any(topic_present):
-        if not all(topic_present) or not all(activity_present):
+        if not all(topic_present) or not any(activity_present) or not all(activity_present):
             raise ObserverRuntimeError("metrics history conversation topic activity is incomplete")
         classified = entry["conversationTopicClassifiedEvents"]
         if sum(entry[key] for key in OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS) != classified:
@@ -639,7 +678,7 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history conversation topic counts exceed conversation events")
     trade_resource_present = [key in value for key in OBSERVER_TRADE_RESOURCE_HISTORY_KEYS]
     if any(trade_resource_present):
-        if not all(trade_resource_present) or not all(activity_present):
+        if not all(trade_resource_present) or not any(activity_present) or not all(activity_present):
             raise ObserverRuntimeError("metrics history trade resource activity is incomplete")
         classified_trade = entry["tradeResourceClassifiedEvents"]
         if classified_trade > entry["tradeCompletedEvents"]:
@@ -647,6 +686,35 @@ def _metrics_history_entry(value) -> dict:
         volume_cap = classified_trade * OBSERVER_AGENT_CAPACITY_MAX
         if any(entry[key] > volume_cap for key in OBSERVER_TRADE_RESOURCE_VOLUME_KEYS):
             raise ObserverRuntimeError("metrics history trade resource volumes are inconsistent")
+    resource_flow_present = [key in value for key in OBSERVER_RESOURCE_FLOW_HISTORY_KEYS]
+    if any(resource_flow_present):
+        if not all(resource_flow_present):
+            raise ObserverRuntimeError("metrics history resource flow activity is incomplete")
+        event_total = sum(entry[key] for key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS)
+        if event_total > OBSERVATION_MAX_EVENTS_PER_RUN:
+            raise ObserverRuntimeError("metrics history resource flow exceeds the event bound")
+        for prefix, volume_keys in (
+            ("resourceGathered", OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS),
+            ("resourcesDeposited", OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS),
+        ):
+            classified = entry[f"{prefix}ClassifiedEvents"]
+            if classified > entry[f"{prefix}Events"]:
+                raise ObserverRuntimeError("metrics history resource flow counts exceed their events")
+            volume_cap = classified * OBSERVER_AGENT_CAPACITY_MAX
+            volumes = [entry[key] for key in volume_keys]
+            if any(volume > volume_cap for volume in volumes):
+                raise ObserverRuntimeError("metrics history resource flow volumes are inconsistent")
+            if classified and sum(volumes) < classified:
+                raise ObserverRuntimeError("metrics history resource flow volumes are inconsistent")
+        depleted_classified = entry["resourceDepletedClassifiedEvents"]
+        if depleted_classified > entry["resourceDepletedEvents"]:
+            raise ObserverRuntimeError("metrics history resource flow counts exceed their events")
+        if sum(entry[key] for key in OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS) != depleted_classified:
+            raise ObserverRuntimeError("metrics history resource depletion counts are inconsistent")
+        if any(activity_present):
+            combined_events = event_total + sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS)
+            if combined_events > OBSERVATION_MAX_EVENTS_PER_RUN:
+                raise ObserverRuntimeError("metrics history public event activity exceeds the event bound")
     capacity_present = [key in value for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS]
     if any(capacity_present):
         if not all(capacity_present):
@@ -5094,6 +5162,7 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
             OBSERVER_ACTIVITY_HISTORY_KEYS
             + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS
             + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS
+            + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS
         )
     })
     if previous_tick is None:
@@ -5106,9 +5175,17 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     counts = {key: 0 for key in OBSERVER_ACTIVITY_HISTORY_KEYS}
     topic_counts = {key: 0 for key in OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS}
     trade_volumes = {key: 0 for key in OBSERVER_TRADE_RESOURCE_VOLUME_KEYS}
+    flow_counts = {key: 0 for key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS}
+    gathered_volumes = {key: 0 for key in OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS}
+    depleted_counts = {key: 0 for key in OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS}
+    deposited_volumes = {key: 0 for key in OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS}
     topic_classified = 0
     trade_classified = 0
+    gathered_classified = 0
+    depleted_classified = 0
+    deposited_classified = 0
     kind_to_key = {kind: key for key, kind in OBSERVER_ACTIVITY_EVENT_KINDS.items()}
+    flow_kind_to_key = {kind: key for key, kind in OBSERVER_RESOURCE_FLOW_EVENT_KINDS.items()}
     topic_to_key = {topic: key for key, topic in OBSERVER_CONVERSATION_TOPIC_EVENT_TYPES.items()}
 
     def trade_amounts(value, owner):
@@ -5121,16 +5198,58 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
                 raise ObserverRuntimeError(f"trade event {owner} resource amount is invalid")
             result[kind] = amount
         return result
+    def flow_resource_kind(value, owner):
+        if value not in OBSERVER_RESOURCE_KINDS:
+            raise ObserverRuntimeError(f"resource flow event {owner} resource kind is invalid")
+        return value
+
+    def flow_amount(value, owner, *, positive=False):
+        amount = _as_int(value)
+        minimum = 1 if positive else 0
+        if amount is None or not minimum <= amount <= OBSERVER_AGENT_CAPACITY_MAX:
+            raise ObserverRuntimeError(f"resource flow event {owner} amount is invalid")
+        return amount
+
     for event in events:
         if not isinstance(event, dict):
             raise ObserverRuntimeError("exchange activity events must be objects")
-        key = kind_to_key.get(event.get("kind"))
-        if key is None:
-            continue
         event_tick = _as_int(event.get("tick"))
+        key = kind_to_key.get(event.get("kind"))
+        flow_key = flow_kind_to_key.get(event.get("kind"))
+        if key is None and flow_key is None:
+            continue
         if event_tick is None or event_tick < 0:
             raise ObserverRuntimeError("exchange activity event tick is invalid")
         if not previous_tick < event_tick <= current_tick:
+            continue
+        if flow_key is not None:
+            flow_counts[flow_key] += 1
+            data = event.get("data")
+            if data is None:
+                continue
+            if not isinstance(data, dict):
+                raise ObserverRuntimeError("resource flow event data is invalid")
+            if flow_key == "resourceGatheredEvents":
+                kind = flow_resource_kind(data.get("resource"), "gathered")
+                amount = flow_amount(data.get("amount"), "gathered", positive=True)
+                gathered_volumes[f"resourceGathered{kind.capitalize()}"] += amount
+                gathered_classified += 1
+            elif flow_key == "resourceDepletedEvents":
+                kind = flow_resource_kind(data.get("resource"), "depleted")
+                depleted_counts[f"resourceDepleted{kind.capitalize()}"] += 1
+                depleted_classified += 1
+            elif flow_key == "resourcesDepositedEvents":
+                deposited = data.get("deposited")
+                if not isinstance(deposited, dict) or set(deposited) != set(OBSERVER_RESOURCE_KINDS):
+                    raise ObserverRuntimeError("resource flow event deposited resources are invalid")
+                total = 0
+                for kind in OBSERVER_RESOURCE_KINDS:
+                    amount = flow_amount(deposited.get(kind), "deposited")
+                    deposited_volumes[f"resourcesDeposited{kind.capitalize()}"] += amount
+                    total += amount
+                if total == 0 or total > OBSERVER_AGENT_CAPACITY_MAX:
+                    raise ObserverRuntimeError("resource flow event deposited total is invalid")
+                deposited_classified += 1
             continue
         counts[key] += 1
         if key == "agentConversationEvents":
@@ -5163,6 +5282,13 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     result.update(topic_counts)
     result["tradeResourceClassifiedEvents"] = trade_classified
     result.update(trade_volumes)
+    result.update(flow_counts)
+    result["resourceGatheredClassifiedEvents"] = gathered_classified
+    result.update(gathered_volumes)
+    result["resourceDepletedClassifiedEvents"] = depleted_classified
+    result.update(depleted_counts)
+    result["resourcesDepositedClassifiedEvents"] = deposited_classified
+    result.update(deposited_volumes)
     return result
 
 
@@ -5819,7 +5945,8 @@ def build_record(
             current_point[key] = cross_region[source_key]
     activity = diff.get("eventActivity")
     if isinstance(activity, dict) and activity.get("classificationPresent") is True:
-        for key in OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS:
+        for key in (OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS
+                    + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS):
             count = activity.get(key)
             if type(count) is not int or isinstance(count, bool):
                 raise ObserverRuntimeError("exchange activity history fields are incomplete")

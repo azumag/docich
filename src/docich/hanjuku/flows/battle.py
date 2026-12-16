@@ -1207,7 +1207,7 @@ def _unreadable_battle_frame(screen, mem, cur, *, transition_screen='battle_unre
 def _end_allied_egg_on_melee(mem, cur):
     """A full general melee panel ends the allied egg monster stage."""
     if not isinstance(cur, dict) or not cur.get('ally_egg_summoned') or cur.get('ally_egg_lost'):
-        return
+        return False
     cur['ally_egg_lost'] = True
     cur['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
     rescue = cur.get('survival')
@@ -1218,6 +1218,7 @@ def _end_allied_egg_on_melee(mem, cur):
             observed_metric={'ally': cur.get('ally'), 'enemy': cur.get('enemy'),
                              'tick': cur['ally_egg_lost_tick'], 'evidence': 'melee_panel'},
             reason='味方卵モンスターの召喚後に将軍の白兵パネルへ戻ったため、卵段階の終了として切り札優先へ進む')
+    return True
 
 
 # Readings a two-panel gate is waiting to see again, each [enemy, ally].
@@ -1587,7 +1588,7 @@ def battle_step(screen: Screen, mem):
     if (b.enemy, b.ally) != (cur['enemy'], cur['ally']):
         return []            # faded/partial panel: keep the last clear reading
     cur['away'] = 0
-    _end_allied_egg_on_melee(mem, cur)
+    allied_egg_ended_now = _end_allied_egg_on_melee(mem, cur)
     # Keep the display projection on the same arithmetic as this observation:
     # consumed cards and the enemy-egg state must not stay at the opening
     # snapshot (#2364). This only rewrites cur['egg_plan']; it records nothing
@@ -1609,6 +1610,38 @@ def battle_step(screen: Screen, mem):
         preempt_guard.pop('unread_ticks', None)
     _observe_unlocated_zero(mem, cur, b)
     _card_battle_reading(screen, cur, mem)
+    if (allied_egg_ended_now and not cur.get('card_flow') and not cur.get('command_open_pending')
+            and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)
+            and _single_digit_eggless_melee_finish(mem, cur) is None):
+        # Owner 2026-12-08: the boss egg keeps the general alive first, but the
+        # carried boss kit belongs to the first general panel after that egg
+        # stage ends.  Do not spend the short post-summon window re-entering
+        # survival/resource probes; open the card row immediately and let the
+        # ordinary card-flow bounds retry or settle the open.  The same panel's
+        # measured one-hit/single-digit finishes still conserve the card.
+        from .battle_menus import _boss_card_priority_cards
+        boss_cards = _boss_card_priority_cards(mem, cur)
+        if boss_cards:
+            card = boss_cards[0]
+            rescue = cur.get('survival')
+            if isinstance(rescue, dict):
+                rescue['egg_pending'] = False
+                rescue['egg_priority'] = False
+            _begin_card_flow(mem, cur, {'card': card, 'stage': 'menu',
+                                        'note': 'ボス戦の味方卵段階終了後に携行切り札を使用',
+                                        'enemy_hp_at_open': b.enemy_hp,
+                                        'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
+                                        'tactic_id': f"boss-after-egg:{cur.get('step')}:{card}"},
+                             source='boss_after_egg')
+            _record(mem, 'battle_card', **_card_actor_labels(cur), card=card, enemy=cur.get('enemy'),
+                    enemy_hp=b.enemy_hp, ally_hp=b.ally_hp,
+                    expected_metric='選択後の実使用告知と敵HP減少',
+                    observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                                     'cards_left': list(boss_cards[:6]),
+                                     'trigger': 'ally_egg_ended'},
+                    reason='ボス戦の味方卵段階が終了したため、白兵・救済確認より先に携行切り札を開く',
+                    resulting_event='card_planned')
+            return [pad('b')]
     flow = cur.get('card_flow')
     if isinstance(flow, dict):
         card = flow.get('card')

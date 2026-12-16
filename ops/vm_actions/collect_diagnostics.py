@@ -9685,8 +9685,11 @@ def _project_corner_state(data):
             "hanjuku-chart-v2039-speedrun-siege-replan-clock",
             "hanjuku-chart-v2040-singleton-zero-evidence",
             "hanjuku-chart-v2040-speedrun-singleton-zero-evidence",
-            "hanjuku-chart-v2041-post-egg-card-priority",
-            "hanjuku-chart-v2041-speedrun-post-egg-card-priority",
+            "hanjuku-chart-v2041-spare-cash-recruit-batch",
+            "hanjuku-chart-v2041-speedrun-spare-cash-recruit-batch",
+            "hanjuku-chart-v2042-boss-after-egg-card",
+            "hanjuku-chart-v2043-post-egg-card-priority",
+            "hanjuku-chart-v2043-speedrun-post-egg-card-priority",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

@@ -32,10 +32,14 @@ from ..ai_civilization_observer_runtime import (
     CORNER_ID,
     OBSERVATION_MAX_BYTES,
     OBSERVATION_MAX_TOTAL_BYTES,
+    OBSERVATION_MAX_EVENTS_PER_RUN,
     OBSERVER_MAX_HALO_REGIONS,
     OBSERVER_METRICS_HISTORY_CAP,
     OBSERVER_ACTIVITY_HISTORY_KEYS,
     OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
+    OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
+    OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
+    OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS,
     OBSERVER_AGENT_CAPACITY_MAX,
     OBSERVER_SOCIAL_HISTORY_KEYS,
     OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS,
@@ -704,7 +708,60 @@ def _inventory_capacity_trend_text(history) -> str | None:
     )
 
 
-def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None, energy_vitals=None, inventory_composition=None, structure_storage=None) -> list[str]:
+def _resource_flow_current_text(activity) -> str | None:
+    """Compact window resource-flow totals; never renders positions or actors."""
+
+    if not isinstance(activity, dict) or activity.get("classificationPresent") is not True:
+        return None
+    if "resourceGatheredEvents" not in activity:
+        return None
+
+    def count(key):
+        value = activity.get(key)
+        if type(value) is not int or isinstance(value, bool) or value < 0:
+            return None
+        return value
+
+    groups = (
+        ("resourceGathered", "採取", OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS),
+        ("resourcesDeposited", "保管", OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS),
+        ("resourceDepleted", "枯渇", OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS),
+    )
+    parts = []
+    for prefix, label, value_keys in groups:
+        total_events = count(f"{prefix}Events")
+        classified = count(f"{prefix}ClassifiedEvents")
+        if (total_events is None or classified is None or classified > total_events
+                or total_events > OBSERVATION_MAX_EVENTS_PER_RUN):
+            return None
+        values = []
+        for key in value_keys:
+            value = count(key)
+            if value is None:
+                return None
+            values.append(value)
+        if prefix != "resourceDepleted":
+            volume_cap = classified * OBSERVER_AGENT_CAPACITY_MAX
+            if any(value > volume_cap for value in values) or (classified and sum(values) < classified):
+                return None
+        elif sum(values) != classified:
+            return None
+        kind_parts = [
+            f"{kind_label}{value}"
+            for value, kind_label in zip(values, ("木", "石", "食"))
+            if value
+        ]
+        if kind_parts:
+            parts.append(f"{label}(" + "・".join(kind_parts) + ")")
+        unclassified = total_events - classified
+        if unclassified:
+            parts.append(f"{label}不明{unclassified}")
+    if not parts:
+        return None
+    return "窓内資源: " + "・".join(parts)
+
+
+def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None, energy_vitals=None, inventory_composition=None, structure_storage=None, activity=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -752,6 +809,9 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None, 
             availability_parts.append(f"{label}{positive}/{positive + depleted}")
         if availability_valid:
             lines[1] += " / 地表タイル: " + "・".join(availability_parts)
+    flow_current = _resource_flow_current_text(activity)
+    if flow_current is not None:
+        lines[1] += " / " + flow_current
     energy_current = _energy_vitals_text(energy_vitals)
     if agent_present:
         no_food = _resource_amount(resources.get("noCarriedFoodAgents"))
@@ -873,6 +933,25 @@ def _resource_trend_lines(history) -> list[str]:
                 f"枯渇タイル{_count_sparkline(depleted_totals, max(depleted_totals))}"
                 f"（{depleted_totals[0]}→{depleted_totals[-1]}）"
             )
+    def combined_series(keys):
+        series = [_trailing_resource_series(history, key) for key in keys]
+        if not series or any(len(values) != len(series[0]) for values in series):
+            return []
+        return [sum(values) for values in zip(*series)]
+
+    for keys, label in (
+        (OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS, "採取量"),
+        (OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS, "保管量"),
+    ):
+        totals = combined_series(keys)
+        if len(totals) >= 2:
+            resource_trend_parts.append(f"{label}{_sparkline(totals)}（{totals[0]}→{totals[-1]}）")
+    depletion_event_totals = combined_series(OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS)
+    if len(depletion_event_totals) >= 2:
+        resource_trend_parts.append(
+            f"枯渇発生{_count_sparkline(depletion_event_totals, max(depletion_event_totals))}"
+            f"（{depletion_event_totals[0]}→{depletion_event_totals[-1]}）"
+        )
     if resource_trend_parts:
         lines.append(" / ".join(resource_trend_parts))
     agent_series = []
@@ -1483,6 +1562,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             (draft.get("metrics") or {}).get("energyVitals"),
             (draft.get("metrics") or {}).get("inventoryComposition"),
             (draft.get("metrics") or {}).get("structureStorage"),
+            draft.get("eventActivity"),
         ),
         fallback="資源・食料 census はまだ観測できない。",
         limit=10,
@@ -1522,6 +1602,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             "構造物 census は固定type/statusのaggregateで、位置・所属勢力・個別進捗やどの構造物が変化したかは示さない。"
             "交流・交易の件数は bounded な公開イベント末尾に見えた観測窓内イベント数で、世界の全活動量ではない。"
             "交易資源量は成立イベントに offer/request があるものだけを fixed resource kind へ集計した窓内総量で、未分類・失敗・世界全体の流通量を含めない。"
+            "窓内資源流動は公開イベント尾部分の採取・枯渇・保管を fixed resource kind へ集計したもので、座標・実行者・全イベント網羅性・再生量や在庫収支の因果を断定しない。"
             "社会関係 census は optional な socialMemory を公開した個体だけを分母にしたaggregateで、未提供の個体・地域外への記憶・敵対関係を全関係とみなさない。"
             "HP census は生存個体のaggregateで、HP低下の原因を戦闘・飢餓・病気へ断定しない。"
             "エネルギー census も生存個体のaggregateで、固定した数値帯の分布であり、飢餓・疲労・行動不能やその原因を断定しない。"

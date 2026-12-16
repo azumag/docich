@@ -937,10 +937,16 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2040-singleton-zero-evidence'
     state['bot_version']='hanjuku-chart-v2040-speedrun-singleton-zero-evidence'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2040-speedrun-singleton-zero-evidence'
-    state['bot_version']='hanjuku-chart-v2041-post-egg-card-priority'
-    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2041-post-egg-card-priority'
-    state['bot_version']='hanjuku-chart-v2041-speedrun-post-egg-card-priority'
-    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2041-speedrun-post-egg-card-priority'
+    state['bot_version']='hanjuku-chart-v2041-spare-cash-recruit-batch'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2041-spare-cash-recruit-batch'
+    state['bot_version']='hanjuku-chart-v2041-speedrun-spare-cash-recruit-batch'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2041-speedrun-spare-cash-recruit-batch'
+    state['bot_version']='hanjuku-chart-v2042-boss-after-egg-card'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2042-boss-after-egg-card'
+    state['bot_version']='hanjuku-chart-v2043-post-egg-card-priority'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2043-post-egg-card-priority'
+    state['bot_version']='hanjuku-chart-v2043-speedrun-post-egg-card-priority'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2043-speedrun-post-egg-card-priority'
     assert 'SECRET' not in json.dumps(output)
     state.update(end_reason='SECRET-OUTCOME',bot_phase='SECRET-PHASE',bot_actions_sent='SECRET-COUNT',screen_unchanged_seconds=float('nan'))
     output=module._project_corner_state(state)

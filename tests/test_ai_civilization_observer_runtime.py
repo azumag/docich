@@ -572,6 +572,11 @@ def test_runtime_exchange_activity_counts_only_public_events_inside_the_window()
     assert all(activity[key] == 0 for key in mod.OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS)
     assert activity["tradeResourceClassifiedEvents"] == 0
     assert all(activity[key] == 0 for key in mod.OBSERVER_TRADE_RESOURCE_VOLUME_KEYS)
+    assert activity["resourceGatheredEvents"] == 1
+    assert activity["resourceGatheredClassifiedEvents"] == 0
+    assert all(activity[key] == 0 for key in mod.OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS)
+    assert activity["resourceDepletedEvents"] == 0
+    assert activity["resourcesDepositedEvents"] == 0
     assert "会話・交易イベントが継続するか" in mod.next_focus(diff)
 
     first = mod.diff_observation(data, None)
@@ -675,6 +680,89 @@ def test_runtime_trade_resource_activity_sums_fixed_resource_kind_amounts_only()
         mod.diff_observation(malformed_data, malformed_data["previous"])
 
 
+def test_runtime_resource_flow_activity_sums_fixed_kinds_without_positions_or_actors():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {
+            "id": "evt-before", "tick": 30, "kind": "resource_gathered", "message": "before",
+            "data": {"resource": "wood", "amount": 9},
+        },
+        {
+            "id": "evt-gather", "tick": 31, "kind": "resource_gathered", "message": "raw actor text",
+            "agentId": "agent-secret", "position": {"x": 9, "y": 9},
+            "data": {"resource": "wood", "amount": 2},
+        },
+        {
+            "id": "evt-depleted", "tick": 32, "kind": "resource_depleted", "message": "depleted",
+            "position": {"x": 8, "y": 8}, "data": {"resource": "stone"},
+        },
+        {
+            "id": "evt-deposit", "tick": 33, "kind": "resources_deposited", "message": "deposited",
+            "agentId": "agent-secret", "position": {"x": 7, "y": 7},
+            "data": {"deposited": {"wood": 1, "stone": 0, "food": 2}},
+        },
+        {"id": "evt-legacy", "tick": 34, "kind": "resource_gathered", "message": "legacy"},
+    ]
+
+    activity = mod.diff_observation(data, data["previous"])["eventActivity"]
+    assert activity["resourceGatheredEvents"] == 2
+    assert activity["resourceGatheredClassifiedEvents"] == 1
+    assert {key: activity[key] for key in mod.OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS} == {
+        "resourceGatheredWood": 2,
+        "resourceGatheredStone": 0,
+        "resourceGatheredFood": 0,
+    }
+    assert activity["resourceDepletedEvents"] == 1
+    assert activity["resourceDepletedClassifiedEvents"] == 1
+    assert {key: activity[key] for key in mod.OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS} == {
+        "resourceDepletedWood": 0,
+        "resourceDepletedStone": 1,
+        "resourceDepletedFood": 0,
+    }
+    assert activity["resourcesDepositedEvents"] == 1
+    assert activity["resourcesDepositedClassifiedEvents"] == 1
+    assert {key: activity[key] for key in mod.OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS} == {
+        "resourcesDepositedWood": 1,
+        "resourcesDepositedStone": 0,
+        "resourcesDepositedFood": 2,
+    }
+    assert "agent-secret" not in json.dumps(activity)
+    assert "position" not in activity
+
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert latest["resourceGatheredWood"] == 2
+    assert latest["resourceDepletedStone"] == 1
+    assert latest["resourcesDepositedFood"] == 2
+
+    zero_gather = copy.deepcopy(data)
+    zero_gather["events"][1]["data"]["amount"] = 0
+    with pytest.raises(ValueError, match="resource flow event gathered amount is invalid"):
+        mod.diff_observation(zero_gather, zero_gather["previous"])
+
+    unknown_depleted = copy.deepcopy(data)
+    unknown_depleted["events"][2]["data"]["resource"] = "gold"
+    with pytest.raises(ValueError, match="resource flow event depleted resource kind is invalid"):
+        mod.diff_observation(unknown_depleted, unknown_depleted["previous"])
+
+    incomplete_deposit = copy.deepcopy(data)
+    del incomplete_deposit["events"][3]["data"]["deposited"]["food"]
+    with pytest.raises(ValueError, match="resource flow event deposited resources are invalid"):
+        mod.diff_observation(incomplete_deposit, incomplete_deposit["previous"])
+
+    zero_deposit = copy.deepcopy(data)
+    zero_deposit["events"][3]["data"]["deposited"] = {"wood": 0, "stone": 0, "food": 0}
+    with pytest.raises(ValueError, match="resource flow event deposited total is invalid"):
+        mod.diff_observation(zero_deposit, zero_deposit["previous"])
+
+
 def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     mod = runtime()
     data = mod.load_observation(FIXTURE)
@@ -695,6 +783,9 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     assert all(latest[key] == 0 for key in mod.OBSERVER_CONVERSATION_TOPIC_COUNT_KEYS)
     assert latest["tradeResourceClassifiedEvents"] == 0
     assert all(latest[key] == 0 for key in mod.OBSERVER_TRADE_RESOURCE_VOLUME_KEYS)
+    assert latest["resourceGatheredEvents"] == 1
+    assert latest["resourceGatheredClassifiedEvents"] == 0
+    assert all(key in latest for key in mod.OBSERVER_RESOURCE_FLOW_HISTORY_KEYS)
 
     base_point = {
         "tick": 1,
@@ -765,6 +856,58 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     inconsistent_trade["tradeOfferFood"] = mod.OBSERVER_AGENT_CAPACITY_MAX + 1
     with pytest.raises(ValueError, match="trade resource volumes are inconsistent"):
         mod.validate_metrics_history([inconsistent_trade])
+
+    topic_without_activity = copy.deepcopy(valid_topics)
+    for key in mod.OBSERVER_ACTIVITY_HISTORY_KEYS:
+        del topic_without_activity[key]
+    with pytest.raises(ValueError, match="conversation topic activity is incomplete"):
+        mod.validate_metrics_history([topic_without_activity])
+
+    trade_without_activity = copy.deepcopy(valid_trade)
+    for key in mod.OBSERVER_ACTIVITY_HISTORY_KEYS:
+        del trade_without_activity[key]
+    with pytest.raises(ValueError, match="trade resource activity is incomplete"):
+        mod.validate_metrics_history([trade_without_activity])
+
+    flow_values = dict.fromkeys(mod.OBSERVER_RESOURCE_FLOW_HISTORY_KEYS, 0)
+    flow_values.update({
+        "resourceGatheredEvents": 2,
+        "resourceGatheredClassifiedEvents": 1,
+        "resourceGatheredWood": 2,
+        "resourceDepletedEvents": 1,
+        "resourceDepletedClassifiedEvents": 1,
+        "resourceDepletedStone": 1,
+        "resourcesDepositedEvents": 1,
+        "resourcesDepositedClassifiedEvents": 1,
+        "resourcesDepositedFood": 2,
+    })
+    valid_flow = dict(valid, **flow_values)
+    assert mod.validate_metrics_history([valid_flow])[0]["resourceGatheredWood"] == 2
+
+    partial_flow = copy.deepcopy(valid_flow)
+    del partial_flow["resourcesDepositedFood"]
+    with pytest.raises(ValueError, match="resource flow activity is incomplete"):
+        mod.validate_metrics_history([partial_flow])
+
+    excessive_flow = copy.deepcopy(valid_flow)
+    excessive_flow["resourceGatheredClassifiedEvents"] = 3
+    with pytest.raises(ValueError, match="resource flow counts exceed their events"):
+        mod.validate_metrics_history([excessive_flow])
+
+    inconsistent_volume = copy.deepcopy(valid_flow)
+    inconsistent_volume["resourceGatheredWood"] = mod.OBSERVER_AGENT_CAPACITY_MAX + 1
+    with pytest.raises(ValueError, match="resource flow volumes are inconsistent"):
+        mod.validate_metrics_history([inconsistent_volume])
+
+    missing_volume = copy.deepcopy(valid_flow)
+    missing_volume["resourceGatheredWood"] = 0
+    with pytest.raises(ValueError, match="resource flow volumes are inconsistent"):
+        mod.validate_metrics_history([missing_volume])
+
+    inconsistent_depletion = copy.deepcopy(valid_flow)
+    inconsistent_depletion["resourceDepletedStone"] = 0
+    with pytest.raises(ValueError, match="resource depletion counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent_depletion])
 
 
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
