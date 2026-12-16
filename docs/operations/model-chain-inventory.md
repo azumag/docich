@@ -206,3 +206,8 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
    `opencode-go:muse-ember-1.1` に置き換える。本番 VM の opencode 1.18.27 で応答を確認した。
    `-free` と違い Go の利用枠を消費する可能性がある。生成物の `hanjuku-speedrun.toml` は
    手編集せず、次の再生成で反映する。本番 `.env` はチェーンを上書きしているので別に置換する。
+6. （2026-12-17）無料の AMD を有料の Go モデルより先にする。`script_agents` / `improve_agents` /
+   `hanjuku-hero` の `agents` は `amd:DeepSeek-V4-Flash` を先頭にした。それまで docich の AMD は
+   `AMD_API_KEY` が無いため毎回 `Login required` で失敗していた。`amd:` を呼ぶときだけ
+   `~/.config/soren-litellm.env`（`DOCICH_AMD_ENV_FILE` で差し替え可）から読む。鍵は複製しない。
+   soren の改善系チェーンは実行側が `amd:` に対応していないので変えていない。

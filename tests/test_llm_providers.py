@@ -274,3 +274,38 @@ def test_sarashina_profile_routes_only_to_fixed_endpoint_and_fails_fast_otherwis
         parse_agents("sarashina-api:sarashina3-nano,opencode:fixture")
     from docich.cc_translation_adapter import parse_upstream
     assert parse_upstream("sarashina-api:sarashina3-nano").provider == "sarashina-api"
+
+
+def _seen_amd_key(tmp_path, provider, *, mode=0o600, extra_env=None):
+    """Run a fake opencode and report the AMD_API_KEY it received."""
+    from docich.llm.contracts import AgentSpec
+
+    config = tmp_path / ".config"
+    config.mkdir(exist_ok=True)
+    env_file = config / "soren-litellm.env"
+    env_file.write_text('OPENCODE_GO_API_KEY=other\nAMD_API_KEY="fixture-amd-key"\n', encoding="utf-8")
+    env_file.chmod(mode)
+    script = _script(tmp_path, "import os\nprint('key=' + os.environ.get('AMD_API_KEY', 'missing'))\n")
+    spec = AgentSpec(raw=f"{provider}:fixture", provider=provider, model="fixture")
+    env = {"OPENCODE_BIN": str(script), "HOME": str(tmp_path), **(extra_env or {})}
+    with mock.patch.dict("os.environ", {}, clear=False) as ambient:
+        ambient.pop("AMD_API_KEY", None)
+        result = call_agent(spec, _request(spec), timeout=10, env=env)
+    assert result.returncode == 0
+    return result.output.strip().removeprefix("key=")
+
+
+def test_amd_call_reads_key_from_owner_env_file(tmp_path):
+    assert _seen_amd_key(tmp_path, "amd") == "fixture-amd-key"
+
+
+def test_amd_key_is_not_given_to_other_providers(tmp_path):
+    assert _seen_amd_key(tmp_path, "opencode-go") == "missing"
+
+
+def test_amd_key_from_environment_wins_over_file(tmp_path):
+    assert _seen_amd_key(tmp_path, "amd", extra_env={"AMD_API_KEY": "from-env"}) == "from-env"
+
+
+def test_amd_key_file_readable_by_others_is_ignored(tmp_path):
+    assert _seen_amd_key(tmp_path, "amd", mode=0o644) == "missing"
