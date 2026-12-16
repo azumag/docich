@@ -10,6 +10,7 @@ from ..state.regions import world as _world, sorties as _sorties, plan as _plan_
 
 from collections import Counter
 import hashlib
+import time
 
 from ... import (hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust,
                  hanjuku_reference as reference)
@@ -35,6 +36,18 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait,
                                _source_list_open, _source_location_recheck, _source_location_recheck_due,
                                _unplaced_castle_generals, _staffed_sortie_sources, roster_probe_blocked)
+
+
+def _note_chart_plan_adoption(mem):
+    """Remember both the observation tick and wall time of this plan.
+
+    Observation ticks are no longer a stable wall-clock unit: active battle
+    and menu frames are sampled much faster than idle map frames.  The siege
+    re-arm deadline therefore uses the wall-clock marker, while the tick
+    remains for legacy state and tick-based ordering logic.
+    """
+    mem['chart_plan_tick'] = int(mem.get('tick') or 0)
+    _plan_region(mem)['chart_plan_adopted_at'] = time.time()
 
 
 def _march_blocked(chapter, source, target, owned):
@@ -4426,7 +4439,7 @@ def _mechanical_boss_plan(mem, rid):
     if plan_region.get('active') not in {o['step'] for o in chosen}:
         plan_region['active'] = None
     plan_region['attack'] = None
-    mem['chart_plan_tick'] = int(mem.get('tick') or 0)
+    _note_chart_plan_adoption(mem)
     _record(mem, 'mechanical_boss_plan', strategy_variant='mechanical_boss',
             chart_step=None,
             observed_metric={'chapter': chapter,
@@ -4698,6 +4711,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
                for o in stored.get('orders') or ()):
             _note_hub_reinforce(mem)
         mem.setdefault('chart_plan_tick', int(mem.get('tick') or 0))
+        _plan_region(mem).setdefault('chart_plan_adopted_at', time.time())
         state.pop('interim_order', None)
         return
     doc = {'schema': chart_adjust.SCHEMA, 'chapter': chapter, 'request_id': rid,
@@ -5052,7 +5066,7 @@ def _adopt_plan(mem, doc, rid):
         'recruitment': doc.get('recruitment')}
     from .orders import _clear_stale_pending_overrides
     _clear_stale_pending_overrides(mem)
-    mem['chart_plan_tick'] = int(mem.get('tick') or 0)
+    _note_chart_plan_adoption(mem)
     mem.pop('plan_stale_signature', None)
     # Several boss waves march at once, so each new boss order takes the next
     # probe candidate in rotation instead of every wave aiming at the same

@@ -49,6 +49,48 @@ def test_a_fresh_plan_is_not_rebuilt(armed):
     assert not armed
 
 
+def test_legacy_state_uses_the_bounded_tick_fallback(armed):
+    # Pre-wall-clock state has only observation ages.  That migration fallback
+    # must still fit inside a siege month instead of keeping the old 900-tick
+    # multi-month wait.
+    mem = memory(chart_plan_tick=100000 - O.PLAN_STARVE_TICKS)
+    assert O.plan_starved_rearm(mem, 'battle', 'battle') is True
+    mem = memory(chart_plan_tick=100000 - O.PLAN_STARVE_TICKS + 1)
+    assert O.plan_starved_rearm(mem, 'battle', 'battle') is False
+
+
+def test_the_siege_deadline_uses_wall_clock_not_observation_ticks(armed, monkeypatch):
+    # docich#7107: after active-frame observation speedups, 900 observations no
+    # longer represented a stable duration.  A siege month can close before the
+    # old tick budget ever lets the dead plan rebuild.
+    mem = memory()
+    mem['plan']['chart_plan_adopted_at'] = 1000.0
+    monkeypatch.setattr(O.time, 'time', lambda: 1000.0 + O.PLAN_STARVE_SECONDS - 1)
+    assert O.plan_starved_rearm(mem, 'battle', 'battle') is False
+    assert not armed
+
+    monkeypatch.setattr(O.time, 'time', lambda: 1000.0 + O.PLAN_STARVE_SECONDS + 1)
+    assert O.plan_starved_rearm(mem, 'battle', 'battle') is True
+    assert armed == [mem]
+    assert mem['plan']['off_map_replan_at'] == 1000.0 + O.PLAN_STARVE_SECONDS + 1
+
+
+def test_a_dropped_plan_rearms_once_then_wall_clock_spaces_retries(armed, monkeypatch):
+    # A foreign/unlisted-source drop leaves no chart_plan worth preserving.
+    # It must not wait for another 900-tick adoption age, but a rebuild that
+    # still finds no candidate must not run on every battle observation either.
+    mem = memory(chart_plan_tick=None, plan={'chart_plan': None, 'orders': {}})
+    monkeypatch.setattr(O.time, 'time', lambda: 2000.0)
+    assert O.plan_starved_rearm(mem, 'battle', 'battle') is True
+    assert mem['plan']['off_map_replan_at'] == 2000.0
+
+    assert O.plan_starved_rearm(mem, 'battle', 'battle') is False
+    assert len(armed) == 1
+    monkeypatch.setattr(O.time, 'time', lambda: 2000.0 + O.PLAN_STARVE_SECONDS + 1)
+    assert O.plan_starved_rearm(mem, 'battle', 'battle') is True
+    assert len(armed) == 2
+
+
 def test_a_march_in_flight_is_not_disturbed(armed):
     mem = memory(world={'sorties': {'S1': {'status': 'en_route'}}})
     assert O.plan_starved_rearm(mem, 'battle', 'battle') is False
