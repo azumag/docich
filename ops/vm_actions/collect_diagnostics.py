@@ -9537,6 +9537,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2036-speedrun-egg-confirmed-resummon",
             "hanjuku-chart-v2037-card-carry-audit",
             "hanjuku-chart-v2037-speedrun-card-carry-audit",
+            "hanjuku-chart-v2038-sortie-audit-windows",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

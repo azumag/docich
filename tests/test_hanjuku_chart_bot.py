@@ -1257,16 +1257,14 @@ def test_missing_chart_general_is_never_replaced_by_the_hero():
     s = parse(c.frame())
     assert s.kind == 'general_list'
     actions = policy.deploy_step(s, mem)
-    assert actions == [policy.pad('b'), policy.pad('b')]
+    assert actions == [policy.pad('b')]
     assert not (_plan_region(mem).get('general_override') or {}).get('1-C1')
-    assert _plan_region(mem)['source_override']['1-C1'] == 'アルマムーン'
+    assert not (_plan_region(mem).get('source_override') or {}).get('1-C1')
+    assert _plan_region(mem)['orders']['1-C1'] == 'failed'
     decisions = [r['decision'] for r in mem['_records']]
     assert 'hero_substitute_refused' in decisions and 'order_substitute' not in decisions
-    # Second visit with only the hero again: the order fails, the hero stays.
-    _plan_region(mem)['active'] = '1-C1'
-    actions = policy.deploy_step(parse(c.frame()), mem)
-    assert not (_plan_region(mem).get('general_override') or {}).get('1-C1')
-    assert _plan_region(mem)['orders']['1-C1'] == 'failed'
+    assert mem['_records'][-1]['decision'] == 'sortie_actor_missing'
+    assert 'order_failed' not in decisions
 
 
 def test_empty_general_list_canvas_parses_as_general_list_without_hand():
@@ -1280,9 +1278,10 @@ def test_empty_general_list_canvas_parses_as_general_list_without_hand():
     assert s.kind == 'general_list'
     mem = {'chapter': 1, 'active': '1-C1', 'orders': {'1-C1': 'pending'}}
     actions = policy.deploy_step(s, mem)
-    assert actions == [policy.pad('b'), policy.pad('b')]
-    assert _plan_region(mem)['source_override']['1-C1'] == 'アルマムーン'
-    assert mem['_records'][-1]['decision'] == 'order_source_changed'
+    assert actions == [policy.pad('b')]
+    assert not (_plan_region(mem).get('source_override') or {}).get('1-C1')
+    assert _plan_region(mem)['orders']['1-C1'] == 'failed'
+    assert mem['_records'][-1]['decision'] == 'sortie_actor_missing'
 
 
 def test_narration_delivery_summary_counts_without_text(tmp_path):
