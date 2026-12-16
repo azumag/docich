@@ -41,6 +41,9 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_MORTALITY_CAUSE_KEYS,
     OBSERVER_MORTALITY_HISTORY_KEYS,
     OBSERVER_MORTALITY_LIFE_STAGE_KEYS,
+    OBSERVER_PREGNANCY_LOSS_CAUSE_KEYS,
+    OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS,
+    OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS,
     OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
@@ -500,6 +503,55 @@ def _mortality_trend_text(history) -> str | None:
         f"死亡推移(最大{maximum}): "
         + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in series)
     )
+
+
+def _pregnancy_loss_current_text(activity) -> str | None:
+    """Compact window pregnancy-loss aggregate; never renders parents or partners."""
+
+    if not isinstance(activity, dict) or activity.get("classificationPresent") is not True:
+        return None
+    if "pregnancyLostEvents" not in activity:
+        return None
+    values = {}
+    for key in OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS:
+        count = activity.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        values[key] = count
+    total = values["pregnancyLostEvents"]
+    outcome_classified = values["pregnancyLostOutcomeClassifiedEvents"]
+    cause_classified = values["pregnancyLostDeathCauseClassifiedEvents"]
+    if outcome_classified > total or cause_classified > total:
+        return None
+    if sum(values[key] for key in OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS) != outcome_classified:
+        return None
+    if sum(values[key] for key in OBSERVER_PREGNANCY_LOSS_CAUSE_KEYS) != cause_classified:
+        return None
+    if total == 0:
+        return None
+
+    outcome_parts = [
+        f"母体死{values[key]}"
+        for key in OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS
+        if values[key]
+    ]
+    unknown_outcomes = total - outcome_classified
+    if unknown_outcomes:
+        outcome_parts.append(f"結果不明{unknown_outcomes}")
+    detail = "・".join(outcome_parts)
+    return f"妊娠喪失{total}" + (f"（{detail}）" if detail else "")
+
+
+def _pregnancy_loss_trend_text(history) -> str | None:
+    """Compact pregnancy-loss event count trend from metrics history."""
+
+    values = _trailing_resource_series(history, "pregnancyLostEvents")
+    if len(values) < 2:
+        return None
+    maximum = max(values)
+    if maximum == 0:
+        return None
+    return f"妊娠喪失推移{_count_sparkline(values, maximum)}（{values[0]}→{values[-1]}）"
 
 
 def _structure_metrics_text(structures, history=()) -> str | None:
@@ -1401,6 +1453,9 @@ def _population_trend_text(history) -> str | None:
     mortality_text = _mortality_trend_text(history)
     if mortality_text is not None:
         text += f" / {mortality_text}"
+    pregnancy_loss_text = _pregnancy_loss_trend_text(history)
+    if pregnancy_loss_text is not None:
+        text += f" / {pregnancy_loss_text}"
     return text
 
 
@@ -1623,11 +1678,14 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     paused_text = "停止中" if paused is True else "進行中" if paused is False else "不明"
     activity_current = _activity_current_text(draft.get("eventActivity"))
     mortality_current = _mortality_current_text(draft.get("eventActivity"))
+    pregnancy_loss_current = _pregnancy_loss_current_text(draft.get("eventActivity"))
     window_counts = f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}"
-    if mortality_current is not None:
-        window_counts += f" / {mortality_current}"
     if activity_current is not None:
         window_counts += f" / {activity_current}"
+    if mortality_current is not None:
+        window_counts += f" / {mortality_current}"
+    if pregnancy_loss_current is not None:
+        window_counts += f" / {pregnancy_loss_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
         f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}",
