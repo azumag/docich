@@ -252,7 +252,10 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 )
                 assert widths["battleMode"] == "1"
                 assert widths["summonMode"] in ("", None)
-                assert all(float(widths["fonts"][key].removesuffix('px')) >= 11 for key in ("card", "eggdrop", "badge", "useTable"))
+                assert float(widths["fonts"]["card"].removesuffix('px')) >= 13
+                assert float(widths["fonts"]["eggdrop"].removesuffix('px')) >= 13
+                assert float(widths["fonts"]["badge"].removesuffix('px')) >= 14
+                assert float(widths["fonts"]["useTable"].removesuffix('px')) >= 12
                 assert widths["panel"][0] <= widths["panel"][1] + 1
                 assert widths["eggdropLayout"]["formulaTop"] >= widths["eggdropLayout"]["badgeBottom"] - 1
                 assert abs(widths["eggdropLayout"]["formulaLeft"] - widths["eggdropLayout"]["badgeLeft"]) <= 1
