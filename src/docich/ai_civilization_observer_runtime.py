@@ -91,6 +91,13 @@ OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS = (
     "inventoryLoadTotal",
     "inventoryFullAgents",
 )
+OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS = (
+    "inventoryCompositionObservedAgents",
+    "inventoryEmptyAgents",
+    "inventoryFoodOnlyAgents",
+    "inventoryMaterialOnlyAgents",
+    "inventoryMixedAgents",
+)
 OBSERVER_AGENT_ENERGY_MAX = 100
 OBSERVER_ENERGY_TOTAL_MAX = OBSERVER_MAX_TRACKED_AGENT_IDS * OBSERVER_AGENT_ENERGY_MAX
 OBSERVER_ENERGY_BUCKET_KEYS = (
@@ -343,6 +350,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_TRAIT_HISTORY_KEYS)
         | set(OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
         | set(OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
+        | set(OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
     )
@@ -434,6 +442,12 @@ def _metrics_history_entry(value) -> dict:
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history inventory capacity census is invalid")
             entry[key] = count
+    for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history inventory composition census is invalid")
+            entry[key] = count
     for key in OBSERVER_ENERGY_HISTORY_KEYS:
         if key in value:
             maximum = (
@@ -503,6 +517,14 @@ def _metrics_history_entry(value) -> dict:
         elif (not observed_capacity <= capacity_total <= observed_capacity * OBSERVER_AGENT_CAPACITY_MAX
                 or load_total > capacity_total):
             raise ObserverRuntimeError("metrics history inventory capacity totals are inconsistent")
+    composition_present = [key in value for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS]
+    if any(composition_present):
+        if not all(composition_present):
+            raise ObserverRuntimeError("metrics history inventory composition census is incomplete")
+        observed_composition = entry["inventoryCompositionObservedAgents"]
+        composition_sum = sum(entry[key] for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS[1:])
+        if observed_composition not in (0, population) or composition_sum != observed_composition:
+            raise ObserverRuntimeError("metrics history inventory composition census exceeds its population")
     energy_present = [key in value for key in OBSERVER_ENERGY_HISTORY_KEYS]
     if any(energy_present):
         if not all(energy_present):
@@ -1160,6 +1182,13 @@ def validate_previous(previous: dict, region_id: str) -> None:
         inventory_capacity = validate_inventory_capacity_metrics(metrics["inventoryCapacity"])
         if inventory_capacity["inventoryCapacityPresent"] and inventory_capacity["observedAgents"] != len(ids):
             raise ObserverRuntimeError("previous inventory capacity census must match its living id set")
+    inventory_composition = None
+    if "inventoryComposition" in metrics:
+        if metrics["inventoryComposition"] is None:
+            raise ObserverRuntimeError("previous inventory composition metrics must be a bounded object")
+        inventory_composition = validate_inventory_composition_metrics(metrics["inventoryComposition"])
+        if inventory_composition["inventoryCompositionPresent"] and inventory_composition["observedAgents"] != len(ids):
+            raise ObserverRuntimeError("previous inventory composition census must match its living id set")
     energy_vitals = None
     if "energyVitals" in metrics:
         if metrics["energyVitals"] is None:
@@ -1268,6 +1297,25 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key, expected in capacity_comparisons.items():
                     if latest[key] != expected:
                         raise ObserverRuntimeError("previous inventory capacity history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if inventory_composition is None and any(key in latest for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous inventory composition history requires census metrics")
+        if inventory_composition is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            composition_comparisons = {
+                "inventoryCompositionObservedAgents": inventory_composition["observedAgents"],
+                "inventoryEmptyAgents": inventory_composition["emptyAgents"],
+                "inventoryFoodOnlyAgents": inventory_composition["foodOnlyAgents"],
+                "inventoryMaterialOnlyAgents": inventory_composition["materialOnlyAgents"],
+                "inventoryMixedAgents": inventory_composition["mixedAgents"],
+            }
+            if any(key in latest for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous inventory composition history must end at its census")
+                for key, expected in composition_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous inventory composition history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if energy_vitals is None and any(key in latest for key in OBSERVER_ENERGY_HISTORY_KEYS):
@@ -3460,6 +3508,81 @@ def inventory_capacity_metrics(snapshot: dict) -> dict:
     })
 
 
+def validate_inventory_composition_metrics(value) -> dict:
+    """Bounded aggregate inventory-shape census; no per-agent inventories."""
+
+    required = {
+        "inventoryCompositionPresent", "observedAgents", "emptyAgents",
+        "foodOnlyAgents", "materialOnlyAgents", "mixedAgents",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("inventory composition metrics fields are invalid")
+    present = value.get("inventoryCompositionPresent")
+    if type(present) is not bool:
+        raise ObserverRuntimeError("inventory composition census presence is invalid")
+    result = {"inventoryCompositionPresent": present}
+    for key in ("observedAgents", "emptyAgents", "foodOnlyAgents", "materialOnlyAgents", "mixedAgents"):
+        count = _as_int(value.get(key))
+        if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
+            raise ObserverRuntimeError("inventory composition census count is invalid")
+        result[key] = count
+    observed = result["observedAgents"]
+    category_sum = sum(result[key] for key in ("emptyAgents", "foodOnlyAgents", "materialOnlyAgents", "mixedAgents"))
+    if category_sum != observed:
+        raise ObserverRuntimeError("inventory composition census categories do not match its census")
+    if observed == 0:
+        if present or category_sum:
+            raise ObserverRuntimeError("empty inventory composition census is inconsistent")
+        return result
+    if not present:
+        raise ObserverRuntimeError("inventory composition census presence is inconsistent")
+    return result
+
+
+def inventory_composition_metrics(snapshot: dict) -> dict:
+    """Aggregate living-agent inventory shapes without retaining inventories."""
+
+    agents = snapshot.get("agents")
+    if not isinstance(agents, list):
+        raise ObserverRuntimeError("snapshot agents must be a list")
+    complete_agents = 0
+    missing_agents = 0
+    categories = {
+        "emptyAgents": 0,
+        "foodOnlyAgents": 0,
+        "materialOnlyAgents": 0,
+        "mixedAgents": 0,
+    }
+    for agent in agents:
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        if "inventory" not in agent:
+            missing_agents += 1
+            continue
+        inventory = _agent_resource_inventory(agent.get("inventory"))
+        food = inventory["food"]
+        materials = inventory["wood"] + inventory["stone"]
+        if food == 0 and materials == 0:
+            categories["emptyAgents"] += 1
+        elif food > 0 and materials > 0:
+            categories["mixedAgents"] += 1
+        elif food > 0:
+            categories["foodOnlyAgents"] += 1
+        else:
+            categories["materialOnlyAgents"] += 1
+        complete_agents += 1
+    if missing_agents and complete_agents:
+        raise ObserverRuntimeError("snapshot agent inventory fields are incomplete")
+    return validate_inventory_composition_metrics({
+        "inventoryCompositionPresent": complete_agents > 0,
+        "observedAgents": complete_agents,
+        **categories,
+    })
+
+
 def validate_energy_vitals_metrics(value) -> dict:
     """Bounded aggregate energy census for living agents; no per-agent values."""
 
@@ -3987,6 +4110,7 @@ def normalize_observation(observation: dict) -> dict:
             "structures": structure_metrics(snapshot),
             "resources": resource_metrics(snapshot),
             "inventoryCapacity": inventory_capacity_metrics(snapshot),
+            "inventoryComposition": inventory_composition_metrics(snapshot),
             "energyVitals": energy_vitals_metrics(snapshot),
             "vitals": vitals_metrics(snapshot),
             "social": social_metrics(snapshot),
@@ -5216,6 +5340,14 @@ def build_record(
         current_point["inventoryCapacityTotal"] = inventory_capacity["totalCapacity"]
         current_point["inventoryLoadTotal"] = inventory_capacity["totalLoad"]
         current_point["inventoryFullAgents"] = inventory_capacity["fullAgents"]
+    inventory_composition = metrics.get("inventoryComposition")
+    if isinstance(inventory_composition, dict):
+        inventory_composition = validate_inventory_composition_metrics(inventory_composition)
+        current_point["inventoryCompositionObservedAgents"] = inventory_composition["observedAgents"]
+        current_point["inventoryEmptyAgents"] = inventory_composition["emptyAgents"]
+        current_point["inventoryFoodOnlyAgents"] = inventory_composition["foodOnlyAgents"]
+        current_point["inventoryMaterialOnlyAgents"] = inventory_composition["materialOnlyAgents"]
+        current_point["inventoryMixedAgents"] = inventory_composition["mixedAgents"]
     energy_vitals = metrics.get("energyVitals")
     if isinstance(energy_vitals, dict):
         energy_vitals = validate_energy_vitals_metrics(energy_vitals)
@@ -5327,6 +5459,21 @@ def build_record(
         for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick inventory capacity history changed inconsistently")
+        latest_composition_present = any(key in latest for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
+        current_composition_present = any(key in current_point for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
+        if not latest_composition_present and current_composition_present:
+            # Inventory is required by the current protocol but absent from
+            # legacy/minimal observations.  Backfill this exact same-tick
+            # census once rather than inventing older points.
+            for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_composition_present = True
+        if latest_composition_present != current_composition_present:
+            raise ObserverRuntimeError("same-tick inventory composition history presence changed inconsistently")
+        for key in OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick inventory composition history changed inconsistently")
         latest_energy_present = any(key in latest for key in OBSERVER_ENERGY_HISTORY_KEYS)
         current_energy_present = any(key in current_point for key in OBSERVER_ENERGY_HISTORY_KEYS)
         if not latest_energy_present and current_energy_present:
