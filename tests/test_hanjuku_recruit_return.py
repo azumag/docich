@@ -120,7 +120,7 @@ def test_real_quiet_return_settles_receipt_before_pending_merchant_navigation():
 def test_fade_then_readable_paid_candidate_still_advances():
     m = memory(False); _flow(m)['month_sub']['gold_before'] = 158
     assert month_sub_step(parse(native(1885)), m) == []
-    assert month_sub_step(paid_recruit_screen(gold=108), m) == [policy.pad('a')]
+    assert month_sub_step(paid_recruit_screen(gold=108), m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
     assert _flow(m)['month_sub']['recruit_paid_gold'] == 108
 
 
@@ -128,7 +128,7 @@ def test_old_paid_intro_abort_recovery_is_preserved_outside_foreign_shop():
     m = memory(False); _flow(m)['month_sub'].update(gold_before=158, aborted=True)
     c = Canvas(); c.text(16, 15, '1ねん7のつき108G')
     c.text(16, 175, 'おめにかかれてこうえいです')
-    assert month_sub_step(parse(c.frame()), m) == [policy.pad('a')]
+    assert month_sub_step(parse(c.frame()), m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
     assert _flow(m)['month_sub']['paid_receipt_recovered']
 
 
@@ -145,7 +145,7 @@ def test_repeated_blank_logs_only_first_and_bound_and_readable_intro_recovers():
         m = json.loads(json.dumps(m))
         assert month_sub_step(s, m) == []
     assert len([r for r in m['_records'] if r['decision'] == 'recruit_return_guard']) == 2
-    assert month_sub_step(paid_recruit_screen(gold=182), m) == [policy.pad('a')]
+    assert month_sub_step(paid_recruit_screen(gold=182), m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
 
 
 def test_bright_month_background_without_restored_cursor_also_waits():
@@ -166,3 +166,59 @@ def test_own_recruit_roster_is_not_a_foreign_purchase():
     for text, kind in [('どの しょうぐんを かいこに?', 'shop_list')]:
         s = Screen([], None, text, kind=kind)
         assert recruit_input_guard(s, m) is None, (kind, text)
+
+
+def recruit_dance_screen(*, gold=182, red=True, kind='unknown', text=''):
+    screen = Screen([], None, text, kind=kind,
+                    header={'year': 1, 'month': 7, 'gold': gold})
+    screen.red_curtain_scene = red
+    return screen
+
+
+def test_paid_recruit_dance_fast_forwards_but_unpaid_or_dark_frames_do_not():
+    m = memory(False)
+    _flow(m)['month_sub']['presses'] = 0
+    assert month_sub_step(recruit_dance_screen(), m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert _flow(m)['month_sub']['recruit_paid_gold'] == 182
+
+    m = memory(False)
+    assert month_sub_step(recruit_dance_screen(red=False), m) == []
+    assert _flow(m)['month_sub'].get('recruit_paid_gold') is None
+
+    m = memory(False)
+    assert month_sub_step(recruit_dance_screen(gold=232), m) == []
+    assert _flow(m)['month_sub'].get('recruit_paid_gold') is None
+
+
+def test_paid_recruit_never_long_presses_confirmation_roster_or_shop_screens():
+    m = memory(False)
+    _flow(m)['month_sub']['presses'] = 0
+    yes_no = recruit_dance_screen(kind='yes_no', text='うむッ いかんッ')
+    assert month_sub_step(yes_no, m) != [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+
+    m = memory(False)
+    _flow(m)['month_sub']['presses'] = 0
+    roster = recruit_dance_screen(kind='text', text='どの しょうぐんを かいこに?')
+    assert month_sub_step(roster, m) == [policy.pad('a')]
+
+    m = memory(False)
+    _flow(m)['month_sub']['presses'] = 0
+    shop = recruit_dance_screen(kind='shop_list')
+    assert month_sub_step(shop, m) != [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+
+
+def test_red_curtain_detector_uses_measured_concert_pixels_not_menu_or_fade():
+    concert = parse(read_png(ROOT / 'g713-pink-concert-greeting.png'))
+    assert concert.red_curtain_scene is True
+    assert parse(native(1936)).red_curtain_scene is False
+    assert parse(native(1885)).red_curtain_scene is False
+
+
+def test_paid_recruit_dance_fast_forward_stays_bounded():
+    m = memory(False)
+    _flow(m)['month_sub']['presses'] = 0
+    screen = recruit_dance_screen()
+    for _ in range(policy.MONTH_SUB_LIMIT):
+        assert month_sub_step(screen, m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert month_sub_step(screen, m) == [policy.pad('b')]
+    assert _flow(m)['month_sub']['aborted'] is True

@@ -17,7 +17,7 @@ def test_native_encounter_is_acknowledged_with_no_castle_or_actor_binding():
     assert screen.kind == 'field_encounter_started'
     state = {'policy': {'chapter': 2, 'name': {'done': True}}}
     actions, state = decide(frame, state)
-    assert actions == [p.pad('a')]
+    assert actions == [p.hold_a(p.BATTLE_TEXT_HOLD_A_FRAMES)]
     record = state['_records'][-1]
     assert record['decision'] == 'field_encounter_observed'
     assert record['general'] == p.NAME and record['castle'] is None
@@ -30,7 +30,7 @@ def test_complete_known_general_encounter_is_safe_to_advance(general):
     screen = Screen([], None, text, kind='field_encounter_started')
     assert classify_text(screen) == 'field_encounter_started'
     mem = {'chapter': 2}
-    assert p.message_step(screen, mem) == [p.pad('a')]
+    assert p.message_step(screen, mem) == [p.hold_a(p.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert not _plan_region(mem).get('attack')
 
 

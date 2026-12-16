@@ -7,7 +7,7 @@ from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import (
     parse, find_hand, egg_ritual_recitation_panel, resume_egg_ritual_panel)
 from docich.hanjuku.flows.egg_recovery import resume_egg_ritual_step, _egg_recovery_step
-from docich.hanjuku.os_layer.commands import pad
+from docich.hanjuku.os_layer.commands import FAST_FORWARD_HOLD_A_FRAMES, hold_a
 from docich.hanjuku.strategy.economy import EGG_RITUAL_LIMIT
 from test_hanjuku_recovery_list_return import confirmed
 from test_hanjuku_chart_bot import Canvas
@@ -48,10 +48,10 @@ def test_live_greeting_with_continue_marker_advances_without_escape():
     m['shop']['key'] = _flow(m)['month_sub']['key'] = '1-6'
     before = deepcopy(m['egg_uses'])
     actions, state = decide(f, {'policy': m}, run_identity=identity)
-    assert actions == [pad('a')]
+    assert actions == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     assert state['policy']['egg_uses'] == before
     assert not any(r['decision'] == 'event_text_advance' for r in state['_records'])
-    assert resume_egg_ritual_step(s, {'resume_egg_ritual': {'readings': 0, 'month': '1-6'}}) == [pad('a')]
+    assert resume_egg_ritual_step(s, {'resume_egg_ritual': {'readings': 0, 'month': '1-6'}}) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
 
 
 @pytest.mark.parametrize('bad', ['indicator', 'glyph', 'choice', 'battle'])
@@ -78,11 +78,11 @@ def test_known_recital_advances_even_when_priest_art_hash_changes(owner):
         m = confirmed(); sub = _flow(m)['month_sub']
         m['month'] = sub['key'] = m['shop']['key'] = '1-5'
         before = deepcopy((m['egg_uses'], m['shop'], sub))
-        assert _egg_recovery_step(s, m, sub) == [pad('a')]
+        assert _egg_recovery_step(s, m, sub) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
         assert (m['egg_uses'], m['shop'], sub) == before
     else:
         m = {'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
-        assert resume_egg_ritual_step(s, m) == [pad('a')]
+        assert resume_egg_ritual_step(s, m) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
         assert m['resume_egg_ritual']['readings'] == 1
         assert not _flow(m).get('month_sub') and not m.get('egg_uses')
 
@@ -96,7 +96,7 @@ def test_live_orchestrator_sends_first_recital_a_without_waiting_for_escape():
     m['shop']['key'] = _flow(m)['month_sub']['key'] = '1-5'
     before = deepcopy(m['egg_uses'])
     actions, state = decide(animated_recital(), {'policy': m}, run_identity=identity)
-    assert actions == [pad('a')]
+    assert actions == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     assert state['policy']['egg_uses'] == before
     assert _flow(state['policy'])['month_sub']['presses'] == 1
     assert not any(r['decision'] == 'event_text_advance' for r in state['_records'])
@@ -124,7 +124,7 @@ def test_native_priest_sprite_is_not_a_selectable_cursor():
         assert s.kind == 'text' and s.hand is None and s.selected is None
         assert egg_ritual_recitation_panel(s) and resume_egg_ritual_panel(s)
         m = {'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
-        assert resume_egg_ritual_step(s, m) == [pad('a')]
+        assert resume_egg_ritual_step(s, m) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
         assert not m.get('egg_uses') and not _flow(m).get('month_sub')
     # No new meaning is assigned to an explicitly different foreground.
     assert parse(f, phase='battle').hand == (116, 82, 137, 96)
@@ -150,7 +150,7 @@ def test_live_transaction_recital_preserves_unpaid_quantities_and_reserves():
     m = confirmed(); sub = _flow(m)['month_sub']
     m['month'] = sub['key'] = m['shop']['key'] = '1-5'
     before = deepcopy((m['egg_uses'], m['shop']))
-    assert _egg_recovery_step(parse(native()), m, sub) == [pad('a')]
+    assert _egg_recovery_step(parse(native()), m, sub) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     assert (m['egg_uses'], m['shop']) == before
     assert not sub.get('recovery_list_return') and not sub.get('payment_verified')
 
@@ -170,3 +170,19 @@ def test_unknown_message_glyph_is_not_dropped_to_accept_the_recital(y):
     assert not egg_ritual_recitation_panel(s)
     assert not resume_egg_ritual_panel(s)
     assert s.hand is not None  # no cursor suppression on a partial reading
+
+
+def test_paid_priest_animation_fast_forwards_without_crossing_confirmation_guards():
+    m = confirmed(); sub = _flow(m)['month_sub']
+    s = parse(native(), phase='concert')
+    s.priest_ritual_dialogue = False      # same priest art, animation/typing rather than a completed line
+    assert _egg_recovery_step(s, m, sub) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
+
+    s.text += 'うむッ いかんッ'
+    assert _egg_recovery_step(s, m, sub) == []
+
+    s = parse(native(), phase='concert')
+    s.priest_ritual_scene = False
+    s.priest_ritual_dialogue = False
+    s.text = ''
+    assert _egg_recovery_step(s, m, sub) == []

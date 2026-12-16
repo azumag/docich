@@ -34,7 +34,7 @@ def seed_record(**extra):
 
 def test_measured_entry_opens_a_precombat_seed_without_start_hp_or_battle_start():
     mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
-    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     cur = mem['battle']
     assert cur['panel'] == 'boss_entry_seed' and cur['precombat'] is True
     assert cur['enemy'] is None and cur['enemy_expected'] == 'クイーン'
@@ -47,7 +47,7 @@ def test_measured_entry_opens_a_precombat_seed_without_start_hp_or_battle_start(
 
 def test_complete_panel_replaces_the_seed_by_explicit_handoff_once():
     mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
-    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
     assert policy.battle_step(panel, mem) == []
     assert mem['battle']['panel'] == 'boss_entry_seed'
@@ -94,11 +94,11 @@ def test_seed_survives_until_the_second_handoff_reading_while_the_latch_advances
 
 def test_a_consecutive_entry_replacement_closes_the_old_seed_once():
     mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
-    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert mem['battle']['ally'] == 'ゼウス'
     second_text = 'ヘラしょうぐんがボスじょうにせめこんだ!!'
     mem['boss_entry_hold'] = {'text': second_text, 'n': battle_flow.BOSS_ENTRY_HOLD_LIMIT - 1}
-    assert policy.message_step(entry(second_text), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(second_text), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert mem['battle']['ally'] == 'ヘラ' and mem['battle']['panel'] == 'boss_entry_seed'
     assert _plan_region(mem)['attack']['general'] == 'ヘラ'
     closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
@@ -121,7 +121,7 @@ def test_remembered_entry_binds_a_standard_panel_after_the_shared_attack_slot_is
 
 def test_a_seed_closed_back_to_management_expires_the_remembered_entry():
     mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
-    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _world(mem)['boss_entry_last']['ゼウス']['step'] == '1-B1'
     policy.battle_end(mem, 'main_menu')
     policy.battle_end(mem, 'main_menu')

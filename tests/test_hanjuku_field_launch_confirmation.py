@@ -41,7 +41,7 @@ def test_field_encounter_confirms_the_unique_unconfirmed_launch_once():
     mem = memory()
     screen = Screen([], None, GENERAL + 'しょうぐんがてきとそうぐうしました!!',
                     kind='field_encounter_started')
-    assert policy.message_step(screen, mem) == [policy.pad('a')]
+    assert policy.message_step(screen, mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     sortie = _sorties(mem)[STEP]
     assert sortie['status'] == 'en_route'
     assert sortie['launch_confirmed'] is True
@@ -60,7 +60,7 @@ def test_field_encounter_does_not_guess_between_two_live_marches():
     mem = memory(second=True)
     screen = Screen([], None, GENERAL + 'しょうぐんがてきとそうぐうしました!!',
                     kind='field_encounter_started')
-    assert policy.message_step(screen, mem) == [policy.pad('a')]
+    assert policy.message_step(screen, mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _sorties(mem)[STEP]['status'] == 'launched_unconfirmed'
     assert _plan_region(mem)['orders'][STEP] == 'launched_unconfirmed'
     assert not confirmed(mem)
@@ -123,7 +123,7 @@ def test_castle_entry_arrival_settles_the_unconfirmed_launch_and_probe():
                                          'reads': 5, 'tick': 90}}
     screen = Screen([], None, GENERAL + 'しょうぐんが' + TARGET + 'じょうにのりこんだ!!',
                     kind='attack_started')
-    assert policy.message_step(screen, mem) == [policy.pad('a')]
+    assert policy.message_step(screen, mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     sortie = _sorties(mem)[STEP]
     assert sortie['launch_confirmed'] is True
     assert STEP not in (_flow(mem).get('launch_probe') or {})

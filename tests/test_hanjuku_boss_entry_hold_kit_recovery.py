@@ -195,7 +195,7 @@ def test_message_step_same_entry_early_return_pops_residual_hold():
         'general': 'ゼウス', 'castle': BOSS1, 'side': 'attack', 'step': 'X-B1',
         'entry_evidence': 'measured_boss_entry'}
     screen = Screen(lines=[], hand=None, text=MESSAGE, kind='boss_attack_started')
-    assert policy.message_step(screen, mem) == [policy.pad('a')]
+    assert policy.message_step(screen, mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert 'boss_entry_hold' not in mem
 
 

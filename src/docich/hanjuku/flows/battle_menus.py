@@ -58,7 +58,8 @@ from ..judgment.events import (BALLOON_FINCH_MAX_HP, _MONSTER_DISPLAY_ALIASES, _
 from ..judgment.balloon import balloon_assessment, balloon_command_selected
 from ..judgment.akematsu import akematsu_assessment, akematsu_command_selected
 from ..judgment.omedetori import omedetori_assessment, omedetori_command_selected
-from ..os_layer.commands import _battle_menu_to, menu_to, pad
+from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, _battle_menu_to,
+                                 a_advance_actions, hold_a, menu_to, pad)
 from ..os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _fold_skill, _options
 from ..os_layer.world import NAME
 from ..strategy.economy import _egg_recheck
@@ -1831,7 +1832,8 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
         # recorded selection as consumption-unconfirmed without ever pressing it.
         mem.pop('summon_dialogue', None)
         return actions
-    if (actions not in ([], [pad('a')]) or phase not in ('dialogue', 'field', 'event', 'concert')
+    if ((actions != [] and not a_advance_actions(actions))
+            or phase not in ('dialogue', 'field', 'event', 'concert')
             or kind not in ('text', 'unknown') or not scene):
         mem.pop('summon_dialogue', None)
         return actions
@@ -1842,8 +1844,8 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     if looks >= SUMMON_DIALOGUE_LOOKS:
         mem.pop('summon_dialogue', None)
         _record(mem, 'summon_dialogue_advanced',
-                reason='同じ召喚戦会話ページが自動送りの猶予を超えて残ったため、所有者としてAを1回送る')
-        return [pad('a')]
+                reason='同じ召喚戦会話ページが自動送りの猶予を超えて残ったため、所有者としてA長押しを1回送る')
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     mem['summon_dialogue'] = {'key': key, 'looks': looks}
     if isinstance(battle, dict):
         paced = battle.get('summon_dialogue_paced')
@@ -4674,7 +4676,7 @@ def egg_battle_step(screen: Screen, mem):
         mem.pop('egg_menu_stage', None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)
-        return [pad('a')]
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     # U4: right after the kind check, a held boss entry for the general on
     # this summon menu releases its seed/attack context before any command.
     consume_boss_entry_hold(mem, screen)

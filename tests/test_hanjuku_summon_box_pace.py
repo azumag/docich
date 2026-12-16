@@ -144,7 +144,7 @@ def test_field_phase_summon_dialogue_is_owned_and_paced():
     for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
         assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'digest') == []
     assert menus.summon_dialogue_pace(
-        screen, mem, 'field', 'text', [], 'digest') == [menus.pad('a')]
+        screen, mem, 'field', 'text', [], 'digest') == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert any(r['decision'] == 'summon_dialogue_paced' for r in mem['_records'])
     assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
 
@@ -159,7 +159,7 @@ def test_event_and_concert_phase_boss_entry_dialogue_is_owned_and_paced():
         for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
             assert menus.summon_dialogue_pace(screen, mem, phase, 'text', [], 'digest') == []
         assert menus.summon_dialogue_pace(
-            screen, mem, phase, 'text', [], 'digest') == [menus.pad('a')]
+            screen, mem, phase, 'text', [], 'digest') == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
         assert any(r['decision'] == 'summon_dialogue_paced' for r in mem['_records'])
         assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
 
@@ -177,7 +177,7 @@ def test_summon_menu_latch_paces_entrance_dialogue_before_a_battle_panel():
     for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
         assert menus.summon_dialogue_pace(screen, mem, 'field', 'unknown', [], 'stalled') == []
     assert menus.summon_dialogue_pace(
-        screen, mem, 'field', 'unknown', [], 'stalled') == [menus.pad('a')]
+        screen, mem, 'field', 'unknown', [], 'stalled') == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert sum(r['decision'] == 'summon_dialogue_paced' for r in mem['_records']) == 1
     assert sum(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records']) == 1
 
@@ -226,6 +226,26 @@ def test_paced_summon_dialogue_records_the_measured_battle_step():
     for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
         assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'digest') == []
     assert menus.summon_dialogue_pace(
-        screen, mem, 'field', 'text', [], 'digest') == [menus.pad('a')]
+        screen, mem, 'field', 'text', [], 'digest') == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
     paced = next(r for r in mem['_records'] if r['decision'] == 'summon_dialogue_paced')
     assert paced['chart_step'] == 'A:boss-entry'
+
+
+def test_a_hold_input_is_still_paced_by_the_summon_final_page_guard():
+    screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    action = [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', action, 'digest') == []
+    assert menus.summon_dialogue_pace(
+        screen, mem, 'field', 'text', action, 'digest') == action
+    assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
+
+
+def test_battle_message_and_summon_battle_text_use_bounded_a_holds():
+    mem = {'chapter': 1, 'tick': 1, '_records': []}
+    encounter = Screen([], None, 'ゼウスしょうぐんがてきとそうぐうしました!!', kind='field_encounter_started')
+    assert battle_flow.message_step(encounter, mem) == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+
+    text = Screen([], None, 'エッグモンスター が あらわれた!', kind='text')
+    assert menus.egg_battle_step(text, {'_records': []}) == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]

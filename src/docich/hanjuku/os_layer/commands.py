@@ -19,10 +19,24 @@ FPS = 60
 VISIBLE_LIST_BATCH_MAX = 6
 VISIBLE_LIST_RELEASE_MS = 50
 MERCHANT_LIST_BATCH_MAX = 3  # 400 ms of input leaves release time in a 500 ms cycle
+FAST_FORWARD_HOLD_A_FRAMES = 48   # 800 ms: bounded prayer/dance fast-forward
+BATTLE_TEXT_HOLD_A_FRAMES = 30    # 500 ms: bounded battle-dialogue fast-forward
 
 
 def pad(button, frames=6):
     return {'type': 'pad', 'buttons': [button], 'hold_ms': max(16, round(frames * 1000 / FPS))}
+
+
+def hold_a(frames=FAST_FORWARD_HOLD_A_FRAMES):
+    return pad('a', frames)
+
+
+def a_advance_actions(actions):
+    """Exactly one bounded A press, regardless of its measured hold duration."""
+    return (isinstance(actions, list) and len(actions) == 1
+            and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+            and actions[0].get('buttons') == ['a']
+            and type(actions[0].get('hold_ms')) is int and actions[0]['hold_ms'] >= 16)
 
 
 def menu_to(screen: Screen, label: str, *, exact=True):

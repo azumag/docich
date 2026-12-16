@@ -3009,10 +3009,10 @@ def paid_recruit_screen(gold=108, name='ラズベリー'):
 def test_paid_candidate_recovers_previous_abort_once_with_new_finite_bound():
     mem={'month_sub':{'kind':'recruit','gold_before':158,'presses':70,'aborted':True}}
     sc=paid_recruit_screen()
-    assert policy.month_sub_step(sc,mem)==[policy.pad('a')]
+    assert policy.month_sub_step(sc,mem)==[policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
     assert _flow(mem)['month_sub']['presses']==1 and not _flow(mem)['month_sub'].get('aborted')
     for _ in range(policy.RECRUIT_CANDIDATE_LIMIT-1):
-        assert policy.month_sub_step(sc,mem)==[policy.pad('a')]
+        assert policy.month_sub_step(sc,mem)==[policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
     assert policy.month_sub_step(sc,mem)==[policy.pad('b')]
     assert policy.month_sub_step(sc,mem)==[policy.pad('b')]  # same biography cannot reset the bound
 

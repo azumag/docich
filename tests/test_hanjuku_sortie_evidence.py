@@ -1200,7 +1200,7 @@ def test_hero_priority_full_boss_departure_keeps_real_actor_through_battle(monke
     launch = mem['_records'][-1]
     assert launch['general'] == 'ゼウス' and launch['planned_general'] == 'どうし'
     message = Screen([], None, 'ゼウスしょうぐんがボスじょうにせめこんだ!!', kind='boss_attack_started')
-    assert policy.message_step(message, mem) == [policy.pad('a')]
+    assert policy.message_step(message, mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['general'] == 'ゼウス' and _plan_region(mem)['attack']['step'] == '1-B1'
     panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 85), kind='battle')
     policy.battle_step(panel, mem); policy.battle_step(panel, mem)

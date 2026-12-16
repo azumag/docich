@@ -35,7 +35,7 @@ def memory(tick, *, current=None, retired=None):
 
 def test_a_late_entry_binds_the_retired_attempt_and_keeps_the_new_one():
     mem = memory(1500)
-    assert policy.message_step(entry('アルテミス'), mem) == [policy.pad('a')]
+    assert policy.message_step(entry('アルテミス'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack'] == {'general': 'アルテミス', 'castle': SITE, 'side': 'attack',
                              'step': '4-B1', 'entry_evidence': 'measured_boss_entry'}
     assert _world(mem)['sorties']['4-B1']['general'] == 'アルテミス'
@@ -49,7 +49,7 @@ def test_a_late_entry_binds_the_retired_attempt_and_keeps_the_new_one():
 
 def test_the_current_attempt_still_binds_without_touching_the_retired_one():
     mem = memory(1500)
-    assert policy.message_step(entry('ブカティーニ'), mem) == [policy.pad('a')]
+    assert policy.message_step(entry('ブカティーニ'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['general'] == 'ブカティーニ'
     assert _world(mem)['sorties']['4-B1']['general'] == 'ブカティーニ'
     assert [row['general'] for row in _world(mem)['retired_sorties']['4-B1']] == ['アルテミス']

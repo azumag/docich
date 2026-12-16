@@ -17,7 +17,7 @@ def entry(text=MESSAGE):
 def test_measured_boss_entry_establishes_matching_launched_context():
     mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
     assert entry().kind == 'boss_attack_started'
-    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack'] == {'general': 'ゼウス', 'castle': 'けっかい', 'side': 'attack', 'step': '1-B1',
                              'entry_evidence': 'measured_boss_entry'}
     assert mem['_records'][-1]['observed_metric']['message'] == MESSAGE
@@ -39,7 +39,7 @@ def test_unmatched_boss_entry_is_closed_after_the_hold_limit():
     assert 'attack' not in _plan_region(mem)
     assert sum(1 for r in mem['_records'] if r['decision'] == 'situation_held') \
         == policy.BOSS_ENTRY_HOLD_LIMIT - 1
-    assert policy.message_step(entry(text), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(text), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack'] == {'general': 'どうし', 'castle': 'けっかい', 'side': 'attack',
                              'step': None, 'entry_evidence': 'measured_boss_entry'}
     assert mem['_records'][-1]['decision'] == 'attack_observed'
@@ -79,7 +79,7 @@ def boss_loss(retries=0, side='attack', castle='けっかい', measured=True):
     mem = {'chapter': 1, 'orders': {'1-B1': 'launched'}, 'retries': {'1-B1': retries},
            'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
     if measured:
-        assert policy.message_step(entry(), mem) == [policy.pad('a')]
+        assert policy.message_step(entry(), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     else:
         _plan_region(mem)['attack'] = {'general': 'ゼウス', 'castle': castle, 'side': side, 'step': '1-B1'}
     panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
@@ -124,7 +124,7 @@ def boss_unclassified(retries=0):
     (g1075 4-B3 キッシュ: ウイナッツォ ended 26/537, 2026-10-30 12:15)."""
     mem = {'chapter': 1, 'orders': {'1-B1': 'launched'}, 'retries': {'1-B1': retries},
            'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
-    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert policy.message_step(entry(), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
     policy.battle_step(panel, mem)
     policy.battle_step(panel, mem)

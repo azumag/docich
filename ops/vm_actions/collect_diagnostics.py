@@ -9700,6 +9700,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2047-speedrun-launch-order-audit",
             "hanjuku-chart-v2048-ch3-singleton-sortie",
             "hanjuku-chart-v2048-speedrun-ch3-singleton-sortie",
+            "hanjuku-chart-v2049-a-hold-fast-forward",
+            "hanjuku-chart-v2049-speedrun-a-hold-fast-forward",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

@@ -1244,10 +1244,10 @@ def test_a_castle_only_the_next_chapter_has_advances_the_chapter_and_drops_chapt
     # at 14:41 the bot fought at アルマムーン yet steered by chapter 1 cells.
     mem = {**g401_memory(), 'cursor': [265, 270], 'y_jumps': {'I:1:map': 3}, 'lost': ['ゴーメン']}
     # The home castle is アルマムーン in every chapter: never evidence (g436 21:33).
-    assert policy.message_step(_message('アルマムーンじょうがてきにせめこまれました!'), mem) == [policy.pad('a')]
+    assert policy.message_step(_message('アルマムーンじょうがてきにせめこまれました!'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert mem['chapter'] == 1 and not decisions(mem, 'chapter_seen')
     assert decisions(mem, 'defense_observed')[0]['castle'] == 'アルマムーン'   # chapter 1 label
-    assert policy.message_step(_message('フーリックじょうがてきにせめこまれました!'), mem) == [policy.pad('a')]
+    assert policy.message_step(_message('フーリックじょうがてきにせめこまれました!'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert mem['chapter'] == 2 and mem['chapter_evidence'] == 'フーリック'
     assert mem['variant'] == 'chart'                      # chapter 2 cells were measured
     for key in ('cursor', 'orders', 'sorties', 'garrison', 'captured', 'lost', 'y_jumps'):
@@ -1259,7 +1259,7 @@ def test_a_castle_only_the_next_chapter_has_advances_the_chapter_and_drops_chapt
 def test_a_defense_message_marks_the_castle_for_the_corridor():
     """A measured せめこまれました keeps two residents home (v765)."""
     mem = {**g401_memory(), 'tick': 500}
-    assert policy.message_step(_message('アルマムーンじょうがてきにせめこまれました!'), mem) == [policy.pad('a')]
+    assert policy.message_step(_message('アルマムーンじょうがてきにせめこまれました!'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert mem['defense_seen']['アルマムーン'] == 500
 
 

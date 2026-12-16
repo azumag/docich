@@ -20,8 +20,9 @@ from .egg_recovery import MONTH_SUB_EXIT_KINDS, _egg_recovery_step, _individual_
 from .shop import quantity_step
 from ..judgment.battle import _egg_quantities_unknown, _own_egg_empty
 from ..state import egg_memory
-from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
-                                guarded_menu_to, menu_confirm_batch, menu_to, pad)
+from ..os_layer.commands import (FAST_FORWARD_HOLD_A_FRAMES, MENU_NAV_BATCH_MAX,
+                                MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
+                                guarded_menu_to, hold_a, menu_confirm_batch, menu_to, pad)
 from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _is_duel_prompt,
                                 _month_dialog_body,
                                 _month_dialog_unread, _month_menu_quiet, _options, egg_recovery_foreground,
@@ -2944,6 +2945,34 @@ RECRUIT_SHOP_KINDS = frozenset({'shop_list', 'shop_quantity_prompt',
                                'shop_quantity', 'shop_exit_confirm'})
 
 
+def _recruit_payment_evidence(screen, sub):
+    """Measured 50G payment evidence owned by this recruit transaction."""
+    if sub.get('kind') != 'recruit':
+        return False
+    if _recruit_fee_observed(sub) or sub.get('paid_candidates') is True:
+        return True
+    header = screen.header or {}
+    before, gold = sub.get('gold_before'), header.get('gold')
+    if type(before) is not int or type(gold) is not int or before - gold != RECRUIT_COST:
+        return False
+    if not all(type(header.get(k)) is int for k in ('year', 'month')):
+        return False
+    return _month_key(header) == sub.get('key')
+
+
+def _paid_recruit_dance_frame(screen, sub):
+    """A non-interactive red-curtain dance frame after the measured 50G payment."""
+    return (_recruit_payment_evidence(screen, sub)
+            and not sub.get('aborted')
+            and getattr(screen, 'red_curtain_scene', False)
+            and screen.kind in ('unknown', 'text')
+            and screen.hand is None
+            and screen.kind not in RECRUIT_SHOP_KINDS
+            and not month_menu_ready(screen)
+            and not screen.has('うむッ') and not screen.has('いかんッ')
+            and not screen.has('かいこに') and not screen.has('じゅうじキー'))
+
+
 def recruit_input_guard(screen, mem):
     """A remembered recruitment does not own a fade or a merchant purchase."""
     sub = _flow(mem).get('month_sub')
@@ -2962,6 +2991,8 @@ def recruit_input_guard(screen, mem):
                 and not month_menu_ready(screen))
             or (screen.kind == 'text'
             and not any(line.known.strip() for line in screen.lines if line.y > 30))):
+        if _paid_recruit_dance_frame(screen, sub):
+            return None
         return 'unread'
     if sub.get('recruit_foreign_screen') and not month_menu_ready(screen):
         return 'foreign_return'
@@ -3231,6 +3262,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     candidate = _paid_recruit_candidate(screen, sub)
     if candidate:
         sub['recruit_paid_gold'] = screen.header['gold']
+    recruit_paid = False
     if sub['kind'] == 'recruit':
         header = screen.header or {}
         key = (f"{header['year']}-{header['month']}" if type(header.get('year')) is int
@@ -3243,6 +3275,11 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         paid = paid or (not sub.get('payment_interrupted')
                         and type(before) is int and key is not None and sub.get('key') == key
                         and type(gold) is int and before - gold == RECRUIT_COST)
+        if (paid and type(gold) is int and type(before) is int
+                and before - gold == RECRUIT_COST and type(receipt) is not int):
+            sub['recruit_paid_gold'] = gold
+            receipt = gold
+        recruit_paid = paid
         if (paid and sub.get('aborted') and not sub.get('paid_receipt_recovered')
                 and not sub.get('payment_interrupted')):
             # g662 1-10 02:41: うむッ paid 50G (144->94G), the next fade had no
@@ -3395,4 +3432,10 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     _record(mem, 'month_sub_step', screen=kind, choice=screen.selected,
             observed_metric={'kind': sub['kind'], 'presses': sub['presses'], 'text': screen.text[-60:]},
             reason='月一の実行画面を既定カーソルのまま決定')
-    return [pad('a')]
+    paid_recruit_advance = (
+        sub['kind'] == 'recruit' and recruit_paid and not sub.get('aborted')
+        and screen.hand is None
+        and not (kind == 'yes_no' or (screen.has('うむッ') and screen.has('いかんッ')))
+        and not screen.has('かいこに') and screen.kind not in RECRUIT_SHOP_KINDS
+        and (kind == 'text' or _paid_recruit_dance_frame(screen, sub)))
+    return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)] if paid_recruit_advance else [pad('a')]
