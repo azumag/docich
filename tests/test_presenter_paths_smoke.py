@@ -78,6 +78,21 @@ def test_install_steps_swap_the_slow_azure_mirror(job_name):
 
 
 @pytest.mark.parametrize('job_name', INSTALL_JOBS)
+def test_install_steps_disable_the_flaky_microsoft_repo(job_name):
+    step = _install_step(job_name)
+    # Run 49799829108 (shard 3/12): packages.microsoft.com answered its index
+    # with 403 Forbidden three times in a row, failing the whole `apt-get
+    # update` — and the shard — even though nothing in CI installs from that
+    # repository. Every apt install step drops the source entry first.
+    assert 'packages\\.microsoft\\.com' in step
+    assert '.ci-disabled' in step
+    disable = step.index('packages')
+    apt = step.index('apt-get')
+    assert disable < apt
+    assert 'GITHUB_ACTIONS' in step[:disable]
+
+
+@pytest.mark.parametrize('job_name', INSTALL_JOBS)
 def test_every_apt_call_is_bounded_and_retried_then_fails_fast(job_name):
     step = _install_step(job_name)
     # docich#6055: five attempts with a growing backoff and apt-level retries
@@ -122,7 +137,7 @@ def test_install_steps_stage_the_restored_archives(job_name):
     # guard so a hermetic replay never touches a real archive directory.
     staging = re.search(
         r'if \[ "\$\{GITHUB_ACTIONS:-\}" = "true" \]; then\n'
-        r'(?P<body>.*?)\n *fi\n',
+        r'(?P<body> *mkdir -p ~/apt-debs.*?)\n *fi\n',
         step, re.S)
     assert staging, 'the apt-debs staging must sit behind a GITHUB_ACTIONS guard'
     body = staging.group('body')

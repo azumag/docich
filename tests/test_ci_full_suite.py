@@ -262,6 +262,20 @@ def test_system_setup_installs_only_when_needed(tmp_path, available):
     assert commands == expected + ['ffmpeg -version', 'ffprobe -version']
 
 
+def test_system_setup_disables_the_flaky_microsoft_repo_before_update():
+    step = _system_setup()
+    # Run 49799829108 (shard 3/12): packages.microsoft.com answered its index
+    # with 403 Forbidden on every retry, failing the whole `apt-get update`
+    # even though nothing in the job installs from that repository. The step
+    # drops any source entry pointing at that host before the first apt call.
+    assert 'packages\\.microsoft\\.com' in step
+    assert '.ci-disabled' in step
+    disable = step.index('packages')
+    apt = step.index('apt-get')
+    assert disable < apt
+    assert 'GITHUB_ACTIONS' in step[:disable]
+
+
 @pytest.mark.skipif(os.name != 'posix' or not Path('/bin/bash').exists(), reason='bash required')
 def test_every_apt_call_is_bounded_and_the_index_refresh_is_retried():
     step = _system_setup()
