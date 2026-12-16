@@ -8,9 +8,9 @@ def test_bridge_sources_are_the_boss_leg_sources():
     assert bridges == {'アルカ', 'ネクスドリア', 'フヌイヌム', 'ミヒラギアン'}
 
 
-def test_chapter_four_hub_candidates_are_mihirgian_and_maracobia():
-    assert chart.hero_hub(4) == 'ミヒラギアン'
-    assert chart.hero_hub_candidates(4) == ('ミヒラギアン', 'マラコビア')
+def test_chapter_four_hub_candidates_are_victoria_and_maracobia():
+    assert chart.hero_hub(4) == 'ビクトリア'
+    assert chart.hero_hub_candidates(4) == ('ビクトリア', 'マラコビア')
 
 
 def _mem(captured):
@@ -24,13 +24,12 @@ def test_chapter_four_skips_enemy_castles_that_are_not_bridges():
     with chart.map_context(mem):
         cands = replan.interim_candidates(mem)
     targets = {c.get('target') for c in cands.values() if c.get('purpose') == 'attack'}
-    assert 'ビクトリア' not in targets
-    assert 'ミヒラギアン' in targets
-    # ミヒラギアンを取ると第2ハブ候補のマラコビアへ進み、未確保の他城も残す。
-    mem = _mem(['アルマムーン', 'ミヒラギアン'])
+    assert 'ビクトリア' in targets
+    # ビクトリアを取ると第2ハブ候補のマラコビアへ進み、未確保の経由城も残す。
+    mem = _mem(['アルマムーン', 'ビクトリア'])
     with chart.map_context(mem):
         cands = replan.interim_candidates(mem)
     targets = {c.get('target') for c in cands.values() if c.get('purpose') == 'attack'}
     assert 'マラコビア' in targets
-    assert 'アルカ' in targets
+    assert 'ミヒラギアン' in targets
     assert 'ビクトリア' not in targets
