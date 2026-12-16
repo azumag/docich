@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import re
+import secrets
 import selectors
 import signal
 import stat
@@ -447,6 +448,10 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
     if s.provider == "opencode-go":
         # Not urllib's default agent; the research path also names itself.
         headers["User-Agent"] = _OPENCODE_GO_USER_AGENT
+        # OpenCode Go rejects chat requests without a session id (HTTP 400
+        # MissingSessionID). Each call is its own one-turn conversation here,
+        # so a fresh random id per request; it carries no caller data.
+        headers["x-opencode-session"] = secrets.token_hex(16)
     if session_id is not None:
         headers.update({"User-Agent": "docich-research/1.0",
                         "x-opencode-session": session_id})
