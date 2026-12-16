@@ -9705,6 +9705,10 @@ def _project_corner_state(data):
             "hanjuku-chart-v2050-postmonth-sortie-menu",
             "hanjuku-chart-v2052-carry-scan-fastpath",
             "hanjuku-chart-v2052-speedrun-carry-scan-fastpath",
+            "hanjuku-chart-v2053-ch4-hub-mihirgian",
+            "hanjuku-chart-v2053-speedrun-ch4-hub-mihirgian",
+            "hanjuku-chart-v2054-ch4-hub-victoria",
+            "hanjuku-chart-v2054-speedrun-ch4-hub-victoria",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

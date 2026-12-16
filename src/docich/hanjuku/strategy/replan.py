@@ -1741,6 +1741,13 @@ def _hero_hub_move_pending(mem):
     if any(isinstance(o, dict) and o.get('hero_hub_move') is True
            and status.get(o.get('step')) in live for o in plan):
         return True
+    chapter = mem.get('chapter') or 0
+    hub = chart.hero_hub(chapter)
+    if any(isinstance(o, dict) and o.get('general') == NAME
+           and o.get('purpose') == 'move' and o.get('target') == hub
+           and status.get(o.get('step')) in ('launched', 'launched_unconfirmed')
+           for o in chart.orders(chapter)):
+        return True
     interim = (mem.get('chart_adjust') or {}).get('interim_order')
     return (isinstance(interim, dict) and interim.get('hero_hub_move') is True
             and status.get(interim.get('step')) in live)
@@ -2048,8 +2055,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # owner 2026-11-28: 第4話は最初からボス城が出現しているので、敵城を攻める
         # 必要はない。アルマムーンからボスへ行くための経由城（アルカ/ネクスドリア/
         # フヌイヌム/ミヒラギアン）を確保すればよく、それ以外の敵城は攻めない。
-        # 失った城の奪還は残す（経由城を落とされた場合に必要）。
-        bridges = set(chart.boss_bridge_sources(4))
+        # owner 2026-12-16: ハブ候補のミヒラギアン/マラコビアも最優先で確保する。
+        # 失った城の奪還は残す（経由城やハブを落とされた場合に必要）。
+        bridges = set(chart.boss_bridge_sources(4)) | set(chart.hero_hub_candidates(4))
         lost_set = set(lost)
         targets = [c for c in targets if c in bridges or c in lost_set]
     if mechanical:
