@@ -276,8 +276,8 @@ def test_a_measurement_from_another_chapter_is_ignored():
 
 
 def test_a_chapter_with_a_measured_cell_never_takes_a_skull_estimate():
-    """Chapters 1-5 already have measured cells; a skull estimate may be 2 tiles off."""
-    for chapter in (1, 2, 3, 5):
+    """Chapters 1-3, 5 and 6 already have measured cells; a skull estimate may be 2 tiles off."""
+    for chapter in (1, 2, 3, 5, 6):
         before = chart.castles(chapter).get(chart.boss_castle(chapter))
         assert chart.set_boss_cell(chapter, (10, 10)) is None
         assert chart.castles(chapter).get(chart.boss_castle(chapter)) == before

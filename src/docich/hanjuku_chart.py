@@ -203,18 +203,22 @@ del _chapter, _cells
 # chapter offset (64.3, 45.0), which is the chart cell (818, 184). The cell is
 # not the forest centre any more: the only march measured to enter (v449,
 # 2026-11-05, ブリオッシュ) aimed one tile east of it, at the (+64, 0)
-# candidate, so the cell is (882, 184). That is a single measurement, not yet
-# confirmed. Y stays 184, the measured-entry Y and the Y-view forest centre:
-# the one-step-up corrections to 176 (2026-11-29, restored 2026-12-17 in
-# #7205) came from minimap eyeballing, and the owner then watched live
-# アルマムーン sorties pass north of the base at Y=176 (2026-12-17:
-# 「アルマムーンからの出撃の座標は上すぎる」), so the step is reverted. The
-# flag-derived anchor 8 * (flag + (1, 3)) = (824, 176) (flag (102, 19); the
-# same conversion reproduces chapter 5's and 12's WRAM tiles) is not adopted:
-# no chapter-6 WRAM record has been read, aims at the forest centre it sits
-# beside camped without entering, and the only measured entry aimed at this
-# east-apron cell. A chapter-6 WRAM read or offline entry sweep remains the
-# way to replace this single measured entry.
+# candidate (882, 184). That march reached the base by crossing it, which
+# only a western approach does; from the eastern or southern castles the
+# same aim camps beside the base without entering (owner 2026-12-17:
+# 「アルマムーンからだと入場できるが、ほかの城からだとよこぎらないから入場できなさそう」).
+# The aim therefore sits on the building anchor itself. By the conversion
+# that reproduces every WRAM tile read so far (chapters 1-3 ordinary
+# castles and the chapter 5/12 bosses, 48 records) the GCGX boss flag
+# (102, 19) is the game tile (100, 18), whose anchor 8 * (tile + (3, 4))
+# gives X=824 (anchor Y=176; see below). Y stays 184, the Y-view forest
+# centre and the measured-entry Y: the one-step-up corrections to 176
+# (2026-11-29, 2026-12-17 in #7205) came from minimap eyeballing, and the
+# owner watched live アルマムーン sorties pass north of the base at Y=176
+# (2026-12-17: 「アルマムーンからの出撃の座標は上すぎる」). Chapter 5
+# likewise keeps its WRAM X with the owner's Y step ((744, 288) -> (744,
+# 280)). A chapter-6 WRAM read or offline entry sweep remains the way to
+# replace this further.
 # The cell therefore takes neither probes nor a skull override (below).
 # A boss cell that never accepts an army is probed one tile at a time (v403).
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
@@ -292,7 +296,7 @@ def confirmed_boss_probe_cell(mem):
     return None
 
 
-SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
+SECRET_BASE_CELLS = {6: {'ボス': (824, 184)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
