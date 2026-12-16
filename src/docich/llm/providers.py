@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -141,6 +142,58 @@ def _opencode_session_title(label: str) -> str:
     return "docich:other"
 
 
+_AMD_KEY_LINE = re.compile(r"^(?:export )?AMD_API_KEY=(.*)$")
+_AMD_ENV_FILE_MAX_BYTES = 64 * 1024
+
+
+def _amd_key_from_file(path: str) -> str:
+    """Return AMD_API_KEY from an owner-only env file, or "" when unusable."""
+    descriptor = None
+    try:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+            return ""
+        raw = os.read(descriptor, _AMD_ENV_FILE_MAX_BYTES + 1)
+        if len(raw) > _AMD_ENV_FILE_MAX_BYTES:
+            return ""
+        lines = raw.decode("utf-8").splitlines()
+    except (OSError, UnicodeError):
+        return ""
+    finally:
+        if descriptor is not None:
+            os.close(descriptor)
+    value = ""
+    for line in lines:
+        match = _AMD_KEY_LINE.match(line)
+        if match:
+            value = match.group(1).strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    if any(not 33 <= ord(c) <= 126 for c in value):
+        return ""
+    return value
+
+
+def _amd_env(env: dict[str, str]) -> dict[str, str]:
+    """Supply the key that opencode's amd-token-factory provider reads.
+
+    Soren workers already carry AMD_API_KEY, but docich processes started by
+    tmux or systemd do not, so every amd attempt ended in "Login required".
+    Read it from the same owner-managed file, for amd calls only.
+    """
+    if env.get("AMD_API_KEY", os.environ.get("AMD_API_KEY", "")):
+        return env
+    path = env.get("DOCICH_AMD_ENV_FILE", "")
+    if not path:
+        home = env.get("HOME") or os.environ.get("HOME", "")
+        if not home:
+            return env
+        path = os.path.join(home, ".config", "soren-litellm.env")
+    value = _amd_key_from_file(path)
+    return {**env, "AMD_API_KEY": value} if value else env
+
+
 def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: dict[str, str]) -> ProviderResult:
     binary = env.get("OPENCODE_BIN") or (
         "/snap/bin/opencode" if Path("/snap/bin/opencode").is_file() else "opencode"
@@ -150,6 +203,8 @@ def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: di
         role = "soren-research" if "RESEARCH" in request.label.upper() or "PREPASS" in request.label.upper() else "soren-lite"
         base_command += ["--agent", role]
     base_command += ["--model", _opencode_model(spec), request.prompt]
+    if spec.provider == "amd":
+        env = _amd_env(env)
     attempts = 2 if env.get("OPENCODE_ABORT_RETRY", "1") == "1" and spec.provider != "vercel" else 1
     started = time.monotonic()
     last_rc, last_stdout, last_stderr = 1, "", ""
