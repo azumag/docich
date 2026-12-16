@@ -203,8 +203,13 @@ del _chapter, _cells
 # chapter offset (64.3, 45.0), which is the chart cell (818, 184). The cell is
 # not the forest centre any more: the only march measured to enter (v449,
 # 2026-11-05, ブリオッシュ) aimed one tile east of it, at the (+64, 0)
-# candidate, so the cell is (882, 184). That is a single measurement, not yet
-# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.
+# candidate, so X is 882. That is a single measurement, not yet confirmed.
+# Y keeps the owner's one-step-up correction: the 2026-11-29 minimap showed
+# the boss cell slightly below the march dot (the same one-step offset as
+# chapter 5), so Y moved 184 -> 176 (8 chart units, 1/8 tile). The (882, 184)
+# re-basing dropped that step, and the owner re-reported the cell slightly
+# down (2026-12-17), so Y=176 is restored on the measured-entry X. A full
+# tile up (818, 120, v556) overshot before, so only this step is taken.
 # This is an approximate position: the roof checks and the inland search guard
 # the entry, and a live measurement replaces it.
 # A boss cell that never accepts an army is probed one tile at a time (v403).
@@ -282,7 +287,7 @@ def confirmed_boss_probe_cell(mem):
     return None
 
 
-SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
+SECRET_BASE_CELLS = {6: {'ボス': (882, 176)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells

@@ -9729,6 +9729,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2063-battle-overlay-live",
             "hanjuku-chart-v2064-post-egg-critical-open",
             "hanjuku-chart-v2064-speedrun-post-egg-critical-open",
+            "hanjuku-chart-v2065-ch6-boss-cell-up",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
