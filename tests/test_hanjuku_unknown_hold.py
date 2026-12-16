@@ -45,7 +45,7 @@ def test_an_animating_battle_frame_still_gets_the_bounded_press():
     for i in range(O.UNKNOWN_BATTLE_ADVANCE - 1):
         assert O.unknown_hold_advance(screen(), mem, [], f'battle{i}') == []
     pressed = O.unknown_hold_advance(screen(), mem, [], 'battle-last')
-    assert pressed == [O.pad('a')]
+    assert pressed == [O.hold_a(O.BATTLE_TEXT_HOLD_A_FRAMES)]
     record = mem['_records'][-1]
     assert record['decision'] == 'unknown_hold_advance'
     assert record['observed_metric']['battle'] is True
@@ -229,10 +229,34 @@ def test_legacy_non_a_actions_still_pass_during_the_hold_and_cap():
     assert outcomes[-1] == action
 
 
-def test_plain_text_inside_battle_uses_the_bounded_battle_a_hold():
+def test_plain_text_inside_battle_uses_an_immediate_bounded_battle_a_hold():
     mem = {'battle': {'ally': 'デーメーテール', 'enemy': 'ハードマン'}}
     scr = Screen([], None, 'ゼウスしょうぐんがてきとそうぐうしました!!', kind='text')
-    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
-        assert O.unknown_hold_advance(scr, mem, [], f'battle-text{i}') == []
-    assert O.unknown_hold_advance(scr, mem, [], 'battle-text-last') == [
-        O.hold_a(O.BATTLE_TEXT_HOLD_A_FRAMES)]
+    expected = [O.hold_a(O.BATTLE_TEXT_HOLD_A_FRAMES)]
+    assert O.unknown_hold_advance(scr, mem, [], 'battle-text0') == expected
+    assert O.unknown_hold_advance(scr, mem, [], 'battle-text1') == expected
+    assert O.unknown_hold_advance(scr, mem, [], 'battle-text2') == expected
+    assert O.unknown_hold_advance(scr, mem, [], 'battle-text3') == []
+
+
+def test_battle_plain_text_fast_forward_keeps_menu_and_boss_window_guards():
+    scr = Screen([], None, 'しゅつげき する?', kind='text')
+    scr.hand = True
+    mem = {'battle': {'ally': 'デーメーテール', 'enemy': 'ハードマン'}}
+    assert O.unknown_hold_advance(scr, mem, [], 'menu') == []
+
+    scr = Screen([], None, 'ハードマン が あらわれた!', kind='text')
+    mem = {'battle': {'ally': 'デーメーテール', 'enemy': 'ハードマン', 'summon_scene': True}}
+    assert O.unknown_hold_advance(scr, mem, [], 'boss-window') == []
+
+    scr = Screen([], None, '', kind='text')
+    mem = {'battle': {'ally': 'デーメーテール', 'enemy': 'ハードマン'}}
+    assert O.unknown_hold_advance(scr, mem, [], 'empty') == []
+
+
+def test_legacy_battle_dialogue_and_event_use_the_battle_a_hold():
+    mem = {'battle': {'ally': 'デーメーテール', 'enemy': 'ハードマン'}}
+    for phase in ('dialogue', 'event'):
+        assert O.legacy_actions(None, phase, {}, mem) == [
+            O.hold_a(O.BATTLE_TEXT_HOLD_A_FRAMES)]
+    assert O.legacy_actions(None, 'dialogue', {}, {}) == [O.pad('a')]

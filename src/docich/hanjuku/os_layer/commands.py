@@ -20,7 +20,7 @@ VISIBLE_LIST_BATCH_MAX = 6
 VISIBLE_LIST_RELEASE_MS = 50
 MERCHANT_LIST_BATCH_MAX = 3  # 400 ms of input leaves release time in a 500 ms cycle
 FAST_FORWARD_HOLD_A_FRAMES = 48   # 800 ms: bounded prayer/dance fast-forward
-BATTLE_TEXT_HOLD_A_FRAMES = 30    # 500 ms: bounded battle-dialogue fast-forward
+BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
 
 def pad(button, frames=6):
