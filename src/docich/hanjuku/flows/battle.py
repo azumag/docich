@@ -1600,11 +1600,11 @@ def battle_step(screen: Screen, mem):
                                      'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
                     reason='ボス突入の戦闘前記録を完全パネルの実測戦闘記録へ明示的に移行')
         # 将軍 (最大HP) と携行切り札 (卵落・ID合計) の組み合わせで、この戦闘の
-        # 「卵を使わせない／落とさせる」方針を先に決めて記録する。卵を使える能力が
-        # ない・不明な敵では方針もないので記録しない (卵の有無自体は battle_melee の
-        # egg_risk_flags が毎回残す)。
+        # 「卵を使わせない／落とさせる」方針を先に決めて記録する。思考0の敵は
+        # 自発的には卵を使わないが、卵落としは成立するため、保有が分かる敵では
+        # 方針を残す (卵の有無自体は battle_melee の egg_risk_flags が毎回残す)。
         egg_plan = _egg_plan(mem, cur)
-        if egg_plan['threat']:
+        if egg_plan['has_egg'] is True:
             _record(mem, 'battle_egg_plan', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
                     expected_metric='携行ID47以下による開幕卵の抑止と、卵落札での卵の落下',
                     observed_metric={key: value for key, value in egg_plan.items()

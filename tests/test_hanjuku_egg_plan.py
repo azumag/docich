@@ -462,12 +462,36 @@ def test_battle_end_and_a_new_opponent_drop_the_old_plan_and_cards():
     assert plan['dropper'] is None and plan['cards'] == []
 
 
-def test_non_threatening_egg_owner_has_documented_verdict():
+def test_thought_zero_egg_owner_is_not_an_egg_drop_exclusion():
+    # 思考0は「敵が自発的に卵を使わない」だけであり、こちらの切り札による
+    # 卵落としの対象外ではない。成立しない携行なら not_droppable と正直に出す。
     state = mem('1-C2', ally='ココット')
     opening(state, 'ミモザ', reference.general_profile('ミモザ')['max_hp'], 'ココット', 24)
     plan = state['battle']['egg_plan']
     assert plan['has_egg'] is True and plan['threat'] is False
-    assert plan['verdict'] == 'not_threat' and plan['dropper'] is None
+    assert plan['verdict'] == 'not_droppable' and plan['dropper'] is None
+
+
+def test_thought_zero_chiffon_with_manekko_egg_can_be_dropped():
+    # シフォン62 + ココット24 = 86 → 余り6。イッテツーンの卵落8は成立する。
+    state = mem('1-C2', ally='ココット', cards=('イッテツーン',))
+    opening(state, 'シフォン', reference.general_profile('シフォン')['max_hp'], 'ココット', 24)
+    plan = state['battle']['egg_plan']
+    assert plan['threat'] is False
+    assert plan['verdict'] == 'droppable'
+    assert plan['dropper'] == 'イッテツーン'
+    record = next(r for r in state['_records'] if r['decision'] == 'battle_egg_plan')
+    assert record['observed_metric']['threat'] is False
+    assert record['observed_metric']['dropper'] == 'イッテツーン'
+
+
+def test_thought_zero_with_unknown_carried_kit_is_unknown_not_excluded():
+    state = {'chapter': 1, 'card_stock': {'イッテツーン': 1}}
+    cur = {'enemy': 'シフォン', 'ally': 'ココット', 'side': 'attack', 'step': 'unknown'}
+    plan = policy._egg_plan(state, cur)
+    assert plan['threat'] is False
+    assert plan['kit_known'] is False
+    assert plan['verdict'] == 'unknown'
 
 
 @pytest.mark.parametrize('maximum', [90, 120, None])

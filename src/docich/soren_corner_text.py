@@ -540,7 +540,6 @@ def render_hanjuku_status(value):
             else:
                 parts = [f"敵最大HP {enemy_max} + 味方最大HP {ally_max} = {total}",
                          f"余り {remainder}", f"条件 卵落>{remainder}"]
-                threat = duel.get('threat')
                 if verdict == 'capturable':
                     parts.append("予測 保留（卵を拾うためファバードで倒す）")
                 elif verdict == 'droppable':
@@ -549,10 +548,12 @@ def render_hanjuku_status(value):
                                 if isinstance(card, dict) and card.get('name') == dropper), {})
                     value = row.get('egg_drop') if isinstance(row, dict) else None
                     parts.append(f"予測 成立（{dropper} 卵落{value if type(value) is int else '不明'}）")
-                elif threat is False:
-                    parts.append("予測 対象外（卵を使わない思考）")
-                elif threat is None or verdict == 'unknown':
-                    parts.append("予測 判定不能（思考または入力不明）")
+                elif verdict == 'no_egg':
+                    parts.append("予測 対象外（敵は卵を持っていない）")
+                elif verdict in {'used', 'dropped_unconfirmed'}:
+                    parts.append("予測 対象外（敵卵は使用/落下済み）")
+                elif verdict == 'unknown':
+                    parts.append("予測 判定不能（携行札または入力不明）")
                 elif duel.get('egg_drop_free') is False:
                     parts.append("予測 保留（チャート指定札のため開幕は使わない）")
                 else:

@@ -1306,12 +1306,15 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
         result.update(allowed=True, role='single_card_lethal')
     elif card == 'エンジェリン':
         result.update(allowed=True, role='healing_not_a_kill')
+    elif drop and drop.get('drops') and triggers.has_egg is not False:
+        # 思考0は敵が自発的に卵を使わないだけで、こちらの卵落としを
+        # 不能にしない。落下条件が成立する札は通常ダメージ判断より先に
+        # 卵落候補として扱う。卵なしが確定している敵は対象にしない。
+        result.update(allowed=True, role='egg_drop_candidate_not_a_kill')
     elif threat is False:
         result.update(allowed=True, role='no_autonomous_egg_trigger')
     elif reach and reach['unreachable']:
         result.update(allowed=True, role='enemy_egg_triggers_unreachable')
-    elif drop and drop.get('drops'):
-        result.update(allowed=True, role='egg_drop_candidate_not_a_kill')
     elif _card_wears_down_enemy(estimate) or _boss_card_wears_down_enemy(estimate, cur):
         # Owner 2026-11-02: a card need not finish the enemy in one hit. Holding
         # it does not stop the enemy's egg either; the melee reaches the same
@@ -2154,8 +2157,10 @@ def _egg_plan(mem, cur):
                        else 'no_egg' if egg_state == 'none'
                        else 'used' if egg_state == 'used'
                        else 'dropped_unconfirmed' if egg_state == 'dropped_unconfirmed'
-                       else 'not_threat' if plan['threat'] is False
-                       else 'unknown' if plan['threat'] is None else 'not_droppable')
+                       # 思考0は敵の自発使用がないだけで、卵落としの対象外ではない。
+                       # 携行が未確認のときだけ判定不能へ倒し、確認済みなら卵落札の
+                       # 有無だけで判定する。
+                       else 'unknown' if kit is None else 'not_droppable')
     # 出撃時の卵落計画 (#1553): 守備将軍の実測記録から出撃時に加えた卵落札。
     # 実測した敵が記録と一致する時だけ計画を残し、同じ算出 (max_hp_sum /
     # threshold) になったことを 'agreement' で残す。一致しない戦闘では計画を
@@ -2401,7 +2406,8 @@ def _egg_denial_lethal_tactics(mem, cur, enemy, plan):
 def _watch_egg_drop(cur, card, hp, evidence):
     """Track an egg-loss candidate only after selecting its measured row."""
     cur.pop('egg_drop_watch', None)
-    if evidence and evidence.get('drops'):
+    if (evidence and evidence.get('drops')
+            and enemy_egg_triggers(cur.get('enemy')).has_egg is not False):
         cur['egg_drop_watch'] = {'card': card, 'hp': hp, 'value': evidence['value'],
                                  'threshold': evidence['threshold'],
                                  'max_hp_sum': evidence['max_hp_sum'],
