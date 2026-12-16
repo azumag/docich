@@ -9692,6 +9692,10 @@ def _project_corner_state(data):
             "hanjuku-chart-v2043-speedrun-post-egg-card-priority",
             "hanjuku-chart-v2044-instant-death-over-status",
             "hanjuku-chart-v2044-speedrun-instant-death-over-status",
+            "hanjuku-chart-v2045-camp-world-recall",
+            "hanjuku-chart-v2045-speedrun-camp-world-recall",
+            "hanjuku-chart-v2046-home-relay-guard",
+            "hanjuku-chart-v2046-speedrun-home-relay-guard",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

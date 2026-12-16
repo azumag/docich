@@ -299,11 +299,52 @@ def test_the_already_open_y_route_view_is_re_aimed_too(monkeypatch):
     assert {'right', 'up'} <= buttons(actions)
 
 
-def test_recall_position_reads_origin_then_camp_world():
-    assert orders._recall_position({'origin': [10, 20], 'camp_world': [30, 40]}) == [10, 20]
+def test_recall_position_reads_camp_world_then_origin():
+    # camp_world is the tent itself; origin is only the cursor cell at bind
+    # time, which at fresh detection can still sit at the hero's castle.
+    assert orders._recall_position({'origin': [10, 20], 'camp_world': [30, 40]}) == [30, 40]
     assert orders._recall_position({'camp_world': [30.4, 39.6]}) == [30, 40]
     assert orders._recall_position({'origin': None, 'camp_world': (5, 6)}) == [5, 6]
+    assert orders._recall_position({'origin': [10, 20]}) == [10, 20]
     for bad in ({}, None, {'camp_world': [True, 1]}, {'camp_world': [math.nan, 1]},
                 {'camp_world': [math.inf, 1]}, {'camp_world': ['1', 2]},
                 {'camp_world': [1, 2, 3]}):
         assert orders._recall_position(bad) is None
+
+
+def _ch3_memory(recall, sorties=None):
+    mem = {'chapter': 3, 'tick': 100, '_records': [],
+           'captured': ['イーピヨル', 'コラダイン'],
+           'world': {'garrison': {'アルマムーン': [chart.HERO]},
+                     'sorties': sorties or {}}}
+    _flow(mem)['recall'] = recall
+    return mem
+
+
+def test_camp_world_outranks_a_cursor_origin_left_at_the_hero_castle():
+    """Detection-time origin can be the cursor at アルマムーン; the tent is camp_world."""
+    alm = chart.castles(3)['アルマムーン']
+    mem = _ch3_memory({'stage': 'dest', 'general': 'ゼウス',
+                       'origin': list(alm), 'camp_world': [770, 640]})
+    assert orders._recall_goal(mem) == 'イーピヨル'
+
+
+def test_a_named_recall_without_a_measured_cell_uses_his_sortie_as_position():
+    """The sortie-position proxy (#2907 direction b) fires for named recalls.
+
+    Monthly task recalls carry no step list, so the proxy used to be dead and
+    every position-less recall fell back to the hero's castle (アルマムーン).
+    """
+    mem = _ch3_memory(
+        {'stage': 'dest', 'task_recall': True, 'general': 'ゼウス'},
+        {'S1': {'general': 'ゼウス', 'source': 'アルマムーン',
+                'target': 'イーピヨル', 'status': 'en_route'}})
+    assert orders._recall_goal(mem) == 'イーピヨル'
+
+
+def test_an_anonymous_recall_without_a_position_still_falls_back_to_the_hero_castle():
+    mem = _ch3_memory(
+        {'stage': 'dest', 'task_recall': True},
+        {'S1': {'general': 'ゼウス', 'source': 'アルマムーン',
+                'target': 'イーピヨル', 'status': 'en_route'}})
+    assert orders._recall_goal(mem) == 'アルマムーン'

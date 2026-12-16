@@ -2721,15 +2721,25 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 # no relay; staging it backwards would steal a wave attacker.
                 # Road chapters (3/9) only allow measured legs, so allowed() is
                 # False for multi-hop pairs and their relays stay intact.
+                # 本城への後戻りは、donor が直接攻撃できる残敵が無いときに限る
+                # （第12話の中継と同じガード。g1659 第3話 2026-12-16: コラダインを
+                # 取ったゼウスが次の目標への中継として本城へ引き戻され、コラダインは
+                # 守備無しで落ちて奪還を繰り返した。コラダインからはイーピヨルへ
+                # 直接行けるため、本城へ戻さず前線に留める）。
                 if (route and len(route) > 2 and route[1] not in heading
+                        and not (route[1] == home
+                                 and any(routes.allowed(mem, donor, t) for t in targets
+                                         if not chart.is_boss_castle(t)))
                         and not (routes.legs_constrained(chapter)
                                  and routes.allowed(mem, donor, target))):
                     # Keep donor-specific spares paired with the option; the
                     # shortest route may not belong to the last donor visited.
-                    options.append((len(route), donor, route, free, probe, spares))
+                    # 同距離なら実測の余剰がある donor を、到着確認プローブの donor
+                    # より先に選ぶ（1名城の最後の守備将軍を中継に使わない）。
+                    options.append((len(route), probe, donor, route, free, spares))
             if not options:
                 continue
-            _, donor, route, free, probe, spares = min(options, key=lambda v: (v[0], v[1]))
+            _, probe, donor, route, free, spares = min(options, key=lambda v: (v[0], v[1], v[2]))
             leg = (donor, route[1])
             if leg in seen_legs:
                 continue
