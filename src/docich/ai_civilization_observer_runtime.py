@@ -248,6 +248,30 @@ OBSERVER_AGENT_ACTIVITY_CATEGORIES = (
 )
 OBSERVER_AGENT_STATUS_MAX_CHARS = 256
 OBSERVER_STRUCTURE_TYPES = ("camp", "storehouse", "market", "workshop")
+OBSERVER_CONSTRUCTION_EVENT_KINDS = {
+    "constructionStartedEvents": "construction_started",
+    "constructionProgressEvents": "construction_progress",
+    "constructionCompletedEvents": "construction_completed",
+}
+OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS = tuple(
+    f"constructionStarted{structure_type.capitalize()}Events"
+    for structure_type in OBSERVER_STRUCTURE_TYPES
+)
+OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS = tuple(
+    f"constructionCompleted{structure_type.capitalize()}Events"
+    for structure_type in OBSERVER_STRUCTURE_TYPES
+)
+OBSERVER_CONSTRUCTION_HISTORY_KEYS = (
+    "constructionStartedEvents",
+    "constructionStartedClassifiedEvents",
+    *OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS,
+    "constructionProgressEvents",
+    "constructionCompletedEvents",
+    "constructionCompletedClassifiedEvents",
+    *OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
+)
+OBSERVER_CONSTRUCTION_EVENT_COUNT_KEYS = tuple(OBSERVER_CONSTRUCTION_EVENT_KINDS)
+OBSERVER_CONSTRUCTION_PROGRESS_MAX = 1000
 OBSERVER_STRUCTURE_STATUSES = ("active", "building")
 OBSERVER_MAX_STRUCTURES = 1000
 OBSERVER_STRUCTURE_HISTORY_TOTAL_KEYS = ("observedStructures", "activeStructures", "buildingStructures")
@@ -443,6 +467,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS)
         | set(OBSERVER_TRADE_RESOURCE_HISTORY_KEYS)
         | set(OBSERVER_RESOURCE_FLOW_HISTORY_KEYS)
+        | set(OBSERVER_CONSTRUCTION_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
@@ -513,6 +538,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= maximum:
                 raise ObserverRuntimeError("metrics history resource flow count is invalid")
+            entry[key] = count
+    for key in OBSERVER_CONSTRUCTION_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
+                raise ObserverRuntimeError("metrics history construction count is invalid")
             entry[key] = count
     for key in OBSERVER_SOCIAL_HISTORY_KEYS:
         if key in value:
@@ -715,6 +746,29 @@ def _metrics_history_entry(value) -> dict:
             combined_events = event_total + sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS)
             if combined_events > OBSERVATION_MAX_EVENTS_PER_RUN:
                 raise ObserverRuntimeError("metrics history public event activity exceeds the event bound")
+    construction_present = [key in value for key in OBSERVER_CONSTRUCTION_HISTORY_KEYS]
+    if any(construction_present):
+        if not all(construction_present):
+            raise ObserverRuntimeError("metrics history construction activity is incomplete")
+        construction_total = sum(entry[key] for key in OBSERVER_CONSTRUCTION_EVENT_COUNT_KEYS)
+        if construction_total > OBSERVATION_MAX_EVENTS_PER_RUN:
+            raise ObserverRuntimeError("metrics history construction exceeds the event bound")
+        for prefix, type_keys in (
+            ("constructionStarted", OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS),
+            ("constructionCompleted", OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS),
+        ):
+            classified = entry[f"{prefix}ClassifiedEvents"]
+            if classified > entry[f"{prefix}Events"]:
+                raise ObserverRuntimeError("metrics history construction counts exceed their events")
+            if sum(entry[key] for key in type_keys) != classified:
+                raise ObserverRuntimeError("metrics history construction type counts are inconsistent")
+        combined_events = construction_total
+        if any(activity_present):
+            combined_events += sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS)
+        if any(resource_flow_present):
+            combined_events += sum(entry[key] for key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS)
+        if combined_events > OBSERVATION_MAX_EVENTS_PER_RUN:
+            raise ObserverRuntimeError("metrics history public event activity exceeds the event bound")
     capacity_present = [key in value for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS]
     if any(capacity_present):
         if not all(capacity_present):
@@ -5163,6 +5217,7 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
             + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS
             + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS
             + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS
+            + OBSERVER_CONSTRUCTION_HISTORY_KEYS
         )
     })
     if previous_tick is None:
@@ -5179,6 +5234,11 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     gathered_volumes = {key: 0 for key in OBSERVER_RESOURCE_FLOW_GATHERED_VOLUME_KEYS}
     depleted_counts = {key: 0 for key in OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS}
     deposited_volumes = {key: 0 for key in OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS}
+    construction_counts = {key: 0 for key in OBSERVER_CONSTRUCTION_EVENT_COUNT_KEYS}
+    construction_started_types = {key: 0 for key in OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS}
+    construction_completed_types = {key: 0 for key in OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS}
+    construction_started_classified = 0
+    construction_completed_classified = 0
     topic_classified = 0
     trade_classified = 0
     gathered_classified = 0
@@ -5186,6 +5246,7 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     deposited_classified = 0
     kind_to_key = {kind: key for key, kind in OBSERVER_ACTIVITY_EVENT_KINDS.items()}
     flow_kind_to_key = {kind: key for key, kind in OBSERVER_RESOURCE_FLOW_EVENT_KINDS.items()}
+    construction_kind_to_key = {kind: key for key, kind in OBSERVER_CONSTRUCTION_EVENT_KINDS.items()}
     topic_to_key = {topic: key for key, topic in OBSERVER_CONVERSATION_TOPIC_EVENT_TYPES.items()}
 
     def trade_amounts(value, owner):
@@ -5210,13 +5271,19 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
             raise ObserverRuntimeError(f"resource flow event {owner} amount is invalid")
         return amount
 
+    def construction_structure_type(value, owner):
+        if value not in OBSERVER_STRUCTURE_TYPES:
+            raise ObserverRuntimeError(f"construction event {owner} structure type is invalid")
+        return value
+
     for event in events:
         if not isinstance(event, dict):
             raise ObserverRuntimeError("exchange activity events must be objects")
         event_tick = _as_int(event.get("tick"))
         key = kind_to_key.get(event.get("kind"))
         flow_key = flow_kind_to_key.get(event.get("kind"))
-        if key is None and flow_key is None:
+        construction_key = construction_kind_to_key.get(event.get("kind"))
+        if key is None and flow_key is None and construction_key is None:
             continue
         if event_tick is None or event_tick < 0:
             raise ObserverRuntimeError("exchange activity event tick is invalid")
@@ -5250,6 +5317,27 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
                 if total == 0 or total > OBSERVER_AGENT_CAPACITY_MAX:
                     raise ObserverRuntimeError("resource flow event deposited total is invalid")
                 deposited_classified += 1
+            continue
+        if construction_key is not None:
+            construction_counts[construction_key] += 1
+            data = event.get("data")
+            if data is None:
+                continue
+            if not isinstance(data, dict):
+                raise ObserverRuntimeError("construction event data is invalid")
+            if construction_key == "constructionProgressEvents":
+                progress = _as_int(data.get("progress"))
+                if progress is None or not 0 <= progress <= OBSERVER_CONSTRUCTION_PROGRESS_MAX:
+                    raise ObserverRuntimeError("construction event progress is invalid")
+                continue
+            structure_type = construction_structure_type(data.get("structureType"), construction_key)
+            suffix = structure_type.capitalize()
+            if construction_key == "constructionStartedEvents":
+                construction_started_types[f"constructionStarted{suffix}Events"] += 1
+                construction_started_classified += 1
+            else:
+                construction_completed_types[f"constructionCompleted{suffix}Events"] += 1
+                construction_completed_classified += 1
             continue
         counts[key] += 1
         if key == "agentConversationEvents":
@@ -5289,6 +5377,11 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     result.update(depleted_counts)
     result["resourcesDepositedClassifiedEvents"] = deposited_classified
     result.update(deposited_volumes)
+    result.update(construction_counts)
+    result["constructionStartedClassifiedEvents"] = construction_started_classified
+    result.update(construction_started_types)
+    result["constructionCompletedClassifiedEvents"] = construction_completed_classified
+    result.update(construction_completed_types)
     return result
 
 
@@ -5946,7 +6039,8 @@ def build_record(
     activity = diff.get("eventActivity")
     if isinstance(activity, dict) and activity.get("classificationPresent") is True:
         for key in (OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS
-                    + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS):
+                    + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS
+                    + OBSERVER_CONSTRUCTION_HISTORY_KEYS):
             count = activity.get(key)
             if type(count) is not int or isinstance(count, bool):
                 raise ObserverRuntimeError("exchange activity history fields are incomplete")
@@ -6228,8 +6322,8 @@ def build_record(
         for key in OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick social recency history changed inconsistently")
-        # Activity counts, conversation topics and trade volumes are window
-        # increments, not a same-tick census.  Once the baseline advances to
+        # Activity counts, conversation topics, resource-flow and construction event
+        # counts are window increments, not a same-tick census.  Once the baseline advances to
         # this tick the same events are outside the new zero-length window, so
         # the original point is intentionally kept.
     history = history[-OBSERVER_METRICS_HISTORY_CAP:]
