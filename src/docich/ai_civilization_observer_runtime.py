@@ -272,6 +272,24 @@ OBSERVER_CONSTRUCTION_HISTORY_KEYS = (
 )
 OBSERVER_CONSTRUCTION_EVENT_COUNT_KEYS = tuple(OBSERVER_CONSTRUCTION_EVENT_KINDS)
 OBSERVER_CONSTRUCTION_PROGRESS_MAX = 1000
+OBSERVER_MORTALITY_DEATH_CAUSES = ("natural_lifespan", "basal_food_deficit", "starvation")
+OBSERVER_MORTALITY_CAUSE_KEY_BY_CAUSE = {
+    "natural_lifespan": "agentDiedNaturalLifespanEvents",
+    "basal_food_deficit": "agentDiedBasalFoodDeficitEvents",
+    "starvation": "agentDiedStarvationEvents",
+}
+OBSERVER_MORTALITY_CAUSE_KEYS = tuple(OBSERVER_MORTALITY_CAUSE_KEY_BY_CAUSE.values())
+OBSERVER_MORTALITY_LIFE_STAGE_KEYS = tuple(
+    f"agentDied{stage.capitalize()}Events"
+    for stage in OBSERVER_LIFE_STAGES
+)
+OBSERVER_MORTALITY_HISTORY_KEYS = (
+    "agentDiedEvents",
+    "agentDiedCauseClassifiedEvents",
+    *OBSERVER_MORTALITY_CAUSE_KEYS,
+    "agentDiedLifeStageClassifiedEvents",
+    *OBSERVER_MORTALITY_LIFE_STAGE_KEYS,
+)
 OBSERVER_STRUCTURE_STATUSES = ("active", "building")
 OBSERVER_MAX_STRUCTURES = 1000
 OBSERVER_STRUCTURE_HISTORY_TOTAL_KEYS = ("observedStructures", "activeStructures", "buildingStructures")
@@ -468,6 +486,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_TRADE_RESOURCE_HISTORY_KEYS)
         | set(OBSERVER_RESOURCE_FLOW_HISTORY_KEYS)
         | set(OBSERVER_CONSTRUCTION_HISTORY_KEYS)
+        | set(OBSERVER_MORTALITY_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_HISTORY_KEYS)
         | set(OBSERVER_SOCIAL_RECENCY_HISTORY_KEYS)
         | set(OBSERVER_VITALS_HISTORY_KEYS)
@@ -544,6 +563,12 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
                 raise ObserverRuntimeError("metrics history construction count is invalid")
+            entry[key] = count
+    for key in OBSERVER_MORTALITY_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= OBSERVATION_MAX_EVENTS_PER_RUN:
+                raise ObserverRuntimeError("metrics history mortality count is invalid")
             entry[key] = count
     for key in OBSERVER_SOCIAL_HISTORY_KEYS:
         if key in value:
@@ -767,6 +792,29 @@ def _metrics_history_entry(value) -> dict:
             combined_events += sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS)
         if any(resource_flow_present):
             combined_events += sum(entry[key] for key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS)
+        if combined_events > OBSERVATION_MAX_EVENTS_PER_RUN:
+            raise ObserverRuntimeError("metrics history public event activity exceeds the event bound")
+    mortality_present = [key in value for key in OBSERVER_MORTALITY_HISTORY_KEYS]
+    if any(mortality_present):
+        if not all(mortality_present):
+            raise ObserverRuntimeError("metrics history mortality activity is incomplete")
+        mortality_total = entry["agentDiedEvents"]
+        for classified_key, type_keys, label in (
+            ("agentDiedCauseClassifiedEvents", OBSERVER_MORTALITY_CAUSE_KEYS, "cause"),
+            ("agentDiedLifeStageClassifiedEvents", OBSERVER_MORTALITY_LIFE_STAGE_KEYS, "life stage"),
+        ):
+            classified = entry[classified_key]
+            if classified > mortality_total:
+                raise ObserverRuntimeError("metrics history mortality counts exceed their events")
+            if sum(entry[key] for key in type_keys) != classified:
+                raise ObserverRuntimeError(f"metrics history mortality {label} counts are inconsistent")
+        combined_events = mortality_total
+        if any(activity_present):
+            combined_events += sum(entry[key] for key in OBSERVER_ACTIVITY_HISTORY_KEYS)
+        if any(resource_flow_present):
+            combined_events += sum(entry[key] for key in OBSERVER_RESOURCE_FLOW_EVENT_COUNT_KEYS)
+        if any(construction_present):
+            combined_events += sum(entry[key] for key in OBSERVER_CONSTRUCTION_EVENT_COUNT_KEYS)
         if combined_events > OBSERVATION_MAX_EVENTS_PER_RUN:
             raise ObserverRuntimeError("metrics history public event activity exceeds the event bound")
     capacity_present = [key in value for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS]
@@ -5218,6 +5266,7 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
             + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS
             + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS
             + OBSERVER_CONSTRUCTION_HISTORY_KEYS
+            + OBSERVER_MORTALITY_HISTORY_KEYS
         )
     })
     if previous_tick is None:
@@ -5239,6 +5288,11 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     construction_completed_types = {key: 0 for key in OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS}
     construction_started_classified = 0
     construction_completed_classified = 0
+    mortality_count = 0
+    mortality_cause_counts = {key: 0 for key in OBSERVER_MORTALITY_CAUSE_KEYS}
+    mortality_stage_counts = {key: 0 for key in OBSERVER_MORTALITY_LIFE_STAGE_KEYS}
+    mortality_cause_classified = 0
+    mortality_stage_classified = 0
     topic_classified = 0
     trade_classified = 0
     gathered_classified = 0
@@ -5283,7 +5337,8 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
         key = kind_to_key.get(event.get("kind"))
         flow_key = flow_kind_to_key.get(event.get("kind"))
         construction_key = construction_kind_to_key.get(event.get("kind"))
-        if key is None and flow_key is None and construction_key is None:
+        is_mortality = event.get("kind") == "agent_died"
+        if key is None and flow_key is None and construction_key is None and not is_mortality:
             continue
         if event_tick is None or event_tick < 0:
             raise ObserverRuntimeError("exchange activity event tick is invalid")
@@ -5339,6 +5394,26 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
                 construction_completed_types[f"constructionCompleted{suffix}Events"] += 1
                 construction_completed_classified += 1
             continue
+        if is_mortality:
+            mortality_count += 1
+            data = event.get("data")
+            if data is None:
+                continue
+            if not isinstance(data, dict):
+                raise ObserverRuntimeError("agent death event data is invalid")
+            cause = data.get("cause")
+            if cause is not None:
+                if cause not in OBSERVER_MORTALITY_DEATH_CAUSES:
+                    raise ObserverRuntimeError("agent death event cause is invalid")
+                mortality_cause_counts[OBSERVER_MORTALITY_CAUSE_KEY_BY_CAUSE[cause]] += 1
+                mortality_cause_classified += 1
+            life_stage = data.get("lifeStage")
+            if life_stage is not None:
+                if life_stage not in OBSERVER_LIFE_STAGES:
+                    raise ObserverRuntimeError("agent death event life stage is invalid")
+                mortality_stage_counts[f"agentDied{life_stage.capitalize()}Events"] += 1
+                mortality_stage_classified += 1
+            continue
         counts[key] += 1
         if key == "agentConversationEvents":
             data = event.get("data")
@@ -5382,6 +5457,11 @@ def event_activity(events, *, previous_tick: int | None, current_tick: int) -> d
     result.update(construction_started_types)
     result["constructionCompletedClassifiedEvents"] = construction_completed_classified
     result.update(construction_completed_types)
+    result["agentDiedEvents"] = mortality_count
+    result["agentDiedCauseClassifiedEvents"] = mortality_cause_classified
+    result.update(mortality_cause_counts)
+    result["agentDiedLifeStageClassifiedEvents"] = mortality_stage_classified
+    result.update(mortality_stage_counts)
     return result
 
 
@@ -6040,7 +6120,7 @@ def build_record(
     if isinstance(activity, dict) and activity.get("classificationPresent") is True:
         for key in (OBSERVER_ACTIVITY_HISTORY_KEYS + OBSERVER_CONVERSATION_TOPIC_HISTORY_KEYS
                     + OBSERVER_TRADE_RESOURCE_HISTORY_KEYS + OBSERVER_RESOURCE_FLOW_HISTORY_KEYS
-                    + OBSERVER_CONSTRUCTION_HISTORY_KEYS):
+                    + OBSERVER_CONSTRUCTION_HISTORY_KEYS + OBSERVER_MORTALITY_HISTORY_KEYS):
             count = activity.get(key)
             if type(count) is not int or isinstance(count, bool):
                 raise ObserverRuntimeError("exchange activity history fields are incomplete")

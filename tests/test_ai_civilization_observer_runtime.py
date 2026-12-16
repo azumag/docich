@@ -831,6 +831,74 @@ def test_runtime_construction_activity_counts_fixed_types_without_ids_or_positio
         mod.diff_observation(malformed_data, malformed_data["previous"])
 
 
+def test_runtime_mortality_activity_counts_fixed_causes_and_life_stages_only():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {
+            "id": "evt-before", "tick": 30, "kind": "agent_died", "message": "before",
+            "data": {"cause": "natural_lifespan", "lifeStage": "elder"},
+        },
+        {
+            "id": "evt-death", "tick": 31, "kind": "agent_died", "message": "raw actor text",
+            "agentId": "agent-secret-1", "position": {"x": 9, "y": 9},
+            "data": {"cause": "natural_lifespan", "lifeStage": "elder", "position": {"x": 9, "y": 9}},
+        },
+        {
+            "id": "evt-starved", "tick": 32, "kind": "agent_died", "message": "starved",
+            "agentId": "agent-secret-2", "position": {"x": 8, "y": 8},
+            "data": {"cause": "starvation"},
+        },
+        {"id": "evt-legacy", "tick": 33, "kind": "agent_died", "message": "legacy", "agentId": "agent-secret-3"},
+    ]
+
+    activity = mod.diff_observation(data, data["previous"])["eventActivity"]
+    assert activity["agentDiedEvents"] == 3
+    assert activity["agentDiedCauseClassifiedEvents"] == 2
+    assert activity["agentDiedNaturalLifespanEvents"] == 1
+    assert activity["agentDiedBasalFoodDeficitEvents"] == 0
+    assert activity["agentDiedStarvationEvents"] == 1
+    assert activity["agentDiedLifeStageClassifiedEvents"] == 1
+    assert activity["agentDiedInfantEvents"] == 0
+    assert activity["agentDiedJuvenileEvents"] == 0
+    assert activity["agentDiedAdultEvents"] == 0
+    assert activity["agentDiedElderEvents"] == 1
+    assert "agent-secret" not in json.dumps(activity)
+    assert "position" not in activity
+
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert latest["agentDiedEvents"] == 3
+    assert latest["agentDiedNaturalLifespanEvents"] == 1
+    assert latest["agentDiedElderEvents"] == 1
+
+    missing_cause = copy.deepcopy(data)
+    del missing_cause["events"][1]["data"]["cause"]
+    missing_cause_activity = mod.diff_observation(missing_cause, missing_cause["previous"])["eventActivity"]
+    assert missing_cause_activity["agentDiedCauseClassifiedEvents"] == 1
+
+    unknown_cause = copy.deepcopy(data)
+    unknown_cause["events"][1]["data"]["cause"] = "conflict"
+    with pytest.raises(ValueError, match="agent death event cause is invalid"):
+        mod.diff_observation(unknown_cause, unknown_cause["previous"])
+
+    unknown_stage = copy.deepcopy(data)
+    unknown_stage["events"][1]["data"]["lifeStage"] = "child"
+    with pytest.raises(ValueError, match="agent death event life stage is invalid"):
+        mod.diff_observation(unknown_stage, unknown_stage["previous"])
+
+    malformed_data = copy.deepcopy(data)
+    malformed_data["events"][1]["data"] = []
+    with pytest.raises(ValueError, match="agent death event data is invalid"):
+        mod.diff_observation(malformed_data, malformed_data["previous"])
+
+
 def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     mod = runtime()
     data = mod.load_observation(FIXTURE)
@@ -1004,6 +1072,38 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
     inconsistent_construction["constructionStartedCampEvents"] = 0
     with pytest.raises(ValueError, match="construction type counts are inconsistent"):
         mod.validate_metrics_history([inconsistent_construction])
+
+    mortality_values = dict.fromkeys(mod.OBSERVER_MORTALITY_HISTORY_KEYS, 0)
+    mortality_values.update({
+        "agentDiedEvents": 2,
+        "agentDiedCauseClassifiedEvents": 2,
+        "agentDiedNaturalLifespanEvents": 1,
+        "agentDiedStarvationEvents": 1,
+        "agentDiedLifeStageClassifiedEvents": 1,
+        "agentDiedElderEvents": 1,
+    })
+    valid_mortality = dict(valid, **mortality_values)
+    assert mod.validate_metrics_history([valid_mortality])[0]["agentDiedNaturalLifespanEvents"] == 1
+
+    partial_mortality = copy.deepcopy(valid_mortality)
+    del partial_mortality["agentDiedElderEvents"]
+    with pytest.raises(ValueError, match="mortality activity is incomplete"):
+        mod.validate_metrics_history([partial_mortality])
+
+    excessive_mortality = copy.deepcopy(valid_mortality)
+    excessive_mortality["agentDiedCauseClassifiedEvents"] = 3
+    with pytest.raises(ValueError, match="mortality counts exceed their events"):
+        mod.validate_metrics_history([excessive_mortality])
+
+    inconsistent_mortality = copy.deepcopy(valid_mortality)
+    inconsistent_mortality["agentDiedNaturalLifespanEvents"] = 0
+    with pytest.raises(ValueError, match="mortality cause counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent_mortality])
+
+    inconsistent_stage = copy.deepcopy(valid_mortality)
+    inconsistent_stage["agentDiedElderEvents"] = 0
+    with pytest.raises(ValueError, match="mortality life stage counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent_stage])
 
 
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
