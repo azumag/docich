@@ -505,7 +505,7 @@ AB_INDEPENDENT_EXACT_PATHS = frozenset({
     'voicevox_sing.sh', 'bgm_worker.sh', 'wait_soren_bgm_pulse.sh',
     'update_stream_game.sh', 'update_stream_title_day.sh', 'viewer_chat_monitor.sh',
     'overlay_notify.sh', 'generate_show_status_overlay.sh',
-    'generate_status_overlay.sh', 'generate_soren_overlay.sh',
+    'generate_status_overlay.sh', 'generate_soren_overlay.sh', 'status_dashboard.py',
     'generate_event_overlay.py', 'fetch_news.sh', 'fetch_market.sh',
     'fetch_radio_grounding.py', 'system_progress_report.sh',
     'codex_work_indicator.sh', 'soren91_control.sh', 'tools/build_ops_brief.sh',

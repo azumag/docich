@@ -2534,16 +2534,21 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
          cards:timedRows('余白切り札: ')[0] || null,
          decision:timedRows('余白戦闘判断: ')[0] || null,
          egg:timedRows('余白卵対策: ')[0] || null} : null;
-    const enemyName = fresh ? (duel?.[2] || null) : null;
-    const allyName = fresh ? (duel?.[4] || null) : null;
-    // The detailed block belongs to the pair on the same 交戦HP line. A switch
-    // or a ended battle drops it even if an older line survived somewhere.
-    const duelView = (fresh && enemyName && allyName && enemyGeneral && allyGeneral && eggPredict
-      && generalName(enemyGeneral[1]) === enemyName
-      && generalName(allyGeneral[1]) === allyName)
+    const enemyGeneralInfo = enemyGeneral ? hbParseGeneralLine(enemyGeneral[1]) : null;
+    const allyGeneralInfo = allyGeneral ? hbParseGeneralLine(allyGeneral[1]) : null;
+    // The detailed block is still valid while summon dialogue, command boxes
+    // or animations hide the volatile HP panel.  Use the fresh 交戦HP pair when
+    // present, but fall back to the static general rows for identity.  When a
+    // stale HP pair names different generals, the equality check below still
+    // prevents mixing two battles.
+    const enemyName = fresh ? (duel?.[2] || enemyGeneralInfo?.name || null) : null;
+    const allyName = fresh ? (duel?.[4] || allyGeneralInfo?.name || null) : null;
+    const duelView = (fresh && enemyName && allyName && enemyGeneralInfo && allyGeneralInfo && eggPredict
+      && enemyGeneralInfo.name === enemyName
+      && allyGeneralInfo.name === allyName)
       ? {enemy: enemyGeneral[1], ally: allyGeneral[1], egg: eggPredict[1],
-         enemyInfo: hbParseGeneralLine(enemyGeneral[1]),
-         allyInfo: hbParseGeneralLine(allyGeneral[1]),
+         enemyInfo: enemyGeneralInfo,
+         allyInfo: allyGeneralInfo,
          eggInfo: hbParseEggDropLine(eggPredict[1]),
          eggTables, monsters,
          cards, note: cardStock?.[1] || null} : null;

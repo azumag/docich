@@ -258,6 +258,33 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
     browser_factory(check)
 
 
+def test_summon_details_survive_without_a_fresh_hp_panel_line(overlay_url, browser_factory):
+    async def check(browser):
+        lines = [line for line in battle_lines() if not line.startswith('  交戦HP:')]
+        context, page, errors = await _open_overlay(browser, overlay_url, _state(lines))
+        try:
+            await page.wait_for_selector(".hanjuku-monster-card")
+            assert errors == []
+            assert await page.locator(".hanjuku-monster-card").count() == 2
+            assert not await page.locator(".hanjuku-compare").is_visible()
+            monster_text = await page.locator(".hanjuku-monster-grid").inner_text()
+            assert "ワラワラ" in monster_text and "ピスク" in monster_text
+            assert "攻22" in monster_text and "ほのお" in monster_text
+            modes = await page.evaluate(
+                """() => ({
+                  battle: document.documentElement.dataset.hanjukuBattle,
+                  summon: document.documentElement.dataset.hanjukuSummon,
+                })"""
+            )
+            assert modes == {"battle": "1", "summon": "1"}
+            fit = await _feed_fit(page, ".hanjuku-monster-card:last-child")
+            assert fit["panelBottom"] <= fit["feedBottom"] + 1
+            assert fit["bottom"] <= fit["feedBottom"] + 1
+        finally:
+            await context.close()
+    browser_factory(check)
+
+
 def _many_drop_card_lines():
     lines = _melee_lines()
     extras = [
