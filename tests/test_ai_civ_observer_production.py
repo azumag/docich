@@ -529,6 +529,21 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "tradeRequestWood": 0,
             "tradeRequestStone": 0,
             "tradeRequestFood": 0,
+            "resourceGatheredEvents": 1,
+            "resourceGatheredClassifiedEvents": 1,
+            "resourceGatheredWood": 1,
+            "resourceGatheredStone": 0,
+            "resourceGatheredFood": 0,
+            "resourceDepletedEvents": 0,
+            "resourceDepletedClassifiedEvents": 0,
+            "resourceDepletedWood": 0,
+            "resourceDepletedStone": 0,
+            "resourceDepletedFood": 0,
+            "resourcesDepositedEvents": 1,
+            "resourcesDepositedClassifiedEvents": 1,
+            "resourcesDepositedWood": 2,
+            "resourcesDepositedStone": 0,
+            "resourcesDepositedFood": 0,
             "socialObservedAgents": 8,
             "socialAgentsWithMemory": 4,
             "socialMemoryEntries": 6,
@@ -602,6 +617,21 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "tradeRequestWood": 0,
             "tradeRequestStone": 1,
             "tradeRequestFood": 0,
+            "resourceGatheredEvents": 2,
+            "resourceGatheredClassifiedEvents": 1,
+            "resourceGatheredWood": 3,
+            "resourceGatheredStone": 0,
+            "resourceGatheredFood": 1,
+            "resourceDepletedEvents": 1,
+            "resourceDepletedClassifiedEvents": 1,
+            "resourceDepletedWood": 0,
+            "resourceDepletedStone": 1,
+            "resourceDepletedFood": 0,
+            "resourcesDepositedEvents": 1,
+            "resourcesDepositedClassifiedEvents": 1,
+            "resourcesDepositedWood": 4,
+            "resourcesDepositedStone": 0,
+            "resourcesDepositedFood": 0,
             "socialObservedAgents": 9,
             "socialAgentsWithMemory": 5,
             "socialMemoryEntries": 8,
@@ -649,6 +679,21 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "tradeRequestWood": 0,
             "tradeRequestStone": 1,
             "tradeRequestFood": 0,
+            "resourceGatheredEvents": 2,
+            "resourceGatheredClassifiedEvents": 1,
+            "resourceGatheredWood": 3,
+            "resourceGatheredStone": 0,
+            "resourceGatheredFood": 1,
+            "resourceDepletedEvents": 1,
+            "resourceDepletedClassifiedEvents": 1,
+            "resourceDepletedWood": 0,
+            "resourceDepletedStone": 1,
+            "resourceDepletedFood": 0,
+            "resourcesDepositedEvents": 1,
+            "resourcesDepositedClassifiedEvents": 1,
+            "resourcesDepositedWood": 4,
+            "resourcesDepositedStone": 0,
+            "resourcesDepositedFood": 0,
         },
         "metrics": {
             "populationLiving": 11,
@@ -827,14 +872,14 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     assert "周辺人口推移: 東▁█（65→72）" in payload["observation"]["currentMetrics"]
     assert payload["observation"]["resourceCensus"] == [
         "食料: 携帯7・備蓄5・地表4/9",
-        "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8 / 地表タイル: 木2/3・石1/2・食1/1",
+        "木材: 携帯3・備蓄10・地表8/10 / 石材: 携帯4・備蓄20・地表6/8 / 地表タイル: 木2/3・石1/2・食1/1 / 窓内資源: 採取(木3・食1)・採取不明1・保管(木4)・枯渇(石1)",
         "個体状態: 携帯食0が2体 / エネルギー: 平均40.0・範囲20〜80・0が1体・1〜24が2体・75以上が2体",
         "携行容量: 280/300・満載5/11体（24〜32）",
         "携行構成: 空1・食のみ6・資材のみ2・混在2",
         "構造物保管: 食30・木180・石80 / 290/740・満杯1/3・食あり2",
         "構造物保管推移: 利用率28%→39%・食▅█（15→30）",
         "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
-        "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅ / 資材推移(最大30): 携帯▂▃ 備蓄▇█ 地表▄▄ / 交易量▁█（0→3） / 枯渇タイル▅█（1→2）",
+        "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅ / 資材推移(最大30): 携帯▂▃ 備蓄▇█ 地表▄▄ / 交易量▁█（0→3） / 枯渇タイル▅█（1→2） / 採取量▁█（1→4） / 保管量▁█（2→4） / 枯渇発生▁█（0→1）",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅ / エネ総量▁█（420→440）",
     ]
     assert payload["observation"]["individualSpotlights"] == [
@@ -1620,6 +1665,60 @@ def test_vitals_census_lines_render_current_and_bounded_trend_without_agent_valu
     assert "携行構成: 空0・食のみ1・資材のみ0・混在2" in lines
     assert any(line.startswith("HP推移: 総量") and "25→22" in line for line in lines)
     assert not any("agent-1" in line or "agent-3" in line for line in lines)
+
+
+def test_resource_flow_lines_render_window_totals_and_bounded_trend_without_positions():
+    from docich.adapters.ai_civ_observer_program import _resource_census_lines
+
+    resources = {
+        "agentFieldsPresent": False,
+        "factionResourcesPresent": False,
+        "tile": {"wood": 4, "stone": 2, "food": 3},
+        "tileCapacity": {"wood": 8, "stone": 6, "food": 9},
+    }
+    activity = {
+        "classificationPresent": True,
+        "resourceGatheredEvents": 2,
+        "resourceGatheredClassifiedEvents": 1,
+        "resourceGatheredWood": 3,
+        "resourceGatheredStone": 0,
+        "resourceGatheredFood": 1,
+        "resourceDepletedEvents": 1,
+        "resourceDepletedClassifiedEvents": 1,
+        "resourceDepletedWood": 0,
+        "resourceDepletedStone": 1,
+        "resourceDepletedFood": 0,
+        "resourcesDepositedEvents": 1,
+        "resourcesDepositedClassifiedEvents": 1,
+        "resourcesDepositedWood": 2,
+        "resourcesDepositedStone": 0,
+        "resourcesDepositedFood": 0,
+    }
+    first = dict.fromkeys([
+        "resourceGatheredWood", "resourceGatheredStone", "resourceGatheredFood",
+        "resourceDepletedWood", "resourceDepletedStone", "resourceDepletedFood",
+        "resourcesDepositedWood", "resourcesDepositedStone", "resourcesDepositedFood",
+    ], 0)
+    first.update({"resourceGatheredWood": 1, "resourcesDepositedWood": 2})
+    second = dict(first)
+    second.update({
+        "resourceGatheredWood": 2,
+        "resourceGatheredFood": 1,
+        "resourceDepletedStone": 1,
+        "resourcesDepositedWood": 4,
+    })
+
+    lines = _resource_census_lines(resources, [first, second], activity=activity)
+    assert lines[1].endswith("窓内資源: 採取(木3・食1)・採取不明1・保管(木2)・枯渇(石1)")
+    trend = next(line for line in lines if line.startswith("食料推移") or line.startswith("資材推移") or "採取量" in line)
+    assert "採取量▁█（1→3）" in trend
+    assert "保管量▁█（2→4）" in trend
+    assert "枯渇発生▁█（0→1）" in trend
+    assert not any("agent-" in line or "position" in line for line in lines)
+
+    inconsistent = dict(activity, resourceGatheredWood=0, resourceGatheredFood=0)
+    lines = _resource_census_lines(resources, [first, second], activity=inconsistent)
+    assert "窓内資源:" not in lines[1]
 
 
 def test_inventory_capacity_line_hides_invalid_or_unobserved_census():
