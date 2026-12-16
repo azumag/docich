@@ -47,26 +47,28 @@ Layer 0 の構成要素は Layer 1 / 2 の失敗を待たない。たとえば�
 | 時事ニュース `jiji_news_briefing.py` / `jiji_news_program.py` | 見出し取得、`script_agents` | 生成結果が空・異常なら `_fallback_speech_text()` の決定論文。速報は保存済みアーカイブから選ぶ | 未解説アーカイブが尽きると `AdapterError`（見送り） |
 | 天気 `weather.py` / `adapters/weather_program.py` | 気象庁 JSON（固定ホストのみ） | 15 分キャッシュ（`CACHE_TTL = 15 * 60`） | 「No provider fallback」。期限切れの予報は意図的に読まない。15 分を超える気象庁障害ではスナップショットが stale になり `AdapterError`（見送り） |
 | 半熟英雄の実況 `[hanjuku.narration]` / `[hanjuku.scene_commentary]` / `[hanjuku.periodic_commentary]` | LLM（§4.3） | 生成失敗・期限切れ・材料不足は**無音**（固定文へ戻さない、toml 注記） | 無音は正当な Tier A 着地 |
-| 字幕翻訳 `cc_translation_adapter.py` | 上流 provider chain | 上流チェーンは共有期限内で順に試し、全滅すると 502 を返す | 配信は止まらないが、字幕が出ない。下流の表示側の挙動は未確認 |
 
 ### 4.2 逃げ道が欠落している・弱い機能
 
-1. **`src/docich/llm/` に VM 内 LLM と一括オフラインスイッチが無い。**
-   - `local:` provider は **#6709 で意図的に一時撤去**された。`policy._parse_one()` は `local` / `local:*` を「local providerは廃止されました」で拒否する（fail closed）。撤去前の `_local()` は VM 外の tailnet 上の Ollama を既定の接続先にしていて、VM 内で完結する経路ではなかった。したがって Tier B は「欠落」ではなく、**一度も VM 内に存在しなかった未実装の目標**である。
-   - 一括オフライン切替は §3.3 のとおり存在しない。
-2. **会話系は外部停止時に中身のある応答を返せない。**
-   - `discord_chat.py`: 生成が失敗すると、送信前であれば固定の通知文 `FAILURE_REPLY`（「今は返答を作れませんでした。…」）を返す。これは「失敗した」と伝える Tier A であり、会話の代替にはならない。
-   - `radio/consumer.py` / `radio/script.py`（opt-in の native RADIO 経路）: 失敗は型付きの status（`bridge_error` 等）で返し、「旧生成へ黙って戻らない」設計。代替原稿は無い。
-   - コメント応答・ラジオの本番生成は soviet_now 側（§4.3）にあり、外部停止時の挙動はこのリポジトリからは確認できない。
-3. **外部取得が前提のコーナーは開始時に `AdapterError` で見送られる。**
-   - `adapters/research_paper_program.py`: discovery・一次資料・下書きのどれかが取れなければ `AdapterError`。
-   - `adapters/new_corner_program.py`: `draft_agents` 未設定または record 生成失敗で `AdapterError`。
-   - `adapters/ai_civ_observer_program.py`: passive observation が取れなければ `AdapterError`。
-   - 開始時の失敗は GameSwitch が `start_failed` として扱い、前の画面へ戻す設計（`rollback_failed` 等の失敗分類あり）。ただし**ローテーションが次候補へ確実に進むかは未確認**（§4.5）。なお `research-paper` と `ai-civilization-observer` は catalog で `manual_only = true`。
+| 機能 | 外部依存（Layer 2） | 失敗時の現状（コードで確認） | 欠けているもの |
+| --- | --- | --- | --- |
+| LLM ゲート `src/docich/llm/` | 全 provider | provider ごとのバックオフ（`backoff.py`）だけ。`local` / `local:*` は `policy._parse_one()` が「local providerは廃止されました」で拒否する（#6709 で一時撤去、fail closed） | VM 内 LLM（Tier B）と一括オフライン切替（§3.3） |
+| Discord 会話 `discord_chat.py` | direct chat API | 送信前に失敗すれば固定の通知文 `FAILURE_REPLY`（「今は返答を作れませんでした。…」）を返す | 会話の中身の代替（通知文は「失敗した」と伝える Tier A であり、正当な着地ではある） |
+| 字幕翻訳 `cc_translation_adapter.py` | 上流 provider chain | 上流を共有期限内で順に試し、全滅すると 502。配信は止まらず字幕が出ないだけ | 翻訳の代替（字幕なしは正当な Tier A 着地）。下流の表示側の挙動は未確認 |
+| native RADIO `radio/consumer.py` / `radio/script.py`（opt-in） | direct API | 失敗は型付き status（`bridge_error` 等）で返し、「旧生成へ黙って戻らない」設計 | 代替原稿（無音は正当な Tier A 着地） |
+| 配信コメント返答・ラジオの参照実行 `chat.py` | soviet_now の shell dispatcher 経由の LLM | `chat.py` は参照実行ラッパーで本番経路ではない（§4.3）。本番のコメント・ラジオ生成は soviet_now 側 | 外部停止時の挙動はこのリポジトリから確認できない |
+| 論文コーナー `adapters/research_paper_program.py` | 論文 discovery・一次資料・LLM 下書き | どれかが取れなければ開始時に `AdapterError` | キャッシュ・保存済み回の再生（catalog は `manual_only = true`） |
+| 新コーナー `adapters/new_corner_program.py` | `draft_agents`（direct API） | `draft_agents` 未設定または record 生成失敗で `AdapterError` | 保存済み回の再生 |
+| 文明観察 `adapters/ai_civ_observer_program.py` | 外部の観察データ、`narration_agents` | passive observation が取れなければ `AdapterError` | 保存済み回の再生（catalog は `manual_only = true`） |
+
+補足:
+
+- **Tier B は「欠落」ではなく未実装の目標である。** 撤去前の `_local()` の既定接続先は tailnet 上の Ollama で、そのアドレスは `bench/results/2026-10-09_rtx3060_smoke.json` で Windows デスクトップ（RTX 3060）と記録されている。つまり VM 内で完結する LLM 経路は、これまで一度も無かった。
+- 開始時の `AdapterError` を GameSwitch がどう巻き戻すかは、失敗分類の定数（`start_failed` / `rollback_failed` 等）だけ確認した。巻き戻しの経路そのものと、ローテーションが次候補へ確実に進むかは未確認（§4.5）。
 
 ### 4.3 現在も `opencode CLI` を呼んでいる経路
 
-**判定根拠**: `src/docich/llm/providers.py:309` は provider が `amd` / `openrouter` / `opencode` / `opencode-go` / `vercel`（`-api` なし）のとき `_opencode()`（`opencode run` の子プロセス）を呼ぶ。つまり **`-api` の付かない `amd:` は opencode CLI 経路**である。docich 内で opencode バイナリを直接起動するのは `llm/providers.py` と `reply_research.py` の 2 か所だけ。
+**判定根拠**: `src/docich/llm/providers.py:309` は provider が `amd` / `openrouter` / `opencode` / `opencode-go` / `vercel`（`-api` なし）のとき `_opencode()`（`opencode run` の子プロセス）を呼ぶ。つまり **`-api` の付かない `amd:` は opencode CLI 経路**である。`src/docich/` で opencode バイナリを起動するのは `llm/providers.py` と `reply_research.py`（`reply_research_bridge.py` はその隔離実行の中継）。`src/docich/` 外では `ops/self_repair/broker.py` が `/snap/bin/opencode run` を直接呼ぶ（稼働状態は未確認）。`scripts/` と soviet_now 側は網羅的には調べていない。
 
 | 場所 | 値（リポジトリ既定） | 備考 |
 | --- | --- | --- |
@@ -117,7 +119,7 @@ Layer 0 の構成要素は Layer 1 / 2 の失敗を待たない。たとえば�
 Tier B の導入は本 ADR では決めない。次のすべてを満たす別 PR で判断する。
 
 1. #6709 の `local` 拒否を解除する明示的な決定（オーナー承認）。
-2. 接続先が **VM 内**であること。撤去前の `local` は VM 外を指していたので、同じ形での復活は Tier B にならない。
+2. 接続先が **VM 内**であること。撤去前の `local` の既定接続先は VM 外の Windows デスクトップだった（§4.2 補足）ので、同じ接続先での復活は Tier B にならない。
 3. 外部全面停止の条件で VM の CPU・メモリの余裕を実測し、配信エンコーダー・ゲーム・VOICEVOX（Layer 0）を圧迫しないことを示す。
 4. 呼び出し箇所をコメント返答・会話に限定し、常駐させない（オンデマンド起動か、異常時だけの起動）。
 
