@@ -100,6 +100,28 @@ def test_normal_additional_carry_priority_excludes_balmung_and_gates_bugstorm():
     assert 'バグストーム' not in boss
 
 
+def test_strong_cards_fill_free_slots_in_priority_order():
+    mem, order = sortie(cards=('フットバース',), stock={'ゼンマイン': 2, 'ノリウツール': 2})
+    inv = inventory([('ゼンマイン', 2), ('ノリウツール', 2)])
+    assert deploy._strong_card_inventory(mem, order, inv, ['フットバース']) is True
+    assert mem['strong_card_kit']['x'] == ['ゼンマイン', 'ノリウツール']
+    assert deploy._deploy_cards(order, mem) == ['フットバース', 'ゼンマイン', 'ノリウツール']
+    rec = next(r for r in mem['_records'] if r['decision'] == 'strong_card_kit')
+    assert rec['observed_metric']['chosen'] == ['ゼンマイン', 'ノリウツール']
+    assert rec['observed_metric']['id_sum'] == 29
+
+
+def test_multiple_strong_cards_each_get_strong_only_battle_tactics():
+    mem = {'strong_card_kit': {'x': ['ゼンマイン', 'ノリウツール']}}
+    _plan_region(mem)['order_context'] = {
+        'x': {'observed_metric': {'cards': ['フットバース', 'ゼンマイン', 'ノリウツール']}}}
+    cur = light_battle()
+    assert rules._strong_cards_carried(mem, cur) == ['ゼンマイン', 'ノリウツール']
+    tactics = rules._strong_card_tactics(mem, cur, 'クミン')
+    assert [t['card'] for t in tactics] == ['ゼンマイン', 'ノリウツール']
+    assert all(t['strong_only'] is True for t in tactics)
+
+
 def test_mickmee_joins_zeus_when_favard_leaves_a_charted_slot_free():
     mem, order = sortie(target='アルカ', general='ゼウス', cards=('グリンボー', 'グリンボー', 'ファバード'),
                         stock={'ミックミー': 2}, chapter=4, step='4-C1')

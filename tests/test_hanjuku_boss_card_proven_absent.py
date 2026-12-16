@@ -37,10 +37,10 @@ def test_g825_missing_boss_card_is_dropped_and_the_sortie_continues():
     dropped = mem['_records'][-1]
     assert dropped['decision'] == 'card_dropped' and dropped['card'] == 'クースカン'
     assert _deploy_cards({'step': '1-B1', 'target': 'けっかい', 'general': 'どうし',
-                          'cards': ('クースカン', 'ノリウツール')}, mem) == ['ノリウツール', 'バルムンク']
+                          'cards': ('クースカン', 'ノリウツール')}, mem) == ['ノリウツール', 'バルムンク', 'フットバース']
     assert policy.deploy_step(panel(), mem) == [policy.pad('a')]
     assert mem['picked'] == ['ノリウツール', 'バルムンク']
-    assert policy.deploy_step(panel(), mem) == [policy.pad('b')]
+    assert policy.deploy_step(panel(), mem) == [policy.pad('up')]
     assert _plan_region(mem)['orders']['1-B1'] == 'pending' and _plan_region(mem)['active'] == '1-B1'
 
 

@@ -60,6 +60,21 @@ def _strict_boss_cards(order, mem) -> bool:
             and any(o['step'] == order['step'] for o in chart.orders(mem.get('chapter') or 0)))
 
 
+def strong_card_kit_cards(value):
+    """The strong supplement card names held by a legacy string or current list entry."""
+    if isinstance(value, str):
+        name = value.strip()
+        return [name] if name else []
+    if isinstance(value, (list, tuple)):
+        return [card.strip() for card in value if isinstance(card, str) and card.strip()]
+    if isinstance(value, dict):
+        card = value.get('card')
+        if isinstance(card, str) and card.strip():
+            return [card.strip()]
+        return [name.strip() for name in value if isinstance(name, str) and name.strip()]
+    return []
+
+
 def _deploy_cards(order, mem):
     from .execution import bound_fields
     boss = _is_boss_order(order, mem)
@@ -73,10 +88,9 @@ def _deploy_cards(order, mem):
                 cards.remove(card)
         return cards
     rare_kit = (mem.get('rare_card_kit') or {}).get(order['step'])
-    strong = (mem.get('strong_card_kit') or {}).get(order['step']) if rare_kit is None else None
+    strong = strong_card_kit_cards((mem.get('strong_card_kit') or {}).get(order['step'])) if rare_kit is None else []
     general = _order_general(order, mem)
-    if strong and not reference.card_carry_allowed(strong, general):
-        strong = None
+    strong = [card for card in strong if reference.card_carry_allowed(card, general)]
     if _strict_boss_cards(order, mem) and rare_kit is None:
         cards = _carry_allowed_cards(list(order.get('cards') or ()), order, mem)
         # Only a card the measured panel proved out of stock leaves the boss
@@ -132,9 +146,9 @@ def _deploy_cards(order, mem):
     if not carried:
         # owner 2026-11-24 / docich#5914 (owner 2026-12-01): 計画の札が確定
         # しない出撃でも取り消さず、在庫の安全な札（egg_drop 0）を携行枠まで
-        # 携行する。追加予定の強い札の枠は1つ残す。
+        # 携行する。追加予定の強い札の枠を残す。
         # 枠・ID合計の安全弁は _with_extra_card をそのまま通す。
-        room = CARRY_SLOTS - (1 if strong else 0)
+        room = CARRY_SLOTS - len(strong)
         if order.get('kit_policy') == NORMAL_SORTIE_KIT_POLICY:
             # marker注文では selector の複数枚同札 (例: グルミーx2) をそのまま通す。
             # _with_extra_card は重複札を落とすため使わない。ID<48 は selector が保証する。
@@ -255,14 +269,16 @@ def _sortie_defender(mem, order):
 
 
 def _with_strong_card(cards, strong, mem, step, *, enforce_id_limit=True):
-    """A carried strong card only when a slot, a budget and the kit allow it.
+    """Carried strong cards only when slots, budgets and the kit allow them.
 
     予定札(チャート/調整/レア札)は外さない。gcgx: 携行札のID合計が48以上だと敵が
-    エッグを使うため、追加後も ``< 48`` を満たす時だけ1枚足す。同じ札がもう1枚
+    エッグを使うため、追加後も ``< 48`` を満たす札だけを順に足す。同じ札がもう1枚
     携行済みなら足さない(在庫を無駄にしない)。この出撃で消費・破棄した札は
     再び足さない: 一覧に無い札を開くと空の一覧で止まる(g438 04:18)。
     """
-    return _with_extra_card(cards, strong, mem, step, enforce_id_limit=enforce_id_limit)
+    for card in strong_card_kit_cards(strong):
+        cards = _with_extra_card(cards, card, mem, step, enforce_id_limit=enforce_id_limit)
+    return cards
 
 
 RARE_SCAN_LIMIT = 32          # the entire 32-card catalogue, once per observed month

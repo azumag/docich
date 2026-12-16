@@ -127,7 +127,7 @@ def test_a_monster_boss_sortie_carries_boss_damage_cards_not_halving_cards():
     p._observe_card_stock(mem, inv)
     assert p._strong_card_names(mem, order)[:2] == ('バルムンク', 'グルミー')
     assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is True
-    assert mem['strong_card_kit'][order['step']] == 'ハリケーン'
+    assert mem['strong_card_kit'][order['step']] == ['ハリケーン', 'ノリウツール']
 
 
 def test_control_cards_are_added_to_a_monster_boss_sortie_by_priority():
@@ -135,7 +135,7 @@ def test_control_cards_are_added_to_a_monster_boss_sortie_by_priority():
     inv = inventory([('クースカン', 3), ('ノリウツール', 2)])
     p._observe_card_stock(mem, inv)
     assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is True
-    assert mem['strong_card_kit'][order['step']] == 'ノリウツール'
+    assert mem['strong_card_kit'][order['step']] == ['ノリウツール', 'クースカン']
 
 
 def test_mickmee_precedes_control_cards_in_the_unified_boss_priority():
@@ -143,7 +143,7 @@ def test_mickmee_precedes_control_cards_in_the_unified_boss_priority():
     inv = inventory([('クースカン', 3), ('ミックミー', 2), ('ノリウツール', 2)])
     p._observe_card_stock(mem, inv)
     assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is True
-    assert mem['strong_card_kit'][order['step']] == 'ミックミー'
+    assert mem['strong_card_kit'][order['step']] == ['ミックミー', 'ノリウツール']
 
 
 def test_bug_storm_is_added_only_for_an_eggless_general():

@@ -131,7 +131,8 @@ def _effective_cards_nonempty(mem, order):
     decide whether this order would enter the same contradiction again.
     """
     from .kit import (_cap_card_ids, _is_boss_order, _strict_boss_cards, _with_extra_card,
-                      _with_strong_card, CARRY_SLOTS, select_normal_sortie_cards)
+                      _with_strong_card, CARRY_SLOTS, select_normal_sortie_cards,
+                      strong_card_kit_cards)
     boss = _is_boss_order(order, mem)
     step = order.get('step')
     if not isinstance(step, str) or not step:
@@ -171,7 +172,7 @@ def _effective_cards_nonempty(mem, order):
     # chapter 9's mechanical corridor move carries no cards by owner policy,
     # so kit._auto_carry_safe_cards refuses it and this mirror must too.
     if not carried and not (order.get('corridor') is True and order.get('purpose') == 'move'):
-        room = CARRY_SLOTS - (1 if strong else 0)
+        room = CARRY_SLOTS - len(strong_card_kit_cards(strong))
         if order.get('kit_policy') == 'normal_sortie':
             # marker注文は _deploy_cards と同じ純粋 selector で判定する (記録なし)。
             fixed = ()

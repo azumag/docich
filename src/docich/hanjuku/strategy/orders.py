@@ -17,7 +17,7 @@ from ..os_layer.world import (NAME, SORTIE_BUSY_TICKS, _en_route, _owned,
                               BOSS_ARRIVAL_LIMIT, MARCH_TICKS_PER_CELL,
                               LONG_MARCH_TICKS, MARCH_ARRIVAL_CAP,
                               march_arrival_limit, sortie_leg)
-from .kit import _deploy_cards, _is_boss_order
+from .kit import _deploy_cards, _is_boss_order, strong_card_kit_cards
 from . import edition
 from . import routes
 from . import unreadable_card_block
@@ -3447,7 +3447,7 @@ def _tactics(mem, step):
     bound = bound_fields(order, mem)
     roles = bound['roles'] if bound is not None else None
     rare_kit = roles['rare'] if roles is not None else (mem.get('rare_card_kit') or {}).get(step)
-    strong_kit = (roles['strong'] if roles is not None else
+    strong_kit = strong_card_kit_cards(roles['strong'] if roles is not None else
                   None if rare_kit is not None else (mem.get('strong_card_kit') or {}).get(step))
     rare = ()
     carried = None
@@ -3483,7 +3483,7 @@ def _tactics(mem, step):
     if carried is None:
         carried = _deploy_cards(order, mem)
     carried = [card for card in carried
-               if card not in override and card != strong_kit
+               if card not in override and card not in strong_kit
                and not (rare and card in ('キャトルミュー', 'バルムンク'))]
     derived, seen = [], set()
     occurrences = {}
