@@ -77,7 +77,7 @@ Layer 0 の構成要素は Layer 1 / 2 の失敗を待たない。たとえば�
 | 同 `[tsuitate_corner] review_agents` | `amd:DeepSeek-V4-Flash` | |
 | 同 `[jiji_news_corner] script_agents` | `amd:DeepSeek-V4-Flash` | |
 | `config/games/hanjuku-hero.toml` `[hanjuku.chart_adjust] agents` / `[hanjuku.periodic_commentary] agents` | `amd:` + `opencode-go:` | `direct_agents = ""` |
-| `config/games/hanjuku-speedrun.toml` 55 行 / 95 行 `agents` | `opencode-go:` + `amd:` | |
+| `config/games/hanjuku-speedrun.toml` 55 行 / 95 行 `agents` | `opencode-go:` + `amd:` | 別管理のため段階 2 の移行対象外（変更・同期しない） |
 
 `eloop_lib.sh`（soviet_now の shell dispatcher）に依存する経路は次のとおり。
 
@@ -89,7 +89,7 @@ Layer 0 の構成要素は Layer 1 / 2 の失敗を待たない。たとえば�
 
 - 平常時は Direct Web 経路を使う。対象は単一会話向けの `direct_web_research()`（`DOCICH_REPLY_WEB_DIRECT_ENABLED=1` かつ scope=`web`）と、コメントバッチ向けの `comment_classifier/web_batch.py`（OpenCode を起動しない）。
 - `reply_research.py` 内の OpenCode 隔離調査（bwrap 内の `opencode run`）は、`DOCICH_REPLY_OPENCODE_MODEL` / `DOCICH_REPLY_OPENCODE_API_KEY` が無ければ `authentication_unavailable` を返して動かない。
-- **当面は現状維持する。** 予備のフォールバック手段として削除せず、本番で動いている `opencode CLI`（§4.3）の整理を優先する。RESEARCH ラベルは `policy.direct_label_allowed()` で direct API を使えない（§6.3）ため、ここを動かすには方針変更が別途要る。
+- **当面は現状維持する。** 予備のフォールバック手段として削除せず、本番で動いている `opencode CLI`（§4.3）の整理を優先する。RESEARCH ラベルは `policy.direct_label_allowed()` で direct API を使えない（§5.1）ため、ここを動かすには方針変更が別途要る。
 
 ### 4.5 VM・本番で未確認のこと（本 ADR の前提にしない）
 
@@ -125,8 +125,6 @@ Tier B の導入は本 ADR では決めない。次のすべてを満たす別 P
 
 ## 6. 機能カテゴリ別の縮退ポリシーと段階的移行計画
 
-> 依頼文は §6 の冒頭（「カテゴリ」）で途切れていた。以下は §1〜§5 から導いた提案である。
-
 ### 6.1 カテゴリ別の着地先
 
 | カテゴリ | 層 | 平常時 | 外部停止時の着地先 |
@@ -138,7 +136,7 @@ Tier B の導入は本 ADR では決めない。次のすべてを満たす別 P
 | ラジオ・実況（半熟実況、ラジオ原稿） | L2 → L1 Tier A | direct API / CLI | 無音、または決定論文がある箇所はそれ |
 | 情報コーナーの読み上げ（PAPER、衝立、時事、ミステリー） | L2 → L1 Tier A | LLM | 決定論テンプレート（実装済み） |
 | 外部データ前提コーナー（天気、論文、新コーナー、文明観察） | L2 | 外部取得 | キャッシュの有効期間内はそれで続け、切れたらコーナー見送り（前の画面へ復帰） |
-| Web 検索付き返答 | L2 | Direct Web | 調査なしの返答、または返答見送り |
+| Web 検索付き返答 | L2 | Direct Web | 返答見送り、または固定の不足文（調査なし返答へ落とす場合は `docs/reply-routing.md` の fail-closed 契約変更が必要） |
 | 改善ループ（`improve_agents`、PAPER 改善、半熟 chart_adjust） | L2 | LLM | 見送り（次回に再試行） |
 
 ### 6.2 段階
@@ -147,7 +145,7 @@ Tier B の導入は本 ADR では決めない。次のすべてを満たす別 P
 | --- | --- | --- | --- |
 | 0（本 PR） | 本 ADR（境界・棚卸し・判断基準） | なし | CI |
 | 1 | §4.5 の未確認事項を実測する（本番の実効チェーン、Direct Web の適用状態、`AdapterError` 後のローテーション挙動） | なし（読み取りのみ） | 実測記録 |
-| 2 | §4.3 のチェーンを 1 チェーン 1 PR で `*-api` だけの構成へ置き換える。影響の大きい `chain_defaults.py` は、本番 `.env` が上書きしているかを段階 1 で確かめてから着手する | 該当チェーンのみ | CI + 本番で direct 経路の呼び出しを実測 |
+| 2 | §4.3 のチェーンを 1 チェーン 1 PR で `*-api` だけの構成へ置き換える。影響の大きい `chain_defaults.py` は、本番 `.env` が上書きしているかを段階 1 で確かめてから着手する。`config/games/hanjuku-speedrun.toml` は別管理のため対象外とする。 | 該当チェーンのみ | CI + 本番で direct 経路の呼び出しを実測 |
 | 3 | `src/docich/llm/` に一括オフライン切替（1 フラグで Layer 2 を呼ばず Layer 1 へ着地）を追加する。外部停止を模した検証手段も兼ねる | 既定は通常動作。緊急停止スイッチとして使う | CI + 配信外での切替実測 |
 | 4 | 会話系（Discord、配信コメント返答）の Tier A 着地を明示する（無音の記録、診断への表示） | 失敗時の表示のみ | CI + 実測 |
 | 5 | Tier B（§5.2）を導入するかを判断する | 別 ADR / 別 PR | オーナー承認 + 負荷実測 |
