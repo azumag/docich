@@ -1927,6 +1927,13 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
         # recorded selection as consumption-unconfirmed without ever pressing it.
         mem.pop('summon_dialogue', None)
         return actions
+    if _is_empty_card_list_text(screen):
+        # Defence in depth: an explicit empty card list leaves with B. Never
+        # emit the paced A hold onto it even if routing missed the card owner.
+        mem.pop('summon_dialogue', None)
+        if a_advance_actions(actions):
+            return []
+        return actions
     if ((actions != [] and not a_advance_actions(actions))
             or phase not in ('dialogue', 'field', 'event', 'concert')
             or kind not in ('text', 'unknown') or not scene):
@@ -3494,6 +3501,8 @@ def card_list_step(screen: Screen, mem):
     # Recognition follows the real catalogue; tactic/rescue selection retains
     # its own planning and damage gates. A held event card must be visible.
     if not flow:
+        if cur and _is_empty_card_list_text(screen):
+            _mark_cards_empty(mem, cur, screen, 'orphan_empty_card_list')
         return [pad('b')]
     if flow.get('read_kit'):
         if flow.get('boss_kit_probe'):
