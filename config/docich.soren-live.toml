@@ -271,10 +271,13 @@ timezone = "Asia/Tokyo"
 # 感想戦を共通LLMで書くためのagent chain。空なら定型文だけを読む（課金実行なし）。
 # 非空のchainが課金LLM実行の合意（呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。
 # 入力は公開リプレイから検証済みの事実だけで、盤面・駒種・捕獲は渡さない。
-# Direct HTTP（ADR 0008 段階 2）。DOCICH_CHAT_AMD_UPSTREAM と AMD_API_KEY（_FILE 可）が
-# プロセス環境に無いと毎回失敗し、決定論の感想戦へ落ちる（amd: と違い鍵ファイルは読まない）。
+# Direct HTTP 3 段（ADR 0008 段階 2）。amd-api が主力、cloudflare-api が 2 段目、
+# opencode-go-api（有料枠）は最後の非常用。CLI は起動しない。
+# 設定値はプロセス環境が優先。無いものだけを owner-only ファイルの決まったキーから補う（#7235）:
+# AMD の鍵は ~/.config/soren-litellm.env、接続先は ~/.config/docich/direct-chat.env、
+# Cloudflare と OpenCode Go は ~/soren/.env。全段失敗なら決定論の感想戦へ落ちる。
 [tsuitate_corner]
-review_agents = "amd-api:DeepSeek-V4-Flash"
+review_agents = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,opencode-go-api:deepseek-v4.1-flash"
 
 # 分野横断の論文紹介コーナー (#1706)。manual_only = true の間は手動予約のみ。
 # discovery_queries で候補検索クエリを上書き可能。script_agents で原稿生成chainを指定。
@@ -300,7 +303,7 @@ discovery_queries = [
 enabled = true
 base_url = "https://moyo.bluemoon.works"
 region_id = "garden-1"
-narration_agents = "amd-api:DeepSeek-V4-Flash"
+narration_agents = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,opencode-go-api:deepseek-v4.1-flash"
 
 # 時事ニュースコーナーのスライド生成chain。非空のchainが課金LLM実行の合意
 # （呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。失敗時は速報アーカイブだけの

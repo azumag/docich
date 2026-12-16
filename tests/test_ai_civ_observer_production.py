@@ -131,7 +131,10 @@ def test_production_catalog_registers_ai_civ_observer_manual_only():
     from docich.llm.policy import direct_chain
 
     observer_config = load_ai_civ_observer_config(g)
-    assert direct_chain(observer_config["narration_agents"], {}, max_agents=8) == "amd-api:DeepSeek-V4-Flash"
+    assert direct_chain(observer_config["narration_agents"], {}, max_agents=8) == (
+        "amd-api:DeepSeek-V4-Flash,"
+        "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
+        "opencode-go-api:deepseek-v4.1-flash")
     assert (row.adapter, row.game) == ("ai_civ_observer", VIEW_NAME)
     assert row.enabled is True and row.manual_only is True
     assert row.live_eligible is False and row.paused is False
