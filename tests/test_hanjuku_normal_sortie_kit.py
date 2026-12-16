@@ -226,6 +226,20 @@ def test_plain_auto_carry_keeps_the_legacy_egg_zero_rule():
     assert kit._auto_carry_safe_cards(mem, _order()) == []
 
 
+def test_card_panel_stock_replans_an_empty_marker_kit_before_closing():
+    from test_hanjuku_sortie_evidence import measured_card_select
+    order = _marker_order(general='ゼウス', note='test')
+    mem = _mem({}, variant='chart', picked=[])
+    _plan_region(mem)['active'] = 'S1'
+    _plan_region(mem)['orders'] = {'S1': 'pending'}
+    _plan_region(mem)['chart_plan'] = {'orders': [order]}
+    screen = measured_card_select(('ノリウツール',), stocks=[3],
+                                  more_above=False, more_below=False)
+    assert policy.deploy_step(screen, mem) == [policy.pad('a')]
+    assert mem['picked'] == ['ノリウツール']
+    assert sum(1 for r in mem['_records'] if r.get('decision') == 'cards_autocarried') == 1
+
+
 def test_marker_orders_skip_deploy_supplements():
     from docich.hanjuku.flows import deploy
     mem = _defender_mem({'ころぼぐんだん': 1, 'クースカン': 1})
