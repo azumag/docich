@@ -4354,8 +4354,14 @@ def _command_open_critical_egg_melee(mem, cur, pending):
             pending['critical_cumulative_drop'] = True
         if hp <= RETREAT_RESOURCE_FLOOR_HP:
             pending['critical_hp_floor'] = True
+    opened_enemy = pending.get('enemy_hp')
+    if type(opened_hp) is int and type(opened_enemy) is int and 0 < opened_hp <= GENERAL_CRITICAL_RETREAT_HP:
+        opening_probe = dict(cur)
+        opening_probe.update(ally_hp=opened_hp, enemy_hp=opened_enemy)
+        if _dying_with_egg(mem, opening_probe):
+            pending['critical_opening_hp'] = True
     critical = bool(pending.get('critical_hp_drop') or pending.get('critical_cumulative_drop')
-                    or pending.get('critical_hp_floor'))
+                    or pending.get('critical_hp_floor') or pending.get('critical_opening_hp'))
     return critical, hp_since_open, int(pending.get('critical_hp_drop') or 0)
 
 
@@ -4520,11 +4526,17 @@ def _command_open_wait(mem, cur, screen_kind=None):
                 metric['critical_hp_floor'] = True
             if pending.get('critical_cumulative_drop'):
                 metric['critical_cumulative_drop'] = True
+            if pending.get('critical_opening_hp'):
+                metric['critical_opening_hp'] = True
             if elapsed is not None:
                 metric['open_elapsed_s'] = round(max(0.0, elapsed), 3)
+            reason = ('開放時点のHPが既に1撃圏内だったため、開放再送の判定とは別に白兵入力へ戻す'
+                      if pending.get('critical_opening_hp') and hp_since_open == 0
+                      and not (pending.get('critical_hp_drop') or pending.get('critical_cumulative_drop')
+                               or pending.get('critical_hp_floor'))
+                      else '開放待ち中に致死ペースの被弾を実測したため、開放再送の判定とは別に白兵入力へ戻す')
             _record(mem, 'battle_command_open_critical_melee', **_battle_labels(cur),
-                    observed_metric=metric,
-                    reason='開放待ち中に致死ペースの被弾を実測したため、開放再送の判定とは別に白兵入力へ戻す')
+                    observed_metric=metric, reason=reason)
         return COMMAND_OPEN_CRITICAL_MELEE
     metric = {'owner': pending['owner'], 'waits': pending['waits'],
               'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}

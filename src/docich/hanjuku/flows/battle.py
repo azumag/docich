@@ -1391,7 +1391,8 @@ def battle_step(screen: Screen, mem):
     consume_boss_entry_hold(mem, screen)
     cur = mem.get('battle')
     seed_handoff = _prepare_boss_seed_handoff(mem, cur, b)
-    if seed_handoff is not None or _is_boss_entry_seed(cur):
+    seeded_opening = seed_handoff is not None or _is_boss_entry_seed(cur)
+    if seeded_opening:
         cur = None
     if cur:
         cur.pop('defeat_owner', None)  # a later complete combat panel invalidates the post-combat flag
@@ -1449,10 +1450,17 @@ def battle_step(screen: Screen, mem):
         from ..os_layer.roster import run_identity
         identity = run_identity(mem.get('_run_identity'))
         candidate = [identity, b.ally, b.enemy] if identity is not None else None
+        critical_opening = False
         if mem.get('battle_seen') != reading:
-            mem['battle_seen'] = reading
-            mem['melee_opening_candidate'] = candidate
-            return []
+            probe = {'ally': b.ally, 'enemy': b.enemy,
+                     'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp}
+            critical_opening = (not seeded_opening and type(b.ally_hp) is int
+                                and 0 < b.ally_hp <= GENERAL_CRITICAL_RETREAT_HP
+                                and _dying_with_egg(mem, probe))
+            if not critical_opening:
+                mem['battle_seen'] = reading
+                mem['melee_opening_candidate'] = candidate
+                return []
         mem['battle_seen'] = None
         previous_candidate = mem.pop('melee_opening_candidate', None)
         # The panel's opponent is a chapter fact: a general whose debut
@@ -1473,6 +1481,8 @@ def battle_step(screen: Screen, mem):
                                'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
                                'card_consumption_complete': True, 'card_evidence_version': 1,
                                **context}
+        if critical_opening:
+            cur['critical_opening_single_panel'] = True
         pending_readthrough = mem.pop('battle_occlusion_readthrough_pending', None)
         if (isinstance(pending_readthrough, dict)
                 and pending_readthrough.get('pair') == [b.enemy, b.ally]):
@@ -1510,12 +1520,14 @@ def battle_step(screen: Screen, mem):
                 cur['step'] = seed_handoff['step']
             if seed_handoff.get('kit_source'):
                 cur['kit_source'] = seed_handoff['kit_source']
-        if (identity is not None and isinstance(previous_candidate, list)
-                and len(previous_candidate) == 3
-                and run_identity(previous_candidate[0]) == identity
-                and previous_candidate == candidate):
-            # Captured only at the two-panel battle opening. A hotloaded old
-            # battle cannot invent an earlier healthy opening from current HP.
+        if (identity is not None
+                and (critical_opening
+                     or (isinstance(previous_candidate, list)
+                         and len(previous_candidate) == 3
+                         and run_identity(previous_candidate[0]) == identity
+                         and previous_candidate == candidate))):
+            # Captured only at the battle opening. A hotloaded old battle
+            # cannot invent an earlier healthy opening from current HP.
             cur['melee_opening_scope'] = [identity, b.ally, b.enemy, b.ally_hp, b.enemy_hp]
             army = screen.field_soldiers
             if (isinstance(army, (tuple, list)) and len(army) == 2
@@ -1570,6 +1582,7 @@ def battle_step(screen: Screen, mem):
                 expected_metric=cur['strategy_expected'],
                 observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
                                  'ally_hp_unread': ally_hp_unread,
+                                 'critical_opening_single_panel': bool(cur.get('critical_opening_single_panel')),
                                  'ally_soldiers': army[0], 'enemy_soldiers': army[1]},
                 planned_cards=planned, context=cur.get('context', 'message'),
                 enemy_hp=b.enemy_hp, ally_hp=b.ally_hp, castle=cur['castle'],

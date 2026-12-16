@@ -490,3 +490,52 @@ def test_unreadable_panel_retries_for_a_dirty_count_with_bounded_positive_remain
     pending = cur['command_open_pending']
     assert pending['open_retries'] == 1
     assert pending['critical_open_retry_used'] is True
+
+
+def test_command_open_wait_treats_an_overmatched_critical_opening_hp_as_lethal():
+    mem, cur = _egg_priority_open(9, 9, 0, elapsed=1.0)
+    cur['enemy'] = 'カペリーニ'
+    cur['enemy_hp'] = 63
+    cur['ally'] = 'セミヨン'
+    cur['command_open_pending']['enemy_hp'] = 63
+    mem['egg_uses'] = {'セミヨン': 4}
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    pending = cur['command_open_pending']
+    assert pending['critical_opening_hp'] is True
+    row = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_critical_melee'][-1]
+    assert row['observed_metric']['critical_opening_hp'] is True
+    assert row['observed_metric']['hp_since_open'] == 0
+
+
+def test_command_open_wait_does_not_arm_opening_critical_without_the_hp_mismatch():
+    mem, cur = _egg_priority_open(9, 9, 0, elapsed=1.0)
+    cur['enemy_hp'] = 17
+    cur['command_open_pending']['enemy_hp'] = 17
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert 'critical_opening_hp' not in cur['command_open_pending']
+
+
+def test_overmatched_critical_opening_uses_the_first_complete_panel_for_the_rescue_open():
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g7150-critical', 'generation': 7150,
+                'lease_id': 'lease-7150'}
+    mem = {'chapter': 4, 'egg_uses': {'セミヨン': 4}, '_run_identity': dict(identity)}
+    screen = Screen([], None, '', kind='battle', battle=Battle('カペリーニ', 63, 'セミヨン', 9))
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    cur = mem['battle']
+    assert cur['critical_opening_single_panel'] is True
+    assert cur['melee_opening_scope'] == [identity, 'セミヨン', 'カペリーニ', 9, 63]
+    assert cur['survival']['egg_priority'] is True
+    assert cur['command_open_pending']['ally_hp'] == 9
+    start = [r for r in mem['_records'] if r['decision'] == 'battle_start'][-1]
+    assert start['observed_metric']['critical_opening_single_panel'] is True
+    assert any(r['decision'] == 'battle_command_open_requested' for r in mem['_records'])
+
+
+def test_ordinary_opening_still_requires_the_second_matching_panel():
+    mem = {'chapter': 4, 'egg_uses': {'セミヨン': 4}}
+    screen = Screen([], None, '', kind='battle', battle=Battle('カペリーニ', 17, 'セミヨン', 9))
+    assert p.battle_step(screen, mem) == []
+    assert 'battle' not in mem
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    assert not mem['battle'].get('critical_opening_single_panel')
