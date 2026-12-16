@@ -654,9 +654,12 @@ html[data-hanjuku-active="1"] .feed-panel.panel-g { flex: 0 0 auto; }
 .hanjuku-compare tbody th { width: 48px; color: #8ba9ba; font-size: 11px; font-weight: 600; }
 .hanjuku-compare tbody td { width: calc((100% - 48px) / 2); color: #e3f1f8; font-size: 12px; }
 .hanjuku-compare tbody tr:last-child th, .hanjuku-compare tbody tr:last-child td { border-bottom: 0; }
-.hanjuku-eggdrop { display: flex; gap: 5px; align-items: center; margin-top: 5px; padding: 4px; border: 1px solid #3d6075; background: #071c2a; }
+.hanjuku-thought-line { font-size: 10.5px; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
+.hanjuku-compare tbody td.hanjuku-thought-overridden { color: #fda4af; }
+.hanjuku-thought-ow { color: #fb923c; font-size: 10.5px; font-weight: 800; line-height: 1.15; }
+.hanjuku-eggdrop { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; margin-top: 5px; padding: 4px; border: 1px solid #3d6075; background: #071c2a; }
 .hanjuku-eggdrop-badge { flex: 0 0 auto; padding: 3px 5px; border: 1px solid currentColor; border-radius: 2px; font-size: 13px; font-weight: 800; }
-.hanjuku-eggdrop-formula { flex: 1 1 auto; color: #c4d8e5; font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
+.hanjuku-eggdrop-formula { flex: 0 0 auto; width: 100%; color: #c4d8e5; font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
 .hanjuku-eggdrop.is-good { border-color: #2b8b68; background: rgba(20, 83, 45, .28); }
 .hanjuku-eggdrop.is-good .hanjuku-eggdrop-badge, .hbadge.is-good { color: #86efac; border-color: #2b8b68; }
 .hanjuku-eggdrop.is-bad { border-color: #914252; background: rgba(88, 28, 45, .30); }
@@ -1452,18 +1455,26 @@ html[data-hanjuku-battle="1"] .hanjuku-details { margin-top: 2px; }
 html[data-hanjuku-battle="1"] .hanjuku-compare th,
 html[data-hanjuku-battle="1"] .hanjuku-compare td { padding: 1px; line-height: 1.08; }
 html[data-hanjuku-battle="1"] .hanjuku-eggdrop { margin-top: 3px; padding: 3px; }
+html[data-hanjuku-battle="1"] .hanjuku-eggdrop-badge { font-size: 14px; }
+html[data-hanjuku-battle="1"] .hanjuku-eggdrop-formula { font-size: 13px; }
 html[data-hanjuku-battle="1"] .hanjuku-card-table { margin-top: 3px; }
-html[data-hanjuku-battle="1"] .hanjuku-card-row { padding: 2px 3px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-row { padding: 2px 3px; font-size: 13px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-row.head { font-size: 11.5px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-row .hbadge { font-size: 12px; }
 /* Sorted droppers are most actionable at the top.  Show the first four so a
    long winning-kit list can never push the six-row summon table past #feed. */
 html[data-hanjuku-battle="1"] .hanjuku-card-table .hanjuku-card-row:nth-of-type(n+6) { display: none; }
 html[data-hanjuku-battle="1"] .hanjuku-egg-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px; margin-top: 3px; }
 html[data-hanjuku-battle="1"] .hanjuku-egg-panel { padding: 3px; }
-html[data-hanjuku-battle="1"] .hanjuku-egg-meta { margin-top: 1px; }
-html[data-hanjuku-battle="1"] .hanjuku-egg-expected { margin-top: 2px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-panel-head { font-size: 13px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-meta { margin-top: 1px; font-size: 11px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-expected { margin-top: 2px; font-size: 13px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-expected-stats { font-size: 11px; }
+html[data-hanjuku-battle="1"] .hanjuku-egg-candidates { font-size: 11px; }
 html[data-hanjuku-battle="1"] .hanjuku-use-compare { margin-top: 3px; }
 html[data-hanjuku-battle="1"] .hanjuku-use-compare th,
-html[data-hanjuku-battle="1"] .hanjuku-use-compare td { padding: 1px 2px; line-height: 1.1; }
+html[data-hanjuku-battle="1"] .hanjuku-use-compare td { padding: 1px 2px; line-height: 1.1; font-size: 12px; }
+html[data-hanjuku-battle="1"] .hanjuku-use-compare thead th { font-size: 11px; }
 html[data-hanjuku-summon="1"] .hanjuku-compare,
 html[data-hanjuku-summon="1"] .hanjuku-eggdrop,
 html[data-hanjuku-summon="1"] .hanjuku-card-table,
@@ -2236,7 +2247,7 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
     const name = hbClean(parts[0], 24);
     if (!name) return null;
     const out = {name, maxHp:null, combat:null, counter:null, thought:null,
-      eggType:null, eggBonus:null, aptitude:null};
+      eggType:null, eggBonus:null, aptitude:null, playerCastleDefense:false};
     for (const part of parts.slice(1)) {
       let m = part.match(/^最大HP (\d+|不明)$/);
       if (m) { out.maxHp = hbNumberLabel(m[1]); continue; }
@@ -2251,9 +2262,22 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       m = part.match(/^卵補正 (.+)$/);
       if (m) { out.eggBonus = hbUnknownText(m[1], 12); continue; }
       m = part.match(/^得意 (.+)$/);
-      if (m) { out.aptitude = hbUnknownText(m[1], 32); }
+      if (m) { out.aptitude = hbUnknownText(m[1], 32); continue; }
+      if (part === '自城防衛') out.playerCastleDefense = true;
     }
     return out;
+  }
+  function hbThoughtLines(thought, chapter, hp) {
+    if (!Number.isInteger(thought) || thought < 0 || thought > 3) return ['不明'];
+    if (thought === 0) return ['対抗のみ'];
+    const threshold = Number.isInteger(chapter) && chapter >= 1 && chapter <= 12
+      ? chapter * 4 + 32 : null;
+    const clash = threshold === null ? 'X≦不明' : `X≦${threshold}`;
+    const hpNow = Number.isInteger(hp) && hp >= 0 && hp <= 9999 ? `（現在${hp}）` : '';
+    const wall = `HPが4の倍数${hpNow}`;
+    if (thought === 1) return [`接: ${clash}`];
+    if (thought === 2) return [`壁: ${wall}`];
+    return [`接壁: ${clash}`, `または ${wall}`];
   }
   function hbUseTone(text) {
     if (typeof text === 'string' && text.startsWith('使用可')) return 'good';
@@ -2662,6 +2686,14 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       const headRow = compare.querySelector('tr');
       for (const label of ['項目', '敵', '味方']) headRow.appendChild(elem('th', '', label));
       const body = elem('tbody');
+      const thoughtCell = (info, hp, enemy) => {
+        const overridden = enemy && info.playerCastleDefense === true;
+        const cell = elem('td', overridden ? 'hanjuku-thought-overridden' : '');
+        for (const line of hbThoughtLines(info.thought, value.chapter, hp))
+          cell.appendChild(elem('div', 'hanjuku-thought-line', line));
+        if (overridden) cell.appendChild(elem('div', 'hanjuku-thought-ow', 'OW: 1'));
+        return cell;
+      };
       for (const [label, pick, suffix] of [
         ['将軍', g => g.name, ''],
         ['最大HP', g => g.maxHp, ''],
@@ -2674,8 +2706,13 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       ]) {
         const tr = elem('tr');
         tr.appendChild(elem('th', '', label));
-        tr.appendChild(elem('td', '', shownValue(pick(enemyInfo)) === '—' ? '—' : shownValue(pick(enemyInfo)) + suffix));
-        tr.appendChild(elem('td', '', shownValue(pick(allyInfo)) === '—' ? '—' : shownValue(pick(allyInfo)) + suffix));
+        if (label === '思考') {
+          tr.appendChild(thoughtCell(enemyInfo, value.enemyHp, true));
+          tr.appendChild(thoughtCell(allyInfo, value.allyHp, false));
+        } else {
+          tr.appendChild(elem('td', '', shownValue(pick(enemyInfo)) === '—' ? '—' : shownValue(pick(enemyInfo)) + suffix));
+          tr.appendChild(elem('td', '', shownValue(pick(allyInfo)) === '—' ? '—' : shownValue(pick(allyInfo)) + suffix));
+        }
         body.appendChild(tr);
       }
       compare.appendChild(body);

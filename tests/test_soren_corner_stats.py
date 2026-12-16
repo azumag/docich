@@ -797,6 +797,24 @@ class HanjukuStatusTest(unittest.TestCase):
                       ' / 使用不可（未携行） / 予測 成立（8>2）', text)
         self.assertNotIn('切り札在庫: ほか', text)
 
+    def test_player_castle_defense_marks_enemy_thought_override(self):
+        from docich.soren_corner_stats import _hanjuku_duel
+        profile = lambda name: dict(name=name, max_hp=30, combat=5, counter=50,
+                                    thought=2, egg_type='スーパー', egg_bonus='0',
+                                    aptitude='平地', debut=1, personality='不明',
+                                    hobby='不明', has_egg=True)
+        plan = dict(enemy='敵将', ally='味方将', enemy_profile=profile('敵将'),
+                    ally_profile=profile('味方将'), enemy_max_hp=30, ally_max_hp=30,
+                    max_hp_sum=60, remainder=0, threshold=1, egg_state='available',
+                    verdict='unknown', cards=[])
+        duel = _hanjuku_duel(dict(enemy='敵将', ally='味方将', side='defense', egg_plan=plan))
+        self.assertEqual(duel['battle_side'], 'defense')
+        text = '\n'.join(sd.render_hanjuku_status({'availability': 'fresh', 'chapter': 3, 'duel': duel}))
+        enemy_line = next(line for line in text.splitlines() if line.startswith('  敵将軍:'))
+        ally_line = next(line for line in text.splitlines() if line.startswith('  味方将軍:'))
+        self.assertTrue(enemy_line.endswith(' / 自城防衛'))
+        self.assertNotIn('自城防衛', ally_line)
+
 
     def test_right_status_scans_all_cards_and_orders_successful_droppers(self):
         import time

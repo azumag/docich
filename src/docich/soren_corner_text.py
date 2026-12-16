@@ -485,7 +485,7 @@ def render_hanjuku_status(value):
             return fallback
         return _corner_short(_CORNER_CONTROL_RE.sub("", value), fallback, limit)
 
-    def duel_general(side, profile):
+    def duel_general(side, profile, *, player_castle_defense=False):
         """9 requested fields + max HP, keeping seasonal conditions verbatim."""
         if not isinstance(profile, dict):
             return f"  {side}将軍: 判定不能（将軍または最大HP不明）"
@@ -508,12 +508,15 @@ def render_hanjuku_status(value):
             f" / 得意 {aptitude}"
             f" / 初登場 {debut_label}"
             f" / 性格 {text(profile.get('personality'), '不明', 24)}"
-            f" / 趣味 {text(profile.get('hobby'), '不明', 24)}")
+            f" / 趣味 {text(profile.get('hobby'), '不明', 24)}"
+            + (" / 自城防衛" if player_castle_defense else ""))
 
     def duel_lines(duel):
         if not isinstance(duel, dict):
             return []
-        out = [duel_general('敵', duel.get('enemy_profile')),
+        player_castle_defense = duel.get('battle_side') == 'defense'
+        out = [duel_general('敵', duel.get('enemy_profile'),
+                            player_castle_defense=player_castle_defense),
                duel_general('味方', duel.get('ally_profile'))]
         egg_state = duel.get('egg_state')
         excluded = duel.get('excluded')
