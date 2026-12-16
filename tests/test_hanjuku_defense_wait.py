@@ -8,11 +8,22 @@ Synthetic memory only.
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_chart as chart
 from docich.hanjuku.strategy import replan
 from docich.hanjuku.strategy import orders
 from docich.hanjuku.state.regions import plan as _plan_region
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    # This historical starvation regression exercises the non-free defender
+    # rule; production chapter-3 guard-free coverage lives in
+    # test_hanjuku_early_guard_free.py.
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 9}))
+
 
 HOME = chart.home_castle(3)
 
