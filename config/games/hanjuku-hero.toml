@@ -90,7 +90,8 @@ generation_timeout_s = 300
 max_attempts = 1
 # 30分実況は既存radio laneを使うが、候補モデルだけを短いchainに絞る。
 # 空なら従来の BATCH_COMMENTARY_AGENTS → RADIO_AGENTS → AI_COMMON_AGENTS。
-agents = "opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
+# 無料の AMD を先頭に置く。AMD は持ち時間の半分まで、残りは有料の後続に回る。
+agents = "amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
 # 3〜4文の短い戦況解説。事実のgroundingは維持しつつ、ボットの戦略意図を
 # わかりやすく伝え、乾いたユーモアは自然にハマるときだけ一度添える。
 persona = "ソ連の放送局の現場解説員。淡々とした通常の「です・ます」調の報道スタイルで、軍隊・演説調の「〜であります」という言い回しは使わない。司令部の戦況と戦略意図を視聴者にわかりやすく解説する。将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、戦況に自然にハマるときだけ、文末や合間に軽く1回添える。"

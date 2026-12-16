@@ -211,3 +211,9 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
    `AMD_API_KEY` が無いため毎回 `Login required` で失敗していた。`amd:` を呼ぶときだけ
    `~/.config/soren-litellm.env`（`DOCICH_AMD_ENV_FILE` で差し替え可）から読む。鍵は複製しない。
    soren の改善系チェーンは実行側が `amd:` に対応していないので変えていない。
+7. （2026-12-17）`hanjuku-hero` の30分実況（`[hanjuku.periodic_commentary] agents`）も
+   `amd:DeepSeek-V4-Flash` を先頭にした。この経路はシェル dispatcher なので、AMD を含むときだけ
+   `hanjuku_scene_worker.py` が同じ方法で鍵を渡す。先頭候補には残り時間がすべて渡るため、AMD は
+   持ち時間（300秒）の半分までで同一モデルの再試行もせず、失敗したら残りを有料の後続に使う。
+   本番の実測（12-12〜12-17 のラジオ）は AMD の成功が25〜277秒、30分実況の後続は中央値47秒・
+   95% が137秒以内だった。

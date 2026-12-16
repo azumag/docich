@@ -24,6 +24,7 @@ from . import hanjuku_scene as scene
 from .config import load_global, load_game
 from .game_switch import atomic_write_json
 from .hanjuku_run import append_log
+from .llm.providers import _amd_env
 from .retroarch_boundary import read_record
 from .hanjuku_scene_process import enable_subreaper, OwnedSceneProcess, SceneProcessUnavailable
 
@@ -254,6 +255,10 @@ def generate_prompt(g, runtime, prompt, timeout):
         # scene_commentary.enabled is the reviewed per-game opt-in. The helper
         # still honors Soren's explore/stop/pause and existing model policy.
         env['DOCICH_ALLOW_REAL_AI'] = '1'
+        # The shell dispatcher's amd: candidates read AMD_API_KEY from the
+        # environment, which docich services do not load on their own.
+        if 'amd:' in env.get('HANJUKU_PERIODIC_AGENTS', ''):
+            env = _amd_env(env)
         args = ['bash', str(Path(g.repo_root) / 'scripts/hanjuku_scene_generate.sh'),
                 str(root), str(prompt_path), str(output_path), str(last), str(failure),
                 str(meta), str(max(1, int(remaining)))]
