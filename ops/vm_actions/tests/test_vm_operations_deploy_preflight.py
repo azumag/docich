@@ -83,10 +83,13 @@ class ProjectionResponseParseTests(unittest.TestCase):
     def test_partial_projection_fields(self):
         out = self.outputs({"projection": {
             "status": "deferred", "reason": "active:active_ab", "from": "a" * 40,
-            "advanced": {"status": "refused", "files": 0, "error": "drift"}}})
+            "advanced": {"status": "refused", "files": 0, "error": "drift",
+                         "from": "b" * 40, "to": "c" * 40}}})
         self.assertEqual(out["projection_status"], "deferred")
         self.assertEqual(out["projection_advanced_status"], "refused")
         self.assertEqual(out["projection_advanced_files"], "0")
+        self.assertEqual(out["projection_advanced_from"], "b" * 40)
+        self.assertEqual(out["projection_advanced_to"], "c" * 40)
         self.assertEqual(out["projection_advanced_error"], "drift")
 
     def test_old_gateway_and_hostile_values_stay_empty(self):
@@ -97,6 +100,8 @@ class ProjectionResponseParseTests(unittest.TestCase):
                 out = self.outputs({"projection": projection})
                 self.assertEqual(out["projection_advanced_status"], "")
                 self.assertEqual(out["projection_advanced_files"], "")
+                self.assertEqual(out["projection_advanced_from"], "")
+                self.assertEqual(out["projection_advanced_to"], "")
                 self.assertEqual(out["projection_advanced_error"], "")
                 self.assertEqual(out["projection_status"], projection["status"])
 
