@@ -2161,6 +2161,43 @@ def _verify_required_source_patches(files: dict[str, bytes], *,
                 'a source patch was skipped (upstream writer shape changed?)')
 
 
+#: Chapter-6 boss-cell shapes as they stood at the pinned source. The
+#: original corner has since moved its cell one step up ((882, 184) ->
+#: (882, 176), owner 2026-12-17), so normalize that shape back to the
+#: anchored one before the exact-count patches run. The patches then apply
+#: unchanged to both the pinned source and HEAD, and the generated copy
+#: keeps its pinned (818, 176) either way. This is anchor maintenance only:
+#: the committed copy is not regenerated and no original-corner correction
+#: is ported into it.
+_CH6_BOSS_SOURCE_NORMALIZATIONS = (
+    ("# candidate, so X is 882. That is a single measurement, not yet confirmed.\n"
+     "# Y keeps the owner's one-step-up correction: the 2026-11-29 minimap showed\n"
+     "# the boss cell slightly below the march dot (the same one-step offset as\n"
+     "# chapter 5), so Y moved 184 -> 176 (8 chart units, 1/8 tile). The (882, 184)\n"
+     "# re-basing dropped that step, and the owner re-reported the cell slightly\n"
+     "# down (2026-12-17), so Y=176 is restored on the measured-entry X. A full\n"
+     "# tile up (818, 120, v556) overshot before, so only this step is taken.\n",
+     "# candidate, so the cell is (882, 184). That is a single measurement, not yet\n"
+     "# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.\n"),
+    ("SECRET_BASE_CELLS = {6: {'ボス': (882, 176)}}",
+     "SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}"),
+)
+_CH6_BOSS_TEST_NORMALIZATIONS = (
+    ('candidate one tile east, so X is 882. Y keeps the owner\'s one-step-up\n'
+     'correction (184 -> 176, 8 chart units): the cell sat slightly below the\n'
+     'march dot on the minimap, first reported 2026-11-29 and re-reported\n'
+     '2026-12-17 after the (882, 184) re-basing dropped that step.\n',
+     'candidate one tile east, so the cell is (882, 184).\n'),
+    ('def test_the_ch6_boss_cell_is_the_tile_that_admitted_the_army():\n'
+     '    # One 8 px tile east of the measured forest centre, one step (8 chart\n'
+     '    # units) north of it.\n'
+     "    assert chart.castles(6)['ボス'] == (FOREST_CENTRE_CELL[0] + 64, FOREST_CENTRE_CELL[1] - 8)",
+     'def test_the_ch6_boss_cell_is_the_tile_that_admitted_the_army():\n'
+     '    # One 8 px tile = 64 chart units east of the measured forest centre.\n'
+     "    assert chart.castles(6)['ボス'] == (FOREST_CENTRE_CELL[0] + 64, FOREST_CENTRE_CELL[1])"),
+)
+
+
 def _apply_source_patches(path: str, text: str) -> str:
     guard = SOURCE_PATCH_GUARDS.get(path)
     if guard is not None and not guard(text):
@@ -2175,6 +2212,9 @@ def _apply_source_patches(path: str, text: str) -> str:
             raise ToolError(
                 f'{path}: BOT_VERSION patch expected 1 match, found {count}')
         text = patched
+    if path == 'src/docich/hanjuku_chart.py':
+        for current, anchored in _CH6_BOSS_SOURCE_NORMALIZATIONS:
+            text = text.replace(current, anchored)
     for old, new, count in SOURCE_PATCHES.get(path, ()):
         found = text.count(old)
         if found != count:
@@ -2189,6 +2229,9 @@ def _apply_test_source_patches(path: str, text: str) -> str:
     guard = TEST_SOURCE_PATCH_GUARDS.get(path)
     if guard is not None and not guard(text):
         return text
+    if path == 'tests/test_hanjuku_ch6_boss_cell_measured.py':
+        for current, anchored in _CH6_BOSS_TEST_NORMALIZATIONS:
+            text = text.replace(current, anchored)
     for old, new, count in TEST_SOURCE_PATCHES.get(path, ()):
         found = text.count(old)
         if found != count:
