@@ -105,6 +105,9 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         # change has to refresh them even when the Soren gitlink did not move.
         self.assertIn("overlays/direct_broadcast_overlay.html", block)
         self.assertIn("refresh_soren_inline_overlay.sh", block)
+        self.assertIn("SOREN_ADVANCED_FILES", block)
+        self.assertIn("projection_advanced_files", block)
+        self.assertIn('if [[ "${SOREN_PROJECTION:-}" == deferred && "$independent_advanced" -eq 0 && "$refresh_epoch" -eq 0 ]]', block)
         self.assertIn("github.event_name == 'push'", block)
         self.assertIn("steps.auth.outputs.target == 'production'", block)
 
