@@ -823,33 +823,68 @@ jobs:
           # docich#6588: the live Soren projection range this deploy actually applied.
           SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
           SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
+          SOREN_ADVANCED_FILES: ${{ steps.deploy_retry.outputs.projection_advanced_files || steps.deploy_initial.outputs.projection_advanced_files }}
+          SOREN_ADVANCED_FROM: ${{ steps.deploy_retry.outputs.projection_advanced_from || steps.deploy_initial.outputs.projection_advanced_from }}
+          SOREN_ADVANCED_TO: ${{ steps.deploy_retry.outputs.projection_advanced_to || steps.deploy_initial.outputs.projection_advanced_to }}
         run: |
           set -euo pipefail
-          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
-          # While the A/B gate defers the projection nothing changed there, so skip;
-          # the deploy that later applies it reports the full deferred range.
-          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
-            echo "Soren projection deferred by the A/B gate; restart postponed"
-            exit 0
-          fi
-          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
-            BEFORE_SHA="$SOREN_FROM"
-          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
+          push_before_sha="$BEFORE_SHA"
 
           restart_required=0
-          if ! git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- games/soviet_now; then
-            before_soren="$(git -C candidate rev-parse "$BEFORE_SHA:games/soviet_now")"
+          # The epoch is a per-push activation decision. Unlike the projection
+          # scope it is always compared with the immediate parent push so a
+          # deferred projection does not repeat it until the A/B gate clears.
+          if [[ "$push_before_sha" =~ ^[0-9a-f]{40}$ ]] && git -C candidate cat-file -e "$push_before_sha^{commit}" 2>/dev/null \
+             && ! git -C candidate diff --quiet "$push_before_sha" "$SHA" -- ops/vm_actions/radio_worker_restart_epoch; then
+            restart_required=1
+          fi
+
+          scope_base_sha="$BEFORE_SHA"
+          deferred_scope=0
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            scope_base_sha="$SOREN_FROM"
+          elif [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            # During partial projection compare only bytes newly advanced by
+            # this deploy. The broad deferred range contains already-activated
+            # history and co-held files that were not projected.
+            scope_base_sha=""
+            if [[ "${SOREN_ADVANCED_FILES:-}" =~ ^[1-9][0-9]*$ ]] \
+               && [[ "$SOREN_ADVANCED_FROM" =~ ^[0-9a-f]{40}$ && "$SOREN_ADVANCED_TO" == "$SHA" ]] \
+               && git -C candidate cat-file -e "$SOREN_ADVANCED_FROM^{commit}" 2>/dev/null; then
+              scope_base_sha="$SOREN_ADVANCED_FROM"
+              deferred_scope=1
+            elif [[ "${SOREN_ADVANCED_FILES:-}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "::warning::Radio worker activation range could not be verified during A/B partial projection; restart postponed"
+            fi
+          fi
+          if [[ "$scope_base_sha" =~ ^[0-9a-f]{40}$ ]] && git -C candidate cat-file -e "$scope_base_sha^{commit}" 2>/dev/null \
+             && ! git -C candidate diff --quiet "$scope_base_sha" "$SHA" -- games/soviet_now; then
+            before_soren="$(git -C candidate rev-parse "$scope_base_sha:games/soviet_now")"
             after_soren="$(git -C candidate rev-parse "$SHA:games/soviet_now")"
             [[ "$before_soren" =~ ^[0-9a-f]{40}$ && "$after_soren" =~ ^[0-9a-f]{40}$ ]]
             gh api "repos/azumag/soviet_now/compare/$before_soren...$after_soren" > "$RUNNER_TEMP/soren-restart-scope.json"
-            scope="$(python3 control/ops/vm_actions/soren_restart_scope.py "$RUNNER_TEMP/soren-restart-scope.json" "$before_soren" "$after_soren")"
-            [[ "$scope" == bgm-only ]] || restart_required=1
-          fi
-          if ! git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/radio_worker_restart_epoch; then
-            restart_required=1
+            if [[ "$deferred_scope" -eq 1 ]]; then
+              detail_dir="$RUNNER_TEMP/soren-radio-commit-details"
+              mkdir -p "$detail_dir"
+              sha_list="$RUNNER_TEMP/soren-radio-commit-shas"
+              scope=unknown
+              if python3 control/ops/vm_actions/extract_compare_commit_shas.py "$RUNNER_TEMP/soren-restart-scope.json" > "$sha_list"; then
+                while IFS= read -r commit_sha; do
+                  gh api "repos/azumag/soviet_now/commits/$commit_sha" > "$detail_dir/$commit_sha"
+                done < "$sha_list"
+                scope="$(python3 control/ops/vm_actions/soren_radio_activation_scope.py deferred \
+                  "$RUNNER_TEMP/soren-restart-scope.json" "$before_soren" "$after_soren" "$detail_dir")"
+              fi
+              if [[ "$scope" == unknown ]]; then
+                echo "::warning::Radio worker activation scope could not be verified during A/B partial projection; restart postponed"
+              fi
+            else
+              scope="$(python3 control/ops/vm_actions/soren_restart_scope.py "$RUNNER_TEMP/soren-restart-scope.json" "$before_soren" "$after_soren")"
+            fi
+            if [[ "$scope" == restart || "$scope" == other ]]; then
+              restart_required=1
+            fi
           fi
           [[ "$restart_required" -eq 1 ]] || exit 0
 
