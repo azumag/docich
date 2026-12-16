@@ -224,6 +224,27 @@ def test_normal_egg_drop_does_not_need_to_penetrate_the_soldier_pool():
     assert not cur.get('enemy_egg_dropped')
 
 
+def test_thought_zero_manekko_egg_dropper_is_not_reclassified_as_no_threat():
+    # シフォン62 + ココット24 = 86 → 余り6。思考0でもイッテツーンの
+    # 卵落8は成立し、「敵が自発使用しない」だけの通常許可へ落とさない。
+    mem = memory('イッテツーン', enemy='シフォン', enemy_hp=30, ally='ココット', ally_hp=24)
+    assert p.card_list_step(cards(['イッテツーン']), mem) == [p.pad('a')]
+    cur = mem['battle']
+    assert cur['card_assessment']['reason'] == 'egg_drop_candidate_not_a_kill'
+    assert cur['egg_drop_watch']['card'] == 'イッテツーン'
+    assert cur['egg_drop_watch']['threshold'] == 7
+
+
+def test_eggless_enemy_is_not_reclassified_as_an_egg_drop_target():
+    # キャラウェイは卵なし。思考0優先順の修正で、卵落値が数値上は成立しても
+    # 卵落候補へ再分類されないことを固定する。
+    mem = memory('イッテツーン', enemy='キャラウェイ', enemy_hp=30, ally='ココット', ally_hp=24)
+    assert p.card_list_step(cards(['イッテツーン']), mem) == [p.pad('a')]
+    cur = mem['battle']
+    assert cur['card_assessment']['reason'] == 'no_autonomous_egg_trigger'
+    assert 'egg_drop_watch' not in cur
+
+
 @pytest.mark.parametrize('enemy', ['クイーン', 'にせヒーロー', 'プリンス', 'せいめいたい'])
 def test_general_boss_never_uses_normal_general_egg_drop_as_permission(enemy):
     mem = memory('イッテツーン', enemy=enemy, enemy_hp=70, ally='どうし', ally_hp=90)

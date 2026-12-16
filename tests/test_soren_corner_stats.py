@@ -918,6 +918,22 @@ class HanjukuStatusTest(unittest.TestCase):
         self.assertNotIn('携行札に卵落札なし', text)
         self.assertRegex(text, r'切り札: フットバース / ID 3 / 卵落 5 .*予測 成立（5>2）')
 
+    def test_right_status_does_not_call_thought_zero_an_egg_drop_exclusion(self):
+        import time
+        now = time.time()
+        plan = dict(enemy='シフォン', ally='ココット', enemy_max_hp=62,
+                    ally_max_hp=24, max_hp_sum=86, remainder=6, threshold=7,
+                    has_egg=True, threat=False, egg_state='available', excluded=None,
+                    verdict='not_droppable', dropper=None, egg_drop_free=True,
+                    cards=[dict(name='ブラッキー', id=2, egg_drop=3, drops=False,
+                                stock=1, carried=1, available=1, usable=True,
+                                unavailable=None)])
+        self._policy(battle=dict(enemy='シフォン', ally='ココット', enemy_hp=30,
+                                 ally_hp=24, hp_observed_at=now - 1, egg_plan=plan))
+        text = '\n'.join(sd.render_hanjuku_status(self.snapshot()['hanjuku']))
+        self.assertIn('予測 不成立（携行札に卵落札なし）', text)
+        self.assertNotIn('卵を使わない思考', text)
+
     def test_right_status_never_fills_unknown_max_hp_or_card_values(self):
         import time
         now = time.time()
