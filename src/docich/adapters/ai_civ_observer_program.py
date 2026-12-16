@@ -44,6 +44,8 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_PREGNANCY_LOSS_CAUSE_KEYS,
     OBSERVER_PREGNANCY_LOSS_HISTORY_KEYS,
     OBSERVER_PREGNANCY_LOSS_OUTCOME_KEYS,
+    OBSERVER_LINEAGE_HISTORY_KEYS,
+    OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS,
     OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
@@ -334,6 +336,63 @@ def _reproductive_metrics_suffix(metrics) -> str:
         f" / 生殖{observed}/{denominator}(妊娠側{gestational}・相手側{partner})"
         f"・出産経験{birth_experienced}・産後待機{postpartum}"
     )
+
+
+def _lineage_history_suffix(history) -> str:
+    """Compact aggregate lineage/life-stage trend; empty when unobserved or invalid."""
+
+    if not isinstance(history, (list, tuple)):
+        return ""
+    rows = []
+    for entry in history:
+        if not isinstance(entry, dict) or "lineageRecords" not in entry:
+            continue
+        if any(key not in entry for key in OBSERVER_LINEAGE_HISTORY_KEYS):
+            return ""
+        population = entry.get("populationLiving")
+        if type(population) is not int or isinstance(population, bool) or population < 0:
+            return ""
+        values = {}
+        for key in OBSERVER_LINEAGE_HISTORY_KEYS:
+            value = entry.get(key)
+            if type(value) is not int or isinstance(value, bool) or not 0 <= value <= 10000:
+                return ""
+            values[key] = value
+        stage_sum = sum(values[key] for key in OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS)
+        parented = values["lineageParentedAgents"]
+        if stage_sum != population:
+            return ""
+        if any(values[key] > population for key in (
+            "lineageRecords", "lineageParentedAgents", "lineageFamilyGroups",
+            "lineageLargestSiblingGroup", "lineagePregnancies",
+        )):
+            return ""
+        if values["lineageRecords"] == 0 and values["lineageMaxGeneration"] != 0:
+            return ""
+        if parented == 0 and (values["lineageFamilyGroups"] or values["lineageLargestSiblingGroup"]):
+            return ""
+        if (values["lineageFamilyGroups"] > parented
+                or values["lineageLargestSiblingGroup"] > parented):
+            return ""
+        rows.append(values)
+    if len(rows) < 2:
+        return ""
+    rows = rows[-8:]
+    series = {
+        "幼": [row["lineageInfantAgents"] for row in rows],
+        "若": [row["lineageJuvenileAgents"] for row in rows],
+        "成": [row["lineageAdultAgents"] for row in rows],
+        "老": [row["lineageElderAgents"] for row in rows],
+        "妊娠": [row["lineagePregnancies"] for row in rows],
+    }
+    maximum = max(value for values in series.values() for value in values)
+    if maximum == 0 or all(len(set(values)) == 1 for values in series.values()):
+        return ""
+    rendered = " ".join(
+        f"{label}{_count_sparkline(values, maximum)}"
+        for label, values in series.items()
+    )
+    return f" / 系譜推移(最大{maximum}) {rendered}"
 
 
 def _reproductive_history_suffix(history) -> str:
@@ -1688,7 +1747,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         window_counts += f" / {pregnancy_loss_current}"
     current_metrics = [
         f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
-        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}",
+        f"人口: {population_text} 体{migration_text}{_role_metrics_suffix(metrics)}{_agent_activity_suffix(metrics)}{_reproductive_metrics_suffix(metrics)}{_reproductive_history_suffix(draft.get('metricsHistory'))}{_lineage_history_suffix(draft.get('metricsHistory'))}",
         window_counts,
         f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
     ]

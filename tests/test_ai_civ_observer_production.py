@@ -1002,6 +1002,16 @@ def test_record_payload_integrates_trait_history_into_the_lineage_line():
             "partnerAgents": 0,
             "birthExperiencedAgents": 0,
             "postpartumCooldownAgents": 0,
+            "lineageRecords": 2,
+            "lineageParentedAgents": 2,
+            "lineageMaxGeneration": 1,
+            "lineageFamilyGroups": 1,
+            "lineageLargestSiblingGroup": 2,
+            "lineagePregnancies": 0,
+            "lineageInfantAgents": 0,
+            "lineageJuvenileAgents": 1,
+            "lineageAdultAgents": 2,
+            "lineageElderAgents": 0,
         },
         {
             "populationLiving": 3,
@@ -1013,6 +1023,16 @@ def test_record_payload_integrates_trait_history_into_the_lineage_line():
             "partnerAgents": 1,
             "birthExperiencedAgents": 1,
             "postpartumCooldownAgents": 0,
+            "lineageRecords": 2,
+            "lineageParentedAgents": 2,
+            "lineageMaxGeneration": 1,
+            "lineageFamilyGroups": 1,
+            "lineageLargestSiblingGroup": 2,
+            "lineagePregnancies": 1,
+            "lineageInfantAgents": 0,
+            "lineageJuvenileAgents": 0,
+            "lineageAdultAgents": 3,
+            "lineageElderAgents": 0,
         },
     ]
     draft = {
@@ -1066,7 +1086,33 @@ def test_record_payload_integrates_trait_history_into_the_lineage_line():
         and "形質推移・体力▁█(1.00→1.02)・携行█▁(1.02→1.00)" in item
         for item in payload["observation"]["currentMetrics"]
     )
-    assert "人口: 3 体 / 生殖2/3(妊娠側1・相手側1)・出産経験1・産後待機0 / 生殖推移(最大2) 観測▅█(1→2) 産経▁▅(0→1) 産後▁▁(0→0)" in payload["observation"]["currentMetrics"]
+    assert "人口: 3 体 / 生殖2/3(妊娠側1・相手側1)・出産経験1・産後待機0 / 生殖推移(最大2) 観測▅█(1→2) 産経▁▅(0→1) 産後▁▁(0→0) / 系譜推移(最大3) 幼▁▁ 若▃▁ 成▆█ 老▁▁ 妊娠▁▃" in payload["observation"]["currentMetrics"]
+
+
+def test_lineage_history_suffix_renders_only_bounded_consistent_trends():
+    from docich.adapters.ai_civ_observer_program import _lineage_history_suffix
+
+    base = {
+        "populationLiving": 3,
+        "lineageRecords": 2,
+        "lineageParentedAgents": 2,
+        "lineageMaxGeneration": 1,
+        "lineageFamilyGroups": 1,
+        "lineageLargestSiblingGroup": 2,
+        "lineagePregnancies": 0,
+        "lineageInfantAgents": 0,
+        "lineageJuvenileAgents": 1,
+        "lineageAdultAgents": 2,
+        "lineageElderAgents": 0,
+    }
+    history = [dict(base), dict(base, lineagePregnancies=1)]
+    assert _lineage_history_suffix(history) == " / 系譜推移(最大2) 幼▁▁ 若▅▅ 成██ 老▁▁ 妊娠▁▅"
+
+    broken = [dict(base), dict(base, lineageAdultAgents=1)]
+    assert _lineage_history_suffix(broken) == ""
+
+    legacy = [{"populationLiving": 3}, dict(base)]
+    assert _lineage_history_suffix(legacy) == ""
 
 
 def test_trait_history_suffix_renders_only_bounded_average_trends():

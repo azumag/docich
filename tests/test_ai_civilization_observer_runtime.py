@@ -1213,6 +1213,42 @@ def test_runtime_exchange_activity_history_is_stored_bounded_and_fail_closed():
         mod.validate_metrics_history([inconsistent_cause])
 
 
+    lineage_values = dict.fromkeys(mod.OBSERVER_LINEAGE_HISTORY_KEYS, 0)
+    lineage_values.update({
+        "lineageRecords": 3,
+        "lineageParentedAgents": 2,
+        "lineageMaxGeneration": 2,
+        "lineageFamilyGroups": 1,
+        "lineageLargestSiblingGroup": 2,
+        "lineagePregnancies": 1,
+        "lineageInfantAgents": 1,
+        "lineageJuvenileAgents": 1,
+        "lineageAdultAgents": 1,
+    })
+    valid_lineage = dict(valid, **lineage_values)
+    assert mod.validate_metrics_history([valid_lineage])[0]["lineageMaxGeneration"] == 2
+
+    partial_lineage = copy.deepcopy(valid_lineage)
+    del partial_lineage["lineageAdultAgents"]
+    with pytest.raises(ValueError, match="lineage census is incomplete"):
+        mod.validate_metrics_history([partial_lineage])
+
+    wrong_stage_sum = copy.deepcopy(valid_lineage)
+    wrong_stage_sum["lineageAdultAgents"] = 0
+    with pytest.raises(ValueError, match="lineage life stages do not match its population"):
+        mod.validate_metrics_history([wrong_stage_sum])
+
+    inconsistent_lineage_family = copy.deepcopy(valid_lineage)
+    inconsistent_lineage_family["lineageFamilyGroups"] = 3
+    with pytest.raises(ValueError, match="lineage family counts exceed parented agents"):
+        mod.validate_metrics_history([inconsistent_lineage_family])
+
+    inconsistent_lineage_generation = copy.deepcopy(valid_lineage)
+    inconsistent_lineage_generation["lineageRecords"] = 0
+    with pytest.raises(ValueError, match="lineage generation is inconsistent"):
+        mod.validate_metrics_history([inconsistent_lineage_generation])
+
+
 def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
     mod = runtime()
     data = mod.load_observation(FIXTURE)
@@ -3674,6 +3710,70 @@ def _reproductive_ready_observation(data):
         if agent["id"] in roles:
             agent.update(roles[agent["id"]])
     return data
+
+
+def _lineage_ready_observation(data):
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-1"].update({
+        "lifeStage": "juvenile",
+        "parents": ["parent-1", "parent-2"],
+        "lineage": {"generation": 1, "grandparents": ["gp-1", "gp-2"]},
+        "pregnancy": {"partnerId": "agent-3", "conceivedAtTick": 40, "dueAtTick": 44},
+    })
+    agents["agent-3"].update({
+        "lifeStage": "infant",
+        "parents": ["parent-1", "parent-2"],
+        "lineage": {"generation": 1, "grandparents": ["gp-1", "gp-2"]},
+    })
+    agents["agent-4"].update({
+        "parents": ["parent-3", "parent-4"],
+        "lineage": {"generation": 2, "grandparents": ["gp-1", "gp-2", "gp-3", "gp-4"]},
+    })
+    return data
+
+
+def test_lineage_history_is_stored_backfilled_once_and_drift_fails_closed():
+    mod = runtime()
+    data = _lineage_ready_observation(copy.deepcopy(load_fixture()))
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    expected = {
+        "lineageRecords": 3,
+        "lineageParentedAgents": 3,
+        "lineageMaxGeneration": 2,
+        "lineageFamilyGroups": 2,
+        "lineageLargestSiblingGroup": 2,
+        "lineagePregnancies": 1,
+        "lineageInfantAgents": 1,
+        "lineageJuvenileAgents": 1,
+        "lineageAdultAgents": 1,
+        "lineageElderAgents": 0,
+    }
+    assert {key: latest[key] for key in mod.OBSERVER_LINEAGE_HISTORY_KEYS} == expected
+
+    drifted = copy.deepcopy(record)
+    drifted["metricsHistory"][-1]["lineagePregnancies"] += 1
+    with pytest.raises(ValueError, match="lineage history must end at its census"):
+        mod.diff_observation(data, drifted)
+
+    rollout_legacy = copy.deepcopy(record)
+    for history_entry in rollout_legacy["metricsHistory"]:
+        for key in mod.OBSERVER_LINEAGE_HISTORY_KEYS:
+            history_entry.pop(key, None)
+    same_tick_diff = mod.diff_observation(data, rollout_legacy)
+    rebuilt = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+    )
+    assert {key: rebuilt["metricsHistory"][-1][key] for key in mod.OBSERVER_LINEAGE_HISTORY_KEYS} == expected
 
 
 def test_reproductive_history_is_stored_backfilled_once_and_drift_fails_closed():

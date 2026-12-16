@@ -70,6 +70,19 @@ OBSERVER_REPRODUCTIVE_CENSUS_KEYS = (
     "birthExperiencedAgents", "postpartumCooldownAgents",
 )
 OBSERVER_REPRODUCTIVE_HISTORY_KEYS = OBSERVER_REPRODUCTIVE_CENSUS_KEYS
+OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS = tuple(
+    f"lineage{stage.capitalize()}Agents"
+    for stage in OBSERVER_LIFE_STAGES
+)
+OBSERVER_LINEAGE_HISTORY_KEYS = (
+    "lineageRecords",
+    "lineageParentedAgents",
+    "lineageMaxGeneration",
+    "lineageFamilyGroups",
+    "lineageLargestSiblingGroup",
+    "lineagePregnancies",
+    *OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS,
+)
 OBSERVER_TRAIT_KEYS = ("vitality", "carryingCapacity")
 OBSERVER_TRAIT_MIN_MILLI = 900
 OBSERVER_TRAIT_MAX_MILLI = 1100
@@ -511,6 +524,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_VITALS_HISTORY_KEYS)
         | set(OBSERVER_TRAIT_HISTORY_KEYS)
         | set(OBSERVER_REPRODUCTIVE_HISTORY_KEYS)
+        | set(OBSERVER_LINEAGE_HISTORY_KEYS)
         | set(OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
         | set(OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
@@ -975,6 +989,34 @@ def _metrics_history_entry(value) -> dict:
             raise ObserverRuntimeError("metrics history reproductive roles are inconsistent")
         if postpartum > birth_experienced:
             raise ObserverRuntimeError("metrics history postpartum census is inconsistent")
+    for key in OBSERVER_LINEAGE_HISTORY_KEYS:
+        if key in value:
+            count = _as_int(value.get(key))
+            if count is None or count < 0 or count > OBSERVER_MAX_TRACKED_AGENT_IDS:
+                raise ObserverRuntimeError("metrics history lineage count is invalid")
+            entry[key] = count
+    lineage_present = [key in value for key in OBSERVER_LINEAGE_HISTORY_KEYS]
+    if any(lineage_present):
+        if not all(lineage_present):
+            raise ObserverRuntimeError("metrics history lineage census is incomplete")
+        for key in (
+            "lineageRecords", "lineageParentedAgents", "lineageFamilyGroups",
+            "lineageLargestSiblingGroup", "lineagePregnancies",
+        ):
+            if entry[key] > population:
+                raise ObserverRuntimeError("metrics history lineage census exceeds its population")
+        if entry["lineageMaxGeneration"] > OBSERVER_LINEAGE_MAX_GENERATION:
+            raise ObserverRuntimeError("metrics history lineage generation is invalid")
+        if entry["lineageRecords"] == 0 and entry["lineageMaxGeneration"] != 0:
+            raise ObserverRuntimeError("metrics history lineage generation is inconsistent")
+        if sum(entry[key] for key in OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS) != population:
+            raise ObserverRuntimeError("metrics history lineage life stages do not match its population")
+        parented = entry["lineageParentedAgents"]
+        if parented == 0 and (entry["lineageFamilyGroups"] or entry["lineageLargestSiblingGroup"]):
+            raise ObserverRuntimeError("metrics history lineage family counts are inconsistent")
+        if (entry["lineageFamilyGroups"] > parented
+                or entry["lineageLargestSiblingGroup"] > parented):
+            raise ObserverRuntimeError("metrics history lineage family counts exceed parented agents")
     structure_present = [key in value for key in OBSERVER_STRUCTURE_HISTORY_KEYS]
     if any(structure_present):
         if not all(structure_present):
@@ -1863,6 +1905,29 @@ def validate_previous(previous: dict, region_id: str) -> None:
                 for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
                     if latest[key] != lineage[key]:
                         raise ObserverRuntimeError("previous reproductive history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            history_lineage = any(key in latest for key in OBSERVER_LINEAGE_HISTORY_KEYS)
+            if history_lineage and lineage is None:
+                raise ObserverRuntimeError("previous lineage history requires census metrics")
+        if lineage is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if any(key in latest for key in OBSERVER_LINEAGE_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_LINEAGE_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous lineage history must end at its census")
+                lineage_comparisons = {
+                    "lineageRecords": lineage["lineageRecords"],
+                    "lineageParentedAgents": lineage["parented"],
+                    "lineageMaxGeneration": lineage["maxGeneration"],
+                    "lineageFamilyGroups": lineage["familyGroups"],
+                    "lineageLargestSiblingGroup": lineage["largestSiblingGroup"],
+                    "lineagePregnancies": lineage["pregnancies"],
+                }
+                for stage, key in zip(OBSERVER_LIFE_STAGES, OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS):
+                    lineage_comparisons[key] = lineage["lifeStages"][stage]
+                for key, expected in lineage_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous lineage history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if social is None and any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS):
@@ -6267,6 +6332,18 @@ def build_record(
     lineage = metrics.get("lineage")
     if isinstance(lineage, dict):
         lineage = validate_lineage_metrics(lineage)
+        lineage_history_values = {
+            "lineageRecords": lineage["lineageRecords"],
+            "lineageParentedAgents": lineage["parented"],
+            "lineageMaxGeneration": lineage["maxGeneration"],
+            "lineageFamilyGroups": lineage["familyGroups"],
+            "lineageLargestSiblingGroup": lineage["largestSiblingGroup"],
+            "lineagePregnancies": lineage["pregnancies"],
+        }
+        for stage, key in zip(OBSERVER_LIFE_STAGES, OBSERVER_LINEAGE_LIFE_STAGE_HISTORY_KEYS):
+            lineage_history_values[key] = lineage["lifeStages"][stage]
+        for key in OBSERVER_LINEAGE_HISTORY_KEYS:
+            current_point[key] = lineage_history_values[key]
         if all(key in lineage for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS):
             for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
                 current_point[key] = lineage[key]
@@ -6386,6 +6463,21 @@ def build_record(
         for key in OBSERVER_REPRODUCTIVE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick reproductive history changed inconsistently")
+        latest_lineage_present = any(key in latest for key in OBSERVER_LINEAGE_HISTORY_KEYS)
+        current_lineage_present = any(key in current_point for key in OBSERVER_LINEAGE_HISTORY_KEYS)
+        if not latest_lineage_present and current_lineage_present:
+            # Lineage demographics are derived from the same already-validated
+            # snapshot.  Backfill this exact same-tick census once rather than
+            # inventing older points.
+            for key in OBSERVER_LINEAGE_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_lineage_present = True
+        if latest_lineage_present != current_lineage_present:
+            raise ObserverRuntimeError("same-tick lineage history presence changed inconsistently")
+        for key in OBSERVER_LINEAGE_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick lineage history changed inconsistently")
         latest_capacity_present = any(key in latest for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
         current_capacity_present = any(key in current_point for key in OBSERVER_INVENTORY_CAPACITY_HISTORY_KEYS)
         if not latest_capacity_present and current_capacity_present:
