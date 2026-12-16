@@ -688,7 +688,7 @@ def test_unreadable_duel_cursor_never_blind_accepts(background, owner, cursor):
     state['no_input_frames'] = [frame.digest()]
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state, run_identity=IDENT)
-    assert actions == [policy.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert policy.pad('a') not in actions
     decisions = [r['decision'] for r in state['_records']]
     assert 'no_input_fallback' in decisions or 'month_menu_unowned_escape' in decisions

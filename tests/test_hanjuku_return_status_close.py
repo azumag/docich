@@ -10,13 +10,25 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku_bot import decide
-from docich.hanjuku.flows import camp_recheck
+from docich.hanjuku.flows import camp_recheck, recall as recall_flow
 from docich.hanjuku_screen import Screen, parse
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_camp_proof_binding import opened
 from test_hanjuku_house import status
 from test_hanjuku_retreat_recheck import ID, MAP, FRAME, focus, memory, panel_over_map
 from docich.hanjuku.state.regions import world as _world, flow as _flow, journal as _journal
+
+
+@pytest.fixture(autouse=True)
+def _movement_only_recall_confirms(monkeypatch):
+    """Keep status-close tests on their pre-tempo input granularity."""
+    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None):
+        if move is None:
+            move = recall_flow.menu_to(screen, label, exact=exact)
+        if move is None:
+            return None
+        return [recall_flow.pad('a')] if move == 'here' else [move]
+    monkeypatch.setattr(recall_flow, 'menu_confirm_actions', movement_only)
 
 
 def field_status(actor='ゼウス', hp=6):
@@ -148,7 +160,7 @@ def test_old_saved_menu_migrates_only_an_untouched_close_request(steps, retained
 
 
 def test_close_wait_hp_zero_invalidates_only_that_actor_without_arrival_claim():
-    from docich.hanjuku.flows import camp_recheck
+    from docich.hanjuku.flows import camp_recheck, recall as recall_flow
     _, state = closing('named'); mem = state['policy']
     camp_recheck.capture(mem, {'ally': 'ヴィーナス', 'side': 'attack', 'ally_hp': 6,
                               'hero_retreat': {'selected': 1}})

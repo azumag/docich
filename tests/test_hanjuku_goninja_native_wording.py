@@ -49,5 +49,5 @@ def test_native_low_cash_unknown_cursor_cannot_borrow_stall_fallback_a(backgroun
     state = owned_state('recruit')
     state.update(no_input_streak=NO_INPUT_HOLD_MAX + 1, no_input_frames=[frame.digest()])
     actions, state = decide(frame, state)
-    assert actions == [p.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert not any(r.get('choice') == 'うむッ!' for r in state['_records'])

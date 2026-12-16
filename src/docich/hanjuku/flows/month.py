@@ -22,7 +22,8 @@ from ..judgment.battle import _egg_quantities_unknown, _own_egg_empty
 from ..state import egg_memory
 from ..os_layer.commands import (FAST_FORWARD_HOLD_A_FRAMES, MENU_NAV_BATCH_MAX,
                                 MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
-                                guarded_menu_to, hold_a, menu_confirm_batch, menu_to, pad)
+                                guarded_menu_to, hold_a, menu_confirm_actions,
+                                menu_confirm_batch, menu_to, pad, PAD_TAP_HOLD_MS)
 from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _is_duel_prompt,
                                 _month_dialog_body,
                                 _month_dialog_unread, _month_menu_quiet, _options, egg_recovery_foreground,
@@ -218,25 +219,45 @@ def _month_army_count_check(screen, mem, shop):
     return move if isinstance(move, list) else [move] if move else []
 
 
+def _month_menu_norm(text):
+    return (text or '').replace('!', '').replace('！', '').replace('〜', '～')
+
+
+_MONTH_MENU_POSITIONS = {
+    _month_menu_norm(label): position
+    for label, position in {
+        'しょうにん': (0, 0), 'しょうぐんぼしゅう': (0, 1),
+        'へいしほじゅう': (1, 0), 'しょうぐんかいこ': (1, 1),
+        'ちくじょう': (2, 0), 'たまごのかいふく': (2, 1),
+        'メインメニュー': (3, 0), 'も〜おしまい!': (3, 1),
+    }.items()
+}
+
+
 def _month_menu_row_col(screen: Screen, label: str):
-    """(row, column) of ``label`` in the measured two-column month menu.
+    """Strict (row, column) of ``label`` in the fixed two-column month grid.
 
     Rows sit at y=47/63/79/95 (16 px apart); the right column starts at x=128.
-    The label is matched without its punctuation so the game's も〜おしまい!
-    and the caller's spelling agree.
+    A shortened OCR read may prove the fixed cell only when it is a prefix of
+    that cell's own label.  Another full menu label with the same leading
+    characters is never evidence for this target.
     """
-    def norm(text):
-        return (text or '').replace('!', '').replace('！', '').replace('〜', '～')
-    want = norm(label)
+    want = _month_menu_norm(label)
+    position = _MONTH_MENU_POSITIONS.get(want)
+    if position is None:
+        return None
     for line in screen.lines:
+        row = (line.y - 47) // 16
+        if not 0 <= row <= 3:
+            continue
         for x, word in line.spans():
-            got = norm(word)
-            if not got:
+            cell = (row, 1 if x >= 128 else 0)
+            if cell != position:
                 continue
-            if got == want or (len(want) >= 2 and want.startswith(got[:2])):
-                row = (line.y - 47) // 16
-                if 0 <= row <= 3:
-                    return row, 1 if x >= 128 else 0
+            got = _month_menu_norm(word)
+            if got == want or (2 <= len(got) < len(want) and want.startswith(got)):
+                return position
+            return None
     return None
 
 
@@ -336,7 +357,7 @@ def _month_menu_confirm_batch(screen: Screen, label: str, move, mem):
     first = move if isinstance(move, dict) else move[0] if isinstance(move, list) and move else None
     buttons = first.get('buttons') if isinstance(first, dict) else None
     if (not isinstance(first, dict) or first.get('type') != 'pad'
-            or buttons != [directions[0]] or first.get('hold_ms') != 100):
+            or buttons != [directions[0]] or first.get('hold_ms') != PAD_TAP_HOLD_MS):
         return None
     if isinstance(move, list):
         if len(move) % 2 != 1:
@@ -345,7 +366,7 @@ def _month_menu_confirm_batch(screen: Screen, label: str, move, mem):
             if index % 2 == 0:
                 if (not isinstance(action, dict) or action.get('type') != 'pad'
                         or action.get('buttons') != [directions[0]]
-                        or action.get('hold_ms') != 100):
+                        or action.get('hold_ms') != PAD_TAP_HOLD_MS):
                     return None
             elif (not isinstance(action, dict) or set(action) != {'type', 'ms'}
                   or action.get('type') != 'wait'
@@ -2443,20 +2464,22 @@ def _chikujou_step(screen, mem, sub):
                 sub['cost_declined'] = True  # this castle's price only
             sub['declined'] = True
             move = menu_to(screen, 'いかんッ!')
+            actions = menu_confirm_actions(screen, 'いかんッ!', mem, move=move)
             if not sub.get('decline_recorded'):
                 sub['decline_recorded'] = True
                 _record(mem, 'chikujou_declined', month=key,
                         observed_metric={'cost': cost, 'gold': gold, 'reserve': reserve},
                         reason='築城の実費が不明か必要資金を割るため、支払わず見送る')
-            if move == 'here':
+            if actions is not None and actions[-1] == pad('a'):
                 sub['decline_sent'] = True
-            return [pad('a')] if move == 'here' else [move] if move else [pad('b')]
+            return actions if actions is not None else [pad('b')]
         chosen = sub.get('chosen')
         if not (chosen in _chikujou_candidates(mem)
                 and _chikujou_text_has_castle(text, chosen, 'じょうですな')):
             return _chikujou_wait(screen, mem, sub, 'quote_castle_unconfirmed')
         move = menu_to(screen, 'うむッ!')
-        if move == 'here':
+        actions = menu_confirm_actions(screen, 'うむッ!', mem, move=move)
+        if actions is not None and actions[-1] == pad('a'):
             sub['quoted_cost'] = cost
             sub['confirm_gold'] = gold
             sub['confirm_sent'] = True
@@ -2464,8 +2487,8 @@ def _chikujou_step(screen, mem, sub):
             _record(mem, 'chikujou_confirm', month=key,
                     observed_metric={'castle': chosen, 'cost': cost, 'gold': gold, 'reserve': reserve},
                     reason=f'{chosen}を{cost}Gで増築し、実際の支払いを照合して次の城へ進む')
-            return [pad('a')]
-        return [move] if move else _chikujou_wait(screen, mem, sub, 'quote_cursor_unread')
+            return actions
+        return actions if actions is not None else _chikujou_wait(screen, mem, sub, 'quote_cursor_unread')
     if sub.get('declined'):
         continuation = _chikujou_continue_declined_list(screen, mem, sub)
         return continuation if continuation is not None else [pad('b')]
@@ -3023,7 +3046,8 @@ def _recruit_guard_step(screen, mem, reason):
         if not (screen.has('みせじまい') and screen.has('うむッ') and screen.has('いかんッ')):
             return []
         move = menu_to(screen, 'うむッ!')
-        return [pad('a')] if move == 'here' else [move] if move else []
+        actions = menu_confirm_actions(screen, 'うむッ!', mem, move=move)
+        return actions if actions is not None else []
     return [pad('b')]
 
 
@@ -3422,13 +3446,19 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     if sub['kind'] == 'chikujou':
         return _chikujou_step(screen, mem, sub)
     if kind == 'yes_no' or (screen.has('うむッ') and screen.has('いかんッ')):
-        # docich#6242: answering this prompt may send the fee. Mark the sub so
-        # a later yield/loss closes the slot 'unverified' instead of
-        # re-queueing 'pending' into a second payment.
-        sub['confirm_sent'] = True
+        # docich#6242: answering this prompt may send the fee. Mark the sub only
+        # when this batch carries the final A; movement-only and unreadable
+        # frames have not paid anything yet and must remain retryable.
         move = menu_to(screen, 'うむッ!')
-        if move and move != 'here':
-            return [move]
+        actions = menu_confirm_actions(screen, 'うむッ!', mem, move=move)
+        if actions is None:
+            return []
+        if actions[-1] != pad('a'):
+            return actions
+        sub['confirm_sent'] = True
+    else:
+        actions = None
+        sub['confirm_sent'] = True
     _record(mem, 'month_sub_step', screen=kind, choice=screen.selected,
             observed_metric={'kind': sub['kind'], 'presses': sub['presses'], 'text': screen.text[-60:]},
             reason='月一の実行画面を既定カーソルのまま決定')
@@ -3438,4 +3468,6 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         and not (kind == 'yes_no' or (screen.has('うむッ') and screen.has('いかんッ')))
         and not screen.has('かいこに') and screen.kind not in RECRUIT_SHOP_KINDS
         and (kind == 'text' or _paid_recruit_dance_frame(screen, sub)))
-    return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)] if paid_recruit_advance else [pad('a')]
+    if paid_recruit_advance:
+        return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
+    return actions if actions is not None else [pad('a')]

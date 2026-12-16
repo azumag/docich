@@ -31,7 +31,7 @@ def test_plain_camp_without_own_roof_y_jumps_to_the_goal(monkeypatch):
     no_roofs(monkeypatch)
     monkeypatch.setattr(recall_flow, '_recall_goal', lambda _m: 'キカンドン')
     screen = Screen([], None, '', kind='map_target', marker=(90, 80))
-    assert recall_flow._camp_recall_step(screen, mem, None) == [pad('y')]
+    assert recall_flow._camp_recall_step(screen, mem, None) == [{'type': 'pad', 'buttons': ['y'], 'hold_ms': 67}]
     assert mem['y_jump']['goal'] == 'キカンドン'
     assert mem['y_jumps']['RECALL:target'] == 1
     assert _flow(mem)['recall']['goal'] == 'キカンドン'
@@ -42,7 +42,7 @@ def test_a_measured_jump_confirms_on_the_hidden_goal(monkeypatch):
     no_roofs(monkeypatch)
     mem['y_jumped'] = {'RECALL': 'キカンドン'}
     screen = Screen([], None, '', kind='map_target', marker=(90, 80))
-    assert recall_flow._camp_recall_step(screen, mem, None) == [pad('a')]
+    assert recall_flow._camp_recall_step(screen, mem, None) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     done = _flow(mem)['recall']
     assert done['stage'] == 'await_dispatch' and done['goal'] == 'キカンドン'
     assert mem['_records'][-1]['decision'] == 'camp_recall_requested'
@@ -54,7 +54,7 @@ def test_the_spent_jump_budget_falls_back_to_confirming_anywhere(monkeypatch):
     monkeypatch.setattr(recall_flow, '_recall_goal', lambda _m: 'キカンドン')
     mem['y_jumps'] = {'RECALL:target': 2}
     screen = Screen([], None, '', kind='map_target', marker=(90, 80))
-    assert recall_flow._camp_recall_step(screen, mem, None) == [pad('a')]
+    assert recall_flow._camp_recall_step(screen, mem, None) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     done = _flow(mem)['recall']
     assert done['stage'] == 'await_dispatch' and done['picker_forced'] is True
 
@@ -64,7 +64,7 @@ def test_an_unknown_goal_still_confirms_anywhere(monkeypatch):
     no_roofs(monkeypatch)
     monkeypatch.setattr(recall_flow, '_recall_goal', lambda _m: None)
     screen = Screen([], None, '', kind='map_target', marker=(90, 80))
-    assert recall_flow._camp_recall_step(screen, mem, None) == [pad('a')]
+    assert recall_flow._camp_recall_step(screen, mem, None) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     done = _flow(mem)['recall']
     assert done['stage'] == 'await_dispatch' and done['picker_forced'] is True
 
@@ -94,7 +94,7 @@ def test_a_missing_marker_still_cancels(monkeypatch):
     no_roofs(monkeypatch)
     monkeypatch.setattr(recall_flow, '_recall_goal', lambda _m: 'キカンドン')
     screen = Screen([], None, '', kind='map_target')
-    assert recall_flow._camp_recall_step(screen, mem, None) == [pad('b')]
+    assert recall_flow._camp_recall_step(screen, mem, None) == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 67}]
     assert 'recall' not in _flow(mem)
 
 
@@ -108,7 +108,7 @@ def test_cliff_detour_does_not_fire_after_y_jump_lands_on_goal_castle(monkeypatc
     monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
     screen = Screen([], None, '', kind='map_target', marker=(128, 114))
     actions = recall_flow._camp_recall_step(screen, mem, None)
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert not any(r.get('decision') == 'camp_cliff_detour' for r in mem['_records'])
 
 
@@ -125,7 +125,7 @@ def test_menu_idou_confirm_clears_stale_recall_y_jump_state(monkeypatch):
     menu_screen = Screen([line], hand=(56, 31, 68, 43), text='いどう きかん ステータス', kind='text')
     monkeypatch.setattr(recall_flow, 'is_camp_menu', lambda _s: True)
     monkeypatch.setattr(recall_flow, 'menu_to', lambda _s, _label: 'here')
-    assert recall_flow._camp_recall_step(menu_screen, mem, None) == [pad('a')]
+    assert recall_flow._camp_recall_step(menu_screen, mem, None) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert 'RECALL:target' not in mem['y_jumps']
     assert 'RECALL' not in mem['y_jumped']
     assert 'RECALL' not in mem['y_jumped_res']
@@ -135,7 +135,7 @@ def test_menu_idou_confirm_clears_stale_recall_y_jump_state(monkeypatch):
     no_roofs(monkeypatch)
     monkeypatch.setattr(recall_flow, '_recall_goal', lambda _m: 'アルマムーン')
     target_screen = Screen([], None, '', kind='map_target', marker=(139, 115))
-    assert recall_flow._camp_recall_step(target_screen, mem, None) == [pad('y')]
+    assert recall_flow._camp_recall_step(target_screen, mem, None) == [recall_flow.pad('y')]
     assert (mem.get('y_jump') or {}).get('step') == 'RECALL'
 
 def test_visible_roof_alignment_uses_diagonal_marker_movement(monkeypatch):

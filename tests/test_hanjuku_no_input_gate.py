@@ -182,7 +182,7 @@ def test_the_bounded_enemy_menu_wait_still_finishes_on_its_own():
         actions, state = decide(frame, state)
         assert actions == []
     actions, state = decide(frame, state)
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert not [r for r in state['_records'] if r['decision'] == 'no_input_fallback']
     assert state['no_input_streak'] == 0
 

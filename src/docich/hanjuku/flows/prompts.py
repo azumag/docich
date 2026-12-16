@@ -16,7 +16,7 @@ from .shop import _observe_soldier_receipt
 from ..judgment.battle import DUEL_EVENT_WINDOW, _hold_general_loss_metric, _migrate_card_evidence
 from ..judgment.events import trade_accept_weak
 from ..os_layer.font import UNKNOWN
-from ..os_layer.commands import menu_confirm_batch, menu_to, pad
+from ..os_layer.commands import menu_confirm_actions, menu_confirm_batch, menu_to, pad
 from ..os_layer.readers import (CASTLE_STATUS, DUEL_OPPONENT_EXCLUDED, STATUS_NAMES, _current, _duel_named_opponent,
                                 _egg_row, _is_bijin_request, _is_duel_prompt,
                                 _is_event_merchant_prompt, _is_general_trade_prompt, _is_goninja_prompt,
@@ -505,11 +505,21 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
         return []
     guard.pop('held_ticks', None)
     guard.pop('bound_unactionable', None)
+    actions = None
+    batch_confirmed = False
     if move != 'here':
-        return [move]
+        actions = menu_confirm_actions(screen, label, mem, exact=False, move=move)
+        batch_confirmed = isinstance(actions, list) and actions and actions[-1] == pad('a')
+        if not batch_confirmed:
+            return actions if actions is not None else [move]
     guard['chosen'] = True
     cur = _current(screen)
-    _record(mem, 'prompt', choice=(cur[2] if cur else label), prompt=screen.text[-60:],
+    if batch_confirmed:
+        target_rows = [word for _x, _y, word in _options(screen) if word.startswith(label)]
+        choice = target_rows[0] if target_rows else label
+    else:
+        choice = cur[2] if cur else label
+    _record(mem, 'prompt', choice=choice, prompt=screen.text[-60:],
             strategy_variant=('decline_bijin_level_cap' if capped else
                               'accept_bijin_house' if accept else
                               'decline_bijin_unread_gold' if gold is None else 'decline_bijin_below_floor'),
@@ -519,7 +529,7 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
             reason=('半熟レベル14以上を確認したため半熟値を稼ぐ家の依頼を断る' if capped else
                     '所持金1000G以上を確認したため依頼を受けて家を選ぶ' if accept else
                     '所持金1000G以上を確認できないため依頼を断る'))
-    return [pad('a')]
+    return actions if batch_confirmed else [pad('a')]
 
 
 def _arm_chapter_end_save(mem):

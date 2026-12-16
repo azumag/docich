@@ -87,12 +87,19 @@ def test_chapter1_menu_chooses_idou_without_move_visible():
     assert _flow(mem)['recall']['stage'] == 'dest'
 
 
+def confirm_ups(count):
+    actions = []
+    for _ in range(count):
+        actions += [recall_flow.pad('up'), {'type': 'wait', 'ms': 40}]
+    return actions + [recall_flow.pad('a')]
+
+
 def test_menu_cursor_walks_up_toward_idou_never_down_to_kikan():
     """A hand parked on きかん moves toward いどう — the retired row is never
     confirmed for an ordinary return."""
     mem = memory(chapter=2)
-    assert recall_flow.camp_recall_step(_camp_menu_screen(3), mem, None) == [recall_flow.pad('up')]
-    assert _flow(mem)['recall']['stage'] == 'menu'
+    assert recall_flow.camp_recall_step(_camp_menu_screen(3), mem, None) == confirm_ups(3)
+    assert _flow(mem)['recall']['stage'] == 'dest'
 
 
 def test_boss_redirect_keeps_idou_without_move_visible():
@@ -101,8 +108,7 @@ def test_boss_redirect_keeps_idou_without_move_visible():
     for flag in ('boss', 'boss_move'):
         mem = memory(chapter=9)
         _flow(mem)['recall'][flag] = True
-        assert recall_flow.camp_recall_step(_camp_menu_screen(3), mem, None) == [recall_flow.pad('up')]
-        assert recall_flow.camp_recall_step(_camp_menu_screen(0), mem, None) == [recall_flow.pad('a')]
+        assert recall_flow.camp_recall_step(_camp_menu_screen(3), mem, None) == confirm_ups(3)
         assert _flow(mem)['recall']['stage'] == 'dest'
 
 

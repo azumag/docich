@@ -1157,7 +1157,7 @@ def test_month_event_dialogue_is_advanced_while_post_month_tasks_wait():
                                     job={'kind': 'locate', 'name': 'ゼウス'},
                                     steps=0)
     actions, updated = decide(frame, {'policy': mem})
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert _flow(updated['policy'])['post_month_status']['stage'] == 'task_menu'
 
 

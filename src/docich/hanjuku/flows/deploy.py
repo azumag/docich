@@ -16,7 +16,8 @@ from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust, ha
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ..decision_log import _record
 from ..os_layer.commands import (VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS,
-                                 general_list_batch, menu_to, pad)
+                                 general_list_batch, menu_confirm_actions, menu_confirm_batch,
+                                 menu_move, menu_to, move_actions, pad)
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_card_select, _empty_sortie_inventory,
                                 _general_strict_spans, _general_visible, _measured_card_select, _partial_card_select,
                                 _options, _present_generals, _sortie_inventory, _current, _canonical_general,
@@ -167,8 +168,9 @@ def _verify_sortie_source(screen, mem, order):
                 reason='出撃記録または将軍名が欠損しているため在城・不在を推定せず検証を保留する')
         _plan_region(mem)['active'] = None
         return [pad('b'), pad('b')]
-    listed = menu_to(screen, 'しゅつげき')
-    if listed is not None:
+    listed_move = menu_to(screen, 'しゅつげき')
+    listed_actions = menu_confirm_actions(screen, 'しゅつげき', mem, move=listed_move)
+    if listed_actions is not None:
         # The castle menu's left column plus the resident rows read as a
         # general list (live g1342 2026-11-25 02:11:27: candidates しゅつげき/
         # ステータス + どうし…). Its four rows are not the sortie roster, so a
@@ -178,8 +180,7 @@ def _verify_sortie_source(screen, mem, order):
         opens = mem.setdefault('sortie_verify_open', {})
         opens[step] = int(opens.get(step) or 0) + 1
         if opens[step] <= VERIFY_LIST_OPEN_LIMIT:
-            return _deploy_input(screen, mem, order,
-                                 [pad('a')] if listed == 'here' else [listed],
+            return _deploy_input(screen, mem, order, listed_actions,
                                  '出撃メニューのしゅつげきを開いて出撃元の将軍一覧を確認する')
         # Past the bound the counter stays over the limit: the ordinary read
         # budget below resolves the launch instead of restarting this route.
@@ -1816,7 +1817,7 @@ def _move_general_pick(screen, mem, order):
     move = _list_menu_to(screen, mem, order, general)
     if move is None:
         return _hold_deploy(screen, mem, order, '移動させる将軍へカーソルを合わせられないため保留')
-    return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move),
+    return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move, mem),
                          '移動させる将軍を選択')
 
 
@@ -2548,14 +2549,22 @@ def _list_menu_to(screen, mem, order, general):
     return actions
 
 
-def _general_selection_actions(screen, general, move):
-    """Batch only a readable destination lookup, after the caller's guards.
+def _general_selection_actions(screen, general, move, mem=None):
+    """Batch a fully readable general selection after the caller's guards.
 
-    Neither a completed roster scan nor a planned landing authorizes A.
-    The next observation must put the real cursor on the requested general.
+    The strict helper attaches A only when the live cursor and target row are
+    both readable and the complete vertical path is visible.  Otherwise the
+    old movement-only fallback still makes the next observation own the
+    confirm.
     """
     if move == 'here':
         return [pad('a')]
+    if mem is not None:
+        movement = move if isinstance(move, list) else general_list_batch(screen, general) or move
+        actions = menu_confirm_actions(screen, general, mem, move=movement,
+                                       release_ms=VISIBLE_LIST_RELEASE_MS)
+        if actions is not None:
+            return actions
     if isinstance(move, list):
         return move
     return general_list_batch(screen, general) or [move]
@@ -2746,10 +2755,14 @@ def _check_source_castle(screen, mem, order):
     if m is None:
         if mem.get('castle_verified') == step:
             return None
-        move = menu_to(screen, 'ステータス') or _fixed_castle_menu_move(screen, 'ステータス')
-        if move is None:
-            return None                   # unreadable menu: the old path holds with evidence
-        return _deploy_input(screen, mem, order, [pad('a')] if move == 'here' else [move],
+        status_move = menu_to(screen, 'ステータス')
+        actions = menu_confirm_actions(screen, 'ステータス', mem, move=status_move)
+        if actions is None:
+            move = _fixed_castle_menu_move(screen, 'ステータス')
+            if move is None:
+                return None               # unreadable menu: the old path holds with evidence
+            actions = [pad('a')] if move == 'here' else [move]
+        return _deploy_input(screen, mem, order, actions,
                              '出撃前に城のステータスで城名を確認')
     name = m.group(1)
     from .map import _castle_key
@@ -3220,9 +3233,18 @@ def _cancelled_sortie_step(screen, mem, owner):
             or owner.get('decline_general', general) != general):
         owner.pop('decline_ready_tick', None)
         return []  # a different actor cannot inherit the prior navigation
-    move = menu_to(screen, 'いかんッ!')
+    move = menu_move(screen, 'いかんッ!')
+    confirm_batch = menu_confirm_batch(screen, 'いかんッ!', move, mem)
     tick = mem.get('tick')
     previous = owner.get('decline_ready_tick')
+    if confirm_batch is not None:
+        owner['decline_sent'] = True
+        _record(mem, 'sortie_cancel_requested', chart_step=owner['step'],
+                screen=screen.kind, observed_metric={'choice': 'いかんッ!', 'readings': reads + 1,
+                                                     'batch': True},
+                resulting_event='refusal_planned_not_yet_confirmed',
+                reason='現在カーソルと拒否行の完全な経路を確認したため移動と出撃拒否をまとめて要求')
+        return confirm_batch
     if move == 'here':
         if (type(tick) is not int or type(previous) is not int or tick != previous + 1
                 or owner.get('decline_general') != general):
@@ -3237,7 +3259,7 @@ def _cancelled_sortie_step(screen, mem, owner):
     if move is not None:
         owner['decline_ready_tick'] = tick if type(tick) is int and tick >= 0 else None
         owner['decline_general'] = general
-        return [move]  # visible row only; never guess a direction or confirm YES
+        return move_actions(move)  # visible row only; never guess a direction or confirm YES
     owner.pop('decline_ready_tick', None)
     return []
 
@@ -3470,12 +3492,16 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         if checked is not None:
             return checked
         (mem.get('source_miss') or {}).pop(order['step'], None)
-        move = menu_to(screen, 'しゅつげき') or _fixed_castle_menu_move(screen, 'しゅつげき')
-        if move is None:
-            # No hand (or unreadable menu): hold with evidence instead of a
-            # silent empty plan that never advances and never explains itself.
-            return _hold_deploy(screen, mem, order, '出撃メニューのしゅつげきをカーソルで判定できないため保留')
-        return _deploy_input(screen, mem, order, [pad('a')] if move == 'here' else [move],
+        sortie_move = menu_to(screen, 'しゅつげき')
+        actions = menu_confirm_actions(screen, 'しゅつげき', mem, move=sortie_move)
+        if actions is None:
+            move = _fixed_castle_menu_move(screen, 'しゅつげき')
+            if move is None:
+                # No hand (or unreadable menu): hold with evidence instead of a
+                # silent empty plan that never advances and never explains itself.
+                return _hold_deploy(screen, mem, order, '出撃メニューのしゅつげきをカーソルで判定できないため保留')
+            actions = [pad('a')] if move == 'here' else [move]
+        return _deploy_input(screen, mem, order, actions,
                              '出撃メニューを選択')
     if kind == 'general_list' and CASTLE_STATUS.search(screen.text or ''):
         # The ステータス panel the source check opens (its hand is hidden, so a
@@ -3561,7 +3587,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             target = ((_plan_region(mem).get('general_override') or {}).get(order['step'])
                       or order.get('general'))
             _note_general_select(screen, mem, order,
-                                 ('a' if actions == [pad('a')]
+                                 ('a' if actions and actions[-1] == pad('a')
                                   else ('move' if _selection_direction(actions) else 'hold')),
                                  target=target, move=actions)
             return actions
@@ -3661,7 +3687,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     '選択本人の行とカーソルを厳密に確認できないため保留', 'cursor_unconfirmed',
                     extra_metric={**failure_metric, 'selected_general': general})
             (mem.get('general_list_hold') or {}).pop(order['step'], None)
-            if move == 'here':
+            def note_confirmed_general():
                 _plan_region(mem).setdefault('sortie_general', {})[order['step']] = general
                 if general != order['general'] and general != NAME:
                     _record(mem, 'hero_priority_selected', **_deploy_context(order, mem),
@@ -3671,10 +3697,18 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     _record(mem, 'boss_companion_hero_fallback', **_deploy_context(order, mem),
                             observed_metric={'present': present[:8], 'selected': general},
                             reason='代役待ち上限後、出撃元の実一覧で主人公を確認したため単独でボスへ出撃する')
+            if move == 'here':
+                note_confirmed_general()
                 _note_general_select(screen, mem, order, 'a', target=general)
                 return _deploy_input(screen, mem, order, [pad('a')], '実一覧の出撃本人を選択')
-            _note_general_select(screen, mem, order, 'move', target=general, move=move)
-            return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move),
+            selection_actions = _general_selection_actions(screen, general, move, mem)
+            selection_confirmed = selection_actions[-1] == pad('a')
+            if selection_confirmed:
+                note_confirmed_general()
+            _note_general_select(screen, mem, order,
+                                 'a' if selection_confirmed else 'move',
+                                 target=general, move=selection_actions)
+            return _deploy_input(screen, mem, order, selection_actions,
                                  '主人公以外の待機将軍を優先して選択カーソルを移動')
         empty_list = 'おりません' in screen.text
         if not screen.hand and not empty_list:
@@ -3713,8 +3747,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         reason=('守備将軍の卵を落とせる最大HPの将軍を代役にする' if droppers
                                 else '後続手順とボス条件を満たすため'))
                 move = menu_to(screen, chosen)
-                _note_general_select(screen, mem, order, 'move', target=chosen, move=move)
-                return _general_selection_actions(screen, chosen, move) if move else []
+                selection_actions = (_general_selection_actions(screen, chosen, move, mem)
+                                     if move else [])
+                if selection_actions:
+                    _note_general_select(screen, mem, order,
+                                         'a' if selection_actions[-1] == pad('a') else 'move',
+                                         target=chosen, move=selection_actions)
+                return selection_actions
             from ..strategy import routes
             home = chart.home_castle(mem.get('chapter') or 1)
             source = _source(order, mem)
@@ -3738,10 +3777,11 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                           observed_metric=[w for _, _, w in _options(screen)][:12],
                           reason='チャートの将軍が出撃元の城にいないため、未送信の古い指示を終了し実名簿で選び直す')
             return [pad('b')]
+        selection_actions = _general_selection_actions(screen, general, move, mem)
         _note_general_select(screen, mem, order,
-                             'a' if move == 'here' else 'move',
-                             target=general, move=move)
-        return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move),
+                             'a' if selection_actions[-1] == pad('a') else 'move',
+                             target=general, move=selection_actions)
+        return _deploy_input(screen, mem, order, selection_actions,
                              '出撃将軍を選択')
     if kind in {'card_select', 'sortie_confirm'}:
         if (_is_boss_order(order, mem) and _sortie_general(order, mem) == NAME
@@ -4130,10 +4170,11 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                                   if isinstance(carried, list) else 'kit_unreadable'))
         else:
             mem.get('sortie_confirm_miss', {}).pop(order['step'], None)
-        move = menu_to(screen, 'うむッ!')
+        move = menu_move(screen, 'うむッ!')
+        confirm_batch = menu_confirm_batch(screen, 'うむッ!', move, mem)
         if move is None:
             return _hold_deploy(screen, mem, order, '出撃確認カーソルまたは承認項目を読めないため保留', carried=carried)
-        if move == 'here':
+        if move == 'here' or confirm_batch is not None:
             context = _deploy_context(order, mem, expected_metric=want)
             from ..strategy.execution import confirm_departure_order
             from ..os_layer.roster import run_identity
@@ -4170,6 +4211,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             mem['uncertain'] = False      # the target marker starts on the source castle
             mem.pop('nav_search', None)
             mem.pop('nav_search_leg', None)
-            return [pad('a')]
-        return _deploy_input(screen, mem, order, [move], '携行品一致を確認したため出撃承認項目へ移動')
+            return confirm_batch or [pad('a')]
+        return _deploy_input(screen, mem, order, move_actions(move), '携行品一致を確認したため出撃承認項目へ移動')
     return []

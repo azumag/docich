@@ -9,7 +9,7 @@ The measured list is the right-hand panel of the main menu: names at x=168 on
 """
 
 from docich.hanjuku.flows import map as M
-from docich.hanjuku.os_layer.commands import MENU_NAV_RELEASE_MS
+from docich.hanjuku.os_layer.commands import MENU_NAV_RELEASE_MS, VISIBLE_LIST_RELEASE_MS
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku.state.regions import plan as _plan_region
@@ -590,7 +590,7 @@ def _native_scroll(selected, offset, button, total):
 def _release_taps(button, count):
     actions = [M.pad(button)]
     for _ in range(count - 1):
-        actions.extend([{'type': 'wait', 'ms': 50}, M.pad(button)])
+        actions.extend([{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, M.pad(button)])
     return actions
 
 

@@ -152,7 +152,7 @@ def test_the_boss_jump_confirms_with_the_g_on_the_boss_aim():
     assert parse(frame, phase=classify(frame)).kind == 'world_map'
     assert world_cursor(frame) == (101.5, 65.5)
     actions, state = decide(frame, jump_state(moves=3))
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert 'y_jump_confirm' in decisions(state)
     assert state['policy']['y_jumped'] == {'3-B1': 'ボス'}
     assert state['policy']['cursor'] == list(chart.castles(3)['ボス'])
@@ -240,7 +240,7 @@ def test_a_tent_menu_that_never_opened_gets_a_second_a():
     assert recall_step(mem) == []
     assert _flow(mem)['recall']['stage'] == 'to_camp' and _flow(mem)['recall']['menu_reopens'] == 1
     assert 'camp_menu_not_opened' in recorded(mem)
-    assert recall_step(mem) == [pad('a')]                          # the cursor is on the tent
+    assert recall_step(mem) == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]                          # the cursor is on the tent
     assert _flow(mem)['recall']['stage'] == 'menu' and recorded(mem)[-1] == 'camp_enter'
 
 

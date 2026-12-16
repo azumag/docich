@@ -343,7 +343,7 @@ def test_the_generic_accept_still_fires_when_no_flow_owns_the_quote():
     frame.hand(162, 177)
     actions, state = decide(frame.frame(), {'policy': mem},
                             run_identity=dict(IDENTITY))
-    assert actions == [policy.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert 'quantity_confirm_accept' in decisions(state)
 
 
@@ -355,7 +355,7 @@ def test_a_stale_want_does_not_block_the_generic_accept_on_shop_quantity():
     mem['shop']['merchant_done'] = True
     actions, state = decide(merchant_confirm(qty=1, price=50),
                             {'policy': mem}, run_identity=dict(IDENTITY))
-    assert actions == [policy.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert 'quantity_confirm_accept' in decisions(state)
 
 
@@ -375,7 +375,7 @@ def test_a_stale_want_does_not_block_the_generic_accept_on_month_menu(monkeypatc
     mem['shop']['merchant_done'] = True
     actions, state = decide(merchant_confirm(qty=1, price=50),
                             {'policy': mem}, run_identity=dict(IDENTITY))
-    assert actions == [policy.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert 'quantity_confirm_accept' in decisions(state)
 
 
@@ -397,7 +397,7 @@ def test_a_replanned_empty_list_clears_the_stale_want():
     # wording) must now reach the generic A, not the merchant's flow.
     actions, state = decide(merchant_confirm(qty=1, price=50), state,
                             run_identity=dict(IDENTITY))
-    assert actions == [policy.pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert 'quantity_confirm_accept' in decisions(state)
 
 

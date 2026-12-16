@@ -112,7 +112,7 @@ def test_a_full_window_is_walked_down_until_the_cursor_wraps():
     for batch in actions[1:]:
         pads = [a for a in batch if a.get('type') == 'pad']
         assert pads and all(p['buttons'] == ['down'] for p in pads)
-        assert all(a.get('ms') == 50 for a in batch if a.get('type') == 'wait')
+        assert all(a.get('ms') == 35 for a in batch if a.get('type') == 'wait')
     # Wrapped to the first row: the whole list is known and recorded.
     assert mem['general_list_scan']['end'] == 'wrapped'
     assert _world(mem)['garrison']['ネクスドリア'] == ROSTER
@@ -143,7 +143,7 @@ def test_the_planned_general_below_the_window_ends_the_walk_at_his_page():
 def test_a_short_list_is_read_as_before():
     mem = memory()
     (actions,) = walk(mem, [general_list(['アルファルファ', 'ココット', 'ゼウス'], 0)])
-    assert actions == [policy.pad('down')]                    # toward ココット, no walk
+    assert actions == [policy.pad('down'), {'type': 'wait', 'ms': 35}, policy.pad('a')]  # toward and confirm ココット, no walk
     assert _world(mem)['garrison']['アルマムーン'] == ['アルファルファ', 'ココット', 'ゼウス']
     assert 'general_list_scan' not in mem
 
@@ -529,7 +529,7 @@ def test_an_in_page_roster_is_read_in_one_or_two_observations(count):
     # The first observation is already a released batch, never one tap per row.
     pads = [a for a in actions[0] if a.get('type') == 'pad']
     assert len(pads) > 1
-    assert all(a.get('ms') == 50 for a in actions[0] if a.get('type') == 'wait')
+    assert all(a.get('ms') == 35 for a in actions[0] if a.get('type') == 'wait')
 
 
 @pytest.mark.parametrize('count', [12, 16])

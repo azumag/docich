@@ -740,7 +740,7 @@ def test_the_generals_help_line_without_a_census_is_still_closed_with_b(monkeypa
     policy = fields()
     screen = menu_screen(selected='しょうぐん', extra=GENERALS_HELP)
     actions, out = decided(monkeypatch, screen, policy)
-    assert actions == [pad('b')]
+    assert actions == [O.pad('b')]
     assert any(r.get('decision') == 'close_panel' for r in out['_records'])
 
 
@@ -890,7 +890,7 @@ def test_a_save_load_is_the_second_game_over_signal():
                            'yields': 0}}
     state = {'step': 1, 'phase': 'field', 'policy': mem, 'hanjuku': IDENTITY}
     actions, out = decide(frame, state, run_identity=IDENTITY)
-    assert actions == [pad('a')]
+    assert actions == [O.pad('a')]
     decisions = [r.get('decision') for r in out['_records']]
     assert 'load_screen_confirm' in decisions
     assert 'resume_from_save' in decisions

@@ -92,7 +92,7 @@ def test_return_reaches_the_egg_row_and_repeats_without_recounting():
     # The confirm is sent once the cursor is confirmed on たまごに もどれ.
     choice, buttons, _ = decide(mem, menu(21, cursor=2))
     assert choice == 'retreat'
-    assert buttons == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+    assert buttons == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert mem['monster_stall']['turns'] == turns     # no extra skill turn is spent
 
 

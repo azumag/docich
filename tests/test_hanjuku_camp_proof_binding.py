@@ -79,7 +79,10 @@ def test_receipt_is_bound_to_actual_current_map_and_same_episode_and_survives_js
     assert p.camp_recall_step(parse(status('ゼウス', 'エラベルエッグ0', main=False, hp=6)), mem, FRAME) == [p.pad('b')]
     # Owner 2026-11-19: the camp menu target is いどう (row 0); the confirming
     # input may be the cursor move toward it instead of A on きかん.
-    assert p.camp_recall_step(camp_menu(3), mem, FRAME) in ([p.pad('a')], [p.pad('up')])
+    assert p.camp_recall_step(camp_menu(3), mem, FRAME) == [
+        p.pad('up'), {'type': 'wait', 'ms': 40},
+        p.pad('up'), {'type': 'wait', 'ms': 40},
+        p.pad('up'), {'type': 'wait', 'ms': 40}, p.pad('a')]
 
 
 def test_an_interrupted_receipt_cannot_be_replayed_into_a_later_episode():

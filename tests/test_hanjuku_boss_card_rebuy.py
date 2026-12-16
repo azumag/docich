@@ -13,6 +13,7 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku.strategy import boss_cards, economy
+from docich.hanjuku.flows import shop as shop_flow
 from docich.hanjuku.strategy.kit import _deploy_cards, _observe_card_stock
 from docich.hanjuku_screen import parse
 from test_hanjuku_army_count_check import IDENTITY
@@ -23,6 +24,16 @@ from test_hanjuku_merchant_reserve import quote
 from docich.hanjuku.state.regions import plan as _plan_region
 
 BOSS = next(o for o in p.chart.orders(1) if o['step'] == '1-B1')
+
+
+@pytest.fixture(autouse=True)
+def _movement_only_shop_confirms(monkeypatch):
+    """Keep purchase-economics tests on their pre-tempo input granularity."""
+    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None):
+        if move is None:
+            return None
+        return [shop_flow.pad('a')] if move == 'here' else (move if isinstance(move, list) else [move])
+    monkeypatch.setattr(shop_flow, 'menu_confirm_actions', movement_only)
 CART = (('イッテツーン', 1), ('ノリウツール', 18), ('クースカン', 24))
 
 

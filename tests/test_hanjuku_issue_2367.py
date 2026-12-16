@@ -441,7 +441,7 @@ def test_4633_stall_releases_the_owned_check_and_the_fallback_sends_b():
         actions, state = decide(frame, state, run_identity=IDENTITY4633)
         if actions:
             break
-    assert actions == [p.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert state['no_input_streak'] == 0
     assert any(r['decision'] == 'discharge_army_count_release'
                for r in state['_records'])

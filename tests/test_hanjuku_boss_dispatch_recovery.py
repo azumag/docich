@@ -220,8 +220,7 @@ def test_recruit_sub_marks_confirm_sent_when_it_answers_the_fee_prompt():
     # the 50G twice.
     mem = _yield_mem(month_sub={'kind': 'recruit', 'key': '1-6', 'presses': 2,
                                 'gold_before': 144, 'recruit_paid_gold': 94})
-    screen = Screen([], None, '50Gかかりますが よろしいでしょうか? うむッ! いかんッ!',
-                    kind='yes_no', header={'year': 1, 'month': 6, 'gold': 94})
+    screen = _payment_confirm_screen()
     assert month_flow.month_sub_step(screen, mem) == [month_flow.pad('a')]
     assert _flow(mem)['month_sub']['confirm_sent'] is True
 

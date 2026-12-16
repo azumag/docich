@@ -6,6 +6,7 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku.strategy import bargains as b
+from docich.hanjuku.flows import shop as shop_flow
 from test_hanjuku_merchant_reserve import memory, quote, stock
 from test_hanjuku_chart_bot import Canvas
 from docich.hanjuku_screen import parse
@@ -15,6 +16,11 @@ from docich.hanjuku_screen import parse
 def ready(monkeypatch):
     # These unit cases are after all charted purchases. The future-chart
     # guard and the actual monthly _plan integration are tested separately.
+    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None):
+        if move is None:
+            return None
+        return [shop_flow.pad('a')] if move == 'here' else (move if isinstance(move, list) else [move])
+    monkeypatch.setattr(shop_flow, 'menu_confirm_actions', movement_only)
     mem = memory(complete=True)
     mem['chapter'] = 3  # most cases pin the chapter-3+ full priority-card contract
     mem['egg_uses'] = {}

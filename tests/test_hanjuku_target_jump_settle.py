@@ -30,7 +30,7 @@ def holds(state):
 
 def test_the_fade_after_a_target_confirm_holds_the_default_a_boundedly():
     actions, state = decide(read_png(ON_AIM), jump_state('target'))
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert state['policy']['y_jump_target_confirmed']['step'] == '3-B1'
     fade = read_png(FADE)
     for after in range(1, Y_JUMP_TARGET_SETTLE_TICKS + 1):
@@ -44,7 +44,7 @@ def test_the_fade_after_a_target_confirm_holds_the_default_a_boundedly():
 
 def test_a_map_jump_confirm_keeps_the_default_on_the_fade():
     actions, state = decide(read_png(ON_AIM), jump_state('map'))
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
     assert 'y_jump_target_confirmed' not in state['policy']
     actions, state = decide(read_png(FADE), state)
     assert not holds(state)

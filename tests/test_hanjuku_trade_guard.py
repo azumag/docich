@@ -8,6 +8,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import pytest
 
 from docich import hanjuku_policy as policy
+
+
+def ordinary_pad(button):
+    return {'type': 'pad', 'buttons': [button], 'hold_ms': 100}
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Screen
 
@@ -105,7 +109,7 @@ def test_measured_yes_no_accepts_only_a_weak_general():
     assert mem['_records'][-1]['strategy_variant'] == 'accept_weak_general_trade'
     mem = {'chapter': 1}
     assert policy.yes_no_step(yn('ゼウス', 'yes'), mem) == [
-        policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
+        policy.pad('down'), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
 
 
 def trade_pixels(*, question=True, rows=('そうする', 'やめる'), selected=0,
@@ -212,7 +216,7 @@ def test_a_concert_scene_without_trade_wording_keeps_the_event_advance():
     actions, state = decide_concert(concert_pixels(
         question=False, rows=(), hand=False,
         prose='こんげつは あたらしい つきです'))
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
 
 
@@ -243,7 +247,7 @@ def test_an_armed_trade_guard_declines_a_yes_no_even_without_trade_wording():
     _offer(mem, 'ゼウス')
     mem.pop('_records', None)
     assert policy.yes_no_step(screen, mem) == [
-        policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
+        policy.pad('down'), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
     rec = mem['_records'][-1]
     assert rec['strategy_variant'] == 'decline_general_trade'
     assert rec['observed_metric']['basis'] == 'armed_trade_guard'
@@ -283,7 +287,7 @@ def test_missing_hand_holds_a_readable_trade_choice_instead_of_legacy_a(question
 def test_a_choice_only_frame_without_a_trade_guard_keeps_legacy_behavior():
     actions, state = decide_trade(trade_pixels(question=False, hand=False),
                                  {'policy': {'chapter': 1}})
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
 
 
@@ -338,7 +342,7 @@ def test_readable_trade_dialogue_without_choices_still_advances():
     canvas.rgb[144 * 256 * 3:] = bytes(GREEN) * (256 * 80)
     canvas.text(24, 183, 'トレードをしようじゃないか')
     actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert not state['policy']['trade_guard']['chosen']
 
 
@@ -348,7 +352,7 @@ def test_the_offer_question_without_choices_does_not_advance():
     canvas.rgb[144 * 256 * 3:] = bytes(GREEN) * (256 * 80)
     canvas.text(24, 183, 'トレードをしようじゃないか')
     actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
     assert actions == []
     assert 'trade_guard' in state['policy']
@@ -397,7 +401,7 @@ def test_an_expired_lead_in_without_any_seen_choice_releases_normally():
     state = trade_state()
     state['policy']['tick'] = 10 + policy.TRADE_GUARD_OBSERVATIONS
     actions, state = decide_trade(frame, state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
 
 
@@ -409,7 +413,7 @@ def test_a_readable_different_prose_screen_releases_the_previous_trade_choice():
     canvas.rgb[144 * 256 * 3:] = bytes(GREEN) * (256 * 80)
     canvas.text(24, 151, 'おはなしがつづく')
     actions, state = decide_trade(canvas.frame(), json.loads(json.dumps(state)))
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
 
 
@@ -455,7 +459,7 @@ def test_a_completed_trade_releases_its_guard():
     _, state = decide_trade(trade_pixels(question=False, selected=1))
     assert state['policy']['trade_guard']['chosen'] is True
     actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
 
 
@@ -485,7 +489,7 @@ def test_the_trade_result_page_is_advanced_not_held_after_a_seen_choice(gap):
     frame = _trade_result_frame(gap)
     for _ in range(4):
         actions, state = decide_trade(frame, json.loads(json.dumps(state)))
-        assert actions == [policy.pad('a')]
+        assert actions == [ordinary_pad('a')]
         assert 'trade_guard' not in state['policy']
         assert not any(r['decision'] in ('trade_offer_seen', 'situation_held')
                        for r in state['policy'].get('_records', []))
@@ -494,7 +498,7 @@ def test_the_trade_result_page_is_advanced_not_held_after_a_seen_choice(gap):
 def test_the_trade_result_page_does_not_arm_the_guard_on_its_own():
     state = {'policy': {'tick': 10, 'chapter': 1}}
     actions, state = decide_trade(_trade_result_frame(), state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
     assert not any(r['decision'] == 'trade_offer_seen' for r in state['policy'].get('_records', []))
 
@@ -517,7 +521,7 @@ def test_trade_hold_releases_ownership_when_a_measured_confirmation_returns():
     state['no_input_frames'] = [frame.digest()]
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state)
-    assert actions == [policy.pad('b')]
+    assert actions == [ordinary_pad('b')]
     assert not state['policy']['trade_guard'].get('held')
     assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
 
@@ -542,7 +546,7 @@ def test_unowned_unknown_transition_keeps_its_legacy_no_input_fallback():
     state = {'policy': {}, 'no_input_frames': [frame.digest()],
              'no_input_streak': NO_INPUT_HOLD_MAX}
     actions, state = decide(frame, state)
-    assert state['phase'] == 'transition' and actions == [policy.pad('a')]
+    assert state['phase'] == 'transition' and actions == [ordinary_pad('a')]
     assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
 
 
@@ -559,12 +563,12 @@ def test_a_trade_hold_cannot_exempt_a_later_field_or_transition(phase, expected)
     state['no_input_frames'] = [frame.digest()]
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state)
-    assert actions == [policy.pad(expected)]
+    assert actions == [ordinary_pad(expected)]
     assert 'trade_guard' not in state['policy']
     assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
     actions, state = decide_trade(trade_pixels(question=False, hand=False),
                                  json.loads(json.dumps(state)))
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
 
 
@@ -581,7 +585,7 @@ def test_persisted_trade_hold_cannot_exempt_another_owners_unknown_screen(monkey
     monkeypatch.setattr(policy, 'defender_egg_pending_step', lambda _screen, _mem: [])
     actions, state = decide(frame, state)
     assert state['phase'] == 'transition'
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
 
 
@@ -691,7 +695,7 @@ def test_an_armed_concert_trade_guard_answers_the_unlabeled_yes_no_once():
     assert guard['named'] == 'ゼウス' and guard['accept'] is False
 
     actions, state = decide_kind(concert_yes_no(), state)
-    assert actions == [policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
+    assert actions == [policy.pad('down'), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
     assert 'trade_guard' not in state['policy']
     rec = state['_records'][-1]
     assert rec['strategy_variant'] == 'decline_general_trade'
@@ -733,21 +737,21 @@ def test_a_song_follow_up_line_advances_and_the_choice_is_still_declined():
     from docich.hanjuku.flows.prompts import readable_prose_screen
     from docich.hanjuku_screen import parse
     actions, state = decide_concert(_prose_frame(SONG_LINE))
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' in state['policy']
     armed_tick = state['policy']['trade_guard']['tick']
 
     beets = _prose_frame(BEETS_LINE)
     assert readable_prose_screen(parse(beets))
     actions, state = _next_observation(beets, state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     guard = state['policy']['trade_guard']
     assert guard['tick'] == state['policy']['tick'] > armed_tick
     assert not guard.get('choice_seen')
     assert len(_advanced_records(state)) == 1
     # The same guard records the advance only once.
     actions, state = _next_observation(beets, state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert not _advanced_records(state)
 
     actions, state = _next_observation(
@@ -838,7 +842,7 @@ def test_a_follow_up_line_after_a_seen_choice_is_not_owned_by_the_new_advance():
     _, state = decide_concert(concert_pixels(hand=False))
     assert state['policy']['trade_guard']['choice_seen'] is True
     actions, state = _next_observation(_prose_frame(BEETS_LINE), state)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     assert 'trade_guard' not in state['policy']
     assert not _advanced_records(state)
 
@@ -849,7 +853,7 @@ def test_a_follow_up_line_renews_the_guard_lease_until_the_choice():
     # decide() advances the tick by one before the guard reads it.
     actions, state = _next_observation(
         _prose_frame(BEETS_LINE), state, tick=armed + policy.TRADE_GUARD_OBSERVATIONS - 1)
-    assert actions == [policy.pad('a')]
+    assert actions == [ordinary_pad('a')]
     renewed = state['policy']['trade_guard']['tick']
     assert renewed == armed + policy.TRADE_GUARD_OBSERVATIONS
     # The choice frame carries no trade wording, so it cannot renew the lease

@@ -6,7 +6,7 @@ from ..os_layer.pixels import Frame
 from ..os_layer.screen import Screen, camp_body_target, castle_roofs, own_camps
 from ... import hanjuku_chart as chart
 from ..decision_log import _record
-from ..os_layer.commands import fort_list_batch, menu_to, pad
+from ..os_layer.commands import fort_list_batch, menu_confirm_actions, menu_to, pad
 from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOTAL_LIMIT,
                                    _diag_actions, _drop_stale_y_jump,
                                    _ensure_recall_y_goal_failure, _start_y_jump,
@@ -2341,7 +2341,8 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         # gather / move_visible / relay / fort keep their own dedicated routes.
         choice = 'いどう'
         move = menu_to(screen, choice)
-        if move is None:
+        actions = menu_confirm_actions(screen, choice, mem, move=move)
+        if actions is None:
             misses = state['cursor_misses'] = int(state.get('cursor_misses', 0)) + 1
             if misses == 1:
                 _record(mem, 'camp_menu_unread', chart_step=None, resulting_event='cursor_unconfirmed',
@@ -2356,11 +2357,11 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             return []
         state.pop('cursor_misses', None)
         _record(mem, 'camp_recall_cursor', chart_step=None, observed_metric={'current': _current(screen),
-                'choice': choice, 'move': move},
+                'choice': choice, 'actions': actions},
                 reason=('野営の実手カーソルをいどう項目へ合わせる（ボスへ再出撃）' if state.get('boss')
                         else '野営の実手カーソルを帰還項目へ合わせる'))
-        if move != 'here':
-            return [move]
+        if actions[-1] != pad('a'):
+            return actions
         _set_stage(state, RecallStage.RELAY if state.get('relay') else RecallStage.DEST)
         state['steps'] = 0            # each stage gets the full observation budget
         # #4890: 新しい「いどう」ピッカーを開く瞬間に前回帰還の RECALL Yジャンプ履歴を
@@ -2371,7 +2372,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         (mem.get('y_jumped_res') or {}).pop('RECALL', None)
         state.pop('picker_confirmed', None)
         state['picker_from_menu'] = True
-        return [pad('a')]
+        return actions
     if stage == 'relay':
         # いどう opened a field-cursor move. Steer it to the relay cell; the
         # whole-island picker geometry (and its chapter-11 offset mismatch)
@@ -2975,12 +2976,13 @@ def _fort_step(screen, mem, state):
             return []                  # the window is still fading in
         if not fort_list_open(screen):
             move = menu_to(screen, 'しゅつげき')
-            if move is None:
+            actions = menu_confirm_actions(screen, 'しゅつげき', mem, move=move)
+            if actions is None:
                 return []
-            if move != 'here':
-                return [move]
+            if actions[-1] != pad('a'):
+                return actions
             _set_stage(state, RecallStage.FORT_LIST, steps=0)
-            return [pad('a')]
+            return actions
         _set_stage(state, RecallStage.FORT_LIST, steps=0)
         stage = RecallStage.FORT_LIST
     if stage == RecallStage.FORT_LIST:

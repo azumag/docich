@@ -26,6 +26,16 @@ def batch(direction, count, *, confirm=False):
     return actions
 
 
+def speed_batch(direction, count, *, confirm=False):
+    wait = {'type': 'wait', 'ms': speed_commands.MENU_NAV_RELEASE_MS}
+    actions = [speed_commands.pad(direction)]
+    for _ in range(count - 1):
+        actions.extend([dict(wait), speed_commands.pad(direction)])
+    if confirm:
+        actions.extend([dict(wait), speed_commands.pad('a')])
+    return actions
+
+
 def memory(identity=IDENT):
     return {'_run_identity': identity, 'chapter': 1, 'month': '1-1', 'tick': 10,
             '_records': []}
@@ -50,8 +60,10 @@ def test_month_menu_batches_the_complete_visible_move_and_confirm():
     screen = month_screen()
     mem = memory()
     actions = speed_month._month_menu_move(screen, mem, 'も〜おしまい!')
-    assert actions == [pad('down'), dict(WAIT), pad('down'), dict(WAIT), pad('down'),
-                       dict(WAIT), pad('right'), dict(WAIT), pad('a')]
+    speed_wait = {'type': 'wait', 'ms': speed_commands.MENU_NAV_RELEASE_MS}
+    assert actions == [speed_commands.pad('down'), dict(speed_wait), speed_commands.pad('down'),
+                       dict(speed_wait), speed_commands.pad('down'), dict(speed_wait),
+                       speed_commands.pad('right'), dict(speed_wait), speed_commands.pad('a')]
     assert mem['month_select_opened'] == 'も〜おしまい!'
     assert speed_month._month_opened(actions, mem, 'も〜おしまい!') is True
     assert 'month_select_opened' not in mem
@@ -60,7 +72,7 @@ def test_month_menu_batches_the_complete_visible_move_and_confirm():
 def test_month_menu_transaction_rows_keep_fresh_frame_confirmation():
     mem = memory()
     actions = speed_month._month_menu_move(month_screen(), mem, 'へいしほじゅう')
-    assert actions == pad('down')
+    assert actions == speed_commands.pad('down')
     assert 'month_select_opened' not in mem
 
 
@@ -95,14 +107,17 @@ def test_incomplete_horizontal_or_irregular_paths_never_attach_a_confirm():
 def test_month_grid_confirm_batch_gets_fast_feedback():
     screen = month_screen()
     mem = memory()
+    speed_wait = {'type': 'wait', 'ms': speed_commands.MENU_NAV_RELEASE_MS}
+    speed_actions = [speed_commands.pad('down'), dict(speed_wait), speed_commands.pad('right'),
+                     dict(speed_wait), speed_commands.pad('a')]
+    assert speed_commands.menu_navigation_feedback(feedback_state(screen, mem), speed_actions) is True
     actions = [pad('down'), dict(WAIT), pad('right'), dict(WAIT), pad('a')]
-    assert speed_commands.menu_navigation_feedback(feedback_state(screen, mem), actions) is True
     assert menu_navigation_feedback(feedback_state(screen, memory(ORIGINAL_IDENT)), actions) is True
 
 
 def test_decline_prompt_batches_adjacent_move_and_confirm_for_speedrun():
     actions = speed_prompts.yes_no_step(yes_no_screen(), memory())
-    assert actions == batch('down', 1, confirm=True)
+    assert actions == speed_batch('down', 1, confirm=True)
 
 
 def test_decline_prompt_batching_is_shared_by_the_original_corner():

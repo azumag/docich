@@ -22,6 +22,18 @@ from docich.hanjuku.state.regions import world as _world, plan as _plan_region
 ID = {'game': 'hanjuku-hero', 'runtime_id': 'g514-8937051b', 'generation': 514, 'lease_id': 'lease-test'}
 
 
+@pytest.fixture(autouse=True)
+def _movement_only_recall_confirms(monkeypatch):
+    """Keep receipt tests on their pre-tempo input granularity."""
+    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None):
+        if move is None:
+            move = recall_flow.menu_to(screen, label, exact=exact)
+        if move is None:
+            return None
+        return [recall_flow.pad('a')] if move == 'here' else [move]
+    monkeypatch.setattr(recall_flow, 'menu_confirm_actions', movement_only)
+
+
 def command_bot():
     spec = importlib.util.spec_from_file_location('camp_command_bot',
         Path(__file__).resolve().parents[1] / 'brains/hanjuku/bot.py')

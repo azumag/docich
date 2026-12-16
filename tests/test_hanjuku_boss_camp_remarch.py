@@ -91,14 +91,22 @@ def _camp_menu_screen(selected):
                   ''.join(rows), kind='text')
 
 
+def confirm_ups(count):
+    actions = []
+    for _ in range(count):
+        actions += [pad('up'), {'type': 'wait', 'ms': 40}]
+    return actions + [pad('a')]
+
+
 def test_boss_move_menu_picks_the_move_row():
     """menu stage: boss_move selects いどう, not きかん."""
     mem = memory()
     mem['flow'] = {'recall': {'stage': 'menu', 'steps': 0,
                               'boss_move': True, 'target': [26, 66]}}
-    # Cursor on きかん (row 3): one up-press starts walking toward いどう.
+    # Cursor on きかん (row 3): the strict path carries movement and confirm.
     assert recall_flow.camp_recall_step(
-        _camp_menu_screen(3), mem, object()) == [pad('up')]
+        _camp_menu_screen(3), mem, object()) == confirm_ups(3)
+    assert _flow(mem)['recall']['stage'] == 'dest'
     # Cursor already on いどう (row 0): A confirms into the dest stage.
     mem['flow'] = {'recall': {'stage': 'menu', 'steps': 0,
                               'boss_move': True, 'target': [26, 66]}}
@@ -116,9 +124,7 @@ def test_normal_recall_menu_still_picks_the_return_row():
     # stage hands the field cursor to the whole-map Y route. Walk up from
     # row 3, then A on row 0.
     assert recall_flow.camp_recall_step(
-        _camp_menu_screen(3), mem, object()) == [pad('up')]
-    assert recall_flow.camp_recall_step(
-        _camp_menu_screen(0), mem, object()) == [pad('a')]
+        _camp_menu_screen(3), mem, object()) == confirm_ups(3)
     assert _flow(mem)['recall']['stage'] == 'dest'
 
 

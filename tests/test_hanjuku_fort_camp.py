@@ -106,7 +106,7 @@ def test_a_stray_fort_menu_is_closed_at_once():
     frame = load('g1097-fort-menu-over-dome.png')
     actions, state = orchestrator.decide(frame, {'policy': {'chapter': 4, 'tick': 10}},
                                          run_identity=dict(IDENTITY))
-    assert actions == [p.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert [r for r in state['_records'] if r['decision'] == 'close_panel']
 
 

@@ -150,7 +150,7 @@ def test_cached_roster_walk_keeps_fast_feedback_when_skip_rows_batch():
     downs = [action for action in actions if action.get('type') == 'pad']
     waits = [action for action in actions if action.get('type') == 'wait']
     assert len(downs) == 6 and all(action == pad('down') for action in downs)
-    assert len(waits) == 5 and all(action == {'type': 'wait', 'ms': 50} for action in waits)
+    assert len(waits) == 5 and all(action == {'type': 'wait', 'ms': 35} for action in waits)
     intervals.append(entry.observation_interval_ms(state(screen), actions))
     assert owner['names'] == list(names[:7])
 

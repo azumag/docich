@@ -9,8 +9,8 @@ from __future__ import annotations
 from .. import decision_log
 from ..os_layer import roster as receipts
 from ..os_layer import status_return
-from ..os_layer.commands import (VISIBLE_LIST_BATCH_MAX, menu_move, menu_to,
-                                 move_actions, pad, roster_list_batch)
+from ..os_layer.commands import (VISIBLE_LIST_BATCH_MAX, menu_confirm_actions, menu_move,
+                                 menu_to, move_actions, pad, roster_list_batch)
 from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers, _name_read_cleanly
 from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
@@ -1109,11 +1109,10 @@ def _manifest_list_step(screen, mem, state):
     from ..os_layer.readers import _current, _present_generals
     if screen.kind == 'castle_menu':
         if state.get('phase_reads') in (3, 6):
-            toward = menu_to(screen, 'しゅつげき')
-            if toward == 'here':
-                return [pad('a')]
-            if toward and toward != 'here':
-                return [toward]
+            move = menu_to(screen, 'しゅつげき')
+            actions = menu_confirm_actions(screen, 'しゅつげき', mem, move=move)
+            if actions is not None:
+                return actions
         if state.get('phase_reads') >= STATUS_RETRIES:
             return _manifest_fail(mem, state, 'general_list_not_opened')
         return []
@@ -2850,12 +2849,13 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                     and castle != manifest.get('castle')):
                 return _manifest_fail(mem, state, 'hero_castle_changed')
             if screen.kind == 'castle_menu' and screen.hand:
-                toward = menu_to(screen, 'しゅつげき')
-                if toward == 'here' and state['phase_reads'] in (1, 4, 8):
+                move = menu_to(screen, 'しゅつげき')
+                actions = menu_confirm_actions(screen, 'しゅつげき', mem, move=move)
+                if actions is not None and actions[-1] == pad('a') and state['phase_reads'] in (1, 4, 8):
                     _stage(state, PostMonthStage.MANIFEST_LIST)
-                    return [pad('a')]
-                if toward and toward != 'here':
-                    return [toward]
+                    return actions
+                if actions is not None and actions[-1] != pad('a'):
+                    return actions
             if state['phase_reads'] >= STATUS_RETRIES:
                 return _manifest_fail(mem, state, 'general_list_not_opened')
             return []
@@ -2879,11 +2879,10 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             _task_complete(mem, state, result='castle_named_unowned')
             return [pad('b')]
         if screen.kind == 'castle_menu' and screen.hand:
-            toward = menu_to(screen, 'ステータス')
-            if toward == 'here' and state['phase_reads'] in (1, 4, 8):
-                return [pad('a')]
-            if toward and toward != 'here':
-                return [toward]
+            move = menu_to(screen, 'ステータス')
+            actions = menu_confirm_actions(screen, 'ステータス', mem, move=move)
+            if actions is not None and (actions[-1] != pad('a') or state['phase_reads'] in (1, 4, 8)):
+                return actions
         if state['phase_reads'] >= STATUS_RETRIES:
             return _retry_location(mem, state, screen, 'castle_status_not_read')
         return []

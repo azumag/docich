@@ -365,10 +365,7 @@ def test_boss_visible_hero_does_not_authorize_an_uncalibrated_kit(monkeypatch):
     mem = memory()
     _plan_region(mem)['general_override'] = {'1-B1': 'ゼウス'}
     _plan_region(mem)['card_override'] = {'1-B1': ['イッテツーン', 'イッテツーン']}
-    assert policy.deploy_step(menu('general_list', ['どうし', 'ゼウス']), mem) == [policy.pad('down')]
-    picked = menu('general_list', ['どうし', 'ゼウス'])
-    picked.hand = (122, 57, 139, 69)
-    assert policy.deploy_step(picked, mem) == [policy.pad('a')]
+    assert policy.deploy_step(menu('general_list', ['どうし', 'ゼウス']), mem) == [policy.pad('down'), {'type': 'wait', 'ms': 35}, policy.pad('a')]
     assert _plan_region(mem)['sortie_general']['1-B1'] == _plan_region(mem)['general_override']['1-B1'] == 'ゼウス'
     for cards in (['イッテツーン', 'イッテツーン'], ['クースカン', 'ノリウツール']):
         screen = menu('sortie_confirm', ['うむッ!'] + cards)
@@ -1179,9 +1176,7 @@ def test_hero_priority_full_boss_departure_keeps_real_actor_through_battle(monke
     mem = memory()
     mem['tick'] = 100
     # The hero is visible and planned, but the existing cursor is on him.
-    assert policy.deploy_step(selected_list(['どうし', 'ゼウス']), mem) == [policy.pad('down')]
-    assert '1-B1' not in _plan_region(mem).get('sortie_general', {})
-    assert policy.deploy_step(selected_list(['どうし', 'ゼウス'], 1), mem) == [policy.pad('a')]
+    assert policy.deploy_step(selected_list(['どうし', 'ゼウス']), mem) == [policy.pad('down'), {'type': 'wait', 'ms': 35}, policy.pad('a')]
     assert _plan_region(mem)['sortie_general']['1-B1'] == 'ゼウス'
     cards = ('クースカン', 'ノリウツール')
     assert policy.deploy_step(actor_panel(measured_card_select(cards), 'ゼウス'), mem) == [policy.pad('a')]

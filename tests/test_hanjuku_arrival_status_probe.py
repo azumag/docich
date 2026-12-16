@@ -189,7 +189,7 @@ def test_dispatcher_closes_the_menu_while_the_probe_waits_behind_post_month(monk
     actions, result = decide(Canvas().frame(), json.loads(json.dumps({'policy': mem})),
                              run_identity=identity)
 
-    assert actions == [A.pad('b')]
+    assert actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}]
     assert any(row['decision'] == 'close_panel' for row in result['_records'])
     probe = _flow(result['policy'])['arrival_status_probe']
     assert probe['reads'] == 35

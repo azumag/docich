@@ -93,7 +93,7 @@ def test_the_generic_accept_still_fires_without_an_egg_sub():
                                                      '_run_identity': dict(ID),
                                                      'survey_run_identity': dict(ID)}},
                             run_identity=dict(ID))
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert any(r['decision'] == 'quantity_confirm_accept' for r in state['_records'])
 
 
@@ -102,5 +102,5 @@ def test_the_generic_accept_still_fires_for_other_subs():
     _flow(mem)['month_sub'] = {'kind': 'recruit', 'key': '1-9', 'gold_before': 300,
                         'presses': 0, 'left_menu': True}
     actions, state = decide(egg_quote(), {'policy': mem}, run_identity=dict(ID))
-    assert actions == [pad('a')]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert any(r['decision'] == 'quantity_confirm_accept' for r in state['_records'])
