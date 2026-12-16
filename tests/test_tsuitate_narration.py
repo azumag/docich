@@ -334,6 +334,11 @@ def test_live_review_chain_is_the_three_stage_direct_chain():
     from docich.llm.direct_http import DIRECT_CHAT_MODELS
     from docich.llm.policy import DIRECT_CHAT_PROVIDERS, direct_chain, direct_label_allowed, parse_agents
 
+    import tomllib
+
+    doc = tomllib.loads(LIVE_CONFIG.read_text(encoding="utf-8"))
+    assert doc["tsuitate_corner"]["review_agents"] == "@direct_default"
+    assert doc["llm"]["chains"]["direct_default"] == LIVE_CHAIN
     agents = tn.review_agents(SimpleNamespace(config_path=LIVE_CONFIG))
     assert agents == LIVE_CHAIN
     assert direct_chain(agents, {}, max_agents=8) == LIVE_CHAIN
@@ -351,6 +356,23 @@ def test_live_review_chain_is_the_three_stage_direct_chain():
     # 感想戦と区間解説は同じラベルで、どちらも direct API を使える。
     assert tn.CHUNK_LABEL == tn.REVIEW_LABEL
     assert direct_label_allowed(tn.REVIEW_LABEL)
+
+
+@pytest.mark.parametrize("body", [
+    '[tsuitate_corner]\nreview_agents = "@missing"\n',
+    '[llm.chains]\ndirect_default = "@other"\n[tsuitate_corner]\nreview_agents = "@direct_default"\n',
+    '[llm.chains]\ndirect_default = ""\n[tsuitate_corner]\nreview_agents = "@direct_default"\n',
+])
+def test_review_agents_with_a_bad_preset_fails_closed(tmp_path, body):
+    path = tmp_path / "docich.toml"
+    path.write_text(body, encoding="utf-8")
+    assert tn.review_agents(SimpleNamespace(config_path=path)) == ""
+
+
+def test_review_agents_keeps_a_literal_chain(tmp_path):
+    path = tmp_path / "docich.toml"
+    path.write_text('[tsuitate_corner]\nreview_agents = " amd-api:DeepSeek-V4-Flash "\n', encoding="utf-8")
+    assert tn.review_agents(SimpleNamespace(config_path=path)) == "amd-api:DeepSeek-V4-Flash"
 
 
 @pytest.fixture
