@@ -1316,6 +1316,34 @@ def test_role_trend_renders_only_changed_bounded_counts():
     assert _role_trend_text(inconsistent) is None
 
 
+def test_intervention_aggregate_and_trend_render_only_bounded_counts():
+    from docich.adapters.ai_civ_observer_program import (
+        _intervention_current_text,
+        _intervention_trend_text,
+    )
+
+    activity = {
+        "classificationPresent": True,
+        "autonomyChangedEvents": 3,
+        "autonomyChangedClassifiedEvents": 2,
+        "autonomyEnabledEvents": 1,
+        "autonomyDisabledEvents": 1,
+        "goalChangedEvents": 2,
+    }
+    assert _intervention_current_text(activity) == "外部指示: 自律変更3（有効1・無効1・不明1） / 目標変更2"
+    assert _intervention_current_text(dict(activity, autonomyChangedEvents=0, autonomyChangedClassifiedEvents=0,
+                                           autonomyEnabledEvents=0, autonomyDisabledEvents=0,
+                                           goalChangedEvents=0)) is None
+    assert _intervention_current_text(dict(activity, autonomyDisabledEvents=0)) is None
+
+    history = [
+        {"autonomyChangedEvents": 0, "goalChangedEvents": 0},
+        {"autonomyChangedEvents": 1, "goalChangedEvents": 2},
+    ]
+    assert _intervention_trend_text(history) == "外部指示推移(最大2): 自律▁▅ 目標▁█"
+    assert _intervention_trend_text([history[0], history[0]]) is None
+
+
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):
     import docich.adapters.ai_civ_observer_program as program
 
