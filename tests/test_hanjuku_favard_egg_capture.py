@@ -537,7 +537,8 @@ def test_the_opening_denial_opens_before_a_retry_override(monkeypatch):
 def test_the_opening_denial_yields_to_a_dying_egg_holders_egg(monkeypatch):
     kit(monkeypatch, CARD)
     mem = state(egg=2)
-    opening(mem, view(ally_hp=10, enemy_hp=26))       # 倒れかけの卵持ち
+    # 倒れかけの卵持ちでは2回読みを待たず、最初の完全パネルから卵救済を開く。
+    assert p.battle_step(view(ally_hp=10, enemy_hp=26), mem) == [p.pad('b')]
     flow_state = mem['battle'].get('card_flow') or {}
     assert not flow_state.get('egg_denial_lethal')
     assert not [r for r in records(mem, 'battle_card') if r.get('egg_denial_lethal')]
