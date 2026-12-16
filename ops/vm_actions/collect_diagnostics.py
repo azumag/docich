@@ -1184,6 +1184,138 @@ def _scan_sys_tmp_usage_and_top_level(path, *, max_entries=STORAGE_MAX_ENTRIES):
     ]
     return usage, result
 
+
+# Reviewed non-git /tmp artifact families (docich#7108). These are preliminary
+# dry-run candidates before the final process-reference gate, which the actual
+# reclaim helper must still enforce. Only aggregate counts/bytes leave this
+# scanner; candidate paths stay in memory.
+SYS_TMP_RECLAIM_PRE_FAMILIES = (
+    "devin_overflow",
+    "evaluation_artifact",
+    "test_artifact",
+    "pytest_run",
+    "reproducible_env",
+    "cache_file",
+    "runtime_evidence_file",
+    "agent_log_file",
+)
+
+
+def _load_sys_tmp_test_artifact_scanner():
+    spec = _importlib_util.spec_from_file_location(
+        "sys_tmp_test_artifact_scanner",
+        str(PROD_ROOT / "ops" / "vm_actions" / "scan_sys_tmp_test_artifacts.py"),
+    )
+    if spec is None or spec.loader is None:
+        return None
+    module = _importlib_util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+    except Exception:
+        return None
+    return module
+
+
+def _empty_sys_tmp_reclaim_precandidates():
+    # Sparse by design: the diagnostics envelope is close to its byte budget,
+    # and a missing zero count/byte field reads back as zero. Nonzero totals
+    # and only nonempty families are added by the scan below.
+    return {"scan_complete": True, "reference_gate": "required"}
+
+
+def _sys_tmp_reclaim_precandidate_family(sys_tmp, candidate, scanner):
+    """Classify one scanner-emitted path without retaining the path."""
+    try:
+        rel = Path(candidate).relative_to(Path(sys_tmp))
+    except ValueError:
+        return None
+    parts = rel.parts
+    if len(parts) == 2:
+        parent, name = parts
+        if scanner.OVERFLOW_ROOT_RE.fullmatch(parent) and scanner.NAME_RE.fullmatch(name):
+            return "devin_overflow", "delete"
+        if (scanner.EVAL_ARTIFACT_DIR_RE.fullmatch(parent)
+                and scanner.EVAL_DIR_OUTPUT_RE.fullmatch(name)):
+            return "evaluation_artifact", "compress"
+        return None
+    if len(parts) != 1:
+        return None
+    name = parts[0]
+    if scanner.DIRECT_RE.fullmatch(name):
+        return "test_artifact", "delete"
+    if scanner.PYTEST_VENV_DIR_RE.fullmatch(name):
+        return "pytest_run", "delete"
+    if scanner.REPRODUCIBLE_DIR_RE.fullmatch(name):
+        return "reproducible_env", "delete"
+    if scanner.CACHE_FILE_RE.fullmatch(name):
+        return "cache_file", "delete"
+    if scanner.EVAL_LOOSE_FILE_RE.fullmatch(name):
+        return "evaluation_artifact", "compress"
+    if scanner.RUNTIME_EVIDENCE_FILE_RE.fullmatch(name):
+        return "runtime_evidence_file", "compress"
+    if scanner.AGENT_LOG_FILE_RE.fullmatch(name):
+        return "agent_log_file", "compress"
+    return None
+
+
+def _scan_sys_tmp_reclaim_precandidates(
+    path,
+    *,
+    max_entries=STORAGE_MAX_ENTRIES,
+    now=None,
+    owner_uid=None,
+):
+    """Aggregate idle reviewed /tmp artifact pre-candidates, identity-free.
+
+    This reuses the reviewed reclaim scanner's fixed-shape ownership and idle
+    gates, but deliberately does not run the final process-reference scan: as
+    an unprivileged diagnostics probe it cannot prove references in every
+    process. The caller therefore labels the result ``reference_gate=required``
+    and the owner-only reclaim helper remains the authority for deletion.
+    """
+    result = _empty_sys_tmp_reclaim_precandidates()
+    scanner = _load_sys_tmp_test_artifact_scanner()
+    if scanner is None:
+        result["scan_complete"] = False
+        return result
+    uid = os.geteuid() if owner_uid is None else int(owner_uid)
+    try:
+        candidates = scanner.scan(str(path), owner_uid=uid, now=now)
+        sys_tmp = scanner._canonical_sys_tmp(str(path))
+    except Exception:
+        result["scan_complete"] = False
+        return result
+
+    for candidate in candidates:
+        classified = _sys_tmp_reclaim_precandidate_family(sys_tmp, candidate, scanner)
+        if classified is None:
+            result["scan_complete"] = False
+            continue
+        family, action = classified
+        try:
+            usage = _storage_tree_usage(candidate, max_entries=max_entries)
+        except Exception:
+            result["scan_complete"] = False
+            continue
+        if not usage["present"]:
+            continue
+        if not usage["scan_complete"]:
+            result["scan_complete"] = False
+            continue
+        allocated = int(usage["allocated_bytes"])
+        result["count"] = result.get("count", 0) + 1
+        result["allocated_bytes"] = result.get("allocated_bytes", 0) + allocated
+        count_key = f"{action}_count"
+        bytes_key = f"{action}_allocated_bytes"
+        result[count_key] = result.get(count_key, 0) + 1
+        result[bytes_key] = result.get(bytes_key, 0) + allocated
+        families = result.setdefault("families", {})
+        bucket = families.setdefault(family, {"count": 0, "allocated_bytes": 0})
+        bucket["count"] += 1
+        bucket["allocated_bytes"] += allocated
+    return result
+
+
 # Case A of azumag/docich#2735: dry-run evidence only. A top-level /tmp entry is
 # counted as a reclaim candidate when every gate passes; nothing is read for
 # write, deleted or changed here. Deletion is a separate, later decision.
@@ -1644,8 +1776,10 @@ def _collect_storage_breakdown(
     )
     sys_tmp_usage, sys_tmp_top_level = _scan_sys_tmp_usage_and_top_level(
         sys_tmp, max_entries=max_entries)
+    sys_tmp_reclaim_precandidates = _scan_sys_tmp_reclaim_precandidates(
+        sys_tmp, max_entries=max_entries)
 
-    return {
+    breakdown = {
         "version": 2,
         "categories_overlap": True,
         "max_entries_per_tree": int(max_entries),
@@ -1730,6 +1864,14 @@ def _collect_storage_breakdown(
             prod_root / ".git" / "objects" / "pack", max_entries=max_entries
         ),
     }
+    # Optional sparse key: omit a complete empty scan entirely. Missing zero
+    # fields read back as zero, and keeping even the tiny skeleton in every
+    # diagnostics envelope would evict older forensic detail near the byte
+    # budget. Incomplete or nonempty scans must remain visible.
+    if (sys_tmp_reclaim_precandidates.get("scan_complete") is not True
+            or sys_tmp_reclaim_precandidates.get("count", 0)):
+        breakdown["sys_tmp_reclaim_precandidates"] = sys_tmp_reclaim_precandidates
+    return breakdown
 
 
 # Fixed host metrics ring (docich#2578). The sampler writes
@@ -19850,7 +19992,8 @@ SYS_TMP_SHAPE_KEEP = 5
 SYS_TMP_OTHER_SHAPE_BREAKDOWN_KEEP = 5
 _STORAGE_ZERO_DEFAULT_KEYS = frozenset({
     "allocated_bytes", "count", "hardlink_duplicates", "present_count",
-    "symlink_entries",
+    "symlink_entries", "delete_count", "delete_allocated_bytes",
+    "compress_count", "compress_allocated_bytes",
 })
 
 
