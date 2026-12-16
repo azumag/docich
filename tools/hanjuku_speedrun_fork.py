@@ -2161,26 +2161,26 @@ def _verify_required_source_patches(files: dict[str, bytes], *,
                 'a source patch was skipped (upstream writer shape changed?)')
 
 
-#: Chapter-6 boss-cell shapes as they stood at the pinned source. The
-#: original corner has since moved its cell one step up ((882, 184) ->
-#: (882, 176), owner 2026-12-17), so normalize that shape back to the
-#: anchored one before the exact-count patches run. The patches then apply
+#: Chapter-6 boss shapes as they stood at the pinned source. The original
+#: corner has since fixed its cell at the measured entry aim (882, 184),
+#: dropped chapter 6 from the probe and moveable lists, and reworded the
+#: surrounding comments, so normalize those shapes back to the anchored
+#: ones before the exact-count patches run. The patches then apply
 #: unchanged to both the pinned source and HEAD, and the generated copy
-#: keeps its pinned (818, 176) either way. This is anchor maintenance only:
-#: the committed copy is not regenerated and no original-corner correction
-#: is ported into it.
+#: keeps its pinned cell and lists either way. This is anchor maintenance
+#: only: the committed copy is not regenerated and no original-corner
+#: correction is ported into it.
 _CH6_BOSS_SOURCE_NORMALIZATIONS = (
-    ("# candidate, so X is 882. That is a single measurement, not yet confirmed.\n"
-     "# Y keeps the owner's one-step-up correction: the 2026-11-29 minimap showed\n"
-     "# the boss cell slightly below the march dot (the same one-step offset as\n"
-     "# chapter 5), so Y moved 184 -> 176 (8 chart units, 1/8 tile). The (882, 184)\n"
-     "# re-basing dropped that step, and the owner re-reported the cell slightly\n"
-     "# down (2026-12-17), so Y=176 is restored on the measured-entry X. A full\n"
-     "# tile up (818, 120, v556) overshot before, so only this step is taken.\n",
-     "# candidate, so the cell is (882, 184). That is a single measurement, not yet\n"
-     "# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.\n"),
-    ("SECRET_BASE_CELLS = {6: {'ボス': (882, 176)}}",
-     "SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}"),
+    ("# candidate, so the cell is (882, 184). That is a single measurement, not yet\n# confirmed. Y stays 184, the measured-entry Y and the Y-view forest centre:\n# the one-step-up corrections to 176 (2026-11-29, restored 2026-12-17 in\n# #7205) came from minimap eyeballing, and the owner then watched live\n# アルマムーン sorties pass north of the base at Y=176 (2026-12-17:\n# 「アルマムーンからの出撃の座標は上すぎる」), so the step is reverted. The\n# flag-derived anchor 8 * (flag + (1, 3)) = (824, 176) (flag (102, 19); the\n# same conversion reproduces chapter 5's and 12's WRAM tiles) is not adopted:\n# no chapter-6 WRAM record has been read, aims at the forest centre it sits\n# beside camped without entering, and the only measured entry aimed at this\n# east-apron cell. A chapter-6 WRAM read or offline entry sweep remains the\n# way to replace this single measured entry.\n# The cell therefore takes neither probes nor a skull override (below).\n",
+     '# candidate, so the cell is (882, 184). That is a single measurement, not yet\n# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.\n# This is an approximate position: the roof checks and the inland search guard\n# the entry, and a live measurement replaces it.\n'),
+    ("# Chapters 7, 8 and 11 use the source map's boss flag (the same\n# approximation class as their ordinary castles), so a miss there would\n# otherwise re-send the same cell until the chapter can never end. Chapter\n# 10's cell is a Y-map measurement that keeps its probes. Chapters 5 and 12\n# have WRAM-measured cells and chapter 6's cell is the v449 measured entry\n# aim (chapter 12's entry also measured offline, see CH12_TEMPLE_CELLS);\n# chapter 9's boss moves,\n",
+     "# Chapter 6's cell is a Y-view estimate; chapters 7, 8 and 11 use the\n# source map's boss flag (the same approximation class as their ordinary\n# castles), so a miss there would otherwise re-send the same cell until the\n# chapter can never end. Chapter 10's cell is a Y-map measurement that keeps\n# its probes. Chapters 5 and 12 have WRAM-measured cells (chapter 12's entry\n# also measured offline, see CH12_TEMPLE_CELLS) and chapter 9's boss moves,\n"),
+    ('BOSS_PROBE_CHAPTERS = (7, 8, 10, 11)',
+     'BOSS_PROBE_CHAPTERS = (6, 7, 8, 10, 11)'),
+    ("# Chapter 6's secret-base cell is the v449 measured entry aim and chapter\n# 12's temple cell is WRAM- and entry-measured (CH12_TEMPLE_CELLS); their\n# skull readings sit off the entry tile.\nMOVEABLE_BOSS_CELL_CHAPTERS = frozenset({7, 8, 9, 10, 11})\n",
+     "# Chapter 12's temple cell is WRAM- and entry-measured (CH12_TEMPLE_CELLS);\n# its skull reading sits about two tiles north-west of the entry.\nMOVEABLE_BOSS_CELL_CHAPTERS = frozenset({6, 7, 8, 9, 10, 11})\n"),
+    ('    chapters (7, 8, 10, 11) and the moving boss (9). Chapters 1-6 and 12\n',
+     '    chapters (6, 7, 8, 10, 11) and the moving boss (9). Chapters 1-5 and 12\n'),
 )
 _CH6_BOSS_TEST_NORMALIZATIONS = (
     ('candidate one tile east, so X is 882. Y keeps the owner\'s one-step-up\n'
