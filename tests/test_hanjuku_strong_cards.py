@@ -68,7 +68,7 @@ def test_carry_priority_cards_are_selectable_including_the_wave_cards():
     assert tuple(reference.CARRY_PRIORITY_CARDS) == (
         'バルムンク', 'グルミー', 'エンジェリン', 'ファバード',
         'ハリケーン', 'ビッグウェイブ', 'マグネガキン', 'リューキーシ',
-        'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'フットバース',
+        'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'ミックミー', 'フットバース',
         'ノリウツール', 'クースカン', 'バグストーム')
     assert {'ファバード', 'ビッグウェイブ'} <= set(reference.CARRY_PRIORITY_CARDS)
     assert {'ファバード', 'ビッグウェイブ'} <= set(policy.SURVIVAL_CARDS)

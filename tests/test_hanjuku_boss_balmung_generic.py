@@ -132,10 +132,18 @@ def test_a_monster_boss_sortie_carries_boss_damage_cards_not_halving_cards():
 
 def test_control_cards_are_added_to_a_monster_boss_sortie_by_priority():
     order, mem = _wave_memory('ココット')
-    inv = inventory([('クースカン', 3), ('ミックミー', 2), ('ノリウツール', 2)])
+    inv = inventory([('クースカン', 3), ('ノリウツール', 2)])
     p._observe_card_stock(mem, inv)
     assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is True
     assert mem['strong_card_kit'][order['step']] == 'ノリウツール'
+
+
+def test_mickmee_precedes_control_cards_in_the_unified_boss_priority():
+    order, mem = _wave_memory('ココット')
+    inv = inventory([('クースカン', 3), ('ミックミー', 2), ('ノリウツール', 2)])
+    p._observe_card_stock(mem, inv)
+    assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is True
+    assert mem['strong_card_kit'][order['step']] == 'ミックミー'
 
 
 def test_bug_storm_is_added_only_for_an_eggless_general():

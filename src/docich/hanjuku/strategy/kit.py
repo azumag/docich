@@ -272,15 +272,16 @@ CARRY_SLOTS = 3               # card_select「あとNこ」の携行枠(実測 h
 # Owner 2026-12-14: チャート固定札のない通常出撃では、その時点での最強札
 # (ファバード/グルミー/キャトルミュー) とID調整札、判明守備将軍への卵落とし札で
 # 編成する。selector は純粋関数で、marker 付き注文にだけ使われる。
+# owner 2026-12-16: ミックミーもチャート外の空き枠へ載せてよい強い札として扱う。
 #
 # 制約: 3枠・ID合計48未満・実測在庫・ボス注文予約と同一計画内の先行注文分を控除。
-# egg_drop>0 を許すのは最強3種と、判明した卵持ち守備将軍に実際に成立する
-# 卵落とし札1枚のみ (owner 2026-11-24 の安全条件。埋め札は egg_drop==0)。
+# egg_drop>0 を許すのは最強札と、判明した卵持ち守備将軍に実際に成立する
+# 卵落とし札1枚のみ (owner 2026-11-24 の安全条件。他の埋め札は egg_drop==0)。
 # 目的関数は辞書式: 卵封じ達成 (卵落とし成立、または自軍卵なしでの致死奪取。
 # battle層 _egg_capture_conditions と同前提) → 致死札あり → 卵落とし札あり →
-# 最強3種の枚数 → CARRY_PRIORITY_CARDS の優先順 → 枚数 → ID合計小 → 名前順。
+# 最強札の枚数 → CARRY_PRIORITY_CARDS の優先順 → 枚数 → ID合計小 → 名前順。
 NORMAL_SORTIE_KIT_POLICY = 'normal_sortie'
-NORMAL_SORTIE_STRONGEST_CARDS = frozenset({'キャトルミュー', 'ファバード', 'グルミー'})
+NORMAL_SORTIE_STRONGEST_CARDS = frozenset({'キャトルミュー', 'ファバード', 'グルミー', 'ミックミー'})
 NORMAL_SORTIE_CAPTURE_CARDS = ('キャトルミュー', 'ファバード')
 _NORMAL_PRIORITY_INDEX = {card: i for i, card in enumerate(reference.CARRY_PRIORITY_CARDS)}
 _NON_PRIORITY_RANK = len(reference.CARRY_PRIORITY_CARDS)

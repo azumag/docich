@@ -2,7 +2,8 @@
 
 owner 2026-12-14: チャート固定札のない通常出撃では、その時点での最強札
 (ファバード/グルミー/キャトルミュー) とID調整札、判明守備将軍への卵落とし札で
-編成する。3枠・ID合計48未満を守り、埋め札は egg_drop==0 を維持する。
+編成する。owner 2026-12-16 によりミックミーも強い埋め札に加える。
+3枠・ID合計48未満を守り、他の埋め札は egg_drop==0 を維持する。
 """
 from collections import Counter
 
@@ -48,11 +49,14 @@ def test_favard_plus_gurumie_never_exceeds_the_budget():
     assert len(chosen) == 1
 
 
-def test_fillers_keep_the_egg_drop_zero_rule():
-    # 守備将軍未判明時は卵落とし札を入れない。イッテツーン(卵落8)/ミックミー(2)は
-    # 最強3種でも成立卵落としでもないため埋め札にならない。
+def test_mickmee_is_a_strong_filler_but_ittetsuun_is_not():
+    # 守備将軍未判明時は成立卵落とし札を入れない。owner 2026-12-16 により
+    # ミックミーは強い埋め札にできるが、弱いイッテツーン(卵落8)は入れない。
     mem = _mem({'イッテツーン': 5, 'ミックミー': 5, 'クースカン': 1})
-    assert kit.select_normal_sortie_cards(mem, _order()) == ['クースカン']
+    chosen = kit.select_normal_sortie_cards(mem, _order())
+    assert chosen == ['ミックミー', 'ミックミー', 'クースカン']
+    assert 'イッテツーン' not in chosen
+    assert sum(kit.CARD_IDS[c] for c in chosen) == 47
 
 
 def test_gurumie_copies_can_fill_by_priority():
@@ -320,6 +324,14 @@ def test_id_sum_exactly_48_is_rejected():
     mem = _mem({'グルミー': 1, 'ビッグウェイブ': 1, 'ノリウツール': 1})
     chosen = kit.select_normal_sortie_cards(mem, _order())
     assert chosen == ['グルミー', 'ノリウツール']
+    assert sum(kit.CARD_IDS[c] for c in chosen) < 48
+
+
+def test_favard_plus_mickmee_exactly_hits_the_id_budget():
+    # ファバード(31) + ミックミー(17) = 48。強い埋め札でも閾値は緩めない。
+    mem = _mem({'ファバード': 1, 'ミックミー': 1})
+    chosen = kit.select_normal_sortie_cards(mem, _order())
+    assert chosen == ['ファバード']
     assert sum(kit.CARD_IDS[c] for c in chosen) < 48
 
 

@@ -89,7 +89,7 @@ def test_normal_additional_carry_priority_excludes_balmung_and_gates_bugstorm():
     assert deploy._strong_card_names(mem, order) == (
         'グルミー', 'エンジェリン', 'ファバード', 'ハリケーン', 'ビッグウェイブ',
         'マグネガキン', 'リューキーシ', 'ドデカヘー', 'キャトルミュー', 'ゼンマイン',
-        'フットバース', 'ノリウツール', 'クースカン')
+        'ミックミー', 'フットバース', 'ノリウツール', 'クースカン')
 
     mem, eggless_order = sortie(target='キカンドン', general='キャラウェイ')
     eggless = deploy._strong_card_names(mem, eggless_order)
@@ -98,6 +98,16 @@ def test_normal_additional_carry_priority_excludes_balmung_and_gates_bugstorm():
     boss = deploy._strong_card_names(mem, boss_order)
     assert boss[:2] == ('バルムンク', 'グルミー')
     assert 'バグストーム' not in boss
+
+
+def test_mickmee_joins_additional_carry_when_a_charted_slot_is_free():
+    mem, order = sortie(target='キカンドン', cards=('グリンボー', 'グリンボー', 'ファバード'),
+                        stock={'ミックミー': 2})
+    mem['card_drop'] = {'x': ['ファバード']}
+    inv = inventory([('ミックミー', 2)])
+    assert deploy._strong_card_inventory(mem, order, inv, ['グリンボー', 'グリンボー']) is True
+    assert mem['strong_card_kit']['x'] == 'ミックミー'
+    assert deploy._deploy_cards(order, mem) == ['グリンボー', 'グリンボー', 'ミックミー']
 
 
 def test_reserved_strong_card_fallback_does_not_crash_when_boss_kit_is_none(monkeypatch):
