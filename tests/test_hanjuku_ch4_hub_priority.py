@@ -22,6 +22,7 @@ def test_hub_candidates_are_prioritized_before_other_normal_castles_and_boss():
         'ビクトリア', 'マラコビア', 'ビクトリア']
     assert rows[0]['step'] == '4-V1'
     assert rows[1]['step'] == '4-A2'
+    assert rows[1]['source'] == 'アルマムーン'
     assert rows[2]['step'] == '4-H1'
     assert index['4-V1'] < index['4-A2'] < index['4-H1'] < index['4-B1']
     for step in ('4-A1', '4-C1', '4-Z1', '4-C2'):

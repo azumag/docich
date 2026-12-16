@@ -27,6 +27,13 @@ def test_chapter_four_skips_enemy_castles_that_are_not_bridges():
     assert 'ビクトリア' in targets
     # ビクトリアを取ると第2ハブ候補のマラコビアへ進み、未確保の経由城も残す。
     mem = _mem(['アルマムーン', 'ビクトリア'])
+    # 4-A2 is now also sourced from アルマムーン. Give the hub a measured
+    # roster so both home-sourced priority targets can be planned concurrently;
+    # an unread home can only open one evidence-gathering list at a time.
+    mem['world']['garrison'] = {
+        'アルマムーン': ['どうし', 'ゼウス', 'ココット', 'アテナ'],
+        'ビクトリア': ['ヴィーナス'],
+    }
     with chart.map_context(mem):
         cands = replan.interim_candidates(mem)
     targets = {c.get('target') for c in cands.values() if c.get('purpose') == 'attack'}

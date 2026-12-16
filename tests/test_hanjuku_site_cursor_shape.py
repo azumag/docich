@@ -94,6 +94,11 @@ def test_repeated_clean_frames_close_both_north_kings_and_orders_go_south():
     mem = state['policy']
     assert base.closed_sites(mem) == {NW, NE}
     assert {site for site in SITES if base.unlocked(mem, site)} == {SW, SE}
+    garrison = dict(mem['world']['garrison'])
+    owned = set(garrison) | set(mem.get('captured') or ())
+    for site in (SW, SE):
+        order = base.boss_order(site)
+        orders._follow_general(mem, order, garrison, owned)
     assert all(orders._ready(base.boss_order(site), mem) for site in (SW, SE))
     assert not any(orders._ready(base.boss_order(site), mem) for site in (NW, NE))
     follow = orders.next_order(mem)

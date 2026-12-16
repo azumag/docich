@@ -140,11 +140,23 @@ def _reprobe_stalled_season_boss_roster(mem) -> bool:
            for order in stalled):
         return False
 
-    home = chart.home_castle(4)
-    if home not in _os_world._owned(mem):
-        return False
+    from .hanjuku.strategy import routes
+
+    owned = _os_world._owned(mem)
     garrison = _world(mem).setdefault('garrison', {})
-    if home not in garrison or garrison.get(home) is None:
+    probe = None
+    for order in stalled:
+        target = order.get('target')
+        candidates = [c for c in owned
+                      if c in chart.castles(4) and routes.allowed(mem, c, target)]
+        candidates.sort(key=lambda c: (
+            c != order.get('source'),
+            _strategy_orders._distance(4, c, target)))
+        probe = next((c for c in candidates
+                      if c in garrison and garrison.get(c) is not None), None)
+        if probe is not None:
+            break
+    if probe is None:
         return False
 
     now = int(mem.get('tick') or 0)
@@ -152,15 +164,15 @@ def _reprobe_stalled_season_boss_roster(mem) -> bool:
     if type(last) is int and now - last < BOSS_ROSTER_REPROBE_TICKS:
         return False
 
-    previous = list(garrison.get(home) or ())
-    garrison.pop(home, None)
-    (_world(mem).get('garrison_observed_at') or {}).pop(home, None)
+    previous = list(garrison.get(probe) or ())
+    garrison.pop(probe, None)
+    (_world(mem).get('garrison_observed_at') or {}).pop(probe, None)
     mem['boss_roster_reprobe_tick'] = now
     _decision_log._record(
         mem, 'boss_roster_reprobe',
-        observed_metric={'home': home, 'cached_generals': previous,
+        observed_metric={'castle': probe, 'cached_generals': previous,
                          'stalled_steps': [order['step'] for order in stalled]},
-        reason='長時間停滞した四季王の再出撃候補が見つからないため、本城の将軍一覧を再確認する',
+        reason='長時間停滞した四季王の再出撃候補が見つからないため、到達可能な出撃元候補の将軍一覧を再確認する',
     )
     return True
 

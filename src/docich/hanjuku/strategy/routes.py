@@ -217,6 +217,17 @@ def sender_roster(mem, castle, garrison=None):
 
 # ボスへ一直線に行けない城（間にジョンリギ/スペンソニアがある）。
 CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキューメラ', 'ジョンリギ'})
+# owner 2026-12-16: 第4話のマラコビア↔ビクトリアは間にアルマムーンがあるため
+# 直行できない。移動はアルマムーン経由のリレーにする。
+CHAPTER4_BLOCKED_CASTLE_LEGS = _both(('マラコビア', 'ビクトリア'))
+# owner 2026-12-16: 第4話は対角の城から反対側の四季王城へも直接行けない
+# （間にアルマムーンと他の城がある）。通常城への移動は塞がない。
+CHAPTER4_BLOCKED_BOSS_LEGS = frozenset({
+    ('アルカ', '四季王城(南東)'),
+    ('ネクスドリア', '四季王城(北西)'),
+    ('ミヒラギアン', '四季王城(北東)'),
+    ('フヌイヌム', '四季王城(南西)'),
+})
 
 # owner 2026-11-28: 第4話もアルマムーンから各ボス（四季王城 x4）へは直接つながらず、
 # 必ず他の城を経由する。
@@ -270,13 +281,20 @@ def legs(chapter):
         return ({(o['source'], o['target']) for o in chart.measured_orders(12)
                  if not chart.is_boss_castle(o['target'])}
                 | {(a, b) for a, b in CHAPTER12_INFERRED_LEGS if a in cells and b in cells})
+    if chapter == 4:
+        # owner 2026-12-16: the measured non-boss legs give the relay graph.
+        # In particular ビクトリア→マラコビア is not direct; once アルマムーン
+        # is owned, path() can ride the reverse leg into it and continue from
+        # the hub. The blocked pair itself is refused in allowed()/transfer_allowed().
+        return {(o['source'], o['target']) for o in chart.measured_orders(4)
+                if not chart.is_boss_castle(o['target'])}
     return {(o['source'], o['target']) for o in chart.measured_orders(chapter)
             if not chart.is_boss_castle(o['target'])} if chapter == 3 else set()
 
 
 def legs_constrained(chapter):
     """Whether this chapter castle-to-castle legs are constrained."""
-    return is_road(chapter) or chapter == 1 or chapter in DIRECT_BLOCKED_LEGS
+    return is_road(chapter) or chapter in (1, 4) or chapter in DIRECT_BLOCKED_LEGS
 
 
 def allowed(mem, source, target):
@@ -295,6 +313,10 @@ def allowed(mem, source, target):
         # owner 2026-12-06: ボス城への到達不可は章ごとの BOSS_BLOCKED_SOURCES で
         # 一元判定し、第2話グロン・第4話アルマムーンも同じ gate を通す。
         if chapter == 1 and (source, target) in CHAPTER1_BLOCKED_LEGS:
+            return False
+        if chapter == 4 and (source, target) in CHAPTER4_BLOCKED_CASTLE_LEGS:
+            return False
+        if chapter == 4 and (source, target) in CHAPTER4_BLOCKED_BOSS_LEGS:
             return False
         if chart.is_boss_castle(target):
             return source not in BOSS_BLOCKED_SOURCES[chapter]
@@ -315,6 +337,8 @@ def transfer_allowed(mem, source, target):
         # 経由城からのリレーはそのまま許す（各 leg は個別に判定される）。
         # 第12話（owner 2026-12-11）も同じ扱いで、塞ぐ組は攻撃と共通。
         return (source, target) not in DIRECT_BLOCKED_LEGS[mem.get('chapter')]
+    if mem.get('chapter') == 4 and (source, target) in CHAPTER4_BLOCKED_CASTLE_LEGS:
+        return False
     if mem.get('chapter') == 1:
         # owner 2026-12-06: 第1話の移動も攻撃と同じ直接 leg だけを使う。
         # アルマムーン→スペンソニア のような直行は経路があっても禁止し、
@@ -382,12 +406,8 @@ def order_allowed(mem, order, source):
         if order.get('roster_probe') is True:
             return True
         if chart.is_boss_castle(target):
-            # 第4話は従来どおり home fallback を残し、deploy gate では塞がない。
-            # 第2話（および第1話）だけ採用済み注文でも blocked source を拒否する。
-            if mem.get('chapter') == 4:
-                return True
             return allowed(mem, source, target)
-        if mem.get('chapter') == 1:
+        if mem.get('chapter') in (1, 4):
             if order.get('purpose') == 'move':
                 return transfer_allowed(mem, source, target)
             return allowed(mem, source, target)

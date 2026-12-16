@@ -976,7 +976,7 @@ CHAPTER_4_ORDERS = (
      'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
      'target': 'ビクトリア', 'after': None,
      'note': 'ビクトリア城を優先攻略（ハブ）'},
-    {'step': '4-A2', 'general': HERO, 'source': 'ビクトリア',
+    {'step': '4-A2', 'general': HERO, 'source': _H4,
      'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
      'target': 'マラコビア', 'after': ('captured', 'ビクトリア'),
      'note': 'マラコビア城を優先攻略（第2ハブ候補）'},

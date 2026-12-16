@@ -26,8 +26,8 @@ def boss_site_memory(names=HOME):
     normal = [c for c in chart.CASTLE_NAMES[4] if c not in ('アルマムーン', 'ボス')]
     mem = {'chapter': 4, 'tick': 140000, 'active': '4-B2', 'orders': {'4-B2': 'pending'},
            'captured': normal, 'lost': [], 'card_stock': {'クースカン': 3, 'グリンボー': 40},
-           'source_override': {'4-B2': 'アルマムーン'}}
-    mem['general_list_scan'] = {'step': '4-B2', 'castle': 'アルマムーン', 'anchor': names[0],
+           'source_override': {'4-B2': 'ネクスドリア'}}
+    mem['general_list_scan'] = {'step': '4-B2', 'castle': 'ネクスドリア', 'anchor': names[0],
                                 'last': names[0], 'names': list(names), 'presses': 6,
                                 'stalls': 0, 'end': 'wrapped', 'tick': mem['tick']}
     return mem
