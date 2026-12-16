@@ -107,9 +107,12 @@ def test_a_boss_entry_seed_dialogue_uses_the_paced_a():
     assert st['policy']['battle']['summon_scene'] is True
 
 
-def test_dialogue_outside_a_summon_battle_keeps_its_immediate_a():
-    _, _, buttons = run(state(), KYUU, ATTACK)
-    assert buttons == [['a'], ['a']]
+def test_dialogue_outside_a_summon_battle_uses_the_battle_a_hold():
+    st = state()
+    expected = [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+    for path in (KYUU, ATTACK):
+        actions, st = hanjuku_bot.decide(read_png(path).resized(), st)
+        assert actions == expected
 
 
 def test_the_measured_pages_before_a_box_get_no_first_look_a():
@@ -132,7 +135,7 @@ def test_an_egg_monster_entrance_starts_the_paced_scene():
     # on the page before it: no box had been seen in this battle yet.
     assert kind(ENTRANCE) == 'text' and kind(AKEMATSU) == 'monster_menu'
     st, _, buttons = run(state('リーキ', 'ヴィーナス'), ENTRANCE, KYUU, *[ENTRANCE] * 4)
-    assert buttons == [[], [], [], [], [], ['a']]
+    assert buttons == [['a'], [], ['a'], ['a'], ['a'], ['a']]
     assert st['policy']['battle']['summon_scene'] is True
 
 def test_field_phase_summon_dialogue_is_owned_and_paced():
@@ -165,7 +168,7 @@ def test_event_and_concert_phase_boss_entry_dialogue_is_owned_and_paced():
 
 
 
-def test_summon_menu_latch_paces_entrance_dialogue_before_a_battle_panel():
+def test_summon_menu_latch_keeps_empty_dark_frames_fail_closed():
     screen = Screen([], None, '', kind='unknown')
     mem = {'_records': []}
     menus._summon_scene(mem)
@@ -173,13 +176,9 @@ def test_summon_menu_latch_paces_entrance_dialogue_before_a_battle_panel():
     for index in range(8):
         assert menus.summon_dialogue_pace(
             screen, mem, 'field', 'unknown', [menus.pad('a')], f'changing-{index}') == []
-    assert not any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
-    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS + 1):
         assert menus.summon_dialogue_pace(screen, mem, 'field', 'unknown', [], 'stalled') == []
-    assert menus.summon_dialogue_pace(
-        screen, mem, 'field', 'unknown', [], 'stalled') == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
-    assert sum(r['decision'] == 'summon_dialogue_paced' for r in mem['_records']) == 1
-    assert sum(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records']) == 1
+    assert not any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
 
 
 def test_pending_summon_scene_latch_is_transferred_to_the_battle():
@@ -249,3 +248,27 @@ def test_battle_message_and_summon_battle_text_use_bounded_a_holds():
 
     text = Screen([], None, 'エッグモンスター が あらわれた!', kind='text')
     assert menus.egg_battle_step(text, {'_records': []}) == [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+
+
+def test_typewriter_extension_fast_forwards_without_waiting_for_four_identical_reads():
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    expected = [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+    first = Screen([], None, 'エッグモンスター エクスカリ', kind='text')
+    second = Screen([], None, 'エッグモンスター エクスカリバー', kind='text')
+    assert menus.summon_dialogue_pace(first, mem, 'field', 'text', [], 'type-1') == []
+    assert menus.summon_dialogue_pace(second, mem, 'field', 'text', [], 'type-2') == expected
+
+
+def test_summon_start_text_fast_forwards_immediately():
+    screen = Screen([], None, 'たまごを かえした!', kind='text')
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'summon-start') == [
+        menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+
+
+def test_a_hand_cursor_never_gets_the_summon_fast_forward_hold():
+    screen = Screen([], None, 'エッグモンスター エクスカリバー たんじょう!', kind='text')
+    screen.hand = object()
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    action = [menus.hold_a(menus.BATTLE_TEXT_HOLD_A_FRAMES)]
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', action, 'menu-cursor') == []

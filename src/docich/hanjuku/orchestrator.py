@@ -1396,6 +1396,26 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     mem['unknown_hold_watch'] = watch
     cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else None
     in_battle = bool(cur)
+    legacy_single_a = (isinstance(actions, list) and len(actions) == 1
+                       and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+                       and actions[0].get('buttons') == ['a'])
+    from .os_layer.screen import _card_picker_rows
+    battle_plain_fast = bool(
+        in_battle and plain and screen.text and not _card_picker_rows(screen)
+        and not _boss_window_blind_a_guard(mem))
+    if battle_plain_fast and (not actions or legacy_single_a):
+        presses = int(watch.get('presses') or 0)
+        if presses < UNKNOWN_HOLD_BURST_MAX:
+            watch['presses'] = presses + 1
+            watch['pressed'] = True
+            decision_log._record(mem, 'unknown_hold_advance', screen=screen.kind,
+                                 observed_metric={'digest': digest[:16],
+                                                  'held': 0,
+                                                  'battle': in_battle,
+                                                  'kind': screen.kind, 'phase': phase,
+                                                  'variant': mem.get('variant')},
+                                 reason='戦闘中の選択肢のない会話文なので、A長押しで送る')
+            return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     if (in_battle and watch['total'] >= UNKNOWN_BATTLE_POWER_ADVANCE
             and battle_judgment._unreadable_power_mash_ready(mem, cur)):
         # An unreadable frame during a live clash is still melee, not a frozen
@@ -1422,9 +1442,6 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     # waiting the full six frames again just costs frames (g1163 2026-11-12
     # 22:1x: 66 no-input `unknown` frames in ten minutes, mostly three-frame
     # episodes). The first episode is unchanged.
-    legacy_single_a = (isinstance(actions, list) and len(actions) == 1
-                       and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
-                       and actions[0].get('buttons') == ['a'])
     limit = UNKNOWN_HOLD_ADVANCE - 1 if watch.get('pressed') else UNKNOWN_HOLD_ADVANCE
     if watch['n'] < limit and not (
             (in_battle or plain) and watch['total'] >= UNKNOWN_BATTLE_ADVANCE):
@@ -1455,7 +1472,7 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
                                           'kind': screen.kind, 'phase': phase,
                                           'variant': mem.get('variant')},
                          reason='読めない画面が同じままなので、Aを1回だけ送って進める')
-    if in_battle and plain:
+    if in_battle:
         return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return [pad('a')]
 
@@ -1929,6 +1946,9 @@ def legacy_actions(frame: Frame, phase: str, state: dict, mem: dict | None = Non
         return []
     # Scripted scenes, battle prompts and dark cutscenes use confirm. No
     # reset, emulator shortcuts, arbitrary keys or LLM-produced actions.
+    if (isinstance(mem, dict) and isinstance(mem.get('battle'), dict)
+            and phase in ('dialogue', 'event')):
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return [pad('a')]
 
 

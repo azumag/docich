@@ -107,7 +107,7 @@ def test_the_hold_is_finite_and_never_becomes_a_blind_a_loop():
         seen.append(actions)
     assert seen[:3] == [[{'type': 'wait', 'ms': 50}]] * 3
     # Past the window the ordinary phase default resumes; the bot does not hang.
-    assert seen[3] == [hanjuku_bot.pad('a')]
+    assert seen[3] == [hanjuku_bot.hold_a(hanjuku_bot.BATTLE_TEXT_HOLD_A_FRAMES)]
 
 
 def test_a_phase_that_already_plans_no_input_is_left_untouched(monkeypatch):
