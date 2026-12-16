@@ -509,6 +509,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "socialMemoryFullAgents": 0,
             "observedStructures": 3,
             "buildingStructures": 0,
+            "structureStorageObservedStructures": 2,
+            "structureStorageCapacityTotal": 620,
+            "structureStorageStoredWood": 110,
+            "structureStorageStoredStone": 50,
+            "structureStorageStoredFood": 15,
+            "structureStorageFullStructures": 0,
+            "structureStorageFoodPositiveStructures": 1,
         },
         {
             "tick": 2,
@@ -544,6 +551,13 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "socialMemoryFullAgents": 1,
             "observedStructures": 4,
             "buildingStructures": 1,
+            "structureStorageObservedStructures": 3,
+            "structureStorageCapacityTotal": 740,
+            "structureStorageStoredWood": 180,
+            "structureStorageStoredStone": 80,
+            "structureStorageStoredFood": 30,
+            "structureStorageFullStructures": 1,
+            "structureStorageFoodPositiveStructures": 2,
         },
     ]
     draft = {
@@ -596,6 +610,16 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
                 "foodOnlyAgents": 6,
                 "materialOnlyAgents": 2,
                 "mixedAgents": 2,
+            },
+            "structureStorage": {
+                "structureStoragePresent": True,
+                "observedStructures": 3,
+                "capacityTotal": 740,
+                "storedWood": 180,
+                "storedStone": 80,
+                "storedFood": 30,
+                "fullStructures": 1,
+                "foodPositiveStructures": 2,
             },
             "energyVitals": {
                 "energyVitalsPresent": True,
@@ -720,6 +744,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
         "個体状態: 携帯食0が2体 / エネルギー: 平均40.0・範囲20〜80・0が1体・1〜24が2体・75以上が2体",
         "携行容量: 280/300・満載5/11体（24〜32）",
         "携行構成: 空1・食のみ6・資材のみ2・混在2",
+        "構造物保管: 食30・木180・石80 / 290/740・満杯1/3・食あり2",
+        "構造物保管推移: 利用率28%→39%・食▅█（15→30）",
         "構造物: camp稼働2・storehouse稼働1 / workshop建設中1（計4） / 推移(最大4): 計▆█ 建設▁▃",
         "食料推移(最大7): 携帯▄█ 備蓄▂▆ 地表▃▅",
         "個体状態推移(最大2): 食0▁█ エネ0▁▅ / エネ総量▁█（420→440）",
@@ -1565,6 +1591,53 @@ def test_inventory_composition_trend_renders_only_contiguous_valid_rows():
     assert _inventory_composition_trend_text(history[:1]) is None
     broken = [dict(history[0]), {"populationLiving": 3}]
     assert _inventory_composition_trend_text(broken) is None
+
+
+def test_structure_storage_line_hides_invalid_or_unobserved_census():
+    from docich.adapters.ai_civ_observer_program import _structure_storage_text
+
+    assert _structure_storage_text(None) is None
+    assert _structure_storage_text({"structureStoragePresent": False}) is None
+    invalid = {
+        "structureStoragePresent": True,
+        "observedStructures": 2,
+        "capacityTotal": 620,
+        "storedWood": 500,
+        "storedStone": 100,
+        "storedFood": 30,
+        "fullStructures": 3,
+        "foodPositiveStructures": 2,
+    }
+    assert _structure_storage_text(invalid) is None
+
+
+def test_structure_storage_trend_renders_only_contiguous_valid_rows():
+    from docich.adapters.ai_civ_observer_program import _structure_storage_trend_text
+
+    history = [
+        {
+            "structureStorageObservedStructures": 2,
+            "structureStorageCapacityTotal": 620,
+            "structureStorageStoredWood": 110,
+            "structureStorageStoredStone": 50,
+            "structureStorageStoredFood": 15,
+            "structureStorageFullStructures": 0,
+            "structureStorageFoodPositiveStructures": 1,
+        },
+        {
+            "structureStorageObservedStructures": 3,
+            "structureStorageCapacityTotal": 740,
+            "structureStorageStoredWood": 180,
+            "structureStorageStoredStone": 80,
+            "structureStorageStoredFood": 30,
+            "structureStorageFullStructures": 1,
+            "structureStorageFoodPositiveStructures": 2,
+        },
+    ]
+    assert _structure_storage_trend_text(history) == "構造物保管推移: 利用率28%→39%・食▅█（15→30）"
+    assert _structure_storage_trend_text(history[:1]) is None
+    broken = [dict(history[0]), {"populationLiving": 3}]
+    assert _structure_storage_trend_text(broken) is None
 
 
 def test_inventory_capacity_trend_renders_only_contiguous_valid_rows():

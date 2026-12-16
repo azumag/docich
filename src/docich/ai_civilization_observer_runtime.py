@@ -178,6 +178,22 @@ OBSERVER_STRUCTURE_HISTORY_TYPE_KEYS = tuple(
     for status in OBSERVER_STRUCTURE_STATUSES
 )
 OBSERVER_STRUCTURE_HISTORY_KEYS = OBSERVER_STRUCTURE_HISTORY_TOTAL_KEYS + OBSERVER_STRUCTURE_HISTORY_TYPE_KEYS
+OBSERVER_STRUCTURE_STORAGE_CAPACITY = {
+    "camp": 120,
+    "storehouse": 500,
+    "market": 250,
+    "workshop": 200,
+}
+OBSERVER_STRUCTURE_STORAGE_CAPACITY_TOTAL_MAX = OBSERVER_MAX_STRUCTURES * max(OBSERVER_STRUCTURE_STORAGE_CAPACITY.values())
+OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS = (
+    "structureStorageObservedStructures",
+    "structureStorageCapacityTotal",
+    "structureStorageStoredWood",
+    "structureStorageStoredStone",
+    "structureStorageStoredFood",
+    "structureStorageFullStructures",
+    "structureStorageFoodPositiveStructures",
+)
 OBSERVER_ROLE_CAP = len(OBSERVER_AGENT_ROLES)
 OBSERVER_ROLE_NAME_MAX_CHARS = 32
 OBSERVER_ROLE_SHIFT_MIN_SHARE_PERMILLE = 30
@@ -353,6 +369,7 @@ def _metrics_history_entry(value) -> dict:
         | set(OBSERVER_INVENTORY_COMPOSITION_HISTORY_KEYS)
         | set(OBSERVER_ENERGY_HISTORY_KEYS)
         | set(OBSERVER_STRUCTURE_HISTORY_KEYS)
+        | set(OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS)
     )
     if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
@@ -464,6 +481,23 @@ def _metrics_history_entry(value) -> dict:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVER_MAX_STRUCTURES:
                 raise ObserverRuntimeError("metrics history structure count is invalid")
+            entry[key] = count
+    for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS:
+        if key in value:
+            maximum = (
+                OBSERVER_MAX_STRUCTURES
+                if key in (
+                    "structureStorageObservedStructures",
+                    "structureStorageFullStructures",
+                    "structureStorageFoodPositiveStructures",
+                )
+                else OBSERVER_STRUCTURE_STORAGE_CAPACITY_TOTAL_MAX
+                if key == "structureStorageCapacityTotal"
+                else OBSERVER_RESOURCE_TOTAL_MAX
+            )
+            count = _as_int(value.get(key))
+            if count is None or not 0 <= count <= maximum:
+                raise ObserverRuntimeError("metrics history structure storage census is invalid")
             entry[key] = count
     flow_present = [key in value for key in OBSERVER_FLOW_HISTORY_KEYS]
     if any(flow_present):
@@ -618,6 +652,34 @@ def _metrics_history_entry(value) -> dict:
         )
         if observed != active + building or active_by_type != active or building_by_type != building:
             raise ObserverRuntimeError("metrics history structure census is inconsistent")
+    storage_present = [key in value for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS]
+    if any(storage_present):
+        if not all(storage_present) or not all(structure_present):
+            raise ObserverRuntimeError("metrics history structure storage census is incomplete")
+        observed_storage = entry["structureStorageObservedStructures"]
+        capacity_total = entry["structureStorageCapacityTotal"]
+        stored_sum = sum(entry[key] for key in (
+            "structureStorageStoredWood",
+            "structureStorageStoredStone",
+            "structureStorageStoredFood",
+        ))
+        if observed_storage > OBSERVER_MAX_STRUCTURES or observed_storage > active or observed_storage * 120 > capacity_total:
+            raise ObserverRuntimeError("metrics history structure storage census exceeds its structure census")
+        if observed_storage == active:
+            expected_capacity = sum(
+                entry[f"{structure_type}ActiveStructures"] * OBSERVER_STRUCTURE_STORAGE_CAPACITY[structure_type]
+                for structure_type in OBSERVER_STRUCTURE_TYPES
+            )
+            if capacity_total != expected_capacity:
+                raise ObserverRuntimeError("metrics history structure storage capacity is inconsistent")
+        if (capacity_total > observed_storage * 500
+                or entry["structureStorageFullStructures"] > observed_storage):
+            raise ObserverRuntimeError("metrics history structure storage totals are inconsistent")
+        if entry["structureStorageFoodPositiveStructures"] > observed_storage:
+            raise ObserverRuntimeError("metrics history structure storage food census is inconsistent")
+        if observed_storage == 0 and (capacity_total or stored_sum or entry["structureStorageFullStructures"]
+                                      or entry["structureStorageFoodPositiveStructures"]):
+            raise ObserverRuntimeError("metrics history empty structure storage census is inconsistent")
     return entry
 
 
@@ -1168,6 +1230,23 @@ def validate_previous(previous: dict, region_id: str) -> None:
         if metrics["structures"] is None:
             raise ObserverRuntimeError("previous structure metrics must be a bounded object")
         structures = validate_structure_metrics(metrics["structures"])
+    structure_storage = None
+    if "structureStorage" in metrics:
+        if metrics["structureStorage"] is None:
+            raise ObserverRuntimeError("previous structure storage metrics must be a bounded object")
+        structure_storage = validate_structure_storage_metrics(metrics["structureStorage"])
+        if (structures is not None and structure_storage["structureStoragePresent"]
+                and structure_storage["observedStructures"] != structures["active"]):
+            raise ObserverRuntimeError("previous structure storage census must match its active structure census")
+        if (structures is not None and structure_storage["structureStoragePresent"]
+                and structure_storage["observedStructures"] == structures["active"]):
+            expected_capacity = sum(
+                structures["counts"].get(structure_type, {"active": 0, "building": 0})["active"]
+                * OBSERVER_STRUCTURE_STORAGE_CAPACITY[structure_type]
+                for structure_type in OBSERVER_STRUCTURE_TYPES
+            )
+            if structure_storage["capacityTotal"] != expected_capacity:
+                raise ObserverRuntimeError("previous structure storage capacity must match its active structure census")
     resources = None
     if "resources" in metrics:
         if metrics["resources"] is None:
@@ -1354,6 +1433,27 @@ def validate_previous(previous: dict, region_id: str) -> None:
             for key, expected in comparisons.items():
                 if key in latest and latest[key] != expected:
                     raise ObserverRuntimeError("previous structure history must end at its census")
+        if metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            if structure_storage is None and any(key in latest for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS):
+                raise ObserverRuntimeError("previous structure storage history requires census metrics")
+        if structure_storage is not None and metrics_history and metrics_history[-1]["tick"] == previous_tick:
+            latest = metrics_history[-1]
+            storage_comparisons = {
+                "structureStorageObservedStructures": structure_storage["observedStructures"],
+                "structureStorageCapacityTotal": structure_storage["capacityTotal"],
+                "structureStorageStoredWood": structure_storage["storedWood"],
+                "structureStorageStoredStone": structure_storage["storedStone"],
+                "structureStorageStoredFood": structure_storage["storedFood"],
+                "structureStorageFullStructures": structure_storage["fullStructures"],
+                "structureStorageFoodPositiveStructures": structure_storage["foodPositiveStructures"],
+            }
+            if any(key in latest for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS):
+                if not all(key in latest for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS):
+                    raise ObserverRuntimeError("previous structure storage history must end at its census")
+                for key, expected in storage_comparisons.items():
+                    if latest[key] != expected:
+                        raise ObserverRuntimeError("previous structure storage history must end at its census")
         if metrics_history and metrics_history[-1]["tick"] == previous_tick:
             latest = metrics_history[-1]
             if vitals is None and any(key in latest for key in OBSERVER_VITALS_HISTORY_KEYS):
@@ -2359,6 +2459,100 @@ def structure_metrics(snapshot: dict) -> dict:
         "active": active,
         "building": building,
         "counts": counts,
+    })
+
+
+def validate_structure_storage_metrics(value) -> dict:
+    """Bounded aggregate active-structure storage census; no positions or owners."""
+
+    required = {
+        "structureStoragePresent", "observedStructures", "capacityTotal",
+        "storedWood", "storedStone", "storedFood", "fullStructures", "foodPositiveStructures",
+    }
+    if not isinstance(value, dict) or set(value) != required:
+        raise ObserverRuntimeError("structure storage metrics fields are invalid")
+    present = value.get("structureStoragePresent")
+    if type(present) is not bool:
+        raise ObserverRuntimeError("structure storage census presence is invalid")
+    result = {"structureStoragePresent": present}
+    for key in required - {"structureStoragePresent"}:
+        count = _as_int(value.get(key))
+        maximum = (
+            OBSERVER_MAX_STRUCTURES
+            if key in ("observedStructures", "fullStructures", "foodPositiveStructures")
+            else OBSERVER_STRUCTURE_STORAGE_CAPACITY_TOTAL_MAX
+            if key == "capacityTotal"
+            else OBSERVER_RESOURCE_TOTAL_MAX
+        )
+        if count is None or not 0 <= count <= maximum:
+            raise ObserverRuntimeError("structure storage census count is invalid")
+        result[key] = count
+    observed = result["observedStructures"]
+    capacity = result["capacityTotal"]
+    stored_total = sum(result[key] for key in ("storedWood", "storedStone", "storedFood"))
+    if observed == 0:
+        if present or capacity or stored_total or result["fullStructures"] or result["foodPositiveStructures"]:
+            raise ObserverRuntimeError("empty structure storage census is inconsistent")
+        return result
+    if not present or not observed * 120 <= capacity <= observed * 500:
+        raise ObserverRuntimeError("structure storage census capacity is inconsistent")
+    if result["fullStructures"] > observed:
+        raise ObserverRuntimeError("structure storage census totals are inconsistent")
+    if result["foodPositiveStructures"] > observed:
+        raise ObserverRuntimeError("structure storage census food count is inconsistent")
+    return result
+
+
+def structure_storage_metrics(snapshot: dict) -> dict:
+    """Aggregate active-structure storage without retaining locations or factions."""
+
+    structures = snapshot.get("structures", [])
+    if not isinstance(structures, list):
+        raise ObserverRuntimeError("snapshot structures must be a list")
+    if len(structures) > OBSERVER_MAX_STRUCTURES:
+        raise ObserverRuntimeError("snapshot structures exceed the bounded census")
+    complete = 0
+    missing = 0
+    capacity_total = 0
+    stored = {kind: 0 for kind in OBSERVER_RESOURCE_KINDS}
+    full = 0
+    food_positive = 0
+    for structure in structures:
+        if not isinstance(structure, dict):
+            raise ObserverRuntimeError("snapshot structure must be an object")
+        structure_type = structure.get("type")
+        status = structure.get("status")
+        if structure_type not in OBSERVER_STRUCTURE_TYPES or status not in OBSERVER_STRUCTURE_STATUSES:
+            raise ObserverRuntimeError("snapshot structure type or status is invalid")
+        if status != "active":
+            continue
+        if "storage" not in structure:
+            missing += 1
+            continue
+        inventory = _resource_triple(structure.get("storage"), "snapshot structure storage")
+        capacity = OBSERVER_STRUCTURE_STORAGE_CAPACITY[structure_type]
+        inventory_total = sum(inventory.values())
+        complete += 1
+        capacity_total += capacity
+        for kind in OBSERVER_RESOURCE_KINDS:
+            stored[kind] += inventory[kind]
+        if inventory_total >= capacity:
+            full += 1
+        if inventory["food"] > 0:
+            food_positive += 1
+    if missing and complete:
+        raise ObserverRuntimeError("snapshot structure storage fields are incomplete")
+    if missing:
+        complete = 0
+    return validate_structure_storage_metrics({
+        "structureStoragePresent": complete > 0,
+        "observedStructures": complete,
+        "capacityTotal": capacity_total,
+        "storedWood": stored["wood"],
+        "storedStone": stored["stone"],
+        "storedFood": stored["food"],
+        "fullStructures": full,
+        "foodPositiveStructures": food_positive,
     })
 
 
@@ -4108,6 +4302,7 @@ def normalize_observation(observation: dict) -> dict:
             "roles": role_metrics(snapshot),
             "agentActivity": agent_activity_metrics(snapshot),
             "structures": structure_metrics(snapshot),
+            "structureStorage": structure_storage_metrics(snapshot),
             "resources": resource_metrics(snapshot),
             "inventoryCapacity": inventory_capacity_metrics(snapshot),
             "inventoryComposition": inventory_composition_metrics(snapshot),
@@ -5388,6 +5583,16 @@ def build_record(
             row = structures["counts"].get(structure_type, {"active": 0, "building": 0})
             current_point[f"{structure_type}ActiveStructures"] = row["active"]
             current_point[f"{structure_type}BuildingStructures"] = row["building"]
+    structure_storage = metrics.get("structureStorage")
+    if isinstance(structure_storage, dict):
+        structure_storage = validate_structure_storage_metrics(structure_storage)
+        current_point["structureStorageObservedStructures"] = structure_storage["observedStructures"]
+        current_point["structureStorageCapacityTotal"] = structure_storage["capacityTotal"]
+        current_point["structureStorageStoredWood"] = structure_storage["storedWood"]
+        current_point["structureStorageStoredStone"] = structure_storage["storedStone"]
+        current_point["structureStorageStoredFood"] = structure_storage["storedFood"]
+        current_point["structureStorageFullStructures"] = structure_storage["fullStructures"]
+        current_point["structureStorageFoodPositiveStructures"] = structure_storage["foodPositiveStructures"]
     current_point = _metrics_history_entry(current_point)
     if not history or current["tick"] > history[-1]["tick"]:
         history.append(current_point)
@@ -5506,6 +5711,21 @@ def build_record(
         for key in OBSERVER_STRUCTURE_HISTORY_KEYS:
             if key in latest and key in current_point and latest[key] != current_point[key]:
                 raise ObserverRuntimeError("same-tick structure history changed inconsistently")
+        latest_storage_present = any(key in latest for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS)
+        current_storage_present = any(key in current_point for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS)
+        if not latest_storage_present and current_storage_present:
+            # Structure storage is required by the current protocol but absent
+            # from legacy/minimal observations.  Backfill this exact same-tick
+            # census once rather than inventing older points.
+            for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS:
+                latest[key] = current_point[key]
+            history[-1] = _metrics_history_entry(latest)
+            latest_storage_present = True
+        if latest_storage_present != current_storage_present:
+            raise ObserverRuntimeError("same-tick structure storage history presence changed inconsistently")
+        for key in OBSERVER_STRUCTURE_STORAGE_HISTORY_KEYS:
+            if key in latest and key in current_point and latest[key] != current_point[key]:
+                raise ObserverRuntimeError("same-tick structure storage history changed inconsistently")
         latest_social_present = any(key in latest for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         current_social_present = any(key in current_point for key in OBSERVER_SOCIAL_HISTORY_KEYS)
         if latest_social_present != current_social_present:

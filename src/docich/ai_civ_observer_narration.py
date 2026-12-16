@@ -26,7 +26,9 @@ from .ai_civilization_observer_runtime import (
     OBSERVER_AGENT_ROLES,
     OBSERVER_ENERGY_BUCKET_KEYS,
     OBSERVER_ENERGY_TOTAL_MAX,
+    OBSERVER_MAX_STRUCTURES,
     OBSERVER_MAX_TRACKED_AGENT_IDS,
+    OBSERVER_STRUCTURE_STORAGE_CAPACITY_TOTAL_MAX,
     OBSERVER_STRUCTURE_TYPES,
     OBSERVER_TRAIT_KEYS,
     OBSERVER_TRAIT_MAX_MILLI,
@@ -396,6 +398,46 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
         elif not inventory_composition_input["inventoryCompositionPresent"]:
             raise ValueError("invalid_input")
 
+    structure_storage_input = None
+    structure_storage = metrics.get("structureStorage")
+    if structure_storage is not None:
+        required = {
+            "structureStoragePresent", "observedStructures", "capacityTotal",
+            "storedWood", "storedStone", "storedFood", "fullStructures", "foodPositiveStructures",
+        }
+        if (not isinstance(structure_storage, Mapping) or set(structure_storage) != required
+                or type(structure_storage.get("structureStoragePresent")) is not bool):
+            raise ValueError("invalid_input")
+        structure_storage_input = {
+            "structureStoragePresent": structure_storage["structureStoragePresent"],
+        }
+        for key in required - {"structureStoragePresent"}:
+            value = structure_storage.get(key)
+            maximum = (
+                OBSERVER_MAX_STRUCTURES
+                if key in ("observedStructures", "fullStructures", "foodPositiveStructures")
+                else OBSERVER_STRUCTURE_STORAGE_CAPACITY_TOTAL_MAX
+            )
+            if (type(value) is not int or isinstance(value, bool)
+                    or not 0 <= value <= maximum):
+                raise ValueError("invalid_input")
+            structure_storage_input[key] = value
+        observed_storage = structure_storage_input["observedStructures"]
+        capacity_storage = structure_storage_input["capacityTotal"]
+        stored_total = sum(
+            structure_storage_input[key] for key in ("storedWood", "storedStone", "storedFood")
+        )
+        if observed_storage == 0:
+            if (structure_storage_input["structureStoragePresent"] or capacity_storage or stored_total
+                    or structure_storage_input["fullStructures"]
+                    or structure_storage_input["foodPositiveStructures"]):
+                raise ValueError("invalid_input")
+        elif (not structure_storage_input["structureStoragePresent"]
+                or not observed_storage * 120 <= capacity_storage <= observed_storage * 500
+                or structure_storage_input["fullStructures"] > observed_storage
+                or structure_storage_input["foodPositiveStructures"] > observed_storage):
+            raise ValueError("invalid_input")
+
     energy_vitals_input = None
     energy_vitals = metrics.get("energyVitals")
     if energy_vitals is not None:
@@ -609,6 +651,8 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
         result["inventoryCapacity"] = inventory_capacity_input
     if inventory_composition_input is not None:
         result["inventoryComposition"] = inventory_composition_input
+    if structure_storage_input is not None:
+        result["structureStorage"] = structure_storage_input
     if energy_vitals_input is not None:
         result["energyVitals"] = energy_vitals_input
     if migration_input is not None:
@@ -639,6 +683,8 @@ def _prompt(facts: Mapping[str, object]) -> str:
         "capacity/load/full-inventory counts; a full inventory is an exact current state, not proof of its cause. "
         "inventoryComposition contains only aggregate fixed-category counts; empty, food-only, material-only, "
         "and mixed describe the current inventory shape, not intent, role, or what any individual carries. "
+        "structureStorage contains only aggregate active-structure totals; full means at or above nominal capacity, "
+        "and full or food-positive structures are current counts, not locations, owners, causes, or proof that resources are reachable forever. "
         "energyVitals contains only aggregate energy totals and fixed numeric bands; low or zero energy is "
         "an exact state, not a diagnosis of starvation, fatigue, inability to act, or its cause. "
         "migration is only the current count of agents "

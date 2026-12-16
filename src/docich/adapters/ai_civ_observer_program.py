@@ -88,13 +88,13 @@ def _clip(value, limit=MAX_TEXT_CHARS) -> str:
     return text or "不明"
 
 
-def _list(values, *, fallback: str) -> list[str]:
+def _list(values, *, fallback: str, limit: int = MAX_LIST_ITEMS) -> list[str]:
     result = []
     for value in values:
         text = _clip(value, 180)
         if text not in result:
             result.append(text)
-        if len(result) >= MAX_LIST_ITEMS:
+        if len(result) >= limit:
             break
     return result or [fallback]
 
@@ -561,6 +561,66 @@ def _inventory_capacity_text(metrics) -> str | None:
     )
 
 
+def _structure_storage_text(metrics) -> str | None:
+    """Compact aggregate active-structure storage; no positions or owners."""
+
+    if not isinstance(metrics, dict) or metrics.get("structureStoragePresent") is not True:
+        return None
+    keys = (
+        "observedStructures", "capacityTotal", "storedWood", "storedStone", "storedFood",
+        "fullStructures", "foodPositiveStructures",
+    )
+    values = []
+    for key in keys:
+        value = _resource_amount(metrics.get(key))
+        if value is None:
+            return None
+        values.append(value)
+    observed, capacity, wood, stone, food, full, food_positive = values
+    stored_total = wood + stone + food
+    if (observed == 0 or not observed * 120 <= capacity <= observed * 500
+            or full > observed or food_positive > observed):
+        return None
+    return (
+        f"構造物保管: 食{food}・木{wood}・石{stone} / "
+        f"{stored_total}/{capacity}・満杯{full}/{observed}・食あり{food_positive}"
+    )
+
+
+def _structure_storage_trend_text(history) -> str | None:
+    """Compact trailing active-structure storage utilization/food trend."""
+
+    rows = []
+    for entry in reversed(history if isinstance(history, (list, tuple)) else ()):
+        if not isinstance(entry, dict):
+            break
+        observed = _resource_amount(entry.get("structureStorageObservedStructures"))
+        capacity = _resource_amount(entry.get("structureStorageCapacityTotal"))
+        wood = _resource_amount(entry.get("structureStorageStoredWood"))
+        stone = _resource_amount(entry.get("structureStorageStoredStone"))
+        food = _resource_amount(entry.get("structureStorageStoredFood"))
+        full = _resource_amount(entry.get("structureStorageFullStructures"))
+        food_positive = _resource_amount(entry.get("structureStorageFoodPositiveStructures"))
+        if any(value is None for value in (observed, capacity, wood, stone, food, full, food_positive)):
+            break
+        stored_total = wood + stone + food
+        if (observed == 0 or not observed * 120 <= capacity <= observed * 500
+                or full > observed or food_positive > observed):
+            break
+        rows.append((capacity, stored_total, food))
+        if len(rows) == 8:
+            break
+    if len(rows) < 2:
+        return None
+    rows.reverse()
+    food_values = [row[2] for row in rows]
+    utilization = [round(row[1] * 100 / row[0]) for row in rows]
+    return (
+        f"構造物保管推移: 利用率{utilization[0]}%→{utilization[-1]}%・"
+        f"食{_count_sparkline(food_values, max(food_values))}（{food_values[0]}→{food_values[-1]}）"
+    )
+
+
 def _inventory_composition_text(metrics) -> str | None:
     """Compact aggregate inventory-shape census; no per-agent inventory."""
 
@@ -640,7 +700,7 @@ def _inventory_capacity_trend_text(history) -> str | None:
     )
 
 
-def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None, energy_vitals=None, inventory_composition=None) -> list[str]:
+def _resource_census_lines(resources, history=(), vitals=None, structures=None, inventory_capacity=None, energy_vitals=None, inventory_composition=None, structure_storage=None) -> list[str]:
     """Compact aggregate resource facts; unknown data is never rendered as zero."""
 
     if not isinstance(resources, dict):
@@ -701,6 +761,12 @@ def _resource_census_lines(resources, history=(), vitals=None, structures=None, 
     inventory_composition_trend = _inventory_composition_trend_text(history)
     if inventory_composition_trend is not None:
         lines.append(inventory_composition_trend)
+    structure_storage_text = _structure_storage_text(structure_storage)
+    if structure_storage_text is not None:
+        lines.append(structure_storage_text)
+    structure_storage_trend = _structure_storage_trend_text(history)
+    if structure_storage_trend is not None:
+        lines.append(structure_storage_trend)
     vitals_current = _vitals_current_text(vitals)
     if vitals_current is not None:
         lines.append(vitals_current)
@@ -1246,8 +1312,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
             (draft.get("metrics") or {}).get("inventoryCapacity"),
             (draft.get("metrics") or {}).get("energyVitals"),
             (draft.get("metrics") or {}).get("inventoryComposition"),
+            (draft.get("metrics") or {}).get("structureStorage"),
         ),
         fallback="資源・食料 census はまだ観測できない。",
+        limit=10,
     )
 
     urls = []
