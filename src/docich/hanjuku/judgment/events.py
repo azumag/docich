@@ -424,10 +424,14 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
 
     opponent_kind = 'monster' if _is_monster_opponent(enemy) else 'general'
     soldiers = enemy_soldiers if type(enemy_soldiers) is int else None
-    if soldiers is None:
-        battle = mem.get('battle') if isinstance(mem, dict) else None
-        if isinstance(battle, dict) and type(battle.get('enemy_soldiers')) is int:
-            soldiers = battle['enemy_soldiers']
+    battle_for_source = mem.get('battle') if isinstance(mem, dict) else None
+    soldiers_stored = None
+    soldiers_expired = bool(isinstance(battle_for_source, dict)
+                            and battle_for_source.get('enemy_soldiers_expired') is True)
+    if isinstance(battle_for_source, dict) and type(battle_for_source.get('enemy_soldiers')) is int:
+        soldiers_stored = battle_for_source['enemy_soldiers']
+    if soldiers is None and type(soldiers_stored) is int and not soldiers_expired:
+        soldiers = soldiers_stored
     # ``multiple`` is tri-state: True/False only when the soldier line was
     # measured, None while unread. Instant death is guaranteed only for a
     # measured lone general; an unread line must not be treated as zero.
@@ -449,12 +453,11 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
     # 逆戻りする（v1966、Neonレビュー必須指摘1）。
     # 兵士数が未読 (None) のときは従来どおりで、推測で全体技を促さない。
     # 兵士数が「今フレーム実測」か「直近実測の保持」かは証拠に残す。
-    # 保持値が stale で固定される可能性は未検証のため、鮮度による失効は
-    # 本番ログで切り分けてから別途判断する（両レビューの推奨）。
+    # 保持値の鮮度判定は手順層が済ませ、失効時は正の人数を実測し続けて
+    # いるかのように扱わない。
     soldiers_source = None
     soldiers_field = None
-    if type(soldiers) is int:
-        battle_for_source = mem.get('battle') if isinstance(mem, dict) else None
+    if type(soldiers) is int or type(soldiers_stored) is int:
         stamped = (battle_for_source.get('enemy_soldiers_source')
                    if isinstance(battle_for_source, dict) else None)
         if stamped in ('frame', 'cached'):
@@ -531,6 +534,8 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'opponent': enemy.name,
                 'opponent_kind': opponent_kind,
                 'enemy_soldiers': soldiers,
+                'enemy_soldiers_cached': soldiers_stored,
+                'enemy_soldiers_expired': soldiers_expired,
                 'multiple': multiple,
                 'has_all_attack': has_all_attack,
                 'has_multi_hit_attack': has_multi_hit_attack,

@@ -50,7 +50,8 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
                                _wounded_summoner, _summoner_return_risk, _rescue_rearm)
 from ..judgment.retreat import retreat_allowed_general
-from ..judgment.events import (BALLOON_FINCH_MAX_HP, _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal,
+from ..judgment.events import (BALLOON_FINCH_MAX_HP,
+                               _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal,
                                _monster_owner, _monster_damage_second, _monster_damage_first,
                                _monster_chikyu_choice, _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind,
                                _monster_attack_policy_default, _monster_menu_attackless,
@@ -68,6 +69,10 @@ from ..strategy.economy import _egg_recheck
 # 停滞帰還のあと同じ戦闘で許す再召喚回数。卵が割れるまで召喚→帰還を
 # 繰り返さないための有界化（1回目の再召喚だけは新規停滞状態で戦わせる）。
 MONSTER_STALL_RESUMMON_LIMIT = 1
+# A cached soldier count is a per-turn measurement, not permanent battle state.
+# If the field scan cannot certify zero (castle decoration can keep the empty
+# field fail-closed), do not let a positive count pin ALL attacks forever.
+MONSTER_SOLDIER_COUNT_STALE_SECONDS = 30.0
 
 
 _SUMMON_STATE_KEYS = {
@@ -1730,6 +1735,8 @@ def _monster_enemy_soldiers(screen, mem, enemy):
         if isinstance(battle, dict):
             battle.pop('enemy_soldiers_source', None)
             battle.pop('enemy_soldiers_field', None)
+            battle.pop('enemy_soldiers_measured_at', None)
+            battle.pop('enemy_soldiers_expired', None)
         return None
     measured = None
     field = getattr(screen, 'field_soldiers', None)
@@ -1745,11 +1752,27 @@ def _monster_enemy_soldiers(screen, mem, enemy):
         if isinstance(cur, dict):
             cur['enemy_soldiers'] = measured
             cur['enemy_soldiers_source'] = 'frame'
+            cur['enemy_soldiers_measured_at'] = time.time()
+            cur.pop('enemy_soldiers_expired', None)
         return measured
     if isinstance(cur, dict) and type(cur.get('enemy_soldiers')) is int:
         # 保持値であることを証拠で区別できるよう印を付ける（v1966）。
-        # 保持値の鮮度判定はしない（本番ログで stale を切り分けてから判断）。
+        # 旧実行時stateや戦闘開始前の単体テストには測定時刻が無いので、
+        # 初めて保持値へ落ちた時刻を失効計時の下限として埋める。
         cur['enemy_soldiers_source'] = 'cached'
+        if type(cur.get('enemy_soldiers_measured_at')) not in (int, float):
+            cur['enemy_soldiers_measured_at'] = time.time()
+        measured_at = cur.get('enemy_soldiers_measured_at')
+        if (type(measured_at) in (int, float)
+                and cur['enemy_soldiers'] > 0
+                and time.time() - float(measured_at) >= MONSTER_SOLDIER_COUNT_STALE_SECONDS):
+            # Owner 2026-12-17: フロストベビーが敵将軍だけになっても
+            # オギャーを繰り返していた。古い正の兵士数を返し続けると、
+            # 選択cacheも同じ int のまま再計算されない。攻撃判断だけは
+            # 失効した未読値として返し、次に兵士数を実測したとき復帰する。
+            cur['enemy_soldiers_expired'] = True
+            return None
+        cur.pop('enemy_soldiers_expired', None)
         return cur['enemy_soldiers']
     return None
 
@@ -6329,7 +6352,6 @@ def monster_menu_step(screen: Screen, mem):
     prev_enemy_soldiers = mem.get('monster_menu_choice_enemy_soldiers')
     soldier_pair = (type(prev_enemy_soldiers) is int, type(enemy_soldiers) is int)
     soldiers_changed = all(soldier_pair) and enemy_soldiers != prev_enemy_soldiers
-    soldiers_newly_read = (not soldier_pair[0]) and soldier_pair[1]
     soldiers_decreased = all(soldier_pair) and enemy_soldiers < prev_enemy_soldiers
     soldiers_unread_transition = soldier_pair[0] != soldier_pair[1]
     if (owner == 'ally' and prev_choice in ('skill1', 'skill2')
@@ -6407,7 +6429,11 @@ def monster_menu_step(screen: Screen, mem):
                      else '20261208-balloon-inflate-cap-v1' if balloon_cycle
                      else '20261016-balloon-akematsu-v2')
     if (not mem.get('monster_menu_choice') or mem.get('monster_menu_choice_hp') != hp_state
-            or soldiers_changed or soldiers_newly_read
+            # ``enemy_soldiers`` returned here is already smoothed across
+            # transient unreadable frames.  An int/None transition therefore
+            # means the usable measurement itself appeared or expired, and the
+            # attack choice must be re-evaluated instead of keeping its cache.
+            or soldiers_changed or soldiers_unread_transition
             or (special_cycle and mem.get('monster_menu_choice_policy_epoch') != special_epoch)
             or (balloon_cycle and mem.get('monster_menu_choice') != balloon['action'])
             or (akematsu_cycle and mem.get('monster_menu_choice') != akematsu['action'])
