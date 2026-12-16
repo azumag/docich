@@ -4032,10 +4032,37 @@ def _sortie_plan_order(mem, step):
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
     chart = plan.get('chart_plan') if isinstance(plan.get('chart_plan'), dict) else {}
     orders = chart.get('orders') if isinstance(chart.get('orders'), list) else []
+    planned = {}
     for order in orders:
         if isinstance(order, dict) and order.get('step') == step:
-            return order
-    return {}
+            planned = order
+            break
+    world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
+    launched = world.get('launched_orders')
+    snapshot = launched.get(step) if isinstance(launched, dict) else None
+    if isinstance(snapshot, dict):
+        # A confirmed departure snapshot copied the whole order before it left.
+        # Do not let a later same-step rebuild add keys the original did not have.
+        if isinstance(snapshot.get('departure_binding'), dict):
+            order = dict(snapshot)
+            # snapshot['cards'] was overwritten with the measured kit at
+            # confirmation. It is evidence about what departed, not the plan.
+            order.pop('cards', None)
+            if 'cards' in planned:
+                order['cards'] = planned.get('cards')
+        else:
+            order = {**planned, **snapshot}
+    else:
+        order = dict(planned)
+    contexts = plan.get('order_context')
+    context = contexts.get(step) if isinstance(contexts, dict) else None
+    expected = context.get('expected_metric') if isinstance(context, dict) else None
+    if isinstance(expected, dict) and isinstance(expected.get('cards'), list):
+        # Mechanical step ids do not include their cards. A rebuild may reuse
+        # one after the sortie leaves; the confirmed attempt's expectation is
+        # the launch-time plan, while snapshot['cards'] is the measured kit.
+        order['cards'] = list(expected['cards'])
+    return order
 
 
 def _card_names(value):
