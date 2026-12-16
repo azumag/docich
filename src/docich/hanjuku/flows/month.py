@@ -59,10 +59,10 @@ MONTH_SELECTION_BATCH_LABELS = frozenset({'しょうにん', 'も〜おしまい
 # An unread recruitment-payment confirmation stays fail-closed, but not forever:
 # after this many observations the bounded transaction aborts instead of owning
 # the monthly scene while the no-input fallback presses around it (#5681).
-MONTH_SUB_UNREAD_CONFIRM_HOLD = 12
+MONTH_SUB_UNREAD_CONFIRM_HOLD = 6
 
 
-RECRUIT_READ_DELAY = 40        # ticks after a join before the home roster is read
+RECRUIT_READ_DELAY = 16        # ticks after a join before the home roster is read
 
 
 def _schedule_recruit_roster_read(mem):

@@ -4438,7 +4438,7 @@ def _summon_card_rearm(mem, battle):
     return True
 
 
-EGG_MENU_ESCAPE_HOLD = 8      # consecutive identical egg-menu frames
+EGG_MENU_ESCAPE_HOLD = 4      # consecutive identical egg-menu frames
 EGG_MENU_ESCAPE_SENDS = 3     # bounded forced attack-row presses per episode
 
 

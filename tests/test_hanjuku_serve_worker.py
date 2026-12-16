@@ -105,6 +105,31 @@ class TestSingleShotIntervalClamp(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class TestServeRecycleDecisions(unittest.TestCase):
+    def _serve_rows(self, decision, lines=2):
+        import contextlib
+        import io
+        orig = bot.decide_observation
+        bot.decide_observation = lambda _obs: ({'actions': [], 'observation_interval_ms': 250}, 0, {decision})
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                with unittest.mock.patch('sys.stdin', io.StringIO('{}\n' * lines)):
+                    code = bot.serve()
+        finally:
+            bot.decide_observation = orig
+        self.assertEqual(code, 0)
+        return [json.loads(line) for line in out.getvalue().splitlines() if line.strip()]
+
+    def test_month_seen_does_not_recycle_the_worker(self):
+        rows = self._serve_rows('month_seen')
+        self.assertEqual(len(rows), 2)
+
+    def test_month_done_and_chapter_seen_still_recycle_the_worker(self):
+        self.assertEqual(len(self._serve_rows('month_done')), 1)
+        self.assertEqual(len(self._serve_rows('chapter_seen')), 1)
+
+
 class TestCommandBrainWorker(unittest.TestCase):
     def setUp(self):
         import tempfile

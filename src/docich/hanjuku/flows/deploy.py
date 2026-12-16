@@ -489,6 +489,7 @@ def _rare_card_inventory(screen, mem, order, inventory):
         scan['rewind'] -= steps
         if not scan['rewind']:
             mem.pop('rare_scan', None)
+        _clear_deploy_holds(mem, order)
         _record(mem, 'sortie_input', **_deploy_context(order, mem),
                 screen='card_select', observed_metric={'rare_scan': 'rewind',
                                                        'remaining': scan['rewind'],
@@ -546,6 +547,7 @@ def _rare_card_inventory(screen, mem, order, inventory):
             scan['rewind'] = scan['presses'] - 1
             if not scan['rewind']:
                 mem.pop('rare_scan', None)
+            _clear_deploy_holds(mem, order)
             _record(mem, 'sortie_input', **_deploy_context(order, mem),
                     screen='card_select', observed_metric={'rare_scan': 'rewind', 'remaining': scan['rewind']},
                     reason='レア札探索の末尾または上限に達したため選択カーソルを戻す')
@@ -566,6 +568,7 @@ def _rare_card_inventory(screen, mem, order, inventory):
     # spends more than the sweep's remaining press budget.
     frames = min(frames, remaining_presses)
     scan.update(presses=scan['presses'] + frames, rows=rows, was_bottom=at_bottom)
+    _clear_deploy_holds(mem, order)
     _record(mem, 'sortie_input', **_deploy_context(order, mem), screen='card_select',
             observed_metric={'rare_scan': 'discover', 'presses': scan['presses'], 'rows': rows,
                              'frames': frames, **_card_arrow_metric(inventory)},
@@ -771,6 +774,7 @@ def _drop_card(screen, mem, order, card, inventory):
     dropped = (list(wanted) if inventory['remaining'] == 0
                else [c for c in wanted if c == card])
     mem.setdefault('card_drop', {}).setdefault(order['step'], []).extend(dropped)
+    _clear_deploy_holds(mem, order)
     context = {**_deploy_context(order, mem),
                'deviation_reason': f'{card}を選べないため携行せずに出撃する'}
     _record(mem, 'card_dropped', **context, card=card, dropped=dropped,
@@ -1032,7 +1036,16 @@ def _deploy_context(order, mem, *, expected_metric=None):
     return context
 
 
+def _clear_deploy_holds(mem, order):
+    """Real progress restarts the consecutive unclassified-screen budget."""
+    (_flow(mem).get('deploy_holds') or {}).pop(order['step'], None)
+    (mem.get('general_list_hold') or {}).pop(order['step'], None)
+
+
 def _deploy_input(screen, mem, order, actions, reason):
+    # A real input is progress: the unclassified-screen budget is consecutive,
+    # not a cumulative tax on a long but advancing card/general selection.
+    _clear_deploy_holds(mem, order)
     # Retry navigation used to have no decision record, losing its context in
     # action_plan. Ordinary first-attempt records retain their existing shape.
     if (mem.get('retry_context') or {}).get(order['step']):
@@ -1042,7 +1055,7 @@ def _deploy_input(screen, mem, order, actions, reason):
     return actions
 
 
-DEPLOY_HOLD_LIMIT = 12   # consecutive unclassified sortie screens before cancelling
+DEPLOY_HOLD_LIMIT = 6   # consecutive unclassified sortie screens before cancelling
 
 
 def _empty_kit_blocks_departure(want, carried):
@@ -1059,7 +1072,7 @@ def _empty_kit_blocks_departure(want, carried):
 
 
 def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_variant=None,
-                 extra_metric=None):
+                 extra_metric=None, caller_bounded=False):
     context = _deploy_context(order, mem, expected_metric={'cards': _deploy_cards(order, mem)})
     # docich#4715: an unclassified sortie screen held forever — the live run sat
     # on `field hold` (map_target) for many minutes with months passing and no
@@ -1068,7 +1081,7 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
     holds = _flow(mem).setdefault('deploy_holds', {})
     count = int(holds.get(order['step']) or 0) + 1
     holds[order['step']] = count
-    if count > DEPLOY_HOLD_LIMIT:
+    if not caller_bounded and count > DEPLOY_HOLD_LIMIT:
         holds.pop(order['step'], None)
         context.update(observed_metric={'hold_count': count, 'screen': screen.kind})
         _note_general_select_strike(mem, order)
@@ -1098,7 +1111,7 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
 
 
 
-GENERAL_LIST_HOLD_LIMIT = 8
+GENERAL_LIST_HOLD_LIMIT = 4
 GENERAL_LIST_SCAN_RECOVERY_AFTER = 3   # strict failures before scan-backed narrowing
 STRICT_FAILURE_RECORD_LIMIT = 6
 # Selection-loop guard (owner 2026-11-29): a general-list selection had no counter that
@@ -1731,7 +1744,7 @@ def _hold_boss_card_selection(screen, mem, order, reason, *, card=None):
     if isinstance(waits, dict):
         waits[order['step']] = reads
     if reads < CARD_UNREADABLE_LIMIT:
-        return _hold_deploy(screen, mem, order, reason, card=card)
+        return _hold_deploy(screen, mem, order, reason, card=card, caller_bounded=True)
     actions = _hold_guarded_sortie(mem, order, 'boss_card_selection_unconfirmed',
         '必須切り札の実一覧・在庫・携行余枠を有限観測で確認できず、装備条件を変えず出撃を取り消す',
         {'screen': screen.kind, 'readings': reads, 'required_cards': _deploy_cards(order, mem),
@@ -2490,6 +2503,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
                                      **_card_arrow_metric(inventory)},
                     resulting_event='selection_planned_not_yet_confirmed',
                     reason='第9話は一覧のカーソル位置の札を上から順に携行し、残り枠をまとめて取る')
+            _clear_deploy_holds(mem, order)
             actions = [pad('a')]
             for _ in range(need - 1):
                 actions.extend([{'type': 'wait', 'ms': CARD_PICK_RELEASE_MS}, pad('a')])
@@ -2510,6 +2524,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
                                      **_card_arrow_metric(inventory)},
                     resulting_event='selection_planned_not_yet_confirmed',
                     reason='第9話は切り札を選ばず、一覧のカーソル位置の札を上から順に携行する')
+            _clear_deploy_holds(mem, order)
             return [pad('a')]
         if int(downs.get(step) or 0) < CURSOR_CARD_DOWNS:
             downs[step] = int(downs.get(step) or 0) + 1
@@ -3990,6 +4005,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             # one row in the live check (g1163 2026-11-09 11:46:26-27: the window
             # advanced one row per four-frame hold). Send distinct taps instead;
             # the landing is read before any selection.
+            _clear_deploy_holds(mem, order)
             return [pad(direction) for _ in range(frames)]
         if row is None or row['stock'] == 0 or inventory['remaining'] == 0:
             proven = upper_absent or _card_proven_absent(card, inventory, bottom=bottom)
@@ -4031,6 +4047,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                      'observed_rows': inventory['observed_rows'],
                                      **_card_arrow_metric(inventory)},
                     resulting_event='selection_planned_not_yet_confirmed', reason=order['note'])
+            _clear_deploy_holds(mem, order)
             return [pad('a')]
         move = pad('down' if row['y'] > inventory['selected_y'] else 'up')
         selected = next(item for item in inventory['rows'] if item['y'] == inventory['selected_y'])
@@ -4167,7 +4184,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                     '携行切り札の読取が不確実または計画と不一致のため出撃承認を保留',
                                     carried=carried,
                                     hold_variant=(f'kit_mismatch:{len(carried)}/{len(want)}'
-                                                  if isinstance(carried, list) else 'kit_unreadable'))
+                                                  if isinstance(carried, list) else 'kit_unreadable'),
+                                    caller_bounded=True)
         else:
             mem.get('sortie_confirm_miss', {}).pop(order['step'], None)
         move = menu_move(screen, 'うむッ!')

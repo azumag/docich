@@ -34,7 +34,7 @@ def test_hotload_pending_is_not_retried_or_reset_during_taunt():
     p.battle_step(battle(mem), mem)
     s = battle(mem)
     s.text = 'ここがおまえのはかばだ'
-    for _ in range(8):
+    for _ in range(p.OPENING_DIALOGUE_WAIT_LIMIT):
         assert p.battle_step(s, mem) == [{'type': 'wait', 'ms': 50}]
     assert mem['battle']['survival']['pending_opens'] == 1
     assert mem['battle']['command_open_pending']['waits'] == 0

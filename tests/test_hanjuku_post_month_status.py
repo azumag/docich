@@ -888,10 +888,9 @@ def test_roster_waits_for_transient_marker_then_records_castle_without_select():
     frame, _ = _roster_map()
     mapped = {'source': 'selection_marker', 'castle_candidate': 'キカンドン',
               'box': [98, 110, 104, 116]}
-    with patch.object(post, '_marker', side_effect=[None, None, mapped]):
+    with patch.object(post, '_marker', side_effect=[None, mapped]):
         assert post.step(first, mem, frame) == []  # settle highlight
         assert post.step(first, mem, frame) == []  # triangle temporarily missing
-        assert post.step(first, mem, frame) == []  # still missing
         assert post.step(first, mem, frame) == [pad('a')]  # candidate recovered
     assert state['stage'] == 'status'
     assert post.step(parse(status('どうし')), mem, None) == [pad('b')]
@@ -2176,6 +2175,27 @@ def test_manifest_navigation_reaches_the_hero_castle_and_finishes():
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
     assert 'post_month_status' not in _flow(mem)
     assert _flow(mem)['post_month_status_last']['manifest_done'] is True
+
+
+def test_manifest_castle_menu_opens_on_the_first_readable_frame():
+    mem = {'_records': []}
+    state = {'stage': 'manifest_list'}
+    castle = Screen([], (40, 184), 'しゅつげき', kind='castle_menu')
+    with patch.object(post, 'menu_to', return_value='here'):
+        state['phase_reads'] = 1
+        assert post._manifest_list_step(castle, mem, state) == [pad('a')]
+        state['phase_reads'] = 2
+        assert post._manifest_list_step(castle, mem, state) == []
+        state['phase_reads'] = 3
+        assert post._manifest_list_step(castle, mem, state) == [pad('a')]
+
+
+def test_manifest_castle_menu_stays_idle_until_readable():
+    mem = {'_records': []}
+    state = {'stage': 'manifest_list', 'phase_reads': 1}
+    castle = Screen([], None, '', kind='castle_menu')
+    with patch.object(post, 'menu_to', return_value=None):
+        assert post._manifest_list_step(castle, mem, state) == []
 
 
 def test_manifest_walks_the_sortie_list_and_finishes_without_individual_status():

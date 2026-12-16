@@ -7,7 +7,8 @@ import pytest
 
 from docich import hanjuku_policy as policy
 from docich.hanjuku.flows.battle_menus import (
-    _partial_enemy_general_command, egg_battle_step, monster_menu_step,
+    EGG_MENU_ESCAPE_HOLD, _partial_enemy_general_command, egg_battle_step,
+    monster_menu_step,
 )
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku_pixels import read_png
@@ -117,7 +118,7 @@ def test_orchestrator_wait_survives_no_input_limit_then_releases_own_turn():
     f = frame(); state = {'policy': memory(), 'name_entered': True,
                          'no_input_streak': NO_INPUT_HOLD_MAX,
                          'no_input_frames': [f.digest()]}
-    for _ in range(4):
+    for _ in range(EGG_MENU_ESCAPE_HOLD - 1):
         actions, state = decide(f, json.loads(json.dumps(state)))
         assert actions == []
         assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])

@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 
 from docich import hanjuku_policy as policy
-from docich.hanjuku.flows.battle_menus import _enemy_general_command, egg_battle_step, monster_menu_step
+from docich.hanjuku.flows.battle_menus import EGG_MENU_ESCAPE_HOLD, _enemy_general_command, egg_battle_step, monster_menu_step
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from docich.hanjuku.os_layer.font import TextLine
@@ -153,7 +153,7 @@ def test_orchestrator_does_not_turn_enemy_wait_into_blind_a_after_no_input_limit
     f = read_png(ROOT / 'g747-enemy-command-17492.png')
     state = {'policy': memory(), 'name_entered': True,
              'no_input_streak': NO_INPUT_HOLD_MAX, 'no_input_frames': [f.digest()]}
-    for _ in range(4):
+    for _ in range(EGG_MENU_ESCAPE_HOLD - 1):
         actions, state = decide(f, json.loads(json.dumps(state)))
         assert actions == []
         assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])
