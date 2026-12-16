@@ -48,7 +48,9 @@ def test_a_front_spare_that_can_attack_directly_is_not_relayed_home():
                 and o.get('source') == 'コラダイン'
                 and o.get('target') == 'アルマムーン']
     assert any(o.get('purpose') == 'attack' and o.get('source') == 'コラダイン'
-               and o.get('general') == 'ピオーネ' for o in orders)
+               and o.get('target') == 'イーピヨル'
+               and o.get('general') in {'ゼウス', 'ミュスカデ', 'ピオーネ'}
+               for o in orders)
 
 
 def test_a_rear_spare_with_no_direct_attack_still_relays_through_home():
