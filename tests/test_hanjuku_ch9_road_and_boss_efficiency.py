@@ -107,9 +107,9 @@ def test_corridor_attack_equips_strong_kit_and_moves_carry_no_cards():
     hero_mv = corridor._order(mem, 'アルマムーン', 'ハヤク', 'タオ', 'move', hero=True)
 
     assert atk.get('corridor_strong_kit') is True
-    assert atk['cards'] == ['クースカン', 'クースカン', 'クースカン']
+    assert atk['cards'] == ['ミックミー', 'クースカン', 'クースカン']
     assert rtk.get('corridor_strong_kit') is True
-    assert rtk['cards'] == ['クースカン', 'クースカン', 'クースカン']
+    assert rtk['cards'] == ['ミックミー', 'クースカン', 'クースカン']
     assert 'corridor_strong_kit' not in mv and mv['cards'] == []
     assert 'corridor_strong_kit' not in hero_mv and hero_mv['cards'] == []
 
@@ -214,7 +214,7 @@ def test_boss_stock_cards_follow_the_unified_priority_and_reserve_scarce_cards()
     wave1 = replan._boss_stock_cards(mem, ['マグネガキン', 'ファバード'], general='マスカット', reserve=reserve)
     assert wave1 == ['バルムンク', 'ビッグウェイブ', 'ビッグウェイブ']
     assert sum(reference.ALL_CARD_IDS[c] for c in wave1) == 74 >= 48
-    assert 'ブラッキー' not in wave1  # 15種の統一候補外
+    assert 'ブラッキー' not in wave1  # 16種の統一候補外
     assert 'バグストーム' not in wave1
 
     reserve.update(wave1)

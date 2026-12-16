@@ -58,6 +58,16 @@ def assert_frozen(mem):
     return order
 
 
+def test_multiple_strong_cards_validate_when_the_panel_order_differs():
+    mem = memory()
+    mem['strong_card_kit'] = {'1-A3': ['ゼンマイン', 'ノリウツール']}
+    order = next(o for o in chart.orders(1) if o['step'] == '1-A3')
+    frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ',
+                                     ['ノリウツール', 'クースカン', 'ゼンマイン'])
+    assert frozen is not None
+    assert frozen['departure_binding']['roles']['strong'] == ['ゼンマイン', 'ノリウツール']
+
+
 def test_confirmed_attempt_does_not_follow_later_plan_overrides():
     mem = memory(); confirm(mem); mutate_plan(mem)
     assert_frozen(json.loads(json.dumps(mem)))

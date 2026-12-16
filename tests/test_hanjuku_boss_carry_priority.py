@@ -1,4 +1,4 @@
-"""ボス携行切り札の15種統一優先度 (owner 2026-12-08)。"""
+"""ボス携行切り札の16種統一優先度 (owner 2026-12-08/2026-12-16)。"""
 from pathlib import Path
 import sys
 
@@ -14,7 +14,7 @@ from docich.hanjuku.state.regions import plan as _plan_region
 EXPECTED_PRIORITY = (
     'バルムンク', 'グルミー', 'エンジェリン', 'ファバード',
     'ハリケーン', 'ビッグウェイブ', 'マグネガキン', 'リューキーシ',
-    'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'フットバース',
+    'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'ミックミー', 'フットバース',
     'ノリウツール', 'クースカン', 'バグストーム',
 )
 
@@ -49,7 +49,7 @@ def boss_memory_and_order(general='ココット', cards=('イッテツーン',),
     return mem, order
 
 
-def test_boss_carry_priority_constant_is_the_owner_ordered_fifteen():
+def test_boss_carry_priority_constant_is_the_owner_ordered_sixteen():
     assert reference.CARRY_PRIORITY_CARDS == EXPECTED_PRIORITY
     assert not hasattr(reference, 'STRONG_CARDS')
     assert not hasattr(reference, 'BOSS_CARRY_CARDS')

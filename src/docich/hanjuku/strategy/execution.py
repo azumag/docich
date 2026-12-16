@@ -31,8 +31,11 @@ def _role_cards(raw, cards):
 def _valid_roles(roles, cards):
     if not isinstance(roles, dict) or set(roles) != {'rare', 'strong', 'override'}:
         return False
-    if roles['strong'] is not None and roles['strong'] not in cards:
-        return False
+    if roles['strong'] is not None:
+        from .kit import strong_card_kit_cards
+        strong = strong_card_kit_cards(roles['strong'])
+        if not strong or sorted(_role_cards(strong, cards) or []) != sorted(strong):
+            return False
     for key in ('rare', 'override'):
         value = roles[key]
         if key == 'rare' and value is None:
@@ -77,8 +80,13 @@ def confirm_departure_order(order, mem, general, source, cards):
     snapshot.pop('_execution_bound', None)
     snapshot.update(general=general, source=source, cards=list(cards))
     rare = _role_cards((mem.get('rare_card_kit') or {}).get(order['step']), list(cards))
-    strong = (mem.get('strong_card_kit') or {}).get(order['step']) if rare is None else None
-    if strong not in cards:
+    strong_raw = (mem.get('strong_card_kit') or {}).get(order['step']) if rare is None else None
+    if strong_raw is not None:
+        from .kit import strong_card_kit_cards
+        strong = [card for card in strong_card_kit_cards(strong_raw) if card in cards]
+    else:
+        strong = []
+    if not strong:
         strong = None
     snapshot['departure_binding'] = {
         'identity': run_identity(mem.get('_run_identity')), 'chapter': mem.get('chapter'),
