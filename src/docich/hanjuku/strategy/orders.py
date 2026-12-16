@@ -4386,15 +4386,20 @@ def _recall_owned(mem, chapter, owned, origin=None):
 def _recall_position(state):
     """The recalled unit's measured world cell as ints, or None.
 
-    The bound ``origin`` wins; otherwise the camp's own cell ``camp_world``
-    (field cursor arithmetic, or the Y view's opening cursor that いどう places
-    on the camp). The destination distance and the reachability filter of
-    ``_recall_owned`` must judge from the same position: with only
-    ``camp_world`` known the cliff filter used to see no position at all.
+    The camp's own cell ``camp_world`` wins; otherwise the bound ``origin``.
+    ``camp_world`` is the tent itself (field cursor arithmetic from the
+    detection-time origin, or the Y view's opening cursor that いどう places
+    on the camp), while ``origin`` is only the field cursor's cell when it
+    was bound — at fresh detection the cursor can still sit at the hero's
+    castle, so ranking castles by ``origin`` sent front camps back to
+    アルマムーン even with the tent measured. The destination distance and
+    the reachability filter of ``_recall_owned`` must judge from the same
+    position: with only ``camp_world`` known the cliff filter used to see
+    no position at all.
     """
     if not isinstance(state, dict):
         return None
-    for key in ('origin', 'camp_world'):
+    for key in ('camp_world', 'origin'):
         value = state.get(key)
         if (isinstance(value, (list, tuple)) and len(value) == 2
                 and all(type(axis) in (int, float) and math.isfinite(axis) for axis in value)):
@@ -4410,7 +4415,7 @@ def _ch9_leg_ends(mem, state, owned):
     """
     if mem.get('chapter') != 9:
         return owned
-    spot = state.get('origin') or state.get('camp_world')
+    spot = state.get('camp_world') or state.get('origin')
     if not (isinstance(spot, (list, tuple)) and len(spot) == 2) \
             or chart.ch9_boss_approachable(spot):
         return owned
@@ -4483,8 +4488,12 @@ def _recall_goal(mem, flags=None):
     # cycle; the last measured camp world is still the unit's position and
     # keeps the goal on the nearest own castle instead of falling back to the
     # hero's capital (owner 2026-11-22: Y-jump always picked アルマムーン).
+    # camp_world (the tent) outranks origin (the cursor cell at bind time):
+    # at fresh detection the cursor can still be at the hero's castle while
+    # camp_world already names the tent, and ranking by origin alone sent
+    # front camps back to アルマムーン.
     last_camp = _flow(mem).get('camp_last_world')
-    origin = state.get('origin') or state.get('camp_world') or last_camp
+    origin = state.get('camp_world') or state.get('origin') or last_camp
     if (isinstance(origin, (list, tuple)) and len(origin) == 2
             and all(type(value) in (int, float) for value in origin)):
         # camp_world arrives as cursor arithmetic, so it is often float;
@@ -4497,8 +4506,18 @@ def _recall_goal(mem, flags=None):
     # origin が束縛できない場合は、帰還する本人の出撃元を代理の現在地として
     # 距離判定へ使う（issue #2907 の方向 b）。出撃元が自軍城でなくなって
     # いても座標は有効なので、そこへ最も近い自軍城を選べる。
+    # 現在の帰還状態（新規野営・月次タスク）は step 一覧を持たないため、
+    # 本人の将軍名から章内の出撃記録を辿って代理位置を復活させる。名前が
+    # 無い匿名野営では従来どおり位置なしとして扱う。砦・ボス系は専用経路
+    # （_fort_recall_goal / boss redirect）が宛先を決めるため対象外。
+    steps = state.get('sorties') or ()
+    if (not steps and state.get('general') and not state.get('fort')
+            and not state.get('boss') and not state.get('boss_move')):
+        steps = [step for step, row in _sorties(mem).items()
+                 if isinstance(row, dict)
+                 and row.get('general') == state['general']][-3:]
     positions = []
-    for step in (state.get('sorties') or ()):
+    for step in steps:
         row = _sorties(mem).get(step) or {}
         # The castle he fought at locates a retreating general better than the
         # castle he left: g1190 2026-11-18 marched from アルマムーン to the front,
