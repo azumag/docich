@@ -3840,17 +3840,17 @@ def deploy_step(screen: Screen, mem, *, frame=None):
     if kind == 'card_select':
         _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
         picked = mem.setdefault('picked', [])
-        wanted = _deploy_cards(order, mem)
-        for card in picked:
-            if card in wanted:
-                wanted.remove(card)
-        card = wanted[0] if wanted else None
         # Pass the frame only when the caller has one: synthetic screens carry
         # their arrow evidence in card_more_above/below, and several tests
         # monkeypatch this reader with a one-argument callable.
         inventory = (_measured_card_select(screen, frame) if frame is not None
                      else _measured_card_select(screen))
         if inventory is None:
+            wanted = _deploy_cards(order, mem)
+            for picked_card in picked:
+                if picked_card in wanted:
+                    wanted.remove(picked_card)
+            card = wanted[0] if wanted else None
             if order.get('corridor') is True and order.get('purpose') == 'move':
                 return _deploy_input(screen, mem, order, [pad('b')],
                                      '第9話の自城間移動は切り札を携行しないため一覧を閉じる')
@@ -3929,11 +3929,12 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         # A measured card panel is positive evidence that this source is not
         # trapped in the unreadable-list state.
         unreadable_card_block.clear(mem, source=_source(order, mem))
-        if _observe_card_stock(mem, inventory):
-            wanted = _deploy_cards(order, mem)
-            for card in picked:
-                if card in wanted:
-                    wanted.remove(card)
+        _observe_card_stock(mem, inventory)
+        wanted = _deploy_cards(order, mem)
+        for picked_card in picked:
+            if picked_card in wanted:
+                wanted.remove(picked_card)
+        card = wanted[0] if wanted else None
         _note_balmung_stock(mem, mem.get('month') or f"chapter-{mem.get('chapter')}:unknown", inventory)
         if order.get('corridor') is True and order.get('purpose') == 'move':
             return _deploy_input(screen, mem, order, [pad('b')],
