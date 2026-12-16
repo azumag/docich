@@ -214,10 +214,20 @@ def test_compact_battle_egg_table_summon_cards_and_sidebar_fit(overlay_url, brow
                     battleBottom: panel.getBoundingClientRect().bottom,
                     gameBottom: document.querySelector('.panel-g').getBoundingClientRect().bottom,
                     battleMode: document.documentElement.dataset.hanjukuBattle,
+                    fonts: {
+                      card: getComputedStyle(panel.querySelector('.hanjuku-card-row:not(.head)')).fontSize,
+                      eggdrop: getComputedStyle(panel.querySelector('.hanjuku-eggdrop-formula')).fontSize,
+                      badge: getComputedStyle(panel.querySelector('.hanjuku-eggdrop-badge')).fontSize,
+                      useTable: getComputedStyle(panel.querySelector('.hanjuku-use-compare tbody td')).fontSize,
+                    },
+                    eggPanelWidth: panel.querySelector('.hanjuku-egg-panel').getBoundingClientRect().width,
+                    panelWidth: panel.getBoundingClientRect().width,
                   };
                 }"""
             )
             assert widths["battleMode"] == "1"
+            assert all(float(widths["fonts"][key].removesuffix('px')) >= 11 for key in ("card", "eggdrop", "badge", "useTable"))
+            assert widths["eggPanelWidth"] >= widths["panelWidth"] * 0.9
             assert widths["panel"][0] <= widths["panel"][1] + 1
             assert all(scroll <= client + 1 for scroll, client in widths["rows"])
             assert widths["battleBottom"] <= widths["gameBottom"] + 1
