@@ -309,3 +309,117 @@ def test_amd_key_from_environment_wins_over_file(tmp_path):
 
 def test_amd_key_file_readable_by_others_is_ignored(tmp_path):
     assert _seen_amd_key(tmp_path, "amd", mode=0o644) == "missing"
+
+
+# --- 多段 Direct HTTP チェーン: amd-api -> opencode-go-api -> cloudflare-api (ADR 0008) ---
+
+DIRECT_CHAIN = ("amd-api:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash,"
+                "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast")
+
+
+def _direct_chain_env(tmp_path):
+    # Synthetic values only; the HTTP transport is replaced in every test below.
+    return {
+        "DOCICH_LLM_STATE_DIR": str(tmp_path / "llm"),
+        "AI_GENERATION_QUEUE_ENABLED": "0",
+        "DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1",
+        "AMD_API_KEY": "SYNTHETIC_AMD",
+        "OPENCODE_GO_API_KEY": "SYNTHETIC_GO",
+        "CLOUDFLARE_API_TOKEN": "SYNTHETIC_CF",
+        "DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID": "0" * 32,
+    }
+
+
+def test_three_stage_direct_chain_parses_and_cli_mixing_stays_rejected():
+    import pytest
+    from docich.llm.contracts import LlmError
+    from docich.llm.policy import direct_chain
+
+    specs = parse_agents(DIRECT_CHAIN, {})
+    assert [(spec.provider, spec.model) for spec in specs] == [
+        ("amd-api", "DeepSeek-V4-Flash"), ("opencode-go-api", "deepseek-v4.1-flash"),
+        ("cloudflare-api", "cf/meta/llama-3.1-8b-instruct-fp8-fast")]
+    assert direct_chain(DIRECT_CHAIN, {}, max_agents=3) == DIRECT_CHAIN
+    for mixed in ("opencode-go-api:deepseek-v4.1-flash,opencode-go:deepseek-v4.1-flash",
+                  "amd:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash",
+                  "opencode-go-api:deepseek-v4.1-flash,codex"):
+        with pytest.raises(LlmError):
+            parse_agents(mixed, {})
+    for unknown in ("opencode-go-api:longcat-2.5-preview-free", "opencode-go-api:auto"):
+        with pytest.raises(ValueError):
+            direct_chain(unknown, {}, max_agents=3)
+
+
+def test_opencode_go_api_never_starts_the_cli_and_fails_closed_without_key():
+    spec = parse_agents("opencode-go-api:deepseek-v4.1-flash")[0]
+    with mock.patch("docich.llm.providers._process") as cli, mock.patch(TRANSPORT) as answer:
+        result = call_agent(spec, _request(spec), timeout=5, env={})
+    assert (result.returncode, result.failure_kind) == (1, "provider_failed")
+    cli.assert_not_called(); answer.assert_not_called()
+
+    with mock.patch("docich.llm.providers._process") as cli, \
+            mock.patch(TRANSPORT, return_value="go reply") as answer:
+        result = call_agent(spec, _request(spec), timeout=5, env={"OPENCODE_GO_API_KEY": "SYNTHETIC_GO"})
+    assert (result.returncode, result.output) == (0, "go reply")
+    cli.assert_not_called()
+    settings = answer.call_args.args[0]
+    assert (settings.provider, settings.model, settings.base_url) == (
+        "opencode-go", "deepseek-v4.1-flash", "https://opencode.ai/zen/go/v1")
+
+
+def test_dispatcher_falls_back_through_the_three_direct_stages_and_records_backoff(tmp_path):
+    from docich.ai_generate import run_prompt
+    from docich.llm.backoff import BackoffStore
+    from docich.llm.direct_http import DirectChatError
+
+    env = {**_direct_chain_env(tmp_path), "DOCICH_ALLOW_REAL_AI": "1"}
+    seen = []
+
+    def transport(settings, messages, timeout, **_kwargs):
+        seen.append(settings.provider)
+        if settings.provider == "amd":
+            raise DirectChatRateLimit("synthetic 429")
+        if settings.provider == "opencode-go":
+            raise DirectChatError("synthetic outage")
+        return "cloudflare reply"
+
+    with mock.patch("docich.llm.providers._process") as cli, mock.patch(TRANSPORT, side_effect=transport):
+        result = run_prompt(None, label="CORNER:test", agents=DIRECT_CHAIN,
+                            prompt_text="synthetic", env=env)
+    cli.assert_not_called()
+    assert seen == ["amd", "opencode-go", "cloudflare"]
+    assert (result.returncode, result.output) == (0, "cloudflare reply")
+    assert result.last_agent == "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
+    assert (result.attempted, result.skipped) == (3, 0)
+
+    store = BackoffStore(tmp_path / "llm" / "backoff", tmp_path / "llm" / "failure_streak")
+    amd, go, cloudflare = parse_agents(DIRECT_CHAIN, {})
+    assert store.remaining(amd) > 0         # 429 -> rate-limit backoff
+    assert store.remaining(go) > 0          # failure -> failure backoff
+    assert store.remaining(cloudflare) == 0
+
+    # The next call skips the backed-off stages and goes straight to stage 3.
+    seen.clear()
+    with mock.patch("docich.llm.providers._process"), mock.patch(TRANSPORT, side_effect=transport):
+        again = run_prompt(None, label="CORNER:test", agents=DIRECT_CHAIN,
+                           prompt_text="synthetic", env=env)
+    assert seen == ["cloudflare"]
+    assert (again.returncode, again.attempted, again.skipped) == (0, 1, 2)
+
+
+def test_dispatcher_reports_rate_limit_when_every_direct_stage_fails(tmp_path):
+    from docich.ai_generate import run_prompt
+    from docich.llm.direct_http import DirectChatError
+
+    env = {**_direct_chain_env(tmp_path), "DOCICH_ALLOW_REAL_AI": "1"}
+
+    def transport(settings, messages, timeout, **_kwargs):
+        if settings.provider == "opencode-go":
+            raise DirectChatRateLimit("synthetic 429")
+        raise DirectChatError("synthetic outage")
+
+    with mock.patch(TRANSPORT, side_effect=transport) as answer:
+        result = run_prompt(None, label="CORNER:test", agents=DIRECT_CHAIN,
+                            prompt_text="synthetic", env=env)
+    assert answer.call_count == 3
+    assert (result.returncode, result.failure_kind, result.attempted) == (1, "rate_limit", 3)

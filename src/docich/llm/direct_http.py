@@ -61,7 +61,7 @@ class DirectChatSettings:
         return cls(**values)
 
 
-DIRECT_CHAT_PROFILES = ("openrouter", "vercel", "cloudflare", "sarashina", "amd")
+DIRECT_CHAT_PROFILES = ("openrouter", "vercel", "cloudflare", "sarashina", "amd", "opencode-go")
 # Concrete chat model IDs only. Gateway router/virtual/variant IDs can enable
 # tools or override request-level provider/fallback restrictions.
 _DIRECT_CHAT_MODEL_TABLE = {
@@ -89,6 +89,16 @@ _DIRECT_CHAT_MODEL_TABLE = {
         "sarashina3-nano",
         "sarashina3-mini",
     ),
+    # Paid OpenCode Go models already used by the repository's CLI chains.
+    # The free Go models stay out by owner decision (2026-12-12 / 12-14), and
+    # muse-ember-1.1 stays out until it is shown to answer /chat/completions.
+    "opencode-go": (
+        "deepseek-v4.1-flash",
+        "deepseek-v4-flash",
+        "muse-spark-1.3-contributor",
+        "muse-spark-1.2-contributor",
+        "mimo-v2.6-flash",
+    ),
 }
 DIRECT_CHAT_MODELS = MappingProxyType(
     {profile: frozenset(models) for profile, models in _DIRECT_CHAT_MODEL_TABLE.items()}
@@ -98,6 +108,9 @@ _GATEWAY_BASE_URLS = {
     "openrouter": "https://openrouter.ai/api/v1",
     "vercel": "https://ai-gateway.vercel.sh/v1",
 }
+# Same fixed endpoint as reply_research_api.BASE_URL.
+OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1"
+_OPENCODE_GO_USER_AGENT = "docich-direct/1.0"
 
 
 def _model_shape_ok(profile: str, model: str) -> bool:
@@ -109,6 +122,8 @@ def _model_shape_ok(profile: str, model: str) -> bool:
         return model.startswith("@cf/")
     if profile == "vercel":
         return not colon
+    if profile == "opencode-go":
+        return not colon and "/" not in model
     if profile == "openrouter":
         # ``:online``, ``:nitro``, ``:floor`` etc. change routing or add tools.
         return not colon or (bool(name) and variant == "free")
@@ -296,6 +311,11 @@ def direct_chat_options(settings) -> dict:
         if upstream or settings.billing_mode or not _amd_base_ok(settings.base_url):
             raise DirectChatError("invalid direct chat profile")
         return {}
+    if provider == "opencode-go":
+        # One fixed endpoint; no routing, upstream pin or billing declaration.
+        if upstream or settings.billing_mode or settings.base_url != OPENCODE_GO_BASE_URL:
+            raise DirectChatError("invalid direct chat profile")
+        return {}
     if (settings.base_url != _GATEWAY_BASE_URLS[provider]
             or (upstream and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}", upstream))
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", settings.model)):
@@ -332,6 +352,9 @@ def direct_settings_from_env(profile: str, model: str, env: Mapping[str, str]) -
     elif profile == "amd":
         key_name = "AMD_API_KEY"
         base = amd_pin(env)
+    elif profile == "opencode-go":
+        key_name = "OPENCODE_GO_API_KEY"
+        base = OPENCODE_GO_BASE_URL
     else:
         raise DirectChatError("invalid direct chat profile")
     settings = DirectChatSettings(base_url=base, model=model, api_key=read_secret(env, key_name),
@@ -368,6 +391,9 @@ def post_chat_completion(settings, messages, *, max_tokens=500, timeout_sec=45, 
     headers = {"Content-Type": "application/json"}
     if s.api_key:
         headers["Authorization"] = "Bearer " + s.api_key
+    if s.provider == "opencode-go":
+        # Not urllib's default agent; the research path also names itself.
+        headers["User-Agent"] = _OPENCODE_GO_USER_AGENT
     if session_id is not None:
         headers.update({"User-Agent": "docich-research/1.0",
                         "x-opencode-session": session_id})

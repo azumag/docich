@@ -20,12 +20,14 @@ SUPPORTED_PROVIDERS = {
     "sarashina-api",
     "vercel-api",
     "cloudflare-api",
+    "opencode-go-api",
     "opencode",
     "opencode-go",
     "vercel",
 }
 DIRECT_CHAT_PROVIDERS = frozenset({
     "amd-api", "openrouter-api", "vercel-api", "cloudflare-api", "sarashina-api",
+    "opencode-go-api",
 })
 # (label prefix, generation queue lane, env switch: anything but "1" splits the
 # lane back into one queue per label).
