@@ -9,6 +9,17 @@ from docich.hanjuku_screen import Screen
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region
 
 
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-3 scenarios exercise the non-free defender rule.
+
+    Chapter 3 is guard-free in production; the same rule remains live in
+    chapters 4-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(p.chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 9}))
+
+
 def memory(step='A:guard001:J1', chapter=3):
     # Validated adjusted orders normally omit purpose; interim attacks do not.
     order = {

@@ -1411,7 +1411,7 @@ def test_g514_recovered_retake_still_requires_a_readable_spare_defender(monkeypa
         assert all('a' not in action.get('buttons', []) for action in result)
 
 
-def test_g514_live_plan_and_recent_target_reservation_still_suppress_retake():
+def test_g514_live_plan_and_capped_target_reservations_still_suppress_retake():
     _, mem = g514_locked_plan()
     _plan_region(mem)['chart_plan']['orders'][0]['after'] = None
     _world(mem)['garrison']['カストーラ'] = ['ココット', 'ゼウス']
@@ -1419,8 +1419,10 @@ def test_g514_live_plan_and_recent_target_reservation_still_suppress_retake():
     policy._off_chart(mem)
     assert not mem['chart_adjust'].get('interim_order')
     _, mem = g514_locked_plan()
-    _world(mem).setdefault('sorties', {})['recent'] = {'general': 'ヴィーナス', 'target': 'ナキューメラ',
-                               'status': 'en_route', 'tick': mem['tick'] - 1}
+    sorties = _world(mem).setdefault('sorties', {})
+    for index in range(policy.RETAKE_WAVE_CONCURRENT_LIMIT):
+        sorties[f'recent-{index}'] = {'general': f'ヴィーナス{index}', 'target': 'ナキューメラ',
+                                      'status': 'en_route', 'tick': mem['tick'] - 1}
     assert not any(o['target'] == 'ナキューメラ' for o in policy.interim_candidates(mem).values())
 
 

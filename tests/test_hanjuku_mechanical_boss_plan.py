@@ -6,12 +6,25 @@ If every known castle looks empty/singleton while ``country_general_count`` is
 larger, emit a read-only ``roster_probe`` for the stalest reachable castle so
 the real army roster is rediscovered before planning boss sorties.
 """
+import pytest
+
 from docich import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku import orchestrator as O
 from docich.hanjuku.flows import deploy as D, map as M
 from docich.hanjuku.strategy import orders as ORD, replan, routes
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Screen
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-3 scenarios exercise the non-free defender rule.
+
+    Chapter 3 is guard-free in production; the same rule remains live in
+    chapters 4-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 9}))
 
 
 def _memory():

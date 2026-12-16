@@ -153,7 +153,7 @@ def source_keep(mem, source):
     """Residents a source castle must keep after its sends in one plan.
 
     第12話の本城は CH12_HOME_KEEP、それ以外は sender_min - 1（1名城からは
-    出撃できないため、送出後は最低1名残す。guard_free の第9話は0）。
+    出撃できないため、送出後は最低1名残す。guard_free の第1〜3話・第9話は0）。
     計画層の予約計算と実行ゲートの判定が同じ関数を呼ぶことで、計画後に
     ゲートで保留される注文を作らない。
     """

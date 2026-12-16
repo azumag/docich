@@ -26,6 +26,17 @@ from docich.hanjuku.state.regions import world as _world, plan as _plan_region
 
 
 @pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    """These legacy chapter-3 scenarios exercise the non-free defender rule.
+
+    Chapter 3 is guard-free in production; the same rule remains live in
+    chapters 4-8 and 10-12, so pin the policy constant for these regression
+    fixtures while test_hanjuku_early_guard_free covers the production floor.
+    """
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset({1, 2, 9}))
+
+
+@pytest.fixture(autouse=True)
 def mechanical_path(monkeypatch):
     """Run the path production uses: no speedrun chart (conftest enables it)."""
     monkeypatch.delenv('DOCICH_HANJUKU_SPEEDRUN_CHART', raising=False)

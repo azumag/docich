@@ -2222,10 +2222,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         if _hero_egg_broken(mem):
             unavailable |= {NAME}
         sole = len(owned) == 1
-        # The game refuses a sortie from a one-general castle (e.g.
-        # ポセイドン at ボッサール and the one-general last castle), so a boss
-        # wave needs two generals at the source.
-        need = 2
+        # Non-free chapters keep one defender behind; guard-free chapters may
+        # commit the measured singleton to the boss wave as well.
+        need = chart.sender_min(chapter)
         # docich#3515: a blind/kept boss launch actively asks for one roster
         # read of its source castle. Mint that probe first so the read
         # settles the phantom (still-listed rolls the launch back) instead
@@ -5009,6 +5008,7 @@ def _adjust_situation(mem):
         # only its confirmed lower bound is ever added, never a roster claim.
         situation_garrison[castle] = sorted(names or ())
     return {'garrison': situation_garrison,
+            'chapter': mem.get('chapter'),
             'owned': sorted(_owned(mem)),
             'lost': sorted(mem.get('lost') or []), 'home_lost': bool(mem.get('home_lost')),
             'en_route': [{'general': g, 'target': t} for g, t in marching],
@@ -5065,10 +5065,11 @@ def _adopt_plan(mem, doc, rid):
     for order in orders:
         present = garrison.get(order['source'])
         if (order.get('source_probe') is True and order.get('roster_probe') is not True
-                and isinstance(present, (list, tuple)) and len(set(present)) == 1):
-            # An adopted plan may only inspect a measured one-general castle:
-            # the game refuses to dispatch its last defender, so the order is
-            # a read-only roster probe even if the plan called it a sortie.
+                and isinstance(present, (list, tuple)) and len(set(present)) == 1
+                and not chart.guard_free(mem.get('chapter'))):
+            # Outside guard-free chapters an adopted plan may only inspect a
+            # measured one-general castle; the order is a read-only roster
+            # probe even if the plan called it a sortie.
             order['roster_probe'] = True
     _supersede_unstarted_steps(mem, orders)
     _plan_region(mem)['chart_plan'] = {

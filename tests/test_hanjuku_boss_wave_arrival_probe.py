@@ -1,8 +1,17 @@
 """_boss_wave_pick probes front castles with arrival_probe_due when no staffed
 castle has >= 2 known generals (#4869).
 """
+import pytest
+
 from docich import hanjuku_chart as chart
 from docich.hanjuku.strategy import replan
+
+
+@pytest.fixture(autouse=True)
+def ordinary_defender_rule(monkeypatch):
+    # Probe recovery is a non-guard-free rule; guard-free boss waves are
+    # covered by test_hanjuku_early_guard_free.py.
+    monkeypatch.setattr(chart, 'GUARD_FREE_CHAPTERS', frozenset())
 
 
 def _ch1_all_owned_mem(garrison, sorties, tick=5000):
