@@ -404,6 +404,92 @@ def test_audit_resolves_marker_from_launched_orders():
     assert audit._sortie_cards_event(record, mem) is None
 
 
+def test_audit_uses_the_immutable_launched_order_not_a_replanned_step():
+    # source/target/purpose が同じなら mechanical step は再計画で使い回される。
+    # 出撃後の計画が cards を持っても、確定時の independent snapshot が空kitなら
+    # その空kitを実態として監査する (docich#7138)。
+    from docich.hanjuku import month_audit as audit
+    mem = _mem({'グリンボー': 2, 'ダイチスイム': 1, 'ブラッキー': 1})
+    mem['plan'] = {
+        'chart_plan': {'orders': [
+            {'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+             'source': 'アルマムーン', 'purpose': 'attack',
+             'cards': ['グリンボー', 'ダイチスイム']}]},
+        'order_context': {'S1': {'expected_metric': {'cards': []}}}}
+    mem['world'] = {'launched_orders': {'S1': {
+        'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+        'source': 'アルマムーン', 'purpose': 'attack', 'cards': [],
+        'kit_policy': 'normal_sortie',
+        'departure_binding': {'step': 'S1', 'general': 'ココット',
+                              'source': 'アルマムーン', 'cards': []}}}}
+    record = {'decision': 'sortie_launch_confirmed', 'chart_step': 'S1',
+              'general': 'ココット', 'target': 'キカンドン',
+              'source': 'アルマムーン', 'purpose': 'attack'}
+    assert audit._sortie_cards_event(record, mem) is None
+
+
+def test_audit_keeps_the_confirmed_plan_when_the_snapshot_kit_is_empty():
+    # 逆方向の回帰: 出撃時点の計画が卵落とし札を要求し、実kitが空なら、
+    # 後から書き換わった計画や実測kitだけで見逃さず監査対象にする。
+    from docich.hanjuku import month_audit as audit
+    mem = _mem({'グリンボー': 1})
+    mem['plan'] = {
+        'chart_plan': {'orders': [
+            {'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+             'source': 'アルマムーン', 'purpose': 'attack', 'cards': []}]},
+        'order_context': {'S1': {'expected_metric': {'cards': ['グリンボー']}}}}
+    mem['world'] = {'launched_orders': {'S1': {
+        'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+        'source': 'アルマムーン', 'purpose': 'attack', 'cards': [],
+        'departure_binding': {'step': 'S1', 'general': 'ココット',
+                              'source': 'アルマムーン', 'cards': []}}}}
+    record = {'decision': 'sortie_launch_confirmed', 'chart_step': 'S1',
+              'general': 'ココット', 'target': 'キカンドン',
+              'source': 'アルマムーン', 'purpose': 'attack'}
+    event = audit._sortie_cards_event(record, mem)
+    assert event is not None
+    assert event['kind'] == 'sortie_without_cards'
+    assert event['planned_cards'] == ['グリンボー']
+
+
+def test_audit_uses_launch_sortie_evidence_after_order_context_is_gone():
+    # launched sortie records copy order_context into evidence at departure.
+    # 月末監査で context / launched snapshot が整理済みでも、その証拠を
+    # 出撃時点の計画として使う。
+    from docich.hanjuku import month_audit as audit
+    mem = _mem({'グリンボー': 2, 'ダイチスイム': 1})
+    mem['plan'] = {'chart_plan': {'orders': [
+        {'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+         'source': 'アルマムーン', 'purpose': 'attack',
+         'cards': ['グリンボー', 'ダイチスイム']}],
+        'order_context': {}}}
+    mem['world'] = {'sorties': {'S1': {
+        'general': 'ココット', 'source': 'アルマムーン', 'target': 'キカンドン',
+        'status': 'arrived',
+        'evidence': {'expected_metric': {'general': 'ココット', 'cards': []},
+                     'observed_metric': {'general': 'ココット', 'cards': []}}}}}
+    record = {'decision': 'sortie_launch_confirmed', 'chart_step': 'S1',
+              'general': 'ココット', 'target': 'キカンドン',
+              'source': 'アルマムーン', 'purpose': 'attack'}
+    assert audit._sortie_cards_event(record, mem) is None
+
+
+def test_audit_snapshot_does_not_inherit_keys_added_by_a_replanned_order():
+    from docich.hanjuku import month_audit as audit
+    mem = _mem({})
+    mem['plan'] = {'chart_plan': {'orders': [
+        {'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+         'source': 'アルマムーン', 'purpose': 'attack',
+         'kit_policy': 'normal_sortie'}]}}
+    mem['world'] = {'launched_orders': {'S1': {
+        'step': 'S1', 'general': 'ココット', 'target': 'キカンドン',
+        'source': 'アルマムーン', 'purpose': 'attack', 'cards': [],
+        'departure_binding': {'step': 'S1', 'general': 'ココット',
+                              'source': 'アルマムーン', 'cards': []}}}}
+    order = audit._sortie_plan_order(mem, 'S1')
+    assert 'kit_policy' not in order
+
+
 def test_audit_excludes_mem_card_drop():
     from docich.hanjuku import month_audit as audit
     mem = _mem({'クースカン': 1}, card_drop={'S1': ['クースカン']})
