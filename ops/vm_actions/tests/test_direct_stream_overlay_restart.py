@@ -133,6 +133,11 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         self.assertIn("restart_soren_overlay_watchers.sh", block)
         self.assertIn("github.event_name == 'push'", block)
         self.assertIn("steps.auth.outputs.target == 'production'", block)
+        self.assertIn("SOREN_ADVANCED_FILES", block)
+        self.assertIn("projection_advanced_files", block)
+        self.assertIn('soren_overlay_watcher_restart_epoch', block)
+        self.assertIn('if [[ "${SOREN_PROJECTION:-}" == deferred && "$independent_advanced" -eq 0 && "$restart_epoch" -eq 0 ]]', block)
+        self.assertIn('if [[ "$independent_advanced" -eq 0 && "$restart_epoch" -eq 0', block)
 
     def test_workflow_restart_is_epoch_gated(self):
         text = WORKFLOW.read_text(encoding="utf-8")
