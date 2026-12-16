@@ -697,3 +697,27 @@ def test_env_value_from_file_bounds_and_parsing(tmp_path):
     assert _env_value_from_file(str(tmp_path / "missing.env"), "A_KEY") == ""
     assert _env_value_from_file(str(path), "bad key") == ""
     assert _env_value_from_file("", "A_KEY") == ""
+
+
+def test_cloudflare_deepseek_v41_flash_parses_alone_and_in_three_stage_chain():
+    from docich.llm.policy import direct_chain
+
+    alone = parse_agents("cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214", {})
+    assert [(s.provider, s.model) for s in alone] == [
+        ("cloudflare-api", "cf/deepseek-ai/deepseek-v4.1-flash-1214")]
+    chain = ("amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
+             "opencode-go-api:deepseek-v4.1-flash")
+    assert [s.provider for s in parse_agents(chain, {})] == [
+        "amd-api", "cloudflare-api", "opencode-go-api"]
+    assert direct_chain(chain, {}, max_agents=3) == chain
+
+
+def test_cloudflare_deepseek_v41_flash_reaches_transport_with_soren_env(tmp_path):
+    _owner_files(tmp_path, soren=f"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID={CF_ACCOUNT}\n"
+                                 "CLOUDFLARE_API_TOKEN=SYNTHETIC_CF\n")
+    result, answer = _direct_call("cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214",
+                                  {"HOME": str(tmp_path)})
+    assert result.returncode == 0
+    settings = _sent(answer)
+    assert settings.model == "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+    assert answer.call_args.kwargs == {"raw_reply": True, "limits": "generation"}

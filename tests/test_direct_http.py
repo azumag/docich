@@ -973,3 +973,21 @@ def test_other_profiles_send_no_opencode_session(name):
     request = _sent_request(settings)
     assert request.get_header("X-opencode-session") is None
     assert request.get_header("User-agent") != "docich-direct/1.0"
+
+
+CF_DEEPSEEK = "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+
+
+def test_cloudflare_deepseek_v41_flash_is_registered_and_accepted():
+    assert CF_DEEPSEEK in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
+    assert direct_http._model_shape_ok("cloudflare", CF_DEEPSEEK)
+    env = {"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "SYNTHETIC_KEY"}
+    settings = direct_http.direct_settings_from_env(
+        "cloudflare", CF_DEEPSEEK.removeprefix("@"), env)
+    assert settings.model == CF_DEEPSEEK
+    assert settings.base_url == "https://api.cloudflare.com/client/v4/accounts/" + "0" * 32 + "/ai/v1"
+    assert direct_http.direct_chat_options(settings) == {"options": {"rejectIfBusy": True}}
+    # The neighbouring IDs stay outside the allowlist.
+    for near in ("cf/deepseek-ai/deepseek-v4.1-flash", "cf/deepseek-ai/deepseek-v4.1-flash-1215"):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.direct_settings_from_env("cloudflare", near, env)
