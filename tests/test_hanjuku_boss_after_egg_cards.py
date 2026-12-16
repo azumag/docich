@@ -7,8 +7,18 @@ the boss kit due after the egg stage; the melee panel that proves that end is
 the moment to open it.
 """
 
+import pytest
+
 from docich.hanjuku.flows import battle as battle_flow
 from docich.hanjuku.os_layer.screen import Battle, Screen
+
+
+@pytest.fixture(autouse=True)
+def isolate_boss_after_egg_trigger(monkeypatch):
+    """Keep unrelated opening/chart card tactics out of this trigger contract."""
+    monkeypatch.setattr(battle_flow, '_tactics', lambda _mem, _step: [])
+    monkeypatch.setattr(battle_flow, '_carried_opening_tactics',
+                        lambda *_args, **_kwargs: [])
 
 
 def post_egg_mem(**battle_extra):
@@ -60,9 +70,10 @@ def test_no_boss_card_open_without_a_carried_card():
 
     actions = battle_flow.battle_step(panel(mem), mem)
 
-    assert actions != [battle_flow.pad('b')]
+    assert actions == [battle_flow.pad('b')]
     assert 'card_flow' not in mem['battle']
     assert [r['decision'] for r in mem['_records'] if r['decision'] == 'battle_card'] == []
+    assert any(r['decision'] == 'battle_command_open_requested' for r in mem['_records'])
     assert any(r['decision'] == 'battle_ally_egg_ended' for r in mem['_records'])
 
 
@@ -71,9 +82,10 @@ def test_an_ordinary_enemy_summon_does_not_use_the_boss_priority():
 
     actions = battle_flow.battle_step(panel(mem), mem)
 
-    assert actions != [battle_flow.pad('b')]
+    assert actions == [battle_flow.pad('b')]
     assert 'card_flow' not in mem['battle']
     assert not any(r['decision'] == 'battle_card' for r in mem['_records'])
+    assert any(r['decision'] == 'battle_command_open_requested' for r in mem['_records'])
     assert any(r['decision'] == 'battle_ally_egg_ended' for r in mem['_records'])
 
 

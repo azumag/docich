@@ -1210,6 +1210,10 @@ def _end_allied_egg_on_melee(mem, cur):
         return False
     cur['ally_egg_lost'] = True
     cur['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
+    rescue = cur.get('survival')
+    if isinstance(rescue, dict):
+        rescue['egg_pending'] = False
+        rescue.pop('egg_wait', None)
     _record(mem, 'battle_ally_egg_ended', **_battle_labels(cur),
             observed_metric={'ally': cur.get('ally'), 'enemy': cur.get('enemy'),
                              'tick': cur['ally_egg_lost_tick'], 'evidence': 'melee_panel'},

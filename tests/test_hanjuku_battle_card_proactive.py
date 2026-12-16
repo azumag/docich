@@ -224,6 +224,46 @@ def test_post_summon_rescue_rearm_never_fires_mid_summon_or_defense():
     assert flow._post_summon_rescue_rearm(mem, mem['battle']) is False
 
 
+def _post_egg_boss_memory(*, egg_pending=False):
+    mem = memory(ally='ヘパイストス', enemy='にせヒーロー', enemy_hp=90, ally_hp=7,
+                 start_ally_hp=11, step='2-B1', castle='ボス',
+                 planned_cards=['バルムンク', 'イッテツーン', 'イッテツーン'],
+                 ally_egg_summoned=True, ally_egg_lost=True,
+                 egg_selected=1, egg_summon_seen=True, enemy_summon_observed=True,
+                 survival={'opens': 1, 'pending_opens': 0, 'menu_ticks': 0,
+                           'egg_priority': True, 'egg_attempted': True,
+                           'egg_attempts': 1, 'egg_attempt_hp': 7,
+                           'egg_pending': egg_pending, 'egg_wait': 0,
+                           'cards_checked': 0, 'cards_attempted': []})
+    mem['chapter'] = 2
+    mem['egg_uses'] = {'ヘパイストス': 3}
+    return mem
+
+
+def test_a_stale_egg_pending_does_not_consume_the_post_egg_melee_panel(monkeypatch):
+    monkeypatch.setattr(flow, '_tactics', lambda _mem, _step: [])
+    mem = _post_egg_boss_memory(egg_pending=True)
+    cur = mem['battle']
+    screen = Screen([], None, '', kind='battle', battle=Battle(
+        'にせヒーロー', 90, 'ヘパイストス', 7))
+    assert flow.battle_step(screen, mem) == [flow.pad('b')]
+    assert cur['survival']['egg_pending'] is False
+    assert any(row.get('decision') in {'battle_card', 'battle_command_open_requested'}
+               for row in mem.get('_records', []))
+
+
+def test_the_post_egg_menu_moves_to_cards_before_resummoning():
+    mem = _post_egg_boss_memory()
+    rows = [TextLine(176, ((176, 'たまごをつかう'),)),
+            TextLine(192, ((176, 'きりふだ'),)),
+            TextLine(208, ((176, 'たいきゃく'),))]
+    screen = Screen(rows, None, 'たまごをつかうきりふだたいきゃく',
+                    kind='battle_menu', menu_rows=rows, menu_cursor=176)
+    assert menus.battle_menu_step(screen, mem) == [menus.pad('down')]
+    assert mem['battle']['survival']['egg_attempts'] == 1
+    assert mem['battle']['survival'].get('egg_pending') is not True
+
+
 # --- 4. 召喚獣戦で切り札を使わない ---------------------------------------------
 
 def _summon_screen(text='こうげきもうこうげき', ally='ヴィーナス',
