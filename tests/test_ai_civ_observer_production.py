@@ -557,6 +557,16 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "constructionCompletedStorehouseEvents": 0,
             "constructionCompletedMarketEvents": 0,
             "constructionCompletedWorkshopEvents": 0,
+            "agentDiedEvents": 0,
+            "agentDiedCauseClassifiedEvents": 0,
+            "agentDiedNaturalLifespanEvents": 0,
+            "agentDiedBasalFoodDeficitEvents": 0,
+            "agentDiedStarvationEvents": 0,
+            "agentDiedLifeStageClassifiedEvents": 0,
+            "agentDiedInfantEvents": 0,
+            "agentDiedJuvenileEvents": 0,
+            "agentDiedAdultEvents": 0,
+            "agentDiedElderEvents": 0,
             "socialObservedAgents": 8,
             "socialAgentsWithMemory": 4,
             "socialMemoryEntries": 6,
@@ -658,6 +668,16 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "constructionCompletedStorehouseEvents": 0,
             "constructionCompletedMarketEvents": 1,
             "constructionCompletedWorkshopEvents": 0,
+            "agentDiedEvents": 2,
+            "agentDiedCauseClassifiedEvents": 2,
+            "agentDiedNaturalLifespanEvents": 1,
+            "agentDiedBasalFoodDeficitEvents": 1,
+            "agentDiedStarvationEvents": 0,
+            "agentDiedLifeStageClassifiedEvents": 1,
+            "agentDiedInfantEvents": 0,
+            "agentDiedJuvenileEvents": 0,
+            "agentDiedAdultEvents": 0,
+            "agentDiedElderEvents": 1,
             "socialObservedAgents": 9,
             "socialAgentsWithMemory": 5,
             "socialMemoryEntries": 8,
@@ -733,6 +753,16 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
             "constructionCompletedStorehouseEvents": 0,
             "constructionCompletedMarketEvents": 1,
             "constructionCompletedWorkshopEvents": 0,
+            "agentDiedEvents": 2,
+            "agentDiedCauseClassifiedEvents": 2,
+            "agentDiedNaturalLifespanEvents": 1,
+            "agentDiedBasalFoodDeficitEvents": 1,
+            "agentDiedStarvationEvents": 0,
+            "agentDiedLifeStageClassifiedEvents": 1,
+            "agentDiedInfantEvents": 0,
+            "agentDiedJuvenileEvents": 0,
+            "agentDiedAdultEvents": 0,
+            "agentDiedElderEvents": 1,
         },
         "metrics": {
             "populationLiving": 11,
@@ -895,6 +925,8 @@ def test_record_payload_places_the_flow_trend_in_current_metrics():
     payload = observer_record_payload(draft, [Response()])
     assert any("窓内訳・移住示唆(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
     assert any("跨地域流入" in item for item in payload["observation"]["currentMetrics"])
+    assert any("死亡推移(最大2): 計▁█ 寿命▁▅ 食不足▁▅ 飢餓▁▁" in item for item in payload["observation"]["currentMetrics"])
+    assert any("死亡イベント2（寿命1・食料不足1 / 老1・段不明1）" in item for item in payload["observation"]["currentMetrics"])
     assert any("会話話題推移(最大2): 資需▅█ 建搬▁▁ 交易▁▁ 目標▁▁" in item for item in payload["observation"]["currentMetrics"])
     assert any("交流・交易: 会話2・交易成立1・失敗1（公開イベント窓） / 話題: 警告1・不足1 / 交易資源: 供(食2)・求(石1)" in item for item in payload["observation"]["currentMetrics"])
     assert (
@@ -1930,6 +1962,45 @@ def test_activity_current_text_marks_unclassified_conversations_without_data():
     )
     broken_trade = dict(activity, tradeResourceClassifiedEvents=3)
     assert _activity_current_text(broken_trade) is None
+
+
+def test_mortality_current_and_trend_render_fixed_aggregates_only():
+    from docich.adapters.ai_civ_observer_program import _mortality_current_text, _mortality_trend_text
+
+    activity = {
+        "classificationPresent": True,
+        "agentDiedEvents": 3,
+        "agentDiedCauseClassifiedEvents": 2,
+        "agentDiedNaturalLifespanEvents": 1,
+        "agentDiedBasalFoodDeficitEvents": 0,
+        "agentDiedStarvationEvents": 1,
+        "agentDiedLifeStageClassifiedEvents": 2,
+        "agentDiedInfantEvents": 0,
+        "agentDiedJuvenileEvents": 0,
+        "agentDiedAdultEvents": 1,
+        "agentDiedElderEvents": 1,
+    }
+    assert _mortality_current_text(activity) == "死亡イベント3（寿命1・飢餓1・死因不明1 / 成1・老1・段不明1）"
+    assert "agent-secret" not in _mortality_current_text(activity)
+
+    broken = dict(activity, agentDiedNaturalLifespanEvents=0)
+    assert _mortality_current_text(broken) is None
+
+    history = [
+        {
+            "agentDiedEvents": 0,
+            "agentDiedNaturalLifespanEvents": 0,
+            "agentDiedBasalFoodDeficitEvents": 0,
+            "agentDiedStarvationEvents": 0,
+        },
+        {
+            "agentDiedEvents": 2,
+            "agentDiedNaturalLifespanEvents": 1,
+            "agentDiedBasalFoodDeficitEvents": 1,
+            "agentDiedStarvationEvents": 0,
+        },
+    ]
+    assert _mortality_trend_text(history) == "死亡推移(最大2): 計▁█ 寿命▁▅ 食不足▁▅ 飢餓▁▁"
 
 
 def test_activity_current_text_and_trend_render_fixed_construction_aggregates_only():

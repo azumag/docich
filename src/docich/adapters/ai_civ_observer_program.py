@@ -38,6 +38,9 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_ACTIVITY_HISTORY_KEYS,
     OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
     OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS,
+    OBSERVER_MORTALITY_CAUSE_KEYS,
+    OBSERVER_MORTALITY_HISTORY_KEYS,
+    OBSERVER_MORTALITY_LIFE_STAGE_KEYS,
     OBSERVER_RESOURCE_HISTORY_TILE_AVAILABILITY_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPLETED_COUNT_KEYS,
     OBSERVER_RESOURCE_FLOW_DEPOSITED_VOLUME_KEYS,
@@ -423,6 +426,80 @@ def _agent_activity_suffix(metrics) -> str:
 
 def _resource_amount(value) -> int | None:
     return value if type(value) is int and not isinstance(value, bool) and value >= 0 else None
+
+
+def _mortality_current_text(activity) -> str | None:
+    """Compact window mortality aggregate; never renders actors or positions."""
+
+    if not isinstance(activity, dict) or activity.get("classificationPresent") is not True:
+        return None
+    if "agentDiedEvents" not in activity:
+        return None
+    values = {}
+    for key in OBSERVER_MORTALITY_HISTORY_KEYS:
+        count = activity.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        values[key] = count
+    total = values["agentDiedEvents"]
+    cause_classified = values["agentDiedCauseClassifiedEvents"]
+    stage_classified = values["agentDiedLifeStageClassifiedEvents"]
+    if cause_classified > total or stage_classified > total:
+        return None
+    if sum(values[key] for key in OBSERVER_MORTALITY_CAUSE_KEYS) != cause_classified:
+        return None
+    if sum(values[key] for key in OBSERVER_MORTALITY_LIFE_STAGE_KEYS) != stage_classified:
+        return None
+    if total == 0:
+        return None
+
+    cause_parts = [
+        f"{label}{values[key]}"
+        for key, label in zip(OBSERVER_MORTALITY_CAUSE_KEYS, ("寿命", "食料不足", "飢餓"))
+        if values[key]
+    ]
+    unknown_causes = total - cause_classified
+    if unknown_causes:
+        cause_parts.append(f"死因不明{unknown_causes}")
+    stage_parts = [
+        f"{label}{values[key]}"
+        for key, label in zip(OBSERVER_MORTALITY_LIFE_STAGE_KEYS, ("幼", "若", "成", "老"))
+        if values[key]
+    ]
+    unknown_stages = total - stage_classified
+    if unknown_stages:
+        stage_parts.append(f"段不明{unknown_stages}")
+    detail_parts = []
+    if cause_parts:
+        detail_parts.append("・".join(cause_parts))
+    if stage_parts:
+        detail_parts.append("・".join(stage_parts))
+    detail = " / ".join(detail_parts)
+    return f"死亡イベント{total}" + (f"（{detail}）" if detail else "")
+
+
+def _mortality_trend_text(history) -> str | None:
+    """Compact mortality-event cause trends from metrics history."""
+
+    series = []
+    for key, label in (
+        ("agentDiedEvents", "計"),
+        ("agentDiedNaturalLifespanEvents", "寿命"),
+        ("agentDiedBasalFoodDeficitEvents", "食不足"),
+        ("agentDiedStarvationEvents", "飢餓"),
+    ):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            series.append((label, values))
+    if len(series) != 4:
+        return None
+    maximum = max(value for _, values in series for value in values)
+    if maximum == 0:
+        return None
+    return (
+        f"死亡推移(最大{maximum}): "
+        + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in series)
+    )
 
 
 def _structure_metrics_text(structures, history=()) -> str | None:
@@ -1321,6 +1398,9 @@ def _population_trend_text(history) -> str | None:
     flow_text = _flow_sparkline_text(history)
     if flow_text is not None:
         text += f" / {flow_text}"
+    mortality_text = _mortality_trend_text(history)
+    if mortality_text is not None:
+        text += f" / {mortality_text}"
     return text
 
 
@@ -1542,7 +1622,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     paused = health.get("paused")
     paused_text = "停止中" if paused is True else "進行中" if paused is False else "不明"
     activity_current = _activity_current_text(draft.get("eventActivity"))
+    mortality_current = _mortality_current_text(draft.get("eventActivity"))
     window_counts = f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}"
+    if mortality_current is not None:
+        window_counts += f" / {mortality_current}"
     if activity_current is not None:
         window_counts += f" / {activity_current}"
     current_metrics = [
