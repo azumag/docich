@@ -1300,11 +1300,11 @@ class HanjukuStatusTest(unittest.TestCase):
         self._ready_gap()
         self._policy(chapter=6)
         result = self.snapshot()['hanjuku']
-        self.assertEqual(result['gap']['castle_cells']['ボス'], [882, 176])
+        self.assertEqual(result['gap']['castle_cells']['ボス'], [824, 184])
         self.assertEqual(result['gap']['castle_cells']['あたしの家'], [370, 748])
         text = '\n'.join(sd.fit_dashboard_lines(sd.render_hanjuku_status(result), width=20))
         self.assertIn('余白城座標: ', text)
-        self.assertIn('"ボス":[882,176]', text)
+        self.assertIn('"ボス":[824,184]', text)
 
         identity = dict(self.identity, game='hanjuku-speedrun')
         self.identity = identity

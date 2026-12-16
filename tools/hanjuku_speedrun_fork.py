@@ -2162,7 +2162,7 @@ def _verify_required_source_patches(files: dict[str, bytes], *,
 
 
 #: Chapter-6 boss shapes as they stood at the pinned source. The original
-#: corner has since fixed its cell at the measured entry aim (882, 184),
+#: corner has since fixed its cell at the building anchor (824, 184),
 #: dropped chapter 6 from the probe and moveable lists, and reworded the
 #: surrounding comments, so normalize those shapes back to the anchored
 #: ones before the exact-count patches run. The patches then apply
@@ -2171,7 +2171,7 @@ def _verify_required_source_patches(files: dict[str, bytes], *,
 #: only: the committed copy is not regenerated and no original-corner
 #: correction is ported into it.
 _CH6_BOSS_SOURCE_NORMALIZATIONS = (
-    ("# candidate, so the cell is (882, 184). That is a single measurement, not yet\n# confirmed. Y stays 184, the measured-entry Y and the Y-view forest centre:\n# the one-step-up corrections to 176 (2026-11-29, restored 2026-12-17 in\n# #7205) came from minimap eyeballing, and the owner then watched live\n# アルマムーン sorties pass north of the base at Y=176 (2026-12-17:\n# 「アルマムーンからの出撃の座標は上すぎる」), so the step is reverted. The\n# flag-derived anchor 8 * (flag + (1, 3)) = (824, 176) (flag (102, 19); the\n# same conversion reproduces chapter 5's and 12's WRAM tiles) is not adopted:\n# no chapter-6 WRAM record has been read, aims at the forest centre it sits\n# beside camped without entering, and the only measured entry aimed at this\n# east-apron cell. A chapter-6 WRAM read or offline entry sweep remains the\n# way to replace this single measured entry.\n# The cell therefore takes neither probes nor a skull override (below).\n",
+    ("# candidate (882, 184). That march reached the base by crossing it, which\n# only a western approach does; from the eastern or southern castles the\n# same aim camps beside the base without entering (owner 2026-12-17:\n# 「アルマムーンからだと入場できるが、ほかの城からだとよこぎらないから入場できなさそう」).\n# The aim therefore sits on the building anchor itself. By the conversion\n# that reproduces every WRAM tile read so far (chapters 1-3 ordinary\n# castles and the chapter 5/12 bosses, 48 records) the GCGX boss flag\n# (102, 19) is the game tile (100, 18), whose anchor 8 * (tile + (3, 4))\n# gives X=824 (anchor Y=176; see below). Y stays 184, the Y-view forest\n# centre and the measured-entry Y: the one-step-up corrections to 176\n# (2026-11-29, 2026-12-17 in #7205) came from minimap eyeballing, and the\n# owner watched live アルマムーン sorties pass north of the base at Y=176\n# (2026-12-17: 「アルマムーンからの出撃の座標は上すぎる」). Chapter 5\n# likewise keeps its WRAM X with the owner's Y step ((744, 288) -> (744,\n# 280)). A chapter-6 WRAM read or offline entry sweep remains the way to\n# replace this further.\n# The cell therefore takes neither probes nor a skull override (below).\n",
      '# candidate, so the cell is (882, 184). That is a single measurement, not yet\n# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.\n# This is an approximate position: the roof checks and the inland search guard\n# the entry, and a live measurement replaces it.\n'),
     ("# Chapters 7, 8 and 11 use the source map's boss flag (the same\n# approximation class as their ordinary castles), so a miss there would\n# otherwise re-send the same cell until the chapter can never end. Chapter\n# 10's cell is a Y-map measurement that keeps its probes. Chapters 5 and 12\n# have WRAM-measured cells and chapter 6's cell is the v449 measured entry\n# aim (chapter 12's entry also measured offline, see CH12_TEMPLE_CELLS);\n# chapter 9's boss moves,\n",
      "# Chapter 6's cell is a Y-view estimate; chapters 7, 8 and 11 use the\n# source map's boss flag (the same approximation class as their ordinary\n# castles), so a miss there would otherwise re-send the same cell until the\n# chapter can never end. Chapter 10's cell is a Y-map measurement that keeps\n# its probes. Chapters 5 and 12 have WRAM-measured cells (chapter 12's entry\n# also measured offline, see CH12_TEMPLE_CELLS) and chapter 9's boss moves,\n"),
@@ -2181,6 +2181,8 @@ _CH6_BOSS_SOURCE_NORMALIZATIONS = (
      "# Chapter 12's temple cell is WRAM- and entry-measured (CH12_TEMPLE_CELLS);\n# its skull reading sits about two tiles north-west of the entry.\nMOVEABLE_BOSS_CELL_CHAPTERS = frozenset({6, 7, 8, 9, 10, 11})\n"),
     ('    chapters (7, 8, 10, 11) and the moving boss (9). Chapters 1-6 and 12\n',
      '    chapters (6, 7, 8, 10, 11) and the moving boss (9). Chapters 1-5 and 12\n'),
+    ("SECRET_BASE_CELLS = {6: {'ボス': (824, 184)}}",
+     "SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}"),
 )
 _CH6_BOSS_TEST_NORMALIZATIONS = (
     ('candidate one tile east, so X is 882. Y keeps the owner\'s one-step-up\n'
