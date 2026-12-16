@@ -222,7 +222,9 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 card_table_text = await page.locator(".hanjuku-card-table").inner_text()
                 assert "ファバード" in card_table_text
                 assert "レクイエム" not in card_table_text
-                assert await page.locator(".hanjuku-card-table .hbadge.is-good").count() >= 2
+                assert "可否" not in card_table_text
+                assert "判定" in card_table_text
+                assert await page.locator(".hanjuku-card-table .hbadge.is-good").count() == 1
                 assert await page.locator(".hanjuku-card-table .hbadge.is-bad").count() == 0
                 assert await page.locator(".hanjuku-egg-panel").count() == 2
                 assert await page.locator(".hanjuku-use-compare td.current").count() == 2
@@ -254,7 +256,7 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 )
                 assert widths["battleMode"] == "1"
                 assert widths["summonMode"] in ("", None)
-                assert float(widths["fonts"]["card"].removesuffix('px')) >= 13
+                assert float(widths["fonts"]["card"].removesuffix('px')) >= 15
                 assert float(widths["fonts"]["eggdrop"].removesuffix('px')) >= 13
                 assert float(widths["fonts"]["badge"].removesuffix('px')) >= 14
                 assert float(widths["fonts"]["useTable"].removesuffix('px')) >= 12

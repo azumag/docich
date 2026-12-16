@@ -667,7 +667,7 @@ html[data-hanjuku-active="1"] .feed-panel.panel-g { flex: 0 0 auto; }
 .hanjuku-eggdrop.is-warn .hanjuku-eggdrop-badge, .hbadge.is-warn { color: #fde68a; border-color: #92722b; }
 .hanjuku-eggdrop.is-neutral .hanjuku-eggdrop-badge, .hbadge.is-neutral, .hbadge.is-unknown { color: #a9c0cf; border-color: #4a6678; }
 .hanjuku-card-table { margin-top: 5px; border: 1px solid #294b61; }
-.hanjuku-card-row { display: grid; grid-template-columns: minmax(58px, 1fr) 24px 29px 35px 28px minmax(58px, 1fr); gap: 3px; align-items: center; padding: 3px; border-top: 1px solid rgba(55, 86, 106, .55); font-size: 12px; }
+.hanjuku-card-row { display: grid; grid-template-columns: minmax(72px, 1fr) 28px 34px 42px minmax(72px, 1fr); gap: 3px; align-items: center; padding: 3px; border-top: 1px solid rgba(55, 86, 106, .55); font-size: 14px; }
 .hanjuku-card-row.head { border-top: 0; background: #0a2231; color: #75d6e6; font-size: 10.5px; font-weight: 800; }
 .hanjuku-card-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hanjuku-card-row .card-name { color: #f0f8fc; font-weight: 700; }
@@ -1458,9 +1458,9 @@ html[data-hanjuku-battle="1"] .hanjuku-eggdrop { margin-top: 3px; padding: 3px; 
 html[data-hanjuku-battle="1"] .hanjuku-eggdrop-badge { font-size: 14px; }
 html[data-hanjuku-battle="1"] .hanjuku-eggdrop-formula { font-size: 13px; }
 html[data-hanjuku-battle="1"] .hanjuku-card-table { margin-top: 3px; }
-html[data-hanjuku-battle="1"] .hanjuku-card-row { padding: 2px 3px; font-size: 13px; }
-html[data-hanjuku-battle="1"] .hanjuku-card-row.head { font-size: 11.5px; }
-html[data-hanjuku-battle="1"] .hanjuku-card-row .hbadge { font-size: 12px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-row { padding: 1px 3px; font-size: 15px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-row.head { font-size: 13px; }
+html[data-hanjuku-battle="1"] .hanjuku-card-row .hbadge { font-size: 14px; }
 /* Sorted droppers are most actionable at the top.  Show the first four so a
    long winning-kit list can never push the six-row summon table past #feed. */
 html[data-hanjuku-battle="1"] .hanjuku-card-table .hanjuku-card-row:nth-of-type(n+6) { display: none; }
@@ -2742,7 +2742,7 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       if (value.duel.cards.length) {
         const tableBox = elem('div', 'hanjuku-card-table');
         const head = elem('div', 'hanjuku-card-row head');
-        for (const label of ['札', 'ID', '卵落', '携/在', '可否', '判定']) head.appendChild(elem('span', '', label));
+        for (const label of ['札', 'ID', '卵落', '携/在', '判定']) head.appendChild(elem('span', '', label));
         tableBox.appendChild(head);
         for (const card of value.duel.cards) {
           const row = elem('div', 'hanjuku-card-row');
@@ -2750,7 +2750,6 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
           row.appendChild(elem('span', '', shownValue(card.id)));
           row.appendChild(elem('span', '', shownValue(card.eggDrop)));
           row.appendChild(elem('span', '', `${shownValue(card.carried)}/${shownValue(card.stock)}`));
-          row.appendChild(elem('span', `hbadge is-${card.useTone}`, hbToneSymbol(card.useTone)));
           row.appendChild(elem('span', `hbadge is-${card.predictionTone}`, `${hbToneSymbol(card.predictionTone)} ${card.prediction}`));
           tableBox.appendChild(row);
         }
