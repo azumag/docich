@@ -561,6 +561,12 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
         return _decide('skill2', 'self_damage')
     if s2 < 0 and s1 >= 0:
         return _decide('skill1', 'self_damage')
+    if (opponent_kind == 'monster'
+            and _monster_display_name(ally.name) == 'フロストベビー'
+            and _fold_skill(expected_second) == _fold_skill('オギャー')):
+        # Owner 2026-12-17: a Frost Baby monster duel defaults to オギャー.
+        # The finisher/self-damage branches above still take precedence.
+        return _decide('skill2', 'frost_baby_ogyaa')
     if s1 != s2:
         return _decide('skill1' if s1 > s2 else 'skill2', pool_rule)
     return _decide(None, 'tie')

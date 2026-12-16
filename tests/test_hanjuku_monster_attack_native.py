@@ -78,6 +78,21 @@ def test_native_menu_low_hp_finisher_follows_the_damage_rank():
     assert mem['monster_menu_choice'] == 'skill2'
 
 
+def test_native_menu_frost_baby_prefers_ogyaa_in_monster_duels():
+    skills = ('バブー', 'オギャー')
+    screen, mem = policy_case('フロストベビー', 'エッグスライム', skills)
+
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    record = mem['_records'][-1]
+    evidence = record['observed_metric']['monster_attack_policy']
+    assert evidence['rule'] == 'frost_baby_ogyaa'
+
+    low_screen, low_mem = policy_case('フロストベビー', 'エッグスライム', skills, enemy_hp=10)
+    assert monster_menu_step(low_screen, low_mem) == [pad('a')]
+    assert low_mem['monster_menu_choice'] == 'skill1'
+
+
 def test_native_menu_general_count_switches_single_vs_all_target():
     # Wiki attack-data row: ハードアタック 9/5 x1; ハードバズーカ 2/2 ALL.
     # The production table now carries this row itself.
