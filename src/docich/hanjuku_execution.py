@@ -21,6 +21,8 @@ MAX_EXECUTIONS = 128
 MAX_PLAN_BYTES = 16384
 BUTTONS = frozenset({'a', 'b', 'x', 'y', 'l', 'r', 'start', 'select',
                      'up', 'down', 'left', 'right'})
+# One decide() may own a measured fast-forward hold; xkit keyup is still in the same tap.
+MAX_PAD_HOLD_MS = 800
 
 
 class ContractError(ValueError):
@@ -263,7 +265,7 @@ class PadAction:
 
     def __post_init__(self):
         _require(type(self.button) is str and self.button in BUTTONS, 'INVALID_BUTTON')
-        _integer(self.hold_ms, 1, 500)
+        _integer(self.hold_ms, 1, MAX_PAD_HOLD_MS)
 
 
 @dataclass(frozen=True)

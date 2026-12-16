@@ -812,6 +812,9 @@ class Screen:
     egg_battle_menu_drawing: bool = False
     priest_ritual_scene: bool = False
     priest_ritual_dialogue: bool = False
+    # Positive red-curtain/dance-hall pixel evidence. Merchants share parts of
+    # this backdrop, so callers must still exclude shop/menu/confirmation kinds.
+    red_curtain_scene: bool = False
     # Positive pixel evidence only; raw lines retain all unknown message cells.
     prose_attached_marks: frozenset[tuple[int, int]] = frozenset()
     # Normalised RGB digest of the frame this screen came from. A flow may
@@ -1776,6 +1779,15 @@ def _header(lines):
             'year': int(year), 'month': int(month), 'gold': int(gold)}
 
 
+def red_curtain_scene(frame: Frame) -> bool:
+    """Measured red-curtain event/dance-hall backdrop, independent of text."""
+    curtain = lambda r, g, b: r > 140 and r > g * 3 and r > b * 1.5
+    dialogue_green = lambda r, g, b: 8 <= r <= 40 and 48 <= g <= 100 and 40 <= b <= 95 and g > r * 1.5
+    return (frame.fraction((0, 0, 32, 128), curtain) > .25
+            and frame.fraction((224, 0, 256, 128), curtain) > .25
+            and frame.fraction((18, 150, 236, 207), dialogue_green) > .5)
+
+
 def parse(frame: Frame, *, phase: str | None = None) -> Screen:
     masks = row_masks(frame, light)
     lines = read_lines(frame, masks=masks)
@@ -1783,6 +1795,7 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
     hand = find_hand(frame)
     screen = Screen(lines=lines, hand=hand, text=text)
     screen.frame_sha256 = frame.digest()
+    screen.red_curtain_scene = red_curtain_scene(frame)
     screen.header = _header(lines)
     screen.selected = _selected(lines, hand)
     screen.battle = _battle(frame)

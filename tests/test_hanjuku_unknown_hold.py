@@ -227,3 +227,12 @@ def test_legacy_non_a_actions_still_pass_during_the_hold_and_cap():
                 for _ in range(O.UNKNOWN_HOLD_ADVANCE * (O.UNKNOWN_HOLD_BURST_MAX + 2))]
     assert sum(out == [O.pad('a')] for out in outcomes) == O.UNKNOWN_HOLD_BURST_MAX
     assert outcomes[-1] == action
+
+
+def test_plain_text_inside_battle_uses_the_bounded_battle_a_hold():
+    mem = {'battle': {'ally': 'デーメーテール', 'enemy': 'ハードマン'}}
+    scr = Screen([], None, 'ゼウスしょうぐんがてきとそうぐうしました!!', kind='text')
+    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(scr, mem, [], f'battle-text{i}') == []
+    assert O.unknown_hold_advance(scr, mem, [], 'battle-text-last') == [
+        O.hold_a(O.BATTLE_TEXT_HOLD_A_FRAMES)]

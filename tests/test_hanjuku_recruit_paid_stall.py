@@ -48,7 +48,7 @@ def test_a_paid_introduction_past_the_bound_still_gets_a_bounded_advance():
 def test_hotloaded_g662_state_recovers_from_the_abort():
     mem = recruit_memory(aborted=True, presses=206)
     mem['shop']['recruit'] = 'deferred_cash'
-    assert policy.month_sub_step(text_frame(94), mem) == [policy.pad('a')]
+    assert policy.month_sub_step(text_frame(94), mem) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
     assert not _flow(mem)['month_sub'].get('aborted')
     assert mem['shop']['recruit'] == 'opened'
     assert any(r['decision'] == 'recruit_paid_receipt' for r in mem['_records'])

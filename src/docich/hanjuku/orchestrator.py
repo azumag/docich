@@ -24,6 +24,7 @@ from .judgment.balloon import balloon_turn_boundary
 from .state.recall_phases import RecallStage
 from .strategy import campaign, card_census as card_census_booking, edition, goals, orders as strategy_orders
 from .os_layer import readers
+from .os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, hold_a
 from .os_layer.navigation import observe_jump_foreground
 from .os_layer.phase import classify, shop_exit_confirmation
 from .version import BOT_VERSION
@@ -1454,6 +1455,8 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
                                           'kind': screen.kind, 'phase': phase,
                                           'variant': mem.get('variant')},
                          reason='読めない画面が同じままなので、Aを1回だけ送って進める')
+    if in_battle and plain:
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return [pad('a')]
 
 

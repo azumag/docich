@@ -7,7 +7,7 @@ from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import parse, find_hand, resume_egg_ritual_panel
 from docich.hanjuku.os_layer.font import UNKNOWN, without_attached_marks, read_lines
 from docich.hanjuku.flows.egg_recovery import resume_egg_ritual_step, _egg_recovery_step
-from docich.hanjuku.os_layer.commands import pad
+from docich.hanjuku.os_layer.commands import FAST_FORWARD_HOLD_A_FRAMES, hold_a
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_recovery_list_return import confirmed
 from docich.hanjuku.state.regions import flow as _flow
@@ -34,10 +34,10 @@ def test_original_result_dialogue_uses_the_same_priest_art_without_claiming_quan
     s = parse(f, phase='concert')
     assert s.hand is None and s.priest_ritual_dialogue and resume_egg_ritual_panel(s)
     m = {'resume_egg_ritual': {'month': '1-5', 'readings': 0}}
-    assert resume_egg_ritual_step(s, m) == [pad('a')]
+    assert resume_egg_ritual_step(s, m) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     assert not m.get('egg_uses') and not _flow(m).get('month_sub')
     m = confirmed(); before = deepcopy((m['egg_uses'], m['shop']))
-    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == [pad('a')]
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     assert before == (m['egg_uses'], m['shop'])
 
 
@@ -45,18 +45,24 @@ def test_original_result_dialogue_uses_the_same_priest_art_without_claiming_quan
 def test_dialogue_text_is_not_a_list_of_one_off_phrases(body):
     s = parse(scene(body).frame(), phase='concert')
     assert s.priest_ritual_scene and s.priest_ritual_dialogue and s.hand is None
-    assert resume_egg_ritual_step(s, {'resume_egg_ritual': {'month':'1-5','readings':0}}) == [pad('a')]
+    assert resume_egg_ritual_step(s, {'resume_egg_ritual': {'month':'1-5','readings':0}}) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
 
 
-@pytest.mark.parametrize('body', ['', '50Gかかります', 'よろしいですか?', 'うむッ!', 'いかんッ!'])
-def test_blank_cost_or_confirmation_has_no_dialogue_authority(body):
+@pytest.mark.parametrize('body,expected', [
+    ('', [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]),
+    ('50Gかかります', []),
+    ('よろしいですか?', []),
+    ('うむッ!', []),
+    ('いかんッ!', []),
+])
+def test_blank_cost_or_confirmation_has_no_dialogue_authority(body, expected):
     s = parse(scene(body).frame(), phase='concert')
     assert s.priest_ritual_scene and not s.priest_ritual_dialogue
     assert not resume_egg_ritual_panel(s)
     m = {'resume_egg_ritual': {'month':'1-5','readings':0}}
-    assert resume_egg_ritual_step(s, m) == []
+    assert resume_egg_ritual_step(s, m) == expected
     m = confirmed()
-    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == []
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == expected
 
 
 @pytest.mark.parametrize('x,y', [(128,151), (232,151), (232,175)])

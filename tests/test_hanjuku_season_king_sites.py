@@ -155,7 +155,7 @@ def test_the_boss_entry_binds_the_site_the_general_marches_on():
     mem = {'chapter': 4, 'tick': 200, 'orders': {'4-B2': 'launched'},
            'sorties': {'4-B2': {'general': 'ゼウス', 'target': '四季王城(南東)', 'source': 'ネクスドリア',
                                 'status': 'en_route', 'tick': 150}}}
-    assert policy.message_step(entry('ゼウスしょうぐんがボスじょうにせめこんだ!!'), mem) == [policy.pad('a')]
+    assert policy.message_step(entry('ゼウスしょうぐんがボスじょうにせめこんだ!!'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack'] == {'general': 'ゼウス', 'castle': '四季王城(南東)', 'side': 'attack',
                              'step': '4-B2', 'entry_evidence': 'measured_boss_entry'}
 

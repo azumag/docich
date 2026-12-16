@@ -843,7 +843,7 @@ def test_adjusted_boss_order_reaches_boss_entry_and_battle_tactics(monkeypatch):
     # Unknown general on the measured boss entry text is still refused.
     assert policy.message_step(_text_screen('ココットしょうぐんがボスじょうにせめこんだ!!'), mem) == []
     entry = 'ゼウスしょうぐんがボスじょうにせめこんだ!!'
-    assert policy.message_step(_text_screen(entry), mem) == [policy.pad('a')]
+    assert policy.message_step(_text_screen(entry), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['step'] == j2 and _plan_region(mem)['attack']['entry_evidence'] == 'measured_boss_entry'
     assert _battle(mem, 'クイーン', 'ゼウス', [85, 85, 80])[-1] == [policy.pad('b')]
     assert mem['battle']['card_flow']['card'] == 'クースカン'
@@ -1016,7 +1016,7 @@ def test_launched_old_generation_keeps_its_tactics_after_a_new_plan(monkeypatch)
     assert _launch(monkeypatch, mem) == [policy.pad('a')]
     assert _world(mem)['launched']['スペンソニア']['general'] == 'ヴィーナス'
     assert policy.message_step(
-        _text_screen('ココットしょうぐんがスペンソニアじょうにのりこんだ'), mem) == [policy.pad('a')]
+        _text_screen('ココットしょうぐんがスペンソニアじょうにのりこんだ'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['step'] == old_j1
     mem['_records'] = []
     assert _battle(mem, 'ガルバンゾー', 'ココット', [50, 50])[-1] == [policy.pad('b')]
@@ -1031,7 +1031,7 @@ def test_launched_old_generation_keeps_its_tactics_after_a_new_plan(monkeypatch)
     assert policy.next_order(mem)['step'] == old_j1
     # The later unit still binds to its own execution id when it arrives.
     assert policy.message_step(
-        _text_screen('ヴィーナスしょうぐんがスペンソニアじょうにのりこんだ'), mem) == [policy.pad('a')]
+        _text_screen('ヴィーナスしょうぐんがスペンソニアじょうにのりこんだ'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['step'] == new_j1
 
 
@@ -1046,14 +1046,14 @@ def test_ambiguous_sorties_are_not_guessed(monkeypatch):
                                   'source': 'ゴーメン', 'cards': [], 'after': None}
                               for k, v in _sorties(mem).items()}
     assert policy.message_step(
-        _text_screen('ココットしょうぐんがスペンソニアじょうにのりこんだ'), mem) == [policy.pad('a')]
+        _text_screen('ココットしょうぐんがスペンソニアじょうにのりこんだ'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['step'] is None
     assert decisions(mem, 'attack_observed')[-1]['deviation_reason'] == 'ambiguous_sortie'
     assert all(v['status'] == 'en_route' for v in _sorties(mem).values())
     # An ambiguous boss entry advances the screen without binding either sortie.
     _plan_region(mem)['attack'] = None
     entry = f'{chart.HERO}しょうぐんがボスじょうにせめこんだ!!'
-    assert policy.message_step(_text_screen(entry), mem) == [policy.pad('a')]
+    assert policy.message_step(_text_screen(entry), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['step'] is None
     assert decisions(mem, 'attack_observed')[-1]['deviation_reason'] == 'ambiguous_sortie'
     assert all(v['status'] == 'en_route' for v in _sorties(mem).values())
@@ -1084,7 +1084,7 @@ def test_ambiguous_boss_entry_fights_with_the_marching_sorties_kit():
         k1: {'general': chart.HERO, 'target': 'けっかい', 'status': 'en_route', 'tick': 2990}}
     mem['_records'] = []
     entry = f'{chart.HERO}しょうぐんがボスじょうにせめこんだ!!'
-    assert policy.message_step(_text_screen(entry), mem) == [policy.pad('a')]
+    assert policy.message_step(_text_screen(entry), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack'] == {'general': chart.HERO, 'castle': 'けっかい', 'side': 'attack',
                              'step': None, 'entry_evidence': 'measured_boss_entry'}
     _battle(mem, 'クイーン', chart.HERO, [70, 70])

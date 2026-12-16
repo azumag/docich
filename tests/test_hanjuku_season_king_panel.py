@@ -164,8 +164,8 @@ def test_parallel_measured_entries_keep_their_own_king_fight_context():
                         'target': '四季王城(北西)', 'tick': 90},
                '4-B1': {'general': 'アルテミス', 'source': 'ネクスドリア', 'status': 'en_route',
                         'target': '四季王城(南西)', 'tick': 91}}}}
-    assert policy.message_step(boss_entry_message('ヴィーナス'), mem) == [policy.pad('a')]
-    assert policy.message_step(boss_entry_message('アルテミス'), mem) == [policy.pad('a')]
+    assert policy.message_step(boss_entry_message('ヴィーナス'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
+    assert policy.message_step(boss_entry_message('アルテミス'), mem) == [policy.hold_a(policy.BATTLE_TEXT_HOLD_A_FRAMES)]
     assert _plan_region(mem)['attack']['general'] == 'アルテミス'
     _plan_region(mem)['attack'] = None
 

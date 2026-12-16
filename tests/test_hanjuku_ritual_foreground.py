@@ -112,3 +112,11 @@ def test_exhausted_cold_owner_cannot_borrow_a_from_generic_frozen_screen_fallbac
         assert actions == []
         assert state['policy']['resume_egg_ritual']['readings'] == p.EGG_RITUAL_LIMIT
         assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])
+
+
+def test_cold_resume_actual_priest_recitation_uses_bounded_a_hold():
+    f = read_png(Path(__file__).parent / 'fixtures/hanjuku/g731-priest-namaste.png')
+    s = parse(f)
+    assert s.priest_ritual_scene
+    m = {'resume_chapter_pending': True, 'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
+    assert p.resume_egg_ritual_step(s, m) == [p.hold_a(p.FAST_FORWARD_HOLD_A_FRAMES)]

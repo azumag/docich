@@ -57,7 +57,8 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                reset_battle_controls,
                                HERO_SURVIVAL_REOPEN_LIMIT)
 from ..judgment.retreat import retreat_allowed_general
-from ..os_layer.commands import _human_menu_open, pad
+from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, _human_menu_open,
+                                 hold_a, pad)
 from ..os_layer.navigation import forget_target_placement
 from ..os_layer.readers import STATUS_NAMES, _duel_named_opponent
 from ..identity import run_identity
@@ -4044,7 +4045,7 @@ def message_step(screen: Screen, mem):
         from .map import confirm_sortie_launch_from_field
         confirm_sortie_launch_from_field(mem, general=general,
                                          evidence='field_encounter_observed')
-        return [pad('a')]
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     boss_entry = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがボスじょうにせめこんだ!!', text)
     if boss_entry:
         general = boss_entry.group(1)
@@ -4055,7 +4056,7 @@ def message_step(screen: Screen, mem):
                 and current.get('general') == general
                 and current.get('entry_evidence') == 'measured_boss_entry'):
             _pop_boss_entry_hold_for(mem, general)
-            return [pad('a')]              # same entry text still on screen
+            return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]              # same entry text still on screen
         # Base boss order or an adjusted/interim boss order (generation-scoped id):
         # the launched order itself must target this chapter's boss castle.
         if not _is_boss_order(_order_for_step(mem, step), mem):
@@ -4074,7 +4075,7 @@ def message_step(screen: Screen, mem):
                                  'step': None, 'entry_evidence': 'measured_boss_entry'}
                 _remember_boss_entry(mem, general, boss_cell, None)
                 _pop_boss_entry_hold_for(mem, general)
-                return [pad('a')]
+                return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
             held = mem.get('boss_entry_hold') or {}
             same_text = held.get('text') == text
             held_n = held.get('n')
@@ -4107,7 +4108,7 @@ def message_step(screen: Screen, mem):
             _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack',
                              'step': step, 'entry_evidence': 'measured_boss_entry'}
             _remember_boss_entry(mem, general, boss_cell, step)
-            return [pad('a')]
+            return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
         _bind_sortie(mem, step, boss_cell, general, preferred=matched_sortie)
         if match == 'matched':
             _confirm_boss_probe(mem, step, boss_cell, general)
@@ -4121,7 +4122,7 @@ def message_step(screen: Screen, mem):
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=boss_cell,
                 expected_metric={'general': general}, observed_metric={'general': general, 'message': text},
                 reason='実測済みのボス城突入文と出撃将軍が一致')
-        return [pad('a')]
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     m = ATTACK.search(text)
     if m:
         general, castle = m.groups()
@@ -4131,7 +4132,7 @@ def message_step(screen: Screen, mem):
         current = _plan_region(mem).get('attack') or {}
         step, match, matched_sortie = _match_sortie_record(mem, castle, general)
         if match != 'matched' and current.get('castle') == castle and current.get('general') == general:
-            return [pad('a')]              # same entry text still on screen
+            return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]              # same entry text still on screen
         # 'legacy' is our own launched record for this general and castle; it
         # may carry no step (g839 step 4210: アマンディーヌ read as side='enemy',
         # which switched off the value-aware retreat policy). A sortie record,
@@ -4151,7 +4152,7 @@ def message_step(screen: Screen, mem):
                                   else 'ambiguous_sortie' if match == 'ambiguous' else 'unplanned_attack'),
                 reason='のりこんだ表示')
         _plan_region(mem)['attack'] = {'general': general, 'castle': castle, 'side': side, 'step': step}
-        return [pad('a')]
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     m = DEFENSE.search(text)
     if m:
         castle = m.group(1)
@@ -4166,7 +4167,7 @@ def message_step(screen: Screen, mem):
             mem.setdefault('defense_seen', {})[castle] = int(mem.get('tick') or 0)
             mem['world_map_due'] = True      # the castle may have fallen without a battle
         _plan_region(mem)['attack'] = {'general': None, 'castle': castle, 'side': 'defense', 'step': None}
-        return [pad('a')]
+        return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return None
 
 
