@@ -1938,7 +1938,9 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                                'attack_started', 'defense_started',
                                'boss_attack_started', 'field_encounter_started'}):
         return None
-    if boss_dispatch and screen.kind == 'map':
+    empty_process_release = (state.get('stage') == PostMonthStage.PROCESS
+                             and not state.get('tasks'))
+    if boss_dispatch and screen.kind == 'map' and not empty_process_release:
         # Only a free field map can be handed to the starved dispatch. On the
         # scan's own X menu/status close path, yielding cannot start a sortie;
         # it strands the foreground with no owner input (docich#6749).
@@ -2423,6 +2425,9 @@ def step(screen, mem, frame, *, boss_dispatch=False):
     if stage == PostMonthStage.PROCESS:
         if screen.kind != 'map':
             if screen.kind in {'main_menu', 'castle_menu', 'castle_info', 'general_list'} or house.roster(screen):
+                if (_plan_region(mem).get('active') is not None
+                        and screen.kind in {'castle_menu', 'general_list'}):
+                    return None
                 return [pad('b')]
             return None
         if not state['tasks']:
