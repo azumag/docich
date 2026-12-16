@@ -4324,7 +4324,8 @@ def _command_open_dying_egg(mem, cur, pending):
         return False
     rescue = cur.get('survival')
     return bool(isinstance(rescue, dict)
-                and not rescue.get('egg_attempted') and not rescue.get('egg_pending')
+                and not rescue.get('egg_pending')
+                and not _egg_attempt_spent(rescue, cur.get('ally_hp'))
                 and _dying_with_egg(mem, cur)
                 and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur))
 
@@ -4334,7 +4335,8 @@ def _command_open_critical_egg_melee(mem, cur, pending):
         return False, 0, 0
     rescue = cur.get('survival')
     if (not isinstance(rescue, dict) or rescue.get('egg_priority') is not True
-            or rescue.get('egg_attempted') or rescue.get('egg_pending')
+            or rescue.get('egg_pending')
+            or _egg_attempt_spent(rescue, cur.get('ally_hp'))
             or not _own_egg_positive(mem, cur) or _own_egg_empty(mem, cur)):
         return False, 0, 0
     hp = cur.get('ally_hp')

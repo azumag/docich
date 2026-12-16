@@ -273,6 +273,45 @@ def test_command_open_critical_burst_retries_once_after_the_p90_open_latency():
     assert retry['observed_metric']['evidence'] == 'confirm_wait_expired'
 
 
+def _post_egg_resummon_open(attempts=1, elapsed=None):
+    if elapsed is None:
+        elapsed = p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    cur = {'ally': 'ガスパチョ', 'enemy': 'カシス', 'ally_hp': 12, 'enemy_hp': 47,
+           'last_ally_hp_drop': 3, 'ally_egg_lost': True,
+           'survival': {'opens': 2, 'pending_opens': 1, 'menu_ticks': 0,
+                        'cards_checked': 0, 'cards_attempted': [],
+                        'egg_attempted': True, 'egg_attempts': attempts,
+                        'egg_summon_confirmed': True, 'egg_priority': True},
+           'command_open_pending': {'owner': 'survival', 'waits': 1,
+                                    'issued_at': time.monotonic() - elapsed,
+                                    'ally_hp': 12, 'enemy_hp': 47}}
+    mem = _wait_mem()
+    mem['egg_uses'] = {'ガスパチョ': 1}
+    return mem, cur
+
+
+def test_command_open_critical_retry_applies_to_a_bounded_post_egg_resummon():
+    """docich#7186: the survival reopen after the first egg monster ended is
+    still the only route to the remaining egg, so it needs the same early
+    transport retry as the first egg attempt."""
+    mem, cur = _post_egg_resummon_open()
+    assert p._dying_with_egg(mem, cur) is True
+    assert p._egg_attempt_spent(cur['survival'], cur['ally_hp']) is False
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_RETRY
+    pending = cur['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True
+    retry = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+
+def test_command_open_critical_retry_stops_at_the_post_egg_attempt_hard_cap():
+    mem, cur = _post_egg_resummon_open(attempts=p.EGG_ATTEMPT_HARD_LIMIT)
+    assert p._egg_attempt_spent(cur['survival'], cur['ally_hp']) is True
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert 'open_retries' not in cur['command_open_pending']
+
+
 def _retreat_open(hp, opened_hp, drop, elapsed=1.0):
     cur = {'ally': 'リディア', 'enemy': 'カシス', 'ally_hp': hp, 'enemy_hp': 73,
            'last_ally_hp_drop': drop,
