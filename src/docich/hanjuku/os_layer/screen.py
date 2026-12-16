@@ -1783,9 +1783,15 @@ def red_curtain_scene(frame: Frame) -> bool:
     """Measured red-curtain event/dance-hall backdrop, independent of text."""
     curtain = lambda r, g, b: r > 140 and r > g * 3 and r > b * 1.5
     dialogue_green = lambda r, g, b: 8 <= r <= 40 and 48 <= g <= 100 and 40 <= b <= 95 and g > r * 1.5
-    return (frame.fraction((0, 0, 32, 128), curtain) > .25
-            and frame.fraction((224, 0, 256, 128), curtain) > .25
-            and frame.fraction((18, 150, 236, 207), dialogue_green) > .5)
+    stage_floor = lambda r, g, b: r > 120 and 70 <= g <= 160 and b < 90 and r > g > b
+    curtains = (frame.fraction((0, 0, 32, 112), curtain) > .25
+                and frame.fraction((224, 0, 256, 112), curtain) > .25)
+    # owner 2026-12-16: the recruit dance has no lower green dialogue box;
+    # its wide brown stage floor is the positive signal. Dark/fade/merchant/
+    # month-menu frames have neither the curtains nor this floor.
+    return curtains and (
+        frame.fraction((18, 150, 236, 207), dialogue_green) > .5
+        or frame.fraction((32, 80, 224, 150), stage_floor) > .4)
 
 
 def parse(frame: Frame, *, phase: str | None = None) -> Screen:

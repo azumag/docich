@@ -40,7 +40,7 @@ def memory(paid=True):
             'egg_zero_owners': ['ココット'], 'egg_uses': {'ココット': 0}}
 
 
-@pytest.mark.parametrize('uid', [1883, 1885, 1886])
+@pytest.mark.parametrize('uid', [1885, 1886])
 @pytest.mark.parametrize('paid', [True, False])
 def test_native_blank_or_fade_does_not_confirm_or_erase_receipt(uid, paid):
     m = memory(paid); old = deepcopy(m)
@@ -49,6 +49,31 @@ def test_native_blank_or_fade_does_not_confirm_or_erase_receipt(uid, paid):
     assert m['shop'] == old['shop'] and m['egg_zero_owners'] == old['egg_zero_owners']
     assert _flow(m)['month_sub']['presses'] == 15
     assert not _flow(m)['month_sub'].get('paid_receipt_recovered')
+
+
+def test_native_paid_dance_stage_fast_forwards_with_payment_evidence():
+    m = memory(False)
+    _flow(m)['month_sub']['presses'] = 0
+    screen = parse(native(1883))
+    assert screen.red_curtain_scene is True
+    assert screen.header['gold'] == 182
+    assert recruit_input_guard(screen, m) is None
+    assert month_sub_step(screen, m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert _flow(m)['month_sub']['recruit_paid_gold'] == 182
+
+
+def test_native_dance_stage_without_payment_evidence_stays_fail_closed():
+    m = memory(False)
+    _flow(m)['month_sub']['gold_before'] = 182
+    screen = parse(native(1883))
+    assert screen.red_curtain_scene is True
+    assert recruit_input_guard(screen, m) == 'unread'
+    assert month_sub_step(screen, m) == []
+
+
+@pytest.mark.parametrize('uid', [1885, 1886, 1927, 1936])
+def test_non_dance_recruit_return_frames_are_not_red_curtain_scenes(uid):
+    assert parse(native(uid)).red_curtain_scene is False
 
 
 def test_native_merchant_cancels_before_paid_receipt_can_revive_old_recruitment():
