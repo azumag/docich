@@ -906,6 +906,100 @@ def test_runtime_pregnancy_loss_activity_counts_fixed_outcomes_and_causes_only()
         mod.diff_observation(malformed_data, malformed_data["previous"])
 
 
+def test_runtime_intervention_activity_counts_autonomy_and_goal_events_only():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [
+        {
+            "id": "evt-before", "tick": 30, "kind": "autonomy_changed", "message": "before",
+            "data": {"enabled": True},
+        },
+        {
+            "id": "evt-autonomy-on", "tick": 31, "kind": "autonomy_changed", "message": "raw agent name",
+            "agentId": "agent-secret", "position": {"x": 9, "y": 9},
+            "data": {"enabled": True},
+        },
+        {
+            "id": "evt-autonomy-off", "tick": 32, "kind": "autonomy_changed", "message": "off",
+            "agentId": "agent-secret-2", "data": {"enabled": False},
+        },
+        {"id": "evt-autonomy-legacy", "tick": 33, "kind": "autonomy_changed", "message": "legacy"},
+        {
+            "id": "evt-goal", "tick": 34, "kind": "goal_changed",
+            "message": "agent-secret received a new goal: secret goal text",
+            "agentId": "agent-secret", "position": {"x": 8, "y": 8},
+        },
+    ]
+
+    activity = mod.diff_observation(data, data["previous"])["eventActivity"]
+    assert activity["autonomyChangedEvents"] == 3
+    assert activity["autonomyChangedClassifiedEvents"] == 2
+    assert activity["autonomyEnabledEvents"] == 1
+    assert activity["autonomyDisabledEvents"] == 1
+    assert activity["goalChangedEvents"] == 1
+    intervention_keys = {
+        key: value for key, value in activity.items()
+        if key.startswith(("autonomy", "goalChanged"))
+    }
+    assert "agent-secret" not in json.dumps(intervention_keys)
+    assert "secret goal text" not in json.dumps(intervention_keys)
+    assert "position" not in json.dumps(intervention_keys)
+
+    diff = mod.diff_observation(data, data["previous"])
+    record = mod.build_record(
+        data,
+        observed_at="2026-10-17T00:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+    )
+    latest = record["metricsHistory"][-1]
+    assert latest["autonomyChangedEvents"] == 3
+    assert latest["autonomyChangedClassifiedEvents"] == 2
+    assert latest["autonomyEnabledEvents"] == 1
+    assert latest["autonomyDisabledEvents"] == 1
+    assert latest["goalChangedEvents"] == 1
+
+    malformed_data = copy.deepcopy(data)
+    malformed_data["events"][1]["data"] = []
+    with pytest.raises(ValueError, match="autonomy change event data is invalid"):
+        mod.diff_observation(malformed_data, malformed_data["previous"])
+
+    malformed_enabled = copy.deepcopy(data)
+    malformed_enabled["events"][1]["data"]["enabled"] = "true"
+    with pytest.raises(ValueError, match="autonomy change event data is invalid"):
+        mod.diff_observation(malformed_enabled, malformed_enabled["previous"])
+
+
+def test_intervention_history_schema_is_fixed_bounded_and_consistent():
+    mod = runtime()
+    valid = {
+        "tick": 1,
+        "observedAt": "2026-12-16T00:00:00+09:00",
+        "populationLiving": 3,
+        "births": 0,
+        "deaths": 0,
+        "autonomyChangedEvents": 3,
+        "autonomyChangedClassifiedEvents": 2,
+        "autonomyEnabledEvents": 1,
+        "autonomyDisabledEvents": 1,
+        "goalChangedEvents": 2,
+    }
+    assert mod.validate_metrics_history([valid])[0]["autonomyChangedEvents"] == 3
+
+    incomplete = dict(valid)
+    del incomplete["autonomyDisabledEvents"]
+    with pytest.raises(ValueError, match="intervention activity is incomplete"):
+        mod.validate_metrics_history([incomplete])
+
+    excessive = dict(valid, autonomyChangedClassifiedEvents=4, autonomyEnabledEvents=2, autonomyDisabledEvents=2)
+    with pytest.raises(ValueError, match="intervention counts exceed their events"):
+        mod.validate_metrics_history([excessive])
+
+    inconsistent = dict(valid, autonomyDisabledEvents=0)
+    with pytest.raises(ValueError, match="intervention autonomy counts are inconsistent"):
+        mod.validate_metrics_history([inconsistent])
+
+
 def test_runtime_mortality_activity_counts_fixed_causes_and_life_stages_only():
     mod = runtime()
     data = copy.deepcopy(load_fixture())

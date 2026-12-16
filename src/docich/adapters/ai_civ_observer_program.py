@@ -41,6 +41,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_AGENT_ACTIVITY_HISTORY_KEYS,
     OBSERVER_CONSTRUCTION_COMPLETED_TYPE_KEYS,
     OBSERVER_CONSTRUCTION_STARTED_TYPE_KEYS,
+    OBSERVER_INTERVENTION_HISTORY_KEYS,
     OBSERVER_MORTALITY_CAUSE_KEYS,
     OBSERVER_MORTALITY_HISTORY_KEYS,
     OBSERVER_MORTALITY_LIFE_STAGE_KEYS,
@@ -495,6 +496,57 @@ def _agent_activity_suffix(metrics) -> str:
 
 def _resource_amount(value) -> int | None:
     return value if type(value) is int and not isinstance(value, bool) and value >= 0 else None
+
+
+def _intervention_current_text(activity) -> str | None:
+    """Compact window autonomy/goal command aggregate; never renders raw goals."""
+
+    if not isinstance(activity, dict) or activity.get("classificationPresent") is not True:
+        return None
+    if "autonomyChangedEvents" not in activity:
+        return None
+    values = {}
+    for key in OBSERVER_INTERVENTION_HISTORY_KEYS:
+        count = activity.get(key)
+        if type(count) is not int or isinstance(count, bool) or count < 0:
+            return None
+        values[key] = count
+    total = values["autonomyChangedEvents"]
+    classified = values["autonomyChangedClassifiedEvents"]
+    if classified > total or values["autonomyEnabledEvents"] + values["autonomyDisabledEvents"] != classified:
+        return None
+    goal_total = values["goalChangedEvents"]
+    if total == 0 and goal_total == 0:
+        return None
+    parts = []
+    if total:
+        detail = f"有効{values['autonomyEnabledEvents']}・無効{values['autonomyDisabledEvents']}"
+        unknown = total - classified
+        if unknown:
+            detail += f"・不明{unknown}"
+        parts.append(f"自律変更{total}（{detail}）")
+    if goal_total:
+        parts.append(f"目標変更{goal_total}")
+    return "外部指示: " + " / ".join(parts)
+
+
+def _intervention_trend_text(history) -> str | None:
+    """Compact intervention-event count trends from metrics history."""
+
+    series = []
+    for key, label in (("autonomyChangedEvents", "自律"), ("goalChangedEvents", "目標")):
+        values = _trailing_resource_series(history, key)
+        if len(values) >= 2:
+            series.append((label, values))
+    if len(series) != 2:
+        return None
+    maximum = max(value for _label, values in series for value in values)
+    if maximum == 0:
+        return None
+    return (
+        f"外部指示推移(最大{maximum}): "
+        + " ".join(f"{label}{_count_sparkline(values, maximum)}" for label, values in series)
+    )
 
 
 def _mortality_current_text(activity) -> str | None:
@@ -1682,6 +1734,9 @@ def _population_trend_text(history) -> str | None:
     role_text = _role_trend_text(history)
     if role_text is not None:
         text += f" / {role_text}"
+    intervention_text = _intervention_trend_text(history)
+    if intervention_text is not None:
+        text += f" / {intervention_text}"
     mortality_text = _mortality_trend_text(history)
     if mortality_text is not None:
         text += f" / {mortality_text}"
@@ -1911,9 +1966,12 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
     activity_current = _activity_current_text(draft.get("eventActivity"))
     mortality_current = _mortality_current_text(draft.get("eventActivity"))
     pregnancy_loss_current = _pregnancy_loss_current_text(draft.get("eventActivity"))
+    intervention_current = _intervention_current_text(draft.get("eventActivity"))
     window_counts = f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}"
     if activity_current is not None:
         window_counts += f" / {activity_current}"
+    if intervention_current is not None:
+        window_counts += f" / {intervention_current}"
     if mortality_current is not None:
         window_counts += f" / {mortality_current}"
     if pregnancy_loss_current is not None:
