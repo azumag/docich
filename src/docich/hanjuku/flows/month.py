@@ -3298,7 +3298,12 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         before, gold, receipt = sub.get('gold_before'), header.get('gold'), sub.get('recruit_paid_gold')
         scope_ok = (sub.get('key') == key if key is not None else
                     mem.get('month') is None or sub.get('key') == mem.get('month'))
-        paid = bool(candidate) or (type(before) is int and scope_ok
+        # The receipt was month-scoped when it was measured.  Do not demand
+        # that every later animation frame re-reads the same header: the
+        # dance HUD's year/month OCR can lag or misread while the stored
+        # candidate/fee evidence is already authoritative.
+        stored_fee = _recruit_fee_observed(sub) or sub.get('paid_candidates') is True
+        paid = bool(candidate) or stored_fee or (type(before) is int and scope_ok
                 and type(receipt) is int and before - receipt == RECRUIT_COST)
         paid = paid or (not sub.get('payment_interrupted')
                         and type(before) is int and key is not None and sub.get('key') == key

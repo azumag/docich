@@ -1780,10 +1780,19 @@ def _header(lines):
 
 
 def red_curtain_scene(frame: Frame) -> bool:
-    """Measured red-curtain event/dance-hall backdrop, independent of text."""
-    curtain = lambda r, g, b: r > 140 and r > g * 3 and r > b * 1.5
+    """Measured red/pink-lit curtain event/dance-hall backdrop, independent of text."""
+    curtain = lambda r, g, b: r > 140 and (
+        (r > g * 3 and r > b * 1.5)
+        # Music/dance lighting turns the same curtain pink: g749's deep red
+        # strips become the measured (248,96,96) stage-light palette.
+        or (r >= 224 and 72 <= g <= 128 and 72 <= b <= 128
+            and abs(g - b) <= 16 and r >= g * 2))
     dialogue_green = lambda r, g, b: 8 <= r <= 40 and 48 <= g <= 100 and 40 <= b <= 95 and g > r * 1.5
-    stage_floor = lambda r, g, b: r > 120 and 70 <= g <= 160 and b < 90 and r > g > b
+    stage_floor = lambda r, g, b: (
+        (r > 120 and 70 <= g <= 160 and b < 90 and r > g > b)
+        # The same floor is lit to (248,224,160), with (224,168,104) shadows,
+        # while the recruitment dance music plays.
+        or (r >= 216 and 152 <= g <= 232 and 88 <= b <= 176 and r > g > b))
     curtains = (frame.fraction((0, 0, 32, 112), curtain) > .25
                 and frame.fraction((224, 0, 256, 112), curtain) > .25)
     # owner 2026-12-16: the recruit dance has no lower green dialogue box;
