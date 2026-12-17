@@ -2739,8 +2739,9 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
         section.appendChild(drop);
       }
 
-      const eggDropExcluded = Boolean(value.duel.eggInfo?.raw?.includes('対象外'));
-      if (value.duel.cards.length && !eggDropExcluded) {
+      const eggDropRaw = value.duel.eggInfo?.raw || '';
+      const eggDropUnavailable = eggDropRaw.includes('対象外') || eggDropRaw.includes('予測 不成立');
+      if (value.duel.cards.length && !eggDropUnavailable) {
         const tableBox = elem('div', 'hanjuku-card-table');
         const head = elem('div', 'hanjuku-card-row head');
         for (const label of ['札', 'ID', '卵落', '携/在']) head.appendChild(elem('span', '', label));

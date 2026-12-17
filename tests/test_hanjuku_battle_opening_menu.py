@@ -61,6 +61,16 @@ def test_wounded_egg_holder_gets_a_menu_attempt_before_any_damage():
     assert 'battle_command_open_requested' in decisions(mem)
 
 
+def test_thought_zero_enemy_does_not_open_an_egg_only_opening_menu_before_critical_hp():
+    mem = memory(hp=13, enemy_hp=60, enemy='シフォン', egg_uses=1)
+    assert p._opening_resource_menu(mem, mem['battle']) is None
+
+    with_cards = memory(hp=13, enemy_hp=60, enemy='シフォン', egg_uses=1,
+                        planned_cards=('フットバース',))
+    window = p._opening_resource_menu(with_cards, with_cards['battle'])
+    assert window is not None and window['held'] == 'cards'
+
+
 def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
     mem = memory()
     p.battle_step(battle(mem), mem)
@@ -73,6 +83,22 @@ def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
     rec = mem['_records'][-1]
     assert rec['decision'] == 'battle_survival_select'
     assert rec['observed_metric']['label'] == 'たまごをつかう'
+
+
+def test_measured_egg_selection_clears_the_unconfirmed_menu_open():
+    # docich#7292: a degraded/incomplete menu path can select the egg without
+    # the full battle-menu receipt that normally pops command_open_pending.
+    # Reaching the egg row still proves the B opened the menu; keeping the
+    # stale pending blocks the post-egg card decision until HP0.
+    mem = memory()
+    mem['battle']['command_open_pending'] = {'owner': 'survival', 'waits': 2}
+    p._note_egg_selected(mem)
+    assert 'command_open_pending' not in mem['battle']
+    assert mem['battle']['egg_selected'] == 1
+    rec = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_receipt_inferred'][-1]
+    assert rec['observed_metric']['owner'] == 'survival'
+    assert rec['observed_metric']['egg_selected'] == 1
 
 
 def test_opening_menu_b_is_not_repressed_while_the_box_may_be_sliding_in():
@@ -135,6 +161,40 @@ def test_opening_menu_retries_b_once_after_p90_during_a_lethal_burst():
     retry = [r for r in mem.get('_records', [])
              if r.get('decision') == 'battle_command_open_retry'][-1]
     assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+
+def test_hp1_survival_open_uses_the_critical_retry_deadline_after_egg_is_spent():
+    # docich#7292: HP1で開いた救済Bは、卵を使い切った後でも致死帯にある。
+    # 5.5秒の通常描画期限まで再送しないと、次の被弾でHP0へ終わる。
+    mem = memory(hp=1, enemy_hp=71, egg_uses=0)
+    screen = battle(mem)
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    pending = mem['battle']['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True
+    retry = [r for r in mem.get('_records', [])
+             if r.get('decision') == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+
+def test_hp1_survival_open_retries_from_an_unknown_transition_frame():
+    mem = memory(hp=1, enemy_hp=71, egg_uses=0)
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    transition = Screen([], None, '', kind='unknown')
+    assert p.command_open_pending_step(transition, mem) == [p.pad('b')]
+    assert mem['battle']['command_open_pending']['open_retries'] == 1
+
+
+def test_survival_open_above_the_loss_floor_keeps_the_full_draw_deadline():
+    mem = memory(hp=5, enemy_hp=71, egg_uses=0)
+    screen = battle(mem)
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    assert p.battle_step(screen, mem) == [{'type': 'wait', 'ms': 50}]
+    assert 'open_retries' not in mem['battle']['command_open_pending']
 
 
 def test_opening_menu_still_offers_cards_first_when_held():

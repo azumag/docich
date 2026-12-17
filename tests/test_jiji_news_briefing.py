@@ -458,3 +458,101 @@ def test_production_dispatch_passes_the_validator_and_long_budgets(tmp_path, mon
     assert seen["validator"] is briefing.llm_output_valid
     # One stage may use the generation ceiling; the chain fits three of them at most.
     assert briefing.LLM_STAGE_TIMEOUT_S <= 120 and briefing.LLM_TOTAL_TIMEOUT_S <= 360
+
+
+def test_llm_chain_is_skipped_when_cancelled_or_deadline_expired(tmp_path):
+    import threading
+    import time as time_module
+
+    for use_cancel in (True, False):
+        root = tmp_path / ("soren-cancel" if use_cancel else "soren-expired")
+        state = tmp_path / ("state-cancel" if use_cancel else "state-expired")
+        state.mkdir()
+        _write_archive(root, [_record(1)])
+        calls = []
+
+        def runner(prompt, agents, env):
+            calls.append(1)
+            return "{}"
+
+        cancel = threading.Event()
+        if use_cancel:
+            cancel.set()
+        deadline = time_module.monotonic() + 60 if use_cancel else time_module.monotonic() - 1
+        payload = briefing.generate_briefing(
+            soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+            script_agents="fixture", llm_runner=runner,
+            env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+            deadline=deadline, cancel=cancel,
+        )
+        # The payload itself is still produced (fallback): the caller's own
+        # post-generation cancel check decides whether it is written.  What
+        # must not happen is spending the paid chain on a doomed payload.
+        assert payload["ok"] is True
+        assert payload["generation_source"] == "fallback"
+        assert calls == []
+
+
+def test_llm_chain_still_runs_with_live_deadline_and_unset_cancel(tmp_path):
+    import threading
+    import time as time_module
+
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_archive(root, [_record(1)])
+    calls = []
+    fallback_slides = briefing.build_fallback_slides([_record(1)])
+    valid_output = json.dumps({"slides": fallback_slides}, ensure_ascii=False)
+
+    def runner(prompt, agents, env):
+        calls.append(1)
+        return valid_output
+
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture", llm_runner=runner,
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+        deadline=time_module.monotonic() + 60, cancel=threading.Event(),
+    )
+    assert payload["generation_source"] == "ai"
+    assert len(calls) == 1
+
+
+def test_run_prompt_receives_shrunken_budget_and_cancel_predicate(tmp_path, monkeypatch):
+    import threading
+    import time as time_module
+
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_archive(root, [_record(1)])
+    captured = {}
+
+    class _Result:
+        returncode = 1
+        output = ""
+
+    def fake_run_prompt(_g, **kwargs):
+        captured.update(kwargs)
+        return _Result()
+
+    monkeypatch.setattr("docich.ai_generate.run_prompt", fake_run_prompt)
+    cancel = threading.Event()
+    deadline = time_module.monotonic() + 30
+
+    briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture",
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+        deadline=deadline, cancel=cancel,
+    )
+
+    # The chain budget must be clamped to the coordinator's remaining window
+    # instead of the full 300 s lane budget (#7293).
+    assert 0 < captured["timeout_sec"] <= 30
+    assert captured["direct_chain_budget_sec"] == captured["timeout_sec"]
+    assert callable(captured["cancelled"])
+    assert captured["cancelled"]() is False
+    cancel.set()
+    assert captured["cancelled"]() is True

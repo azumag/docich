@@ -112,6 +112,11 @@ def _individual_egg_candidate(screen, mem, sub):
     return min(candidates)[2] if candidates else None
 
 
+def _valid_ritual_header(header):
+    return (all(type((header or {}).get(k)) is int for k in ('year', 'month', 'gold'))
+            and header['year'] >= 1 and 1 <= header['month'] <= 12 and header['gold'] >= 0)
+
+
 def _ritual_animation_fast_forward(screen):
     """Unread-choice-free priest animation/typewriter frames may fast-forward."""
     unread_body = any(ord(ch) == 0xfffd
@@ -123,7 +128,10 @@ def _ritual_animation_fast_forward(screen):
                             or re.search(r'[0-9]+[GＧg]', body) is not None
                             or any(word in body for word in ('うむッ', 'いかんッ', 'よろしい', 'かかります')))
     priest_sprite_hand = (116, 82, 137, 96)
+    header = screen.header or {}
+    valid_header = _valid_ritual_header(header)
     return (screen.priest_ritual_scene and not screen.priest_ritual_dialogue
+            and valid_header
             and screen.hand in (None, priest_sprite_hand)
             and not unread_body and not cost_or_confirmation
             and not screen.has('うむッ') and not screen.has('いかんッ'))
@@ -142,6 +150,9 @@ def resume_egg_ritual_step(screen, mem):
         mem.pop('resume_egg_ritual', None)
         return None
     header = screen.header or {}
+    valid_header = _valid_ritual_header(header)
+    if screen.priest_ritual_scene and not valid_header:
+        return []
     if (all(type(header.get(k)) is int for k in ('year', 'month'))
             and _month_key(header) != owner.get('month')):
         mem.pop('resume_egg_ritual', None)
@@ -159,8 +170,9 @@ def resume_egg_ritual_step(screen, mem):
         return []
     if screen.kind != 'text' or not screen.text:
         return []
-    ritual_text = (screen.priest_ritual_scene or screen.priest_ritual_dialogue
-                   or egg_ritual_recitation_panel(screen))
+    ritual_text = (valid_header
+                   and (screen.priest_ritual_scene or screen.priest_ritual_dialogue
+                        or egg_ritual_recitation_panel(screen)))
     _record(mem, 'resume_egg_ritual_dialogue', observed_metric={'readings': readings + 1},
             reason='実儀式準備から復元したカーソル・確認のない会話だけ上限付きで進める。実儀式の会話はA長押し、準備文は従来A。旧支払い・数量・章は引き継がない')
     return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)] if ritual_text else [pad('a')]
@@ -168,9 +180,13 @@ def resume_egg_ritual_step(screen, mem):
 
 def _egg_recovery_step(screen, mem, sub):
     """Measured full-recovery list and NこでNG confirmation; never guess a row."""
+    header = screen.header or {}
+    valid_header = _valid_ritual_header(header)
     if screen.priest_ritual_scene and not screen.priest_ritual_dialogue:
         if sub.get('stage') == MonthSubStage.RECOVERING and _ritual_animation_fast_forward(screen):
             return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
+        return []
+    if screen.priest_ritual_scene and not valid_header:
         return []
     if not screen.text:
         # The paid ritual fades back into the month menu. A on that blank
@@ -384,7 +400,7 @@ def _egg_recovery_step(screen, mem, sub):
     if (sub.get('stage') == MonthSubStage.RECOVERING and full_rows
             and screen.has('どのしょうぐんのたまごを') and screen.has('おはらいしますか?')):
         return []  # returned-list question with an unread hand: do not buy again
-    if (sub.get('stage') == MonthSubStage.RECOVERING
+    if (sub.get('stage') == MonthSubStage.RECOVERING and valid_header
             and (screen.priest_ritual_dialogue or egg_ritual_recitation_panel(screen))):
         return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     return [pad('a')]  # bounded introduction/paid ritual dialogue

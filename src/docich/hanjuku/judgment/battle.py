@@ -2744,6 +2744,7 @@ def _early_resource_rescue_needed(mem, cur):
 
     egg_spent = _egg_attempt_spent(rescue, hp)
     egg_ready = (not rescue.get('egg_pending') and not egg_spent
+                 and _thought_zero_egg_conservation(mem, cur) is None
                  and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur))
 
     cards_ready = False
@@ -2850,7 +2851,7 @@ def _opening_resource_menu(mem, cur):
     egg_unconfirmed = not (_own_egg_empty(mem, cur)
                            or (egg_meta is not None and egg_meta[0] is False
                                and cur.get('own_egg_positive_observed') is not True))
-    if egg_unconfirmed:
+    if egg_unconfirmed and _thought_zero_egg_conservation(mem, cur) is None:
         held = 'egg'
     elif _card_usable_here(cur) and _opening_cards_held(mem, cur):
         held = 'cards'
@@ -3289,6 +3290,7 @@ def _general_egg_rescue_recheck(mem, cur):
             or cur.get('resource_menu_observed') or cur.get('okunote_only_observed')
             or cur.get('independent') or cur.get('cards_selected')
             or rescue.get('egg_attempted') or rescue.get('egg_pending')
+            or _thought_zero_egg_conservation(mem, cur) is not None
             or rescue.get('cards_checked') or rescue.get('cards_attempted')
             or rescue.get('conserving_melee')
             or (cur.get('hero_retreat') or {}).get('selected')
@@ -3365,7 +3367,7 @@ def _hero_losing_melee(cur):
     return ally_lost > 0 and hp * enemy_lost <= enemy * ally_lost
 
 
-def _melee_continuation_evidence(mem, cur):
+def _melee_continuation_evidence(mem, cur, *, allow_card_state=False):
     """An ordinary general may conserve an overwhelming current advantage.
 
     A scoped opening need not be above 70% of maximum HP: that percentage
@@ -3390,7 +3392,8 @@ def _melee_continuation_evidence(mem, cur):
             or cur.get('ally') in (NAME, 'しゅじんこう') or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel') or cur.get('card_summon_observed')
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
-            or cur.get('card_flow') or cur.get('card_damage_rescue_needed')
+            or (not allow_card_state
+                and (cur.get('card_flow') or cur.get('card_damage_rescue_needed')))
             or any(type(n) is not int or n <= 0 for n in
                    (hp, enemy, start, enemy_start, maximum, enemy_maximum))
             or not GENERAL_CRITICAL_RETREAT_HP < hp <= start <= maximum
@@ -3422,6 +3425,42 @@ def _melee_continuation_evidence(mem, cur):
             'enemy_progress': ('hp' if enemy < enemy_start else
                                'soldiers' if soldier_progress else 'not_observed'),
             'ally_max_hp': maximum, **balance}
+
+
+# High-value damage/rare cards worth keeping for a later dangerous fight. This
+# is not a damage ranking: healing and cheap/setup cards keep their existing
+# survival, egg-drop and chart rules.
+CARD_ADVANTAGE_CONSERVE_CARDS = frozenset({
+    'バルムンク', 'グルミー', 'ファバード', 'ハリケーン', 'ビッグウェイブ',
+    'マグネガキン', 'リューキーシ', 'ドデカヘー', 'キャトルミュー',
+})
+
+
+def _card_advantage_conservation(mem, cur, card, *, gate=None):
+    """Measured overwhelming melee evidence for conserving a strong card.
+
+    The evidence is deliberately the same scoped, twofold remaining-force
+    margin used for melee continuation. Unknown HP, soldiers, combat stats,
+    bosses, summons, duels and critical survival stay fail-closed. Explicit
+    egg capture/drop tactics and the owner-specified egg race still win.
+    """
+    if card not in CARD_ADVANTAGE_CONSERVE_CARDS or not isinstance(cur, dict):
+        return None
+    if any(type(cur.get(key)) is int and cur[key] <= 0
+           for key in ('enemy_hp', 'ally_hp')):
+        return None
+    if isinstance(gate, dict) and (
+            gate.get('egg_capture') or gate.get('egg_denial_lethal')
+            or gate.get('role') in {'egg_capture_lethal', 'egg_drop_candidate_not_a_kill'}):
+        return None
+    if _critical_survival_needed(cur) or _dying_with_egg(mem, cur):
+        return None
+    if _egg_race_pressure(mem, cur):
+        return None
+    evidence = _melee_continuation_evidence(mem, cur, allow_card_state=True)
+    if evidence is None:
+        return None
+    return {'card': card, **evidence}
 
 
 def _healthy_melee_margin_evidence(mem, cur, *, allow_empty_egg=False):
@@ -3755,6 +3794,35 @@ def _single_digit_eggless_melee_finish(mem, cur):
             'army_basis': army_basis, **hp_margin}
 
 
+def _thought_zero_egg_conservation(mem, cur):
+    """Evidence for holding our egg against a roster thought-zero enemy.
+
+    Thought zero has no voluntary enemy egg trigger.  The owner-directed
+    contract is therefore stricter than the generic melee conservation rule:
+    do not spend our egg merely because the melee is unfavorable; keep it
+    until the actor is actually dying/critical.  Player-castle defense is
+    excluded because every attacker there uses the thought-one override, and
+    summon/transform/boss contexts keep their own resource rules.
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return None
+    if (cur.get('side') == 'defense'
+            or _critical_survival_needed(cur)
+            or _enemy_transformed(mem, cur)
+            or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel')
+            or cur.get('egg_selected') or cur.get('egg_summon_seen') or cur.get('ally_egg_summoned')
+            or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
+            or cur.get('enemy') in chart.BOSSES.values()
+            or cur.get('enemy') in reference.BOSS_GENERALS):
+        return None
+    enemy = cur.get('enemy')
+    entry = GENERAL_EGGS.get(enemy)
+    if entry is None or entry[1] != 0:
+        return None
+    return {'rule': 'enemy_thought_zero', 'enemy': enemy, 'thought': 0,
+            'critical_hp_ceiling': GENERAL_CRITICAL_RETREAT_HP}
+
+
 def _hold_melee_egg(mem, cur, labels):
     """Preserve a healthy advantage or a scoped, overwhelming ordinary melee.
 
@@ -3769,6 +3837,8 @@ def _hold_melee_egg(mem, cur, labels):
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS):
         return False
+    if _thought_zero_egg_conservation(mem, cur) is not None:
+        return True
     if _single_digit_eggless_melee_finish(mem, cur) is not None:
         return True
     if (cur.get('card_soldiers_current') is not True
@@ -4129,6 +4199,7 @@ def _egg_before_retreat(mem, cur, *, menu=False):
     hp = cur.get('ally_hp')
     spent = _egg_attempt_spent(rescue, hp)
     return (not cur.get('egg_battle') and not cur.get('event_duel')
+            and _thought_zero_egg_conservation(mem, cur) is None
             and _survival_needed(cur)
             # #4606: against an observed summon/large enemy the retreat must not
             # wait behind another probe of the same unreliable command box.
@@ -4392,22 +4463,32 @@ def _command_open_critical_melee(mem, cur, pending):
     floor.  The caller still keeps the toggle guard by only meleeing while a
     readable battle panel is observed; the pending receipt stays alive so
     the menu can still be taken once it foregrounds.
+
+    A survival open at the immediate-loss HP floor has the same transport
+    problem even when the egg was already spent: docich#7292 opened at HP1,
+    waited inputless through the lethal slide, and reached HP0 before the
+    ordinary 5.5s retry deadline.  Higher-HP survival inspections keep the
+    old wait because a speculative A can confirm the wrong row if the menu
+    did in fact open.
     """
-    if pending.get('owner') != 'retreat':
+    owner = pending.get('owner')
+    if owner not in ('retreat', 'survival'):
         return False, 0, 0
     hp = cur.get('ally_hp')
+    if owner == 'survival' and not (type(hp) is int and 0 < hp <= RETREAT_RESOURCE_FLOOR_HP):
+        return False, 0, 0
     opened_hp = pending.get('ally_hp')
     fresh_damage = (type(hp) is int and type(opened_hp) is int
                     and 0 < hp < opened_hp)
     hp_since_open = opened_hp - hp if fresh_damage else 0
+    if type(hp) is int and 0 < hp <= RETREAT_RESOURCE_FLOOR_HP:
+        pending['critical_hp_floor'] = True
     if fresh_damage:
         drop = cur.get('last_ally_hp_drop')
         if type(drop) is int and drop >= COMMAND_OPEN_CRITICAL_HP_DROP:
             pending['critical_hp_drop'] = max(int(pending.get('critical_hp_drop') or 0), drop)
         if hp_since_open >= COMMAND_OPEN_CRITICAL_HP_DROP:
             pending['critical_cumulative_drop'] = True
-        if hp <= RETREAT_RESOURCE_FLOOR_HP:
-            pending['critical_hp_floor'] = True
     critical = bool(pending.get('critical_hp_drop')
                     or pending.get('critical_cumulative_drop')
                     or pending.get('critical_hp_floor'))
@@ -4501,7 +4582,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
     # Repeated B there can close the menu just requested. Melee damage during
     # the slide is expected too, so it is not evidence that the open was
     # dropped; only the measured maximum draw latency can end the ordinary
-    # hold. A lethal egg-priority burst gets one shorter retry instead.
+    # hold. A lethal egg-priority or immediate-loss-HP burst gets one shorter retry instead.
     pending['waits'] = pending.get('waits', 0) + 1
     issued_at = pending.get('issued_at')
     elapsed = (time.monotonic() - float(issued_at)
@@ -4509,11 +4590,15 @@ def _command_open_wait(mem, cur, screen_kind=None):
     critical = False
     hp_since_open = critical_hp_drop = 0
     dying_with_egg = _command_open_dying_egg(mem, cur, pending)
-    if screen_kind == 'battle':
-        critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
-        retreat_critical, retreat_since, retreat_drop = _command_open_critical_melee(mem, cur, pending)
-        if retreat_critical:
-            critical, hp_since_open, critical_hp_drop = True, retreat_since, retreat_drop
+    # HP readings are the last measured panel values, not pixels re-read from
+    # this frame. Unknown/text draw frames therefore still advance the lethal
+    # retry clock; only the power-mash fallback waits for a readable battle
+    # panel below. Gating the clock itself on kind='battle' let docich#7292
+    # spend the whole lethal window in transition frames without a retry.
+    critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
+    owner_critical, owner_since, owner_drop = _command_open_critical_melee(mem, cur, pending)
+    if owner_critical:
+        critical, hp_since_open, critical_hp_drop = True, owner_since, owner_drop
     if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
         expired = False
     elif elapsed is None and pending['waits'] <= COMMAND_OPEN_WAITS:
@@ -4534,7 +4619,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
             return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
         return None
-    if critical:
+    if critical and screen_kind == 'battle':
         if not pending.get('critical_melee_noted'):
             pending['critical_melee_noted'] = True
             metric = {'owner': pending['owner'], 'waits': pending['waits'],

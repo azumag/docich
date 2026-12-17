@@ -232,6 +232,46 @@ def test_chapter_seven_and_later_always_decline_duels(chapter, expected_variant,
         assert 'duel_event' not in mem
 
 
+def test_chapter7_uses_the_fresh_duel_event_when_the_confirmation_text_is_degraded():
+    # 実画面の確認文は選択行だけ残り、果たし合い固有語が欠けることがある。
+    # 直前の挑戦文が同じ章・run内で観測済みなら、未分類の既定承諾へ落とさない。
+    mem = {'chapter': 7, 'tick': 100, '_run_identity': IDENT}
+    policy.note_duel_event(_duel_text_screen('せっしゃ ゼウス ぶげいしゃです',
+                                              opponent_line='せっしゃ ゼウス'), mem)
+    mem['tick'] = 120
+    screen = yes_no_screen('よろしいですかな?', header={'gold': 100})
+
+    policy.yes_no_step(screen, mem)
+    variant, record = variant_of(mem)
+    assert variant == 'decline_duel_chapter7'
+    assert record['choice'] == 'いかんッ!'
+    assert record['observed_metric']['event_context'] is True
+    assert 'duel_event' not in mem
+
+
+@pytest.mark.parametrize('mutate', ['stale', 'foreign_chapter', 'foreign_identity', 'betrayal'])
+def test_degraded_confirmation_without_a_fresh_duel_event_stays_unclassified(mutate):
+    mem = {'chapter': 7, 'tick': 100, '_run_identity': IDENT}
+    policy.note_duel_event(_duel_text_screen('せっしゃ ゼウス ぶげいしゃです',
+                                              opponent_line='せっしゃ ゼウス'), mem)
+    if mutate == 'stale':
+        mem['tick'] = 100 + policy.DUEL_EVENT_WINDOW + 1
+    elif mutate == 'foreign_chapter':
+        mem['tick'] = 120
+        mem['chapter'] = 8
+    elif mutate == 'foreign_identity':
+        mem['tick'] = 120
+        mem['_run_identity'] = OTHER_IDENT
+    else:
+        mem['tick'] = 120
+        mem['duel_event']['betrayal'] = True
+    screen = yes_no_screen('よろしいですかな?', header={'gold': 100})
+
+    policy.yes_no_step(screen, mem)
+    variant, _ = variant_of(mem)
+    assert variant == 'unclassified_prompt', mutate
+
+
 def test_gold_mem_fallback_and_header_priority_in_yes_no():
     mem = {'gold': 600}
     policy.yes_no_step(yes_no_screen('ごあいてか?', header=None), mem)

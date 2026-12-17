@@ -343,6 +343,17 @@ def test_boss_summon_never_returns_the_allied_egg_for_a_carried_card(monkeypatch
     assert mem['battle']['ally_egg_lost'] is False
 
 
+def test_confirmed_ally_summon_drops_the_pre_summon_white_row_latch(monkeypatch):
+    # docich#7291: the selection menu can redraw its white egg row after the
+    # selection input. Once the ally monster menu proves the summon started,
+    # that stale row is not evidence of a post-summon leftover egg.
+    monkeypatch.setattr(menus, '_record', lambda mem, event, **kw: None)
+    mem = _boss_monster_memory(egg_white_seen=True, egg_selected=1)
+    menus.monster_menu_step(_monster_screen(), mem)
+    assert mem['battle']['ally_egg_summoned'] is True
+    assert mem['battle']['egg_white_seen'] is False
+
+
 def test_non_boss_summon_keeps_its_skill(monkeypatch):
     monkeypatch.setattr(menus, '_record', lambda mem, event, **kw: None)
     mem = _boss_monster_memory(castle='しらかわ')
@@ -455,3 +466,34 @@ def test_boss_without_an_usable_egg_opens_cards_from_the_start():
     assert mem['battle']['summon_card_scroll'] == 1
     assert any(r['decision'] == 'battle_summon_card_scroll'
                for r in mem.get('_records', []))
+
+
+def test_an_overwhelming_melee_does_not_open_a_carried_fabard(monkeypatch):
+    # owner 2026-12-18: 明らかに有利な通常戦では、開幕携行札の強い札も温存する。
+    # tactics_done へ入れないので、優位が崩れた後の同じ戦闘では再判定できる。
+    ident = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcdef12', 'generation': 1,
+             'lease_id': 'l'}
+    mem = memory(ally='ヴィーナス', enemy='ココット', enemy_hp=16, ally_hp=70,
+                 start_enemy_hp=24, start_ally_hp=82)
+    cur = mem['battle']
+    cur.update(melee_opening_scope=[dict(ident), 'ヴィーナス', 'ココット', 82, 24],
+               melee_opening_army=[5, 2])
+    mem['_run_identity'] = dict(ident)
+    monkeypatch.setattr(flow, '_tactics', lambda _mem, _step: [])
+    monkeypatch.setattr(flow, '_carried_opening_tactics',
+                        lambda _mem, _cur, _tactics, pressure=False, pressure_reason=None: [
+                            {'enemy': None, 'card': 'ファバード', 'open': True,
+                             'step': 'S1', 'note': '携行ファバード開幕',
+                             'tactic_id': 'carried:test'}])
+    screen = Screen([], None, '', kind='battle', battle=Battle(
+        'ココット', 16, 'ヴィーナス', 70), field_soldiers=(5, 1))
+
+    flow.battle_step(screen, mem)
+
+    assert cur.get('card_flow') is None
+    assert 'carried:test' not in cur['tactics_done']
+    assert not any(row.get('decision') == 'battle_card' and row.get('card') == 'ファバード'
+                   for row in mem.get('_records', []))
+    assert any(row.get('decision') == 'battle_card_advantage_conserved'
+               and row.get('card') == 'ファバード'
+               for row in mem.get('_records', []))

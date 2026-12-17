@@ -28,6 +28,32 @@ def scene(body):
     return c
 
 
+def colour_drifted_native():
+    c = Canvas(); c.rgb = bytearray(native().rgb)
+    for y0, y1, x0, x1 in ((80, 104, 108, 148), (207, 215, 120, 136)):
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                if (x + 3 * y) % 5:
+                    continue
+                i = (y * 256 + x) * 3
+                drift = 3 if (x + y) % 2 else -3
+                c.rgb[i:i + 3] = bytes(min(255, max(0, channel + drift))
+                                       for channel in c.rgb[i:i + 3])
+    return c.frame()
+
+
+def test_capture_colour_drift_still_owns_the_paid_ritual_animation():
+    s = parse(colour_drifted_native(), phase='concert')
+    assert s.priest_ritual_scene
+    m = confirmed()
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
+
+
+def test_merchant_art_does_not_become_a_priest_by_broadened_colour_matching():
+    f = read_png(Path(__file__).parent / 'fixtures/hanjuku/g478-merchant.png')
+    assert not parse(f, phase='concert').priest_ritual_scene
+
+
 def test_original_result_dialogue_uses_the_same_priest_art_without_claiming_quantity():
     f = native()
     assert find_hand(f) == (116, 82, 137, 96)
@@ -83,9 +109,12 @@ def test_ambiguous_added_hand_does_not_hide_a_selection():
 
 
 def test_changed_priest_art_or_other_phase_does_not_suppress_a_hand():
-    c = scene('かいふくしました!'); c.put(108,80,(1,2,3))
+    c = scene('かいふくしました!')
+    for y in range(80, 104):
+        for x in range(108, 128):
+            c.put(x, y, (1, 2, 3))
     s = parse(c.frame(), phase='concert')
-    assert not s.priest_ritual_scene and s.hand is not None
+    assert not s.priest_ritual_scene and not s.priest_ritual_dialogue
     assert not resume_egg_ritual_panel(s)
     s = parse(native(), phase='battle')
     assert not s.priest_ritual_scene and s.hand is not None

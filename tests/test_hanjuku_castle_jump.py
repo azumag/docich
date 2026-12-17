@@ -755,6 +755,8 @@ def test_first_map_frame_after_field_select_is_not_trusted(monkeypatch):
     # The settled field return opens the castle; deploy checks its name.
     assert M.castle_jump_step(screen, mem, None) == [M.pad('a')]
     assert 'castle_jump' not in mem and mem['expect_menu'] is True
+    assert mem['expect_menu_select_step'] == order['step']
+    assert 'castle_verified' not in mem
     confirm = mem['_records'][-1]
     assert confirm['decision'] == 'castle_jump_confirm'
     assert confirm['strategy_variant'] == 'hero_select'

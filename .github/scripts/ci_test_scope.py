@@ -52,6 +52,8 @@ TEST_RELEVANT = [
     'src/**/*.py',
     'tests/**/*.py',
     'tests/**/*.mjs',
+    'scripts/audio/**',
+    'lib/**',
     'conftest.py',
     'requirements*.txt',
     'brains/**',

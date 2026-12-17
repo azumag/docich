@@ -514,3 +514,103 @@ def test_coordinator_honours_an_adapter_declared_preflight_cap(tmp_path):
 
 def test_coordinator_keeps_the_default_preflight_cap_without_a_declaration(tmp_path):
     assert _slow_preflight_coordinator(tmp_path, None).start("robots").status != "succeeded"
+
+
+# --- #7293 preflight_outside_lock ------------------------------------------------
+
+def _unlocked_preflight_coordinator(tmp_path, *, declare_flag, preflight_probe):
+    from docich.game_switch import GameSwitchCoordinator, GameSwitchStore, StepTimeouts
+
+    class UnlockablePreflightAdapter:
+        agent_enabled = False
+
+        def __init__(self, spec):
+            self.spec = spec
+            self.name = "cli"
+            self.requires_round_boundary = False
+            self.round_boundary_timeout_s = None
+            self.live = False
+            if declare_flag:
+                self.preflight_outside_lock = True
+
+        def preflight(self, deadline, cancel):
+            preflight_probe()
+
+        def materialize_runtime(self, deadline, cancel): self.live = True
+        def readiness(self, deadline, cancel): pass
+        def alive(self, deadline, cancel): return self.live
+        def cleanup_runtime(self, deadline, cancel): self.live = False
+        def start_agent(self, deadline, cancel): return None
+        def stop_agent(self, deadline, cancel): pass
+
+    adapters = {}
+
+    def factory(spec):
+        return adapters.setdefault(spec.runtime_id, UnlockablePreflightAdapter(spec))
+
+    return GameSwitchCoordinator(
+        GameSwitchStore(tmp_path / "run"), factory,
+        default_timeout_s=10.0, quiesce_verify_timeout_s=0.3, poll_interval_s=0.01,
+        round_reacquire_timeout_s=0.3,
+        step_timeouts=StepTimeouts(preflight_s=1.0, round_boundary_s=3.0, stop_agent_s=1.0,
+                                   start_s=1.0, agent_start_s=1.0, cleanup_s=1.0, probe_s=0.3),
+    )
+
+
+def test_preflight_outside_lock_releases_the_writer(tmp_path):
+    # preflight_outside_lock を宣言した adapter の preflight 中は writer lock が
+    # 解放され、別の獲得者が exclusive lock を取れる必要がある (#7293)。
+    from docich.game_switch import GameSwitchLock
+
+    observed = {}
+
+    def probe():
+        held = GameSwitchLock(tmp_path / "run").acquire(exclusive=True, blocking=False)
+        observed["acquired"] = True
+        held.release()
+
+    coordinator = _unlocked_preflight_coordinator(tmp_path, declare_flag=True, preflight_probe=probe)
+    result = coordinator.start("robots")
+    assert result.status == "succeeded", result.detail
+    assert observed.get("acquired") is True
+
+
+def test_preflight_without_flag_keeps_the_writer(tmp_path):
+    # フラグ非宣言の adapter は従来どおり writer lock 保持下で preflight する。
+    from docich.game_switch import GameSwitchBusyError, GameSwitchLock
+
+    observed = {}
+
+    def probe():
+        try:
+            GameSwitchLock(tmp_path / "run").acquire(exclusive=True, blocking=False)
+        except GameSwitchBusyError:
+            observed["busy"] = True
+
+    coordinator = _unlocked_preflight_coordinator(tmp_path, declare_flag=False, preflight_probe=probe)
+    result = coordinator.start("robots")
+    assert result.status == "succeeded", result.detail
+    assert observed.get("busy") is True
+
+
+def test_preflight_outside_lock_identity_change_avoids_rollback(tmp_path):
+    # ロック解放中に recovery 等が canonical identity を変えた場合、stale な
+    # driver は rollback せず failed/recovery_required を返し、canonical は
+    # 介入側の状態のまま残る必要がある。
+    from docich.game_switch import ERROR_RECOVERY_REQUIRED, GameSwitchLock, GameSwitchStore
+
+    store = GameSwitchStore(tmp_path / "run")
+
+    def probe():
+        held = GameSwitchLock(tmp_path / "run").acquire(exclusive=True, blocking=False)
+        try:
+            store.canonical.transition({"preparing"}, "recovery_required")
+        finally:
+            held.release()
+
+    coordinator = _unlocked_preflight_coordinator(tmp_path, declare_flag=True, preflight_probe=probe)
+    result = coordinator.start("robots")
+    assert result.status == "failed"
+    assert result.error_code == ERROR_RECOVERY_REQUIRED
+    current, _missing = store.canonical.load()
+    assert current.get("phase") == "recovery_required"

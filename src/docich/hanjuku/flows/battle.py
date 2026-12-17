@@ -33,10 +33,10 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR,
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _card_actor_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
-                               _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
+                               _card_advantage_conservation, _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_selection_copy_entries,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
-                               _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
+                               _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
@@ -1168,6 +1168,9 @@ def _unreadable_battle_frame(screen, mem, cur, *, transition_screen='battle_unre
         elapsed = (time.monotonic() - float(issued_at)
                    if type(issued_at) in (int, float) else None)
         critical, _, _ = _command_open_critical_egg_melee(mem, cur, pending)
+        owner_critical, _, _ = _command_open_critical_melee(mem, cur, pending)
+        if owner_critical:
+            critical = True
         dying_with_egg = _command_open_dying_egg(mem, cur, pending)
         if ((critical or dying_with_egg) and not pending.get('critical_open_retry_used')
                 and elapsed is not None and elapsed >= COMMAND_OPEN_CRITICAL_RETRY_SECONDS):
@@ -2146,6 +2149,21 @@ def battle_step(screen: Screen, mem):
                         and cur.get('card_damage_recheck_key') != signature)):
                 continue  # both chart and survival retries share the recheck budget
             damage_gate = _card_damage_gate(mem, cur, tactic['card'])
+            explicit_egg_tactic = (tactic.get('egg_capture') or tactic.get('egg_denial_lethal')
+                                   or tactic.get('egg_drop_only'))
+            conservation = (None if explicit_egg_tactic else
+                            _card_advantage_conservation(mem, cur, tactic['card'], gate=damage_gate))
+            if conservation is not None:
+                held = cur.setdefault('card_advantage_conserved', {})
+                if held.get(tactic['card']) != signature:
+                    held[tactic['card']] = signature
+                    _record(mem, 'battle_card_advantage_conserved', **_card_actor_labels(cur),
+                            card=tactic['card'], enemy=b.enemy,
+                            expected_metric='HP・戦闘力・兵数の実測優位が崩れること',
+                            observed_metric={**conservation, 'card_damage_gate': damage_gate},
+                            resulting_event='card_not_selected',
+                            reason='実測でHP・戦闘力・兵数が圧倒的に優位なため、強い切り札を温存して白兵を継続')
+                continue
             done.append(tid)
             chained_unconfirmed = (tactic.get('after_card')
                                    and tactic['after_card'] not in cur['cards_used']
@@ -2489,14 +2507,12 @@ def note_duel_event(screen, mem):
             if type(prev_tick) is int and 0 <= tick - prev_tick <= DUEL_EVENT_WINDOW:
                 opponent = prev['opponent']
                 opponent_tick = prev_tick
-    event = {'tick': tick, 'text': flat[-40:]}
+    event = {'tick': tick, 'text': flat[-40:], 'chapter': chapter, 'identity': identity}
     if betrayal:
         event['betrayal'] = True
     if opponent is not None:
         event['opponent'] = opponent
         event['opponent_tick'] = opponent_tick
-        event['chapter'] = chapter
-        event['identity'] = identity
     mem['duel_event'] = event
 
 

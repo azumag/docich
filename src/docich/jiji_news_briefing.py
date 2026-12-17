@@ -807,7 +807,9 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
                       llm_runner: Callable | None = None,
                       material_collector: Callable | None = None,
                       clock: Callable[[], float] | None = None,
-                      mark_covered: bool = True) -> dict:
+                      mark_covered: bool = True,
+                      deadline: float | None = None,
+                      cancel=None) -> dict:
     """Generate one validated slide payload, or a fail-closed status dictionary."""
     clock = clock or time.time
     if soren_root is None:
@@ -839,16 +841,27 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
         try:
             prompt = build_llm_prompt(newest_first, material=material)
             output = ""
-            if llm_allowed:
+            # When invoked from the game-switch preflight, the coordinator's
+            # cancel/deadline bounds the expensive chain: once the switch has
+            # been cancelled or timed out, the payload is discarded anyway, so
+            # starting (or continuing) paid chain stages would only burn quota.
+            aborted = bool(cancel is not None and cancel.is_set())
+            remaining = None if deadline is None else deadline - time.monotonic()
+            if remaining is not None and remaining <= 0:
+                aborted = True
+            if llm_allowed and not aborted:
+                budget = LLM_TOTAL_TIMEOUT_S if remaining is None else min(LLM_TOTAL_TIMEOUT_S, max(1.0, remaining))
                 if llm_runner is not None:
                     output = llm_runner(prompt, script_agents, dispatch_env)
                 else:
                     from .ai_generate import run_prompt
                     result = run_prompt(g, label="CORNER:jiji-news-briefing", agents=script_agents,
                                         prompt_text=prompt, timeout=LLM_STAGE_TIMEOUT_S,
-                                        timeout_sec=LLM_TOTAL_TIMEOUT_S, env=dispatch_env,
+                                        timeout_sec=budget, env=dispatch_env,
                                         validator=llm_output_valid,
-                                        direct_chain_budget_sec=LLM_TOTAL_TIMEOUT_S)
+                                        direct_chain_budget_sec=budget,
+                                        cancelled=(lambda: bool(cancel is not None and cancel.is_set()))
+                                        if cancel is not None else None)
                     output = result.output if result.returncode == 0 else ""
             if not isinstance(output, str):
                 output = getattr(output, "output", "")

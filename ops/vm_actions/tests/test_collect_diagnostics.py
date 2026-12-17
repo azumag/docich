@@ -1107,6 +1107,20 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2082-unconfirmed-move-purpose'
     state['bot_version']='hanjuku-chart-v2089-ch9-wave-scan-rescue'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2089-ch9-wave-scan-rescue'
+    state['bot_version']='hanjuku-chart-v2090-battle-open-receipt'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2090-battle-open-receipt'
+    state['bot_version']='hanjuku-chart-v2091-erabel-picker-panels'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2091-erabel-picker-panels'
+    state['bot_version']='hanjuku-chart-v2092-hero-select-menu-retry'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2092-hero-select-menu-retry'
+    state['bot_version']='hanjuku-chart-v2093-egg-summon-white-reset'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2093-egg-summon-white-reset'
+    state['bot_version']='hanjuku-chart-v2094-card-advantage-conserve'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2094-card-advantage-conserve'
+    state['bot_version']='hanjuku-chart-v2098-unreadable-critical-open'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2098-unreadable-critical-open'
+    state['bot_version']='hanjuku-chart-v2099-duel-event-context'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2099-duel-event-context'
     assert 'SECRET' not in json.dumps(output)
     state.update(end_reason='SECRET-OUTCOME',bot_phase='SECRET-PHASE',bot_actions_sent='SECRET-COUNT',screen_unchanged_seconds=float('nan'))
     output=module._project_corner_state(state)

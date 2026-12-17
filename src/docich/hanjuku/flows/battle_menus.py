@@ -30,8 +30,8 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _begin_card_flow, _book_card_spent, _card_damage_context, _card_miss_evidence, _card_usable_here,
                                _confirm_card_effect,
                                _note_card_flow_event, _note_card_used,
-                               _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
-                               _card_gate_alternatives, _card_gate_choice,
+                               _behind, _boss_battle, _boss_tactics_allowed, _card_advantage_conservation, _card_damage_gate,
+                               _card_damage_key, _card_gate_alternatives, _card_gate_choice,
                                _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow, _measured_boss_kit,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
@@ -45,6 +45,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
+                               _thought_zero_egg_conservation,
                                _command_open_dying_egg, _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
@@ -253,6 +254,12 @@ def _note_egg_selected(mem):
     if isinstance(battle, dict):
         battle['egg_selected'] = int(battle.get('egg_selected') or 0) + 1
         battle['egg_white_seen'] = False
+        pending_open = battle.pop('command_open_pending', None)
+        if isinstance(pending_open, dict):
+            _record(mem, 'battle_command_open_receipt_inferred', **_battle_labels(battle),
+                    observed_metric={'owner': pending_open.get('owner'),
+                                     'egg_selected': battle['egg_selected']},
+                    reason='卵行を読んで選択入力へ進めたため、未確認だった戦闘メニュー開放は成功したとみなし、卵後の切り札判断を開放待ちで止めない')
         ally = battle.get('ally')
         if isinstance(ally, str) and ally:
             bounds = mem.setdefault('egg_selection_upper_bounds', {})
@@ -1383,10 +1390,11 @@ def _survival_menu(screen, mem, cur):
                   and ('きりふだ' not in labels or rescue.get('cards_exhausted')
                        or rescue['cards_checked'] >= 3))
     if single_digit_finish is not None or conserving:
+        thought_zero = _thought_zero_egg_conservation(mem, cur)
         if single_digit_finish is not None:
             conservation = single_digit_finish
         else:
-            conservation = (_healthy_melee_margin_evidence(mem, cur)
+            conservation = (thought_zero or _healthy_melee_margin_evidence(mem, cur)
                             or _melee_continuation_evidence(mem, cur)
                             or {'rule': 'healthy_melee_advantage'})
         # Keeping melee is not evidence that rescue resources are exhausted.
@@ -1400,6 +1408,8 @@ def _survival_menu(screen, mem, cur):
                    if single_digit_finish is not None else {}),
                 reason=('敵HPが一桁で敵卵なし・HP差が十分なため卵を温存して白兵へ戻る'
                         if single_digit_finish is not None else
+                        '敵将軍の思考パターン0には自発的な卵使用がないため、瀕死になるまで卵を温存して白兵へ戻る'
+                        if thought_zero is not None else
                         '実HP・戦闘力と観測兵数または未読兵数の不利側境界で白兵優位のため卵を温存して戻る'))
         return [pad('b')]
     stale = _stale_army_melee_hold(mem, cur) if 'たまごをつかう' in labels else None
@@ -1575,6 +1585,23 @@ def _survival_menu(screen, mem, cur):
     return [pad('a')]
 
 
+def _conserved_strong_card_close(mem, cur, card, names, gate):
+    conservation = _card_advantage_conservation(mem, cur, card, gate=gate)
+    if conservation is None:
+        return None
+    signature = _card_damage_key(mem, cur)
+    held = cur.setdefault('card_advantage_conserved', {})
+    if held.get(card) != signature:
+        held[card] = signature
+        _record(mem, 'battle_card_advantage_conserved', **_card_actor_labels(cur), card=card,
+                expected_metric='HP・戦闘力・兵数の実測優位が崩れること',
+                observed_metric={**conservation, 'card_damage_gate': gate,
+                                 'listed_cards': list(names)},
+                resulting_event='card_not_selected',
+                reason='実測でHP・戦闘力・兵数が圧倒的に優位なため、強い切り札を温存して白兵を継続')
+    return _card_gate_close(mem, cur, names)
+
+
 def _survival_card_list(screen, mem, cur, flow, names):
     rescue = cur['survival']
     rescue['listed_cards'] = list(names)
@@ -1683,6 +1710,9 @@ def _survival_card_list(screen, mem, cur, flow, names):
     if not gate['allowed'] and not _card_refusal_retired(gate.get('role'), cur):
         _card_gate_refused(mem, cur, card, gate, listed_cards=names)
         return _card_gate_close(mem, cur, names)
+    conserved_close = _conserved_strong_card_close(mem, cur, card, names, gate)
+    if conserved_close is not None:
+        return conserved_close
     flow.update(card=card, stage='announce', selection_planned=True)
     # docich#4977: the row-disappearance evidence needs the list seen at
     # selection. The HP/soldier baselines are deliberately NOT snapshotted
@@ -3672,6 +3702,9 @@ def card_list_step(screen: Screen, mem):
                         resulting_event='replacement_not_yet_selected',
                         reason=('非致死拒否は撤回するが、実一覧では致死・回復など優先度の高い札を先に選ぶ'
                                 if retired else '予定札の致死判定を満たさないため実一覧で根拠を満たす札へ移動'))
+        conserved_close = _conserved_strong_card_close(mem, cur, flow['card'], names, gate)
+        if conserved_close is not None:
+            return conserved_close
         retry_same_copy = (flow.get('announce_retried') is True
                            and flow.get('announce_retry_card') == flow.get('card'))
         retry_is_next_copy = False
@@ -6243,6 +6276,11 @@ def monster_menu_step(screen: Screen, mem):
         # the summon episode. Battles whose first menu is the monster's skill
         # menu never pass egg_battle_step, so latch the episode here.
         cur['egg_summon_seen'] = True
+        # The pre-summon white row no longer proves a usable leftover once the
+        # monster menu confirms the summon. A resummon must re-measure the row
+        # after the melee panel returns; otherwise selection-menu redraws keep
+        # a stale positive latch alive through the whole summon (docich#7291).
+        cur['egg_white_seen'] = False
         cur['ally_egg_summoned'] = True
         cur['ally_egg_lost'] = False
         cur.pop('ally_egg_lost_tick', None)

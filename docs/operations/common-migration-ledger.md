@@ -50,8 +50,8 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示 state builder（`lib/direct_broadcast_overlay.mjs`） | docich の builder が応答、soviet 側は legacy | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | 半熟の表示データ整形（docich 側: `soren_corner_stats.py` / `soren_corner_text.py` / `broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`） | docich に実装済み。soviet_now は `lib/docich_corner_text_loader.py` / `lib/overlay_dashboard_cards.py` / `lib/docich_broadcast_state_loader.mjs` で `DOCICH_ROOT` 優先の動的読込（失敗時ローカル fallback） | 本番実測後に soviet_now の旧ローカル実装（`status_dashboard.py` の `render_docich_corner_stats`、`lib/docich_corner_stats.py`、loader の fallback 経路）とテストを撤去 | コード委譲済み・VM 実測待ち |
 | shared overlay service（wrapper / Node runner / unit） | `docich-shared-overlay.service` が本番稼働 | `docich-shared-overlay.service` | **移行済み**（PR 8 で旧実装撤去待ち） |
-| 音声 queue / fence（`outbound_queue.sh`、`runtime_audio_fence.py`） | soviet_now | docich の共通ライブラリ | 未着手 |
-| TTS / say consumer（`say_enqueue.sh`、audio_worker） | soviet_now | docich の audio worker | 未着手 |
+| 音声 queue / fence（`outbound_queue.sh`、`runtime_audio_fence.py`、`outbound_queue_order.py`、`outbound_queue_state.py`） | docich に正典移設済み。soviet_now は `lib/docich_queue_helper.py` 経由で `DOCICH_ROOT` 優先委譲（`soviet_now#1066`、pin 更新済み） | 本番実測後に soviet_now の旧ローカル実装を撤去 | コード委譲済み・VM 実測待ち |
+| TTS / say consumer（`say_enqueue.sh`、TTS スクリプト群、`closed_captions`、`audio_worker.sh`） | docich 側へコード配置済み（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` を使用）。未配線で、本番稼働は soviet_now 側 | docich の audio worker へ切替（PR 12） | コード配置済み・PR 12 切替待ち |
 | ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | soviet_now | docich の radio service | 未着手 |
 | コメント（`comment.sh`、`comment_lib.sh`、chat/comment worker） | soviet_now | docich の comment service | 未着手 |
 | BGM（`bgm_worker.sh`、`soren-bgm.service`） | soviet_now | `docich-bgm.service` | 未着手 |
@@ -81,10 +81,10 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 6b | docich | 運用ツールの owner 認識対応（`DOCICH_SHARED_OVERLAY_OWNER` 解決ヘルパー、reload / memory guard / twica enable / diagnostics / memory alert）と `bin/docich-shared-overlay-install` + `shared_overlay_install.py`（`--status` 読取専用・`--install` は unit 配置と daemon-reload のみ、enable/start 系は一切実行しない） | 6 | なし（既定 `soren` で挙動不変） |
 | 7 | soviet_now | overlay service の所有者を docich へ切り替え | 6 | **実測済み**（2026-12-05 01:13 JST。`systemctl` 切替 2.749 秒、healthz down→全 ready 5.935 秒、X root 実フレーム欠け約 4.6〜5.2 秒。ロールバック不要） |
 | 8 | soviet_now | 旧 overlay 実装を削除 | 7 + 実測 | なし |
-| 9 | docich | queue / lock / fence / dedupe の契約と共通ライブラリを移設 | — | なし → **コード移設済み**（PR 10 委譲待ち） |
-| 10 | soviet_now | queue / fence を docich 委譲 | 9 | 0 秒（次呼出から） |
-| 11 | docich | TTS / say consumer と audio worker を移設 | 9,10 | 切替時に 2〜5 秒の無音 |
-| 12 | soviet_now | audio worker を切り替え、旧実装を削除 | 11 | 同上 |
+| 9 | docich | queue / lock / fence / dedupe の契約と共通ライブラリを移設 | — | なし → **コード移設済み**（PR 10 で委譲済み） |
+| 10 | soviet_now | queue / fence を docich 委譲 | 9 | 0 秒（次呼出から）→ **コード委譲済み**（`soviet_now#1066`、`205ad8cd9` へ pin 更新済み。本番実測待ち） |
+| 11 | docich | TTS / say consumer と audio worker を移設 | 9,10 | なし（配置と契約テストのみ）→ **コード移設済み**（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` 正典。PR 12 切替待ち） |
+| 12 | soviet_now | audio worker を切り替え、旧実装を削除 | 11 | 切替時に 2〜5 秒の無音 |
 | 13 | docich | ラジオを移設 | 11 | 再起動で数秒ラジオ停止 |
 | 14 | soviet_now | ラジオを切り替え、旧実装を削除 | 13 | 同上 |
 | 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる |
@@ -95,6 +95,8 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 20 | 両方 | 第5段階: 残骸削除、`soren-runtime` の worker 縮小、ADR 更新、pin | all | なし |
 | 21 | soviet_now | ADR 0007 段階 F: 旧 `direct_stream` 実装（`lib/direct_stream.py`、`direct_stream.sh`、関連テスト・参照）を撤去 | 段階 E の本番実測（2026-11-07 適用済み） | なし（互換アダプター撤去のみ） |
 | 22 | soviet_now | ADR 0007 段階 G: OBS 関連（`obs_*.sh`、backend `obs` 分岐、`obs.service` drop-in、`obs_capture_watchdog`）を撤去 | 21 + OBS 未使用の再確認 | なし |
+
+注記（PR 12）: `ops/vm_actions/speak_audio_worker.sh` と `ops/vm_actions/report_pr_merge_audio.sh` は現在 `$SOREN_ROOT/workers/audio_worker.sh` の存在および `/proc/<pid>/cmdline` の `workers/audio_worker.sh` を確認している。また `audio_worker.sh` が source する `$SOREN_ROOT/eloop_lib.sh` 経由の `broadcast/comment_lib.sh` は `./say_enqueue.sh` を呼んでいる。PR 12 で起動対象を `scripts/audio/audio_worker.sh` へ切り替える際は、これらと `comment_lib.sh` 側の `say_enqueue.sh` 呼び出し経路、関連テスト、再起動・diagnostics の起動パス/cmdline 判定も同時に更新する。PR 11 では変更しない。
 
 21・22 は ADR 0006 の移行段階とは独立しており、encoder 切替の実測を前提に先行実施できる。段階 F/G の詳細は ADR 0007 §4 を正本とする。
 

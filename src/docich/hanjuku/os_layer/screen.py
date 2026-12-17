@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import collections
-import hashlib
 import re
 
 from .font import UNKNOWN, TextLine, attached_mark_cells, dark, joined, light, read_lines, row_masks, white
@@ -1716,6 +1715,10 @@ def egg_choice_names(screen):
     Labels match MONSTER_SKILLS with digits folded (v99) or one of the
     on-screen spellings in EGG_MONSTER_SCREEN_ALIASES (フリージボーイ,
     タマゴキャリー); before that, one such row hid the whole picker.
+
+    Battle/egg HP panels can remain drawn behind the picker while the game
+    waits at this menu. The exact x176/y176/192/208 triple is still required;
+    background panels do not make those rows a skill menu.
     """
     from ...hanjuku_reference import egg_monster_key
     rows = {line.y: line.spans() for line in screen.menu_rows}
@@ -1726,7 +1729,7 @@ def egg_choice_names(screen):
                 or (spans[0][1] != 'ハズレ' and egg_monster_key(spans[0][1]) is None)):
             return []
         choices.append(spans[0][1])
-    return choices if screen.battle is None and not screen.egg_rows else []
+    return choices
 
 
 def month_confirmation_positions(screen):
@@ -2328,20 +2331,45 @@ def egg_ritual_recitation_panel(screen: Screen) -> bool:
 
 
 def _priest_sprite(frame: Frame) -> bool:
-    """Measured g731/g739 and g1147 priest art, independent of dialogue text."""
+    """Measured g731/g739/g1147 priest art, tolerant of capture colour drift."""
     if (frame.width, frame.height) != (256, 224):
         return False
-    raw = bytes(c for y in range(80, 104) for x in range(108, 148) for c in frame.pixel(x, y))
-    return hashlib.sha256(raw).hexdigest() in {
-        '021ae70f38cddd6a354d1aee2a508db7f57ca05dfd743f795745ad68da76f980',
-        '7a27f65fc4d31567cb70e60e8e98f4b2d998f4d97d6946ef16c487e1652f3ff9',
+    palette = {
+        'tan': (189, 133, 65), 'dark': (32, 32, 32),
+        'orange': (205, 105, 24), 'brown': (139, 56, 0),
+        'light': (189, 189, 189), 'mid': (106, 105, 106),
     }
+    counts = dict.fromkeys(palette, 0)
+    for y in range(80, 104):
+        for x in range(108, 148):
+            pixel = tuple(frame.pixel(x, y))
+            for name, expected in palette.items():
+                if sum((pixel[i] - expected[i]) ** 2 for i in range(3)) <= 27:
+                    counts[name] += 1
+                    break
+    # Exact sprite hashes covered two captures, but the live feed drifts by
+    # one RGB step even when the art is unchanged. These counts keep the
+    # priest's rare dark/orange/brown shape while excluding merchants and
+    # other red-curtain event sprites.
+    return (450 <= counts['tan'] <= 570 and counts['dark'] >= 180
+            and counts['orange'] >= 45 and counts['brown'] >= 35
+            and counts['light'] >= 20 and counts['mid'] >= 12)
 
 
 def _priest_continue_marker(frame: Frame) -> bool:
-    """Only the exact native g1147 bottom-centre continue ornament."""
-    raw = bytes(c for y in range(207, 215) for x in range(120, 136) for c in frame.pixel(x, y))
-    return hashlib.sha256(raw).hexdigest() == '6ddd33c177ba8769804df3da325f13ecff77ba3bff3fb4a8c65109bdcd623f1d'
+    """The bottom-centre triangular continue ornament, tolerant of colour drift."""
+    if (frame.width, frame.height) != (256, 224):
+        return False
+    core = set()
+    for y, x0, x1 in ((211, 124, 131), (212, 125, 130), (213, 126, 129), (214, 127, 128)):
+        core.update((x, y) for x in range(x0, x1))
+    def marker_white(x, y):
+        r, g, b = frame.pixel(x, y)
+        return min(r, g, b) >= 220 and max(r, g, b) - min(r, g, b) <= 24
+    hits = sum(1 for x, y in core if marker_white(x, y))
+    extra = sum(1 for y in range(207, 215) for x in range(120, 136)
+                if (x, y) not in core and marker_white(x, y))
+    return hits >= 12 and extra <= 4
 
 
 def _priest_dialogue_body(screen: Screen) -> bool:
