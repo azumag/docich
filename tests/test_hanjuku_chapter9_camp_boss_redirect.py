@@ -226,11 +226,63 @@ def test_a_whole_island_picker_aborts_instead_of_sending_the_unit_home():
     assert record['resulting_event'] == 'boss_picker_is_world_map'
 
 
-def test_the_monthly_pass_leaves_camps_alone_on_chapter_nine_only():
+def test_the_memless_monthly_pass_keeps_the_old_conservative_camp_skip():
     statuses = {'ヘラ': {'location': 'camp'}}
+    # The mem-less pure fixture keeps the historical conservative shape; the
+    # live caller always passes mem and uses the wave-aware cases below.
     assert pms._tasks(statuses, ['ヘラ'], camp_stays=True) == []
     assert pms._tasks(statuses, ['ヘラ']) == [{'kind': 'recall', 'name': 'ヘラ'}]
     assert pms._camp_stays(mem9()) and not pms._camp_stays(mem9(owned=5)) and not pms._camp_stays({'chapter': 3})
+
+
+def test_the_monthly_pass_recalls_a_camper_when_no_boss_wave_is_live():
+    # docich#7281-7286: the live boss-phase month had no wave entry at all, so
+    # blanket camp_stays left six usable generals out of the army for months.
+    mem = mem9(world={'garrison': {'イデ！': ['ゼウス', 'カシス']}})
+    statuses = {'ヘラ': {'location': 'camp', 'hp': 40, 'max_hp': 40, 'broken': False}}
+    assert pms._tasks(statuses, ['ヘラ'], camp_stays=True, mem=mem) == [
+        {'kind': 'recall', 'name': 'ヘラ'}]
+
+
+def test_the_monthly_pass_keeps_only_a_fit_live_wave_camper():
+    statuses = {'ヘラ': {'location': 'camp', 'hp': 40, 'max_hp': 40, 'broken': False}}
+    base = {'boss_wave_generals': {'ヘラ': {'step': 'A', 'launched': 1}},
+            'world': {'garrison': {'イデ！': ['ゼウス', 'カシス']}}}
+    assert pms._tasks(statuses, ['ヘラ'], camp_stays=True, mem=mem9(**base)) == []
+
+    # Another live wave does not make an unlisted camper part of it.
+    mem = mem9(**{**base, 'boss_wave_generals': {'カシス': {'step': 'A', 'launched': 1}}})
+    assert pms._tasks(statuses, ['ヘラ'], camp_stays=True, mem=mem) == [
+        {'kind': 'recall', 'name': 'ヘラ'}]
+
+    # A broken or half-HP wave camper cannot fight and returns for repair/regrouping.
+    for row in ({'broken': True}, {'hp': 20, 'max_hp': 40}):
+        hurt = {'ヘラ': {'location': 'camp', 'hp': 40, 'max_hp': 40, 'broken': False, **row}}
+        assert pms._tasks(hurt, ['ヘラ'], camp_stays=True, mem=mem9(**base)) == [
+            {'kind': 'recall', 'name': 'ヘラ'}]
+
+
+def test_the_monthly_pass_recalls_a_camper_after_the_wave_is_stale():
+    mem = mem9(tick=30000,
+               boss_wave_generals={'ヘラ': {'step': 'A', 'launched': 1}},
+               world={'garrison': {'イデ！': ['ゼウス', 'カシス']}})
+    statuses = {'ヘラ': {'location': 'camp', 'hp': 40, 'max_hp': 40, 'broken': False}}
+    assert pms._tasks(statuses, ['ヘラ'], camp_stays=True, mem=mem) == [
+        {'kind': 'recall', 'name': 'ヘラ'}]
+
+
+def test_the_incident_cluster_shape_recalls_nonwave_camps_injured_first():
+    """#7281-7286: one broken HP1 camper and five intact egg-holders."""
+    rows = [
+        ('アポロン', 1, 74, True), ('ソーピニヨン', 48, 48, False),
+        ('どうし', 90, 90, False), ('デュオニソス', 54, 54, False),
+        ('ブカティーニ', 42, 42, False), ('キッシュ', 26, 26, False)]
+    statuses = {name: {'location': 'camp', 'hp': hp, 'max_hp': maximum,
+                       'broken': broken}
+                for name, hp, maximum, broken in rows}
+    mem = mem9(world={'garrison': {'イデ！': ['ゼウス', 'カシス']}})
+    tasks = pms._tasks(statuses, list(statuses), camp_stays=True, mem=mem)
+    assert tasks == [{'kind': 'recall', 'name': name} for name, _hp, _max, _broken in rows]
 
 
 def test_a_second_redirect_cannot_reuse_the_first_redirects_jump_receipt():
