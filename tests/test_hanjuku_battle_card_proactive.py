@@ -343,6 +343,17 @@ def test_boss_summon_never_returns_the_allied_egg_for_a_carried_card(monkeypatch
     assert mem['battle']['ally_egg_lost'] is False
 
 
+def test_confirmed_ally_summon_drops_the_pre_summon_white_row_latch(monkeypatch):
+    # docich#7291: the selection menu can redraw its white egg row after the
+    # selection input. Once the ally monster menu proves the summon started,
+    # that stale row is not evidence of a post-summon leftover egg.
+    monkeypatch.setattr(menus, '_record', lambda mem, event, **kw: None)
+    mem = _boss_monster_memory(egg_white_seen=True, egg_selected=1)
+    menus.monster_menu_step(_monster_screen(), mem)
+    assert mem['battle']['ally_egg_summoned'] is True
+    assert mem['battle']['egg_white_seen'] is False
+
+
 def test_non_boss_summon_keeps_its_skill(monkeypatch):
     monkeypatch.setattr(menus, '_record', lambda mem, event, **kw: None)
     mem = _boss_monster_memory(castle='しらかわ')
