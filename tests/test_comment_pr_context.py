@@ -125,7 +125,7 @@ def test_api_detail_is_fetched_only_on_mention_and_sanitized(tmp_path):
     assert len(urls) == 2
     assert urls[0][0] == "https://api.github.com/repos/azumag/docich/pulls/123"
     assert urls[1][0] == "https://api.github.com/repos/azumag/docich/pulls/123/files?per_page=15"
-    assert (tmp_path / "cache/123.json").exists()
+    assert (tmp_path / "cache/azumag__docich__123.json").exists()
 
 
 def test_valid_cache_hit_avoids_api_call(tmp_path):
@@ -133,7 +133,7 @@ def test_valid_cache_hit_avoids_api_call(tmp_path):
     detail = {"repo": "azumag/docich", "number": 123, "title": "cached", "body": "cache body", "files": ["a.py"]}
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir()
-    (cache_dir / "123.json").write_text(json.dumps({"fetched_at": 1000, "detail": detail}), encoding="utf-8")
+    (cache_dir / "azumag__docich__123.json").write_text(json.dumps({"fetched_at": 1000, "detail": detail}), encoding="utf-8")
     pr = row(123)
     result = pr_context.fetch_pr_detail(pr, env=state, opener=lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("network")), now=1001)
     assert result == detail
@@ -144,7 +144,7 @@ def test_expired_detail_cache_is_refetched(tmp_path):
     cache_dir = tmp_path / "cache"
     cache_dir.mkdir()
     stale = {"repo": "azumag/docich", "number": 123, "title": "stale", "body": "old", "files": []}
-    (cache_dir / "123.json").write_text(
+    (cache_dir / "azumag__docich__123.json").write_text(
         json.dumps({"fetched_at": 1000, "detail": stale}), encoding="utf-8")
     urls = []
     opener = fake_opener([
@@ -207,3 +207,93 @@ def test_pipeline_appends_context_without_breaking_offline_prompt(tmp_path):
     prompt_text, _category = pipeline.build_prompt_for(intake_obj, rows, env=state)
     assert pr_context.LIST_HEADING in prompt_text
     assert "#123" in prompt_text
+
+
+def test_cache_file_name_is_repo_qualified(tmp_path):
+    assert pr_context._cache_file_name("azumag/docich", 123) != pr_context._cache_file_name("azumag/soviet_now", 123)
+    assert pr_context._cache_file_name("azumag/docich", 123) == "azumag__docich__123.json"
+    state = env_for(tmp_path)
+    detail = {"repo": "azumag/docich", "number": 123, "title": "cached", "body": "cache body", "files": []}
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    (cache_dir / "azumag__docich__123.json").write_text(
+        json.dumps({"fetched_at": 1000, "detail": detail}), encoding="utf-8")
+    other = row(123)
+    other["repo"] = "azumag/soviet_now"
+    # The docich cache entry must not satisfy a different repo's lookup even
+    # when the PR number matches: it misses and fetches instead.
+    opener = fake_opener([
+        {"title": "other repo", "body": "## 概要\n\nother body"},
+        [{"filename": "x.py"}],
+    ], [])
+    result = pr_context.fetch_pr_detail(other, env=state, opener=opener, now=1001)
+    assert result is not None
+    assert result["repo"] == "azumag/soviet_now"
+    assert (cache_dir / "azumag__soviet_now__123.json").exists()
+    # The original entry is still intact.
+    assert json.loads((cache_dir / "azumag__docich__123.json").read_text(encoding="utf-8"))["detail"]["repo"] == "azumag/docich"
+
+
+def test_cache_sweep_removes_expired_and_garbage_files(tmp_path):
+    state = env_for(tmp_path)
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    expired = {"repo": "azumag/docich", "number": 999, "title": "old", "body": "", "files": []}
+    (cache_dir / "azumag__docich__999.json").write_text(
+        json.dumps({"fetched_at": 1000, "detail": expired}), encoding="utf-8")
+    (cache_dir / "garbage.json").write_text("not json", encoding="utf-8")
+    now = 1000 + pr_context.DETAIL_CACHE_TTL_SEC + 1
+    opener = fake_opener([
+        {"title": "fresh", "body": "## 概要\n\nfresh body"},
+        [{"filename": "fresh.py"}],
+    ], [])
+    result = pr_context.fetch_pr_detail(row(123), env=state, opener=opener, now=now)
+    assert result is not None
+    assert not (cache_dir / "azumag__docich__999.json").exists()
+    assert not (cache_dir / "garbage.json").exists()
+    assert (cache_dir / "azumag__docich__123.json").exists()
+
+
+def test_cache_sweep_caps_file_count(tmp_path):
+    state = env_for(tmp_path)
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    now = 5000.0
+    for index in range(pr_context.DETAIL_CACHE_MAX_FILES + 5):
+        detail = {"repo": "azumag/docich", "number": 10_000 + index, "title": "t", "body": "", "files": []}
+        (cache_dir / f"azumag__docich__{10_000 + index}.json").write_text(
+            json.dumps({"fetched_at": now - index, "detail": detail}), encoding="utf-8")
+    opener = fake_opener([
+        {"title": "fresh", "body": "## 概要\n\nfresh body"},
+        [{"filename": "fresh.py"}],
+    ], [])
+    result = pr_context.fetch_pr_detail(row(123), env=state, opener=opener, now=now)
+    assert result is not None
+    remaining = list(cache_dir.glob("*.json"))
+    assert len(remaining) <= pr_context.DETAIL_CACHE_MAX_FILES
+    # The newest entry must survive the cap.
+    assert (cache_dir / "azumag__docich__123.json").exists()
+
+
+def test_build_context_uses_injected_now_for_cache_ttl(tmp_path):
+    state = env_for(tmp_path)
+    write_rows(Path(state["DOCICH_RECENT_MERGED_PRS_FILE"]), [row(123)])
+    detail = {"repo": "azumag/docich", "number": 123, "title": "cached", "body": "cache body", "files": []}
+    cache_dir = tmp_path / "cache"
+    cache_dir.mkdir()
+    # Fresh relative to the injected NOW, but stale relative to real
+    # wall-clock time (the test NOW constant is in the past).  If the injected
+    # now is not propagated into fetch_pr_detail, the entry looks expired and
+    # the network path runs, failing this test.
+    (cache_dir / "azumag__docich__123.json").write_text(
+        json.dumps({"fetched_at": NOW.timestamp() - 1, "detail": detail}), encoding="utf-8")
+    opener = lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("network must not be called"))
+    output = pr_context.build_context("#123 これどうなった？", env=state, now=NOW, opener=opener)
+    assert "cache body" in output
+
+
+def test_expired_shared_deadline_skips_network(tmp_path):
+    state = env_for(tmp_path)
+    opener = lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("network must not be called"))
+    result = pr_context.fetch_pr_detail(row(123), env=state, opener=opener, now=1000, deadline=-1.0)
+    assert result is None
