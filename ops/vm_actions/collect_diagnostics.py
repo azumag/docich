@@ -9764,6 +9764,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2092-hero-select-menu-retry",
             "hanjuku-chart-v2093-egg-summon-white-reset",
             "hanjuku-chart-v2094-card-advantage-conserve",
+            "hanjuku-chart-v2095-egg-ritual-colour-drift",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
