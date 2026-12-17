@@ -227,6 +227,9 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 assert await page.locator(".hanjuku-card-table .hbadge.is-good").count() == 1
                 assert await page.locator(".hanjuku-card-table .hbadge.is-bad").count() == 0
                 assert await page.locator(".hanjuku-egg-panel").count() == 2
+                egg_panel_text = await page.locator(".hanjuku-egg-panel").all_inner_texts()
+                assert all("カラフルエッグ" not in text and "ワンダーエッグ" not in text
+                           for text in egg_panel_text)
                 assert await page.locator(".hanjuku-use-compare td.current").count() == 2
                 use_rows = await page.locator(".hanjuku-use-compare tbody tr th").all_inner_texts()
                 assert use_rows == ["5", "4", "3", "2", "1", "0"]
