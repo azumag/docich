@@ -34,7 +34,10 @@ def memory(target=NAMES[-1], quantity=1):
             'recruit_roster': {'identity': identity, 'chapter': 9, 'month': '22-7',
                 'tick': 90, 'complete': True, 'names': ['どうし'], 'wages': {'どうし': 0}},
             'shop': {'key': '22-7', 'items': [[target, quantity]], 'reserve': 0,
-                     'bargain_listing_planned': True, 'bargain_planned': True, 'egg': 'done'}}
+                     'bargain_listing_planned': True, 'bargain_planned': True, 'egg': 'done',
+                     # These batching contracts start after the catalogue scan;
+                     # all eight rows of this fixture are already visible.
+                     'listing_scan_complete': True}}
 
 
 @pytest.mark.parametrize('origin,target,direction,count', [(0, 7, 'down', 5), (0, 3, 'down', 3),
