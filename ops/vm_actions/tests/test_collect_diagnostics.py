@@ -407,8 +407,8 @@ def test_compact_policy_projects_a_parked_march_without_free_text():
         'boss_defeated': None,
     })
     assert policy['sorties']['4-B1'] == {
-        'status': 'overdue', 'target': '四季王城(南西)', 'general': 'ゼウス',
-        'age_ticks': 3000, 'relaunch': 2}
+        'status': 'overdue', 'target': '四季王城(南西)', 'planned_target': None,
+        'purpose': None, 'general': 'ゼウス', 'age_ticks': 3000, 'relaunch': 2}
     assert policy['march'] == {
         'state': 'parked', 'overdue': ['4-B1'], 'exhausted': ['4-B1'],
         'oldest_age_ticks': 3000}
@@ -447,6 +447,24 @@ def test_compact_policy_keeps_an_overdue_retry_distinct_from_a_parked_one():
     assert policy['boss_victories'] == {'count': 0, 'sites': []}
 
 
+def test_compact_policy_projects_unconfirmed_sortie_intent_without_free_text():
+    module = load_collector()
+    policy = module._compact_hanjuku_policy({
+        'chapter': 9, 'tick': 1000,
+        'sorties': {'I:c9:A>B:5': {'status': 'launched_unconfirmed',
+                                    'target': None, 'planned_target': 'タオ',
+                                    'purpose': 'move', 'tick': 900},
+                     'I:c9:A>B:6': {'status': 'launched_unconfirmed',
+                                    'target': None, 'planned_target': 'x' * 500,
+                                    'purpose': 'PRIVATE', 'tick': 950}},
+    })
+    assert policy['sorties']['I:c9:A>B:5']['planned_target'] == 'タオ'
+    assert policy['sorties']['I:c9:A>B:5']['purpose'] == 'move'
+    assert policy['sorties']['I:c9:A>B:6']['planned_target'] is None
+    assert policy['sorties']['I:c9:A>B:6']['purpose'] is None
+    assert 'PRIVATE' not in json.dumps(policy)
+
+
 def test_compact_policy_treats_malformed_march_fields_as_unknown_not_zero():
     module = load_collector()
     policy = module._compact_hanjuku_policy({
@@ -461,8 +479,8 @@ def test_compact_policy_treats_malformed_march_fields_as_unknown_not_zero():
         'boss_defeated': 'chapter_4',
     })
     assert policy['sorties']['4-B1'] == {
-        'status': 'overdue', 'target': None, 'general': None,
-        'age_ticks': None, 'relaunch': None}
+        'status': 'overdue', 'target': None, 'planned_target': None,
+        'purpose': None, 'general': None, 'age_ticks': None, 'relaunch': None}
     assert policy['march']['state'] == 'overdue'
     assert policy['march']['oldest_age_ticks'] is None
     assert policy['boss_victories'] == {'count': 1, 'sites': []}

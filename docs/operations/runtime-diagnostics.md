@@ -186,7 +186,8 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   `state` は `active`（実行中の注文あり）/ `overdue`（出撃済み注文の到着が未実測）/
   `parked`（到着未実測のまま出し直し上限に達して待機）/ `idle` のいずれかです。
   併せて `overdue` / `exhausted` の step、最も古い到着未実測の `oldest_age_ticks`、
-  出撃ごとの `sorties.<step>.age_ticks` / `relaunch`、実測済みの四季王サイト
+  出撃ごとの `sorties.<step>.age_ticks` / `relaunch` / fixed enum の `purpose` /
+  未確定出撃の `planned_target`、実測済みの四季王サイト
   `boss_victories.count` / `sites` を返します。`sites` は固定4地点名だけを出します。
   あわせて章の `captured_count` / `castle_loss_count` / `home_taken`、`boss_defeated`、
   注文ごとの再試行回数 `retries` を返し、サイト出撃が出ていないのか、敗戦後に

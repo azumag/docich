@@ -17038,6 +17038,7 @@ HANJUKU_PROJECTABLE_GENERAL_NAMES = (
     frozenset(_HANJUKU_GENERAL_EGGS)
     | frozenset({'どうし', '騎馬A', '騎馬B', '騎馬C'})
 )
+HANJUKU_SORTIE_PURPOSES = frozenset({'attack', 'house', 'move', 'retake'})
 # Fixed chapter-4 site names. A victory record's free-form site label must not
 # become a channel for arbitrary text; only these reviewed labels are emitted.
 HANJUKU_SEASON_SITES = frozenset({
@@ -17324,8 +17325,11 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
         started = value.get('tick')
         age = (tick - started if type(tick) is int and type(started) is int
                and 0 <= tick - started <= 10_000_000 else None)
+        purpose = text(value.get('purpose'), 16)
         return {'status': text(value.get('status'), 32),
                 'target': text(value.get('target'), 32),
+                'planned_target': text(value.get('planned_target'), 32),
+                'purpose': purpose if purpose in HANJUKU_SORTIE_PURPOSES else None,
                 'general': general_name(value.get('general')),
                 'age_ticks': age,
                 'relaunch': count(relaunches.get(step), 1000)}
