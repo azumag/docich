@@ -1572,6 +1572,29 @@ def test_boss_entry_inside_the_window_waits_and_parallel_entries_expire_independ
     assert [r['battle_event']['general'] for r in audit.load_incidents(runtime_dir)] == ['アテナ', 'リーキ']
 
 
+def test_boss_entry_monthly_scan_time_does_not_consume_the_window(runtime_dir):
+    # docich#7295: the month-end scan can occupy the map for longer than the
+    # whole 600-second boss-entry window. That suspended foreground time is not
+    # an opportunity to use a card, so it must not produce an unused-card incident.
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    _flow(value['policy'])['post_month_status'] = {'stage': 'scan', 'statuses': {}}
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1100)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1200)
+
+    _flow(value['policy']).pop('post_month_status')
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1800)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1900)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=2299)
+    assert _boss_kinds(runtime_dir) == []
+
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=2300)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['observed_seconds'] == 600.0
+
+
 def test_parallel_boss_entries_match_resource_use_by_their_own_step(runtime_dir):
     # The failing g1635 shape: フリオニール's egg evidence belonged to his boss
     # sortie even while the next boss-wave order was already active elsewhere.
