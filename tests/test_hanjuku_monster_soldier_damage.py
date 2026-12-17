@@ -1,6 +1,7 @@
 """Enemy soldier loss counts as damage in summon-vs-general battles."""
 from types import SimpleNamespace
 
+from docich import hanjuku_reference as reference
 from docich.hanjuku.flows import battle_menus as menus
 from docich.hanjuku.flows.battle_menus import MONSTER_STALL_TURNS
 from docich.hanjuku.os_layer.pixels import Frame
@@ -18,7 +19,7 @@ def view(*, enemy='ラズベリー', enemy_hp=45, soldiers=None, cursor=160):
         menu_rows=[SimpleNamespace(known=s, y=160 + 16 * i)
                    for i, s in enumerate(['ぎざぎざ', 'うずまき', 'たまごにもどれ'])],
         egg_rows=[ally, other], menu_cursor=cursor,
-        field_soldiers=(None, soldiers) if soldiers is not None else None,
+        field_soldiers=(None, soldiers + (0 if enemy in reference.MONSTER_SKILLS else 1)) if soldiers is not None else None,
     )
 
 
@@ -33,7 +34,7 @@ def test_hp_flat_enemy_soldier_loss_clears_no_damage_and_resets_the_stall_count(
     sc = view(soldiers=6)
     mem = {'chapter': 3, 'tick': 1, 'battle': {}}
     choices = []
-    for soldiers in (6, 5, 4):
+    for soldiers in (7, 6, 5):  # raw units: logical soldiers plus the human general
         sc.field_soldiers = (None, soldiers)
         choice, records = step(sc, mem)
         choices.append(choice)
@@ -50,7 +51,7 @@ def test_enemy_soldier_source_and_raw_field_are_stamped_for_evidence():
     mem = {'chapter': 3, 'tick': 1, 'battle': {}}
     step(sc, mem)
     assert mem['battle']['enemy_soldiers_source'] == 'frame'
-    assert mem['battle']['enemy_soldiers_field'] == [None, 6]
+    assert mem['battle']['enemy_soldiers_field'] == [None, 7]
 
     sc.field_soldiers = None
     step(sc, mem)

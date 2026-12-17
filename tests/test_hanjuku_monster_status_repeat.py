@@ -14,12 +14,19 @@ from types import SimpleNamespace
 import pytest
 
 from docich import hanjuku_experience as experience
+from docich import hanjuku_reference as reference
 from docich.hanjuku.flows import battle_menus as menus
 from docich.hanjuku.flows.battle_menus import MONSTER_STATUS_SKILL_TRIES, MONSTER_STALL_TURNS
 from docich.hanjuku.judgment.events import _monster_status_repeat_slots
 from docich.hanjuku.os_layer.commands import pad
 
 KAMELEON = ('たべちゃうぞー', 'とけこむぞー')   # 対モ 11 / 対モ0・効果付き
+
+
+def raw_units(enemy_name, soldiers):
+    if soldiers is None:
+        return None
+    return soldiers + (0 if enemy_name in reference.MONSTER_SKILLS else 1)
 
 
 def view(ally_name, enemy_name, skills, *, ally_hp=60, enemy_hp=100, soldiers=None):
@@ -29,7 +36,7 @@ def view(ally_name, enemy_name, skills, *, ally_hp=60, enemy_hp=100, soldiers=No
         menu_rows=[SimpleNamespace(known=s, y=160 + 16 * i)
                    for i, s in enumerate([*skills, 'たまごにもどれ'])],
         egg_rows=[ally, enemy], menu_cursor=160,
-        field_soldiers=(None, soldiers) if soldiers is not None else None,
+        field_soldiers=(None, raw_units(enemy_name, soldiers)) if soldiers is not None else None,
     )
 
 

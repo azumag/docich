@@ -1739,13 +1739,20 @@ def _monster_enemy_soldiers(screen, mem, enemy):
     measured = None
     field = getattr(screen, 'field_soldiers', None)
     if isinstance(field, (tuple, list)) and len(field) >= 2 and type(field[1]) is int:
-        measured = field[1]
-        if measured == 1 and enemy.name not in reference.MONSTER_SKILLS:
+        raw_units = field[1]
+        if enemy.name not in reference.MONSTER_SKILLS:
             # g1075-omedetori-menu-riesling: a lone human general is one
-            # enemy-palette field unit. The component scan cannot separate
-            # that general from a soldier; for this decision, do not let the
-            # general itself count as a remaining soldier.
-            measured = 0
+            # enemy-palette field unit. g747-enemy-command-17507: カシュー
+            # plus one soldier scans as two units. The component scan cannot
+            # separate the small untransformed general from soldiers, so the
+            # raw unit count includes that general. Zero raw units means the
+            # general was not measured either; fail closed instead of
+            # certifying a lone general.
+            measured = raw_units - 1 if raw_units > 0 else None
+        else:
+            # A large enemy summon is outside the soldier palette, so its raw
+            # enemy-palette count is already the soldier count.
+            measured = raw_units
     cur = mem.get('battle')
     if isinstance(cur, dict):
         # 生の計測タプルも残す。'frame' は「今フレームで読めた」ことだけを
