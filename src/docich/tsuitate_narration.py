@@ -109,12 +109,14 @@ _SENTENCE = re.compile(r"[。！？!?]")
 
 def review_agents(g) -> str:
     """The configured 感想戦 agent chain; empty means deterministic text only."""
+    from .llm.policy import resolve_toml_chain
+
     try:
-        raw = tomllib.loads(Path(g.config_path).read_text(encoding="utf-8")).get("tsuitate_corner", {})
-        value = raw.get("review_agents", "")
+        doc = tomllib.loads(Path(g.config_path).read_text(encoding="utf-8"))
+        # "@name" refers to [llm.chains]; an unknown preset raises ValueError.
+        return resolve_toml_chain(doc, doc.get("tsuitate_corner", {}).get("review_agents", ""))
     except (OSError, ValueError, AttributeError, TypeError):
         return ""
-    return value.strip() if isinstance(value, str) else ""
 
 
 def _seconds(ms) -> int:

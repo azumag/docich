@@ -22,7 +22,8 @@ def load_ai_civ_observer_config(g) -> dict:
     if len(raw) > MAX_CONFIG_BYTES:
         raise AiCivObserverConfigError("ai-civilization observer is not configured")
     try:
-        section = tomllib.loads(raw.decode("utf-8")).get("ai_civ_observer_corner", {})
+        doc = tomllib.loads(raw.decode("utf-8"))
+        section = doc.get("ai_civ_observer_corner", {})
     except (UnicodeDecodeError, tomllib.TOMLDecodeError):
         raise AiCivObserverConfigError("ai-civilization observer is not configured") from None
     if not isinstance(section, dict) or type(section.get("enabled")) is not bool:
@@ -36,6 +37,13 @@ def load_ai_civ_observer_config(g) -> dict:
     narration_agents = section.get("narration_agents", "")
     if not isinstance(narration_agents, str):
         raise AiCivObserverConfigError("ai-civilization observer narration agents are invalid")
+    from .llm.policy import resolve_toml_chain
+
+    try:
+        # "@name" refers to [llm.chains]; an unknown preset fails closed.
+        narration_agents = resolve_toml_chain(doc, narration_agents)
+    except ValueError:
+        raise AiCivObserverConfigError("ai-civilization observer narration agents are invalid") from None
     try:
         from .ai_civ_observer_client import validate_base_url, validate_region_id
 
@@ -43,7 +51,7 @@ def load_ai_civ_observer_config(g) -> dict:
         validate_region_id(region_id)
     except ValueError:
         raise AiCivObserverConfigError("ai-civilization observer endpoint config is invalid") from None
-    return section
+    return {**section, "narration_agents": narration_agents}
 
 
 def ai_civ_observer_enabled(g) -> bool:

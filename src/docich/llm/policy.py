@@ -182,6 +182,32 @@ def allow_vercel(spec: AgentSpec, env: dict[str, str]) -> bool:
     return spec.provider != "vercel" or bool(env.get("VERCEL_FREE_AGENTS", "").strip())
 
 
+_CHAIN_PRESET_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def resolve_toml_chain(doc: Mapping[str, object], raw: object) -> str:
+    """Resolve a TOML chain value against the document's ``[llm.chains]`` presets.
+
+    Empty (or not a string) stays "" (LLM off). A value not starting with "@"
+    is a literal chain and is returned stripped. "@name" must name a non-empty
+    string in ``[llm.chains]`` that is not itself a reference; anything else
+    raises ValueError so callers fail closed. An unresolved "@..." is also
+    rejected later by SAFE_AGENT_RE.
+    """
+    if not isinstance(raw, str) or not raw.strip():
+        return ""
+    value = raw.strip()
+    if not value.startswith("@"):
+        return value
+    name = value[1:]
+    llm = doc.get("llm") if isinstance(doc, Mapping) else None
+    chains = llm.get("chains") if isinstance(llm, Mapping) else None
+    chain = chains.get(name) if isinstance(chains, Mapping) and _CHAIN_PRESET_RE.fullmatch(name) else None
+    if not isinstance(chain, str) or not chain.strip() or chain.strip().startswith("@"):
+        raise ValueError("unknown or invalid llm chain preset")
+    return chain.strip()
+
+
 def direct_chain(raw: str, env: Mapping[str, str], *, max_agents: int) -> str:
     """Parse an explicit direct-API-only chain; ValueError("invalid_config") otherwise."""
 
