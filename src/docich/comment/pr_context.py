@@ -24,6 +24,7 @@ DEFAULT_CACHE_DIR = "/home/ubuntu/soren/tmp/state/pr_detail_cache"
 RECENT_LIMIT = 8
 DETAIL_LIMIT = 2
 DETAIL_CACHE_TTL_SEC = 6 * 60 * 60
+DETAIL_CACHE_MAX_FILES = 64
 DETAIL_OVERALL_TIMEOUT_SEC = 5.0
 DETAIL_REQUEST_TIMEOUT_SEC = 3.0
 MAX_BODY_CHARS = 700
@@ -440,12 +441,56 @@ def _urlopen_json(request, timeout: float, opener) -> object:
     return json.loads(raw.decode("utf-8"))
 
 
+def _cache_file_name(repo: str, number: int) -> str:
+    # Include the repo so identically-numbered PRs from different repositories
+    # cannot overwrite each other's cache entry.  REPO_RE restricts each
+    # segment to [A-Za-z0-9_.-], so the substituted name is filesystem-safe.
+    return f"{repo.replace('/', '__')}__{number}.json"
+
+
+def _sweep_detail_cache(cache_root: Path, now: float) -> None:
+    """Best-effort removal of expired or surplus detail cache files.
+
+    Files that are unreadable or lack a numeric fetched_at are treated as
+    garbage and removed as well; the cache is strictly optional context, so
+    deletion never loses authoritative data.
+    """
+    try:
+        entries = [entry for entry in cache_root.glob("*.json") if entry.is_file()]
+    except OSError:
+        return
+    fresh: list[tuple[float, Path]] = []
+    victims: list[Path] = []
+    for entry in entries:
+        fetched_at: float | None = None
+        try:
+            data = json.loads(entry.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, ValueError):
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("fetched_at"), (int, float)):
+            fetched_at = float(data["fetched_at"])
+        if fetched_at is None or now - fetched_at > DETAIL_CACHE_TTL_SEC:
+            victims.append(entry)
+        else:
+            fresh.append((fetched_at, entry))
+    overflow = len(fresh) - DETAIL_CACHE_MAX_FILES
+    if overflow > 0:
+        fresh.sort()
+        victims.extend(entry for _ts, entry in fresh[:overflow])
+    for entry in victims:
+        try:
+            entry.unlink()
+        except OSError:
+            pass
+
+
 def _write_detail_cache(path: Path, repo: str, number: int, detail: dict, now: float) -> None:
     payload = {"fetched_at": now, "detail": detail}
     try:
         _atomic_write_json(path, payload)
     except OSError:
-        pass
+        return
+    _sweep_detail_cache(path.parent, now)
 
 
 def fetch_pr_detail(
@@ -455,8 +500,13 @@ def fetch_pr_detail(
     cache_dir: str | os.PathLike[str] | None = None,
     opener=None,
     now: float | None = None,
+    deadline: float | None = None,
 ) -> dict | None:
-    """Fetch one sanitized PR detail, or None on any failure."""
+    """Fetch one sanitized PR detail, or None on any failure.
+
+    ``deadline`` is a shared time.monotonic() budget so a batch of lookups
+    cannot block the caller for DETAIL_OVERALL_TIMEOUT_SEC per PR.
+    """
     repo = pr.get("repo")
     number = pr.get("number")
     if not isinstance(repo, str) or REPO_RE.fullmatch(repo) is None:
@@ -465,12 +515,13 @@ def fetch_pr_detail(
         return None
     now = time.time() if now is None else now
     cache_root = Path(cache_dir or _env_get(env, "DOCICH_PR_DETAIL_CACHE_DIR", DEFAULT_CACHE_DIR))
-    cache_path = cache_root / f"{number}.json"
+    cache_path = cache_root / _cache_file_name(repo, number)
     cached = _read_cached_detail(cache_path, repo, number, now)
     if cached is not None:
         return cached
 
-    deadline = time.monotonic() + DETAIL_OVERALL_TIMEOUT_SEC
+    if deadline is None:
+        deadline = time.monotonic() + DETAIL_OVERALL_TIMEOUT_SEC
     token = _env_get(env, "GH_TOKEN") or _env_get(env, "GITHUB_TOKEN")
     headers = {
         "Accept": "application/vnd.github+json",
@@ -567,8 +618,18 @@ def build_context(
 
     mentioned = select_mentioned_prs(comments_text, prs, now=now)
     details = []
+    # One shared budget across all mentioned PRs: without it, two slow
+    # lookups could block prompt building for twice the overall timeout.
+    deadline = time.monotonic() + DETAIL_OVERALL_TIMEOUT_SEC
     for pr in mentioned:
-        detail = fetch_pr_detail(pr, env=env, cache_dir=cache_dir, opener=opener)
+        detail = fetch_pr_detail(
+            pr,
+            env=env,
+            cache_dir=cache_dir,
+            opener=opener,
+            now=now.timestamp(),
+            deadline=deadline,
+        )
         if detail is not None:
             details.append(detail)
     if details:
