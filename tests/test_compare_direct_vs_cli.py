@@ -78,7 +78,9 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
     replies = {
         cmp.DEFAULT_AGENTS[0]: DispatchResult(returncode=0, output=good, last_agent=cmp.DEFAULT_AGENTS[0]),
         cmp.DEFAULT_AGENTS[1]: DispatchResult(returncode=0, output=f"```json\n{bad_count}\n```"),
-        cmp.DEFAULT_AGENTS[2]: DispatchResult(returncode=1, output=good[:200], failure_kind="truncated"),
+        # A one-stage chain always reports the chain-level "failed"; the stage's own
+        # reason only reaches the (isolated) telemetry.
+        cmp.DEFAULT_AGENTS[2]: DispatchResult(returncode=1, output=good[:200], failure_kind="failed"),
         cmp.DEFAULT_AGENTS[3]: DispatchResult(returncode=0, output="了解しました。" + good),
     }
     calls = []
@@ -89,6 +91,12 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
         # A stray write into the isolated state dir must be cleaned up afterwards.
         Path(env["DOCICH_LLM_STATE_DIR"]).mkdir(parents=True, exist_ok=True)
         (Path(env["DOCICH_LLM_STATE_DIR"]) / "touched").write_text("x")
+        if agents == cmp.DEFAULT_AGENTS[2]:
+            stats = Path(env["DOCICH_LLM_STATS_DIR"])
+            stats.mkdir(parents=True, exist_ok=True)
+            rows = [{"event": "failure", "label": label, "agent": agents, "failure_kind": "truncated"},
+                    {"event": "failure", "label": label, "agent": "", "failure_kind": "failed"}]
+            (stats / "20261217.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
         return replies[agents]
 
     monkeypatch.setattr(cmp, "run_prompt", fake_run_prompt)
@@ -101,7 +109,7 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
         assert (call["timeout"], call["timeout_sec"]) == (45, 55.0)
         assert call["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
         assert call["env"]["AI_GENERATION_QUEUE_ENABLED"] == "0"
-        roots = {Path(call["env"][key]).parent for key in ISOLATION_KEYS}
+        roots = {Path(call["env"][key]).parent.parent for key in ISOLATION_KEYS}
         assert len(roots) == 1
         root = roots.pop()
         assert root.name.startswith("docich-compare-")
@@ -155,3 +163,25 @@ def test_isolated_env_does_not_mutate_process_environment(tmp_path):
     assert env["KEEP"] == "1"
     assert all(env[key].startswith(str(tmp_path)) for key in ISOLATION_KEYS)
     assert dict(os.environ) == before
+
+
+def test_each_agent_gets_its_own_isolated_dir_and_timeout_override(archive, monkeypatch):
+    seen = []
+
+    def fake_run_prompt(g, *, label, agents, prompt_text, timeout, timeout_sec, env):
+        seen.append((agents, timeout, timeout_sec, env["DOCICH_LLM_STATS_DIR"]))
+        return DispatchResult(returncode=1, failure_kind="failed")
+
+    monkeypatch.setattr(cmp, "run_prompt", fake_run_prompt)
+    args = _args(archive, "--timeout", "90")
+    report = cmp.compare(corner="jiji_news", agents=["a1:m", "a2:m"], args=args, execute=True, base_env={})
+    assert [(a, t, ts) for a, t, ts, _ in seen] == [("a1:m", 90, 100.0), ("a2:m", 90, 100.0)]
+    assert seen[0][3] != seen[1][3]
+    assert (report["timeout"], report["timeout_sec"]) == (90, 100.0)
+    # No stage telemetry: fall back to the dispatch-level kind.
+    assert [row["failure_kind"] for row in report["results"]] == ["failed", "failed"]
+
+
+def test_timeout_flags_are_bounded(archive, capsys):
+    assert cmp.main(["--archive-path", str(archive), "--timeout", "0"]) == 2
+    assert cmp.main(["--archive-path", str(archive), "--timeout-sec", "999"]) == 2

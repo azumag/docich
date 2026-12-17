@@ -147,18 +147,45 @@ def isolated_env(base: Mapping[str, str], root: Path) -> dict[str, str]:
     return env
 
 
-def _run_one(spec: CornerSpec, agent: str, prompt: str, env: dict[str, str]) -> dict:
+def _agent_failure_kind(stats_dir: Path, label: str, agent: str) -> str:
+    """そのエージェント自身の失敗理由（timeout / truncated / provider_failed 等）。
+
+    1 段だけのチェーンでは ``DispatchResult.failure_kind`` は常に全体の ``failed`` に
+    なるので、隔離した telemetry（固定メタデータだけ）から段ごとの理由を読む。
+    """
+    kind = ""
+    for path in sorted(stats_dir.glob("*.jsonl")):
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if (isinstance(row, dict) and row.get("label") == label and row.get("agent") == agent
+                    and row.get("event") in {"failure", "skipped", "queue_giveup"}
+                    and isinstance(row.get("failure_kind"), str)):
+                kind = row["failure_kind"]
+    return kind
+
+
+def _run_one(spec: CornerSpec, agent: str, prompt: str, env: dict[str, str], *,
+             timeout: int, timeout_sec: float) -> dict:
     started = time.monotonic()
     try:
         result = run_prompt(None, label=spec.label, agents=agent, prompt_text=prompt,
-                            timeout=spec.timeout, timeout_sec=spec.timeout_sec, env=env)
+                            timeout=timeout, timeout_sec=timeout_sec, env=env)
     except Exception as exc:  # 例外文に設定値が混ざり得るので型名だけ残す
         row = {"agent": agent, "returncode": None, "failure_kind": f"error:{type(exc).__name__}",
                "elapsed_sec": round(time.monotonic() - started, 2), "output_chars": 0}
         row.update(spec.evaluate(""))
         return row
     output = result.output if isinstance(result.output, str) else ""
-    row = {"agent": agent, "returncode": result.returncode, "failure_kind": result.failure_kind or "",
+    failure_kind = "" if result.returncode == 0 else (
+        _agent_failure_kind(Path(env["DOCICH_LLM_STATS_DIR"]), spec.label, agent) or result.failure_kind or "")
+    row = {"agent": agent, "returncode": result.returncode, "failure_kind": failure_kind,
            "elapsed_sec": round(time.monotonic() - started, 2), "output_chars": len(output)}
     # 本番と同じく、失敗した応答は採用しない（returncode != 0 は空として評価）。
     row.update(spec.evaluate(output if result.returncode == 0 else ""))
@@ -169,10 +196,14 @@ def compare(*, corner: str, agents: Sequence[str], args: argparse.Namespace, exe
             base_env: Mapping[str, str] | None = None) -> dict:
     spec = CORNERS[corner]
     prompt, meta = spec.build_prompt(args)
+    timeout = getattr(args, "timeout", None) or spec.timeout
+    timeout_sec = getattr(args, "timeout_sec", None) or max(spec.timeout_sec, timeout + 10.0)
     report = {
         "corner": corner,
         "dry_run": not execute,
         "label": spec.label,
+        "timeout": timeout,
+        "timeout_sec": timeout_sec,
         "prompt": {"chars": len(prompt), "bytes": len(prompt.encode("utf-8")), **meta},
         "agents": list(agents),
         "results": [],
@@ -181,9 +212,10 @@ def compare(*, corner: str, agents: Sequence[str], args: argparse.Namespace, exe
         return report
     root = Path(tempfile.mkdtemp(prefix="docich-compare-"))
     try:
-        env = isolated_env(os.environ if base_env is None else base_env, root)
-        for agent in agents:
-            report["results"].append(_run_one(spec, agent, prompt, env))
+        for index, agent in enumerate(agents):
+            # エージェントごとに別の隔離先（telemetry を段ごとに読み分ける）。
+            env = isolated_env(os.environ if base_env is None else base_env, root / f"agent{index}")
+            report["results"].append(_run_one(spec, agent, prompt, env, timeout=timeout, timeout_sec=timeout_sec))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     return report
@@ -202,6 +234,7 @@ def _cell(value) -> str:
 def render_markdown(report: dict, *, show_preview: bool = False, preview_chars: int = 80) -> str:
     prompt = report["prompt"]
     lines = [f"# {report['corner']} ({report['label']})", "",
+             f"- timeout: {report.get('timeout')}s per agent / {report.get('timeout_sec')}s overall",
              f"- prompt: {prompt['chars']} chars / {prompt['bytes']} bytes, records={prompt.get('records')}"
              f", window={prompt.get('window_seconds')}s, research_material={prompt.get('research_material')}",
              f"- archive: {prompt.get('archive_path')}",
@@ -232,6 +265,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     parser.add_argument("--max-records", type=int, default=DEFAULT_MAX_RECORDS)
     parser.add_argument("--window-seconds", type=int, default=None)
+    parser.add_argument("--timeout", type=int, default=None,
+                        help="1 エージェントの上限秒（既定は本番と同じ。Direct HTTP は別に 45 秒の上限がある）")
+    parser.add_argument("--timeout-sec", type=float, default=None, help="1 回の呼び出し全体の上限秒")
     parser.add_argument("--execute", action="store_true", help="実 LLM を呼ぶ（無ければドライラン）")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--show-preview", action="store_true")
@@ -243,6 +279,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if not 1 <= args.max_records <= 50:
         print("--max-records は 1〜50", file=sys.stderr)
+        return 2
+    if args.timeout is not None and not 1 <= args.timeout <= 300:
+        print("--timeout は 1〜300", file=sys.stderr)
+        return 2
+    if args.timeout_sec is not None and not 1 <= args.timeout_sec <= 360:
+        print("--timeout-sec は 1〜360", file=sys.stderr)
         return 2
     agents = [item.strip() for item in args.agents.split(",") if item.strip()]
     if not agents:
