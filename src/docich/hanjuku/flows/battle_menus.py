@@ -15,7 +15,7 @@ from ..os_layer.screen import (OKUNOTE_CHOICES, Screen, _card_picker_rows, _conf
                                _status_attack_only_egg_battle_menu_rows,
                                _status_locked_egg_battle_menu_rows)
 from ... import hanjuku_chart as chart, hanjuku_experience as experience, hanjuku_reference as reference
-from ...hanjuku_egg_reference import general_max_hp
+from ...hanjuku_egg_reference import general_max_hp, enemy_egg_triggers
 from ..decision_log import _record
 from ..state import egg_memory
 from ..state.regions import plan as _plan_region
@@ -1501,8 +1501,10 @@ def _survival_menu(screen, mem, cur):
     card_check_limit = (6 if critical else 3) + uses
     post_egg_cards = ('きりふだ' in labels
                       and _post_egg_card_priority_pending(mem, cur))
+    egg_drop_cards = ('きりふだ' in labels
+                      and _egg_drop_card_priority_pending(mem, cur))
     if ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority'))
-            and egg_ready and not safe_card and not post_egg_cards):
+            and egg_ready and not safe_card and not post_egg_cards and not egg_drop_cards):
         label = 'たまごをつかう'
     elif (not cur.get('cards_empty_observed')
             and (('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
@@ -1579,7 +1581,8 @@ def _survival_menu(screen, mem, cur):
         rescue['egg_pending'] = True
         rescue['egg_wait'] = 0
     _record(mem, 'battle_survival_select', **_battle_labels(cur),
-            observed_metric={'label': label, 'melee_balance': _melee_balance(cur)},
+            observed_metric={'label': label, 'melee_balance': _melee_balance(cur),
+                             'egg_drop_card_priority': egg_drop_cards},
             resulting_event='selection_planned_not_yet_confirmed',
             reason='カーソルと有効な項目を確認して救済行動を選択')
     return [pad('a')]
@@ -2415,6 +2418,44 @@ def _post_egg_card_priority_pending(mem, cur):
     if rescue.get('cards_exhausted'):
         return False
     return bool(_remaining_carried_cards(mem, cur))
+
+
+def _egg_drop_card_priority_pending(mem, cur, *, include_card_flow=False):
+    """A remaining carried card that can drop this enemy's not-yet-used egg.
+
+    Owner 2026-12-18: 卵落とし札があるときは卵より先にその札を使う。The
+    priority needs positive evidence for all three parts: this enemy still has
+    an egg to drop, the card is actually carried/remaining, and the two
+    generals' max-HP remainder makes that card a drop candidate. Unknown or
+    already-summoned states stay fail-closed and keep the ordinary critical
+    egg rescue order. ``include_card_flow`` keeps the currently committed
+    selection eligible even though the remaining-copy ledger conservatively
+    subtracts it while its use receipt is still open.
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict) or not _card_usable_here(cur):
+        return False
+    if (cur.get('enemy_egg_drop_expected') is True
+            or cur.get('egg_battle') or mem.get('egg_battle')
+            or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')):
+        return False
+    rescue = cur.get('survival') or {}
+    if rescue.get('cards_exhausted'):
+        return False
+    side = cur.get('side')
+    triggers = enemy_egg_triggers(cur.get('enemy'), player_castle_defense=(
+        True if side == 'defense' else False if side == 'attack' else None))
+    if triggers.has_egg is not True:
+        return False
+    cards = list(_remaining_carried_cards(mem, cur))
+    if include_card_flow:
+        active = (cur.get('card_flow') or {}).get('card')
+        if isinstance(active, str) and active and active not in cards:
+            cards.append(active)
+    for card in cards:
+        evidence = _egg_drop_evidence(cur, card)
+        if evidence is not None and evidence.get('drops') is True:
+            return True
+    return False
 
 
 def _summon_card_priority_pending(screen, mem, cur):

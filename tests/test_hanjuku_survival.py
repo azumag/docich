@@ -143,6 +143,53 @@ def test_rescue_keeps_the_heal_and_fixed_order_when_nothing_drops():
                           {**cur, 'ally': 'だれか'}) == 'グリンボー'
 
 
+def test_critical_menu_opens_an_egg_drop_card_before_the_egg():
+    # Owner 2026-12-18: 卵落とし札があるときは卵より先にその札を使う。
+    # クミン27+ココット24=51（余り3）なのでグリンボー(卵落4)は成立する。
+    mem = memory(10, 50)
+    mem['battle'].update(enemy='クミン', ally='ココット', planned_cards=['グリンボー'])
+
+    assert p.battle_menu_step(menu(), mem) == [p.pad('down')]
+    assert p.battle_menu_step(menu(selected=1), mem) == [p.pad('a')]
+    rescue = mem['battle']['survival']
+    assert rescue['cards_checked'] == 1
+    assert not rescue.get('egg_attempted')
+    rec = [r for r in mem['_records'] if r.get('decision') == 'battle_survival_select'][-1]
+    assert rec['observed_metric']['label'] == 'きりふだ'
+    assert rec['observed_metric']['egg_drop_card_priority'] is True
+
+
+def test_egg_before_retreat_does_not_preempt_an_active_egg_drop_card_path():
+    # 卵優先の開放判断が既に進行中の卵落とし札フローを中断すると、
+    # 「札より卵」になり直す。進行中の使用経路は先に終わらせる。
+    mem = memory(10, 50)
+    mem['egg_uses'] = {'ココット': 1}
+    mem['battle'].update(enemy='クミン', ally='ココット', planned_cards=['グリンボー'],
+                         cards_selected=['グリンボー'],
+                         card_flow={'card': 'グリンボー', 'stage': 'announce',
+                                    'selection_planned': True})
+    flow = dict(mem['battle']['card_flow'])
+
+    p.battle_step(battle(mem), mem)
+
+    assert mem['battle']['card_flow']['card'] == flow['card']
+    assert mem['battle']['card_flow']['stage'] == flow['stage']
+    assert not any(r.get('decision') == 'battle_egg_before_retreat' for r in mem.get('_records', []))
+
+
+def test_critical_menu_keeps_the_egg_first_when_the_card_cannot_drop_the_egg():
+    # 同じ組み合わせではブラッキー(卵落3)は余り3を超えないため、
+    # 瀕死の卵救済を遅らせない。
+    mem = memory(10, 50)
+    mem['battle'].update(enemy='クミン', ally='ココット', planned_cards=['ブラッキー'])
+
+    assert p.battle_menu_step(menu(), mem) == [p.pad('a')]
+    assert mem['battle']['survival']['egg_attempted'] is True
+    rec = [r for r in mem['_records'] if r.get('decision') == 'battle_survival_select'][-1]
+    assert rec['observed_metric']['label'] == 'たまごをつかう'
+    assert rec['observed_metric']['egg_drop_card_priority'] is False
+
+
 def test_rescue_selection_records_the_egg_drop_evidence():
     mem = memory()
     mem['battle'].update(enemy='クミン', ally='ココット', start_enemy_hp=27,
