@@ -30,8 +30,8 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _begin_card_flow, _book_card_spent, _card_damage_context, _card_miss_evidence, _card_usable_here,
                                _confirm_card_effect,
                                _note_card_flow_event, _note_card_used,
-                               _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
-                               _card_gate_alternatives, _card_gate_choice,
+                               _behind, _boss_battle, _boss_tactics_allowed, _card_advantage_conservation, _card_damage_gate,
+                               _card_damage_key, _card_gate_alternatives, _card_gate_choice,
                                _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow, _measured_boss_kit,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
@@ -1581,6 +1581,23 @@ def _survival_menu(screen, mem, cur):
     return [pad('a')]
 
 
+def _conserved_strong_card_close(mem, cur, card, names, gate):
+    conservation = _card_advantage_conservation(mem, cur, card, gate=gate)
+    if conservation is None:
+        return None
+    signature = _card_damage_key(mem, cur)
+    held = cur.setdefault('card_advantage_conserved', {})
+    if held.get(card) != signature:
+        held[card] = signature
+        _record(mem, 'battle_card_advantage_conserved', **_card_actor_labels(cur), card=card,
+                expected_metric='HP・戦闘力・兵数の実測優位が崩れること',
+                observed_metric={**conservation, 'card_damage_gate': gate,
+                                 'listed_cards': list(names)},
+                resulting_event='card_not_selected',
+                reason='実測でHP・戦闘力・兵数が圧倒的に優位なため、強い切り札を温存して白兵を継続')
+    return _card_gate_close(mem, cur, names)
+
+
 def _survival_card_list(screen, mem, cur, flow, names):
     rescue = cur['survival']
     rescue['listed_cards'] = list(names)
@@ -1689,6 +1706,9 @@ def _survival_card_list(screen, mem, cur, flow, names):
     if not gate['allowed'] and not _card_refusal_retired(gate.get('role'), cur):
         _card_gate_refused(mem, cur, card, gate, listed_cards=names)
         return _card_gate_close(mem, cur, names)
+    conserved_close = _conserved_strong_card_close(mem, cur, card, names, gate)
+    if conserved_close is not None:
+        return conserved_close
     flow.update(card=card, stage='announce', selection_planned=True)
     # docich#4977: the row-disappearance evidence needs the list seen at
     # selection. The HP/soldier baselines are deliberately NOT snapshotted
@@ -3678,6 +3698,9 @@ def card_list_step(screen: Screen, mem):
                         resulting_event='replacement_not_yet_selected',
                         reason=('非致死拒否は撤回するが、実一覧では致死・回復など優先度の高い札を先に選ぶ'
                                 if retired else '予定札の致死判定を満たさないため実一覧で根拠を満たす札へ移動'))
+        conserved_close = _conserved_strong_card_close(mem, cur, flow['card'], names, gate)
+        if conserved_close is not None:
+            return conserved_close
         retry_same_copy = (flow.get('announce_retried') is True
                            and flow.get('announce_retry_card') == flow.get('card'))
         retry_is_next_copy = False

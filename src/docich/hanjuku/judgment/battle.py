@@ -3365,7 +3365,7 @@ def _hero_losing_melee(cur):
     return ally_lost > 0 and hp * enemy_lost <= enemy * ally_lost
 
 
-def _melee_continuation_evidence(mem, cur):
+def _melee_continuation_evidence(mem, cur, *, allow_card_state=False):
     """An ordinary general may conserve an overwhelming current advantage.
 
     A scoped opening need not be above 70% of maximum HP: that percentage
@@ -3390,7 +3390,8 @@ def _melee_continuation_evidence(mem, cur):
             or cur.get('ally') in (NAME, 'しゅじんこう') or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel') or cur.get('card_summon_observed')
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
-            or cur.get('card_flow') or cur.get('card_damage_rescue_needed')
+            or (not allow_card_state
+                and (cur.get('card_flow') or cur.get('card_damage_rescue_needed')))
             or any(type(n) is not int or n <= 0 for n in
                    (hp, enemy, start, enemy_start, maximum, enemy_maximum))
             or not GENERAL_CRITICAL_RETREAT_HP < hp <= start <= maximum
@@ -3422,6 +3423,42 @@ def _melee_continuation_evidence(mem, cur):
             'enemy_progress': ('hp' if enemy < enemy_start else
                                'soldiers' if soldier_progress else 'not_observed'),
             'ally_max_hp': maximum, **balance}
+
+
+# High-value damage/rare cards worth keeping for a later dangerous fight. This
+# is not a damage ranking: healing and cheap/setup cards keep their existing
+# survival, egg-drop and chart rules.
+CARD_ADVANTAGE_CONSERVE_CARDS = frozenset({
+    'バルムンク', 'グルミー', 'ファバード', 'ハリケーン', 'ビッグウェイブ',
+    'マグネガキン', 'リューキーシ', 'ドデカヘー', 'キャトルミュー',
+})
+
+
+def _card_advantage_conservation(mem, cur, card, *, gate=None):
+    """Measured overwhelming melee evidence for conserving a strong card.
+
+    The evidence is deliberately the same scoped, twofold remaining-force
+    margin used for melee continuation. Unknown HP, soldiers, combat stats,
+    bosses, summons, duels and critical survival stay fail-closed. Explicit
+    egg capture/drop tactics and the owner-specified egg race still win.
+    """
+    if card not in CARD_ADVANTAGE_CONSERVE_CARDS or not isinstance(cur, dict):
+        return None
+    if any(type(cur.get(key)) is int and cur[key] <= 0
+           for key in ('enemy_hp', 'ally_hp')):
+        return None
+    if isinstance(gate, dict) and (
+            gate.get('egg_capture') or gate.get('egg_denial_lethal')
+            or gate.get('role') in {'egg_capture_lethal', 'egg_drop_candidate_not_a_kill'}):
+        return None
+    if _critical_survival_needed(cur) or _dying_with_egg(mem, cur):
+        return None
+    if _egg_race_pressure(mem, cur):
+        return None
+    evidence = _melee_continuation_evidence(mem, cur, allow_card_state=True)
+    if evidence is None:
+        return None
+    return {'card': card, **evidence}
 
 
 def _healthy_melee_margin_evidence(mem, cur, *, allow_empty_egg=False):

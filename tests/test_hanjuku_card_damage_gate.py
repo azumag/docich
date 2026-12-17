@@ -494,3 +494,25 @@ def test_current_assessment_is_bounded_and_history_is_independent_of_battle_life
                                'target_kind', 'raw_damage_min', 'enemy_soldier_hp_upper',
                                'damage_lower_bound', 'remaining_hp_upper', 'lethal',
                                'egg_drop_fit', 'allowed', 'reason', 'tick'}
+
+
+def test_fabard_is_conserved_when_measured_melee_is_overwhelming():
+    # owner 2026-12-18: HP・戦闘力・兵数で押し切っている通常戦では、
+    # ファバードのような強い札を使わず後の危険な戦闘へ残す。
+    ident = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcdef12', 'generation': 1,
+             'lease_id': 'l'}
+    mem = memory('ファバード', enemy='ココット', enemy_hp=16, ally='ヴィーナス',
+                 ally_hp=70, soldiers=(5, 1))
+    cur = mem['battle']
+    cur.update(start_ally_hp=82, start_enemy_hp=24,
+               melee_opening_scope=[dict(ident), 'ヴィーナス', 'ココット', 82, 24],
+               melee_opening_army=[5, 2])
+    mem['_run_identity'] = dict(ident)
+
+    assert p.card_list_step(cards(['ファバード']), mem) == [p.pad('b')]
+    assert_not_spent(mem)
+    assert cur['card_flow'] is None
+    assert 'ファバード' in cur['card_advantage_conserved']
+    assert any(r.get('decision') == 'battle_card_advantage_conserved'
+               and r.get('card') == 'ファバード'
+               for r in mem.get('_records', []))
