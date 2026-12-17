@@ -721,3 +721,40 @@ def test_cloudflare_deepseek_v41_flash_reaches_transport_with_soren_env(tmp_path
     settings = _sent(answer)
     assert settings.model == "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
     assert answer.call_args.kwargs == {"raw_reply": True, "limits": "generation"}
+
+
+# --- [llm.chains] プリセット解決 ---
+
+PRESET_DOC = {"llm": {"chains": {
+    "direct_default": "  amd-api:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash  ",
+    "empty": "   ", "nested": "@direct_default", "not_str": ["amd-api:DeepSeek-V4-Flash"],
+}}}
+
+
+def test_resolve_toml_chain_presets_and_literals():
+    from docich.llm.policy import resolve_toml_chain
+
+    for raw in ("", "   ", None, 0, ["@direct_default"]):
+        assert resolve_toml_chain(PRESET_DOC, raw) == ""
+    assert resolve_toml_chain(PRESET_DOC, "  opencode-go:deepseek-v4.1-flash ") == "opencode-go:deepseek-v4.1-flash"
+    assert resolve_toml_chain({}, "amd-api:DeepSeek-V4-Flash") == "amd-api:DeepSeek-V4-Flash"
+    assert resolve_toml_chain(PRESET_DOC, " @direct_default ") == (
+        "amd-api:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash")
+
+
+def test_resolve_toml_chain_rejects_bad_references():
+    import pytest
+    from docich.llm.policy import resolve_toml_chain
+
+    bad = ["@missing", "@", "@-lead", "@has space", "@a/b", "@" + "x" * 65,
+           "@empty", "@nested", "@not_str"]
+    for raw in bad:
+        with pytest.raises(ValueError, match="unknown or invalid llm chain preset"):
+            resolve_toml_chain(PRESET_DOC, raw)
+    for doc in ({}, {"llm": "x"}, {"llm": {"chains": "x"}}, {"llm": {}}):
+        with pytest.raises(ValueError):
+            resolve_toml_chain(doc, "@direct_default")
+    # An unresolved reference can never run: "@" fails the agent identifier check.
+    from docich.llm.contracts import LlmError
+    with pytest.raises(LlmError):
+        parse_agents("@direct_default", {})

@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from docich.llm.backoff import model_backoff_seconds
-from docich.llm.policy import parse_agents
+from docich.llm.policy import parse_agents, resolve_toml_chain
 from docich import webui
 
 FREE_GO = ("opencode-go:longcat-2.5-preview-free", "opencode-go:space-bunny-free")
@@ -119,9 +119,12 @@ def test_live_profile_chains_exclude_free_go_models():
     chains = {
         "paper_corner.script_agents": profile["paper_corner"]["script_agents"],
         "paper_corner.improve_agents": profile["paper_corner"]["improve_agents"],
-        "tsuitate_corner.review_agents": profile["tsuitate_corner"]["review_agents"],
+        "tsuitate_corner.review_agents": resolve_toml_chain(
+            profile, profile["tsuitate_corner"]["review_agents"]),
         "jiji_news_corner.script_agents": profile["jiji_news_corner"]["script_agents"],
     }
+    for name, raw in profile["llm"]["chains"].items():
+        chains[f"llm.chains.{name}"] = raw
     game = _load_toml("config/games/hanjuku-hero.toml")
     chains["hanjuku.chart_adjust.agents"] = game["hanjuku"]["chart_adjust"]["agents"]
 

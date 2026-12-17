@@ -4,6 +4,7 @@ import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -2400,3 +2401,31 @@ def test_activity_current_text_and_trend_render_fixed_construction_aggregates_on
     }
     structure_text = _structure_metrics_text(structures, history)
     assert "建設イベント(最大3): 開始▁▆ 進行▁█ 完成▁▃" in structure_text
+
+
+def _observer_config_file(tmp_path, narration_agents, extra=""):
+    path = tmp_path / "docich.toml"
+    path.write_text(extra + "[ai_civ_observer_corner]\nenabled = true\n"
+                    'base_url = "https://moyo.bluemoon.works"\nregion_id = "garden-1"\n'
+                    f'narration_agents = "{narration_agents}"\n', encoding="utf-8")
+    return SimpleNamespace(config_path=path)
+
+
+def test_observer_config_resolves_chain_presets(tmp_path):
+    from docich.ai_civ_observer_config import load_ai_civ_observer_config
+
+    preset = '[llm.chains]\ndirect_default = "amd-api:DeepSeek-V4-Flash"\n'
+    g = _observer_config_file(tmp_path, "@direct_default", preset)
+    assert load_ai_civ_observer_config(g)["narration_agents"] == "amd-api:DeepSeek-V4-Flash"
+    g = _observer_config_file(tmp_path, " opencode-go-api:deepseek-v4.1-flash ")
+    assert load_ai_civ_observer_config(g)["narration_agents"] == "opencode-go-api:deepseek-v4.1-flash"
+
+
+def test_observer_config_with_an_unknown_preset_fails_closed(tmp_path):
+    from docich.ai_civ_observer_config import (AiCivObserverConfigError, ai_civ_observer_enabled,
+                                               load_ai_civ_observer_config)
+
+    g = _observer_config_file(tmp_path, "@missing")
+    with pytest.raises(AiCivObserverConfigError):
+        load_ai_civ_observer_config(g)
+    assert ai_civ_observer_enabled(g) is False

@@ -52,6 +52,17 @@ def test_a_zombie_is_answered_by_melee_instead_of_our_egg():
     assert mem['battle']['melee_only_summon'] is True
 
 
+def test_a_zombie_does_not_open_a_carried_trump_card():
+    # Owner 2026-12-17: 敵がゾンビのときは切り札も使わず「こうげき」でよい。
+    screen, mem = encounter()
+    with_zombie(screen)
+    mem['battle']['planned_cards'] = ['ファバード']
+    assert policy.egg_battle_step(screen, mem) == [policy.pad('a')]
+    assert mem['battle'].get('card_flow') is None
+    assert mem['battle'].get('summon_card_scroll') is None
+    assert not [r for r in mem['_records'] if 'card' in r.get('decision', '')]
+
+
 def test_zombie_melee_overrides_even_a_huge_monster_hp():
     # 49 HP vs a 900 HP zombie would have been 'enemy_monster_threat' before.
     screen, mem = encounter()
