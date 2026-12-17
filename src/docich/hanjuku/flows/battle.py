@@ -1865,21 +1865,25 @@ def battle_step(screen: Screen, mem):
         return _human_menu_open(cur, 'survival', mem)
     if (not single_digit_finish and not dropper_due and not melee_followup
             and _egg_before_retreat(mem, cur)):
-        if (cur.get('card_flow') or {}).get('stage') == 'announce':
-            _card_use_unclassified(mem, cur, '危険HPで本人の卵を確認するため、未確認の切り札使用は未分類として保持')
-        else:
-            _release_interrupted_card_flow(
-                mem, cur, '選択済み・消費未確認のまま本人卵の救済確認へ置き換わったため中断')
-        rescue = _survival_state(mem, cur)
-        rescue.update(egg_priority=True, opens=rescue['opens'] + 1,
-                      pending_opens=rescue.get('pending_opens', 0) + 1, menu_ticks=0)
-        _record(mem, 'battle_egg_before_retreat', **_battle_labels(cur),
-                general=cur.get('ally'), enemy=cur.get('enemy'),
-                observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
-                                 'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
-                                 'dying_with_egg': _dying_with_egg(mem, cur)},
-                reason='本人の卵残数が正数で未試行のため、退却より先に実メニューの召喚可否を確認')
-        return _human_menu_open(cur, 'survival', mem)
+        from .battle_menus import _egg_drop_card_priority_pending
+        card_flow = cur.get('card_flow') or {}
+        active_card_path = bool(card_flow) and not card_flow.get('read_kit')
+        if not (active_card_path and _egg_drop_card_priority_pending(mem, cur, include_card_flow=True)):
+            if card_flow.get('stage') == 'announce':
+                _card_use_unclassified(mem, cur, '危険HPで本人の卵を確認するため、未確認の切り札使用は未分類として保持')
+            elif card_flow:
+                _release_interrupted_card_flow(
+                    mem, cur, '選択済み・消費未確認のまま本人卵の救済確認へ置き換わったため中断')
+            rescue = _survival_state(mem, cur)
+            rescue.update(egg_priority=True, opens=rescue['opens'] + 1,
+                          pending_opens=rescue.get('pending_opens', 0) + 1, menu_ticks=0)
+            _record(mem, 'battle_egg_before_retreat', **_battle_labels(cur),
+                    general=cur.get('ally'), enemy=cur.get('enemy'),
+                    observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                                     'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
+                                     'dying_with_egg': _dying_with_egg(mem, cur)},
+                    reason='本人の卵残数が正数で未試行のため、退却より先に実メニューの召喚可否を確認')
+            return _human_menu_open(cur, 'survival', mem)
     # #5157: do not wait for the old 40%-of-opening-HP/critical gate when a
     # measured losing trade has already consumed 30% and a real resource remains.
     if (not single_digit_finish and not dropper_due and not melee_followup
