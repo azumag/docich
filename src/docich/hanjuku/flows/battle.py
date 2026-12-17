@@ -1232,6 +1232,35 @@ def _end_allied_egg_on_melee(mem, cur):
     return True
 
 
+# One inspection per ended summon episode, bounded by the maximum egg count a
+# general can carry.  The count is deliberately separate from the survival
+# budget: an exhausted pre-summon menu probe must not hide the first chance to
+# measure whether another egg remains.
+POST_EGG_EGG_RECHECK_LIMIT = 5
+
+
+def _post_egg_egg_recheck_needed(mem, cur):
+    """True when the first post-egg melee panel owes one live egg-row inspection."""
+    if (not isinstance(cur, dict) or not cur.get('ally_egg_summoned')
+            or not cur.get('ally_egg_lost') or cur.get('egg_melee_only')):
+        return False
+    if cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable'):
+        return False
+    episode = int(cur.get('egg_selected') or 0)
+    if cur.get('post_egg_egg_recheck_episode') == episode:
+        return False
+    if int(cur.get('post_egg_egg_rechecks') or 0) >= POST_EGG_EGG_RECHECK_LIMIT:
+        return False
+    ally = cur.get('ally')
+    uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
+    selected_upper = (mem.get('egg_selection_upper_bounds') or {}).get(ally)
+    if type(uses) is int and type(selected_upper) is int and uses <= selected_upper:
+        return False
+    if _own_egg_empty(mem, cur):
+        return False
+    return bool(cur.get('egg_white_seen') or _own_egg_positive(mem, cur))
+
+
 # Readings a two-panel gate is waiting to see again, each [enemy, ally].
 _PENDING_PANEL_READINGS = ('successor_seen', 'attack_successor_seen', 'entry_successor_seen',
                            'finished_replacement_seen')
@@ -1668,6 +1697,25 @@ def battle_step(screen: Screen, mem):
                     reason='ボス戦の味方卵段階が終了したため、白兵・救済確認より先に携行切り札を開く',
                     resulting_event='card_planned')
             return [pad('b')]
+        if _post_egg_egg_recheck_needed(mem, cur):
+            episode = int(cur.get('egg_selected') or 0)
+            rechecks = int(cur.get('post_egg_egg_rechecks') or 0) + 1
+            cur['post_egg_egg_recheck_episode'] = episode
+            cur['post_egg_egg_rechecks'] = rechecks
+            rescue = _survival_state(mem, cur)
+            rescue['opens'] = int(rescue.get('opens') or 0) + 1
+            rescue['pending_opens'] = int(rescue.get('pending_opens') or 0) + 1
+            rescue['menu_ticks'] = 0
+            _record(mem, 'battle_post_egg_egg_recheck', **_battle_labels(cur),
+                    enemy=cur.get('enemy'), enemy_hp=b.enemy_hp, ally_hp=b.ally_hp,
+                    observed_metric={'egg_selected': episode,
+                                     'egg_white_seen': bool(cur.get('egg_white_seen')),
+                                     'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
+                                     'rechecks': rechecks,
+                                     'limit': POST_EGG_EGG_RECHECK_LIMIT},
+                    expected_metric='通常戦闘メニューで卵行の使用可否を実測',
+                    reason='味方卵段階が終了し残卵の有無が未確定なため、白兵へ戻る前にこの卵episodeで一度だけ実メニューを確認する')
+            return _human_menu_open(cur, 'survival', mem)
     flow = cur.get('card_flow')
     if isinstance(flow, dict):
         card = flow.get('card')
