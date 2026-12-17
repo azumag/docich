@@ -120,6 +120,22 @@ def test_a_battle_panel_spelling_no_longer_hides_the_whole_picker(names):
     assert egg_choice_names(screen) == list(names)
 
 
+@pytest.mark.parametrize('blocked_by', ['battle', 'egg_rows'])
+def test_background_panels_do_not_hide_the_exact_picker_rows(blocked_by):
+    from types import SimpleNamespace
+    from docich.hanjuku_font import TextLine
+
+    def line(y, word):
+        return TextLine(y, tuple((176 + i * 8, ch) for i, ch in enumerate(word)))
+
+    names = ('ぼーぼーどり', 'ゲーラス', 'ガーコイル')
+    screen = SimpleNamespace(
+        menu_rows=[line(y, word) for y, word in zip((176, 192, 208), names)],
+        battle=object() if blocked_by == 'battle' else None,
+        egg_rows=[object()] if blocked_by == 'egg_rows' else [])
+    assert egg_choice_names(screen) == list(names)
+
+
 def test_the_picker_chooses_the_strongest_visible_monster(monkeypatch):
     from types import SimpleNamespace
     from docich.hanjuku.flows import battle_menus as menus
