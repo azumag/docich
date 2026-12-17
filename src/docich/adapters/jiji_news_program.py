@@ -71,6 +71,12 @@ def script_agents_for(g) -> str:
 
 class JijiNewsProgramViewAdapter(ProgramViewAdapter):
     preflight_timeout_s = PREFLIGHT_TIMEOUT_S
+    # #7293 中期対応: preflight の実処理は Web 調査 + LLM チェーンによる
+    # コンテンツ生成と atomic な payload ファイル書き込み、および読み取りのみの
+    # バイナリ確認で、canonical state を一切読み書きしない。したがって
+    # coordinator の writer lock 外で実行しても安全であり、最大360秒の生成中に
+    # 手動切替・他コーナー切替・recover() をブロックしないように宣言する。
+    preflight_outside_lock = True
 
     def __init__(self, g, spec: RuntimeSpec):
         super().__init__(g, jiji_news_view_game_config(), spec)
