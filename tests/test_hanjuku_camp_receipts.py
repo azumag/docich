@@ -189,6 +189,34 @@ def test_card_scroll_trace_is_stamped_for_the_measured_tap(tmp_path):
     assert trace['frame_sha256'] == frame.digest()
 
 
+@pytest.mark.parametrize('actions', [
+    [p.pad('a')],
+    [p.pad('up'), p.pad('a')],
+])
+def test_departure_trace_is_stamped_for_the_measured_confirm_tap(tmp_path, actions):
+    module = command_bot()
+    frame = picker()
+    state = {'step': 78, 'screen_kind': 'map_target',
+             'policy': {'flow': {'departure_request': {
+                 'step': 'I:c9:タオ>サヌト:7', 'status': 'requested'}}}}
+    module.persist(tmp_path, state, [], {'hanjuku': ID}, actions=actions,
+                   frame_sha256=frame.digest(), frame=frame)
+    trace = state['policy']['flow']['departure_request'].get('request_trace') or {}
+    assert trace['decision_id'] == f"{ID['runtime_id']}:{ID['generation']}:78"
+    assert trace['frame_sha256'] == frame.digest()
+
+
+def test_departure_trace_is_not_stamped_without_a_final_confirm(tmp_path):
+    module = command_bot()
+    frame = picker()
+    state = {'step': 79, 'screen_kind': 'map_target',
+             'policy': {'flow': {'departure_request': {
+                 'step': 'I:c9:タオ>サヌト:7', 'status': 'requested'}}}}
+    module.persist(tmp_path, state, [], {'hanjuku': ID}, actions=[p.pad('up')],
+                   frame_sha256=frame.digest(), frame=frame)
+    assert 'request_trace' not in state['policy']['flow']['departure_request']
+
+
 def test_missing_dispatch_receipt_demotes_to_stale_then_bounds_itself():
     _, state = pending(); mem = state['policy']; mem['_records'] = []
     _flow(mem)['camp_recall_blocked'] = {'アルマムーン': 1}
