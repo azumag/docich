@@ -4429,22 +4429,32 @@ def _command_open_critical_melee(mem, cur, pending):
     floor.  The caller still keeps the toggle guard by only meleeing while a
     readable battle panel is observed; the pending receipt stays alive so
     the menu can still be taken once it foregrounds.
+
+    A survival open at the immediate-loss HP floor has the same transport
+    problem even when the egg was already spent: docich#7292 opened at HP1,
+    waited inputless through the lethal slide, and reached HP0 before the
+    ordinary 5.5s retry deadline.  Higher-HP survival inspections keep the
+    old wait because a speculative A can confirm the wrong row if the menu
+    did in fact open.
     """
-    if pending.get('owner') != 'retreat':
+    owner = pending.get('owner')
+    if owner not in ('retreat', 'survival'):
         return False, 0, 0
     hp = cur.get('ally_hp')
+    if owner == 'survival' and not (type(hp) is int and 0 < hp <= RETREAT_RESOURCE_FLOOR_HP):
+        return False, 0, 0
     opened_hp = pending.get('ally_hp')
     fresh_damage = (type(hp) is int and type(opened_hp) is int
                     and 0 < hp < opened_hp)
     hp_since_open = opened_hp - hp if fresh_damage else 0
+    if type(hp) is int and 0 < hp <= RETREAT_RESOURCE_FLOOR_HP:
+        pending['critical_hp_floor'] = True
     if fresh_damage:
         drop = cur.get('last_ally_hp_drop')
         if type(drop) is int and drop >= COMMAND_OPEN_CRITICAL_HP_DROP:
             pending['critical_hp_drop'] = max(int(pending.get('critical_hp_drop') or 0), drop)
         if hp_since_open >= COMMAND_OPEN_CRITICAL_HP_DROP:
             pending['critical_cumulative_drop'] = True
-        if hp <= RETREAT_RESOURCE_FLOOR_HP:
-            pending['critical_hp_floor'] = True
     critical = bool(pending.get('critical_hp_drop')
                     or pending.get('critical_cumulative_drop')
                     or pending.get('critical_hp_floor'))
@@ -4538,7 +4548,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
     # Repeated B there can close the menu just requested. Melee damage during
     # the slide is expected too, so it is not evidence that the open was
     # dropped; only the measured maximum draw latency can end the ordinary
-    # hold. A lethal egg-priority burst gets one shorter retry instead.
+    # hold. A lethal egg-priority or immediate-loss-HP burst gets one shorter retry instead.
     pending['waits'] = pending.get('waits', 0) + 1
     issued_at = pending.get('issued_at')
     elapsed = (time.monotonic() - float(issued_at)
@@ -4546,11 +4556,15 @@ def _command_open_wait(mem, cur, screen_kind=None):
     critical = False
     hp_since_open = critical_hp_drop = 0
     dying_with_egg = _command_open_dying_egg(mem, cur, pending)
-    if screen_kind == 'battle':
-        critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
-        retreat_critical, retreat_since, retreat_drop = _command_open_critical_melee(mem, cur, pending)
-        if retreat_critical:
-            critical, hp_since_open, critical_hp_drop = True, retreat_since, retreat_drop
+    # HP readings are the last measured panel values, not pixels re-read from
+    # this frame. Unknown/text draw frames therefore still advance the lethal
+    # retry clock; only the power-mash fallback waits for a readable battle
+    # panel below. Gating the clock itself on kind='battle' let docich#7292
+    # spend the whole lethal window in transition frames without a retry.
+    critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
+    owner_critical, owner_since, owner_drop = _command_open_critical_melee(mem, cur, pending)
+    if owner_critical:
+        critical, hp_since_open, critical_hp_drop = True, owner_since, owner_drop
     if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
         expired = False
     elif elapsed is None and pending['waits'] <= COMMAND_OPEN_WAITS:
@@ -4571,7 +4585,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
             return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
         return None
-    if critical:
+    if critical and screen_kind == 'battle':
         if not pending.get('critical_melee_noted'):
             pending['critical_melee_noted'] = True
             metric = {'owner': pending['owner'], 'waits': pending['waits'],
