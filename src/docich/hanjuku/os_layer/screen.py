@@ -1716,6 +1716,10 @@ def egg_choice_names(screen):
     Labels match MONSTER_SKILLS with digits folded (v99) or one of the
     on-screen spellings in EGG_MONSTER_SCREEN_ALIASES (フリージボーイ,
     タマゴキャリー); before that, one such row hid the whole picker.
+
+    Battle/egg HP panels can remain drawn behind the picker while the game
+    waits at this menu. The exact x176/y176/192/208 triple is still required;
+    background panels do not make those rows a skill menu.
     """
     from ...hanjuku_reference import egg_monster_key
     rows = {line.y: line.spans() for line in screen.menu_rows}
@@ -1726,7 +1730,7 @@ def egg_choice_names(screen):
                 or (spans[0][1] != 'ハズレ' and egg_monster_key(spans[0][1]) is None)):
             return []
         choices.append(spans[0][1])
-    return choices if screen.battle is None and not screen.egg_rows else []
+    return choices
 
 
 def month_confirmation_positions(screen):
