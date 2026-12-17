@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v33";
+export const BRAIN_VERSION = "tsuitate-brain-v34";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -54,7 +54,9 @@ const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
 const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
 const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
 const FINAL_LOW_RISK_FALLBACK_LIMIT = 20;
-const DROP_HOME_RANK_WEIGHT = 0.04;
+const DROP_HOME_RANK_WEIGHT = 0.12;
+const VACATED_KING_RAY_HIDDEN_TAIL_LIMIT = 3;
+const VACATED_KING_RAY_LATE_ATTEMPT_BUDGET = 2;
 const PAST_RAY_FOUL_REPEAT_COUNT = 2;
 const PAST_RAY_FOUL_SCORE_PENALTY = 1;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
@@ -75,7 +77,7 @@ export const LINEAR_PROFILE = Object.freeze({
     advance: 1.2, centrality: 0.25, promotion: 1.4, drop: 0.25,
     kingMove: -0.35, distance: 0.1, repeat: -1.5,
   }),
-  exploration: 0.04,
+  exploration: 0.02,
 });
 
 function record(value) {
@@ -492,6 +494,41 @@ function hypMoveCovers(candidate, context, checker) {
   return !hypAttacks(checker, king, after, context.enemyForward);
 }
 
+/**
+ * Count the still-hidden tail behind a piece that is leaving a ray through the
+ * own king. This is only geometric ordering evidence: it never infers that a
+ * hidden attacker is actually present.
+ */
+function vacatedKingRayExposure(observation, from, to) {
+  const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+  if (!kingPiece) return 0;
+  const dx = file(from) - file(kingPiece.square);
+  const dy = rank(from) - rank(kingPiece.square);
+  if (!(dx === 0 || dy === 0 || Math.abs(dx) === Math.abs(dy))) return 0;
+  const distance = Math.max(Math.abs(dx), Math.abs(dy));
+  if (distance === 0) return 0;
+  const sx = Math.sign(dx);
+  const sy = Math.sign(dy);
+  const tdx = file(to) - file(kingPiece.square);
+  const tdy = rank(to) - rank(kingPiece.square);
+  const sameRay = (sx === 0 ? tdx === 0 : tdx !== 0 && Math.sign(tdx) === sx)
+    && (sy === 0 ? tdy === 0 : tdy !== 0 && Math.sign(tdy) === sy)
+    && (sx === 0 || sy === 0 || Math.abs(tdx) === Math.abs(tdy));
+  if (sameRay) return 0;
+  const own = new Set(observation.pieces.map((piece) => piece.square));
+  const evidence = new Set(observation.knownEnemies.map((item) => item.square));
+  let hiddenTail = 0;
+  for (let step = distance + 1; step <= 9; step += 1) {
+    const x = file(kingPiece.square) + sx * step;
+    const y = rank(kingPiece.square) + sy * step;
+    if (!inBounds(x, y)) break;
+    const key = square(x, y);
+    if (own.has(key) || evidence.has(key)) break;
+    hiddenTail += 1;
+  }
+  return hiddenTail;
+}
+
 function validRecentMoves(raw) {
   return Array.isArray(raw) ? raw.slice(-64).filter((move) => typeof move === "string" && USI_MOVE.test(move)) : [];
 }
@@ -727,12 +764,20 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const values = features(observation, candidate, recent);
     const pathPenalty = pathRisk(observation, candidate);
     const unknownPath = pathPenalty / PATH_RISK_WEIGHT;
+    const vacated = candidate.role !== "K" && candidate.usi[1] !== "*"
+      ? vacatedKingRayExposure(observation, candidate.usi.slice(0, 2), candidate.usi.slice(2, 4)) : 0;
+    const vacatedPenalty = !legacy && observation.inCheck !== true
+      && vacated >= VACATED_KING_RAY_HIDDEN_TAIL_LIMIT
+      && Number.isInteger(observation.attemptBudget)
+      && observation.attemptBudget <= VACATED_KING_RAY_LATE_ATTEMPT_BUDGET
+      ? vacated : 0;
     const score = legacy ? 0
       : FEATURE_NAMES.reduce((sum, name) => sum + values[name] * selectedProfile.weights[name], 0)
         - pathPenalty - DEEP_PATH_PENALTY * Math.max(0, unknownPath - 1)
         - PAST_RAY_FOUL_SCORE_PENALTY * ((observation.inCheck !== true
           && candidate.role !== "K" && candidate.usi[1] !== "*" && unknownPath >= 1
-          && (pastFoulCounts.get(candidate.usi.replace(/\+$/, "")) ?? 0) >= PAST_RAY_FOUL_REPEAT_COUNT) ? 1 : 0);
+          && (pastFoulCounts.get(candidate.usi.replace(/\+$/, "")) ?? 0) >= PAST_RAY_FOUL_REPEAT_COUNT) ? 1 : 0)
+        - vacatedPenalty;
     const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses) : { fraction: null, uncovered: null };
     const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
       ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
