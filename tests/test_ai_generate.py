@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest import mock
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import ai_generate  # noqa: E402
@@ -323,7 +325,8 @@ def test_radio_direct_api_is_accepted_by_dispatch_guard(tmp_path):
     assert result.returncode == 0 and result.output == "radio direct"
     assert len(calls) == 1
     assert calls[0][:2] == ("cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8", "RADIO:paper-script")
-    assert 0 < calls[0][2] <= 45.0
+    # RADIO is a long generation lane: the Direct chain budget is the generation ceiling.
+    assert 0 < calls[0][2] <= 120.0
 
 
 def test_direct_chat_chain_shares_45_second_budget(tmp_path):
@@ -342,6 +345,47 @@ def test_direct_chat_chain_shares_45_second_budget(tmp_path):
     with mock.patch.object(dispatch_module.time, "monotonic", side_effect=lambda: clock[0]):
         result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
     assert result.returncode == 0 and budgets == [45., 15.]
+
+
+@pytest.mark.parametrize("label,budget", [
+    ("CORNER:jiji-news-briefing", 120.), ("RADIO:paper-script", 120.), ("IMPROVE:x", 120.),
+    ("COMMENT:direct", 45.),
+])
+def test_direct_chain_budget_follows_the_lane(tmp_path, label, budget):
+    from docich.llm import direct_http
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0",
+           "DOCICH_LLM_TELEMETRY": "0"}
+    request = DispatchRequest(label=label, prompt="synthetic",
+        agents=parse_agents("openrouter-api:openai/gpt-4.1-nano,vercel-api:openai/gpt-4.1-nano", env),
+        timeout_sec=300)
+    clock = [100.]
+    budgets = []
+    def provider(spec, request, timeout, provider_env):
+        budgets.append(timeout)
+        if spec.provider == "openrouter-api":
+            clock[0] += 30.
+            return ProviderResult(1, failure_kind="provider_failed")
+        return ProviderResult(0, output="second direct")
+    with mock.patch.object(dispatch_module.time, "monotonic", side_effect=lambda: clock[0]):
+        result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
+    assert result.returncode == 0 and budgets == [budget, budget - 30.]
+    assert dispatch_module.DIRECT_GENERATION_CHAIN_BUDGET_SEC == direct_http.GENERATION_LIMITS.max_timeout_sec
+    assert dispatch_module.DIRECT_CHAIN_BUDGET_SEC == direct_http.CHAT_LIMITS.max_timeout_sec
+
+
+def test_direct_generation_chain_budget_still_yields_to_a_shorter_caller_deadline(tmp_path):
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0",
+           "DOCICH_LLM_TELEMETRY": "0"}
+    request = DispatchRequest(label="CORNER:x", prompt="synthetic",
+        agents=parse_agents("openrouter-api:openai/gpt-4.1-nano", env), timeout_sec=300)
+    clock = [100.]
+    budgets = []
+    def provider(spec, request, timeout, provider_env):
+        budgets.append(timeout)
+        return ProviderResult(0, output="ok")
+    with mock.patch.object(dispatch_module.time, "monotonic", side_effect=lambda: clock[0]):
+        result = Dispatcher(env=env, provider_caller=provider).dispatch(request, overall_timeout_sec=55.)
+    assert result.returncode == 0 and budgets == [55.]
 
 
 def test_typed_direct_chat_request_cannot_add_cli_fallback(tmp_path):
