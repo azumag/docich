@@ -1,0 +1,157 @@
+"""scripts/compare_direct_vs_cli.py: no network, no external CLI (run_prompt is mocked)."""
+
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+import compare_direct_vs_cli as cmp  # noqa: E402
+from docich import jiji_news_briefing as jiji  # noqa: E402
+from docich.llm.contracts import DispatchResult  # noqa: E402
+
+ISOLATION_KEYS = ("DOCICH_LLM_STATE_DIR", "AI_BACKOFF_DIR", "AI_FAIL_STREAK_DIR", "DOCICH_LLM_STATS_DIR")
+
+
+def _record(idx, minutes_ago):
+    ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return {
+        "id": f"id{idx}", "ts": ts, "headline": f"政府が重要政策{idx}を発表",
+        "summary": f"政策{idx}の要点。", "grounding_excerpt": f"第一報の事実{idx}。制度背景{idx}。",
+        "urls": [f"https://example.com/news/{idx}"], "source_mode": "headline",
+    }
+
+
+@pytest.fixture
+def archive(tmp_path):
+    path = tmp_path / "soren" / jiji.ARCHIVE_RELATIVE_PATH
+    path.parent.mkdir(parents=True)
+    rows = [_record(idx, minutes_ago=idx * 10) for idx in range(1, 11)]
+    path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def state_dir(tmp_path):
+    """Stand-in for the production state_dir; the tool must never touch it."""
+    path = tmp_path / "run-soren-live"
+    path.mkdir()
+    (path / jiji.COVERED_FILENAME).write_text(json.dumps({"covered_ids": ["id1"]}), encoding="utf-8")
+    return path
+
+
+def _args(archive, *extra):
+    return cmp.build_parser().parse_args(["--archive-path", str(archive), *extra])
+
+
+def _valid_output(records):
+    return json.dumps({"slides": jiji.build_fallback_slides(records)}, ensure_ascii=False)
+
+
+def test_dry_run_never_calls_run_prompt(archive, monkeypatch, capsys):
+    def boom(*_a, **_k):
+        raise AssertionError("run_prompt must not be called without --execute")
+
+    monkeypatch.setattr(cmp, "run_prompt", boom)
+    report = cmp.compare(corner="jiji_news", agents=list(cmp.DEFAULT_AGENTS), args=_args(archive), execute=False)
+    assert report["dry_run"] is True
+    assert report["results"] == []
+    assert report["agents"] == list(cmp.DEFAULT_AGENTS)
+    assert report["prompt"]["records"] == cmp.DEFAULT_MAX_RECORDS
+    assert report["prompt"]["record_ids"][0] == "id1"  # newest first, like production
+    assert report["prompt"]["chars"] > 0 and report["prompt"]["bytes"] >= report["prompt"]["chars"]
+
+    assert cmp.main(["--archive-path", str(archive)]) == 0
+    out = capsys.readouterr().out
+    assert "dry-run" in out and "amd-api:DeepSeek-V4-Flash" in out
+
+
+def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, monkeypatch):
+    covered_before = (state_dir / jiji.COVERED_FILENAME).read_bytes()
+    records = jiji.read_breaking_archive(archive)
+    good = _valid_output(sorted(records, key=lambda r: r["ts_epoch"], reverse=True)[:5])
+    bad_count = json.dumps({"slides": json.loads(good)["slides"][:2]}, ensure_ascii=False)
+    replies = {
+        cmp.DEFAULT_AGENTS[0]: DispatchResult(returncode=0, output=good, last_agent=cmp.DEFAULT_AGENTS[0]),
+        cmp.DEFAULT_AGENTS[1]: DispatchResult(returncode=0, output=f"```json\n{bad_count}\n```"),
+        cmp.DEFAULT_AGENTS[2]: DispatchResult(returncode=1, output=good[:200], failure_kind="truncated"),
+        cmp.DEFAULT_AGENTS[3]: DispatchResult(returncode=0, output="了解しました。" + good),
+    }
+    calls = []
+
+    def fake_run_prompt(g, *, label, agents, prompt_text, timeout, timeout_sec, env):
+        calls.append({"g": g, "label": label, "agents": agents, "timeout": timeout,
+                      "timeout_sec": timeout_sec, "env": dict(env), "prompt": prompt_text})
+        # A stray write into the isolated state dir must be cleaned up afterwards.
+        Path(env["DOCICH_LLM_STATE_DIR"]).mkdir(parents=True, exist_ok=True)
+        (Path(env["DOCICH_LLM_STATE_DIR"]) / "touched").write_text("x")
+        return replies[agents]
+
+    monkeypatch.setattr(cmp, "run_prompt", fake_run_prompt)
+    report = cmp.compare(corner="jiji_news", agents=list(cmp.DEFAULT_AGENTS), args=_args(archive),
+                         execute=True, base_env={"HOME": str(state_dir.parent)})
+
+    assert [call["agents"] for call in calls] == list(cmp.DEFAULT_AGENTS)  # one at a time, in order
+    for call in calls:
+        assert call["label"] == "CORNER:jiji-news-briefing"
+        assert (call["timeout"], call["timeout_sec"]) == (45, 55.0)
+        assert call["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
+        assert call["env"]["AI_GENERATION_QUEUE_ENABLED"] == "0"
+        roots = {Path(call["env"][key]).parent for key in ISOLATION_KEYS}
+        assert len(roots) == 1
+        root = roots.pop()
+        assert root.name.startswith("docich-compare-")
+        assert state_dir not in (root, *root.parents)
+        assert not root.exists()  # removed at the end
+    assert calls[0]["prompt"] == jiji.build_llm_prompt(
+        sorted(records, key=lambda r: (r["ts_epoch"], r["id"]), reverse=True)[:cmp.DEFAULT_MAX_RECORDS])
+
+    rows = {row["agent"]: row for row in report["results"]}
+    ok, invalid, truncated, prose = (rows[agent] for agent in cmp.DEFAULT_AGENTS)
+    expected_count = len(json.loads(good)["slides"])
+    assert 5 <= expected_count <= jiji.MAX_SLIDES
+    assert (ok["json_ok"], ok["slides_valid"], ok["slide_count"], ok["failure_kind"]) == (True, True, expected_count, "")
+    assert ok["total_speech_chars"] == sum(len(s["speech_text"]) for s in json.loads(good)["slides"])
+    assert (invalid["json_ok"], invalid["slides_valid"], invalid["slide_count"]) == (True, False, 2)
+    assert (truncated["returncode"], truncated["failure_kind"]) == (1, "truncated")
+    assert (truncated["json_ok"], truncated["slides_valid"], truncated["slide_count"]) == (False, False, 0)
+    assert truncated["output_chars"] == 200
+    assert (prose["json_ok"], prose["slides_valid"], prose["slide_count"]) == (False, False, 0)
+
+    # Production state is untouched: covered_ids unchanged, nothing new in state_dir.
+    assert (state_dir / jiji.COVERED_FILENAME).read_bytes() == covered_before
+    assert sorted(p.name for p in state_dir.iterdir()) == [jiji.COVERED_FILENAME]
+
+    md = cmp.render_markdown(report, show_preview=True)
+    assert "truncated" in md and json.loads(good)["slides"][0]["title"] in md
+
+
+def test_execute_reports_dispatch_errors_without_their_message(archive, monkeypatch):
+    def fake_run_prompt(*_a, **_k):
+        raise RuntimeError("secret-ish detail must not leak")
+
+    monkeypatch.setattr(cmp, "run_prompt", fake_run_prompt)
+    report = cmp.compare(corner="jiji_news", agents=["amd-api:DeepSeek-V4-Flash"], args=_args(archive),
+                         execute=True, base_env={})
+    row = report["results"][0]
+    assert row["failure_kind"] == "error:RuntimeError"
+    assert "secret-ish" not in json.dumps(report, ensure_ascii=False)
+
+
+def test_missing_records_is_an_error(tmp_path, capsys):
+    empty = tmp_path / "empty.jsonl"
+    empty.write_text("", encoding="utf-8")
+    assert cmp.main(["--archive-path", str(empty)]) == 2
+    assert "速報レコードがありません" in capsys.readouterr().err
+
+
+def test_isolated_env_does_not_mutate_process_environment(tmp_path):
+    before = dict(os.environ)
+    env = cmp.isolated_env({"KEEP": "1"}, tmp_path)
+    assert env["KEEP"] == "1"
+    assert all(env[key].startswith(str(tmp_path)) for key in ISOLATION_KEYS)
+    assert dict(os.environ) == before
