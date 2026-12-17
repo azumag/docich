@@ -2763,7 +2763,7 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
         if (!egg) continue;
         const box = elem('div', `hanjuku-egg-panel ${side}`);
         const headLine = elem('div', 'hanjuku-egg-panel-head');
-        headLine.appendChild(elem('span', 'hanjuku-egg-type', `${label}卵 ${egg.egg_type || '不明'}`));
+        headLine.appendChild(elem('span', 'hanjuku-egg-type', `${label}卵`));
         headLine.appendChild(elem('span', 'hanjuku-egg-uses', `残 ${shownValue(egg.remaining_uses)}/${shownValue(egg.initial_uses ?? egg.max_uses)}`));
         box.appendChild(headLine);
         const meta = elem('div', 'hanjuku-egg-meta');
