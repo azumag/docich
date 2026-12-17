@@ -39,6 +39,7 @@ SAFE_FAILURE_RE = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
 KNOWN_FAILURE_KINDS = frozenset({
     "adapter_error",
     "backoff",
+    "cancelled",
     "disabled",
     "empty_output",
     "failed",
@@ -337,6 +338,12 @@ class Dispatcher:
                 saw_rate_limit = True
                 record(self.telemetry_dir, event="skipped", label=request.label, spec=spec, failure_kind="backoff")
                 continue
+            if request.cancelled is not None and request.cancelled():
+                # The caller (e.g. a rolled-back game switch) no longer wants
+                # this output: stop before spending another, possibly paid,
+                # provider stage on a result nobody will read.
+                _write_sidecar(failure_kind_file, "cancelled")
+                return DispatchResult(130, failure_kind="cancelled", attempted=attempted, skipped=skipped)
             if deadline is not None and time.monotonic() >= deadline:
                 _write_sidecar(failure_kind_file, "timeout")
                 return DispatchResult(124, failure_kind="timeout", attempted=attempted, skipped=skipped)

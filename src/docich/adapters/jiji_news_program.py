@@ -142,6 +142,8 @@ class JijiNewsProgramViewAdapter(ProgramViewAdapter):
                 env=env,
                 material_collector=web_material_collector,
                 mark_covered=False,
+                deadline=deadline,
+                cancel=cancel,
             )
         except Exception:
             payload = {"ok": False}
