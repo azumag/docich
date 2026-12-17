@@ -2214,6 +2214,8 @@ CARD_MENU_TICK_LIMIT = 8     # same bound as before: the walk finishes by tick 5
 
 def _card_usable_in_battle(mem, cur, card):
     """Match the battle-use gate so forbidden cards are not audit misses."""
+    if cur.get('melee_only_summon'):
+        return False
     if not _monster_only_eggless_card_allowed(mem, cur, card):
         return False
     return card not in reference.BOSS_ONLY_CARDS or _boss_tactics_allowed(mem, cur)
@@ -5120,7 +5122,8 @@ def egg_battle_step(screen: Screen, mem):
         retreat = _hero_retreat_open(mem, battle)
         if retreat is not None:
             return retreat
-    if (_available_rare_tactic(mem, battle) and not battle.get('rare_egg_command_return')):
+    if (not melee_only and _available_rare_tactic(mem, battle)
+            and not battle.get('rare_egg_command_return')):
         battle['rare_egg_command_return'] = True
         _record(mem, 'battle_rare_egg_command', **_battle_labels(battle),
                 observed_metric={'card': 'キャトルミュー'},

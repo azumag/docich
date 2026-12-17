@@ -591,11 +591,11 @@ def test_a_carried_card_scrolls_when_the_grey_egg_row_is_omitted():
     # #5259 / #5331: the grey egg row can disappear from OCR while the
     # lower carried-card row remains in the command box.
     mem = memory()
-    mem['battle']['enemy'] = 'ゾンビ'
+    mem['battle']['enemy'] = 'とうめいにんげん'
     mem['battle']['planned_cards'] = ['イッテツーン']
     rows = [
         SimpleNamespace(name='ヘーゼル', hp=30, side='ally', y=176),
-        SimpleNamespace(name='ゾンビ', hp=30, side='enemy', y=192),
+        SimpleNamespace(name='とうめいにんげん', hp=30, side='enemy', y=192),
     ]
 
     actions = B.egg_battle_step(
@@ -612,11 +612,11 @@ def test_a_carried_card_scrolls_when_the_grey_egg_row_is_omitted():
 
 def test_issue_5331_uses_the_confirmed_carried_kit_when_battle_plan_is_empty(monkeypatch):
     mem = memory()
-    mem['battle']['enemy'] = 'ゾンビ'
+    mem['battle']['enemy'] = 'とうめいにんげん'
     monkeypatch.setattr(B, '_confirmed_carried_kit', lambda *_: ['イッテツーン'])
     rows = [
         SimpleNamespace(name='ヘーゼル', hp=30, side='ally', y=176),
-        SimpleNamespace(name='ゾンビ', hp=30, side='enemy', y=192),
+        SimpleNamespace(name='とうめいにんげん', hp=30, side='enemy', y=192),
     ]
 
     actions = B.egg_battle_step(
