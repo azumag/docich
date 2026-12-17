@@ -2744,6 +2744,7 @@ def _early_resource_rescue_needed(mem, cur):
 
     egg_spent = _egg_attempt_spent(rescue, hp)
     egg_ready = (not rescue.get('egg_pending') and not egg_spent
+                 and _thought_zero_egg_conservation(mem, cur) is None
                  and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur))
 
     cards_ready = False
@@ -2850,7 +2851,7 @@ def _opening_resource_menu(mem, cur):
     egg_unconfirmed = not (_own_egg_empty(mem, cur)
                            or (egg_meta is not None and egg_meta[0] is False
                                and cur.get('own_egg_positive_observed') is not True))
-    if egg_unconfirmed:
+    if egg_unconfirmed and _thought_zero_egg_conservation(mem, cur) is None:
         held = 'egg'
     elif _card_usable_here(cur) and _opening_cards_held(mem, cur):
         held = 'cards'
@@ -3289,6 +3290,7 @@ def _general_egg_rescue_recheck(mem, cur):
             or cur.get('resource_menu_observed') or cur.get('okunote_only_observed')
             or cur.get('independent') or cur.get('cards_selected')
             or rescue.get('egg_attempted') or rescue.get('egg_pending')
+            or _thought_zero_egg_conservation(mem, cur) is not None
             or rescue.get('cards_checked') or rescue.get('cards_attempted')
             or rescue.get('conserving_melee')
             or (cur.get('hero_retreat') or {}).get('selected')
@@ -3792,6 +3794,35 @@ def _single_digit_eggless_melee_finish(mem, cur):
             'army_basis': army_basis, **hp_margin}
 
 
+def _thought_zero_egg_conservation(mem, cur):
+    """Evidence for holding our egg against a roster thought-zero enemy.
+
+    Thought zero has no voluntary enemy egg trigger.  The owner-directed
+    contract is therefore stricter than the generic melee conservation rule:
+    do not spend our egg merely because the melee is unfavorable; keep it
+    until the actor is actually dying/critical.  Player-castle defense is
+    excluded because every attacker there uses the thought-one override, and
+    summon/transform/boss contexts keep their own resource rules.
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return None
+    if (cur.get('side') == 'defense'
+            or _critical_survival_needed(cur)
+            or _enemy_transformed(mem, cur)
+            or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel')
+            or cur.get('egg_selected') or cur.get('egg_summon_seen') or cur.get('ally_egg_summoned')
+            or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
+            or cur.get('enemy') in chart.BOSSES.values()
+            or cur.get('enemy') in reference.BOSS_GENERALS):
+        return None
+    enemy = cur.get('enemy')
+    entry = GENERAL_EGGS.get(enemy)
+    if entry is None or entry[1] != 0:
+        return None
+    return {'rule': 'enemy_thought_zero', 'enemy': enemy, 'thought': 0,
+            'critical_hp_ceiling': GENERAL_CRITICAL_RETREAT_HP}
+
+
 def _hold_melee_egg(mem, cur, labels):
     """Preserve a healthy advantage or a scoped, overwhelming ordinary melee.
 
@@ -3806,6 +3837,8 @@ def _hold_melee_egg(mem, cur, labels):
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS):
         return False
+    if _thought_zero_egg_conservation(mem, cur) is not None:
+        return True
     if _single_digit_eggless_melee_finish(mem, cur) is not None:
         return True
     if (cur.get('card_soldiers_current') is not True
@@ -4166,6 +4199,7 @@ def _egg_before_retreat(mem, cur, *, menu=False):
     hp = cur.get('ally_hp')
     spent = _egg_attempt_spent(rescue, hp)
     return (not cur.get('egg_battle') and not cur.get('event_duel')
+            and _thought_zero_egg_conservation(mem, cur) is None
             and _survival_needed(cur)
             # #4606: against an observed summon/large enemy the retreat must not
             # wait behind another probe of the same unreliable command box.

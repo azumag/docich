@@ -322,6 +322,33 @@ def test_the_hp_drop_retry_can_reselect_the_visible_egg_in_the_menu():
     assert cur['survival']['egg_attempt_hp'] == 20
     assert cur['survival']['egg_wait'] == 0
 
+def test_thought_zero_enemy_holds_the_egg_until_critical_hp():
+    # owner 2026-12-18: 思考パターン0の敵は自発的に卵を使わないため、
+    # 不利なだけの白兵でこちらの卵を消費しない。瀕死（危険HP帯）では使う。
+    cur = duel(ally='カシュー', enemy='シフォン', hp=28, enemy_hp=60)
+    mem = {'chapter': 1, 'battle': cur, '_records': []}
+    assert p._thought_zero_egg_conservation(mem, cur)['thought'] == 0
+    assert p.battle_menu_step(menu(('たまごをつかう', 'たいきゃく')), mem) == [p.pad('b')]
+    assert cur['survival']['egg_attempted'] is False
+    rec = mem['_records'][-1]
+    assert rec['decision'] == 'battle_egg_conserve'
+    assert rec['observed_metric']['conservation']['rule'] == 'enemy_thought_zero'
+
+    critical = duel(ally='カシュー', enemy='シフォン', hp=12, enemy_hp=60)
+    critical_mem = {'chapter': 1, 'battle': critical, '_records': []}
+    assert p._thought_zero_egg_conservation(critical_mem, critical) is None
+    assert p.battle_menu_step(menu(('たまごをつかう', 'たいきゃく')), critical_mem) == [p.pad('a')]
+    assert critical['survival']['egg_attempted'] is True
+
+
+def test_thought_zero_hold_does_not_apply_to_player_castle_defense_override():
+    cur = duel(ally='カシュー', enemy='シフォン', hp=28, enemy_hp=60)
+    cur['side'] = 'defense'
+    mem = {'chapter': 1, 'battle': cur}
+    assert p._thought_zero_egg_conservation(mem, cur) is None
+    assert p._hold_melee_egg(mem, cur, {'たまごをつかう'}) is False
+
+
 def test_muscat_low_max_hp_egg_is_not_hidden_by_high_combat_score():
     """マスカット(最大27/戦闘15/初期卵あり)はhp*戦闘の見かけ有利で卵を温存しない。"""
     cur = duel(ally='マスカット', enemy='バジル', hp=21, enemy_hp=24)

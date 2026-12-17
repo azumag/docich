@@ -45,6 +45,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
+                               _thought_zero_egg_conservation,
                                _command_open_dying_egg, _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
@@ -1389,10 +1390,11 @@ def _survival_menu(screen, mem, cur):
                   and ('きりふだ' not in labels or rescue.get('cards_exhausted')
                        or rescue['cards_checked'] >= 3))
     if single_digit_finish is not None or conserving:
+        thought_zero = _thought_zero_egg_conservation(mem, cur)
         if single_digit_finish is not None:
             conservation = single_digit_finish
         else:
-            conservation = (_healthy_melee_margin_evidence(mem, cur)
+            conservation = (thought_zero or _healthy_melee_margin_evidence(mem, cur)
                             or _melee_continuation_evidence(mem, cur)
                             or {'rule': 'healthy_melee_advantage'})
         # Keeping melee is not evidence that rescue resources are exhausted.
@@ -1406,6 +1408,8 @@ def _survival_menu(screen, mem, cur):
                    if single_digit_finish is not None else {}),
                 reason=('敵HPが一桁で敵卵なし・HP差が十分なため卵を温存して白兵へ戻る'
                         if single_digit_finish is not None else
+                        '敵将軍の思考パターン0には自発的な卵使用がないため、瀕死になるまで卵を温存して白兵へ戻る'
+                        if thought_zero is not None else
                         '実HP・戦闘力と観測兵数または未読兵数の不利側境界で白兵優位のため卵を温存して戻る'))
         return [pad('b')]
     stale = _stale_army_melee_hold(mem, cur) if 'たまごをつかう' in labels else None
