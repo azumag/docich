@@ -9761,6 +9761,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2089-ch9-wave-scan-rescue",
             "hanjuku-chart-v2090-battle-open-receipt",
             "hanjuku-chart-v2091-erabel-picker-panels",
+            "hanjuku-chart-v2092-hero-select-menu-retry",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

@@ -1958,6 +1958,28 @@ def test_verified_castle_menu_miss_retries_a_once_before_relocalizing():
     assert 'expect_menu' not in mem and 'expect_menu_retried' not in mem
 
 
+def test_hero_select_castle_menu_miss_retries_the_positioned_a_once():
+    """docich#7290: SELECT centres the hero castle even though its name is still unchecked."""
+    from docich.hanjuku_pixels import Frame
+    from docich.hanjuku_screen import Screen
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    order = {'step': 'J1', 'source': 'アルマムーン', 'target': 'ナキューメラ',
+             'cards': [], 'note': 'test', 'after': None}
+    mem = {'chapter': 1, 'variant': 'chart', 'active': 'J1', 'tick': 20,
+           'orders': {'J1': 'pending'}, 'chart_plan': {'orders': [order]}, 'picked': [],
+           'cursor': list(policy.chart.castles(1)['アルマムーン']),
+           'expect_menu': True, 'expect_menu_reads': policy.MENU_OPEN_GRACE_READS - 1,
+           'expect_menu_select_step': 'J1', '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+
+    assert policy.map_step(screen, mem, frame) == [policy.pad('a')]
+    assert mem['expect_menu'] is True and mem['expect_menu_retried'] is True
+    assert 'castle_verified' not in mem
+    kinds = [r['decision'] for r in mem['_records']]
+    assert kinds[-1] == 'castle_menu_open_retry'
+    assert 'localize' not in kinds and 'nav_reset' not in kinds
+
+
 def test_unverified_castle_menu_miss_does_not_retry_the_blind_a():
     from docich.hanjuku_pixels import Frame
     from docich.hanjuku_screen import Screen

@@ -2557,6 +2557,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('expect_menu_reads',None)
         mem.pop('expect_menu_count_tick',None)
         mem.pop('expect_menu_retried',None)
+        mem.pop('expect_menu_select_step',None)
         mem.pop('menu_miss',None)   # a real menu proves the cell was correct
     elif mem.get('expect_menu'):
         # The open sequence crosses text/unknown/fade frames before either the
