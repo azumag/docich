@@ -153,6 +153,40 @@ def test_opening_menu_retries_b_once_after_p90_during_a_lethal_burst():
     assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
 
 
+def test_hp1_survival_open_uses_the_critical_retry_deadline_after_egg_is_spent():
+    # docich#7292: HP1で開いた救済Bは、卵を使い切った後でも致死帯にある。
+    # 5.5秒の通常描画期限まで再送しないと、次の被弾でHP0へ終わる。
+    mem = memory(hp=1, enemy_hp=71, egg_uses=0)
+    screen = battle(mem)
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    pending = mem['battle']['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True
+    retry = [r for r in mem.get('_records', [])
+             if r.get('decision') == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+
+def test_hp1_survival_open_retries_from_an_unknown_transition_frame():
+    mem = memory(hp=1, enemy_hp=71, egg_uses=0)
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    transition = Screen([], None, '', kind='unknown')
+    assert p.command_open_pending_step(transition, mem) == [p.pad('b')]
+    assert mem['battle']['command_open_pending']['open_retries'] == 1
+
+
+def test_survival_open_above_the_loss_floor_keeps_the_full_draw_deadline():
+    mem = memory(hp=5, enemy_hp=71, egg_uses=0)
+    screen = battle(mem)
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    assert p.battle_step(screen, mem) == [{'type': 'wait', 'ms': 50}]
+    assert 'open_retries' not in mem['battle']['command_open_pending']
+
+
 def test_opening_menu_still_offers_cards_first_when_held():
     mem = memory(hp=13, egg_uses=0, planned_cards=['エンジェリン'])
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
