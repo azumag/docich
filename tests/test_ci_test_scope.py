@@ -128,6 +128,14 @@ def test_one_relevant_file_runs_tests_even_beside_documentation(relevant, seams)
     assert scope.choose_suite(['docs/a.md', relevant], seams)[0] == 'full'
 
 
+@pytest.mark.parametrize('relevant', [
+    'scripts/audio/say_enqueue.sh',
+    'lib/closed_captions.sh',
+])
+def test_audio_migration_files_run_full_suite_even_beside_documentation(relevant, seams):
+    assert scope.choose_suite(['docs/a.md', relevant], seams)[0] == 'full'
+
+
 def test_no_change_list_gets_the_full_suite(seams):
     assert scope.choose_suite([], seams)[0] == 'full'
 
