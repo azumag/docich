@@ -9,8 +9,9 @@ const profile = { ...LINEAR_PROFILE, exploration: 0 };
  * The white bishop ray 3e1g+ crosses exactly one unknown square, so v29's
  * stronger deep-path penalty does not already reorder it. The promoted pawn on
  * 4f blocks the symmetric 3e5g+ ray and makes 3e1g+ the unique first probe.
- * A central pawn drop is close enough in score that the soft one-point memory
- * penalty reorders the ray once the unchanged two-foul threshold is reached.
+ * A pawn drop is close enough in score that the soft one-point memory penalty
+ * reorders the ray once the unchanged two-foul threshold is reached. v34 then
+ * orders that drop toward the home side.
  */
 const state = {
   ruleset: "tsuitate-9x9",
@@ -30,12 +31,12 @@ const state = {
 };
 
 test("v29 keeps the two-foul threshold for cross-turn ray memory", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v33");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v34");
   const first = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: [] });
   assert.equal(first.usi, "3e1g+");
   const one = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: ["3e1g+"] });
   assert.equal(one.usi, "3e1g+");
   const two = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: ["3e1g+", "3e1g+"] });
-  assert.equal(two.usi, "P*5b");
+  assert.equal(two.usi, "P*4a");
   assert.notEqual(two.usi.replace(/\+$/, ""), "3e1g");
 });
