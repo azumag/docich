@@ -9771,6 +9771,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2099-duel-event-context",
             "hanjuku-chart-v2100-eggdrop-card-before-egg",
             "hanjuku-chart-v2101-boss-entry-actor-fallback",
+            "hanjuku-chart-v2102-boss-entry-month-pause",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

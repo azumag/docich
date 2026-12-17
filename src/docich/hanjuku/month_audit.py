@@ -65,6 +65,7 @@ BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS = 900
 # 2026-11-29 アテナ: スーパーエッグ4個でボスに突入したが、戦闘パネルも卵メニューも
 # 読めないまま終わり battle_start/battle_result が一件も出なかった)。勝敗は測れない
 # ので、突入から一定時間のうちに卵使用の決定が出なかったことだけを根拠にする。
+# 月次処理が前景の間は戦闘入力の機会がないため、この窓には含めない (#7295)。
 BOSS_ENTRY_EGG_WINDOW_SECONDS = 600
 # 読めない画面(unknown/text)で既定のAだけを連打し続ける状態。会話・イベント・ショップ
 # 等の文字送りは正常なAなので対象外(g1373 実測: unknown/text でAを送った約1,060件の
@@ -2146,11 +2147,65 @@ def _boss_entry_event(entry, now):
         'enemy_hp': None,
         'retreat_selected': False,
         'entered_at': entry['at'],
-        'observed_seconds': round(max(0.0, float(now) - float(entry['at'])), 1),
+        'observed_seconds': round(_boss_entry_active_seconds(entry, now), 1),
         'reason': ('ボス城へ突入した将軍について、' + 'と'.join(labels.get(name, name) for name in resources) +
                    'の使用決定が記録されないまま観測窓が終わった。敗北・HP0は観測していない'),
         'at': entry['at'],
     }
+
+
+def _boss_entry_window_suspended(after):
+    """Foreground monthly work leaves no opportunity to spend boss resources."""
+    if not isinstance(after, dict):
+        return False
+    if after.get('screen_kind') == 'month_menu':
+        return True
+    mem = after.get('policy')
+    flow = _flow(mem) if isinstance(mem, dict) else {}
+    for key in ('month_sub', 'post_month_status', 'house'):
+        value = flow.get(key)
+        if isinstance(value, dict) and value:
+            return True
+    return False
+
+
+def _boss_entry_active_seconds(entry, now):
+    value = entry.get('active_seconds') if isinstance(entry, dict) else None
+    if type(value) in (int, float) and value >= 0:
+        return float(value)
+    at = entry.get('at') if isinstance(entry, dict) else None
+    if type(at) not in (int, float):
+        return 0.0
+    return max(0.0, float(now) - float(at))
+
+
+def _boss_entry_advance_clock(state, active, after, now):
+    """Advance boss-entry windows only over frames where battle input was possible.
+
+    The interval since the previous audit observation belonged to that previous
+    frame's foreground owner.  A long month-end scan can therefore sit inside a
+    boss entry without consuming the 600-second resource-use window (#7295).
+    """
+    if not isinstance(state, dict):
+        return
+    current_suspended = _boss_entry_window_suspended(after)
+    last = state.get('boss_entry_clock_at')
+    was_suspended = state.get('boss_entry_clock_suspended') is True
+    state['boss_entry_clock_at'] = float(now)
+    state['boss_entry_clock_suspended'] = current_suspended
+    if type(last) not in (int, float) or was_suspended:
+        return
+    delta = max(0.0, float(now) - float(last))
+    if delta <= 0:
+        return
+    for entry in active:
+        current = entry.get('active_seconds')
+        if type(current) in (int, float) and current >= 0:
+            base = float(current)
+        else:
+            at = entry.get('at')
+            base = max(0.0, float(last) - float(at)) if type(at) in (int, float) else 0.0
+        entry['active_seconds'] = min(10 ** 7, base + delta)
 
 
 def _boss_entry_record_general(record):
@@ -2317,6 +2372,7 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
     chapter = mem.get('chapter')
     active = [entry for entry in _boss_entry_active_entries(state)
               if entry.get('chapter') == chapter]
+    _boss_entry_advance_clock(state, active, after, now)
 
     def finish(entry, end_at):
         if entry is None:
@@ -2446,7 +2502,7 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
         elif decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
             active.clear()
     for entry in list(active):
-        if float(now) - float(entry['at']) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
+        if _boss_entry_active_seconds(entry, now) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
             finish(entry, now)
             remove_entry(entry)
     if active:
