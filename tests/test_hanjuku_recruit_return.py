@@ -9,6 +9,7 @@ from docich import hanjuku_policy as policy
 from docich.hanjuku.flows.month import month_sub_step, recruit_input_guard, RECRUIT_RETURN_LIMIT
 from docich.hanjuku_bot import decide, NO_INPUT_HOLD_MAX
 from docich.hanjuku_pixels import read_png
+from docich.hanjuku.os_layer.pixels import Frame
 from docich.hanjuku_screen import parse, Screen
 from test_hanjuku_chart_bot import Canvas, paid_recruit_screen, month_canvas
 from docich.hanjuku.state.regions import flow as _flow
@@ -232,11 +233,60 @@ def test_paid_recruit_never_long_presses_confirmation_roster_or_shop_screens():
     assert month_sub_step(shop, m) != [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
 
 
+def test_measured_recruit_fee_survives_dance_header_month_misread():
+    """Production ch8/month5: the candidate biography proved the 50G fee,
+    but later dance frames must not re-require perfect year/month OCR."""
+    m = memory(True)
+    sub = _flow(m)['month_sub']
+    sub['presses'] = 0
+    sub.pop('paid_candidates', None)       # keep only the exact stored receipt
+    screen = recruit_dance_screen(gold=182)
+    screen.header.update(year=8, month=5)  # not the receipt month key 1-7
+    assert month_sub_step(screen, m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+
+
+def test_unmeasured_recruit_fee_still_needs_the_same_month_header():
+    m = memory(False)
+    _flow(m)['month_sub']['presses'] = 0
+    screen = recruit_dance_screen(gold=182)   # exact 50G delta, wrong month
+    screen.header.update(year=8, month=5)
+    assert month_sub_step(screen, m) != [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert _flow(m)['month_sub'].get('recruit_paid_gold') is None
+
+
 def test_red_curtain_detector_uses_measured_concert_pixels_not_menu_or_fade():
     concert = parse(read_png(ROOT / 'g713-pink-concert-greeting.png'))
     assert concert.red_curtain_scene is True
     assert parse(native(1936)).red_curtain_scene is False
     assert parse(native(1885)).red_curtain_scene is False
+
+
+def test_music_lit_recruit_dance_stays_a_red_curtain_fast_forward_frame():
+    """Production ch8/month5 dance lighting: curtains (248,96,96), floor
+    (248,224,160) with (224,168,104) shadows.  Only the palette changes."""
+    source = native(1883)
+    data = bytearray(source.rgb)
+
+    def recolor(box, old, new):
+        x0, y0, x1, y1 = box
+        for y in range(y0, y1):
+            for x in range(x0, x1):
+                i = (y * source.width + x) * 3
+                if tuple(data[i:i + 3]) == old:
+                    data[i:i + 3] = bytes(new)
+
+    for box in ((0, 0, 32, 112), (224, 0, 256, 112)):
+        for old in ((255, 0, 0), (180, 0, 0), (139, 0, 0)):
+            recolor(box, old, (248, 96, 96))
+    recolor((32, 80, 224, 150), (189, 133, 65), (248, 224, 160))
+    recolor((32, 80, 224, 150), (131, 72, 8), (224, 168, 104))
+    lit = Frame(source.width, source.height, bytes(data))
+    screen = parse(lit)
+    assert screen.red_curtain_scene is True
+
+    m = memory(True)
+    _flow(m)['month_sub']['presses'] = 0
+    assert month_sub_step(screen, m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
 
 
 def test_paid_recruit_dance_fast_forward_stays_bounded():
