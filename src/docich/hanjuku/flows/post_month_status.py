@@ -238,6 +238,16 @@ def _boss_wave_camp_stays(name, info, mem):
     return name in (mem.get(LIST_KEY) or {}) and wave_active(mem)
 
 
+def _boss_wave_rescue_due(mem):
+    """A cached chapter-9 camp that the active-wave scan skip must not hide."""
+    rows = (mem.get('general_statuses') or {}).get('statuses')
+    if not isinstance(rows, dict):
+        return False
+    return any(isinstance(row, dict) and row.get('location') == 'camp'
+               and not _boss_wave_camp_stays(name, row, mem)
+               for name, row in rows.items())
+
+
 def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
            boss_unlocked=True, chapter=None, mem=None):
     """``camp_stays``: in a moving-boss chapter only a live boss-wave camper
@@ -531,14 +541,17 @@ def arm(mem):
         # march; no monthly status reads, repairs, recalls or locates.
         _flow(mem).pop('post_month_status', None)
         return
-    if (mem.get('chapter') == 9 and (mem.get('boss_wave_generals') or {})
-            and isinstance(mem.get('boss_cell'), dict)):
+    from .boss_pursuit import wave_active
+    if (mem.get('chapter') == 9 and wave_active(mem)
+            and isinstance(mem.get('boss_cell'), dict)
+            and not _boss_wave_rescue_due(mem)):
         # Boss waves are in flight with a measured cell: the field belongs to
         # map_step/boss_pursuit. The roster scan is bookkeeping the existing
         # waves do not need (the companion/source probes read on demand), and
         # it held the map for minutes every month while the waves camped
-        # (live g1288 2026-11-20 08:25-08:50). The scan arms again once the
-        # wave list empties.
+        # (live g1288 2026-11-20 08:25-08:50). A stale or starved wave no
+        # longer outranks the monthly rescue path even while its entries remain,
+        # and a cached unfit/non-wave camper arms the scan for a pre-scan recall.
         _flow(mem).pop('post_month_status', None)
         return
     # docich#4677: three consecutive months where the X menu never opened
@@ -2221,7 +2234,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             # boss_pursuit/map_step can re-aim them (live g1288 2026-11-20:
             # five waves camped while the scan held the field for minutes).
             # Bounded by the same cap; the scan resumes when they settle.
-            if (mem.get('chapter') == 9 and mem.get('boss_wave_generals')
+            if (mem.get('chapter') == 9 and wave_active(mem)
                     and isinstance(mem.get('boss_cell'), dict)
                     and int(state.get('boss_floor_yields') or 0) < SORTIE_FLOOR_YIELDS):
                 state['boss_floor_yields'] = int(state.get('boss_floor_yields') or 0) + 1
