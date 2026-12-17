@@ -127,12 +127,14 @@ def test_event_merchant_exit_releases_the_listing_plan_for_the_ordinary_merchant
     mem = {'_records': [], 'event_merchant_visit': '1-5',
            'shop': {'key': '1-5', 'event_merchant': True,
                     'bargain_planned': True, 'bargain_listing_planned': True,
-                    'listed': {'ノリウツール': 18}, 'bargain_skip_reason': 'no_target'}}
+                    'listed': {'ノリウツール': 18}, 'bargain_skip_reason': 'no_target',
+                    'listing_scan_complete': True,
+                    'listing_scan': {'complete': True, 'seen': {'ノリウツール': 18}}}}
     assert S.shop_step(screen, mem) == [S.pad('a')]
     shop = mem['shop']
     assert shop.get('merchant_done') is not True
     for key in ('event_merchant', 'bargain_planned', 'bargain_listing_planned',
-                'listed', 'bargain_skip_reason'):
+                'listed', 'bargain_skip_reason', 'listing_scan', 'listing_scan_complete'):
         assert key not in shop
 
 

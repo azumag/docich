@@ -43,6 +43,80 @@ def listing(gold=300, rows=(('ノリウツール', 18),), selected=0):
     return screen
 
 
+def paged_listing(rows, *, gold=999):
+    """A full eight-row merchant window in the measured list positions."""
+    assert len(rows) == 8
+    c = Canvas(); c.text(48, 15, f'1ねん 5のつき {gold}G')
+    for i, (name, price) in enumerate(rows):
+        c.text(120, 39 + i * 16, name); c.text(216, 39 + i * 16, f'{price}G')
+    c.hand(98, 33)
+    screen = parse(c.frame()); screen.kind = 'shop_list'
+    return screen
+
+
+def test_a_full_first_page_is_scanned_before_priority_cards_are_bought(ready):
+    # 2026-12-17 production: the stall opened on eight cheap rows. Treating
+    # that first window as the whole catalogue spent the visit budget before
+    # ファバード/エンジェリン lower in the paginated list were ever read.
+    inventory = (
+        ('イッテツーン', 1), ('ダイチスイム', 2), ('ブラッキー', 3), ('フットバース', 4),
+        ('ダンスライン', 5), ('ころぼぐんだん', 5), ('グリンボー', 6), ('カルゲンジー', 8),
+        ('ファバード', 40), ('エンジェリン', 32), ('ミックミー', 40), ('ノリウツール', 18),
+        ('クースカン', 24), ('ゼンマイン', 20), ('ハリケーン', 38), ('ビッグウェイブ', 88),
+    )
+    first = paged_listing(inventory[:8])
+    middle = paged_listing(inventory[3:11])
+    bottom = paged_listing(inventory[8:16])
+
+    actions = p.shop_step(first, ready)
+    assert [a.get('buttons') for a in actions if a.get('type') == 'pad'] == [['down']] * 3
+    assert ready['shop'].get('want') is None
+
+    assert p.shop_step(middle, ready)[0]['buttons'] == ['down']
+    assert p.shop_step(bottom, ready)[0]['buttons'] == ['down']
+    assert p.shop_step(bottom, ready)[0]['buttons'] == ['down']
+
+    # The second unchanged bottom read completes the scan. Planning must use
+    # the union of every scanned window, not just the cheap first page.
+    assert p.shop_step(bottom, ready) == [p.pad('a')]
+    assert ready['shop']['want'] == ['ファバード', 1, 40]
+    assert ['エンジェリン', 2] in ready['shop']['items']
+    assert ready['shop']['listed']['ファバード'] == 40
+    assert ready['shop']['listed']['エンジェリン'] == 32
+
+
+def test_a_scanned_target_outside_the_current_window_is_navigated_to(ready):
+    order = ['イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース',
+             'ダンスライン', 'ころぼぐんだん', 'グリンボー', 'カルゲンジー',
+             'ファバード', 'エンジェリン']
+    first_page = (
+        ('イッテツーン', 1), ('ダイチスイム', 2), ('ブラッキー', 3), ('フットバース', 4),
+        ('ダンスライン', 5), ('ころぼぐんだん', 5), ('グリンボー', 6), ('カルゲンジー', 8),
+    )
+    ready['shop'].update(
+        items=[['ファバード', 1]], bargain_listing_planned=True,
+        listing_scan_complete=True,
+        listing_scan={'complete': True, 'order': order,
+                      'seen': {'ファバード': 40, 'エンジェリン': 32}})
+    assert p.shop_step(paged_listing(first_page), ready) == [p.pad('down')]
+    assert ready['shop']['items'] == [['ファバード', 1]]
+    assert ready['shop']['want'] == ['ファバード', 1, 40]
+
+
+def test_a_cart_after_the_month_merchant_gets_a_fresh_catalogue_scan(ready):
+    month_pass_spent(ready)
+    ready['shop']['listing_scan_complete'] = True
+    ready['shop']['listing_scan'] = {'complete': True, 'seen': {'ノリウツール': 18}}
+    rows = (
+        ('イッテツーン', 1), ('ダイチスイム', 2), ('ブラッキー', 3), ('フットバース', 4),
+        ('ダンスライン', 5), ('ころぼぐんだん', 5), ('グリンボー', 6), ('カルゲンジー', 8),
+    )
+    actions = p.shop_step(paged_listing(rows), ready)
+    assert [a.get('buttons') for a in actions if a.get('type') == 'pad'] == [['down']] * 3
+    assert ready['shop'].get('listing_scan_complete') is not True
+    assert ready['shop']['listing_scan_visit_reset'] is True
+
+
 def test_mickey_is_bought_before_the_cheaper_kuusukan(ready):
     # g1342 6-7/6-8: the catalogue order filled the cheaper クースカン first and
     # ミックミー got 0 copies for months. The recommended set is

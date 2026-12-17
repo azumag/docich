@@ -13,7 +13,7 @@ from .egg_recovery import MONTH_SUB_EXIT_KINDS
 from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, menu_confirm_actions,
                                  merchant_list_batch, menu_to, pad)
 from ..os_layer.font import UNKNOWN
-from ..os_layer.readers import month_menu_ready
+from ..os_layer.readers import ALL_CARD_NAMES, month_menu_ready
 from ..os_layer.roster import fixed_wage, run_identity
 from ..strategy.bargains import (HOLD_CAP, held, hold_room, merchant_card_spendable,
                                  note_card_bought, plan_bargains, unknown_stock_ask)
@@ -329,8 +329,126 @@ def _finish_event_merchant_exit(mem, shop, header):
             # as payment facts; the next ordinary plan re-reads the lineup.
             shop.pop('event_merchant', None)
             for key in ('bargain_planned', 'bargain_listing_planned',
-                        'listed', 'bargain_skip_reason'):
+                        'listed', 'bargain_skip_reason',
+                        'listing_scan', 'listing_scan_complete'):
                 shop.pop(key, None)
+
+
+MERCHANT_SCAN_BATCH = 3
+MERCHANT_SCAN_PRESS_LIMIT = 48
+
+
+def _merchant_visible_rows(screen):
+    """Readable priced rows in the currently visible merchant window."""
+    rows = []
+    for line in screen.lines:
+        if line.y < 32:
+            continue   # the dated gold header can otherwise parse as a fake "のつき" card
+        joined = ''.join(line.words(120, 256))
+        # Numeric cash headers (for example 300G) are not product names.
+        m = re.match(r'^([^\d\s]+)(\d+)G$', joined)
+        if m:
+            rows.append((line.y, m.group(1), int(m.group(2))))
+    return rows
+
+
+def _scan_down_actions():
+    actions = [pad('down')]
+    for _ in range(MERCHANT_SCAN_BATCH - 1):
+        actions.extend([{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad('down')])
+    return actions
+
+
+def _merchant_listing_scan_step(shop, rows, screen):
+    """Scan the paginated merchant list before spending the visit budget.
+
+    Only the first window is visible when the shop opens. Treating that window
+    as the whole catalogue fills the capped budget with cheap low-priority rows
+    and never discovers ファバード/エンジェリン lower in the list. Down inputs
+    are harmless in this list, so scan in small batches while every frame is
+    re-read; overlapping windows preserve every intermediate row.
+    """
+    if not isinstance(shop, dict) or shop.get('listing_scan_complete') is True:
+        return None
+    existing_scan = shop.get('listing_scan') if isinstance(shop.get('listing_scan'), dict) else None
+    if existing_scan is None and len(rows) < 8:
+        # Eight rows fill the merchant window. Fewer rows are already the
+        # complete catalogue, so there is no hidden lower page to discover.
+        return None
+    valid = rows and all(name in ALL_CARD_NAMES for _, name, _ in rows)
+    scan = shop.setdefault('listing_scan', {})
+    if not valid:
+        unread = int(scan.get('unreadable') or 0) + 1
+        scan['unreadable'] = unread
+        if unread < SHOP_UNREADABLE_LIMIT:
+            return []
+        # Fail open to the historical visible-window behaviour rather than
+        # owning the shop forever on a faded or OCR-hostile frame.
+        scan['complete'] = True
+        shop['listing_scan_complete'] = True
+        return None
+
+    scan['unreadable'] = 0
+    seen = scan.setdefault('seen', {})
+    order = scan.setdefault('order', [])
+    new_names = []
+    for _, name, price in rows:
+        if name not in seen:
+            # Downward scanning discovers rows in catalogue order. Keeping
+            # that order lets the purchase step move back to a target even
+            # when the scan ended on a different window.
+            order.append(name)
+            new_names.append(name)
+        seen[name] = price
+    fingerprint = [name for _, name, _ in rows]
+    cursor_y = screen.hand[1] if screen.hand else None
+    presses = int(scan.get('presses') or 0)
+    if presses == 0:
+        scan.update(first_fp=fingerprint, last_fp=fingerprint,
+                    last_cursor=cursor_y, same_batches=0, stale_batches=0,
+                    scrolled=False)
+    else:
+        same = fingerprint == scan.get('last_fp') and cursor_y == scan.get('last_cursor')
+        scan['same_batches'] = int(scan.get('same_batches') or 0) + 1 if same else 0
+        scan['stale_batches'] = 0 if new_names else int(scan.get('stale_batches') or 0) + 1
+        if fingerprint != scan.get('first_fp'):
+            scan['scrolled'] = True
+        wrapped = scan.get('scrolled') and fingerprint == scan.get('first_fp')
+        bottom = same and scan['same_batches'] >= (2 if cursor_y is not None else 4)
+        cycled = (scan.get('scrolled') and scan['stale_batches'] >= 2
+                  and presses >= MERCHANT_SCAN_BATCH * 4)
+        if wrapped or bottom or cycled or presses >= MERCHANT_SCAN_PRESS_LIMIT:
+            scan['complete'] = True
+            shop['listing_scan_complete'] = True
+            return None
+
+    scan['last_fp'] = fingerprint
+    scan['last_cursor'] = cursor_y
+    scan['presses'] = presses + MERCHANT_SCAN_BATCH
+    return _scan_down_actions()
+
+
+def _scanned_merchant_move(screen, shop, name, rows):
+    """One move toward a scanned target outside the visible merchant window."""
+    scan = shop.get('listing_scan') if isinstance(shop.get('listing_scan'), dict) else {}
+    order = scan.get('order')
+    if (shop.get('listing_scan_complete') is not True or name in [row[1] for row in rows]
+            or not isinstance(order, list) or name not in order or not screen.hand):
+        return None
+    hand_y = screen.hand[1] + 6
+    distances = [(abs(row_y - hand_y), index) for index, (row_y, _, _) in enumerate(rows)]
+    if not distances:
+        return None
+    distance, row_index = min(distances)
+    if distance > 2:
+        return None
+    current = rows[row_index][1]
+    if current not in order:
+        return None
+    delta = order.index(name) - order.index(current)
+    if delta == 0:
+        return None
+    return pad('down' if delta > 0 else 'up')
 
 
 def _shop_list_exit(mem, shop, screen):
@@ -356,6 +474,9 @@ def shop_step(screen: Screen, mem):
             # here kept the generic A away from another owner's quote for the
             # rest of the month (g1190 63-5 shape).
             shop['want'] = None
+            # The next physical shop is a fresh vendor even when it shares the
+            # monthly ledger. Allow its catalogue scan to be reset again.
+            shop.pop('listing_scan_visit_reset', None)
         # Without a readable hand, the measured default cursor is うむッ (#960).
         return actions if actions is not None else [pad('a')]
     if kind == 'shop_quantity_prompt':
@@ -392,15 +513,21 @@ def shop_step(screen: Screen, mem):
         shop['want'] = None       # B abandons the unconfirmed selection
         _record_shop_exit(mem, shop, screen, 'spendable_unreadable')
         return _shop_list_exit(mem, shop, screen)
-    listed = {}
-    for line in screen.lines:
-        if line.y < 32:
-            continue   # the dated gold header can otherwise parse as a fake "のつき" card
-        joined = ''.join(line.words(120, 256))
-        # Numeric cash headers (for example 300G) are not product names.
-        m = re.match(r'^([^\d\s]+)(\d+)G$', joined)
-        if m:
-            listed[m.group(1)] = int(m.group(2))
+    if ((shop.get('merchant_done') or shop.get('closed'))
+            and not shop.get('listing_scan_visit_reset')):
+        # A cart entered after the month's own merchant is a different
+        # paginated catalogue despite sharing the monthly shop ledger.
+        shop.pop('listing_scan', None)
+        shop.pop('listing_scan_complete', None)
+        shop['listing_scan_visit_reset'] = True
+    rows = _merchant_visible_rows(screen)
+    listed = {name: price for _, name, price in rows}
+    scan_actions = _merchant_listing_scan_step(shop, rows, screen)
+    if scan_actions is not None:
+        return scan_actions
+    scan = shop.get('listing_scan') if isinstance(shop.get('listing_scan'), dict) else {}
+    if scan.get('seen'):
+        listed.update(scan['seen'])
     if listed:
         # Month-end issue detection needs the merchant's actual lineup after
         # the list has closed. A later faded/empty frame must not erase it.
@@ -455,6 +582,9 @@ def shop_step(screen: Screen, mem):
             shop.pop('unread_selection', None)
             return actions
         if actions is None:
+            scanned_move = _scanned_merchant_move(screen, shop, name, rows)
+            if scanned_move is not None:
+                return [scanned_move]
             if shop.get('unread_selection') != name:
                 shop['unread_selection_count'] = 0
                 _record(mem, 'situation_held', screen=kind,
