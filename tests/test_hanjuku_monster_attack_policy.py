@@ -177,6 +177,28 @@ def test_frost_baby_uses_babuu_once_the_general_is_alone():
                   battle=measured_zero) == 'skill1'
 
 
+def test_frost_baby_monster_duel_follows_the_measured_soldier_count():
+    """Owner correction 2026-12-17: 敵が召喚中でも兵士数を見る。
+
+    オギャーは兵士が残る間だけの既定で、兵士数 zero を実測した単騎へは
+    全体技を固定せず単体技バブーを選ぶ。
+    """
+    skills = attack_skills('フロストベビー')
+    with_soldiers = {'enemy_soldiers': 3}
+    evidence = {}
+    assert choose('フロストベビー', 'エッグスライム', *skills,
+                  battle=with_soldiers, evidence=evidence) == 'skill2'
+    assert evidence['rule'] == 'frost_baby_ogyaa'
+    assert evidence['frost_lone_general'] is False
+
+    measured_zero = {'enemy_soldiers': 0}
+    zero_evidence = {}
+    assert choose('フロストベビー', 'エッグスライム', *skills,
+                  battle=measured_zero, evidence=zero_evidence) == 'skill1'
+    assert zero_evidence['frost_lone_general'] is True
+    assert zero_evidence['rule'] == 'damage_rank'
+
+
 def test_all_attack_wins_only_against_a_general_with_soldiers():
     cases = (
         ('レッドドラゴン', 'skill1', 'skill2'),

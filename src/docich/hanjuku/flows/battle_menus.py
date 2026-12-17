@@ -1723,9 +1723,10 @@ MONSTER_MENU_PENDING_MAX = 8
 
 
 def _monster_enemy_soldiers(screen, mem, enemy):
-    """Latest readable enemy soldier count for a summon menu against a general.
+    """Latest readable enemy soldier count for a summon menu.
 
-    Enemy monsters have no soldier line. For enemy generals, prefer the
+    A monster-on-monster panel does not by itself prove that the enemy army
+    is gone; the soldier line can still be present on the field. Prefer the
     enemy-only measurement on this frame and persist it on the battle; while a
     later frame is unreadable, keep the last measured count rather than
     treating the missing read as a change. The battle also records whether
@@ -1733,19 +1734,18 @@ def _monster_enemy_soldiers(screen, mem, enemy):
     value (``'cached'``) so decision evidence can tell the two apart (v1966);
     the held value itself is still returned unchanged.
     """
-    if enemy is None or enemy.name in reference.MONSTER_SKILLS:
-        # 敵召喚獣ターンでは将軍側の刻印を残さない（残存スタンプの誤記録防止）。
-        battle = mem.get('battle') if isinstance(mem, dict) else None
-        if isinstance(battle, dict):
-            battle.pop('enemy_soldiers_source', None)
-            battle.pop('enemy_soldiers_field', None)
-            battle.pop('enemy_soldiers_measured_at', None)
-            battle.pop('enemy_soldiers_expired', None)
+    if enemy is None:
         return None
     measured = None
     field = getattr(screen, 'field_soldiers', None)
     if isinstance(field, (tuple, list)) and len(field) >= 2 and type(field[1]) is int:
         measured = field[1]
+        if measured == 1 and enemy.name not in reference.MONSTER_SKILLS:
+            # g1075-omedetori-menu-riesling: a lone human general is one
+            # enemy-palette field unit. The component scan cannot separate
+            # that general from a soldier; for this decision, do not let the
+            # general itself count as a remaining soldier.
+            measured = 0
     cur = mem.get('battle')
     if isinstance(cur, dict):
         # 生の計測タプルも残す。'frame' は「今フレームで読めた」ことだけを
@@ -6363,10 +6363,14 @@ def monster_menu_step(screen: Screen, mem):
     soldiers_unread_transition = soldier_pair[0] != soldier_pair[1]
     if (owner == 'ally' and prev_choice in ('skill1', 'skill2')
             and mem.get('monster_menu_choice_hp') == hp_state):
-        if soldiers_decreased:
+        enemy_is_monster = bool(enemy is not None and enemy.name in reference.MONSTER_SKILLS)
+        if soldiers_decreased and not enemy_is_monster:
             # Soldiers lost while the general's HP panel is flat are damage too.
             no_damage.pop(prev_choice, None)
-        elif not soldiers_unread_transition:
+        elif enemy_is_monster or not soldiers_unread_transition:
+            # Against an enemy summon, soldier loss is still targeting evidence
+            # for ALL/single-target choice, but it is not proof that the skill
+            # damaged the monster itself; the no-effect counter stays HP-only.
             no_damage[prev_choice] = int(no_damage.get(prev_choice) or 0) + 1
             _record(mem, 'monster_skill_no_damage',
                     observed_metric={'skill': prev_choice, 'enemy': enemy.name if enemy else None,

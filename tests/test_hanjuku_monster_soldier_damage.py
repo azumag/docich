@@ -100,7 +100,7 @@ def test_enemy_summons_keep_hp_only_judgment_even_when_field_counts_change():
     step(sc, mem)
     sc.field_soldiers = (None, 5)
     step(sc, mem)
-    assert mem['monster_menu_choice_enemy_soldiers'] is None
+    assert mem['monster_menu_choice_enemy_soldiers'] == 5
     assert mem['monster_no_damage']['skill1'] == 1
 
 
