@@ -125,6 +125,8 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
     assert (ok["json_ok"], ok["slides_valid"], ok["slide_count"], ok["failure_kind"]) == (True, True, expected_count, "")
     assert ok["total_speech_chars"] == sum(len(s["speech_text"]) for s in json.loads(good)["slides"])
     assert (invalid["json_ok"], invalid["slides_valid"], invalid["slide_count"]) == (True, False, 2)
+    assert invalid["slides_error"] == "invalid slide count"
+    assert ok["slides_error"] == "" and prose["slides_error"] == "" and truncated["slides_error"] == ""
     assert (truncated["returncode"], truncated["failure_kind"]) == (1, "truncated")
     assert (truncated["json_ok"], truncated["slides_valid"], truncated["slide_count"]) == (False, False, 0)
     assert truncated["output_chars"] == 200
@@ -186,3 +188,24 @@ def test_each_agent_gets_its_own_isolated_dir_and_timeout_override(archive, monk
 def test_timeout_flags_are_bounded(archive, capsys):
     assert cmp.main(["--archive-path", str(archive), "--timeout", "0"]) == 2
     assert cmp.main(["--archive-path", str(archive), "--timeout-sec", "999"]) == 2
+
+
+def test_slides_error_names_the_broken_slide_field_without_its_text(archive):
+    records = sorted(jiji.read_breaking_archive(archive), key=lambda r: r["ts_epoch"], reverse=True)[:5]
+    slides = jiji.build_fallback_slides(records)
+    secret_text = "x" * 91
+    slides[2]["bullets"][0] = secret_text
+    row = cmp._jiji_evaluate(json.dumps({"slides": slides}, ensure_ascii=False))
+    assert (row["json_ok"], row["slides_valid"]) == (True, False)
+    assert row["slides_error"] == "invalid slide fields (slide[2]: bullets item (empty or >90 chars))"
+    assert secret_text not in row["slides_error"]
+
+    slides = jiji.build_fallback_slides(records)
+    slides[1]["speech_text"] = "y" * 801
+    row = cmp._jiji_evaluate(json.dumps({"slides": slides}, ensure_ascii=False))
+    assert row["slides_error"] == "invalid slide fields (slide[1]: speech_text (empty or >800 chars))"
+
+    slides = jiji.build_fallback_slides(records)
+    slides[0]["kind"] = "deep_dive"
+    row = cmp._jiji_evaluate(json.dumps({"slides": slides}, ensure_ascii=False))
+    assert row["slides_error"] == "invalid slide structure"
