@@ -8255,3 +8255,39 @@ def test_corner_ai_label_buckets_into_radio_main():
     module = load_collector()
     assert module._ai_component_bucket("CORNER:x") == "radio_main"
     assert module._ai_component_bucket("corner:paper-script") == "radio_main"
+
+
+def _write_live_toml(prod, text):
+    config = prod / "config"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "docich.soren-live.toml").write_text(text, encoding="utf-8")
+
+
+def test_live_toml_over_16k_chars_still_parses_state_dir_and_policy(tmp_path):
+    """The live config outgrew the old 16384-char cap; both readers must still parse it."""
+    module = load_collector()
+    prod = tmp_path / "docich"
+    padding = "".join(f"# padding line {i:05d} " + "x" * 40 + "\n" for i in range(400))
+    text = (padding
+            + '[paths]\nstate_dir = "run-cap-test"\n\n'
+            + '[corner_rotation]\nschedule_mode = "queue"\ncooldown_hours = 2\n')
+    assert 16384 < len(text) < module._PROD_CONFIG_TOML_MAX_CHARS
+    assert text.index("[paths]") > 16384
+    _write_live_toml(prod, text)
+    with mock.patch.object(module, "PROD_ROOT", prod):
+        assert module._program_state_dir() == (prod / "run-cap-test").resolve()
+        assert module._rotation_policy() == ("queue", 7200.0)
+
+
+def test_live_toml_beyond_the_cap_falls_back_safely(tmp_path):
+    """A config larger than the cap is truncated mid-value and must fail closed."""
+    module = load_collector()
+    prod = tmp_path / "docich"
+    cap = module._PROD_CONFIG_TOML_MAX_CHARS
+    head = ('[paths]\nstate_dir = "run-cap-test"\n\n'
+            '[corner_rotation]\nschedule_mode = "queue"\ncooldown_hours = 2\n')
+    text = head + 'note = "' + "y" * (cap + 1024) + '"\n'
+    _write_live_toml(prod, text)
+    with mock.patch.object(module, "PROD_ROOT", prod):
+        assert module._program_state_dir() == prod / "run-soren-live"
+        assert module._rotation_policy() == (None, None)
