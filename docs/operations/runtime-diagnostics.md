@@ -189,6 +189,11 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   出撃ごとの `sorties.<step>.age_ticks` / `relaunch` / fixed enum の `purpose` /
   未確定出撃の `planned_target`、実測済みの四季王サイト
   `boss_victories.count` / `sites` を返します。`sites` は固定4地点名だけを出します。
+  `launched_orders` は発射台帳の新しい順最大8件で、fixed enum の `purpose` と
+  `target` / `source` / 許可リスト済みの `general` だけを返します。行軍中の
+  `sorties` 行は戦闘や月次処理で観測を逃す一過性のものですが、台帳は行軍解決後も
+  残るため、目的の記録が働いているかを非一過性に確認できます（docich#7257）。
+  headroom 圧縮時は新しい4件を残し、`launched_orders_omitted` に落とした件数を出します。
   あわせて章の `captured_count` / `castle_loss_count` / `home_taken`、`boss_defeated`、
   注文ごとの再試行回数 `retries` を返し、サイト出撃が出ていないのか、敗戦後に
   再試行中なのか、城を失って前提が崩れているのかを切り分けます。城名・将軍名の

@@ -17305,6 +17305,10 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
     world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
     garrison = mem.get('garrison') if isinstance(mem.get('garrison'), dict) else world.get('garrison', {})
     sorties = mem.get('sorties') if isinstance(mem.get('sorties'), dict) else world.get('sorties', {})
+    launched_orders = (mem.get('launched_orders') if isinstance(mem.get('launched_orders'), dict)
+                       else world.get('launched_orders', {}))
+    if not isinstance(launched_orders, dict):
+        launched_orders = {}
     relaunches = mem.get('boss_relaunch') if isinstance(mem.get('boss_relaunch'), dict) else {}
     victories = mem.get('boss_victories') if isinstance(mem.get('boss_victories'), dict) else {}
     retries = mem.get('retries') if isinstance(mem.get('retries'), dict) else {}
@@ -17345,6 +17349,19 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
                                ('overdue', 'en_route', 'launched_unconfirmed'),
                                row[1]['general'] != 'どうし',
                                row[0]))
+    def launched_order_row(value):
+        # docich#7257 evidence: the in-flight sortie rows are transient — five
+        # consecutive production diagnostics missed them while battles and
+        # menus owned the screen. The launch ledger persists after the march
+        # resolves, so its fixed-enum purpose proves whether the v2082
+        # recording works without catching a march mid-flight.
+        purpose = text(value.get('purpose'), 16)
+        return {'purpose': purpose if purpose in HANJUKU_SORTIE_PURPOSES else None,
+                'target': text(value.get('target'), 32),
+                'source': text(value.get('source'), 32),
+                'general': general_name(value.get('general'))}
+    launched_rows = [(text(step, 32) or '?', launched_order_row(value))
+                     for step, value in launched_orders.items() if isinstance(value, dict)]
     overdue = [step for step, row in rows if row['status'] == 'overdue']
     exhausted = [step for step, row in rows
                  if row['status'] == 'overdue'
@@ -17401,6 +17418,8 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
                      for castle, present in list(garrison.items())[:12] if isinstance(castle, str)},
         'unknown_generals': (len(unknown) if unknown is not None and len(unknown) <= 64 else None),
         'sorties': dict(rows[:12]),
+        # Non-transient launch ledger: newest entries last, kept bounded.
+        'launched_orders': dict(launched_rows[-8:]),
         # Direct march-stall evidence: whether a launched sortie is overdue,
         # how long it has gone unmeasured and whether its bounded relaunch
         # budget is exhausted. Only fixed status tokens, castle labels and
@@ -20220,6 +20239,12 @@ def _compact_hanjuku_headroom(section, *, trim_arrays=True):
             if isinstance(sorties, dict) and len(sorties) > 4:
                 policy["sorties"] = dict(list(sorties.items())[:4])
                 policy["sorties_omitted"] = len(sorties) - 4
+            launched = policy.get("launched_orders")
+            if isinstance(launched, dict) and len(launched) > 4:
+                # The ledger is chronological: the newest launches carry the
+                # current version's evidence, so trim from the oldest end.
+                policy["launched_orders"] = dict(list(launched.items())[-4:])
+                policy["launched_orders_omitted"] = len(launched) - 4
         worker = section.get("chart_worker")
         if isinstance(worker, dict):
             rows = worker.get("recent")
