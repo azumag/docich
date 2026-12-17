@@ -148,7 +148,8 @@ def test_direct_chat_specs_preserve_legacy_cli_and_use_explicit_profiles():
             assert args[0].api_key == "SYNTHETIC_KEY"
             assert args[0].model == ("@" + model if provider == "cloudflare" else model)
             assert args[1] == [{"role": "user", "content": "safe prompt"}]
-            assert args[2] == 45 and answer.call_args.kwargs == {"raw_reply": True,
+            # 90 s fits under the generation ceiling (120 s) and is passed through.
+            assert args[2] == 90 and answer.call_args.kwargs == {"raw_reply": True,
                                                                   "limits": "generation"}
             assert answer.call_count == 1
             cli.assert_not_called()
