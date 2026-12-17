@@ -497,6 +497,37 @@ def test_real_card_list_parses_as_text_with_readable_picker_rows(fixture, target
     assert _battle_menu_to(screen, target) is not None
 
 
+def test_clipped_menu_frames_use_the_card_open_critical_retry(monkeypatch):
+    # docich#7237 (g1659 ch8 8-3): 連続攻城のコンポート戦で、キャンディー
+    # 8 HP / コンポート 55 HP の開幕ミックミーBが battle_menu_pending の
+    # 描画途中へ入り、カード開放の致死早期窓が一度も進まなかった。
+    # クリップ表示も開放途中の所有フレームとして同じ bounded retry clock を進める。
+    from docich.hanjuku.judgment import battle as rules
+
+    mem = memory('ミックミー', enemy='コンポート', enemy_hp=55,
+                 ally='キャンディー', ally_hp=8, soldiers=(0, 6), side='attack')
+    mem['chapter'] = 8
+    cur = mem['battle']
+    now = [100.0]
+    monkeypatch.setattr(rules.time, 'monotonic', lambda: now[0])
+    rules._begin_card_flow(mem, cur, {'card': 'ミックミー', 'stage': 'menu',
+                                      'tactic_id': 'issue7237'},
+                           source='test')
+
+    for elapsed in (101.0, 102.0, 102.9):
+        now[0] = elapsed
+        assert battle_menus.battle_menu_pending_step(mem) == []
+    now[0] = 103.1
+    assert battle_menus.battle_menu_pending_step(mem) == [p.pad('b')]
+    retry = next(r for r in reversed(mem['_records'])
+                 if r['decision'] == 'battle_card_menu_open_retry')
+    assert retry['card'] == 'ミックミー'
+    assert retry['observed_metric']['retry'] == 1
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+    assert retry['observed_metric']['transition_screen'] == 'battle_menu_pending'
+    assert retry['observed_metric']['open_elapsed_s'] >= 3.0
+
+
 def test_egg_race_open_retries_once_after_the_critical_early_window(monkeypatch):
     # docich#6806 (g1639 ch9 10-10): ポワソン 13 HP / アポロン 74 HP で
     # 開幕ノリウツールのBが開かず、full draw windowの8戦闘フレームを待つ間に

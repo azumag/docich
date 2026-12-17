@@ -2004,6 +2004,20 @@ def battle_menu_pending_step(mem):
     if not mem.get('battle'):
         return []
     cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    flow = cur.get('card_flow')
+    if isinstance(flow, dict) and flow.get('stage') == 'menu' and not flow.get('read_kit'):
+        # docich#7237: a successor battle can enter this clipped-menu kind
+        # before the opening card B becomes readable.  Route those frames into
+        # the same bounded retry clock as battle/text/unknown frames; treating
+        # them only as an orphan incomplete menu leaves a lethal fight without
+        # the early re-send.
+        retry_state = _card_menu_open_retry_step(mem, cur, flow,
+                                                 transition_screen='battle_menu_pending')
+        if retry_state == 'wait':
+            return []
+        if retry_state == 'retry':
+            return [pad('b')]
+        _card_use_unclassified(mem, cur, '実使用告知を確認できないまま表示途中の戦闘メニューから白兵戦へ復帰')
     pending = cur.get('command_open_pending')
     pending = pending if isinstance(pending, dict) else None
     ticks = mem['battle_menu_pending_ticks'] = mem.get('battle_menu_pending_ticks', 0) + 1
