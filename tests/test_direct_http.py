@@ -756,7 +756,9 @@ def _big_messages(size):
 
 
 def test_limits_table_keeps_the_chat_contract_and_fits_the_worker():
-    assert direct_http.CHAT_LIMITS == direct_http.DirectLimits(500, 32768, 65536)
+    assert direct_http.CHAT_LIMITS == direct_http.DirectLimits(500, 32768, 65536, 45.0)
+    assert direct_http.CHAT_LIMITS.max_timeout_sec == direct_http.MAX_DIRECT_TIMEOUT_SEC == 45.0
+    assert direct_http.GENERATION_LIMITS == direct_http.DirectLimits(8192, 196608, 196608, 120.0)
     assert direct_http.MAX_RESPONSE_BYTES == direct_http.CHAT_LIMITS.response_bytes
     assert direct_http.STRICT_PROPOSAL_REQUEST_BYTES == 16384
     generation = direct_http.GENERATION_LIMITS
@@ -773,11 +775,12 @@ def test_limits_table_keeps_the_chat_contract_and_fits_the_worker():
 @pytest.mark.parametrize("limits,max_tokens,ok", [
     ("chat", None, True), ("chat", 500, True), ("chat", 501, False),
     ("generation", None, True), ("generation", 501, True), ("generation", 4096, True),
-    ("generation", 4097, False), ("generation", 0, False), ("generation", True, False),
+    ("generation", 8192, True), ("generation", 8193, False), ("generation", 0, False),
+    ("generation", True, False),
     ("unbounded", None, False), (None, None, False),
 ])
 def test_max_tokens_ceiling_per_use(limits, max_tokens, ok):
-    expected = {"chat": 500, "generation": 4096}.get(limits)
+    expected = {"chat": 500, "generation": 8192}.get(limits)
     opener = _opener(_reply())
     with mock.patch.object(direct_http, "build_opener", return_value=opener):
         call = lambda: direct_http.post_chat_completion(profile("amd"), MESSAGES, max_tokens=max_tokens,
@@ -805,7 +808,66 @@ def test_default_post_and_complete_keep_the_500_token_chat_contract(monkeypatch)
     with pytest.raises(direct_http.DirectChatError):
         direct_http.complete_chat_once(profile("amd"), MESSAGES, 10, max_tokens=501)
     assert direct_http.complete_chat_once(profile("amd"), MESSAGES, 10, limits="generation") == "ok"
-    assert (seen[1]["max_tokens"], seen[1]["limits"]) == (4096, "generation")
+    assert (seen[1]["max_tokens"], seen[1]["limits"]) == (8192, "generation")
+
+
+@pytest.mark.parametrize("limits,timeout,ok", [
+    ("chat", 45.0, True), ("chat", 45.5, False), ("chat", 90.0, False),
+    ("generation", 45.5, True), ("generation", 90.0, True), ("generation", 120.0, True),
+    ("generation", 120.5, False), ("generation", float("inf"), False),
+])
+def test_post_timeout_ceiling_per_use(limits, timeout, ok):
+    opener = _opener(_reply())
+    with mock.patch.object(direct_http, "build_opener", return_value=opener):
+        call = lambda: direct_http.post_chat_completion(profile("amd"), MESSAGES, timeout_sec=timeout,
+                                                         limits=limits)
+        if not ok:
+            with pytest.raises(direct_http.DirectChatError):
+                call()
+            opener.open.assert_not_called()
+            return
+        assert call() == "generated"
+    assert opener.open.call_args.kwargs["timeout"] == timeout
+
+
+@pytest.mark.parametrize("limits,timeout,ok", [
+    ("chat", 45.0, True), ("chat", 46.0, False),
+    ("generation", 90.0, True), ("generation", 120.0, True), ("generation", 121.0, False),
+])
+def test_complete_timeout_ceiling_per_use(monkeypatch, limits, timeout, ok):
+    seen = []
+    monkeypatch.setattr(direct_http, "_run_isolated",
+                        lambda argv, payload, env, remaining: seen.append(json.loads(payload)) or b'{"reply":"ok"}')
+    call = lambda: direct_http.complete_chat_once(profile("amd"), MESSAGES, timeout, limits=limits)
+    if not ok:
+        with pytest.raises(direct_http.DirectChatError):
+            call()
+        assert seen == []
+        return
+    assert call() == "ok"
+    assert (seen[0]["timeout"], seen[0]["limits"]) == (timeout, limits)
+
+
+@pytest.mark.parametrize("limits,timeout,code", [
+    ("chat", 45, 0), ("chat", 46, 2), ("generation", 90, 0), ("generation", 120, 0), ("generation", 121, 2),
+])
+def test_worker_timeout_ceiling_follows_the_requested_limits(monkeypatch, limits, timeout, code):
+    seen = []
+
+    def fake_post(settings, messages, **kwargs):
+        seen.append(kwargs)
+        return "worker reply"
+
+    monkeypatch.setattr(direct_http, "post_chat_completion", fake_post)
+    # post_chat_completion is replaced: only the worker's own input validation runs.
+    raw = _payload(timeout=timeout, limits=limits)
+    if code:
+        assert _worker(raw) == (2, b"")
+        assert seen == []
+        return
+    status, out = _worker(raw)
+    assert (status, json.loads(out)) == (0, {"reply": "worker reply"})
+    assert (seen[0]["timeout_sec"], seen[0]["limits"]) == (timeout, limits)
 
 
 def test_generation_limits_are_refused_for_the_compatible_profile(monkeypatch):

@@ -53,20 +53,25 @@ class DirectChatTruncated(DirectChatError):
 
 @dataclass(frozen=True)
 class DirectLimits:
-    """Per-use ceilings: output tokens, named-profile request body, response body."""
+    """Per-use ceilings: output tokens, request body, response body, wall-clock seconds."""
 
     max_tokens: int
     request_bytes: int
     response_bytes: int
+    max_timeout_sec: float
 
 
 # "chat": the original contract of Discord replies and the research answer.
-CHAT_LIMITS = DirectLimits(max_tokens=500, request_bytes=32768, response_bytes=MAX_RESPONSE_BYTES)
+CHAT_LIMITS = DirectLimits(max_tokens=500, request_bytes=32768, response_bytes=MAX_RESPONSE_BYTES,
+                           max_timeout_sec=MAX_DIRECT_TIMEOUT_SEC)
 # "generation": lane generation through providers._direct_chat (COMMENT / RADIO /
 # CORNER / IMPROVE / CC_TRANSLATION).  max_tokens is a safety ceiling, not a
 # per-corner budget; runaway output is bounded by the response cap and the
 # wall-clock timeout.  Both byte caps stay below the worker's stdin/stdout caps.
-GENERATION_LIMITS = DirectLimits(max_tokens=4096, request_bytes=196608, response_bytes=196608)
+# Long corner output (e.g. a 5-7 slide JSON script) does not finish within the
+# chat's 45 s / 4096 tokens, so generation gets its own, larger ceilings.
+GENERATION_LIMITS = DirectLimits(max_tokens=8192, request_bytes=196608, response_bytes=196608,
+                                 max_timeout_sec=120.0)
 DIRECT_LIMITS = MappingProxyType({"chat": CHAT_LIMITS, "generation": GENERATION_LIMITS})
 # The research proposal keeps its own, smaller request cap.
 STRICT_PROPOSAL_REQUEST_BYTES = 16384
@@ -420,7 +425,7 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
     use = _limits(limits)
     max_tokens = _max_tokens(max_tokens, use)
     if (type(timeout_sec) not in (int, float)
-            or not 0 < timeout_sec <= MAX_DIRECT_TIMEOUT_SEC):
+            or not 0 < timeout_sec <= use.max_timeout_sec):
         raise DirectChatError("LLM request failed")
     # Only the fixed namespace bridge may supply this explicit proxy. The
     # regular conversation API still ignores all ambient proxy settings.
@@ -517,9 +522,9 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
         raise DirectChatError("LLM request failed") from None
 
 
-def _valid_timeout(value) -> bool:
+def _valid_timeout(value, *, max_timeout: float = MAX_DIRECT_TIMEOUT_SEC) -> bool:
     return (type(value) in (int, float) and math.isfinite(value)
-            and 0 < value <= MAX_DIRECT_TIMEOUT_SEC)
+            and 0 < value <= max_timeout)
 
 
 def _valid_messages(messages) -> bool:
@@ -582,12 +587,12 @@ def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_to
     ``limits`` selects :data:`DIRECT_LIMITS` (default ``"chat"``, the original
     500-token / 32 KiB contract); ``max_tokens=None`` uses that ceiling.
     """
-    if not _valid_timeout(remaining):
+    use = _limits(limits)
+    if not _valid_timeout(remaining, max_timeout=use.max_timeout_sec):
         raise DirectChatError("LLM request failed")
     started = time.monotonic()
     profile = DirectChatSettings.from_profile(settings)
     direct_chat_options(profile)
-    use = _limits(limits)
     max_tokens = _max_tokens(max_tokens, use)
     if (not _valid_messages(messages) or type(raw_reply) is not bool
             or (use is not CHAT_LIMITS and profile.provider == "compatible")):
@@ -637,7 +642,8 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
         if (type(payload) is not dict or set(payload) != _REQUEST_FIELDS
                 or type(payload["raw_reply"]) is not bool
                 or type(payload["limits"]) is not str or payload["limits"] not in DIRECT_LIMITS
-                or not _valid_timeout(payload["timeout"])
+                or not _valid_timeout(payload["timeout"],
+                                      max_timeout=DIRECT_LIMITS[payload["limits"]].max_timeout_sec)
                 or not _valid_messages(payload["messages"])
                 or API_KEY_ENV not in environ):
             return 2

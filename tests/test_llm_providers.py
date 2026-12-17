@@ -445,6 +445,17 @@ def test_direct_chat_requests_generation_limits_for_every_lane_and_cc_translatio
         assert answer.call_args.args[1] == [{"role": "user", "content": long_prompt}]
 
 
+def test_direct_chat_clamps_its_timeout_to_the_generation_ceiling():
+    from docich.llm.direct_http import GENERATION_LIMITS
+    spec = parse_agents("sarashina-api:sarashina3-nano")[0]
+    for timeout, expected in ((90, 90.0), (120, 120.0), (240, GENERATION_LIMITS.max_timeout_sec)):
+        with mock.patch(TRANSPORT, return_value="ok") as answer:
+            result = call_agent(spec, _request(spec), timeout=timeout, env=_sarashina_env())
+        assert result.returncode == 0
+        assert answer.call_args.args[2] == expected
+    assert GENERATION_LIMITS.max_timeout_sec == 120.0
+
+
 def test_direct_chat_maps_truncation_to_a_fixed_failure_kind():
     from docich.llm.direct_http import DirectChatTruncated
     from docich.llm.dispatch import KNOWN_FAILURE_KINDS
