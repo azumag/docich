@@ -3810,6 +3810,7 @@ def _thought_zero_egg_conservation(mem, cur):
             or _critical_survival_needed(cur)
             or _enemy_transformed(mem, cur)
             or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel')
+            or cur.get('egg_selected') or cur.get('egg_summon_seen') or cur.get('ally_egg_summoned')
             or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS):
