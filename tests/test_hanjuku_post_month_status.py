@@ -169,6 +169,29 @@ def test_a_stale_intact_camp_recall_precedes_the_scan():
     assert 'ヘパイストス' in state['dirty']
 
 
+def test_ch9_boss_phase_nonwave_camp_precedes_the_scan_even_when_fresh():
+    """#7281-7286: the full ch9 roster scan can consume the whole month.
+
+    A non-wave camper cannot wait for that scan's post-pass task processing;
+    the cached camp row is fresh enough for the SELECT-anchored recall, so it
+    runs before the rescan even when it is not yet CAMP_ROW_STALE_TICKS old.
+    """
+    from docich import hanjuku_chart as chart
+    mem = _persistent_memory('ヘパイストス', 'ゼウス', month='12-7',
+                             chapter=9, captured=list(chart.corridor(9)[1:]))
+    mem['general_statuses']['scope'] = [9, '12-6']
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=False, hp=49, max_hp=49,
+        observed_tick=100)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    assert state['stage'] == 'process'
+    assert state['tasks'] == [
+        {'kind': 'recall', 'name': 'ヘパイストス', 'pre_scan': True}]
+    assert state['scan_after_tasks'] is True
+
+
 def test_floor_yield_arms_only_the_current_dispatch_frame():
     """docich#5812: the yielded frame carries a scoped dispatch latch."""
     from docich.hanjuku.strategy.orders import (active_sortie_floor_dispatch,

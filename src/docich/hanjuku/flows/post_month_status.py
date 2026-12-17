@@ -215,11 +215,35 @@ def _boss_unlocked(mem):
     return True
 
 
+def _boss_wave_camp_stays(name, info, mem):
+    """Whether a chapter-9 camper belongs to a live boss wave.
+
+    #7281: ``camp_stays`` was applied as a blanket monthly-scan skip, so six
+    campers — none of them a live wave entry — were never queued for the
+    SELECT-anchored recall even though the wave list was empty. Keep only a
+    healthy or unmeasured member of a currently active wave camped; a missing or
+    stale wave, an unlisted camper, a broken egg, or a measured half-HP camper
+    goes back to a nearby own castle and rejoins the castle-to-castle gather.
+    ``mem=None`` is the historical pure-fixture shape and keeps the old
+    conservative skip.
+    """
+    if mem is None:
+        return True
+    if info.get('broken') is True:
+        return False
+    hp, maximum = info.get('hp'), info.get('max_hp')
+    if type(hp) is int and type(maximum) is int and maximum > 0 and hp <= maximum // 2:
+        return False
+    from .boss_pursuit import LIST_KEY, wave_active
+    return name in (mem.get(LIST_KEY) or {}) and wave_active(mem)
+
+
 def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
            boss_unlocked=True, chapter=None, mem=None):
-    """``camp_stays``: a moving-boss chapter never recalls a camp home (owner
-    2026-11-09); the camp is re-sent at the boss by the camp flow instead.
-    ``road``: chapter 9 before the boss phase keeps only repairs."""
+    """``camp_stays``: in a moving-boss chapter only a live boss-wave camper
+    stays in the field; other camps are recalled to a nearby own castle (not
+    the home capital) so castle-to-castle moves can gather them. ``road``:
+    chapter 9 before the boss phase keeps only repairs."""
     months = boss_camp_months or {}
     queue = []
     for name in names:
@@ -230,6 +254,9 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
                 queue.append({'kind': 'repair', 'name': name})
             continue
         if info.get('location') == 'camp' and camp_stays:
+            if _boss_wave_camp_stays(name, info, mem):
+                continue
+            queue.append({'kind': 'recall', 'name': name})
             continue
         if info.get('location') == 'camp':
             # #3505: a camp whose roster triangle maps onto the boss castle is a
@@ -327,12 +354,18 @@ def _camp_row_stale(row, mem):
 
 def _pre_scan_recalls(tasks, statuses, mem):
     urgent = []
+    boss_phase_rescue = _camp_stays(mem)
     for job in tasks:
         name = job.get('name') if isinstance(job, dict) else None
         row = statuses.get(name) if isinstance(name, str) else None
         if (job.get('kind') == 'recall' and isinstance(row, dict)
                 and row.get('location') == 'camp'
-                and (row.get('broken') is True or _camp_row_stale(row, mem))):
+                and (row.get('broken') is True or _camp_row_stale(row, mem)
+                     or boss_phase_rescue)):
+            # In chapter 9's boss phase the roster walk itself can occupy the
+            # whole short month (#7281-7286). A recall that is queued only
+            # after that walk may defer at the month boundary forever, so a
+            # non-wave camper selected by ``_tasks`` runs before the rescan.
             urgent.append({**job, 'pre_scan': True})
     return urgent
 
