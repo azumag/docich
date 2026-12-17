@@ -130,6 +130,15 @@ def test_the_post_egg_recheck_menu_can_select_a_white_egg_row():
     assert mem['battle']['resource_menu_after_egg'] is True
 
 
+def test_post_egg_recheck_does_not_open_after_the_finished_panel():
+    mem = post_egg_mem(planned_cards=[], egg_selected=1, egg_white_seen=True, enemy_hp=0)
+    mem['egg_uses'] = {'ヘパイストス': 2}
+
+    battle_flow.battle_step(panel(mem), mem)
+
+    assert not any(r['decision'] == 'battle_post_egg_egg_recheck' for r in mem['_records'])
+
+
 def test_post_egg_recheck_does_not_open_without_any_remaining_egg_evidence():
     mem = post_egg_mem(planned_cards=[], egg_selected=1, egg_white_seen=False)
 

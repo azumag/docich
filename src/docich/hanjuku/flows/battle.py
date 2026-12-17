@@ -1242,7 +1242,8 @@ POST_EGG_EGG_RECHECK_LIMIT = 5
 def _post_egg_egg_recheck_needed(mem, cur):
     """True when the first post-egg melee panel owes one live egg-row inspection."""
     if (not isinstance(cur, dict) or not cur.get('ally_egg_summoned')
-            or not cur.get('ally_egg_lost') or cur.get('egg_melee_only')):
+            or not cur.get('ally_egg_lost') or cur.get('egg_melee_only')
+            or battle_finished(cur)):
         return False
     if cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable'):
         return False
