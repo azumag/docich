@@ -432,6 +432,34 @@ def test_arm_defers_the_whole_scan_while_boss_waves_are_in_flight():
     assert _flow(mem)['post_month_status']['stage'] == 'await_map'
 
 
+def test_active_wave_scan_skip_arms_for_an_unfit_wave_camper():
+    from docich import hanjuku_chart as chart
+    mem = _persistent_memory('カシス', 'ゼウス', chapter=9,
+                             captured=list(chart.corridor(9)),
+                             month_sorties={'scope': [9, '2-6'], 'launches': 1},
+                             boss_wave_generals={'カシス': {'step': 'A', 'launched': 1}},
+                             world={'garrison': {'イデ！': ['どうし', 'ゼウス']}},
+                             boss_cell={'chapter': 9, 'cell': [770, 629], 'tick': 100})
+    mem['general_statuses']['statuses']['カシス'].update(
+        location='camp', castle=None, broken=True, hp=1, max_hp=74)
+    post.arm(mem)
+    assert 'post_month_status' in _flow(mem)
+
+
+def test_active_wave_scan_skip_arms_for_an_unlisted_camper():
+    from docich import hanjuku_chart as chart
+    mem = _persistent_memory('ヘラ', 'ゼウス', chapter=9,
+                             captured=list(chart.corridor(9)),
+                             month_sorties={'scope': [9, '2-6'], 'launches': 1},
+                             boss_wave_generals={'カシス': {'step': 'A', 'launched': 1}},
+                             world={'garrison': {'イデ！': ['どうし', 'ゼウス']}},
+                             boss_cell={'chapter': 9, 'cell': [770, 629], 'tick': 100})
+    mem['general_statuses']['statuses']['ヘラ'].update(
+        location='camp', castle=None, broken=False, hp=40, max_hp=40)
+    post.arm(mem)
+    assert 'post_month_status' in _flow(mem)
+
+
 def test_map_yields_to_boss_waves_in_flight():
     # A scan that armed before the waves appeared still yields the map: the
     # arm gate below covers the next month, this covers the current one.
@@ -441,6 +469,7 @@ def test_map_yields_to_boss_waves_in_flight():
     post.arm(mem)
     state = _flow(mem)['post_month_status']
     mem['boss_wave_generals'] = {'カシス': {'step': 'A', 'launched': 1}}
+    mem.setdefault('world', {})['garrison'] = {'イデ！': ['どうし', 'ゼウス']}
     mem['boss_cell'] = {'chapter': 9, 'cell': [770, 629], 'tick': 100}
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) is None
@@ -449,6 +478,33 @@ def test_map_yields_to_boss_waves_in_flight():
     assert any(r['decision'] == 'post_month_boss_floor' for r in mem['_records'])
     state['boss_floor_yields'] = post.SORTIE_FLOOR_YIELDS
     assert post.step(field, mem, None) == [pad('x')]
+    assert state['stage'] == 'open_menu'
+
+
+def test_arm_restarts_the_scan_when_the_boss_wave_is_stale():
+    """A stale wave's remaining entries must not suppress the rescue scan."""
+    from docich import hanjuku_chart as chart
+    mem = memory(chapter=9, captured=list(chart.corridor(9)), tick=30000,
+                 month_sorties={'scope': [9, '2-6'], 'launches': 1},
+                 boss_wave_generals={'カシス': {'step': 'A', 'launched': 1}},
+                 world={'garrison': {'イデ！': ['どうし', 'ゼウス']}},
+                 boss_cell={'chapter': 9, 'cell': [770, 629], 'tick': 100})
+    post.arm(mem)
+    assert _flow(mem)['post_month_status']['stage'] == 'await_map'
+
+
+def test_map_does_not_yield_to_a_stale_boss_wave():
+    from docich import hanjuku_chart as chart
+    mem = memory(chapter=9, captured=list(chart.corridor(9)), tick=30000,
+                 month_sorties={'scope': [9, '2-6'], 'launches': 1},
+                 boss_wave_generals={'カシス': {'step': 'A', 'launched': 1}},
+                 world={'garrison': {'イデ！': ['どうし', 'ゼウス']}},
+                 boss_cell={'chapter': 9, 'cell': [770, 629], 'tick': 100})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    field = Screen([], None, '', kind='map')
+    assert post.step(field, mem, None) == [pad('x')]
+    assert 'boss_floor_yields' not in state
     assert state['stage'] == 'open_menu'
 
 
