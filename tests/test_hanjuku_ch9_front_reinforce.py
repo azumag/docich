@@ -208,3 +208,23 @@ def test_partial_corridor_observation_updates_probe_read_tick_and_arrivals():
     assert mem['route_probe_read_tick'][C] == 5000
     assert mem['world']['sorties'][f'{corridor.PREFIX}{B}>{C}:4']['status'] == 'arrived'
     assert routes.probe_due(mem, C) is False
+
+
+def test_an_unconfirmed_move_uses_its_snapshot_purpose_for_wave_and_supply():
+    """docich#7257: interrupted transfer rows must not count as both attacker and supply."""
+    mem = _mem(
+        [A, B, C],
+        {A: [], B: ['タルタル', 'ヘスティア'], C: ['ガルバンゾー']},
+    )
+    step = f'{corridor.PREFIX}{B}>{C}:5'
+    corridor._world(mem)['sorties'][step] = {
+        'general': 'タルタル', 'source': B, 'target': None, 'planned_target': C,
+        'status': 'launched_unconfirmed', 'tick': 4900,
+    }
+    corridor._world(mem)['launched_orders'][step] = {
+        'general': 'タルタル', 'source': B, 'target': C, 'purpose': 'move',
+    }
+
+    assert corridor._move_supply_count(mem, B) == 1
+    assert corridor._moved(mem, {'target': D, 'tick': 4800}, C) == 1
+    assert corridor._attackers_marching(mem, C) == 0

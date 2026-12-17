@@ -24,8 +24,9 @@ def memory():
         'order_context': {}, 'garrison': {'カストーラ': ['ゼウス', 'ヴィーナス']}}
 
 
-def confirm(mem):
-    order = next(o for o in chart.orders(1) if o['step'] == '1-A3')
+def confirm(mem, order=None):
+    if order is None:
+        order = next(o for o in chart.orders(1) if o['step'] == '1-A3')
     frozen = confirm_departure_order(order, mem, 'ゼウス', 'カストーラ', ['クースカン'])
     assert frozen is not None
     _plan_region(mem)['order_context']['1-A3'] = {'actual_general': 'ゼウス', 'departure_order': frozen,
@@ -74,11 +75,15 @@ def test_confirmed_attempt_does_not_follow_later_plan_overrides():
 
 
 def test_unconfirmed_departure_saves_actual_actor_source_and_unknown_destination():
-    mem = memory(); confirm(mem); mutate_plan(mem); interrupt(mem)
+    mem = memory()
+    chart_order = next(o for o in chart.orders(1) if o['step'] == '1-A3')
+    order = confirm(mem, {**chart_order, 'purpose': 'move'})
+    mutate_plan(mem); interrupt(mem)
     assert _world(mem)['launched_orders']['1-A3']['general'] == 'ゼウス'
     assert _world(mem)['launched_orders']['1-A3']['source'] == 'カストーラ'
     assert _sorties(mem)['1-A3']['target'] is None
     assert _sorties(mem)['1-A3']['planned_target'] == 'スペンソニア'
+    assert _sorties(mem)['1-A3']['purpose'] == 'move'
     assert_frozen(json.loads(json.dumps(mem)))
 
 
