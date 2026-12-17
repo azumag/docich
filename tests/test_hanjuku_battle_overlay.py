@@ -431,8 +431,7 @@ def test_summon_battle_prioritizes_monster_cards_inside_feed(overlay_url, browse
 
 def test_no_egg_drop_state_is_a_neutral_badge_without_fake_prediction(overlay_url, browser_factory):
     async def check(browser):
-        lines = [line for line in battle_lines(egg_state="none", machine=False)
-                 if "ファバード / ID 1" not in line]
+        lines = battle_lines(egg_state="none", machine=False)
         context, page, errors = await _open_overlay(browser, overlay_url, _state(lines))
         try:
             await page.wait_for_selector(".hanjuku-battle-panel")
