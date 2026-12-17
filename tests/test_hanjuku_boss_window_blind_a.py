@@ -4,6 +4,7 @@ import docich.hanjuku.orchestrator as orchestrator
 import docich.hanjuku.os_layer.screen as screen_module
 from docich.hanjuku.orchestrator import decide
 from docich.hanjuku.os_layer.pixels import Frame
+from docich.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku_screen import Screen
 
 
@@ -18,10 +19,10 @@ def boss_entry_memory(tick=100, entry_tick=100):
                 'entry_evidence': 'measured_boss_entry', 'tick': entry_tick}}}
 
 
-def install_event_text(monkeypatch, hand=None):
+def install_event_text(monkeypatch, hand=None, phase='event'):
     monkeypatch.setattr(screen_module, 'parse',
                         lambda frame, phase=None: Screen([], hand, 'ボスのもとへせめこんだ', kind='text'))
-    monkeypatch.setattr(orchestrator, 'classify', lambda frame: 'event')
+    monkeypatch.setattr(orchestrator, 'classify', lambda frame: phase)
 
 
 def decide_n(mem, count):
@@ -75,3 +76,25 @@ def test_an_unrecognized_hand_cursor_does_not_reenable_the_blind_a(monkeypatch):
         presses.append(actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}])
     assert presses == [False, False, False, True, False, False]
     assert state['policy']['unknown_hold_watch']['presses'] == 1
+
+
+def test_a_blinking_hand_cursor_does_not_hide_a_frozen_boss_entry_text(monkeypatch):
+    """docich#7255: the boss-entry guard's bounded A must use the text identity.
+
+    The live post-entry dialogue kept one readable line while the cursor/background
+    animation changed every raw digest. With no live battle record the total-frame
+    battle shortcut did not apply, the hand cursor kept the frame out of
+    plain_text_hold, and the bounded owner never reached its unchanged-frame proof.
+    """
+    install_event_text(monkeypatch, hand=(80, 192), phase='dialogue')
+    mem = boss_entry_memory()
+    _plan_region(mem)['active'] = 'A:da59c2da:M2c5bc5'
+    state = {'policy': mem}
+    presses = []
+    for index in range(6):
+        actions, state = decide(solid((index + 1, 0, 0)), state)
+        presses.append(actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}])
+    assert presses == [False, False, False, True, False, False]
+    assert state['policy']['unknown_hold_watch']['presses'] == 1
+    advances = [r for r in state.get('_records', []) if r['decision'] == 'unknown_hold_advance']
+    assert len(advances) == 1

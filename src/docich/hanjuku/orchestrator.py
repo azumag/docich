@@ -1380,8 +1380,14 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     # background pixels change every frame (docich#6441). Digest identity never
     # stabilizes there, so the generic field/text fallback fired before this
     # bounded owner. For plain text the parsed line is the episode identity;
-    # unreadable screens keep the two-digest blink identity.
-    hold_identity = (f'text:{screen.text}' if plain and screen.text else digest)
+    # unreadable screens keep the two-digest blink identity. The measured
+    # boss-entry guard needs the same semantic identity even when an
+    # unrecognized hand cursor is visible: the cursor blink/background animation
+    # otherwise rewrites every digest while the frozen line itself never changes
+    # (docich#7255), so the bounded press this owner is meant to allow never fires.
+    boss_window_guard = _boss_window_blind_a_guard(mem)
+    text_identity = bool(screen.text) and screen.kind == 'text' and (plain or boss_window_guard)
+    hold_identity = (f'text:{screen.text}' if text_identity else digest)
     recent = [d for d in (watch.get('recent') or []) if isinstance(d, str)][:2]
     same = hold_identity in recent
     if not same and plain:
