@@ -2373,7 +2373,8 @@ def _egg_appearance_row(egg_kind, canonical_type, level, use, *, side, chapter,
 def egg_monster_table_for_general(general_name: str, base_level: int | None,
                                   month: int | None, remaining_uses: int | None,
                                   *, side: str, chapter: int | None,
-                                  egg_type: str | None = None) -> dict:
+                                  egg_type: str | None = None,
+                                  enemy_uses_observed: int | None = None) -> dict:
     """Egg appearance projection for one general at the current corrected level.
 
     The return value always distinguishes measured/current facts from random or
@@ -2388,12 +2389,24 @@ def egg_monster_table_for_general(general_name: str, base_level: int | None,
     canonical_type = normalize_egg_type(raw_type)
     rule = EGG_TYPE_RULES.get(canonical_type or '') or {}
     egg_bonus = profile.get('egg_bonus') if isinstance(profile, dict) else None
-    level_info = effective_hanjuku_level(base_level, egg_bonus, month)
-    uses = remaining_uses if _valid_int(remaining_uses, 0, 5) else None
     valid_side = side if side in ('ally', 'enemy') else None
     valid_chapter = chapter if _valid_int(chapter, 1, 12) else None
-    level = level_info.get('effective_level')
+    # Owner 2026-12-17: enemy eggs start at the chapter level, not the
+    # player's 半熟レベル.  The general's egg correction and season still apply.
+    level_base = valid_chapter if valid_side == 'enemy' else base_level
+    level_info = effective_hanjuku_level(level_base, egg_bonus, month)
     kind = rule.get('kind')
+    initial_uses = rule.get('initial_uses')
+    max_uses = rule.get('max_uses')
+    if valid_side == 'enemy' and initial_uses == 4:
+        # Owner 2026-12-17: enemy multi-use eggs start with three uses.  The
+        # one-shot いっぱつ/キング rules remain one-use eggs.
+        initial_uses = max_uses = 3
+    uses = remaining_uses if _valid_int(remaining_uses, 0, 5) else None
+    if uses is None and valid_side == 'enemy' and type(initial_uses) is int:
+        observed = enemy_uses_observed if _valid_int(enemy_uses_observed, 0, 5) else 0
+        uses = max(0, initial_uses - observed)
+    level = level_info.get('effective_level')
     rows = []
     if profile is not None and canonical_type and kind != 'none' and valid_side:
         rows = [_egg_appearance_row(kind, canonical_type, level, use,
@@ -2417,8 +2430,8 @@ def egg_monster_table_for_general(general_name: str, base_level: int | None,
               'season_active': level_info.get('season_active'),
               'effective_level': level,
               'remaining_uses': uses,
-              'initial_uses': rule.get('initial_uses'),
-              'max_uses': rule.get('max_uses'),
+              'initial_uses': initial_uses,
+              'max_uses': max_uses,
               'expected_monster': (current_row or {}).get('monster'),
               'expected_stats': (current_row or {}).get('stats'),
               'expected_candidates': candidates,
