@@ -36,7 +36,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _card_advantage_conservation, _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_selection_copy_entries,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
-                               _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
+                               _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
@@ -1168,6 +1168,9 @@ def _unreadable_battle_frame(screen, mem, cur, *, transition_screen='battle_unre
         elapsed = (time.monotonic() - float(issued_at)
                    if type(issued_at) in (int, float) else None)
         critical, _, _ = _command_open_critical_egg_melee(mem, cur, pending)
+        owner_critical, _, _ = _command_open_critical_melee(mem, cur, pending)
+        if owner_critical:
+            critical = True
         dying_with_egg = _command_open_dying_egg(mem, cur, pending)
         if ((critical or dying_with_egg) and not pending.get('critical_open_retry_used')
                 and elapsed is not None and elapsed >= COMMAND_OPEN_CRITICAL_RETRY_SECONDS):

@@ -97,6 +97,22 @@ def test_unreadable_panel_uses_the_wallclock_deadline_without_a_frame_minimum():
     assert retry[-1]['observed_metric']['open_elapsed_s'] >= p.COMMAND_OPEN_CONFIRM_SECONDS
 
 
+def test_hp1_survival_open_uses_the_critical_retry_on_an_unreadable_battle_panel():
+    # docich#7307: HP1で開いた救済Bは、卵を既に使い切っていても即死帯にある。
+    # kind='battle' の未読可パネルは _command_open_wait を通らないため、
+    # ここでも survival owner のHP床を通常の描画期限より早い再送へ使う。
+    mem = survival_memory(1, 36)
+    cur = _pending(mem, 'survival')
+    frame = unreadable_battle(mem)
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+
+    assert p.battle_step(frame, mem) == [p.pad('b')]
+    assert cur['command_open_pending']['open_retries'] == 1
+    assert cur['command_open_pending']['critical_open_retry_used'] is True
+    retry = [rec for rec in mem['_records'] if rec.get('decision') == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+
 def test_unreadable_panel_falls_back_to_power_mash_after_pending_expiry():
     """ch8 27-6 の再現: 退却開放の pending が未読可で清算され、確立済み白兵の
     A 連打へフォールバックする。"""
