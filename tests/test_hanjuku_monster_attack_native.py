@@ -145,6 +145,19 @@ def test_native_menu_frost_baby_lone_human_general_unit_uses_babuu():
     assert evidence['frost_lone_general'] is True
 
 
+def test_native_menu_human_rider_lone_human_general_unit_uses_ningen_attack():
+    """Owner 2026-12-17: 単騎ではドラゴンアタックへ固定しない。"""
+    skills = ('ドラゴンアタック', 'にんげんアタック')
+    screen, mem = policy_case('にんげんライダー', 'キャンディー', skills,
+                              enemy_hp=100, enemy_soldiers=1)
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    assert mem['monster_menu_choice_enemy_soldiers'] == 0
+    evidence = mem['_records'][-1]['observed_metric']['monster_attack_policy']
+    assert evidence['enemy_soldiers'] == 0
+    assert evidence['multiple'] is False
+
+
 def test_native_menu_frost_baby_expired_positive_soldier_count_redecides_to_babuu():
     """Owner 2026-12-17: 将軍だけになったあとオギャーへ固定されない。
 
