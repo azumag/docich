@@ -2051,9 +2051,9 @@ def _battle_egg_table(mem, general, side):
     """Static/dynamic egg appearance facts for one battle combatant.
 
     The type and remaining count are measured through egg_memory when that
-    side has been observed. Enemy counts normally stay unknown; the reference
-    helper never invents them. A measured no-egg row overrides the static
-    initial equipment with '－' so the overlay does not offer a stale table.
+    side has been observed. Enemy eggs start at three uses in the battle;
+    an observed enemy summon spends one. A measured no-egg row overrides the
+    static initial equipment with '－' so the overlay does not offer a stale table.
     """
     canonical = 'しゅじんこう' if general == NAME else general
     if not isinstance(canonical, str) or not canonical:
@@ -2069,14 +2069,24 @@ def _battle_egg_table(mem, general, side):
         egg_memory.record(mem, canonical) if canonical != general else None)
     if isinstance(rec, dict) and rec.get('present') is False:
         observed_type = '－'
+    enemy_uses_observed = None
     if side != 'ally':
         # egg_uses/egg_memory are allied roster ledgers. Enemy use counts are
-        # not inferred from same-named allied records; a measured enemy-side
-        # count needs a separate battle observation before it can be shown.
+        # battle-local: three by default, decreased by observed enemy summons.
+        battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+        measured_count = battle.get('enemy_egg_use_count')
+        if type(measured_count) is int and 0 <= measured_count <= 5:
+            enemy_uses_observed = measured_count
+        else:
+            enemy_uses_observed = int(bool(
+                battle.get('enemy_transform_observed')
+                or battle.get('enemy_summon_observed')
+                or battle.get('enemy_monster')))
         uses = None
     return reference.egg_monster_table_for_general(
         canonical, mem.get('hanjuku_level'), _month_number(mem.get('month')),
-        uses, side=side, chapter=mem.get('chapter'), egg_type=observed_type)
+        uses, side=side, chapter=mem.get('chapter'), egg_type=observed_type,
+        enemy_uses_observed=enemy_uses_observed)
 
 
 def _egg_plan(mem, cur):
