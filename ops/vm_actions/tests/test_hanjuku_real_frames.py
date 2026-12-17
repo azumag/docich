@@ -33,7 +33,7 @@ class RealFrameTests(unittest.TestCase):
         self.assertEqual(battle_menu_step(screen, state['policy']), [pad('a')])
         self.assertEqual(state['policy']['battle']['card_flow']['stage'], 'list')
 
-    def test_clipped_boss_command_menu_waits_without_legacy_egg_confirm(self):
+    def test_clipped_boss_command_menu_uses_card_open_retry_before_legacy_close(self):
         frame = vision._frame((FIXTURES / 'g508-boss-partial-menu.png').read_bytes())
         self.assertEqual(frame.digest(), 'fe9530e4992d27f33379cef8cd2b3bf1cc295112ddeaf5852a9be3e98cfe7c3b')
         from docich.hanjuku_screen import parse
@@ -46,13 +46,14 @@ class RealFrameTests(unittest.TestCase):
         actions, state = decide(frame, {'policy': memory})
         self.assertEqual(actions, [])
         self.assertEqual(state['policy']['battle']['card_flow']['stage'], 'menu')
-        for _ in range(7):
+        for _ in range(6):
             actions, state = decide(frame, state)
             self.assertEqual(actions, [])
         from docich.hanjuku_policy import pad
         actions, state = decide(frame, state)
         self.assertEqual(actions, [pad('b')])
-        self.assertEqual(state['_records'][-1]['decision'], 'battle_command_incomplete')
+        self.assertEqual(state['_records'][-1]['decision'], 'battle_card_menu_open_retry')
+        self.assertEqual(state['_records'][-1]['observed_metric']['transition_screen'], 'battle_menu_pending')
 
     def test_live_defender_successor_panel_resumes_the_next_general(self):
         frame = vision._frame((FIXTURES / 'g508-defense-successor.png').read_bytes())

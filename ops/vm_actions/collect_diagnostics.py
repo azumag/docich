@@ -9743,6 +9743,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2077-zombie-card-melee",
             "hanjuku-chart-v2078-post-egg-recheck",
             "hanjuku-chart-v2079-post-egg-finished",
+            "hanjuku-chart-v2080-card-pending-retry",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
