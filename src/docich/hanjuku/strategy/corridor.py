@@ -118,9 +118,11 @@ def _drained(mem, castle, purpose) -> bool:
         since = entry.get('tick')
         if type(since) is not int:
             return False
-        dispatched = any(isinstance(sortie, dict) and sortie.get('target') == castle
+        from .orders import _sortie_reserved_target
+        dispatched = any(isinstance(sortie, dict)
+                         and _sortie_reserved_target(mem, step, sortie) == castle
                          and type(sortie.get('tick')) is int and sortie['tick'] > since
-                         for sortie in _sorties(mem).values())
+                         for step, sortie in _sorties(mem).items())
         if not dispatched:
             return True
     if entry.get('kind') == 'hero' and purpose == 'move':
@@ -129,8 +131,10 @@ def _drained(mem, castle, purpose) -> bool:
     if type(since) is not int:
         return False
     now = int(mem.get('tick') or 0)
-    for sortie in _sorties(mem).values():
-        if not isinstance(sortie, dict) or sortie.get('target') != castle:
+    from .orders import _sortie_reserved_target
+    for step, sortie in _sorties(mem).items():
+        if (not isinstance(sortie, dict)
+                or _sortie_reserved_target(mem, step, sortie) != castle):
             continue
         tick = sortie.get('tick')
         if type(tick) is not int or tick <= since:
@@ -223,6 +227,22 @@ def _march(mem):
             yield step, sortie, *pair
 
 
+def _sortie_move_purpose(mem, step, sortie) -> bool:
+    """Whether this sortie was planned as a transfer, including legacy unconfirmed rows.
+
+    Interrupted picker rows written before the purpose copy fix carry their
+    metadata only in ``launched_orders``. Treating them as attacks because the
+    live sortie row lacks ``purpose`` overbooks attackers and leaves the mover
+    counted as supply at the source (docich#7257).
+    """
+    if not isinstance(sortie, dict):
+        return False
+    purpose = sortie.get('purpose')
+    if purpose is None:
+        purpose = ((_world(mem).get('launched_orders') or {}).get(step) or {}).get('purpose')
+    return purpose == 'move'
+
+
 def _attackers_marching(mem, target) -> int:
     """In-flight attackers at ``target``: the single budget both sides see.
 
@@ -240,7 +260,7 @@ def _attackers_marching(mem, target) -> int:
     count = 0
     for step, sortie in _sorties(mem).items():
         if (not isinstance(sortie, dict) or type(sortie.get('tick')) is not int
-                or sortie.get('purpose') == 'move' or sortie.get('status') not in MARCHING
+                or _sortie_move_purpose(mem, step, sortie) or sortie.get('status') not in MARCHING
                 or not 0 <= now - sortie['tick'] < max(SORTIE_BUSY_TICKS, _arrival_limit(mem, sortie))):
             continue
         pair = _pair(step)
@@ -305,10 +325,10 @@ def _movers_in_flight(mem, wave, hop) -> int:
     from .orders import _arrival_limit
     now = int(mem.get('tick') or 0)
     return sum(
-        1 for _, sortie, _, dst in _march(mem)
+        1 for step, sortie, _, dst in _march(mem)
         if dst == hop
         and sortie['tick'] >= wave['tick']
-        and sortie.get('purpose') == 'move'
+        and _sortie_move_purpose(mem, step, sortie)
         and sortie.get('general') != NAME
         and sortie.get('status') in MARCHING
         and 0 <= now - sortie['tick'] < max(SORTIE_BUSY_TICKS, _arrival_limit(mem, sortie))
@@ -317,9 +337,9 @@ def _movers_in_flight(mem, wave, hop) -> int:
 
 def _moved(mem, wave, hop, source=None):
     """Generals other than the hero this wave sent into ``hop``."""
-    return sum(1 for _, sortie, src, dst in _march(mem)
+    return sum(1 for step, sortie, src, dst in _march(mem)
                if dst == hop and (source is None or src == source)
-               and sortie['tick'] >= wave['tick'] and sortie.get('purpose') == 'move'
+               and sortie['tick'] >= wave['tick'] and _sortie_move_purpose(mem, step, sortie)
                and sortie.get('general') != NAME)
 
 
@@ -342,8 +362,8 @@ def _move_supply_count(mem, source) -> int:
     remaining = [general for general in names if general != NAME]
     departed = {'launched_unconfirmed', 'en_route', 'arrived', 'overdue',
                 'arrived_house', 'redirected_house'}
-    for _, sortie, src, _ in _march(mem):
-        if (src != source or sortie.get('purpose') != 'move'
+    for step, sortie, src, _ in _march(mem):
+        if (src != source or not _sortie_move_purpose(mem, step, sortie)
                 or sortie.get('general') == NAME or sortie.get('status') not in departed):
             continue
         general = sortie.get('general')
@@ -356,8 +376,8 @@ def _latest_move_source(mem):
     """The source and tick of the newest non-hero move sortie, when known."""
     latest = None
     latest_tick = -1
-    for _, sortie, src, _ in _march(mem):
-        if sortie.get('purpose') != 'move' or sortie.get('general') == NAME:
+    for step, sortie, src, _ in _march(mem):
+        if not _sortie_move_purpose(mem, step, sortie) or sortie.get('general') == NAME:
             continue
         tick = sortie.get('tick')
         if type(tick) is int and tick >= latest_tick:

@@ -144,3 +144,12 @@ def test_hero_with_two_companions_clears_hero_drained_mark():
     assert 'ナッテ' not in mem['corridor_drained']
 
 
+def test_an_unconfirmed_dispatch_reserves_its_intended_target_for_drained_rechecks():
+    """Interrupted rows have target=None; launched_orders still names the castle."""
+    step = 'I:c9:ハヤク>サヌト:7'
+    mem = memory(drained(tick=100, month='21-12'), {}, tick=1000, month='22-1')
+    mem['world']['sorties'][step] = {
+        'target': None, 'planned_target': 'サヌト', 'tick': 200,
+        'status': 'launched_unconfirmed', 'general': 'リーキ'}
+    mem['world']['launched_orders'] = {step: {'target': 'サヌト', 'purpose': 'move'}}
+    assert corridor._drained(mem, 'サヌト', 'attack') is False

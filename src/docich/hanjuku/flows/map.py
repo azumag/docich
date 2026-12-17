@@ -237,6 +237,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     _world(mem).setdefault('sorties', {})[step] = {
         'general': general, 'source': snapshot['source'], 'target': None,
         'planned_target': order['target'], 'status': SortieStatus.LAUNCHED_UNCONFIRMED,
+        'purpose': snapshot.get('purpose'),
         'aimed_cell': (list((chart.castles(mem.get('chapter') or 0) or {}).get(order['target']) or ()) or None),
         **_aimed_probe(mem, order['target'], step, snapshot.get('aimed_probe_cell')),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
