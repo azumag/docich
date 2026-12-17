@@ -3873,6 +3873,12 @@ def _redact_text(text, limit=MAX_ERROR_PREVIEW_LEN):
     return text[:limit]
 
 
+# Character cap for reading config/docich.soren-live.toml. Reads stay bounded,
+# but the cap leaves ample headroom so normal config growth never truncates the
+# file mid-value (which would make tomllib fail and drop state_dir/policy).
+_PROD_CONFIG_TOML_MAX_CHARS = 131072
+
+
 def _read_text_capped(path, limit=4096):
     try:
         with open(path, "r", encoding="utf-8", errors="replace") as handle:
@@ -7422,7 +7428,7 @@ def _program_state_dir():
     try:
         import tomllib
 
-        raw = _read_text_capped(PROD_ROOT / "config" / "docich.soren-live.toml", 16384) or ""
+        raw = _read_text_capped(PROD_ROOT / "config" / "docich.soren-live.toml", _PROD_CONFIG_TOML_MAX_CHARS) or ""
         rel = tomllib.loads(raw).get("paths", {}).get("state_dir")
         if isinstance(rel, str) and rel:
             candidate = (PROD_ROOT / rel).resolve()
@@ -10837,7 +10843,7 @@ def _rotation_policy():
     try:
         import tomllib
 
-        raw = _read_text_capped(PROD_ROOT / "config" / "docich.soren-live.toml", 16384) or ""
+        raw = _read_text_capped(PROD_ROOT / "config" / "docich.soren-live.toml", _PROD_CONFIG_TOML_MAX_CHARS) or ""
         section = tomllib.loads(raw).get("corner_rotation", {})
         if not isinstance(section, dict):
             return None, None
