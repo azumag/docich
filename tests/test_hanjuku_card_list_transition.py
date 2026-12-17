@@ -501,7 +501,8 @@ def test_clipped_menu_frames_use_the_card_open_critical_retry(monkeypatch):
     # docich#7237 (g1659 ch8 8-3): 連続攻城のコンポート戦で、キャンディー
     # 8 HP / コンポート 55 HP の開幕ミックミーBが battle_menu_pending の
     # 描画途中へ入り、カード開放の致死早期窓が一度も進まなかった。
-    # クリップ表示も開放途中の所有フレームとして同じ bounded retry clock を進める。
+    # クリップ表示も housekeeping より先の開放遷移として所有し、同じ
+    # bounded retry clock を進める。
     from docich.hanjuku.judgment import battle as rules
 
     mem = memory('ミックミー', enemy='コンポート', enemy_hp=55,
@@ -514,11 +515,13 @@ def test_clipped_menu_frames_use_the_card_open_critical_retry(monkeypatch):
                                       'tactic_id': 'issue7237'},
                            source='test')
 
+    pending = Screen([], None, '', kind='battle_menu_pending')
+    assert battle_menus.card_menu_open_transition_owned(pending, mem) is True
     for elapsed in (101.0, 102.0, 102.9):
         now[0] = elapsed
-        assert battle_menus.battle_menu_pending_step(mem) == []
+        assert battle_menus.card_menu_open_transition_step(pending, mem) == []
     now[0] = 103.1
-    assert battle_menus.battle_menu_pending_step(mem) == [p.pad('b')]
+    assert battle_menus.card_menu_open_transition_step(pending, mem) == [p.pad('b')]
     retry = next(r for r in reversed(mem['_records'])
                  if r['decision'] == 'battle_card_menu_open_retry')
     assert retry['card'] == 'ミックミー'

@@ -922,11 +922,14 @@ def card_menu_open_transition_owned(screen, mem):
     """Whether the card-menu open transition owns this text/unknown frame.
 
     The ownership test is separate from the mutating step so the no-input
-    fallback can stand down while the transition intentionally waits.  Once
+    fallback can stand down while the transition intentionally waits.  The
+    clipped one-row command box is the same open transition, not an orphan
+    menu, while this flow is still waiting for its first readable receipt.
+    Once
     the spaced retry budget and the final draw window are both exhausted the
     frame is no longer owned and the ordinary bounded recovery may run.
     """
-    if screen.kind not in ('unknown', 'text'):
+    if screen.kind not in ('unknown', 'text', 'battle_menu_pending'):
         return False
     cur = mem.get('battle') or {}
     flow = cur.get('card_flow')
@@ -940,13 +943,14 @@ def card_menu_open_transition_step(screen, mem):
 
     ``flows.battle`` can retry the opening B only while the panel is classified
     as ``battle``. A fast lethal fight instead spends the whole open window in
-    ``unknown`` or typed ``text`` draw frames, so no retry ever fires and the
-    general dies with the planned card still held (docich#6679, g1635 ch12
-    26-6; docich#6786, g1639 ch8 7-5). The same spaced budget applies here;
-    after the bounded retries the frame falls back to the ordinary
-    unreadable-screen recovery.
+    ``unknown``, typed ``text``, or clipped ``battle_menu_pending`` draw
+    frames, so no retry ever fires and the general dies with the planned card
+    still held (docich#6679, g1635 ch12 26-6; docich#6786, g1639 ch8 7-5;
+    docich#7237, g1659 ch8 8-3). The same spaced budget applies here; after
+    the bounded retries the frame falls back to the ordinary incomplete-menu
+    or unreadable-screen recovery.
     """
-    if screen.kind not in ('unknown', 'text'):
+    if screen.kind not in ('unknown', 'text', 'battle_menu_pending'):
         return None
     cur = mem.get('battle') or {}
     flow = cur.get('card_flow')
@@ -2004,20 +2008,6 @@ def battle_menu_pending_step(mem):
     if not mem.get('battle'):
         return []
     cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
-    flow = cur.get('card_flow')
-    if isinstance(flow, dict) and flow.get('stage') == 'menu' and not flow.get('read_kit'):
-        # docich#7237: a successor battle can enter this clipped-menu kind
-        # before the opening card B becomes readable.  Route those frames into
-        # the same bounded retry clock as battle/text/unknown frames; treating
-        # them only as an orphan incomplete menu leaves a lethal fight without
-        # the early re-send.
-        retry_state = _card_menu_open_retry_step(mem, cur, flow,
-                                                 transition_screen='battle_menu_pending')
-        if retry_state == 'wait':
-            return []
-        if retry_state == 'retry':
-            return [pad('b')]
-        _card_use_unclassified(mem, cur, '実使用告知を確認できないまま表示途中の戦闘メニューから白兵戦へ復帰')
     pending = cur.get('command_open_pending')
     pending = pending if isinstance(pending, dict) else None
     ticks = mem['battle_menu_pending_ticks'] = mem.get('battle_menu_pending_ticks', 0) + 1
