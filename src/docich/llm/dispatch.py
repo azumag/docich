@@ -67,10 +67,14 @@ KNOWN_FAILURE_KINDS = frozenset({
 # COMMENT and the rest keep the original 45 s so live replies never wait longer.
 DIRECT_CHAIN_BUDGET_SEC = 45.0
 DIRECT_GENERATION_CHAIN_BUDGET_SEC = 120.0
+# Ceiling of an explicit per-request budget: three stages of the generation ceiling.
+MAX_DIRECT_CHAIN_BUDGET_SEC = 3 * DIRECT_GENERATION_CHAIN_BUDGET_SEC
 
 
-def _direct_chain_budget(label: str) -> float:
-    if label.startswith(RADIO_LIKE_PREFIXES):
+def _direct_chain_budget(request: DispatchRequest) -> float:
+    if request.label.startswith(RADIO_LIKE_PREFIXES):
+        if request.direct_chain_budget_sec is not None:
+            return float(request.direct_chain_budget_sec)
         return DIRECT_GENERATION_CHAIN_BUDGET_SEC
     return DIRECT_CHAIN_BUDGET_SEC
 
@@ -203,6 +207,12 @@ def _request_checks(request: DispatchRequest, env: dict[str, str]) -> None:
             raise LlmError("direct API は通常のCOMMENT/RADIO/CORNER/IMPROVE生成だけに限定されます")
     if request.validator is not None and not callable(request.validator):
         raise LlmError("validator は呼び出し可能である必要があります")
+    budget = request.direct_chain_budget_sec
+    if budget is not None and (
+            type(budget) not in (int, float) or not math.isfinite(budget)
+            or not 0 < budget <= MAX_DIRECT_CHAIN_BUDGET_SEC
+            or not request.label.startswith(RADIO_LIKE_PREFIXES)):
+        raise LlmError("direct_chain_budget_sec は RADIO/CORNER/IMPROVE で 0〜360 秒に限ります")
 
 
 def _improve_job_active(env: dict[str, str]) -> bool:
@@ -300,7 +310,7 @@ class Dispatcher:
             deadline = time.monotonic() + budget
         if any(spec.provider in DIRECT_CHAT_PROVIDERS for spec in request.agents):
             # One shared budget includes queues and explicit fallback attempts.
-            direct_deadline = time.monotonic() + _direct_chain_budget(request.label)
+            direct_deadline = time.monotonic() + _direct_chain_budget(request)
             deadline = direct_deadline if deadline is None else min(deadline, direct_deadline)
         if not _radio_improve_gate(request, self.env, deadline):
             _write_sidecar(failure_kind_file, "gate_giveup")

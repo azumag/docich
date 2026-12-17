@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tomllib
 from pathlib import Path
@@ -14,6 +15,7 @@ from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, RuntimeS
 from ..jiji_news_briefing import generate_briefing, web_material_collector
 from ..jiji_news_corner import BRIEFING_DIRNAME, PAYLOAD_FILENAME
 from ..jiji_news_view import DEFAULT_PORT, VIEW_NAME
+from ..llm.policy import resolve_toml_chain
 from .base import AdapterError
 from .cli_game import CliCoordinatorAdapter
 from .program import ProgramViewAdapter, broadcast_browser_command, broadcast_view_session_env
@@ -36,7 +38,12 @@ def payload_path_for(g) -> Path:
     return Path(g.state_dir) / BRIEFING_DIRNAME / PAYLOAD_FILENAME
 
 
-def _jiji_news_corner_section(g) -> dict:
+# Content (web research + an up-to-300 s LLM chain) is generated in preflight,
+# so this adapter needs more than the coordinator's default 60 s preflight cap.
+PREFLIGHT_TIMEOUT_S = 360.0
+
+
+def _config_doc(g) -> dict:
     config_path = getattr(g, "config_path", None)
     if not config_path:
         return {}
@@ -44,16 +51,27 @@ def _jiji_news_corner_section(g) -> dict:
         data = tomllib.loads(Path(config_path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    section = data.get("jiji_news_corner") if isinstance(data, dict) else None
-    return section if isinstance(section, dict) else {}
+    return data if isinstance(data, dict) else {}
 
 
 def script_agents_for(g) -> str:
-    value = _jiji_news_corner_section(g).get("script_agents", "")
+    """The configured chain; an ``"@name"`` preset resolves via ``[llm.chains]``.
+
+    A broken preset reference fails closed to ``""`` (deterministic slides).
+    """
+    doc = _config_doc(g)
+    section = doc.get("jiji_news_corner")
+    value = section.get("script_agents", "") if isinstance(section, dict) else ""
+    try:
+        value = resolve_toml_chain(doc, value)
+    except ValueError:
+        return ""
     return value if isinstance(value, str) and len(value) <= 2000 else ""
 
 
 class JijiNewsProgramViewAdapter(ProgramViewAdapter):
+    preflight_timeout_s = PREFLIGHT_TIMEOUT_S
+
     def __init__(self, g, spec: RuntimeSpec):
         super().__init__(g, jiji_news_view_game_config(), spec)
         self.dashboard_kind = "html"
@@ -114,9 +132,14 @@ class JijiNewsProgramViewAdapter(ProgramViewAdapter):
     def preflight(self, deadline: float, cancel) -> None:
         self._check_active(deadline, cancel)
         try:
+            script_agents = script_agents_for(self.g)
+            # Like the other corners, the corner itself grants the real-AI gate
+            # for its own configured chain (an empty chain never calls a model).
+            env = {**os.environ, "DOCICH_ALLOW_REAL_AI": "1"} if script_agents else None
             payload = generate_briefing(
                 self.g,
-                script_agents=script_agents_for(self.g),
+                script_agents=script_agents,
+                env=env,
                 material_collector=web_material_collector,
                 mark_covered=False,
             )
@@ -124,6 +147,9 @@ class JijiNewsProgramViewAdapter(ProgramViewAdapter):
             payload = {"ok": False}
         if not isinstance(payload, dict) or payload.get("ok") is not True:
             raise AdapterError("時事ニュース速報の未解説アーカイブがありません") from None
+        # Generation can take minutes: never write a payload after the
+        # coordinator has already timed this step out and rolled back.
+        self._check_active(deadline, cancel)
         atomic_write_json(self.payload_path, payload)
         super().preflight(deadline, cancel)
 

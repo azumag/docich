@@ -33,6 +33,13 @@ MAX_DEEP_TOPICS = 2
 MAX_SLIDE_BULLETS = 4
 MAX_URLS_PER_SLIDE = 3
 MAX_SLIDES = 7
+# LLM budget (measured 2026-12-17 on production: one Direct stage takes ~57-91 s
+# for this 5-7 slide JSON). Each stage may use the generation ceiling and the
+# chain gets an explicit shared budget so a stage that fails validation can
+# still fall back to the next one. The program adapter's preflight cap must
+# cover this plus the web research (see adapters/jiji_news_program.py).
+LLM_STAGE_TIMEOUT_S = 120
+LLM_TOTAL_TIMEOUT_S = 300.0
 
 _BREAKING_MODES = {"headline", "self_search"}
 _IMPACT_TERMS = (
@@ -609,6 +616,7 @@ def build_llm_prompt(records: Sequence[dict], *, material: Mapping | None = None
         "Yahoo!ニュース等）や、『〜の報道によると』『〜が報じた』などの出典帰属表現は、"
         "title / bullets / highlight / speech_text のいずれにも一切書かないこと。\n"
         "必須形式: {\"slides\":[{\"slide_index\":0,\"kind\":\"digest\",\"badge\":\"...\",\"title\":\"...\",\"topic\":\"...\",\"bullets\":[\"...\"],\"highlight\":\"...\",\"sources\":[\"...\"],\"speech_text\":\"...\"}]}\n"
+        "slidesは必ず5〜7枚（4枚以下は不可）。"
         "先頭はdigest、最後はclosing、中間は1〜2トピックのdeep_dive。bulletsは各3〜4点の短文。"
         "speech_textはそのスライドを自然に読み上げる日本語。sourcesは入力URLだけを使う。\n"
         "速報JSON: " + json.dumps(facts, ensure_ascii=False, separators=(",", ":")) + material_text
@@ -636,6 +644,18 @@ def _extract_json_object(text: str) -> dict | None:
     except ValueError:
         return None
     return value if isinstance(value, dict) else None
+
+
+def llm_output_valid(text: str) -> bool:
+    """Dispatch validator: a reply is usable only as a whole valid slide JSON."""
+    raw = _extract_json_object(text)
+    if raw is None:
+        return False
+    try:
+        validate_slides(raw.get("slides"))
+    except Exception:
+        return False
+    return True
 
 
 def web_material_collector(queries: Sequence[str], *, env: Mapping[str, str],
@@ -825,7 +845,10 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
                 else:
                     from .ai_generate import run_prompt
                     result = run_prompt(g, label="CORNER:jiji-news-briefing", agents=script_agents,
-                                        prompt_text=prompt, timeout=45, timeout_sec=55.0, env=dispatch_env)
+                                        prompt_text=prompt, timeout=LLM_STAGE_TIMEOUT_S,
+                                        timeout_sec=LLM_TOTAL_TIMEOUT_S, env=dispatch_env,
+                                        validator=llm_output_valid,
+                                        direct_chain_budget_sec=LLM_TOTAL_TIMEOUT_S)
                     output = result.output if result.returncode == 0 else ""
             if not isinstance(output, str):
                 output = getattr(output, "output", "")

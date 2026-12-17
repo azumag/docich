@@ -156,3 +156,74 @@ def test_jiji_news_preflight_fails_closed_without_uncovered_archive(tmp_path, mo
     with pytest.raises(AdapterError, match="未解説アーカイブ"):
         adapter.preflight(time.monotonic() + 5, None)
     assert not (g.state_dir / "jiji-news" / "jiji_news_payload.json").exists()
+
+
+def _global_with(tmp_path, toml_text):
+    g = _global(tmp_path)
+    g.config_path.write_text(toml_text, encoding="utf-8")
+    return g
+
+
+def test_jiji_news_preflight_grants_the_real_ai_gate_only_for_a_configured_chain(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCICH_ALLOW_REAL_AI", raising=False)
+    calls = []
+    monkeypatch.setattr(jiji_news_program, "generate_briefing",
+                        lambda *_args, **kwargs: calls.append(kwargs) or _payload())
+    monkeypatch.setattr(jiji_news_program.ProgramViewAdapter, "preflight", lambda *_args, **_kwargs: None)
+
+    make_coordinator_adapter(_global(tmp_path), _spec(tmp_path)).preflight(time.monotonic() + 5, None)
+    assert calls[-1]["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
+
+    empty = _global_with(tmp_path, '[jiji_news_corner]\nscript_agents=""\n')
+    make_coordinator_adapter(empty, _spec(tmp_path)).preflight(time.monotonic() + 5, None)
+    assert calls[-1]["script_agents"] == "" and calls[-1]["env"] is None
+
+
+def test_jiji_news_script_agents_resolve_presets_and_fail_closed(tmp_path):
+    preset = _global_with(tmp_path, '[llm.chains]\nd = "amd-api:m,cloudflare-api:cf/x"\n'
+                                    '[jiji_news_corner]\nscript_agents="@d"\n')
+    assert jiji_news_program.script_agents_for(preset) == "amd-api:m,cloudflare-api:cf/x"
+    broken = _global_with(tmp_path, '[jiji_news_corner]\nscript_agents="@missing"\n')
+    assert jiji_news_program.script_agents_for(broken) == ""
+
+
+def test_jiji_news_adapter_declares_a_preflight_cap_the_coordinator_honours(tmp_path):
+    from docich import game_switch
+    from docich.jiji_news_briefing import LLM_TOTAL_TIMEOUT_S
+
+    adapter = make_coordinator_adapter(_global(tmp_path), _spec(tmp_path))
+    assert game_switch.adapter_preflight_timeout(adapter, 60.0) == jiji_news_program.PREFLIGHT_TIMEOUT_S
+    # Room for the LLM chain plus the web research (2 topics x 12 s) and a margin.
+    assert jiji_news_program.PREFLIGHT_TIMEOUT_S >= LLM_TOTAL_TIMEOUT_S + 2 * 12 + 30
+    assert jiji_news_program.PREFLIGHT_TIMEOUT_S <= game_switch.MAX_ADAPTER_PREFLIGHT_TIMEOUT_S
+    assert jiji_news_program.PREFLIGHT_TIMEOUT_S < game_switch.DEFAULT_REQUEST_TIMEOUT_S
+
+
+@pytest.mark.parametrize("value,expected", [
+    (None, 60.0), (90, 90.0), (360.0, 360.0), (0, 60.0), (-1, 60.0), (481.0, 60.0),
+    (float("inf"), 60.0), (float("nan"), 60.0), (True, 60.0), ("360", 60.0),
+])
+def test_adapter_preflight_timeout_accepts_only_a_bounded_number(value, expected):
+    from docich import game_switch
+
+    adapter = SimpleNamespace() if value is None else SimpleNamespace(preflight_timeout_s=value)
+    assert game_switch.adapter_preflight_timeout(adapter, 60.0) == expected
+
+
+def test_jiji_news_preflight_never_writes_after_a_cancelled_step(tmp_path, monkeypatch):
+    import threading
+    from docich.game_switch import DeadlineExceededError
+
+    cancel = threading.Event()
+
+    def slow_generation(*_args, **_kwargs):
+        cancel.set()  # the coordinator timed the step out meanwhile
+        return _payload()
+
+    monkeypatch.setattr(jiji_news_program, "generate_briefing", slow_generation)
+    monkeypatch.setattr(jiji_news_program.ProgramViewAdapter, "preflight",
+                        lambda *_args, **_kwargs: pytest.fail("must not start"))
+    g = _global(tmp_path)
+    with pytest.raises(DeadlineExceededError):
+        make_coordinator_adapter(g, _spec(tmp_path)).preflight(time.monotonic() + 5, cancel)
+    assert not (g.state_dir / "jiji-news" / "jiji_news_payload.json").exists()

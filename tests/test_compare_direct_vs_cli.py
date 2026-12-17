@@ -106,7 +106,7 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
     assert [call["agents"] for call in calls] == list(cmp.DEFAULT_AGENTS)  # one at a time, in order
     for call in calls:
         assert call["label"] == "CORNER:jiji-news-briefing"
-        assert (call["timeout"], call["timeout_sec"]) == (45, 55.0)
+        assert (call["timeout"], call["timeout_sec"]) == (jiji.LLM_STAGE_TIMEOUT_S, jiji.LLM_TOTAL_TIMEOUT_S)
         assert call["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
         assert call["env"]["AI_GENERATION_QUEUE_ENABLED"] == "0"
         roots = {Path(call["env"][key]).parent.parent for key in ISOLATION_KEYS}
@@ -175,9 +175,10 @@ def test_each_agent_gets_its_own_isolated_dir_and_timeout_override(archive, monk
     monkeypatch.setattr(cmp, "run_prompt", fake_run_prompt)
     args = _args(archive, "--timeout", "90")
     report = cmp.compare(corner="jiji_news", agents=["a1:m", "a2:m"], args=args, execute=True, base_env={})
-    assert [(a, t, ts) for a, t, ts, _ in seen] == [("a1:m", 90, 100.0), ("a2:m", 90, 100.0)]
+    total = max(jiji.LLM_TOTAL_TIMEOUT_S, 100.0)
+    assert [(a, t, ts) for a, t, ts, _ in seen] == [("a1:m", 90, total), ("a2:m", 90, total)]
     assert seen[0][3] != seen[1][3]
-    assert (report["timeout"], report["timeout_sec"]) == (90, 100.0)
+    assert (report["timeout"], report["timeout_sec"]) == (90, total)
     # No stage telemetry: fall back to the dispatch-level kind.
     assert [row["failure_kind"] for row in report["results"]] == ["failed", "failed"]
 
