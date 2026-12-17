@@ -4345,11 +4345,34 @@ def test_excalibur_uses_four_hits_against_known_enemy_monsters(enemy):
     assert state['policy']['monster_menu_choice'] == 'skill2'
 
 
-def test_excalibur_keeps_first_skill_against_a_general_and_waits_on_enemy_menu():
+def test_excalibur_instant_death_needs_a_measured_lone_general():
     frame = monster_menu_frame(['エクスカリバる', 'マサムネる'],
                                ally=('エクスカリバー', 299), enemy=('カシュー', 39), cursor=0)
     actions, state = decide(frame, {'policy': {'chapter': 1}})
+    # The synthetic menu has no field unit at all. raw zero cannot certify a
+    # lone human general, so the positive-damage four-hit row wins while unread.
+    assert actions[0]['buttons'] == ['down']
+    assert state['policy']['monster_menu_choice'] == 'skill2'
+
+    rgb = bytearray(frame.rgb)
+    # Give the synthetic field enough background tones that the scan's top-four
+    # background estimate does not swallow the sprite's own two army colours.
+    for k, tone in enumerate(((60, 60, 60), (80, 80, 80), (100, 100, 100))):
+        for y in range(50 + 25 * k, 70 + 25 * k):
+            for x in range(180, 220):
+                i = (y * 256 + x) * 3
+                rgb[i:i + 3] = bytes(tone)
+    for y in range(60, 75):
+        for x in range(30, 43):
+            i = (y * 256 + x) * 3
+            rgb[i:i + 3] = bytes((57, 165, 123) if (x + y) % 2 else (98, 206, 164))
+    lone_frame = Frame(256, 224, bytes(rgb))
+    assert parse(lone_frame).field_soldiers == (None, 1)
+    actions, state = decide(lone_frame, {'policy': {'chapter': 1}})
+    # raw 1 is the small untransformed general himself: measured soldier zero.
     assert actions[0]['buttons'] == ['a']
+    assert state['policy']['monster_menu_choice'] == 'skill1'
+
     frame = monster_menu_frame(['エクスカリバる', 'マサムネる'],
                                ally=('どうし', 90), enemy=('エクスカリバー', 299), cursor=0)
     actions, state = decide(frame, {'policy': {'chapter': 1}})
