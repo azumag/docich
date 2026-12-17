@@ -223,9 +223,8 @@ def test_melee_battle_drop_cards_egg_table_and_feed_fit(overlay_url, browser_fac
                 assert "ファバード" in card_table_text
                 assert "レクイエム" not in card_table_text
                 assert "可否" not in card_table_text
-                assert "判定" in card_table_text
-                assert await page.locator(".hanjuku-card-table .hbadge.is-good").count() == 1
-                assert await page.locator(".hanjuku-card-table .hbadge.is-bad").count() == 0
+                assert "判定" not in card_table_text
+                assert await page.locator(".hanjuku-card-table .hbadge").count() == 0
                 assert await page.locator(".hanjuku-egg-panel").count() == 2
                 egg_panel_text = await page.locator(".hanjuku-egg-panel").all_inner_texts()
                 assert all("カラフルエッグ" not in text and "ワンダーエッグ" not in text
