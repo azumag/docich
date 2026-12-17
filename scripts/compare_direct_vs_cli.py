@@ -49,7 +49,7 @@ DEFAULT_AGENTS = (
 )
 DEFAULT_MAX_RECORDS = 8
 COLUMNS = ("agent", "returncode", "failure_kind", "elapsed_sec", "output_chars",
-           "json_ok", "slides_valid", "slide_count", "total_speech_chars")
+           "json_ok", "slides_valid", "slides_error", "slide_count", "total_speech_chars")
 
 
 @dataclass(frozen=True)
@@ -102,20 +102,57 @@ def _jiji_prompt(args: argparse.Namespace) -> tuple[str, dict]:
     }
 
 
+def _slide_field_problem(slides: object) -> str:
+    """Which slide/field broke ``validate_slides``' field check (names only, never text).
+
+    Mirrors the order of the checks behind its single "invalid slide fields" error.
+    """
+    if not isinstance(slides, list):
+        return ""
+    for index, raw in enumerate(slides):
+        if not isinstance(raw, dict):
+            return f"slide[{index}]: not an object"
+        bullets, sources, speech = raw.get("bullets"), raw.get("sources"), raw.get("speech_text")
+        checks = (
+            ("slide_index", type(raw.get("slide_index")) is int and raw.get("slide_index") == index),
+            ("badge", isinstance(raw.get("badge"), str) and bool(raw.get("badge"))),
+            ("title", isinstance(raw.get("title"), str) and bool(raw.get("title"))),
+            ("topic", isinstance(raw.get("topic"), str)),
+            ("bullets count", isinstance(bullets, list) and 3 <= len(bullets) <= jiji.MAX_SLIDE_BULLETS),
+            ("bullets item (empty or >90 chars)",
+             isinstance(bullets, list) and all(isinstance(i, str) and i and len(i) <= 90 for i in bullets)),
+            ("highlight", isinstance(raw.get("highlight"), str) and bool(raw.get("highlight"))),
+            ("sources count", isinstance(sources, list) and len(sources) <= jiji.MAX_URLS_PER_SLIDE),
+            ("sources item", isinstance(sources, list) and all(jiji._valid_slide_source(i) for i in sources)),
+            ("speech_text (empty or >800 chars)", isinstance(speech, str) and bool(speech) and len(speech) <= 800),
+        )
+        for name, ok in checks:
+            if not ok:
+                return f"slide[{index}]: {name}"
+    return ""
+
+
 def _jiji_evaluate(output: str) -> dict:
     raw = jiji._extract_json_object(output)
     slides = None
+    error = ""
     if raw is not None:
         try:
             slides = jiji.validate_slides(raw.get("slides"))
-        except Exception:
-            slides = None
+        except jiji.JijiNewsBriefingError as exc:
+            # Fixed, content-free messages ("invalid slide count" etc.).
+            error = str(exc)
+            if error == "invalid slide fields":
+                error = f"{error} ({_slide_field_problem(raw.get('slides')) or 'unknown'})"
+        except Exception as exc:
+            error = f"error:{type(exc).__name__}"
     shown = slides if slides is not None else (
         [item for item in raw.get("slides") if isinstance(item, dict)]
         if raw is not None and isinstance(raw.get("slides"), list) else [])
     return {
         "json_ok": raw is not None,
         "slides_valid": slides is not None,
+        "slides_error": error,
         "slide_count": len(shown),
         "total_speech_chars": sum(len(item.get("speech_text")) for item in shown
                                   if isinstance(item.get("speech_text"), str)),
