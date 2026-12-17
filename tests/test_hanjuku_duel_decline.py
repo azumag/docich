@@ -6,6 +6,7 @@ Covered rules (owner 2026-11-25 + insurance 2026-12-15):
 - gold >= 500G -> decline_duel_funded
 - generals >= 20 -> decline_duel_army
 - opponent combat >= hero combat (14) -> decline_duel_strong_opponent
+- chapter 7 or later -> decline_duel_chapter7
 - betrayal (うらぎ) has no choice and is never a decline target
 - a monthly owner (month_sub / month_exit / merchant confirm) must not
   swallow the duel yes/no and answer うむッ! on its own.
@@ -209,6 +210,26 @@ def test_gold_boundary_in_yes_no(gold, expected_variant, expected_choice):
     assert record['choice'] == expected_choice
     assert record['observed_metric']['gold'] == gold
     assert record['observed_metric']['gold_source'] == 'header'
+
+
+@pytest.mark.parametrize('chapter,expected_variant,expected_choice', [
+    (6, 'accept_duel', 'うむッ!'),
+    (7, 'decline_duel_chapter7', 'いかんッ!'),
+    (9, 'decline_duel_chapter7', 'いかんッ!'),
+    (None, 'accept_duel', 'うむッ!'),
+])
+def test_chapter_seven_and_later_always_decline_duels(chapter, expected_variant, expected_choice):
+    mem = {} if chapter is None else {'chapter': chapter}
+    if type(chapter) is int and chapter >= 7:
+        mem['duel_event'] = {'opponent': 'ポセイドン'}
+    screen = yes_no_screen('はたしあいか?', header={'gold': 100})
+    policy.yes_no_step(screen, mem)
+    variant, record = variant_of(mem)
+    assert variant == expected_variant
+    assert record['choice'] == expected_choice
+    assert record['observed_metric']['chapter'] == chapter
+    if variant == 'decline_duel_chapter7':
+        assert 'duel_event' not in mem
 
 
 def test_gold_mem_fallback_and_header_priority_in_yes_no():

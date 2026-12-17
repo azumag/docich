@@ -99,8 +99,10 @@ DUEL_DECLINE_GENERALS = 20     # owner 2026-11-25: an ample army also declines t
 # owner 2026-12-15: 保険として主人公戦闘力(14)以上の相手も果たし合いを断る
 DUEL_HERO_COMBAT = reference.general_strength('しゅじんこう')[1]
 DUEL_DECLINE_OPPONENT_COMBAT = DUEL_HERO_COMBAT
+DUEL_DECLINE_CHAPTER = 7       # owner 2026-12-17: 7話以降の果たし合いはすべて断る
 DUEL_DECLINE_VARIANTS = frozenset({
     'decline_duel_funded', 'decline_duel_army', 'decline_duel_strong_opponent',
+    'decline_duel_chapter7',
 })
 # 実機の断り行は標準の いかんッ! とは限らない（倒転王国 monthlyevent.html の
 # うんデヘヘ！/けえんな！）。かな書きの揺れ（けーんな）も候補に含める。
@@ -711,10 +713,13 @@ def yes_no_step(screen: Screen, mem):
         # Insurance (owner 2026-12-15): an opponent whose combat power is at
         # least the hero's (14) is also declined, since the hero would likely
         # lose that one-on-one. An unread opponent fails open (accepted).
+        # Owner 2026-12-17: from chapter 7 onward every duel is declined.
         gold, gold_source = _duel_gold(screen, mem)
         generals, generals_source = _duel_generals(mem)
         opponent, opponent_combat, opponent_source = _duel_opponent(screen, mem)
+        chapter = mem.get('chapter')
         duel_metric = {
+            'chapter': chapter,
             'gold': gold, 'gold_source': gold_source,
             'minimum_gold': DUEL_DECLINE_GOLD,
             'generals': generals, 'generals_source': generals_source,
@@ -724,7 +729,12 @@ def yes_no_step(screen: Screen, mem):
             'hero_combat': DUEL_HERO_COMBAT,
             'opponent_combat_floor': DUEL_DECLINE_OPPONENT_COMBAT,
         }
-        if gold is not None and gold >= DUEL_DECLINE_GOLD:
+        if type(chapter) is int and chapter >= DUEL_DECLINE_CHAPTER:
+            choice, reason, variant = (
+                'いかんッ!', f'第{chapter}話（{DUEL_DECLINE_CHAPTER}話以降）のため果たし合いをすべて断る',
+                'decline_duel_chapter7')
+            metric = duel_metric
+        elif gold is not None and gold >= DUEL_DECLINE_GOLD:
             choice, reason, variant = (
                 'いかんッ!', f'所持金{gold}Gが{DUEL_DECLINE_GOLD}G以上あるため果し合いを断り危険度を下げる',
                 'decline_duel_funded')
@@ -746,7 +756,8 @@ def yes_no_step(screen: Screen, mem):
             variant = 'accept_duel'
             # owner 2026-11-26 (#5694): 「なぜ断らなかったか」を後から説明できる
             # よう、判定に使った実測値（読めた/読めないを含む）を残す。
-            metric = {'gold': gold, 'gold_read': type(gold) is int,
+            metric = {'chapter': chapter,
+                      'gold': gold, 'gold_read': type(gold) is int,
                       'gold_source': gold_source,
                       'generals': generals, 'generals_read': type(generals) is int,
                       'generals_source': generals_source,
