@@ -4476,12 +4476,58 @@ class GameSwitchCoordinator:
         )
         self._log("validated", phase="preparing")
         try:
-            self._call_adapter(
-                lambda cancel: adapter.preflight(deadline, cancel),
-                deadline,
-                adapter_preflight_timeout(adapter, self.step_timeouts.preflight_s),
-                "preflight",
-            )
+            if getattr(adapter, "preflight_outside_lock", False) is True:
+                # #7293 中期対応: preflight が高コストだが切替状態に依存しない
+                # (canonical state を読み書きしないコンテンツ生成など) adapter は
+                # preflight_outside_lock = True を宣言し、writer lock を保持せずに
+                # 実行する。時事コーナーの Web 調査 + LLM チェーン (最大360秒) の
+                # 間に手動切替・他コーナー切替・保守の recover() がブロックされる
+                # のを防ぐため。round boundary 待機と同じく release → 実行 →
+                # 短い独立猶予で reacquire → canonical identity の再検証、という
+                # 既存の規律をそのまま使う。
+                identity_keys = ("phase", "request_id", "active", "candidate", "previous")
+                before, _before_missing = self.store.canonical.load()
+                identity = {key: copy.deepcopy(before.get(key)) for key in identity_keys}
+                preflight_error: BaseException | None = None
+                tx.release_for_wait()
+                try:
+                    self._call_adapter(
+                        lambda cancel: adapter.preflight(deadline, cancel),
+                        deadline,
+                        adapter_preflight_timeout(adapter, self.step_timeouts.preflight_s),
+                        "preflight",
+                    )
+                except BaseException as exc:  # noqa: BLE001 - reacquire before handling
+                    preflight_error = exc
+                finally:
+                    # canonical を writer なしで変更してはならないので、再取得は
+                    # リクエスト deadline ではなく独立した短い猶予で行う
+                    # (round boundary 待機と同じ。失敗時は in-progress のまま
+                    # recovery へ委ねる)。
+                    tx.reacquire_for_wait(
+                        deadline=time.monotonic() + max(self.round_reacquire_timeout_s, 0.1),
+                        poll_interval_s=self.poll_interval_s,
+                    )
+                current, _after_missing = self.store.canonical.load()
+                if any(current.get(key) != identity[key] for key in identity_keys):
+                    # ロック解放中に recovery 等が介入していた場合、canonical /
+                    # receipt の状態はそちらが所有する。stale な driver から
+                    # rollback や runtime 操作を行わない (boundary wait と同じ規則)。
+                    receipt = self.store.receipts.load(acceptance.request_id)
+                    if receipt is not None and receipt.get("status") in TERMINAL_RECEIPT_STATUSES:
+                        return _result_from_receipt(receipt)
+                    return self._round_boundary_stale_result(
+                        acceptance, target, "preflight中にcanonical identityが変化しました"
+                    )
+                if preflight_error is not None:
+                    raise preflight_error
+            else:
+                self._call_adapter(
+                    lambda cancel: adapter.preflight(deadline, cancel),
+                    deadline,
+                    adapter_preflight_timeout(adapter, self.step_timeouts.preflight_s),
+                    "preflight",
+                )
         except Exception as exc:
             return self._rollback_locked(
                 tx,
