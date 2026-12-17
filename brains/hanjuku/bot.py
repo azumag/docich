@@ -156,6 +156,18 @@ def _recorded_before(rows, record, identity):
     )
 
 
+def _bounded_pad(action, buttons):
+    return (isinstance(action, dict) and action.get('type') == 'pad'
+            and action.get('buttons') == buttons
+            and type(action.get('hold_ms')) is int and action['hold_ms'] >= 16)
+
+
+def _departure_confirm_actions(actions):
+    if not isinstance(actions, list) or not actions or not _bounded_pad(actions[-1], ['a']):
+        return False
+    return len(actions) == 1 or (len(actions) == 2 and _bounded_pad(actions[0], ['up']))
+
+
 def persist(runtime: Path, state: dict, records: list, obs_meta: dict, *, actions, frame_sha256, frame=None):
     now=time.time()
     identity={k:(obs_meta.get('hanjuku') or {}).get(k) for k in ('game','runtime_id','generation','lease_id')}
@@ -172,7 +184,7 @@ def persist(runtime: Path, state: dict, records: list, obs_meta: dict, *, action
         boundary['request_trace'] = {**state['decision_trace'], 'planned_at': now}
     request = (policy.get('flow') or {}).get('departure_request') or {}
     if (request.get('status') == 'requested' and not request.get('request_trace')
-            and actions == [CONFIRM]):
+            and _departure_confirm_actions(actions)):
         request['request_trace'] = {**state['decision_trace'], 'planned_at': now}
     # A durable maximum survives log rotation, policy resets and corner teardown.
     # Prediction bookkeeping must not drop an otherwise valid gameplay action.
