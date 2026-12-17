@@ -61,6 +61,16 @@ def test_wounded_egg_holder_gets_a_menu_attempt_before_any_damage():
     assert 'battle_command_open_requested' in decisions(mem)
 
 
+def test_thought_zero_enemy_does_not_open_an_egg_only_opening_menu_before_critical_hp():
+    mem = memory(hp=13, enemy_hp=60, enemy='シフォン', egg_uses=1)
+    assert p._opening_resource_menu(mem, mem['battle']) is None
+
+    with_cards = memory(hp=13, enemy_hp=60, enemy='シフォン', egg_uses=1,
+                        planned_cards=('フットバース',))
+    window = p._opening_resource_menu(with_cards, with_cards['battle'])
+    assert window is not None and window['held'] == 'cards'
+
+
 def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
     mem = memory()
     p.battle_step(battle(mem), mem)
