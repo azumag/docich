@@ -75,6 +75,22 @@ def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
     assert rec['observed_metric']['label'] == 'たまごをつかう'
 
 
+def test_measured_egg_selection_clears_the_unconfirmed_menu_open():
+    # docich#7292: a degraded/incomplete menu path can select the egg without
+    # the full battle-menu receipt that normally pops command_open_pending.
+    # Reaching the egg row still proves the B opened the menu; keeping the
+    # stale pending blocks the post-egg card decision until HP0.
+    mem = memory()
+    mem['battle']['command_open_pending'] = {'owner': 'survival', 'waits': 2}
+    p._note_egg_selected(mem)
+    assert 'command_open_pending' not in mem['battle']
+    assert mem['battle']['egg_selected'] == 1
+    rec = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_receipt_inferred'][-1]
+    assert rec['observed_metric']['owner'] == 'survival'
+    assert rec['observed_metric']['egg_selected'] == 1
+
+
 def test_opening_menu_b_is_not_repressed_while_the_box_may_be_sliding_in():
     # docich#6648/g1635 グレイ vs ゼウス: the full HP panel stayed
     # visible while the command box was sliding in. Two early retry B presses
