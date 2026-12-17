@@ -61,6 +61,9 @@ def test_general_opponent_does_not_receive_the_monster_damage_rule():
     s = parse(monster_menu_frame(['つのでつく', 'うしろあしキック'],
               ally=('ユニコーン', 429), enemy=('カシュー', 39), cursor=0))
     m = memory()
+    # This contract is about the lone-general instant-death branch, not the
+    # synthetic frame's missing field scan; make the measured zero explicit.
+    m['battle']['enemy_soldiers'] = 0
     assert monster_menu_step(s, m) == [pad('a')]
     assert m['monster_menu_choice'] == 'skill1'
 
