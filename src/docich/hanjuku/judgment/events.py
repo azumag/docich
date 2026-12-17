@@ -494,6 +494,8 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                     s2 = demoted
                 pool_rule = 'soldier_count_pool'
 
+    frost_lone_general = bool(soldiers == 0 or soldiers_expired)
+
     def _decide(choice, rule):
         # Against a general, a positively scored choice is locked in: the
         # behind fallback, experience exploration and the stall switch must
@@ -536,6 +538,7 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'enemy_soldiers': soldiers,
                 'enemy_soldiers_cached': soldiers_stored,
                 'enemy_soldiers_expired': soldiers_expired,
+                'frost_lone_general': frost_lone_general,
                 'multiple': multiple,
                 'has_all_attack': has_all_attack,
                 'has_multi_hit_attack': has_multi_hit_attack,
@@ -568,8 +571,11 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
         return _decide('skill1', 'self_damage')
     if (opponent_kind == 'monster'
             and _monster_display_name(ally.name) == 'フロストベビー'
-            and _fold_skill(expected_second) == _fold_skill('オギャー')):
-        # Owner 2026-12-17: a Frost Baby monster duel defaults to オギャー.
+            and _fold_skill(expected_second) == _fold_skill('オギャー')
+            and not frost_lone_general):
+        # Owner 2026-12-17: a Frost Baby monster duel defaults to オギャー
+        # while the opposing general still has a soldier line. Once the
+        # general is alone the normal damage score must choose バブー.
         # The finisher/self-damage branches above still take precedence.
         return _decide('skill2', 'frost_baby_ogyaa')
     if s1 != s2:

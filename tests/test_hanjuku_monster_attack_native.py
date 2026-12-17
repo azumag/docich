@@ -6,6 +6,7 @@ import time
 
 import pytest
 
+from docich import hanjuku_reference as reference
 from docich.hanjuku.flows.battle_menus import _monster_enemy_soldiers, monster_menu_step
 from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku_pixels import read_png
@@ -43,8 +44,11 @@ def policy_case(ally, enemy, skills, *, enemy_hp=100, enemy_soldiers=0):
         for row in screen.egg_rows
     ]
     # The reused native crop is menu geometry, not a soldier-field measurement.
-    # Keep the counterfactual battle state's soldier count authoritative.
-    screen.field_soldiers = (None, enemy_soldiers)
+    # Keep the counterfactual battle state's soldier count authoritative.  The
+    # parser's raw enemy-only count includes a small untransformed general,
+    # while this helper parameter is the logical soldier count.
+    raw_enemy_units = enemy_soldiers + (0 if enemy in reference.MONSTER_SKILLS else 1)
+    screen.field_soldiers = (None, raw_enemy_units)
     mem = {
         'chapter': 1,
         '_run_identity': EVIDENCE['active'],
@@ -81,7 +85,7 @@ def test_native_menu_low_hp_finisher_follows_the_damage_rank():
 
 def test_native_menu_frost_baby_prefers_ogyaa_in_monster_duels():
     skills = ('バブー', 'オギャー')
-    screen, mem = policy_case('フロストベビー', 'エッグスライム', skills)
+    screen, mem = policy_case('フロストベビー', 'エッグスライム', skills, enemy_soldiers=3)
 
     assert monster_menu_step(screen, mem) == [pad('down')]
     assert mem['monster_menu_choice'] == 'skill2'
@@ -92,6 +96,92 @@ def test_native_menu_frost_baby_prefers_ogyaa_in_monster_duels():
     low_screen, low_mem = policy_case('フロストベビー', 'エッグスライム', skills, enemy_hp=10)
     assert monster_menu_step(low_screen, low_mem) == [pad('a')]
     assert low_mem['monster_menu_choice'] == 'skill1'
+
+
+def test_native_menu_frost_baby_switches_to_babuu_when_enemy_soldiers_are_gone():
+    """Owner 2026-12-17: 敵召喚獣でも兵士数 zero なら単騎として扱う。
+
+    以前は敵がモンスター名だと兵士計測を読まず None 固定だったため、
+    フロストベビーが将軍だけの相手へオギャーを選び続けた。
+    """
+    skills = ('バブー', 'オギャー')
+    screen, mem = policy_case('フロストベビー', 'エッグスライム', skills,
+                              enemy_hp=100, enemy_soldiers=3)
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    assert mem['monster_menu_choice_enemy_soldiers'] == 3
+
+    mem['tick'] = int(mem.get('tick') or 0) + 20
+    screen.field_soldiers = (None, 0)
+    assert monster_menu_step(screen, mem) == [pad('a')]
+    assert mem['monster_menu_choice'] == 'skill1'
+    assert mem['monster_menu_choice_enemy_soldiers'] == 0
+    evidence = mem['_records'][-1]['observed_metric']['monster_attack_policy']
+    assert evidence['enemy_soldiers'] == 0
+    assert evidence['frost_lone_general'] is True
+
+
+def test_native_lone_human_general_field_unit_is_zero_soldiers():
+    """g1075 リースリング単騎: raw の敵ユニット1は将軍自身。
+
+    将軍を兵士1人と誤数えると、フロストベビーは兵士0でもオギャーへ
+    固定される。モンスターメニュー判断では zero へ補正する。
+    """
+    screen = parse(read_png(ROOT / 'g1075-omedetori-menu-riesling.png'))
+    assert screen.kind == 'monster_menu'
+    assert screen.field_soldiers == (None, 1)
+    enemy = next(row for row in screen.egg_rows if row.side == 'enemy')
+    mem = {'battle': {}}
+    assert _monster_enemy_soldiers(screen, mem, enemy) == 0
+    assert mem['battle']['enemy_soldiers'] == 0
+    assert mem['battle']['enemy_soldiers_field'] == [None, 1]
+
+
+def test_native_zero_raw_units_does_not_certify_a_lone_human_general():
+    screen, _mem = policy_case('フロストベビー', 'キャンディー', ('バブー', 'オギャー'),
+                               enemy_soldiers=0)
+    screen.field_soldiers = (None, 0)
+    enemy = next(row for row in screen.egg_rows if row.side == 'enemy')
+    mem = {'battle': {}}
+    assert _monster_enemy_soldiers(screen, mem, enemy) is None
+    assert 'enemy_soldiers' not in mem['battle']
+
+
+def test_native_human_general_plus_one_soldier_is_one_soldier():
+    """g747 カシュー+兵士1: raw の敵ユニット2から将軍1を除く。"""
+    screen = parse(read_png(ROOT / 'g747-enemy-command-17507.png'))
+    assert screen.kind == 'monster_menu'
+    assert screen.field_soldiers == (None, 2)
+    enemy = next(row for row in screen.egg_rows if row.side == 'enemy')
+    mem = {'battle': {}}
+    assert _monster_enemy_soldiers(screen, mem, enemy) == 1
+    assert mem['battle']['enemy_soldiers'] == 1
+    assert mem['battle']['enemy_soldiers_field'] == [None, 2]
+
+
+def test_native_menu_frost_baby_lone_human_general_unit_uses_babuu():
+    skills = ('バブー', 'オギャー')
+    screen, mem = policy_case('フロストベビー', 'キャンディー', skills,
+                              enemy_hp=100, enemy_soldiers=0)
+    assert monster_menu_step(screen, mem) == [pad('a')]
+    assert mem['monster_menu_choice'] == 'skill1'
+    assert mem['monster_menu_choice_enemy_soldiers'] == 0
+    evidence = mem['_records'][-1]['observed_metric']['monster_attack_policy']
+    assert evidence['enemy_soldiers'] == 0
+    assert evidence['frost_lone_general'] is True
+
+
+def test_native_menu_human_rider_lone_human_general_unit_uses_ningen_attack():
+    """Owner 2026-12-17: 単騎ではドラゴンアタックへ固定しない。"""
+    skills = ('ドラゴンアタック', 'にんげんアタック')
+    screen, mem = policy_case('にんげんライダー', 'キャンディー', skills,
+                              enemy_hp=100, enemy_soldiers=0)
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    assert mem['monster_menu_choice_enemy_soldiers'] == 0
+    evidence = mem['_records'][-1]['observed_metric']['monster_attack_policy']
+    assert evidence['enemy_soldiers'] == 0
+    assert evidence['multiple'] is False
 
 
 def test_native_menu_frost_baby_expired_positive_soldier_count_redecides_to_babuu():

@@ -9756,6 +9756,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2084-departure-trace-tap",
             "hanjuku-chart-v2085-merchant-catalogue-scan",
             "hanjuku-chart-v2086-duel-ch7-decline",
+            "hanjuku-chart-v2087-frost-lone-babuu",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

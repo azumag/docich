@@ -46,6 +46,12 @@ SEVEN = {  # ally: (skills, instant_slot, damaging_slot) — 正ダメージ相�
 }
 
 
+def raw_units(enemy_name, soldiers):
+    if soldiers is None:
+        return None
+    return soldiers + (0 if enemy_name in reference.MONSTER_SKILLS else 1)
+
+
 def view(ally_name, enemy_name, skills, *, ally_hp=44, enemy_hp=85, soldiers=None):
     ally = SimpleNamespace(name=ally_name, hp=ally_hp, side='ally')
     enemy = SimpleNamespace(name=enemy_name, hp=enemy_hp, side='enemy')
@@ -53,7 +59,7 @@ def view(ally_name, enemy_name, skills, *, ally_hp=44, enemy_hp=85, soldiers=Non
         menu_rows=[SimpleNamespace(known=s, y=160 + 16 * i)
                    for i, s in enumerate([*skills, 'たまごにもどれ'])],
         egg_rows=[ally, enemy], menu_cursor=160,
-        field_soldiers=(None, soldiers) if soldiers is not None else None)
+        field_soldiers=(None, raw_units(enemy_name, soldiers)) if soldiers is not None else None)
     return sc, ally, enemy
 
 
@@ -125,7 +131,7 @@ def test_scenario_b_general_soldiers_drain_recreates_stall_each_turn():
     mem = {'chapter': 3, 'tick': 1}
     outcomes = []
     for soldiers in (10, 9, 8, 7, 6):
-        sc.field_soldiers = (None, soldiers)
+        sc.field_soldiers = (None, raw_units(_enemy.name, soldiers))
         ally.hp -= 3
         choice, evidence, _record = step_once(sc, mem)
         outcomes.append(choice)
@@ -318,7 +324,7 @@ def test_soldiers_unread_to_measured_to_zero_transition():
         if soldiers is None:
             sc.field_soldiers = None
         else:
-            sc.field_soldiers = (None, soldiers)
+            sc.field_soldiers = (None, raw_units(_enemy.name, soldiers))
         choice, evidence, _record = step_once(sc, mem)
         # turns は同一 dict が更新され得るため深い写しでその時点の値を固定する。
         seen.append((choice, evidence,

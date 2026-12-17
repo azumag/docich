@@ -16,6 +16,12 @@ from docich.hanjuku.judgment.events import (_MONSTER_INSTANT_DEATH, _fold_skill,
                                             _monster_attack_policy_default)
 
 
+def raw_units(enemy_name, soldiers):
+    if soldiers is None:
+        return None
+    return soldiers + (0 if enemy_name in reference.MONSTER_SKILLS else 1)
+
+
 def view(ally_name, enemy_name, skills, *, ally_hp=60, enemy_hp=100, soldiers=None):
     ally = SimpleNamespace(name=ally_name, hp=ally_hp, side='ally')
     enemy = SimpleNamespace(name=enemy_name, hp=enemy_hp, side='enemy')
@@ -23,7 +29,7 @@ def view(ally_name, enemy_name, skills, *, ally_hp=60, enemy_hp=100, soldiers=No
         menu_rows=[SimpleNamespace(known=s, y=160 + 16 * i)
                    for i, s in enumerate([*skills, 'たまごにもどれ'])],
         egg_rows=[ally, enemy], menu_cursor=160,
-        field_soldiers=(None, soldiers) if soldiers is not None else None,
+        field_soldiers=(None, raw_units(enemy_name, soldiers)) if soldiers is not None else None,
     )
 
 
