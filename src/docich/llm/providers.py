@@ -348,7 +348,7 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
         # Lane generation uses the "generation" ceilings, not the Discord chat ones.
         output = _direct_http.complete_chat_once(
             settings, [{"role": "user", "content": request.prompt}],
-            min(float(timeout), _direct_http.MAX_DIRECT_TIMEOUT_SEC), raw_reply=True,
+            min(float(timeout), _direct_http.GENERATION_LIMITS.max_timeout_sec), raw_reply=True,
             limits="generation")
     except _direct_http.DirectChatRateLimit:
         return ProviderResult(79, failure_kind="rate_limit", detail="rate_limit")
