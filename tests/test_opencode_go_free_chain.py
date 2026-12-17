@@ -121,7 +121,8 @@ def test_live_profile_chains_exclude_free_go_models():
         "paper_corner.improve_agents": profile["paper_corner"]["improve_agents"],
         "tsuitate_corner.review_agents": resolve_toml_chain(
             profile, profile["tsuitate_corner"]["review_agents"]),
-        "jiji_news_corner.script_agents": profile["jiji_news_corner"]["script_agents"],
+        "jiji_news_corner.script_agents": resolve_toml_chain(
+            profile, profile["jiji_news_corner"]["script_agents"]),
     }
     for name, raw in profile["llm"]["chains"].items():
         chains[f"llm.chains.{name}"] = raw

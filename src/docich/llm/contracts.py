@@ -56,6 +56,9 @@ class DispatchRequest:
     validator: Validator | None = None
     images: tuple[ImageAttachment, ...] = field(default=(), repr=False)
     image_guard: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
+    # Explicit, opt-in shared budget for a Direct HTTP chain in a long generation
+    # lane (RADIO / CORNER / IMPROVE); ``None`` keeps the lane default.
+    direct_chain_budget_sec: float | None = None
 
 
 @dataclass(frozen=True)

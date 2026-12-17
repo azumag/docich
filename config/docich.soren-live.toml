@@ -310,8 +310,9 @@ narration_agents = "@direct_default"
 # 時事ニュースコーナーのスライド生成chain。非空のchainが課金LLM実行の合意
 # （呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。失敗時は速報アーカイブだけの
 # 決定論的スライドへ fail-closed で落ちる。入力は保存済み速報と検証済み公開材料だけ。
+# "@direct_default" は [llm.chains] の Direct HTTP 3 段。検証落ちの段は次段へ回り、全段失敗は決定論スライド。
 [jiji_news_corner]
-script_agents = "amd:DeepSeek-V4-Flash"
+script_agents = "@direct_default"
 
 # AI探偵ミステリーのナレーション。空（既定）なら決定論テンプレートだけを読む
 # （課金LLM実行なし）。非空のchainは課金LLM実行の合意（DOCICH_ALLOW_REAL_AI=1）。

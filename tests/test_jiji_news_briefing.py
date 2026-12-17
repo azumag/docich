@@ -415,3 +415,46 @@ def test_research_failure_is_structured_and_archive_fallback_stays_safe(tmp_path
     assert payload["research"]["status"] == "unavailable"
     assert payload["research"]["source_count"] == 0
     assert payload["research"]["fallback_reason"] == "collector_error"
+
+
+def test_llm_output_valid_accepts_only_a_whole_valid_slide_json():
+    good = json.dumps({"slides": briefing.build_fallback_slides([_record(1), _record(2)])}, ensure_ascii=False)
+    short = json.dumps({"slides": json.loads(good)["slides"][:4]}, ensure_ascii=False)
+    assert briefing.llm_output_valid(good) is True
+    assert briefing.llm_output_valid(f"```json\n{good}\n```") is True
+    assert briefing.llm_output_valid(short) is False  # 4 slides: the next stage must be tried
+    assert briefing.llm_output_valid("了解しました。" + good) is False
+    assert briefing.llm_output_valid("") is False
+
+
+def test_prompt_states_the_slide_count_explicitly():
+    assert "slidesは必ず5〜7枚（4枚以下は不可）" in briefing.build_llm_prompt([_record(1)])
+
+
+def test_production_dispatch_passes_the_validator_and_long_budgets(tmp_path, monkeypatch):
+    from docich import ai_generate
+    from docich.llm.contracts import DispatchResult
+
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_archive(root, [_record(1), _record(2)])
+    good = json.dumps({"slides": briefing.build_fallback_slides([_record(1)])}, ensure_ascii=False)
+    seen = {}
+
+    def fake_run_prompt(g, **kwargs):
+        seen.update(kwargs)
+        return DispatchResult(0, output=good)
+
+    monkeypatch.setattr(ai_generate, "run_prompt", fake_run_prompt)
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="amd-api:DeepSeek-V4-Flash", env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+    )
+    assert payload["generation_source"] == "ai"
+    assert seen["label"] == "CORNER:jiji-news-briefing"
+    assert (seen["timeout"], seen["timeout_sec"]) == (briefing.LLM_STAGE_TIMEOUT_S, briefing.LLM_TOTAL_TIMEOUT_S)
+    assert seen["direct_chain_budget_sec"] == briefing.LLM_TOTAL_TIMEOUT_S
+    assert seen["validator"] is briefing.llm_output_valid
+    # One stage may use the generation ceiling; the chain fits three of them at most.
+    assert briefing.LLM_STAGE_TIMEOUT_S <= 120 and briefing.LLM_TOTAL_TIMEOUT_S <= 360

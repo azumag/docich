@@ -463,3 +463,54 @@ class TestRequestReceipts(GameSwitchTestBase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# --- adapter-declared preflight cap ------------------------------------------------
+
+def _slow_preflight_coordinator(tmp_path, preflight_cap):
+    import time as _time
+    from docich.game_switch import GameSwitchCoordinator, GameSwitchStore, StepTimeouts
+
+    class SlowPreflightAdapter:
+        agent_enabled = False
+
+        def __init__(self, spec):
+            self.spec = spec
+            self.name = "cli"
+            self.requires_round_boundary = False
+            self.round_boundary_timeout_s = None
+            self.live = False
+            if preflight_cap is not None:
+                self.preflight_timeout_s = preflight_cap
+
+        def preflight(self, deadline, cancel):
+            # Longer than the coordinator's default step cap (1 s below).
+            _time.sleep(1.5)
+
+        def materialize_runtime(self, deadline, cancel): self.live = True
+        def readiness(self, deadline, cancel): pass
+        def alive(self, deadline, cancel): return self.live
+        def cleanup_runtime(self, deadline, cancel): self.live = False
+        def start_agent(self, deadline, cancel): return None
+        def stop_agent(self, deadline, cancel): pass
+
+    adapters = {}
+
+    def factory(spec):
+        return adapters.setdefault(spec.runtime_id, SlowPreflightAdapter(spec))
+
+    return GameSwitchCoordinator(
+        GameSwitchStore(tmp_path / "run"), factory,
+        default_timeout_s=10.0, quiesce_verify_timeout_s=0.3, poll_interval_s=0.01,
+        round_reacquire_timeout_s=0.3,
+        step_timeouts=StepTimeouts(preflight_s=1.0, round_boundary_s=3.0, stop_agent_s=1.0,
+                                   start_s=1.0, agent_start_s=1.0, cleanup_s=1.0, probe_s=0.3),
+    )
+
+
+def test_coordinator_honours_an_adapter_declared_preflight_cap(tmp_path):
+    assert _slow_preflight_coordinator(tmp_path, 5.0).start("robots").status == "succeeded"
+
+
+def test_coordinator_keeps_the_default_preflight_cap_without_a_declaration(tmp_path):
+    assert _slow_preflight_coordinator(tmp_path, None).start("robots").status != "succeeded"

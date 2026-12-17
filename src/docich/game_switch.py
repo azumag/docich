@@ -22,6 +22,7 @@ import hashlib
 import importlib
 import inspect
 import json
+import math
 import os
 import re
 import secrets
@@ -1581,6 +1582,10 @@ SWITCH_MIN_START_BUDGET_S = SWITCH_DRAIN_BUDGET_S + SWITCH_PROBE_BUDGET_S
 QUIESCE_VERIFY_TIMEOUT_S = 60.0
 POLL_INTERVAL_S = 0.1
 PREFLIGHT_TIMEOUT_S = 60.0
+# An adapter may declare a longer ``preflight_timeout_s`` (e.g. one that
+# generates its content in preflight); it is still bounded here and by the
+# request deadline.
+MAX_ADAPTER_PREFLIGHT_TIMEOUT_S = 480.0
 ROUND_BOUNDARY_TIMEOUT_S = 3600.0
 ROUND_REACQUIRE_TIMEOUT_S = 10.0
 STOP_AGENT_TIMEOUT_S = 60.0
@@ -1754,6 +1759,15 @@ class StepTimeouts:
     agent_start_s: float = AGENT_START_TIMEOUT_S
     cleanup_s: float = CLEANUP_TIMEOUT_S
     probe_s: float = PROBE_TIMEOUT_S
+
+
+def adapter_preflight_timeout(adapter, default: float) -> float:
+    """The adapter's own preflight cap when it declares a valid one, else ``default``."""
+    value = getattr(adapter, "preflight_timeout_s", None)
+    if (type(value) in (int, float) and math.isfinite(value)
+            and 0 < value <= MAX_ADAPTER_PREFLIGHT_TIMEOUT_S):
+        return float(value)
+    return default
 
 
 class ReadinessTimeoutError(GameSwitchError):
@@ -4465,7 +4479,7 @@ class GameSwitchCoordinator:
             self._call_adapter(
                 lambda cancel: adapter.preflight(deadline, cancel),
                 deadline,
-                self.step_timeouts.preflight_s,
+                adapter_preflight_timeout(adapter, self.step_timeouts.preflight_s),
                 "preflight",
             )
         except Exception as exc:

@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from docich import ai_generate  # noqa: E402
 import docich.llm.dispatch as dispatch_module  # noqa: E402
 from docich.llm.backoff import model_backoff_seconds  # noqa: E402
-from docich.llm.contracts import DispatchRequest, ProviderResult  # noqa: E402
+from docich.llm.contracts import DispatchRequest, DispatchResult, ProviderResult  # noqa: E402
 from docich.llm.dispatch import Dispatcher  # noqa: E402
 from docich.llm.policy import parse_agents  # noqa: E402
 
@@ -386,6 +386,70 @@ def test_direct_generation_chain_budget_still_yields_to_a_shorter_caller_deadlin
     with mock.patch.object(dispatch_module.time, "monotonic", side_effect=lambda: clock[0]):
         result = Dispatcher(env=env, provider_caller=provider).dispatch(request, overall_timeout_sec=55.)
     assert result.returncode == 0 and budgets == [55.]
+
+
+def test_explicit_direct_chain_budget_lets_a_validator_failure_fall_back(tmp_path):
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0",
+           "DOCICH_LLM_TELEMETRY": "0"}
+    request = DispatchRequest(label="CORNER:jiji-news-briefing", prompt="synthetic",
+        agents=parse_agents("openrouter-api:openai/gpt-4.1-nano,vercel-api:openai/gpt-4.1-nano", env),
+        timeout_sec=120, validator=lambda text: text == "good", direct_chain_budget_sec=300.)
+    clock = [100.]
+    budgets = []
+    def provider(spec, request, timeout, provider_env):
+        budgets.append(timeout)
+        clock[0] += 100.
+        return ProviderResult(0, output="bad" if spec.provider == "openrouter-api" else "good")
+    with mock.patch.object(dispatch_module.time, "monotonic", side_effect=lambda: clock[0]):
+        result = Dispatcher(env=env, provider_caller=provider).dispatch(request, overall_timeout_sec=300.)
+    # Stage 1 used 100 s and failed validation; stage 2 still gets a full 120 s stage.
+    assert (result.returncode, result.output) == (0, "good")
+    assert budgets == [120., 120.]
+
+
+@pytest.mark.parametrize("label,budget", [
+    ("COMMENT:x", 100.), ("CORNER:x", 0), ("CORNER:x", 361.), ("CORNER:x", float("nan")),
+    ("CORNER:x", True), ("CORNER:x", "300"),
+])
+def test_direct_chain_budget_is_bounded_and_generation_only(tmp_path, label, budget):
+    from docich.llm.contracts import LlmError
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0",
+           "DOCICH_LLM_TELEMETRY": "0"}
+    request = DispatchRequest(label=label, prompt="synthetic",
+        agents=parse_agents("openrouter-api:openai/gpt-4.1-nano", env), direct_chain_budget_sec=budget)
+    provider = mock.Mock()
+    with pytest.raises(LlmError):
+        Dispatcher(env=env, provider_caller=provider).dispatch(request)
+    provider.assert_not_called()
+
+
+def test_run_prompt_forwards_validator_and_chain_budget():
+    seen = {}
+
+    class FakeDispatcher:
+        def __init__(self, **kwargs):
+            pass
+
+        def dispatch(self, request, **kwargs):
+            seen["request"], seen["kwargs"] = request, kwargs
+            return DispatchResult(0, output="ok")
+
+    def check(text):
+        return True
+
+    with mock.patch.object(ai_generate, "Dispatcher", FakeDispatcher):
+        result = ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4-Flash",
+                                        prompt_text="synthetic", timeout=120, timeout_sec=300.,
+                                        env={"DOCICH_ALLOW_REAL_AI": "1"}, validator=check,
+                                        direct_chain_budget_sec=300.)
+    assert result.output == "ok"
+    assert seen["request"].validator is check
+    assert seen["request"].direct_chain_budget_sec == 300.
+    assert seen["kwargs"]["overall_timeout_sec"] == 300.
+    with mock.patch.object(ai_generate, "Dispatcher", FakeDispatcher):
+        ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4-Flash",
+                               prompt_text="synthetic", env={"DOCICH_ALLOW_REAL_AI": "1"})
+    assert seen["request"].validator is None and seen["request"].direct_chain_budget_sec is None
 
 
 def test_typed_direct_chat_request_cannot_add_cli_fallback(tmp_path):

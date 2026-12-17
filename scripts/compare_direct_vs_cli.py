@@ -126,7 +126,8 @@ def _jiji_evaluate(output: str) -> dict:
 
 
 CORNERS: dict[str, CornerSpec] = {
-    "jiji_news": CornerSpec(label="CORNER:jiji-news-briefing", timeout=45, timeout_sec=55.0,
+    "jiji_news": CornerSpec(label="CORNER:jiji-news-briefing", timeout=jiji.LLM_STAGE_TIMEOUT_S,
+                            timeout_sec=jiji.LLM_TOTAL_TIMEOUT_S,
                             build_prompt=_jiji_prompt, evaluate=_jiji_evaluate),
 }
 

@@ -11,7 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 
 from .config import ConfigError, GlobalConfig
 from .llm.contracts import DispatchRequest, DispatchResult, LlmError
@@ -66,8 +66,15 @@ def run_prompt(
     last_agent_file: Path | None = None,
     failure_kind_file: Path | None = None,
     env: dict[str, str] | None = None,
+    validator: Callable[[str], bool] | None = None,
+    direct_chain_budget_sec: float | None = None,
 ) -> DispatchResult:
-    """Dispatch one in-memory prompt through the native ordered chain."""
+    """Dispatch one in-memory prompt through the native ordered chain.
+
+    ``validator`` rejects a structurally unusable reply inside the chain, so the
+    next stage is tried; ``direct_chain_budget_sec`` opts a long generation lane
+    into a larger shared Direct HTTP budget (see ``DispatchRequest``).
+    """
 
     effective_env = os.environ if env is None else env
     if effective_env.get("DOCICH_ALLOW_REAL_AI") != "1":
@@ -84,6 +91,8 @@ def run_prompt(
         prompt=prompt_text,
         agents=specs,
         timeout_sec=timeout,
+        validator=validator,
+        direct_chain_budget_sec=direct_chain_budget_sec,
     )
     return Dispatcher(g=g, env=effective_env, provider_caller=None).dispatch(
         request,
