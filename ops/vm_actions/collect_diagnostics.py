@@ -9746,6 +9746,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2080-card-pending-retry",
             "hanjuku-chart-v2081-boss-text-hold",
             "hanjuku-chart-v2082-unconfirmed-move-purpose",
+            "hanjuku-chart-v2083-nav-target-evidence",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
