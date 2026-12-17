@@ -9741,6 +9741,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2074-card-up-receipt",
             "hanjuku-chart-v2075-frost-baby-lone-general",
             "hanjuku-chart-v2076-recruit-dance-receipt",
+            "hanjuku-chart-v2078-post-egg-recheck",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
