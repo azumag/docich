@@ -227,3 +227,23 @@ def test_jiji_news_preflight_never_writes_after_a_cancelled_step(tmp_path, monke
     with pytest.raises(DeadlineExceededError):
         make_coordinator_adapter(g, _spec(tmp_path)).preflight(time.monotonic() + 5, cancel)
     assert not (g.state_dir / "jiji-news" / "jiji_news_payload.json").exists()
+
+
+def test_jiji_news_preflight_propagates_deadline_and_cancel_to_generation(tmp_path, monkeypatch):
+    import threading
+
+    g = _global(tmp_path)
+    adapter = make_coordinator_adapter(g, _spec(tmp_path))
+    calls = {}
+    monkeypatch.setattr(jiji_news_program, "generate_briefing", lambda *_args, **kwargs: calls.update(kwargs) or _payload())
+    monkeypatch.setattr(jiji_news_program.ProgramViewAdapter, "preflight", lambda *_args, **_kwargs: None)
+    cancel = threading.Event()
+    deadline = time.monotonic() + 5
+
+    adapter.preflight(deadline, cancel)
+
+    # The generation must see the coordinator's budget so a rolled-back
+    # switch can abort the expensive chain instead of discarding the output
+    # after it completes (#7293).
+    assert calls["deadline"] == deadline
+    assert calls["cancel"] is cancel

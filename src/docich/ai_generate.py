@@ -68,6 +68,7 @@ def run_prompt(
     env: dict[str, str] | None = None,
     validator: Callable[[str], bool] | None = None,
     direct_chain_budget_sec: float | None = None,
+    cancelled: Callable[[], bool] | None = None,
 ) -> DispatchResult:
     """Dispatch one in-memory prompt through the native ordered chain.
 
@@ -93,6 +94,7 @@ def run_prompt(
         timeout_sec=timeout,
         validator=validator,
         direct_chain_budget_sec=direct_chain_budget_sec,
+        cancelled=cancelled,
     )
     return Dispatcher(g=g, env=effective_env, provider_caller=None).dispatch(
         request,

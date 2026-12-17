@@ -59,6 +59,11 @@ class DispatchRequest:
     # Explicit, opt-in shared budget for a Direct HTTP chain in a long generation
     # lane (RADIO / CORNER / IMPROVE); ``None`` keeps the lane default.
     direct_chain_budget_sec: float | None = None
+    # Optional abort predicate consulted before each chain stage.  A switch
+    # coordinator that has already cancelled or rolled back a generation can
+    # stop the remaining (possibly paid) stages instead of letting the chain
+    # run to completion and discarding the output afterwards.
+    cancelled: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)

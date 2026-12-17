@@ -128,6 +128,88 @@ class TestNativeAiGenerate(unittest.TestCase):
             self.assertNotIn("private prompt", rows)
             self.assertNotIn("answer", rows)
 
+    def test_cancelled_chain_aborts_before_any_provider_attempt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {
+                "DOCICH_LLM_STATE_DIR": str(root / "state"),
+                "AI_BACKOFF_DIR": str(root / "backoff"),
+                "AI_FAIL_STREAK_DIR": str(root / "streak"),
+                "DOCICH_LLM_STATS_DIR": str(root / "stats"),
+            }
+            calls = []
+
+            def provider(spec, request, timeout, provider_env):
+                calls.append(spec.raw)
+                return ProviderResult(0, output="answer")
+
+            request = DispatchRequest(
+                label="COMMENT:test",
+                prompt="p",
+                agents=parse_agents("opencode:first,opencode:second", env),
+                cancelled=lambda: True,
+            )
+            result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
+
+            self.assertEqual(result.returncode, 130)
+            self.assertEqual(result.failure_kind, "cancelled")
+            self.assertEqual(calls, [])
+
+    def test_cancel_mid_chain_skips_the_remaining_stages(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {
+                "DOCICH_LLM_STATE_DIR": str(root / "state"),
+                "AI_BACKOFF_DIR": str(root / "backoff"),
+                "AI_FAIL_STREAK_DIR": str(root / "streak"),
+                "DOCICH_LLM_STATS_DIR": str(root / "stats"),
+            }
+            calls = []
+            cancelled_now = []
+
+            def provider(spec, request, timeout, provider_env):
+                calls.append(spec.raw)
+                # The coordinator cancels the switch while the first stage is
+                # in flight; the following (paid) stage must never start.
+                cancelled_now.append(True)
+                return ProviderResult(1, failure_kind="provider_failed")
+
+            request = DispatchRequest(
+                label="COMMENT:test",
+                prompt="p",
+                agents=parse_agents("opencode:first,opencode:second", env),
+                cancelled=lambda: bool(cancelled_now),
+            )
+            result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
+
+            self.assertEqual(result.returncode, 130)
+            self.assertEqual(result.failure_kind, "cancelled")
+            self.assertEqual(calls, ["opencode:first"])
+
+    def test_uncancelled_chain_is_unaffected_by_the_new_field(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {
+                "DOCICH_LLM_STATE_DIR": str(root / "state"),
+                "AI_BACKOFF_DIR": str(root / "backoff"),
+                "AI_FAIL_STREAK_DIR": str(root / "streak"),
+                "DOCICH_LLM_STATS_DIR": str(root / "stats"),
+            }
+
+            def provider(spec, request, timeout, provider_env):
+                return ProviderResult(0, output="answer")
+
+            request = DispatchRequest(
+                label="COMMENT:test",
+                prompt="p",
+                agents=parse_agents("opencode:first", env),
+                cancelled=lambda: False,
+            )
+            result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
+
+            self.assertEqual(result.returncode, 0)
+            self.assertEqual(result.output, "answer")
+
     def test_rate_limit_backoff_skips_the_same_agent_on_the_next_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
