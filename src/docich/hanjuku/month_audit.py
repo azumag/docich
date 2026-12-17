@@ -2153,10 +2153,29 @@ def _boss_entry_event(entry, now):
     }
 
 
+def _boss_entry_record_general(record):
+    """Measured acting general on a battle record, across its two log shapes."""
+    if not isinstance(record, dict):
+        return None
+    general = record.get('general')
+    if isinstance(general, str) and general:
+        return general
+    ally = record.get('ally')
+    if isinstance(ally, str) and ally:
+        return ally
+    metric = record.get('observed_metric')
+    metric = metric if isinstance(metric, dict) else {}
+    for key in ('general', 'ally'):
+        value = metric.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
 def _boss_entry_decision_matches(entry, record):
     """A resource-use decision may close a boss-entry window only when its
     explicit actor/step evidence does not belong to a different battle."""
-    general = record.get('general')
+    general = _boss_entry_record_general(record)
     if isinstance(general, str) and general and entry.get('general') and general != entry.get('general'):
         return False
     step = record.get('chart_step')
@@ -2208,8 +2227,9 @@ def _boss_entry_use_targets(entries, record):
     matches = [entry for entry in entries if _boss_entry_decision_matches(entry, record)]
     if not matches:
         return []
+    record_general = _boss_entry_record_general(record)
     if (record.get('decision') in BOSS_ENTRY_CARD_USE_DECISIONS
-            and isinstance(record.get('general'), str) and record.get('general')):
+            and isinstance(record_general, str) and record_general):
         # Actor evidence alone does not say which of two sequential attempts by
         # the same general a card belonged to. Prefer an exact sortie step when
         # it is present; otherwise fall back to the newest plausible attempt by

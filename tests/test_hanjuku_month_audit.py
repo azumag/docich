@@ -1722,6 +1722,31 @@ def test_boss_entry_card_use_from_another_general_does_not_close_the_window(runt
     assert records[0]['battle_event']['resources'] == ['card']
 
 
+def test_boss_entry_card_use_accepts_the_top_level_ally_actor_shape(runtime_dir):
+    # docich#7295: production battle rows can carry the measured actor as
+    # ``ally`` rather than ``general``. That is still explicit actor evidence;
+    # treating the row as anonymous wrongly leaves the boss-entry card window open.
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    use = {'decision': 'battle_card_selected', 'chart_step': 'A:1:other',
+           'ally': 'アテナ', 'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_card_use_accepts_the_metric_ally_actor_shape(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    use = {'decision': 'battle_card_selected', 'chart_step': 'A:1:other',
+           'at': 1030.0, 'observed_metric': {'ally': 'アテナ'}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
 def test_boss_entry_confirmed_card_use_closes_the_card_window(runtime_dir):
     value = _confirmed_card_boss_state(state(5, '3-4', 10))
     use = {'decision': 'battle_card', 'at': 1030.0, 'observed_metric': {'card': 'クースカン'}}
