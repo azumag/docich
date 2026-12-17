@@ -91,10 +91,12 @@ def test_a_blinking_hand_cursor_does_not_hide_a_frozen_boss_entry_text(monkeypat
     _plan_region(mem)['active'] = 'A:da59c2da:M2c5bc5'
     state = {'policy': mem}
     presses = []
+    records = []
     for index in range(6):
         actions, state = decide(solid((index + 1, 0, 0)), state)
         presses.append(actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}])
+        records.extend(state.get('_records') or [])
     assert presses == [False, False, False, True, False, False]
     assert state['policy']['unknown_hold_watch']['presses'] == 1
-    advances = [r for r in state.get('_records', []) if r['decision'] == 'unknown_hold_advance']
+    advances = [r for r in records if r['decision'] == 'unknown_hold_advance']
     assert len(advances) == 1
