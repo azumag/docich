@@ -2507,14 +2507,12 @@ def note_duel_event(screen, mem):
             if type(prev_tick) is int and 0 <= tick - prev_tick <= DUEL_EVENT_WINDOW:
                 opponent = prev['opponent']
                 opponent_tick = prev_tick
-    event = {'tick': tick, 'text': flat[-40:]}
+    event = {'tick': tick, 'text': flat[-40:], 'chapter': chapter, 'identity': identity}
     if betrayal:
         event['betrayal'] = True
     if opponent is not None:
         event['opponent'] = opponent
         event['opponent_tick'] = opponent_tick
-        event['chapter'] = chapter
-        event['identity'] = identity
     mem['duel_event'] = event
 
 
