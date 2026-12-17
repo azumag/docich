@@ -112,7 +112,9 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
 
     rows = {row["agent"]: row for row in report["results"]}
     ok, invalid, truncated, prose = (rows[agent] for agent in cmp.DEFAULT_AGENTS)
-    assert (ok["json_ok"], ok["slides_valid"], ok["slide_count"], ok["failure_kind"]) == (True, True, 5, "")
+    expected_count = len(json.loads(good)["slides"])
+    assert 5 <= expected_count <= jiji.MAX_SLIDES
+    assert (ok["json_ok"], ok["slides_valid"], ok["slide_count"], ok["failure_kind"]) == (True, True, expected_count, "")
     assert ok["total_speech_chars"] == sum(len(s["speech_text"]) for s in json.loads(good)["slides"])
     assert (invalid["json_ok"], invalid["slides_valid"], invalid["slide_count"]) == (True, False, 2)
     assert (truncated["returncode"], truncated["failure_kind"]) == (1, "truncated")
