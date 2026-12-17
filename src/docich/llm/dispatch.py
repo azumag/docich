@@ -18,6 +18,7 @@ from .policy import (
     DIRECT_CHAT_PROVIDERS,
     LABEL_LANES,
     MAX_PROMPT_BYTES,
+    RADIO_LIKE_PREFIXES,
     SAFE_AGENT_RE,
     SUPPORTED_PROVIDERS,
     allow_vercel,
@@ -58,6 +59,20 @@ KNOWN_FAILURE_KINDS = frozenset({
     "truncated",
     "validator_failed",
 })
+
+
+# Shared wall-clock budget of one chain that contains a Direct HTTP spec (queues and
+# explicit fallback attempts included).  Long generation lanes (RADIO / CORNER /
+# IMPROVE) get the generation ceiling (direct_http.GENERATION_LIMITS.max_timeout_sec);
+# COMMENT and the rest keep the original 45 s so live replies never wait longer.
+DIRECT_CHAIN_BUDGET_SEC = 45.0
+DIRECT_GENERATION_CHAIN_BUDGET_SEC = 120.0
+
+
+def _direct_chain_budget(label: str) -> float:
+    if label.startswith(RADIO_LIKE_PREFIXES):
+        return DIRECT_GENERATION_CHAIN_BUDGET_SEC
+    return DIRECT_CHAIN_BUDGET_SEC
 
 
 def _state_dir(g, env: dict[str, str]) -> Path:
@@ -285,7 +300,7 @@ class Dispatcher:
             deadline = time.monotonic() + budget
         if any(spec.provider in DIRECT_CHAT_PROVIDERS for spec in request.agents):
             # One shared budget includes queues and explicit fallback attempts.
-            direct_deadline = time.monotonic() + 45.
+            direct_deadline = time.monotonic() + _direct_chain_budget(request.label)
             deadline = direct_deadline if deadline is None else min(deadline, direct_deadline)
         if not _radio_improve_gate(request, self.env, deadline):
             _write_sidecar(failure_kind_file, "gate_giveup")
