@@ -201,7 +201,13 @@ def test_no_recent_rows_outputs_nothing_and_cli_exits_zero(tmp_path):
 
 def test_pipeline_appends_context_without_breaking_offline_prompt(tmp_path):
     state = env_for(tmp_path)
-    write_rows(Path(state["DOCICH_RECENT_MERGED_PRS_FILE"]), [row(123)])
+    # pipeline 経由の統合経路は実時計で TTL 判定するため、固定 NOW 基準の行は
+    # 執筆から24時間後に期限切れとなりテストが時間爆弾化する (2026-12-17 に
+    # main で実際に破裂した)。このテストだけは行を実現在時刻基準で書く。
+    live_merged = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat().replace("+00:00", "Z")
+    live_row = dict(row(123))
+    live_row["merged_at"] = live_merged
+    write_rows(Path(state["DOCICH_RECENT_MERGED_PRS_FILE"]), [live_row])
     intake_obj = intake.comments_from_text("alice: 今日も見ています\n")
     rows = heuristic.baseline(intake_obj.lines())
     prompt_text, _category = pipeline.build_prompt_for(intake_obj, rows, env=state)
