@@ -4964,6 +4964,10 @@ def _decision_rows(rows, limit):
             bounded_metric = _bounded_battle_transition_metric(metric)
             if bounded_metric:
                 item['observed_metric'] = bounded_metric
+        if row.get('decision') in NAV_TARGET_METRIC_DECISIONS:
+            bounded_nav = _bounded_nav_target_metric(metric)
+            if bounded_nav:
+                item['observed_metric'] = bounded_nav
         if row.get('decision') == 'order_start_blocked':
             # docich#6038: keep the per-order gate evidence in the bounded
             # row window so the audit record names the blocker, not only
@@ -7540,6 +7544,72 @@ def _render_soren_deadline_misplacement(record):
         '代替がない局面は対象外です。strategy_runner / enforce_deadline_safety が安全候補を実行前に退避できなかった経路を調べてください。',
     ]
     return '\n'.join(lines)
+
+
+def _bounded_point(value, limit=4096):
+    if not isinstance(value, (list, tuple)) or len(value) != 2:
+        return None
+    out = []
+    for item in value:
+        if type(item) not in (int, float) or abs(item) > limit:
+            return None
+        out.append(round(item, 1))
+    return out
+
+
+# docich#7262: the ch9 タオ>サヌト march looped arrival_unverified /
+# target_not_under_marker for 30 minutes while the audit rows dropped every
+# observed metric, so the roof geometry that decides the mismatch never
+# reached the issue evidence. These decisions carry bounded geometry and
+# retry counters into the row window.
+NAV_TARGET_METRIC_DECISIONS = frozenset({
+    'target_not_under_marker', 'target_cell_accepted', 'target_roof_align',
+    'arrival_unverified', 'y_jump_confirm', 'y_jump_failed', 'y_jump_unreachable',
+    'sortie_target_rejump', 'align_failed', 'align_trusted_landing',
+    'unexpected_target', 'sortie_departure_not_accepted', 'sortie_departure_resend',
+    'nav_stuck',
+})
+
+
+def _bounded_nav_target_metric(metric):
+    if not isinstance(metric, dict):
+        return None
+    out = {}
+    for key in ('cursor', 'marker', 'screen_cursor', 'world_cursor', 'cell', 'residual', 'goal'):
+        point = _bounded_point(metric.get(key))
+        if point:
+            out[key] = point
+    for key in ('misses', 'held', 'moves', 'resends', 'request_misses', 'sent_misses',
+                'attempt', 'pressed_frames'):
+        value = _bounded_int(metric.get(key), 0, 1000)
+        if value is not None:
+            out[key] = value
+    want = metric.get('want')
+    if isinstance(want, str) and len(want) <= 16:
+        out['want'] = want
+    roofs = metric.get('roofs')
+    if type(roofs) is int and 0 <= roofs <= 1000:
+        # arrival_unverified/nav_stuck carry the visible-roof count, not a list.
+        out['roofs'] = roofs
+    elif isinstance(roofs, list):
+        bounded_roofs = []
+        for roof in roofs[:6]:
+            if not isinstance(roof, dict):
+                continue
+            entry = {}
+            kind = roof.get('kind')
+            if isinstance(kind, str) and len(kind) <= 16:
+                entry['kind'] = kind
+            target = _bounded_point(roof.get('target'))
+            if target:
+                entry['target'] = target
+            if type(roof.get('clipped')) is bool:
+                entry['clipped'] = roof['clipped']
+            if entry:
+                bounded_roofs.append(entry)
+        if bounded_roofs:
+            out['roof_list'] = bounded_roofs
+    return out or None
 
 
 def _bounded_battle_transition_metric(metric):
