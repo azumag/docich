@@ -4771,7 +4771,10 @@ def _card_usable_here(cur):
     開こうとして失敗し、おくのてへ移れなかった）。
     """
     return not (isinstance(cur, dict)
-                and (cur.get('side') == 'defense' or cur.get('cards_empty_observed')))
+                and (cur.get('side') == 'defense' or cur.get('cards_empty_observed')
+                     # Owner 2026-12-17: ゾンビなどの0ダメージ召喚獣には切り札も使わず、
+                     # こうげきだけで処理する。
+                     or cur.get('melee_only_summon')))
 
 
 DEFENDER_SUMMON_OPEN_LIMIT = 3
