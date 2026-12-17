@@ -253,6 +253,12 @@ def _note_egg_selected(mem):
     if isinstance(battle, dict):
         battle['egg_selected'] = int(battle.get('egg_selected') or 0) + 1
         battle['egg_white_seen'] = False
+        pending_open = battle.pop('command_open_pending', None)
+        if isinstance(pending_open, dict):
+            _record(mem, 'battle_command_open_receipt_inferred', **_battle_labels(battle),
+                    observed_metric={'owner': pending_open.get('owner'),
+                                     'egg_selected': battle['egg_selected']},
+                    reason='卵行を読んで選択入力へ進めたため、未確認だった戦闘メニュー開放は成功したとみなし、卵後の切り札判断を開放待ちで止めない')
         ally = battle.get('ally')
         if isinstance(ally, str) and ally:
             bounds = mem.setdefault('egg_selection_upper_bounds', {})

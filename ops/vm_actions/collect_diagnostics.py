@@ -9759,6 +9759,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2087-frost-lone-babuu",
             "hanjuku-chart-v2088-ch9-camp-wave-recall",
             "hanjuku-chart-v2089-ch9-wave-scan-rescue",
+            "hanjuku-chart-v2090-battle-open-receipt",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
