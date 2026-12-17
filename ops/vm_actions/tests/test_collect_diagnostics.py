@@ -465,6 +465,60 @@ def test_compact_policy_projects_unconfirmed_sortie_intent_without_free_text():
     assert 'PRIVATE' not in json.dumps(policy)
 
 
+def test_compact_policy_projects_the_launch_ledger_with_fixed_purposes():
+    """docich#7257: in-flight sortie rows are transient; the ledger is not."""
+    module = load_collector()
+    policy = module._compact_hanjuku_policy({
+        'chapter': 9, 'tick': 1000,
+        'launched_orders': {
+            'I:c9:A>B:5': {'purpose': 'move', 'target': 'サヌト', 'source': 'タオ',
+                            'general': 'どうし', 'note': 'DO-NOT-PUBLISH'},
+            'I:c9:A>B:6': {'purpose': 'PRIVATE', 'target': 'x' * 500,
+                            'source': 'タオ', 'general': '不明な将軍'},
+        },
+    })
+    assert policy['launched_orders']['I:c9:A>B:5'] == {
+        'purpose': 'move', 'target': 'サヌト', 'source': 'タオ', 'general': 'どうし'}
+    assert policy['launched_orders']['I:c9:A>B:6'] == {
+        'purpose': None, 'target': None, 'source': 'タオ', 'general': None}
+    assert 'DO-NOT-PUBLISH' not in json.dumps(policy)
+    assert 'PRIVATE' not in json.dumps(policy)
+
+
+def test_compact_policy_reads_the_launch_ledger_from_the_world_region():
+    module = load_collector()
+    policy = module._compact_hanjuku_policy({
+        'chapter': 9, 'tick': 1000,
+        'world': {'launched_orders': {
+            'I:c9:A>B:7': {'purpose': 'attack', 'target': 'ドンドン',
+                            'source': 'サヌト', 'general': 'アテナ'}}},
+    })
+    assert policy['launched_orders']['I:c9:A>B:7']['purpose'] == 'attack'
+
+
+def test_compact_policy_keeps_only_the_newest_eight_launch_rows():
+    module = load_collector()
+    orders = {f'I:c9:A>B:{index}': {'purpose': 'move', 'target': 'T',
+                                     'source': 'S', 'general': 'どうし'}
+              for index in range(12)}
+    policy = module._compact_hanjuku_policy({
+        'chapter': 9, 'tick': 1000, 'launched_orders': orders})
+    assert len(policy['launched_orders']) == 8
+    assert list(policy['launched_orders'])[0] == 'I:c9:A>B:4'
+    assert 'I:c9:A>B:11' in policy['launched_orders']
+
+
+def test_headroom_trim_keeps_the_newest_launch_rows():
+    module = load_collector()
+    section = {'policy': {'launched_orders': {
+        step: {'purpose': 'move'} for step in
+        ('I:c9:A>B:0', 'I:c9:A>B:1', 'I:c9:A>B:2', 'I:c9:A>B:3', 'I:c9:A>B:4', 'I:c9:A>B:5')}}}
+    out = module._compact_hanjuku_headroom(section)
+    kept = out['policy']['launched_orders']
+    assert list(kept) == ['I:c9:A>B:2', 'I:c9:A>B:3', 'I:c9:A>B:4', 'I:c9:A>B:5']
+    assert out['policy']['launched_orders_omitted'] == 2
+
+
 def test_compact_policy_treats_malformed_march_fields_as_unknown_not_zero():
     module = load_collector()
     policy = module._compact_hanjuku_policy({
