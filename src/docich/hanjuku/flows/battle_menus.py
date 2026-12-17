@@ -6249,6 +6249,11 @@ def monster_menu_step(screen: Screen, mem):
         # the summon episode. Battles whose first menu is the monster's skill
         # menu never pass egg_battle_step, so latch the episode here.
         cur['egg_summon_seen'] = True
+        # The pre-summon white row no longer proves a usable leftover once the
+        # monster menu confirms the summon. A resummon must re-measure the row
+        # after the melee panel returns; otherwise selection-menu redraws keep
+        # a stale positive latch alive through the whole summon (docich#7291).
+        cur['egg_white_seen'] = False
         cur['ally_egg_summoned'] = True
         cur['ally_egg_lost'] = False
         cur.pop('ally_egg_lost_tick', None)
