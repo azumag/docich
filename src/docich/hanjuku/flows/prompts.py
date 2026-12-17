@@ -613,6 +613,32 @@ def _duel_generals(mem):
     return None, None
 
 
+def _fresh_duel_event(mem):
+    """A current non-betrayal duel event whose yes/no text may be degraded.
+
+    The final confirmation can lose every duel-specific glyph while the two
+    choice rows remain readable.  The preceding challenge text is therefore
+    valid context only inside the same short event window; a betrayal has no
+    choice and must never arm this path.
+    """
+    if not isinstance(mem, dict):
+        return None
+    event = mem.get('duel_event')
+    if not isinstance(event, dict) or event.get('betrayal'):
+        return None
+    now = mem.get('tick')
+    tick = event.get('tick')
+    if type(now) is int and (type(tick) is not int or not 0 <= now - tick <= DUEL_EVENT_WINDOW):
+        return None
+    cur_chapter = mem.get('chapter')
+    if type(cur_chapter) is int and event.get('chapter') != cur_chapter:
+        return None
+    cur_id = run_identity(mem.get('_run_identity'))
+    if cur_id is not None and event.get('identity') != cur_id:
+        return None
+    return event
+
+
 def _duel_opponent(screen, mem):
     name = _duel_named_opponent(screen)
     source = 'screen' if name is not None else None
@@ -697,7 +723,7 @@ def yes_no_step(screen: Screen, mem):
         else:
             choice, reason, variant = ('いかんッ!', '所持金1000G未満のため美女の依頼を断る',
                                        'decline_bijin_below_floor')
-    elif _is_duel_prompt(text):
+    elif _is_duel_prompt(text) or _fresh_duel_event(mem) is not None:
         # Owner decision (2026-09-25): accept. A duel fought with the blue
         # gauge spent properly is a near-certain win. Owner correction
         # (2026-11-15): this is the castle-attack duel that recruits the
@@ -728,6 +754,7 @@ def yes_no_step(screen: Screen, mem):
             'opponent_source': opponent_source,
             'hero_combat': DUEL_HERO_COMBAT,
             'opponent_combat_floor': DUEL_DECLINE_OPPONENT_COMBAT,
+            'event_context': _fresh_duel_event(mem) is not None,
         }
         if type(chapter) is int and chapter >= DUEL_DECLINE_CHAPTER:
             choice, reason, variant = (
