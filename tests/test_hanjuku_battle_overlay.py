@@ -429,6 +429,26 @@ def test_summon_battle_prioritizes_monster_cards_inside_feed(overlay_url, browse
                 await context.close()
     browser_factory(check)
 
+def test_failed_overall_drop_prediction_hides_inventory_only_drop_cards(overlay_url, browser_factory):
+    async def check(browser):
+        lines = _melee_lines()
+        egg_at = next(i for i, line in enumerate(lines) if line.startswith('  卵落:'))
+        lines[egg_at] = (
+            "  卵落: 敵最大HP 226 + 味方最大HP 114 = 340 / 余り 5 / 条件 卵落>5"
+            " / 予測 不成立（携行札に卵落札なし） / 敵卵 保有（静的能力） / 実際の落下 未確認"
+        )
+        context, page, errors = await _open_overlay(browser, overlay_url, _state(lines))
+        try:
+            await page.wait_for_selector(".hanjuku-battle-panel")
+            assert errors == []
+            text = await page.locator(".hanjuku-eggdrop").inner_text()
+            assert "不成立" in text
+            assert await page.locator(".hanjuku-card-table").count() == 0
+        finally:
+            await context.close()
+    browser_factory(check)
+
+
 def test_no_egg_drop_state_is_a_neutral_badge_without_fake_prediction(overlay_url, browser_factory):
     async def check(browser):
         lines = battle_lines(egg_state="none", machine=False)
