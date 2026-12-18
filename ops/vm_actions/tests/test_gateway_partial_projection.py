@@ -44,14 +44,14 @@ class Classification(unittest.TestCase):
                     'a/../strategy.py', '/abs', '', 'a\\b', 'newdir/x.sh', 'game.txt',
                     'prompts/improve_strategy.md', 'strategy_helpers/x.py', 'core/config.sh',
                     'strategy_new.py', 'eloop_new.sh', 'analyze_new.py', 'infra/cleanup.sh',
-                    'data/x', 'memory/x', 'native/x', 'lib/ai_generate.sh', 'lib/poll_wait.sh',
+                    'data/x', 'memory/x', 'native/x', 'lib/ai_generate.sh',
                     'lib/direct_overlay.mjs', 'lib/direct_broadcast_overlay.mjs',
                     'lib/mute_flag_reader.mjs', 'lib/twica_overlay_proxy.mjs',
                     'lib/chrome_launch_lock.mjs', 'lib/opencode_rate_limit_guard.py',
                     'lib/opencode_db_retention.sh', 'prompts/ops_brief.md',
-                    # weather_audio_consumer.py loads outbound_queue_state.py at import:
-                    # releasing one without the other breaks weather audio.
-                    'lib/weather_audio_consumer.py', 'lib/outbound_queue_state.py',
+                    # weather_audio_consumer.py loads outbound_queue_state.py at import,
+                    # so it must never be projected ahead of state.py.
+                    'lib/weather_audio_consumer.py',
                     'dir/kick_chat.sh', 'dir/voicevox_x.sh'):
             with self.subTest(rel=rel):
                 self.assertTrue(gw._is_ab_protected_path(rel))
@@ -64,7 +64,13 @@ class Classification(unittest.TestCase):
                     'english_tts.sh', 'direct_stream.sh', 'soren91/x.mjs', 'lib/comment_x.py',
                     'status_dashboard.py',
                     'lib/direct_stream.py', 'tools/soren91_x.py',
-                    'lib/jiji_breaking_archive.py'):
+                    'lib/jiji_breaking_archive.py',
+                    # A/B judges sorengame strategy arms only (owner, 2026-12-15).
+                    # ADR 0006 delegation helpers (soviet_now#1066, #1067):
+                    'workers/audio_worker.sh', 'lib/poll_wait.sh',
+                    'lib/normalize_speech_text.py', 'lib/docich_queue_helper.py',
+                    'lib/outbound_queue_order.py', 'lib/outbound_queue_state.py',
+                    'lib/runtime_audio_fence.py'):
             with self.subTest(rel=rel):
                 self.assertFalse(gw._is_ab_protected_path(rel))
 
