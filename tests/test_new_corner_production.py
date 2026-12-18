@@ -1146,6 +1146,43 @@ def test_program_adapter_requires_draft_agents_config(tmp_path):
         adapter.build_session_payload()
 
 
+def test_program_adapter_scopes_real_ai_consent_to_newcorner_preflight(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+
+    captured = {}
+
+    def fake_produce(*_args, **kwargs):
+        captured["env"] = kwargs["env"]
+        return type("R", (), {"ok": True, "record": _produced_record(), "status": "ok"})()
+
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    monkeypatch.delenv("DOCICH_ALLOW_REAL_AI", raising=False)
+    monkeypatch.setattr(new_corner_program, "produce_record", fake_produce)
+
+    adapter = _program_adapter(tmp_path, generation=1)
+    assert adapter.build_session_payload()["corner"] == CORNER_ID
+    assert captured["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
+    assert "DOCICH_ALLOW_REAL_AI" not in os.environ
+
+
+def test_program_adapter_preserves_an_explicit_real_ai_denial(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+
+    captured = {}
+
+    def fake_produce(*_args, **kwargs):
+        captured["env"] = kwargs["env"]
+        return type("R", (), {"ok": True, "record": _produced_record(), "status": "ok"})()
+
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "0")
+    monkeypatch.setattr(new_corner_program, "produce_record", fake_produce)
+
+    adapter = _program_adapter(tmp_path, generation=1)
+    assert adapter.build_session_payload()["corner"] == CORNER_ID
+    assert captured["env"]["DOCICH_ALLOW_REAL_AI"] == "0"
+
+
 def test_program_adapter_writes_a_payload_the_view_can_reload(tmp_path, monkeypatch):
     from docich.adapters import new_corner_program
 

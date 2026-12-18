@@ -195,7 +195,8 @@ corners = [
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。
 # RADIO:* direct API のみ（openrouter/vercel/cloudflare/sarashina の -api provider）。
 # DOCICH_NEW_CORNER_ENABLED=1 で発火する際に必須。空なら preflight が fail-closed で
-# 失敗し、コーナーは開始しない。
+# 失敗し、コーナーは開始しない。非空の reviewed chain は new-corner preflight に
+# 限定した実AI課金の合意であり、adapter はその実行envへだけ DOCICH_ALLOW_REAL_AI=1 を付ける。
 [new_corner]
 draft_agents = "openrouter-api:openai/gpt-4.1-nano,sarashina-api:sarashina3-nano,cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
 
