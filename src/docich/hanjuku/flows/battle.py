@@ -23,7 +23,7 @@ from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
-from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW,
+from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW,
                                OPENING_RESOURCE_MENU_LIMIT,
                                CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
@@ -36,7 +36,9 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _card_advantage_conservation, _card_chain_attempt_count, _card_damage_context, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_selection_copy_entries,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
-                               _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
+                               _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step,
+                               _read_kit_menu_open_retry_step,
+                               _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
@@ -1922,12 +1924,10 @@ def battle_step(screen: Screen, mem):
             # The read-only inspection also stays off the critical-open
             # shortcut and its card-use retry receipt: no consumption is
             # pending here, so only the conservative frame-spaced retry applies.
-            waited, since_b, retries = _card_menu_open_retry_counters(flow, increment=True)
-            if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+            retry_state = _read_kit_menu_open_retry_step(flow)
+            if retry_state == 'wait':
                 return []
-            if retries < CARD_MENU_OPEN_RETRIES:
-                flow['menu_open_last_b_frame'] = waited
-                flow['menu_open_retries'] = retries + 1
+            if retry_state == 'retry':
                 return [pad('b')]
             _defense_kit_read_unread(mem, cur, 'コマンドメニューが開かないため上限')
             return [pad('b')]

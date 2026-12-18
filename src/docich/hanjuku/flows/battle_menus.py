@@ -32,7 +32,9 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _note_card_flow_event, _note_card_used,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_advantage_conservation, _card_damage_gate,
                                _card_damage_key, _card_gate_alternatives, _card_gate_choice,
-                               _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
+                               _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active,
+                               _read_kit_menu_open_retry_step, _read_kit_menu_open_transition_active,
+                               _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow, _measured_boss_kit,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
@@ -940,8 +942,10 @@ def card_menu_open_transition_owned(screen, mem):
         return False
     cur = mem.get('battle') or {}
     flow = cur.get('card_flow')
-    if not isinstance(flow, dict) or flow.get('stage') != 'menu' or flow.get('read_kit'):
+    if not isinstance(flow, dict) or flow.get('stage') != 'menu':
         return False
+    if flow.get('read_kit'):
+        return _read_kit_menu_open_transition_active(flow)
     return _card_menu_open_transition_active(flow)
 
 
@@ -955,14 +959,25 @@ def card_menu_open_transition_step(screen, mem):
     still held (docich#6679, g1635 ch12 26-6; docich#6786, g1639 ch8 7-5;
     docich#7237, g1659 ch8 8-3). The same spaced budget applies here; after
     the bounded retries the frame falls back to the ordinary incomplete-menu
-    or unreadable-screen recovery.
+    or unreadable-screen recovery. A read-only defense-kit inspection uses
+    the conservative frame-spaced clock without the lethal card's critical
+    shortcut or consumption receipt (docich#7321).
     """
     if screen.kind not in ('unknown', 'text', 'battle_menu_pending'):
         return None
     cur = mem.get('battle') or {}
     flow = cur.get('card_flow')
-    if not isinstance(flow, dict) or flow.get('stage') != 'menu' or flow.get('read_kit'):
+    if not isinstance(flow, dict) or flow.get('stage') != 'menu':
         return None
+    if flow.get('read_kit'):
+        retry_state = _read_kit_menu_open_retry_step(flow)
+        if retry_state == 'wait':
+            return []
+        if retry_state == 'retry':
+            return [pad('b')]
+        _defense_kit_read_unread(
+            mem, cur, f'{screen.kind}遷移でコマンドメニューが開かないため上限')
+        return [pad('b')]
     retry_state = _card_menu_open_retry_step(mem, cur, flow, transition_screen=screen.kind)
     if retry_state == 'wait':
         return []
