@@ -211,15 +211,50 @@ def test_empty_card_list_text_is_a_menu_receipt_not_open_transition_dead_time():
                    for r in state['_records'])
 
 
-def test_read_only_kit_menu_open_keeps_its_existing_text_transition_owner():
-    # The defensive read-only kit inspection has its own bounded terminal
-    # handling. The lethal-card transition retry must not take over its text
-    # frames merely because both use stage='menu'.
+def test_read_only_kit_menu_open_counts_text_transition_frames_without_card_retry_receipt():
+    # The defensive read-only kit inspection has no card-use receipt, but its
+    # text/unknown draw frames still belong to the same bounded open clock.
     mem = transition_memory()
     mem['battle']['card_flow'] = {'card': None, 'stage': 'menu', 'read_kit': True}
     screen = Screen([], None, 'しばらくおまちください', kind='text')
-    assert battle_menus.card_menu_open_transition_step(screen, mem) is None
-    assert battle_menus.card_menu_open_transition_owned(screen, mem) is False
+    assert battle_menus.card_menu_open_transition_step(screen, mem) == []
+    assert battle_menus.card_menu_open_transition_owned(screen, mem) is True
+    assert mem['battle']['card_flow']['battle_frames_without_receipt'] == 1
+
+
+def test_read_only_kit_menu_open_unknown_transition_frames_count_toward_retry():
+    # docich#7321: the hero's defense darkened while this read-only menu was
+    # opening. Because read_kit was excluded from the transition owner, the
+    # frame clock never advanced and card_flow:menu stayed pending until the
+    # game-over screen.
+    mem = transition_memory()
+    mem['battle']['card_flow'] = {'card': None, 'stage': 'menu', 'read_kit': True}
+    state = {'policy': mem}
+    frame = Canvas((20, 120, 20)).frame()
+    for _ in range(p.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        actions, state = decide(frame, state)
+        assert actions == []
+        assert state['policy']['battle']['card_flow'] is not None
+    actions, state = decide(frame, state)
+    assert actions == [p.pad('b')]
+    flow = state['policy']['battle']['card_flow']
+    assert flow['menu_open_retries'] == 1
+
+
+def test_read_only_kit_menu_open_transition_is_bounded_and_releases_fail_closed():
+    mem = transition_memory()
+    mem['battle']['card_flow'] = {'card': None, 'stage': 'menu', 'read_kit': True}
+    state = {'policy': mem}
+    frame = Canvas((20, 120, 20)).frame()
+    presses = 0
+    for _ in range((p.CARD_MENU_OPEN_RETRIES + 1) * p.CARD_MENU_OPEN_DRAW_WAITS):
+        actions, state = decide(frame, state)
+        presses += actions == [p.pad('b')]
+    assert presses == p.CARD_MENU_OPEN_RETRIES + 1
+    assert state['policy']['battle']['card_flow'] is None
+    unread = [r for r in state['_records']
+              if r['decision'] == 'battle_defense_kit_read_unread']
+    assert unread and 'unknown' in unread[-1]['observed_metric']['reason']
 
 
 def test_menu_open_unreadable_battle_frames_count_toward_spaced_retry():

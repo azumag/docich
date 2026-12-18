@@ -1652,6 +1652,35 @@ def _card_menu_open_transition_active(flow):
     return since_b < CARD_MENU_OPEN_DRAW_WAITS
 
 
+def _read_kit_menu_open_transition_active(flow):
+    """Whether a read-only defense-kit menu open still owns a draw frame."""
+    if not isinstance(flow, dict) or not flow.get('read_kit'):
+        return False
+    _waited, since_b, retries = _card_menu_open_retry_counters(flow)
+    if retries < CARD_MENU_OPEN_RETRIES:
+        return True
+    return since_b < CARD_MENU_OPEN_DRAW_WAITS
+
+
+def _read_kit_menu_open_retry_step(flow):
+    """Advance the read-only defense-kit menu open clock.
+
+    Unlike a real card flow there is no consumption receipt and no critical
+    timed shortcut.  The conservative frame-spaced retry still has to count
+    unknown/text transition frames; otherwise a battle that darkens while the
+    menu is drawing leaves ``card_flow:menu`` pending until the hero dies.
+    """
+    waited, since_b, retries = _card_menu_open_retry_counters(flow, increment=True)
+    if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+        return 'wait'
+    if retries >= CARD_MENU_OPEN_RETRIES:
+        return 'exhausted'
+    flow['menu_open_last_b_frame'] = waited
+    flow['menu_open_retries'] = retries + 1
+    flow['menu_open_issued_at'] = time.monotonic()
+    return 'retry'
+
+
 def _card_menu_open_retry_due(_mem, cur, flow):
     """Whether an unopened card-command menu may retry B now.
 
