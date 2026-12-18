@@ -31,7 +31,7 @@ const state = {
 };
 
 test("v29 keeps the two-foul threshold for cross-turn ray memory", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v35");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
   const first = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: [] });
   assert.equal(first.usi, "3e1g+");
   const one = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: ["3e1g+"] });
@@ -39,4 +39,24 @@ test("v29 keeps the two-foul threshold for cross-turn ray memory", () => {
   const two = chooseMove(state, { profile, seed: "fixture:memory", pastFoulMoves: ["3e1g+", "3e1g+"] });
   assert.equal(two.usi, "P*4a");
   assert.notEqual(two.usi.replace(/\+$/, ""), "3e1g");
+});
+
+test("v36 uses one past occupied-drop foul as cross-turn ordering evidence", () => {
+  const dropState = {
+    ruleset: "tsuitate-9x9",
+    color: "b",
+    turn: "b",
+    moveNumber: 10,
+    pieces: [{ square: "5i", role: "K" }],
+    hand: { P: 1 },
+    inCheck: false,
+    opponentInCheck: false,
+    attemptBudget: 8,
+    knownEnemies: [],
+  };
+  const first = chooseMove(dropState, { profile, seed: "fixture:drop-memory", pastFoulMoves: [] });
+  assert.equal(first.usi, "P*4i");
+  const second = chooseMove(dropState, { profile, seed: "fixture:drop-memory", pastFoulMoves: ["P*4i"] });
+  assert.equal(second.usi, "P*6i");
+  assert.notEqual(second.usi, first.usi);
 });

@@ -39,7 +39,7 @@ const state = {
 };
 
 test("v27 uses fresh capture evidence when ordering king escapes", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v35");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
   const first = chooseMove(state, { profile, seed: "fixture:71" });
   assert.equal(first.usi, "5i4h");
   const second = chooseMove({ ...state, attemptBudget: 8 }, {

@@ -17,9 +17,9 @@ const pieces = [
  * the next attempt on another king probe. v26 admitted checker-hypothesis
  * responses only after that king probe failed with two attempts left. v35
  * admits the close high-coverage response pool as soon as three attempts
- * remain, so the first choice here is the non-king bishop response 8h7g. At
- * two attempts the response pool still waits for a failed king probe.
- * No hidden piece, future foul, or terminal result is supplied.
+ * remain, so the first choice here is the non-king bishop response 8h7g. v36
+ * keeps that response pool available with two attempts, before any king probe
+ * has failed. No hidden piece, future foul, or terminal result is supplied.
  */
 const state = {
   ruleset: "tsuitate-9x9",
@@ -43,7 +43,7 @@ const state = {
 };
 
 test("v35 uses close hypothesis responses in the three-attempt and post-failure pools", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v35");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
   const first = chooseMove(state, { profile, seed: "fixture:75" });
   assert.equal(first.usi, "8h7g");
   assert.equal(first.features.kingMove, 0);
@@ -57,13 +57,13 @@ test("v35 uses close hypothesis responses in the three-attempt and post-failure 
   assert.equal(second.features.kingMove, 0);
 });
 
-test("v35 keeps escapes first at two attempts before a king probe fails", () => {
+test("v36 uses close hypothesis responses at two attempts before a king probe fails", () => {
   const second = chooseMove({ ...state, attemptBudget: 2 }, {
     profile,
     seed: "fixture:75",
     forbiddenMoves: ["7h8i"],
     foulMoves: [],
   });
-  assert.equal(second.usi, "7h7i");
-  assert.equal(second.features.kingMove, 1);
+  assert.equal(second.usi, "8h7g");
+  assert.equal(second.features.kingMove, 0);
 });

@@ -45,13 +45,13 @@ const options = {
 };
 
 test("v34 demotes a low-budget move that opens a long hidden king ray", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v35");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
   const choice = chooseMove({ ...state, attemptBudget: 1 }, options);
   assert.equal(choice.usi, "3g3f");
   assert.notEqual(choice.usi, "4f5e");
 });
 
-test("the vacated-ray penalty is an ordering rule, not a prohibition", () => {
+test("v36 also demotes the vacated-ray move outside the low-budget endgame", () => {
   const choice = chooseMove({ ...state, attemptBudget: 3 }, options);
-  assert.equal(choice.usi, "4f5e");
+  assert.equal(choice.usi, "3g3f");
 });
