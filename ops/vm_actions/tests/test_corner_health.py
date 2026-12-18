@@ -158,6 +158,32 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["next_corner"], "none")
         self.assertEqual(snapshot["next_corner_due_in_sec"], -99999)
         self.assertEqual(snapshot["next_corner_updated_age_sec"], -1)
+        self.assertNotIn("hanjuku_mirror", snapshot)
+
+    def test_snapshot_projects_only_the_bounded_hanjuku_mirror_framerate(self):
+        document = base_document()
+        document["diagnostics"]["audio_priority"] = {
+            "mirror": {"present": True, "framerate": 15},
+        }
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["hanjuku_mirror"], "present")
+        self.assertEqual(snapshot["hanjuku_mirror_framerate"], 15)
+
+        document["diagnostics"]["audio_priority"] = {
+            "mirror": {"present": True, "framerate": "15"},
+        }
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["hanjuku_mirror"], "present")
+        self.assertEqual(snapshot["hanjuku_mirror_framerate"], -1)
+
+        document["diagnostics"]["audio_priority"] = {"mirror": {"present": True, "framerate": 999}}
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["hanjuku_mirror_framerate"], -1)
+
+        document["diagnostics"]["audio_priority"] = {}
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["hanjuku_mirror"], "absent")
+        self.assertEqual(snapshot["hanjuku_mirror_framerate"], -1)
 
     def test_missing_or_unreadable_rotation_is_unavailable(self):
         for document in (
