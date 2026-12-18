@@ -3635,10 +3635,16 @@ def _distance(chapter, a, b) -> int:
 def _sortie_reserved_target(mem, step, sortie):
     if sortie.get('target'):
         return sortie['target']
+    order = ((_world(mem).get('launched_orders') or {}).get(step) or {})
     if sortie.get('status') == 'launched_unconfirmed':
         # Reserve the intended destination without claiming observed arrival.
         # An interrupted target selection must not dispatch reinforcements.
-        return ((_world(mem).get('launched_orders') or {}).get(step) or {}).get('target')
+        return order.get('target')
+    if (order.get('purpose') or sortie.get('purpose')) == 'move':
+        # field evidence can move the production row to en_route/overdue
+        # without filling target=None; the launch snapshot remains the move's
+        # destination (docich#7325).
+        return order.get('target')
     return None
 
 

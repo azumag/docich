@@ -851,12 +851,13 @@ def _moves_into(mem, castle):
         order = (_world(mem).get('launched_orders') or {}).get(step) or {}
         purpose = order.get('purpose') or sortie.get('purpose')
         tick = sortie.get('tick')
+        target = _reserved_move_target(mem, step, sortie)
         if (purpose == 'move' and sortie.get('status') in ('en_route', 'overdue')
                 and (not order
                      or (order.get('source') == sortie.get('source')
-                         and order.get('target') == sortie.get('target')
+                         and order.get('target') == target
                          and _move_general_matches(order, sortie)))
-                and sortie.get('target') == castle and sortie.get('source') != castle
+                and target == castle and sortie.get('source') != castle
                 and move_leg(mem, sortie.get('source'), castle)
                 and type(tick) is int and 0 <= now - tick):
             yield step, sortie
@@ -888,13 +889,15 @@ def _reserved_move_target(mem, step, sortie):
     """宛先の解決規則は orders._sortie_reserved_target と同一にする。
 
     本番の launched_unconfirmed は target=None で書かれ（flows/map.py）、宛先は
-    launched_orders[step] の snapshot に入る。sortie['target'] だけを見ると
-    未確認の転送を常に数え漏れる（2026-12-14 実装レビュー必須1）。
+    launched_orders[step] の snapshot に入る。フィールド証拠で en_route/overdue
+    へ進んでもその行は埋め戻されないため、move では同じ snapshot を引く。
     """
     if sortie.get('target'):
         return sortie['target']
-    if sortie.get('status') == 'launched_unconfirmed':
-        return ((_world(mem).get('launched_orders') or {}).get(step) or {}).get('target')
+    order = ((_world(mem).get('launched_orders') or {}).get(step) or {})
+    if (sortie.get('status') == 'launched_unconfirmed'
+            or (order.get('purpose') or sortie.get('purpose')) == 'move'):
+        return order.get('target')
     return None
 
 
