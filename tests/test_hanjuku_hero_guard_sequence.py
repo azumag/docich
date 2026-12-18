@@ -136,6 +136,19 @@ def test_failed_escort_is_reusable_after_the_month_changes():
     assert state['confirmed'] == ['g1']
     assert state['failed'] == ['g2']
     assert state['failed_blocked'] == []       # 当月1回目は再試行できる
+    need, pool = replan._sequence_escort_supply(
+        mem, [HERO, 'g1', 'g2', 'stay'], state)
+    assert 'g2' in pool
+
+    _plan_region(mem)['orders']['E2'] = 'pending'
+    assert routes.hero_hub_sequence(mem)['pending'] == ['g2']
+    _plan_region(mem)['orders']['E2'] = 'failed'
+    state = routes.hero_hub_sequence(mem)
+    assert state['failed'] == ['g2']
+    assert state['failed_blocked'] == ['g2']   # 当月2回目以降は再利用しない
+    need, pool = replan._sequence_escort_supply(
+        mem, [HERO, 'g1', 'g2', 'stay'], state)
+    assert 'g2' not in pool
 
     mem['month'] = '62-10'
     state = routes.hero_hub_sequence(mem)
