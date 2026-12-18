@@ -3158,13 +3158,14 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A live summon scene keeps its paced A: only a stale battle record is
     # allowed to be ignored for a plain dialogue line.
     summon_scene = bool(battle.get('summon_scene') or mem.get('summon_scene'))
-    from .state.regions import plan as _plan_here
-    plan_active = bool(_plan_here(mem).get('active'))
+    menu_open_wait = menu_open_grace_active(mem)
+    boss_window_guard = _boss_window_blind_a_guard(mem)
     dome_recall = (recall if _dome_camp_menu_text_owned(recall, recall_dialog, kind)
                     else None)
     text_guarded = event_guarded and not (
         kind == 'text' and phase == 'dialogue' and screen.text
-        and not named_hold and not summon_scene and not plan_active)
+        and not named_hold and not summon_scene
+        and not menu_open_wait and not boss_window_guard)
     if event_text_advance_step(mem, phase, kind, concert_key, actions, text_guarded,
                                dome_recall=dome_recall):
         decision_log._record(mem,'event_text_advance',screen=kind,phase=phase,

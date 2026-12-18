@@ -9775,6 +9775,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2103-defense-kit-open-transition",
             "hanjuku-chart-v2104-move-target-snapshot",
             "hanjuku-chart-v2105-hero-singleton-probe",
+            "hanjuku-chart-v2106-active-plan-dialogue-advance",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
