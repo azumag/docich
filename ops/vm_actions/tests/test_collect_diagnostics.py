@@ -1160,6 +1160,8 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2107-restock-empty-kit'
     state['bot_version']='hanjuku-chart-v2111-autocarry-empty-diagnosis'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2111-autocarry-empty-diagnosis'
+    state['bot_version']='hanjuku-chart-v2112-command-open-kind-trace'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2112-command-open-kind-trace'
     state['bot_version']='hanjuku-chart-v2108-source-probe-negative'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2108-source-probe-negative'
     state['bot_version']='hanjuku-chart-v2109-review-followups'

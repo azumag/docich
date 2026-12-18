@@ -127,6 +127,37 @@ def _battle_transition_visuals(frame):
     }
 
 
+
+def _trace_command_open_frame(mem, kind, phase):
+    """Append this frame's kind to a live command-open pending's bounded trace.
+
+    docich#7316/#7332: 救済メニュー開放待ちの窓で記録が途絶えると、致死演出で
+    入力不能だったのか、別 owner の前景kindに消費されたのかを決定ログだけでは
+    区別できない。pending は評価のたびに生きているため、観測のたびに kind を
+    連続重複つぶしの run-length で最大 ``TRACE_MAX`` エントリまで残し、
+    清算・破棄・再送の記録が窓の frame 列をそのまま答えられるようにする。
+    診断のみで入力計画には使わない。
+    """
+    cur = mem.get('battle')
+    if not isinstance(cur, dict):
+        return
+    pending = cur.get('command_open_pending')
+    if not isinstance(pending, dict):
+        return
+    trace = pending.setdefault('kind_trace', [])
+    if not isinstance(trace, list):
+        return
+    entry_kind = f"{phase}/{kind}"
+    if trace and trace[-1][0] == entry_kind:
+        trace[-1][1] += 1
+        return
+    TRACE_MAX = 24
+    if len(trace) >= TRACE_MAX:
+        # 窓の終端（致死に至る列）が証拠なので、古い半分を落として残す。
+        del trace[:TRACE_MAX // 2]
+    trace.append([entry_kind, 1])
+
+
 def _note_battle_transition_frame(mem, screen, frame, phase):
     """Record visual evidence for an unknown/dark frame inside a live battle.
 
@@ -2248,6 +2279,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     card_census_flow.wait_step(screen, mem)
     kind=screen.kind
     _note_battle_transition_frame(mem, screen, frame, phase)
+    _trace_command_open_frame(mem, kind, phase)
     if kind != 'yes_no':
         # yes_no の保留回数は同一画面エピソードだけのもの。商店や別画面を
         # 挟んだ再表示へ forced 回数を持ち越すと、手を読み直す前に無入力
