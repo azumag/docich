@@ -2800,6 +2800,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         sorties[purpose].append({
             'general': general, 'target': target, 'cards': cards, 'source': source,
             'after': None, 'purpose': purpose, 'note': note, **marker,
+            **({'stock_wanted_cards': list(wanted)} if wanted is not None and not cards else {}),
             **({'source_probe': True} if general == MOVE_ANY_GENERAL else {}),
             **({'roster_probe': True} if roster_probe else {})})
     # Owner 2026-11-05: keep throwing the known spares at the boss inside one
@@ -3349,6 +3350,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             return {
                 'general': general2, 'target': target, 'cards': cards,
                 'source': source2, 'after': None, 'purpose': purpose, **marker,
+                **({'stock_wanted_cards': list(wanted)} if wanted is not None and not cards else {}),
                 'note': (f"暫定: {general2}で{target}へ波状攻撃" if purpose == 'attack'
                          else f"暫定: {general2}で奪われた{target}へ波状奪還")}
 
@@ -5428,13 +5430,17 @@ def _adopt_plan(mem, doc, rid):
         # suggested cards can be dropped at the menu and the sortie still
         # launches empty (#5282). Explicitly cardless orders, staging moves,
         # and boss kits retain their dedicated behavior.
-        if (cards and o.get('purpose') != 'move'
-                and not o.get('source_probe') and not o.get('roster_probe')
-                and o.get('kit_policy') != 'normal_sortie'
-                and not chart.is_boss_castle(o['target'])):
+        stock_filtered = bool(cards and o.get('purpose') != 'move'
+                              and not o.get('source_probe') and not o.get('roster_probe')
+                              and o.get('kit_policy') != 'normal_sortie'
+                              and not chart.is_boss_castle(o['target']))
+        wanted_cards = list(cards) if stock_filtered else None
+        if stock_filtered:
             cards = _stock_cards(mem, cards, general=o.get('general'))
         orders.append({**o, 'step': chart_adjust.execution_step(rid, o['step']),
                        'local_step': o['step'], 'cards': cards,
+                       **({'stock_wanted_cards': wanted_cards}
+                          if wanted_cards is not None and not cards else {}),
                        'after': list(o['after']) if o['after'] else None})
     garrison = _world(mem).get('garrison') or {}
     for order in orders:
