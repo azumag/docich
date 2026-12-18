@@ -865,7 +865,9 @@ def _qualified_heading_count(mem, dest):
 
 def _sequence_failed_blocked(sequence_state):
     """護衛失敗のうち、当月の再試行上限へ達して再利用できない将軍。"""
-    return set(sequence_state.get('failed_blocked') or sequence_state.get('failed') or ())
+    if 'failed_blocked' in sequence_state:
+        return set(sequence_state.get('failed_blocked') or ())
+    return set(sequence_state.get('failed') or ())
 
 
 def _sequence_escort_supply(mem, generals, sequence_state):

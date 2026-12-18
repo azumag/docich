@@ -324,11 +324,17 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
     elif book.get('month') != month:
         old_month = book.get('month')
         for general, entry in list(escorts.items()):
-            if isinstance(entry, dict) and entry.get('state') == 'failed':
+            if not isinstance(entry, dict):
+                continue
+            if entry.get('state') == 'failed':
                 ignored_failures[general] = {
                     'step': entry.get('failed_step') or entry.get('step'),
                     'failed_month': entry.get('failed_month', old_month)}
                 escorts.pop(general, None)
+            else:
+                entry.pop('failure_count', None)
+                entry.pop('failed_month', None)
+                entry.pop('failed_step', None)
         book['month'] = month
 
     rows = _sequence_rows(mem, home, hub, candidates)
@@ -413,7 +419,6 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
             entry['failed_step'] = state_key
         elif confirmed:
             entry['state'] = 'confirmed'
-            entry['failure_count'] = 0
             entry.pop('failed_month', None)
             entry.pop('failed_step', None)
         elif ignored_terminal:
