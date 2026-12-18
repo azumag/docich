@@ -9779,6 +9779,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2105-hero-singleton-probe",
             "hanjuku-chart-v2106-active-plan-dialogue-advance",
             "hanjuku-chart-v2107-restock-empty-kit",
+            "hanjuku-chart-v2111-autocarry-empty-diagnosis",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
