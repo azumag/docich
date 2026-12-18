@@ -133,30 +133,26 @@ def _note_input_silence(mem, kind, phase, actions, streak):
     """Snapshot live bounded-wait owners as input silence escalates.
 
     docich#7354: bounded_wait の owner（発射確認・月次・行軍・戦闘等）が活きている間は
-    no_input_fallback が抑止される設計で、待ちが無限に延びると外部 watchdog
-    (600s) のコーナー停止だけが残り、停止時の決定表には誰が待ちを所有していたか
-    残らない。無入力の経過が 120/300/540 秒を超えた時点で一度ずつ、活きている
-    owner キーと画面状態を記録し、次の停滞を自己説明可能にする。入力が再開すれば
-    再武装する。診断のみで入力計画には使わない。
+    no_input_fallback が抑止される設計で、待ちが無限に延びると外部 watchdog の
+    コーナー停止だけが残り、停止時の決定表には誰が待ちを所有していたか残らない。
+    連続する無入力観測が 60/150/300 回を超えた時点で一度ずつ、活きている owner
+    キーと画面状態を記録し、次の停滞を自己説明可能にする。入力が再開すれば再武装
+    する。観測回数で数えるのは、wall-clock を state に残すと cached/uncached の
+    再現性が壊れるためで、再起動をまたいでも正しく数え続けられる。診断のみで
+    入力計画には使わない。
     """
-    now = time.monotonic()
     if actions:
-        mem.pop('_input_silence_since', None)
+        mem.pop('_input_silence_count', None)
         mem.pop('_input_silence_reported', None)
         return
-    since = mem.get('_input_silence_since')
-    if type(since) is not float or not (0 < since <= now):
-        # monotonic は再起動で巻き戻るため、未来や未初期化はこの観測から数え直す。
-        since = now
-        mem['_input_silence_since'] = since
-        mem.pop('_input_silence_reported', None)
-        return
-    elapsed = now - since
+    count = mem.get('_input_silence_count')
+    count = count + 1 if type(count) is int and 0 <= count < 1000000 else 1
+    mem['_input_silence_count'] = count
     reported = mem.setdefault('_input_silence_reported', [])
     if not isinstance(reported, list):
         return
-    for threshold in (120.0, 300.0, 540.0):
-        if elapsed < threshold or threshold in reported:
+    for threshold in (60, 150, 300):
+        if count < threshold or threshold in reported:
             continue
         reported.append(threshold)
         flow_state = _flow(mem)
@@ -173,7 +169,7 @@ def _note_input_silence(mem, kind, phase, actions, streak):
                 owners[key] = sorted(value) if isinstance(value, dict) and len(value) <= 6 else True
         from .state.regions import plan as _plan_region
         metric = {
-            'silence_seconds': round(elapsed, 1),
+            'silence_observations': count,
             'threshold': threshold,
             'owners': owners,
             'sortie_launch_pending': mem.get('sortie_launch_pending'),
@@ -182,7 +178,7 @@ def _note_input_silence(mem, kind, phase, actions, streak):
         }
         decision_log._record(mem, 'input_silence_owner_snapshot', screen=kind, phase=phase,
                 observed_metric=metric,
-                reason='入力ゼロの経過が閾値を超えたため、bounded wait のどの owner が待ちを所有しているかを記録する')
+                reason='連続する無入力観測が閾値を超えたため、bounded wait のどの owner が待ちを所有しているかを記録する')
 
 
 def _trace_command_open_frame(mem, kind, phase):
