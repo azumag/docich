@@ -9781,6 +9781,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2107-restock-empty-kit",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
+            "hanjuku-chart-v2110-textless-dialogue-advance",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

@@ -3150,7 +3150,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A stale battle record must not block a plain narration line: the
     # reviewed battle menus are other kinds (yes_no/card/skill), while a
     # dialogue/text screen can be advanced with A even just after a battle
-    # (ch2 3-x balloon-finch line held indefinitely).
+    # (ch2 3-x balloon-finch line held indefinitely). OCR can also fail on a
+    # no-hand message panel; with no cursor there is still nothing to choose.
     named_hold = (trade_guard_hold or bijin_guard_hold
                   or mem.get('bijin_gift_hold') is True
                   or (mem.get('trade_guard') or {}).get('held') is True)
@@ -3163,7 +3164,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     dome_recall = (recall if _dome_camp_menu_text_owned(recall, recall_dialog, kind)
                     else None)
     text_guarded = event_guarded and not (
-        kind == 'text' and phase == 'dialogue' and screen.text
+        kind == 'text' and phase == 'dialogue'
+        and (screen.text or screen.hand is None)
         and not named_hold and not summon_scene
         and not menu_open_wait and not boss_window_guard)
     if event_text_advance_step(mem, phase, kind, concert_key, actions, text_guarded,
