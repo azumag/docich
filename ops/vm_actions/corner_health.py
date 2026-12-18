@@ -288,7 +288,7 @@ def _unavailable(reason):
     }
 
 
-def _snapshot(corners, rotation):
+def _snapshot(corners, rotation, audio_priority=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -299,7 +299,7 @@ def _snapshot(corners, rotation):
     pending_age = rotation.get("pending_age_sec")
     next_due = rotation.get("next_corner_due_in_sec")
     next_age = rotation.get("next_corner_updated_age_sec")
-    return {
+    result = {
         "active_game": _safe_id(switch.get("active_game")) or "none",
         "switch_phase": _safe_id(switch.get("phase")) or "unknown",
         "new_corner_status": _safe_id(new_corner.get("status")) or "absent",
@@ -325,6 +325,17 @@ def _snapshot(corners, rotation):
             next_age if type(next_age) is int and 0 <= next_age <= 86400 else -1
         ),
     }
+    if isinstance(audio_priority, dict):
+        mirror = audio_priority.get("mirror")
+        framerate = mirror.get("framerate") if isinstance(mirror, dict) else None
+        result["hanjuku_mirror"] = (
+            "present" if isinstance(mirror, dict) and mirror.get("present") is True
+            else "absent"
+        )
+        result["hanjuku_mirror_framerate"] = (
+            framerate if type(framerate) is int and 0 <= framerate <= 240 else -1
+        )
+    return result
 
 
 def assess(document, *, now=None):
@@ -359,7 +370,7 @@ def assess(document, *, now=None):
         "reason": "ok",
         "abnormal": _abnormal_rows(corners, rotation, now),
         "rotation": _rotation_rows(corners, rotation, now),
-        "snapshot": _snapshot(corners, rotation),
+        "snapshot": _snapshot(corners, rotation, diagnostics.get("audio_priority")),
         "now": now,
     }
 
@@ -978,7 +989,7 @@ def run(
         return EXIT_UNAVAILABLE
     snapshot = assessment.get("snapshot")
     if isinstance(snapshot, dict):
-        log(
+        line = (
             "corner health snapshot: "
             f"active_game={snapshot['active_game']} "
             f"switch_phase={snapshot['switch_phase']} "
@@ -992,6 +1003,12 @@ def run(
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
+        if "hanjuku_mirror" in snapshot:
+            line += (
+                f" hanjuku_mirror={snapshot['hanjuku_mirror']}"
+                f" mirror_fps={snapshot['hanjuku_mirror_framerate']}"
+            )
+        log(line)
     try:
         sync_issues(
             runner,
