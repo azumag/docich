@@ -76,6 +76,52 @@ def test_existing_plan_and_source_probe_cannot_dispatch_last_defender():
         assert orders._source_spare_missing(order, mem, allow_probe=True)
 
 
+def chapter2_hero_singleton_memory():
+    return {'chapter': 2, 'tick': 6000, 'month': '1-9',
+            'captured': ['ウラノポリス', 'ドミノーラ', 'フーリック'],
+            'lost': ['グロン', 'ハドリバーグ'], 'orders': {}, '_records': [],
+            'house_eggs': {'アマンディーヌ': {'location': 'castle', 'month': '1-9'}},
+            'general_location_unknown': [],
+            'world': {'sorties': {}, 'launched_orders': {},
+                      'garrison': {'アルマムーン': [], 'ウラノポリス': [],
+                                   'ドミノーラ': [chart.HERO], 'フーリック': ['カシュー']}}}
+
+
+def test_guard_free_hero_singleton_probe_can_attack_but_not_move():
+    # docich#7325: chapter 2 is guard-free and the owner permits hero attacks
+    # in chapters 1-2. The probe therefore stays executable: the live-list
+    # step chooses companions first, but may fall back to the hero when he is
+    # the only readable actor. A move or a later chapter still reads only.
+    candidates = replan.interim_candidates(chapter2_hero_singleton_memory())
+    by_target = {o['target']: o for o in candidates.values()}
+    assert by_target['グロン']['general'] == 'カシュー'
+    assert by_target['グロン'].get('roster_probe') is not True
+    probe = by_target['ハドリバーグ']
+    assert (probe['source'], probe['general'], probe['source_probe']) == (
+        'ドミノーラ', replan.MOVE_ANY_GENERAL, True)
+    assert probe.get('roster_probe') is not True
+    assert not replan._singleton_probe_must_be_read_only([chart.HERO], 2, 'retake')
+    assert replan._singleton_probe_must_be_read_only([chart.HERO], 2, 'move')
+    assert replan._singleton_probe_must_be_read_only([chart.HERO], 3, 'retake')
+
+
+def test_adopted_early_hero_singleton_probe_stays_executable_but_later_one_is_read_only():
+    mem = chapter2_hero_singleton_memory()
+    order = {'step': 'M1', 'general': replan.MOVE_ANY_GENERAL,
+             'source': 'ドミノーラ', 'target': 'ハドリバーグ', 'cards': [],
+             'after': None, 'purpose': 'retake', 'source_probe': True}
+    replan._adopt_plan(mem, {'orders': [order]}, '0123456789abcdef')
+    adopted = _plan_region(mem)['chart_plan']['orders'][0]
+    assert adopted.get('roster_probe') is not True
+
+    mem = {'chapter': 3, 'orders': {}, '_records': [],
+           'world': {'sorties': {}, 'garrison': {'アルマムーン': [chart.HERO]}}}
+    order = {**order, 'source': 'アルマムーン', 'target': 'ドンダム'}
+    replan._adopt_plan(mem, {'orders': [order]}, '0123456789abcdef')
+    adopted = _plan_region(mem)['chart_plan']['orders'][0]
+    assert adopted['roster_probe'] is True
+
+
 def test_garrison_rotation_does_not_empty_rear_castle_with_floor_zero(monkeypatch):
     mem = memory()
     mem['garrison']['アルマムーン'] = ['どうし']

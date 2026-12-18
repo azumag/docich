@@ -94,6 +94,29 @@ def test_early_guard_free_does_not_make_a_solo_hero_move(chapter):
     assert p.deploy_step(generals([chart.HERO]), mem) == [p.pad('b'), p.pad('b')]
 
 
+@pytest.mark.parametrize('chapter', [1, 2])
+def test_early_attack_probe_falls_back_to_the_solo_hero(chapter):
+    # docich#7325: the probe prefers companions, but chapters 1-2 may use the
+    # hero for a normal attack/retake when the live list has nobody else.
+    mem = memory(chapter)
+    order = p._order(mem)
+    order['general'] = replan.MOVE_ANY_GENERAL
+    order['source_probe'] = True
+    assert p.deploy_step(generals([chart.HERO]), mem) == [p.pad('a')]
+    assert _plan_region(mem)['sortie_general'][order['step']] == chart.HERO
+    assert mem['_records'][-1]['decision'] == 'probe_hero_fallback_selected'
+
+
+def test_early_move_probe_does_not_fall_back_to_the_solo_hero():
+    mem = memory(2, purpose='move')
+    order = p._order(mem)
+    order['general'] = replan.MOVE_ANY_GENERAL
+    order['source_probe'] = True
+    assert p.deploy_step(generals([chart.HERO]), mem) == [p.pad('b'), p.pad('b')]
+    assert order['step'] not in (_plan_region(mem).get('sortie_general') or {})
+    assert mem['_records'][-1]['general'] == replan.MOVE_ANY_GENERAL
+
+
 
 
 def test_chapter_three_singleton_castles_can_form_boss_waves():
