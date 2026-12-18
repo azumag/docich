@@ -248,3 +248,34 @@ def test_an_active_order_does_not_starve_plain_post_battle_dialogue(monkeypatch)
         answers.append(actions)
     assert answers == [[], [], [pad('a')]]
     assert any(row['decision'] == 'event_text_advance' for row in state['_records'])
+
+
+def test_textless_no_hand_battle_dialogue_still_advances(monkeypatch):
+    """docich#7348: OCR can fail on a no-hand message panel. Without a cursor
+    there is nothing to choose, so the bounded scripted-dialogue advance owns
+    it instead of waiting for the 100-frame fallback."""
+    import docich.hanjuku.orchestrator as orchestrator
+    import docich.hanjuku.os_layer.screen as screen_module
+    from docich.hanjuku.flows import month as month_flow
+    from docich.hanjuku.os_layer.pixels import Frame
+    from docich.hanjuku_bot import decide, pad
+    from docich.hanjuku_screen import Screen
+
+    monkeypatch.setattr(month_flow, 'army_count_pending_step', lambda screen, mem: [])
+    monkeypatch.setattr(screen_module, 'parse',
+                        lambda frame, phase=None: Screen([], None, '', kind='text'))
+    monkeypatch.setattr(orchestrator, 'classify', lambda frame: 'dialogue')
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g-test', 'generation': 1,
+                'lease_id': 'textless-dialogue-test'}
+    mem = {'chapter': 4, 'month': '4-3', 'tick': 1, '_records': [],
+           'battle': {'ally': 'タルタル', 'enemy': 'ウイナッツォ'},
+           'plan': {'active': 'A:test:M1', 'orders': {'A:test:M1': 'pending'}}}
+    state = {'policy': mem}
+    frame = Frame(256, 224, bytes((255, 255, 255)) * (256 * 224))
+    answers = []
+    for _ in range(EVENT_TEXT_ADVANCE_MAX):
+        actions, state = decide(frame, state, run_identity=identity)
+        answers.append(actions)
+    assert answers == [[], [], [pad('a')]]
+    assert any(row['decision'] == 'event_text_advance' for row in state['_records'])
+    assert not any(row['decision'] == 'no_input_fallback' for row in state['_records'])
