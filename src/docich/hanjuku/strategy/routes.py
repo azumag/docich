@@ -6,7 +6,7 @@ and read the actual roster before forwarding a reinforcement. A chart leg may
 be retraced to an owned castle to bring a rear garrison back toward the front.
 """
 from ..state.lifecycle import SortieStatus, transition_sortie_status
-from ..state.regions import world as _world, sorties as _sorties
+from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
 from collections import deque
 
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
@@ -131,9 +131,258 @@ DIRECT_BLOCKED_LEGS = {
 
 # Owner 2026-11-27 (#5751): 第12話では主人公の城（本城）に主人公含め3人を残す。
 # 計画層（replan）と実行ゲート（orders._ready）が同じ残留数を判定できるよう、
-# ここを正本にする。主人公が本城を離れた後も本城の残留数は変えない（解釈変更は
-# オーナー確認事項。緩和する場合はこの定数1個を下げる）。
-CH12_HOME_KEEP = 3
+# ここを正本にする。第11・12話では主人公の確認済み位置に応じて source_keep が
+# 動く（主人公が本城に居る/不明なら本城3、ハブ在城またはハブ移動中ならハブ3、
+# 主人公が他城へ移った後の本城は1）。
+HERO_GUARD_CHAPTERS = frozenset({11, 12})
+HERO_CASTLE_KEEP = 3
+HERO_SORTIE_MIN = HERO_CASTLE_KEEP + 1
+CH12_HOME_KEEP = HERO_CASTLE_KEEP
+
+
+def hero_confirmed_castle(mem, owned=None):
+    """主人公の居城を正の証拠だけから返す。証拠がなければ None。
+
+    ``orders._hero_station`` が使ってきた証拠規則の正本:
+    完全な将軍一覧、失効していない ``hero_post``、owned な城へ着いた/
+    期限切れになった主人公ソーティ。どれも無いときに本城へ推測で倒れない
+    ことが、ハブ移動シーケンスの安全側判定に必要なのでここで分離する。
+    """
+    from ..os_layer.world import NAME
+    if owned is None:
+        owned = _owned(mem)
+    world = _world(mem)
+    garrison = world.get('garrison') or {}
+    ticks = world.get('garrison_tick') or {}
+    now = int(mem.get('tick') or 0)
+    unknown = set(world.get('general_location_unknown') or ())
+    sorties = _sorties(mem) or {}
+    evidence = []
+    for castle in owned:
+        names = garrison.get(castle)
+        if isinstance(names, list) and NAME in names:
+            tick = ticks[castle] if type(ticks.get(castle)) is int else now
+            evidence.append((tick, 2, castle))
+    hero_sorties = [
+        row for row in sorties.values()
+        if isinstance(row, dict) and row.get('general') == NAME and type(row.get('tick')) is int
+    ]
+    post = mem.get('hero_post')
+    if (NAME not in unknown and isinstance(post, dict)
+            and post.get('castle') in owned and type(post.get('tick')) is int):
+        castle = post['castle']
+        names = garrison.get(castle)
+        superseded_by_list = (isinstance(names, list) and NAME not in names
+                              and type(ticks.get(castle)) is int
+                              and ticks[castle] >= post['tick'])
+        superseded_by_departure = any(row['tick'] > post['tick'] for row in hero_sorties)
+        if not superseded_by_list and not superseded_by_departure:
+            evidence.append((post['tick'], 1, castle))
+    for sortie in hero_sorties:
+        if sortie.get('target') in owned and sortie.get('status') in ('arrived', 'overdue'):
+            evidence.append((sortie['tick'], 0, sortie['target']))
+    return max(evidence)[2] if evidence else None
+
+
+def hero_station(mem, owned=None):
+    """主人公の居城。正の証拠が無いときだけ従来互換で本城を返す。"""
+    return (hero_confirmed_castle(mem, owned)
+            or chart.home_castle(mem.get('chapter') or 0))
+
+
+def _hero_hub_endpoints(mem):
+    chapter = mem.get('chapter') or 0
+    if chapter not in HERO_GUARD_CHAPTERS:
+        return None
+    home = chart.home_castle(chapter)
+    hub = chart.hero_hub(chapter)
+    if not isinstance(home, str) or not isinstance(hub, str) or home == hub:
+        return None
+    return chapter, home, hub
+
+
+def _sequence_target(mem, step, row):
+    if not isinstance(row, dict):
+        return None
+    return row.get('target') or _reserved_move_target(mem, step, row)
+
+
+def _sequence_rows(mem, home, hub, candidates=()):
+    """本城→ハブ移動の候補行を計画・発進snapshot・今回候補から集める。"""
+    rows = []
+    plan = _plan_region(mem)
+    stored = ((plan.get('chart_plan') or {}).get('orders') or ())
+    interim = (mem.get('chart_adjust') or {}).get('interim_order')
+    launched = (_world(mem).get('launched_orders') or {}).values()
+    for row in (*stored, interim, *launched, *(candidates or ())):
+        if not isinstance(row, dict):
+            continue
+        if (row.get('purpose') not in (None, 'move') or row.get('source') != home
+                or row.get('target') != hub or row.get('general') in (None, chart.HERO)):
+            continue
+        rows.append(row)
+    return rows
+
+
+def _matching_sequence_sorties(mem, home, hub, general):
+    out = []
+    for step, sortie in (_sorties(mem) or {}).items():
+        if not isinstance(sortie, dict) or sortie.get('general') != general:
+            continue
+        if sortie.get('source') not in (None, home):
+            continue
+        if _sequence_target(mem, step, sortie) != hub:
+            continue
+        if (sortie.get('purpose') or 'move') != 'move':
+            continue
+        tick = sortie.get('tick')
+        out.append((tick if type(tick) is int else -1, step, sortie))
+    out.sort(key=lambda row: (row[0], row[1]))
+    return [row[-1] for row in out]
+
+
+def hero_hub_marching(mem, hub=None):
+    """主人公がハブへ向かう移動として発進済み/行軍中か。"""
+    from ..os_layer.world import NAME
+    chapter = mem.get('chapter') or 0
+    hub = hub or chart.hero_hub(chapter)
+    if not hub:
+        return False
+    live = {'launched', 'launched_unconfirmed', 'en_route', 'overdue'}
+    for step, sortie in (_sorties(mem) or {}).items():
+        if (isinstance(sortie, dict) and sortie.get('general') == NAME
+                and sortie.get('status') in live
+                and _sequence_target(mem, step, sortie) == hub
+                and (sortie.get('purpose') or 'move') == 'move'):
+            return True
+    status = _plan_region(mem).get('orders') or {}
+    rows = list(((_plan_region(mem).get('chart_plan') or {}).get('orders') or ()))
+    rows.extend((_world(mem).get('launched_orders') or {}).values())
+    return any(isinstance(row, dict) and row.get('general') == NAME
+               and row.get('target') == hub and row.get('purpose') in (None, 'move')
+               and status.get(row.get('step')) in ('launched', 'launched_unconfirmed')
+               for row in rows)
+
+
+def hero_hub_sequence(mem, owned=None, *, candidates=()):
+    """第11・12話の本城→ハブ護衛シーケンスの確認状態を更新して返す。
+
+    護衛は、ハブ在城・本城→ハブの live/arrived ソーティ・launched 注文を
+    「発進確認済み」、計画上の pending を「未発進」、failed/cancel/帰還を
+    「失敗」として数える。章違い・ハブ喪失・主人公のハブ在城確認で簿記を
+    無効化する。戻り値は一覧化した状態で、内部簿記そのものではない。
+    """
+    endpoints = _hero_hub_endpoints(mem)
+    if endpoints is None:
+        mem.pop('hero_hub_sequence', None)
+        return {'active': False, 'confirmed': [], 'pending': [], 'unlaunched': [],
+                'failed': [], 'confirmed_count': 0, 'hero_marching': False,
+                'in_progress': False}
+    chapter, home, hub = endpoints
+    if owned is None:
+        owned = _owned(mem)
+    confirmed_hero = hero_confirmed_castle(mem, owned)
+    if hub not in owned or confirmed_hero == hub:
+        mem.pop('hero_hub_sequence', None)
+        return {'active': False, 'home': home, 'hub': hub, 'confirmed': [],
+                'pending': [], 'unlaunched': [], 'failed': [], 'confirmed_count': 0,
+                'hero_marching': hero_hub_marching(mem, hub), 'in_progress': False}
+
+    now = int(mem.get('tick') or 0)
+    book = mem.get('hero_hub_sequence')
+    if not isinstance(book, dict) or book.get('chapter') != chapter:
+        book = {'chapter': chapter, 'home': home, 'hub': hub, 'escorts': {}}
+    if book.get('home') != home or book.get('hub') != hub:
+        book = {'chapter': chapter, 'home': home, 'hub': hub, 'escorts': {}}
+    escorts = book.setdefault('escorts', {})
+    if not isinstance(escorts, dict):
+        escorts = book['escorts'] = {}
+
+    rows = _sequence_rows(mem, home, hub, candidates)
+    flagged = [row for row in rows if row.get('hero_escort_move') is True]
+    tracked = {row.get('general') for row in flagged}
+    tracked |= set(escorts)
+    rows = [row for row in rows if row.get('general') in tracked]
+    rows_by_general = {}
+    for row in rows:
+        general = row.get('general')
+        if isinstance(general, str):
+            rows_by_general.setdefault(general, row)
+
+    status = _plan_region(mem).get('orders') or {}
+    garrison = _world(mem).get('garrison') or {}
+    ticks = _world(mem).get('garrison_tick') or {}
+    hub_roster = set(garrison.get(hub) or ())
+    home_roster = set(garrison.get(home) or ())
+    positive = {'launched', 'launched_unconfirmed', 'en_route', 'arrived', 'overdue'}
+    negative = {'cancelled', 'closed', 'recalled', 'arrived_house', 'redirected_house'}
+
+    for general, row in rows_by_general.items():
+        entry = escorts.setdefault(general, {})
+        entry['step'] = row.get('step') or entry.get('step')
+        entry.setdefault('first_seen', now)
+        entry['updated'] = now
+
+    for general in list(escorts):
+        row = rows_by_general.get(general)
+        entry = escorts.get(general)
+        if not isinstance(entry, dict):
+            entry = escorts[general] = {}
+        step = (row or {}).get('step') or entry.get('step')
+        state = status.get(step)
+        if state is None and isinstance((row or {}).get('local_step'), str):
+            state = status.get((row or {}).get('local_step'))
+        failed = state in ('failed', 'closed', 'cancelled')
+        confirmed = state in ('launched', 'launched_unconfirmed')
+        if general in hub_roster:
+            confirmed = True
+        sorties = _matching_sequence_sorties(mem, home, hub, general)
+        if sorties:
+            latest = sorties[-1]
+            if latest.get('status') in negative:
+                failed = True
+            elif latest.get('status') in positive:
+                confirmed = True
+        confirmed_at = entry.get('confirmed_at')
+        if confirmed and type(confirmed_at) is not int:
+            confirmed_at = entry['confirmed_at'] = now
+        home_tick = ticks.get(home)
+        if (confirmed and type(confirmed_at) is int and general in home_roster
+                and type(home_tick) is int and home_tick > confirmed_at):
+            failed = True         # 帰還: 発進後に本城の新しい名簿へ戻った
+        if failed:
+            entry['state'] = 'failed'
+            entry['failed_at'] = now
+        elif confirmed:
+            entry['state'] = 'confirmed'
+        elif row is not None:
+            entry['state'] = 'pending'
+        elif entry.get('state') not in ('confirmed', 'failed'):
+            escorts.pop(general, None)
+            continue
+        entry['updated'] = now
+
+    if escorts or rows_by_general:
+        mem['hero_hub_sequence'] = book
+    else:
+        mem.pop('hero_hub_sequence', None)
+    confirmed_names = [g for g, row in escorts.items()
+                       if isinstance(row, dict) and row.get('state') == 'confirmed']
+    pending = [g for g, row in escorts.items()
+               if isinstance(row, dict) and row.get('state') == 'pending']
+    failed_names = [g for g, row in escorts.items()
+                    if isinstance(row, dict) and row.get('state') == 'failed']
+    marching = hero_hub_marching(mem, hub)
+    return {'active': bool(mem.get('hero_hub_sequence')), 'home': home, 'hub': hub,
+            'confirmed': confirmed_names, 'pending': pending, 'unlaunched': list(pending),
+            'failed': failed_names, 'confirmed_count': len(set(confirmed_names)),
+            'hero_marching': marching,
+            'in_progress': bool(confirmed_names or marching)}
+
+
+def hero_hub_sequence_in_progress(mem, owned=None):
+    """ハブを3名残しに切り替える護衛/主人公移動が進行中か。"""
+    return hero_hub_sequence(mem, owned).get('in_progress') is True
 
 
 def source_unlisted(mem, source):
@@ -152,15 +401,45 @@ def source_unlisted(mem, source):
 def source_keep(mem, source):
     """Residents a source castle must keep after its sends in one plan.
 
-    第12話の本城は CH12_HOME_KEEP、それ以外は sender_min - 1（1名城からは
-    出撃できないため、送出後は最低1名残す。guard_free の第1〜3話・第9話は0）。
-    計画層の予約計算と実行ゲートの判定が同じ関数を呼ぶことで、計画後に
-    ゲートで保留される注文を作らない。
+    第11・12話だけ、主人公の確認済み位置で本城/ハブの残留数を動かす。
+    主人公が本城に居るか居場所不明なら本城は安全側の3名。主人公が他城へ
+    移ったと確認できた後の本城は1名。ハブは主人公在城、または護衛発進/
+    主人公行軍でハブ移動シーケンスが進行中なら3名。それ以外は従来どおり
+    sender_min - 1（guard_free の章は0）。
     """
     chapter = mem.get('chapter') or 0
-    if chapter == 12 and source == chart.home_castle(12):
-        return CH12_HOME_KEEP
+    if chapter in HERO_GUARD_CHAPTERS:
+        home = chart.home_castle(chapter)
+        hub = chart.hero_hub(chapter)
+        if source == home:
+            confirmed = hero_confirmed_castle(mem)
+            return HERO_CASTLE_KEEP if confirmed in (None, home) else 1
+        if source == hub:
+            confirmed = hero_confirmed_castle(mem)
+            if confirmed == hub or hero_hub_sequence_in_progress(mem):
+                return HERO_CASTLE_KEEP
+            return 1
     return max(0, chart.sender_min(chapter) - 1)
+
+
+def hero_home_guard_wait(mem):
+    """主人公が本城で少数守備のまま出撃を待っているだけの状態か。
+
+    issue 自動発行の抑止にだけ使う狭い判定: 第11・12話、主人公の本城在城が
+    正の証拠で確認でき、本城名簿が読め、その一意人数が主人公を含め1〜3名。
+    居場所不明・ハブ/他城在城・4名以上・名簿未読では抑止しない。
+    """
+    chapter = mem.get('chapter') or 0
+    if chapter not in HERO_GUARD_CHAPTERS:
+        return False
+    home = chart.home_castle(chapter)
+    if hero_confirmed_castle(mem) != home:
+        return False
+    roster = sender_roster(mem, home)
+    if not isinstance(roster, list):
+        return False
+    uniq = {name for name in roster if isinstance(name, str)}
+    return 1 <= len(uniq) <= HERO_CASTLE_KEEP
 
 
 def sender_roster(mem, castle, garrison=None):

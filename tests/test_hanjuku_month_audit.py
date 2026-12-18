@@ -5277,3 +5277,39 @@ def test_boss_entry_unavailable_egg_does_not_close_a_confirmed_card_window(runti
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
     assert records[0]['battle_event']['resources'] == ['card']
+
+
+def test_ch11_hero_home_guard_wait_downgrades_zero_month(runtime_dir):
+    home = chart.home_castle(11)
+    world = {'garrison': {home: [chart.HERO, 'g1']}, 'sorties': {},
+             'launched_orders': {}, 'gold': 10}
+    old = run_month(runtime_dir, 11, '62-9', 1000, 100, world=world)
+    boundary(runtime_dir, old, state(11, '62-10', 200, launches=0, world=world), 1200)
+    old = run_month(runtime_dir, 11, '62-10', 1200, 100, launches=0, world=world)
+    boundary(runtime_dir, old, state(11, '62-11', 400, launches=0, world=world), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'zero_unverified'
+    assert record['confidence'] == 'medium'
+    assert 'hero_home_guard_wait' in record['confidence_reasons']
+    assert record['auto_file'] is False
+
+
+def test_progress_stall_incident_is_not_auto_filed_during_hero_home_guard_wait(runtime_dir):
+    home = chart.home_castle(11)
+    mem = {
+        'chapter': 11, 'month': '62-9', 'tick': 100, 'captured': [],
+        'world': {'garrison': {home: [chart.HERO, 'g1']}, 'sorties': {}},
+        'plan': {'orders': {}, 'chart_plan': {}}, 'tally': {},
+    }
+    after = {'phase': 'field', 'bot_version': 'synthetic-v1'}
+    record = audit._progress_stall_incident(
+        runtime_dir, mem, after, (11, 0, None), 1800.0, 2000.0)
+    assert record['auto_file'] is False
+    assert record['hero_guard']['waiting'] is True
+    assert 'hero_home_guard_wait' in record['confidence_reasons']
+
+    mem['world']['garrison'][home] = [chart.HERO, 'g1', 'g2', 'g3']
+    record = audit._progress_stall_incident(
+        runtime_dir, mem, after, (11, 0, None), 1800.0, 2000.0)
+    assert record['auto_file'] is True
+    assert record['hero_guard']['waiting'] is False

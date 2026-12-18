@@ -403,3 +403,106 @@ def test_escort_flag_survives_validation_on_the_stored_plan(monkeypatch):
     by_general = {o['general']: o for o in adopted}
     assert by_general['e1'].get('hero_escort_move') is True
     assert by_general[HERO].get('hero_hub_move') is True
+
+
+# --------------------------------------------- chapters 11/12 strict sequence
+
+HOME11 = chart.home_castle(11)
+HUB11 = chart.hero_hub(11)
+
+
+def mem_ch11(garrison, sorties=None, egg_holders=()):
+    mem = {'chapter': 11, 'month': '62-9', 'tick': 1000, '_records': [],
+           'captured': [HOME11, HUB11], 'lost': [],
+           'egg_types': {name: 'まねっこ' for name in egg_holders},
+           'egg_uses': {name: 4 for name in egg_holders}, 'house_eggs': {}}
+    _world(mem)['garrison'] = dict(garrison)
+    _world(mem)['sorties'] = dict(sorties or {})
+    return mem
+
+
+def hero_move11():
+    return {'general': HERO, 'source': HOME11, 'target': HUB11, 'cards': [],
+            'after': None, 'purpose': 'move', 'hero_hub_move': True, 'note': 'x'}
+
+
+def test_ch11_sequence_is_not_started_when_two_escorts_cannot_be_composed():
+    # 主人公+非主人公2名の3名だけでは、待機1・護衛2・主人公1の4名条件を満たさない。
+    garrison = {HOME11: [HERO, 'g1', 'g2'], HUB11: ['h1']}
+    mem = mem_ch11(garrison, egg_holders={'g1', 'g2'})
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME11, HUB11}, garrison, set(), hero_move11(), [])
+    assert not [o for o in result if o.get('hero_hub_move') is True]
+    assert not [o for o in result if o.get('hero_escort_move') is True]
+
+
+def test_ch11_backup_escort_is_used_only_after_egg_holders():
+    # 卵持ち1名だけでは2名に満たないので、健全な非卵持ちを2人目に補充する。
+    garrison = {HOME11: [HERO, 'egg1', 'plain1', 'stay'], HUB11: ['h1']}
+    mem = mem_ch11(garrison, egg_holders={'egg1'})
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME11, HUB11}, garrison, set(), hero_move11(), [])
+    escorts = [o for o in result if o.get('hero_escort_move') is True]
+    assert len(escorts) == 2
+    assert escorts[0]['general'] == 'egg1'
+    assert escorts[1]['general'] == 'plain1'
+    assert all(o['source'] == HOME11 for o in escorts)
+    assert [o.get('hero_hub_move') is True for o in result].count(True) == 1
+
+
+def _sequence_orders(statuses):
+    hero = {'general': HERO, 'source': HOME11, 'target': HUB11, 'cards': [],
+            'after': None, 'purpose': 'move', 'hero_hub_move': True,
+            'step': 'H1', 'note': 'x'}
+    escorts = [
+        {'general': 'g1', 'source': HOME11, 'target': HUB11, 'cards': [],
+         'after': None, 'purpose': 'move', 'hero_escort_move': True,
+         'step': 'E1', 'note': 'x'},
+        {'general': 'g2', 'source': HOME11, 'target': HUB11, 'cards': [],
+         'after': None, 'purpose': 'move', 'hero_escort_move': True,
+         'step': 'E2', 'note': 'x'},
+    ]
+    # 護衛2名は既に本城を離れ、主人公と待機1名だけが残った状態を使う。
+    mem = mem_ch11({HOME11: [HERO, 'stay'], HUB11: ['h1']})
+    rows = [hero, *escorts]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'H1': 'pending', **statuses}
+    return mem, hero, escorts
+
+
+def test_ch11_hero_waits_for_two_launched_escorts_and_failed_escorts_do_not_release():
+    mem, hero, _escorts = _sequence_orders({'E1': 'pending', 'E2': 'pending'})
+    assert orders._hero_hub_sequence_gate(hero, mem) is True
+    assert orders._ready(hero, mem) is False
+    assert orders.order_start_blocker(hero, mem) == 'hero_hub_sequence_gate'
+
+    mem, hero, _escorts = _sequence_orders({'E1': 'launched', 'E2': 'pending'})
+    assert orders._hero_hub_sequence_gate(hero, mem) is True
+
+    mem, hero, _escorts = _sequence_orders({'E1': 'launched', 'E2': 'launched'})
+    assert orders._hero_hub_sequence_gate(hero, mem) is False
+    assert orders._ready(hero, mem) is True
+
+    # 既存の _hero_escort_pending は failed でも主人公を解除するが、11・12話の
+    # 本城→ハブでは failed 護衛を発進確認済みに数えず、主人公は解除されない。
+    mem, hero, _escorts = _sequence_orders({'E1': 'launched', 'E2': 'failed'})
+    assert orders._hero_hub_sequence_gate(hero, mem) is True
+    assert orders._ready(hero, mem) is False
+
+
+def test_ch11_second_escort_is_exempt_from_the_home_keep_only_while_completing_the_pair():
+    # 1人目発進後は「本城有効 + 発進確認済み護衛 >= 4」。本城3名でも2人目を出せる。
+    mem = mem_ch11({HOME11: [HERO, 'g2', 'stay'], HUB11: ['h1']})
+    e1 = {'general': 'g1', 'source': HOME11, 'target': HUB11, 'purpose': 'move',
+          'hero_escort_move': True, 'step': 'E1', 'cards': [], 'after': None}
+    e2 = {'general': 'g2', 'source': HOME11, 'target': HUB11, 'purpose': 'move',
+          'hero_escort_move': True, 'step': 'E2', 'cards': [], 'after': None}
+    _plan_region(mem)['chart_plan'] = {'orders': [e1, e2]}
+    _plan_region(mem)['orders'] = {'E1': 'launched', 'E2': 'pending'}
+    assert orders._ready(e2, mem) is True
+
+    # 発進確認済みが0名なら本城3名を割る通常送出のままで、免除は効かない。
+    mem = mem_ch11({HOME11: [HERO, 'g2', 'stay'], HUB11: ['h1']})
+    _plan_region(mem)['chart_plan'] = {'orders': [dict(e1), dict(e2)]}
+    _plan_region(mem)['orders'] = {'E1': 'pending', 'E2': 'pending'}
+    assert orders._ready(dict(e2), mem) is False

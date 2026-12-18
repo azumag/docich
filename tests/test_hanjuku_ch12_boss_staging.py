@@ -100,7 +100,7 @@ def test_a_measured_spawned_boss_keeps_parallel_waves_after_a_side_castle_loss(m
     plan(mem)                       # the all-captured spawn condition is latched
     mem = json.loads(json.dumps(mem))
     _world(mem)['garrison'][HOME] = ['A', 'B', 'C', 'D']
-    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E']
+    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E', 'F']
     _world(mem).setdefault('garrison_tick', {})[STAGE] = 1150
     mem['hero_post'] = {'castle': STAGE, 'tick': 1100}
     mem['tick'] = 1200
@@ -124,7 +124,7 @@ def test_a_hotloaded_measured_boss_cell_restores_the_spawn_latch_after_a_loss(mo
     mem['lost'] = ['アファニア']
     mem['boss_cell'] = {'chapter': 12, 'cell': [498, 253], 'tick': 900}
     _world(mem)['garrison'][HOME] = ['A', 'B', 'C', 'D']
-    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E']
+    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E', 'F']
     _world(mem).setdefault('garrison_tick', {})[STAGE] = 1150
     mem['hero_post'] = {'castle': STAGE, 'tick': 1100}
     mem['tick'] = 1200
@@ -188,7 +188,7 @@ def test_the_hero_in_the_staging_roster_opens_the_boss_waves_from_that_castle_on
     mem = memory()
     plan(mem)
     mem = json.loads(json.dumps(mem))       # the book survives a JSON round trip
-    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E']
+    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E', 'F']
     _world(mem).setdefault('garrison_tick', {})[STAGE] = 1150
     mem['hero_post'] = {'castle': STAGE, 'tick': 1100}
     mem['tick'] = 1200
