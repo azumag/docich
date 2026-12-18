@@ -128,6 +128,63 @@ def _battle_transition_visuals(frame):
 
 
 
+
+def _note_input_silence(mem, kind, phase, actions, streak):
+    """Snapshot live bounded-wait owners as input silence escalates.
+
+    docich#7354: bounded_wait の owner（発射確認・月次・行軍・戦闘等）が活きている間は
+    no_input_fallback が抑止される設計で、待ちが無限に延びると外部 watchdog
+    (600s) のコーナー停止だけが残り、停止時の決定表には誰が待ちを所有していたか
+    残らない。無入力の経過が 120/300/540 秒を超えた時点で一度ずつ、活きている
+    owner キーと画面状態を記録し、次の停滞を自己説明可能にする。入力が再開すれば
+    再武装する。診断のみで入力計画には使わない。
+    """
+    now = time.monotonic()
+    if actions:
+        mem.pop('_input_silence_since', None)
+        mem.pop('_input_silence_reported', None)
+        return
+    since = mem.get('_input_silence_since')
+    if type(since) is not float or not (0 < since <= now):
+        # monotonic は再起動で巻き戻るため、未来や未初期化はこの観測から数え直す。
+        since = now
+        mem['_input_silence_since'] = since
+        mem.pop('_input_silence_reported', None)
+        return
+    elapsed = now - since
+    reported = mem.setdefault('_input_silence_reported', [])
+    if not isinstance(reported, list):
+        return
+    for threshold in (120.0, 300.0, 540.0):
+        if elapsed < threshold or threshold in reported:
+            continue
+        reported.append(threshold)
+        flow_state = _flow(mem)
+        owners = {
+            'battle': bool(mem.get('battle')),
+            'menu_open_grace': bool(menu_open_grace_active(mem)),
+        }
+        for key in ('house', 'month_sub', 'y_jump', 'resume_egg_ritual', 'launch_probe'):
+            if owned_value(mem, key):
+                owners[key] = True
+        for key in ('recall', 'sortie_attempt', 'departure_request'):
+            value = flow_state.get(key)
+            if value:
+                owners[key] = sorted(value) if isinstance(value, dict) and len(value) <= 6 else True
+        from .state.regions import plan as _plan_region
+        metric = {
+            'silence_seconds': round(elapsed, 1),
+            'threshold': threshold,
+            'owners': owners,
+            'sortie_launch_pending': mem.get('sortie_launch_pending'),
+            'frozen_streak': streak,
+            'active_plan': _plan_region(mem).get('active'),
+        }
+        decision_log._record(mem, 'input_silence_owner_snapshot', screen=kind, phase=phase,
+                observed_metric=metric,
+                reason='入力ゼロの経過が閾値を超えたため、bounded wait のどの owner が待ちを所有しているかを記録する')
+
+
 def _trace_command_open_frame(mem, kind, phase):
     """Append this frame's kind to a live command-open pending's bounded trace.
 
@@ -3581,6 +3638,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                        observed_metric={'frozen_observations':streak,'frame_sha256':digest},
                        reason='同一画面で入力0件の観測が上限を超えたため、フェーズ別の既定入力で保留を解消する')
         streak=0
+    _note_input_silence(mem, kind, phase, actions, streak)
     updated['no_input_streak']=streak
     updated['no_input_frames']=[hold_key]+[d for d in frozen if d!=hold_key][:1]
     updated['screen_kind']=kind
