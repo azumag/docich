@@ -3603,6 +3603,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         present = (_world(mem).get('garrison') or {}).get(order['source'])
         if (_singleton_probe_must_be_read_only(present, chapter, order.get('purpose'), order.get('target'))
                 and order.get('hero_hub_move') is not True   # owner: the hero may leave alone
+                and order.get('corridor_hero') is not True   # trusted ch9 gather move
                 and order.get('roster_probe') is not True):
             # A new joiner is unconfirmed until the castle's live list is
             # opened. Since #3578's confirmed-source policy names the generic
