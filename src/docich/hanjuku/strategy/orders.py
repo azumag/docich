@@ -914,6 +914,100 @@ def _hero_escort_pending(order, mem, *, status=None) -> bool:
     return False
 
 
+def _hero_home_hub_order(order, mem):
+    """第11・12話で本城からハブへ直接向かう主人公移動か。"""
+    chapter = mem.get('chapter') or 0
+    return (isinstance(order, dict)
+            and chapter in routes.HERO_GUARD_CHAPTERS
+            and order.get('hero_hub_move') is True
+            and order.get('purpose') == 'move'
+            and order.get('source') == chart.home_castle(chapter)
+            and order.get('target') == chart.hero_hub(chapter))
+
+
+def _hero_sequence_residents(mem, castle):
+    """護衛シーケンス判定に使う、在城が有効な名前一意集合。
+
+    一覧に残ったまま行軍中の将軍を二重に数えない（発進確認済み護衛は
+    confirmed 側で数える）。所在不明も有効人数に含めない。
+    """
+    names = routes.sender_roster(mem, castle)
+    if not isinstance(names, list):
+        return None
+    en_route, _targets = _en_route(mem)
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    return {n for n in names if isinstance(n, str)
+            and n not in set(en_route or ()) and n not in unknown}
+
+
+def _hero_hub_sequence_gate(order, mem) -> bool:
+    """第11・12話の本城→ハブ主人公移動を護衛シーケンス完了まで保留する。
+
+    発進確認済み護衛が2名そろい、未発進護衛が無く、主人公の後にも本城へ
+    非主人公1名が残る場合だけ解除する。失敗した護衛は発進確認済みから
+    外れるため、ここでは failed を解除理由にしない。
+    """
+    if not _hero_home_hub_order(order, mem):
+        return False
+    chapter = mem.get('chapter') or 0
+    home = chart.home_castle(chapter)
+    state = routes.hero_hub_sequence(mem)
+    if len(set(state.get('confirmed') or ())) < 2:
+        return True
+    if state.get('pending'):
+        return True
+    residents = _hero_sequence_residents(mem, home)
+    if isinstance(residents, set):
+        nonhero = {n for n in residents if n != NAME}
+        if not nonhero:
+            return True
+    return False
+
+
+def _hero_keep_hold(order, mem):
+    """第11・12話の keep>=3 城からの送出が残留数を割るならその観測を返す。
+
+    ``roster_probe`` は読み取り専用なので対象外。一方、読み取りを兼ねない
+    ``source_probe`` も送出し得るため keep をすり抜けさせない。本城→ハブの
+    護衛・主人公移動だけ、シーケンスを構成するための条件付き免除がある。
+    """
+    chapter = mem.get('chapter') or 0
+    if chapter not in (11, 12) or order.get('roster_probe') is True:
+        return None
+    source = _source(order, mem)
+    keep = routes.source_keep(mem, source)
+    if keep < 3:
+        return None
+    names = routes.sender_roster(mem, source)
+    if not isinstance(names, list):
+        return None
+    uniq = {n for n in names if isinstance(n, str)}
+    if len(uniq) > keep:
+        return None
+
+    home = chart.home_castle(chapter)
+    hub = chart.hero_hub(chapter)
+    if source == home and order.get('purpose') == 'move' and order.get('target') == hub:
+        state = routes.hero_hub_sequence(mem)
+        confirmed = set(state.get('confirmed') or ())
+        hero_home = routes.hero_confirmed_castle(mem) == home
+        residents = _hero_sequence_residents(mem, source)
+        effective = len(residents) if isinstance(residents, set) else len(uniq)
+        if order.get('hero_escort_move') is True:
+            general = order.get('general')
+            valid = isinstance(general, str) and general not in (NAME, chart_adjust.PROBE_GENERAL)
+            if (hero_home and valid and effective + len(confirmed) >= 4
+                    and len(confirmed) < 2):
+                return None
+        if order.get('hero_hub_move') is True:
+            nonhero = ({n for n in residents if n != NAME}
+                       if isinstance(residents, set) else {n for n in uniq if n != NAME})
+            if (hero_home and len(confirmed) >= 2 and not state.get('pending')
+                    and len(nonhero) >= 1):
+                return None
+    return {'castle': source, 'names': sorted(uniq), 'keep': keep}
+
+
 def _ready(order, mem) -> bool:
     # docich#4690: a source-list probe carries no named general, so every
     # later readiness check (the corridor road gate included) answers for a
@@ -923,9 +1017,13 @@ def _ready(order, mem) -> bool:
     # from the source list; only the endpoints must be real castles.
     if (order.get('source_probe') is True
             and order.get('general') == chart_adjust.PROBE_GENERAL):
+        if _hero_keep_hold(order, mem) is not None:
+            return False
         cells = chart.castles(mem.get('chapter') or 0)
         return _source(order, mem) in cells and order.get('target') in cells
-    if _hero_escort_pending(order, mem):
+    if _hero_hub_sequence_gate(order, mem):
+        return False    # 第11・12話は護衛2名の発進確認まで主人公を出さない
+    if not _hero_home_hub_order(order, mem) and _hero_escort_pending(order, mem):
         return False    # 先行2名の移動指示が計画に残る間は主人公を先に出さない
     boss_source_gate = ((mem.get('chapter') or 0) in routes.BOSS_BLOCKED_SOURCES
                         and chart.is_boss_castle(order.get('target')))
@@ -954,23 +1052,17 @@ def _ready(order, mem) -> bool:
     # 置き換えず足し合わせる。完全読みが無いときだけ1ページ分の人数で判定する。
     # 2026-12-15 本番 g1639: 名指しで止まった4名のページが18名の完全読みを置き換え、
     # 1名出発しただけで本城3名と判定し、本城発の注文を全て保留していた。
-    if (mem.get('chapter') or 0) == 12:
-        _home = chart.home_castle(12)
-        _src = _source(order, mem)
-        if (_home and _src == _home
-                and order.get('roster_probe') is not True):
-            _names = routes.sender_roster(mem, _home)
-            if isinstance(_names, list):
-                _uniq = {n for n in _names if isinstance(n, str)}
-                if len(_uniq) <= routes.source_keep(mem, _home):
-                    _step = str(order.get('step'))
-                    _marks = mem.setdefault('ch12_home_keep_three', {})
-                    if isinstance(_marks, dict) and _marks.get(_step) != len(_uniq):
-                        _marks[_step] = len(_uniq)
-                        _record(mem, 'ch12_home_keep_three', chart_step=order.get('step'),
-                                observed_metric={'castle': _home, 'names': sorted(_uniq)},
-                                reason='第12話では主人公の城に主人公含め3人を残すため、この注文を保留する')
-                    return False
+    hold = _hero_keep_hold(order, mem)
+    if hold is not None:
+        _step = str(order.get('step'))
+        _marks = mem.setdefault('ch12_home_keep_three', {})
+        if isinstance(_marks, dict) and _marks.get(_step) != len(hold['names']):
+            _marks[_step] = len(hold['names'])
+            _record(mem, 'ch12_home_keep_three', chart_step=order.get('step'),
+                    observed_metric={'castle': hold['castle'], 'names': hold['names'],
+                                     'keep': hold['keep']},
+                    reason='第11・12話では主人公/護衛シーケンスの城に必要な人数を残すため、この注文を保留する')
+        return False
     if '_run_identity' in mem:
         # An adopted/hotloaded plan may outlive its native map receipt. The
         # runtime must never navigate either endpoint from that old plan.
@@ -2828,7 +2920,9 @@ def order_start_blocker(order, mem, *, status=None, owned=None):
         owned = _owned(mem)
     if not (status.get(step) in (None, 'pending') or _boss_retry_due(order, mem)):
         return 'not_pending'
-    if _hero_escort_pending(order, mem, status=status):
+    if _hero_hub_sequence_gate(order, mem):
+        return 'hero_hub_sequence_gate'
+    if not _hero_home_hub_order(order, mem) and _hero_escort_pending(order, mem, status=status):
         return 'hero_escort_pending'
     purpose, target = order.get('purpose'), order.get('target')
     if (purpose != 'move' and not chart.is_boss_castle(target)
@@ -3682,51 +3776,8 @@ def _unplaced_castle_generals(mem):
 
 
 def _hero_station(mem, owned):
-    """The castle the newest evidence puts the hero in (home when unknown).
-
-    Follows the same evidence rules as ``routes.hero_castle``:
-    - A complete general list naming him (an unticked arrival-booked list
-      ranks at the current tick so it competes with older posts).
-    - ``hero_post`` unless the hero's location is marked unknown, that castle's
-      complete list no longer names him, or a newer hero sortie already left.
-    - An arrived/overdue hero sortie targeting an owned castle.
-    """
-    world = _world(mem)
-    garrison = world.get('garrison') or {}
-    ticks = world.get('garrison_tick') or {}
-    now = int(mem.get('tick') or 0)
-    unknown = set(world.get('general_location_unknown') or ())
-    sorties = _sorties(mem) or {}
-
-    evidence = []
-    for castle in owned:
-        names = garrison.get(castle)
-        if isinstance(names, list) and NAME in names:
-            t = ticks[castle] if type(ticks.get(castle)) is int else now
-            evidence.append((t, 2, castle))
-
-    hero_sorties = [
-        s for s in sorties.values()
-        if isinstance(s, dict) and s.get('general') == NAME and type(s.get('tick')) is int
-    ]
-    post = mem.get('hero_post')
-    if (NAME not in unknown and isinstance(post, dict)
-            and post.get('castle') in owned and type(post.get('tick')) is int):
-        castle = post['castle']
-        names = garrison.get(castle)
-        superseded_by_list = (isinstance(names, list) and NAME not in names
-                              and type(ticks.get(castle)) is int
-                              and ticks[castle] >= post['tick'])
-        superseded_by_departure = any(s['tick'] > post['tick'] for s in hero_sorties)
-        if not superseded_by_list and not superseded_by_departure:
-            evidence.append((post['tick'], 1, castle))
-
-    for sortie in hero_sorties:
-        if sortie.get('target') in owned and sortie.get('status') in ('arrived', 'overdue'):
-            evidence.append((sortie['tick'], 0, sortie['target']))
-
-    return max(evidence)[2] if evidence else chart.home_castle(mem.get('chapter') or 0)
-
+    """The castle the newest evidence puts the hero in (home when unknown)."""
+    return routes.hero_station(mem, owned)
 
 def _arrival_castle(mem, owned):
     """Where joiners appear: the hero's current station (home if unknown).

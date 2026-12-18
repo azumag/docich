@@ -128,12 +128,35 @@ def _drop_depleted_sources(mem, owned):
     return remaining or set(owned)
 
 
+HERO_SEQUENCE_MOVE_RETRY_LIMIT = routes.HERO_SEQUENCE_MOVE_RETRY_LIMIT
+
+
+def _hero_guard_sequence_move(mem, move):
+    """第11・12話の本城→ハブ護衛シーケンスに属する移動か。"""
+    chapter = mem.get('chapter') or 0
+    if chapter not in routes.HERO_GUARD_CHAPTERS or not isinstance(move, dict):
+        return False
+    if move.get('hero_escort_move') is not True and move.get('hero_hub_move') is not True:
+        return False
+    return (move.get('purpose') in (None, 'move')
+            and move.get('source') == chart.home_castle(chapter)
+            and move.get('target') == chart.hero_hub(chapter))
+
+
+def _move_leg_failure_count(row):
+    if isinstance(row, dict) and type(row.get('count')) is int:
+        return max(1, row['count'])
+    return 1
+
+
 def _filter_failed_move_legs(mem, moves):
     """Drop move legs that already failed this month (owner 2026-11-27).
 
     The same 移動 (アルマムーン>スペンソニア) used to be re-planned under a fresh
     step name after every cancel, so a month could spend its whole budget on one
-    impossible transfer. A failed leg is remembered per month.
+    impossible transfer. A failed leg is remembered per month. 第11・12話の
+    本城→ハブ護衛シーケンスだけは、状況が変わった後の立て直しを許すため
+    無条件には落とさず、月内の再試行上限まで残す。
     """
     raw = mem.get('move_leg_failed')
     if not isinstance(raw, dict):
@@ -141,8 +164,17 @@ def _filter_failed_move_legs(mem, moves):
     failed = {leg for leg, row in raw.items() if _move_leg_still_failed(mem, leg, row)}
     if not failed:
         return list(moves)
-    return [m for m in moves
-            if f"{m.get('source')}>{m.get('target')}" not in failed]
+    out = []
+    for move in moves:
+        leg = f"{move.get('source')}>{move.get('target')}"
+        if leg not in failed:
+            out.append(move)
+            continue
+        row = raw.get(leg)
+        if (_hero_guard_sequence_move(mem, move)
+                and _move_leg_failure_count(row) < HERO_SEQUENCE_MOVE_RETRY_LIMIT):
+            out.append(move)
+    return out
 
 
 def _move_leg_still_failed(mem, leg, row):
@@ -185,7 +217,23 @@ def _status_resident_unlisted(mem, castle):
                for row in (rows.values() if isinstance(rows, dict) else ()))
 
 
-def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
+def _hero_sequence_count_credit(mem, castle, reserved):
+    """Reserved sequence members still standing at ``castle``.
+
+    第11・12話の本城では、護衛2・主人公1・待機1の核を通常注文から外しつつ、
+    その核が在城している間は城の人数判定へ数える。これにより核を超える
+    余剰は従来どおり攻撃・中継へ出せる一方、核そのものは使われない。
+    """
+    if not reserved or (mem.get('chapter') or 0) not in routes.HERO_GUARD_CHAPTERS:
+        return 0
+    if castle != chart.home_castle(mem.get('chapter') or 0):
+        return 0
+    residents = _sender_residents(mem, _world(mem).get('garrison') or {}, castle) or ()
+    return len(set(reserved) & {g for g in residents if isinstance(g, str)})
+
+
+def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False,
+                    sequence_reserved=()):
     """(source, general) for an interim sortie to ``target``, or None.
 
     A castle whose general list we last read is used as measured: an empty one
@@ -268,12 +316,14 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
             return True
         return len(set(free[c])) >= GATEWAY_HUB_GUARD
 
-    staffed = sorted((c for c in owned if len(set(free[c])) >= need and _hub_ready(c)
-                      and _spares(free[c], unavailable_for_attack, sole) and c not in excluded
-                      # 第12話の本城は実行ゲート(ch12_home_keep_three)と同じ残留数で揃える:
-                      # 計画が3名の本城から攻撃を予約しても実行時に保留されるだけになる。
-                      and (chapter != 12 or c != home
-                           or len(set(free[c])) > routes.source_keep(mem, c))),
+    def _sendable_count(c):
+        return (len(set(free[c]))
+                + _hero_sequence_count_credit(mem, c, sequence_reserved))
+
+    staffed = sorted((c for c in owned if _sendable_count(c) > routes.source_keep(mem, c)
+                      and (not boss_gather or len(set(free[c])) >= 2)
+                      and _hub_ready(c)
+                      and _spares(free[c], unavailable_for_attack, sole) and c not in excluded),
                      key=lambda c: (_march_blocked(chapter, c, target, owned),
                                     _distance(chapter, c, target)))
     if staffed:
@@ -291,8 +341,10 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
                 # even when the distant castle has many available generals.
                 blocker_free = [g for g in free.get(blocker) or ()
                                 if g not in unavailable_for_attack]
-                if (len(set(blocker_free)) >= need
-                        and len(set(blocker_free)) > routes.source_keep(mem, blocker)):
+                blocker_count = (len(set(blocker_free))
+                                 + _hero_sequence_count_credit(mem, blocker, sequence_reserved))
+                if (blocker_count >= need
+                        and blocker_count > routes.source_keep(mem, blocker)):
                     spares = _strongest_first(mem, _spares(blocker_free, unavailable_for_attack, sole))
                     if spares:
                         return blocker, spares[0]
@@ -610,15 +662,15 @@ def _known_residents(mem, garrison, castle):
 
 
 def _sender_residents(mem, garrison, castle):
-    """送出判定用の名簿解決。第12話は実行ゲート(orders._ready)と同じ解決を使う。
+    """送出判定用の名簿解決。第11・12話は実行ゲート(orders._ready)と同じ解決を使う。
 
-    第12話は ``routes.sender_roster``（完全読みに、それより新しい1ページ読みを
+    第11・12話は ``routes.sender_roster``（完全読みに、それより新しい1ページ読みを
     足した名簿）で、計画層とゲートが同じ人数で判定する（2026-12-14 レビュー
     必須2）。1ページ読みは下限なので、完全読みを置き換えて人数を減らさない
     （2026-12-15 本番 g1639: 本城18名を3名と判定して本城発の注文が止まった）。
     他章は従来どおり。
     """
-    if (mem.get('chapter') or 0) == 12:
+    if (mem.get('chapter') or 0) in routes.HERO_GUARD_CHAPTERS:
         return routes.sender_roster(mem, castle, garrison)
     return _known_residents(mem, garrison, castle)
 
@@ -752,6 +804,34 @@ def _escort_qualified(mem, general):
     return _current_hp(mem, general) != 0
 
 
+def _escort_backup_qualified(mem, general):
+    """第11・12話の護衛補充枠: 卵を持たなくても戦える健全な非主人公将軍。"""
+    if not isinstance(general, str) or general in (None, NAME, MOVE_ANY_GENERAL):
+        return False
+    if _boss_companion_unfit(mem, general):
+        return False
+    return _current_hp(mem, general) != 0
+
+
+def _sequence_escort_ordered(mem, generals):
+    """護衛候補を卵持ち優先・強い順に並べ、不足時だけ非卵持ちを後ろへ足す。"""
+    eggs = _strongest_first(mem, [g for g in generals if _escort_qualified(mem, g)])
+    egg_names = set(eggs)
+    backups = _strongest_first(
+        mem, [g for g in generals if g not in egg_names
+              and _escort_backup_qualified(mem, g)])
+    return [*eggs, *backups]
+
+
+def _hero_home_hub_sequence_move(mem, move):
+    """第11・12話で本城からハブへ直接向かう主人公移動か。"""
+    chapter = mem.get('chapter') or 0
+    if chapter not in routes.HERO_GUARD_CHAPTERS or not isinstance(move, dict):
+        return False
+    return (move.get('source') == chart.home_castle(chapter)
+            and move.get('target') == chart.hero_hub(chapter))
+
+
 def _qualified_heading_count(mem, dest):
     """移動先へ行軍中で、先行資格を持つ非主人公将軍の数。
 
@@ -783,19 +863,188 @@ def _qualified_heading_count(mem, dest):
     return len(steps)
 
 
+def _sequence_failed_blocked(sequence_state):
+    """護衛失敗のうち、当月の再試行上限へ達して再利用できない将軍。"""
+    if 'failed_blocked' in sequence_state:
+        return set(sequence_state.get('failed_blocked') or ())
+    return set(sequence_state.get('failed') or ())
+
+
+def _sequence_escort_supply(mem, generals, sequence_state):
+    """(不足数, 使用可能な護衛候補) for the strict chapters-11/12 sequence.
+
+    発進確認済み・未発進の護衛は既存枠として数え、残りを本城の候補から
+    卵持ち優先で組む。候補数が不足数に届かなければシーケンスは成立しない。
+    """
+    names = (set(sequence_state.get('confirmed') or ())
+             | set(sequence_state.get('pending') or ()))
+    failed = _sequence_failed_blocked(sequence_state)
+    need = max(0, HERO_MOVE_ESCORT_COUNT - len(names))
+    pool = _sequence_escort_ordered(
+        mem, [g for g in generals
+              if g != NAME and g not in names and g not in failed])
+    return need, pool
+
+
+def _hero_sequence_attack_reservation(mem, owned, busy):
+    """Generals reserved from ordinary attacks for a viable home→hub sequence.
+
+    第11・12話の本城→ハブでは、護衛2名・主人公・待機1名を通常出撃へ使わない。
+    発進確認済み護衛は既に本城を離れているため予約しないが、未発進護衛は
+    まだ本城に居るので護衛枠として保持する。シーケンスを組めないときは
+    何も予約しない（通常計画へフォールバックする）。
+    """
+    chapter = mem.get('chapter') or 0
+    if chapter not in routes.HERO_GUARD_CHAPTERS:
+        return set()
+    home = chart.home_castle(chapter)
+    hub = chart.hero_hub(chapter)
+    if home not in owned or hub not in owned:
+        return set()
+    if routes.hero_confirmed_castle(mem, owned) != home:
+        return set()
+    garrison = _world(mem).get('garrison') or {}
+    roster = _sender_residents(mem, garrison, home)
+    if not isinstance(roster, (list, tuple)) or NAME not in roster:
+        return set()
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    unavailable = set(busy or ()) | unknown
+    state = routes.hero_hub_sequence(mem, owned)
+    confirmed = set(state.get('confirmed') or ())
+    pending = set(state.get('pending') or ())
+    available = {g for g in roster if isinstance(g, str) and g not in unavailable}
+    if len(available) + len(confirmed) < routes.HERO_SORTIE_MIN:
+        return set()
+    need = max(0, HERO_MOVE_ESCORT_COUNT - len(confirmed | pending))
+    failed = _sequence_failed_blocked(state)
+    pool = _sequence_escort_ordered(
+        mem, [g for g in roster if g != NAME and g not in unavailable
+              and g not in confirmed and g not in pending and g not in failed])
+    if len(pool) < need:
+        return set()
+    fresh = set(pool[:need])
+    remaining = [g for g in roster if isinstance(g, str) and g != NAME
+                 and g not in unavailable and g not in confirmed
+                 and g not in pending and g not in fresh]
+    if not remaining:
+        return set()
+    return {NAME, *pending, *fresh, remaining[0]}
+
+
+def _prepend_strict_home_hub_sequence(mem, owned, garrison, busy, hero_move, existing_moves):
+    """第11・12話の本城→ハブだけ、護衛2名と主人公を不可分の並びで作る。"""
+    existing = [o for o in (existing_moves or ()) if isinstance(o, dict)]
+    dest = hero_move.get('target')
+    source = hero_move.get('source')
+
+    def _duplicate_hero(order):
+        return (order is not hero_move and order.get('general') == NAME
+                and order.get('hero_hub_move') is True
+                and order.get('target') == dest)
+
+    state = routes.hero_hub_sequence(mem, owned)
+    confirmed = set(state.get('confirmed') or ())
+    pending = list(dict.fromkeys(state.get('pending') or ()))
+    failed = _sequence_failed_blocked(state)
+    covered = confirmed | set(pending)
+    rows = []
+    for order in existing:
+        if order is hero_move or _duplicate_hero(order):
+            continue
+        general = order.get('general')
+        if (order.get('target') == dest and order.get('source') == source
+                and isinstance(general, str) and general != NAME
+                and order.get('purpose') in (None, 'move')):
+            rows.append(order)
+    row_by_general = {}
+    for order in rows:
+        row_by_general.setdefault(order.get('general'), order)
+
+    if not isinstance(garrison, dict):
+        garrison = _world(mem).get('garrison') or {}
+    names = _sender_residents(mem, garrison, source) or ()
+    residents = []
+    for general in names:
+        if isinstance(general, str) and general not in residents:
+            residents.append(general)
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    existing_names = {o.get('general') for o in existing
+                      if isinstance(o.get('general'), str)}
+    committed = ({g for g in residents if g in busy or g in unknown}
+                 | (set(residents) & existing_names))
+    fresh_room = 0
+    if NAME in residents and NAME not in committed:
+        fresh_room = max(0, len(residents) - len(committed) - 2)
+
+    sequence_rows = []
+    used_ids = set()
+    viable = True
+
+    def _fresh_escort(general):
+        return {'general': general, 'source': source, 'target': dest, 'cards': [],
+                'after': None, 'purpose': 'move', 'hero_escort_move': True,
+                **({'stage_first': True} if hero_move.get('stage_first') is True else {}),
+                'note': f'暫定: 主人公を{dest}へ移す前に{_general_label(general)}を'
+                        f'{source}から{dest}へ先行移動'}
+
+    for general in pending:
+        order = row_by_general.get(general)
+        if order is not None and id(order) not in used_ids:
+            sequence_rows.append(order)
+            used_ids.add(id(order))
+            continue
+        if (general not in residents or general in busy or general in unknown
+                or (general in existing_names and general not in row_by_general)
+                or fresh_room <= 0):
+            viable = False
+            break
+        order = _fresh_escort(general)
+        sequence_rows.append(order)
+        existing_names.add(general)
+        fresh_room -= 1
+
+    need = max(0, HERO_MOVE_ESCORT_COUNT - len(covered))
+    if viable and need:
+        candidates = _sequence_escort_ordered(
+            mem, [g for g in residents
+                  if g != NAME and g not in covered and g not in failed
+                  and g not in busy and g not in unknown])
+        for general in candidates:
+            if need <= 0:
+                break
+            order = row_by_general.get(general)
+            if order is not None and id(order) not in used_ids:
+                sequence_rows.append(order)
+                used_ids.add(id(order))
+                need -= 1
+                continue
+            if general in existing_names or fresh_room <= 0:
+                continue
+            sequence_rows.append(_fresh_escort(general))
+            existing_names.add(general)
+            fresh_room -= 1
+            need -= 1
+
+    if not viable or need > 0:
+        return [o for o in existing if o is not hero_move and not _duplicate_hero(o)]
+
+    for order in sequence_rows:
+        order['hero_escort_move'] = True
+        if hero_move.get('stage_first') is True:
+            order['stage_first'] = True
+    rest = [o for o in existing if o is not hero_move and not _duplicate_hero(o)
+            and id(o) not in used_ids]
+    return [*sequence_rows, hero_move, *rest]
+
 def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_moves):
     """主人公移動より前に、移動先へ向かう追従将軍の移動を並べる。
 
-    ``hero_move``（``purpose == 'move'`` かつ ``hero_hub_move``）は、既に
-    行軍中の先行資格を持つ将軍と ``existing_moves`` にある同宛先の先行
-    資格を持つ移動を合わせて ``HERO_MOVE_ESCORT_COUNT`` 名を確保し、
-    不足分を卵持ちの余剰将軍から強い順に選んで
-    ``[escort_1, escort_2, hero_move, ...残り]`` の順で返す。既存の同宛先
-    移動のうち資格のあるものは重複生成せず先行側へ寄せて
-    ``hero_escort_move`` を付ける。選出は移動元の残留（主人公自身 +
-    ``routes.source_keep``）を侵さず、他城から選ぶ場合も ``source_keep``
-    を守る。卵持ちの余剰が足りなければ確保できた分だけ先行させ、
-    主人公移動自体は止めない。
+    通常章では従来どおり、確保できた護衛だけ先行させて主人公移動は止めない。
+    第11・12話の本城→ハブ移動だけは護衛2名と主人公を一つのシーケンスとして
+    扱い、発進確認済み護衛と本城からの新規護衛を合わせて2名に満たないときは
+    主人公注文ごと不成立にする。その場合、護衛だけを残してシーケンスを
+    中途半端に開始しない。新規護衛は必ず本城から選び、卵持ちを優先し、
+    2名に満たない場合だけ健全な非卵持ちを補充する。
     """
     existing = [o for o in (existing_moves or ()) if isinstance(o, dict)]
     if not isinstance(hero_move, dict):
@@ -810,22 +1059,34 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
                          and o.get('hero_hub_move') is True
                          and o.get('target') == dest)]
         return [hero_move, *rest]
-    same_target = []
+
+    def _duplicate_hero(order):
+        return (order is not hero_move and order.get('general') == NAME
+                and order.get('hero_hub_move') is True
+                and order.get('target') == dest)
+
     for order in existing:
-        if order is hero_move:
-            continue
-        if (order.get('general') == NAME and order.get('hero_hub_move') is True
-                and order.get('target') == dest):
+        if _duplicate_hero(order):
             # 同一の主人公移動は hero_move 側で1件だけ戻す。昇格フラグは
             # 統合先へ引き継ぐ（第12話のステージング主人公移動との重複排除）。
             for flag in ('stage_first', 'hub_first'):
                 if order.get(flag) is True:
                     hero_move[flag] = True
+
+    sequence = _hero_home_hub_sequence_move(mem, hero_move)
+    if sequence:
+        return _prepend_strict_home_hub_sequence(
+            mem, owned, garrison, busy, hero_move, existing)
+    qualified = _escort_qualified
+    same_target = []
+    for order in existing:
+        if order is hero_move or _duplicate_hero(order):
             continue
         if (order.get('target') == dest
-                and _escort_qualified(mem, order.get('general'))
+                and qualified(mem, order.get('general'))
                 and order.get('purpose') in (None, 'move')):
             same_target.append(order)
+
     try:
         heading = _qualified_heading_count(mem, dest)
     except Exception:
@@ -833,16 +1094,13 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
     # 既存の同宛先移動で不足分だけを先行2名に充てる（残りは通常の移動として
     # 主人公の後ろに残し、先行枠を際限なく広げない）。
     escorts = same_target[:max(0, HERO_MOVE_ESCORT_COUNT - heading)]
+    need = max(0, HERO_MOVE_ESCORT_COUNT - heading - len(escorts))
+
     escort_ids = {id(o) for o in escorts}
     rest = [o for o in existing if o is not hero_move and id(o) not in escort_ids
-            and not (o.get('general') == NAME and o.get('hero_hub_move') is True
-                     and o.get('target') == dest)]
-    for order in escorts:
-        order['hero_escort_move'] = True
-        if hero_move.get('stage_first') is True:
-            order['stage_first'] = True
-    need = max(0, HERO_MOVE_ESCORT_COUNT - heading - len(escorts))
+            and not _duplicate_hero(o)]
     fresh = []
+    stolen = set()
     if need:
         if not isinstance(garrison, dict):
             garrison = _world(mem).get('garrison') or {}
@@ -852,7 +1110,7 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
         # 返却時に取り除くため、同一将軍が二重に計画されることはない。
         stealable = {o.get('general') for o in existing
                      if o.get('interim_relay') is True
-                     and _escort_qualified(mem, o.get('general'))}
+                     and qualified(mem, o.get('general'))}
         unavailable = ((set(busy or ()) | unknown
                         | {o.get('general') for o in existing
                            if o.get('general') not in (None, MOVE_ANY_GENERAL)})
@@ -908,8 +1166,12 @@ def _prepend_hero_escort_moves(mem, owned, garrison, busy, hero_move, existing_m
             rest = [o for o in rest
                     if not (o.get('interim_relay') is True
                             and o.get('general') in stolen)]
-    return [*escorts, *fresh, hero_move, *rest]
 
+    for order in escorts:
+        order['hero_escort_move'] = True
+        if hero_move.get('stage_first') is True:
+            order['stage_first'] = True
+    return [*escorts, *fresh, hero_move, *rest]
 
 def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
     """Moves that walk the hero and then the other generals to the staging castle.
@@ -939,7 +1201,21 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
         roster = [g for g in (_sender_residents(mem, garrison, here) or ())
                   if g not in busy and g not in unknown]
         # 主人公の移動後も source_keep 名が残る場合だけ進める（実行ゲートと一致）。
-        if nxt in owned and len(set(roster)) > _hero_move_source_keep(mem, here) and NAME in roster:
+        # 第11・12話の本城→ハブでは、発進確認済み護衛が空けた人数を足して
+        # 継続判定する（護衛1名発進後も本城有効+確認護衛が4なら続行）。
+        sequence_leg = (chapter in routes.HERO_GUARD_CHAPTERS
+                        and here == chart.home_castle(chapter)
+                        and nxt == chart.hero_hub(chapter))
+        sequence_state = (routes.hero_hub_sequence(mem, owned)
+                          if sequence_leg else {'confirmed_count': 0})
+        confirmed_escorts = sequence_state.get('confirmed_count', 0)
+        effective = len(set(roster)) + confirmed_escorts
+        escorts_ready = True
+        if sequence_leg:
+            need, pool = _sequence_escort_supply(mem, roster, sequence_state)
+            escorts_ready = len(pool) >= need
+        if (nxt in owned and effective > _hero_move_source_keep(mem, here)
+                and NAME in roster and escorts_ready):
             moves.append({
                 'general': NAME, 'source': here, 'target': nxt, 'cards': [], 'after': None,
                 'purpose': 'move', 'hero_hub_move': True, 'stage_first': True,
@@ -1032,8 +1308,8 @@ def _ch12_home_hub_gather(mem, owned, busy, heading=()):
 
     オーナー 2026-12-15: 主人公がハブのヘリオポリスへ移った後も、本城
     アルマムーンからの出撃計画がほとんど立たず、将軍が本城に滞留していた。
-    本城の将軍は CH12_HOME_KEEP（3名）を残して全員ハブへ移動させることを
-    最優先にし、各城への出撃・分散はその後ハブから行う。
+    本城の将軍は source_keep（主人公ハブ在城後は1名、それ以外は3名）を残して
+    全員ハブへ移動させることを最優先にし、各城への出撃・分散はその後ハブから行う。
 
     返り値は ``(moves, reserved)``。``moves`` は本城→ハブの移動（余剰全員、
     強い順）。ただしハブから直接送れない自城（第12話はワフェルダ）が空なら、
@@ -1151,7 +1427,7 @@ def routes_len(mem, donor, target, owned):
     return len(route) if route else 0
 
 
-def _wave_pick(mem, target, owned, busy, allow_sole):
+def _wave_pick(mem, target, owned, busy, allow_sole, sequence_reserved=()):
     """(source, general) of a measured spare for a same-target wave.
 
     Unlike ``_interim_source`` this never picks an unread castle: an unread
@@ -1193,10 +1469,9 @@ def _wave_pick(mem, target, owned, busy, allow_sole):
         if not names:
             continue
         free = [g for g in names if g not in busy and g not in unavailable]
-        if len(free) < need:
-            continue
-        # 第12話の本城は source_keep（3名）を超える場合だけ波状攻撃に回す。
-        if chapter == 12 and source == home and len(set(free)) <= routes.source_keep(mem, source):
+        free_count = (len(set(free))
+                      + _hero_sequence_count_credit(mem, source, sequence_reserved))
+        if free_count <= routes.source_keep(mem, source):
             continue
         spares = [g for g in _spares(free) if g != NAME]
         if spares:
@@ -1560,9 +1835,8 @@ def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
             if source == target:
                 continue
             source_distance, _source_want, source_floor = plan[source]
-            if chapter == 12 and source == chart.home_castle(chapter):
-                # 本城の残留数は実行ゲートと同じ source_keep に揃える（2026-12-14）。
-                source_floor = max(source_floor, routes.source_keep(mem, source))
+            # 送出元の残留数は全城で実行ゲートと同じ source_keep に揃える。
+            source_floor = max(source_floor, routes.source_keep(mem, source))
             if source_distance <= distance or not routes.allowed(mem, source, target):
                 continue
             # One donor may staff several targets in the same plan (docich#4642:
@@ -1894,29 +2168,54 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
         return None        # every owned castle's proven roster places him outside them
 
     unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ())
+    if NAME in busy:
+        return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
     available = set(source_roster) - unavailable
-    # 残留数は章ごとの source_keep（第12話の本城は3、それ以外は基本1）。
-    # 主人公が出た後にその名数が残る場合だけ進める（実行ゲートと一致）。
-    if len(available) <= _hero_move_source_keep(mem, source):
+    target_hop = routes.transfer_hop(mem, source, hub, owned)
+    chapter = mem.get('chapter') or 0
+    sequence_move = (chapter in routes.HERO_GUARD_CHAPTERS
+                     and source == home and target_hop == hub)
+    sequence_state = (routes.hero_hub_sequence(mem, owned)
+                      if sequence_move else {'confirmed': [], 'pending': [],
+                                             'confirmed_count': 0})
+    confirmed_count = len(set(sequence_state.get('confirmed') or ()))
+    # 残留数は章ごとの source_keep（主人公在城/不明の本城は3、それ以外は基本1）。
+    # 本城→ハブシーケンスでは、発進済み護衛が空けた人数を足し合わせて
+    # 「本城有効 + 発進確認済み護衛 >= 4」を継続条件にする。
+    effective_available = len(available) + (confirmed_count if sequence_move else 0)
+    if effective_available <= _hero_move_source_keep(mem, source):
         return hold('守備不足',
                     '移動元に残すべき将軍を残せないため主人公のハブ移動を保留する',
-                    source=source, available=len(available))
+                    source=source, available=len(available),
+                    confirmed_escorts=confirmed_count)
+
+    sequence_escort_possible = False
+    if sequence_move:
+        sequence_need, escort_pool = _sequence_escort_supply(
+            mem, [g for g in source_roster if g not in unavailable], sequence_state)
+        sequence_escort_possible = len(escort_pool) >= sequence_need
+        if not sequence_escort_possible:
+            return hold('護衛不足',
+                        '本城からハブへ先行させる護衛2名を構成できないため主人公のハブ移動を保留する',
+                        source=source, available=len(available),
+                        confirmed_escorts=confirmed_count,
+                        escort_pool=len(escort_pool), escort_need=sequence_need)
     guard_free = chart.guard_free(mem.get('chapter'))
+    escort_test = _escort_backup_qualified if sequence_move else _escort_qualified
     planned_escort = any(
         isinstance(order, dict) and order.get('target') == hub
         and order.get('purpose') in (None, 'move')
-        and _escort_qualified(mem, order.get('general'))
+        and escort_test(mem, order.get('general'))
         for order in (existing_moves or ()))
     heading_escort = _qualified_heading_count(mem, hub) > 0
-    escort_cover = guard_free or planned_escort or heading_escort
-    if ((hub_roster is None and not escort_cover)
+    escort_cover = guard_free or planned_escort or heading_escort or sequence_escort_possible
+    if ((hub_roster is None and (sequence_move or not escort_cover))
             or (hub_roster is not None and len(set(hub_roster)) < HERO_HUB_MOVE_MIN
                 and not escort_cover)):
         return hold('partial 名簿',
                     f'ハブの駐留将軍を直近の名簿で{HERO_HUB_MOVE_MIN}人以上確認できないため'
                     '主人公のハブ移動を保留する',
                     hub_count=len(set(hub_roster)) if hub_roster is not None else None)
-    target_hop = routes.transfer_hop(mem, source, hub, owned)
     if target_hop is None:
         return hold('経路不可',
                     '自城の経路でハブへ向かう移動を計画できないため主人公のハブ移動を保留する',
@@ -1929,16 +2228,12 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
         # longer exists must not block the move for the rest of the month.
         hero_sortie = any(
             isinstance(s, dict) and s.get('general') == NAME
-            and s.get('target') == hub
-            and s.get('status') in ('en_route', 'launched_unconfirmed', 'launched',
-                                   'arrived', 'overdue')
-            for s in (_sorties(mem) or {}).values())
+            and routes._reserved_move_target(mem, step, s) == hub
+            for step, s in (_sorties(mem) or {}).items())
         if not hero_sortie:
             book['planned'] = False
     if book.get('planned') or pending_move:
         return hold('計画競合', '当月の主人公ハブ移動が既に計画されているため再計画しない')
-    if NAME in busy:
-        return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
     note = f"暫定: 主人公を{hub}へ移して将軍募集の拠点にする"
     if target_hop != hub:
         note = f"暫定: 主人公を{hub}へ向かわせるため{target_hop}へ移す"
@@ -2160,7 +2455,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # #3266: a concrete general chosen for one target is already unavailable
     # to later targets in the same plan; otherwise every retake names the first spare.
     # 第12話でハブ集結中は、本城の名簿全員（集結で残す3名も）を予約済みにする。
-    planned_busy = set(hub_reserved) | {o['general'] for o in home_relay}
+    # 第11・12話で主人公の本城→ハブシーケンスを組める間は、護衛・主人公・
+    # 待機1名を通常出撃へ使わない（移動候補の生成前の攻撃予約だけを防ぐ）。
+    hero_sequence_reserved = _hero_sequence_attack_reservation(mem, owned, busy)
+    planned_busy = (set(hub_reserved) | {o['general'] for o in home_relay}
+                    | hero_sequence_reserved)
     planned_probe_sources = set()
     # Sources the stale-roster reread below picked: their order is a
     # read-only roster probe, so the deploy flow reads the list and backs out
@@ -2265,7 +2564,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # every map frame and the identical mechanical rebuild repeats it.
             free = [g for g in _known_residents(mem, garrison, c) or ()
                     if g not in busy and g not in unknown]
-            if len(set(free)) < need:
+            free_count = (len(set(free))
+                          + _hero_sequence_count_credit(mem, c, hero_sequence_reserved))
+            if free_count <= routes.source_keep(mem, c):
                 continue
             spare = _spares(free, {NAME} if _hero_egg_broken(mem) else (), sole)
             for index, g in enumerate(spare):
@@ -2386,7 +2687,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                   boss_target=target)
                   if chart.is_boss_castle(target) else
                   _interim_source(mem, target, chart_orders.get(target), owned,
-                                  busy | planned_busy, allow_sole))
+                                  busy | planned_busy, allow_sole,
+                                  sequence_reserved=hero_sequence_reserved))
         if picked is None:
             continue
         source, general = picked
@@ -2552,7 +2854,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     march_busy = set(busy)
     # #3266: a general already committed to a sortie above is busy for the
     # staging/refill moves below as well — one plan must not book him twice.
+    # 第11・12話の本城→ハブシーケンス予約は通常の移動でも使わせない。シーケンス
+    # そのものを作る staging/hero 経路にだけ sequence_busy（予約解除側）を渡し、
+    # 生成された護衛・主人公移動は実予約として busy へ戻す。
     busy = busy | planned_busy
+    sequence_busy = busy - hero_sequence_reserved
     garrison = _world(mem).get('garrison') or {}
     moves = []
     stage_more = []
@@ -2563,7 +2869,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # Owner 2026-11-24 (chapter 12): the hero walks to the boss staging castle
     # and the other generals follow before any boss wave leaves.
     staging_moves = _staging_moves(
-        mem, owned, garrison, busy,
+        mem, owned, garrison, sequence_busy,
         has_boss_wave=bool(boss_wave_orders
                            or any(chart.is_boss_castle(o.get('target'))
                                     for o in sorties['attack'])))
@@ -2660,7 +2966,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     if boss_open and donor in boss_wave_sources and len(spares) < 2:
                         continue
                     probe = False
-                    if len(set(live)) > routes.source_keep(mem, donor) and spares:
+                    live_count = (len(set(live))
+                                  + _hero_sequence_count_credit(mem, donor, hero_sequence_reserved))
+                    if live_count > routes.source_keep(mem, donor) and spares:
                         kind = 0
                     elif (len(live) < chart.sender_min(chapter)
                             and routes.arrival_probe_due(mem, donor, cooldown=True)
@@ -2721,9 +3029,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 # an optional staging move. Keep one defender at every source.
                 if boss_open and donor in boss_wave_sources and len(spares) < 2:
                     continue
-                if len(free) < stage_min and not probe:
+                enough = ((len(set(free))
+                           + _hero_sequence_count_credit(mem, donor, hero_sequence_reserved))
+                          > routes.source_keep(mem, donor))
+                if not enough and not probe:
                     continue
-                if len(free) >= stage_min and not spares:
+                if enough and not spares:
                     continue
                 route = routes.path(mem, donor, target, owned)
                 # Chapters 1, 8 and 12 constrain only the measured impossible legs,
@@ -2754,7 +3065,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             if leg in seen_legs:
                 continue
             seen_legs.add(leg)
-            general = (MOVE_ANY_GENERAL if len(free) < chart.sender_min(chapter)
+            free_count = (len(set(free))
+                          + _hero_sequence_count_credit(mem, donor, hero_sequence_reserved))
+            general = (MOVE_ANY_GENERAL if free_count <= routes.source_keep(mem, donor)
                        else (_defense_move_pick(mem, donor, route[1], spares) or spares[0]))
             moves.append({'general': general, 'source': donor, 'target': route[1],
                           'cards': [], 'after': None, 'purpose': 'move',
@@ -2786,8 +3099,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # (deploy_step), which records the list and drops the donor.
         known = [c for c in owned if c != target
                  and routes.allowed(mem, c, target)
-                 and len(spare := [g for g in garrison.get(c) or () if g not in busy]) >= 2
-                 and len(set(spare)) > routes.source_keep(mem, c)
+                 and len(spare := [g for g in garrison.get(c) or () if g not in busy])
+                 + _hero_sequence_count_credit(mem, c, hero_sequence_reserved) >= 2
+                 and (len(set(spare))
+                      + _hero_sequence_count_credit(mem, c, hero_sequence_reserved))
+                 > routes.source_keep(mem, c)
                  and [g for g in _spares(spare) if g != NAME]]
         unread = [c for c in owned if c != target and garrison.get(c) is None
                   and routes.allowed(mem, c, target)]
@@ -2796,7 +3112,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         if not donors:
             continue
         spare = [g for g in garrison.get(donors[0]) or () if g not in busy]
-        spare = _spares(spare) if len(spare) >= 2 else []
+        spare_count = (len(spare)
+                       + _hero_sequence_count_credit(mem, donors[0], hero_sequence_reserved))
+        spare = _spares(spare) if spare_count >= 2 else []
         general = _defense_move_pick(mem, donors[0], target, spare) or MOVE_ANY_GENERAL
         moves.append({
             'general': general, 'target': target, 'cards': [], 'source': donors[0],
@@ -2827,13 +3145,27 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                           key=lambda c: (_distance(chapter, c, gate['hub']), c))
         hub_busy = busy | {g for o in moves for g in (o.get('general'),) if isinstance(g, str)}
         gather = []
+        gather_unknown = set(_world(mem).get('general_location_unknown') or ())
         for source in (c for c in owned if c in gate['front'] and c != hub):
             if source in heading:
                 continue
             free = [g for g in garrison.get(source) or () if g not in hub_busy]
-            # Keep the castle defended: only a castle with a spare may send.
+            # Keep the castle defended: only a castle with a spare beyond its
+            # chapter/source-specific keep may send. In chapters 11/12 this
+            # also protects the home hero-guard floor and the hub floor.
+            # ``busy`` here already contains generals committed to attacks in
+            # this same candidate list. Their commitments must not consume the
+            # reinforcements' keep budget before ordering is decided: the
+            # promoted hub move leads the plan, and the later attack is gated
+            # again when it reaches the front. Real marchers/unknown generals
+            # are already gone, though, so they do not count as standing.
             spares = [g for g in _spares(free) if g != NAME]
-            if spares:
+            standing = [g for g in garrison.get(source) or ()
+                        if g not in march_busy and g not in gather_unknown]
+            standing_count = len(set(standing))
+            spare_budget = max(0, standing_count - routes.source_keep(mem, source))
+            spares = spares[:spare_budget]
+            if spares and standing_count > routes.source_keep(mem, source):
                 gather.append((source, spares))
         # docich#4547 (1): right after the retake the hub holds a guard or
         # two — the far home stack arrives after the next enemy attack, so
@@ -2902,8 +3234,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                    existing_moves=moves)
         if hero_move is not None:
             # 主人公が先行しないよう、移動先への追従2名を先に並べる。
+            # シーケンス予約将軍はここでだけ使える（通常移動には貸さない）。
             moves = _prepend_hero_escort_moves(
-                mem, owned, garrison, busy, hero_move, moves)
+                mem, owned, garrison, sequence_busy, hero_move, moves)
     # A pending 四季王 site order with no companion needs an egg pair at one
     # castle: move a spare general to join a lone egg-holder (or the hero's
     # castle) so one can sortie while an egg-holder stays. g1075 held every
@@ -3017,7 +3350,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                         break
                     if planned_count[t] >= RETAKE_WAVE_CONCURRENT_LIMIT:
                         continue
-                    more = _wave_pick(mem, t, owned, wave_busy, allow_sole)
+                    more = _wave_pick(mem, t, owned, wave_busy, allow_sole,
+                                       sequence_reserved=hero_sequence_reserved)
                     if more is None:
                         continue
                     source2, general2 = more
@@ -3033,7 +3367,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             wave_target = wave_targets[0]
             extra = 0
             while extra < INTERIM_WAVE_LIMIT:
-                more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole)
+                more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole,
+                                   sequence_reserved=hero_sequence_reserved)
                 if more is None:
                     break
                 source2, general2 = more

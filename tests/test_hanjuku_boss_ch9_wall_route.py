@@ -401,7 +401,8 @@ def test_an_empty_chapter9_donor_latches_no_leg(monkeypatch):
 def test_another_chapter_records_month_and_tick(monkeypatch):
     mem = memory()
     _pick(mem, monkeypatch, ['ミント'], chapter=11)
-    assert mem['move_leg_failed'] == {'タオ>サヌト': {'month': '9-8', 'tick': 10000}}
+    assert mem['move_leg_failed'] == {'タオ>サヌト': {'month': '9-8', 'tick': 10000,
+                                                    'count': 1}}
 
 
 def test_a_listed_general_has_arrived_even_inside_the_busy_window(monkeypatch):

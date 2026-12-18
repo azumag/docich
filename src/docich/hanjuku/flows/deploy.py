@@ -1800,7 +1800,12 @@ def _move_general_pick(screen, mem, order):
             leg = f"{_source(order, mem)}>{order.get('target')}"
             legs = mem.get('move_leg_failed')
             legs = legs if isinstance(legs, dict) else {}
-            legs[leg] = {'month': mem.get('month'), 'tick': int(mem.get('tick') or 0)}
+            prior = legs.get(leg)
+            count = (prior.get('count') if isinstance(prior, dict)
+                     and prior.get('month') == mem.get('month')
+                     and type(prior.get('count')) is int else 0) + 1
+            legs[leg] = {'month': mem.get('month'), 'tick': int(mem.get('tick') or 0),
+                         'count': count}
             mem['move_leg_failed'] = legs
         _finish_order(mem, 'failed', deviation_reason='移動元に残す将軍がいない',
                       observed_metric=present[:8], source=_source(order, mem),

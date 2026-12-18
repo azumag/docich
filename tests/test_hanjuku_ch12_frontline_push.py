@@ -69,9 +69,15 @@ def test_home15_relays_many_unique_generals_and_keeps_three():
     # ワフェルダとブラックランドの両方へ複数名押し出す。
     targets = [o['target'] for o in from_home]
     assert targets.count('ワフェルダ') >= 2 and targets.count('ブラックランド') >= 2, targets
-    # 本城には3名残る。
+    # 通常の押し出しはシーケンス核（護衛2・主人公1・待機1）を侵さない。
+    # 護衛と主人公自体も同じ計画に乗るため、最終的に確実に残るのは待機1名以上。
     sent = {o['general'] for o in from_home if o['general'] != replan.MOVE_ANY_GENERAL}
-    assert 15 - len(sent) >= routes.CH12_HOME_KEEP
+    assert 15 - len(sent) >= 1
+    ordinary = {o['general'] for o in from_home
+                if o.get('hero_escort_move') is not True
+                and o.get('hero_hub_move') is not True
+                and o['general'] != replan.MOVE_ANY_GENERAL}
+    assert len(ordinary) <= 15 - routes.HERO_SORTIE_MIN
 
 
 def test_scenario_b6_sends_three_then_front_attacks_after_arrival():
@@ -80,10 +86,14 @@ def test_scenario_b6_sends_three_then_front_attacks_after_arrival():
     first = candidates(state(garrison, CAP6))
     sent = [o for o in first if o.get('source') == HOME and o.get('purpose') == 'move']
     # ヘリオポリスはハブ移動としてボス開放前に発火する（主人公1件を含む）。
+    # 第12話の本城→ハブは護衛2名を先に確保し、核4名を超える余剰2名が中継へ出る。
     assert any(o.get('hero_hub_move') is True and o['general'] == HERO for o in sent), sent
-    relay_sent = [o for o in sent if o['general'] != HERO]
-    assert len(relay_sent) == 3, first          # 本城6名 - keep3（中継分）
-    assert len({o['general'] for o in relay_sent}) == 3
+    escort_sent = [o for o in sent if o.get('hero_escort_move') is True]
+    relay_sent = [o for o in sent if o['general'] != HERO
+                  and o.get('hero_escort_move') is not True]
+    assert len(escort_sent) == 2, first
+    assert len(relay_sent) == 2, first          # 本城6名 - シーケンス核4名
+    assert len({o['general'] for o in (*escort_sent, *relay_sent)}) == 4
     # 到着後の世界状態で組み直すと前線から攻撃が出る。
     arrived = {c: list(names) for c, names in garrison.items()}
     for order in sent:
@@ -149,11 +159,11 @@ def test_staging_gathering_pushes_hero_plus_five_followers():
 
 
 def test_staging_ready_hub_gather_leads_then_boss_wave_same_plan():
-    # オーナー 2026-12-15: 主人公がハブに居る間は、本城の将軍を3名残して全員
+    # オーナー 2026-12-15: 主人公がハブに居る間は、本城の将軍を動的keepだけ残して全員
     # ハブへ集める移動を最優先にする（v2007）。ボス波はハブからその後に出す。
     # 旧挙動はボス波が先頭で、本城からの追従はその後ろに6名までだった。
     garrison = {HOME: [f'g{i}' for i in range(9)],
-                'ヘリオポリス': [HERO, 's1'],
+                'ヘリオポリス': [HERO, 's1', 's2', 's3'],
                 **{c: [f'守り{c}'] for c in ALL_NORMAL if c != 'ヘリオポリス'}}
     mem = state(garrison, ALL_NORMAL,
                 hero_post={'castle': 'ヘリオポリス', 'tick': 900},
@@ -163,7 +173,7 @@ def test_staging_ready_hub_gather_leads_then_boss_wave_same_plan():
     boss = [i for i, o in enumerate(cands)
             if chart.is_boss_castle(o.get('target')) and o.get('purpose') == 'attack']
     gather = [i for i, o in enumerate(cands) if o.get('ch12_hub_gather') is True]
-    assert len(gather) == 6, cands
+    assert len(gather) == 9 - routes.source_keep(mem, HOME), cands
     assert all((cands[i]['source'], cands[i]['target']) == (HOME, 'ヘリオポリス')
                for i in gather), cands
     assert boss and cands[boss[0]]['general'] == 's1', cands
@@ -251,20 +261,23 @@ def _move_order(general='a', **kw):
     return order
 
 
-def test_home_keep_gate_uses_freshest_roster_and_exempts_hero_move():
+def test_home_keep_gate_uses_freshest_roster_and_holds_an_unescorted_hero_move():
     from docich.hanjuku.strategy import orders as _orders
     # 古い完全読み3名 + 新しい1ページ読み6名: 偽ブロックしない。
     mem = _ready_mem([HERO, 'a', 'b'], partial=[HERO, 'a', 'b', 'c', 'd', 'e'],
                      partial_tick=900)
     assert _orders._ready(_move_order('c'), mem) is True
     # 本城3名ちょうどでは主人公の集結移動も止まる（出ると残留3名を割るため。
-    # 2026-12-14 レビュー必須2で除外を取りやめた）。4名いれば通る。
+    # 2026-12-14 レビュー必須2で除外を取りやめた）。4名いても、第12話の
+    # 本城→ハブ主人公移動は発進確認済み護衛2名がそろうまで通さない。
     mem = _ready_mem([HERO, 'a', 'b'])
     assert _orders._ready(_move_order('a'), mem) is False
-    assert _orders._ready(_move_order(HERO, hero_hub_move=True), mem) is False
+    assert _orders._ready(_move_order(HERO, hero_hub_move=True,
+                                      target=chart.hero_hub(12)), mem) is False
     mem = _ready_mem([HERO, 'a', 'b', 'c'])
-    assert _orders._ready(_move_order(HERO, hero_hub_move=True), mem) is True
-    # 主人公が移った後も本城3名の残留は維持する（解釈変更はオーナー確認事項）。
+    assert _orders._ready(_move_order(HERO, hero_hub_move=True,
+                                      target=chart.hero_hub(12)), mem) is False
+    # 主人公の所在が不明なら安全側に本城 keep=3 を維持する。
     mem = _ready_mem(['a', 'b', 'c'])
     assert _orders._ready(_move_order('a'), mem) is False
 
@@ -399,7 +412,7 @@ def test_ch12_arrival_probe_is_not_advanced_to_200_ticks():
 def test_hub_gather_survives_retakes_stalled(monkeypatch):
     # レビュー必須1回帰の後継: retakes_stalled でも本城→ハブの移動は消えない。
     # オーナー 2026-12-15（v2007）: 主人公がハブに居る間は、ボス集結の追従ではなく
-    # ハブ集結（本城に3名を残して全員）が本城の将軍を運び、計画の先頭に立つ。
+    # ハブ集結（主人公ハブ在城後の本城keepは1名）が本城の将軍を運び、計画の先頭に立つ。
     monkeypatch.setattr(replan, '_retakes_stalled', lambda mem, blocking: True)
     garrison = {HOME: [f'g{i}' for i in range(9)], 'ヘリオポリス': ['s1'],
                 **{c: [f'守り{c}'] for c in ALL_NORMAL if c != 'ヘリオポリス'}}
@@ -411,7 +424,7 @@ def test_hub_gather_survives_retakes_stalled(monkeypatch):
                               'started': 0, 'reverts': 0})
     cands = candidates(mem)
     gather = [o for o in cands if o.get('ch12_hub_gather') is True]
-    assert len(gather) == 6, cands
+    assert len(gather) == 9 - routes.source_keep(mem, HOME), cands
     first = next(o for o in cands if o.get('roster_probe') is not True)
     assert first.get('ch12_hub_gather') is True, cands
     assert not any(o.get('staging_follower') is True and o.get('source') == HOME

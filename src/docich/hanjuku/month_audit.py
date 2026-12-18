@@ -4712,6 +4712,15 @@ def _track_boss(runtime, state, after, records, now, on_sealed=None):
     current['reported_at'] = float(now)
 
 
+def _hero_home_guard_wait(mem):
+    """Best-effort read of the strategy layer's narrow hero-guard wait predicate."""
+    try:
+        from .strategy import routes
+        return routes.hero_home_guard_wait(mem)
+    except Exception:
+        return False
+
+
 def _context(state):
 
     """Bounded game context from one observation; never copies the whole mem."""
@@ -4746,6 +4755,7 @@ def _context(state):
         'flow': _summarize_flow(flow),
         'stats': _summarize_stats(mem),
         'month_sorties': _copy_month_sorties(mem.get('month_sorties')),
+        'hero_guard': {'waiting': _hero_home_guard_wait(mem)},
     }
 
 
@@ -6628,12 +6638,16 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     detail = (f"{int(window)}秒 進捗キーが変わりません（chapter={chapter} / "
               f"captured={key[1]} / chart_step={key[2]} / phase="
               f"{phase if phase is not None else after.get('phase')}）")
+    hero_guard_waiting = _hero_home_guard_wait(mem)
+    confidence_reasons = [f'実プレイで {int(window)} 秒 進捗が変わっていない']
+    if hero_guard_waiting:
+        confidence_reasons.append('hero_home_guard_wait')
     record = {
         'schema': SCHEMA,
         'event': 'progress_stall',
         'kind': 'progress_stall',
         'confidence': 'high',
-        'confidence_reasons': [f'実プレイで {int(window)} 秒 進捗が変わっていない'],
+        'confidence_reasons': confidence_reasons,
         'chapter': chapter,
         'month': mem.get('month'),
         'month_summary': {
@@ -6695,6 +6709,8 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
             'bot_version': after.get('bot_version'),
             'identity': identity,
         },
+        'hero_guard': {'waiting': hero_guard_waiting,
+                       'suppression': 'hero_home_guard_wait' if hero_guard_waiting else None},
         'created_at': float(now),
     }
     raw = (f"{identity.get('runtime_id')}|{identity.get('generation')}|progress_stall|"
@@ -6702,7 +6718,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     record['incident_id'] = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
     record['signature'] = signature
     record['fingerprint'] = _fingerprint(chapter, 'progress_stall', ['progress_stall'])
-    record['auto_file'] = True
+    record['auto_file'] = not hero_guard_waiting
     return _shrink(record)
 
 
@@ -6955,6 +6971,12 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         confidence = 'medium'
         if 'active_march_wave' not in reasons:
             reasons.append('active_march_wave')
+    if (departures == 0 and confirmed == 0 and confidence == 'high'
+            and isinstance(context, dict)
+            and (context.get('hero_guard') or {}).get('waiting') is True):
+        confidence = 'medium'
+        if 'hero_home_guard_wait' not in reasons:
+            reasons.append('hero_home_guard_wait')
     if not observed.get('started_clean'):
         kind = 'skipped'
     elif chapter_changed:
