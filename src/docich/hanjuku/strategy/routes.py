@@ -138,6 +138,7 @@ HERO_GUARD_CHAPTERS = frozenset({11, 12})
 HERO_CASTLE_KEEP = 3
 HERO_SORTIE_MIN = HERO_CASTLE_KEEP + 1
 CH12_HOME_KEEP = HERO_CASTLE_KEEP
+HERO_SEQUENCE_MOVE_RETRY_LIMIT = 2   # 護衛/主人公移動は月内2回まで再試行できる
 
 
 def hero_confirmed_castle(mem, owned=None):
@@ -264,39 +265,71 @@ def hero_hub_marching(mem, hub=None):
                for row in rows)
 
 
+def _latest_roster_tick(mem, castle):
+    """Newest complete/partial roster observation tick for ``castle``."""
+    world = _world(mem)
+    ticks = []
+    for key in ('garrison_tick', 'garrison_partial_tick'):
+        tick = (world.get(key) or {}).get(castle)
+        if type(tick) is int:
+            ticks.append(tick)
+    return max(ticks) if ticks else None
+
+
 def hero_hub_sequence(mem, owned=None, *, candidates=()):
     """第11・12話の本城→ハブ護衛シーケンスの確認状態を更新して返す。
 
-    護衛は、ハブ在城・本城→ハブの live/arrived ソーティ・launched 注文を
-    「発進確認済み」、計画上の pending を「未発進」、failed/cancel/帰還を
-    「失敗」として数える。章違い・ハブ喪失・主人公のハブ在城確認で簿記を
+    護衛は、ハブ在城・本城→ハブの confirmed live/arrived ソーティ・
+    launched 注文を「発進確認済み」、計画上の pending と発進未確認を
+    「未発進」、negative sortie/帰還/肯定証拠のない terminal 注文を
+    「失敗」として数える。移動完了を閉じた汎用 failed 注文より、ハブ在城や
+    arrived/overdue の肯定証拠を優先する。失敗は月内の再試行上限まで
+    再利用でき、月が替わったときは前月の terminal 注文を新しい失敗と
+    区別して清算する。章違い・ハブ喪失・主人公のハブ在城確認で簿記を
     無効化する。戻り値は一覧化した状態で、内部簿記そのものではない。
     """
     endpoints = _hero_hub_endpoints(mem)
+    empty = {'active': False, 'confirmed': [], 'pending': [], 'unlaunched': [],
+             'failed': [], 'failed_blocked': [], 'unconfirmed': [],
+             'confirmed_count': 0, 'hero_marching': False, 'in_progress': False}
     if endpoints is None:
         mem.pop('hero_hub_sequence', None)
-        return {'active': False, 'confirmed': [], 'pending': [], 'unlaunched': [],
-                'failed': [], 'confirmed_count': 0, 'hero_marching': False,
-                'in_progress': False}
+        return dict(empty)
     chapter, home, hub = endpoints
     if owned is None:
         owned = _owned(mem)
     confirmed_hero = hero_confirmed_castle(mem, owned)
     if hub not in owned or confirmed_hero == hub:
         mem.pop('hero_hub_sequence', None)
-        return {'active': False, 'home': home, 'hub': hub, 'confirmed': [],
-                'pending': [], 'unlaunched': [], 'failed': [], 'confirmed_count': 0,
-                'hero_marching': hero_hub_marching(mem, hub), 'in_progress': False}
+        return {**empty, 'home': home, 'hub': hub,
+                'hero_marching': hero_hub_marching(mem, hub)}
 
     now = int(mem.get('tick') or 0)
+    month = mem.get('month')
     book = mem.get('hero_hub_sequence')
     if not isinstance(book, dict) or book.get('chapter') != chapter:
-        book = {'chapter': chapter, 'home': home, 'hub': hub, 'escorts': {}}
+        book = {'chapter': chapter, 'home': home, 'hub': hub, 'month': month,
+                'escorts': {}}
     if book.get('home') != home or book.get('hub') != hub:
-        book = {'chapter': chapter, 'home': home, 'hub': hub, 'escorts': {}}
+        book = {'chapter': chapter, 'home': home, 'hub': hub, 'month': month,
+                'escorts': {}}
     escorts = book.setdefault('escorts', {})
     if not isinstance(escorts, dict):
         escorts = book['escorts'] = {}
+    ignored_failures = book.setdefault('ignored_failures', {})
+    if not isinstance(ignored_failures, dict):
+        ignored_failures = book['ignored_failures'] = {}
+    if 'month' not in book:
+        book['month'] = month
+    elif book.get('month') != month:
+        old_month = book.get('month')
+        for general, entry in list(escorts.items()):
+            if isinstance(entry, dict) and entry.get('state') == 'failed':
+                ignored_failures[general] = {
+                    'step': entry.get('failed_step') or entry.get('step'),
+                    'failed_month': entry.get('failed_month', old_month)}
+                escorts.pop(general, None)
+        book['month'] = month
 
     rows = _sequence_rows(mem, home, hub, candidates)
     flagged = [row for row in rows if row.get('hero_escort_move') is True]
@@ -310,12 +343,12 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
             rows_by_general.setdefault(general, row)
 
     status = _plan_region(mem).get('orders') or {}
-    garrison = _world(mem).get('garrison') or {}
-    ticks = _world(mem).get('garrison_tick') or {}
-    hub_roster = set(garrison.get(hub) or ())
-    home_roster = set(garrison.get(home) or ())
-    positive = {'launched', 'launched_unconfirmed', 'en_route', 'arrived', 'overdue'}
+    hub_roster = set(sender_roster(mem, hub) or ())
+    home_roster = set(sender_roster(mem, home) or ())
+    positive_sortie = {'launched', 'en_route', 'arrived', 'overdue'}
     negative = {'cancelled', 'closed', 'recalled', 'arrived_house', 'redirected_house'}
+    terminal_order = {'failed', 'closed', 'cancelled'}
+    home_tick = _latest_roster_tick(mem, home)
 
     for general, row in rows_by_general.items():
         entry = escorts.setdefault(general, {})
@@ -328,40 +361,75 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
         entry = escorts.get(general)
         if not isinstance(entry, dict):
             entry = escorts[general] = {}
-        step = (row or {}).get('step') or entry.get('step')
-        state = status.get(step)
-        if state is None and isinstance((row or {}).get('local_step'), str):
-            state = status.get((row or {}).get('local_step'))
-        failed = state in ('failed', 'closed', 'cancelled')
-        confirmed = state in ('launched', 'launched_unconfirmed')
-        if general in hub_roster:
-            confirmed = True
+        keys = []
+        for key in ((row or {}).get('step'), entry.get('step'),
+                    (row or {}).get('local_step')):
+            if isinstance(key, str) and key not in keys:
+                keys.append(key)
+        state = None
+        state_key = keys[0] if keys else None
+        for key in keys:
+            if key in status:
+                state = status.get(key)
+                state_key = key
+                break
+        order_terminal = state in terminal_order
+        order_positive = state == 'launched'
+        order_unconfirmed = state == 'launched_unconfirmed'
+
         sorties = _matching_sequence_sorties(mem, home, hub, general)
-        if sorties:
-            latest = sorties[-1]
-            if latest.get('status') in negative:
-                failed = True
-            elif latest.get('status') in positive:
-                confirmed = True
+        latest = sorties[-1] if sorties else {}
+        latest_status = latest.get('status') if isinstance(latest, dict) else None
+        negative_sortie = latest_status in negative
+        positive = (general in hub_roster or order_positive
+                    or latest_status in positive_sortie)
+        unconfirmed = (order_unconfirmed or latest_status == 'launched_unconfirmed')
+        confirmed = entry.get('state') == 'confirmed' or positive
         confirmed_at = entry.get('confirmed_at')
         if confirmed and type(confirmed_at) is not int:
             confirmed_at = entry['confirmed_at'] = now
-        home_tick = ticks.get(home)
-        if (confirmed and type(confirmed_at) is int and general in home_roster
-                and type(home_tick) is int and home_tick > confirmed_at):
-            failed = True         # 帰還: 発進後に本城の新しい名簿へ戻った
+        returned_home = bool(
+            confirmed and type(confirmed_at) is int and general in home_roster
+            and type(home_tick) is int and home_tick > confirmed_at)
+
+        ignored_terminal = False
+        ignored = ignored_failures.get(general)
+        if isinstance(ignored, dict):
+            if order_terminal and ignored.get('step') == state_key:
+                ignored_terminal = True
+            elif not order_terminal:
+                ignored_failures.pop(general, None)
+
+        failed = negative_sortie or returned_home
+        if not failed and not confirmed and order_terminal and not ignored_terminal:
+            failed = True
+
         if failed:
+            if entry.get('state') != 'failed':
+                entry['failure_count'] = int(entry.get('failure_count') or 0) + 1
             entry['state'] = 'failed'
             entry['failed_at'] = now
+            entry['failed_month'] = month
+            entry['failed_step'] = state_key
         elif confirmed:
             entry['state'] = 'confirmed'
+            entry['failure_count'] = 0
+            entry.pop('failed_month', None)
+            entry.pop('failed_step', None)
+        elif ignored_terminal:
+            escorts.pop(general, None)
+            continue
         elif row is not None:
             entry['state'] = 'pending'
+            entry['unconfirmed'] = bool(unconfirmed)
         elif entry.get('state') not in ('confirmed', 'failed'):
             escorts.pop(general, None)
             continue
         entry['updated'] = now
 
+    if len(ignored_failures) > 32:
+        for key in list(ignored_failures)[:-32]:
+            ignored_failures.pop(key, None)
     if escorts or rows_by_general:
         mem['hero_hub_sequence'] = book
     else:
@@ -372,12 +440,20 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
                if isinstance(row, dict) and row.get('state') == 'pending']
     failed_names = [g for g, row in escorts.items()
                     if isinstance(row, dict) and row.get('state') == 'failed']
+    failed_blocked = [g for g, row in escorts.items()
+                      if isinstance(row, dict) and row.get('state') == 'failed'
+                      and int(row.get('failure_count') or 1) >= HERO_SEQUENCE_MOVE_RETRY_LIMIT]
+    unconfirmed = [g for g, row in escorts.items()
+                   if isinstance(row, dict) and row.get('state') == 'pending'
+                   and row.get('unconfirmed') is True]
     marching = hero_hub_marching(mem, hub)
     return {'active': bool(mem.get('hero_hub_sequence')), 'home': home, 'hub': hub,
             'confirmed': confirmed_names, 'pending': pending, 'unlaunched': list(pending),
-            'failed': failed_names, 'confirmed_count': len(set(confirmed_names)),
+            'failed': failed_names, 'failed_blocked': failed_blocked,
+            'unconfirmed': unconfirmed,
+            'confirmed_count': len(set(confirmed_names)),
             'hero_marching': marching,
-            'in_progress': bool(confirmed_names or marching)}
+            'in_progress': bool(confirmed_names or unconfirmed or marching)}
 
 
 def hero_hub_sequence_in_progress(mem, owned=None):
@@ -443,7 +519,7 @@ def hero_home_guard_wait(mem):
 
 
 def sender_roster(mem, castle, garrison=None):
-    """第12話の送出判定に使う在城名簿（計画層と実行ゲートの共通正本）。
+    """第11・12話の送出判定に使う在城名簿（計画層と実行ゲートの共通正本）。
 
     計画層（``replan._sender_residents``）と実行ゲート（``orders._ready`` の
     本城残留判定）はこの関数だけを呼び、同じ人数で判定する。

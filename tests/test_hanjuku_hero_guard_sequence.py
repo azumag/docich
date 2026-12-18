@@ -6,7 +6,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
 from docich import hanjuku_chart as chart
 from docich.hanjuku.state.regions import plan as _plan_region, world as _world
-from docich.hanjuku.strategy import routes
+from docich.hanjuku.strategy import orders, replan, routes
 
 HERO = chart.HERO
 HOME = chart.home_castle(11)
@@ -87,3 +87,99 @@ def test_sequence_bookkeeping_is_invalidated_when_the_hero_reaches_the_hub():
     state = routes.hero_hub_sequence(mem)
     assert state['active'] is False
     assert 'hero_hub_sequence' not in mem
+
+
+def test_arrived_escorts_win_over_move_completion_failures_and_release_the_hero():
+    mem = mem11([HERO, 'stay'], ['h1', 'g1'])
+    rows = [escort_row('g1', 'E1'), escort_row('g2', 'E2')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'failed', 'E2': 'failed'}
+    _world(mem)['sorties'] = {
+        'E2': {'general': 'g2', 'source': HOME, 'target': HUB, 'purpose': 'move',
+               'status': 'arrived', 'tick': 990},
+    }
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1', 'g2']
+    assert state['failed'] == []
+    assert state['confirmed_count'] == 2
+
+    hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
+            'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
+    assert orders._hero_hub_sequence_gate(hero, mem) is False
+
+
+def test_unconfirmed_escort_launches_stay_pending_and_hold_the_hero():
+    mem = mem11([HERO, 'g1', 'g2', 'stay'], ['h1'])
+    rows = [escort_row('g1', 'E1'), escort_row('g2', 'E2')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'launched_unconfirmed',
+                                   'E2': 'launched_unconfirmed'}
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == []
+    assert state['pending'] == ['g1', 'g2']
+    assert state['unconfirmed'] == ['g1', 'g2']
+
+    hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
+            'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
+    assert orders._hero_hub_sequence_gate(hero, mem) is True
+
+
+def test_failed_escort_is_reusable_after_the_month_changes():
+    garrison = {HOME: [HERO, 'g1', 'g2', 'stay'], HUB: ['h1']}
+    mem = mem11(garrison[HOME], garrison[HUB])
+    mem['egg_types'] = {'g2': 'まねっこ'}
+    mem['egg_uses'] = {'g2': 4}
+    rows = [escort_row('g1', 'E1'), escort_row('g2', 'E2')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'launched', 'E2': 'failed'}
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1']
+    assert state['failed'] == ['g2']
+    assert state['failed_blocked'] == []       # 当月1回目は再試行できる
+
+    mem['month'] = '62-10'
+    state = routes.hero_hub_sequence(mem)
+    assert state['failed'] == []
+    need, pool = replan._sequence_escort_supply(
+        mem, [HERO, 'g1', 'g2', 'stay'], state)
+    assert need == 1
+    assert 'g2' in pool
+
+    hero = {'general': HERO, 'source': HOME, 'target': HUB, 'cards': [],
+            'after': None, 'purpose': 'move', 'hero_hub_move': True, 'note': 'x'}
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME, HUB}, garrison, set(), hero, [])
+    assert any(o.get('hero_escort_move') is True and o.get('general') == 'g2'
+               for o in result)
+
+
+def test_ch11_partial_rosters_match_planning_and_drive_sequence_evidence():
+    mem = mem11([HERO, 'stay'], ['h1'])
+    world = _world(mem)
+    world['garrison_tick'] = {HOME: 900, HUB: 900}
+    world['garrison_partial'] = {HOME: [HERO, 'stay'], HUB: ['h1', 'g1']}
+    world['garrison_partial_tick'] = {HOME: 950, HUB: 950}
+    rows = [escort_row('g1', 'E1'), escort_row('g2', 'E2')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'failed', 'E2': 'launched'}
+
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1', 'g2']
+    assert (replan._sender_residents(mem, world['garrison'], HOME)
+            == routes.sender_roster(mem, HOME, world['garrison']))
+
+    mem['tick'] = 1002
+    world['garrison_partial'][HOME] = [HERO, 'stay', 'g2']
+    world['garrison_partial_tick'][HOME] = 1001
+    _plan_region(mem)['orders']['E2'] = 'failed'
+    home_roster = routes.sender_roster(mem, HOME, world['garrison'])
+    assert set(home_roster) == {HERO, 'stay', 'g2'}
+    assert replan._sender_residents(mem, world['garrison'], HOME) == home_roster
+
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1']
+    assert state['failed'] == ['g2']
+
+    hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
+            'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
+    assert orders._hero_hub_sequence_gate(hero, mem) is True
