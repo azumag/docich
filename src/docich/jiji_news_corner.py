@@ -402,20 +402,16 @@ class JijiNewsCornerManager:
         except Exception:
             return False
 
-    def _narration_audio_finished(self, pending):
+    def _narration_audio_status(self, pending):
         try:
-            from .jiji_news_narration import playback_wait_finished
+            from .jiji_news_narration import playback_wait_status
 
-            return playback_wait_finished(self._audio_observer_g(), pending, clock=self.clock)
+            return playback_wait_status(self._audio_observer_g(), pending, clock=self.clock)
         except Exception:
-            # A broken observer must not trap the corner forever; use the same
-            # conservative fallback floor rather than queue disappearance alone.
-            now = self.clock()
-            timeout_at = pending.get("timeout_at")
-            if type(timeout_at) in (int, float) and now >= timeout_at:
-                return True
-            fallback_until = pending.get("fallback_until")
-            return type(fallback_until) not in (int, float) or now >= fallback_until
+            # If the exact playback observer itself is broken, the corner has no
+            # evidence that the slide was read. Retry instead of silently
+            # advancing; the bounded corner hard-stop remains the liveness escape.
+            return "failed"
 
     def _mark_covered_if_needed(self, state):
         if state.get("covered_marked") is True:
@@ -459,6 +455,7 @@ class JijiNewsCornerManager:
         state["narration_slide_count"] = len(payload.get("slides") or [])
         state["narration_next_slide"] = 0
         state["narration_slides_completed"] = 0
+        state["narration_enqueue_attempts"] = {}
         state["overlay_announcements"] = {"sent": 0, "failed": 0, "skipped": 0}
         state["narration"] = {"enqueued": 0, "delivery_failed": 0, "skipped": 0, "slides": 0}
         self._save(state)
@@ -480,16 +477,45 @@ class JijiNewsCornerManager:
                 pending_index = pending.get("slide_index")
                 if type(pending_index) is not int or isinstance(pending_index, bool):
                     pending_index = 0
-                if self._narration_audio_finished(pending):
-                    self._write_progress(pending_index, False)
-                    state["narration_slides_completed"] = max(
-                        int(state.get("narration_slides_completed", 0) or 0), pending_index + 1)
-                    state["narration_next_slide"] = pending_index + 1
+                if pending.get("wait") == "enqueue-retry":
+                    retry_at = pending.get("retry_at")
+                    if type(retry_at) in (int, float) and self.clock() < retry_at:
+                        self._write_progress(pending_index, False)
+                        return
                     state.pop("narration_pending", None)
                     self._save(state)
                 else:
-                    self._write_progress(pending_index, pending.get("speaking") is True)
-                    return
+                    audio_status = self._narration_audio_status(pending)
+                    if audio_status == "finished":
+                        self._write_progress(pending_index, False)
+                        state["narration_slides_completed"] = max(
+                            int(state.get("narration_slides_completed", 0) or 0), pending_index + 1)
+                        state["narration_next_slide"] = pending_index + 1
+                        state.pop("narration_pending", None)
+                        self._save(state)
+                    elif audio_status == "failed":
+                        from .jiji_news_narration import ENQUEUE_RETRY_SECONDS
+
+                        narr = state.get("narration")
+                        if not isinstance(narr, dict):
+                            narr = {"enqueued": 0, "delivery_failed": 0, "skipped": 0, "slides": 0}
+                        narr["playback_retried"] = narr.get("playback_retried", 0) + 1
+                        state["narration"] = narr
+                        state["narration_next_slide"] = pending_index
+                        state["narration_pending"] = {
+                            "slide_index": pending_index,
+                            "speaking": False,
+                            "wait": "enqueue-retry",
+                            "retry_reason": "playback-not-completed",
+                            "retry_at": self.clock() + ENQUEUE_RETRY_SECONDS,
+                            "started_at": self.clock(),
+                        }
+                        self._write_progress(pending_index, False)
+                        self._save(state)
+                        return
+                    else:
+                        self._write_progress(pending_index, pending.get("speaking") is True)
+                        return
             elif pending is not None:
                 state.pop("narration_pending", None)
                 self._save(state)
@@ -510,7 +536,22 @@ class JijiNewsCornerManager:
             slide = slides[idx]
             started = self.clock()
             request_id = state.get("rotation_request_id")
-            request = f"{request_id}:{idx}" if isinstance(request_id, str) else f"slide:{idx}"
+            attempts = state.get("narration_enqueue_attempts")
+            if not isinstance(attempts, dict):
+                attempts = {}
+            attempt_key = str(idx)
+            attempt = attempts.get(attempt_key, 0)
+            if type(attempt) is not int or isinstance(attempt, bool) or attempt < 0:
+                attempt = 0
+            attempt += 1
+            attempts[attempt_key] = attempt
+            state["narration_enqueue_attempts"] = attempts
+            # A retry is a new legitimate occurrence, not a duplicate of the
+            # dropped playback. Keep the dedup scope distinct even within the
+            # sink's short same-text suppression window.
+            self._save(state)
+            request = (f"{request_id}:{idx}:try{attempt}" if isinstance(request_id, str)
+                       else f"slide:{idx}:try{attempt}")
             speech_text = slide.get("speech_text") if isinstance(slide.get("speech_text"), str) else ""
             speaking = False
             speech_status = "skipped"
@@ -519,41 +560,62 @@ class JijiNewsCornerManager:
             queue_name = None
             if self.audio_enabled:
                 from .jiji_news_narration import (
-                    find_new_voice_item, played_log_offset as current_played_log_offset,
-                    speech, voice_item_snapshot,
+                    ENQUEUE_RETRY_SECONDS, find_new_voice_item,
+                    find_voice_item_by_dedup_scope,
+                    played_log_offset as current_played_log_offset,
+                    speech, speech_dedup_scope, voice_item_snapshot,
                 )
 
+                observer_g = self._audio_observer_g()
                 try:
-                    observer_g = self._audio_observer_g()
                     before_items = voice_item_snapshot(observer_g)
                     played_log_offset = current_played_log_offset(observer_g)
                 except Exception:
                     before_items = set()
                     played_log_offset = 0
                 speech_status = speech(
-                    self.g, speech_text, audio_enabled=True, speaker=self.speaker,
+                    observer_g, speech_text, audio_enabled=True, speaker=self.speaker,
                     request_id=request,
                 )
-                speaking = speech_status == "sent"
-                if speaking:
+                if speech_status == "sent":
                     try:
                         from .jiji_news_briefing import sanitize_speech_text
 
-                        queue_name = find_new_voice_item(
-                            self._audio_observer_g(), before_items, sanitize_speech_text(speech_text))
+                        clean_speech_text = sanitize_speech_text(speech_text)
+                        scope = speech_dedup_scope(request)
+                        queue_name = find_voice_item_by_dedup_scope(observer_g, scope, clean_speech_text)
+                        if queue_name is None:
+                            queue_name = find_new_voice_item(observer_g, before_items, clean_speech_text)
                     except Exception:
                         queue_name = None
+                speaking = speech_status == "sent" and isinstance(queue_name, str) and bool(queue_name)
             narr = state.get("narration")
             if not isinstance(narr, dict):
                 narr = {"enqueued": 0, "delivery_failed": 0, "skipped": 0, "slides": 0}
-            if speech_status == "sent":
+            if speaking:
                 narr["enqueued"] = narr.get("enqueued", 0) + 1
+            elif speech_status == "sent":
+                narr["enqueue_unconfirmed"] = narr.get("enqueue_unconfirmed", 0) + 1
             elif speech_status == "failed":
                 narr["delivery_failed"] = narr.get("delivery_failed", 0) + 1
             else:
                 narr["skipped"] = narr.get("skipped", 0) + 1
             narr["slides"] = idx + 1
             state["narration"] = narr
+
+            if self.audio_enabled and (speech_status == "failed" or (speech_status == "sent" and not speaking)):
+                state["narration_next_slide"] = idx
+                state["narration_pending"] = {
+                    "slide_index": idx,
+                    "speaking": False,
+                    "wait": "enqueue-retry",
+                    "retry_reason": "enqueue-not-accepted" if speech_status == "sent" else "enqueue-failed",
+                    "retry_at": started + ENQUEUE_RETRY_SECONDS,
+                    "started_at": started,
+                }
+                self._write_progress(idx, False)
+                self._save(state)
+                return
 
             from .jiji_news_narration import (
                 MUTED_SLIDE_SECONDS, estimated_speech_seconds,

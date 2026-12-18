@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -63,8 +64,14 @@ def test_slide_narration_waits_then_advances_and_finishes(tmp_path):
 
     def sleep(seconds):
         original_sleep(seconds)
+        say_queue = Path(g.webui.soren_root) / "tmp" / ".say_queue"
+        say_queue.mkdir(parents=True, exist_ok=True)
         for path in queue.glob("*_jiji-news.txt"):
-            path.unlink()
+            playing = path.with_suffix(".playing")
+            path.rename(playing)
+            with (say_queue / "played.log").open("a", encoding="utf-8") as fh:
+                fh.write(f"[00:00:00] played [jiji-news] tmp/.comment_queue/{playing.name}\n")
+            playing.unlink()
 
     result = narration.run_slide_narration(
         g, _payload(), progress, audio_enabled=True, speech_fn=speak,
@@ -163,13 +170,16 @@ def test_queue_capture_alone_does_not_finish_slide_and_played_event_does(tmp_pat
     clock.now = 180.0
     assert not narration.playback_wait_finished(g, pending, clock=clock)
 
-    # Even disappearance of the marker is only a fallback signal: the speech
-    # floor must also have elapsed before the slide may advance.
+    # Disappearance without a terminal event is not playback either: the item
+    # may have been dropped before speech, so the exact-receipt contract treats
+    # it as failed/unspoken even after the conservative speech-length floor.
     clock.now = 1.0
     (queue / "comment_exact_jiji-news.playing").unlink()
+    assert narration.playback_wait_status(g, pending, clock=clock) == "failed"
     assert not narration.playback_wait_finished(g, pending, clock=clock)
     clock.now = 20.0
-    assert narration.playback_wait_finished(g, pending, clock=clock)
+    assert narration.playback_wait_status(g, pending, clock=clock) == "failed"
+    assert not narration.playback_wait_finished(g, pending, clock=clock)
 
     # A real terminal player event is authoritative and can finish before the
     # conservative text-length fallback.
@@ -182,6 +192,25 @@ def test_queue_capture_alone_does_not_finish_slide_and_played_event_does(tmp_pat
     )
     assert narration.playback_event_status(g, "comment_exact_jiji-news", offset=0) == "played"
     assert narration.playback_wait_finished(g, pending, clock=clock)
+
+
+def test_scoped_dedup_sidecar_identifies_preexisting_queue_item(tmp_path):
+    g, queue = _g(tmp_path)
+    text = "政府が重要政策を発表しました。"
+    scope = narration.speech_dedup_scope("rotation-1:0")
+    item = queue / "comment_preexisting_jiji-news.txt"
+    item.write_text(text + "\n", encoding="utf-8")
+    item.with_suffix(".dedup_key").write_text(
+        narration.scoped_voice_dedup_key(scope, text), encoding="utf-8")
+
+    assert narration.find_voice_item_by_dedup_scope(g, scope, text) == "comment_preexisting_jiji-news"
+    legacy_key = hashlib.md5(f"{scope}\\n{text}".encode("utf-8")).hexdigest()
+    item.with_suffix(".dedup_key").write_text(legacy_key, encoding="utf-8")
+    assert narration.find_voice_item_by_dedup_scope(g, scope, text) == "comment_preexisting_jiji-news"
+    assert narration.find_voice_item_by_dedup_scope(g, narration.speech_dedup_scope("rotation-1:1"), text) is None
+
+    item.rename(queue / "comment_preexisting_jiji-news.playing")
+    assert narration.find_voice_item_by_dedup_scope(g, scope, text) == "comment_preexisting_jiji-news"
 
 
 def test_direct_speech_send_is_sanitized_immediately_before_queueing(tmp_path, monkeypatch):

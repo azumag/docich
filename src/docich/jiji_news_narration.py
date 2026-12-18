@@ -1,16 +1,17 @@
 """Audio-synchronized slide progression for the 時事ニュースコーナー.
 
-One slide is published first, then its ``speech_text`` is enqueued once. The next
-slide is released after the shared player's completion event for that exact item
-when one is observable. Queue removal by itself is only a fallback signal and
-must still be combined with the speech-length floor, because claiming a queue
-file is not the same as finishing playback. Only queued and not-yet-playing
-``jiji-news`` markers are cancelled on interruption; a marker already owned by
-the audio worker is left untouched.
+One slide is published first, then its ``speech_text`` is enqueued. The next
+slide is released only after the shared player's completion event for that
+exact item. Queue capture/removal, timeout and text-length estimates are not
+playback completion evidence; an exact item dropped without a terminal
+``played`` event is retried instead of silently advancing. Only queued and
+not-yet-playing ``jiji-news`` markers are cancelled on interruption; a marker
+already owned by the audio worker is left untouched.
 """
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import time
 
 from .comment_queue import comment_queue_dir
@@ -39,6 +40,8 @@ ESTIMATED_SPEECH_CHARS_PER_SEC = 7.0
 ESTIMATED_SPEECH_MARGIN_S = 3.0
 ESTIMATED_SPEECH_MAX_S = 130.0
 MUTED_SLIDE_SECONDS = 6.0
+ENQUEUE_RETRY_SECONDS = 5.0
+PLAYBACK_FAILURE_STATUSES = frozenset({"failed", "skipped_meta_failure", "skipped_hanjuku_fence"})
 
 
 def voice_queue_dir(g) -> Path:
@@ -128,6 +131,55 @@ def find_new_voice_item(g, before: set[str], text: str) -> str | None:
     return None
 
 
+def speech_dedup_scope(request_id=None) -> str:
+    return "jiji-news" if not request_id else f"jiji-news:{request_id}"
+
+
+def scoped_voice_dedup_keys(scope: str, text: str) -> frozenset[str]:
+    """Scoped audio dedup identities used by current and legacy shell sinks."""
+    return frozenset({
+        hashlib.md5(f"{scope}\n{text}".encode("utf-8")).hexdigest(),
+        hashlib.md5(f"{scope}\\n{text}".encode("utf-8")).hexdigest(),
+    })
+
+
+def scoped_voice_dedup_key(scope: str, text: str) -> str:
+    """The newline-separated scoped audio dedup identity."""
+    return hashlib.md5(f"{scope}\n{text}".encode("utf-8")).hexdigest()
+
+
+def find_voice_item_by_dedup_scope(g, scope: str, text: str) -> str | None:
+    """Locate a queued/playing item by the sink-owned scoped dedup sidecar.
+
+    Snapshot diffing cannot identify an item whose first enqueue happened just
+    before a corner-manager restart. The shell sink persists the scoped dedup
+    identity next to the payload, and that sidecar survives the worker's
+    ``.txt`` → ``.playing`` rename, so it is a stable cross-restart receipt.
+    """
+    clean = str(text or "").strip()
+    if not isinstance(scope, str) or not scope or not clean:
+        return None
+    expected = scoped_voice_dedup_keys(scope, clean)
+    queue = voice_queue_dir(g)
+    candidates = []
+    for suffix in VOICE_MARKER_SUFFIXES:
+        try:
+            candidates.extend(queue.glob(f"*_{CONTEXT}{suffix}"))
+        except OSError:
+            continue
+    for path in candidates:
+        try:
+            sidecar = path.with_suffix(".dedup_key")
+            if sidecar.read_text(encoding="utf-8").strip() not in expected:
+                continue
+            if path.read_text(encoding="utf-8").strip() != clean:
+                continue
+            return _voice_item_base(path)
+        except OSError:
+            continue
+    return None
+
+
 def voice_item_in_flight(g, item_name: str) -> bool:
     if not isinstance(item_name, str) or not item_name:
         return False
@@ -177,7 +229,7 @@ def speech(g, text, *, audio_enabled=True, speaker=None, request_id=None) -> str
     text = sanitize_speech_text(text)
     if not text or _speech_text_abnormal(text):
         return "skipped"
-    scope = "jiji-news" if not request_id else f"jiji-news:{request_id}"
+    scope = speech_dedup_scope(request_id)
     try:
         enqueue_audio_text(g, text, context=CONTEXT, speaker=speaker or "", dedup_scope=scope)
         return "sent"
@@ -236,14 +288,15 @@ def _stopped(stop_event) -> bool:
         return False
 
 
-def playback_wait_finished(g, pending: dict, *, clock=time.time) -> bool:
-    """Whether one slide may advance without treating queue capture as playback.
+def playback_wait_status(g, pending: dict, *, clock=time.time) -> str:
+    """Return ``pending``, ``finished`` or ``failed`` for one slide's narration.
 
-    A durable ``played`` event is authoritative. Without it, the fallback is
-    intentionally conservative: the item must no longer be queued/playing *and*
-    the text-length speech floor must have elapsed. Timeout completion is only
-    a liveness escape after ownership evidence has disappeared; it never proves
-    that a still-queued or still-playing item finished.
+    Exact queue receipts require the player's durable terminal event. Queue
+    capture, queue removal, timeout and the text-length estimate are never
+    playback-completion evidence: if the exact item disappears without a
+    ``played`` event, the slide is treated as unspoken so the caller can retry
+    it instead of silently advancing. Legacy ``queue``/``estimate`` states keep
+    their conservative fallback so pre-upgrade state files cannot deadlock.
     """
     now = clock()
     timeout_at = pending.get("timeout_at")
@@ -258,16 +311,20 @@ def playback_wait_finished(g, pending: dict, *, clock=time.time) -> bool:
         except Exception:
             status = None
         if status == "played":
-            return True
+            return "finished"
+        if status in PLAYBACK_FAILURE_STATUSES:
+            return "failed"
         try:
             in_flight = voice_item_in_flight(g, item_name)
         except Exception:
             in_flight = False
         if in_flight:
-            # The timeout is a liveness escape for missing evidence, never proof
-            # that an item still owned by the player has finished speaking.
-            return False
-        return (fallback_done or timed_out) and not in_flight
+            return "pending"
+        # The worker removes a finished item only after say_enqueue has written
+        # its terminal event. Therefore disappearance without that event means
+        # the item was dropped before playback or the player failed before it
+        # could report; neither proves that the slide was read aloud.
+        return "failed"
     if pending.get("wait") == "queue":
         # Compatibility with state files written before exact receipts existed:
         # queue drain alone is not enough; it is only the second half of the
@@ -276,8 +333,13 @@ def playback_wait_finished(g, pending: dict, *, clock=time.time) -> bool:
             queue_done = voice_items_in_flight(g) == 0
         except Exception:
             queue_done = True
-        return (fallback_done or timed_out) and queue_done
-    return fallback_done or timed_out
+        return "finished" if (fallback_done or timed_out) and queue_done else "pending"
+    return "finished" if fallback_done or timed_out else "pending"
+
+
+def playback_wait_finished(g, pending: dict, *, clock=time.time) -> bool:
+    """Whether one slide may advance without treating queue capture as playback."""
+    return playback_wait_status(g, pending, clock=clock) == "finished"
 
 
 def _wait_for_slide(g, text: str, *, started_at: float, audio_enabled: bool,
@@ -295,8 +357,11 @@ def _wait_for_slide(g, text: str, *, started_at: float, audio_enabled: bool,
     while clock() < timeout_at:
         if _stopped(stop_event):
             return False
-        if playback_wait_finished(g, pending, clock=clock):
+        status = playback_wait_status(g, pending, clock=clock)
+        if status == "finished":
             return True
+        if status == "failed" and pending.get("wait") == "playback":
+            return False
         sleep(min(VOICE_DRAIN_POLL_S, max(0.02, timeout_at - clock())))
     return True
 
