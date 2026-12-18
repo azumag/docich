@@ -108,6 +108,37 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(assessment["abnormal"], [])
         self.assertEqual(assessment["rotation"], [])
 
+    def test_snapshot_uses_only_safe_positive_ids(self):
+        document = base_document(
+            rotation={"status": "running"},
+            states={
+                "new_corner": {
+                    "readable": True,
+                    "status": "active",
+                    "game": "geography-world-view",
+                },
+                "game_switch": {
+                    "readable": True,
+                    "phase": "ready",
+                    "active_game": "geography-world-view",
+                },
+            },
+        )
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot, {
+            "active_game": "geography-world-view",
+            "switch_phase": "ready",
+            "new_corner_status": "active",
+            "new_corner_game": "geography-world-view",
+            "rotation_status": "running",
+        })
+
+        document["diagnostics"]["corners"]["game_switch"]["active_game"] = "SECRET/unsafe"
+        document["diagnostics"]["corners"]["new_corner"]["status"] = "do/not-publish"
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["active_game"], "none")
+        self.assertEqual(snapshot["new_corner_status"], "absent")
+
     def test_missing_or_unreadable_rotation_is_unavailable(self):
         for document in (
             {},
@@ -966,10 +997,13 @@ class RunTests(unittest.TestCase):
     def test_healthy_run_is_ok(self):
         path = self._write(base_document())
         gh = FakeGh()
+        logs = []
         self.assertEqual(
-            health.run(gh, repo="azumag/docich", diagnostics_path=path), health.EXIT_OK
+            health.run(gh, repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
         )
         self.assertEqual(gh.mutations(), [])
+        self.assertTrue(any(line.startswith("corner health snapshot: ") for line in logs))
 
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()

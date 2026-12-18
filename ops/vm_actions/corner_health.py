@@ -286,6 +286,27 @@ def _unavailable(reason):
     }
 
 
+def _snapshot(corners, rotation):
+    """Small positive observability line using only safe ids/fixed-ish states."""
+    switch = corners.get("game_switch")
+    if not isinstance(switch, dict):
+        switch = {}
+    new_corner = corners.get("new_corner")
+    if not isinstance(new_corner, dict):
+        new_corner = {}
+    return {
+        "active_game": _safe_id(switch.get("active_game")) or "none",
+        "switch_phase": _safe_id(switch.get("phase")) or "unknown",
+        "new_corner_status": _safe_id(new_corner.get("status")) or "absent",
+        "new_corner_game": _safe_id(new_corner.get("game")) or "none",
+        "rotation_status": (
+            rotation.get("status")
+            if isinstance(rotation.get("status"), str)
+            and rotation.get("status") in ROTATION_STATUSES else "unknown"
+        ),
+    }
+
+
 def assess(document, *, now=None):
     """Assess one diagnostics document.
 
@@ -318,6 +339,7 @@ def assess(document, *, now=None):
         "reason": "ok",
         "abnormal": _abnormal_rows(corners, rotation, now),
         "rotation": _rotation_rows(corners, rotation, now),
+        "snapshot": _snapshot(corners, rotation),
         "now": now,
     }
 
@@ -934,6 +956,16 @@ def run(
             + "); alert state left unchanged"
         )
         return EXIT_UNAVAILABLE
+    snapshot = assessment.get("snapshot")
+    if isinstance(snapshot, dict):
+        log(
+            "corner health snapshot: "
+            f"active_game={snapshot['active_game']} "
+            f"switch_phase={snapshot['switch_phase']} "
+            f"rotation_status={snapshot['rotation_status']} "
+            f"new_corner_status={snapshot['new_corner_status']} "
+            f"new_corner_game={snapshot['new_corner_game']}"
+        )
     try:
         sync_issues(
             runner,
