@@ -524,6 +524,11 @@ AB_INDEPENDENT_EXACT_PATHS = frozenset({
     'workers/audio_worker.sh', 'lib/normalize_speech_text.py',
     'lib/docich_queue_helper.py', 'lib/outbound_queue_order.py',
     'lib/outbound_queue_state.py', 'lib/runtime_audio_fence.py',
+    # ADR 0006 PR 14 delegates the radio worker to docich scripts/radio/
+    # (docich#7352).  The radio libraries it reaches through eloop_lib.sh are
+    # already in AB_INDEPENDENT_EVAL_SOURCED; unlisted, the worker would hold
+    # the delegation behind the gate.
+    'workers/radio_worker.sh',
 })
 AB_INDEPENDENT_PATH_PREFIXES = (
     'soren91/', 'tests/', 'docs/', '.github/', 'tools/soren91_', 'tools/podcast_',
