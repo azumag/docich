@@ -460,6 +460,28 @@ def test_a_roster_probe_reads_and_backs_out_without_sending():
     assert any(r['decision'] == 'roster_probe_complete' for r in mem['_records'])
 
 
+def test_an_executable_source_probe_with_no_sendable_spare_finishes_as_negative_evidence():
+    """#7330: a probe that proves the list has only the forbidden hero is a
+    negative read, not a failed sortie launch."""
+    mem = memory()
+    mem['chapter'] = 3
+    probe_order = {'step': 'Mprobe', 'general': '—', 'source': 'アルマムーン',
+                   'target': 'グリン', 'cards': [], 'after': None,
+                   'purpose': 'retake', 'note': 'probe', 'source_probe': True}
+    _plan_region(mem)['chart_plan'] = {'orders': [probe_order]}
+    _plan_region(mem)['active'] = 'Mprobe'
+    _plan_region(mem)['orders'] = {'Mprobe': 'pending'}
+    mem['captured'] = ['アルマムーン', 'リグア']
+    mem['garrison'] = {'アルマムーン': ['どうし'], 'リグア': ['レモン']}
+
+    (actions,) = walk(mem, [general_list(['どうし'], 0)])
+
+    assert actions == [policy.pad('b'), policy.pad('b')]
+    assert _plan_region(mem)['orders']['Mprobe'] == 'done'
+    assert any(r['decision'] == 'source_probe_no_sendable_actor' for r in mem['_records'])
+    assert not any(r['decision'] == 'order_failed' for r in mem['_records'])
+
+
 def test_incomplete_long_roster_keeps_due_for_retry():
     """An interrupted four-plus-name scan must not consume a blind launch read."""
     from docich.hanjuku.state.regions import flow as _flow
