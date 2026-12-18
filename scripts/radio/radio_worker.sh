@@ -16,7 +16,6 @@ set -o pipefail
 
 _RADIO_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SOREN_ROOT="${SOREN_ROOT:-$PWD}"
-SCRIPT_DIR="$SOREN_ROOT"
 if [ ! -d "$SOREN_ROOT" ]; then
 	echo "[radio_worker] SOREN_ROOT がありません: $SOREN_ROOT" >&2
 	exit 78
@@ -25,6 +24,9 @@ cd "$SOREN_ROOT" || {
 	echo "[radio_worker] SOREN_ROOT に移動できません: $SOREN_ROOT" >&2
 	exit 78
 }
+# 相対パスで渡されても、以降の "$SOREN_ROOT/..." 参照が cd 後に二重解決されないよう絶対化する。
+SOREN_ROOT="$PWD"
+SCRIPT_DIR="$SOREN_ROOT"
 
 # --- ログ出力 ---
 # supervisor 起動時は start_all.sh が logs/radio_worker.log へ標準出力を保存する。

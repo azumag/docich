@@ -435,6 +435,28 @@ def test_radio_worker_exits_78_when_eloop_lib_source_fails(tmp_path: Path) -> No
     assert not (soren / "tmp" / "state" / "radio_worker.pid").exists()
 
 
+def test_radio_worker_normalises_relative_soren_root_before_loading_eloop_lib(tmp_path: Path) -> None:
+    docich = make_fake_docich(tmp_path)
+    soren = make_fake_soren(tmp_path)
+    marker = tmp_path / "relative-root-marker"
+    # Record the SOREN_ROOT seen by eloop_lib.sh, then fail so the worker stops
+    # before it creates a pid file or starts its loop.
+    (soren / "eloop_lib.sh").write_text(
+        'printf "%s\\n" "$SOREN_ROOT" > "$PR13_ELOOP_MARKER"\nreturn 1\n',
+        encoding="utf-8",
+    )
+    env = clean_env(SOREN_ROOT="soren", PR13_ELOOP_MARKER=str(marker))
+    # cwd is tmp_path, so the relative SOREN_ROOT names the fake soren tree.
+    res = run_worker(docich / "scripts" / "radio" / "radio_worker.sh", tmp_path, env)
+    assert res.returncode == 78
+    assert "読込に失敗" in res.stderr, res.stderr
+    assert "読めません" not in res.stderr
+    seen = marker.read_text(encoding="utf-8").strip()
+    assert os.path.isabs(seen), seen
+    assert os.path.realpath(seen) == os.path.realpath(soren)
+    assert not (soren / "tmp" / "state" / "radio_worker.pid").exists()
+
+
 def test_radio_worker_runs_in_soren_root_reads_env_and_cleans_up_heartbeat(tmp_path: Path) -> None:
     docich = make_fake_docich(tmp_path)
     soren = make_fake_soren(tmp_path)
@@ -539,7 +561,7 @@ def test_radio_state_pure_helpers(tmp_path: Path) -> None:
     state = docich / "scripts" / "radio" / "radio_state.sh"
 
     def generation_id_valid(value: str) -> bool:
-        res = run_bash('source "$1"; _radio_generation_id_valid "$2"', state, value)
+        res = run_bash('source "$1"; _radio_generation_id_valid "$2"', state, value, env=clean_env())
         return res.returncode == 0
 
     for value in ("rg0-1-2", "rg123-456-789"):
@@ -548,7 +570,7 @@ def test_radio_state_pure_helpers(tmp_path: Path) -> None:
         assert not generation_id_valid(value), value
 
     def call_helper(name: str, target: str) -> str:
-        res = run_bash('source "$1"; "$2" "$3"', state, name, target)
+        res = run_bash('source "$1"; "$2" "$3"', state, name, target, env=clean_env())
         assert res.returncode == 0, res.stderr
         return res.stdout
 
@@ -565,10 +587,10 @@ def test_radio_state_pure_helpers(tmp_path: Path) -> None:
     text_file = tmp_path / "hash-target.txt"
     payload = "ハッシュ対象です。\n".encode("utf-8")
     text_file.write_bytes(payload)
-    res = run_bash('source "$1"; _radio_text_hash "$2"', state, text_file)
+    res = run_bash('source "$1"; _radio_text_hash "$2"', state, text_file, env=clean_env())
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == hashlib.sha256(payload).hexdigest()
-    res = run_bash('source "$1"; _radio_text_hash "$2"', state, tmp_path / "missing.txt")
+    res = run_bash('source "$1"; _radio_text_hash "$2"', state, tmp_path / "missing.txt", env=clean_env())
     assert res.returncode != 0
 
 
@@ -588,12 +610,12 @@ def test_radio_deferred_queue_count_uses_soren_root_default_queue(tmp_path: Path
         (queue / name).write_text("sidecar\n", encoding="utf-8")
     (queue / "sub" / "radio_3_3_theme_3.txt").write_text("本文\n", encoding="utf-8")
 
-    res = run_bash('source "$1"; _radio_deferred_queue_count', state, cwd=soren)
+    res = run_bash('source "$1"; _radio_deferred_queue_count', state, cwd=soren, env=clean_env())
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == "2"
 
     shutil.rmtree(queue)
-    res = run_bash('source "$1"; _radio_deferred_queue_count', state, cwd=soren)
+    res = run_bash('source "$1"; _radio_deferred_queue_count', state, cwd=soren, env=clean_env())
     assert res.returncode == 0, res.stderr
     assert res.stdout.strip() == "0"
 
