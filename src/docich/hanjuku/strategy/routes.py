@@ -426,6 +426,7 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
             entry['failed_at'] = now
             entry['failed_month'] = month
             entry['failed_step'] = state_key
+            entry.pop('confirmed_at', None)
         elif confirmed:
             entry['state'] = 'confirmed'
             entry.pop('failed_month', None)
@@ -897,7 +898,7 @@ def _reserved_move_target(mem, step, sortie):
     order = ((_world(mem).get('launched_orders') or {}).get(step) or {})
     if (sortie.get('status') == 'launched_unconfirmed'
             or (order.get('purpose') or sortie.get('purpose')) == 'move'):
-        return order.get('target')
+        return order.get('target') or sortie.get('planned_target')
     return None
 
 

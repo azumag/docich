@@ -18,6 +18,7 @@ Owner 2026-12-14: アルマムーンに将軍が滞留しすぎ、多すぎて�
 import pytest
 
 from docich import hanjuku_chart as chart
+from docich.hanjuku.state.regions import world as _world
 from docich.hanjuku.strategy import orders, replan, routes
 
 HOME = chart.home_castle(12)
@@ -328,6 +329,18 @@ def test_en_route_target_none_still_reserves_the_snapshot_destination():
                 launched_orders={'I:x:1': snapshot})
     assert orders._sortie_reserved_target(mem, 'I:x:1', sortie) == 'ワフェルダ'
     assert orders._reserved_target_counts(mem)['ワフェルダ'] == 1
+
+
+def test_en_route_target_none_falls_back_to_planned_target_after_snapshot_pop():
+    # docich#7342: overdue re-dispatch can remove the launch snapshot before
+    # the march is read. The sortie row still carries its measured planned cell.
+    sortie, snapshot = _launched_unconfirmed_move('a', HOME, 'ワフェルダ')
+    sortie['status'] = 'en_route'
+    mem = state({}, CAP6, sorties={'I:x:1': sortie},
+                launched_orders={'I:x:1': snapshot})
+    _world(mem)['launched_orders'].pop('I:x:1')
+    assert orders._sortie_reserved_target(mem, 'I:x:1', sortie) == 'ワフェルダ'
+    assert routes._reserved_move_target(mem, 'I:x:1', sortie) == 'ワフェルダ'
 
 
 def test_mechanical_step_disambiguates_launched_unconfirmed_same_leg():

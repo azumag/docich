@@ -2443,6 +2443,7 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             if resources:
                 active.append({'general': _bounded_text(general, 48), 'castle': _bounded_text(castle, 48),
                                'step': step, 'chapter': chapter, 'at': float(at),
+                               'active_seconds': 0.0,
                                'resources': resources, 'used_resources': [],
                                'confirmed_cards': cards,
                                'egg_uses': uses, 'egg_source': source})

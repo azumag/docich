@@ -224,3 +224,38 @@ def test_partial_home_read_without_escort_does_not_mark_confirmed_escort_returne
     hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
             'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
     assert orders._hero_hub_sequence_gate(hero, mem) is False
+
+
+def test_returned_escort_retry_restarts_the_confirmation_clock():
+    mem = mem11([HERO, 'stay'], ['h1'])
+    rows = [escort_row('g1', 'E1')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'launched'}
+    assert routes.hero_hub_sequence(mem)['confirmed'] == ['g1']
+
+    world = _world(mem)
+    world['garrison'][HOME] = [HERO, 'stay', 'g1']
+    world['garrison_tick'] = {HOME: 1001, HUB: 900}
+    mem['tick'] = 1010
+    state = routes.hero_hub_sequence(mem)
+    assert state['failed'] == ['g1']
+
+    world['garrison'][HOME] = [HERO, 'stay']
+    _plan_region(mem)['orders']['E1'] = 'launched'
+    mem['tick'] = 1020
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1']
+    assert state['failed'] == []
+
+
+def test_confirmed_escorts_still_on_an_unread_home_roster_do_not_release_the_hero():
+    mem = mem11([HERO, 'g1', 'g2'], ['h1'])
+    rows = [escort_row('g1', 'E1'), escort_row('g2', 'E2')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'launched', 'E2': 'launched'}
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1', 'g2']
+
+    hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
+            'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
+    assert orders._hero_hub_sequence_gate(hero, mem) is True

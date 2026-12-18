@@ -114,9 +114,13 @@ def _restock_empty_kit(order, mem, cards, *, rare_kit=None):
                         key=lambda row: -row[1])
         refreshed = [name for name, _ in ranked[:2]]
     if refreshed:
-        _record(mem, 'cards_restocked', chart_step=order.get('step'),
-                observed_metric={'planned': wanted, 'cards': refreshed},
-                reason='出撃計画時は在庫0で空になった切り札が出撃前に補充されたため、発射前の携行予定へ戻す')
+        logged = mem.setdefault('cards_restocked_log', {})
+        signature = (tuple(wanted), tuple(refreshed))
+        if logged.get(order.get('step')) != signature:
+            logged[order.get('step')] = signature
+            _record(mem, 'cards_restocked', chart_step=order.get('step'),
+                    observed_metric={'planned': wanted, 'cards': refreshed},
+                    reason='出撃計画時は在庫0で空になった切り札が出撃前に補充されたため、発射前の携行予定へ戻す')
     return refreshed
 
 

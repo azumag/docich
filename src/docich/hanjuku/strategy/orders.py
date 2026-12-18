@@ -936,8 +936,10 @@ def _hero_sequence_residents(mem, castle):
         return None
     en_route, _targets = _en_route(mem)
     unknown = set(_world(mem).get('general_location_unknown') or ())
+    confirmed = set(routes.hero_hub_sequence(mem).get('confirmed') or ())
     return {n for n in names if isinstance(n, str)
-            and n not in set(en_route or ()) and n not in unknown}
+            and n not in set(en_route or ()) and n not in unknown
+            and n not in confirmed}
 
 
 def _hero_hub_sequence_gate(order, mem) -> bool:
@@ -3639,12 +3641,12 @@ def _sortie_reserved_target(mem, step, sortie):
     if sortie.get('status') == 'launched_unconfirmed':
         # Reserve the intended destination without claiming observed arrival.
         # An interrupted target selection must not dispatch reinforcements.
-        return order.get('target')
+        return order.get('target') or sortie.get('planned_target')
     if (order.get('purpose') or sortie.get('purpose')) == 'move':
         # field evidence can move the production row to en_route/overdue
-        # without filling target=None; the launch snapshot remains the move's
-        # destination (docich#7325).
-        return order.get('target')
+        # without filling target=None; the launch snapshot or planned cell
+        # remains the move's destination (docich#7325/#7342).
+        return order.get('target') or sortie.get('planned_target')
     return None
 
 
