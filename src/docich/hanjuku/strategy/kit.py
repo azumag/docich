@@ -211,6 +211,36 @@ def _deploy_cards(order, mem):
     return _with_strong_card(carried, strong, mem, order['step'], enforce_id_limit=not boss)
 
 
+def _positive_stock_entries(mem):
+    """Stock rows whose count is a positive int, as ``{name: count}``."""
+    stock = mem.get('card_stock')
+    if not isinstance(stock, dict):
+        return {}
+    return {name: count for name, count in stock.items()
+            if isinstance(name, str) and type(count) is int and count > 0}
+
+
+def _note_autocarry_empty(mem, order, detail):
+    """Record once per step why auto-carry stayed empty despite positive stock.
+
+    docich#7351: 台帳に携行可能な札があるのに自動携行が空を返すと、月末監査は
+    非携行出撃を起票するが、評価時の入力（在庫・消費・破棄・fixed・limit）は
+    月末状態から復元できず、空を返した経路を静的に特定できなかった。出撃の
+    たびに評価されるため 1 step 1 回に限定し、除外理由つきで decision log へ残す。
+    在庫が正でないなら空は当然なので記録しない。
+    """
+    step = order.get('step')
+    if not step:
+        return
+    recorded = mem.setdefault('autocarry_empty_recorded', {})
+    if not isinstance(recorded, dict) or step in recorded:
+        return
+    recorded[step] = True
+    _record(mem, 'cards_autocarry_empty', chart_step=step,
+            observed_metric=detail,
+            reason='台帳に在庫があるのに自動携行が空を返したため、評価時の入力と除外理由を記録する')
+
+
 def _auto_carry_safe_cards(mem, order, limit=None):
     """The safe cards to carry when the plan names none.
 
@@ -241,6 +271,13 @@ def _auto_carry_safe_cards(mem, order, limit=None):
             _record(mem, 'cards_autocarried', chart_step=step,
                     observed_metric={'cards': chosen},
                     reason='計画にカードが無いが通常キット (kit_policy) で選定できる札が在庫にあるため最大3枚まで携行する')
+        elif _positive_stock_entries(mem):
+            _note_autocarry_empty(mem, order, {
+                'path': 'normal_sortie_selector',
+                'stock': dict(sorted(_positive_stock_entries(mem).items())),
+                'spent': sorted(spent), 'dropped': sorted(dropped),
+                'fixed': list(fixed), 'limit': limit,
+            })
         return chosen
     stock = mem.get('card_stock')
     if not isinstance(stock, dict):
@@ -250,13 +287,25 @@ def _auto_carry_safe_cards(mem, order, limit=None):
     dropped = set((mem.get('card_drop') or {}).get(step) or ())
     chosen = []
     general = _order_general(order, mem)
+    skip_reasons = {}
     for name in sorted(stock):
         if len(chosen) >= limit:
             break
-        if (not isinstance(name, str) or name in spent or name in dropped
-                or name in reference.BOSS_ONLY_CARDS
-                or name in reference.AUTO_CARRY_EXCLUDED_CARDS
-                or not reference.card_carry_allowed(name, general)):
+        if not isinstance(name, str):
+            continue
+        reason = None
+        if name in spent:
+            reason = 'spent'
+        elif name in dropped:
+            reason = 'dropped'
+        elif name in reference.BOSS_ONLY_CARDS:
+            reason = 'boss_only'
+        elif name in reference.AUTO_CARRY_EXCLUDED_CARDS:
+            reason = 'excluded'
+        elif not reference.card_carry_allowed(name, general):
+            reason = 'carry_not_allowed'
+        if reason is not None:
+            skip_reasons[name] = reason
             continue
         try:
             count = int(stock.get(name) or 0)
@@ -266,12 +315,23 @@ def _auto_carry_safe_cards(mem, order, limit=None):
             continue
         card = reference.CARDS.get(name)
         if not isinstance(card, dict) or card.get('egg_drop') != 0:
+            skip_reasons[name] = 'egg_drop'
             continue
         chosen.append(name)
     if chosen:
         _record(mem, 'cards_autocarried', chart_step=step,
                 observed_metric={'cards': chosen},
                 reason='計画にカードが無いが通常戦で使える安全な札（egg_drop 0）が在庫にあるため最大3枚まで携行する')
+    else:
+        positive = _positive_stock_entries(mem)
+        if positive:
+            _note_autocarry_empty(mem, order, {
+                'path': 'safe_cards',
+                'stock': dict(sorted(positive.items())),
+                'spent': sorted(spent), 'dropped': sorted(dropped),
+                'limit': limit,
+                'skip_reasons': {name: skip_reasons.get(name) for name in sorted(positive)},
+            })
     return chosen
 
 
