@@ -194,6 +194,23 @@ def test_an_empty_adjusted_kit_is_refreshed_when_stock_arrives_before_launch():
     assert any(r.get('decision') == 'cards_restocked' for r in mem['_records'])
 
 
+def test_restocked_empty_kit_logs_only_when_the_refreshed_cards_change():
+    mem = {'chapter': 2, 'tick': 100, '_records': [],
+           'card_stock': {'ミックミー': 0, 'ノリウツール': 0}}
+    order = _adopt_adjusted_order(mem, ['ミックミー', 'ノリウツール'])
+
+    mem['card_stock'] = {'ミックミー': 1, 'ノリウツール': 0}
+    assert _deploy_cards(order, mem) == ['ミックミー']
+    assert _deploy_cards(order, mem) == ['ミックミー']
+    rows = [r for r in mem['_records'] if r.get('decision') == 'cards_restocked']
+    assert len(rows) == 1
+
+    mem['card_stock'] = {'ミックミー': 1, 'ノリウツール': 1}
+    assert _deploy_cards(order, mem) == ['ミックミー', 'ノリウツール']
+    rows = [r for r in mem['_records'] if r.get('decision') == 'cards_restocked']
+    assert len(rows) == 2
+
+
 def test_a_restocked_empty_kit_never_rewrites_a_launched_order():
     mem = {'chapter': 2, 'tick': 100, '_records': [],
            'card_stock': {'ミックミー': 0}}

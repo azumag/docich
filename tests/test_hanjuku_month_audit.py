@@ -1595,6 +1595,21 @@ def test_boss_entry_monthly_scan_time_does_not_consume_the_window(runtime_dir):
     assert records[0]['battle_event']['observed_seconds'] == 600.0
 
 
+def test_boss_entry_created_during_monthly_scan_starts_with_zero_active_seconds(runtime_dir):
+    # docich#7342: an entry first observed while the month-end foreground owns
+    # the map must not fall back to wall-clock age when the foreground clears.
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    _flow(value['policy'])['post_month_status'] = {'stage': 'scan', 'statuses': {}}
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=999)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ', at=1000.0)], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1500)
+
+    _flow(value['policy']).pop('post_month_status')
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1600)
+    assert _boss_kinds(runtime_dir) == []
+
+
 def test_parallel_boss_entries_match_resource_use_by_their_own_step(runtime_dir):
     # The failing g1635 shape: フリオニール's egg evidence belonged to his boss
     # sortie even while the next boss-wave order was already active elsewhere.
@@ -1606,12 +1621,12 @@ def test_parallel_boss_entries_match_resource_use_by_their_own_step(runtime_dir)
            'at': 1150.0, 'observed_metric': {}}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [foreign_entry, matched_entry, use], now=1151)
-    audit.observe(runtime_dir, audit.capture(value), value, [], now=1601)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1751)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
     assert records[0]['battle_event']['general'] == 'アテナ'
-    audit.observe(runtime_dir, audit.capture(value), value, [], now=1701)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1851)
     assert len([r for r in audit.load_incidents(runtime_dir)
                 if r.get('kind') == 'boss_entry_eggs_unused']) == 1
 
@@ -1626,12 +1641,12 @@ def test_parallel_boss_entries_match_unavailable_egg_row_by_their_own_step(runti
                    'observed_metric': {'castle': 'ボス', 'egg_row': 'unavailable'}}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [foreign_entry, matched_entry, unavailable], now=1151)
-    audit.observe(runtime_dir, audit.capture(value), value, [], now=1601)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1751)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
     assert records[0]['battle_event']['general'] == 'アテナ'
-    audit.observe(runtime_dir, audit.capture(value), value, [], now=1701)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1851)
     assert len([r for r in audit.load_incidents(runtime_dir)
                 if r.get('kind') == 'boss_entry_eggs_unused']) == 1
 
@@ -1698,7 +1713,7 @@ def test_boss_entry_ignores_a_resource_use_from_another_step(runtime_dir):
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('アテナ'), foreign_use], now=1031)
     audit.observe(runtime_dir, audit.capture(value), value, [],
-                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+                  now=1031 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
@@ -1738,7 +1753,7 @@ def test_boss_entry_card_use_from_another_general_does_not_close_the_window(runt
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('アテナ'), foreign_use], now=1031)
     audit.observe(runtime_dir, audit.capture(value), value, [],
-                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+                  now=1031 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
@@ -1788,7 +1803,7 @@ def test_egg_use_does_not_close_a_confirmed_card_window(runtime_dir):
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('アテナ'), egg_use, egg_end], now=1041)
     audit.observe(runtime_dir, audit.capture(value), value, [],
-                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+                  now=1041 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
@@ -1842,7 +1857,7 @@ def test_boss_entry_card_is_still_due_after_the_allied_egg_stage_ends(runtime_di
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('アテナ'), egg_use, egg_end, terminal], now=1101)
     audit.observe(runtime_dir, audit.capture(value), value, [],
-                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+                  now=1101 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
@@ -1861,7 +1876,7 @@ def test_boss_entry_terminal_unavailable_egg_leaves_the_card_due(runtime_dir):
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('アテナ'), terminal], now=1101)
     audit.observe(runtime_dir, audit.capture(value), value, [],
-                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+                  now=1101 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
@@ -5272,7 +5287,7 @@ def test_boss_entry_unavailable_egg_does_not_close_a_confirmed_card_window(runti
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('アテナ'), unavailable], now=1031)
     audit.observe(runtime_dir, audit.capture(value), value, [],
-                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+                  now=1031 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)
                if r.get('kind') == 'boss_entry_eggs_unused']
     assert len(records) == 1
