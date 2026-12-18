@@ -4,6 +4,7 @@ After=network.target
 
 [Service]
 Type=oneshot
+Environment=DOCICH_NEW_CORNER_ENABLED=1
 WorkingDirectory=__DOCICH_ROOT__
 # 期限前のdrainingはread-only。期限切れ後だけadapterのcancel ACKを確認し、
 # canonical stateがreadyになった場合にFIFO先頭を1件だけ再開する。
