@@ -5,6 +5,7 @@ and retreated, while ノリウツール 21 and バグストーム 25 sat in stoc
 planned イッテツーン was at 0 (dropped at the card list, empty kit).
 """
 from docich.hanjuku.strategy import replan
+from docich.hanjuku.strategy.kit import _deploy_cards
 
 
 def test_wanted_cards_that_are_in_stock_are_kept():
@@ -177,3 +178,28 @@ def test_an_adopted_adjusted_order_without_purpose_uses_usable_stock_fallback():
            'card_stock': {'ミックミー': 0, 'バグストーム': 2, 'ノリウツール': 1}}
     order = _adopt_adjusted_order(mem, ['ミックミー'], purpose=None)
     assert order['cards'] == ['ノリウツール']
+
+
+def test_an_empty_adjusted_kit_is_refreshed_when_stock_arrives_before_launch():
+    planned = ['ミックミー', 'ノリウツール']
+    mem = {'chapter': 2, 'tick': 100, '_records': [],
+           'card_stock': {'ミックミー': 0, 'ノリウツール': 0}}
+    order = _adopt_adjusted_order(mem, planned)
+
+    assert order['cards'] == []
+    assert order['stock_wanted_cards'] == planned
+
+    mem['card_stock'] = {'ミックミー': 1, 'ノリウツール': 0}
+    assert _deploy_cards(order, mem) == ['ミックミー']
+    assert any(r.get('decision') == 'cards_restocked' for r in mem['_records'])
+
+
+def test_a_restocked_empty_kit_never_rewrites_a_launched_order():
+    mem = {'chapter': 2, 'tick': 100, '_records': [],
+           'card_stock': {'ミックミー': 0}}
+    order = _adopt_adjusted_order(mem, ['ミックミー'])
+    replan._plan_region(mem)['orders'][order['step']] = 'launched'
+
+    mem['card_stock'] = {'ミックミー': 1}
+    assert _deploy_cards(order, mem) == []
+    assert not any(r.get('decision') == 'cards_restocked' for r in mem['_records'])

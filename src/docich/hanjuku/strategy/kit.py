@@ -75,6 +75,51 @@ def strong_card_kit_cards(value):
     return []
 
 
+def _restock_empty_kit(order, mem, cards, *, rare_kit=None):
+    """Refresh a pre-launch empty kit whose planned cards were out of stock.
+
+    Adjusted/mechanical orders snapshot the inventory when the plan is adopted.
+    A monthly purchase or pickup can restock those cards before the sortie menu
+    opens; without this refresh the empty snapshot itself becomes the departure
+    kit (#7334).  This mirrors the pinned-card half of replan._stock_cards and
+    never rewrites a launched order: after launch the measured/empty kit is
+    battle evidence, not a planning input.
+    """
+    if cards or rare_kit is not None or _is_boss_order(order, mem):
+        return cards
+    if order.get('purpose') == 'move' or order.get('source_probe') or order.get('roster_probe'):
+        return cards
+    state = (_plan_region(mem).get('orders') or {}).get(order.get('step'))
+    if state in ('launched', 'launched_unconfirmed'):
+        return cards
+    wanted = order.get('stock_wanted_cards')
+    if not isinstance(wanted, list) or not all(isinstance(c, str) for c in wanted):
+        return cards
+    stock = mem.get('card_stock')
+    if not isinstance(stock, dict) or not stock:
+        return cards
+    general = _order_general(order, mem)
+    held = []
+    for card in wanted:
+        if (type(stock.get(card)) is int and stock[card] > held.count(card)
+                and reference.card_carry_allowed(card, general)):
+            held.append(card)
+    refreshed = held
+    if not refreshed:
+        ranked = sorted(((name, count) for name, count in stock.items()
+                         if type(count) is int and count > 0
+                         and isinstance(name, str) and name not in reference.BOSS_ONLY_CARDS
+                         and name not in reference.AUTO_CARRY_EXCLUDED_CARDS
+                         and reference.card_carry_allowed(name, general)),
+                        key=lambda row: -row[1])
+        refreshed = [name for name, _ in ranked[:2]]
+    if refreshed:
+        _record(mem, 'cards_restocked', chart_step=order.get('step'),
+                observed_metric={'planned': wanted, 'cards': refreshed},
+                reason='出撃計画時は在庫0で空になった切り札が出撃前に補充されたため、発射前の携行予定へ戻す')
+    return refreshed
+
+
 def _deploy_cards(order, mem):
     from .execution import bound_fields
     boss = _is_boss_order(order, mem)
@@ -104,6 +149,7 @@ def _deploy_cards(order, mem):
              _plan_region(mem).get('card_override', {}).get(order['step'],
                                                         order.get('cards') or ())),
         order, mem)
+    cards = _restock_empty_kit(order, mem, cards, rare_kit=rare_kit)
     if (not _is_boss_order(order, mem)
             and (_plan_region(mem).get('orders') or {}).get(order['step']) not in ('launched', 'launched_unconfirmed')):
         # Launched orders keep the measured kit for battle evidence; pending
