@@ -189,7 +189,7 @@ test("check probes every visible escape first and answers the check once they ar
     ["3b", "P"], ["6d", "P"], ["8g", "P"], ["3i", "P"]];
   for (const [color, first, second, quiet, lastAttempt] of [
     ["b", "6h7i", "6h6i", "6d6c+", "6h7i"],
-    ["w", "6h7i", "6h6i", "5g5h+", "6h7i"],
+    ["w", "6h7i", "6h6i", "7h7i+", "6h7i"],
   ]) {
     const options = { profile: { ...LINEAR_PROFILE, exploration: 0 }, seed: "exposure" };
     const checked = observation(pieces, { color, turn: color, inCheck: true });
@@ -208,7 +208,7 @@ test("check probes every visible escape first and answers the check once they ar
       exhausted.push(next.usi);
     }
     assert.equal(next.features.kingMove, 0);
-    // 王手が確定していない局面では従来の評価順を保つ。
+    // 王手が確定していない局面でも、v36は長い隠れ玉射線を開く手だけを弱く退ける。
     for (const patch of [{ inCheck: null }, { inCheck: false }]) {
       assert.equal(chooseMove(observation(pieces, { color, turn: color, ...patch }), options).usi, quiet);
     }
@@ -329,13 +329,12 @@ test("check-response drops include blocks but exclude knight origins and rays be
 
 test("public attempt budget gates escapes and low-budget responses", () => {
   // v14: 脱出候補がすべて露出度48以上でも、残り2試行以上なら玉脱出を先に試す。
-  // v35では、残り3試行から高coverageの近接応手を玉probeより先に試す。
-  // 残り2試行では、玉probe失敗済みの場合だけ応手poolへ切り替わる。
+  // v36では、残り2試行から高coverageの近接応手を玉probeより先に試す。
   // 最後の1試行は応手を優先するが、低coverageかつ低riskなら玉脱出へfallbackする。
   const options = { sfen: "9/9/9/9/9/9/9/3P1G3/3LKL3 b - 1", color: "b",
     gameId: "final-attempt", ply: 0, inCheck: true, profile: { ...LINEAR_PROFILE, exploration: 0 } };
   assert.equal(chooseWebhookDecision({ ...options, attemptBudget: 1 }).move, "+4858KI");
-  assert.equal(chooseWebhookDecision({ ...options, attemptBudget: 2 }).move, "+5958OU");
+  assert.equal(chooseWebhookDecision({ ...options, attemptBudget: 2 }).move, "+4858KI");
   assert.equal(chooseWebhookDecision(options).move, "+5958OU"); // Unknown budget is explicit null.
   // 蔽われた脱出先が在る局面なら、残り2試行から玉脱出を先に試し、最後の
   // 1試行でも低coverageかつ低riskなら玉脱出へfallbackする。

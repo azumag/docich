@@ -94,7 +94,7 @@ const highExposureOptions = {
 };
 
 test("v32 risk-orders low-exposure final fallback king candidates", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v35");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
   const choice = chooseMove(lowExposureState, lowExposureOptions);
   assert.equal(choice.usi, "6b6a");
   assert.notEqual(choice.usi, "6b5c");
@@ -102,7 +102,7 @@ test("v32 risk-orders low-exposure final fallback king candidates", () => {
 });
 
 test("v32 keeps profile ordering when every final fallback king is highly exposed", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v35");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
   const choice = chooseMove(highExposureState, highExposureOptions);
   assert.equal(choice.usi, "5b4c");
   assert.notEqual(choice.usi, "5b6a");
