@@ -30,6 +30,7 @@ from docich.corner_adapters import CornerExecutionError, NewCornerAdapter  # noq
 from docich.corner_catalog import Corner, CornerCatalogError, load_catalog  # noqa: E402
 from docich.corner_rotation import STOP_REQUEST_DIR, CornerRotationManager  # noqa: E402
 from docich.game_switch import (  # noqa: E402
+    ERROR_PREPARE_FAILED,
     GameSwitchCoordinator,
     GameSwitchStore,
     RuntimeSpec,
@@ -1318,6 +1319,30 @@ def _newcorner_adapter(g, corner, switch, now, sleep):
     adapter.manager.sleep = sleep
     adapter.manager.poll_s = 1.0
     return adapter
+
+
+def test_new_corner_failed_start_preserves_the_bounded_failure_code(tmp_path, monkeypatch):
+    monkeypatch.setenv(ENABLE_ENV, "1")
+    g, now, _factory, _store, _switch = _setup(tmp_path)
+
+    class FailedCoordinator:
+        def start(self, *_args, **_kwargs):
+            return type("R", (), {"status": "failed", "error_code": ERROR_PREPARE_FAILED})()
+
+        def switch(self, *_args, **_kwargs):
+            return self.start()
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _newcorner_adapter(g, _corner(), FailedCoordinator(), now, sleep)
+    with pytest.raises(NewCornerError, match="start did not succeed"):
+        adapter.manager.run_rotation(str(uuid.uuid4()))
+
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status"] == "failed"
+    assert state["last_error_code"] == ERROR_PREPARE_FAILED
+    assert state["start_failure_code"] == ERROR_PREPARE_FAILED
 
 
 def test_new_corner_runs_a_bounded_slot_then_restores_the_previous_game(tmp_path, monkeypatch):

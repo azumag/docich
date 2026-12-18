@@ -325,6 +325,7 @@ class AssessTests(unittest.TestCase):
         for corner in (
             "retro_corner", "retro_corner_manual", "soren91_corner",
             "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
+            "new_corner",
         ):
             for code in (
                 "readiness_timeout", "start_failed", "agent_start_failed",
@@ -365,7 +366,7 @@ class AssessTests(unittest.TestCase):
             with self.subTest(overrides=overrides):
                 self.assertEqual(self._start_failed(**overrides)["abnormal"], [])
 
-    def test_start_failure_is_limited_to_the_retro_family(self):
+    def test_start_failure_is_limited_to_state_files_that_record_the_code(self):
         for corner in ("tsuitate_corner", "weather_corner", "mystery_corner",
                        "paper_corner"):
             with self.subTest(corner=corner):
@@ -1054,6 +1055,8 @@ class WorkflowContractTests(unittest.TestCase):
 
     def test_runs_periodically_on_protected_main(self):
         self.assertIn("cron: '*/10 * * * *'", self.text)
+        self.assertIn("branches: [main]", self.text)
+        self.assertIn("github.event_name == 'push'", self.text)
         self.assertIn("github.ref_protected == true", self.text)
         self.assertIn("environment: vm-operations", self.text)
         self.assertIn("issues: write", self.text)
