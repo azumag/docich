@@ -130,6 +130,8 @@ def test_one_relevant_file_runs_tests_even_beside_documentation(relevant, seams)
 
 @pytest.mark.parametrize('relevant', [
     'scripts/audio/say_enqueue.sh',
+    'scripts/radio/radio_worker.sh',
+    'scripts/radio/radio_state.sh',
     'lib/closed_captions.sh',
 ])
 def test_audio_migration_files_run_full_suite_even_beside_documentation(relevant, seams):

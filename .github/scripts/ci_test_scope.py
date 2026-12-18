@@ -53,6 +53,7 @@ TEST_RELEVANT = [
     'tests/**/*.py',
     'tests/**/*.mjs',
     'scripts/audio/**',
+    'scripts/radio/**',
     'lib/**',
     'conftest.py',
     'requirements*.txt',
