@@ -103,6 +103,8 @@ def test_guard_free_hero_singleton_probe_can_attack_but_not_move():
     assert not replan._singleton_probe_must_be_read_only([chart.HERO], 2, 'retake')
     assert replan._singleton_probe_must_be_read_only([chart.HERO], 2, 'move')
     assert replan._singleton_probe_must_be_read_only([chart.HERO], 3, 'retake')
+    assert replan._singleton_probe_must_be_read_only(
+        [chart.HERO], 2, 'attack', chart.boss_castle(2))
 
 
 def test_adopted_early_hero_singleton_probe_stays_executable_but_later_one_is_read_only():

@@ -1527,14 +1527,14 @@ def _spares(free, unavailable=(), sole=False):
             and not chart_adjust.hero_guard_short(free, g)]
 
 
-def _singleton_probe_must_be_read_only(present, chapter, purpose=None):
+def _singleton_probe_must_be_read_only(present, chapter, purpose=None, target=None):
     """Whether a measured one-general castle cannot yield a generic sortie.
 
     Guard-free chapters may send their last ordinary general. A hero-only
-    singleton can also yield an early-chapter attack/retake (the owner's
-    chapter 1-2 exception), but never a generic move or a later-chapter
-    attack. Other hero-only probes are still worth opening for arrival
-    evidence while being unable to produce that sortie, so they are read-only
+    singleton can also yield an early-chapter normal-castle attack/retake
+    (the owner's chapter 1-2 exception), but never a generic move, a boss
+    attack, or a later-chapter attack. Other hero-only probes are still worth
+    opening for arrival evidence while being unable to produce that sortie,
     rather than failing actor selection after the roster read (docich#7325).
     """
     if not isinstance(present, (list, tuple)) or len(set(present)) != 1:
@@ -1542,7 +1542,9 @@ def _singleton_probe_must_be_read_only(present, chapter, purpose=None):
     sole = next(iter(set(present)))
     if sole != NAME:
         return not chart.guard_free(chapter)
-    return not (purpose in ('attack', 'retake') and chapter in HERO_ATTACK_ALLOWED_CHAPTERS)
+    boss_target = target in (chart.boss_castle(chapter), *chart.boss_sites(chapter))
+    return not (purpose in ('attack', 'retake') and chapter in HERO_ATTACK_ALLOWED_CHAPTERS
+                and not boss_target)
 
 
 def _boss_egg_rank(mem, general):
@@ -3599,7 +3601,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 and routes.source_unlisted(mem, order.get('target'))):
             continue        # an unlisted own castle is not a usable transfer destination
         present = (_world(mem).get('garrison') or {}).get(order['source'])
-        if (_singleton_probe_must_be_read_only(present, chapter, order.get('purpose'))
+        if (_singleton_probe_must_be_read_only(present, chapter, order.get('purpose'), order.get('target'))
                 and order.get('hero_hub_move') is not True   # owner: the hero may leave alone
                 and order.get('roster_probe') is not True):
             # A new joiner is unconfirmed until the castle's live list is
@@ -5437,7 +5439,8 @@ def _adopt_plan(mem, doc, rid):
     for order in orders:
         present = garrison.get(order['source'])
         if (order.get('source_probe') is True and order.get('roster_probe') is not True
-                and _singleton_probe_must_be_read_only(present, mem.get('chapter'), order.get('purpose'))):
+                and _singleton_probe_must_be_read_only(
+                    present, mem.get('chapter'), order.get('purpose'), order.get('target'))):
             # A measured one-general castle that cannot yield a generic actor
             # is inspection-only even if the plan called the probe a sortie.
             order['roster_probe'] = True
