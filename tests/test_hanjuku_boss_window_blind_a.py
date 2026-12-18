@@ -100,3 +100,16 @@ def test_a_blinking_hand_cursor_does_not_hide_a_frozen_boss_entry_text(monkeypat
     assert state['policy']['unknown_hold_watch']['presses'] == 1
     advances = [r for r in records if r['decision'] == 'unknown_hold_advance']
     assert len(advances) == 1
+
+
+def test_dialogue_text_also_stays_on_the_bounded_boss_entry_owner(monkeypatch):
+    """A plain-text shape must not route around #6991 through event_text_advance."""
+    install_event_text(monkeypatch, phase='dialogue')
+    state = {'policy': boss_entry_memory()}
+    frame = solid()
+    records = []
+    for _ in range(4):
+        _actions, state = decide(frame, state)
+        records.extend(state.get('_records') or [])
+    assert not [r for r in records if r['decision'] == 'event_text_advance']
+    assert [r for r in records if r['decision'] == 'unknown_hold_advance']

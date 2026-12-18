@@ -26,6 +26,17 @@ def test_castle_menu_open_transition_is_not_advanced_by_generic_fallbacks():
     assert 'no_input_fallback' not in decisions
 
 
+def test_castle_menu_open_grace_does_not_event_advance_plain_dialogue():
+    """The short menu-open transaction keeps even readable dialogue prose on
+    its bounded wait; after expiry the ordinary recovery can answer it."""
+    from test_hanjuku_bijin_guard import prose_pixels
+    state = {'policy': {'chapter': 1, 'expect_menu': True}}
+    for _ in range(3):
+        actions, state = decide(prose_pixels(), state, run_identity=IDENTITY)
+        assert actions == []
+    assert not any(r['decision'] == 'event_text_advance' for r in state['_records'])
+
+
 def test_castle_menu_open_transition_protection_expires_bounded():
     from docich.hanjuku.flows.map import MENU_OPEN_GRACE_READS
     state = {'policy': {'chapter': 1, 'expect_menu': True}}

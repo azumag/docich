@@ -226,3 +226,25 @@ def test_dome_recall_gets_one_full_menu_wait_after_event_text_advance():
     ]
     assert results[-1] is True
     assert recall['menu_other'] == 5
+
+
+def test_an_active_order_does_not_starve_plain_post_battle_dialogue(monkeypatch):
+    """docich#7328: a bounded foreground owner must not turn an active order
+    into a 100-frame suppression of ordinary post-battle narration."""
+    from docich.hanjuku.flows import month as month_flow
+    from docich.hanjuku_bot import decide, pad
+    from test_hanjuku_bijin_guard import prose_pixels
+
+    monkeypatch.setattr(month_flow, 'army_count_pending_step', lambda screen, mem: [])
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g-test', 'generation': 1,
+                'lease_id': 'dialogue-stall-test'}
+    mem = {'chapter': 2, 'month': '2-1', 'tick': 1, '_records': [],
+           'battle': {'ally': 'カシュー', 'enemy': 'ボス'},
+           'plan': {'active': 'A:test:M1', 'orders': {'A:test:M1': 'pending'}}}
+    state = {'policy': mem}
+    answers = []
+    for _ in range(EVENT_TEXT_ADVANCE_MAX):
+        actions, state = decide(prose_pixels(), state, run_identity=identity)
+        answers.append(actions)
+    assert answers == [[], [], [pad('a')]]
+    assert any(row['decision'] == 'event_text_advance' for row in state['_records'])
