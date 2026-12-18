@@ -3642,6 +3642,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             candidates = (_order_hero_alternatives(order, mem, present)
                           if order['general'] == NAME or _is_boss_order(order, mem)
                           or order.get('source_probe') is True else [])
+            unavailable = (_en_route(mem)[0]
+                           | set(_world(mem).get('general_location_unknown') or ()))
+            probe_hero_fallback = (
+                not candidates and order.get('source_probe') is True
+                and order.get('purpose') != 'move'
+                and hero_attack_sortie_allowed(order, mem)
+                and NAME in present and NAME not in unavailable)
             fallback_hero = False
             if _is_boss_order(order, mem) and not candidates:
                 # Owner 2026-12-12: the hero never sorties alone against a
@@ -3661,7 +3668,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     'この章では主人公の攻撃出撃が禁止されているため、代役のいる城を待つ',
                     {'present': present[:8], 'hero_forbidden': True,
                      'chapter': mem.get('chapter')})
-            general = candidates[0] if candidates else (NAME if fallback_hero else order['general'])
+            general = (candidates[0] if candidates
+                       else (NAME if fallback_hero or probe_hero_fallback else order['general']))
             # A stale override is not a receipt, and a companion selected in
             # this list must not inherit the hero's depleted-egg guard.
             _plan_region(mem).setdefault('general_override', {}).pop(order['step'], None)
@@ -3713,6 +3721,11 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     _record(mem, 'hero_priority_selected', **_deploy_context(order, mem),
                             observed_metric={'present': present[:8], 'selected': general},
                             reason='主人公の敗北でゲームオーバーになる危険を避け、実在する待機将軍を先発にする')
+                elif probe_hero_fallback:
+                    _record(mem, 'probe_hero_fallback_selected', **_deploy_context(order, mem),
+                            observed_metric={'present': present[:8], 'selected': general,
+                                             'chapter': mem.get('chapter')},
+                            reason='実一覧に代役がおらず、主人公の攻撃が許される序盤章のため主人公を選ぶ')
                 elif fallback_hero:
                     _record(mem, 'boss_companion_hero_fallback', **_deploy_context(order, mem),
                             observed_metric={'present': present[:8], 'selected': general},
