@@ -112,6 +112,28 @@ def test_more_marker_pushed_to_the_next_row_is_a_more_prompt():
     assert obs.player == (40, 14)
 
 
+def test_wrapped_initial_welcome_role_more_is_a_pager():
+    # NetHack word-wraps shorter greetings before the role. The continuation
+    # then shares row one with the pager marker instead of leaving a bare
+    # marker: ``Archeologist.--More--``. Production 2026-12-18 sat on this
+    # exact screen while the policy kept sending rest/movement keys that the
+    # pager ignored.
+    obs = normalize_tty(tty_layout(
+        "Hello ubuntu, welcome to NetHack!  You are a neutral female gnomish",
+        "Archeologist.--More--",
+    ))
+    assert obs.prompt == "more"
+    assert obs.player == (40, 14)
+
+
+def test_complete_initial_welcome_does_not_trust_role_continuation_marker():
+    # A complete banner plus arbitrary continuation text is still ambiguous
+    # wrap evidence. Only the incomplete greeting's exact role suffix is a
+    # pager.
+    obs = normalize_tty(tty_layout(BANNER, "Archeologist.--More--"))
+    assert obs.prompt != "more"
+
+
 @pytest.mark.parametrize("marker", ["--More--", "|.........+ --More--"])
 def test_multiline_pager_above_a_visible_map_is_more(marker):
     obs = normalize_tty(tty_layout(

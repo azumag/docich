@@ -1332,6 +1332,15 @@ def test_blocking_prompt_still_wins_over_the_hunger_probe():
     assert agent.last_progress_decision.intent == "advance_message"
 
 
+def test_wrapped_initial_welcome_pager_is_advanced_in_production_loop():
+    agent = brain()
+    rows = frame(message="Hello ubuntu, welcome to NetHack!  You are a neutral female gnomish").splitlines()
+    rows[1] = "Archeologist.--More--"
+    keys = act(agent, "\n".join(rows))
+    assert keys == [" "]
+    assert agent.last_progress_decision.intent == "advance_message"
+
+
 def test_food_emergency_also_probes_before_any_eat():
     agent = brain()
     assert act(agent, frame(condition="Weak", hp="4(16)")) == ["i"]
