@@ -63,6 +63,7 @@ CORNER_STATE_NAMES = (
     "soren91_corner",
     "soren91_corner_manual",
     "weather_corner",
+    "new_corner",
 )
 
 # Fixed latch taxonomy (docich.corner_rotation.ERROR_KINDS /
@@ -96,6 +97,7 @@ ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required
 START_FAILURE_CORNERS = frozenset({
     "retro_corner", "retro_corner_manual", "soren91_corner",
     "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
+    "new_corner",
 })
 START_FAILURE_END_REASON = "switch-terminal-before-corner-active"
 START_FAILURE_ABNORMAL_CODES = frozenset({

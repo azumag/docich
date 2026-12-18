@@ -272,10 +272,12 @@ class NewCornerManager:
             self._save(state)
             return "queued"
         if status != "succeeded":
+            code = getattr(result, "error_code", None) or "switch_failed"
             state.update(
                 status="failed",
                 completed_at=self.clock(),
-                last_error_code=getattr(result, "error_code", None) or "switch_failed",
+                last_error_code=code,
+                start_failure_code=code if code in ROLLBACK_ERROR_CODES else None,
             )
             self._save(state)
             raise NewCornerError("new-corner view start did not succeed")
@@ -829,7 +831,9 @@ class NewCornerManager:
                     return False
                 state.update(status="interrupted",
                              completed_at=state.get("completed_at", self.clock()),
-                             end_reason="switch-terminal-before-corner-active")
+                             end_reason="switch-terminal-before-corner-active",
+                             start_failure_code=(
+                                 code if code in ROLLBACK_ERROR_CODES else None))
                 state.pop("switch_request_id", None)
                 state.pop("switch_status", None)
                 self._save(state)

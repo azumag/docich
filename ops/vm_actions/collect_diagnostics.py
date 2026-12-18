@@ -19937,6 +19937,7 @@ CORNER_HEALTH_STATE_NAMES = (
     "soren91_corner",
     "soren91_corner_manual",
     "weather_corner",
+    "new_corner",
 )
 
 _CORNER_MONITOR_KEYS = (

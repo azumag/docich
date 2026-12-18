@@ -1,6 +1,10 @@
 name: VM corner health monitor
 
 on:
+  push:
+    # A protected-main merge gets one immediate read-only probe instead of
+    # waiting for the delayed scheduler queue.
+    branches: [main]
   schedule:
     # Every ten minutes. Corner failures and rotation wedges need a faster
     # signal than the hourly runtime/storage monitors, and the probe is a
@@ -20,7 +24,7 @@ jobs:
   monitor:
     if: >-
       ${{ github.ref == 'refs/heads/main' && github.ref_protected == true &&
-          (github.event_name == 'schedule' ||
+          (github.event_name == 'schedule' || github.event_name == 'push' ||
            (github.actor_id == 9018513 && github.triggering_actor == 'azumag')) }}
     environment: vm-operations
     runs-on: ubuntu-24.04
