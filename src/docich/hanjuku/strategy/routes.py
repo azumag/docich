@@ -350,11 +350,16 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
 
     status = _plan_region(mem).get('orders') or {}
     hub_roster = set(sender_roster(mem, hub) or ())
-    home_roster = set(sender_roster(mem, home) or ())
+    world = _world(mem)
+    raw_full_home = (world.get('garrison') or {}).get(home)
+    home_full = set(raw_full_home) if isinstance(raw_full_home, (list, tuple)) else set()
+    home_full_tick = (world.get('garrison_tick') or {}).get(home)
+    raw_partial_home = (world.get('garrison_partial') or {}).get(home)
+    home_partial = set(raw_partial_home) if isinstance(raw_partial_home, (list, tuple)) else set()
+    home_partial_tick = (world.get('garrison_partial_tick') or {}).get(home)
     positive_sortie = {'launched', 'en_route', 'arrived', 'overdue'}
     negative = {'cancelled', 'closed', 'recalled', 'arrived_house', 'redirected_house'}
     terminal_order = {'failed', 'closed', 'cancelled'}
-    home_tick = _latest_roster_tick(mem, home)
 
     for general, row in rows_by_general.items():
         entry = escorts.setdefault(general, {})
@@ -395,8 +400,12 @@ def hero_hub_sequence(mem, owned=None, *, candidates=()):
         if confirmed and type(confirmed_at) is not int:
             confirmed_at = entry['confirmed_at'] = now
         returned_home = bool(
-            confirmed and type(confirmed_at) is int and general in home_roster
-            and type(home_tick) is int and home_tick > confirmed_at)
+            confirmed and type(confirmed_at) is int and (
+                (general in home_full and type(home_full_tick) is int
+                 and home_full_tick > confirmed_at)
+                or (general in home_partial and type(home_partial_tick) is int
+                    and home_partial_tick > confirmed_at)
+            ))
 
         ignored_terminal = False
         ignored = ignored_failures.get(general)

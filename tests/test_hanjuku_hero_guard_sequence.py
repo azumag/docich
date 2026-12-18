@@ -196,3 +196,31 @@ def test_ch11_partial_rosters_match_planning_and_drive_sequence_evidence():
     hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
             'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
     assert orders._hero_hub_sequence_gate(hero, mem) is True
+
+
+def test_partial_home_read_without_escort_does_not_mark_confirmed_escort_returned():
+    mem = mem11([HERO, 'g1', 'g2', 'stay'], ['h1'])
+    world = _world(mem)
+    world['garrison_tick'] = {HOME: 900, HUB: 900}
+    world['garrison_partial'] = {HUB: ['h1', 'g1', 'g2']}
+    world['garrison_partial_tick'] = {HUB: 950}
+    rows = [escort_row('g1', 'E1'), escort_row('g2', 'E2')]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'launched', 'E2': 'launched'}
+
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1', 'g2']
+    assert state['failed'] == []
+
+    # 本城の新しい1ページ読みに g1/g2 が載っていなくても、古い完全読みの g1/g2 へ
+    # 新しい部分読み tick を誤適用して帰還（failed）扱いにしてはいけない。
+    mem['tick'] = 1002
+    world['garrison_partial'][HOME] = [HERO, 'stay']
+    world['garrison_partial_tick'][HOME] = 1001
+    state = routes.hero_hub_sequence(mem)
+    assert state['confirmed'] == ['g1', 'g2']
+    assert state['failed'] == []
+
+    hero = {'general': HERO, 'source': HOME, 'target': HUB, 'purpose': 'move',
+            'hero_hub_move': True, 'step': 'H1', 'cards': [], 'after': None}
+    assert orders._hero_hub_sequence_gate(hero, mem) is False
