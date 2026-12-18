@@ -189,6 +189,15 @@ def _more_marker_on_next_row(raw_lines: list[str], cols: int) -> bool:
 
 
 _MORE_ROW_SUFFIX_RE = re.compile(r"--more--$", re.IGNORECASE)
+_INITIAL_WELCOME_RE = re.compile(
+    r"^(?:Salutations|Konnichi wa|Aloha|Hello|Velkommen) "
+    r"[A-Za-z0-9_]{1,31}, welcome to NetHack!\s+You are\s+an?\s+"
+)
+# NetHack word-wraps the initial greeting, so the role name can share the
+# continuation row with the pager marker: ``Archeologist.--More--``. That
+# exact shape is still one visible pager, unlike arbitrary prose beside a
+# lower marker.
+_WRAPPED_WELCOME_ROLE_MORE_RE = re.compile(r"^[A-Za-z][A-Za-z'\-]{0,39}\.--More--$")
 
 
 def _more_marker_on_message_row(message: str) -> bool:
@@ -402,6 +411,14 @@ def normalize_tty(
         if (more_on_next_row or more_on_message_row)
         else _message_may_wrap(raw_lines, cols),
     )
+    wrapped_welcome_more = bool(
+        len(lines) >= 2
+        and _INITIAL_WELCOME_RE.match(message)
+        and not message.rstrip().endswith(".")
+        and _WRAPPED_WELCOME_ROLE_MORE_RE.fullmatch(lines[1].strip())
+    )
+    if wrapped_welcome_more and prompt == "none":
+        prompt = "more"
     # Preserve every top-row prompt signal before accepting the next-row marker.
     if more_on_next_row and prompt == "none":
         prompt = "more"
