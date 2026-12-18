@@ -4604,6 +4604,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
         cur.pop('command_open_pending', None)
         _record(mem, 'battle_command_open_terminal_cancelled', **_battle_labels(cur),
                 observed_metric={'owner': owner,
+                                 'kind_trace': list(pending.get('kind_trace') or []),
                                  'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
                 reason='戦闘HP0の終了パネルでは救済メニューを開けないため、未確認の開放待ちを再送せず清算')
         return None
@@ -4647,6 +4648,15 @@ def _command_open_wait(mem, cur, screen_kind=None):
                 pending['critical_open_retry_used'] = True
             return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
+        # 再送上限に達しても開放を確認できず諦める終端は、致死窓で最も
+        # 起きてはいけない静寂なので kind trace つきで残す（docich#7316/#7332）。
+        _record(mem, 'battle_command_open_abandoned', **_battle_labels(cur),
+                observed_metric={'owner': pending.get('owner'),
+                                 'open_retries': pending.get('open_retries'),
+                                 'evidence': evidence,
+                                 'kind_trace': list(pending.get('kind_trace') or []),
+                                 'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+                reason='開放Bの再送上限まで確認が取れないためこれ以上の連打を止め、破棄時の画面列を記録する')
         return None
     if critical and screen_kind == 'battle':
         if not pending.get('critical_melee_noted'):

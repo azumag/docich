@@ -994,7 +994,18 @@ def command_open_pending_step(screen, mem):
         opening_wait = _command_open_wait(mem, cur, screen.kind)
         return [pad('b')] if opening_wait == COMMAND_OPEN_RETRY else opening_wait
     if screen.kind not in ('battle', 'battle_menu_pending'):
-        cur.pop('command_open_pending', None)
+        pending = cur.pop('command_open_pending', None)
+        # docich#7316/#7332: 致死窓で開放待ちが無記録に消えると、致死演出と
+        # 別owner消費を区別できない。どのkindに遮られたかをtraceつきで残す。
+        if isinstance(pending, dict):
+            _record(mem, 'battle_command_open_dropped', **_battle_labels(cur),
+                    observed_metric={'owner': pending.get('owner'),
+                                     'screen_kind': screen.kind,
+                                     'waits': pending.get('waits'),
+                                     'open_retries': pending.get('open_retries'),
+                                     'kind_trace': list(pending.get('kind_trace') or []),
+                                     'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+                    reason='戦闘メニュー開放待ちのまま戦闘系以外の画面へ移ったため、開放要求を破棄し遮られた画面種別を記録する')
     # HP readings belong to battle_step. A measured clipped command belongs
     # to its existing bounded pending-menu route, not a guessed option.
     return None
