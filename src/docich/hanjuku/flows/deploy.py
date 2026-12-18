@@ -3649,6 +3649,26 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 and order.get('purpose') != 'move'
                 and hero_attack_sortie_allowed(order, mem)
                 and NAME in present and NAME not in unavailable)
+            if (not candidates and not probe_hero_fallback
+                    and order.get('source_probe') is True
+                    and order.get('purpose') in ('attack', 'retake')
+                    and not _is_boss_order(order, mem)
+                    and present and len(present) == len(set(present))
+                    and (len(present) < GENERAL_LIST_FULL or scan_completed)):
+                # A source probe is evidence gathering with an opportunistic
+                # sortie attached.  Once the complete list proves that no
+                # sendable spare exists, the negative read is the result: it
+                # is not a failed launch attempt (#7330).
+                source = _source(order, mem)
+                _refute_unplaced(mem, order)
+                mem.setdefault('arrival_probe_tick', {})[source] = int(mem.get('tick') or 0)
+                (mem.get('roster_read_due') or {}).pop(source, None)
+                _finish_order(mem, 'done', terminal_decision='source_probe_no_sendable_actor',
+                              observed_metric={'generals': list(present)[:12],
+                                               'scan_completed': scan_completed},
+                              source=source,
+                              reason='出撃元一覧に送れる余剰がないため、読取結果だけを確定して指示を終える')
+                return [pad('b'), pad('b')]
             fallback_hero = False
             if _is_boss_order(order, mem) and not candidates:
                 # Owner 2026-12-12: the hero never sorties alone against a
