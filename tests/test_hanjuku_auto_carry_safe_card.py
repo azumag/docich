@@ -24,7 +24,52 @@ def test_safe_cards_in_stock_are_chosen_up_to_the_carry_slots():
 def test_a_card_with_egg_drop_is_never_auto_carried():
     mem = _mem({'ブラッキー': 3})
     assert kit._auto_carry_safe_cards(mem, {'step': 's1'}) == []
-    assert not mem['_records']
+    # docich#7351: 在庫正で空を返した場合は診断レコード（評価入力と除外理由）が
+    # 1 step 1 回残る。egg_drop が理由として記録されること。
+    record = next(r for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty')
+    assert record['observed_metric']['skip_reasons'] == {'ブラッキー': 'egg_drop'}
+    assert record['observed_metric']['stock'] == {'ブラッキー': 3}
+
+
+def test_autocarry_empty_is_recorded_once_per_step():
+    mem = _mem({'ブラッキー': 3})
+    kit._auto_carry_safe_cards(mem, {'step': 's1'})
+    kit._auto_carry_safe_cards(mem, {'step': 's1'})
+    assert sum(1 for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty') == 1
+    kit._auto_carry_safe_cards(mem, {'step': 's2'})
+    assert sum(1 for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty') == 2
+
+
+def test_autocarry_empty_records_spent_and_dropped_reasons():
+    mem = _mem({'クースカン': 1, 'ノリウツール': 2},
+               kit_spent={'s1': ['クースカン']}, card_drop={'s1': ['ノリウツール']})
+    assert kit._auto_carry_safe_cards(mem, {'step': 's1'}) == []
+    record = next(r for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty')
+    assert record['observed_metric']['skip_reasons'] == {
+        'クースカン': 'spent', 'ノリウツール': 'dropped'}
+
+
+def test_autocarry_empty_is_not_recorded_without_positive_stock():
+    mem = _mem({'ブラッキー': 0})
+    assert kit._auto_carry_safe_cards(mem, {'step': 's1'}) == []
+    assert not any(r.get('decision') == 'cards_autocarry_empty' for r in mem['_records'])
+
+
+def test_autocarry_empty_is_not_recorded_when_a_card_is_chosen():
+    mem = _mem({'ノリウツール': 2})
+    assert kit._auto_carry_safe_cards(mem, {'step': 's1'}) == ['ノリウツール']
+    assert not any(r.get('decision') == 'cards_autocarry_empty' for r in mem['_records'])
+
+
+def test_marker_selector_empty_is_recorded_with_inputs():
+    mem = _mem({'ブラッキー': 2}, plan={'orders': {}}, world={'launched_orders': {}})
+    order = {'step': 's1', 'kit_policy': kit.NORMAL_SORTIE_KIT_POLICY,
+             'purpose': 'attack', 'general': 'アテナ', 'target': 'x', 'cards': []}
+    result = kit._auto_carry_safe_cards(mem, order)
+    if not result:
+        record = next(r for r in mem['_records'] if r.get('decision') == 'cards_autocarry_empty')
+        assert record['observed_metric']['path'] == 'normal_sortie_selector'
+        assert record['observed_metric']['stock'] == {'ブラッキー': 2}
 
 
 def test_spent_or_dropped_cards_are_not_chosen():

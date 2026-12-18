@@ -108,12 +108,20 @@ def test_no_held_cards_leaves_the_planned_kit_empty():
     # Only egg-unsafe stock, or no stock at all: the planner cannot construct
     # a fallback kit. Whether that empty kit may depart is decided later from
     # explicit inventory evidence, not by this helper.
-    for stock in ({'ブラッキー': 3}, {}):
-        mem = {'chapter': 3, 'tick': 100, '_records': [], 'card_stock': stock}
+    # v2111: 在庫正で自動携行が空を返す時は除外理由つきの診断を1 step 1 回
+    # 記録する（docich#7351）。egg-unsafe だけの在庫では記録が出るが、
+    # 在庫なしでは空が当然なので記録しない。
+    mem = {'chapter': 3, 'tick': 100, '_records': [], 'card_stock': {'ブラッキー': 3}}
+    assert kit._deploy_cards(_empty_plan_order(), mem) == []
+    records = [r for r in mem['_records'] if r['decision'] == 'cards_autocarry_empty']
+    assert len(records) == 1
+    assert records[0]['observed_metric']['skip_reasons'] == {'ブラッキー': 'egg_drop'}
+    for stock in ({}, None):
+        mem = {'chapter': 3, 'tick': 100, '_records': []}
+        if stock is not None:
+            mem['card_stock'] = stock
         assert kit._deploy_cards(_empty_plan_order(), mem) == []
         assert not mem['_records']
-    mem = {'chapter': 3, 'tick': 100}
-    assert kit._deploy_cards(_empty_plan_order(), mem) == []
 
 
 def test_spent_and_dropped_safe_cards_are_not_auto_carried():

@@ -306,6 +306,7 @@ KEY_OWNERSHIP = {
     'home_alias_repaired': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 本城名エイリアス一回限り修復フラグ
     'transit_residue_rescued_v1822': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 経由自城到着残骸でfailed化されたボス注文の一回限り修復フラグ
     'kit_spent': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # キット消費の戦略記録
+    'autocarry_empty_recorded': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 自動携行空の診断を1 step 1 回に限定する帳簿
     'last_card_assessment': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 判定層のカード評価キャッシュ
     'map_idle_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # マップアイドルtick(goals計画管理)
     'order_dispatch_since': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボスフェーズ出撃待ちの開始tick(#5077)
