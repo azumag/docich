@@ -14,9 +14,11 @@ const pieces = [
  * Own-view only, reconstructed from a finished public replay at ply 75. The
  * sente king is in check with three attempts remaining. v25 first probes the
  * king move 7h8i; after only that same-turn foul is observed, v25 still spends
- * the next attempt on another king probe. v26 keeps the same first probe, but
- * once it fails and two attempts remain, the checker-hypothesis responses join
- * the candidate pool. The next choice is the non-king bishop response 8h7i.
+ * the next attempt on another king probe. v26 admitted checker-hypothesis
+ * responses only after that king probe failed with two attempts left. v35
+ * admits the close high-coverage response pool as soon as three attempts
+ * remain, so the first choice here is the non-king bishop response 8h7g. At
+ * two attempts the response pool still waits for a failed king probe.
  * No hidden piece, future foul, or terminal result is supplied.
  */
 const state = {
@@ -40,10 +42,11 @@ const state = {
   ],
 };
 
-test("v26 admits hypothesis responses after a failed king probe at budget two", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v34");
+test("v35 uses close hypothesis responses in the three-attempt and post-failure pools", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v35");
   const first = chooseMove(state, { profile, seed: "fixture:75" });
-  assert.equal(first.usi, "7h8i");
+  assert.equal(first.usi, "8h7g");
+  assert.equal(first.features.kingMove, 0);
   const second = chooseMove({ ...state, attemptBudget: 2 }, {
     profile,
     seed: "fixture:75",
@@ -54,13 +57,13 @@ test("v26 admits hypothesis responses after a failed king probe at budget two", 
   assert.equal(second.features.kingMove, 0);
 });
 
-test("v26 does not admit the low-budget response pool before a king probe fails", () => {
+test("v35 keeps escapes first at two attempts before a king probe fails", () => {
   const second = chooseMove({ ...state, attemptBudget: 2 }, {
     profile,
     seed: "fixture:75",
     forbiddenMoves: ["7h8i"],
     foulMoves: [],
   });
-  assert.notEqual(second.usi, "8h7i");
+  assert.equal(second.usi, "7h7i");
   assert.equal(second.features.kingMove, 1);
 });

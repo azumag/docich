@@ -327,8 +327,10 @@ test("check-response drops include blocks but exclude knight origins and rays be
   }
 });
 
-test("public attempt budget probes escapes until the final attempt", () => {
+test("public attempt budget gates escapes and low-budget responses", () => {
   // v14: 脱出候補がすべて露出度48以上でも、残り2試行以上なら玉脱出を先に試す。
+  // v35では、残り3試行から高coverageの近接応手を玉probeより先に試す。
+  // 残り2試行では、玉probe失敗済みの場合だけ応手poolへ切り替わる。
   // 最後の1試行は応手を優先するが、低coverageかつ低riskなら玉脱出へfallbackする。
   const options = { sfen: "9/9/9/9/9/9/9/3P1G3/3LKL3 b - 1", color: "b",
     gameId: "final-attempt", ply: 0, inCheck: true, profile: { ...LINEAR_PROFILE, exploration: 0 } };

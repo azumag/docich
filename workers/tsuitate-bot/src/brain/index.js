@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v34";
+export const BRAIN_VERSION = "tsuitate-brain-v35";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -21,8 +21,9 @@ const PATH_RISK_WEIGHT = 0.25;
 const DEEP_PATH_PENALTY = 1.5;
 // In the check-response pool a move near the king is a more likely block of a
 // hidden checker than a distant probe. v29 widened that priority radius to two
-// squares after same-position replay A/Bs favored it over the v17 radius of one.
-const CLOSE_RESPONSE_DISTANCE = 2;
+// squares; v35 narrowed it back to one after the larger same-position replay
+// archive favored visible escapes over two-square speculative responses.
+const CLOSE_RESPONSE_DISTANCE = 1;
 const CLOSE_RESPONSE_PRIORITY = 2;
 // While checked, a visible king escape is tried before a blind block/capture.
 // The 2026-11-24 50-game replay A/B found that probing even highly exposed
@@ -36,7 +37,7 @@ const ESCAPE_EXPOSURE_LIMIT = 48;
 // while fresh evidence still has its own response tier outside this coverage score.
 const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 10;
 const CHECK_HYPOTHESIS_RESPONSE_THRESHOLD = 0.3;
-const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 4;
+const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 3;
 const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 100;
 const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
@@ -48,7 +49,7 @@ const ESCAPE_EVIDENCE_AGE_LIMIT = 1;
 // re-order hypotheses within the same turn; they never eliminate one.
 const KING_FOUL_HYPOTHESIS_SUPPORT = 4;
 const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
-const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
+const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 8;
 const CHECK_STALE_EVIDENCE_AGE_LIMIT = 4;
 const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
 const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
@@ -751,7 +752,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       const kingPiece = observation.pieces.find((piece) => piece.role === "K");
       const destination = candidate.usi.slice(2, 4);
       const close = kingPiece && Math.max(Math.abs(file(destination) - file(kingPiece.square)),
-        Math.abs(rank(destination) - rank(kingPiece.square))) <= 1;
+        Math.abs(rank(destination) - rank(kingPiece.square))) <= CLOSE_RESPONSE_DISTANCE;
       return close && coverage.fraction !== null && coverage.fraction >= CHECK_HYPOTHESIS_RESPONSE_THRESHOLD;
     }) : [];
   // Preserve the existing fallback for incomplete own-king observations or
