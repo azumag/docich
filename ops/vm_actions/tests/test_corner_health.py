@@ -124,6 +124,8 @@ class AssessTests(unittest.TestCase):
                 },
             },
         )
+        document["diagnostics"]["corners"]["corner_rotation"].update(
+            pending_corner="geography-world", pending_phase="dispatched", pending_age_sec=42)
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot, {
             "active_game": "geography-world-view",
@@ -131,13 +133,21 @@ class AssessTests(unittest.TestCase):
             "new_corner_status": "active",
             "new_corner_game": "geography-world-view",
             "rotation_status": "running",
+            "pending_corner": "geography-world",
+            "pending_phase": "dispatched",
+            "pending_age_sec": 42,
         })
 
         document["diagnostics"]["corners"]["game_switch"]["active_game"] = "SECRET/unsafe"
         document["diagnostics"]["corners"]["new_corner"]["status"] = "do/not-publish"
+        document["diagnostics"]["corners"]["corner_rotation"].update(
+            pending_corner="SECRET/unsafe", pending_phase="free-text", pending_age_sec=999999)
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot["active_game"], "none")
         self.assertEqual(snapshot["new_corner_status"], "absent")
+        self.assertEqual(snapshot["pending_corner"], "none")
+        self.assertEqual(snapshot["pending_phase"], "none")
+        self.assertEqual(snapshot["pending_age_sec"], -1)
 
     def test_missing_or_unreadable_rotation_is_unavailable(self):
         for document in (
