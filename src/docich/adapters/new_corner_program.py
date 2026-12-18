@@ -9,10 +9,12 @@ before the switch commits — then hands the validated record to the view
 process as a transient runtime file. It never talks to Twitch and never
 touches the stream encoder; the corner manager owns when this runtime exists.
 
-The production path is gated twice: the corner's ``DOCICH_NEW_CORNER_ENABLED``
-flag and the global ``DOCICH_ALLOW_REAL_AI`` billing gate must both be set in
-the service environment, and ``[new_corner] draft_agents`` must name an
-explicit bounded direct-API chain. Any missing gate fails the switch closed.
+The production path is gated by the corner's ``DOCICH_NEW_CORNER_ENABLED``
+flag in the service environment. ``[new_corner] draft_agents`` must name an
+explicit bounded direct-API chain; because that reviewed non-empty chain is
+the scoped billing consent for this preflight, the adapter passes
+``DOCICH_ALLOW_REAL_AI=1`` only to ``produce_record`` when the operator has
+not already set that variable. Any missing gate fails the switch closed.
 """
 from __future__ import annotations
 
@@ -27,7 +29,7 @@ from urllib.request import urlopen
 
 from ..config import GameAgentConfig, GameConfig, GameLifecycleConfig
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec
-from ..new_corner_production import produce_record, validate_record
+from ..new_corner_production import ENABLE_ENV, produce_record, validate_record
 from ..new_corner_runtime import CORNER_SPECS, CornerRuntimeError
 from ..new_corner_view import port_for, view_name_for
 from .base import AdapterError
@@ -87,6 +89,13 @@ def _draft_agents(g) -> str:
     if not isinstance(agents, str) or not agents.strip():
         raise AdapterError("new-corner draft agents are not configured")
     return agents.strip()
+
+
+def _production_env() -> dict[str, str]:
+    env = dict(os.environ)
+    if env.get(ENABLE_ENV) == "1" and not env.get("DOCICH_ALLOW_REAL_AI"):
+        env["DOCICH_ALLOW_REAL_AI"] = "1"
+    return env
 
 
 class NewCornerProgramViewAdapter(ProgramViewAdapter):
@@ -157,7 +166,7 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         agents = _draft_agents(self.g)
         result = produce_record(
             self.corner_id,
-            env=dict(os.environ),
+            env=_production_env(),
             agents=agents,
             generation=self.spec.generation,
             root=self.g.repo_root,

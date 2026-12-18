@@ -3510,6 +3510,8 @@ class TestSystemdTemplates(unittest.TestCase):
             service,
         )
         self.assertIn("TimeoutStartSec=infinity", service)
+        self.assertIn("Environment=DOCICH_NEW_CORNER_ENABLED=1", service)
+        self.assertNotIn("Environment=DOCICH_ALLOW_REAL_AI=1", service)
         self.assertIn("OnActiveSec=30s", timer)
         self.assertIn("OnBootSec=30s", timer)
         self.assertIn("OnUnitActiveSec=60s", timer)
@@ -3526,6 +3528,8 @@ class TestSystemdTemplates(unittest.TestCase):
             service,
         )
         self.assertIn("TimeoutStartSec=infinity", service)
+        self.assertIn("Environment=DOCICH_NEW_CORNER_ENABLED=1", service)
+        self.assertNotIn("Environment=DOCICH_ALLOW_REAL_AI=1", service)
         self.assertNotIn("[Install]", service)
         self.assertIn("OnActiveSec=30s", timer)
         self.assertIn("OnBootSec=30s", timer)
