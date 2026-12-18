@@ -297,6 +297,8 @@ def _snapshot(corners, rotation):
     if not isinstance(new_corner, dict):
         new_corner = {}
     pending_age = rotation.get("pending_age_sec")
+    next_due = rotation.get("next_corner_due_in_sec")
+    next_age = rotation.get("next_corner_updated_age_sec")
     return {
         "active_game": _safe_id(switch.get("active_game")) or "none",
         "switch_phase": _safe_id(switch.get("phase")) or "unknown",
@@ -314,6 +316,13 @@ def _snapshot(corners, rotation):
         ),
         "pending_age_sec": (
             pending_age if type(pending_age) is int and 0 <= pending_age <= 86400 else -1
+        ),
+        "next_corner": _safe_id(rotation.get("next_corner")) or "none",
+        "next_corner_due_in_sec": (
+            next_due if type(next_due) is int and -3600 <= next_due <= 86400 else -99999
+        ),
+        "next_corner_updated_age_sec": (
+            next_age if type(next_age) is int and 0 <= next_age <= 86400 else -1
         ),
     }
 
@@ -978,7 +987,10 @@ def run(
             f"new_corner_game={snapshot['new_corner_game']} "
             f"pending_corner={snapshot['pending_corner']} "
             f"pending_phase={snapshot['pending_phase']} "
-            f"pending_age_sec={snapshot['pending_age_sec']}"
+            f"pending_age_sec={snapshot['pending_age_sec']} "
+            f"next_corner={snapshot['next_corner']} "
+            f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
+            f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
     try:
         sync_issues(

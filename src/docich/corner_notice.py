@@ -76,6 +76,7 @@ CORNER_LABELS = {
     "trpg-corner": "TRPG",
     "mystery": "AI探偵ミステリー",
     "communist-law-simulator": "共産主義法律シミュレーター",
+    "geography-world": "世界地理",
 }
 
 
