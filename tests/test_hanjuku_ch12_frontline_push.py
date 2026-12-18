@@ -272,9 +272,11 @@ def test_home_keep_gate_uses_freshest_roster_and_holds_an_unescorted_hero_move()
     # 本城→ハブ主人公移動は発進確認済み護衛2名がそろうまで通さない。
     mem = _ready_mem([HERO, 'a', 'b'])
     assert _orders._ready(_move_order('a'), mem) is False
-    assert _orders._ready(_move_order(HERO, hero_hub_move=True), mem) is False
+    assert _orders._ready(_move_order(HERO, hero_hub_move=True,
+                                      target=chart.hero_hub(12)), mem) is False
     mem = _ready_mem([HERO, 'a', 'b', 'c'])
-    assert _orders._ready(_move_order(HERO, hero_hub_move=True), mem) is False
+    assert _orders._ready(_move_order(HERO, hero_hub_move=True,
+                                      target=chart.hero_hub(12)), mem) is False
     # 主人公の所在が不明なら安全側に本城 keep=3 を維持する。
     mem = _ready_mem(['a', 'b', 'c'])
     assert _orders._ready(_move_order('a'), mem) is False

@@ -113,7 +113,8 @@ def test_home_sends_stop_when_the_true_count_reaches_the_keep():
     mem = _mem(_guards(**{HOME: full}), ticks={HOME: 100}, page=full[:4], page_tick=900)
     sent = []
     for general in reversed(full):
-        if not orders._ready(_home_move(general), mem):
+        order = _home_move(general)
+        if not orders._ready(order, mem) or orders._source_spare_missing(order, mem):
             break
         orders._garrison_move(mem, general, source=HOME)
         sent.append(general)

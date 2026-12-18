@@ -2197,6 +2197,8 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
         return None        # every owned castle's proven roster places him outside them
 
     unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ())
+    if NAME in busy:
+        return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
     available = set(source_roster) - unavailable
     target_hop = routes.transfer_hop(mem, source, hub, owned)
     chapter = mem.get('chapter') or 0
@@ -2236,7 +2238,7 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
         for order in (existing_moves or ()))
     heading_escort = _qualified_heading_count(mem, hub) > 0
     escort_cover = guard_free or planned_escort or heading_escort or sequence_escort_possible
-    if ((hub_roster is None and not escort_cover)
+    if ((hub_roster is None and (sequence_move or not escort_cover))
             or (hub_roster is not None and len(set(hub_roster)) < HERO_HUB_MOVE_MIN
                 and not escort_cover)):
         return hold('partial 名簿',
@@ -2261,8 +2263,6 @@ def _hero_hub_move(mem, owned, garrison, busy, hub, home, existing_moves=()):
             book['planned'] = False
     if book.get('planned') or pending_move:
         return hold('計画競合', '当月の主人公ハブ移動が既に計画されているため再計画しない')
-    if NAME in busy:
-        return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
     note = f"暫定: 主人公を{hub}へ移して将軍募集の拠点にする"
     if target_hop != hub:
         note = f"暫定: 主人公を{hub}へ向かわせるため{target_hop}へ移す"
@@ -3174,6 +3174,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                           key=lambda c: (_distance(chapter, c, gate['hub']), c))
         hub_busy = busy | {g for o in moves for g in (o.get('general'),) if isinstance(g, str)}
         gather = []
+        gather_unknown = set(_world(mem).get('general_location_unknown') or ())
         for source in (c for c in owned if c in gate['front'] and c != hub):
             if source in heading:
                 continue
@@ -3181,10 +3182,19 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # Keep the castle defended: only a castle with a spare beyond its
             # chapter/source-specific keep may send. In chapters 11/12 this
             # also protects the home hero-guard floor and the hub floor.
+            # ``busy`` here already contains generals committed to attacks in
+            # this same candidate list. Their commitments must not consume the
+            # reinforcements' keep budget before ordering is decided: the
+            # promoted hub move leads the plan, and the later attack is gated
+            # again when it reaches the front. Real marchers/unknown generals
+            # are already gone, though, so they do not count as standing.
             spares = [g for g in _spares(free) if g != NAME]
-            free_count = (len(set(free))
-                          + _hero_sequence_count_credit(mem, source, hero_sequence_reserved))
-            if spares and free_count > routes.source_keep(mem, source):
+            standing = [g for g in garrison.get(source) or ()
+                        if g not in march_busy and g not in gather_unknown]
+            standing_count = len(set(standing))
+            spare_budget = max(0, standing_count - routes.source_keep(mem, source))
+            spares = spares[:spare_budget]
+            if spares and standing_count > routes.source_keep(mem, source):
                 gather.append((source, spares))
         # docich#4547 (1): right after the retake the hub holds a guard or
         # two — the far home stack arrives after the next enemy attack, so

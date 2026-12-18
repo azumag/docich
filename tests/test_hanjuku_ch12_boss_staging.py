@@ -100,7 +100,7 @@ def test_a_measured_spawned_boss_keeps_parallel_waves_after_a_side_castle_loss(m
     plan(mem)                       # the all-captured spawn condition is latched
     mem = json.loads(json.dumps(mem))
     _world(mem)['garrison'][HOME] = ['A', 'B', 'C', 'D']
-    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E', 'F']
+    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E', 'F', 'G']
     _world(mem).setdefault('garrison_tick', {})[STAGE] = 1150
     mem['hero_post'] = {'castle': STAGE, 'tick': 1100}
     mem['tick'] = 1200

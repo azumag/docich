@@ -291,11 +291,19 @@ def test_a_pending_plan_already_carrying_the_hero_move_is_kept(monkeypatch):
     monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
     mem = _pending_plan_mem()
     stored = {'source': 'adjusted', 'request_id': 'a' * 16,
-              'orders': [{'step': 'A:x:M1', 'local_step': 'M1', 'general': 'どうし',
-                          'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
-                          'after': None, 'cards': [], 'hero_hub_move': True}]}
+              'orders': [
+                  {'step': 'A:x:E1', 'local_step': 'E1', 'general': 'g0',
+                   'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
+                   'after': None, 'cards': [], 'hero_escort_move': True},
+                  {'step': 'A:x:E2', 'local_step': 'E2', 'general': 'g1',
+                   'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
+                   'after': None, 'cards': [], 'hero_escort_move': True},
+                  {'step': 'A:x:M1', 'local_step': 'M1', 'general': 'どうし',
+                   'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
+                   'after': None, 'cards': [], 'hero_hub_move': True}]}
     _plan_region(mem)['chart_plan'] = stored
-    _plan_region(mem)['orders'] = {'A:x:M1': 'pending'}
+    _plan_region(mem)['orders'] = {'A:x:E1': 'pending', 'A:x:E2': 'pending',
+                                   'A:x:M1': 'pending'}
     state = mem.setdefault('chart_adjust', {})
     replan._off_chart_mechanical(mem, state, 'a' * 16, None)
     assert _plan_region(mem)['chart_plan'] is stored
