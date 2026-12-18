@@ -2,7 +2,7 @@
 
 2026-12-15 本番 g1639（第12話 20-1）: 主人公はハブのヘリオポリスへ移ったのに、
 本城アルマムーンに18名が滞留していた。出撃と補強は、ヘリオポリスと前線の
-城から抜かれていた。計画層と実行ゲートが本城を3名（CH12_HOME_KEEP）と見て、
+城から抜かれていた。計画層と実行ゲートが本城を3名（当時の CH12_HOME_KEEP）と見て、
 本城発の注文を全て止めていたため。原因は2つあった。
 - 一覧を最後まで読んで18〜20名を記録した直後、名指しの将軍で止まった
   1ページ読み（4名）が「新しい読み」として完全読みを置き換えた。その将軍が
@@ -11,7 +11,7 @@
 
 本ファイルは次を固定する。
 - 1ページ読みは在城の下限。完全読みより新しくても置き換えず、足し合わせる。
-- 本城からの送出は、真の人数が3名になったところで止まる。
+- 本城からの送出は、主人公ハブ在城後の動的 keep（1名）になったところで止まる。
 - 主人公が別の城に居ると分かっていれば、募集は本城の名簿を消さない。
 
 本番はメカニカル計画（DOCICH_HANJUKU_SPEEDRUN_CHART 未設定）なので、
@@ -104,8 +104,8 @@ def test_planner_keeps_sending_from_home_after_a_named_page_read():
     named = [o['general'] for o in sends]
     assert len(named) == len(set(named)), sends
     assert not any(o['target'] in BLOCKED_FROM_HOME for o in sends), sends
-    # 本城には3名（CH12_HOME_KEEP）以上残る。
-    assert len(full) - 1 - len(named) >= routes.CH12_HOME_KEEP, sends
+    # 本城には主人公ハブ在城後の source_keep 以上残る。
+    assert len(full) - 1 - len(named) >= routes.source_keep(mem, HOME), sends
 
 
 def test_home_sends_stop_when_the_true_count_reaches_the_keep():
@@ -113,13 +113,17 @@ def test_home_sends_stop_when_the_true_count_reaches_the_keep():
     mem = _mem(_guards(**{HOME: full}), ticks={HOME: 100}, page=full[:4], page_tick=900)
     sent = []
     for general in reversed(full):
-        if not orders._ready(_home_move(general), mem):
+        order = _home_move(general)
+        if not orders._ready(order, mem) or orders._source_spare_missing(order, mem):
             break
         orders._garrison_move(mem, general, source=HOME)
         sent.append(general)
-    assert sent == ['f', 'e', 'd']
-    assert sorted(routes.sender_roster(mem, HOME)) == ['a', 'b', 'c']
-    assert mem['ch12_home_keep_three'] == {'12-X1': 3}
+    assert sent == ['f', 'e', 'd', 'c', 'b']
+    assert routes.sender_roster(mem, HOME) == ['a']
+    # keep=1 は英雄シーケンス用の keep>=3 ゲートではなく、全城共通の
+    # 最後の守備将軍ゲートが止める。
+    assert 'ch12_home_keep_three' not in mem
+    assert orders._source_spare_missing(_home_move('a'), mem) is True
 
 
 def test_complete_read_newer_than_the_page_is_the_roster():
@@ -167,7 +171,7 @@ def test_recruit_keeps_the_home_roster_while_the_hero_stands_at_the_hub():
     # 本城の余剰は月が替わっても計画に使える（旧挙動: 名簿が消えて送出0件）。
     sends = _home_sends(mem)
     assert len(sends) >= 4, sends
-    assert len(full) - len(sends) >= routes.CH12_HOME_KEEP, sends
+    assert len(full) - len(sends) >= routes.source_keep(mem, HOME), sends
 
 
 def test_recruit_still_rereads_home_when_the_hero_stands_there():

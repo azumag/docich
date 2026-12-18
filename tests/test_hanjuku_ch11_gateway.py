@@ -494,15 +494,16 @@ def test_the_hero_moves_to_the_hub_to_recruit_there():
            'captured': ['マランマ', 'ゴンダル', 'チリベット', 'タプロベイン', 'ジャンセニア', 'タタール'],
            'lost': ['ネペンテ'],
            'egg_types': {'g1': 'まねっこ'}, 'egg_uses': {'g1': 4}, 'house_eggs': {}}
-    _world(mem)['garrison'] = {'アルマムーン': ['どうし', 'g1', 'g2'], 'タタール': ['h1'],
+    _world(mem)['garrison'] = {'アルマムーン': ['どうし', 'g1', 'g2', 'g3'], 'タタール': ['h1'],
                                'マランマ': ['m1'], 'ゴンダル': ['k1'], 'チリベット': ['c1'],
                                'タプロベイン': ['t1'], 'ジャンセニア': ['j1']}
     orders = [o for o in interim_candidates(mem).values() if isinstance(o, dict)]
-    first, second = orders[:2]
-    # 主人公より先に、移動先への先行移動が1件以上並ぶ。
+    first, second, third = orders[:3]
+    # 第11話の本城→ハブは護衛2名の発進を確認してから主人公を出す。
     assert first.get('hero_escort_move') is True and first.get('target') == 'タタール', first
-    assert second.get('general') == 'どうし' and second.get('target') == 'タタール', second
-    assert second.get('purpose') == 'move' and second.get('hero_hub_move') is True
+    assert second.get('hero_escort_move') is True and second.get('target') == 'タタール', second
+    assert third.get('general') == 'どうし' and third.get('target') == 'タタール', third
+    assert third.get('purpose') == 'move' and third.get('hero_hub_move') is True
 
 
 def test_the_hero_hub_move_is_startable_but_a_hero_sortie_is_not():
