@@ -497,6 +497,9 @@ AB_INDEPENDENT_EVAL_SOURCED = frozenset({
     'broadcast/scheduler.sh', 'broadcast/comment_screen_context.sh',
     'lib/outbound_queue.sh', 'lib/chat_clip_queue.sh',
     'soren91_control.sh',
+    # Generic sleep helper.  Since soviet_now#1067 it only delegates to
+    # docich's lib/poll_wait.sh, which is byte-identical to the local copy.
+    'lib/poll_wait.sh',
 })
 AB_INDEPENDENT_EXACT_PATHS = frozenset({
     'kick_chat_daemon.mjs', 'lib/kick_daemon_state.py', 'kick_chat.sh',
@@ -514,6 +517,13 @@ AB_INDEPENDENT_EXACT_PATHS = frozenset({
     # Radio-only helper (broadcast/radio_corners.sh) with stdlib imports only.
     # Unlisted it counts as protected and holds its co-commits (soviet_now#1018).
     'lib/jiji_breaking_archive.py',
+    # ADR 0006 audio/queue helpers that delegate to docich (soviet_now#1066,
+    # #1067).  Unlisted, they held every audio script committed with them.
+    # weather_audio_consumer.py stays protected: it loads outbound_queue_state.py
+    # at import, and state.py is still held by its co-change with core/config.sh.
+    'workers/audio_worker.sh', 'lib/normalize_speech_text.py',
+    'lib/docich_queue_helper.py', 'lib/outbound_queue_order.py',
+    'lib/outbound_queue_state.py', 'lib/runtime_audio_fence.py',
 })
 AB_INDEPENDENT_PATH_PREFIXES = (
     'soren91/', 'tests/', 'docs/', '.github/', 'tools/soren91_', 'tools/podcast_',
