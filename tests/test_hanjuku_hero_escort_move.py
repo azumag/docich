@@ -450,6 +450,39 @@ def test_ch11_backup_escort_is_used_only_after_egg_holders():
     assert [o.get('hero_hub_move') is True for o in result].count(True) == 1
 
 
+def test_ch11_sequence_escorts_are_not_preempted_by_plain_gather_rows():
+    # 本城→ハブの通常集結行が先にあっても、護衛枠は卵持ち優先の正しい候補で組む。
+    # 集結行そのものは主人公の後ろへ残る（護衛へ昇格して順序を抜かない）。
+    garrison = {HOME11: [HERO, 'egg1', 'egg2', 'stay', 'plain1', 'plain2'],
+                HUB11: ['h1']}
+    mem = mem_ch11(garrison, egg_holders={'egg1', 'egg2'})
+    existing = [move('plain1', HOME11, HUB11), move('plain2', HOME11, HUB11)]
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME11, HUB11}, garrison, set(), hero_move11(), existing)
+    assert [o['general'] for o in result[:3]] == ['egg1', 'egg2', HERO]
+    assert [o.get('hero_escort_move') is True for o in result[:2]] == [True, True]
+    assert [o['general'] for o in result[3:]] == ['plain1', 'plain2']
+
+
+def test_ch11_pending_sequence_escorts_are_reissued_during_a_replan():
+    # 未発進護衛だけが残る再計画では、簿記上の人数だけで満たした扱いにせず、
+    # 新しい計画側にも同じ護衛2名の移動行を再生成する。
+    garrison = {HOME11: [HERO, 'g1', 'g2', 'stay'], HUB11: ['h1']}
+    mem = mem_ch11(garrison, egg_holders={'g1', 'g2'})
+    rows = [
+        {'general': 'g1', 'source': HOME11, 'target': HUB11, 'cards': [],
+         'after': None, 'purpose': 'move', 'hero_escort_move': True, 'step': 'E1'},
+        {'general': 'g2', 'source': HOME11, 'target': HUB11, 'cards': [],
+         'after': None, 'purpose': 'move', 'hero_escort_move': True, 'step': 'E2'},
+    ]
+    _plan_region(mem)['chart_plan'] = {'orders': rows}
+    _plan_region(mem)['orders'] = {'E1': 'pending', 'E2': 'pending'}
+    result = replan._prepend_hero_escort_moves(
+        mem, {HOME11, HUB11}, garrison, set(), hero_move11(), [])
+    assert [o['general'] for o in result[:3]] == ['g1', 'g2', HERO]
+    assert [o.get('hero_escort_move') is True for o in result[:2]] == [True, True]
+
+
 def _sequence_orders(statuses):
     hero = {'general': HERO, 'source': HOME11, 'target': HUB11, 'cards': [],
             'after': None, 'purpose': 'move', 'hero_hub_move': True,
