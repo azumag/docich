@@ -36,6 +36,45 @@ def test_non_road_incoming_still_waits_for_busy_window():
     assert routes.arrival_probe_due(mem, 'アイアイエー', cooldown=True) is False
 
 
+def test_non_road_en_route_target_none_resolves_the_launch_snapshot():
+    # docich#7325: production keeps target=None on the sortie row when the
+    # destination picker closed before confirmation. Once field evidence moves
+    # the row to en_route, the launch snapshot is still the only authoritative
+    # destination; without it the destination castle looks unoccupied by the
+    # active march and a retake/probe is minted too early.
+    mem = _mem(
+        chapter=5,
+        tick=2000,
+        sorties={
+            'A:1:M1': {'purpose': 'move', 'source': 'アルマムーン', 'target': None,
+                       'general': 'ゼウス', 'status': 'en_route', 'tick': 1700},
+        },
+    )
+    mem['world']['launched_orders'] = {
+        'A:1:M1': {'purpose': 'move', 'source': 'アルマムーン',
+                   'target': 'アイアイエー', 'general': 'ゼウス'},
+    }
+    assert routes.incoming(mem, 'アイアイエー')
+    assert routes.arrival_probe_due(mem, 'アイアイエー', cooldown=True) is False
+
+
+def test_non_road_overdue_target_none_still_demands_the_roster_read():
+    mem = _mem(
+        chapter=5,
+        tick=2000,
+        sorties={
+            'A:1:M1': {'purpose': 'move', 'source': 'アルマムーン', 'target': None,
+                       'general': 'ゼウス', 'status': 'overdue', 'tick': 1000},
+        },
+    )
+    mem['world']['launched_orders'] = {
+        'A:1:M1': {'purpose': 'move', 'source': 'アルマムーン',
+                   'target': 'アイアイエー', 'general': 'ゼウス'},
+    }
+    assert routes.unread_dispatches(mem, 'アイアイエー')
+    assert routes.arrival_probe_due(mem, 'アイアイエー', cooldown=True) is True
+
+
 def test_road_chapter_probes_after_delay_even_while_followup_moves_are_incoming():
     mem = _mem(
         chapter=9,

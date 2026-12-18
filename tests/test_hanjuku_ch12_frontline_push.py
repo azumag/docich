@@ -318,6 +318,18 @@ def test_unconfirmed_count_includes_production_launched_unconfirmed():
     assert routes.unconfirmed_move_count(mem, 'ブラックランド') == 0
 
 
+def test_en_route_target_none_still_reserves_the_snapshot_destination():
+    # docich#7325: once field evidence confirms the launch, production keeps
+    # target=None on the sortie row. The destination must stay reserved from
+    # the launch snapshot or planners treat the march as absent.
+    sortie, snapshot = _launched_unconfirmed_move('a', HOME, 'ワフェルダ')
+    sortie['status'] = 'en_route'
+    mem = state({}, CAP6, sorties={'I:x:1': sortie},
+                launched_orders={'I:x:1': snapshot})
+    assert orders._sortie_reserved_target(mem, 'I:x:1', sortie) == 'ワフェルダ'
+    assert orders._reserved_target_counts(mem)['ワフェルダ'] == 1
+
+
 def test_mechanical_step_disambiguates_launched_unconfirmed_same_leg():
     sortie, snapshot = _launched_unconfirmed_move('a', HOME, 'ワフェルダ')
     mem = state({}, CAP6, sorties={'I:x:1': sortie},
