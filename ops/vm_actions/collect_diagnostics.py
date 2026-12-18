@@ -6773,6 +6773,8 @@ ROTATION_ERROR_KINDS = frozenset({
     "unexpected",
 })
 ROTATION_PENDING_PHASES = frozenset({"selected", "dispatched"})
+ROTATION_NOTICE_SOURCES = frozenset({"auto", "manual"})
+ROTATION_NOTICE_HOLDS = frozenset({"prediction", "prediction-pending"})
 # Fixed exclusion vocabulary of `CornerRotationManager._eligible()`. An enabled
 # manual-only corner is `manual-only`; a disabled or paused one is
 # `disabled-or-paused`, so the map distinguishes "enabled for manual reservation"
@@ -11070,6 +11072,38 @@ def _retained_corner_reason(rotation_data, game):
     return reason if reason in CORNER_RETAINED_REASONS else None
 
 
+def _rotation_next_notice_projection(state_dir, now):
+    """Bounded projection of the public next-corner notice, without its label.
+
+    The notice is already viewer-facing, but diagnostics need only the
+    operational corner id, fixed source/hold vocabulary, and clocks.  Never
+    project the label or formatted text here: they are display strings, not
+    health signals.
+    """
+    out = {
+        "next_corner": None,
+        "next_corner_source": None,
+        "next_corner_due_in_sec": None,
+        "next_corner_updated_age_sec": -1,
+        "next_corner_hold": None,
+    }
+    present, readable, data = _load_state_file(state_dir / "next_corner.json")
+    if not present or not readable or not isinstance(data, dict) or data.get("schema") != 1:
+        return out
+    out["next_corner"] = _bounded_str(data.get("corner"), 64)
+    source = data.get("source")
+    out["next_corner_source"] = source if source in ROTATION_NOTICE_SOURCES else "unknown"
+    hold = data.get("hold")
+    out["next_corner_hold"] = hold if hold in ROTATION_NOTICE_HOLDS else None
+    due = _rotation_time(data.get("due_at"))
+    updated = _rotation_time(data.get("updated_at"))
+    if due is not None:
+        out["next_corner_due_in_sec"] = max(-3600, min(86400, int(due - now)))
+    if updated is not None:
+        out["next_corner_updated_age_sec"] = max(0, min(86400, int(now - updated)))
+    return out
+
+
 def _rotation_pending_projection(state_dir, data, now):
     """Bounded identity of the latched reservation (#986), request id never emitted.
 
@@ -11370,6 +11404,7 @@ def _collect_corner_files(state_dir, payload, now):
             excluded=_rotation_excluded_projection(data.get("excluded")),
         )
         rotation.update(_rotation_pending_projection(state_dir, data, now))
+        rotation.update(_rotation_next_notice_projection(state_dir, now))
         rotation.update(_rotation_manual_pending_projection(state_dir, data, now))
         rotation.update(_rotation_failed_corners_projection(data))
         rotation.update(_rotation_auto_restore_projection(data))

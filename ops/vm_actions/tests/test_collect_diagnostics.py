@@ -108,6 +108,27 @@ def test_rotation_projection_never_emits_seed_or_request_text(tmp_path):
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
 
 
+def test_rotation_next_corner_notice_projects_only_operational_clocks(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "waiting", "last_seen_at": 100, "next_due_at": 200,
+    }))
+    (tmp_path / "next_corner.json").write_text(json.dumps({
+        "schema": 1, "corner": "geography-world", "source": "auto", "hold": None,
+        "due_at": 160, "updated_at": 90, "decided_at": 80,
+        "label": "SECRET-LABEL", "when": "SECRET-WHEN",
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["corner_rotation"]
+    assert projection["next_corner"] == "geography-world"
+    assert projection["next_corner_source"] == "auto"
+    assert projection["next_corner_due_in_sec"] == 60
+    assert projection["next_corner_updated_age_sec"] == 10
+    assert projection["next_corner_hold"] is None
+    assert "SECRET" not in json.dumps(output)
+
+
 def test_rotation_projection_flags_wait_overdue_on_one_reason(tmp_path):
     """#4333: a wait held on one reason past next_due_at is projected."""
     module = load_collector()
