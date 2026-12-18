@@ -52,7 +52,12 @@ class Classification(unittest.TestCase):
                     # weather_audio_consumer.py loads outbound_queue_state.py at import,
                     # so it must never be projected ahead of state.py.
                     'lib/weather_audio_consumer.py',
-                    'dir/kick_chat.sh', 'dir/voicevox_x.sh'):
+                    'dir/kick_chat.sh', 'dir/voicevox_x.sh',
+                    # Only the named workers are independent: no workers/ prefix,
+                    # and the sorengame loop stays protected.
+                    'workers/new_worker.sh', 'workers/radio_worker.sh.old',
+                    'eloop_lib.sh', 'soren_loop.sh', 'strategy.py', 'strategy_runner.py',
+                    'analyze_board.py', 'sorengame/x', 'strategy_versions/x.py'):
             with self.subTest(rel=rel):
                 self.assertTrue(gw._is_ab_protected_path(rel))
         self.assertTrue(gw._is_ab_protected_path(None))
@@ -70,7 +75,16 @@ class Classification(unittest.TestCase):
                     'workers/audio_worker.sh', 'lib/poll_wait.sh',
                     'lib/normalize_speech_text.py', 'lib/docich_queue_helper.py',
                     'lib/outbound_queue_order.py', 'lib/outbound_queue_state.py',
-                    'lib/runtime_audio_fence.py'):
+                    'lib/runtime_audio_fence.py',
+                    # ADR 0006 PR 14 radio delegation (docich#7352): the worker,
+                    # its grounding helper and every radio library it reaches.
+                    'workers/radio_worker.sh', 'fetch_radio_grounding.py',
+                    'broadcast/radio_state.sh', 'broadcast/radio_engine.sh',
+                    'broadcast/radio_persona.sh', 'broadcast/radio_themes.sh',
+                    'broadcast/radio_news.sh', 'broadcast/radio_news_context.sh',
+                    'broadcast/radio_news_priority.sh', 'broadcast/radio_quality.sh',
+                    'broadcast/radio_factcheck.sh', 'broadcast/radio_corners.sh',
+                    'broadcast/radio_celebration.sh'):
             with self.subTest(rel=rel):
                 self.assertFalse(gw._is_ab_protected_path(rel))
 
