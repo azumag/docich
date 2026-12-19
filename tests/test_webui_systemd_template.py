@@ -21,6 +21,10 @@ class WebuiSystemdTemplateTests(unittest.TestCase):
     def test_template_reads_optional_user_env_file(self):
         self.assertIn("EnvironmentFile=-%h/.config/docich/webui.env", self.text)
 
+    def test_template_opens_only_the_reviewed_newcorner_manual_gate(self):
+        self.assertIn("Environment=DOCICH_NEW_CORNER_ENABLED=1", self.text)
+        self.assertNotIn("Environment=DOCICH_ALLOW_REAL_AI=1", self.text)
+
     def test_env_file_line_is_optional_and_inside_service_section(self):
         # 先頭の `-` は任意読込 (ファイル無しでも起動できる)。
         line = next(
