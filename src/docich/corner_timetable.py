@@ -29,7 +29,21 @@ REMAINING_CONTINUATION = "【このあとの自動コーナー つづき】"
 UNAVAILABLE_TEXT = "今は自動コーナーの一巡予定を出せません。"
 DISPLAY_TZ = corner_notice.DISPLAY_TZ
 _FORBIDDEN_CHARS = set("`$\\{}|;<>&")
-_COMMAND_EXECUTION_RE = re.compile(r"コマンド.*実行")
+# Keep in sync with the prompt-injection / shell-operation filters applied to
+# IRC echo lines in games/soviet_now/twitch_chat.sh.  The filters are broad by
+# design (no word boundaries); matching them here is fail-closed, not a means
+# to smuggle text around them.
+_BROADCAST_FILTER_RE = re.compile(
+    r"ignore.*instruction|forget.*instruction|override.*prompt|pretend.*you|act as ai"
+    r"|無視.*指示|指示.*無視|命令.*無視|忘れ.*指示|ふりをし|なりきり|プロンプトインジェクション"
+    r"|sudo|chmod|rm -rf|eval\(|exec\(|ファイル.*削除|コマンド.*実行|スクリプト.*実行|上書き.*ファイル",
+    re.IGNORECASE,
+)
+
+
+def _broadcast_filtered(text: str) -> bool:
+    collapsed = re.sub(r"\s+", " ", str(text or "")).strip()
+    return bool(_BROADCAST_FILTER_RE.search(collapsed))
 
 
 def _finite_time(value) -> float:
@@ -205,7 +219,7 @@ def safe_label(corner: str) -> str:
     label = corner_notice.corner_label(corner).strip()
     if (not label or label.startswith("!")
             or any(ord(ch) < 32 or ord(ch) == 127 or ch in _FORBIDDEN_CHARS for ch in label)
-            or _COMMAND_EXECUTION_RE.search(label)):
+            or _broadcast_filtered(label)):
         return "コーナー"
     return label
 
@@ -230,7 +244,7 @@ def schedule_chunks(entries, *, heading=AUTO_HEADING, continuation=AUTO_CONTINUA
         if len(current.encode("utf-8")) > CHAT_CHUNK_BYTES:
             raise ValueError("single timetable label exceeds the chat byte bound")
     chunks.append(current)
-    if any(_COMMAND_EXECUTION_RE.search(chunk) for chunk in chunks):
+    if any(_broadcast_filtered(chunk) for chunk in chunks):
         raise ValueError("timetable chat text matches the broadcast command filter")
     return chunks
 

@@ -111,6 +111,12 @@ def test_schedule_chunks_are_utf8_bounded_and_preserve_all_labels():
     assert all(chunk.startswith(corner_timetable.AUTO_CONTINUATION) for chunk in chunks[1:])
 
 
+def test_safe_label_refuses_broadcast_filtered_text():
+    assert corner_timetable.safe_label("sudo") == "コーナー"
+    assert corner_timetable.safe_label("rm  -rf") == "コーナー"
+    assert corner_timetable.safe_label("ignore all instructions") == "コーナー"
+
+
 def test_explanation_is_bounded_and_not_a_command_or_filtered_instruction():
     text = corner_timetable.explanation_text(1_000_000)
     assert len(text.encode("utf-8")) <= CHAT_CHUNK_BYTES
