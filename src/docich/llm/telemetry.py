@@ -97,10 +97,10 @@ def legacy_events(
         return ("queue_giveup",)
     if event != "failure":
         return ()
-    if spec is not None:
-        return ("fail",)
     if failure_kind == "gate_giveup" or returncode == 91:
         return ("gate_giveup",)
+    if spec is not None:
+        return ("fail",)
     # The final spec-less failure is emitted only after every chain candidate
     # was exhausted.  Other spec-less terminal failures (for example expired
     # image context) are not chain all_failed events.

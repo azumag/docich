@@ -144,7 +144,8 @@ def test_gate_giveup_projects_legacy_gate_event(tmp_path, monkeypatch):
 
     assert result.returncode == 91
     rows = _rows(tmp_path / "ai_stats")
-    assert [(row["event"], row["agent"]) for row in rows] == [("gate_giveup", "")]
+    assert [(row["event"], row["agent"]) for row in rows] == [("gate_giveup", "opencode:only")]
+    assert rows[0]["resolved_model"] == "opencode/only"
 
 
 def test_queue_giveup_projects_legacy_queue_event(tmp_path):

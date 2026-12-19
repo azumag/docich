@@ -330,7 +330,8 @@ class Dispatcher:
             deadline = direct_deadline if deadline is None else min(deadline, direct_deadline)
         if not _radio_improve_gate(request, self.env, deadline):
             _write_sidecar(failure_kind_file, "gate_giveup")
-            self._record(event="failure", label=request.label, returncode=91, failure_kind="gate_giveup")
+            self._record(event="failure", label=request.label, spec=request.agents[0] if request.agents else None,
+                       returncode=91, failure_kind="gate_giveup")
             return DispatchResult(91, failure_kind="gate_giveup", detail="gate_giveup")
 
         skipped = 0
