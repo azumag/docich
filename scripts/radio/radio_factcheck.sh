@@ -275,10 +275,19 @@ PROMPT
 		if [ "$model" = "direct-http" ]; then
 			model_timeout="${DOCICH_RADIO_DIRECT_TIMEOUT:-120}"
 			log "[RADIO:${corner_name}] fact-check中... (direct-http, timeout=${model_timeout}s)" >&2
-			raw_output=$(_docich_direct_generate \
+			local direct_rc=0
+			if raw_output=$(_docich_direct_generate \
 				"RADIO:${corner_name}:factcheck" "$prompt_file" "${DOCICH_RADIO_DIRECT_AGENTS:-@direct_default}" \
 				"$model_timeout" "${DOCICH_RADIO_DIRECT_BUDGET:-120}" "_radio_is_valid_factcheck_candidate" \
-				"$factcheck_dir/direct_last_agent" "$factcheck_dir/direct_failure_kind") || true
+				"$factcheck_dir/direct_last_agent" "$factcheck_dir/direct_failure_kind"); then
+				direct_rc=0
+			else
+				direct_rc=$?
+			fi
+			if ! _docich_direct_fallback_allowed_rc "$direct_rc"; then
+				log "[RADIO:${corner_name}] fact-check direct-http制御終了(rc=${direct_rc})のためlegacy候補へ進まず元原稿で続行" >&2
+				break
+			fi
 			model_log=$(cat "$factcheck_dir/direct_last_agent" 2>/dev/null || true)
 			[ -n "$model_log" ] || model_log="direct-http"
 		else

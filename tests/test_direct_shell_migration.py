@@ -5,6 +5,8 @@ import shlex
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -16,9 +18,12 @@ def _write_fake_direct(tmp_path: Path) -> Path:
   echo invocation
   printf '%s\n' "$@"
 } >> "${FAKE_ARGS_LOG:?}"
-if [ "${FAKE_DIRECT_MODE:-success}" = "fail" ]; then
-  exit 1
-fi
+case "${FAKE_DIRECT_MODE:-success}" in
+  success) ;;
+  fail) exit 1 ;;
+  ''|*[!0-9]*) ;;
+  *) [ "${FAKE_DIRECT_MODE}" -eq 0 ] || exit "${FAKE_DIRECT_MODE}" ;;
+esac
 validator=""
 while [ "$#" -gt 0 ]; do
   if [ "$1" = "--validator-cmd" ]; then
@@ -239,6 +244,91 @@ run_case
     assert "--timeout\n120\n" in args
     assert "--budget\n120\n" in args
     assert legacy_log.read_text(encoding="utf-8").count("legacy") == 2
+
+
+@pytest.mark.parametrize("control_rc", [91, 92, 124, 130])
+def test_comment_control_rc_does_not_fall_back_to_legacy(tmp_path: Path, control_rc: int) -> None:
+    fake = _write_fake_direct(tmp_path)
+    prompt = tmp_path / "prompt.txt"
+    args_log = tmp_path / "direct.args"
+    legacy_log = tmp_path / "legacy.log"
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/comment/comment.sh"))}
+ai_generate_list() {{ echo legacy >>{_q(legacy_log)}; printf '%s' legacy-text; return 0; }}
+_comment_is_valid_generation_candidate() {{ return 0; }}
+printf '%s' prompt >{_q(prompt)}
+export FAKE_ARGS_LOG={_q(args_log)}
+export DOCICH_DIRECT_GENERATE_BIN={_q(fake)}
+export FAKE_DIRECT_MODE={control_rc}
+out=""
+if out=$(_comment_generate_attempt_text {_q(prompt)} legacy-agents 90 {_q(tmp_path / "last")} {_q(tmp_path / "failure")}); then
+  rc=0
+else
+  rc=$?
+fi
+printf '%s:%s\n' "$rc" "$out"
+"""
+    result = _run_case(tmp_path, f"comment_control_{control_rc}", body)
+    _assert_ok(result)
+    assert result.stdout.strip() == f"{control_rc}:"
+    assert args_log.read_text(encoding="utf-8").count("invocation") == 1
+    assert not legacy_log.exists()
+
+
+@pytest.mark.parametrize("control_rc", [91, 92, 124, 130])
+def test_radio_control_rc_does_not_fall_back_to_legacy(tmp_path: Path, control_rc: int) -> None:
+    fake = _write_fake_direct(tmp_path)
+    prompt = tmp_path / "prompt.txt"
+    args_log = tmp_path / "direct.args"
+    legacy_log = tmp_path / "legacy.log"
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/radio/direct_generate.sh"))}
+ai_generate_list() {{ echo legacy >>{_q(legacy_log)}; printf '%s' legacy-text; return 0; }}
+valid_candidate() {{ return 0; }}
+printf '%s' prompt >{_q(prompt)}
+export FAKE_ARGS_LOG={_q(args_log)}
+export DOCICH_DIRECT_GENERATE_BIN={_q(fake)}
+export FAKE_DIRECT_MODE={control_rc}
+out=""
+out=$(_docich_radio_generate_with_ai_fallback RADIO:theme {_q(prompt)} legacy-agents "" valid_candidate {_q(tmp_path / "last")} "") || rc=$?
+printf '%s:%s\n' "${{rc:-0}}" "$out"
+"""
+    result = _run_case(tmp_path, f"radio_control_{control_rc}", body)
+    _assert_ok(result)
+    assert result.stdout.strip() == f"{control_rc}:"
+    assert args_log.read_text(encoding="utf-8").count("invocation") == 1
+    assert not legacy_log.exists()
+
+
+def test_factcheck_control_rc_does_not_fall_back_to_legacy(tmp_path: Path) -> None:
+    fake = _write_fake_direct(tmp_path)
+    args_log = tmp_path / "direct.args"
+    legacy_log = tmp_path / "legacy.log"
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/radio/radio_factcheck.sh"))}
+log() {{ :; }}
+_radio_fetch_web_grounding() {{ :; }}
+_radio_compact_fact_check_context() {{ printf '%s' context; }}
+_radio_cleanup_fact_checked_text() {{ cat; }}
+_sanitize_onair_text() {{ cat; }}
+_normalize_radio_tone() {{ cat; }}
+_radio_extract_fact_check_issues() {{ printf '%s\n' なし; }}
+_is_valid_radio_talk() {{ [ -n "$1" ]; }}
+_radio_fact_check_length_ok() {{ return 0; }}
+_radio_fact_check_style_reason() {{ return 0; }}
+_run_opencode_radio() {{ echo legacy >>{_q(legacy_log)}; printf '%s' legacy-output; return 0; }}
+export FAKE_ARGS_LOG={_q(args_log)}
+export DOCICH_DIRECT_GENERATE_BIN={_q(fake)}
+export RADIO_FACT_CHECK_AGENT=opencode-go:test
+export FAKE_DIRECT_MODE=91
+out=$(_radio_fact_check_body weather context original-body 2>/dev/null)
+printf '%s:%s\n' "$?" "$out"
+"""
+    result = _run_case(tmp_path, "factcheck_control", body)
+    _assert_ok(result)
+    assert result.stdout.strip() == "0:original-body"
+    assert args_log.read_text(encoding="utf-8").count("invocation") == 1
+    assert not legacy_log.exists()
 
 
 def test_target_call_sites_use_direct_http_bridge() -> None:
