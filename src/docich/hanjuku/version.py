@@ -4,4 +4,4 @@ Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v2116-merchant-calibrated-batch'
+BOT_VERSION = 'hanjuku-chart-v2117-merchant-sequential-cursor'

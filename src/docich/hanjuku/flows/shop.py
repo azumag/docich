@@ -10,9 +10,8 @@ from ... import hanjuku_chart as chart
 from ...hanjuku_reference import weakest_general
 from ..decision_log import _record
 from .egg_recovery import MONTH_SUB_EXIT_KINDS
-from ..os_layer.commands import (MERCHANT_LIST_BATCH_MAX, MERCHANT_LIST_PAD_FRAMES,
-                                 MERCHANT_LIST_RELEASE_MS, menu_confirm_actions,
-                                 merchant_list_batch, menu_to, pad)
+from ..os_layer.commands import (MERCHANT_LIST_PAD_FRAMES, MERCHANT_LIST_RELEASE_MS,
+                                 menu_confirm_actions, menu_to, pad)
 from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import ALL_CARD_NAMES, month_menu_ready
 from ..os_layer.roster import fixed_wage, run_identity
@@ -350,7 +349,7 @@ def _finish_event_merchant_exit(mem, shop, header):
                 shop.pop(key, None)
 
 
-MERCHANT_SCAN_BATCH = 3
+MERCHANT_SCAN_BATCH = 1
 MERCHANT_SCAN_PRESS_LIMIT = 48
 
 
@@ -591,15 +590,19 @@ def shop_step(screen: Screen, mem):
         shop['items'][0] = [name, n]
         shop['want'] = [name, n, price]
         move = _merchant_move_action(menu_to(screen, name))
-        movement = merchant_list_batch(screen, name) or move
-        actions = menu_confirm_actions(screen, name, mem, move=movement,
-                                       release_ms=MERCHANT_LIST_RELEASE_MS,
-                                       pad_frames=MERCHANT_LIST_PAD_FRAMES,
-                                       batch_max=MERCHANT_LIST_BATCH_MAX)
-        if actions is not None:
+        # Merchant purchases are consequential and this list scrolls.  Do not
+        # chain a multi-row cursor batch, nor append A before re-observing the
+        # cursor: one dropped or duplicated directional input would otherwise
+        # confirm the wrong row.  The calibrated single tap is slower, but the
+        # next frame owns verification and only a cursor already on the target
+        # receives A (owner report after #7422, 2026-12-20).
+        if move == 'here':
             shop.pop('unread_selection', None)
-            return actions
-        if actions is None:
+            return [_merchant_pad('a')]
+        if move is not None:
+            shop.pop('unread_selection', None)
+            return [move]
+        if move is None:
             scanned_move = _scanned_merchant_move(screen, shop, name, rows)
             if scanned_move is not None:
                 return [scanned_move]
