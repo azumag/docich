@@ -2470,6 +2470,12 @@ def test_recover_reconciles_an_exact_failed_start_without_relaunching(setup):
                for row in final["history"])
     assert len(executor.calls) == calls
 
+    eligible, _ = manager._eligible()
+    notice = manager._next_corner_notice(final, clock[0], eligible)
+    assert notice is not None
+    assert notice[0] != corner_id
+    assert notice[1] == clock[0]
+
     next_outcome = manager.tick()
     assert next_outcome["status"] == "ready", next_outcome
     assert next_outcome["corner"] != corner_id
