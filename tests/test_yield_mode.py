@@ -126,8 +126,127 @@ class TestYieldDecisionContract(unittest.TestCase):
         self.assertEqual(decide_corner_yield("jiji-news", config).mode, "yield")
 
     def test_pip_mode_show_only_when_explicit(self):
+        # show は共通オーバーレイ可視系 adapter のコーナーでのみ成立する。
+        config = YieldConfig(enabled=True, allowlist={"hanjuku-hero": "show"})
+        decision = decide_corner_yield("hanjuku-hero", config, adapter="game")
+        self.assertEqual(decision.pip_mode, "show")
+        # 矩形未指定なら既定 320x180@(960,540) が載る
+        self.assertEqual(decision.pip_rect, "320x180@(960,540)")
+
+
+class TestPipModeValidation(unittest.TestCase):
+    """ADR 0009 §5.4 / 段階 3: pip_mode の 2 系統バリデーション。
+
+    (a) 共通オーバーレイ可視系（game/text_game/nethack）でのみ show + pip_rect
+    を許可し、(b) フルスクリーン系（weather・jiji-news 等の view 系）は
+    hidden へ縮退する。adapter 不明でも show は成立させない（fail-closed）。
+    """
+
+    def test_show_degrades_to_hidden_for_fullscreen_weather(self):
         config = YieldConfig(enabled=True, allowlist={"weather": "show"})
-        self.assertEqual(decide_corner_yield("weather", config).pip_mode, "show")
+        decision = decide_corner_yield("weather", config, adapter="weather")
+        self.assertEqual(decision.mode, "yield")  # 裏進行自体は行う
+        self.assertEqual(decision.pip_mode, "hidden")
+        self.assertIsNone(decision.pip_rect)
+        self.assertIn("hidden", decision.reason)
+
+    def test_show_degrades_to_hidden_for_jiji_news(self):
+        config = YieldConfig(enabled=True, allowlist={"jiji-news": "show"})
+        decision = decide_corner_yield("jiji-news", config, adapter="jiji_news")
+        self.assertEqual(decision.pip_mode, "hidden")
+
+    def test_show_degrades_to_hidden_when_adapter_unknown(self):
+        config = YieldConfig(enabled=True, allowlist={"hanjuku-hero": "show"})
+        decision = decide_corner_yield("hanjuku-hero", config)
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "hidden")
+
+    def test_overlay_visible_adapters_all_accept_show(self):
+        config = YieldConfig(enabled=True, allowlist={"x": "show"})
+        for adapter in ("game", "text_game", "nethack"):
+            with self.subTest(adapter=adapter):
+                decision = decide_corner_yield("x", config, adapter=adapter)
+                self.assertEqual(decision.pip_mode, "show")
+                self.assertEqual(decision.pip_rect, "320x180@(960,540)")
+
+    def test_view_adapters_all_degrade(self):
+        config = YieldConfig(enabled=True, allowlist={"x": "show"})
+        for adapter in ("weather", "jiji_news", "tsuitate", "yoso", "doushi",
+                        "trpg", "mystery", "lawsim", "kenbun", "newcorner",
+                        "research_paper", "ai_civ_observer", "paper", "meriken"):
+            with self.subTest(adapter=adapter):
+                decision = decide_corner_yield("x", config, adapter=adapter)
+                self.assertEqual(decision.pip_mode, "hidden")
+                self.assertIsNone(decision.pip_rect)
+
+    def test_explicit_valid_pip_rect_is_normalized(self):
+        config = YieldConfig(enabled=True, allowlist={
+            "hanjuku-hero": {"pip_mode": "show", "pip_rect": "320x200 @ (960, 520)"},
+        })
+        decision = decide_corner_yield("hanjuku-hero", config, adapter="game")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "320x200@(960,520)")
+
+    def test_slot_incompatible_rect_degrades_to_hidden(self):
+        # x/y/w がスロット幾何（960,0,320）とずれた矩形はレール要素を
+        # かき消し得るため受理しない（かき消し禁止の fail-closed）。
+        for rect in ("300x180@(960,0)", "320x180@(968,0)", "320x180@(960,38)",
+                     "320x99@(960,0)", "320x401@(960,0)", "320x180@(0,0)",
+                     "320x180@(960,270)", "400x180@(880,540)"):
+            with self.subTest(rect=rect):
+                config = YieldConfig(enabled=True, allowlist={
+                    "hanjuku-hero": {"pip_mode": "show", "pip_rect": rect},
+                })
+                decision = decide_corner_yield("hanjuku-hero", config, adapter="game")
+                self.assertEqual(decision.pip_mode, "hidden")
+                self.assertIsNone(decision.pip_rect)
+
+    def test_malformed_rect_degrades_to_hidden(self):
+        config = YieldConfig(enabled=True, allowlist={
+            "hanjuku-hero": {"pip_mode": "show", "pip_rect": "not-a-rect"},
+        })
+        decision = decide_corner_yield("hanjuku-hero", config, adapter="game")
+        self.assertEqual(decision.pip_mode, "hidden")
+
+    def test_hidden_never_carries_rect(self):
+        config = YieldConfig(enabled=True, allowlist={
+            "weather": {"pip_mode": "hidden", "pip_rect": "320x180@(960,540)"},
+        })
+        decision = decide_corner_yield("weather", config, adapter="weather")
+        self.assertEqual(decision.pip_mode, "hidden")
+        self.assertIsNone(decision.pip_rect)
+
+    def test_legacy_decisions_never_carry_rect(self):
+        config = YieldConfig(enabled=True, allowlist={
+            "hanjuku-hero": {"pip_mode": "show", "pip_rect": "320x180@(960,540)"},
+        })
+        self.assertIsNone(decide_corner_yield("other", config, adapter="game").pip_rect)
+        self.assertIsNone(decide_corner_yield("soren91", config, adapter="meriken").pip_rect)
+
+    def test_env_object_form_roundtrips(self):
+        config = YieldConfig.from_env({
+            "SOREN_YIELD_MODE_ENABLED": "1",
+            "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                "hanjuku-hero": {"pip_mode": "show", "pip_rect": "320x180@(960,540)"},
+                "weather": "hidden",
+            }),
+        })
+        show = decide_corner_yield("hanjuku-hero", config, adapter="game")
+        self.assertEqual((show.pip_mode, show.pip_rect), ("show", "320x180@(960,540)"))
+        hidden = decide_corner_yield("weather", config, adapter="weather")
+        self.assertEqual(hidden.pip_mode, "hidden")
+
+    def test_validate_allowlist_flags_bad_rect(self):
+        problems = validate_allowlist({
+            "hanjuku-hero": {"pip_mode": "show", "pip_rect": "999x999@(0,0)"},
+        })
+        self.assertTrue(any("pip_rect" in p for p in problems))
+
+    def test_validate_allowlist_accepts_object_form(self):
+        problems = validate_allowlist({
+            "hanjuku-hero": {"pip_mode": "show", "pip_rect": "320x180@(960,540)"},
+        })
+        self.assertEqual(problems, [])
 
 
 class TestYieldDriver(unittest.TestCase):
@@ -200,6 +319,44 @@ class TestYieldDriver(unittest.TestCase):
         self.assertFalse(result.ok)
 
 
+class TestYieldDriverPipArgs(unittest.TestCase):
+    """pip_mode/pip_rect の control script 引数組み立て（soviet_now#1081 契約）。"""
+
+    def _script_recording_args(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args_file = os.path.join(tmp.name, "args.txt")
+        script = os.path.join(tmp.name, "control.sh")
+        Path(script).write_text(
+            "#!/bin/bash\n"
+            f"printf '%s\\n' \"$@\" > '{args_file}'\n"
+            "exit 0\n", encoding="utf-8")
+        os.chmod(script, 0o755)
+        return script, args_file
+
+    def test_show_with_rect_passes_args_4_and_5(self):
+        script, args_file = self._script_recording_args()
+        result = yield_driver.activate_yield(
+            "hanjuku-hero", pip_mode="show", pip_rect="320x180@(960,540)", script=script)
+        self.assertTrue(result.ok, result.detail)
+        args = Path(args_file).read_text(encoding="utf-8").splitlines()
+        self.assertEqual(args[0], "activate")
+        self.assertEqual(args[3], "show")
+        self.assertEqual(args[4], "320x180@(960,540)")
+
+    def test_hidden_or_no_rect_passes_no_pip_args(self):
+        script, args_file = self._script_recording_args()
+        for kwargs in ({}, {"pip_mode": "hidden"}, {"pip_mode": "show"},
+                       {"pip_mode": "hidden", "pip_rect": "320x180@(960,540)"}):
+            with self.subTest(kwargs=kwargs):
+                result = yield_driver.activate_yield("weather", script=script, **kwargs)
+                self.assertTrue(result.ok, result.detail)
+                args = Path(args_file).read_text(encoding="utf-8").splitlines()
+                # 引数は activate/corner/ttl の3つのみ。hidden では状態ファイルに
+                # pip キーが載らないよう引数自体を付けない（fail-closed）。
+                self.assertEqual(len(args), 3, args)
+
+
 if __name__ == "__main__":
     unittest.main()
 
@@ -242,7 +399,13 @@ class TestRotationReconcileWiring(unittest.TestCase):
         Path(self.script).write_text(
             "#!/bin/bash\n"
             "case \"$1\" in\n"
-            f"activate) printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"expires_at\": 9999999999}}' > '{self.state_file}'; echo ok ;;\n"
+            # soviet_now#1081 契約: pip_mode=show + pip_rect ありのときだけ
+            # 状態へ pip キーを載せる
+            "activate) if [ \"$4\" = show ] && [ -n \"$5\" ]; then\n"
+            f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"pip_mode\": \"show\", \"pip_rect\": \"'$5'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
+            "else\n"
+            f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
+            "fi; echo ok ;;\n"
             f"deactivate) rm -f '{self.state_file}'; echo ok ;;\n"
             "esac\n", encoding="utf-8")
         os.chmod(self.script, 0o755)
@@ -289,6 +452,108 @@ class TestRotationReconcileWiring(unittest.TestCase):
         env = self._enabled_env({"weather": "hidden"})
         self._reconcile({"manual_pending": {"corner": "weather"}}, env)
         self.assertTrue(yield_driver.yield_active(state_file=self.state_file))
+
+
+class TestRotationReconcilePip(unittest.TestCase):
+    """pip_mode の reconcile 配線: catalog adapter 参照と pip 差分での張り直し。"""
+
+    def _reconcile(self, state, env, catalog=()):
+        from types import SimpleNamespace
+        from docich.corner_rotation import CornerRotationManager
+        from docich import yield_mode
+        original = yield_mode.YieldConfig.from_env
+        yield_mode.YieldConfig.from_env = classmethod(
+            lambda cls, env_override=None: original(env)
+        )
+        try:
+            fake_self = SimpleNamespace(catalog=catalog)
+            CornerRotationManager._reconcile_broadcast_yield(fake_self, state)
+        finally:
+            yield_mode.YieldConfig.from_env = original
+
+    def _enabled_env(self, allowlist):
+        return {
+            "SOREN_YIELD_MODE_ENABLED": "1",
+            "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps(allowlist),
+        }
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state_file = os.path.join(self.tmp.name, "by.json")
+        self.script = os.path.join(self.tmp.name, "control.sh")
+        Path(self.script).write_text(
+            "#!/bin/bash\n"
+            "case \"$1\" in\n"
+            "activate) if [ \"$4\" = show ] && [ -n \"$5\" ]; then\n"
+            f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"pip_mode\": \"show\", \"pip_rect\": \"'$5'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
+            "else\n"
+            f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"expires_at\": 9999999999}}' > '{self.state_file}';\n"
+            "fi; echo ok ;;\n"
+            f"deactivate) rm -f '{self.state_file}'; echo ok ;;\n"
+            "esac\n", encoding="utf-8")
+        os.chmod(self.script, 0o755)
+        self._old_script = yield_driver.DEFAULT_CONTROL_SCRIPT
+        self._old_state_env = os.environ.get("BROADCAST_YIELD_STATE_FILE")
+        yield_driver.DEFAULT_CONTROL_SCRIPT = self.script
+        os.environ["BROADCAST_YIELD_STATE_FILE"] = self.state_file
+        self.addCleanup(self._restore)
+
+    def _restore(self):
+        yield_driver.DEFAULT_CONTROL_SCRIPT = self._old_script
+        if self._old_state_env is None:
+            os.environ.pop("BROADCAST_YIELD_STATE_FILE", None)
+        else:
+            os.environ["BROADCAST_YIELD_STATE_FILE"] = self._old_state_env
+
+    def _state(self):
+        try:
+            return json.loads(Path(self.state_file).read_text(encoding="utf-8"))
+        except Exception:
+            return {}
+
+    def _catalog(self):
+        from types import SimpleNamespace
+        return [
+            SimpleNamespace(id="hanjuku-hero", adapter="game"),
+            SimpleNamespace(id="weather", adapter="weather"),
+        ]
+
+    def test_overlay_visible_corner_activates_with_pip_in_state(self):
+        env = self._enabled_env({"hanjuku-hero": "show"})
+        self._reconcile({"pending": {"corner": "hanjuku-hero"}}, env, catalog=self._catalog())
+        state = self._state()
+        self.assertEqual(state.get("pip_mode"), "show")
+        self.assertEqual(state.get("pip_rect"), "320x180@(960,540)")
+
+    def test_fullscreen_corner_show_degrades_and_state_has_no_pip(self):
+        env = self._enabled_env({"weather": "show"})
+        self._reconcile({"pending": {"corner": "weather"}}, env, catalog=self._catalog())
+        state = self._state()
+        self.assertTrue(state.get("active"))
+        self.assertNotIn("pip_mode", state)
+
+    def test_pip_state_rewritten_when_corner_changes_hidden_to_show(self):
+        # hidden の yield が張られたあと show コーナーへ切り替わったら、
+        # pip 指定の差分で張り直される（hidden のまま残らない）。
+        env = self._enabled_env({"weather": "hidden", "hanjuku-hero": "show"})
+        self._reconcile({"pending": {"corner": "weather"}}, env, catalog=self._catalog())
+        self.assertNotIn("pip_mode", self._state())
+        self._reconcile({"pending": {"corner": "hanjuku-hero"}}, env, catalog=self._catalog())
+        state = self._state()
+        self.assertEqual(state.get("corner"), "hanjuku-hero")
+        self.assertEqual(state.get("pip_mode"), "show")
+
+    def test_stable_state_is_not_rewritten(self):
+        # 同一コーナー・同一 pip 指定では張り直さない（不要な制御発火を防ぐ）。
+        env = self._enabled_env({"hanjuku-hero": "show"})
+        self._reconcile({"pending": {"corner": "hanjuku-hero"}}, env, catalog=self._catalog())
+        before = Path(self.state_file).read_text(encoding="utf-8")
+        # 状態を外部から少し書き換えても、pip 指定が同じなら張り直されない
+        # ことを見るため、mtime ではなく control 呼出し有無を corner 一致で確認する:
+        # 同一状態で reconcile しても activate は冪等上書きされず内容が不変。
+        self._reconcile({"pending": {"corner": "hanjuku-hero"}}, env, catalog=self._catalog())
+        self.assertEqual(Path(self.state_file).read_text(encoding="utf-8"), before)
 
     def test_driver_failure_does_not_raise(self):
         yield_driver.DEFAULT_CONTROL_SCRIPT = "/nonexistent.sh"

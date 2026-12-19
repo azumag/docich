@@ -52,11 +52,20 @@ def _run_control(args: list[str], *, script: str, timeout_s: float = 15.0) -> Yi
 
 
 def activate_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
+                   pip_mode: str | None = None, pip_rect: str | None = None,
                    script: str | None = None) -> YieldDriveResult:
-    """yield 状態へ移行する（冪等: 既に活性なら状態が上書きされるだけ）。"""
+    """yield 状態へ移行する（冪等: 既に活性なら状態が上書きされるだけ）。
+
+    pip_mode/pip_rect は soviet_now#1081 の control script 第4/第5引数に
+    対応し、``show`` かつ矩形があるときだけ引き渡す。hidden（既定）では
+    引数自体を付けず、状態ファイルに pip キーは載らない（fail-closed）。
+    """
     if not isinstance(corner, str) or not corner:
         return YieldDriveResult(ok=False, action="activate", detail="corner empty")
-    return _run_control(["activate", corner, str(int(ttl_s))], script=script or DEFAULT_CONTROL_SCRIPT)
+    args = ["activate", corner, str(int(ttl_s))]
+    if pip_mode == "show" and isinstance(pip_rect, str) and pip_rect:
+        args.extend(["show", pip_rect])
+    return _run_control(args, script=script or DEFAULT_CONTROL_SCRIPT)
 
 
 def deactivate_yield(*, script: str | None = None) -> YieldDriveResult:
@@ -64,19 +73,24 @@ def deactivate_yield(*, script: str | None = None) -> YieldDriveResult:
     return _run_control(["deactivate"], script=script or DEFAULT_CONTROL_SCRIPT)
 
 
-def yield_active(*, state_file: str | None = None) -> bool:
-    """現在 yield が活性かどうか。ファイルが読めなければ非活性（fail-closed ではなく
-    fail-open-to-normal: 不定なファイルを理由に抑制が残り続けない）。"""
+def read_yield_state(*, state_file: str | None = None) -> dict:
+    """活性な yield 状態を返す。非活性・期限切れ・読めない場合は空 dict。"""
     path = state_file or os.environ.get(
         "BROADCAST_YIELD_STATE_FILE", "/home/ubuntu/soren/tmp/state/broadcast_yield.json"
     )
     try:
         state = json.loads(Path(path).read_text(encoding="utf-8"))
     except Exception:
-        return False
+        return {}
     if not isinstance(state, dict) or state.get("active") is not True:
-        return False
+        return {}
     expires = state.get("expires_at")
     if isinstance(expires, (int, float)) and time.time() > expires:
-        return False
-    return True
+        return {}
+    return state
+
+
+def yield_active(*, state_file: str | None = None) -> bool:
+    """現在 yield が活性かどうか。ファイルが読めなければ非活性（fail-closed ではなく
+    fail-open-to-normal: 不定なファイルを理由に抑制が残り続けない）。"""
+    return bool(read_yield_state(state_file=state_file))

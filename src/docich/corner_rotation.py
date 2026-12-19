@@ -3195,11 +3195,27 @@ class CornerRotationManager:
                 if isinstance(reservation, dict) and reservation.get("corner"):
                     corner = reservation["corner"]
                     break
-            decision = decide_corner_yield(corner or "", config)
+            adapter = None
+            if corner:
+                for spec in (getattr(self, "catalog", None) or ()):
+                    if spec.id == corner:
+                        adapter = spec.adapter
+                        break
+            decision = decide_corner_yield(corner or "", config, adapter=adapter)
             from . import yield_driver
             if decision.yields:
-                if not yield_driver.yield_active():
-                    yield_driver.activate_yield(decision.corner)
+                # 既に活性でもコーナーまたは pip 指定が変わったなら張り直す
+                # （activate は冪等に上書きする）。pip_mode=show のコーナーへ
+                # 切り替わったのに hidden のまま残る事故を防ぐ。
+                current = yield_driver.read_yield_state()
+                wants_rect = decision.pip_rect if decision.pip_mode == "show" else None
+                if (current.get("corner") != decision.corner
+                        or (current.get("pip_rect") if current.get("pip_mode") == "show" else None) != wants_rect):
+                    yield_driver.activate_yield(
+                        decision.corner,
+                        pip_mode=decision.pip_mode,
+                        pip_rect=decision.pip_rect,
+                    )
             else:
                 if yield_driver.yield_active():
                     yield_driver.deactivate_yield()
