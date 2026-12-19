@@ -29,6 +29,7 @@ from .ai_civilization_observer_runtime import (
     OBSERVER_ENERGY_BUCKET_KEYS,
     OBSERVER_ENERGY_TOTAL_MAX,
     OBSERVER_MAX_STRUCTURES,
+    OBSERVER_MAX_TILE_RESOURCE_OBJECTS,
     OBSERVER_MAX_TRACKED_AGENT_IDS,
     OBSERVER_STRUCTURE_STORAGE_CAPACITY_TOTAL_MAX,
     OBSERVER_STRUCTURE_TYPES,
@@ -272,7 +273,10 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
             "agentFieldsPresent", "carried", "noCarriedFoodAgents", "energyZeroAgents",
             "factionResourcesPresent", "stored", "tile", "tileCapacity",
         }
-        if not isinstance(resources, Mapping) or set(resources) != required:
+        count_keys = {"tilePositive", "tileDepleted"}
+        if (not isinstance(resources, Mapping)
+                or not required <= set(resources)
+                or not set(resources) <= required | count_keys):
             raise ValueError("invalid_input")
 
         def resource_triple(key):
@@ -308,6 +312,26 @@ def _draft_input(draft: Mapping[str, object]) -> dict[str, object]:
             "tile": resource_triple("tile"),
             "tileCapacity": resource_triple("tileCapacity"),
         }
+        tile_counts_present = [key in resources for key in count_keys]
+        if any(tile_counts_present):
+            if not all(tile_counts_present):
+                raise ValueError("invalid_input")
+            for key in count_keys:
+                value = resources.get(key)
+                if not isinstance(value, Mapping) or set(value) != {"wood", "stone", "food"}:
+                    raise ValueError("invalid_input")
+                triple = {}
+                for kind in ("wood", "stone", "food"):
+                    count = value.get(kind)
+                    if (type(count) is not int or isinstance(count, bool)
+                            or not 0 <= count <= OBSERVER_MAX_TILE_RESOURCE_OBJECTS):
+                        raise ValueError("invalid_input")
+                    triple[kind] = count
+                resource_input[key] = triple
+            for kind in ("wood", "stone", "food"):
+                if ((resource_input["tilePositive"][kind] == 0)
+                        != (resource_input["tile"][kind] == 0)):
+                    raise ValueError("invalid_input")
         for kind in ("wood", "stone", "food"):
             if resource_input["tile"][kind] > resource_input["tileCapacity"][kind]:
                 raise ValueError("invalid_input")
