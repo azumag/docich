@@ -35,7 +35,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | encoder | `docich-stream.service` active、`DOCICH_STREAM_OWNER=docich`、backend ffmpeg | VM 再実測待ち |
 | 表示テンプレート実描画 | `/home/ubuntu/docich/overlays/direct_broadcast_overlay.html` | VM 再実測待ち |
 | 表示 state | `/__soren_overlay/broadcast/state` は docich の builder が応答 | VM 再実測待ち |
-| shared overlay service | 2026-12-05 01:13 JST 切替後、`docich-shared-overlay.service` が `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready` / `browserReady` / `windowReady` / `layoutReady` / `overlayReady` すべて `true` | **移行済み**（PR 8 で旧実装撤去待ち） |
+| shared overlay service | 2026-12-05 01:13 JST 切替後、`docich-shared-overlay.service` が `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready` / `browserReady` / `windowReady` / `layoutReady` / `overlayReady` すべて `true` | **移行済み**（旧実装は `soviet_now#991` で撤去済み） |
 | 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード（音声・ラジオ・コメントは docich 版へ委譲） | 音声は PR 12（§6.2）、ラジオは PR 14（§6.3）、コメントは PR 16（§6.4）の委譲切替を 2026-12-19 に実測。BGM は PR 18（§6.5）の owner 切替を 2026-12-20 に実測 |
 | 半熟の表示データ整形（本番経路） | soviet_now 側実装が応答 | コード上は docich 優先読込へ委譲済み。本番で docich 版が実際に使われているかは VM 実測待ち |
 | 現在のコーナー | `game_switch.json` phase=ready / hanjuku-hero / g1163 | VM 再実測待ち |
@@ -49,7 +49,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示テンプレート（`overlays/direct_broadcast_overlay.html`） | docich 正典が実描画、soviet 側はフォールバック | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | 表示 state builder（`lib/direct_broadcast_overlay.mjs`） | docich の builder が応答、soviet 側は legacy | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | 半熟の表示データ整形（docich 側: `soren_corner_stats.py` / `soren_corner_text.py` / `broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`） | docich に実装済み。soviet_now は `lib/docich_corner_text_loader.py` / `lib/overlay_dashboard_cards.py` / `lib/docich_broadcast_state_loader.mjs` で `DOCICH_ROOT` 優先の動的読込（失敗時ローカル fallback） | 本番実測後に soviet_now の旧ローカル実装（`status_dashboard.py` の `render_docich_corner_stats`、`lib/docich_corner_stats.py`、loader の fallback 経路）とテストを撤去 | コード委譲済み・VM 実測待ち |
-| shared overlay service（wrapper / Node runner / unit） | `docich-shared-overlay.service` が本番稼働 | `docich-shared-overlay.service` | **移行済み**（PR 8 で旧実装撤去待ち） |
+| shared overlay service（wrapper / Node runner / unit） | `docich-shared-overlay.service` が本番稼働 | `docich-shared-overlay.service` | **移行済み**（旧実装は `soviet_now#991` で撤去済み） |
 | 音声 queue / fence（`outbound_queue.sh`、`runtime_audio_fence.py`、`outbound_queue_order.py`、`outbound_queue_state.py`） | docich に正典移設済み。soviet_now は `lib/docich_queue_helper.py` 経由で `DOCICH_ROOT` 優先委譲（`soviet_now#1066`、pin 更新済み） | 本番実測後に soviet_now の旧ローカル実装を撤去 | コード委譲済み・VM 実測待ち |
 | TTS / say consumer（`say_enqueue.sh`、TTS スクリプト群、`closed_captions`、`audio_worker.sh`） | docich 側が正典（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` を使用）。soviet_now の `say_enqueue.sh`・TTS スクリプト群・`workers/audio_worker.sh` などは docich 版へ委譲（`soviet_now#1067`、pin `24eec5ac4`。委譲できないときはローカル旧実装へフォールバック） | §6.2 の残件確認後に soviet_now の旧ローカル実装を撤去 | 委譲済み・本番で docich 版 `say_enqueue.sh` / `voicevox_tts.sh` の実行を実測（2026-12-19。`audio_worker.sh` 本体の docich 版実行は推定。§6.2） |
 | ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | docich 側へコード配置済み（`scripts/radio/`。`radio_worker.sh`、ラジオライブラリ 11 本、`fetch_radio_grounding.py`）。soviet_now 側の `workers/radio_worker.sh`・`broadcast/radio_*.sh`・`fetch_radio_grounding.py` は docich 版へ委譲するラッパー（`soviet_now#1069`） | docich の radio service | 委譲で切替（PR 14）・本番実測済み（2026-12-19、§6.3。未確認項目あり） |
@@ -80,7 +80,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 6 | docich | `docich-shared-overlay.service` と runner を追加（配置のみ） | — | なし → **完了**（runner / unit は実装済み、VM への unit 配置も済み。切替と実測は 7） |
 | 6b | docich | 運用ツールの owner 認識対応（`DOCICH_SHARED_OVERLAY_OWNER` 解決ヘルパー、reload / memory guard / twica enable / diagnostics / memory alert）と `bin/docich-shared-overlay-install` + `shared_overlay_install.py`（`--status` 読取専用・`--install` は unit 配置と daemon-reload のみ、enable/start 系は一切実行しない） | 6 | なし（既定 `soren` で挙動不変） |
 | 7 | soviet_now | overlay service の所有者を docich へ切り替え | 6 | **実測済み**（2026-12-05 01:13 JST。`systemctl` 切替 2.749 秒、healthz down→全 ready 5.935 秒、X root 実フレーム欠け約 4.6〜5.2 秒。ロールバック不要） |
-| 8 | soviet_now | 旧 overlay 実装を削除 | 7 + 実測 | なし |
+| 8 | soviet_now | 旧 overlay 実装を削除 | 7 + 実測 | **撤去済み**（`soviet_now#991`、2026-12-06 merge。wrapper `start_shared_overlay_service.sh`・Node runner `shared_overlay.mjs` / `lib/shared_overlay.mjs`・unit `deploy/soren-shared-overlay/`・専用テストを削除、3,247 行。参照残なしを grep で確認） |
 | 9 | docich | queue / lock / fence / dedupe の契約と共通ライブラリを移設 | — | なし → **コード移設済み**（PR 10 で委譲済み） |
 | 10 | soviet_now | queue / fence を docich 委譲 | 9 | 0 秒（次呼出から）→ **コード委譲済み**（`soviet_now#1066`、`205ad8cd9` へ pin 更新済み。本番実測待ち） |
 | 11 | docich | TTS / say consumer と audio worker を移設 | 9,10 | なし（配置と契約テストのみ）→ **コード移設済み**（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` 正典。PR 12 で委譲切替済み） |
@@ -145,7 +145,7 @@ encoder（`docich-stream.service`）と Xvfb（`:99`）、RTMP relay は今回�
 - 切替後: `docich-shared-overlay.service` は `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready=true`, `browserReady=true`, `windowReady=true`, `layoutReady=true`, `overlayReady=true`。
 - X11 `:99`: Shared overlay window は `0x1400004`（PID `3957755`）、ゲーム窓 `docich-present-g1502-4fed04bc` は `0x2000008`（PID `3692698`）のまま。
 - 切替前後で PID 不変: encoder `docich-stream.service` (`3602539`)、Xvfb (`1095463`)、RTMP relay (`349239`)、`audio_worker` (`2368909`, `2369806`)、ゲーム関連 (`3692314`, `3692370`, `3692402`, `3692698`, `3697696`)。
-- 残件: 旧 `soren-shared-overlay.service` は停止済みだが、VM 配置済み unit が旧版のままのため `disable` + `reset-failed` での無効化整理が follow-up。旧オーバーレイ実装の削除（PR 8）は安定稼働確認後の別 PR で実施する。
+- 残件: 旧 `soren-shared-overlay.service` は停止済みだが、VM 配置済み unit が旧版のままのため `disable` + `reset-failed` での無効化整理が follow-up。旧オーバーレイ実装のリポジトリ側削除（PR 8）は `soviet_now#991`（2026-12-06）で実施済み。
 
 ### 6.2 audio worker 切替実測（2026-12-19）
 
