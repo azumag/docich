@@ -106,6 +106,8 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(health.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(health.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
         self.assertEqual(health.LAST_RESULT_STATUSES, collector.ROTATION_LAST_RESULT_STATUSES)
+        self.assertEqual(health.TRPG_RUN_OUTCOMES, collector.TRPG_RUN_OUTCOMES)
+        self.assertEqual(health.TRPG_VOTE_SOURCES, collector.TRPG_VOTE_SOURCES)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
 
@@ -129,6 +131,15 @@ class AssessTests(unittest.TestCase):
                     "phase": "ready",
                     "active_game": "geography-world-view",
                 },
+                "trpg_ledger": {
+                    "present": True,
+                    "readable": True,
+                    "entries_count": 1,
+                    "latest_outcome": "completed",
+                    "latest_vote_source": "twitch-poll",
+                    "latest_poll_votes_total": 4,
+                    "latest_age_sec": 33,
+                },
             },
         )
         document["diagnostics"]["corners"]["corner_rotation"].update(
@@ -151,6 +162,10 @@ class AssessTests(unittest.TestCase):
             "last_result_corner": "trpg-corner",
             "last_result_status": "completed",
             "last_result_age_sec": 77,
+            "trpg_outcome": "completed",
+            "trpg_vote_source": "twitch-poll",
+            "trpg_poll_votes_total": 4,
+            "trpg_age_sec": 33,
             "next_corner": "geography-world",
             "next_corner_due_in_sec": 120,
             "next_corner_updated_age_sec": 20,
@@ -1162,6 +1177,7 @@ class RunTests(unittest.TestCase):
         self.assertEqual(gh.mutations(), [])
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn("last_result=none/unknown", snapshot)
+        self.assertIn("trpg_last=none/none", snapshot)
 
     def test_snapshot_log_includes_fixed_prepare_stage(self):
         path = self._write(base_document(states={

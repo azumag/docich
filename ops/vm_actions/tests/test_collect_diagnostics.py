@@ -142,6 +142,66 @@ def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
     assert "free-text" not in json.dumps(output)
 
 
+def test_trpg_ledger_projection_is_fixed_and_never_emits_ledger_text(tmp_path):
+    module = load_collector()
+    directory = tmp_path / "trpg"
+    directory.mkdir()
+    ledger = directory / "trpg_corner_ledger.json"
+    ledger.write_text(json.dumps({
+        "schema": 1,
+        "entries": [{
+            "scenario_id": "DO-NOT-PUBLISH-SCENARIO",
+            "title": "DO-NOT-PUBLISH-TITLE",
+            "outcome": "completed",
+            "vote_source": "twitch-poll",
+            "votes_total": 7,
+            "poll_votes_total": 7,
+            "participants": 3,
+            "failure_reason": "DO-NOT-PUBLISH-FAILURE",
+            "scores": {"SECRET-USER": 4},
+        }],
+    }))
+    os.utime(ledger, (73, 73))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["trpg_ledger"]
+    assert projection["present"] is True
+    assert projection["readable"] is True
+    assert projection["entries_count"] == 1
+    assert projection["latest_outcome"] == "completed"
+    assert projection["latest_vote_source"] == "twitch-poll"
+    assert projection["latest_votes_total"] == 7
+    assert projection["latest_poll_votes_total"] == 7
+    assert projection["latest_participants"] == 3
+    assert projection["latest_age_sec"] == 27
+    serialized = json.dumps(output)
+    assert "DO-NOT-PUBLISH" not in serialized
+    assert "SECRET-USER" not in serialized
+
+    ledger.write_text(json.dumps({
+        "schema": 1,
+        "entries": [{
+            "outcome": "free-text",
+            "vote_source": "SECRET/unsafe",
+            "votes_total": 100001,
+            "poll_votes_total": -1,
+            "participants": True,
+        }],
+    }))
+    os.utime(ledger, (200, 200))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["trpg_ledger"]
+    assert projection["latest_outcome"] == "unknown"
+    assert projection["latest_vote_source"] == "unknown"
+    assert projection["latest_votes_total"] is None
+    assert projection["latest_poll_votes_total"] is None
+    assert projection["latest_participants"] is None
+    assert projection["latest_age_sec"] is None
+    assert "SECRET" not in json.dumps(output)
+    assert "free-text" not in json.dumps(output)
+
+
 def test_rotation_next_corner_notice_projects_only_operational_clocks(tmp_path):
     module = load_collector()
     (tmp_path / "corner_rotation.json").write_text(json.dumps({
