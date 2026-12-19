@@ -6782,6 +6782,9 @@ ROTATION_STATUSES = frozenset({
     "recovery_required", "failed", "completed", "interrupted", "expired",
     "running", "promoted", "kept", "improved", "dry-run", "skipped", "ab-staged",
 })
+ROTATION_LAST_RESULT_STATUSES = frozenset({
+    "completed", "interrupted", "expired", "unverified", "failed",
+})
 
 # Fixed end-of-corner improvement reason taxonomy. Keep in sync with
 # docich.corner_improve; unknown values stay "unknown" instead of leaking
@@ -11438,6 +11441,12 @@ def _collect_corner_files(state_dir, payload, now):
             # An older deployed docich may not carry the probe yet; absence of
             # the helper must never break the diagnostics collection itself.
             overdue = None
+        last_result = data.get("last_result") if isinstance(data.get("last_result"), dict) else {}
+        last_result_at = _finite_number(last_result.get("at"))
+        last_result_age = (
+            min(30 * 86400, max(0, int(now - last_result_at)))
+            if last_result_at is not None and 0 <= last_result_at <= now else None
+        )
         rotation.update(
             status=status if status in {"ready", "waiting", "running", "recovery_required"} else "unknown",
             reason=_bounded_str(data.get("reason"), 64),
@@ -11470,6 +11479,12 @@ def _collect_corner_files(state_dir, payload, now):
             error_kind=_rotation_error_kind(data.get("error_kind")),
             excluded=_rotation_excluded_projection(data.get("excluded")),
         )
+        if last_result:
+            rotation.update(
+                last_result_corner=_prepare_safe_id(last_result.get("corner")),
+                last_result_status=_rotation_enum(last_result.get("status"), ROTATION_LAST_RESULT_STATUSES),
+                last_result_age_sec=last_result_age,
+            )
         rotation.update(_rotation_pending_projection(state_dir, data, now))
         rotation.update(_rotation_next_notice_projection(state_dir, now))
         rotation.update(_rotation_manual_pending_projection(state_dir, data, now))

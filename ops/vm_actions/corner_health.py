@@ -90,6 +90,7 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
+LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
 NEW_CORNER_PREPARE_STAGES = frozenset({
     "config", "theme", "material", "draft", "record", "production", "validation", "storage",
 })
@@ -334,6 +335,7 @@ def _snapshot(corners, rotation, audio_priority=None):
     pending_age = rotation.get("pending_age_sec")
     next_due = rotation.get("next_corner_due_in_sec")
     next_age = rotation.get("next_corner_updated_age_sec")
+    last_age = rotation.get("last_result_age_sec")
     result = {
         "active_game": _safe_id(switch.get("active_game")) or "none",
         "switch_phase": _safe_id(switch.get("phase")) or "unknown",
@@ -353,6 +355,11 @@ def _snapshot(corners, rotation, audio_priority=None):
         ),
         "pending_age_sec": (
             pending_age if type(pending_age) is int and 0 <= pending_age <= 86400 else -1
+        ),
+        "last_result_corner": _safe_id(rotation.get("last_result_corner")) or "none",
+        "last_result_status": _fixed(rotation.get("last_result_status"), LAST_RESULT_STATUSES),
+        "last_result_age_sec": (
+            last_age if type(last_age) is int and 0 <= last_age <= 30 * 86400 else -1
         ),
         "next_corner": _safe_id(rotation.get("next_corner")) or "none",
         "next_corner_due_in_sec": (
@@ -1055,6 +1062,8 @@ def run(
             f"pending_corner={snapshot['pending_corner']} "
             f"pending_phase={snapshot['pending_phase']} "
             f"pending_age_sec={snapshot['pending_age_sec']} "
+            f"last_result={snapshot['last_result_corner']}/{snapshot['last_result_status']} "
+            f"last_result_age_sec={snapshot['last_result_age_sec']} "
             f"next_corner={snapshot['next_corner']} "
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
