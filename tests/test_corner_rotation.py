@@ -1707,6 +1707,32 @@ def test_stale_reuse_after_selection_does_not_wait_forever(setup):
     assert executor.calls[0]["corner"] == "paper"
 
 
+@pytest.mark.parametrize("cooldown_exempt", [False, True])
+def test_recent_reuse_after_selection_waits_for_cooldown(setup, cooldown_exempt):
+    _g, clock, _catalog, executor, make = setup
+    manager = make()
+    manager.cooldown_seconds = 3600
+    now = clock[0]
+    saved = manager.load(now)
+    saved["pending"] = {
+        "corner": "paper",
+        "phase": "selected",
+        "selected_at": now - 900,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "cooldown_exempt": cooldown_exempt,
+    }
+    saved["history"] = [
+        {"corner": "paper", "at": now - 300, "source": "manual-completion"},
+    ]
+    saved["status"] = "waiting"
+    manager.save(saved)
+
+    outcome = manager.tick()
+
+    assert outcome["reason"] == "selected-corner-cooling-down"
+    assert executor.calls == []
+
+
 def test_manual_queue_replay_uses_same_durable_request(setup, monkeypatch):
     from docich import corner_rotation
     g, _, _, executor, make = setup

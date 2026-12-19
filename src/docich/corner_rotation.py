@@ -1840,7 +1840,8 @@ class CornerRotationManager:
         if immediate_failure_corner is not None:
             due_at = now
         elif state.get("last_slot_at") is not None:
-            due_at = timestamp(state["last_slot_at"]) + self._target_interval(eligible)
+            due_at = (timestamp(state["last_slot_at"])
+                      + self._fixed_round_interval(state, eligible))
         candidates = self._auto_candidates(
             state, eligible, max(due_at, now), reserved_corner
         )

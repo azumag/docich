@@ -378,6 +378,32 @@ def test_notice_skips_a_post_freeze_use_without_consuming_the_entry(tmp_path):
     assert state["timetable"]["entries"] == entries
 
 
+def test_all_invalid_fixed_entries_fall_back_without_shrinking_the_round_interval(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(
+        tmp_path, interval_minutes=None,
+    )
+    manager = make()
+    entries = ["retro", "paper"]
+    markers = {corner: 999_000.0 for corner in entries}
+    history = [
+        {"corner": "retro", "at": 999_800.0},
+        {"corner": "paper", "at": 999_800.0},
+    ]
+    state = _frozen_state(entries, markers, history)
+    captured = 24 * 3600 / 3
+    state.update(
+        next_due_at=1_000_000.0,
+        last_slot_at=999_000.0,
+        interval_seconds=captured,
+    )
+    eligible = ["retro", "paper", "meriken", "weather"]
+
+    decision = manager._next_corner_notice(state, 1_000_000.0, eligible)
+
+    assert decision is not None
+    assert decision[1] == 999_000.0 + captured
+
+
 def test_future_manual_corner_is_excluded_from_the_frozen_roster(tmp_path):
     _g, clock, _executor, _sent, _spoken, make = _manager(tmp_path)
     manager = make()

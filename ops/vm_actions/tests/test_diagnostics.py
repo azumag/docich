@@ -48,6 +48,7 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             "src/docich/bgm_owner.py",
             "src/docich/pulse_volume.py",
             "src/docich/corner_rotation.py",
+            "src/docich/corner_timetable.py",
             "src/docich/game_switch.py",
             "src/docich/hanjuku_manual_cancel.py",
             "src/docich/hanjuku_manual_evidence.py",
