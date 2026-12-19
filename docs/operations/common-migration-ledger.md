@@ -1,6 +1,6 @@
 # 共通配信・半熟英雄の docich 移行台帳（ADR 0006 第2〜4段階）
 
-- 作成: 2026-11-09 / 更新: 2026-12-19/20（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設、PR 16 の pin 更新と本番実測を反映。それ以外の VM 実測は §2.2 の時点のまま）
+- 作成: 2026-11-09 / 更新: 2026-12-19/20（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設、PR 16 の pin 更新と本番実測、PR 18 事前の BGM guard executable 修正 pin を反映。それ以外の VM 実測は §2.2 の時点のまま）
 - 正本: ADR 0006（リポジトリ境界）と ADR 0007（encoder の単一所有者）
 - 目的: soviet_now を**ソ連ゲーム専用**にし、他ゲームの表示・配信共通基盤を docich へ移す。移行中の重複は期限付きで許容し、本番実測後に旧経路を削除する。
 
@@ -90,7 +90,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる → **コード移設済み**（`scripts/comment/`。PR 16 で委譲切替・本番実測済み） |
 | 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | worker 再起動の数秒コメント停止 → **委譲で切替・本番実測済み**（`soviet_now#1071`、pin `c0f4f5816a`、`docich#7389` `2d3b5088c1`。2026-12-19、§6.4）。旧実装は委譲失敗時のフォールバックとして残置し、削除は未実施 |
 | 17 | docich | BGM を移設 | — | なし（配置準備のみ）→ **コード・unit・配置CLI追加済み**（PR 18 切替待ち） |
-| 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 同上 |
+| 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 数秒無音。切替前に `soviet_now#1072`（`wait_soren_bgm_pulse.sh` の executable bit 修正）を pin `ae9047cc` で配置。owner 切替・本番実測・旧実装削除は未実施 |
 | 19 | docich | status / event overlay の renderer を移設 | 3 | なし → **コード実装済み**（`broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`）。本番実測待ち |
 | 20 | 両方 | 第5段階: 残骸削除、`soren-runtime` の worker 縮小、ADR 更新、pin | all | なし |
 | 21 | soviet_now | ADR 0007 段階 F: 旧 `direct_stream` 実装（`lib/direct_stream.py`、`direct_stream.sh`、関連テスト・参照）を撤去 | 段階 E の本番実測（2026-11-07 適用済み） | なし（互換アダプター撤去のみ） |
