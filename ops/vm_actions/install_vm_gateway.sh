@@ -45,6 +45,9 @@ install -o root -g root -m 0755 "$source_dir/stage_repair.py" /usr/local/libexec
 for helper in gateway_entry.py hanjuku_evidence_gateway.py tsuitate_status_gateway.py; do
   install -o root -g root -m 0644 "$source_dir/$helper" "/usr/local/libexec/azumag-vm-ops/$helper"
 done
+# The unprivileged evidence assembler is deliberately no longer installed;
+# remove stale copies so no trusted shim can accidentally import them.
+rm -f /usr/local/libexec/azumag-vm-ops/hanjuku_evidence.py
 
 # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor by default.
 # Keep the host-wide restriction enabled and allow userns only for the operator-only

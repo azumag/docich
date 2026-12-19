@@ -128,9 +128,20 @@ def load_config(path):
     return cfg
 
 def _open_directory(path):
+    """Open every component of a fixed directory without following symlinks."""
     flags = (os.O_RDONLY | getattr(os, "O_CLOEXEC", 0)
              | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0))
-    return os.open(path, flags)
+    path = Path(os.path.abspath(path))
+    fd = os.open("/", flags)
+    try:
+        for part in path.parts[1:]:
+            child = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = child
+        return fd
+    except Exception:
+        os.close(fd)
+        raise
 
 
 @contextmanager

@@ -109,6 +109,19 @@ class GatewayTests(EvidenceFixture, unittest.TestCase):
         self.assertEqual(self.core.status_result.call_count, 2)
         self.assertFalse(list(self.production.rglob("*.cms")))
 
+    def test_checkout_evidence_update_runs_without_gateway_reinstall(self):
+        path = self.production / "ops/vm_actions/hanjuku_evidence.py"
+        path.write_bytes(path.read_bytes() + b"\n# compatible evidence formatting cleanup\n")
+        self.git("add", "ops/vm_actions/hanjuku_evidence.py")
+        self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                 "commit", "-qm", "Compatible evidence cleanup")
+        self.sha = self.git("rev-parse", "HEAD").strip()
+        self.command = f"hanjuku_evidence docich production {self.sha}"
+        self.core.status_result.return_value = {"status": "configured", "sha": self.sha}
+        ciphertext = self.export()
+        self.assertTrue(ciphertext)
+        self.assertEqual(g.evidence.__name__, "hanjuku_evidence_checkout")
+
     def test_fixed_command_rejects_extra_targets_and_shell(self):
         for command in (self.command + " extra", self.command.replace("production", "preview"),
                         self.command.replace("docich", "soviet_now"), self.command + ";id",
@@ -421,6 +434,7 @@ raise SystemExit(g.main(None, '/not-production'))
         self.assertIn('/usr/bin/python3 -I /usr/local/libexec/azumag-vm-ops/gateway_entry.py', script)
         self.assertIn('gateway_entry.py hanjuku_evidence_gateway.py tsuitate_status_gateway.py', script)
         self.assertNotIn('hanjuku_evidence_gateway.py hanjuku_evidence.py', script)
+        self.assertIn('rm -f /usr/local/libexec/azumag-vm-ops/hanjuku_evidence.py', script)
         self.assertIn('install -o root -g root -m 0644 "$source_dir/$helper"', script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
