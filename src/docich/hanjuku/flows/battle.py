@@ -3514,6 +3514,11 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                                  int(predecessor_egg.get('egg_selected') or 0)),
                              'egg_summon_seen': bool(cur.get('egg_summon_seen')
                                                      or predecessor_egg.get('egg_summon_seen')),
+                             # docich#7432: 卵を残して敗北した戦闘で、total_cap
+                             # の救済再召喚（last resort）がどのゲートで止まった
+                             # かの内訳。None は block 未発生または未評価。
+                             'egg_last_resort_gates': (cur.get('egg_last_resort_gates')
+                                                       or predecessor_egg.get('egg_last_resort_gates')),
                              # owner (F2): 白行の実測。台帳由来の
                              # own_egg_positive_observed だけでは「使える卵を
                              # 見た」証拠にならないため、監査が両者を区別

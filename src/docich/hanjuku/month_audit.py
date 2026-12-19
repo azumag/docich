@@ -1790,6 +1790,8 @@ def _battle_resource_event(record):
         # flag instead of the renderer reading a missing key as False. Keep
         # the two supporting reasons next to it for triage.
         'egg_summon_seen': metric.get('egg_summon_seen') is True,
+        'egg_last_resort_gates': (metric.get('egg_last_resort_gates')
+                                  if isinstance(metric.get('egg_last_resort_gates'), dict) else None),
         'egg_available_unused': metric.get('egg_available_unused') is True,
         'egg_battle': metric.get('egg_battle') is True,
         'egg_ledger_only': resources.get('egg_ledger_only') is True,
@@ -8227,6 +8229,15 @@ def render(record):
             f" / この戦闘の召喚 {bool(battle.get('egg_summon_seen'))} (egg_summon_seen)"
             f" / menu未読 {bool(battle.get('egg_menu_unread_seen'))} (egg_menu_unread_seen)"
             f" / menu使用不可 {bool(battle.get('egg_menu_unavailable_seen'))} (egg_menu_unavailable_seen)",
+            # docich#7432: total_cap 救済再召喚がどのゲートで止まったかの内訳。
+            # dying=False なら危険HP未計測、visible_row=False なら白行が
+            # 見えず、last_resort_used=True なら戦闘1回枠を消費済み。
+            *([f"- 救済再召喚のゲート: block {battle['egg_last_resort_gates'].get('block')}"
+               f" / 危険HP計測 {battle['egg_last_resort_gates'].get('dying')}"
+               f" / 白行可視 {battle['egg_last_resort_gates'].get('visible_row')}"
+               f" / 枠消費済み {battle['egg_last_resort_gates'].get('last_resort_used')}"
+               f" (egg_last_resort_gates)"]
+              if isinstance(battle.get('egg_last_resort_gates'), dict) else []),
             f"- 結果の根拠: {battle.get('outcome_source') or '不明'} (outcome_source)",
             *([f"- 残資源（消費確定不能・署名未校正）: {battle.get('cards_unconfirmed_egg_drop')}"]
               if battle.get('cards_unconfirmed_egg_drop') else []),
