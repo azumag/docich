@@ -1050,6 +1050,7 @@ def run(
         if "prepare_status" in snapshot:
             line += (
                 f" prepare_status={snapshot['prepare_status']}"
+                f" prepare_stage={snapshot['prepare_stage']}"
                 f" prepare_age_sec={snapshot['prepare_age_sec']}"
             )
         if "hanjuku_mirror" in snapshot:
