@@ -791,7 +791,10 @@ def test_paper_terminal_contract_through_rotation_tick(tmp_path, monkeypatch, re
     from docich.corner_adapters import PaperCornerAdapter
 
     path = tmp_path / "config.toml"
-    path.write_text('[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n')
+    # A short explicit medium-tier gap: the t=100 completion is 900s behind the
+    # tick clock, so the reflected post-completion wait (#7423) is already over
+    # while the corner itself stays inside its rolling cooldown.
+    path.write_text('[corner_rotation]\nenabled=true\nmedium_gap_minutes=5\n[paths]\nstate_dir="run"\n')
     g = load_global(tmp_path, path)
     g.state_dir.mkdir(parents=True)
     paper_state = dict(status="failed", previous_game="sorengame", completed_at=100,
@@ -903,7 +906,10 @@ def test_recovered_paper_owner_allows_real_coordinator_slot_dispatch(tmp_path, m
     from docich.corner_adapters import CornerExecutionCoordinator, PaperCornerAdapter
 
     path = tmp_path / "config.toml"
-    path.write_text('[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n')
+    # The recovered completion is only seconds old; a tiny explicit gap keeps
+    # the reflected post-completion wait (#7423) already elapsed while the
+    # corner itself remains inside its rolling cooldown.
+    path.write_text('[corner_rotation]\nenabled=true\nmedium_gap_minutes=0.05\n[paths]\nstate_dir="run"\n')
     g = load_global(tmp_path, path)
     g.state_dir.mkdir(parents=True)
     paper_path = g.state_dir / "paper_corner_manual.json"
@@ -1633,6 +1639,11 @@ def test_manual_running_blocks_and_completed_usage_imports_cooldown(setup):
     manager.adapters["paper"].states = [{"status": "active", "started_at": clock[0]}]
     assert manager.tick()["reason"] == "other-corner-needs-finish-or-recovery"
     manager.adapters["paper"].states[0].update(status="completed", completed_at=clock[0])
+    # #7423: the imported completion re-anchors the interval wait on its actual
+    # end, so the next corner is not due until the medium-tier gap has elapsed.
+    assert manager.tick()["reason"] == "not-due"
+    assert not executor.calls
+    clock[0] += DAY // 3 + 1
     manager.tick()
     assert executor.calls[0]["corner"] != "paper"
 
@@ -2298,6 +2309,118 @@ def test_interval_mode_uses_the_configured_fixed_interval(tmp_path):
     clock[0] += 60
     assert manager.tick()["status"] == "ready"
     assert len(executor.calls) == 2
+
+
+def _seeded_idle_rotation_state(now, **overrides):
+    base = {
+        "schema_version": 1,
+        "seed": "observe-seed",
+        "slot": 3,
+        "last_seen_at": now - 1,
+        "last_slot_at": now - 5000,
+        "next_due_at": now,
+        "interval_seconds": 3600,
+        "history": [],
+        "pending": None,
+        "status": "waiting",
+        "known_corners": {},
+        "last_result": {"corner": "retro", "request_id": "old-owned",
+                        "status": "completed", "at": now - 5000},
+    }
+    base.update(overrides)
+    return base
+
+
+def test_observe_reflects_unowned_completion_into_last_result(tmp_path):
+    """#7423: an unowned completion imported by `_observe` re-anchors the
+    interval wait on the actual end instead of the stale owned result."""
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    manager.save(_seeded_idle_rotation_state(now))
+    manager.adapters["paper"].states = [
+        {"status": "completed", "started_at": now - 700, "completed_at": now - 400,
+         "rotation_request_id": "external-1"}]
+
+    result = manager.tick()
+
+    # The stale result (ended 5000s ago) alone would make the slot due now;
+    # the reflected completion (ended 400s ago) pushes the wait a full
+    # medium-tier interval past the actual end.
+    assert result["status"] == "waiting"
+    assert result["reason"] == "not-due"
+    assert not executor.calls
+    saved = state(manager)
+    assert saved["last_result"]["corner"] == "paper"
+    assert saved["last_result"]["status"] == "completed"
+    assert saved["last_result"]["at"] == now - 400
+    assert saved["last_result"]["request_id"] == "external-1"
+    assert saved["last_slot_at"] == now - 400
+    assert saved["next_due_at"] == now - 400 + 3600
+
+
+def test_observe_reflects_unowned_interruption_and_follows_up(tmp_path):
+    """#7423: an unowned abnormal terminal outcome makes the next distinct
+    corner due immediately, same as an owned failure."""
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    # The stale completion ended 500s ago: without the reflection the slot
+    # would still wait most of its medium-tier interval. The unowned
+    # interruption is the newer evidence and must make a distinct corner due
+    # now; the follow-up completion then owns last_result itself.
+    manager.save(_seeded_idle_rotation_state(
+        now, last_result={"corner": "retro", "request_id": "old-owned",
+                          "status": "completed", "at": now - 500}))
+    manager.adapters["paper"].states = [
+        {"status": "interrupted", "started_at": now - 700, "completed_at": now - 400}]
+
+    result = manager.tick()
+
+    assert result["status"] == "ready"
+    assert result["corner"] != "paper"
+    assert executor.calls
+    rows = {row["corner"]: row for row in state(manager)["history"]}
+    assert rows["paper"]["at"] == now - 400
+    assert rows["paper"]["source"] == "execution"
+
+
+def test_observe_older_unowned_completion_does_not_overwrite_newer_result(tmp_path):
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    manager.save(_seeded_idle_rotation_state(
+        now, last_result={"corner": "retro", "request_id": "fresh",
+                          "status": "completed", "at": now - 100}))
+    manager.adapters["paper"].states = [
+        {"status": "completed", "started_at": now - 700, "completed_at": now - 400}]
+
+    manager.tick()
+
+    saved = state(manager)
+    assert saved["last_result"]["corner"] == "retro"
+    assert saved["last_result"]["at"] == now - 100
+
+
+def test_observe_idle_row_is_never_reflected(tmp_path):
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    manager.save(_seeded_idle_rotation_state(now))
+    manager.adapters["paper"].states = [
+        {"status": "idle", "started_at": now - 700, "completed_at": now - 400}]
+
+    manager.tick()
+
+    assert state(manager)["last_result"]["corner"] == "retro"
 
 
 def test_interval_mode_without_the_knob_keeps_the_24h_over_n_target(tmp_path):
