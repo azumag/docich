@@ -1149,6 +1149,27 @@ class RunTests(unittest.TestCase):
         self.assertEqual(gh.mutations(), [])
         self.assertTrue(any(line.startswith("corner health snapshot: ") for line in logs))
 
+    def test_snapshot_log_includes_fixed_prepare_stage(self):
+        path = self._write(base_document(states={
+            "new_corner_prepare": {
+                "present": True,
+                "readable": True,
+                "status": "invalid_output",
+                "stage": "draft",
+                "game": "geography-world-view",
+                "age_sec": 42,
+            },
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("prepare_status=invalid_output", snapshot)
+        self.assertIn("prepare_stage=draft", snapshot)
+        self.assertIn("prepare_age_sec=42", snapshot)
+
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
