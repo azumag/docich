@@ -529,6 +529,11 @@ AB_INDEPENDENT_EXACT_PATHS = frozenset({
     # already in AB_INDEPENDENT_EVAL_SOURCED; unlisted, the worker would hold
     # the delegation behind the gate.
     'workers/radio_worker.sh',
+    # ADR 0006 PR 16 delegates the chat worker to the docich copy that PR 15
+    # placed in scripts/comment/ (docich#7372).  broadcast/comment*.sh are in
+    # AB_INDEPENDENT_EVAL_SOURCED and lib/comment_*.py are under lib/comment_;
+    # unlisted, the worker would hold the delegation behind the gate.
+    'workers/chat_worker.sh',
 })
 AB_INDEPENDENT_PATH_PREFIXES = (
     'soren91/', 'tests/', 'docs/', '.github/', 'tools/soren91_', 'tools/podcast_',
