@@ -100,6 +100,7 @@ def test_finished_recruit_does_not_block_the_country_status_visit():
     main = _main_on('ステータス')
     assert house.step(parse(main), mem, main) == [p.pad('a')]
     page1 = _country_page1()
+    assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     assert mem['country_income'] == {'scope': [1, '1-7'], 'tick': 500, 'income': 300}
     assert mem['country_wages'] == {'scope': [1, '1-7'], 'tick': 500, 'wages': 150}
@@ -128,6 +129,7 @@ def test_level_trigger_visits_status_and_skips_the_roster():
     assert house.step(parse(main), mem, main) == []
     assert _state_flow(mem)['house']['phase'] == 'level_status'
     page1 = _country_page1()
+    assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     # Page 1 carries the country's total income and total wages; keep both as
     # the last observations shown as 現在収入 / 総賃金 on the status card.
@@ -165,6 +167,7 @@ def test_month_command_reads_headcount_without_opening_general_list():
     main = _main_on('ステータス')
     assert house.step(parse(main), mem, main) == []
     page1 = _country_page1(soldiers=70)
+    assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     assert mem['country_general_count']['count'] == 10
     assert mem['country_general_count']['scope'] == [1, '1-7']
@@ -220,12 +223,14 @@ def test_country_status_soldier_count_is_observed_not_assumed():
     mem = _month_memory()
     _state_flow(mem)['house'] = _level_state()
     page1 = _country_page1(soldiers=70)
+    assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     assert mem['country_general_count']['count'] == 10
     assert mem['country_soldier_count']['count'] == 70
     # A later unread count does not overwrite the last actual observation
     # and is never treated as zero.
     page1_unread = _country_page1()
+    assert house.step(parse(page1_unread), mem, page1_unread) == []
     assert house.step(parse(page1_unread), mem, page1_unread) == [p.pad('a')]
     assert mem['country_soldier_count']['count'] == 70
 
@@ -290,6 +295,7 @@ def test_the_visit_reopens_status_when_the_level_read_left_the_count_unread():
     assert _state_flow(mem)['house']['count_retry'] == 1
     assert house.step(parse(main), mem, main) == []
     page1 = _country_page1(soldiers=70)
+    assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     assert mem['country_general_count']['count'] == 10
     assert house.step(parse(page2), mem, page2) == [p.pad('b')]
@@ -302,6 +308,7 @@ def test_the_visit_reopens_status_when_the_level_read_left_the_count_unread():
 def _measured_level_baseline(mem):
     _state_flow(mem)['house'] = _level_state()
     page1 = _country_page1()
+    assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     page2 = _country_page2(level=14, value=2800, needed=3400)
     assert house.step(parse(page2), mem, page2) == [p.pad('b')]
@@ -317,6 +324,7 @@ def test_an_unchanged_month_reuses_the_level_scan_after_page_one():
     _state_flow(mem)['house'] = _level_state()
     page1 = _country_page1(month=8)
 
+    assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('b')]
     assert mem['hanjuku_level_seen']['scope'] == [1, '1-8']
     assert mem['hanjuku_level_seen']['reused'] is True
@@ -339,6 +347,7 @@ def test_income_castle_or_construction_change_reopens_level_page_two():
         _state_flow(mem)['house'] = _level_state()
         page1 = _country_page1(month=8, income=income)
 
+        assert house.step(parse(page1), mem, page1) == []
         assert house.step(parse(page1), mem, page1) == [p.pad('a')]
         assert not mem['hanjuku_level_seen'].get('reused')
 

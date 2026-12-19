@@ -90,6 +90,7 @@ def test_native_month_country_status_finishes_without_a_general_panel_or_trip(mo
     mem = monthly_memory(3)
     assert feed(mem, month_canvas(250, on='メインメニュー', month=7)) == [policy.pad('a')]
     assert feed(mem, _main_on('しょうぐん')) == [policy.pad('down'), {'type': 'wait', 'ms': 40}, policy.pad('a')]
+    assert feed(mem, _country_page1()) == []
     assert feed(mem, _country_page1()) == [policy.pad('a')]
     assert feed(mem, _country_page2()) == [policy.pad('b')]
     assert feed(mem, _main_on('ステータス')) == []

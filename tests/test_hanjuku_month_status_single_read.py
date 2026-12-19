@@ -39,6 +39,32 @@ def test_short_headcount_rows_are_read_as_totals():
     assert house._country_status_counts(screen) == (12, 100)
 
 
+def test_unknown_headcount_digits_are_unread_not_truncated():
+    """An unrecognized tens digit must not turn 31 into a false exact 1."""
+    from docich.hanjuku.os_layer.font import TextLine, UNKNOWN
+    from docich.hanjuku.os_layer.screen import Screen
+
+    def row(text, y):
+        return TextLine(y, tuple((24 + index * 8, ch) for index, ch in enumerate(text)))
+
+    def screen_for(general_row, soldier_row):
+        lines = [row('しゅうにゅう300G', 71), row('そうちんぎん150G', 87),
+                 row(general_row, 103), row(soldier_row, 119)]
+        return Screen(lines, None, 'しゅうにゅうそうちんぎん', kind='main_menu')
+
+    assert house._country_status_counts(screen_for(
+        'しょうぐん' + UNKNOWN + '1にん', 'へいし' + UNKNOWN + '00にん')) == (None, None)
+    assert house._country_status_counts(screen_for(
+        'しょうぐん3' + UNKNOWN + 'にん', 'へいし1' + UNKNOWN + 'にん')) == (None, None)
+    assert house._country_status_counts(screen_for(
+        'しょうぐん31にん', 'へいし100にん')) == (31, 100)
+    unterminated = screen_for('しょうぐん31にん', 'へいし100にん')
+    assert house._status_row_value(unterminated, 'しゅうにゅう') == 300
+    broken_income = screen_for('しょうぐん31にん', 'へいし100にん')
+    broken_income.lines[0] = row('しゅうにゅう3' + UNKNOWN + 'G', 71)
+    assert house._status_row_value(broken_income, 'しゅうにゅう') is None
+
+
 def test_long_headcount_labels_still_read():
     screen = parse(_country_page1(generals=6, soldiers=0))
     assert house._country_status_counts(screen) == (6, 0)
@@ -71,12 +97,59 @@ def test_month_visit_updates_counts_from_the_short_rows():
     main = _main_on('ステータス')
     assert house.step(parse(main), mem, main) == [p.pad('a')]
     page = _measured_page1(12, 100)
+    assert house.step(parse(page), mem, page) == []
     assert house.step(parse(page), mem, page) == [p.pad('a')]
     assert mem['country_general_count']['count'] == 12
     assert mem['country_general_count']['scope'] == [1, '1-7']
     assert mem['country_soldier_count']['count'] == 100
     assert mem['soldiers_seen'] == 100
     assert 'house_country_status_counts_unread' not in {r.get('decision') for r in mem['_records']}
+
+
+def test_a_partly_drawn_count_is_not_receipted_before_the_page_settles():
+    mem = _month_memory()
+    mem.update(_run_identity=dict(IDENTITY))
+    menu = month_canvas(250, on='メインメニュー', month=7)
+    assert house.step(parse(menu), mem, menu) == [p.pad('a')]
+    main = _main_on('ステータス')
+    assert house.step(parse(main), mem, main) == [p.pad('a')]
+
+    partial = Canvas()
+    partial.text(56, 7, '1わ1ねん7のつき250G')
+    partial.text(24, 39, 'わがくにの じょうたい')
+    partial.text(24, 71, 'しゅうにゅう 300G')
+    partial.text(24, 87, 'そうちんぎん 150G')
+    partial.text(24, 103, 'しょうぐん 1めい')
+    partial.text(24, 119, 'へいし 100めい')
+    partial = partial.frame()
+    assert house.step(parse(partial), mem, partial) == []
+    assert 'country_general_count' not in mem
+
+    full = _measured_page1(31, 100)
+    # The complete page differs from the transient one, so it too must settle
+    # once before becoming a receipt; only the repeated stable frame is read.
+    assert house.step(parse(full), mem, full) == []
+    assert 'country_general_count' not in mem
+    assert house.step(parse(full), mem, full) == [p.pad('a')]
+    assert mem['country_general_count']['count'] == 31
+    assert mem['country_soldier_count']['count'] == 100
+
+
+def test_a_flickering_count_page_is_bounded_and_never_receipted():
+    mem = _month_memory()
+    mem.update(_run_identity=dict(IDENTITY))
+    menu = month_canvas(250, on='メインメニュー', month=7)
+    assert house.step(parse(menu), mem, menu) == [p.pad('a')]
+    main = _main_on('ステータス')
+    assert house.step(parse(main), mem, main) == [p.pad('a')]
+    first = _measured_page1(1, 100)
+    second = _measured_page1(2, 100)
+    assert house.step(parse(first), mem, first) == []
+    assert house.step(parse(second), mem, second) == []
+    assert house.step(parse(first), mem, first) == []
+    assert house.step(parse(second), mem, second) == [p.pad('a')]
+    assert 'country_general_count' not in mem
+    assert any(r['decision'] == 'house_country_status_counts_unstable' for r in mem['_records'])
 
 
 def test_unread_headcount_is_logged_once_with_the_page_rows():
