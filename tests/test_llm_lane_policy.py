@@ -24,9 +24,8 @@ def _direct_spec() -> AgentSpec:
     return AgentSpec(f"openrouter-api:{model}", "openrouter-api", model)
 
 
-ALLOWED = ["COMMENT", "RADIO:x", "CORNER:mystery", "IMPROVE:paper-improve"]
-DENIED = ["RESEARCH:x", "CORNER:x-research", "IMPROVE:y-PREPASS", "RADIO:prepass",
-          "OTHER:x", ""]
+ALLOWED = ["COMMENT", "RADIO:x", "RADIO:prepass", "CORNER:mystery", "IMPROVE:paper-improve"]
+DENIED = ["RESEARCH:x", "CORNER:x-research", "IMPROVE:y-PREPASS", "OTHER:x", ""]
 
 
 @pytest.mark.parametrize("label", ALLOWED)
