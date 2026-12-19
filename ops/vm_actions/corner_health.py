@@ -91,6 +91,8 @@ PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
 LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
+TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
+TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
 NEW_CORNER_PREPARE_STAGES = frozenset({
     "config", "theme", "material", "draft", "record", "production", "validation", "storage",
 })
@@ -332,6 +334,13 @@ def _snapshot(corners, rotation, audio_priority=None):
     new_corner = _corner_state_entries(corners, rotation).get("new_corner")
     if not isinstance(new_corner, dict):
         new_corner = {}
+    trpg = corners.get("trpg_ledger")
+    if not isinstance(trpg, dict):
+        trpg = {}
+    trpg_entries = trpg.get("entries_count")
+    trpg_has_entry = type(trpg_entries) is int and trpg_entries > 0
+    trpg_age = trpg.get("latest_age_sec")
+    trpg_poll_votes = trpg.get("latest_poll_votes_total")
     pending_age = rotation.get("pending_age_sec")
     next_due = rotation.get("next_corner_due_in_sec")
     next_age = rotation.get("next_corner_updated_age_sec")
@@ -360,6 +369,18 @@ def _snapshot(corners, rotation, audio_priority=None):
         "last_result_status": _fixed(rotation.get("last_result_status"), LAST_RESULT_STATUSES),
         "last_result_age_sec": (
             last_age if type(last_age) is int and 0 <= last_age <= 30 * 86400 else -1
+        ),
+        "trpg_outcome": (
+            _fixed(trpg.get("latest_outcome"), TRPG_RUN_OUTCOMES) if trpg_has_entry else "none"
+        ),
+        "trpg_vote_source": (
+            _fixed(trpg.get("latest_vote_source"), TRPG_VOTE_SOURCES) if trpg_has_entry else "none"
+        ),
+        "trpg_poll_votes_total": (
+            trpg_poll_votes if type(trpg_poll_votes) is int and 0 <= trpg_poll_votes <= 100000 else -1
+        ),
+        "trpg_age_sec": (
+            trpg_age if type(trpg_age) is int and 0 <= trpg_age <= 30 * 86400 else -1
         ),
         "next_corner": _safe_id(rotation.get("next_corner")) or "none",
         "next_corner_due_in_sec": (
@@ -1064,6 +1085,9 @@ def run(
             f"pending_age_sec={snapshot['pending_age_sec']} "
             f"last_result={snapshot['last_result_corner']}/{snapshot['last_result_status']} "
             f"last_result_age_sec={snapshot['last_result_age_sec']} "
+            f"trpg_last={snapshot['trpg_outcome']}/{snapshot['trpg_vote_source']} "
+            f"trpg_poll_votes={snapshot['trpg_poll_votes_total']} "
+            f"trpg_age_sec={snapshot['trpg_age_sec']} "
             f"next_corner={snapshot['next_corner']} "
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"

@@ -6806,6 +6806,9 @@ ROTATION_STATUSES = frozenset({
 ROTATION_LAST_RESULT_STATUSES = frozenset({
     "completed", "interrupted", "expired", "unverified", "failed",
 })
+TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
+TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
+TRPG_MAX_PARTICIPANTS = 100000
 
 # Fixed end-of-corner improvement reason taxonomy. Keep in sync with
 # docich.corner_improve; unknown values stay "unknown" instead of leaking
@@ -7476,14 +7479,14 @@ def _program_state_dir():
     return PROD_ROOT / "run-soren-live"
 
 
-def _load_state_file(path):
+def _load_state_file(path, *, limit=65536):
     """Return (present, readable, data) for a fixed corner state file."""
     try:
         if not path.is_file():
             return False, False, None
     except OSError:
         return False, False, None
-    raw = _read_text_capped(path, 65536)
+    raw = _read_text_capped(path, limit)
     if raw is None or not raw.strip():
         return True, False, None
     try:
@@ -11379,6 +11382,56 @@ def _collect_hanjuku_checkpoint(state_dir, corner):
     return out
 
 
+def _bounded_participant_count(value):
+    if isinstance(value, bool) or type(value) is not int:
+        return None
+    return value if 0 <= value <= TRPG_MAX_PARTICIPANTS else None
+
+
+def _collect_trpg_ledger(state_dir, now):
+    """Fixed terminal-run evidence for the TRPG native-poll path.
+
+    The ledger itself is local operator state and may contain scenario titles,
+    user ids and free-form failure details. This projection emits only fixed
+    enums and bounded counts for its newest terminal entry.
+    """
+    path = Path(state_dir) / "trpg" / "trpg_corner_ledger.json"
+    present, readable, data = _load_state_file(path, limit=256 * 1024)
+    out = {
+        "present": present,
+        "readable": readable,
+        "entries_count": None,
+        "latest_outcome": "unknown",
+        "latest_vote_source": "unknown",
+        "latest_votes_total": None,
+        "latest_poll_votes_total": None,
+        "latest_participants": None,
+        "latest_age_sec": None,
+    }
+    if not readable:
+        return out
+    entries = data.get("entries")
+    if data.get("schema") != 1 or not isinstance(entries, list):
+        return out
+    out["entries_count"] = min(len(entries), 1000)
+    latest = entries[-1] if entries and isinstance(entries[-1], dict) else None
+    if latest is None:
+        return out
+    try:
+        age = int(now - path.stat().st_mtime)
+        out["latest_age_sec"] = min(30 * 86400, age) if age >= 0 else None
+    except OSError:
+        pass
+    out.update(
+        latest_outcome=_rotation_enum(latest.get("outcome"), TRPG_RUN_OUTCOMES),
+        latest_vote_source=_rotation_enum(latest.get("vote_source"), TRPG_VOTE_SOURCES),
+        latest_votes_total=_bounded_participant_count(latest.get("votes_total")),
+        latest_poll_votes_total=_bounded_participant_count(latest.get("poll_votes_total")),
+        latest_participants=_bounded_participant_count(latest.get("participants")),
+    )
+    return out
+
+
 def _collect_corner_files(state_dir, payload, now):
     present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES["corner_rotation"])
     rotation_data = data if readable else None
@@ -11464,6 +11517,7 @@ def _collect_corner_files(state_dir, payload, now):
         rotation.update(_rotation_auto_restore_projection(data))
         rotation.update(_rotation_released_settles_projection(data))
         rotation.update(_rotation_auto_plane_recovery_projection(data))
+    payload["trpg_ledger"] = _collect_trpg_ledger(state_dir, now)
     mode, cooldown = _rotation_policy()
     rotation.update(schedule_mode=mode, cooldown_seconds=cooldown)
     payload["corner_rotation"] = rotation
@@ -12437,6 +12491,7 @@ def _collect_programs(state_dir, soren, now, *, decision_plans=None):
             "malformed_count": 0,
             "head": None,
         },
+        "trpg_ledger": {"present": False, "readable": False},
         "retro_corner": {"present": False, "readable": False},
         "paper_corner": {"present": False, "readable": False},
         "paper_corner_manual": {"present": False, "readable": False},
