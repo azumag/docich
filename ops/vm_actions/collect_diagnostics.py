@@ -6697,6 +6697,12 @@ NEW_CORNER_PREPARE_STATUSES = frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",
     "record_store_failed", "unknown",
 })
+NEW_CORNER_PREPARE_REASONS = frozenset({
+    "empty_output", "output_too_large", "no_json", "json_parse_error",
+    "duplicate_key", "not_object", "missing_keys", "extra_keys",
+    "wrong_type", "invalid_text", "unsafe_url", "invalid_items",
+    "invalid_map_spec", "invalid_output",
+})
 
 def _prepare_safe_id(value):
     return (value if isinstance(value, str)
@@ -6721,6 +6727,8 @@ def _collect_new_corner_prepare(state_dir, now):
                 else "unknown"),
         stage=(data.get("stage") if data.get("stage") in NEW_CORNER_PREPARE_STAGES
                else "production"),
+        reason=(data.get("reason") if data.get("reason") in NEW_CORNER_PREPARE_REASONS
+                else None),
         corner=_prepare_safe_id(data.get("corner")),
         game=_prepare_safe_id(data.get("game")),
         generation=generation if generation is not None and 0 < generation < 10**9 else None,

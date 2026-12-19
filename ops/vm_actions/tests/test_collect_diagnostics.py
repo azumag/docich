@@ -1874,6 +1874,7 @@ def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
         'generation':7,
         'status':'material_unavailable',
         'stage':'production',
+        'reason':'missing_keys',
         'recorded_at':now-120,
         'prompt':'DO-NOT-PUBLISH',
     }),encoding='utf-8')
@@ -1882,6 +1883,7 @@ def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
     assert entry['present'] is True and entry['readable'] is True
     assert entry['status']=='material_unavailable'
     assert entry['stage']=='production'
+    assert entry['reason']=='missing_keys'
     assert entry['corner']=='geography-world'
     assert entry['game']=='geography-world-view'
     assert entry['generation']==7
@@ -1891,11 +1893,12 @@ def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
 
     (state_dir/'new_corner_prepare.json').write_text(json.dumps({
         'schema_version':1,'corner':'SECRET/unsafe','game':'SECRET/unsafe',
-        'generation':-1,'status':'free-text','stage':'free-text',
+        'generation':-1,'status':'free-text','stage':'free-text','reason':'free-text',
         'recorded_at':'not-a-number'}),encoding='utf-8')
     entry=module._collect_new_corner_prepare(state_dir,now)
     assert entry['status']=='unknown'
     assert entry['stage']=='production'
+    assert entry['reason'] is None
     assert entry['corner'] is None and entry['game'] is None
     assert entry['generation'] is None and entry['age_sec'] is None
 
@@ -3253,12 +3256,15 @@ class CollectorContractTests(CollectorFixture):
         self.assertEqual(ai["all_failed"], 1)
         self.assertEqual(ai["queue_giveups"], 1)
         self.assertEqual(data["queues"]["queue_giveups_15m"], 1)
-        kinds = [e["event"] for e in ai["recent_events"]]
+        # The bounded envelope may omit detailed events to preserve required
+        # sections; inspect the collector projection directly for this contract.
+        detailed_events = load_collector()._collect_ai(self.soren, self.now)["recent_events"]
+        kinds = [e["event"] for e in detailed_events]
         self.assertIn("fail", kinds)
         self.assertIn("winner", kinds)
         self.assertIn("all_failed", kinds)
         self.assertNotIn("attempt", kinds)
-        fail_event = next(e for e in ai["recent_events"] if e["event"] == "fail" and e["rc"] == "79")
+        fail_event = next(e for e in detailed_events if e["event"] == "fail" and e["rc"] == "79")
         self.assertEqual(fail_event["provider"], "opencode")
         self.assertEqual(data["status"], "warn")
 
