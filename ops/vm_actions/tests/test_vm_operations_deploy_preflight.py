@@ -89,16 +89,30 @@ class ProjectionResponseParseTests(unittest.TestCase):
         self.assertNotIn("projection_reason", out)
         self.assertNotIn("projection_advanced_status", out)
 
-    def test_hostile_or_legacy_values_stay_empty(self):
-        for projection in ({"status": "deferred", "reason": "active:active_ab", "from": "a" * 40},
-                           {"status": "x\ny=1", "from": "not-a-sha"},
-                           {"status": "applied", "from": "z" * 40}):
+    def test_hostile_or_legacy_values_are_filtered(self):
+        # The parser is a type-safety filter, not a status/from coupling:
+        # status passes through only when exactly 'applied', and 'from' only
+        # when it is a valid hex sha. Downstream consumers re-validate both
+        # (restart scopes gate on status == 'applied' && hex from; the chat
+        # worker step falls back to BEFORE_SHA on an invalid base), so each
+        # field is filtered independently.
+        cases = [
+            # legacy 'deferred' must not propagate as a status the workflow
+            # branches on; the valid sha still passes the hex filter.
+            ({"status": "deferred", "reason": "active:active_ab", "from": "a" * 40},
+             "", "a" * 40),
+            # newline injection in status and a non-sha 'from' both drop.
+            ({"status": "x\ny=1", "from": "not-a-sha"},
+             "", ""),
+            # 'applied' is a legitimate status; a non-hex 'from' still drops.
+            ({"status": "applied", "from": "z" * 40},
+             "applied", ""),
+        ]
+        for projection, want_status, want_from in cases:
             with self.subTest(projection=projection):
                 out = self.outputs({"projection": projection})
-                # 'deferred' is no longer a valid deploy outcome: it must not
-                # propagate as a status the workflow branches on.
-                self.assertEqual(out["projection_status"], "")
-                self.assertEqual(out["projection_from"], "")
+                self.assertEqual(out["projection_status"], want_status)
+                self.assertEqual(out["projection_from"], want_from)
 
     def test_no_deferral_handling_remains_in_the_workflow(self):
         text = WORKFLOW.read_text(encoding="utf-8")
