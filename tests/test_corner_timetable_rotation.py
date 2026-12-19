@@ -392,6 +392,8 @@ def test_all_invalid_fixed_entries_fall_back_without_shrinking_the_round_interva
     state = _frozen_state(entries, markers, history)
     captured = 24 * 3600 / 3
     state.update(
+        seed="test-seed",
+        slot=1,
         next_due_at=1_000_000.0,
         last_slot_at=999_000.0,
         interval_seconds=captured,
