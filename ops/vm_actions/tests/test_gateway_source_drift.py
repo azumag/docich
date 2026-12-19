@@ -47,6 +47,7 @@ class GatewayContractTests(unittest.TestCase):
                 patch.object(gateway, "installed_contract_status", return_value=contract), \
                 patch.object(gateway, "status_result", return_value={"status": "configured", "sha": self.sha}) as status, \
                 patch.object(gateway, "deploy_prod", return_value={"status": "ok", "exit_code": 0}) as deploy, \
+                patch.object(gateway, "upload", return_value={"status": "uploaded", "sha": self.sha}), \
                 patch.object(gateway, "_clear_deploy_reject"), \
                 redirect_stdout(stdout), redirect_stderr(stderr):
             try:
@@ -95,6 +96,26 @@ class GatewayContractTests(unittest.TestCase):
             self.assertIn("install_vm_gateway.sh", stderr)
             status.assert_not_called()
             deploy.assert_not_called()
+
+    def test_bootstrap_primitives_defer_only_missing_checkout_objects(self):
+        missing = ValueError("checkout_source_unavailable")
+        with patch.object(gateway, "installed_contract_status", side_effect=missing):
+            for operation in ("status", "upload", "deploy", "rebaseline"):
+                self.assertIsNone(
+                    gateway.contract_status_for_operation(self.cfg, "docich", self.sha, operation))
+            with self.assertRaisesRegex(ValueError, "checkout_source_unavailable"):
+                gateway.contract_status_for_operation(self.cfg, "docich", self.sha, "diagnostics")
+        with patch.object(gateway, "installed_contract_status",
+                          side_effect=ValueError("gateway_contract_version_invalid")):
+            with self.assertRaisesRegex(ValueError, "gateway_contract_version_invalid"):
+                gateway.contract_status_for_operation(self.cfg, "docich", self.sha, "upload")
+
+    def test_deploy_rechecks_staged_contract_before_live_mutation(self):
+        source = (HERE / "gateway.py").read_text(encoding="utf-8")
+        deploy_hook = source.index("bundle_mode=_stage_bundle_objects(cfg,root,bundle,sha,head)")
+        mutation = source.index("write_json(state_path,{**state,'deployment_intent':intent})", deploy_hook)
+        self.assertLess(deploy_hook, source.index("require_gateway_contract(cfg,repo,sha)", deploy_hook))
+        self.assertLess(source.index("require_gateway_contract(cfg,repo,sha)", deploy_hook), mutation)
 
     def test_invalid_or_missing_contract_versions_fail_closed(self):
         invalid_cases = [

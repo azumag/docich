@@ -246,7 +246,7 @@ def _read_only_main(gateway, config_path: str, command: str):
         op, repo, target, sha = gateway.parse_command(cfg)
         if op not in READ_ONLY_OPS:
             return None
-        contract = gateway.installed_contract_status(cfg, repo, sha)
+        contract = gateway.contract_status_for_operation(cfg, repo, sha, op)
         if contract is not None and not contract['gateway_contract_compatible']:
             gateway.die('VM operation rejected: gateway_contract_incompatible '
                         f"installed_version={contract['gateway_contract_version']} "

@@ -140,6 +140,39 @@ def public_contract_metadata(contract):
     }
 
 
+class ContractIncompatible(ValueError):
+    """Installed gateway is older than the reviewed checkout's required contract."""
+
+    def __init__(self, contract):
+        super().__init__('gateway_contract_incompatible')
+        self.contract = contract
+
+
+# Upload, deploy/rebaseline, and the pre-deploy status probe are bootstrap or
+# recovery primitives: the requested commit is often not present in the
+# production object database until the bundle is uploaded and staged. They may
+# defer the checkout comparison, but only after the installed source itself has
+# been trusted and parsed. Deploy and rebaseline re-check the full contract
+# immediately after staging the reviewed objects and before any live mutation.
+CHECKOUT_DEFERRED_ACTIONS = frozenset({'status', 'upload', 'deploy', 'rebaseline'})
+
+
+def contract_status_for_operation(cfg, repo, sha, op, **kwargs):
+    try:
+        return installed_contract_status(cfg, repo, sha, **kwargs)
+    except ValueError as exc:
+        if op in CHECKOUT_DEFERRED_ACTIONS and str(exc) == 'checkout_source_unavailable':
+            return None
+        raise
+
+
+def require_gateway_contract(cfg, repo, sha, **kwargs):
+    contract = installed_contract_status(cfg, repo, sha, **kwargs)
+    if contract is not None and not contract['gateway_contract_compatible']:
+        raise ContractIncompatible(contract)
+    return contract
+
+
 def _trusted_source_read(path, *, trusted_uid=GATEWAY_TRUSTED_UID, limit=GATEWAY_SOURCE_MAX):
     flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOFOLLOW', 0)
     dir_flags = (os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_DIRECTORY', 0)
@@ -298,6 +331,7 @@ REASON_CODES={
  'installed_source_too_large':'installed_source_too_large',
  'checkout_source_unavailable':'checkout_source_unavailable',
  'gateway_contract_version_invalid':'gateway_contract_version_invalid',
+ 'gateway_contract_incompatible':'gateway_contract_incompatible',
 }
 
 
@@ -1543,6 +1577,7 @@ def deploy_git(cfg,repo,sha):
         # objects are imported via a disposable staging repo.
         bundle_mode=_stage_bundle_objects(cfg,root,bundle,sha,head)
         if git(root,'cat-file','-t',sha)!='commit': raise ValueError('requested object is not commit')
+        require_gateway_contract(cfg,repo,sha)
         if projection_base!=sha:
             # Policy: production deploys move the recorded projection baseline
             # forward only. A request older than, or unrelated to, that baseline
@@ -1785,6 +1820,7 @@ def rebaseline_git(cfg,repo,sha):
     # into _stage_bundle_objects; upload-time verify in upload_bundle stands).
     bundle_mode=_stage_bundle_objects(cfg,root,bundle,sha,head)
     if git(root,'cat-file','-t',sha)!='commit': raise ValueError('requested object is not commit')
+    require_gateway_contract(cfg,repo,sha)
     ancestor=subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',head,sha],
                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     if ancestor.returncode!=0: raise ValueError('rebaseline requires an ancestor of the requested commit')
@@ -2810,12 +2846,9 @@ def main():
     cfg = None; op = None; sha = None
     try:
         cfg=load_config(Path(sys.argv[1])); op,repo,target,sha=parse_command(cfg)
-        contract=installed_contract_status(cfg,repo,sha)
+        contract=contract_status_for_operation(cfg,repo,sha,op)
         if contract is not None and not contract['gateway_contract_compatible']:
-            die('VM operation rejected: gateway_contract_incompatible '
-                f"installed_version={contract['gateway_contract_version']} "
-                f"required_version={contract['required_gateway_contract_version']}; "
-                + DRIFT_RECOVERY)
+            raise ContractIncompatible(contract)
         lock=state_root(cfg)/'vm-operations.lock'; lock.parent.mkdir(parents=True,exist_ok=True)
         with open(lock,'a+') as f:
             fcntl.flock(f,fcntl.LOCK_EX)
@@ -2838,6 +2871,13 @@ def main():
             elif op=='github_auth_diagnostics': result=github_auth_diagnostics(cfg,repo,target,sha)
             else: result=status_result(cfg,repo,target,sha)
             if drift_action_is_read_only(op): result=merge_contract_notice(result,contract)
+    except ContractIncompatible as exc:
+        if op=='deploy': _record_deploy_reject(cfg,sha,reason_code(exc))
+        contract=exc.contract
+        die('VM operation rejected: gateway_contract_incompatible '
+            f"installed_version={contract['gateway_contract_version']} "
+            f"required_version={contract['required_gateway_contract_version']}; "
+            + DRIFT_RECOVERY)
     except ValueError as exc:
         if op=='deploy': _record_deploy_reject(cfg,sha,reason_code(exc))
         die('VM operation rejected: %s' % reason_code(exc))

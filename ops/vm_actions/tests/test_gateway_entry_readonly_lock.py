@@ -38,6 +38,8 @@ class GatewayEntryReadOnlyLockTests(unittest.TestCase):
         core.diagnostics_result = Mock(return_value={"status": "diagnosed", "sha": self.sha, "diagnostics": {"status": "ok"}})
         core.github_auth_diagnostics = Mock(return_value={"status": "diagnosed", "sha": self.sha, "api_read": "verified"})
         core.installed_contract_status = Mock(return_value=None)
+        core.contract_status_for_operation = Mock(
+            side_effect=lambda cfg, repo, sha, op: core.installed_contract_status(cfg, repo, sha))
         core.merge_contract_notice = Mock(side_effect=lambda result, contract: dict(result) if contract is None else {**result, **contract})
         core.DRIFT_RECOVERY = "rerun ops/vm_actions/install_vm_gateway.sh through the administrator path"
         core.reason_code = Mock(return_value="operation_rejected")

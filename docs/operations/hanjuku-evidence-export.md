@@ -122,7 +122,9 @@ evidence helper導入前のgatewayは新operationを拒否する。trusted helpe
 forced-command/結果schemaの破壊的変更、旧installed gatewayでは安全に処理できない境界変更のときだけ
 要求バージョンを上げる。日常の運用改善、証跡出力修正、互換なリファクタでは上げない。
 `installed_version < required_version` の解除には、レビュー済みprotected mainから管理者が
-`install_vm_gateway.sh` を実行する必要がある。自動自己更新は行わない。
+`install_vm_gateway.sh` を実行する必要がある。自動自己更新は行わない。evidence list/exportは
+production configured SHAを先に検証するため常に完全なcheckout契約検査を行い、deploy前の
+object未存在を理由した緩和はない。
 
 新operationだけにCPU 60秒・アドレス空間512 MiB・実時間120秒・core dump無効を適用する。
 Actions側も実時間と一時ファイル容量を制限する。ゲームや配信のプロセス制限は変更しない。
