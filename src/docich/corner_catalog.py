@@ -185,8 +185,11 @@ def load_catalog(g) -> tuple[Corner, ...]:
                         raise CornerCatalogError(
                             "target_matches_by_game keys must be text_game games with integer values 1-100"
                         )
+        elif item.adapter == "kenbun":
+            if item.target_matches_by_game is not None:
+                raise CornerCatalogError("target_matches_by_game requires text_game adapter")
         elif item.games or item.target_matches_by_game is not None:
-            raise CornerCatalogError("games and target_matches_by_game require text_game adapter")
+            raise CornerCatalogError("games and target_matches_by_game require text_game or kenbun adapter")
         if item.adapter == "weather":
             if (item.id != "weather" or item.game != "weather-view"
                     or item.duration_minutes is not None and (
@@ -240,18 +243,13 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("doushi duration_minutes must be an integer 1-14")
         elif item.adapter == "puyo":
-            # ぷよぷよクローン offline self-play view (Issue #698). Default
-            # disabled and manual-only until the owner approves auto rotation;
+            # ぷよぷよクローン offline self-play view (Issue #698).
             # audio/fetch/live settings are out of scope for this adapter.
             if item.id != "puyo-corner" or item.game != "puyo-view":
                 raise CornerCatalogError("puyo requires id=puyo-corner and game=puyo-view")
             if item.fetch_on_start or type(item.audio_enabled) is not bool:
                 raise CornerCatalogError(
                     "puyo accepts only a boolean audio_enabled (fetch_on_start requires weather)"
-                )
-            if item.manual_only is not True:
-                raise CornerCatalogError(
-                    "puyo stays manual-only until the owner approves auto rotation"
                 )
             if item.live_eligible is not False:
                 raise CornerCatalogError("puyo requires live_eligible = false")
@@ -273,10 +271,6 @@ def load_catalog(g) -> tuple[Corner, ...]:
             if type(item.audio_enabled) is not bool:
                 raise CornerCatalogError(
                     "trpg accepts only a boolean audio_enabled"
-                )
-            if item.manual_only is not True:
-                raise CornerCatalogError(
-                    "trpg stays manual-only until the owner approves auto rotation"
                 )
             if item.live_eligible is not False:
                 raise CornerCatalogError("trpg requires live_eligible = false")
@@ -332,10 +326,9 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("jiji_news duration_minutes must be an integer 1-14")
         elif item.adapter == "chart":
-            # チャート解説コーナー (issue #659): manual-only, non-live read-only
-            # view. Content is generated offline by the program adapter before
-            # the switch; fetch_on_start is rejected and speech stays opt-in
-            # for a future narration step.
+            # チャート解説コーナー (issue #659): non-live read-only view.
+            # Content is generated offline by the program adapter before the
+            # switch; fetch_on_start is rejected and speech is an explicit opt-in.
             if item.id != "chart-659" or item.game != "chart-659":
                 raise CornerCatalogError(
                     "chart requires id=chart-659 and game=chart-659"
@@ -344,18 +337,13 @@ def load_catalog(g) -> tuple[Corner, ...]:
                 raise CornerCatalogError(
                     "chart accepts no fetch_on_start; audio_enabled is a boolean opt-in"
                 )
-            if item.manual_only is not True:
-                raise CornerCatalogError(
-                    "chart stays manual-only until the owner approves auto rotation"
-                )
             if item.duration_minutes is not None and (
                     type(item.duration_minutes) is not int
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("chart duration_minutes must be an integer 1-14")
         elif item.adapter == "ai_civ_observer":
             # The observer uses the shared new-corner lifecycle, but its
-            # passive MoYoGarden snapshot/diff pipeline is distinct and stays
-            # manual-only until one production manual slot is accepted.
+            # passive MoYoGarden snapshot/diff pipeline is distinct.
             if item.id != "ai-civilization-observer" or item.game != "ai-civilization-observer-view":
                 raise CornerCatalogError(
                     "ai_civ_observer requires id=ai-civilization-observer and game=ai-civilization-observer-view"
@@ -364,16 +352,11 @@ def load_catalog(g) -> tuple[Corner, ...]:
                 raise CornerCatalogError(
                     "ai_civ_observer accepts no fetch_on_start; audio_enabled is a boolean opt-in"
                 )
-            if item.manual_only is not True:
-                raise CornerCatalogError(
-                    "ai_civ_observer stays manual-only until production acceptance"
-                )
             if type(item.duration_minutes) is not int or not 1 <= item.duration_minutes <= 14:
                 raise CornerCatalogError("ai_civ_observer duration_minutes must be an integer 1-14")
         elif item.adapter == "research_paper":
             # Research-paper uses the shared new-corner lifecycle, but its
-            # paper-specific discovery/primary/draft pipeline is distinct and
-            # remains manual-only until one production manual slot is accepted.
+            # paper-specific discovery/primary/draft pipeline is distinct.
             if item.id != "research-paper" or item.game != "research-paper-view":
                 raise CornerCatalogError(
                     "research_paper requires id=research-paper and game=research-paper-view"
@@ -382,12 +365,32 @@ def load_catalog(g) -> tuple[Corner, ...]:
                 raise CornerCatalogError(
                     "research_paper accepts no fetch_on_start; audio_enabled is a boolean opt-in"
                 )
-            if item.manual_only is not True:
-                raise CornerCatalogError(
-                    "research_paper stays manual-only until production acceptance"
-                )
             if type(item.duration_minutes) is not int or not 1 <= item.duration_minutes <= 14:
                 raise CornerCatalogError("research_paper duration_minutes must be an integer 1-14")
+        elif item.adapter == "kenbun":
+            # One 見聞コーナー parent. Its nested entries are the reviewed
+            # generic new_corner_runtime topics, addressed by their view names
+            # so existing manual pins such as geography-world-view remain valid.
+            # Automatic rotation sees only the parent; the adapter selects the
+            # concrete topic deterministically for each request, exactly like
+            # text-game selects one CLI subgame.
+            from .new_corner_runtime import CORNER_SPECS
+            from .new_corner_view import view_name_for
+            if item.id != "kenbun" or item.game != "kenbun":
+                raise CornerCatalogError("kenbun requires id=kenbun and game=kenbun")
+            valid = {view_name_for(corner_id) for corner_id in CORNER_SPECS}
+            if (not isinstance(item.games, tuple) or not item.games
+                    or any(not isinstance(game, str) or game not in valid for game in item.games)
+                    or len(set(item.games)) != len(item.games)):
+                raise CornerCatalogError("kenbun games must be unique new-corner view names")
+            if item.fetch_on_start or type(item.audio_enabled) is not bool:
+                raise CornerCatalogError(
+                    "kenbun accepts no fetch_on_start; audio_enabled is a boolean opt-in"
+                )
+            if item.duration_minutes is not None and (
+                    type(item.duration_minutes) is not int
+                    or not 1 <= item.duration_minutes <= 14):
+                raise CornerCatalogError("kenbun duration_minutes must be an integer 1-14")
         elif item.adapter == "newcorner":
             # data-driven production adapter for every new_corner_runtime
             # corner (#5584): the catalog id selects CORNER_SPECS and the game
@@ -418,8 +421,8 @@ def load_catalog(g) -> tuple[Corner, ...]:
             or not 1 <= item.target_matches <= 100
         ):
             raise CornerCatalogError("target_matches requires game/text_game adapter and integer 1-100")
-        if item.production_enabled and item.adapter != "newcorner":
-            raise CornerCatalogError("production_enabled requires the newcorner adapter")
+        if item.production_enabled and item.adapter not in {"newcorner", "kenbun"}:
+            raise CornerCatalogError("production_enabled requires the newcorner or kenbun adapter")
         if any(type(value) is not bool for value in
                (item.enabled, item.paused, item.live_eligible, item.manual_only,
                 item.production_enabled)) or item.live_eligible:
@@ -428,7 +431,7 @@ def load_catalog(g) -> tuple[Corner, ...]:
     if len({c.id for c in result}) != len(result) or len({c.game for c in result}) != len(result):
         raise CornerCatalogError("duplicate corner id or game")
     corner_games = {c.game for c in result}
-    nested = [game for c in result if c.adapter == "text_game" for game in c.games]
+    nested = [game for c in result if c.adapter in {"text_game", "kenbun"} for game in c.games]
     if len(set(nested)) != len(nested) or any(game in corner_games for game in nested):
-        raise CornerCatalogError("text_game subgames must not duplicate corner games")
+        raise CornerCatalogError("nested corner games must not duplicate corner games")
     return tuple(result)

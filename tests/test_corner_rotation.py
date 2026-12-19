@@ -75,9 +75,7 @@ def test_flat_live_catalog_and_financial_boundary():
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
                                      "trpg-corner", "communist-law-simulator", "chart-659",
-                                     "geography-world", "international-politics", "english", "engineering", "physics",
-                                     "architecture", "electronics", "information_engineering", "mega-infrastructure",
-                                     "world-history", "research-paper", "ai-civilization-observer", "jiji-news"}
+                                     "kenbun", "research-paper", "ai-civilization-observer", "jiji-news"}
     assert all(c.live_eligible is False for c in catalog)
     # 2026-10-24 オーナー指示 (#2694) で自動抽選へ復帰。
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
@@ -119,12 +117,11 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1719: world-history (newcorner, 同ゲート) → 26本。
     # #1706: research-paper (manual-only) → 27本。
     # #1705: ai-civilization-observer (manual-only) → 28本。
-    assert len(catalog) == 28
-    # Issue #698: PR-4 activation (owner-approved) makes ぷよぷよクローン
-    # manual-bookable with audio opt-in; auto-rotation still excludes it
-    # until a later approved step drops manual_only.
+    # 2026-12-19 オーナー指示: 10個の newcorner 行を1つの見聞コーナー親枠へ統合 → 19本。
+    assert len(catalog) == 19
+    # 2026-12-19 オーナー指示: 完成済みの手動専用コーナーは自動抽選へ入れる。
     puyo = next(c for c in catalog if c.id == "puyo-corner")
-    assert puyo.enabled and puyo.manual_only and puyo.audio_enabled
+    assert puyo.enabled and not puyo.manual_only and puyo.audio_enabled
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
     # #2694: 2026-10-24 オーナー指示で manual_only を解除し自動抽選へ復帰。
     assert lawsim.enabled and not lawsim.manual_only
@@ -153,9 +150,7 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     assert {c.id for c in catalog} >= {
         "text-game",
         "hanjuku-hero", "nethack", "paper", "meriken", "tsuitate", "yosou-oh",
-        "doushi-card", "english", "engineering", "physics",
-        "architecture", "electronics", "information_engineering", "mega-infrastructure",
-        "world-history",
+        "doushi-card", "kenbun",
     }
 
 
@@ -309,7 +304,7 @@ def test_catalog_rejects_text_game_fields_on_other_adapters_and_duplicate_rows(t
         '{id="nsnake",adapter="game",game="nsnake",games=["nsnake"]}'
         ']'
     )
-    with pytest.raises(CornerCatalogError, match="require text_game adapter"):
+    with pytest.raises(CornerCatalogError, match="require text_game or kenbun adapter"):
         load_catalog(load_global(tmp_path, path))
     path.write_text(
         '[corner_rotation]\ncorners=['
@@ -351,28 +346,15 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "finished", "readyForNextRun": True,
     })
     eligible, excluded = manager._eligible()
-    # PR-4: puyo is enabled + manual_only -> manual-bookable but auto-excluded.
-    # mystery (#2492) is auto-eligible. lawsim (#2694) is auto-eligible again.
-    assert len(eligible) == 11
+    # 2026-12-19 オーナー指示: puyo/trpg/chart/research/ai-civ は自動抽選対象。
+    assert len(eligible) == 16
     assert {"paper", "meriken", "text-game", "nethack", "hanjuku-hero", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
-    assert excluded == {"puyo-corner": "manual-only", "trpg-corner": "manual-only",
-                        "chart-659": "manual-only",
+    assert excluded == {
                         # docich#5584/#1716/#1717/#1707: the new corner adapters are ineligible
                         # while DOCICH_NEW_CORNER_ENABLED is off (default),
                         # recorded as adapter-unavailable, not auto-eligible.
-                        "geography-world": "adapter-unavailable",
-                        "international-politics": "adapter-unavailable",
-                        "english": "adapter-unavailable",
-                        "engineering": "adapter-unavailable",
-                        "physics": "adapter-unavailable",
-                        "architecture": "adapter-unavailable",
-                        "electronics": "adapter-unavailable",
-                        "information_engineering": "adapter-unavailable",
-                        "mega-infrastructure": "adapter-unavailable",
-                        "world-history": "adapter-unavailable",
-                        "research-paper": "manual-only",
-                        "ai-civilization-observer": "manual-only",
+                        "kenbun": "adapter-unavailable",
                         # 速報アーカイブが無い検証環境では fail-closed で不適格。
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
@@ -380,25 +362,11 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 10 and "tsuitate" not in eligible
+    assert len(eligible) == 15 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
-                        "puyo-corner": "manual-only",
-                        "trpg-corner": "manual-only",
-                        "chart-659": "manual-only",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).
-                        "geography-world": "adapter-unavailable",
-                        "international-politics": "adapter-unavailable",
-                        "english": "adapter-unavailable",
-                        "engineering": "adapter-unavailable",
-                        "physics": "adapter-unavailable",
-                        "architecture": "adapter-unavailable",
-                        "electronics": "adapter-unavailable",
-                        "information_engineering": "adapter-unavailable",
-                        "mega-infrastructure": "adapter-unavailable",
-                        "world-history": "adapter-unavailable",
-                        "research-paper": "manual-only",
-                        "ai-civilization-observer": "manual-only",
+                        "kenbun": "adapter-unavailable",
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
 

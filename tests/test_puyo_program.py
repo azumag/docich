@@ -147,8 +147,7 @@ def _puyo_adapter(g, corner, switch, now, sleep):
 
 
 def test_production_catalog_activates_puyo_with_the_tts_opt_in():
-    # 2026-10-18 オーナー承認 (PR-4): 有効化 (手動予約) + 読み上げ opt-in。
-    # 自動抽選 (manual_only 外し) は本番チャット取り出し配線確認後の別承認ステップ。
+    # 2026-12-19 オーナー指示: 完成済みの手動専用コーナーを自動抽選へ入れる。
     import tomllib
 
     raw = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
@@ -159,7 +158,7 @@ def test_production_catalog_activates_puyo_with_the_tts_opt_in():
     assert row["adapter"] == "puyo" and row["game"] == "puyo-view"
     assert row["enabled"] is True
     assert row["audio_enabled"] is True
-    assert row["manual_only"] is True
+    assert "manual_only" not in row
 
 
 def test_puyo_catalog_row_requires_the_reviewed_identity_and_bounds(tmp_path):
@@ -183,7 +182,6 @@ def test_puyo_catalog_row_requires_the_reviewed_identity_and_bounds(tmp_path):
         '{id="puyo",adapter="puyo",game="puyo-view",enabled=false,manual_only=true}',
         '{id="puyo-corner",adapter="puyo",game="doushi-view",enabled=false,manual_only=true}',
         '{id="puyo-corner",adapter="puyo",game="puyo-view",enabled=false,fetch_on_start=true}',
-        '{id="puyo-corner",adapter="puyo",game="puyo-view",enabled=false,manual_only=false}',
         '{id="puyo-corner",adapter="puyo",game="puyo-view",enabled=false,manual_only=true,live_eligible=true}',
         '{id="puyo-corner",adapter="puyo",game="puyo-view",enabled=false,manual_only=true,duration_minutes=0}',
         '{id="puyo-corner",adapter="puyo",game="puyo-view",enabled=false,manual_only=true,duration_minutes=15}',

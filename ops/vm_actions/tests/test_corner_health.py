@@ -241,6 +241,7 @@ class AssessTests(unittest.TestCase):
                     "readable": True,
                     "status": "material_unavailable",
                     "stage": "production",
+                    "reason": "missing_keys",
                     "game": "geography-world-view",
                     "age_sec": 870,
                 },
@@ -250,13 +251,16 @@ class AssessTests(unittest.TestCase):
         snapshot = assessment["snapshot"]
         self.assertEqual(snapshot["prepare_status"], "material_unavailable")
         self.assertEqual(snapshot["prepare_stage"], "production")
+        self.assertEqual(snapshot["prepare_reason"], "missing_keys")
         self.assertEqual(snapshot["prepare_age_sec"], 870)
         self.assertEqual(len(assessment["abnormal"]), 1)
         row = assessment["abnormal"][0]
         self.assertEqual(row["prepare_status"], "material_unavailable")
         self.assertEqual(row["prepare_stage"], "production")
+        self.assertEqual(row["prepare_reason"], "missing_keys")
         body = health.render_abnormal_body(assessment, repo="azumag/docich")
         self.assertIn("prepare_status: `material_unavailable`", body)
+        self.assertIn("prepare_reason: `missing_keys`", body)
 
     def test_prepare_evidence_does_not_attach_to_a_different_new_corner_game(self):
         document = base_document(
@@ -1156,6 +1160,7 @@ class RunTests(unittest.TestCase):
                 "readable": True,
                 "status": "invalid_output",
                 "stage": "draft",
+                "reason": "json_parse_error",
                 "game": "geography-world-view",
                 "age_sec": 42,
             },
@@ -1168,6 +1173,7 @@ class RunTests(unittest.TestCase):
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn("prepare_status=invalid_output", snapshot)
         self.assertIn("prepare_stage=draft", snapshot)
+        self.assertIn("prepare_reason=json_parse_error", snapshot)
         self.assertIn("prepare_age_sec=42", snapshot)
 
     def test_malformed_diagnostics_leaves_state_untouched(self):

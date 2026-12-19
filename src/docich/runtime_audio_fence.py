@@ -50,17 +50,57 @@ def _trpg_live(run):
         raise ValueError('terminal or inactive run')
 
 
-def _geography_world_live(run):
-    if run.get('corner') != 'geography-world' or run.get('status') != 'active':
+def _chart_live(run):
+    pid = run.get('pid')
+    if run.get('status') != 'active' or type(pid) is not int or pid < 1:
         raise ValueError('terminal or inactive run')
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        raise ValueError('terminal or inactive run') from None
+    except PermissionError:
+        pass
+
+
+def _new_corner_live(corner_id):
+    def check(run):
+        if run.get('corner') != corner_id or run.get('status') != 'active':
+            raise ValueError('terminal or inactive run')
+    return check
+
+
+# Keep this tuple in sync with new_corner_runtime.CORNER_SPECS. The helper is
+# copied into the audio runtime as one standalone file, so it cannot import the
+# registry here; tests compare the two lists in the repository.
+NEW_CORNER_IDS = (
+    'world-history',
+    'research-paper',
+    'engineering',
+    'information_engineering',
+    'electronics',
+    'architecture',
+    'meriken-economics',
+    'meriken-business',
+    'mega-infrastructure',
+    'physics',
+    'english',
+    'international-politics',
+    'geography-world',
+    'math',
+    'ai-civilization-observer',
+)
 
 
 # game -> (run record file name, liveness predicate)
 GAMES = {
     'hanjuku-hero': ('hanjuku_run.json', _hanjuku_live),  # family: original-only
     'trpg-view': ('trpg_session.json', _trpg_live),
-    'geography-world-view': ('new_corner_runtime.json', _geography_world_live),
+    'chart-659': ('chart_view_runtime.json', _chart_live),
 }
+GAMES.update({
+    f'{corner_id}-view': ('new_corner_runtime.json', _new_corner_live(corner_id))
+    for corner_id in NEW_CORNER_IDS
+})
 
 
 def validate(value, *, enforce_expiry=True):
@@ -112,7 +152,7 @@ def sidecar(target):
 
 def required(target):
     name = Path(target).name
-    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:'))
+    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:', '_chart:chart-659.'))
             or sidecar(target).exists() or sidecar(target).is_symlink())
 
 

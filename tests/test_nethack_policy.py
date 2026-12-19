@@ -256,6 +256,10 @@ class TestNethackPolicyBrain(unittest.TestCase):
         self.assertEqual(actions[0].type, "text")
         self.assertIn(actions[0].text, {"h", "j", "k", "l"})
         self.assertEqual(brain.last_decision.intent, "explore_step")
+        # Fresh-frame validation must use the same adapter cursor as decide();
+        # otherwise every action is rejected as frame_changed and the run
+        # stalls beside multiple '@' glyphs even though policy planned a move.
+        self.assertTrue(brain.validate_action(actions[0], obs))
 
         # Without a cursor the same frame stays fail-closed (no guessing).
         held = Observation(

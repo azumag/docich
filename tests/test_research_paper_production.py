@@ -75,7 +75,7 @@ def _fixture_record():
     return record
 
 
-def test_production_catalog_registers_research_paper_manual_only():
+def test_production_catalog_registers_research_paper_for_auto_rotation():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
     from docich.llm.policy import direct_chain
@@ -84,7 +84,7 @@ def test_production_catalog_registers_research_paper_manual_only():
     paper_config = load_research_paper_config(g)
     assert direct_chain(paper_config["script_agents"], {}, max_agents=8) == AGENTS
     assert (row.adapter, row.game) == ("research_paper", VIEW_NAME)
-    assert row.enabled is True and row.manual_only is True
+    assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 6 and row.audio_enabled is False
     assert row.fetch_on_start is False and row.target_matches is None
@@ -103,7 +103,6 @@ def test_research_paper_catalog_row_is_fail_closed(tmp_path):
         '{id="research-paper",adapter="research_paper",game="other-view",manual_only=true,duration_minutes=6}',
         '{id="research-paper",adapter="research_paper",game="research-paper-view",manual_only=true,duration_minutes=6,fetch_on_start=true}',
         '{id="research-paper",adapter="research_paper",game="research-paper-view",manual_only=true,duration_minutes=6,audio_enabled="yes"}',
-        '{id="research-paper",adapter="research_paper",game="research-paper-view",duration_minutes=6,audio_enabled=false}',
         '{id="research-paper",adapter="research_paper",game="research-paper-view",manual_only=true,audio_enabled=false}',
     ):
         with pytest.raises(CornerCatalogError, match="research_paper"):
@@ -190,7 +189,7 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
         assert queries == ["arxiv synthetic systems research"]
         assert env["DOCICH_RESEARCH_PAPER_DISCOVERY_ENABLED"] == "1"
         assert env["DOCICH_REPLY_WEB_SEARCH_ENABLED"] == "1"
-        assert "DOCICH_ALLOW_REAL_AI" not in env
+        assert env["DOCICH_ALLOW_REAL_AI"] == "1"
         assert 0 < timeout_sec <= 20
         return SimpleNamespace(
             ok=True,
@@ -211,7 +210,7 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
         assert metadata == {"trusted": True}
         assert agents == AGENTS
         assert env["DOCICH_RESEARCH_PAPER_DIRECT_ENABLED"] == "1"
-        assert "DOCICH_ALLOW_REAL_AI" not in env
+        assert env["DOCICH_ALLOW_REAL_AI"] == "1"
         assert 0 < timeout_sec <= 45
         return SimpleNamespace(ok=True, record=_fixture_record())
 
