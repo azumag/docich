@@ -77,7 +77,7 @@ def test_event_merchant_listing_uses_the_fresh_month_plan_for_a_purchase():
     assert P.yes_no_step(merchant_prompt(gold=300), mem) == [P.pad('a')]
 
     actions = S.shop_step(shop_listing(gold=300, rows=(('ノリウツール', 18),)), mem)
-    assert actions == [S.pad('a')]
+    assert actions == [S.pad('a', 6)]
     assert mem['shop']['key'] == '1-5'
     assert mem['shop']['event_merchant'] is True
     assert mem['shop']['want'][0] == 'ノリウツール'

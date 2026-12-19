@@ -20,7 +20,13 @@ PAD_TAP_FRAMES = 4
 PAD_TAP_HOLD_MS = max(16, round(PAD_TAP_FRAMES * 1000 / FPS))
 VISIBLE_LIST_BATCH_MAX = 6
 VISIBLE_LIST_RELEASE_MS = 35
-MERCHANT_LIST_BATCH_MAX = 5  # 475 ms of input/release stays inside a 500 ms cycle
+# The merchant list was calibrated separately in #4274: three 100 ms taps with
+# 50 ms releases were reliable, while denser input dropped cursor moves. Keep
+# that slower merchant cadence even though the general menu tempo is shorter.
+MERCHANT_LIST_BATCH_MAX = 3
+MERCHANT_LIST_PAD_FRAMES = 6
+MERCHANT_LIST_PAD_HOLD_MS = max(16, round(MERCHANT_LIST_PAD_FRAMES * 1000 / FPS))
+MERCHANT_LIST_RELEASE_MS = 50
 FAST_FORWARD_HOLD_A_FRAMES = 48   # 800 ms: bounded prayer/dance fast-forward
 BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
@@ -133,7 +139,9 @@ def roster_list_batch(screen: Screen, label: str):
 def merchant_list_batch(screen: Screen, label: str):
     """Move along visible priced rows; the shop flow still owns all purchases."""
     return _visible_list_batch(screen, label, kind='shop_list', menu='merchant_list', x=128,
-                               limit=MERCHANT_LIST_BATCH_MAX)
+                               limit=MERCHANT_LIST_BATCH_MAX,
+                               pad_frames=MERCHANT_LIST_PAD_FRAMES,
+                               release_ms=MERCHANT_LIST_RELEASE_MS)
 
 
 def fort_list_batch(screen: Screen, label: str):
@@ -152,7 +160,8 @@ def starter_list_batch(screen: Screen, label: str, *, limit=VISIBLE_LIST_BATCH_M
 
 
 def _visible_list_batch(screen, label, *, kind, menu, x, ys=tuple(range(39, 152, 16)),
-                        limit=VISIBLE_LIST_BATCH_MAX):
+                        limit=VISIBLE_LIST_BATCH_MAX, pad_frames=PAD_TAP_FRAMES,
+                        release_ms=VISIBLE_LIST_RELEASE_MS):
     reading = menu_feedback.reading(screen)
     if not reading or reading.get('kind') != kind or reading.get('menu') != menu:
         return None
@@ -177,9 +186,9 @@ def _visible_list_batch(screen, label, *, kind, menu, x, ys=tuple(range(39, 152,
            for step in range(distance + 1)):
         return None
     button = 'down' if sign > 0 else 'up'
-    actions = [pad(button)]
+    actions = [pad(button, pad_frames)]
     for _ in range(min(distance, limit) - 1):
-        actions.extend([{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad(button)])
+        actions.extend([{'type': 'wait', 'ms': release_ms}, pad(button, pad_frames)])
     return actions
 
 
@@ -196,17 +205,19 @@ def menu_navigation_feedback(state, actions):
     selection_confirmed = False
     if len(actions) >= 3:
         release, confirm = actions[-2:]
-        confirm_release = (VISIBLE_LIST_RELEASE_MS
+        merchant = (reading.get('kind'), reading.get('menu')) == ('shop_list', 'merchant_list')
+        confirm_release = (MERCHANT_LIST_RELEASE_MS if merchant else
+                           VISIBLE_LIST_RELEASE_MS
                            if (reading.get('kind'), reading.get('menu')) in (
                                ('text', 'castle_list'), ('general_list', 'castle_roster'),
                                ('text', 'global_roster'), ('text', 'fort_roster'),
-                               ('text', 'egg_recovery'), ('starter_list', 'starter_upper'),
-                               ('shop_list', 'merchant_list'))
+                               ('text', 'egg_recovery'), ('starter_list', 'starter_upper'))
                            else MENU_NAV_RELEASE_MS)
+        confirm_hold = MERCHANT_LIST_PAD_HOLD_MS if merchant else PAD_TAP_HOLD_MS
         if (isinstance(release, dict) and set(release) == {'type', 'ms'}
                 and release.get('type') == 'wait' and release.get('ms') == confirm_release
                 and isinstance(confirm, dict) and confirm.get('type') == 'pad'
-                and confirm.get('buttons') == ['a'] and confirm.get('hold_ms') == PAD_TAP_HOLD_MS):
+                and confirm.get('buttons') == ['a'] and confirm.get('hold_ms') == confirm_hold):
             selection_confirmed = True
             actions = actions[:-2]  # validate the movement prefix below
     if not 1 <= len(actions) <= MENU_NAV_BATCH_MAX * 2 - 1:
@@ -235,10 +246,13 @@ def menu_navigation_feedback(state, actions):
     if released_batch:
         if len(actions) % 2 != 1 or not 3 <= len(actions) <= VISIBLE_LIST_BATCH_MAX * 2 - 1:
             return False
+        expected_release = (MERCHANT_LIST_RELEASE_MS
+                            if (reading.get('kind'), reading.get('menu')) == ('shop_list', 'merchant_list')
+                            else VISIBLE_LIST_RELEASE_MS)
         for release in actions[1::2]:
             if (not isinstance(release, dict) or set(release) != {'type', 'ms'}
                     or release.get('type') != 'wait' or type(release.get('ms')) is not int
-                    or release['ms'] != VISIBLE_LIST_RELEASE_MS):
+                    or release['ms'] != expected_release):
                 return False
         actions = actions[::2]  # local view only; preserve the complete plan
     nav_batch = (not released_batch and len(actions) > 1
@@ -336,7 +350,9 @@ MENU_NAV_BATCH_MAX = 6
 MENU_NAV_RELEASE_MS = 40
 
 
-def _menu_to_batch(screen: Screen, label: str, move, *, exact=True):
+def _menu_to_batch(screen: Screen, label: str, move, *, exact=True,
+                   release_ms=MENU_NAV_RELEASE_MS, pad_frames=PAD_TAP_FRAMES,
+                   batch_max=MENU_NAV_BATCH_MAX):
     """Expand a hand-cursor menu's vertical move into a bounded press run.
 
     A hand-cursor menu can move two ways, so only a pure-vertical path (target
@@ -365,10 +381,10 @@ def _menu_to_batch(screen: Screen, label: str, move, *, exact=True):
     count = dist if direction == 'down' else -dist
     if count <= 1:
         return move
-    count = min(count, MENU_NAV_BATCH_MAX)
+    count = min(count, batch_max)
     actions = [move]
     for _ in range(count - 1):
-        actions.extend([{'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, pad(direction)])
+        actions.extend([{'type': 'wait', 'ms': release_ms}, pad(direction, pad_frames)])
     return actions
 
 
@@ -402,7 +418,9 @@ def _vertical_menu_path(screen: Screen, label: str, *, exact=True):
     return ('down' if distance > 0 else 'up'), abs(distance)
 
 
-def menu_confirm_batch(screen: Screen, label: str, move, mem, *, exact=True, release_ms=MENU_NAV_RELEASE_MS):
+def menu_confirm_batch(screen: Screen, label: str, move, mem, *, exact=True,
+                       release_ms=MENU_NAV_RELEASE_MS, pad_frames=PAD_TAP_FRAMES,
+                       batch_max=MENU_NAV_BATCH_MAX):
     """Append A to a complete strict vertical menu move.
 
     Returns None unless ``move`` is exactly the directional run needed to reach
@@ -421,21 +439,22 @@ def menu_confirm_batch(screen: Screen, label: str, move, mem, *, exact=True, rel
         return None
     if not actions or len(actions) % 2 != 1 or (len(actions) + 1) // 2 != needed:
         return None
-    if needed > MENU_NAV_BATCH_MAX:
+    if needed > batch_max:
         return None
     presses = actions[::2]
     releases = actions[1::2]
+    pad_hold_ms = max(16, round(pad_frames * 1000 / FPS))
     for action in presses:
         buttons = action.get('buttons') if isinstance(action, dict) else None
         if (not isinstance(action, dict) or action.get('type') != 'pad'
-                or buttons != [direction] or action.get('hold_ms') != PAD_TAP_HOLD_MS):
+                or buttons != [direction] or action.get('hold_ms') != pad_hold_ms):
             return None
     for release in releases:
         if (not isinstance(release, dict) or set(release) != {'type', 'ms'}
                 or release.get('type') != 'wait'
                 or release.get('ms') != release_ms):
             return None
-    return [*actions, {'type': 'wait', 'ms': release_ms}, pad('a')]
+    return [*actions, {'type': 'wait', 'ms': release_ms}, pad('a', pad_frames)]
 
 
 def menu_move(screen: Screen, label: str, *, exact=True):
@@ -461,7 +480,8 @@ _COMPUTE_MENU_MOVE = object()
 
 
 def menu_confirm_actions(screen: Screen, label: str, mem, *, exact=True, move=_COMPUTE_MENU_MOVE,
-                         release_ms=MENU_NAV_RELEASE_MS):
+                         release_ms=MENU_NAV_RELEASE_MS, pad_frames=PAD_TAP_FRAMES,
+                         batch_max=MENU_NAV_BATCH_MAX):
     """Movement actions toward ``label``, with A attached only on a strict path.
 
     ``move`` may be the caller's freshly computed ``menu_to`` result; a single
@@ -475,12 +495,15 @@ def menu_confirm_actions(screen: Screen, label: str, mem, *, exact=True, move=_C
     if isinstance(move, dict):
         path = _vertical_menu_path(screen, label, exact=exact)
         if path is not None:
-            move = _menu_to_batch(screen, label, move, exact=exact)
+            move = _menu_to_batch(screen, label, move, exact=exact,
+                                  release_ms=release_ms, pad_frames=pad_frames,
+                                  batch_max=batch_max)
     if move == 'here':
-        return [pad('a')]
+        return [pad('a', pad_frames)]
     if move is None:
         return None
-    return (menu_confirm_batch(screen, label, move, mem, exact=exact, release_ms=release_ms)
+    return (menu_confirm_batch(screen, label, move, mem, exact=exact, release_ms=release_ms,
+                               pad_frames=pad_frames, batch_max=batch_max)
             or move_actions(move))
 
 

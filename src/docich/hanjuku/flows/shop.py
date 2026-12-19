@@ -10,7 +10,8 @@ from ... import hanjuku_chart as chart
 from ...hanjuku_reference import weakest_general
 from ..decision_log import _record
 from .egg_recovery import MONTH_SUB_EXIT_KINDS
-from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, menu_confirm_actions,
+from ..os_layer.commands import (MERCHANT_LIST_BATCH_MAX, MERCHANT_LIST_PAD_FRAMES,
+                                 MERCHANT_LIST_RELEASE_MS, menu_confirm_actions,
                                  merchant_list_batch, menu_to, pad)
 from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import ALL_CARD_NAMES, month_menu_ready
@@ -22,6 +23,21 @@ from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_R
                                 _merchant_spendable, _month_key, _refresh_egg_priority, _reserve_general_repair,
                                 _soldier_count_current, _soldier_count_scope, _soldiers_enough, refill_outcome,
                                 soldier_enough)
+
+
+def _merchant_pad(button):
+    return pad(button, MERCHANT_LIST_PAD_FRAMES)
+
+
+def _merchant_move_action(move):
+    """Keep single-row merchant correction moves on the calibrated slow tap."""
+    if not isinstance(move, dict):
+        return move
+    buttons = move.get('buttons')
+    if (move.get('type') == 'pad'
+            and isinstance(buttons, list) and len(buttons) == 1):
+        return _merchant_pad(buttons[0])
+    return move
 
 
 def _merchant_quote_decline(screen, mem, shop, want, reason):
@@ -353,9 +369,9 @@ def _merchant_visible_rows(screen):
 
 
 def _scan_down_actions():
-    actions = [pad('down')]
+    actions = [_merchant_pad('down')]
     for _ in range(MERCHANT_SCAN_BATCH - 1):
-        actions.extend([{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad('down')])
+        actions.extend([{'type': 'wait', 'ms': MERCHANT_LIST_RELEASE_MS}, _merchant_pad('down')])
     return actions
 
 
@@ -448,7 +464,7 @@ def _scanned_merchant_move(screen, shop, name, rows):
     delta = order.index(name) - order.index(current)
     if delta == 0:
         return None
-    return pad('down' if delta > 0 else 'up')
+    return _merchant_pad('down' if delta > 0 else 'up')
 
 
 def _shop_list_exit(mem, shop, screen):
@@ -574,10 +590,12 @@ def shop_step(screen: Screen, mem):
             n = min(n, room)
         shop['items'][0] = [name, n]
         shop['want'] = [name, n, price]
-        move = menu_to(screen, name)
+        move = _merchant_move_action(menu_to(screen, name))
         movement = merchant_list_batch(screen, name) or move
         actions = menu_confirm_actions(screen, name, mem, move=movement,
-                                       release_ms=VISIBLE_LIST_RELEASE_MS)
+                                       release_ms=MERCHANT_LIST_RELEASE_MS,
+                                       pad_frames=MERCHANT_LIST_PAD_FRAMES,
+                                       batch_max=MERCHANT_LIST_BATCH_MAX)
         if actions is not None:
             shop.pop('unread_selection', None)
             return actions

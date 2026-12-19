@@ -1,7 +1,9 @@
 """Basic menu tempo and strict move+confirm batching contracts."""
 from docich.hanjuku.os_layer.commands import (
     MENU_NAV_BATCH_MAX, MENU_NAV_RELEASE_MS, MENU_NAV_RETRY_HOLD,
-    MERCHANT_LIST_BATCH_MAX, PAD_TAP_HOLD_MS, VISIBLE_LIST_RELEASE_MS,
+    MERCHANT_LIST_BATCH_MAX, MERCHANT_LIST_PAD_FRAMES,
+    MERCHANT_LIST_PAD_HOLD_MS, MERCHANT_LIST_RELEASE_MS, PAD_TAP_HOLD_MS,
+    VISIBLE_LIST_RELEASE_MS,
     menu_confirm_actions, menu_confirm_batch, menu_move, pad)
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
@@ -22,11 +24,14 @@ def rows_screen(rows, hand_y=47):
     return Screen(lines, (26, hand_y - 6, 46, hand_y + 7), '', kind='month_menu')
 
 
-def test_basic_menu_tempo_constants_are_shortened():
+def test_general_tempo_stays_short_and_merchant_keeps_its_calibrated_tempo():
     assert pad('down')['hold_ms'] == 67 == PAD_TAP_HOLD_MS
     assert MENU_NAV_RELEASE_MS == 40
     assert VISIBLE_LIST_RELEASE_MS == 35
-    assert MERCHANT_LIST_BATCH_MAX == 5
+    assert MERCHANT_LIST_BATCH_MAX == 3
+    assert MERCHANT_LIST_PAD_FRAMES == 6
+    assert MERCHANT_LIST_PAD_HOLD_MS == 100
+    assert MERCHANT_LIST_RELEASE_MS == 50
     assert MENU_NAV_RETRY_HOLD == 2
     assert pad('a', 48)['hold_ms'] == 800  # explicit long-hold callers are unchanged
 

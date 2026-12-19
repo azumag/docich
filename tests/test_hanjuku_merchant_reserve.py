@@ -64,7 +64,7 @@ def test_actual_complete_8g_payroll_can_fund_18g_without_a_blind_30g_floor():
 def test_stock_quantity_cap_retains_card_priority_within_available_money():
     mem = memory(); mem['shop']['items'] = [['イッテツーン', 20]]
     screen = stock(35); screen.hand = (98, 185, 120, 200)
-    assert p.shop_step(screen, mem) == [p.pad('a')]
+    assert p.shop_step(screen, mem) == [p.pad('a', 6)]
     assert mem['shop']['want'] == ['イッテツーン', 20, 1]
     assert mem['shop']['items'] == [['イッテツーン', 20]]
 

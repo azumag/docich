@@ -16,10 +16,12 @@ from docich.hanjuku_screen import parse
 def ready(monkeypatch):
     # These unit cases are after all charted purchases. The future-chart
     # guard and the actual monthly _plan integration are tested separately.
-    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None):
+    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None,
+                      pad_frames=None, batch_max=None):
         if move is None:
             return None
-        return [shop_flow.pad('a')] if move == 'here' else (move if isinstance(move, list) else [move])
+        return ([shop_flow.pad('a', pad_frames) if pad_frames is not None else shop_flow.pad('a')] if move == 'here'
+                else (move if isinstance(move, list) else [move]))
     monkeypatch.setattr(shop_flow, 'menu_confirm_actions', movement_only)
     mem = memory(complete=True)
     mem['chapter'] = 3  # most cases pin the chapter-3+ full priority-card contract
@@ -32,6 +34,10 @@ def ready(monkeypatch):
     # same starting point the old "unknown means 0" reading gave them.
     mem['card_stock'] = {name: 0 for name in b.BARGAIN_TARGETS}
     return mem
+
+
+def merchant_pad(button):
+    return p.pad(button, shop_flow.MERCHANT_LIST_PAD_FRAMES)
 
 
 def listing(gold=300, rows=(('ノリウツール', 18),), selected=0):
@@ -70,6 +76,8 @@ def test_a_full_first_page_is_scanned_before_priority_cards_are_bought(ready):
 
     actions = p.shop_step(first, ready)
     assert [a.get('buttons') for a in actions if a.get('type') == 'pad'] == [['down']] * 3
+    assert [a.get('hold_ms') for a in actions if a.get('type') == 'pad'] == [100] * 3
+    assert [a.get('ms') for a in actions if a.get('type') == 'wait'] == [50] * 2
     assert ready['shop'].get('want') is None
 
     assert p.shop_step(middle, ready)[0]['buttons'] == ['down']
@@ -78,7 +86,7 @@ def test_a_full_first_page_is_scanned_before_priority_cards_are_bought(ready):
 
     # The second unchanged bottom read completes the scan. Planning must use
     # the union of every scanned window, not just the cheap first page.
-    assert p.shop_step(bottom, ready) == [p.pad('a')]
+    assert p.shop_step(bottom, ready) == [merchant_pad('a')]
     assert ready['shop']['want'] == ['ファバード', 1, 40]
     assert ['エンジェリン', 2] in ready['shop']['items']
     assert ready['shop']['listed']['ファバード'] == 40
@@ -98,7 +106,7 @@ def test_a_scanned_target_outside_the_current_window_is_navigated_to(ready):
         listing_scan_complete=True,
         listing_scan={'complete': True, 'order': order,
                       'seen': {'ファバード': 40, 'エンジェリン': 32}})
-    assert p.shop_step(paged_listing(first_page), ready) == [p.pad('down')]
+    assert p.shop_step(paged_listing(first_page), ready) == [merchant_pad('down')]
     assert ready['shop']['items'] == [['ファバード', 1]]
     assert ready['shop']['want'] == ['ファバード', 1, 40]
 
@@ -162,7 +170,7 @@ def test_bargain_order_covers_every_target():
 
 
 def test_empty_plan_buys_a_visible_strong_card_with_spare_cash(ready):
-    assert p.shop_step(listing(), ready) == [p.pad('a')]
+    assert p.shop_step(listing(), ready) == [merchant_pad('a')]
     assert ready['shop']['want'] == ['ノリウツール', 3, 18]
     assert ready['shop']['bargain_listing_planned'] is True
     assert not ready['shop'].get('bought')  # selecting is not payment
@@ -188,7 +196,7 @@ def test_actual_cart_stock_replaces_unavailable_provisional_candidates(ready):
     assert ready['shop']['items'][0][0] == 'ファバード'
     # This vendor has only ミックミー: do not walk away just because the
     # first two provisional candidates consumed the preliminary budget.
-    assert p.shop_step(listing(rows=(('ミックミー', 40),)), ready) == [p.pad('a')]
+    assert p.shop_step(listing(rows=(('ミックミー', 40),)), ready) == [merchant_pad('a')]
     assert ready['shop']['want'] == ['ミックミー', 2, 40]
 
 
@@ -196,7 +204,7 @@ def test_actual_cart_stock_replaces_unavailable_provisional_candidates(ready):
 def test_full_payroll_soldier_funds_and_extra_buffer_boundary(ready, gold, qty):
     # 50G pending soldiers remain; wages and the old extra buffer are not deducted.
     actions = p.shop_step(listing(gold), ready)
-    assert actions == [p.pad('a' if qty else 'b')]
+    assert actions == [merchant_pad('a') if qty else p.pad('b')]
     assert (ready['shop'].get('want') or [None, 0])[1] == qty
 
 
@@ -208,7 +216,7 @@ def test_pending_recruit_fee_is_reserved_but_an_affordable_extra_is_bought(ready
                 bargain_planned=True, bargain_listing_planned=True,
                 recruit_priority=True, recruit='check', recruit_reserve=0,
                 soldiers=44, soldiers_done=False)
-    assert p.shop_step(listing(8734, rows=(('ミックミー', 40),)), ready) == [p.pad('a')]
+    assert p.shop_step(listing(8734, rows=(('ミックミー', 40),)), ready) == [merchant_pad('a')]
     assert shop['want'] == ['ミックミー', 2, 40]
 
 
@@ -220,7 +228,7 @@ def test_pending_recruit_fee_stays_out_of_the_extra_budget(ready, gold, bought):
                 recruit_priority=True, recruit='check', recruit_reserve=0,
                 soldiers=50, soldiers_done=False)
     actions = p.shop_step(listing(gold), ready)
-    assert actions == [p.pad('a' if bought else 'b')]
+    assert actions == [merchant_pad('a') if bought else p.pad('b')]
     assert (shop.get('want') or [None, 0])[1] == bought
 
 
@@ -319,7 +327,7 @@ def test_stocked_cards_are_topped_up_with_surplus_cash(ready):
     # 月次の金額・枚数上限と在庫観測の非更新はそのまま。
     ready['card_stock'] = dict(b.BARGAIN_TARGETS)
     before = deepcopy(ready['card_stock'])
-    assert p.shop_step(listing(999), ready) == [p.pad('a')]
+    assert p.shop_step(listing(999), ready) == [merchant_pad('a')]
     shop = ready['shop']
     assert shop['items'] and all(name in b.BARGAIN_TARGETS for name, _ in shop['items'])
     assert sum(b.KNOWN_PRICES[n] * q for n, q in shop['items']) <= b.BARGAIN_MONTHLY_GOLD
@@ -343,7 +351,7 @@ def test_chapter_shop_fabard_at_its_documented_price_is_buyable(ready):
     # docich#6567: ch10's ordinary shop lists ファバード at 96G. The cheaper
     # 40G cave reference is not a ceiling for this legitimate chapter price.
     rows = (('ファバード', 96),)
-    assert p.shop_step(listing(7262, rows), ready) == [p.pad('a')]
+    assert p.shop_step(listing(7262, rows), ready) == [merchant_pad('a')]
     assert ready['shop']['want'] == ['ファバード', 75, 96]
     assert not ready['shop'].get('bought')
 
@@ -358,12 +366,12 @@ def test_weak_priority_card_is_now_an_optional_purchase(ready):
     # 2026-12-06 owner rule: イッテツーン is one of the 16 purchase-priority
     # kinds even though it remains outside the strong-card combat roles.
     rows = (('イッテツーン', 1),)
-    assert p.shop_step(listing(999, rows), ready) == [p.pad('a')]
+    assert p.shop_step(listing(999, rows), ready) == [merchant_pad('a')]
     assert ready['shop']['want'] == ['イッテツーン', 1, 1]
 
 
 def test_exact_quote_rechecks_cash_and_does_not_repeat_after_hotload(ready):
-    assert p.shop_step(listing(142), ready) == [p.pad('a')]
+    assert p.shop_step(listing(142), ready) == [merchant_pad('a')]
     assert ready['shop']['want'] == ['ノリウツール', 3, 18]
     assert p.quantity_step(quote(142, count=3, cost=54), ready) == [p.pad('a')]
     assert ready['shop']['bought'] == [['ノリウツール', 3, 18]]
@@ -436,7 +444,7 @@ def test_round_cash_header_never_poisoned_as_zero_price_stock(ready, gold):
     actions = p.shop_step(listing(gold), ready)
     quantity = min(99 if gold >= b.RICH_MERCHANT_GOLD else 3,
                    max(0, gold - 50) // 18)
-    assert actions == [p.pad('a' if quantity else 'b')]
+    assert actions == [merchant_pad('a') if quantity else p.pad('b')]
     assert ready['shop']['bargain_listing_planned'] is True
     assert (ready['shop'].get('want') or [None, 0])[1] == quantity
     assert not ready['shop'].get('bought')
@@ -481,8 +489,8 @@ def month_pass_spent(mem):
 def test_a_half_price_cart_after_the_month_pass_gets_a_pass_of_its_own(ready):
     month_pass_spent(ready)
     # 最強の可視札（ゼンマイン）へカーソルを下げてから選択する。
-    assert p.shop_step(listing(9987, HALF), ready) == [p.pad('down')]
-    assert p.shop_step(listing(9987, HALF, selected=2), ready) == [p.pad('a')]
+    assert p.shop_step(listing(9987, HALF), ready) == [merchant_pad('down')]
+    assert p.shop_step(listing(9987, HALF, selected=2), ready) == [merchant_pad('a')]
     shop = ready['shop']
     assert shop['want'][0] in dict(HALF) and shop['cheap_vendor'] is True
     assert shop['cheap_vendor_planned'] is True
