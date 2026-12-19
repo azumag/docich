@@ -146,8 +146,8 @@ def _puyo_adapter(g, corner, switch, now, sleep):
 # ---------------------------------------------------------------------------
 
 
-def test_production_catalog_keeps_puyo_manual_with_the_tts_opt_in():
-    # 2026-12-19 オーナー指示: 連鎖パズル対戦はいったん手動専用へ戻す。
+def test_production_catalog_disables_puyo_pending_redesign():
+    # 2026-12-19 オーナー指示: 連鎖パズル対戦は設計やり直しまで停止する。
     import tomllib
 
     raw = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
@@ -156,7 +156,7 @@ def test_production_catalog_keeps_puyo_manual_with_the_tts_opt_in():
     assert len(rows) == 1
     row = rows[0]
     assert row["adapter"] == "puyo" and row["game"] == "puyo-view"
-    assert row["enabled"] is True
+    assert row["enabled"] is False
     assert row["audio_enabled"] is True
     assert row["manual_only"] is True
 
