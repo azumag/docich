@@ -21,6 +21,7 @@ RADIO_FILE_NAMES = [
     "radio_corners.sh",
     "radio_engine.sh",
     "radio_factcheck.sh",
+    "direct_generate.sh",
     "radio_news.sh",
     "radio_news_context.sh",
     "radio_news_priority.sh",

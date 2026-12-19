@@ -1,6 +1,10 @@
 # broadcast/comment.sh - コメント応答生成, コンテキスト構築, advice抽出
 _COMMENT_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
+if [ -f "$_COMMENT_DOCICH_ROOT/scripts/radio/direct_generate.sh" ]; then
+	. "$_COMMENT_DOCICH_ROOT/scripts/radio/direct_generate.sh"
+fi
+
 # 直接 comment_*.txt をpublishする経路も、enqueue_audio_text と同じ
 # queue-wide admission lock/capacity を使う。eloop_lib では既に読み込まれているが、
 # 単体sourceでも制御を欠かないように明示する。
@@ -3453,6 +3457,41 @@ _comment_is_valid_generation_candidate() {
 	_comment_semantic_quality_accepts "$cleaned" "$prompt_file"
 }
 
+# Generate one text-only comment candidate through ADR 0008 Direct HTTP first,
+# while preserving the legacy in-process validator path as the safety fallback.
+# The screen-aware bridge owns COMMENT when screen context is enabled; bypassing
+# it here would silently drop image context, so direct generation is text-only.
+_comment_generate_attempt_text() {
+	local prompt_file="$1" legacy_agents="$2" legacy_timeout="$3" last_agent_file="$4" failure_kind_file="$5"
+	local output="" rc=1 direct_attempted=0
+	if [ "${COMMENT_SCREEN_CONTEXT_ENABLED:-0}" != "1" ] &&
+		[ "${DOCICH_COMMENT_DIRECT_HTTP:-1}" = "1" ] &&
+		declare -F _docich_direct_generate >/dev/null 2>&1 &&
+		_docich_direct_generate_available; then
+		direct_attempted=1
+		if output=$(_docich_direct_generate \
+			"COMMENT" "$prompt_file" "${DOCICH_COMMENT_DIRECT_AGENTS:-@direct_default}" \
+			"${COMMENT_AGENT_TIMEOUT:-45}" "" "_comment_is_valid_generation_candidate" \
+			"$last_agent_file" "$failure_kind_file"); then
+			rc=0
+		else
+			rc=$?
+		fi
+		[ "$rc" -eq 0 ] || output=""
+	fi
+	if { [ "$direct_attempted" != "1" ] || [ "${DOCICH_COMMENT_DIRECT_FALLBACK_CLI:-1}" = "1" ]; } &&
+		{ [ "$rc" -ne 0 ] || [ -z "$output" ]; }; then
+		if output=$(ai_generate_list "COMMENT" "$prompt_file" "$legacy_agents" \
+			"$legacy_timeout" "_comment_is_valid_generation_candidate" "$last_agent_file" "$failure_kind_file"); then
+			rc=0
+		else
+			rc=$?
+		fi
+	fi
+	printf '%s' "$output"
+	return "$rc"
+}
+
 # docich#1182: WebUI 生成中インジケータの詳細表示用 writer。tmp/state/.comment_gen_state
 # (generating: 行の有無) だけでは「どのモデル・何件・何試行目・生きているか」が
 # 分からず、生成途中で表示が消えるため、機械可読の detail JSON を並行して置く。
@@ -4143,8 +4182,8 @@ RETRYCOMMENT
 			local comment_last_agent_file comment_failure_kind_file attempt_failure_kind
 			comment_last_agent_file=$(mktemp /tmp/eloop_comment_last_agent_XXXXXXXX)
 			comment_failure_kind_file=$(mktemp /tmp/eloop_comment_failure_kind_XXXXXXXX)
-			attempt_talk=$(ai_generate_list "COMMENT" "$prompt_for_attempt" "$comment_agent_list" \
-				"${COMMENT_CODEX_TIMEOUT:-90}" "_comment_is_valid_generation_candidate" "$comment_last_agent_file" "$comment_failure_kind_file")
+			attempt_talk=$(_comment_generate_attempt_text "$prompt_for_attempt" "$comment_agent_list" \
+				"${COMMENT_CODEX_TIMEOUT:-90}" "$comment_last_agent_file" "$comment_failure_kind_file")
 			attempt_rc=$?
 			attempt_model=$(cat "$comment_last_agent_file" 2>/dev/null)
 			attempt_failure_kind=$(cat "$comment_failure_kind_file" 2>/dev/null)
