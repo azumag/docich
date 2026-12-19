@@ -98,9 +98,15 @@ class AssessTests(unittest.TestCase):
     def test_fixed_enums_stay_in_sync_with_the_rotation_ledger(self):
         sys.path.insert(0, str(ROOT / "src"))
         from docich.corner_rotation import ERROR_KINDS, FAILED_CORNER_REASONS
+        from docich.adapters.new_corner_program import PREPARE_STAGES, PREPARE_STATUSES
+        from ops.vm_actions import collect_diagnostics as collector
 
         self.assertEqual(health.ERROR_KINDS, ERROR_KINDS)
         self.assertEqual(health.FAILED_CORNER_REASONS, FAILED_CORNER_REASONS)
+        self.assertEqual(health.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
+        self.assertEqual(health.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
+        self.assertEqual(collector.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
+        self.assertEqual(collector.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
 
     def test_healthy_snapshot_has_no_alerts(self):
         assessment = health.assess(base_document())
@@ -184,6 +190,84 @@ class AssessTests(unittest.TestCase):
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot["hanjuku_mirror"], "absent")
         self.assertEqual(snapshot["hanjuku_mirror_framerate"], -1)
+
+    def test_snapshot_uses_hard_ceiling_new_corner_fallback(self):
+        document = base_document(rotation={"status": "running"})
+        rotation = document["diagnostics"]["corners"]["corner_rotation"]
+        rotation["corner_states"] = {
+            "new_corner": {
+                "present": True,
+                "readable": True,
+                "status": "interrupted",
+                "game": "geography-world-view",
+            },
+        }
+        document["diagnostics"]["corners"] = {
+            "status": "output_omitted",
+            "reason": "hard_ceiling",
+            "corner_rotation": rotation,
+            "game_switch": {"phase": "ready", "active_game": "sorengame"},
+        }
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["new_corner_status"], "interrupted")
+        self.assertEqual(snapshot["new_corner_game"], "geography-world-view")
+
+    def test_snapshot_and_start_failure_project_prepare_evidence(self):
+        document = base_document(
+            states={
+                "new_corner": {
+                    "readable": True,
+                    "status": "interrupted",
+                    "game": "geography-world-view",
+                    "completed_at": NOW - 900,
+                    "end_reason": "switch-terminal-before-corner-active",
+                    "start_failure_code": "prepare_failed",
+                },
+                "new_corner_prepare": {
+                    "present": True,
+                    "readable": True,
+                    "status": "material_unavailable",
+                    "stage": "production",
+                    "game": "geography-world-view",
+                    "age_sec": 870,
+                },
+            },
+        )
+        assessment = health.assess(document)
+        snapshot = assessment["snapshot"]
+        self.assertEqual(snapshot["prepare_status"], "material_unavailable")
+        self.assertEqual(snapshot["prepare_stage"], "production")
+        self.assertEqual(snapshot["prepare_age_sec"], 870)
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["prepare_status"], "material_unavailable")
+        self.assertEqual(row["prepare_stage"], "production")
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertIn("prepare_status: `material_unavailable`", body)
+
+    def test_prepare_evidence_does_not_attach_to_a_different_new_corner_game(self):
+        document = base_document(
+            states={
+                "new_corner": {
+                    "readable": True,
+                    "status": "interrupted",
+                    "game": "geography-world-view",
+                    "completed_at": NOW - 900,
+                    "end_reason": "switch-terminal-before-corner-active",
+                    "start_failure_code": "prepare_failed",
+                },
+                "new_corner_prepare": {
+                    "present": True,
+                    "readable": True,
+                    "status": "generation_failed",
+                    "stage": "production",
+                    "game": "english-view",
+                    "age_sec": 870,
+                },
+            },
+        )
+        row = health.assess(document)["abnormal"][0]
+        self.assertNotIn("prepare_status", row)
 
     def test_missing_or_unreadable_rotation_is_unavailable(self):
         for document in (

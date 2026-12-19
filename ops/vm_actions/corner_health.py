@@ -90,6 +90,13 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
+NEW_CORNER_PREPARE_STAGES = frozenset({"config", "production", "validation", "storage"})
+NEW_CORNER_PREPARE_STATUSES = frozenset({
+    "ok", "disabled", "invalid_config", "invalid_input", "material_unavailable",
+    "input_limit", "timeout", "generation_failed", "invalid_output", "invalid_record",
+    "draft_agents_missing", "record_contract_failed", "record_too_large",
+    "record_store_failed", "unknown",
+})
 
 # A switch that failed before the corner became active settles as
 # ``interrupted`` within about a minute, so the ``failed`` rule never sees it.
@@ -259,6 +266,24 @@ def _bool(value):
     return value if isinstance(value, bool) else None
 
 
+def _prepare_details(entry):
+    """Fixed new-corner preflight outcome, when the evidence file exists."""
+    if not isinstance(entry, dict) or entry.get("present") is not True:
+        return None
+    if entry.get("readable") is not True:
+        return {"prepare_status": "unknown", "prepare_stage": "unknown",
+                "prepare_age_sec": -1, "prepare_game": None}
+    age = _age(entry.get("age_sec"))
+    if age is not None and age > 30 * 86400:
+        age = None
+    return {
+        "prepare_status": _fixed(entry.get("status"), NEW_CORNER_PREPARE_STATUSES),
+        "prepare_stage": _fixed(entry.get("stage"), NEW_CORNER_PREPARE_STAGES),
+        "prepare_age_sec": age if age is not None else -1,
+        "prepare_game": _safe_id(entry.get("game")),
+    }
+
+
 def _iso_utc(epoch):
     try:
         return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime(
@@ -293,7 +318,7 @@ def _snapshot(corners, rotation, audio_priority=None):
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
         switch = {}
-    new_corner = corners.get("new_corner")
+    new_corner = _corner_state_entries(corners, rotation).get("new_corner")
     if not isinstance(new_corner, dict):
         new_corner = {}
     pending_age = rotation.get("pending_age_sec")
@@ -325,6 +350,9 @@ def _snapshot(corners, rotation, audio_priority=None):
             next_age if type(next_age) is int and 0 <= next_age <= 86400 else -1
         ),
     }
+    prepare = _prepare_details(corners.get("new_corner_prepare"))
+    if prepare is not None:
+        result.update(prepare)
     if isinstance(audio_priority, dict):
         mirror = audio_priority.get("mirror")
         framerate = mirror.get("framerate") if isinstance(mirror, dict) else None
@@ -461,6 +489,7 @@ def _later_completed_corner_state(states, corner, at):
 def _abnormal_rows(corners, rotation, now):
     rows = {}
     states = _corner_state_entries(corners, rotation)
+    prepare = _prepare_details(corners.get("new_corner_prepare"))
     for name in CORNER_STATE_NAMES:
         entry = states.get(name)
         if not isinstance(entry, dict):
@@ -510,6 +539,11 @@ def _abnormal_rows(corners, rotation, now):
         if start_failure_code is not None:
             row["end_reason"] = START_FAILURE_END_REASON
             row["start_failure_code"] = start_failure_code
+            if (name == "new_corner" and prepare is not None
+                    and prepare.get("prepare_game") == row.get("game")):
+                row["prepare_status"] = prepare["prepare_status"]
+                row["prepare_stage"] = prepare["prepare_stage"]
+                row["prepare_age_sec"] = prepare["prepare_age_sec"]
         rows[name] = row
 
     audit = rotation.get("failed_corners")
@@ -744,6 +778,10 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
             lines.append(f"  - end_reason: `{row['end_reason']}`")
         if row.get("start_failure_code"):
             lines.append(f"  - start_failure_code: `{row['start_failure_code']}`")
+        if row.get("prepare_status"):
+            lines.append(f"  - prepare_status: `{row['prepare_status']}`")
+        if row.get("prepare_stage"):
+            lines.append(f"  - prepare_stage: `{row['prepare_stage']}`")
         if row.get("audio_delivery_status"):
             lines.append(f"  - audio_delivery_status: `{row['audio_delivery_status']}`")
         if row.get("audio_delivery_reason"):
@@ -1003,6 +1041,11 @@ def run(
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
+        if "prepare_status" in snapshot:
+            line += (
+                f" prepare_status={snapshot['prepare_status']}"
+                f" prepare_age_sec={snapshot['prepare_age_sec']}"
+            )
         if "hanjuku_mirror" in snapshot:
             line += (
                 f" hanjuku_mirror={snapshot['hanjuku_mirror']}"

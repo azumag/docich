@@ -6687,6 +6687,47 @@ CORNER_STATE_FILES = {
     "new_corner": "new_corner.json",
 }
 
+NEW_CORNER_PREPARE_STATE_FILE = "new_corner_prepare.json"
+NEW_CORNER_PREPARE_STAGES = frozenset({"config", "production", "validation", "storage"})
+NEW_CORNER_PREPARE_STATUSES = frozenset({
+    "ok", "disabled", "invalid_config", "invalid_input", "material_unavailable",
+    "input_limit", "timeout", "generation_failed", "invalid_output", "invalid_record",
+    "draft_agents_missing", "record_contract_failed", "record_too_large",
+    "record_store_failed", "unknown",
+})
+
+def _prepare_safe_id(value):
+    return (value if isinstance(value, str)
+            and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", value) else None)
+
+
+def _collect_new_corner_prepare(state_dir, now):
+    """Fixed preflight outcome only; never prompts, URLs, or model text."""
+    present, readable, data = _load_state_file(Path(state_dir) / NEW_CORNER_PREPARE_STATE_FILE)
+    entry = {"present": present, "readable": readable}
+    if not readable:
+        return entry
+    if data.get("schema_version") != 1:
+        data = {}
+    recorded_at = _finite_number(data.get("recorded_at"))
+    age_sec = None
+    if recorded_at is not None and 0 < recorded_at <= now + 300:
+        age_sec = max(0, min(30 * 86400, int(now - recorded_at)))
+    generation = _bounded_int(data.get("generation"))
+    entry.update(
+        status=(data.get("status") if data.get("status") in NEW_CORNER_PREPARE_STATUSES
+                else "unknown"),
+        stage=(data.get("stage") if data.get("stage") in NEW_CORNER_PREPARE_STAGES
+               else "production"),
+        corner=_prepare_safe_id(data.get("corner")),
+        game=_prepare_safe_id(data.get("game")),
+        generation=generation if generation is not None and 0 < generation < 10**9 else None,
+        recorded_at=recorded_at,
+        age_sec=age_sec,
+    )
+    return entry
+
+
 # Fixed enum of the switch result a corner recorded in its own state file.
 SWITCH_STATUSES = frozenset({"queued", "succeeded", "failed", "rolled_back"})
 
@@ -11544,6 +11585,10 @@ def _collect_corner_files(state_dir, payload, now):
                  or "corner-terminal-game-retained") if retained else None
             )
         payload[name] = entry
+
+    prepare = _collect_new_corner_prepare(state_dir, now)
+    if prepare["present"] or prepare["readable"]:
+        payload["new_corner_prepare"] = prepare
 
     present, readable, data = _load_state_file(state_dir / "trading" / "presentation.json")
     entry = {"present": present, "readable": readable}
@@ -19998,13 +20043,15 @@ def _corner_monitor_projection(entry):
 
 
 # Corners entries that never stub individually: ``game_switch`` is the
-# identity of what is actually on screen and ``corner_rotation`` is the
-# ledger an operator opens diagnostics to check when the rotation wedges.
-# Both are bounded and small, so the whole-section drop keeps them inside
-# the omission marker too (#3149): a fat envelope that still cannot fit
-# must not blank the switch identity and the failed-corner ledger at the
+# identity of what is actually on screen, ``corner_rotation`` is the
+# ledger an operator opens diagnostics to check when the rotation wedges,
+# and ``new_corner_prepare`` is the fixed preflight outcome for a view whose
+# runtime evidence is rolled back with the failed start. All are bounded and
+# small, so the whole-section drop keeps them inside the omission marker too
+# (#3149): a fat envelope that still cannot fit must not blank the switch
+# identity, the failed-corner ledger, and that start-failure evidence at the
 # same time.
-_CORNER_HARD_KEEP = ("game_switch", "corner_rotation")
+_CORNER_HARD_KEEP = ("game_switch", "corner_rotation", "new_corner_prepare")
 
 
 def _section_omission_stub(key, value):
