@@ -178,3 +178,45 @@ def test_preprint_status_and_limitations_are_preserved_separately():
     assert paper["reviewStatus"] == "preprint"
     assert "査読" in paper["limitations"] or "preprint" in paper["limitations"]
     assert result.record["nonProductionAcceptance"]["mustStatePreprintStatusIfUnreviewed"] is True
+
+
+def test_markdown_fenced_json_is_accepted_without_relaxing_schema():
+    raw = "原稿JSONです。\n```json\n" + generated_output() + "\n```"
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, raw, AGENT),
+    )
+    assert result.ok
+    assert result.record["paper"]["applicationTargets"]
+
+
+def test_schema_invalid_output_gets_one_bounded_repair_attempt():
+    calls = []
+    invalid = json.dumps({"draft": json.loads(generated_output())}, ensure_ascii=False)
+
+    def generator(*args, **kwargs):
+        calls.append(kwargs)
+        if len(calls) == 1:
+            return DispatchResult(0, invalid, AGENT)
+        return DispatchResult(0, generated_output(), AGENT)
+
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(), generator=generator,
+    )
+    assert result.ok
+    assert [call["label"] for call in calls] == [
+        "CORNER:paper-corner-draft",
+        "CORNER:paper-corner-draft-repair",
+    ]
+    assert "invalidDraft" in calls[1]["prompt_text"]
+    assert "no wrapper key" in calls[1]["prompt_text"]
+
+
+def test_unrepairable_schema_failure_has_a_fixed_reason():
+    invalid = json.dumps({"draft": json.loads(generated_output())}, ensure_ascii=False)
+    result = generate_record(
+        metadata(), bundle(), agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: DispatchResult(0, invalid, AGENT),
+    )
+    assert result.status == "invalid_output"
+    assert result.reason == "missing_keys"

@@ -1136,7 +1136,7 @@ class DoushiCornerAdapter:
 
 
 class PuyoCornerAdapter:
-    """Bounded ぷよぷよクローン self-play view through the shared slot.
+    """Bounded 連鎖パズル対戦 self-play view through the shared slot.
 
     Read-only display of one played offline match (Issue #698, default
     disabled and manual_only). No audio, no fetch and no live_eligible run.
@@ -1188,6 +1188,7 @@ class TrpgCornerAdapter:
 
     def __init__(self, g, corner):
         from .trpg_program import DEFAULT_DURATION_MINUTES, TrpgProgramManager
+        from .trpg_session import default_poll_client_factory
         from .trpg_view import VIEW_NAME
 
         if corner.game != VIEW_NAME or corner.live_eligible is not False:
@@ -1199,6 +1200,7 @@ class TrpgCornerAdapter:
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
             audio_enabled=corner.audio_enabled,
+            poll_client_factory=default_poll_client_factory,
         )
         self.state_path = self.manager.state_path
 

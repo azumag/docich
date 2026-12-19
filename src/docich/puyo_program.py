@@ -1,4 +1,4 @@
-"""Bounded lifecycle owner for the read-only ぷよぷよクローン program view.
+"""Bounded lifecycle owner for the read-only 連鎖パズル対戦 program view.
 
 Scheduling and shared program-slot arbitration stay in corner_rotation and
 corner_adapters. GameSwitch owns boundary waits, runtime teardown, rollback and

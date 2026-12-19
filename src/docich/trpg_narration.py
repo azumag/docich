@@ -43,7 +43,8 @@ _INTRO_TEXT = (
 )
 
 _SCENE_TEXT = "シーン「{scene}」です。{text}"
-_CHOICE_TEXT = "選択肢を投票で決めてください。"
+_CHOICE_TEXT = "選択肢を !1 のようにチャットで投票してください。"
+_POLL_CHOICE_TEXT = "選択肢をTwitch投票で決めてください。"
 _ACCUSATION_TEXT = "推理タイムです。犯人だと思う容疑者を予想してください。"
 _REVEAL_TEXT = "答えの開示です。犯人は{culprit}でした。手法は{method}、動機は{motive}。"
 
@@ -66,8 +67,9 @@ def scene_text(scene: str, text: str) -> str:
     return _SCENE_TEXT.format(scene=scene, text=text)[:MAX_SPEECH]
 
 
-def choice_text() -> str:
-    return _CHOICE_TEXT[:MAX_SPEECH]
+def choice_text(native_poll: bool = False) -> str:
+    text = _POLL_CHOICE_TEXT if native_poll else _CHOICE_TEXT
+    return text[:MAX_SPEECH]
 
 
 def accusation_text() -> str:

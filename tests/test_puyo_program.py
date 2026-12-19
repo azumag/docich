@@ -1,4 +1,4 @@
-"""Offline lifecycle checks for the default-disabled ぷよぷよクローン corner."""
+"""Offline lifecycle checks for the default-disabled 連鎖パズル対戦 corner."""
 from __future__ import annotations
 
 import json
@@ -146,8 +146,8 @@ def _puyo_adapter(g, corner, switch, now, sleep):
 # ---------------------------------------------------------------------------
 
 
-def test_production_catalog_activates_puyo_with_the_tts_opt_in():
-    # 2026-12-19 オーナー指示: 完成済みの手動専用コーナーを自動抽選へ入れる。
+def test_production_catalog_disables_puyo_pending_redesign():
+    # 2026-12-19 オーナー指示: 連鎖パズル対戦は設計やり直しまで停止する。
     import tomllib
 
     raw = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
@@ -156,9 +156,9 @@ def test_production_catalog_activates_puyo_with_the_tts_opt_in():
     assert len(rows) == 1
     row = rows[0]
     assert row["adapter"] == "puyo" and row["game"] == "puyo-view"
-    assert row["enabled"] is True
+    assert row["enabled"] is False
     assert row["audio_enabled"] is True
-    assert "manual_only" not in row
+    assert row["manual_only"] is True
 
 
 def test_puyo_catalog_row_requires_the_reviewed_identity_and_bounds(tmp_path):
@@ -399,8 +399,8 @@ def test_puyo_slot_announces_start_and_result_once(tmp_path):
     assert adapter.manager.run_rotation(request_id) == "completed"
 
     assert len(calls) == 2
-    assert calls[0]["title"] == "ぷよぷよ対戦開始"
-    assert "!puyo join" in calls[0]["body"]
+    assert calls[0]["title"] == "連鎖パズル対戦開始"
+    assert "!rensa join" in calls[0]["body"]
     assert calls[1]["request_id"] == request_id
     assert "プレイヤーの勝ち" in calls[1]["body"] or "結果" in calls[1]["body"]
     for row in calls:

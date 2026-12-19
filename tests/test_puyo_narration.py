@@ -1,4 +1,4 @@
-"""Offline narration contract for the ぷよぷよクローン corner (Issue #698).
+"""Offline narration contract for the 連鎖パズル対戦 corner (Issue #698).
 
 No VM, no Twitch; sinks are replaced by in-memory fakes like the doushi/yoso
 narration tests.
@@ -32,7 +32,7 @@ def entry(**kw):
 
 def test_start_invitation_is_fixed_and_bounded():
     text = pn.start_speech()
-    assert "!puyo join" in text
+    assert "!rensa join" in text
     assert len(text) <= pn.MAX_SPEECH
     assert pn.result_text(entry(winner="draw"))[:10] != text[:10]
 
@@ -69,7 +69,7 @@ def test_announce_publishes_the_game_event_and_gates_speech(tmp_path, monkeypatc
 
     g = SimpleNamespace(state_dir="/nonexistent-soren-root")
     result = pn.announce(
-        g, "ぷよぷよ対戦開始", "参加は !puyo join", request_id="req-1",
+        g, "連鎖パズル対戦開始", "参加は !rensa join", request_id="req-1",
         audio_enabled=True, overlay=lambda root, ev: sent.append(ev) or "sent",
         speech=lambda *a, **kw: speeches.append((a, kw)) or "sent",
         now=lambda: 1730000000.0, speaker="announcer",
@@ -78,7 +78,7 @@ def test_announce_publishes_the_game_event_and_gates_speech(tmp_path, monkeypatc
     event = sent[0]
     assert event["category"] == "game" and event["source_id"] == "puyo:req-1"
     assert event["ts"] == 1730000000
-    assert "!puyo join" in speeches[0][0][1]
+    assert "!rensa join" in speeches[0][0][1]
 
     # audio off → speech stays skipped, overlay goes out anyway
     result = pn.announce(

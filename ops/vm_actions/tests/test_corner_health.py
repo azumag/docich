@@ -1231,6 +1231,20 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("environment: vm-operations", self.text)
         self.assertIn("issues: write", self.text)
 
+    def test_successful_production_deploy_triggers_a_post_deploy_probe(self):
+        self.assertIn('workflows: ["VM operations"]', self.text)
+        self.assertIn("types: [completed]", self.text)
+        self.assertIn("github.event_name == 'workflow_run'", self.text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", self.text)
+        self.assertIn("github.event.workflow_run.event == 'push'", self.text)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", self.text)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", self.text)
+        self.assertIn("github.event.workflow_run.actor.id == 9018513", self.text)
+        self.assertIn("github.event.workflow_run.actor.id == 158243242", self.text)
+
+    def test_owner_dispatch_gate_cannot_cover_workflow_run_implicitly(self):
+        self.assertIn("github.event_name == 'workflow_dispatch' &&\n            github.actor_id == 9018513", self.text)
+
     def test_uses_read_only_diagnostics_and_the_health_module(self):
         self.assertIn("diagnostics docich production", self.text)
         self.assertIn("ops/vm_actions/corner_health.py", self.text)

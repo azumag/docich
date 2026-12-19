@@ -32,7 +32,7 @@ from ..research_paper_primary import (
     fetch_primary_paper,
 )
 from .base import AdapterError
-from .new_corner_program import NewCornerProgramViewAdapter
+from .new_corner_program import NewCornerProgramViewAdapter, PREPARE_STATUSES
 
 CORNER_ID = "research-paper"
 VIEW_NAME = "research-paper-view"
@@ -58,6 +58,10 @@ def _pipeline_env() -> dict[str, str]:
     return env
 
 
+def _prepare_status(status: str) -> str:
+    return status if status in PREPARE_STATUSES else "generation_failed"
+
+
 class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
     """A generation-bound local server showing one verified paper record."""
 
@@ -65,8 +69,10 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         try:
             config = load_research_paper_config(self.g)
         except ResearchPaperConfigError:
+            self._write_prepare_evidence("invalid_config", "config")
             raise AdapterError("research-paper corner is not configured") from None
         if config["enabled"] is not True:
+            self._write_prepare_evidence("disabled", "config")
             raise AdapterError("research-paper corner is disabled")
 
         env = _pipeline_env()
@@ -78,6 +84,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             timeout_sec=DISCOVERY_TIMEOUT_S,
         )
         if not discovery.ok or not discovery.candidates:
+            self._write_prepare_evidence("material_unavailable", "material")
             raise AdapterError(f"research-paper discovery unavailable ({discovery.status})")
 
         primary = None
@@ -99,6 +106,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 primary = attempt
                 break
         if primary is None:
+            self._write_prepare_evidence("material_unavailable", "material")
             raise AdapterError(f"research-paper primary source unavailable ({primary_status})")
 
         draft = generate_record(
@@ -109,6 +117,9 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             timeout_sec=DRAFT_TIMEOUT_S,
         )
         if not draft.ok or draft.record is None:
+            status = _prepare_status(draft.status)
+            stage = "config" if status in {"disabled", "invalid_config"} else "draft"
+            self._write_prepare_evidence(status, stage, getattr(draft, "reason", ""))
             raise AdapterError(f"research-paper draft unavailable ({draft.status})")
 
         record = dict(draft.record)
@@ -121,7 +132,9 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         try:
             validate_record(record, CORNER_ID)
         except (CornerRuntimeError, TypeError, ValueError, KeyError):
+            self._write_prepare_evidence("invalid_record", "validation")
             raise AdapterError("research-paper record failed the runtime contract") from None
+        self._write_prepare_evidence("ok", "production")
         return {"corner": CORNER_ID, "record": record}
 
 
