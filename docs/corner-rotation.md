@@ -53,12 +53,19 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 
 ## dispatch policy（`schedule_mode`）
 
-- `interval`: 目標間隔は `interval_minutes`（分）秒。未設定なら 86400/N秒で、毎tickに実効Nを
-  再評価する（N=0なら待機）。次の発火は「直近の発火 + 目標間隔」。遅延やcornerの長さによって
-  本数/日を保証しない。取りこぼしは1回にまとめ、過去slotを連発しない。
-  例: `interval_minutes=30` なら30分ごとに1本。N件を消化して全eligible cornerが
+- `interval`: 待ち時間は `[corner_rotation.tier_intervals_minutes]` の3段階
+  （`short` / `medium` / `long`）で、corners 各行の `tier` が参照する（未指定は `medium`）。
+  次の発火は「直前のコーナー終了時刻 + そのコーナーのtierの待ち時間」で、開始時刻から
+  ではなく終了後の空き時間として数える。2026-12-20 オーナー指示で本番は
+  `short=15` / `medium=30` / `long=30`（`long` は暫定）とし、短いコーナーは終了後15分、
+  中程度・長時間のコーナーも終了後30分待つ。`tier_intervals_minutes` が無い旧設定では
+  `interval_minutes`（分）秒、それも未設定なら86400/N秒を待ち時間として毎tickに実効Nを
+  再評価する（N=0なら待機）。遅延やcornerの長さによって本数/日は保証しない。
+  取りこぼしは1回にまとめ、過去slotを連発しない。N件を消化して全eligible cornerが
   24h cooldown中でも次のinterval枠は空けず、残りクールダウンが最短のcornerを開始する
   （2026-11-22 オーナー決定）。
+- `interrupted` / `expired` / `failed` / `unverified` の異常終了後は、tierの待ち時間を
+  置かず次tickで別cornerを即時起動する（既存契約 #7405）。
 - `queue`: 間隔アンカーを使わず、共有スロットが空き次第、rolling cooldown外の候補から
   **一様ランダム**に1本選んで連続発火する。乱数は `seed`・`slot`・corner IDのSHA-256で
   与えるため、同じledger seedと同じslotでは再現でき、再起動で再抽選しない（`slot`は発火ごとに
@@ -87,15 +94,24 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 
 ## 時間と重複排除（interval mode）
 
-- 目標間隔は `interval_minutes` 設定時はその値、未設定なら86400/N秒。毎tickに実効Nを再評価する。N=0なら待機する。
+- 待ち時間は `tier_intervals_minutes` 設定時はそのコーナーのtier値、無い設定では
+  `interval_minutes` 設定時はその値、それも未設定なら86400/N秒。毎tickに実効Nを再評価する。
+  N=0なら待機する。productionの区分（2026-12-20）は `short` = text-game・weather・
+  jiji-news・yosou-oh・doushi-card・puyo-corner・trpg-corner・communist-law-simulator・
+  kenbun・research-paper・ai-civilization-observer、`medium` = paper・meriken・tsuitate・
+  mystery、`long` = nethack・hanjuku-hero・hanjuku-speedrun（`long` の30分は暫定）。
 - 選択候補は有効cornerのうち、予約・実開始・終了・手動使用が直近24時間にないもの。
   終了時刻も使用に数える保守的な契約とし、長時間枠・遅延開始でcooldownが短くならない。
-  24時間ちょうどで再び候補になる。したがって `interval_minutes`（未設定なら24/N）は目標であり、
-  遅延やcornerの長さによって本数/日を保証しない。候補空は待機せず、最後の使用が最も古いcorner（残りクールダウン最短）を
+  24時間ちょうどで再び候補になる。したがってtier待ち・`interval_minutes`（未設定なら24/N）は
+  目標であり、遅延やcornerの長さによって本数/日を保証しない。候補空は待機せず、最後の使用が最も古いcorner（残りクールダウン最短）を
   次の枠で開始する。次の枠はinterval modeではinterval anchor、queue modeでは共有slotが
   空いた時点。予約済みmanualのcornerと休止・無効のcornerはこのfallbackから除外する。
 - 初回はdue。既存retro履歴があれば引き継ぐ。取りこぼしは1回にまとめ、過去slotを連発しない。
-  次回は実際に受理/開始したslotから `interval_minutes`（未設定なら24/N）。queuedの遅延開始が分かればanchorを更新する。
+  次回は直前のコーナー終了時刻にそのコーナーのtier待ちを足した時刻（終了時刻の観測が無い
+  旧ledgerでは `last_slot_at` 基準）。queuedの遅延開始が分かれば終了時刻を観測に合わせて
+  anchorを更新する。手動実行の終了も同じtier待ちを次の自動枠へ適用する。
+  待ちの基準コーナーはledgerの `last_run_corner` に保持し、旧ledgerは `last_result.corner`
+  から補完する。
 - 永続seed、slot番号、corner IDのSHA-256順位で候補を選ぶ。登録順に依存せず、同じseedと
   clockで再現可能。seedは初回だけ生成し、再起動による再抽選をしない。全cornerがcooldown中の
   fallbackだけは、最後の使用が最も古いcornerを選ぶ（同時刻ならcorner ID順で安定）。

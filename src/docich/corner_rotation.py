@@ -18,9 +18,11 @@ import time
 import uuid
 
 from .corner_catalog import (
+    DEFAULT_CORNER_TIER,
     RETIRED_ADAPTERS,
     RETIRED_CORNER_IDS,
     configured_interval_seconds,
+    configured_tier_intervals_seconds,
     cooldown_seconds,
     load_catalog,
     prediction_handoff_seconds,
@@ -349,6 +351,9 @@ class CornerRotationManager:
         self.cooldown_seconds = cooldown_seconds(g)
         # Fixed interval-mode cadence, or None for the 24h/N target.
         self.configured_interval = configured_interval_seconds(g)
+        # Three-tier post-corner wait (short/medium/long), or None when the
+        # catalog uses the legacy fixed interval / 24h-over-N target.
+        self.tier_intervals = configured_tier_intervals_seconds(g)
         self.prediction_hold_wait_seconds = prediction_hold_wait_seconds(g)
         self.prediction_handoff_seconds = prediction_handoff_seconds(g)
         self.path = Path(g.state_dir) / LEDGER_FILE
@@ -755,6 +760,9 @@ class CornerRotationManager:
             timestamp(state[key])
         if state.get("last_slot_at") is not None:
             timestamp(state["last_slot_at"])
+        if (state.get("last_run_corner") is not None
+                and not isinstance(state["last_run_corner"], str)):
+            raise RotationError("invalid rotation state")
         for row in state["history"]:
             if not isinstance(row.get("corner"), str):
                 raise RotationError("invalid cooldown identity")
@@ -1697,12 +1705,72 @@ class CornerRotationManager:
         path = getattr(adapter, "state_path", None)
         return path is not None and Path(path) in unretired
 
-    def _target_interval(self, eligible):
-        """Interval-mode target cadence: configured value, else 24h/N (or None)."""
+    def _corner_tier(self, corner_id):
+        for corner in self.catalog:
+            if corner.id == corner_id:
+                return corner.tier
+        return DEFAULT_CORNER_TIER
 
+    def _target_interval(self, eligible, corner_id=None):
+        """Interval-mode post-corner wait: tier wait, fixed cadence, or 24h/N.
+
+        With ``[corner_rotation.tier_intervals_minutes]`` configured, the
+        wait after a corner comes from that corner's tier (short/medium/long;
+        omitted rows use the medium default). Without the tier table the
+        legacy ``interval_minutes`` or 24h/N target is kept for compatibility.
+        """
+
+        if self.tier_intervals is not None:
+            if corner_id is not None:
+                tier = self._corner_tier(corner_id)
+                return self.tier_intervals.get(
+                    tier, self.tier_intervals[DEFAULT_CORNER_TIER]
+                )
+            if self.configured_interval is not None:
+                return self.configured_interval
+            return self.tier_intervals[DEFAULT_CORNER_TIER]
         if self.configured_interval is not None:
             return self.configured_interval
         return DAY / len(eligible) if eligible else None
+
+    def _interval_anchor_corner(self, state):
+        """Corner whose tier determines the current interval-mode wait."""
+
+        pending = state.get("pending")
+        if isinstance(pending, dict) and isinstance(pending.get("corner"), str):
+            return pending["corner"]
+        manual = state.get("manual_pending")
+        if isinstance(manual, dict) and isinstance(manual.get("corner"), str):
+            return manual["corner"]
+        if isinstance(state.get("last_run_corner"), str):
+            return state["last_run_corner"]
+        result = state.get("last_result")
+        if isinstance(result, dict) and isinstance(result.get("corner"), str):
+            return result["corner"]
+        return None
+
+    def _interval_due_at(self, state, now, eligible):
+        """Next automatic start: last corner end + its tier wait (or now on failure)."""
+
+        if failure_followup_corner(state) is not None:
+            return now
+        if state.get("last_slot_at") is not None:
+            wait = self._target_interval(eligible, self._interval_anchor_corner(state))
+            if wait is not None:
+                return timestamp(state["last_slot_at"]) + wait
+        return timestamp(state["next_due_at"])
+
+    def _refresh_interval_state(self, state, now, eligible):
+        """Refresh effective wait and due anchor before notice/dispatch."""
+
+        if self.schedule_mode != "interval":
+            state["interval_seconds"] = None
+            return
+        wait = self._target_interval(eligible, self._interval_anchor_corner(state))
+        state["interval_seconds"] = wait
+        if state.get("pending") is not None or state.get("manual_pending") is not None:
+            return
+        state["next_due_at"] = self._interval_due_at(state, now, eligible)
 
     def _eligible(self, *, include_manual_only=False):
         result, excluded = [], {}
@@ -1824,15 +1892,9 @@ class CornerRotationManager:
         if self.schedule_mode == "interval" and eligible:
             auto = self._planned_notice(state, now, eligible, reserved_corner)
             if auto is None:
-                # Mirror the dispatcher's own anchor: the fixed interval is
-                # measured from the last actual start.
-                immediate_failure_corner = failure_followup_corner(state)
-                due_at = timestamp(state["next_due_at"])
-                if immediate_failure_corner is not None:
-                    due_at = now
-                elif state.get("last_slot_at") is not None:
-                    due_at = (timestamp(state["last_slot_at"])
-                              + self._target_interval(eligible))
+                # Mirror the dispatcher's own anchor: the wait of the last
+                # ended corner's tier measured from its end.
+                due_at = self._interval_due_at(state, now, eligible)
                 candidates = self._auto_candidates(
                     state, eligible, max(due_at, now), reserved_corner
                 )
@@ -2943,13 +3005,12 @@ class CornerRotationManager:
                     return outcome
                 eligible, excluded = self._eligible()
                 manual_eligible, _ = self._eligible(include_manual_only=True)
-                interval = self._target_interval(eligible)
-                state.update(
-                    eligible=eligible, excluded=excluded,
-                    # interval_seconds only describes the interval policy; the
-                    # queue policy has no cadence (cooldown is the only gate).
-                    interval_seconds=interval if self.schedule_mode == "interval" else None,
-                )
+                state.update(eligible=eligible, excluded=excluded)
+                # interval_seconds only describes the interval policy; the
+                # queue policy has no cadence (cooldown is the only gate).
+                # Refresh the due anchor before the notice so the advertised
+                # clock always matches the tier wait of the last ended corner.
+                self._refresh_interval_state(state, now, eligible)
                 pending = state.get("pending")
                 # Publish (or withdraw) the next-corner notice before any wait
                 # or dispatch below, so a promise never outlives its slot.
@@ -2983,11 +3044,6 @@ class CornerRotationManager:
                     if not eligible:
                         return self._wait(state, "no-enabled-corner")
                     if self.schedule_mode == "interval":
-                        immediate_failure_followup = failure_followup_due(state)
-                        if state.get("last_slot_at") is not None and not immediate_failure_followup:
-                            state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
-                        if immediate_failure_followup:
-                            state["next_due_at"] = now
                         if now < state["next_due_at"]:
                             return self._wait(state, "not-due")
                     else:
@@ -3081,10 +3137,13 @@ class CornerRotationManager:
                         return self._wait(state, "selected-corner-cooling-down")
                     pending["phase"] = "dispatched"
                     state["last_slot_at"] = now
-                    state["next_due_at"] = (
-                        now + state["interval_seconds"]
-                        if self.schedule_mode == "interval" else now
-                    )
+                    wait = (self._target_interval(eligible, pending["corner"])
+                            if self.schedule_mode == "interval" else None)
+                    if wait is not None:
+                        state["interval_seconds"] = wait
+                        state["next_due_at"] = now + wait
+                    else:
+                        state["next_due_at"] = now
                     source = "manual-reservation" if pending.get("source") == "manual" else "reservation"
                     state["history"].append(dict(corner=pending["corner"], at=now, source=source))
                 if pending.get("source") != "manual":
@@ -3109,13 +3168,23 @@ class CornerRotationManager:
                     if raw.get("rotation_request_id") == pending["request_id"] and raw.get("started_at") is not None:
                         actual_start = timestamp(raw["started_at"])
                         state["last_slot_at"] = max(state["last_slot_at"], actual_start)
-                        if state["interval_seconds"] is not None:
-                            state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
                 if status == "completed":
                     finished = timestamp(self.clock())
                     state["history"].append(dict(corner=pending["corner"], at=max(now, finished), source="completion"))
+                    state["last_slot_at"] = (
+                        finished if state.get("last_slot_at") is None
+                        else max(finished, state["last_slot_at"])
+                    )
+                    state["last_run_corner"] = pending["corner"]
                     state.update(pending=None, status="ready", last_result={"corner": pending["corner"],
                                  "request_id": pending["request_id"], "status": status, "at": finished})
+                    if self.schedule_mode == "interval":
+                        wait = self._target_interval(eligible, pending["corner"])
+                        if wait is not None:
+                            state["interval_seconds"] = wait
+                            state["next_due_at"] = state["last_slot_at"] + wait
+                    else:
+                        state["next_due_at"] = state["last_slot_at"]
                     self._sweep_orphaned_auto_restore(state)
                     # Compact only old history, after successful execution; retain
                     # at least the last use of every ID including removed entries.
@@ -3360,6 +3429,11 @@ class CornerRotationManager:
             previous = (timestamp(state["last_slot_at"])
                         if state.get("last_slot_at") is not None else stamp_at)
             state["last_slot_at"] = max(previous, stamp_at, finished)
+        else:
+            previous = (timestamp(state["last_slot_at"])
+                        if state.get("last_slot_at") is not None else finished)
+            state["last_slot_at"] = max(previous, finished)
+        state["last_run_corner"] = corner_id
         # Commit the observed terminal result: request identity and the
         # dispatch reservation stay in history, so cooldown still counts.
         if manual:
@@ -3383,6 +3457,15 @@ class CornerRotationManager:
         # its rolling cooldown, but make the next distinct corner due now.
         if observed in {"interrupted", "expired"}:
             state_update["next_due_at"] = now
+        elif self.schedule_mode == "interval" and observed == "completed":
+            try:
+                eligible_ids = self._eligible()[0]
+            except Exception:
+                eligible_ids = list(self.adapters)
+            wait = self._target_interval(eligible_ids, corner_id)
+            if wait is not None:
+                state_update["next_due_at"] = state["last_slot_at"] + wait
+                state_update["interval_seconds"] = wait
         state.update(**state_update)
         return {"status": "ready", "corner": corner_id,
                 "result": observed, "recovered": True}
@@ -3604,8 +3687,12 @@ def run_manual(g, manager, games):
             state["slot"] += 1
             state["history"].append(dict(corner=chosen.id, at=now, source="manual-reservation"))
             state["last_slot_at"] = now
-            state["next_due_at"] = (now + interval_seconds
-                                    if rotation.schedule_mode == "interval" else now)
+            wait = (rotation._target_interval(eligible, chosen.id)
+                    if rotation.schedule_mode == "interval" else None)
+            state["next_due_at"] = now + wait if wait is not None else now
+        manual_wait = (rotation._target_interval(eligible, chosen.id)
+                       if rotation.schedule_mode == "interval" else None)
+        state["interval_seconds"] = manual_wait
         # Limit multi-game retro manual starts to the same reserved selection.
         if hasattr(manager, "config"):
             overrides = {"games": [selected_game]}
@@ -3697,11 +3784,12 @@ def run_manual(g, manager, games):
                 finished = timestamp(rotation.clock())
                 state["history"].append(dict(corner=chosen.id, at=finished, source="manual-completion"))
                 state["last_slot_at"] = max(now, finished)
-                if eligible:
-                    state["next_due_at"] = (
-                        state["last_slot_at"] + interval_seconds
-                        if rotation.schedule_mode == "interval" else finished
-                    )
+                state["last_run_corner"] = chosen.id
+                if rotation.schedule_mode == "interval":
+                    if manual_wait is not None:
+                        state["next_due_at"] = state["last_slot_at"] + manual_wait
+                else:
+                    state["next_due_at"] = finished
                 state.update(status="ready", reason=None)
                 state.pop("manual_pending", None)
             elif status not in {"queued", "waiting", "already-running"}:

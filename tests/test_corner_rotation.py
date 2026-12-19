@@ -101,9 +101,23 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     assert raw["enabled"] is True
     # 2026-12-09 オーナー判断: 自動抽選対象の増加に合わせた30分間隔。
     assert raw["interval_minutes"] == 30
+    # 2026-12-20 オーナー指示: 終了後から次開始までの待ちを3段階にする。
+    assert raw["tier_intervals_minutes"] == {"short": 15, "medium": 30, "long": 30}
     assert raw["prediction_hold_wait_minutes"] == 90
     assert raw["prediction_handoff_seconds"] == 0
     catalog = load_catalog(g)
+    tiers = {corner.id: corner.tier for corner in catalog}
+    assert {corner_id for corner_id, tier in tiers.items() if tier == "short"} == {
+        "text-game", "weather", "jiji-news", "yosou-oh", "doushi-card",
+        "puyo-corner", "trpg-corner", "communist-law-simulator", "kenbun",
+        "research-paper", "ai-civilization-observer",
+    }
+    assert {corner_id for corner_id, tier in tiers.items() if tier == "medium"} == {
+        "paper", "meriken", "tsuitate", "mystery",
+    }
+    assert {corner_id for corner_id, tier in tiers.items() if tier == "long"} == {
+        "nethack", "hanjuku-hero", "hanjuku-speedrun",
+    }
     # 2026-10-18: mystery (#684) + lawsim (#697) 追加 → 16本。
     # #5584: geography-world (newcorner, DOCICH_NEW_CORNER_ENABLED ゲート) → 19本。
     # 2026-11-25: hanjuku-speedrun 追加 → 20本（manual-only）。
@@ -2236,6 +2250,188 @@ def test_interval_minutes_is_bounded_and_numeric(tmp_path):
     # A valid boundary value is accepted.
     _policy_manager(_policy_config(tmp_path / "ok", mode="interval", interval_minutes=24 * 60),
                     [1000000.0], Executor())
+
+
+def _tier_config(root, *, tiers=None):
+    root.mkdir(parents=True, exist_ok=True)
+    tiers = {"short": 15, "medium": 30, "long": 30} if tiers is None else tiers
+    lines = [
+        "[corner_rotation]",
+        "enabled=true",
+        'schedule_mode="interval"',
+        "interval_minutes=30",
+        "cooldown_hours=24.0",
+        "[corner_rotation.tier_intervals_minutes]",
+    ]
+    for name, value in tiers.items():
+        lines.append(f"{name}={value}")
+    lines.extend(["[paths]", 'state_dir="run"'])
+    path = root / "config.toml"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return load_global(root, path)
+
+
+class _TimedExecutor:
+    def __init__(self, clock, durations):
+        self.clock = clock
+        self.durations = durations
+        self.calls = []
+
+    def execute(self, adapter, request):
+        self.calls.append(dict(request))
+        self.clock[0] += self.durations.get(request["corner"], 0)
+        return "completed"
+
+
+@pytest.mark.parametrize("tier,wait_minutes", [
+    ("short", 15),
+    ("medium", 30),
+    ("long", 30),
+])
+def test_tiered_wait_starts_after_the_corner_ends(tmp_path, tier, wait_minutes):
+    g = _tier_config(tmp_path / tier)
+    clock = [1_000_000.0]
+    duration = (4 if tier == "short" else 45) * 60
+    executor = _TimedExecutor(clock, {"corner": duration})
+    manager = CornerRotationManager(
+        g, clock=lambda: clock[0], seed="tier-seed",
+        catalog=[Corner("corner", "game", "nsnake", tier=tier)],
+        adapter_factory=Adapter, executor=executor,
+    )
+
+    started = clock[0]
+    result = manager.tick()
+    ended = clock[0]
+    assert result["status"] == "ready" and result["result"] == "completed"
+    assert ended == started + duration
+    saved = state(manager)
+    assert saved["last_slot_at"] == ended
+    assert saved["last_run_corner"] == "corner"
+    assert saved["interval_seconds"] == wait_minutes * 60
+    assert saved["next_due_at"] == ended + wait_minutes * 60
+
+    # The wait is measured from the end, not the start: one second before the
+    # tier delay elapses the next slot is still held.
+    clock[0] = saved["next_due_at"] - 1
+    assert manager.tick()["reason"] == "not-due"
+    assert len(executor.calls) == 1
+    clock[0] = saved["next_due_at"]
+    result = manager.tick()
+    assert result["status"] == "ready"
+    assert len(executor.calls) == 2
+
+
+def test_notice_after_short_corner_promises_the_tier_wait(tmp_path):
+    from docich import corner_notice
+
+    g = _tier_config(tmp_path)
+    clock = [1_000_000.0]
+    executor = _TimedExecutor(clock, {"short-corner": 240})
+    manager = CornerRotationManager(
+        g, clock=lambda: clock[0], seed="notice-tier",
+        catalog=[Corner("short-corner", "game", "nsnake", tier="short")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    manager.tick()
+    ended = clock[0]
+    clock[0] = ended + 1
+    assert manager.tick()["reason"] == "not-due"
+    record = corner_notice.read(g)
+    assert record is not None
+    assert record["corner"] == "short-corner"
+    assert record["due_at"] == int(ended + 15 * 60)
+
+
+def test_tiered_interval_keeps_immediate_next_after_abnormal_end(tmp_path):
+    g = _tier_config(tmp_path)
+    clock = [1_000_000.0]
+    executor = _TimedExecutor(clock, {"short-corner": 240})
+    manager = CornerRotationManager(
+        g, clock=lambda: clock[0], seed="failure-tier",
+        catalog=[Corner("short-corner", "game", "nsnake", tier="short")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    manager.tick()
+    ended = clock[0]
+    ledger = state(manager)
+    ledger["last_result"]["status"] = "interrupted"
+    manager.path.write_text(json.dumps(ledger), encoding="utf-8")
+
+    clock[0] = ended + 1
+    result = manager.tick()
+
+    assert result["status"] == "ready"
+    assert len(executor.calls) == 2
+
+
+def test_manual_completion_uses_the_corner_tier_wait(tmp_path, monkeypatch):
+    from docich import corner_rotation
+
+    g = _tier_config(tmp_path)
+    clock = [1_000_000.0]
+    executor = _TimedExecutor(clock, {"tsuitate": 300})
+    manager = CornerRotationManager(
+        g, clock=lambda: clock[0], seed="manual-tier",
+        catalog=[Corner("tsuitate", "tsuitate", "tsuitate-view", tier="short")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    monkeypatch.setattr(corner_rotation, "CornerRotationManager", lambda _g: manager)
+    runner = SimpleNamespace(
+        path=g.state_dir / "tsuitate_corner_manual.json",
+        run_rotation=lambda _request_id: "completed",
+    )
+
+    assert corner_rotation.run_manual(g, runner, ["tsuitate-view"]) == "completed"
+    ended = clock[0]
+    saved = state(manager)
+    assert saved["last_slot_at"] == ended
+    assert saved["last_run_corner"] == "tsuitate"
+    assert saved["interval_seconds"] == 15 * 60
+    assert saved["next_due_at"] == ended + 15 * 60
+
+
+def test_tier_intervals_config_is_complete_and_bounded(tmp_path):
+    from docich.corner_catalog import rotation_config
+
+    for index, body in enumerate((
+        "short=15\nmedium=30",
+        "short=15\nmedium=30\nlong=30\nextra=1",
+        "short=0\nmedium=30\nlong=30",
+        "short=15\nmedium=30\nlong=1441",
+        'short="15"\nmedium=30\nlong=30',
+        "short=true\nmedium=30\nlong=30",
+    )):
+        root = tmp_path / str(index)
+        root.mkdir()
+        path = root / "config.toml"
+        path.write_text(
+            "[corner_rotation]\nenabled=true\n"
+            "[corner_rotation.tier_intervals_minutes]\n"
+            f"{body}\n[paths]\nstate_dir=\"run\"\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(CornerCatalogError):
+            rotation_config(load_global(root, path))
+    # Boundary values inside 1..1440 minutes are accepted.
+    g = _tier_config(tmp_path / "ok", tiers={"short": 1, "medium": 30, "long": 1440})
+    assert rotation_config(g)["tier_intervals_minutes"]["long"] == 1440
+
+
+def test_catalog_rejects_unknown_corner_tier_and_defaults_to_medium(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\ncorners=[{id="nsnake",adapter="game",game="nsnake"}]\n',
+        encoding="utf-8",
+    )
+    assert load_catalog(load_global(tmp_path, path))[0].tier == "medium"
+    for tier in ('"tiny"', "true", "1"):
+        path.write_text(
+            '[corner_rotation]\ncorners=[{id="nsnake",adapter="game",game="nsnake",'
+            f'tier={tier}}}]\n',
+            encoding="utf-8",
+        )
+        with pytest.raises(CornerCatalogError, match="tier"):
+            load_catalog(load_global(tmp_path, path))
 
 
 def test_queue_mode_restarts_with_the_least_cooled_corner_when_empty(tmp_path):

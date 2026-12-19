@@ -45,11 +45,16 @@ class Corner:
     # newcorner only: the master env flag may start this prepared corner in
     # production rotation. Unprepared rows stay registered but ineligible.
     production_enabled: bool = False
+    # Length class for the interval-mode post-corner wait. The rotation maps
+    # this tier to `[corner_rotation.tier_intervals_minutes]`; omitted rows
+    # default to "medium" so older catalogs keep a bounded 30-minute wait.
+    tier: str = "medium"
 
 
-# Dispatch policies. "interval" keeps a fixed cadence: `interval_minutes` when
-# configured, otherwise the 24h/N cadence. "queue" fires the next eligible
-# corner as soon as the shared slot is free (cooldown-limited).
+# Dispatch policies. "interval" waits after each corner using its tier's
+# `tier_intervals_minutes` value when configured, else `interval_minutes` or
+# the 24h/N cadence. "queue" fires the next eligible corner as soon as the
+# shared slot is free (cooldown-limited).
 SCHEDULE_MODES = ("interval", "queue")
 DEFAULT_COOLDOWN_HOURS = 24.0
 MAX_COOLDOWN_HOURS = 24 * 30
@@ -57,6 +62,12 @@ MAX_COOLDOWN_HOURS = 24 * 30
 # value a cadence rather than a hidden second cooldown.
 MIN_INTERVAL_MINUTES = 1.0
 MAX_INTERVAL_MINUTES = 24 * 60.0
+# Three length classes for the post-corner wait (2026-12-20 owner request):
+# short corners can return after 15 minutes, medium and long-lived corners
+# use 30 minutes (long is provisional). Production owns the concrete values in
+# `[corner_rotation.tier_intervals_minutes]`; this tuple is the config contract.
+CORNER_TIERS = ("short", "medium", "long")
+DEFAULT_CORNER_TIER = "medium"
 # A prediction in flight delays the announced corner; the rotation holds the
 # due slot instead of spending its normal wait and expiring it. The bound is a
 # safety valve for a stuck prediction, not a second cooldown.
@@ -89,6 +100,23 @@ def rotation_config(g) -> dict:
             "corner_rotation.interval_minutes must be a number of minutes between "
             f"{MIN_INTERVAL_MINUTES:g} and {MAX_INTERVAL_MINUTES:g}"
         )
+    tier_intervals = raw.get("tier_intervals_minutes")
+    if tier_intervals is not None:
+        if (not isinstance(tier_intervals, dict)
+                or set(tier_intervals) != set(CORNER_TIERS)):
+            raise CornerCatalogError(
+                "corner_rotation.tier_intervals_minutes must define "
+                + ", ".join(CORNER_TIERS)
+            )
+        for tier in CORNER_TIERS:
+            value = tier_intervals[tier]
+            if (type(value) not in (int, float) or isinstance(value, bool)
+                    or not MIN_INTERVAL_MINUTES <= float(value) <= MAX_INTERVAL_MINUTES):
+                raise CornerCatalogError(
+                    f"corner_rotation.tier_intervals_minutes.{tier} must be a "
+                    "number of minutes between "
+                    f"{MIN_INTERVAL_MINUTES:g} and {MAX_INTERVAL_MINUTES:g}"
+                )
     hold_wait = raw.get("prediction_hold_wait_minutes", DEFAULT_PREDICTION_HOLD_WAIT_MINUTES)
     if (type(hold_wait) is not int or isinstance(hold_wait, bool)
             or not 0 <= hold_wait <= MAX_PREDICTION_HOLD_WAIT_MINUTES):
@@ -125,6 +153,15 @@ def configured_interval_seconds(g) -> float | None:
     return None if interval is None else float(interval) * 60.0
 
 
+def configured_tier_intervals_seconds(g) -> dict[str, float] | None:
+    """Per-tier post-corner wait seconds, or None for the legacy target."""
+
+    tiers = rotation_config(g).get("tier_intervals_minutes")
+    if tiers is None:
+        return None
+    return {tier: float(tiers[tier]) * 60.0 for tier in CORNER_TIERS}
+
+
 def prediction_hold_wait_seconds(g) -> float:
     """How long a due corner waits for an in-flight prediction before fallback."""
 
@@ -152,7 +189,7 @@ def load_catalog(g) -> tuple[Corner, ...]:
             "id", "adapter", "game", "enabled", "paused", "live_eligible", "target_matches",
             "games", "target_matches_by_game",
             "duration_minutes", "audio_enabled", "fetch_on_start", "manual_only",
-            "production_enabled",
+            "production_enabled", "tier",
         }:
             raise CornerCatalogError("invalid corner catalog entry")
         row = dict(row)
@@ -169,6 +206,10 @@ def load_catalog(g) -> tuple[Corner, ...]:
             validate_game_name(item.game)
         except (TypeError, ValueError) as exc:
             raise CornerCatalogError("invalid corner identity") from exc
+        if not isinstance(item.tier, str) or item.tier not in CORNER_TIERS:
+            raise CornerCatalogError(
+                "corner tier must be one of " + ", ".join(CORNER_TIERS)
+            )
         if item.adapter in RETIRED_ADAPTERS:
             # Retired corner rows in an old config are ignored, never scheduled.
             continue
