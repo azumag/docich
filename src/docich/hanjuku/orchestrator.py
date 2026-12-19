@@ -2716,6 +2716,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     or (kind == 'world_map' and battle_flow.battle_finished(mem.get('battle'))))
     if mem.get('battle') and after_battle:
         battle_flow.battle_end(mem,kind)
+    # docich#7370: a record whose end detection starved on pure narration (no
+    # panel, menu, or battle kind for the bound) suppresses every dialogue
+    # escape while it stands. Close it without an outcome so the present or
+    # month narration can be advanced again.
+    elif battle_flow.note_battle_text_stale(mem, kind, screen.battle is not None):
+        if battle_flow.close_stale_text_battle(mem, kind):
+            battle_judgment.reset_battle_controls(mem)
     if after_battle:
         battle_judgment.reset_battle_controls(mem)
         mem.pop('monster_unchosen', None)
