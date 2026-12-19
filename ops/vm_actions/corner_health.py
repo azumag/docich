@@ -90,7 +90,9 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
-NEW_CORNER_PREPARE_STAGES = frozenset({"config", "production", "validation", "storage"})
+NEW_CORNER_PREPARE_STAGES = frozenset({
+    "config", "theme", "material", "draft", "record", "production", "validation", "storage",
+})
 NEW_CORNER_PREPARE_STATUSES = frozenset({
     "ok", "disabled", "invalid_config", "invalid_input", "material_unavailable",
     "input_limit", "timeout", "generation_failed", "invalid_output", "invalid_record",

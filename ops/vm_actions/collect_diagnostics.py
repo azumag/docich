@@ -6688,7 +6688,9 @@ CORNER_STATE_FILES = {
 }
 
 NEW_CORNER_PREPARE_STATE_FILE = "new_corner_prepare.json"
-NEW_CORNER_PREPARE_STAGES = frozenset({"config", "production", "validation", "storage"})
+NEW_CORNER_PREPARE_STAGES = frozenset({
+    "config", "theme", "material", "draft", "record", "production", "validation", "storage",
+})
 NEW_CORNER_PREPARE_STATUSES = frozenset({
     "ok", "disabled", "invalid_config", "invalid_input", "material_unavailable",
     "input_limit", "timeout", "generation_failed", "invalid_output", "invalid_record",

@@ -33,7 +33,6 @@ from typing import Callable
 from .ai_generate import run_prompt
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import direct_chain
-from .model_output_guard import extract_final_text
 from .new_corner_runtime import (
     CornerRuntimeError,
     build_draft,
@@ -106,6 +105,9 @@ PRODUCTION_STATUSES = frozenset({
 class ProductionResult:
     status: str
     record: Mapping[str, object] | None = field(default=None, repr=False)
+    # Coarse, fixed production step for owner-safe failure evidence.  This is
+    # deliberately not a provider name, raw exception, prompt or model output.
+    phase: str = "production"
 
     @property
     def ok(self) -> bool:
@@ -211,24 +213,72 @@ def _append_theme_history(state_dir, history: list[dict[str, str]],
         raise _ThemeFailure("invalid_input") from exc
 
 
-def _final_json_text(raw: str) -> str:
-    text = extract_final_text(raw).strip()
-    fenced = re.fullmatch(
-        r"```(?:json)?\s*(.*?)\s*```", text, flags=re.IGNORECASE | re.DOTALL)
-    return fenced.group(1).strip() if fenced else text
+def _balanced_json_objects(text: str) -> list[str]:
+    """Return complete top-level objects, ignoring braces inside JSON strings."""
+    objects: list[str] = []
+    depth = 0
+    start = -1
+    in_string = False
+    escaped = False
+    for index, char in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+            continue
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            if depth == 0:
+                start = index
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                objects.append(text[start:index + 1])
+                start = -1
+    return objects
 
 
-def _generated_theme(raw: str) -> dict[str, object]:
-    if not isinstance(raw, str) or len(raw.encode("utf-8")) > 8192:
-        raise ValueError("invalid_output")
-    try:
-        data = json.loads(
-            _final_json_text(raw),
-            object_pairs_hook=_pairs,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("nonfinite")),
-        )
-    except (TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise ValueError("invalid_output") from exc
+def _json_candidate_texts(raw: str) -> tuple[str, ...]:
+    """JSON candidates in a small model reply, most explicit/enclosed first.
+
+    Direct-API models sometimes obey the JSON schema but still surround it with
+    a Markdown fence or a short sentence.  The strict schema validation below
+    remains unchanged; this only chooses the JSON-shaped candidate before the
+    same fail-closed parser runs.
+    """
+    # production chains are direct chat-completion APIs, not CLI transcripts:
+    # provider adapters already remove reasoning envelopes, and applying the
+    # speakable-text work-note guard here could blank valid JSON merely because
+    # a Japanese field contains a phrase such as "確認します".
+    text = raw.replace("\x00", "").strip()
+    candidates = [text]
+    candidates.extend(
+        match.group(1).strip()
+        for match in re.finditer(r"```(?:json)?\s*(.*?)\s*```", text, flags=re.IGNORECASE | re.DOTALL)
+    )
+    candidates.extend(reversed(_balanced_json_objects(text)))
+    result: list[str] = []
+    for candidate in candidates:
+        candidate = candidate.strip()
+        if candidate and candidate not in result:
+            result.append(candidate)
+    return tuple(result)
+
+
+def _loads_json_object(candidate: str):
+    return json.loads(
+        candidate,
+        object_pairs_hook=_pairs,
+        parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("nonfinite")),
+    )
+
+
+def _theme_from_data(data) -> dict[str, object]:
     required = {"id", "title", "domain", "description", "searchQueries"}
     if not isinstance(data, dict) or set(data) != required:
         raise ValueError("invalid_output")
@@ -256,6 +306,17 @@ def _generated_theme(raw: str) -> dict[str, object]:
     return theme
 
 
+def _generated_theme(raw: str) -> dict[str, object]:
+    if not isinstance(raw, str) or len(raw.encode("utf-8")) > 8192:
+        raise ValueError("invalid_output")
+    for candidate in _json_candidate_texts(raw):
+        try:
+            return _theme_from_data(_loads_json_object(candidate))
+        except (TypeError, UnicodeError, ValueError, json.JSONDecodeError):
+            continue
+    raise ValueError("invalid_output")
+
+
 def _theme_prompt(recent: Sequence[Mapping[str, str]]) -> str:
     payload = json.dumps(
         {"corner": "geography-world", "recentThemes": list(recent)},
@@ -273,8 +334,9 @@ def _theme_prompt(recent: Sequence[Mapping[str, str]]) -> str:
         "Return exactly one JSON object with exactly these keys: id, title, domain, description, "
         "searchQueries. `id` and `domain` are lowercase English hyphen slugs. `title` is a concise "
         "Japanese title. `description` is one or two Japanese sentences describing the map-centered "
-        "angle. `searchQueries` is an array of one to three public-Web search queries. Do not output "
-        "URLs, Markdown fences, or commentary.\n"
+        "angle. `searchQueries` is an array of one to three public-Web search queries. The response itself "
+        "must be that object: no wrapper key such as `theme` or `result`, no extra key, no missing key. "
+        "Do not output URLs, Markdown fences, or commentary.\n"
         "INPUT_JSON:\n" + payload
     )
     wire = json.dumps(
@@ -402,8 +464,9 @@ def _prompt(corner_id: str, theme: Mapping[str, object],
             "lon, kind (city, port, chokepoint, resource, or landmark). routes is an array of at most "
             "5 objects with label, points (two or more [lat,lon] pairs), kind (sea, land, canal, river, "
             "or corridor). zones is an array of at most 4 objects with label, lat, lon, radiusKm, "
-            "kind (mountain, climate, resource, or border). Use plausible coordinates supported by "
-            "the theme and material; do not put URLs in labels."
+            "kind (mountain, climate, resource, or border). markers, routes, and zones may be empty arrays "
+            "when the evidence does not support safe coordinates; do not invent coordinates to fill them. "
+            "Use plausible coordinates supported by the theme and material; do not put URLs in labels."
         )
     value = (
         "Create the structured Japanese draft for one bounded broadcast corner.\n"
@@ -417,7 +480,9 @@ def _prompt(corner_id: str, theme: Mapping[str, object],
         + ". Each value is either a non-empty string or an array of 1 to 6 short strings; no nested "
         "objects except the explicitly specified mapSpec object."
         + map_spec_rule
-        + " Do not use Markdown fences or commentary.\n"
+        + " The response itself must be that object: no wrapper key such as `draft` or `result`, no extra key, "
+        "no missing key, and no duplicate key. Check the exact key set before returning. "
+        "Do not use Markdown fences or commentary.\n"
         "INPUT_JSON:\n" + payload
     )
     wire = json.dumps(
@@ -438,17 +503,7 @@ def _pairs(items):
     return result
 
 
-def _generated(raw: str, keys: Sequence[str]) -> dict[str, object]:
-    if not isinstance(raw, str) or len(raw.encode("utf-8")) > 16384:
-        raise ValueError("invalid_output")
-    try:
-        data = json.loads(
-            _final_json_text(raw),
-            object_pairs_hook=_pairs,
-            parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("nonfinite")),
-        )
-    except (TypeError, ValueError, json.JSONDecodeError) as exc:
-        raise ValueError("invalid_output") from exc
+def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
     if not isinstance(data, dict) or set(data) != set(keys):
         raise ValueError("invalid_output")
 
@@ -481,6 +536,17 @@ def _generated(raw: str, keys: Sequence[str]) -> dict[str, object]:
         else:
             raise ValueError("invalid_output")
     return result
+
+
+def _generated(raw: str, keys: Sequence[str]) -> dict[str, object]:
+    if not isinstance(raw, str) or len(raw.encode("utf-8")) > 16384:
+        raise ValueError("invalid_output")
+    for candidate in _json_candidate_texts(raw):
+        try:
+            return _generated_from_data(_loads_json_object(candidate), keys)
+        except (TypeError, UnicodeError, ValueError, json.JSONDecodeError):
+            continue
+    raise ValueError("invalid_output")
 
 
 def _record(corner_id: str, theme: Mapping[str, object],
@@ -533,11 +599,11 @@ def produce_record(
     """Produce one validated corner record through verified material only."""
     flag = env.get(ENABLE_ENV, "0")
     if flag == "0":
-        return ProductionResult("disabled")
+        return ProductionResult("disabled", phase="config")
     if (flag != "1" or env.get("DOCICH_ALLOW_REAL_AI") != "1"
             or type(timeout_sec) not in (int, float)
             or not math.isfinite(timeout_sec) or not 0 < float(timeout_sec) <= 60):
-        return ProductionResult("invalid_config")
+        return ProductionResult("invalid_config", phase="config")
     deadline = clock() + float(timeout_sec)
 
     try:
@@ -548,7 +614,7 @@ def produce_record(
     try:
         chain = direct_chain(agents, env, max_agents=MAX_AGENTS)
     except (LlmError, TypeError, UnicodeError, ValueError):
-        return ProductionResult("invalid_config")
+        return ProductionResult("invalid_config", phase="config")
     try:
         if theme_id is None and corner_id == "geography-world":
             theme, queries = _generate_geography_theme(
@@ -560,7 +626,7 @@ def produce_record(
             theme = select_theme(theme_id, corner_id, root=root)
             queries = _queries(theme)
     except _ThemeFailure as exc:
-        return ProductionResult(exc.status)
+        return ProductionResult(exc.status, phase="theme")
     except (CornerRuntimeError, KeyError, TypeError, UnicodeError, ValueError,
             FileNotFoundError):
         return ProductionResult("invalid_input")
@@ -574,17 +640,17 @@ def produce_record(
             max_sources=MAX_SOURCES,
         )
     except Exception:
-        return ProductionResult("material_unavailable")
+        return ProductionResult("material_unavailable", phase="material")
     if not isinstance(bundle, VerifiedWebBundle) or not bundle.ok:
-        return ProductionResult("material_unavailable")
+        return ProductionResult("material_unavailable", phase="material")
 
     try:
         prompt = _prompt(corner_id, theme, bundle)
     except (TypeError, UnicodeError, ValueError):
-        return ProductionResult("input_limit")
+        return ProductionResult("input_limit", phase="draft")
 
     if deadline - clock() <= 0:
-        return ProductionResult("timeout")
+        return ProductionResult("timeout", phase="draft")
     keys = generated_keys(corner_id)
     validator, validation = _schema_validation(lambda output: _generated(output, keys))
     remaining = deadline - clock()
@@ -599,23 +665,26 @@ def produce_record(
             validator=validator,
         )
         if clock() >= deadline:
-            return ProductionResult("timeout")
+            return ProductionResult("timeout", phase="draft")
         if type(result) is not DispatchResult or not result.ok:
-            return ProductionResult("invalid_output" if validation["invalid"] else "generation_failed")
+            return ProductionResult(
+                "invalid_output" if validation["invalid"] else "generation_failed",
+                phase="draft",
+            )
         generated = _generated(result.output, keys)
     except (TypeError, UnicodeError, ValueError):
-        return ProductionResult("invalid_output")
+        return ProductionResult("invalid_output", phase="draft")
     except Exception:
-        return ProductionResult("generation_failed")
+        return ProductionResult("generation_failed", phase="draft")
     if clock() >= deadline:
-        return ProductionResult("timeout")
+        return ProductionResult("timeout", phase="draft")
 
     try:
         record = _record(corner_id, theme, generated, bundle)
     except (KeyError, TypeError, UnicodeError, ValueError):
-        return ProductionResult("invalid_input")
+        return ProductionResult("invalid_input", phase="record")
     try:
         validate_record(record, corner_id)
     except (CornerRuntimeError, TypeError, ValueError, KeyError):
-        return ProductionResult("invalid_record")
+        return ProductionResult("invalid_record", phase="record")
     return ProductionResult("ok", record)

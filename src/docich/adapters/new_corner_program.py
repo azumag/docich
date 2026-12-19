@@ -54,7 +54,9 @@ READY_PATH = "/api/new-corner"
 PAYLOAD_FILENAME = "new_corner_record.json"
 RUNTIME_STATE_FILENAME = "new_corner_runtime.json"
 PREPARE_STATE_FILENAME = "new_corner_prepare.json"
-PREPARE_STAGES = frozenset({"config", "production", "validation", "storage"})
+PREPARE_STAGES = frozenset({
+    "config", "theme", "material", "draft", "record", "production", "validation", "storage",
+})
 PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",
     "record_store_failed", "unknown",
@@ -219,7 +221,8 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             self._write_prepare_evidence("unknown", "production")
             raise
         if not result.ok:
-            self._write_prepare_evidence(result.status, "production")
+            stage = result.phase if result.phase in PREPARE_STAGES else "production"
+            self._write_prepare_evidence(result.status, stage)
             raise AdapterError(f"new-corner record unavailable ({result.status})")
         record = dict(result.record)
         try:
