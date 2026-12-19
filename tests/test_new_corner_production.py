@@ -399,7 +399,7 @@ AGENTS = "openrouter-api:openai/gpt-4.1-nano,sarashina-api:sarashina3-nano"
 
 
 def _generator(output=None, *, theme_output=None):
-    def run(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def run(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         assert "openrouter-api" in agents
         if label == "RADIO:new-corner-theme":
             return DispatchResult(
@@ -701,7 +701,7 @@ def test_dynamic_theme_generation_feeds_search_queries_and_history(tmp_path):
         collected.append(tuple(queries))
         return _bundle()
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             assert '"recentThemes":[]' in prompt_text.replace(" ", "")
@@ -732,7 +732,7 @@ def test_dynamic_theme_retries_a_duplicate_once(tmp_path):
     theme_outputs = iter((duplicate, _theme_payload()))
     labels = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             assert "panama-canal-corridor" in prompt_text
@@ -762,7 +762,7 @@ def test_dynamic_theme_fails_closed_when_the_retry_is_still_duplicate(tmp_path):
     )
     labels = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=json.dumps(duplicate))
@@ -784,7 +784,7 @@ def test_dynamic_theme_fails_closed_when_the_retry_is_still_duplicate(tmp_path):
     json.dumps(_theme_payload(searchQueries=["Malacca https://bad.example"])),
 ))
 def test_dynamic_theme_rejects_invalid_json_and_urls(raw_theme, tmp_path):
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=raw_theme)
         return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
@@ -822,7 +822,7 @@ def test_dynamic_theme_history_is_trimmed_to_thirty_entries(tmp_path):
 def test_explicit_geography_theme_id_keeps_the_fixed_selection_path(tmp_path):
     labels = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
 
@@ -844,7 +844,7 @@ def test_explicit_geography_theme_id_keeps_the_fixed_selection_path(tmp_path):
 def test_geography_generation_prompt_defines_the_map_spec_schema():
     prompts = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
         prompts.append(prompt_text)
@@ -863,6 +863,45 @@ def test_geography_generation_prompt_defines_the_map_spec_schema():
         "radiusKm", "latitude is within +/-90", "longitude within +/-180",
     ):
         assert required in prompts[0]
+
+
+def test_generation_schema_validators_are_passed_to_the_direct_chain():
+    validators = {}
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        validators[label] = validator
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert callable(validators["RADIO:new-corner-theme"])
+    assert validators["RADIO:new-corner-theme"]("not json") is False
+    assert validators["RADIO:new-corner-theme"](json.dumps(_theme_payload())) is True
+    assert callable(validators["CORNER:new-corner-draft"])
+    assert validators["CORNER:new-corner-draft"]("not json") is False
+    assert validators["CORNER:new-corner-draft"](json.dumps(_generation_payload())) is True
+
+
+def test_validator_rejection_is_reported_as_invalid_output():
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        assert label == "CORNER:new-corner-draft"
+        assert validator("not json") is False
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
 
 
 def test_produce_record_rejects_bad_model_output():
@@ -1552,7 +1591,7 @@ def test_geography_world_dynamic_record_view_audio_end_to_end(tmp_path, monkeypa
         collected.append(tuple(queries))
         return _bundle()
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
