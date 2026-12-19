@@ -1853,7 +1853,8 @@ class TestHttpHandlers(unittest.TestCase):
             '[corner_rotation]\n'
             'enabled = true\n'
             'schedule_mode = "queue"\n'
-            'corners = [{id = "geography-world", adapter = "newcorner", game = "geography-world-view", '
+            'corners = [{id = "kenbun", adapter = "kenbun", game = "kenbun", '
+            'games = ["geography-world-view"], '
             f'enabled = {str(enabled).lower()}, paused = {str(paused).lower()}, '
             'duration_minutes = 1, audio_enabled = true, '
             f'production_enabled = {str(production).lower()}}}]\n',
@@ -1967,19 +1968,19 @@ class TestHttpHandlers(unittest.TestCase):
                 mock.patch("docich.new_corner_manager.NewCornerManager.run_rotation") as run, \
                 mock.patch("docich.webui.subprocess.Popen") as popen:
             status, data = self._request("POST", "/api/corners", {
-                "action": "start", "corner": "geography-world", "confirm": True})
+                "action": "start", "corner": "kenbun", "confirm": True})
         self.assertEqual(status, 200, data)
         self.assertEqual(data["status"], "queued")
         self.assertIsNone(data["duration_minutes"])
         self.assertEqual(data["corner"], {
-            "id": "geography-world", "adapter": "newcorner",
-            "game": "geography-world-view", "target": "rotation",
+            "id": "kenbun", "adapter": "kenbun",
+            "game": "kenbun", "target": "rotation",
         })
         run.assert_not_called()
         popen.assert_not_called()
         status, view = self._request("GET", "/api/corners")
         self.assertEqual(status, 200, view)
-        self.assertEqual(view["rotation"]["queued_manual"]["corner"], "geography-world")
+        self.assertEqual(view["rotation"]["queued_manual"]["corner"], "kenbun")
         row = view["catalog"][0]
         self.assertTrue(row["manual"])
         self.assertTrue(row["manual_start"])
@@ -1992,9 +1993,9 @@ class TestHttpHandlers(unittest.TestCase):
         self._write_rotation_state(status="ready", pending=None)
         with mock.patch.dict(os.environ, {"DOCICH_NEW_CORNER_ENABLED": "0"}):
             status, data = self._request("POST", "/api/corners", {
-                "action": "start", "corner": "geography-world", "confirm": True})
+                "action": "start", "corner": "kenbun", "confirm": True})
         self.assertEqual(status, 409, data)
-        self.assertEqual(data["error"], "new-corner_manual_refused")
+        self.assertEqual(data["error"], "kenbun_manual_refused")
         self.assertFalse((Path(self.g.state_dir) / "corner_manual_queue.json").exists())
 
     def test_geography_manual_stop_requests_owned_finish(self):
@@ -2011,7 +2012,7 @@ class TestHttpHandlers(unittest.TestCase):
                 mock.patch("docich.webui.subprocess.Popen") as popen:
             self.assertTrue(acquired)
             status, data = self._request("POST", "/api/corners", {
-                "action": "stop", "corner": "geography-world", "confirm": True})
+                "action": "stop", "corner": "kenbun", "confirm": True})
         self.assertEqual(status, 200, data)
         self.assertEqual(data["status"], "queued")
         marker = json.loads((run_dir / STOP_REQUEST_DIR / state.name).read_text())

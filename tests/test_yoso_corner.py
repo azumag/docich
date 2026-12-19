@@ -153,7 +153,8 @@ def test_production_catalog_enables_yosou_oh_for_the_automatic_rotation():
     # #1719: world-history (newcorner, 同ゲート) → 26本。
     # #1706: research-paper (manual-only) → 27本。
     # #1705: ai-civilization-observer (manual-only) → 28本。
-    assert len(catalog) == 28
+    # 2026-12-19: 10個の newcorner 行を見聞コーナー親枠へ統合 → 19本。
+    assert len(catalog) == 19
     row = next(c for c in catalog if c.id == "yosou-oh")
     assert (row.adapter, row.game) == ("yoso", VIEW_NAME)
     # 2026-10-15 オーナー判断: 手動専用を解除し、自動抽選＋手動予約の両方を使う。

@@ -19,6 +19,7 @@ from docich import corner_notice
 
 def test_geography_world_has_a_reviewed_broadcast_label():
     assert corner_notice.corner_label("geography-world") == "世界地理"
+    assert corner_notice.corner_label("kenbun") == "見聞コーナー"
 
 
 class Adapter:

@@ -1868,7 +1868,7 @@ _CORNER_MANUAL_LAUNCHERS = {
     "paper": ("docich-paper-corner-manual", False, False),
 }
 # Weather uses the durable common queue; it has no detached one-off runner.
-_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "chart", "jiji_news", "newcorner"})
+_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "chart", "jiji_news", "newcorner", "kenbun"})
 # hanjuku-hero (#2024) は非CLIゲームのため one-off runner を使えない。開始は
 # docich.hanjuku_corner / start-hanjuku と同じ共通 coordinator への durable 予約
 # (CornerRotationManager.queue_manual) で行う。adapter が game のままなので
@@ -1887,6 +1887,7 @@ _CORNER_QUEUED_MANUAL_LABELS = {
     "jiji_news": ("jiji-news", "時事ニュース"),
     "mystery": ("mystery", "AI探偵ミステリー"),
     "newcorner": ("new-corner", "生成コーナー"),
+    "kenbun": ("kenbun", "見聞コーナー"),
 }
 _MANUAL_RESERVATION_CORNERS = frozenset({
     "gnurobots", "text-game", "ninvaders", "nsnake", "bastet", "moon-buggy",
@@ -1899,6 +1900,7 @@ _MANUAL_RESERVATION_CORNERS = frozenset({
     "mystery",
     "jiji-news",
     "geography-world",
+    "kenbun",
 })
 # rotation / 自動起動が書く base state の停止経路（webui stop は manual だけを見ない）。
 # paper は専用 restore CLI が scheduled service を止めて表示を復帰するため、
@@ -2459,6 +2461,7 @@ _CORNER_STATE_FILE_BY_ADAPTER = {
     "mystery": "mystery_corner",
     "jiji_news": "jiji_news_corner",
     "newcorner": "new_corner",
+    "kenbun": "new_corner",
 }
 
 
@@ -5643,6 +5646,7 @@ class _Handler(BaseHTTPRequestHandler):
             JijiNewsCornerAdapter,
             MysteryCornerAdapter,
             NewCornerAdapter,
+            KenbunCornerAdapter,
             PuyoCornerAdapter,
             TrpgCornerAdapter,
             TsuitateCornerAdapter,
@@ -5669,6 +5673,7 @@ class _Handler(BaseHTTPRequestHandler):
             "trpg": TrpgCornerAdapter,
             "mystery": MysteryCornerAdapter,
             "newcorner": NewCornerAdapter,
+            "kenbun": KenbunCornerAdapter,
         }
         code_prefix, label = _CORNER_QUEUED_MANUAL_LABELS[row.adapter]
         if action == "start" and row.adapter == "weather" and "duration_minutes" in data:

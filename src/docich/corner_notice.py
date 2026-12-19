@@ -77,6 +77,7 @@ CORNER_LABELS = {
     "mystery": "AI探偵ミステリー",
     "communist-law-simulator": "共産主義法律シミュレーター",
     "geography-world": "世界地理",
+    "kenbun": "見聞コーナー",
 }
 
 

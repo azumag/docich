@@ -74,11 +74,11 @@ STOP_REQUEST_SWEEP_LIMIT = 64
 
 
 def _corner_has_game(corner, game):
-    """True when a catalog row owns ``game`` directly or as a text subgame."""
+    """True when a catalog row owns ``game`` directly or as a nested subgame."""
 
     if corner.game == game:
         return True
-    if corner.adapter == "text_game":
+    if corner.adapter in {"text_game", "kenbun"}:
         return game in corner.games
     return False
 
@@ -472,17 +472,34 @@ class CornerRotationManager:
         return max(proven) if proven else None
 
 
-    def _text_game_parent_by_subgame(self):
-        """Map nested text-game names to their current parent catalog row."""
+    def _nested_parent_by_subgame(self):
+        """Map nested and pre-parent identity names to their parent row."""
 
-        return {
-            game: corner
-            for corner in getattr(self, "catalog", ())
-            if corner.adapter == "text_game"
-            for game in corner.games
-        }
+        parents = {}
+        for corner in getattr(self, "catalog", ()):
+            if corner.adapter not in {"text_game", "kenbun"}:
+                continue
+            for game in corner.games:
+                parents[game] = corner
+                if corner.adapter == "kenbun" and game.endswith("-view"):
+                    # Individual new-corner catalog rows used the bare topic id
+                    # (for example geography-world) while the durable pin is the
+                    # concrete view name. Accept that old identity only during
+                    # migration; new requests still carry the exact nested game.
+                    parents[game.removesuffix("-view")] = corner
+        return parents
 
-    def _migrate_text_game_identity(self, state):
+    @staticmethod
+    def _nested_pin_for_identity(parent, identity):
+        if identity in parent.games:
+            return identity
+        if parent.adapter == "kenbun" and isinstance(identity, str):
+            view = f"{identity}-view"
+            if view in parent.games:
+                return view
+        return None
+
+    def _migrate_nested_identity(self, state):
         """Upgrade pre-parent individual CLI corner identities in memory.
 
         Production once had one catalog row per CLI game.  A config deploy can
@@ -493,7 +510,7 @@ class CornerRotationManager:
         the optional ``game`` field; ``corner`` becomes the catalog identity.
         """
 
-        parents = self._text_game_parent_by_subgame()
+        parents = self._nested_parent_by_subgame()
         if not parents or not isinstance(state, dict):
             return state
 
@@ -506,9 +523,12 @@ class CornerRotationManager:
             old = value["corner"]
             if value.get("game") not in (None, old):
                 return value
+            pin = self._nested_pin_for_identity(parent, old)
+            if pin is None:
+                return value
             migrated = dict(value)
             migrated["corner"] = parent.id
-            migrated["game"] = old
+            migrated["game"] = pin
             return migrated
 
         for key in (
@@ -570,13 +590,13 @@ class CornerRotationManager:
                 "id": corner.id,
                 "adapter": corner.adapter,
                 "game": corner.game,
-                **({"games": list(corner.games)} if corner.adapter == "text_game" else {}),
+                **({"games": list(corner.games)} if corner.adapter in {"text_game", "kenbun"} else {}),
             }
             for corner in self.catalog
         }
         current_by_game = {corner.game: corner for corner in self.catalog}
         for corner in self.catalog:
-            if corner.adapter == "text_game":
+            if corner.adapter in {"text_game", "kenbun"}:
                 current_by_game.update((game, corner) for game in corner.games)
         legacy = (
             ("retro_corner.json", "game", None),
@@ -659,7 +679,7 @@ class CornerRotationManager:
                 for item in rotation.get("selection_history", []):
                     game = item["game"]
                     corner_id = next((c.id for c in self.catalog if c.game == game), None)
-                    parent = self._text_game_parent_by_subgame().get(game)
+                    parent = self._nested_parent_by_subgame().get(game)
                     if corner_id is None and parent is not None:
                         corner_id = parent.id
                     if corner_id is None:
@@ -679,7 +699,7 @@ class CornerRotationManager:
                 or not isinstance(state.get("history"), list)
                 or state.get("status") not in {"ready", "waiting", "running", "recovery_required"}):
             raise RotationError("invalid rotation state")
-        state = self._migrate_text_game_identity(state)
+        state = self._migrate_nested_identity(state)
         known = state.get("known_corners")
         if known is not None:
             if not isinstance(known, dict):
@@ -762,11 +782,13 @@ class CornerRotationManager:
             raise RotationError(
                 "invalid manual queue inbox", reason_code="state_unavailable"
             )
-        parent = self._text_game_parent_by_subgame().get(request.get("corner"))
+        parent = self._nested_parent_by_subgame().get(request.get("corner"))
         if parent is not None and request.get("game") in (None, request["corner"]):
-            request = dict(request)
-            request["game"] = request["corner"]
-            request["corner"] = parent.id
+            pin = self._nested_pin_for_identity(parent, request["corner"])
+            if pin is not None:
+                request = dict(request)
+                request["game"] = pin
+                request["corner"] = parent.id
         self._validate_request_game_owner(request)
         uuid.UUID(request["request_id"])
         timestamp(request["selected_at"])
@@ -995,7 +1017,7 @@ class CornerRotationManager:
         actual = request.get("game")
         if game != row.game:
             return actual == game
-        return actual is None or (row.adapter == "text_game" and actual in row.games)
+        return actual is None or (row.adapter in {"text_game", "kenbun"} and actual in row.games)
 
     def cancel_scheduled_manual(self, game):
         """Cancel only a still-in-inbox scheduled request.
@@ -1263,14 +1285,14 @@ class CornerRotationManager:
             raise RotationError("invalid known corner ledger")
         for corner in self.catalog:
             current = {"id": corner.id, "adapter": corner.adapter, "game": corner.game}
-            if corner.adapter == "text_game":
+            if corner.adapter in {"text_game", "kenbun"}:
                 current["games"] = list(corner.games)
             previous = known.get(corner.id)
             if (isinstance(previous, dict)
                     and (previous.get("adapter"), previous.get("game"),
                          tuple(previous.get("games") or ()))
                     != (corner.adapter, corner.game,
-                        tuple(corner.games if corner.adapter == "text_game" else ()))):
+                        tuple(corner.games if corner.adapter in {"text_game", "kenbun"} else ()))):
                 retired_key = f"retired:{corner.id}:{previous.get('game', 'unknown')}"
                 known.setdefault(retired_key, previous)
             known[corner.id] = current
@@ -2048,7 +2070,7 @@ class CornerRotationManager:
 
     def _corner_owned_games(self, adapter):
         corner = getattr(adapter, "corner", None)
-        if getattr(corner, "adapter", None) == "text_game":
+        if getattr(corner, "adapter", None) in {"text_game", "kenbun"}:
             return set(getattr(corner, "games", ()) or ())
         game = self._corner_game(adapter)
         return {game} if game is not None else set()
@@ -3414,7 +3436,7 @@ def run_manual(g, manager, games):
         )
         path = getattr(manager, "state_path", None) or manager.path
         def matching_pairs(corner):
-            if corner.adapter == "text_game":
+            if corner.adapter in {"text_game", "kenbun"}:
                 return [(corner, game) for game in corner.games
                         if game in games
                         and rotation._pinned_manual_subgame_eligible(
