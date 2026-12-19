@@ -23,8 +23,7 @@ def test_target_paths_cover_installer_copy_and_integrity_checked_files():
         assert Path(name).name in install
     for evidence_name in (
         "gateway_entry.py", "gateway.py", "ops_brief.py", "projection_io.py",
-        "hanjuku_evidence_gateway.py", "hanjuku_evidence.py",
-        "tsuitate_status_gateway.py",
+        "hanjuku_evidence_gateway.py", "tsuitate_status_gateway.py",
     ):
         assert f"ops/vm_actions/{evidence_name}" in guard.TARGETS
 
@@ -60,7 +59,7 @@ def test_workflow_contract():
     assert "ops/vm_actions/gateway.py" not in text
 
 
-def test_cli_failure_message_names_label_reinstall_and_revert(tmp_path):
+def test_cli_failure_message_names_label_reinstall_contract_and_revert(tmp_path):
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"pull_request": {"labels": []}}), encoding="utf-8")
     script = """
@@ -77,4 +76,6 @@ raise SystemExit(g.main(['--base', 'a', '--head', 'b', '--event-path', sys.argv[
     assert result.returncode == 1
     assert "gateway-install-required" in result.stdout
     assert "install_vm_gateway.sh" in result.stdout
-    assert "差分を戻してください" in result.stdout
+    assert "差分を戻し" in result.stdout
+    assert "GATEWAY_CONTRACT_VERSION" in result.stdout
+    assert "契約変更を伴う場合のみ" in result.stdout

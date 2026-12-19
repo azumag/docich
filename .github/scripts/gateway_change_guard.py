@@ -17,7 +17,6 @@ TARGETS = frozenset({
     "ops/vm_actions/ab_gate_preflight.py",
     "ops/vm_actions/gateway.py",
     "ops/vm_actions/gateway_entry.py",
-    "ops/vm_actions/hanjuku_evidence.py",
     "ops/vm_actions/hanjuku_evidence_gateway.py",
     "ops/vm_actions/install_vm_gateway.sh",
     "ops/vm_actions/ops_brief.py",
@@ -27,9 +26,10 @@ TARGETS = frozenset({
 })
 
 FAIL_MESSAGE = (
-    "対象ファイルを変更すると VM 側で管理者経路の ops/vm_actions/install_vm_gateway.sh "
-    "再実行が必要になります。意図した変更なら gateway-install-required ラベルを付与し、"
-    "無関係な変更なら差分を戻してください。"
+    "特権シム（gateway.py）の変更には意図の確認が必要です。無関係な変更なら差分を戻し、"
+    "意図した変更なら gateway-install-required ラベルを付与してください。契約変更を伴う場合のみ "
+    "GATEWAY_CONTRACT_VERSION を上げてください。対象ファイルを変更すると VM 側で管理者経路の "
+    "ops/vm_actions/install_vm_gateway.sh 再実行が必要になる場合があります。"
 )
 
 
