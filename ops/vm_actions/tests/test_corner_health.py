@@ -154,6 +154,7 @@ class AssessTests(unittest.TestCase):
             "new_corner_status": "active",
             "new_corner_game": "geography-world-view",
             "new_corner_end_reason": "none",
+            "new_corner_start_failure_code": "none",
             "rotation_status": "running",
             "queued_manual": "absent",
             "manual_pending": "absent",
@@ -184,6 +185,7 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["active_game"], "none")
         self.assertEqual(snapshot["new_corner_status"], "absent")
         self.assertEqual(snapshot["new_corner_end_reason"], "none")
+        self.assertEqual(snapshot["new_corner_start_failure_code"], "none")
         self.assertEqual(snapshot["pending_corner"], "none")
         self.assertEqual(snapshot["pending_phase"], "none")
         self.assertEqual(snapshot["pending_age_sec"], -1)
@@ -277,6 +279,7 @@ class AssessTests(unittest.TestCase):
         assessment = health.assess(document)
         snapshot = assessment["snapshot"]
         self.assertEqual(snapshot["new_corner_end_reason"], "switch-terminal-before-corner-active")
+        self.assertEqual(snapshot["new_corner_start_failure_code"], "prepare_failed")
         self.assertEqual(snapshot["prepare_status"], "material_unavailable")
         self.assertEqual(snapshot["prepare_stage"], "production")
         self.assertEqual(snapshot["prepare_reason"], "missing_keys")
@@ -1183,6 +1186,7 @@ class RunTests(unittest.TestCase):
         self.assertIn("last_result=none/unknown", snapshot)
         self.assertIn("trpg_last=none/none", snapshot)
         self.assertIn("new_corner_end_reason=none", snapshot)
+        self.assertIn("new_corner_start_failure=none", snapshot)
 
     def test_snapshot_log_includes_fixed_prepare_stage(self):
         path = self._write(base_document(states={
