@@ -23,8 +23,16 @@ gateway = _load_gateway()
 @pytest.mark.parametrize(
     "path",
     [
-        "strategy.py",
+        # Malformed paths fail closed.
         "./strategy.py",
+        None,
+        "",
+        "../",
+        "/abs",
+        "a\\b",
+        "./x",
+        # Declared protected paths.
+        "strategy.py",
         "strategy_helpers/board.py",
         "analyze_board.py",
         "strategy_runner.py",
@@ -36,7 +44,15 @@ gateway = _load_gateway()
         "core/config.sh",
         "core/runtime_toggles.sh",
         "set_toggle.sh",
-        "game.txt",
+        "soviet_local.mjs",
+        "eloop_lib.sh",
+        "soren_loop.sh",
+        "twitch_predictions.sh",
+        "lib/weather_audio_consumer.py",
+        "lib/ai_generate.sh",
+        "infra/cleanup.sh",
+        "lib/corner_notice_state.py",
+        "screenshot_bridge.mjs",
     ],
 )
 def test_protected_paths_match(path: str) -> None:
@@ -54,6 +70,13 @@ def test_protected_paths_match(path: str) -> None:
         "soren91/strategy.mjs",
         "README.md",
         "tests/test_kick_chat_daemon.mjs",
+        "workers/audio_worker.sh",
+        "workers/radio_worker.sh",
+        "workers/chat_worker.sh",
+        "workers/unknown_worker.sh",
+        "lib/new_broadcast_helper.py",
+        "notes/random.txt",
+        "game.txt",
     ],
 )
 def test_unrelated_paths_do_not_match(path: str) -> None:

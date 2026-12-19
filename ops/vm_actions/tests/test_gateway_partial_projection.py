@@ -40,24 +40,23 @@ def meta(text, mode=0o644):
 
 class Classification(unittest.TestCase):
     def test_protected(self):
-        for rel in ('advice.md', 'advice91.md', 'broadcast/new.sh', '.env', './kick_chat.sh',
-                    'a/../strategy.py', '/abs', '', 'a\\b', 'newdir/x.sh', 'game.txt',
+        for rel in ('advice.md', 'advice91.md',
+                    # Malformed paths fail closed.
+                    None, './kick_chat.sh', '../', 'a/../strategy.py', '/abs', '', 'a\\b',
+                    # Explicitly declared protected paths.
                     'prompts/improve_strategy.md', 'strategy_helpers/x.py', 'core/config.sh',
                     'strategy_new.py', 'eloop_new.sh', 'analyze_new.py', 'infra/cleanup.sh',
                     'data/x', 'memory/x', 'native/x', 'lib/ai_generate.sh',
+                    'lib/ai_prepass_budget.sh', 'lib/model_output_guard.py',
+                    'lib/corner_notice_state.py', 'screenshot_bridge.mjs',
+                    'soviet_local.mjs', 'twitch_predictions.sh',
                     'lib/direct_overlay.mjs', 'lib/direct_broadcast_overlay.mjs',
                     'lib/mute_flag_reader.mjs', 'lib/twica_overlay_proxy.mjs',
                     'lib/chrome_launch_lock.mjs', 'lib/opencode_rate_limit_guard.py',
-                    'lib/opencode_db_retention.sh', 'prompts/ops_brief.md',
+                    'lib/opencode_db_retention.sh',
                     # weather_audio_consumer.py loads outbound_queue_state.py at import,
                     # so it must never be projected ahead of state.py.
                     'lib/weather_audio_consumer.py',
-                    'dir/kick_chat.sh', 'dir/voicevox_x.sh',
-                    # Only the named workers are independent: no workers/ prefix,
-                    # and the sorengame loop stays protected.
-                    'workers/new_worker.sh', 'workers/radio_worker.sh.old',
-                    'workers/unknown_worker.sh', 'workers/chat_worker.sh.old',
-                    'workers/chat_worker_v2.sh', 'workers/sub/chat_worker.sh',
                     'eloop_lib.sh', 'soren_loop.sh', 'strategy.py', 'strategy_runner.py',
                     'analyze_board.py', 'sorengame/x', 'strategy_versions/x.py',
                     'eloop.sh', 'eloop_improve.sh', 'strategy/ai.sh',
@@ -74,6 +73,13 @@ class Classification(unittest.TestCase):
                     'status_dashboard.py',
                     'lib/direct_stream.py', 'tools/soren91_x.py',
                     'lib/jiji_breaking_archive.py',
+                    # Well-formed paths with no AB_PROTECTED_* match are independent
+                    # by default.
+                    '.env', 'broadcast/new.sh', 'newdir/x.sh', 'game.txt',
+                    'dir/kick_chat.sh', 'dir/voicevox_x.sh', 'prompts/ops_brief.md',
+                    'workers/new_worker.sh', 'workers/unknown_worker.sh',
+                    'workers/radio_worker.sh.old', 'workers/chat_worker.sh.old',
+                    'workers/chat_worker_v2.sh', 'workers/sub/chat_worker.sh',
                     # A/B judges sorengame strategy arms only (owner, 2026-12-15).
                     # ADR 0006 delegation helpers (soviet_now#1066, #1067):
                     'workers/audio_worker.sh', 'lib/poll_wait.sh',
@@ -95,7 +101,7 @@ class Classification(unittest.TestCase):
     def test_pr16_comment_delegation_files_are_independent(self):
         # ADR 0006 PR 16 comment delegation (scripts/comment/ from docich#7372):
         # the chat worker, the comment files PR 16 changes and the comment helpers
-        # they reach.  Only the named worker is opened.
+        # they reach are independent by default.
         for rel in ('workers/chat_worker.sh',
                     'broadcast/comment.sh', 'broadcast/comment_lib.sh',
                     'broadcast/comment_quality.sh', 'broadcast/comment_runtime_policy.sh',
@@ -104,9 +110,6 @@ class Classification(unittest.TestCase):
                     'lib/comment_viewer_memory.py'):
             with self.subTest(rel=rel):
                 self.assertFalse(gw._is_ab_protected_path(rel))
-        self.assertIn('workers/chat_worker.sh', gw.AB_INDEPENDENT_EXACT_PATHS)
-        self.assertFalse(any(prefix.startswith('workers')
-                             for prefix in gw.AB_INDEPENDENT_PATH_PREFIXES))
 
 
 class LedgerValidation(unittest.TestCase):
@@ -363,7 +366,7 @@ class PartialProjectionCase(PartialProjectionFixture):
     def test_co_changed_eval_sourced_path_is_not_held(self):
         # broadcast/radio_engine.sh is eval-sourced (no game judgement):
         # co-committing it with protected P must not defer it, while Q
-        # (exact-path independent, not eval-sourced) stays held.
+        # (independent by default, not eval-sourced) stays held.
         sha, projection = self.held_deploy({E: 'e-v1\n', P: 'p-v1\n', Q: 'q-v1\n'})
         self.assertEqual(projection['advanced']['held'], 1)
         self.assertEqual(projection['advanced']['files'], 1)
@@ -442,11 +445,11 @@ class PartialProjectionCase(PartialProjectionFixture):
         self.assertNotIn('projection_advanced', self.current())
 
     def test_rename_into_protected_path_holds_both_sides(self):
-        _, projection = self.held_deploy({'lib/radio_x.py': None, 'lib/game_x.py': 'radio-v0\n'})
+        _, projection = self.held_deploy({'lib/radio_x.py': None, 'lib/jev_game_x.py': 'radio-v0\n'})
         self.assertEqual(projection['advanced']['status'], 'none')
         self.assertEqual(projection['advanced']['held'], 1)
         self.assertTrue((self.live / 'lib/radio_x.py').exists())
-        self.assertFalse((self.live / 'lib/game_x.py').exists())
+        self.assertFalse((self.live / 'lib/jev_game_x.py').exists())
 
     def test_pending_repair_refuses_partial_projection(self):
         self.pending_repair()

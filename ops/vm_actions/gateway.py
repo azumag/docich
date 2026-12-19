@@ -424,9 +424,11 @@ def _ab_gate_deferral(cfg, repo, operation):
 
 
 # #4412 / partial projection: which soviet_now paths the A/B gate protects.
-# Evaluation order (``_is_ab_protected_path``): malformed -> protected, explicit
-# protected, eval-sourced broadcast files, explicit independent, else protected.
-# Unknown paths are therefore always held back together with the game core.
+# Evaluation order (``_is_ab_protected_path``): malformed -> protected, then
+# only explicit AB_PROTECTED_* matches -> protected.  Every other well-formed
+# path is independent and may be projected ahead of the game core.
+# test_ab_protected_closure.py keeps the declarations closed over game-loop
+# dependencies.
 AB_PROTECTED_EXACT_PATHS = frozenset({
     # Judgement path and the A/B decide hash (analyze_board is shared by both arms).
     'strategy_runner.py', 'analyze_board.py', 'extract_decide_hash.py',
@@ -443,6 +445,19 @@ AB_PROTECTED_EXACT_PATHS = frozenset({
     'eloop.sh', 'eloop_lib.sh', 'eloop_improve.sh', 'soren_loop.sh',
     'improve_daemon.sh', 'explore.sh', 'set_toggle.sh',
     'game_lifecycle_control.sh', 'soviet_watchdog.sh', 'recover_main_loop.sh',
+    # Executed by the game and improve loops (see the closure test's
+    # executable-reference check).
+    'batch_commentary.sh', 'batch_summary.py', 'generate_dashboard.sh',
+    'dashboard_data.py', 'generate_improve_overlay.sh',
+    'generate_phyrogenetic_tree.py', 'lib/corner_boundary.py',
+    'lib/prediction_round.py', 'lib/reclaim_improve_temps.sh',
+    'manual_improve_off.sh', 'monitor_improve_runtime.sh',
+    'repair_current_run_from_history.sh', 'tag_best_changelog.py',
+    'tools/prediction_resolved.py', 'tools/strategy_semantic_lint.py',
+    'wildcard_progress_report.sh',
+    # infra/cleanup.sh is sourced by eloop_lib.sh; it executes
+    # infra/history_retention.py while deciding history retention.
+    'infra/cleanup.sh', 'infra/history_retention.py',
     # Strategy generation, distribution and evaluation.
     'wildcard_parallel.py', 'wildcard_perturb.py',
     'strategy_reactive_pair_migration.py', 'tools/policy_bundle.py',
@@ -455,6 +470,13 @@ AB_PROTECTED_EXACT_PATHS = frozenset({
     'lib/behavior_signature.py', 'lib/strategy_accumulate.py',
     'lib/strategy_run_journal.py', 'lib/run_journal.sh', 'lib/game_lifecycle.sh',
     'lib/game_lifecycle.py', 'lib/game_lifecycle.mjs', 'lib/instadeath_monitor.py',
+    # Executed by strategy/improve.sh, core/version.sh, twitch_predictions.sh
+    # and workers/prediction_worker.sh.
+    'lib/corner_notice_state.py', 'screenshot_bridge.mjs',
+    # Shared AI dispatch and output guard used by the improve loop.
+    'lib/ai_generate.sh', 'lib/ai_generate_policy.sh',
+    'lib/ai_prepass_budget.sh', 'lib/ai_queue_observability.sh',
+    'lib/model_output_guard.py',
     # OpenCode helpers that lib/ai_generate.sh (shared with the improve loop)
     # sources or executes.
     'lib/opencode_db_retention.sh', 'lib/opencode_db_retention.py',
@@ -468,6 +490,9 @@ AB_PROTECTED_EXACT_PATHS = frozenset({
     'advice.md', 'advice91.md', 'advice_comment.md',
     # Shares prediction_boundary.lock with strategy/ab_gate.sh to coordinate A/B start.
     'twitch_predictions.sh',
+    # Imports lib/outbound_queue_state.py at import time, so it must never be
+    # projected ahead of state.py.
+    'lib/weather_audio_consumer.py',
 })
 AB_PROTECTED_PATH_PREFIXES = (
     'core/', 'strategy/', 'strategy_helpers/', 'strategy_versions/',
@@ -477,9 +502,11 @@ AB_PROTECTED_PATH_PREFIXES = (
 )
 # Globs apply to top-level file names only; they never cross a directory.
 AB_PROTECTED_GLOBS = ('strategy*.py', 'strategy*.sh', 'eloop*.sh', 'analyze_*.py')
-# Files eloop_lib.sh sources into the game loop that carry no game judgement,
-# strategy or improvement logic.  An empty set would mean "everything sourced is
-# protected".  test_ab_protected_closure.py keeps this list exact.
+# Broadcast files eloop_lib.sh sources into the game loop that carry no game
+# judgement, strategy or improvement logic.  Protection is declared only by
+# AB_PROTECTED_*; this set now only carries the co-change exemption below.
+# test_ab_protected_closure.py keeps this list exact and asserts no entry is
+# protected.
 # The A/B experiment judges sorengame strategy arms only (owner decision,
 # 2026-12-15), so these eval-sourced broadcast files are also exempt from
 # the co-change hold in partial projection: co-committing one with a
@@ -501,50 +528,6 @@ AB_INDEPENDENT_EVAL_SOURCED = frozenset({
     # docich's lib/poll_wait.sh, which is byte-identical to the local copy.
     'lib/poll_wait.sh',
 })
-AB_INDEPENDENT_EXACT_PATHS = frozenset({
-    'kick_chat_daemon.mjs', 'lib/kick_daemon_state.py', 'kick_chat.sh',
-    'show_status.sh', 'show_status_g.sh', 'README.md', 'CLAUDE.md', 'AGENTS.md',
-    'say_enqueue.sh', 'enqueue_audio_trigger.sh', 'bilingual_comment_tts.sh',
-    'voicevox_sing.sh', 'bgm_worker.sh', 'wait_soren_bgm_pulse.sh',
-    'update_stream_game.sh', 'update_stream_title_day.sh', 'viewer_chat_monitor.sh',
-    'overlay_notify.sh', 'generate_show_status_overlay.sh',
-    'generate_status_overlay.sh', 'generate_soren_overlay.sh', 'status_dashboard.py',
-    'generate_event_overlay.py', 'fetch_news.sh', 'fetch_market.sh',
-    'fetch_radio_grounding.py', 'system_progress_report.sh',
-    'codex_work_indicator.sh', 'soren91_control.sh', 'tools/build_ops_brief.sh',
-    'prompts/celebration.md', 'prompts/speech_vocabulary_rule.md',
-    'prompts/viewer_title.md',
-    # Radio-only helper (broadcast/radio_corners.sh) with stdlib imports only.
-    # Unlisted it counts as protected and holds its co-commits (soviet_now#1018).
-    'lib/jiji_breaking_archive.py',
-    # ADR 0006 audio/queue helpers that delegate to docich (soviet_now#1066,
-    # #1067).  Unlisted, they held every audio script committed with them.
-    # weather_audio_consumer.py stays protected: it loads outbound_queue_state.py
-    # at import, and state.py is still held by its co-change with core/config.sh.
-    'workers/audio_worker.sh', 'lib/normalize_speech_text.py',
-    'lib/docich_queue_helper.py', 'lib/outbound_queue_order.py',
-    'lib/outbound_queue_state.py', 'lib/runtime_audio_fence.py',
-    # ADR 0006 PR 14 delegates the radio worker to docich scripts/radio/
-    # (docich#7352).  The radio libraries it reaches through eloop_lib.sh are
-    # already in AB_INDEPENDENT_EVAL_SOURCED; unlisted, the worker would hold
-    # the delegation behind the gate.
-    'workers/radio_worker.sh',
-    # ADR 0006 PR 16 delegates the chat worker to the docich copy that PR 15
-    # placed in scripts/comment/ (docich#7372).  broadcast/comment*.sh are in
-    # AB_INDEPENDENT_EVAL_SOURCED and lib/comment_*.py are under lib/comment_;
-    # unlisted, the worker would hold the delegation behind the gate.
-    'workers/chat_worker.sh',
-})
-AB_INDEPENDENT_PATH_PREFIXES = (
-    'soren91/', 'tests/', 'docs/', '.github/', 'tools/soren91_', 'tools/podcast_',
-    'tools/short_video_', 'tools/macos/', 'config/voicevox_', 'overlays/',
-    'prompts/radio_', 'prompts/comment_', 'lib/radio_', 'lib/comment_',
-    'lib/news_', 'lib/fetch_', 'lib/direct_', 'lib/redacted_diag_',
-    'lib/closed_captions', 'lib/overlay_', 'lib/kick_',
-)
-AB_INDEPENDENT_GLOBS = (
-    'kick_*', 'twitch_*', 'youtube_*', 'voicevox_*', '*_tts.sh', 'direct_stream*.sh',
-)
 
 
 def _is_well_formed_projection_rel(rel) -> bool:
@@ -558,21 +541,18 @@ def _matches_top_level(rel: str, globs) -> bool:
 
 
 def _is_ab_protected_path(rel: str) -> bool:
-    """Fail-closed: True unless rel is a well-formed, explicitly A/B-independent path.
+    """Fail-closed for malformed paths; otherwise protect only declared paths.
 
     ``rel`` is used verbatim (git emits no ``./`` prefix), so ``.github/`` is
-    not mangled and any odd spelling stays protected.
+    not mangled and any odd spelling stays protected.  A well-formed path that
+    matches no AB_PROTECTED_* declaration is A/B-independent and may be
+    projected ahead of the game core.
     """
     if not _is_well_formed_projection_rel(rel):
         return True
-    if (rel in AB_PROTECTED_EXACT_PATHS or rel.startswith(AB_PROTECTED_PATH_PREFIXES)
-            or _matches_top_level(rel, AB_PROTECTED_GLOBS)):
-        return True
-    if (rel in AB_INDEPENDENT_EVAL_SOURCED or rel in AB_INDEPENDENT_EXACT_PATHS
-            or rel.startswith(AB_INDEPENDENT_PATH_PREFIXES)
-            or _matches_top_level(rel, AB_INDEPENDENT_GLOBS)):
-        return False
-    return True
+    return (rel in AB_PROTECTED_EXACT_PATHS
+            or rel.startswith(AB_PROTECTED_PATH_PREFIXES)
+            or _matches_top_level(rel, AB_PROTECTED_GLOBS))
 
 
 # State ledger of independent files projected ahead of projection_base while the
