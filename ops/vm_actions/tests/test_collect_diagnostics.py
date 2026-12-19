@@ -4338,6 +4338,23 @@ def test_manual_reservation_is_visible_without_automatic_pending(tmp_path):
     assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}
 
 
+def test_manual_projection_accepts_geography_new_corner_owner(tmp_path):
+    module = load_collector()
+    data = {"manual_pending": {
+        "corner": "geography-world", "state_file": "new_corner.json",
+        "selected_at": 100, "request_id": "request-1",
+    }}
+    (tmp_path / "new_corner.json").write_text(json.dumps({
+        "rotation_request_id": "request-1", "status": "active",
+        "game": "geography-world-view",
+    }))
+    projection = module._rotation_manual_pending_projection(tmp_path, data, 200)
+    assert projection["manual_pending_corner"] == "geography-world"
+    assert projection["manual_pending_state_file"] == "new_corner"
+    assert projection["manual_pending_owner"] == "new_corner"
+    assert projection["manual_pending_owner_status"] == "active"
+
+
 def test_manual_projection_accepts_text_game_parent(tmp_path):
     module = load_collector()
     projection = module._rotation_manual_pending_projection(tmp_path, {"manual_pending": {
