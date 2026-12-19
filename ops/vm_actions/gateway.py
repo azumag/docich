@@ -1528,7 +1528,7 @@ def deploy_preview(cfg,repo,sha):
     removed=_prune_preview_releases(cfg,repo,sha,keep=PREVIEW_RELEASE_KEEP)
     return {'status':'staged','sha':sha,'pruned_releases':removed}
 
-def deploy_git(cfg,repo,sha):
+def deploy_git(cfg,repo,sha, *, verify_contract=False):
     root=Path(cfg['repos'][repo]['production']); state_path=current_file(cfg,repo); state=read_json(state_path)
     bundle=bundle_file(cfg,repo,sha)
     if state is None or state.get('mode')!='git': raise ValueError('bootstrap required')
@@ -1577,7 +1577,7 @@ def deploy_git(cfg,repo,sha):
         # objects are imported via a disposable staging repo.
         bundle_mode=_stage_bundle_objects(cfg,root,bundle,sha,head)
         if git(root,'cat-file','-t',sha)!='commit': raise ValueError('requested object is not commit')
-        require_gateway_contract(cfg,repo,sha)
+        if verify_contract: require_gateway_contract(cfg,repo,sha)
         if projection_base!=sha:
             # Policy: production deploys move the recorded projection baseline
             # forward only. A request older than, or unrelated to, that baseline
@@ -1794,10 +1794,10 @@ def deploy_git(cfg,repo,sha):
     result['git_gc']=_post_op_git_gc(cfg,repo,root,sha,'post_deploy')
     return result
 
-def deploy_prod(cfg,repo,sha):
-    return deploy_git(cfg,repo,sha)
+def deploy_prod(cfg,repo,sha, *, verify_contract=False):
+    return deploy_git(cfg,repo,sha, verify_contract=verify_contract)
 
-def rebaseline_git(cfg,repo,sha):
+def rebaseline_git(cfg,repo,sha, *, verify_contract=False):
     """Adopt the current production HEAD as the deploy baseline.
 
     This is the reviewed recovery for a baseline that advanced out-of-band
@@ -1820,7 +1820,7 @@ def rebaseline_git(cfg,repo,sha):
     # into _stage_bundle_objects; upload-time verify in upload_bundle stands).
     bundle_mode=_stage_bundle_objects(cfg,root,bundle,sha,head)
     if git(root,'cat-file','-t',sha)!='commit': raise ValueError('requested object is not commit')
-    require_gateway_contract(cfg,repo,sha)
+    if verify_contract: require_gateway_contract(cfg,repo,sha)
     ancestor=subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',head,sha],
                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     if ancestor.returncode!=0: raise ValueError('rebaseline requires an ancestor of the requested commit')
@@ -1843,8 +1843,8 @@ def rebaseline_git(cfg,repo,sha):
     result['git_gc']=_post_op_git_gc(cfg,repo,root,sha,'grace')
     return result
 
-def rebaseline(cfg,repo,sha):
-    return rebaseline_git(cfg,repo,sha)
+def rebaseline(cfg,repo,sha, *, verify_contract=False):
+    return rebaseline_git(cfg,repo,sha, verify_contract=verify_contract)
 
 def sandbox_argv(work:Path):
     if os.environ.get('VMOPS_TESTING')=='1':
@@ -2855,8 +2855,8 @@ def main():
             if op=='upload': result=upload(cfg,repo,target,sha)
             elif op=='bootstrap': result=bootstrap(cfg,repo,sha)
             elif op=='deploy':
-                result=deploy_preview(cfg,repo,sha) if target=='preview' else deploy_prod(cfg,repo,sha)
-            elif op=='rebaseline': result=rebaseline(cfg,repo,sha)
+                result=deploy_preview(cfg,repo,sha) if target=='preview' else deploy_prod(cfg,repo,sha,verify_contract=True)
+            elif op=='rebaseline': result=rebaseline(cfg,repo,sha,verify_contract=True)
             elif op=='exec': result=execute(cfg,repo,target,sha)
             elif op=='reconcile': result=reconcile_presynced(cfg,repo,target,sha)
             elif op=='configure_jev': result=configure_jev(cfg,repo,target,sha)
