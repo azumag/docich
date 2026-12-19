@@ -82,25 +82,37 @@ class TestBroadcastBaseline(unittest.TestCase):
         self.assertEqual(missing, [], f"missing stage files: {missing}")
 
     def test_soviet_entry_points_present_when_submodule_available(self):
+        # ADR 0006 PR12/14/16: the pin's broadcast/ files are fail-closed
+        # delegation shims; the entry-point tokens live in the canonical docich
+        # copies the shims delegate to. lib/ai_generate.sh stays a real pin-side
+        # implementation (game-side AI infra, out of the slimming scope).
         stages = self.golden["soviet_now_stages"]
         checks = [
-            (stages["comment"], stages["comment_entry"]),
-            (stages["radio_engine"], stages["radio_entry"]),
-            (stages["ai_generate"], stages["ai_entry"]),
+            (stages["comment"], stages["comment_entry"], "scripts/comment/comment.sh"),
+            (stages["radio_engine"], stages["radio_entry"], "scripts/radio/radio_engine.sh"),
+            (stages["ai_generate"], stages["ai_entry"], None),
         ]
-        for rel, token in checks:
+        for rel, token, canonical in checks:
             path = REPO_ROOT / rel
             if not path.is_file():
                 raise unittest.SkipTest(f"submodule file absent: {rel}")
             with self.subTest(file=rel):
-                self.assertIn(token, path.read_text(encoding="utf-8"))
+                text = path.read_text(encoding="utf-8")
+                if canonical is None:
+                    self.assertIn(token, text)
+                else:
+                    self.assertIn(canonical, text, f"{rel} must delegate to {canonical}")
+                    self.assertIn(token, (REPO_ROOT / canonical).read_text(encoding="utf-8"))
 
     def test_classifier_is_docich_owned_and_soren_only_delegates(self):
         stages = self.golden["soviet_now_stages"]
         comment = REPO_ROOT / stages["comment"]
         if not comment.is_file():
             raise unittest.SkipTest("games/soviet_now submodule not present")
-        content = comment.read_text(encoding="utf-8")
+        # After ADR 0006 PR16 the pin file is a pure delegation shim; the
+        # classifier delegation contract lives in the canonical implementation.
+        self.assertIn("scripts/comment/comment.sh", comment.read_text(encoding="utf-8"))
+        content = (REPO_ROOT / "scripts/comment/comment.sh").read_text(encoding="utf-8")
         self.assertIn(stages["classifier_delegate_env"], content)
         self.assertIn(stages["classifier_delegate_default"], content)
         self.assertTrue((REPO_ROOT / stages["classifier_owner_entry"]).is_file())

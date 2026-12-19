@@ -28,7 +28,7 @@
     "ai_entry": "ai_generate_list",
     "classifier_owner_entry": "bin/docich-comment-classify",
     "classifier_delegate_env": "DOCICH_COMMENT_CLASSIFIER",
-    "classifier_delegate_default": "/home/ubuntu/docich/bin/docich-comment-classify",
+    "classifier_delegate_default": "bin/docich-comment-classify",
     "classifier_removed": [
       "games/soviet_now/lib/comment_classifier_jev.py",
       "games/soviet_now/broadcast/comment_classifier_jev.sh",
