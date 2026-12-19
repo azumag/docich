@@ -114,8 +114,13 @@ GitHub上の自動コミット、常駐watcherは導入しない（これはops_
 
 - `gateway.py` はVM上のroot-owned installed copyで動く。通常のコード配備だけでは
   更新されない。installed gateway対象ファイルを変えるPRには `gateway-install-required` ラベルを付け、
-  意図しない巻き込みは差分を戻す。承認済みownerの導入手順で **gateway.py、ops_brief.py、projection_io.pyをセット**で
-  installする必要がある。本変更の実装作業ではinstall/VM操作を行っていない。
+  意図しない巻き込みは差分を戻す。互換判定はSHA完全一致ではなく `GATEWAY_CONTRACT_VERSION` /
+  `MIN_GATEWAY_CONTRACT_VERSION` で行い、要求バージョンを上げるのは新しい特権プリミティブや
+  破壊的なforced-command/schema変更のときだけに限る。deploy/rebaseline対象commitはbundle staged前は
+  production objectへ存在しないことがあるため、これらの回復primitiveだけはcheckout比較を遅延し、
+  staged直後・live mutation前に完全な契約検証を行う。承認済みownerの導入手順で
+  **gateway.py、ops_brief.py、projection_io.pyをセット**でinstallする必要がある。
+  本変更の実装作業ではinstall/VM操作を行っていない。
 - tracked source対応は2段階で導入する。旧gatewayは旧artifactしか `validate` できないため、
   配備順序を守る。
   1. **互換導入**: `ops_brief.py` がtracked source identityも受け付け、

@@ -18,7 +18,6 @@ import re
 import resource
 import signal
 import stat
-import subprocess
 import sys
 import time
 import urllib.error
@@ -38,7 +37,6 @@ INSTALL = Path("/usr/local/libexec/azumag-vm-ops")
 MAX_ENV = 64 * 1024
 MAX_RESPONSE = 8192
 MAX_ADDRESS_SPACE = 512 * 1024 * 1024
-INSTALLED_FILES = ("gateway_entry.py", "tsuitate_status_gateway.py")
 CAPABILITY_KEYS = ("DOCICH_BETA_CONTROL_SECRET", "DOCICH_BETA_CONTROL_URL")
 FORBIDDEN_KEYS = ("DOCICH_WEBUI_TOKEN", "DOCICH_WEBUI_READONLY_TOKEN")
 STATES = {"stopped", "queued", "playing", "draining", "finished", "queue_timeout", "paused"}
@@ -140,11 +138,16 @@ def _call_control(secret, url, run_id):
     except (QueryError, json.JSONDecodeError): raise
     except Exception as exc: raise QueryError("control_unavailable") from exc
 
-def _verify_installed_source(sha):
-    for name in INSTALLED_FILES:
-        installed=_read_regular(INSTALL/name, 256*1024)
-        result=subprocess.run(["/usr/bin/git","-C",str(PRODUCTION),"-c","core.hooksPath=/dev/null","show",f"{sha}:ops/vm_actions/{name}"],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10,check=False,env={"PATH":"/usr/bin:/bin","LANG":"C","GIT_OPTIONAL_LOCKS":"0"})
-        if result.returncode != 0 or len(result.stdout)>256*1024 or not hmac.compare_digest(hashlib.sha256(result.stdout).digest(),hashlib.sha256(installed).digest()): raise QueryError("installed_source_mismatch")
+def _verify_gateway_contract(core, cfg, sha):
+    try:
+        contract = core.installed_contract_status(cfg, "docich", sha, install_dir=INSTALL)
+    except ValueError as exc:
+        code = str(exc)
+        if not re.fullmatch(r"[a-z0-9_]{1,64}\Z", code):
+            code = "gateway_contract_invalid"
+        raise QueryError(code) from None
+    if contract is not None and not contract.get("gateway_contract_compatible"):
+        raise QueryError("gateway_contract_incompatible")
 
 @contextmanager
 def _operations_lock(core,cfg):
@@ -168,7 +171,7 @@ def query(core,config_path,command):
     if Path(config_path)!=CONFIG: raise QueryError("invalid_configuration")
     cfg=core.load_config(Path(config_path))
     with _operations_lock(core,cfg):
-        _ready(core,cfg,sha); _verify_installed_source(sha); secret,url=_read_control_environment(); result=_call_control(secret,url,run_id); _ready(core,cfg,sha)
+        _ready(core,cfg,sha); _verify_gateway_contract(core,cfg,sha); secret,url=_read_control_environment(); result=_call_control(secret,url,run_id); _ready(core,cfg,sha)
     payload=json.dumps(result,separators=(",", ":"),ensure_ascii=True).encode("ascii")
     if not 0<len(payload)<=MAX_RESPONSE: raise QueryError("response_too_large")
     return payload

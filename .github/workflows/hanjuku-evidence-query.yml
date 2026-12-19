@@ -156,7 +156,7 @@ jobs:
             echo '::error::Hanjuku evidence list rejected or unavailable'
             exit 1
           fi
-          warning_line="$(grep -m1 -E '^gateway_drift=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} recovery=install_vm_gateway\.sh$' "$work/transport.stderr" || true)"
+          warning_line="$(grep -m1 -E '^(gateway_sha_differs=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} contract_version=[0-9]+ required_version=[0-9]+|gateway_drift=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} recovery=install_vm_gateway\.sh)$' "$work/transport.stderr" || true)"
           if [[ -n "$warning_line" ]]; then
             printf '::warning::%s\n' "$warning_line"
           fi
@@ -164,8 +164,12 @@ jobs:
           import json, pathlib, re, sys
           data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
           required = {"schema", "status", "runtimes", "truncated"}
-          warning_keys = {"gateway_drift", "drift_source", "drift_sources",
-                          "installed_sha", "checkout_sha", "drift_recovery"}
+          legacy_warning_keys = {"gateway_drift", "drift_source", "drift_sources",
+                                 "installed_sha", "checkout_sha", "drift_recovery"}
+          contract_notice_keys = {"gateway_sha_differs", "contract_source",
+                                  "gateway_contract_version", "required_gateway_contract_version",
+                                  "installed_sha", "checkout_sha"}
+          warning_keys = legacy_warning_keys | contract_notice_keys
           if (type(data) is not dict or not required <= set(data)
                   or not set(data) <= required | warning_keys
                   or type(data["schema"]) is not int or data["schema"] != 1
@@ -173,18 +177,30 @@ jobs:
               raise SystemExit("invalid Hanjuku candidate list")
           if set(data) & warning_keys:
               hex64 = re.compile(r"[0-9a-f]{64}\Z")
-              source_names = {"gateway_entry.py", "gateway.py", "ops_brief.py", "projection_io.py",
-                              "hanjuku_evidence_gateway.py", "hanjuku_evidence.py"}
-              if (data.get("gateway_drift") is not True
-                      or not hex64.fullmatch(str(data.get("installed_sha", "")))
-                      or not hex64.fullmatch(str(data.get("checkout_sha", "")))
-                      or data.get("drift_recovery") != "rerun ops/vm_actions/install_vm_gateway.sh through the administrator path"
-                      or data.get("drift_source") not in source_names
-                      or type(data.get("drift_sources")) is not list
-                      or data["drift_source"] not in data["drift_sources"]
-                      or len(data["drift_sources"]) > 6
-                      or any(name not in source_names for name in data["drift_sources"])):
-                  raise SystemExit("invalid Hanjuku candidate drift warning")
+              if "gateway_sha_differs" in data:
+                  if (data.get("gateway_sha_differs") is not True
+                          or data.get("contract_source") != "gateway.py"
+                          or type(data.get("gateway_contract_version")) is not int
+                          or type(data.get("required_gateway_contract_version")) is not int
+                          or not 1 <= data["gateway_contract_version"] <= 999999
+                          or not 1 <= data["required_gateway_contract_version"] <= 999999
+                          or not hex64.fullmatch(str(data.get("installed_sha", "")))
+                          or not hex64.fullmatch(str(data.get("checkout_sha", "")))
+                          or set(data) & {"gateway_drift", "drift_source", "drift_sources", "drift_recovery"}):
+                      raise SystemExit("invalid Hanjuku candidate gateway notice")
+              else:
+                  source_names = {"gateway_entry.py", "gateway.py", "ops_brief.py", "projection_io.py",
+                                  "hanjuku_evidence_gateway.py", "hanjuku_evidence.py"}
+                  if (data.get("gateway_drift") is not True
+                          or not hex64.fullmatch(str(data.get("installed_sha", "")))
+                          or not hex64.fullmatch(str(data.get("checkout_sha", "")))
+                          or data.get("drift_recovery") != "rerun ops/vm_actions/install_vm_gateway.sh through the administrator path"
+                          or data.get("drift_source") not in source_names
+                          or type(data.get("drift_sources")) is not list
+                          or data["drift_source"] not in data["drift_sources"]
+                          or len(data["drift_sources"]) > 6
+                          or any(name not in source_names for name in data["drift_sources"])):
+                      raise SystemExit("invalid Hanjuku candidate drift warning")
           items = data.get("runtimes")
           if not isinstance(items, list) or len(items) > 20:
               raise SystemExit("invalid Hanjuku candidate list")
@@ -247,7 +263,7 @@ jobs:
             echo '::error::Hanjuku evidence export rejected or unavailable'
             exit 1
           fi
-          warning_line="$(grep -m1 -E '^gateway_drift=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} recovery=install_vm_gateway\.sh$' "$work/transport.stderr" || true)"
+          warning_line="$(grep -m1 -E '^(gateway_sha_differs=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} contract_version=[0-9]+ required_version=[0-9]+|gateway_drift=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} recovery=install_vm_gateway\.sh)$' "$work/transport.stderr" || true)"
           if [[ -n "$warning_line" ]]; then
             printf '::warning::%s\n' "$warning_line"
           fi

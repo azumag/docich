@@ -119,7 +119,7 @@ jobs:
             echo '::error::Hanjuku evidence transfer rejected or unavailable'
             exit 1
           fi
-          warning_line="$(grep -m1 -E '^gateway_drift=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} recovery=install_vm_gateway\.sh$' "$work/transport.stderr" || true)"
+          warning_line="$(grep -m1 -E '^(gateway_sha_differs=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} contract_version=[0-9]+ required_version=[0-9]+|gateway_drift=true installed_sha=[0-9a-f]{64} checkout_sha=[0-9a-f]{64} recovery=install_vm_gateway\.sh)$' "$work/transport.stderr" || true)"
           if [[ -n "$warning_line" ]]; then
             printf '::warning::%s\n' "$warning_line"
           fi

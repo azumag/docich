@@ -17,7 +17,6 @@ TARGETS = frozenset({
     "ops/vm_actions/ab_gate_preflight.py",
     "ops/vm_actions/gateway.py",
     "ops/vm_actions/gateway_entry.py",
-    "ops/vm_actions/hanjuku_evidence.py",
     "ops/vm_actions/hanjuku_evidence_gateway.py",
     "ops/vm_actions/install_vm_gateway.sh",
     "ops/vm_actions/ops_brief.py",

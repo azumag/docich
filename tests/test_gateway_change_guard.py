@@ -23,8 +23,7 @@ def test_target_paths_cover_installer_copy_and_integrity_checked_files():
         assert Path(name).name in install
     for evidence_name in (
         "gateway_entry.py", "gateway.py", "ops_brief.py", "projection_io.py",
-        "hanjuku_evidence_gateway.py", "hanjuku_evidence.py",
-        "tsuitate_status_gateway.py",
+        "hanjuku_evidence_gateway.py", "tsuitate_status_gateway.py",
     ):
         assert f"ops/vm_actions/{evidence_name}" in guard.TARGETS
 

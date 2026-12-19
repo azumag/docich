@@ -71,35 +71,106 @@ def die(msg='VM operation rejected'):
 
 UNEXPECTED_TRACEBACK_MAX = 32768
 
-# Operations that only read VM state or export already-recorded evidence may
-# run from the root-owned installed gateway even when that copy is older than
-# the requested checkout. Everything else is treated as mutating by default;
-# newly added operations must explicitly opt in here only after review.
-READ_ONLY_DRIFT_ACTIONS = frozenset({
-    'status', 'diagnostics', 'github_auth_diagnostics',
-    'hanjuku_evidence', 'hanjuku_evidence_query',
-})
+# The installed root-owned copy and the requested checkout use an explicit
+# contract, not byte equality, to decide whether this process can serve a
+# request. Compatible source cleanups therefore do not force an owner reinstall;
+# only a newer required contract does. Version acquisition is fail-closed.
+GATEWAY_CONTRACT_VERSION = 1
+MIN_GATEWAY_CONTRACT_VERSION = 1
 GATEWAY_INSTALL_DIR = Path('/usr/local/libexec/azumag-vm-ops')
 GATEWAY_TRUSTED_UID = 0
 GATEWAY_SOURCE_MAX = 256 * 1024
 DRIFT_RECOVERY = 'rerun ops/vm_actions/install_vm_gateway.sh through the administrator path'
+CONTRACT_VERSION_MAX = 999999
+
+# Operations that only read VM state or export already-recorded evidence may
+# expose source-compatibility metadata in their JSON result. Everything else is
+# treated as mutating by default; newly added operations must explicitly opt in
+# here only after review.
+READ_ONLY_DRIFT_ACTIONS = frozenset({
+    'status', 'diagnostics', 'github_auth_diagnostics',
+    'hanjuku_evidence', 'hanjuku_evidence_query',
+})
 
 
 def drift_action_is_read_only(action):
     return action in READ_ONLY_DRIFT_ACTIONS
 
 
-def source_drift_metadata(installed, checkout, *, source='gateway.py'):
-    """Fixed public warning metadata for a known installed/checkout mismatch."""
-    if installed == checkout:
-        return None
+def _source_version(source, key):
+    """Return one bounded integer assignment from fixed Python source bytes."""
+    if not isinstance(key, bytes) or not re.fullmatch(rb'[A-Z][A-Z0-9_]*', key):
+        raise ValueError('gateway_contract_version_invalid')
+    pattern = rb'(?m)^' + re.escape(key) + rb'\s*=\s*([0-9]{1,6})\s*(?:#.*)?$'
+    matches = re.findall(pattern, source)
+    if len(matches) != 1:
+        raise ValueError('gateway_contract_version_invalid')
+    version = int(matches[0])
+    if not 1 <= version <= CONTRACT_VERSION_MAX:
+        raise ValueError('gateway_contract_version_invalid')
+    return version
+
+
+def source_contract_metadata(installed, checkout, *, source='gateway.py'):
+    """Fixed public compatibility metadata for installed/checkout source bytes."""
+    installed_version = _source_version(installed, b'GATEWAY_CONTRACT_VERSION')
+    required_version = _source_version(checkout, b'MIN_GATEWAY_CONTRACT_VERSION')
     return {
-        'gateway_drift': True,
-        'drift_source': source,
+        'gateway_contract_version': installed_version,
+        'required_gateway_contract_version': required_version,
+        'gateway_contract_compatible': installed_version >= required_version,
+        'gateway_sha_differs': installed != checkout,
+        'contract_source': source,
         'installed_sha': hashlib.sha256(installed).hexdigest(),
         'checkout_sha': hashlib.sha256(checkout).hexdigest(),
-        'drift_recovery': DRIFT_RECOVERY,
     }
+
+
+def public_contract_metadata(contract):
+    """Expose only informational SHA-difference metadata, never a recovery demand."""
+    if contract is None or not contract.get('gateway_sha_differs'):
+        return None
+    return {
+        'gateway_sha_differs': True,
+        'gateway_contract_version': contract['gateway_contract_version'],
+        'required_gateway_contract_version': contract['required_gateway_contract_version'],
+        'contract_source': contract['contract_source'],
+        'installed_sha': contract['installed_sha'],
+        'checkout_sha': contract['checkout_sha'],
+    }
+
+
+class ContractIncompatible(ValueError):
+    """Installed gateway is older than the reviewed checkout's required contract."""
+
+    def __init__(self, contract):
+        super().__init__('gateway_contract_incompatible')
+        self.contract = contract
+
+
+# Upload, deploy/rebaseline, and the pre-deploy status probe are bootstrap or
+# recovery primitives: the requested commit is often not present in the
+# production object database until the bundle is uploaded and staged. They may
+# defer the checkout comparison, but only after the installed source itself has
+# been trusted and parsed. Deploy and rebaseline re-check the full contract
+# immediately after staging the reviewed objects and before any live mutation.
+CHECKOUT_DEFERRED_ACTIONS = frozenset({'status', 'upload', 'deploy', 'rebaseline'})
+
+
+def contract_status_for_operation(cfg, repo, sha, op, **kwargs):
+    try:
+        return installed_contract_status(cfg, repo, sha, **kwargs)
+    except ValueError as exc:
+        if op in CHECKOUT_DEFERRED_ACTIONS and str(exc) == 'checkout_source_unavailable':
+            return None
+        raise
+
+
+def require_gateway_contract(cfg, repo, sha, **kwargs):
+    contract = installed_contract_status(cfg, repo, sha, **kwargs)
+    if contract is not None and not contract['gateway_contract_compatible']:
+        raise ContractIncompatible(contract)
+    return contract
 
 
 def _trusted_source_read(path, *, trusted_uid=GATEWAY_TRUSTED_UID, limit=GATEWAY_SOURCE_MAX):
@@ -146,8 +217,8 @@ def _checkout_source(production, sha, name):
     return result.stdout
 
 
-def installed_source_drift(cfg, repo, sha, *, name='gateway.py', install_dir=GATEWAY_INSTALL_DIR):
-    """Return fixed mismatch metadata, or None when installed bytes match."""
+def installed_contract_status(cfg, repo, sha, *, name='gateway.py', install_dir=GATEWAY_INSTALL_DIR, trusted_uid=GATEWAY_TRUSTED_UID):
+    """Return installed/checkout contract metadata, raising fixed codes when unknown."""
     # Legacy gateway integration tests execute the repository copy directly in
     # synthetic roots and already use VMOPS_TESTING for their config boundary.
     # Production evidence gateways do not honor this bypass; the forced SSH
@@ -155,18 +226,18 @@ def installed_source_drift(cfg, repo, sha, *, name='gateway.py', install_dir=GAT
     if os.environ.get('VMOPS_TESTING') == '1':
         return None
     production = Path(cfg['repos'][repo]['production'])
-    installed = _trusted_source_read(install_dir / name)
+    installed = _trusted_source_read(install_dir / name, trusted_uid=trusted_uid)
     checkout = _checkout_source(production, sha, name)
-    return source_drift_metadata(installed, checkout, source=name)
+    return source_contract_metadata(installed, checkout, source=name)
 
 
-def merge_drift_warning(result, drift):
-    if drift is not None and isinstance(result, dict):
+def merge_contract_notice(result, contract):
+    notice = public_contract_metadata(contract)
+    if notice is not None and isinstance(result, dict):
         merged = dict(result)
-        merged.update(drift)
+        merged.update(notice)
         return merged
     return result
-
 
 def _log_unexpected_traceback(cfg):
     """Best-effort owner-only record of an unexpected failure (docich#410).
@@ -256,7 +327,13 @@ REASON_CODES={
  'ab gate refused':'ab_gate_refused',
  'projection state invalid':'projection_state_invalid',
  'projection deferred; deploy required':'projection_deferred',
+ 'untrusted_installation':'untrusted_installation',
+ 'installed_source_too_large':'installed_source_too_large',
+ 'checkout_source_unavailable':'checkout_source_unavailable',
+ 'gateway_contract_version_invalid':'gateway_contract_version_invalid',
+ 'gateway_contract_incompatible':'gateway_contract_incompatible',
 }
+
 
 def reason_code(exc):
     return REASON_CODES.get(str(exc),'operation_rejected')
@@ -1451,7 +1528,7 @@ def deploy_preview(cfg,repo,sha):
     removed=_prune_preview_releases(cfg,repo,sha,keep=PREVIEW_RELEASE_KEEP)
     return {'status':'staged','sha':sha,'pruned_releases':removed}
 
-def deploy_git(cfg,repo,sha):
+def deploy_git(cfg,repo,sha, *, verify_contract=False):
     root=Path(cfg['repos'][repo]['production']); state_path=current_file(cfg,repo); state=read_json(state_path)
     bundle=bundle_file(cfg,repo,sha)
     if state is None or state.get('mode')!='git': raise ValueError('bootstrap required')
@@ -1500,6 +1577,7 @@ def deploy_git(cfg,repo,sha):
         # objects are imported via a disposable staging repo.
         bundle_mode=_stage_bundle_objects(cfg,root,bundle,sha,head)
         if git(root,'cat-file','-t',sha)!='commit': raise ValueError('requested object is not commit')
+        if verify_contract: require_gateway_contract(cfg,repo,sha)
         if projection_base!=sha:
             # Policy: production deploys move the recorded projection baseline
             # forward only. A request older than, or unrelated to, that baseline
@@ -1716,10 +1794,10 @@ def deploy_git(cfg,repo,sha):
     result['git_gc']=_post_op_git_gc(cfg,repo,root,sha,'post_deploy')
     return result
 
-def deploy_prod(cfg,repo,sha):
-    return deploy_git(cfg,repo,sha)
+def deploy_prod(cfg,repo,sha, *, verify_contract=True):
+    return deploy_git(cfg,repo,sha, verify_contract=verify_contract)
 
-def rebaseline_git(cfg,repo,sha):
+def rebaseline_git(cfg,repo,sha, *, verify_contract=False):
     """Adopt the current production HEAD as the deploy baseline.
 
     This is the reviewed recovery for a baseline that advanced out-of-band
@@ -1742,6 +1820,7 @@ def rebaseline_git(cfg,repo,sha):
     # into _stage_bundle_objects; upload-time verify in upload_bundle stands).
     bundle_mode=_stage_bundle_objects(cfg,root,bundle,sha,head)
     if git(root,'cat-file','-t',sha)!='commit': raise ValueError('requested object is not commit')
+    if verify_contract: require_gateway_contract(cfg,repo,sha)
     ancestor=subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',head,sha],
                             stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     if ancestor.returncode!=0: raise ValueError('rebaseline requires an ancestor of the requested commit')
@@ -1764,8 +1843,8 @@ def rebaseline_git(cfg,repo,sha):
     result['git_gc']=_post_op_git_gc(cfg,repo,root,sha,'grace')
     return result
 
-def rebaseline(cfg,repo,sha):
-    return rebaseline_git(cfg,repo,sha)
+def rebaseline(cfg,repo,sha, *, verify_contract=True):
+    return rebaseline_git(cfg,repo,sha, verify_contract=verify_contract)
 
 def sandbox_argv(work:Path):
     if os.environ.get('VMOPS_TESTING')=='1':
@@ -2767,11 +2846,9 @@ def main():
     cfg = None; op = None; sha = None
     try:
         cfg=load_config(Path(sys.argv[1])); op,repo,target,sha=parse_command(cfg)
-        drift=installed_source_drift(cfg,repo,sha)
-        if drift is not None and not drift_action_is_read_only(op):
-            die('VM operation rejected: installed_source_mismatch '
-                f"installed_sha={drift['installed_sha']} checkout_sha={drift['checkout_sha']}; "
-                + DRIFT_RECOVERY)
+        contract=contract_status_for_operation(cfg,repo,sha,op)
+        if contract is not None and not contract['gateway_contract_compatible']:
+            raise ContractIncompatible(contract)
         lock=state_root(cfg)/'vm-operations.lock'; lock.parent.mkdir(parents=True,exist_ok=True)
         with open(lock,'a+') as f:
             fcntl.flock(f,fcntl.LOCK_EX)
@@ -2793,7 +2870,14 @@ def main():
             elif op=='diagnostics': result=diagnostics_result(cfg,repo,target,sha)
             elif op=='github_auth_diagnostics': result=github_auth_diagnostics(cfg,repo,target,sha)
             else: result=status_result(cfg,repo,target,sha)
-            if drift_action_is_read_only(op): result=merge_drift_warning(result,drift)
+            if drift_action_is_read_only(op): result=merge_contract_notice(result,contract)
+    except ContractIncompatible as exc:
+        if op=='deploy': _record_deploy_reject(cfg,sha,reason_code(exc))
+        contract=exc.contract
+        die('VM operation rejected: gateway_contract_incompatible '
+            f"installed_version={contract['gateway_contract_version']} "
+            f"required_version={contract['required_gateway_contract_version']}; "
+            + DRIFT_RECOVERY)
     except ValueError as exc:
         if op=='deploy': _record_deploy_reject(cfg,sha,reason_code(exc))
         die('VM operation rejected: %s' % reason_code(exc))
