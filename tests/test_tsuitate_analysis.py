@@ -31,6 +31,7 @@ def test_opening_explains_the_open_line_and_a_concrete_comparison():
     assert "利点" in first["assessment"]
     assert "▲2六歩" in first["alternative"]
     assert "飛の通り道" in first["alternative"]
+    assert "続く応手の読みは必要です" not in first["alternative"]
     assert first["text"].endswith(analysis.LIMIT)
 
 
@@ -326,3 +327,4 @@ def test_explain_foul_without_detail_uses_a_plain_foul_sentence(monkeypatch):
 
 def test_foul_limit_ending_label_is_the_explicit_count_limit_loss():
     assert analysis._ENDING_LABELS["foul_limit"] == "反則回数上限負け"
+

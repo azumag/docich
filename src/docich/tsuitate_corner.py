@@ -280,14 +280,14 @@ class TsuitateCornerManager:
             raise TsuitateCornerError("rotation request identity is invalid")
         return value
 
-    def _new_state(self, request_id):
+    def _new_state(self, request_id, previous_state=None):
         canonical = self._canonical()
         if canonical is None:
             return None
         source = self._source(canonical)
         if source and source["game"] == VIEW_NAME:
             raise TsuitateCornerError("tsuitate view has no matching corner owner")
-        return {
+        state = {
             "schema_version": 1,
             "game": VIEW_NAME,
             "status": "starting",
@@ -299,6 +299,10 @@ class TsuitateCornerManager:
             "requested_at": self.clock(),
             "starting_at": self.clock(),
         }
+        previous_brain = previous_state.get("beta_brainVersion") if isinstance(previous_state, dict) else None
+        if isinstance(previous_brain, str) and previous_brain:
+            state["previous_brain_version"] = previous_brain
+        return state
 
     def _clear_stop_request(self):
         from .corner_rotation import clear_rotation_stop_request
@@ -404,9 +408,6 @@ class TsuitateCornerManager:
             beta_started=False,
         )
         self._save(state)
-        # The view now owns the display: introduce the corner before the match
-        # is found, exactly like the other narrated corners.
-        self._announce_intro_once(state)
         return self._ensure_beta_started(state)
 
     def _control_status(self, state):
@@ -491,18 +492,35 @@ class TsuitateCornerManager:
             return
         state["intro_request_id"] = request_id
         self._save(state)
+        from .tsuitate_brain_notes import brain_change_text
+
+        brain_change = brain_change_text(
+            state.get("previous_brain_version"), state.get("beta_brainVersion")
+        )
+        if brain_change is not None:
+            state["brain_change"] = {
+                "previous": state.get("previous_brain_version"),
+                "current": state.get("beta_brainVersion"),
+            }
+            self._save(state)
         try:
             if self.announce_intro is None:
                 from .tsuitate_narration import announce_intro
 
                 result = announce_intro(self.g, request_id=request_id,
+                                        brain_change=brain_change,
                                         audio_enabled=self.audio_enabled)
             else:
                 result = self.announce_intro(self.g, request_id=request_id,
+                                             brain_change=brain_change,
                                              audio_enabled=self.audio_enabled)
         except Exception:
             result = None
-        self._record_announcements(state, result, overlay_total=1, speech_total=1, chat_total=1)
+        announcement_total = 1 + (1 if brain_change is not None else 0)
+        self._record_announcements(
+            state, result, overlay_total=announcement_total,
+            speech_total=announcement_total, chat_total=1,
+        )
 
     def _review_summary(self, state, terminal):
         """Read the verified public replay of this match.
@@ -909,6 +927,7 @@ class TsuitateCornerManager:
         if status.get("runId") == request_id:
             state["beta_started"] = True
             self._save(state)
+            self._announce_intro_once(state)
             return None
         if status.get("readyForNextRun") is not True:
             raise TsuitateCornerError("another beta run owns the singleton")
@@ -931,6 +950,7 @@ class TsuitateCornerManager:
         )
         state.pop("last_error_code", None)
         self._save(state)
+        self._announce_intro_once(state)
         return None
 
     def _request_beta_stop(self, state):
@@ -1007,6 +1027,8 @@ class TsuitateCornerManager:
                 if status.get("runId") == state.get("rotation_request_id"):
                     state["beta_started"] = True
                     self._save(state)
+                    if not should_stop:
+                        self._announce_intro_once(state)
                 elif should_stop:
                     if state.get("view_lost") is True:
                         return self._mark_interrupted(
@@ -1273,7 +1295,7 @@ class TsuitateCornerManager:
         else:
             if state.get("status") not in {"idle", "completed", "interrupted"}:
                 raise TsuitateCornerError("another tsuitate execution owns the state")
-            state = self._new_state(request_id)
+            state = self._new_state(request_id, previous_state=state)
             if state is None:
                 return "queued"
             if self._stop_requested():

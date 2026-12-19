@@ -191,7 +191,7 @@ def _alternative(before, actual, side, *, bot_color=None):
     _score, usi, after, purpose, danger = max(candidates, key=lambda row: (row[0], row[1]))
     name = sb.notation(usi, side, after[_destination(usi)])
     contrast = "取られる可能性が残ります" if danger else "移動した駒は直後には取られません"
-    return f"比較候補は{name}で、{purpose}。{contrast}が、続く応手の読みは必要です。"
+    return f"比較候補は{name}で、{purpose}。{contrast}。"
 
 
 def _positions(moves):
