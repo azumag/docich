@@ -772,8 +772,7 @@ class CornerRotationManager:
                 timestamp(queued["trigger_at"])
         return state
 
-    @staticmethod
-    def _retire_removed_corner_requests(state, now):
+    def _retire_removed_corner_requests(self, state, now):
         """Release legacy reservations that name a retired corner.
 
         An old ledger written before chart-659 retirement can still hold it in
