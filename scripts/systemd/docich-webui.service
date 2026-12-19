@@ -8,6 +8,9 @@ WorkingDirectory=__DOCICH_ROOT__
 # 本番 profile を明示する。既定の config/docich.toml は state_dir=run で、
 # Corners タブが本番の run-soren-live ではなく空の state を表示してしまう。
 ExecStart=__DOCICH_ROOT__/bin/docich --config __DOCICH_ROOT__/config/docich.soren-live.toml webui
+# geography-world の production new-corner を手動予約の資格判定へ通す。
+# 実AI課金は非空の reviewed [new_corner] draft_agents を根拠に adapter 内へ限定する。
+Environment=DOCICH_NEW_CORNER_ENABLED=1
 EnvironmentFile=-%h/.config/docich/webui.env
 Restart=on-failure
 RestartSec=5
