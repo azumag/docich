@@ -56,8 +56,12 @@ class Classification(unittest.TestCase):
                     # Only the named workers are independent: no workers/ prefix,
                     # and the sorengame loop stays protected.
                     'workers/new_worker.sh', 'workers/radio_worker.sh.old',
+                    'workers/unknown_worker.sh', 'workers/chat_worker.sh.old',
+                    'workers/chat_worker_v2.sh', 'workers/sub/chat_worker.sh',
                     'eloop_lib.sh', 'soren_loop.sh', 'strategy.py', 'strategy_runner.py',
-                    'analyze_board.py', 'sorengame/x', 'strategy_versions/x.py'):
+                    'analyze_board.py', 'sorengame/x', 'strategy_versions/x.py',
+                    'eloop.sh', 'eloop_improve.sh', 'strategy/ai.sh',
+                    'strategy/improve.sh', 'strategy/regression.sh'):
             with self.subTest(rel=rel):
                 self.assertTrue(gw._is_ab_protected_path(rel))
         self.assertTrue(gw._is_ab_protected_path(None))
@@ -87,6 +91,22 @@ class Classification(unittest.TestCase):
                     'broadcast/radio_celebration.sh'):
             with self.subTest(rel=rel):
                 self.assertFalse(gw._is_ab_protected_path(rel))
+
+    def test_pr16_comment_delegation_files_are_independent(self):
+        # ADR 0006 PR 16 comment delegation (scripts/comment/ from docich#7372):
+        # the chat worker, the comment files PR 16 changes and the comment helpers
+        # they reach.  Only the named worker is opened.
+        for rel in ('workers/chat_worker.sh',
+                    'broadcast/comment.sh', 'broadcast/comment_lib.sh',
+                    'broadcast/comment_quality.sh', 'broadcast/comment_runtime_policy.sh',
+                    'broadcast/comment_screen_context.sh',
+                    'lib/comment_semantic_quality.py', 'lib/comment_bilingual.py',
+                    'lib/comment_viewer_memory.py'):
+            with self.subTest(rel=rel):
+                self.assertFalse(gw._is_ab_protected_path(rel))
+        self.assertIn('workers/chat_worker.sh', gw.AB_INDEPENDENT_EXACT_PATHS)
+        self.assertFalse(any(prefix.startswith('workers')
+                             for prefix in gw.AB_INDEPENDENT_PATH_PREFIXES))
 
 
 class LedgerValidation(unittest.TestCase):
