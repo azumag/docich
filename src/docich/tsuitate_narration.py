@@ -47,8 +47,10 @@ from .tsuitate_prose import dedupe_text
 TITLE = "AI衝立将棋"
 INTRO_TITLE = "AI衝立将棋 コーナー紹介"
 REVIEW_TITLE = "AI衝立将棋 感想戦"
+BRAIN_CHANGE_TITLE = "AI衝立将棋 brain更新"
 INTRO_CONTEXT = "tsuitate:intro"
 REVIEW_CONTEXT = "tsuitate:review"
+BRAIN_CHANGE_CONTEXT = "tsuitate:brain"
 MAX_SPEECH = 300
 MIN_REVIEW_CHARS = 40
 GENERATE_TIMEOUT_S = 20
@@ -378,7 +380,7 @@ def _counts(total, *, skipped=0):
 
 
 #: Spoken context per overlay kind; the audio worker groups playback by it.
-CONTEXTS = {"intro": INTRO_CONTEXT, "review": REVIEW_CONTEXT}
+CONTEXTS = {"intro": INTRO_CONTEXT, "review": REVIEW_CONTEXT, "brain": BRAIN_CHANGE_CONTEXT}
 
 
 def _publish(g, items, *, request_id, audio_enabled, overlay, speech, now, speaker):
@@ -403,11 +405,16 @@ def _publish(g, items, *, request_id, audio_enabled, overlay, speech, now, speak
     return result
 
 
-def announce_intro(g, *, request_id, audio_enabled=False, overlay=None,
+def announce_intro(g, *, request_id, brain_change=None, audio_enabled=False, overlay=None,
                    speech=None, chat=None, now=time.time, speaker="") -> dict:
-    """Publish the fixed corner introduction. Never raises."""
+    """Publish the opening corner narration. Never raises."""
+    items = []
+    if isinstance(brain_change, str) and brain_change.strip():
+        text = " ".join(brain_change.split())
+        items.append(("brain", BRAIN_CHANGE_TITLE, text, text))
+    items.append(("intro", INTRO_TITLE, INTRO_OVERLAY_BODY, INTRO_TEXT))
     result = _publish(
-        g, [("intro", INTRO_TITLE, INTRO_OVERLAY_BODY, INTRO_TEXT)],
+        g, items,
         request_id=request_id, audio_enabled=audio_enabled,
         overlay=append_event if overlay is None else overlay,
         speech=enqueue_audio_text if speech is None else speech,

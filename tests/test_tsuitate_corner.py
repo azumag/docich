@@ -130,6 +130,31 @@ def test_paused_result_blocks_corner_until_explicit_reconcile(tmp_path, monkeypa
     assert json.loads(manager.path.read_text())["beta_state"] == "paused"
 
 
+
+
+def test_ambiguous_start_recovery_still_announces_the_opening(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    state, identity = _active_state()
+    state.update(beta_started=False, previous_brain_version="tsuitate-brain-v36")
+    published = []
+    manager = TsuitateCornerManager(
+        g, coordinator=object(),
+        control=lambda *_: _status("finished", runId=REQ, brainVersion="tsuitate-brain-v37",
+                                  completedGames=1, reservedGames=1,
+                                  readyForNextRun=True),
+        sleep=lambda *_: None,
+        announce_intro=lambda g, *, request_id, brain_change=None, audio_enabled: (
+            published.append(brain_change) or dict(_COUNTS)),
+    )
+    manager._save(state)
+    monkeypatch.setattr(manager, "_canonical", lambda: _canonical(identity))
+    monkeypatch.setattr(manager, "_restore", lambda *_a, **_k: "completed")
+
+    assert manager._wait_and_restore(state) == "completed"
+    assert len(published) == 1
+    assert published[0] is not None and "前回はbrain v36、今回はv37です" in published[0]
+
+
 def test_finished_match_restores_owned_view(tmp_path, monkeypatch):
     g = _global(tmp_path)
     state, identity = _active_state()
@@ -937,7 +962,7 @@ def test_corner_introduction_is_announced_once_at_activation(tmp_path):
     calls = []
     manager = TsuitateCornerManager(
         g, coordinator=object(), control=lambda *_: _status(), audio_enabled=True,
-        announce_intro=lambda g, *, request_id, audio_enabled: (
+        announce_intro=lambda g, *, request_id, brain_change=None, audio_enabled: (
             calls.append((request_id, audio_enabled)) or dict(_COUNTS)),
     )
     manager._save(state)
@@ -953,12 +978,117 @@ def test_corner_introduction_is_announced_once_at_activation(tmp_path):
     assert saved["chat_announcements"] == {"sent": 1, "failed": 0, "skipped": 0}
 
 
+def test_brain_update_note_is_included_once_in_the_opening(tmp_path):
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(previous_brain_version="tsuitate-brain-v36",
+                 beta_brainVersion="tsuitate-brain-v37")
+    calls = []
+    def intro(_g, *, request_id, brain_change=None, audio_enabled):
+        calls.append((request_id, brain_change, audio_enabled))
+        total = 2 if brain_change is not None else 1
+        return {
+            "overlay": {"sent": total, "failed": 0, "skipped": 0},
+            "speech": {"sent": total, "failed": 0, "skipped": 0},
+            "chat": {"sent": 1, "failed": 0, "skipped": 0},
+        }
+
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), control=lambda *_: _status(), audio_enabled=True,
+        announce_intro=intro,
+    )
+    manager._save(state)
+
+    manager._announce_intro_once(state)
+    manager._announce_intro_once(state)
+
+    assert len(calls) == 1
+    request_id, brain_change, audio_enabled = calls[0]
+    assert request_id == REQ and audio_enabled is True
+    assert brain_change is not None
+    assert "前回はbrain v36、今回はv37です" in brain_change
+    assert "新しい捕獲証拠" in brain_change
+    saved = json.loads(manager.path.read_text())
+    assert saved["brain_change"] == {
+        "previous": "tsuitate-brain-v36", "current": "tsuitate-brain-v37",
+    }
+    assert saved["overlay_announcements"] == {"sent": 2, "failed": 0, "skipped": 0}
+    assert saved["narration"] == {"enqueued": 2, "delivery_failed": 0, "skipped": 0}
+    assert saved["chat_announcements"] == {"sent": 1, "failed": 0, "skipped": 0}
+
+
+def test_brain_update_note_is_absent_without_a_forward_version_change(tmp_path):
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(previous_brain_version="tsuitate-brain-v37",
+                 beta_brainVersion="tsuitate-brain-v37")
+    calls = []
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), control=lambda *_: _status(),
+        announce_intro=lambda g, *, request_id, brain_change=None, audio_enabled: (
+            calls.append(brain_change) or dict(_COUNTS)),
+    )
+    manager._save(state)
+
+    manager._announce_intro_once(state)
+
+    assert calls == [None]
+    assert "brain_change" not in json.loads(manager.path.read_text())
+
+
+def test_previous_brain_version_is_carried_across_corner_requests(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    old_state, _identity = _active_state()
+    old_state.update(status="completed", beta_brainVersion="tsuitate-brain-v36")
+    manager = TsuitateCornerManager(g, coordinator=object(), control=lambda *_: _status())
+    manager._save(old_state)
+    monkeypatch.setattr(manager, "_canonical", lambda: {"phase": "idle", "active": None,
+                                                        "candidate": None, "previous": None,
+                                                        "retiring": []})
+    state = manager._new_state(REQ, previous_state=old_state)
+
+    assert state["previous_brain_version"] == "tsuitate-brain-v36"
+
+
+
+
+def test_beta_start_announces_the_opening_with_the_starting_brain_version(tmp_path):
+    g = _global(tmp_path)
+    calls = []
+
+    def control(action, run_id=None):
+        calls.append((action, run_id))
+        if action == "status":
+            return _status(brainVersion="tsuitate-brain-v37")
+        if action == "start":
+            return _status("queued", runId=REQ, brainVersion="tsuitate-brain-v37",
+                           reservedGames=1, readyForNextRun=False)
+        raise AssertionError(action)
+
+    published = []
+    state, _identity = _active_state()
+    state.update(beta_started=False, previous_brain_version="tsuitate-brain-v36")
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), control=control,
+        announce_intro=lambda g, *, request_id, brain_change=None, audio_enabled: (
+            published.append(brain_change) or dict(_COUNTS)),
+    )
+    manager._save(state)
+
+    assert manager._ensure_beta_started(state) is None
+
+    assert ("start", REQ) in calls
+    assert len(published) == 1
+    assert published[0] is not None and "前回はbrain v36、今回はv37です" in published[0]
+    assert state["beta_brainVersion"] == "tsuitate-brain-v37"
+
+
 def test_corner_introduction_is_silent_when_audio_is_off(tmp_path):
     g = _global(tmp_path)
     state, _identity = _active_state()
     manager = TsuitateCornerManager(
         g, coordinator=object(), control=lambda *_: _status(),
-        announce_intro=lambda g, *, request_id, audio_enabled: dict(_COUNTS),
+        announce_intro=lambda g, *, request_id, brain_change=None, audio_enabled: dict(_COUNTS),
     )
     manager._save(state)
 
@@ -1085,7 +1215,7 @@ def test_announcement_counters_accumulate_over_the_run(tmp_path):
                  beta_color="sente", beta_active_since=1000.0)
     manager = TsuitateCornerManager(
         g, coordinator=object(), control=lambda *_: _status(), audio_enabled=True,
-        announce_intro=lambda g, *, request_id, audio_enabled: dict(_COUNTS),
+        announce_intro=lambda g, *, request_id, brain_change=None, audio_enabled: dict(_COUNTS),
         read_review=lambda *a, **k: None,
         review_text=lambda g, summary, terminal, *, agents: (
             "感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
