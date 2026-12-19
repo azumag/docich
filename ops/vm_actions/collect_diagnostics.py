@@ -9824,6 +9824,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2116-merchant-calibrated-batch",
             "hanjuku-chart-v2117-merchant-sequential-cursor",
             "hanjuku-chart-v2118-egg-lastresort-gates",
+            "hanjuku-chart-v2119-sortie-cards-anachron-stock",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
