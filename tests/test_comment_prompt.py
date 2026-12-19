@@ -18,6 +18,22 @@ GOLDEN = json.loads((ROOT / "tests/fixtures/comment_prompt_golden.json").read_te
 SOVIET_NOW = ROOT / "games/soviet_now"
 
 
+def legacy_shell_text(relpath):
+    """Verbatim text of a legacy shell implementation file.
+
+    After ADR 0006 PR12/14/16 the pin's ``broadcast/`` entries are fail-closed
+    delegation shims whose canonical implementation lives in this repository
+    under ``scripts/comment/`` — the same target production delegates to.
+    """
+    text = (SOVIET_NOW / relpath).read_text(encoding="utf-8")
+    if "docich delegation target unavailable" not in text:
+        return text
+    candidate = ROOT / "scripts" / "comment" / relpath.rsplit("/", 1)[-1]
+    if candidate.is_file():
+        return candidate.read_text(encoding="utf-8")
+    return text
+
+
 def test_golden_is_from_a_real_legacy_run():
     assert len(GOLDEN["provenance"]["soviet_now_commit"]) == 40
     assert len(GOLDEN["prompts"]) == 30
@@ -166,7 +182,7 @@ def test_catchphrase_cooldown_note_matches_the_legacy_shell():
     if not (SOVIET_NOW / "broadcast/comment.sh").is_file():
         pytest.skip("games/soviet_now not checked out")
     import subprocess
-    src = (SOVIET_NOW / "broadcast/comment.sh").read_text(encoding="utf-8")
+    src = legacy_shell_text("broadcast/comment.sh")
     start = src.index("_build_soviet_catchphrase_note() {")
     end = src.index("\n}\n", start) + len("\n}\n")
     fn = src[start:end]
@@ -255,7 +271,7 @@ def test_extracted_heredocs_have_not_drifted():
                                   ("broadcast/comment.sh", "comment_retry_addendum.md", "RETRYCOMMENT"),
                                   ("broadcast/comment_runtime_policy.sh", "comment_reply_policy_contract.md",
                                    "COMMENTRUNTIMEPOLICY")):
-        text = (SOVIET_NOW / source).read_text(encoding="utf-8")
+        text = legacy_shell_text(source)
         start = text.index(f"<<'{marker}'\n") + len(marker) + 5
         assert text[start:text.index(f"{marker}\n", start)] == prompt.asset(asset), asset
 
@@ -263,15 +279,17 @@ def test_extracted_heredocs_have_not_drifted():
 def test_only_the_reply_contract_is_rewrapped_by_later_legacy_layers():
     """The golden loads eloop_lib.sh like production; if another layer starts
     wrapping a prompt function, the port (and this list) must be revisited."""
-    if not (SOVIET_NOW / "eloop_lib.sh").is_file():
-        pytest.skip("games/soviet_now not checked out")
+    # After ADR 0006 PR12/14/16 the canonical implementation (and thus the
+    # layering this guard watches) lives in this repository's scripts/comment/;
+    # the pin's broadcast/ entries are delegation shims to the same files.
     import subprocess
     wrapped = subprocess.run(
-        ["git", "-C", str(SOVIET_NOW), "grep", "-l", "-E",
+        ["git", "-C", str(ROOT), "grep", "-l", "-E",
          r"^(_build_category_prompt|_append_comment_reply_contract|_build_gacha_completion_note|"
-         r"_sanitize_comment_prompt_context|_comment_classification_english_count)\(\)", "--", "*.sh", ":!tests"],
+         r"_sanitize_comment_prompt_context|_comment_classification_english_count)\(\)", "--",
+         "scripts/comment/*.sh"],
         capture_output=True, text=True).stdout.split()
-    assert sorted(wrapped) == ["broadcast/comment.sh", "broadcast/comment_runtime_policy.sh"]
+    assert sorted(wrapped) == ["scripts/comment/comment.sh", "scripts/comment/comment_runtime_policy.sh"]
 
 
 def test_golden_regenerates_identically_on_this_linux_host():
