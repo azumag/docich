@@ -259,6 +259,9 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     adapter = AiCivObserverProgramViewAdapter(g, spec)
     payload = adapter.write_session_payload()
 
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "ok"
+    assert evidence["stage"] == "production"
     assert [call["url"].split("?")[0] for call in calls] == [
         f"{BASE_URL}/api/meta",
         f"{BASE_URL}/api/health",
@@ -360,6 +363,30 @@ def test_viewer_focus_command_prioritizes_the_matched_agent_in_the_payload(tmp_p
 
     pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
     assert pending["record"]["focusAgentTracks"][0]["id"] == "agent-1"
+
+
+def test_invalid_narration_input_uses_the_deterministic_record(tmp_path, monkeypatch):
+    import docich.adapters.ai_civ_observer_program as program
+
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "fetch_observation",
+        lambda base_url, *, region_id, previous: client_fetch_observation(
+            base_url,
+            region_id=region_id,
+            previous=previous,
+            transport=_transport(calls),
+        ),
+    )
+    monkeypatch.setattr(program, "generate_narration", lambda *args, **kwargs: NarrationResult("invalid_input"))
+
+    payload = AiCivObserverProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path)
+    ).write_session_payload()
+
+    assert payload["record"]["production"]["narrationStatus"] == "deterministic-invalid_input"
+    assert payload["record"]["observation"]["summary"]
 
 
 def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_path, monkeypatch):
@@ -1474,12 +1501,18 @@ def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, m
         adapter.build_session_payload()
     assert not adapter.payload_path.exists()
     assert not pending_path(g.state_dir).exists()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "material_unavailable"
+    assert evidence["stage"] == "material"
 
     disabled = _global(tmp_path / "disabled", enabled=False)
     disabled_adapter = AiCivObserverProgramViewAdapter(disabled, _spec(tmp_path / "disabled"))
     with pytest.raises(Exception, match="disabled"):
         disabled_adapter.build_session_payload()
     assert not disabled_adapter.payload_path.exists()
+    evidence = json.loads(disabled_adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "disabled"
+    assert evidence["stage"] == "config"
 
 def _runtime_identity(*, generation=9, runtime_id="g9-a1b2c3d4", lease_id=None):
     return {

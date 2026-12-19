@@ -438,6 +438,45 @@ def test_invalid_migration_metrics_fail_closed_before_generation():
     assert result.status == "invalid_input"
 
 
+def test_optional_resource_tile_availability_is_forwarded_to_prompt():
+    value = draft()
+    value["metrics"]["resources"]["tilePositive"] = {"wood": 2, "stone": 1, "food": 1}
+    value["metrics"]["resources"]["tileDepleted"] = {"wood": 0, "stone": 1, "food": 0}
+    seen = {}
+
+    def generator(*args, **kwargs):
+        seen.update(kwargs)
+        return DispatchResult(0, generated_output(), AGENT, attempted=1)
+
+    result = generate_narration(
+        value, agents=AGENT, env=enabled_env(), generator=generator
+    )
+    assert result.ok
+    assert '"tilePositive": {"food": 1, "stone": 1, "wood": 2}' in seen["prompt_text"]
+    assert '"tileDepleted": {"food": 0, "stone": 1, "wood": 0}' in seen["prompt_text"]
+
+
+def test_incomplete_or_inconsistent_resource_tile_availability_fails_closed():
+    for mutate in (
+        lambda value: value["metrics"]["resources"].__setitem__("tilePositive", {"wood": 2, "stone": 1, "food": 1}),
+        lambda value: (
+            value["metrics"]["resources"].__setitem__("tilePositive", {"wood": 0, "stone": 1, "food": 1}),
+            value["metrics"]["resources"].__setitem__("tileDepleted", {"wood": 0, "stone": 1, "food": 0}),
+        ),
+        lambda value: (
+            value["metrics"]["resources"].__setitem__("tilePositive", {"wood": 2, "stone": 1, "food": 1}),
+            value["metrics"]["resources"].__setitem__("tileDepleted", {"wood": 4097, "stone": 1, "food": 0}),
+        ),
+    ):
+        broken = draft()
+        mutate(broken)
+        result = generate_narration(
+            broken, agents=AGENT, env=enabled_env(),
+            generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+        )
+        assert result.status == "invalid_input"
+
+
 def test_invalid_resource_metrics_fail_closed_before_generation():
     broken = draft()
     broken["metrics"]["resources"]["tile"]["food"] = 10
