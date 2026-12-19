@@ -1,0 +1,82 @@
+"""ADR 0009 段階 4: broadcast_yield 状態の docich 側ドライバ。
+
+soviet_now の `broadcast_yield_control.sh`（soviet_now#1078）を呼んで
+yield 状態を activate/deactivate する薄い実行レイヤー。状態ファイル
+（tmp/state/broadcast_yield.json）は soviet_now ランタイムの再起動を
+跨いで残るため、yield 中に sorengame が再起動しても抑制状態は継承される
+（ADR 0009 §4 の不変条件「配信面・X11 フォーカスを奪わない」の土台）。
+
+不変条件:
+- すべての失敗は例外にせず監査用に結果オブジェクトで返す（best-effort）。
+  rotation の tick や state machine を止めてはいけない。
+- 既定 OFF。decide_corner_yield が legacy を返す限り、このドライバは
+  どの経路からも呼ばれない。
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+# soviet_now 側 control script の既定パス（同一 VM 運用）。
+# テストでは YIELD_CONTROL_SCRIPT 環境変数または引数で差し替える。
+DEFAULT_CONTROL_SCRIPT = os.environ.get(
+    "SOREN_YIELD_CONTROL_SCRIPT",
+    "/home/ubuntu/soren/broadcast_yield_control.sh",
+)
+DEFAULT_ACTIVATE_TTL_S = 6 * 3600
+
+
+@dataclass(frozen=True)
+class YieldDriveResult:
+    ok: bool
+    action: str
+    detail: str = ""
+
+
+def _run_control(args: list[str], *, script: str, timeout_s: float = 15.0) -> YieldDriveResult:
+    action = args[0] if args else "?"
+    try:
+        proc = subprocess.run(
+            ["bash", script, *args],
+            capture_output=True, text=True, timeout=timeout_s,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return YieldDriveResult(ok=False, action=action, detail=f"{type(exc).__name__}")
+    if proc.returncode != 0:
+        return YieldDriveResult(ok=False, action=action, detail=(proc.stderr or "")[-200:])
+    return YieldDriveResult(ok=True, action=action, detail=(proc.stdout or "").strip()[-200:])
+
+
+def activate_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
+                   script: str | None = None) -> YieldDriveResult:
+    """yield 状態へ移行する（冪等: 既に活性なら状態が上書きされるだけ）。"""
+    if not isinstance(corner, str) or not corner:
+        return YieldDriveResult(ok=False, action="activate", detail="corner empty")
+    return _run_control(["activate", corner, str(int(ttl_s))], script=script or DEFAULT_CONTROL_SCRIPT)
+
+
+def deactivate_yield(*, script: str | None = None) -> YieldDriveResult:
+    """yield 状態を解除する。既に無くても成功扱い（冪等）。"""
+    return _run_control(["deactivate"], script=script or DEFAULT_CONTROL_SCRIPT)
+
+
+def yield_active(*, state_file: str | None = None) -> bool:
+    """現在 yield が活性かどうか。ファイルが読めなければ非活性（fail-closed ではなく
+    fail-open-to-normal: 不定なファイルを理由に抑制が残り続けない）。"""
+    path = state_file or os.environ.get(
+        "BROADCAST_YIELD_STATE_FILE", "/home/ubuntu/soren/tmp/state/broadcast_yield.json"
+    )
+    try:
+        state = json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(state, dict) or state.get("active") is not True:
+        return False
+    expires = state.get("expires_at")
+    if isinstance(expires, (int, float)) and time.time() > expires:
+        return False
+    return True
