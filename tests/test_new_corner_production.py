@@ -904,6 +904,26 @@ def test_validator_rejection_is_reported_as_invalid_output():
     assert result.status == "invalid_output"
 
 
+def test_single_markdown_json_fence_is_accepted_without_relaxing_the_schema():
+    def fenced(payload):
+        return "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "RADIO:new-corner-theme":
+            output = fenced(_theme_payload())
+        else:
+            output = fenced(_generation_payload())
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+
+
 def test_produce_record_rejects_bad_model_output():
     for output in (
         "not json",
