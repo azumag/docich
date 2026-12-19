@@ -99,6 +99,12 @@ NEW_CORNER_PREPARE_STATUSES = frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",
     "record_store_failed", "unknown",
 })
+NEW_CORNER_PREPARE_REASONS = frozenset({
+    "empty_output", "output_too_large", "no_json", "json_parse_error",
+    "duplicate_key", "not_object", "missing_keys", "extra_keys",
+    "wrong_type", "invalid_text", "unsafe_url", "invalid_items",
+    "invalid_map_spec", "invalid_output",
+})
 
 # A switch that failed before the corner became active settles as
 # ``interrupted`` within about a minute, so the ``failed`` rule never sees it.
@@ -274,13 +280,15 @@ def _prepare_details(entry):
         return None
     if entry.get("readable") is not True:
         return {"prepare_status": "unknown", "prepare_stage": "unknown",
-                "prepare_age_sec": -1, "prepare_game": None}
+                "prepare_reason": None, "prepare_age_sec": -1, "prepare_game": None}
     age = _age(entry.get("age_sec"))
     if age is not None and age > 30 * 86400:
         age = None
+    reason = entry.get("reason")
     return {
         "prepare_status": _fixed(entry.get("status"), NEW_CORNER_PREPARE_STATUSES),
         "prepare_stage": _fixed(entry.get("stage"), NEW_CORNER_PREPARE_STAGES),
+        "prepare_reason": reason if reason in NEW_CORNER_PREPARE_REASONS else None,
         "prepare_age_sec": age if age is not None else -1,
         "prepare_game": _safe_id(entry.get("game")),
     }
@@ -547,6 +555,8 @@ def _abnormal_rows(corners, rotation, now):
                     and prepare.get("prepare_game") == row.get("game")):
                 row["prepare_status"] = prepare["prepare_status"]
                 row["prepare_stage"] = prepare["prepare_stage"]
+                if prepare.get("prepare_reason"):
+                    row["prepare_reason"] = prepare["prepare_reason"]
                 row["prepare_age_sec"] = prepare["prepare_age_sec"]
         rows[name] = row
 
@@ -786,6 +796,8 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
             lines.append(f"  - prepare_status: `{row['prepare_status']}`")
         if row.get("prepare_stage"):
             lines.append(f"  - prepare_stage: `{row['prepare_stage']}`")
+        if row.get("prepare_reason"):
+            lines.append(f"  - prepare_reason: `{row['prepare_reason']}`")
         if row.get("audio_delivery_status"):
             lines.append(f"  - audio_delivery_status: `{row['audio_delivery_status']}`")
         if row.get("audio_delivery_reason"):
@@ -1053,6 +1065,8 @@ def run(
                 f" prepare_stage={snapshot['prepare_stage']}"
                 f" prepare_age_sec={snapshot['prepare_age_sec']}"
             )
+            if snapshot.get("prepare_reason"):
+                line += f" prepare_reason={snapshot['prepare_reason']}"
         if "hanjuku_mirror" in snapshot:
             line += (
                 f" hanjuku_mirror={snapshot['hanjuku_mirror']}"

@@ -36,6 +36,7 @@ from ..game_switch import (
 )
 from ..new_corner_production import (
     ENABLE_ENV,
+    INVALID_OUTPUT_REASONS,
     PRODUCTION_STATUSES,
     produce_record,
     validate_record,
@@ -61,6 +62,14 @@ PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",
     "record_store_failed", "unknown",
 })
+# Generation can spend up to the produce_record 60 s cap in preflight: theme
+# generation, verified-web collection, the first draft chain, and one bounded
+# schema repair. Holding the writer lock for that whole span would needlessly
+# block unrelated switch bookkeeping, so this uses the same lock-outside
+# preflight pattern as the long jiji-news generation adapter. The 120 s cap
+# leaves room for payload storage and loopback readiness while remaining well
+# below the coordinator's hard adapter maximum.
+PREFLIGHT_TIMEOUT_S = 120.0
 MAX_PAYLOAD_BYTES = 256 * 1024
 #: One read of the [new_corner] config table per preflight.
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -119,6 +128,9 @@ def _production_env() -> dict[str, str]:
 class NewCornerProgramViewAdapter(ProgramViewAdapter):
     """A generation-bound local server showing one produced corner record."""
 
+    preflight_timeout_s = PREFLIGHT_TIMEOUT_S
+    preflight_outside_lock = True
+
     def __init__(self, g, spec: RuntimeSpec):
         self.corner_id = _corner_id_for(spec.game)
         super().__init__(g, new_corner_view_game_config(self.corner_id), spec)
@@ -145,10 +157,10 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         # lives beside the manager state instead.
         return Path(self.g.state_dir) / PREPARE_STATE_FILENAME
 
-    def _write_prepare_evidence(self, status: str, stage: str) -> None:
+    def _write_prepare_evidence(self, status: str, stage: str, reason: str = "") -> None:
         # Observability must never change the fail-closed production result.
         try:
-            atomic_write_json(self.prepare_state_path, {
+            evidence = {
                 "schema_version": 1,
                 "corner": self.corner_id,
                 "game": self.spec.game,
@@ -156,7 +168,10 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                 "status": status if status in PREPARE_STATUSES else "unknown",
                 "stage": stage if stage in PREPARE_STAGES else "production",
                 "recorded_at": time(),
-            })
+            }
+            if reason in INVALID_OUTPUT_REASONS:
+                evidence["reason"] = reason
+            atomic_write_json(self.prepare_state_path, evidence)
         except Exception:
             pass
 
@@ -222,7 +237,7 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             raise
         if not result.ok:
             stage = result.phase if result.phase in PREPARE_STAGES else "production"
-            self._write_prepare_evidence(result.status, stage)
+            self._write_prepare_evidence(result.status, stage, result.reason)
             raise AdapterError(f"new-corner record unavailable ({result.status})")
         record = dict(result.record)
         try:
