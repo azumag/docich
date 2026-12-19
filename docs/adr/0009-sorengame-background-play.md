@@ -114,6 +114,40 @@ soviet_now 側の調査で、sorengame はバックグラウンドプレイに�
 - 有効化の前に、試合帳簿の foreground/background 区分が実際に記録されていることを確認する。
 - 導入後の判定には、FG vs BG で次の劣化がないことを求める: スコア分布、投下スループット、`deadline_misplacement` 率。**劣化なしが確認できた場合のみ FG/BG の合算を許可**し、劣化があれば BG 試合は除外のまま、yield 運用の継続可否を owner 判断に戻す。
 
+### 6.2 段階 1 実測結果（2026-12-20 本番 VM 隔離計測）
+
+実ビルド `/home/ubuntu/soren/sorengame/build`、Xvfb `:77`、loopback `127.0.0.1:18123`、SwiftShader の隔離環境で計測。計測ハーネスは soviet_now `tools/background_play_measurement.mjs` からの派生。
+
+**本番 `.env` 確認値**: すでに `SOREN_CHROME_WINDOW_SIZE='1280,720'`, `SOREN_CHROME_KIOSK='1'`, `SOREN_GAME_RENDER_FPS='20'`, `SOREN_GAME_INTERNAL_SIZE='576,324'` で稼働中——§5.3 案 A の解像度縮小はすでに適用済み。
+
+**解像度・fps 行列**（kiosk 相当・実ゲーム進行あり。CPU は 1コア=100%、メモリは PSS 優先）:
+
+| 解像度 | fps 制限 | rAF (/s) | CPU (%) | PSS (MB) | RSS (MB) |
+|---|---|---|---|---|---|
+| 1280x720 | なし | 13.1 | 158.7 | 755 | 1432 |
+| 1280x720 | 20 | 8.3 | 111.0 | 792 | 1442 |
+| 576x324 | なし | 32.2 | 131.8 | 711 | 1356 |
+| 576x324 | 20 | 19.7 | 85.3 | 711 | 1353 |
+| 576x324 | 30 | 18.9 | 91.0 | 716 | 1360 |
+
+- `576x324` fps 20 は `1280x720` fps 20 比で CPU -25.7pt（約 -23%）、PSS -81MB（約 -10%）。
+- fps 無制限だと CPU は 131.8% に跳ねるため、**fps limiter 併用が必須**。
+
+**遮蔽・非フォーカス**（`pip_mode = hidden` 相当、`576x324` / fps 20 / 自動 DROP あり）:
+
+- kiosk 相当: rAF 16.6 → 18.2/s、state 変化 5.9 → 7.1/s、CPU 73.4% → 86.9%（非 kiosk 2 run も同傾向）。
+- **Chromium の occlusion スロットルによる進行停止は観測されず、裏進行は技術的に成立**。一方 hidden で CPU は一貫して下がらず、並走時は約 0.8〜0.9 コア + PSS 約 711MB が乗る前提。
+
+**1fps CDP `Page.captureScreenshot`**（JPEG q60・遮蔽中・実進行あり）:
+
+- kiosk hidden: mean 101.8ms / max 191.8ms、連続差分 3/3 = 100%（目視で落下物移動を確認）。
+- 1fps あたり約 0.09〜0.13 コア（4 コア全体で 2〜3% 相当）。
+
+**未確認・留保と証跡**:
+
+- exact frame age、長時間運転時の安定値・進行劣化、本番 `screenshot_bridge` との byte-level 一致、および段階 1 の残り項目（既存 X11 ウィンドウ縮小 PiP の成立性——縮小後の canvas rect 相対クリックと自前レール CSS 遮蔽）は未確認。
+- report SHA-256: kiosk occlusion `6d30b770...` / kiosk matrix `38e32f91...`。原本 `tools/background_play_measurement.mjs` からの派生ハーネス計測である。
+
 ## 7. 未解決事項（owner 判断・本番計測）
 
 - VM の CPU/RAM ヘッドルーム: 並走時にコーナー側の描画・エンコードへ影響が出ないことの本番計測。Chromium の occlusion スロットル有無で CPU 抑制2案の効果見積もりが変わる。
