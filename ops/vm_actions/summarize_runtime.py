@@ -76,6 +76,7 @@ SEVERITY_TRIGGERS = (
     "corner_rotation_recovery_required",
     "corner_rotation_overdue",
     "game_switch_in_flight_expired",
+    "corner_bgm_split_brain",
     "required_worker_stale",
     "required_worker_down",
     "paused_workers_actionable",

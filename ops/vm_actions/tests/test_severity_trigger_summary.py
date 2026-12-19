@@ -94,6 +94,15 @@ class SeverityTriggerTests(unittest.TestCase):
         report = self.report(corners={"corner_rotation": {"waiting_overdue": False}})
         self.assertFalse(report["triggers"]["corner_rotation_overdue"])
 
+    def test_corner_bgm_split_brain_warn_names_trigger(self):
+        report = self.report(corner_bgm={"ownership": "split_brain"})
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["corner_bgm_split_brain"])
+        self.assertEqual(sum(report["triggers"].values()), 1)
+        report = self.report(corner_bgm={"ownership": "single_active"})
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(report["triggers"]["corner_bgm_split_brain"])
+
     def test_expired_waiting_game_switch_names_trigger(self):
         # docich#5708: a NetHack drain held ``draining`` ~3.5 h past its
         # deadline with every other trigger quiet, so nothing alerted.

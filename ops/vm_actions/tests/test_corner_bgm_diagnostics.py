@@ -6,11 +6,25 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[3]
 
 
-def collector():
+def collector(active_units=('soren-bgm.service',), main_pids=None):
     spec = importlib.util.spec_from_file_location('bgm_diag', ROOT / 'ops/vm_actions/collect_diagnostics.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module._systemctl_system = lambda *a, **kw: (0, 'ActiveState=active\nMainPID=100')
+    active = set(active_units)
+    main_pids = dict(main_pids or {})
+
+    def systemctl(args, timeout=5):
+        if args[0] == 'is-active':
+            unit = args[-1]
+            return (0, '') if unit in active else (3, '')
+        if args[0] == 'show':
+            unit = args[1]
+            state = 'active' if unit in active else 'inactive'
+            pid = main_pids.get(unit, 100 if unit in active else 0)
+            return (0, f'ActiveState={state}\nMainPID={pid}')
+        return (1, '')
+
+    module._systemctl_system = systemctl
     module._pulse_listing = lambda *a: ('', None)
     module._bgm_owned_player = lambda pid, worker: pid == 101 and worker == 100
     return module
@@ -50,6 +64,57 @@ def test_current_state_and_only_owned_identity_stream_are_reported(tmp_path):
     assert out['identified_streams'] == 2 and out['owned_streams'] == 1
     assert out['streams'] == [dict(mute=False, corked=False, volume_percent=[25], on_target_sink=True)]
     assert 'pid' not in json.dumps(out) and 'application' not in json.dumps(out)
+
+
+def test_registry_keeps_legacy_default_and_lists_both_owner_units():
+    module = collector()
+    assert module._REG.CORNER_BGM['unit'] == module._BGM_SOREN_UNIT
+    assert tuple(module._REG.CORNER_BGM['units']) == (module._BGM_SOREN_UNIT, module._BGM_DOCICH_UNIT)
+
+
+def test_docich_owner_file_selects_docich_unit(tmp_path):
+    (tmp_path / '.env').write_text('DOCICH_BGM_OWNER=docich\n')
+    module = collector(active_units=('docich-bgm.service',),
+                       main_pids={'docich-bgm.service': 100})
+    snapshot(tmp_path)
+    out = module._collect_corner_bgm(tmp_path, 100)
+    assert out['unit'] == 'docich-bgm.service'
+    assert out['ownership'] == 'single_active'
+    assert out['service'] == 'active'
+    assert out['telemetry'] == 'current'
+
+
+def test_active_docich_unit_is_used_when_owner_flag_is_unset(tmp_path):
+    module = collector(active_units=('docich-bgm.service',),
+                       main_pids={'docich-bgm.service': 100})
+    snapshot(tmp_path)
+    out = module._collect_corner_bgm(tmp_path, 100)
+    assert out['unit'] == 'docich-bgm.service'
+    assert out['ownership'] == 'single_active'
+    assert out['telemetry'] == 'current'
+
+
+def test_split_brain_is_fail_closed_without_an_owner_override(tmp_path):
+    module = collector(active_units=('soren-bgm.service', 'docich-bgm.service'))
+    snapshot(tmp_path)
+    out = module._collect_corner_bgm(tmp_path, 100)
+    assert out['ownership'] == 'split_brain'
+    assert out['resolution'] == 'split_brain'
+    assert out['unit'] == 'unresolved'
+    assert out['service'] == 'unknown'
+    assert out['worker_present'] is None
+    assert out['telemetry'] == 'stale'
+
+
+def test_split_brain_is_still_reported_with_an_owner_override(tmp_path):
+    (tmp_path / '.env').write_text('DOCICH_BGM_OWNER=docich\n')
+    module = collector(active_units=('soren-bgm.service', 'docich-bgm.service'),
+                       main_pids={'docich-bgm.service': 100})
+    snapshot(tmp_path)
+    out = module._collect_corner_bgm(tmp_path, 100)
+    assert out['unit'] == 'docich-bgm.service'
+    assert out['ownership'] == 'split_brain'
+    assert 'resolution' not in out
 
 
 def test_stale_or_previous_worker_does_not_report_live_playback(tmp_path):

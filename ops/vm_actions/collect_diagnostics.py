@@ -170,6 +170,12 @@ sys.path.insert(0, str(PROD_ROOT / "src"))
 
 from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E402
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
+from docich.bgm_owner import (  # noqa: E402
+    BgmOwnerError as _BgmOwnerError,
+    DOCICH_UNIT as _BGM_DOCICH_UNIT,
+    SOREN_UNIT as _BGM_SOREN_UNIT,
+    resolve_unit as _resolve_bgm_unit,
+)
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
 from docich.hanjuku.state.regions import plan as _plan_region, owned_value, peek_owned_value  # noqa: E402
 from docich.hanjuku_egg_reference import GENERAL_EGGS as _HANJUKU_GENERAL_EGGS  # noqa: E402
@@ -2989,10 +2995,10 @@ def _audio_priority_cgroup(proc_root, pid):
     """Project the unified cgroup path of one audio process (#2008).
 
     A read-only, bounded system path. It answers a question diagnostics could
-    not answer before: whether the shared PulseAudio server lives inside the
-    ``soren-bgm.service`` cgroup (killed by that unit's restart, 2026-10-11
-    05:55/08:05) or under the user manager as intended. Anything unexpected is
-    projected as None, never guessed.
+    not answer before: whether the shared PulseAudio server lives inside either
+    BGM unit's cgroup (killed by that unit's restart, 2026-10-11 05:55/08:05)
+    or under the user manager as intended. Anything unexpected is projected as
+    None, never guessed.
     """
     raw = _read_text_capped(proc_root / str(pid) / "cgroup", limit=4096)
     if not raw:
@@ -3007,6 +3013,17 @@ def _audio_priority_cgroup(proc_root, pid):
         if not all(ch.isalnum() or ch in "/@._:-" for ch in path):
             return None
         return path
+    return None
+
+
+def _audio_priority_bgm_cgroup_owner(path):
+    """Return the fixed BGM owner whose unit cgroup contains ``path``."""
+    if not isinstance(path, str):
+        return None
+    for owner, unit in (("soren", _BGM_SOREN_UNIT), ("docich", _BGM_DOCICH_UNIT)):
+        needle = "/" + unit
+        if path.endswith(needle) or needle + "/" in path:
+            return owner
     return None
 
 
@@ -3083,7 +3100,12 @@ def _audio_priority_scan(proc_root, uid, module):
         # The first process of each kind defines its owning cgroup; one bounded
         # path per kind is what the #2008 safety question needs.
         if summary["cgroup"] is None:
-            summary["cgroup"] = _audio_priority_cgroup(proc_root, pid)
+            cgroup = _audio_priority_cgroup(proc_root, pid)
+            summary["cgroup"] = cgroup
+            if kind == "pulseaudio":
+                bgm_owner = _audio_priority_bgm_cgroup_owner(cgroup)
+                if bgm_owner is not None:
+                    summary["bgm_cgroup_owner"] = bgm_owner
         try:
             tids = os.listdir(base / "task")
         except OSError:
@@ -14014,6 +14036,7 @@ SEVERITY_TRIGGERS = (
     "corner_rotation_recovery_required",
     "corner_rotation_overdue",
     "game_switch_in_flight_expired",
+    "corner_bgm_split_brain",
     "required_worker_stale",
     "required_worker_down",
     "paused_workers_actionable",
@@ -14095,7 +14118,7 @@ def _opencode_retention_health_triggers(opencode_retention):
     return triggers
 
 
-def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
+def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
     """Evaluate every severity condition and name the branches that fired.
 
     Returns ``{"status": ..., "triggers": {name: bool}}``. Unlike the former
@@ -14136,6 +14159,12 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     )
     triggers["game_switch_in_flight_expired"] = _game_switch_in_flight_expired(
         corners.get("game_switch") if isinstance(corners, dict) else None
+    )
+    # Both BGM owner units running at once is never a valid handoff state;
+    # without a severity branch the fail-closed corner_bgm projection would
+    # stay invisible to the runtime health alert.
+    triggers["corner_bgm_split_brain"] = (
+        isinstance(corner_bgm, dict) and corner_bgm.get("ownership") == "split_brain"
     )
     triggers["paused_workers_actionable"] = _paused_workers_actionable(workers)
     triggers["unregistered_workers_actionable"] = _unregistered_workers_actionable(workers)
@@ -14197,10 +14226,10 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     return {"status": status, "triggers": triggers}
 
 
-def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
+def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
     return _severity_report(
         workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
-        opencode_retention=opencode_retention
+        opencode_retention=opencode_retention, corner_bgm=corner_bgm
     )["status"]
 
 
@@ -15328,19 +15357,63 @@ def _bgm_owned_player(pid, worker_pid, proc_root=Path('/proc')):
         return False
 
 
+def _corner_bgm_active_probe(unit):
+    """Probe one fixed BGM unit with the same read-only owner semantics."""
+    answer = _systemctl_system(['is-active', '--quiet', unit])
+    if answer is None:
+        return None
+    return answer[0] == 0
+
+
 def _collect_corner_bgm(soren, now):
     """Small independent BGM summary, retained when generic Pulse rows drop.
 
     Live ownership and the worker heartbeat are distinct from audibility.
     No environment, arbitrary command line, player stderr or audio is emitted.
     """
-    result = dict(service='unknown', worker_present=None, telemetry='missing',
+    unit_names = tuple(_REG.CORNER_BGM.get('units') or (_REG.CORNER_BGM['unit'],))
+    probe_states = {name: _corner_bgm_active_probe(name) for name in unit_names}
+    active_units = tuple(name for name in unit_names if probe_states.get(name) is True)
+    if len(active_units) > 1:
+        ownership = 'split_brain'
+    elif any(state is None for state in probe_states.values()):
+        ownership = 'unknown'
+    elif active_units:
+        ownership = 'single_active'
+    else:
+        ownership = 'none_active'
+
+    result = dict(service='unknown', unit='unresolved', ownership=ownership,
+                  worker_present=None, telemetry='missing',
                   state='unknown', reason='unknown', age_sec=None,
                   player_present=None, player_exits=None, last_exit=None,
                   pulse_readable=False, identified_streams=None,
                   owned_streams=None, streams=[])
-    unit = _systemctl_system(['show', _REG.CORNER_BGM['unit'],
-                             '--property=ActiveState,MainPID'])
+    selected_unit = None
+    try:
+        candidate = _resolve_bgm_unit(
+            environ={},
+            env_file=Path(soren) / '.env',
+            probe=lambda name: probe_states.get(name) is True,
+        )
+        if candidate in unit_names:
+            selected_unit = candidate
+            result['unit'] = candidate
+        else:
+            result['resolution'] = 'unexpected_unit'
+    except _BgmOwnerError as exc:
+        message = str(exc)
+        if 'both bgm units' in message:
+            result['resolution'] = 'split_brain'
+        elif 'invalid' in message:
+            result['resolution'] = 'invalid_owner'
+        else:
+            result['resolution'] = 'unresolved'
+
+    unit = None
+    if selected_unit is not None:
+        unit = _systemctl_system(['show', selected_unit,
+                                  '--property=ActiveState,MainPID'])
     worker_pid = None
     if unit and unit[0] == 0:
         props = dict(line.split('=', 1) for line in unit[1].splitlines() if '=' in line)
@@ -21193,9 +21266,10 @@ def main(argv):
     hanjuku_resume = _collect_hanjuku_resume(_program_state_dir())
     lifecycle_pause = _collect_lifecycle_pause(soren, now, workers)
     opencode_retention = _collect_opencode_retention(soren, now)
+    corner_bgm = _collect_corner_bgm(soren, time.time())
     severity_report = _severity_report(
         workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
-        opencode_retention=opencode_retention
+        opencode_retention=opencode_retention, corner_bgm=corner_bgm
     )
     title_sync = _collect_stream_title_sync(
         soren, now, meta.get("soren_gitlink_sha"), meta.get("soren_code")
@@ -21244,7 +21318,7 @@ def main(argv):
         "pulse_sink_inputs": _collect_pulse_sink_inputs(),
         "pulse_source_outputs": _collect_pulse_source_outputs(),
         "encoder": _collect_encoder(_program_state_dir(), soren, now),
-        "corner_bgm": _collect_corner_bgm(soren, time.time()),
+        "corner_bgm": corner_bgm,
         "resolver_daemon": _collect_resolver_daemon(),
         "nethack_history": _collect_nethack_history(_program_state_dir(), now),
         "nethack_xlog": _collect_nethack_xlog(now),
