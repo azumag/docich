@@ -105,7 +105,41 @@ def test_rotation_projection_never_emits_seed_or_request_text(tmp_path):
     assert projection["schedule_mode"] == "interval"
     assert projection["interval_seconds"] == 3600
     assert projection["cooldown_seconds"] == 86400.0
+    assert "last_result_corner" not in projection
+    assert "last_result_status" not in projection
+    assert "last_result_age_sec" not in projection
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+
+def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "ready", "last_seen_at": 100,
+        "last_result": {
+            "corner": "trpg-corner", "status": "completed", "at": 73,
+            "request_id": "DO-NOT-PUBLISH-REQUEST", "detail": "DO-NOT-PUBLISH-DETAIL",
+        },
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["corner_rotation"]
+    assert projection["last_result_corner"] == "trpg-corner"
+    assert projection["last_result_status"] == "completed"
+    assert projection["last_result_age_sec"] == 27
+    assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "ready", "last_seen_at": 100,
+        "last_result": {"corner": "SECRET/unsafe", "status": "free-text", "at": 200},
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["corner_rotation"]
+    assert projection["last_result_corner"] is None
+    assert projection["last_result_status"] == "unknown"
+    assert projection["last_result_age_sec"] is None
+    assert "SECRET" not in json.dumps(output)
+    assert "free-text" not in json.dumps(output)
 
 
 def test_rotation_next_corner_notice_projects_only_operational_clocks(tmp_path):
