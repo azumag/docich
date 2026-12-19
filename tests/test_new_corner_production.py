@@ -67,6 +67,7 @@ from docich.new_corner_view import (  # noqa: E402
     view_name_for,
 )
 from docich.adapters.new_corner_program import (  # noqa: E402
+    PREPARE_STATE_FILENAME,
     AdapterError,
     NewCornerProgramViewAdapter,
     new_corner_view_game_config,
@@ -1145,6 +1146,11 @@ def test_program_adapter_requires_draft_agents_config(tmp_path):
     adapter = _program_adapter(tmp_path, config_text="")
     with pytest.raises(AdapterError, match="draft agents"):
         adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "draft_agents_missing"
+    assert evidence["stage"] == "config"
+    assert evidence["corner"] == CORNER_ID
+    assert evidence["game"] == VIEW_NAME
 
 
 def test_program_adapter_scopes_real_ai_consent_to_newcorner_preflight(tmp_path, monkeypatch):
@@ -1196,6 +1202,10 @@ def test_program_adapter_writes_a_payload_the_view_can_reload(tmp_path, monkeypa
     adapter = _program_adapter(tmp_path, generation=1)
     payload = adapter.write_session_payload()
     assert payload["corner"] == CORNER_ID
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "ok"
+    assert evidence["stage"] == "production"
+    assert evidence["generation"] == 1
     loaded = load_payload(adapter.payload_path)
     assert loaded["ok"] is True and loaded["corner"] == CORNER_ID
     runtime_state = json.loads(adapter.runtime_state_path.read_text(encoding="utf-8"))
@@ -1225,6 +1235,24 @@ def test_program_adapter_fails_closed_when_production_fails(tmp_path, monkeypatc
     adapter = _program_adapter(tmp_path)
     with pytest.raises(AdapterError, match="unavailable"):
         adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "disabled"
+    assert evidence["stage"] == "production"
+
+
+def test_program_adapter_records_an_unexpected_production_exception(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+
+    def fail_unexpectedly(*_args, **_kwargs):
+        raise RuntimeError("synthetic production crash")
+
+    monkeypatch.setattr(new_corner_program, "produce_record", fail_unexpectedly)
+    adapter = _program_adapter(tmp_path)
+    with pytest.raises(RuntimeError, match="synthetic production crash"):
+        adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "unknown"
+    assert evidence["stage"] == "production"
 
 
 # --- GameSwitch-integrated bounded lifecycle (lawsim/doushi contract) ---------

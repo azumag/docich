@@ -1858,6 +1858,76 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert len(json.dumps(decoded).encode('utf-8'))<=module.HARD_JSON_BYTES
 
 
+def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    now=int(time.time())
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':1,
+        'corner':'geography-world',
+        'game':'geography-world-view',
+        'generation':7,
+        'status':'material_unavailable',
+        'stage':'production',
+        'recorded_at':now-120,
+        'prompt':'DO-NOT-PUBLISH',
+    }),encoding='utf-8')
+
+    entry=module._collect_new_corner_prepare(state_dir,now)
+    assert entry['present'] is True and entry['readable'] is True
+    assert entry['status']=='material_unavailable'
+    assert entry['stage']=='production'
+    assert entry['corner']=='geography-world'
+    assert entry['game']=='geography-world-view'
+    assert entry['generation']==7
+    assert entry['age_sec']==120
+    assert 'prompt' not in entry
+    assert 'DO-NOT-PUBLISH' not in json.dumps(entry)
+
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':1,'corner':'SECRET/unsafe','game':'SECRET/unsafe',
+        'generation':-1,'status':'free-text','stage':'free-text',
+        'recorded_at':'not-a-number'}),encoding='utf-8')
+    entry=module._collect_new_corner_prepare(state_dir,now)
+    assert entry['status']=='unknown'
+    assert entry['stage']=='production'
+    assert entry['corner'] is None and entry['game'] is None
+    assert entry['generation'] is None and entry['age_sec'] is None
+
+
+def test_new_corner_prepare_survives_the_corners_hard_ceiling():
+    module=load_collector()
+    corners={
+        'game_switch':{'present':True,'readable':True,'phase':'ready',
+                       'active_game':'sorengame'},
+        'corner_rotation':{'present':True,'readable':True,'status':'waiting',
+                           'failed_corners':[]},
+        'new_corner_prepare':{'present':True,'readable':True,
+                              'status':'generation_failed','stage':'production',
+                              'game':'geography-world-view','age_sec':30},
+    }
+    for index in range(160):
+        corners['pad_%03d'%index]={'present':True,'readable':True,
+                                   'status':'failed','game':'nsnake',
+                                   'evidence':'z'*400}
+    payload={
+        'meta':{'docich_head':'0'*40},
+        'ai':{'recent_events':[],'anomalous_components':{}},
+        'workers':{'details':{}},
+        'soren91_drop_profile':{'profileStatus':'ok','groups':{},'games':[],
+                                'slowest':[],'omittedComparisonGroups':0,
+                                'omittedGameGroups':0},
+        'corners':corners,
+        'storage_breakdown':{'filler':'w'*(44*1024)},
+    }
+    decoded=json.loads(module._diagnostics_budget(payload))
+    dec=decoded['corners']
+    assert dec['status']=='output_omitted'
+    assert dec['new_corner_prepare']['status']=='generation_failed'
+    assert dec['new_corner_prepare']['game']=='geography-world-view'
+
+
 def test_soren91_corner_reports_the_switch_error_that_ended_the_corner(tmp_path):
     # docich#1221: the presenter pane dies with its tmux window, so the
     # corner's own record is the only durable evidence of *why* a
