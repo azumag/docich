@@ -6748,9 +6748,17 @@ ROTATION_CORNER_FILES = (
     "retro_corner", "retro_corner_manual", "paper_corner", "paper_corner_manual",
     "soren91_corner", "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
 )
-# Automatic reservation ownership includes the weather manager. Keep the
-# separate manual-owner allowlist above unchanged: its state_file contract is
-# intentionally narrower and is not inferred from catalog input.
+# geography-world manual reservations share the reviewed fixed new-corner owner
+# file. Keep this separate from the legacy improvement evidence set above.
+ROTATION_MANUAL_OWNER_FILES = (*ROTATION_CORNER_FILES, "new_corner")
+ROTATION_MANUAL_CORNERS = (
+    "gnurobots", "ninvaders", "nsnake", "bastet", "moon-buggy",
+    "pacman4console", "nethack", "hanjuku-hero", "soren91",
+    "text-game", "paper", "meriken", "geography-world",
+)
+# Automatic reservation ownership includes the weather manager. The separate
+# manual-owner state_file contract stays intentionally narrower and is not
+# inferred from catalog input.
 ROTATION_PENDING_OWNER_FILES = (
     *ROTATION_CORNER_FILES, "weather_corner", "tsuitate_corner", "yoso_corner",
     "doushi_corner", "mystery_corner", "lawsim_corner", "new_corner",
@@ -11296,13 +11304,13 @@ def _rotation_manual_pending_projection(state_dir, data, now):
     if not isinstance(manual, dict):
         return out
     out["manual_pending_corner"] = _rotation_enum(
-        manual.get("corner"), (*ROTATION_IMPROVE_GAMES, "text-game", "paper", "meriken")
+        manual.get("corner"), ROTATION_MANUAL_CORNERS
     )
     selected = _rotation_time(manual.get("selected_at"))
     if selected is not None and selected <= now:
         out["manual_pending_age_sec"] = int(now - selected)
     # Never derive a filesystem path from reservation input, even a basename.
-    files = {name + ".json": name for name in ROTATION_CORNER_FILES}
+    files = {name + ".json": name for name in ROTATION_MANUAL_OWNER_FILES}
     filename = manual.get("state_file")
     name = files.get(filename) if isinstance(filename, str) else None
     request_id = manual.get("request_id")
