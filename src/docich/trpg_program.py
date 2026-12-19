@@ -80,7 +80,8 @@ class TrpgProgramManager:
     """Run one reviewed scenario and restore the displaced runtime."""
 
     def __init__(self, g, *, duration_minutes=DEFAULT_DURATION_MINUTES, coordinator=None,
-                 clock=time.time, sleep=time.sleep, poll_s=1.0, audio_enabled=False):
+                 clock=time.time, sleep=time.sleep, poll_s=1.0, audio_enabled=False,
+                 poll_client_factory=None):
         if (type(duration_minutes) is not int
                 or not 1 <= duration_minutes <= MAX_DURATION_MINUTES):
             raise TrpgProgramError(
@@ -88,6 +89,7 @@ class TrpgProgramManager:
         if type(poll_s) not in (int, float) or poll_s <= 0:
             raise TrpgProgramError("trpg program poll interval must be positive")
         self.g = g
+        self.poll_client_factory = poll_client_factory
         self.duration_minutes = duration_minutes
         if type(audio_enabled) is not bool:
             raise TrpgProgramError("trpg audio_enabled must be boolean")
@@ -130,7 +132,8 @@ class TrpgProgramManager:
         from .trpg_session import SESSION_FILE, tick
         path = runtime_directory(self.g.state_dir, identity["runtime_id"]) / SESSION_FILE
         return tick(self.g, path, identity, audio_enabled=self.audio_enabled,
-                    now=self.clock(), stop_reason=stop_reason, owner_request_id=request_id)
+                    now=self.clock(), stop_reason=stop_reason, owner_request_id=request_id,
+                    poll_client_factory=self.poll_client_factory)
 
     def _continued_session_owner(self, state, canonical, previous):
         from .naming import runtime_directory

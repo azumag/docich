@@ -31,8 +31,8 @@ function fit(){const s=Math.min(innerWidth/960,innerHeight/540);$('stage').style
 addEventListener('resize',fit);fit();
 async function poll(){try{const r=await fetch('/api/trpg',{cache:'no-store',signal:AbortSignal.timeout(2000)});if(!r.ok)throw Error();const d=await r.json();if(d.ok!==true)throw Error();
 $('title').textContent=d.title;$('phase').textContent=(phases[d.phase]||'準備中')+(d.remaining_seconds?' / 残り '+d.remaining_seconds+' 秒':'');$('scene').textContent=d.scene_text;$('choices').replaceChildren();
-d.choices.forEach((text,i)=>{const el=document.createElement('div');el.className='choice';el.textContent=`!${i+1} ${text} (${d.votes[i+1]||0}票)`;$('choices').append(el);});
-$('status').textContent=d.phase==='CLIMAX'?'!accuse <容疑者> [トリック] / '+d.suspects.join('・')+' / 提出 '+d.accusations+'件':(d.phase==='CHOICE'?'投票 !1〜!'+d.choices.length+' / ':'')+'参加 '+d.participants+'人';
+d.choices.forEach((text,i)=>{const el=document.createElement('div');el.className='choice';const prefix=d.poll_active?`${i+1}. `:`!${i+1} `;const suffix=d.poll_active?'':` (${d.votes[i+1]||0}票)`;el.textContent=`${prefix}${text}${suffix}`;$('choices').append(el);});
+$('status').textContent=d.phase==='CLIMAX'?'!accuse <容疑者> [トリック] / '+d.suspects.join('・')+' / 提出 '+d.accusations+'件':(d.phase==='CHOICE'?(d.poll_active?'Twitch投票受付中':'投票 !1〜!'+d.choices.length+' / 参加 '+d.participants+'人'):'');
 $('answer').textContent=d.answer?'正解: '+d.answer+' / '+d.trick+' / 的中 '+d.correct_count+'人':'';expires=performance.now()+5000;$('unavailable').hidden=true;
 }catch(_){$('unavailable').hidden=false;}}
 setInterval(()=>{if(performance.now()>expires)$('unavailable').hidden=false;},500);setInterval(poll,1000);poll();
