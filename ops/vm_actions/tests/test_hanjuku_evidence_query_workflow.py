@@ -357,6 +357,42 @@ class WorkflowContractTests(unittest.TestCase):
                 self.assertNotIn("Traceback", result.stderr)
                 self.assertNotIn("manual_stop", result.stderr)
 
+    def test_list_validator_accepts_fixed_drift_warning_metadata(self):
+        payload = self.candidate_list(self.candidate())
+        payload.update(
+            gateway_drift=True,
+            drift_source="gateway.py",
+            drift_sources=["gateway.py"],
+            installed_sha="a" * 64,
+            checkout_sha="b" * 64,
+            drift_recovery="rerun ops/vm_actions/install_vm_gateway.sh through the administrator path",
+        )
+        result = self.run_list_validator(payload)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_list_validator_rejects_malformed_drift_warning_metadata(self):
+        for key, value in (
+            ("gateway_drift", False),
+            ("installed_sha", "not-a-sha"),
+            ("drift_sources", []),
+            ("drift_recovery", "automatically update the gateway"),
+            ("drift_source", "arbitrary attacker-controlled text"),
+        ):
+            with self.subTest(key=key):
+                payload = self.candidate_list(self.candidate())
+                payload.update(
+                    gateway_drift=True,
+                    drift_source="gateway.py",
+                    drift_sources=["gateway.py"],
+                    installed_sha="a" * 64,
+                    checkout_sha="b" * 64,
+                    drift_recovery="rerun ops/vm_actions/install_vm_gateway.sh through the administrator path",
+                )
+                payload[key] = value
+                result = self.run_list_validator(payload)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("invalid Hanjuku candidate drift warning", result.stderr)
+
     def test_list_validator_still_rejects_broken_envelope(self):
         for payload in (
             {"schema": 2, "status": "ok", "runtimes": [], "truncated": False},

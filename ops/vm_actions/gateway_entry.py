@@ -246,6 +246,7 @@ def _read_only_main(gateway, config_path: str, command: str):
         op, repo, target, sha = gateway.parse_command(cfg)
         if op not in READ_ONLY_OPS:
             return None
+        drift = gateway.installed_source_drift(cfg, repo, sha)
         lock = gateway.state_root(cfg) / "vm-operations.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
         with open(lock, "a+") as handle:
@@ -260,6 +261,7 @@ def _read_only_main(gateway, config_path: str, command: str):
                 result = gateway.github_auth_diagnostics(cfg, repo, target, sha)
             else:
                 result = gateway.status_result(cfg, repo, target, sha)
+            result = gateway.merge_drift_warning(result, drift)
     except ValueError as exc:
         gateway.die("VM operation rejected: %s" % gateway.reason_code(exc))
     except Exception:

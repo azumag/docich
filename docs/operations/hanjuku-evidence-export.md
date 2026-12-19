@@ -32,8 +32,13 @@ GitHub connectorのworkflow artifacts一覧とdownloadを使う。export artifac
 ゲーム画面・ゲームログの平文artifactを許可する。秘密鍵やSSH設定はartifactに含めない。
 
 認可はowner ID・comment author ID・固定Issue・protected main・workflow refを固定する。
-Actionsは実行前と公開直前に最新mainを照合し、gatewayはproduction configured SHAと
-root-owned導入コードの一致を検証する。mainが進んだ場合は失敗し、新しいコメントで再実行する。
+Actionsは実行前と公開直前に最新mainを照合し、gatewayはproduction configured SHAを検証する。
+root-owned導入コードと指定commitの差異（drift）も検出するが、evidence list/exportは
+VM状態を変更しないread-only operationなので、byte差異が確実な場合は拒否せず、
+`gateway_drift`・installed/checkout SHA・管理者経路での `install_vm_gateway.sh` 再実行案内を
+JSONまたはstderrへ付けて実行する。導入ファイルが読めない・権限が不正・指定commit側を
+確認できない場合はdriftと確定できないため、従来どおりfail-closedで拒否する。
+mainが進んだ場合は失敗し、新しいコメントで再実行する。
 production configured SHAの照合では、通常のpush deployがevent SHAへ追従する時間だけを扱うため、
 mainがevent SHAのままであることを各回で再確認しながら最大120秒だけ再確認する。それでも一致しない場合、
 mainが進んだ場合、driftやrecovery_requiredの場合は失敗し、新しいコメントで再実行する。
@@ -73,7 +78,9 @@ Python標準ライブラリと `/usr/bin/openssl` のOpenSSL 3、Linuxを使用�
 4. pinned known_hostsでSSH接続し、固定 `hanjuku_evidence docich production <SHA>` だけを呼ぶ。
    stdinは `{schema: 1, runtime_id, recipient}` の固定JSON。余分なキー、秘密鍵は拒否する。
 5. VMは既存のdeployment lockを共有・非ブロッキングで取得する。本番statusがconfigured、
-   実SHA一致、root-ownedなインストール済み6ファイルが指定commitと一致する場合だけ収集する。
+   実SHA一致を確認し、root-ownedなインストール済み6ファイルを指定commitと比較する。
+   byte差異だけが検出された場合はread-only exportを継続し、stderrへdrift警告を返す。
+   未信頼な権限・欠落・指定commit側の確認失敗では収集しない。
 6. 固定 `/home/ubuntu/docich/run-soren-live` 配下の終了済みランを読み取り、
    平文ZIPをディスク保存せず暗号化する。stdoutは暗号文だけで、拒否時は固定エラーと空stdout。
 7. ActionsはサイズとDER AuthEnvelopedDataの外側の形式を検査し、`evidence.cms` **だけ**を
@@ -103,10 +110,13 @@ root-ownedで配置し、既存のforced-commandをPython `-I`で起動するent
 既存のroot-owned設定・他のauthorized_keysは従来どおり保持する。
 この管理者操作を、通常deployや公開リポジトリの汎用execへ紛れ込ませない。
 
-未更新gatewayは新operationを拒否する。helperの欠落、変更、指定commitとの不一致でも拒否する。
-root-owned設定のproduction rootとoperations stateが既定の固定パスと違う場合も、
-勝手に別のrootへ広げず拒否する。`VMOPS_TESTING`による本番チェックの無効化はない。
-後でこれらのインストール済み6ファイルを変更した場合は、再び管理者の更新が必要になる。
+evidence helper導入前のgatewayは新operationを拒否する。helperの欠落やroot-owned権限不正、
+指定commit側を確認できない場合も拒否する。root-owned設定のproduction rootとoperations stateが
+既定の固定パスと違う場合も、勝手に別のrootへ広げず拒否する。`VMOPS_TESTING`による本番チェックの
+無効化はない。導入済み6ファイルと指定commitのbyte差異は、read-only evidence list/exportでは
+警告付きで実行する。警告の解消、および書き込み・状態変更系operationのfail-closed解除には、
+レビュー済みprotected mainから再び管理者が `install_vm_gateway.sh` を実行する必要がある。
+自動自己更新は行わない。
 
 新operationだけにCPU 60秒・アドレス空間512 MiB・実時間120秒・core dump無効を適用する。
 Actions側も実時間と一時ファイル容量を制限する。ゲームや配信のプロセス制限は変更しない。
