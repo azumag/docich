@@ -32,7 +32,7 @@ const recentMoves = [
 ];
 
 test("v33 orders an already-selected non-check drop toward the home side", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v37");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v38");
   const choice = chooseMove(state, {
     profile,
     seed: "fixture:drop-order",

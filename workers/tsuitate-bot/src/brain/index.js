@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v37";
+export const BRAIN_VERSION = "tsuitate-brain-v38";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -44,7 +44,8 @@ const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
 const FRESH_EVIDENCE_ESCAPE_WEIGHT = 5;
 const RECENT_EVIDENCE_ESCAPE_WEIGHT = 8;
-const ESCAPE_EVIDENCE_AGE_LIMIT = 1;
+const STALE_EVIDENCE_ESCAPE_WEIGHT = 2;
+const ESCAPE_EVIDENCE_AGE_LIMIT = 7;
 // A failed king probe is only soft evidence: the foul may have come from a
 // second hidden attacker rather than the original checker. These factors
 // re-order hypotheses within the same turn; they never eliminate one.
@@ -56,7 +57,9 @@ const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
 const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
 const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
 const FINAL_LOW_RISK_FALLBACK_LIMIT = 20;
-const DROP_HOME_RANK_WEIGHT = 0.12;
+const DROP_HOME_RANK_WEIGHT = 0.20;
+const DROP_EVIDENCE_NEIGHBOR_AGE_LIMIT = 2;
+const DROP_EVIDENCE_NEIGHBOR_WEIGHT = 1;
 const VACATED_KING_RAY_HIDDEN_TAIL_LIMIT = 3;
 const VACATED_KING_RAY_LATE_ATTEMPT_BUDGET = 2;
 const VACATED_KING_RAY_SCORE_WEIGHT = 0.2;
@@ -307,8 +310,10 @@ function checkResponses(observation, candidates) {
  */
 function escapeExposure(observation, king, destination) {
   const own = new Set(observation.pieces.map((piece) => piece.square));
+  const escapeEvidenceAgeLimit = observation.knownEnemies.some((item) => item.age === 0)
+    ? 1 : ESCAPE_EVIDENCE_AGE_LIMIT;
   const recentEnemy = new Map(observation.knownEnemies
-    .filter((item) => item.age <= ESCAPE_EVIDENCE_AGE_LIMIT)
+    .filter((item) => item.age <= escapeEvidenceAgeLimit)
     .map((item) => [item.square, item.age]));
   const tf = file(destination);
   const tr = rank(destination);
@@ -324,8 +329,11 @@ function escapeExposure(observation, king, destination) {
     }
     return 2;
   };
-  const evidenceWeight = (key) => (recentEnemy.get(key) === 0
-    ? FRESH_EVIDENCE_ESCAPE_WEIGHT : RECENT_EVIDENCE_ESCAPE_WEIGHT);
+  const evidenceWeight = (key) => {
+    const age = recentEnemy.get(key);
+    return age === 0 ? FRESH_EVIDENCE_ESCAPE_WEIGHT
+      : age === 1 ? RECENT_EVIDENCE_ESCAPE_WEIGHT : STALE_EVIDENCE_ESCAPE_WEIGHT;
+  };
   let count = 0;
   for (const [dx, dy] of [...ORTHOGONALS, ...DIAGONALS]) {
     let x = tf;
@@ -920,7 +928,14 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     };
     const dropPool = pool.filter((candidate) => candidate.usi[1] === "*");
     if (dropPool.length) {
-      const dropScore = (candidate) => candidate.score - DROP_HOME_RANK_WEIGHT * forwardRank(candidate);
+      const evidenceNeighborCount = (candidate) => {
+        const destination = candidate.usi.slice(2, 4);
+        return observation.knownEnemies.filter((item) => item.age <= DROP_EVIDENCE_NEIGHBOR_AGE_LIMIT
+          && Math.max(Math.abs(file(item.square) - file(destination)),
+            Math.abs(rank(item.square) - rank(destination))) === 1).length;
+      };
+      const dropScore = (candidate) => candidate.score - DROP_HOME_RANK_WEIGHT * forwardRank(candidate)
+        - DROP_EVIDENCE_NEIGHBOR_WEIGHT * evidenceNeighborCount(candidate);
       dropPool.sort((a, b) => dropScore(b) - dropScore(a) || b.score - a.score
         || forwardRank(a) - forwardRank(b)
         || hash(`${seed}:${a.usi}`) - hash(`${seed}:${b.usi}`)
