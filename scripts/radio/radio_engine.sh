@@ -1,5 +1,10 @@
 # broadcast/radio_engine.sh - AI実行ラッパー, パース, サニタイズ, 生成&再生
 
+_RADIO_ENGINE_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." >/dev/null 2>&1 && pwd)"
+if [ -f "$_RADIO_ENGINE_DOCICH_ROOT/scripts/radio/direct_generate.sh" ]; then
+	. "$_RADIO_ENGINE_DOCICH_ROOT/scripts/radio/direct_generate.sh"
+fi
+
 #=== opencode run を疑似TTY付きで実行 ===
 
 _radio_opencode_should_defer_for_improve() {
@@ -1053,13 +1058,14 @@ ${after}
 REPAIR_PROMPT
 
 		last_agent_file="$tmp_dir/last_agent_${span_count}.txt"
-		replacement=$(ai_generate_list \
+		replacement=$(_docich_radio_generate_with_ai_fallback \
 			"RADIO:${corner_name}:mixed_repair" \
 			"$prompt_file" \
 			"$repair_agents" \
 			"" \
 			"_radio_is_valid_mixed_language_repair_candidate" \
-			"$last_agent_file") || replacement=""
+			"$last_agent_file" \
+			"") || replacement=""
 		replacement=$(printf '%s' "$replacement" | _ai_guard_model_output)
 		if ! _radio_is_valid_mixed_language_repair_candidate "$replacement"; then
 			[ -n "$metadata_file" ] && printf 'status=invalid_replacement\nspans=%s\n' "$span_count" >"$metadata_file"
@@ -1809,7 +1815,7 @@ ${prompt_snapshot}
 PREPASS
 		log "[RADIO:${corner_name}] prepass agents=${radio_prepass_agents}"
 		_prepass_last_file=$(mktemp /tmp/eloop_radio_prepass_last_XXXXXXXX)
-		_prepass_output=$(ai_generate_list "RADIO:${corner_name}:prepass" "$_prepass_prompt_file" "$radio_prepass_agents" "" "" "$_prepass_last_file" 2>>"${AI_STDERR_LOG:-logs/ai_stderr.log}" | _sanitize_radio_research_memo || true)
+		_prepass_output=$(_docich_radio_generate_with_ai_fallback "RADIO:${corner_name}:prepass" "$_prepass_prompt_file" "$radio_prepass_agents" "" "" "$_prepass_last_file" "" 2>>"${AI_STDERR_LOG:-logs/ai_stderr.log}" | _sanitize_radio_research_memo || true)
 		_prepass_provider=$(cat "$_prepass_last_file" 2>/dev/null)
 		rm -f "$_prepass_last_file" 2>/dev/null || true
 		if [ -n "$_prepass_provider" ]; then
@@ -1858,8 +1864,8 @@ PREPASS_APPEND
 		fi
 		local _radio_last_agent_file
 		_radio_last_agent_file=$(mktemp /tmp/eloop_radio_last_agent_XXXXXXXX)
-		talk=$(ai_generate_list "RADIO:${corner_name}" "$_current_prompt_file" "$_radio_gen_list" "" \
-			"_radio_is_valid_generation_candidate" "$_radio_last_agent_file")
+		talk=$(_docich_radio_generate_with_ai_fallback "RADIO:${corner_name}" "$_current_prompt_file" "$_radio_gen_list" "" \
+			"_radio_is_valid_generation_candidate" "$_radio_last_agent_file" "")
 		provider_used=$(cat "$_radio_last_agent_file" 2>/dev/null)
 		rm -f "$_radio_last_agent_file"
 		# Providerを問わず、完成文として分離できた部分だけを後段へ渡す。
