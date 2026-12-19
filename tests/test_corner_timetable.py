@@ -97,6 +97,10 @@ def test_schedule_chunks_are_utf8_bounded_and_preserve_all_labels():
         "trpg-corner", "mystery", "communist-law-simulator",
         "kenbun", "research-paper", "ai-civilization-observer",
     ]
+    # The retired chart corner no longer pads the production-label list past
+    # one 430-byte chunk. Add bounded unknown ids (whose raw ids are also valid
+    # fallback labels) so the split contract itself remains exercised.
+    entries.extend(f"split-padding-{index:02d}-abcdefabcdef" for index in range(8))
     chunks = corner_timetable.schedule_chunks(entries)
     assert len(chunks) > 1
     assert all(len(chunk.encode("utf-8")) <= CHAT_CHUNK_BYTES for chunk in chunks)
