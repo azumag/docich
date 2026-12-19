@@ -153,6 +153,7 @@ class AssessTests(unittest.TestCase):
             "switch_phase": "ready",
             "new_corner_status": "active",
             "new_corner_game": "geography-world-view",
+            "new_corner_end_reason": "none",
             "rotation_status": "running",
             "queued_manual": "absent",
             "manual_pending": "absent",
@@ -173,6 +174,7 @@ class AssessTests(unittest.TestCase):
 
         document["diagnostics"]["corners"]["game_switch"]["active_game"] = "SECRET/unsafe"
         document["diagnostics"]["corners"]["new_corner"]["status"] = "do/not-publish"
+        document["diagnostics"]["corners"]["new_corner"]["end_reason"] = "SECRET/unsafe"
         document["diagnostics"]["corners"]["corner_rotation"].update(
             pending_corner="SECRET/unsafe", pending_phase="free-text", pending_age_sec=999999,
             last_result_corner="SECRET/unsafe", last_result_status="free-text", last_result_age_sec=3000000,
@@ -181,6 +183,7 @@ class AssessTests(unittest.TestCase):
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot["active_game"], "none")
         self.assertEqual(snapshot["new_corner_status"], "absent")
+        self.assertEqual(snapshot["new_corner_end_reason"], "none")
         self.assertEqual(snapshot["pending_corner"], "none")
         self.assertEqual(snapshot["pending_phase"], "none")
         self.assertEqual(snapshot["pending_age_sec"], -1)
@@ -273,6 +276,7 @@ class AssessTests(unittest.TestCase):
         )
         assessment = health.assess(document)
         snapshot = assessment["snapshot"]
+        self.assertEqual(snapshot["new_corner_end_reason"], "switch-terminal-before-corner-active")
         self.assertEqual(snapshot["prepare_status"], "material_unavailable")
         self.assertEqual(snapshot["prepare_stage"], "production")
         self.assertEqual(snapshot["prepare_reason"], "missing_keys")
@@ -1178,6 +1182,7 @@ class RunTests(unittest.TestCase):
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn("last_result=none/unknown", snapshot)
         self.assertIn("trpg_last=none/none", snapshot)
+        self.assertIn("new_corner_end_reason=none", snapshot)
 
     def test_snapshot_log_includes_fixed_prepare_stage(self):
         path = self._write(base_document(states={
