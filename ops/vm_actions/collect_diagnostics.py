@@ -9822,6 +9822,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2114-selector-input-trace",
             "hanjuku-chart-v2115-concert-b-rearm",
             "hanjuku-chart-v2116-merchant-calibrated-batch",
+            "hanjuku-chart-v2117-merchant-sequential-cursor",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

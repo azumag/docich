@@ -75,9 +75,9 @@ def test_a_full_first_page_is_scanned_before_priority_cards_are_bought(ready):
     bottom = paged_listing(inventory[8:16])
 
     actions = p.shop_step(first, ready)
-    assert [a.get('buttons') for a in actions if a.get('type') == 'pad'] == [['down']] * 3
-    assert [a.get('hold_ms') for a in actions if a.get('type') == 'pad'] == [100] * 3
-    assert [a.get('ms') for a in actions if a.get('type') == 'wait'] == [50] * 2
+    assert [a.get('buttons') for a in actions if a.get('type') == 'pad'] == [['down']]
+    assert [a.get('hold_ms') for a in actions if a.get('type') == 'pad'] == [100]
+    assert [a.get('ms') for a in actions if a.get('type') == 'wait'] == []
     assert ready['shop'].get('want') is None
 
     assert p.shop_step(middle, ready)[0]['buttons'] == ['down']
@@ -120,7 +120,8 @@ def test_a_cart_after_the_month_merchant_gets_a_fresh_catalogue_scan(ready):
         ('ダンスライン', 5), ('ころぼぐんだん', 5), ('グリンボー', 6), ('カルゲンジー', 8),
     )
     actions = p.shop_step(paged_listing(rows), ready)
-    assert [a.get('buttons') for a in actions if a.get('type') == 'pad'] == [['down']] * 3
+    assert [a.get('buttons') for a in actions if a.get('type') == 'pad'] == [['down']]
+    assert [a.get('ms') for a in actions if a.get('type') == 'wait'] == []
     assert ready['shop'].get('listing_scan_complete') is not True
     assert ready['shop']['listing_scan_visit_reset'] is True
 
