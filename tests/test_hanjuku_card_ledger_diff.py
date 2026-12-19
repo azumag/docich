@@ -170,7 +170,7 @@ def test_an_unknown_kind_is_asked_as_a_necessity():
     mem['egg_uses'] = {}
     mem['card_stock'] = {}
     mem['shop'].update(items=[['ノリウツール', 1]], bargain_listing_planned=True)
-    assert p.shop_step(listing(), mem) == [p.pad('a')]
+    assert p.shop_step(listing(), mem) == [p.pad('a', 6)]
     assert mem['shop']['want'] == ['ノリウツール', 1, 18]   # a missing key is not 99
 
 
@@ -326,5 +326,5 @@ def test_a_known_kind_ask_is_capped_by_its_room():
     mem['egg_uses'] = {}
     mem['card_stock'] = {'ノリウツール': 97}
     mem['shop'].update(items=[['ノリウツール', 5]], bargain_listing_planned=True)
-    assert p.shop_step(listing(), mem) == [p.pad('a')]
+    assert p.shop_step(listing(), mem) == [p.pad('a', 6)]
     assert mem['shop']['want'] == ['ノリウツール', 2, 18]
