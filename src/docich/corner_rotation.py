@@ -18,6 +18,8 @@ import time
 import uuid
 
 from .corner_catalog import (
+    RETIRED_ADAPTERS,
+    RETIRED_CORNER_IDS,
     configured_interval_seconds,
     cooldown_seconds,
     load_catalog,
@@ -604,6 +606,9 @@ class CornerRotationManager:
             ("paper_corner_manual.json", "paper", ("paper", "paper-view")),
             ("soren91_corner.json", "meriken", ("meriken", "soren91")),
             ("nethack_corner.json", "nethack", ("nethack", "nethack")),
+            # Retired chart-659: preserve old state visibility for the
+            # compatibility observer after the catalog row is removed.
+            ("chart_corner_659_runtime.json", "chart", ("chart-659", "chart-659")),
         )
         for filename, adapter, fixed_identity in legacy:
             path = Path(self.g.state_dir) / filename
@@ -700,6 +705,7 @@ class CornerRotationManager:
                 or state.get("status") not in {"ready", "waiting", "running", "recovery_required"}):
             raise RotationError("invalid rotation state")
         state = self._migrate_nested_identity(state)
+        state = self._retire_removed_corner_requests(state, now)
         known = state.get("known_corners")
         if known is not None:
             if not isinstance(known, dict):
@@ -757,6 +763,46 @@ class CornerRotationManager:
                 timestamp(queued["trigger_at"])
         return state
 
+    @staticmethod
+    def _retire_removed_corner_requests(state, now):
+        """Release legacy reservations that name a retired corner.
+
+        An old ledger written before chart-659 retirement can still hold it in
+        pending/manual_pending/queued_manual. The removed adapter cannot run,
+        so clear those reservations with a fixed audit result instead of
+        raising catalog-mismatch every tick or wedging recovery.
+        """
+        known = state.get("known_corners") or {}
+
+        def retired(value):
+            if not isinstance(value, dict):
+                return False
+            corner = value.get("corner")
+            if corner in RETIRED_CORNER_IDS:
+                return True
+            record = known.get(corner) if isinstance(known, dict) else None
+            return isinstance(record, dict) and record.get("adapter") in RETIRED_ADAPTERS
+
+        changed = False
+        for key in ("pending", "manual_pending", "queued_manual"):
+            request = state.get(key)
+            if retired(request):
+                state[key] = None
+                state["last_result"] = {
+                    "corner": request.get("corner"),
+                    "request_id": request.get("request_id"),
+                    "status": "interrupted",
+                    "at": now,
+                    "reason": "retired-corner",
+                }
+                changed = True
+        if retired(state.get("queued_manual_cancel")):
+            state["queued_manual_cancel"] = None
+            changed = True
+        if changed and state.get("status") == "running":
+            state.update(status="waiting", reason="retired-corner-request-dropped")
+        return state
+
     @contextmanager
     def _manual_queue_lock(self):
         # Independent of the execution lock, which a live corner may hold for
@@ -782,6 +828,14 @@ class CornerRotationManager:
             raise RotationError(
                 "invalid manual queue inbox", reason_code="state_unavailable"
             )
+        if request.get("corner") in RETIRED_CORNER_IDS:
+            # Drop a queued request from a retired corner instead of raising
+            # catalog-mismatch or reserving a slot that can never run.
+            try:
+                self._manual_queue_path.unlink()
+            except OSError:
+                pass
+            return None
         parent = self._nested_parent_by_subgame().get(request.get("corner"))
         if parent is not None and request.get("game") in (None, request["corner"]):
             pin = self._nested_pin_for_identity(parent, request["corner"])

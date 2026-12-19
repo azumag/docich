@@ -74,7 +74,7 @@ def test_flat_live_catalog_and_financial_boundary():
                                      "nethack", "hanjuku-hero", "hanjuku-speedrun", "paper", "meriken",
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
-                                     "trpg-corner", "communist-law-simulator", "chart-659",
+                                     "trpg-corner", "communist-law-simulator",
                                      "kenbun", "research-paper", "ai-civilization-observer", "jiji-news"}
     assert all(c.live_eligible is False for c in catalog)
     # 2026-10-24 オーナー指示 (#2694) で自動抽選へ復帰。
@@ -105,7 +105,6 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     assert raw["prediction_handoff_seconds"] == 0
     catalog = load_catalog(g)
     # 2026-10-18: mystery (#684) + lawsim (#697) 追加 → 16本。
-    # 2026-11-18: chart-659 (#659) 追加 → 18本（manual-only）。
     # #5584: geography-world (newcorner, DOCICH_NEW_CORNER_ENABLED ゲート) → 19本。
     # 2026-11-25: hanjuku-speedrun 追加 → 20本（manual-only）。
     # #1716: international-politics (newcorner, 同ゲート) → 21本。
@@ -118,7 +117,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1706: research-paper (manual-only) → 27本。
     # #1705: ai-civilization-observer (manual-only) → 28本。
     # 2026-12-19 オーナー指示: 10個の newcorner 行を1つの見聞コーナー親枠へ統合 → 19本。
-    assert len(catalog) == 19
+    # 2026-12-19: chart-659 廃止（paper コーナーと重複）→ 18本。
+    assert len(catalog) == 18
     # 2026-12-19 オーナー指示: 連鎖パズル対戦は設計やり直しまで停止する。
     puyo = next(c for c in catalog if c.id == "puyo-corner")
     assert not puyo.enabled and puyo.manual_only and puyo.audio_enabled
@@ -346,9 +346,9 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "finished", "readyForNextRun": True,
     })
     eligible, excluded = manager._eligible()
-    # 2026-12-19 オーナー指示: trpg/chart/research/ai-civ は自動抽選対象、
+    # 2026-12-19 オーナー指示: trpg/research/ai-civ は自動抽選対象、
     # 連鎖パズル対戦は設計やり直しまで停止。
-    assert len(eligible) == 15
+    assert len(eligible) == 14
     assert {"paper", "meriken", "text-game", "nethack", "hanjuku-hero", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
     assert excluded == {
@@ -364,7 +364,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 14 and "tsuitate" not in eligible
+    assert len(eligible) == 13 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).
@@ -3899,3 +3899,176 @@ def test_text_game_retired_observer_matches_owned_subgames(tmp_path):
     assert [state["game"] for state in observer.observations()] == ["nsnake"]
     assert [pair[1].name for pair in observer.improvement_path_sets()] == [
         "corner_improve_ninvaders.json", "corner_improve_nsnake.json", "corner_improve_bastet.json"]
+
+
+def test_retired_chart_catalog_row_is_ignored_for_old_configs(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[corner_rotation]\ncorners=[\n"
+        '{id="chart-659",adapter="chart",game="chart-659",enabled=true,audio_enabled=true},\n'
+        '{id="nsnake",adapter="game",game="nsnake"}\n'
+        "]\n[paths]\nstate_dir=\"run\"\n",
+        encoding="utf-8",
+    )
+    catalog = load_catalog(load_global(tmp_path, path))
+    assert [corner.id for corner in catalog] == ["nsnake"]
+    assert all(corner.adapter != "chart" for corner in catalog)
+
+    path.write_text(
+        '[corner_rotation]\ncorners=[{id="removed",adapter="retired-unknown",game="retired-unknown"}]\n'
+        '[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(CornerCatalogError, match="unsupported corner adapter"):
+        load_catalog(load_global(tmp_path, path))
+
+
+def _legacy_chart_ledger(**overrides):
+    import uuid
+
+    ledger = {
+        "schema_version": 1,
+        "seed": "legacy-chart-seed",
+        "slot": 0,
+        "last_seen_at": 1000.0,
+        "next_due_at": 1000.0,
+        "last_slot_at": None,
+        "history": [],
+        "pending": None,
+        "manual_pending": None,
+        "queued_manual": None,
+        "status": "ready",
+        "known_corners": {
+            "chart-659": {"id": "chart-659", "adapter": "chart", "game": "chart-659"},
+        },
+    }
+    ledger.update(overrides)
+    if ledger["pending"] is not None and "request_id" not in ledger["pending"]:
+        ledger["pending"]["request_id"] = str(uuid.uuid4())
+    return ledger
+
+
+def test_retired_chart_legacy_state_and_ledger_do_not_wedge_rotation(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    g = load_global(tmp_path, path)
+    g.state_dir.mkdir(parents=True)
+    (g.state_dir / "chart_corner_659_runtime.json").write_text(json.dumps({
+        "schema_version": 1,
+        "game": "chart-659",
+        "status": "active",
+        "started_at": 900.0,
+        "chart_runtime_identity": {
+            "game": "chart-659", "runtime_id": "g1-abcdef12",
+            "generation": 1, "lease_id": "legacy-lease",
+        },
+    }), encoding="utf-8")
+    executor = Executor()
+    manager = CornerRotationManager(
+        g, clock=lambda: 1000.0, seed="legacy-chart-seed",
+        catalog=[Corner("nsnake", "game", "nsnake")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    manager.path.write_text(json.dumps(_legacy_chart_ledger()), encoding="utf-8")
+
+    result = manager.tick()
+
+    assert result["status"] == "ready"
+    assert executor.calls[0]["corner"] == "nsnake"
+    assert state(manager)["known_corners"]["chart-659"]["adapter"] == "chart"
+
+
+def test_retired_chart_old_requests_are_released_without_exception(tmp_path):
+    import uuid
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    g = load_global(tmp_path, path)
+    g.state_dir.mkdir(parents=True)
+    executor = Executor()
+    manager = CornerRotationManager(
+        g, clock=lambda: 1000.0, seed="legacy-chart-seed",
+        catalog=[Corner("nsnake", "game", "nsnake")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    request_id = str(uuid.uuid4())
+    manager.path.write_text(json.dumps(_legacy_chart_ledger(
+        status="running",
+        pending={"corner": "chart-659", "phase": "dispatched",
+                 "request_id": request_id, "selected_at": 900.0},
+        queued_manual={"corner": "chart-659", "request_id": str(uuid.uuid4()),
+                       "selected_at": 900.0},
+    )), encoding="utf-8")
+    (g.state_dir / "corner_manual_queue.json").write_text(json.dumps({
+        "corner": "chart-659", "request_id": str(uuid.uuid4()),
+        "selected_at": 900.0,
+    }), encoding="utf-8")
+
+    loaded = manager.load(1000.0)
+
+    assert loaded["pending"] is None and loaded["queued_manual"] is None
+    assert loaded["status"] == "waiting"
+    result = manager.tick()
+    assert result["status"] == "ready"
+    assert executor.calls[0]["corner"] == "nsnake"
+    assert not (g.state_dir / "corner_manual_queue.json").exists()
+
+
+def test_retired_chart_corrupt_legacy_state_does_not_break_rotation(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    g = load_global(tmp_path, path)
+    g.state_dir.mkdir(parents=True)
+    (g.state_dir / "chart_corner_659_runtime.json").write_text("not-json", encoding="utf-8")
+    executor = Executor()
+    manager = CornerRotationManager(
+        g, clock=lambda: 1000.0, seed="legacy-chart-seed",
+        catalog=[Corner("nsnake", "game", "nsnake")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    result = manager.tick()
+    assert result["status"] == "ready"
+    assert executor.calls[0]["corner"] == "nsnake"
+
+
+def test_retired_chart_game_switch_adapter_is_teardown_only(tmp_path):
+    import uuid
+
+    from docich.adapters import make_coordinator_adapter
+    from docich.adapters.base import AdapterError
+    from docich.game_switch import RuntimeSpec
+    from docich.naming import runtime_names
+
+    (tmp_path / "docich.toml").write_text("", encoding="utf-8")
+    g = SimpleNamespace(
+        state_dir=tmp_path / "run",
+        config_path=tmp_path / "docich.toml",
+        repo_root=ROOT,
+        display=SimpleNamespace(
+            name=":98", width=1280, height=720,
+            viewport_x=0, viewport_y=90, viewport_width=960, viewport_height=540,
+        ),
+    )
+    names = runtime_names(1)
+    spec = RuntimeSpec(
+        game="chart-659", adapter="program", generation=1,
+        runtime_id="g1-abcdef12", lease_id=str(uuid.uuid4()),
+        runtime_dir=tmp_path / "run" / "runtimes" / "g1-abcdef12",
+        game_window=names.game_window, agent_window=names.agent_window,
+        adapter_session=names.adapter_session,
+    )
+    adapter = make_coordinator_adapter(g, spec)
+    assert adapter.name == "program"
+    with pytest.raises(AdapterError):
+        adapter.preflight(1000.0, None)
+    with pytest.raises(AdapterError):
+        adapter.materialize_runtime(1000.0, None)
