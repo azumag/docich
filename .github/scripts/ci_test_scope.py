@@ -69,6 +69,7 @@ TEST_RELEVANT = [
     '.github/scripts/ci_test_scope.py',
     '.github/scripts/ci_trigger_paths.py',
     '.github/scripts/ci_shard.py',
+    '.github/scripts/gateway_change_guard.py',
     '.github/ci_shard_weights.tsv',
 ]
 HANJUKU_ONLY = [
