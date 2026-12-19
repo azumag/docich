@@ -55,7 +55,9 @@ const lowExposureOptions = {
 /**
  * Own-view only, reconstructed from another finished public replay at ply 50.
  * Every fallback king is far above the exposure limit, so v32 keeps the v31
- * profile-order fallback instead of letting the risk ordering probe 5b6a.
+ * profile-order fallback instead of letting the risk ordering probe 5b6a. v37
+ * still keeps the final fallback within the king pool; pruning impossible
+ * enemy-king hypotheses changes the adjusted ordering to 5b6b.
  */
 const highExposureState = {
   ruleset: "tsuitate-9x9",
@@ -94,17 +96,17 @@ const highExposureOptions = {
 };
 
 test("v32 risk-orders low-exposure final fallback king candidates", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v37");
   const choice = chooseMove(lowExposureState, lowExposureOptions);
   assert.equal(choice.usi, "6b6a");
   assert.notEqual(choice.usi, "6b5c");
   assert.equal(choice.features.kingMove, 1);
 });
 
-test("v32 keeps profile ordering when every final fallback king is highly exposed", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
+test("v37 keeps highly exposed final fallback choices within the king pool", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v37");
   const choice = chooseMove(highExposureState, highExposureOptions);
-  assert.equal(choice.usi, "5b4c");
+  assert.equal(choice.usi, "5b6b");
   assert.notEqual(choice.usi, "5b6a");
   assert.equal(choice.features.kingMove, 1);
 });

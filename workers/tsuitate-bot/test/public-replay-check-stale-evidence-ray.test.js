@@ -14,7 +14,7 @@ const recentMoves = [
   "6c6d", "4b5c", "3a4b", "4b4c", "5c4c", "R*5i", "5i4i+", "G*5b",
   "5b4c", "P*4a", "4c5d", "7a6b", "4a4b", "5a4a", "4a3a", "3a3b",
 ];
-function state(rayEvidenceAge) {
+function state(rayEvidenceAge, destinationEvidenceAge = 0) {
   return {
     ruleset: "tsuitate-9x9",
     color: "w",
@@ -26,7 +26,7 @@ function state(rayEvidenceAge) {
     opponentInCheck: false,
     attemptBudget: 7,
     knownEnemies: [
-      { square: "4b", age: 0 },
+      { square: "4b", age: destinationEvidenceAge },
       { square: "4c", age: rayEvidenceAge },
       { square: "5c", age: 15 },
       { square: "5g", age: 17 },
@@ -34,14 +34,26 @@ function state(rayEvidenceAge) {
   };
 }
 
-test("v28 reopens only stale check-time rays behind capture evidence", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
+test("v37 crosses an older check-time ray only toward strictly fresher evidence", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v37");
   for (const age of [3, 4]) {
-    const choice = chooseMove(state(age), { profile, seed: "fixture:50", recentMoves });
-    assert.notEqual(choice.usi, "4i4b");
-  }
-  for (const age of [5, 8]) {
-    const choice = chooseMove(state(age), { profile, seed: "fixture:50", recentMoves });
+    const choice = chooseMove(state(age, 0), { profile, seed: "fixture:50", recentMoves });
     assert.equal(choice.usi, "4i4b");
+  }
+});
+
+test("v37 still stops at evidence that is not older than the destination evidence", () => {
+  for (const age of [3, 4]) {
+    const choice = chooseMove(state(age, 4), { profile, seed: "fixture:50", recentMoves });
+    assert.notEqual(choice.usi, "4i4b");
+    assert.equal(choice.usi, "4i4c");
+  }
+});
+
+test("v37 limits the fresher-evidence crossing to public check situations", () => {
+  for (const age of [3, 4]) {
+    const unchecked = { ...state(age, 0), inCheck: false };
+    const choice = chooseMove(unchecked, { profile, seed: "fixture:50", recentMoves });
+    assert.notEqual(choice.usi, "4i4b");
   }
 });

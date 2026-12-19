@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v36";
+export const BRAIN_VERSION = "tsuitate-brain-v37";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -38,6 +38,7 @@ const ESCAPE_EXPOSURE_LIMIT = 48;
 const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 10;
 const CHECK_HYPOTHESIS_RESPONSE_THRESHOLD = 0.3;
 const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 2;
+const LOW_RISK_KING_PROBE_LIMIT = 15;
 const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 100;
 const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
@@ -194,6 +195,7 @@ function candidatesFor(observation, legacy) {
   const knownEnemyRay = new Set(observation.knownEnemies
     .filter((item) => observation.inCheck !== true || item.age <= CHECK_STALE_EVIDENCE_AGE_LIMIT)
     .map((item) => item.square));
+  const evidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
   const forward = observation.color === "b" ? -1 : 1;
   const pieces = [...observation.pieces].sort((a, b) => Math.abs(file(a.square) - 5) - Math.abs(file(b.square) - 5)
     || rank(a.square) - rank(b.square) || file(b.square) - file(a.square));
@@ -221,8 +223,27 @@ function candidatesFor(observation, legacy) {
         if (!inBounds(x, y) || occupied.has(square(x, y))) break;
         append(x, y);
         // 証拠のある相手駒のマスは、その先へは通れない。そのマス自体への
-        // 着手は捕獲として成立するので到達してから射線を止める。
-        if (knownEnemyRay.has(square(x, y))) break;
+        // 着手は捕獲として成立するので到達してから射線を止める。王手中だけ、
+        // さらに先により新しい証拠がある場合は古い証拠で止めず、新しい証拠への
+        // 捕獲候補を残す。証拠の占有や合法手を断定するものではない。
+        const evidenceKey = square(x, y);
+        if (knownEnemyRay.has(evidenceKey)) {
+          const blockerAge = evidenceAge.get(evidenceKey);
+          let fresherBeyond = false;
+          if (observation.inCheck === true) {
+            for (let ahead = step + 1; ahead <= 8; ahead += 1) {
+              const ax = sourceFile + dx * ahead;
+              const ay = sourceRank + dy * ahead;
+              if (!inBounds(ax, ay) || occupied.has(square(ax, ay))) break;
+              const aheadAge = evidenceAge.get(square(ax, ay));
+              if (aheadAge !== undefined && aheadAge < blockerAge) {
+                fresherBeyond = true;
+                break;
+              }
+            }
+          }
+          if (!fresherBeyond) break;
+        }
       }
     }
   }
@@ -253,6 +274,7 @@ function checkResponses(observation, candidates) {
     if (item.age <= CHECK_STALE_EVIDENCE_AGE_LIMIT) occupied.add(item.square);
   }
   const forward = observation.color === "b" ? -1 : 1;
+  const evidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
   return candidates.filter((candidate) => {
     if (candidate.role === "K") return true;
     const destination = candidate.usi.slice(2, 4);
@@ -262,9 +284,14 @@ function checkResponses(observation, candidates) {
     if (Math.abs(dx) === 1 && dy === 2 * forward) return candidate.usi[1] !== "*";
     if (dx !== 0 && dy !== 0 && Math.abs(dx) !== Math.abs(dy)) return false;
     const distance = Math.max(Math.abs(dx), Math.abs(dy));
+    const destinationAge = evidenceAge.get(destination);
     for (let step = 1; step < distance; step += 1) {
-      if (occupied.has(square(file(king) + Math.sign(dx) * step,
-        rank(king) + Math.sign(dy) * step))) return false;
+      const crossing = square(file(king) + Math.sign(dx) * step,
+        rank(king) + Math.sign(dy) * step);
+      if (occupied.has(crossing)) {
+        const blockerAge = evidenceAge.get(crossing);
+        if (!(blockerAge !== undefined && destinationAge !== undefined && destinationAge < blockerAge)) return false;
+      }
     }
     return true;
   });
@@ -359,8 +386,10 @@ function shortRayRetries(observation, candidates, rejected, forbidden) {
 // capture evidence and the public in-check flag. They are ordering evidence,
 // never a claim that a hidden square is occupied or a move is legal. Promoted
 // minor pieces are represented by their gold-like movement rather than tracked
-// as separate hidden roles.
-const HYP_ROLES = ["P", "L", "N", "S", "G", "B", "R", "K", "+B", "+R"];
+// as separate hidden roles. The enemy king is omitted: a king can only give
+// check from an adjacent square, and adjacent kings cannot occur in a legal
+// position because each king attacks the other.
+const HYP_ROLES = ["P", "L", "N", "S", "G", "B", "R", "+B", "+R"];
 const MAX_CHECK_HYPOTHESIS_PRIORS = 128;
 const hf = (s) => Number(s[0]);
 const hr = (s) => s.charCodeAt(1) - 96;
@@ -735,12 +764,19 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   }) : [];
 
   // Only a known sufficient budget may spend an early attempt on a speculative
-  // capture/block instead of a visible escape. Once the response pool is already
-  // in use, hypothesis coverage still orders it; an unknown budget stays on the
-  // conservative escape-first ordering.
+  // capture/block instead of a visible escape. With two attempts that probe is
+  // further limited to positions where even the best visible king escape is
+  // risky. Once the response pool is already in use, hypothesis coverage still
+  // orders it; an unknown budget stays on the conservative escape-first ordering.
+  const minimumKingRisk = observation.inCheck === true && prioritizeEscapes && checkedKing
+    ? Math.min(...escapes.map((candidate) => escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4))
+      + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * (hypCoverage(candidate, checkContext, activeCheckHypotheses).uncovered ?? 1)))
+    : Infinity;
   const hypothesisProbe = observation.inCheck === true && prioritizeEscapes && checkContext
     && Number.isInteger(observation.attemptBudget)
-    && observation.attemptBudget >= CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET;
+    && (observation.attemptBudget >= 3
+      || (observation.attemptBudget >= CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET
+        && minimumKingRisk >= LOW_RISK_KING_PROBE_LIMIT));
   const strongResponses = hypothesisProbe
     ? responses.filter((candidate) => {
       if (candidate.role === "K" || candidate.usi[1] === "*") return false;
