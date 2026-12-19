@@ -72,11 +72,15 @@ CORNER_LABELS = {
     "weather": "天気予報",
     "yosou-oh": "予想王",
     "doushi-card": "同志カード大賞",
-    "puyo-corner": "ぷよぷよ",
+    "puyo-corner": "連鎖パズル対戦",
     "trpg-corner": "TRPG",
     "mystery": "AI探偵ミステリー",
     "communist-law-simulator": "共産主義法律シミュレーター",
     "geography-world": "世界地理",
+    "kenbun": "見聞コーナー",
+    "jiji-news": "時事ニュース",
+    "research-paper": "研究論文紹介",
+    "ai-civilization-observer": "AI文明観察日記",
 }
 
 

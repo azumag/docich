@@ -105,9 +105,11 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         # change has to refresh them even when the Soren gitlink did not move.
         self.assertIn("overlays/direct_broadcast_overlay.html", block)
         self.assertIn("refresh_soren_inline_overlay.sh", block)
-        self.assertIn("SOREN_ADVANCED_FILES", block)
-        self.assertIn("projection_advanced_files", block)
-        self.assertIn('if [[ "${SOREN_PROJECTION:-}" == deferred && "$independent_advanced" -eq 0 && "$refresh_epoch" -eq 0 ]]', block)
+        # Owner decision 2026-12-20: deploys are never deferred, so no
+        # partial-projection vocabulary remains in the refresh decision.
+        self.assertNotIn("SOREN_ADVANCED_FILES", block)
+        self.assertNotIn("projection_advanced_files", block)
+        self.assertNotIn("independent_advanced", block)
         self.assertIn("github.event_name == 'push'", block)
         self.assertIn("steps.auth.outputs.target == 'production'", block)
 
@@ -136,11 +138,11 @@ class DirectStreamOverlayRestartTests(unittest.TestCase):
         self.assertIn("restart_soren_overlay_watchers.sh", block)
         self.assertIn("github.event_name == 'push'", block)
         self.assertIn("steps.auth.outputs.target == 'production'", block)
-        self.assertIn("SOREN_ADVANCED_FILES", block)
-        self.assertIn("projection_advanced_files", block)
+        self.assertNotIn("SOREN_ADVANCED_FILES", block)
+        self.assertNotIn("projection_advanced_files", block)
         self.assertIn('soren_overlay_watcher_restart_epoch', block)
-        self.assertIn('if [[ "${SOREN_PROJECTION:-}" == deferred && "$independent_advanced" -eq 0 && "$restart_epoch" -eq 0 ]]', block)
-        self.assertIn('if [[ "$independent_advanced" -eq 0 && "$restart_epoch" -eq 0', block)
+        self.assertNotIn("independent_advanced", block)
+        self.assertIn('if [[ "$restart_epoch" -eq 0', block)
 
     def test_workflow_restart_is_epoch_gated(self):
         text = WORKFLOW.read_text(encoding="utf-8")

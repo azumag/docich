@@ -52,6 +52,29 @@ class RuntimeAudioFenceTests(unittest.TestCase):
         self.assertIn("hanjuku-hero", fence.GAMES)
         self.assertIn("trpg-view", fence.GAMES)
         self.assertIn("geography-world-view", fence.GAMES)
+        self.assertNotIn("chart-659", fence.GAMES)
+
+    def test_new_corner_fence_registry_matches_the_runtime_specs(self):
+        from docich.new_corner_runtime import CORNER_SPECS
+
+        self.assertEqual(tuple(sorted(fence.NEW_CORNER_IDS)), tuple(sorted(CORNER_SPECS)))
+        for corner_id in CORNER_SPECS:
+            with self.subTest(corner_id=corner_id):
+                self.assertIn(f"{corner_id}-view", fence.GAMES)
+
+    def test_non_geography_new_corner_fence_accepts_its_live_runtime(self):
+        self.identity["game"] = "english-view"
+        fence.sidecar(self.target).write_text(json.dumps(self.identity), encoding="utf-8")
+        active = {key: self.identity[key] for key in fence.KEYS}
+        self.canonical.write_text(json.dumps({"phase": "ready", "active": active}), encoding="utf-8")
+        self.run = self.state / "runtimes" / "g3-abcdef" / "new_corner_runtime.json"
+        self.run.write_text(json.dumps({**active, "corner": "english", "status": "active"}), encoding="utf-8")
+
+        fence.check(self.canonical, self.target)
+
+        self.run.write_text(json.dumps({**active, "corner": "english", "status": "completed"}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            fence.check(self.canonical, self.target)
 
     def test_expiry_boundary_matches_max_lifetime(self):
         now = 1_800_000_000.0
@@ -174,6 +197,23 @@ class RuntimeAudioFenceTests(unittest.TestCase):
                 with self.assertRaises((ValueError, OSError)):
                     fence.check(self.canonical, target)
                 run.write_text(original, encoding="utf-8")
+
+    def test_retired_chart_source_requires_its_sidecar_and_fails_closed(self):
+        target = self.root / "comment_announce_1_chart:chart-659.playing"
+        target.write_text("チャートを解説します。", encoding="utf-8")
+        fence.sidecar(target).unlink(missing_ok=True)
+        self.assertTrue(fence.required(target))
+        with self.assertRaises((ValueError, OSError)):
+            fence.check(self.canonical, target)
+        identity = {
+            "game": "chart-659",
+            "runtime_id": "g6-abcdef12",
+            "generation": 6,
+            "lease_id": "lease-6",
+            "expires_at": time.time() + 30,
+        }
+        with self.assertRaises(ValueError):
+            fence.validate(identity)
 
     def test_a_new_corner_source_requires_its_sidecar_even_when_missing(self):
         target = self.root / "comment_announce_1_new-corner:geography-world-view.playing"

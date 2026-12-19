@@ -22,14 +22,25 @@ import json
 import os
 from pathlib import Path
 import sys
-from time import monotonic, sleep
+from time import monotonic, sleep, time
 import tomllib
 from urllib.error import URLError
 from urllib.request import urlopen
 
 from ..config import GameAgentConfig, GameConfig, GameLifecycleConfig
-from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec
-from ..new_corner_production import ENABLE_ENV, produce_record, validate_record
+from ..game_switch import (
+    DeadlineExceededError,
+    ReadinessTimeoutError,
+    RuntimeSpec,
+    atomic_write_json,
+)
+from ..new_corner_production import (
+    ENABLE_ENV,
+    INVALID_OUTPUT_REASONS,
+    PRODUCTION_STATUSES,
+    produce_record,
+    validate_record,
+)
 from ..new_corner_runtime import CORNER_SPECS, CornerRuntimeError
 from ..new_corner_view import port_for, view_name_for
 from .base import AdapterError
@@ -43,6 +54,22 @@ from .program import (
 READY_PATH = "/api/new-corner"
 PAYLOAD_FILENAME = "new_corner_record.json"
 RUNTIME_STATE_FILENAME = "new_corner_runtime.json"
+PREPARE_STATE_FILENAME = "new_corner_prepare.json"
+PREPARE_STAGES = frozenset({
+    "config", "theme", "material", "draft", "record", "production", "validation", "storage",
+})
+PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
+    "draft_agents_missing", "record_contract_failed", "record_too_large",
+    "record_store_failed", "unknown",
+})
+# Generation can spend up to the produce_record 60 s cap in preflight: theme
+# generation, verified-web collection, the first draft chain, and one bounded
+# schema repair. Holding the writer lock for that whole span would needlessly
+# block unrelated switch bookkeeping, so this uses the same lock-outside
+# preflight pattern as the long jiji-news generation adapter. The 120 s cap
+# leaves room for payload storage and loopback readiness while remaining well
+# below the coordinator's hard adapter maximum.
+PREFLIGHT_TIMEOUT_S = 120.0
 MAX_PAYLOAD_BYTES = 256 * 1024
 #: One read of the [new_corner] config table per preflight.
 MAX_CONFIG_BYTES = 1024 * 1024
@@ -101,6 +128,9 @@ def _production_env() -> dict[str, str]:
 class NewCornerProgramViewAdapter(ProgramViewAdapter):
     """A generation-bound local server showing one produced corner record."""
 
+    preflight_timeout_s = PREFLIGHT_TIMEOUT_S
+    preflight_outside_lock = True
+
     def __init__(self, g, spec: RuntimeSpec):
         self.corner_id = _corner_id_for(spec.game)
         super().__init__(g, new_corner_view_game_config(self.corner_id), spec)
@@ -119,6 +149,31 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
         # separate from the large content payload lets the fence validate the
         # exact generation without trusting narration text or model output.
         return self.spec.runtime_dir / RUNTIME_STATE_FILENAME
+
+    @property
+    def prepare_state_path(self) -> Path:
+        # Persistent fixed-code preflight evidence. The transient runtime
+        # directory disappears with a rolled-back prepare, so this small file
+        # lives beside the manager state instead.
+        return Path(self.g.state_dir) / PREPARE_STATE_FILENAME
+
+    def _write_prepare_evidence(self, status: str, stage: str, reason: str = "") -> None:
+        # Observability must never change the fail-closed production result.
+        try:
+            evidence = {
+                "schema_version": 1,
+                "corner": self.corner_id,
+                "game": self.spec.game,
+                "generation": self.spec.generation,
+                "status": status if status in PREPARE_STATUSES else "unknown",
+                "stage": stage if stage in PREPARE_STAGES else "production",
+                "recorded_at": time(),
+            }
+            if reason in INVALID_OUTPUT_REASONS:
+                evidence["reason"] = reason
+            atomic_write_json(self.prepare_state_path, evidence)
+        except Exception:
+            pass
 
     def _game_command(self) -> list[str]:
         return [
@@ -163,22 +218,34 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
 
     def build_session_payload(self) -> dict:
         """Produce and contract-validate this generation's corner record."""
-        agents = _draft_agents(self.g)
-        result = produce_record(
-            self.corner_id,
-            env=_production_env(),
-            agents=agents,
-            generation=self.spec.generation,
-            root=self.g.repo_root,
-            state_dir=self.g.state_dir,
-        )
+        try:
+            agents = _draft_agents(self.g)
+        except AdapterError:
+            self._write_prepare_evidence("draft_agents_missing", "config")
+            raise
+        try:
+            result = produce_record(
+                self.corner_id,
+                env=_production_env(),
+                agents=agents,
+                generation=self.spec.generation,
+                root=self.g.repo_root,
+                state_dir=self.g.state_dir,
+            )
+        except Exception:
+            self._write_prepare_evidence("unknown", "production")
+            raise
         if not result.ok:
+            stage = result.phase if result.phase in PREPARE_STAGES else "production"
+            self._write_prepare_evidence(result.status, stage, result.reason)
             raise AdapterError(f"new-corner record unavailable ({result.status})")
         record = dict(result.record)
         try:
             validate_record(record, self.corner_id)
         except (CornerRuntimeError, TypeError, ValueError, KeyError):
+            self._write_prepare_evidence("record_contract_failed", "validation")
             raise AdapterError("new-corner record failed the runtime contract") from None
+        self._write_prepare_evidence("ok", "production")
         return {"corner": self.corner_id, "record": record}
 
     def _write_runtime_state(self, status: str) -> None:
@@ -201,12 +268,14 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
             self.spec.runtime_dir.mkdir(parents=True, exist_ok=True)
             body = json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8")
             if len(body) > MAX_PAYLOAD_BYTES:
+                self._write_prepare_evidence("record_too_large", "storage")
                 raise AdapterError("new-corner record is too large")
             self.payload_path.write_bytes(body)
             self._write_runtime_state("prepared")
         except AdapterError:
             raise
         except (OSError, ValueError):
+            self._write_prepare_evidence("record_store_failed", "storage")
             raise AdapterError("new-corner record cannot be stored") from None
         return payload
 

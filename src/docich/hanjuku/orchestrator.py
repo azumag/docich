@@ -302,6 +302,12 @@ BATTLE_OWNED_KINDS = frozenset({'battle', 'battle_menu', 'battle_menu_pending',
 # observations with the same concert input, press A instead so the policy
 # itself leaves the screen rather than waiting for the stall watchdog.
 CONCERT_PICKER_REPEAT_MAX = 8
+# docich#7370: exhausted のまま二度とBを押さない設計だと、退出にBが要る画面へ
+# 後から辿り着いた時に構造的に永久停滞する（実際にコーナー停止した）。かといって
+# digest ごとの再武装はB-A往復の振動を招く。そこで画面内容の質的変化
+# （kind/text の変化）でのみ小幅に再武装し、episode 通算のB総数に上限を置いて
+# 振動を bounded に保つ。
+CONCERT_PICKER_REARM_TOTAL_MAX = 24
 # A scripted event dialogue (phase 'concert'/'event'/'dialogue', kind 'text')
 # can sit on the same narration line while another owner (status scan, map
 # registration, house flow) holds the frame and returns []: the ordinary A
@@ -2710,6 +2716,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     or (kind == 'world_map' and battle_flow.battle_finished(mem.get('battle'))))
     if mem.get('battle') and after_battle:
         battle_flow.battle_end(mem,kind)
+    # docich#7370: a record whose end detection starved on pure narration (no
+    # panel, menu, or battle kind for the bound) suppresses every dialogue
+    # escape while it stands. Close it without an outcome so the present or
+    # month narration can be advanced again.
+    elif battle_flow.note_battle_text_stale(mem, kind, screen.battle is not None):
+        if battle_flow.close_stale_text_battle(mem, kind):
+            battle_judgment.reset_battle_controls(mem)
     if after_battle:
         battle_judgment.reset_battle_controls(mem)
         mem.pop('monster_unchosen', None)
@@ -3207,9 +3220,24 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('concert_picker_watch',None)
     else:
         b_count=int(picker_watch.get('b_count') or 0)
+        total_b=int(picker_watch.get('total_b') or 0)
         exhausted=bool(picker_watch.get('exhausted'))
+        # 画面内容が質的に変わった（kind/text の変化。blinking やアニメーションの
+        # digest 変化ではない）なら、exit がBを要る別画面へ進んだ可能性があるため
+        # 小幅に再武装する。通算のB総数が上限を超えた後は再武装しない。
+        qualitative_key = (kind, screen.text or '')
+        stored_key = picker_watch.get('qualitative_key')
+        if (exhausted and total_b < CONCERT_PICKER_REARM_TOTAL_MAX
+                and isinstance(stored_key, list)
+                and stored_key != [qualitative_key[0], qualitative_key[1]]):
+            b_count = 0
+            exhausted = False
+            decision_log._record(mem,'concert_picker_rearm',screen=kind,phase=phase,
+                       observed_metric={'total_b':total_b,'frame_sha256':digest},
+                       reason='画面内容が質的に変化したため、退出にBが要る画面へ進んだ可能性を考慮してB予算を小幅に再武装する')
         if not exhausted and _single_pad(actions, 'b'):
             b_count+=1
+            total_b+=1
             if b_count>=CONCERT_PICKER_REPEAT_MAX:
                 exhausted=True
                 decision_log._record(mem,'concert_picker_escape',screen=kind,phase=phase,
@@ -3217,8 +3245,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                            reason='コンサート中のB入力が上限に達したため、画面の明滅に関わらずAで進める')
         if exhausted:
             actions=[pad('a')]
-        if b_count or exhausted:
-            mem['concert_picker_watch']={'b_count':b_count,'exhausted':exhausted}
+        if b_count or exhausted or total_b:
+            mem['concert_picker_watch']={'b_count':b_count,'exhausted':exhausted,
+                    'total_b':total_b,'qualitative_key':list(qualitative_key)}
         else:
             mem.pop('concert_picker_watch',None)
     concert_key = (f'text:{screen.text}' if kind == 'text' and screen.text

@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from docich.config import load_global
-from docich.corner_catalog import Corner, load_catalog, CornerCatalogError
+from docich.corner_catalog import Corner, configured_post_corner_gap_seconds, load_catalog, CornerCatalogError
 from docich.corner_rotation import (
     CornerRotationManager,
     RotationError,
@@ -74,10 +74,8 @@ def test_flat_live_catalog_and_financial_boundary():
                                      "nethack", "hanjuku-hero", "hanjuku-speedrun", "paper", "meriken",
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
-                                     "trpg-corner", "communist-law-simulator", "chart-659",
-                                     "geography-world", "international-politics", "english", "engineering", "physics",
-                                     "architecture", "electronics", "information_engineering", "mega-infrastructure",
-                                     "world-history", "research-paper", "ai-civilization-observer", "jiji-news"}
+                                     "trpg-corner", "communist-law-simulator",
+                                     "kenbun", "research-paper", "ai-civilization-observer", "jiji-news"}
     assert all(c.live_eligible is False for c in catalog)
     # 2026-10-24 オーナー指示 (#2694) で自動抽選へ復帰。
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
@@ -92,6 +90,13 @@ def test_flat_live_catalog_and_financial_boundary():
     assert text_game.adapter == "text_game" and text_game.game == "text-game"
     assert text_game.games == ("ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console")
     assert text_game.target_matches_by_game == {"nsnake": 1}
+    assert text_game.duration_class == "short"
+    assert next(c for c in catalog if c.id == "weather").duration_class == "short"
+    assert next(c for c in catalog if c.id == "yosou-oh").duration_class == "short"
+    assert next(c for c in catalog if c.id == "doushi-card").duration_class == "short"
+    assert next(c for c in catalog if c.id == "hanjuku-hero").duration_class == "long"
+    assert next(c for c in catalog if c.id == "nethack").duration_class == "long"
+    assert next(c for c in catalog if c.id == "mystery").duration_class == "medium"
     assert all(c.target_matches is None for c in catalog)
 
 
@@ -103,11 +108,16 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     assert raw["enabled"] is True
     # 2026-12-09 オーナー判断: 自動抽選対象の増加に合わせた30分間隔。
     assert raw["interval_minutes"] == 30
+    assert raw["short_gap_minutes"] == 15
+    assert raw["medium_gap_minutes"] == 30
+    assert raw["long_gap_minutes"] == 30
+    assert configured_post_corner_gap_seconds(g, "short") == 900
+    assert configured_post_corner_gap_seconds(g, "medium") == 1800
+    assert configured_post_corner_gap_seconds(g, "long") == 1800
     assert raw["prediction_hold_wait_minutes"] == 90
     assert raw["prediction_handoff_seconds"] == 0
     catalog = load_catalog(g)
     # 2026-10-18: mystery (#684) + lawsim (#697) 追加 → 16本。
-    # 2026-11-18: chart-659 (#659) 追加 → 18本（manual-only）。
     # #5584: geography-world (newcorner, DOCICH_NEW_CORNER_ENABLED ゲート) → 19本。
     # 2026-11-25: hanjuku-speedrun 追加 → 20本（manual-only）。
     # #1716: international-politics (newcorner, 同ゲート) → 21本。
@@ -119,12 +129,12 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1719: world-history (newcorner, 同ゲート) → 26本。
     # #1706: research-paper (manual-only) → 27本。
     # #1705: ai-civilization-observer (manual-only) → 28本。
-    assert len(catalog) == 28
-    # Issue #698: PR-4 activation (owner-approved) makes ぷよぷよクローン
-    # manual-bookable with audio opt-in; auto-rotation still excludes it
-    # until a later approved step drops manual_only.
+    # 2026-12-19 オーナー指示: 10個の newcorner 行を1つの見聞コーナー親枠へ統合 → 19本。
+    # 2026-12-19: chart-659 廃止（paper コーナーと重複）→ 18本。
+    assert len(catalog) == 18
+    # 2026-12-19 オーナー指示: 連鎖パズル対戦は設計やり直しまで停止する。
     puyo = next(c for c in catalog if c.id == "puyo-corner")
-    assert puyo.enabled and puyo.manual_only and puyo.audio_enabled
+    assert not puyo.enabled and puyo.manual_only and puyo.audio_enabled
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
     # #2694: 2026-10-24 オーナー指示で manual_only を解除し自動抽選へ復帰。
     assert lawsim.enabled and not lawsim.manual_only
@@ -153,9 +163,7 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     assert {c.id for c in catalog} >= {
         "text-game",
         "hanjuku-hero", "nethack", "paper", "meriken", "tsuitate", "yosou-oh",
-        "doushi-card", "english", "engineering", "physics",
-        "architecture", "electronics", "information_engineering", "mega-infrastructure",
-        "world-history",
+        "doushi-card", "kenbun",
     }
 
 
@@ -309,7 +317,7 @@ def test_catalog_rejects_text_game_fields_on_other_adapters_and_duplicate_rows(t
         '{id="nsnake",adapter="game",game="nsnake",games=["nsnake"]}'
         ']'
     )
-    with pytest.raises(CornerCatalogError, match="require text_game adapter"):
+    with pytest.raises(CornerCatalogError, match="require text_game or kenbun adapter"):
         load_catalog(load_global(tmp_path, path))
     path.write_text(
         '[corner_rotation]\ncorners=['
@@ -351,55 +359,31 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "finished", "readyForNextRun": True,
     })
     eligible, excluded = manager._eligible()
-    # PR-4: puyo is enabled + manual_only -> manual-bookable but auto-excluded.
-    # mystery (#2492) is auto-eligible. lawsim (#2694) is auto-eligible again.
-    assert len(eligible) == 11
+    # 2026-12-19 オーナー指示: trpg/research/ai-civ は自動抽選対象、
+    # 連鎖パズル対戦は設計やり直しまで停止。
+    assert len(eligible) == 14
     assert {"paper", "meriken", "text-game", "nethack", "hanjuku-hero", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
-    assert excluded == {"puyo-corner": "manual-only", "trpg-corner": "manual-only",
-                        "chart-659": "manual-only",
+    assert excluded == {
                         # docich#5584/#1716/#1717/#1707: the new corner adapters are ineligible
                         # while DOCICH_NEW_CORNER_ENABLED is off (default),
                         # recorded as adapter-unavailable, not auto-eligible.
-                        "geography-world": "adapter-unavailable",
-                        "international-politics": "adapter-unavailable",
-                        "english": "adapter-unavailable",
-                        "engineering": "adapter-unavailable",
-                        "physics": "adapter-unavailable",
-                        "architecture": "adapter-unavailable",
-                        "electronics": "adapter-unavailable",
-                        "information_engineering": "adapter-unavailable",
-                        "mega-infrastructure": "adapter-unavailable",
-                        "world-history": "adapter-unavailable",
-                        "research-paper": "manual-only",
-                        "ai-civilization-observer": "manual-only",
+                        "kenbun": "adapter-unavailable",
                         # 速報アーカイブが無い検証環境では fail-closed で不適格。
                         "jiji-news": "adapter-unavailable",
+                        "puyo-corner": "disabled-or-paused",
                         "hanjuku-speedrun": "manual-only"}
     monkeypatch.setattr(manager.adapters["tsuitate"].manager, "control", lambda *_: {
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 10 and "tsuitate" not in eligible
+    assert len(eligible) == 13 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
-                        "puyo-corner": "manual-only",
-                        "trpg-corner": "manual-only",
-                        "chart-659": "manual-only",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).
-                        "geography-world": "adapter-unavailable",
-                        "international-politics": "adapter-unavailable",
-                        "english": "adapter-unavailable",
-                        "engineering": "adapter-unavailable",
-                        "physics": "adapter-unavailable",
-                        "architecture": "adapter-unavailable",
-                        "electronics": "adapter-unavailable",
-                        "information_engineering": "adapter-unavailable",
-                        "mega-infrastructure": "adapter-unavailable",
-                        "world-history": "adapter-unavailable",
-                        "research-paper": "manual-only",
-                        "ai-civilization-observer": "manual-only",
+                        "kenbun": "adapter-unavailable",
                         "jiji-news": "adapter-unavailable",
+                        "puyo-corner": "disabled-or-paused",
                         "hanjuku-speedrun": "manual-only"}
 
 
@@ -807,7 +791,10 @@ def test_paper_terminal_contract_through_rotation_tick(tmp_path, monkeypatch, re
     from docich.corner_adapters import PaperCornerAdapter
 
     path = tmp_path / "config.toml"
-    path.write_text('[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n')
+    # A short explicit medium-tier gap: the t=100 completion is 900s behind the
+    # tick clock, so the reflected post-completion wait (#7423) is already over
+    # while the corner itself stays inside its rolling cooldown.
+    path.write_text('[corner_rotation]\nenabled=true\nmedium_gap_minutes=5\n[paths]\nstate_dir="run"\n')
     g = load_global(tmp_path, path)
     g.state_dir.mkdir(parents=True)
     paper_state = dict(status="failed", previous_game="sorengame", completed_at=100,
@@ -919,7 +906,10 @@ def test_recovered_paper_owner_allows_real_coordinator_slot_dispatch(tmp_path, m
     from docich.corner_adapters import CornerExecutionCoordinator, PaperCornerAdapter
 
     path = tmp_path / "config.toml"
-    path.write_text('[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n')
+    # The recovered completion is only seconds old; a tiny explicit gap keeps
+    # the reflected post-completion wait (#7423) already elapsed while the
+    # corner itself remains inside its rolling cooldown.
+    path.write_text('[corner_rotation]\nenabled=true\nmedium_gap_minutes=0.05\n[paths]\nstate_dir="run"\n')
     g = load_global(tmp_path, path)
     g.state_dir.mkdir(parents=True)
     paper_path = g.state_dir / "paper_corner_manual.json"
@@ -1240,6 +1230,78 @@ def test_catalog_rejects_unsafe_or_unknown_entries(tmp_path, entry):
         load_catalog(load_global(tmp_path, path))
 
 
+@pytest.mark.parametrize("entry", [
+    'id="paper",adapter="paper",game="paper-view",duration_class="tiny"',
+    'id="paper",adapter="paper",game="paper-view",duration_class=15',
+])
+def test_catalog_rejects_unknown_duration_class(tmp_path, entry):
+    path = tmp_path / "config.toml"
+    path.write_text('[corner_rotation]\nenabled=true\ncorners=[{' + entry + '}]')
+    with pytest.raises(CornerCatalogError):
+        load_catalog(load_global(tmp_path, path))
+
+
+@pytest.mark.parametrize("key", ["short_gap_minutes", "medium_gap_minutes", "long_gap_minutes"])
+def test_rotation_config_rejects_invalid_duration_gap(tmp_path, key):
+    path = tmp_path / "config.toml"
+    path.write_text(f'[corner_rotation]\nenabled=true\n{key}=0\n')
+    with pytest.raises(CornerCatalogError):
+        load_catalog(load_global(tmp_path, path))
+
+
+def test_completed_short_corner_uses_end_to_start_gap(setup):
+    _, clock, catalog, executor, make = setup
+    short = replace(catalog[0], duration_class="short")
+    original_execute = executor.execute
+    def slow_execute(adapter, request):
+        adapter.states = [{
+            "status": "completed", "rotation_request_id": request["request_id"],
+            "started_at": clock[0], "completed_at": clock[0] + 500,
+        }]
+        clock[0] += 600
+        return original_execute(adapter, request)
+    executor.execute = slow_execute
+
+    start = clock[0]
+    manager = make([short])
+    manager.configured_interval = 1800
+    assert manager.tick()["status"] == "ready"
+    finished = start + 600
+    corner_finished = start + 500
+    assert clock[0] == finished
+    assert state(manager)["next_due_at"] == corner_finished + 900
+
+    clock[0] = corner_finished + 899
+    manager = make([short])
+    manager.configured_interval = 1800
+    assert manager.tick()["reason"] == "not-due"
+    assert state(manager)["next_due_at"] == corner_finished + 900
+
+
+def test_reconciled_completion_uses_completion_time_gap(setup):
+    _, clock, catalog, _executor, make = setup
+    short = replace(catalog[0], duration_class="short")
+    manager = make([short])
+    manager.configured_interval = 1800
+    started = clock[0] - 1200
+    completed = clock[0] - 30
+    request_id = "00000000-0000-4000-8000-000000000001"
+    ledger = manager.load(clock[0])
+    manager.adapters[short.id].states = [{
+        "status": "completed", "rotation_request_id": request_id,
+        "started_at": started, "completed_at": completed,
+    }]
+
+    outcome = manager._resolve_reservation(
+        ledger,
+        {"corner": short.id, "request_id": request_id},
+        clock[0], manual=False,
+    )
+
+    assert outcome["status"] == "ready"
+    assert ledger["next_due_at"] == completed + 900
+
+
 def test_pause_marker_changes_N_without_forgetting_history(setup):
     g, clock, _, executor, make = setup
     make().tick()
@@ -1496,8 +1558,8 @@ def test_resolved_long_slot_ledger_activity_skips_quarantine(setup):
         last_seen_at=clock[0] - 30 * 3600,
         last_slot_at=clock[0] - 30 * 3600,
         last_result={"corner": "retro", "request_id": "req-1",
-                     "status": "completed", "at": clock[0] - 60},
-        history=[{"corner": "retro", "at": clock[0] - 60,
+                     "status": "completed", "at": clock[0] - DAY / 3},
+        history=[{"corner": "retro", "at": clock[0] - DAY / 3,
                   "source": "completion"}],
         next_due_at=clock[0] - 3500,
     )
@@ -1577,6 +1639,11 @@ def test_manual_running_blocks_and_completed_usage_imports_cooldown(setup):
     manager.adapters["paper"].states = [{"status": "active", "started_at": clock[0]}]
     assert manager.tick()["reason"] == "other-corner-needs-finish-or-recovery"
     manager.adapters["paper"].states[0].update(status="completed", completed_at=clock[0])
+    # #7423: the imported completion re-anchors the interval wait on its actual
+    # end, so the next corner is not due until the medium-tier gap has elapsed.
+    assert manager.tick()["reason"] == "not-due"
+    assert not executor.calls
+    clock[0] += DAY // 3 + 1
     manager.tick()
     assert executor.calls[0]["corner"] != "paper"
 
@@ -1685,6 +1752,107 @@ def test_late_actual_start_reanchors_next_slot(setup):
     executor.result = "completed"
     manager.tick()
     assert state(manager)["next_due_at"] == clock[0] + DAY / 3
+
+
+def test_manual_run_does_not_shrink_the_active_round_interval(setup, monkeypatch):
+    from docich import corner_rotation
+
+    g, clock, catalog, _executor, make = setup
+    initial = make()
+    initial.tick()
+    generated_interval = DAY / len(catalog)
+    assert state(initial)["interval_seconds"] == generated_interval
+
+    expanded = make(catalog + [Corner("weather", "weather", "weather-view")])
+    monkeypatch.setattr(corner_rotation, "CornerRotationManager", lambda _: expanded)
+    owner = SimpleNamespace(
+        path=g.state_dir / "paper_corner_manual.json",
+        run_rotation=lambda _request_id: "completed",
+    )
+    clock[0] += 10
+
+    assert corner_rotation.run_manual(g, owner, ["paper-view"]) == "completed"
+
+    saved = state(expanded)
+    assert saved["interval_seconds"] == generated_interval
+    assert saved["next_due_at"] == clock[0] + generated_interval
+
+
+def test_manual_pending_dispatch_tolerates_a_dynamic_interval_without_eligible(setup):
+    _g, clock, catalog, executor, make = setup
+    manual_only = replace(catalog[0], manual_only=True)
+    manager = make([manual_only,
+                    replace(catalog[1], enabled=False), replace(catalog[2], enabled=False)])
+    now = clock[0]
+    ledger = manager.load(now)
+    ledger["pending"] = {
+        "corner": manual_only.id,
+        "phase": "selected",
+        "selected_at": now,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "source": "manual",
+    }
+    ledger["interval_seconds"] = None
+    manager.save(ledger)
+
+    # With every automatic corner ineligible a dynamic 24h/N config has no
+    # cadence to anchor; the transient dispatch fallback must not crash the
+    # tick on the missing interval.
+    outcome = manager.tick()
+
+    assert outcome["status"] == "ready"
+    assert executor.calls[0]["corner"] == manual_only.id
+
+
+def test_stale_reuse_after_selection_does_not_wait_forever(setup):
+    _g, clock, _catalog, executor, make = setup
+    manager = make()
+    manager.cooldown_seconds = 3600
+    now = clock[0]
+    saved = manager.load(now)
+    saved["pending"] = {
+        "corner": "paper",
+        "phase": "selected",
+        "selected_at": now - 10800,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "cooldown_exempt": False,
+    }
+    saved["history"] = [
+        {"corner": "paper", "at": now - 7200, "source": "manual-completion"},
+    ]
+    saved["status"] = "waiting"
+    manager.save(saved)
+
+    outcome = manager.tick()
+
+    assert outcome["status"] == "ready"
+    assert executor.calls[0]["corner"] == "paper"
+
+
+@pytest.mark.parametrize("cooldown_exempt", [False, True])
+def test_recent_reuse_after_selection_waits_for_cooldown(setup, cooldown_exempt):
+    _g, clock, _catalog, executor, make = setup
+    manager = make()
+    manager.cooldown_seconds = 3600
+    now = clock[0]
+    saved = manager.load(now)
+    saved["pending"] = {
+        "corner": "paper",
+        "phase": "selected",
+        "selected_at": now - 900,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "cooldown_exempt": cooldown_exempt,
+    }
+    saved["history"] = [
+        {"corner": "paper", "at": now - 300, "source": "manual-completion"},
+    ]
+    saved["status"] = "waiting"
+    manager.save(saved)
+
+    outcome = manager.tick()
+
+    assert outcome["reason"] == "selected-corner-cooling-down"
+    assert executor.calls == []
 
 
 def test_manual_queue_replay_uses_same_durable_request(setup, monkeypatch):
@@ -2244,6 +2412,118 @@ def test_interval_mode_uses_the_configured_fixed_interval(tmp_path):
     assert len(executor.calls) == 2
 
 
+def _seeded_idle_rotation_state(now, **overrides):
+    base = {
+        "schema_version": 1,
+        "seed": "observe-seed",
+        "slot": 3,
+        "last_seen_at": now - 1,
+        "last_slot_at": now - 5000,
+        "next_due_at": now,
+        "interval_seconds": 3600,
+        "history": [],
+        "pending": None,
+        "status": "waiting",
+        "known_corners": {},
+        "last_result": {"corner": "retro", "request_id": "old-owned",
+                        "status": "completed", "at": now - 5000},
+    }
+    base.update(overrides)
+    return base
+
+
+def test_observe_reflects_unowned_completion_into_last_result(tmp_path):
+    """#7423: an unowned completion imported by `_observe` re-anchors the
+    interval wait on the actual end instead of the stale owned result."""
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    manager.save(_seeded_idle_rotation_state(now))
+    manager.adapters["paper"].states = [
+        {"status": "completed", "started_at": now - 700, "completed_at": now - 400,
+         "rotation_request_id": "external-1"}]
+
+    result = manager.tick()
+
+    # The stale result (ended 5000s ago) alone would make the slot due now;
+    # the reflected completion (ended 400s ago) pushes the wait a full
+    # medium-tier interval past the actual end.
+    assert result["status"] == "waiting"
+    assert result["reason"] == "not-due"
+    assert not executor.calls
+    saved = state(manager)
+    assert saved["last_result"]["corner"] == "paper"
+    assert saved["last_result"]["status"] == "completed"
+    assert saved["last_result"]["at"] == now - 400
+    assert saved["last_result"]["request_id"] == "external-1"
+    assert saved["last_slot_at"] == now - 400
+    assert saved["next_due_at"] == now - 400 + 3600
+
+
+def test_observe_reflects_unowned_interruption_and_follows_up(tmp_path):
+    """#7423: an unowned abnormal terminal outcome makes the next distinct
+    corner due immediately, same as an owned failure."""
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    # The stale completion ended 500s ago: without the reflection the slot
+    # would still wait most of its medium-tier interval. The unowned
+    # interruption is the newer evidence and must make a distinct corner due
+    # now; the follow-up completion then owns last_result itself.
+    manager.save(_seeded_idle_rotation_state(
+        now, last_result={"corner": "retro", "request_id": "old-owned",
+                          "status": "completed", "at": now - 500}))
+    manager.adapters["paper"].states = [
+        {"status": "interrupted", "started_at": now - 700, "completed_at": now - 400}]
+
+    result = manager.tick()
+
+    assert result["status"] == "ready"
+    assert result["corner"] != "paper"
+    assert executor.calls
+    rows = {row["corner"]: row for row in state(manager)["history"]}
+    assert rows["paper"]["at"] == now - 400
+    assert rows["paper"]["source"] == "execution"
+
+
+def test_observe_older_unowned_completion_does_not_overwrite_newer_result(tmp_path):
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    manager.save(_seeded_idle_rotation_state(
+        now, last_result={"corner": "retro", "request_id": "fresh",
+                          "status": "completed", "at": now - 100}))
+    manager.adapters["paper"].states = [
+        {"status": "completed", "started_at": now - 700, "completed_at": now - 400}]
+
+    manager.tick()
+
+    saved = state(manager)
+    assert saved["last_result"]["corner"] == "retro"
+    assert saved["last_result"]["at"] == now - 100
+
+
+def test_observe_idle_row_is_never_reflected(tmp_path):
+    g = _policy_config(tmp_path, mode="interval", interval_minutes=60)
+    clock = [1000000.0]
+    executor = Executor()
+    manager = _policy_manager(g, clock, executor)
+    now = clock[0]
+    manager.save(_seeded_idle_rotation_state(now))
+    manager.adapters["paper"].states = [
+        {"status": "idle", "started_at": now - 700, "completed_at": now - 400}]
+
+    manager.tick()
+
+    assert state(manager)["last_result"]["corner"] == "retro"
+
+
 def test_interval_mode_without_the_knob_keeps_the_24h_over_n_target(tmp_path):
     g = _policy_config(tmp_path, mode="interval")
     clock = [1000000.0]
@@ -2494,9 +2774,22 @@ def test_recover_reconciles_an_exact_failed_start_without_relaunching(setup):
     assert final["pending"] is None
     assert final["last_result"]["request_id"] == request_id
     assert final["last_result"]["status"] == "interrupted"
+    assert final["next_due_at"] == clock[0]
     assert any(row["corner"] == corner_id and row["source"] == "completion"
                for row in final["history"])
     assert len(executor.calls) == calls
+
+    eligible, _ = manager._eligible()
+    notice = manager._next_corner_notice(final, clock[0], eligible)
+    assert notice is not None
+    assert notice[0] != corner_id
+    assert notice[1] == clock[0]
+
+    next_outcome = manager.tick()
+    assert next_outcome["status"] == "ready", next_outcome
+    assert next_outcome["corner"] != corner_id
+    assert state(manager)["next_due_at"] > clock[0]
+    assert manager.tick()["reason"] == "not-due"
 
 
 def test_recover_keeps_failed_start_latched_until_corner_resources_are_released(setup):
@@ -3721,6 +4014,30 @@ def test_queued_manual_cancel_intent_commits_on_next_free_tick(setup):
     assert not owner._manual_queue_path.exists()
 
 
+def test_future_manual_cancel_commits_before_freezing_the_next_round(setup):
+    _, clock, _, executor, make = setup
+    owner = make()
+    owner.queue_manual('nsnake', trigger_at=clock[0] + 3600)
+    with owner.locked() as acquired:
+        assert acquired
+        busy = make()
+        review = busy.cancel_queued_manual('nsnake')
+        outcome = busy.cancel_queued_manual(
+            'nsnake', apply=True, expected=review['fingerprint'])
+        assert outcome['status'] == 'cancel_requested'
+
+    make().tick()
+
+    ledger = state(owner)
+    assert ledger['queued_manual_cancel'] is None
+    assert ledger['queued_manual'] is None
+    assert not owner._manual_queue_path.exists()
+    assert executor.calls and executor.calls[0].get('source') != 'manual'
+    round_corners = set(ledger['timetable']['entries'])
+    round_corners.add(executor.calls[0]['corner'])
+    assert round_corners == {'retro', 'paper', 'meriken'}
+
+
 def test_queued_manual_cancel_intent_refuses_changed_reservation(setup):
     _, _, _, _, make = setup
     owner = make()
@@ -3928,3 +4245,222 @@ def test_text_game_retired_observer_matches_owned_subgames(tmp_path):
     assert [state["game"] for state in observer.observations()] == ["nsnake"]
     assert [pair[1].name for pair in observer.improvement_path_sets()] == [
         "corner_improve_ninvaders.json", "corner_improve_nsnake.json", "corner_improve_bastet.json"]
+
+
+def test_retired_chart_catalog_row_is_ignored_for_old_configs(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        "[corner_rotation]\ncorners=[\n"
+        '{id="chart-659",adapter="chart",game="chart-659",enabled=true,audio_enabled=true},\n'
+        '{id="nsnake",adapter="game",game="nsnake"}\n'
+        "]\n[paths]\nstate_dir=\"run\"\n",
+        encoding="utf-8",
+    )
+    catalog = load_catalog(load_global(tmp_path, path))
+    assert [corner.id for corner in catalog] == ["nsnake"]
+    assert all(corner.adapter != "chart" for corner in catalog)
+
+    path.write_text(
+        '[corner_rotation]\ncorners=[{id="removed",adapter="retired-unknown",game="retired-unknown"}]\n'
+        '[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(CornerCatalogError, match="unsupported corner adapter"):
+        load_catalog(load_global(tmp_path, path))
+
+
+def _legacy_chart_ledger(**overrides):
+    import uuid
+
+    ledger = {
+        "schema_version": 1,
+        "seed": "legacy-chart-seed",
+        "slot": 0,
+        "last_seen_at": 1000.0,
+        "next_due_at": 1000.0,
+        "last_slot_at": None,
+        "history": [],
+        "pending": None,
+        "manual_pending": None,
+        "queued_manual": None,
+        "status": "ready",
+        "known_corners": {
+            "chart-659": {"id": "chart-659", "adapter": "chart", "game": "chart-659"},
+        },
+    }
+    ledger.update(overrides)
+    if ledger["pending"] is not None and "request_id" not in ledger["pending"]:
+        ledger["pending"]["request_id"] = str(uuid.uuid4())
+    return ledger
+
+
+def test_retired_chart_legacy_state_and_ledger_do_not_wedge_rotation(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    g = load_global(tmp_path, path)
+    g.state_dir.mkdir(parents=True)
+    (g.state_dir / "chart_corner_659_runtime.json").write_text(json.dumps({
+        "schema_version": 1,
+        "game": "chart-659",
+        "status": "active",
+        "started_at": 900.0,
+        "chart_runtime_identity": {
+            "game": "chart-659", "runtime_id": "g1-abcdef12",
+            "generation": 1, "lease_id": "legacy-lease",
+        },
+    }), encoding="utf-8")
+    executor = Executor()
+    manager = CornerRotationManager(
+        g, clock=lambda: 1000.0, seed="legacy-chart-seed",
+        catalog=[Corner("nsnake", "game", "nsnake")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    manager.path.write_text(json.dumps(_legacy_chart_ledger()), encoding="utf-8")
+
+    result = manager.tick()
+
+    assert result["status"] == "ready"
+    assert executor.calls[0]["corner"] == "nsnake"
+    assert state(manager)["known_corners"]["chart-659"]["adapter"] == "chart"
+
+
+def test_retired_chart_old_requests_are_released_without_exception(tmp_path):
+    import uuid
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    g = load_global(tmp_path, path)
+    g.state_dir.mkdir(parents=True)
+    executor = Executor()
+    manager = CornerRotationManager(
+        g, clock=lambda: 1000.0, seed="legacy-chart-seed",
+        catalog=[Corner("nsnake", "game", "nsnake")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    request_id = str(uuid.uuid4())
+    manager.path.write_text(json.dumps(_legacy_chart_ledger(
+        status="running",
+        pending={"corner": "chart-659", "phase": "dispatched",
+                 "request_id": request_id, "selected_at": 900.0},
+        queued_manual={"corner": "chart-659", "request_id": str(uuid.uuid4()),
+                       "selected_at": 900.0},
+    )), encoding="utf-8")
+    (g.state_dir / "corner_manual_queue.json").write_text(json.dumps({
+        "corner": "chart-659", "request_id": str(uuid.uuid4()),
+        "selected_at": 900.0,
+    }), encoding="utf-8")
+
+    loaded = manager.load(1000.0)
+
+    assert loaded["pending"] is None and loaded["queued_manual"] is None
+    assert loaded["status"] == "waiting"
+    result = manager.tick()
+    assert result["status"] == "ready"
+    assert executor.calls[0]["corner"] == "nsnake"
+    assert not (g.state_dir / "corner_manual_queue.json").exists()
+
+
+def test_retired_chart_corrupt_legacy_state_does_not_break_rotation(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\nenabled=true\n[paths]\nstate_dir="run"\n',
+        encoding="utf-8",
+    )
+    g = load_global(tmp_path, path)
+    g.state_dir.mkdir(parents=True)
+    (g.state_dir / "chart_corner_659_runtime.json").write_text("not-json", encoding="utf-8")
+    executor = Executor()
+    manager = CornerRotationManager(
+        g, clock=lambda: 1000.0, seed="legacy-chart-seed",
+        catalog=[Corner("nsnake", "game", "nsnake")],
+        adapter_factory=Adapter, executor=executor,
+    )
+    result = manager.tick()
+    assert result["status"] == "ready"
+    assert executor.calls[0]["corner"] == "nsnake"
+
+
+def test_retired_chart_game_switch_adapter_is_teardown_only(tmp_path):
+    import uuid
+
+    from docich.adapters import make_coordinator_adapter
+    from docich.adapters.base import AdapterError
+    from docich.game_switch import RuntimeSpec
+    from docich.naming import runtime_names
+
+    (tmp_path / "docich.toml").write_text("", encoding="utf-8")
+    g = SimpleNamespace(
+        state_dir=tmp_path / "run",
+        config_path=tmp_path / "docich.toml",
+        repo_root=ROOT,
+        display=SimpleNamespace(
+            name=":98", width=1280, height=720,
+            viewport_x=0, viewport_y=90, viewport_width=960, viewport_height=540,
+        ),
+    )
+    names = runtime_names(1)
+    spec = RuntimeSpec(
+        game="chart-659", adapter="program", generation=1,
+        runtime_id="g1-abcdef12", lease_id=str(uuid.uuid4()),
+        runtime_dir=tmp_path / "run" / "runtimes" / "g1-abcdef12",
+        game_window=names.game_window, agent_window=names.agent_window,
+        adapter_session=names.adapter_session,
+    )
+    adapter = make_coordinator_adapter(g, spec)
+    assert adapter.name == "program"
+    with pytest.raises(AdapterError):
+        adapter.preflight(1000.0, None)
+    with pytest.raises(AdapterError):
+        adapter.materialize_runtime(1000.0, None)
+
+
+def test_observe_appends_terminal_occupancy_once(setup):
+    g, clock, _, _, make = setup
+    manager = make()
+    state = manager.load(clock[0])
+    manager.adapters["paper"].states = [{
+        "status": "completed",
+        "rotation_request_id": "req-paper-occupancy",
+        "started_at": clock[0] - 240.0,
+        "completed_at": clock[0],
+    }]
+
+    assert manager._observe(state, clock[0]) is False
+    path = Path(g.state_dir) / "corner_occupancy.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["corner"] == "paper"
+    assert rows[0]["request_id"] == "req-paper-occupancy"
+    assert rows[0]["started_at"] == clock[0] - 240.0
+    assert rows[0]["ended_at"] == clock[0]
+
+    assert manager._observe(state, clock[0] + 1.0) is False
+    rows_again = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert rows_again == rows
+
+
+def test_occupancy_log_failure_does_not_block_observe(setup, monkeypatch, capsys):
+    import docich.corner_rotation as rotation_module
+
+    g, clock, _, _, make = setup
+    manager = make()
+    state = manager.load(clock[0])
+    manager.adapters["paper"].states = [{
+        "status": "completed",
+        "rotation_request_id": "req-paper-occupancy-error",
+        "started_at": clock[0] - 240.0,
+        "completed_at": clock[0],
+    }]
+
+    def fail_append(*args, **kwargs):
+        raise OSError("injected occupancy write failure")
+
+    monkeypatch.setattr(rotation_module, "append_terminal_observation", fail_append)
+    assert manager._observe(state, clock[0]) is False
+    assert "occupancy log failed: OSError" in capsys.readouterr().err

@@ -2448,6 +2448,11 @@ def discard_pending_for_attempt(state_dir, *, game: str, runtime_id: str, genera
 def _pipeline_env() -> dict[str, str]:
     env = dict(os.environ)
     env[NARRATION_ENABLE_ENV] = "1"
+    # The 2026-12-19 owner direction to move completed manual-only corners
+    # into automatic rotation is the scoped billing consent for this preflight.
+    # Keep the consent inside this copied env.
+    if not env.get("DOCICH_ALLOW_REAL_AI"):
+        env["DOCICH_ALLOW_REAL_AI"] = "1"
     return env
 
 
@@ -2459,26 +2464,38 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
         self._pending_observer_record = None
         self._pending_persist = False
 
+    def _prepare_failed(self, status: str, stage: str, message: str):
+        self._write_prepare_evidence(status, stage)
+        raise AdapterError(message) from None
+
     def build_session_payload(self) -> dict:
         try:
             config = load_ai_civ_observer_config(self.g)
         except AiCivObserverConfigError:
-            raise AdapterError("ai-civilization observer is not configured") from None
+            self._prepare_failed(
+                "invalid_config", "config", "ai-civilization observer is not configured"
+            )
         if config["enabled"] is not True:
-            raise AdapterError("ai-civilization observer is disabled")
+            self._prepare_failed(
+                "disabled", "config", "ai-civilization observer is disabled"
+            )
 
         try:
             previous = load_record(self.g.state_dir)
         except (OSError, ValueError, UnicodeError):
-            raise AdapterError("ai-civilization observer previous record is invalid") from None
+            self._prepare_failed(
+                "invalid_input", "material", "ai-civilization observer previous record is invalid"
+            )
         try:
             fetched = fetch_observation(
                 str(config["base_url"]),
                 region_id=str(config.get("region_id") or ""),
                 previous=previous,
             )
-        except (AiCivObserverFetchError, ValueError, TypeError, KeyError) as exc:
-            raise AdapterError("ai-civilization passive observation unavailable") from exc
+        except (AiCivObserverFetchError, ValueError, TypeError, KeyError):
+            self._prepare_failed(
+                "material_unavailable", "material", "ai-civilization passive observation unavailable"
+            )
 
         observation = fetched.observation
         viewer_focus = resolve_focus_request(load_focus_request(self.g.state_dir), observation)
@@ -2491,7 +2508,9 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
         if isinstance(previous, dict):
             raw_seen = previous.get("seenEventIds")
             if not isinstance(raw_seen, list) or any(not isinstance(x, str) or not x for x in raw_seen):
-                raise AdapterError("ai-civilization observer seen-event state is invalid")
+                self._prepare_failed(
+                    "invalid_input", "material", "ai-civilization observer seen-event state is invalid"
+                )
             seen_event_ids = raw_seen
         try:
             diff = diff_observation(observation, previous, seen_event_ids)
@@ -2549,8 +2568,6 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
                 if narration.ok and narration.fields is not None:
                     draft["narration"] = dict(narration.fields)
                     narration_status = "llm"
-                elif narration.status == "invalid_input":
-                    raise AdapterError("ai-civilization observer narration input is invalid")
                 else:
                     narration_status = f"deterministic-{narration.status}"
             record = observer_record_payload(
@@ -2558,9 +2575,17 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
                 fetched.responses,
                 narration_status=narration_status,
             )
-            validate_record(record, CORNER_ID)
         except (CornerRuntimeError, TypeError, ValueError, KeyError, OSError):
-            raise AdapterError("ai-civilization observer record failed the runtime contract") from None
+            self._prepare_failed(
+                "invalid_output", "draft", "ai-civilization observer record failed the runtime contract"
+            )
+        try:
+            validate_record(record, CORNER_ID)
+        except (CornerRuntimeError, TypeError, ValueError, KeyError):
+            self._prepare_failed(
+                "invalid_record", "validation", "ai-civilization observer record failed the runtime contract"
+            )
+        self._write_prepare_evidence("ok", "production")
 
         self._pending_observer_record = observer_record
         self._pending_persist = should_persist(observation, previous)
@@ -2570,12 +2595,16 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
         payload = super().write_session_payload()
         if self._pending_observer_record is None:
             raise AdapterError("ai-civilization observer pending record missing")
-        write_pending(
-            self.g.state_dir,
-            self._pending_observer_record,
-            persist=self._pending_persist,
-            runtime_identity=runtime_identity_from_spec(self.spec),
-        )
+        try:
+            write_pending(
+                self.g.state_dir,
+                self._pending_observer_record,
+                persist=self._pending_persist,
+                runtime_identity=runtime_identity_from_spec(self.spec),
+            )
+        except (OSError, ValueError, TypeError, KeyError):
+            self._write_prepare_evidence("record_store_failed", "storage")
+            raise AdapterError("ai-civilization observer pending record cannot be stored") from None
         return payload
 
 

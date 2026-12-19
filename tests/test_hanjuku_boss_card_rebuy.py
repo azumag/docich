@@ -29,10 +29,12 @@ BOSS = next(o for o in p.chart.orders(1) if o['step'] == '1-B1')
 @pytest.fixture(autouse=True)
 def _movement_only_shop_confirms(monkeypatch):
     """Keep purchase-economics tests on their pre-tempo input granularity."""
-    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None):
+    def movement_only(screen, label, mem, *, exact=True, move=None, release_ms=None,
+                      pad_frames=None, batch_max=None):
         if move is None:
             return None
-        return [shop_flow.pad('a')] if move == 'here' else (move if isinstance(move, list) else [move])
+        return ([shop_flow.pad('a', pad_frames) if pad_frames is not None else shop_flow.pad('a')] if move == 'here'
+                else (move if isinstance(move, list) else [move]))
     monkeypatch.setattr(shop_flow, 'menu_confirm_actions', movement_only)
 CART = (('イッテツーン', 1), ('ノリウツール', 18), ('クースカン', 24))
 
@@ -86,7 +88,7 @@ def records(mem, kind):
 
 
 def buy(mem, gold, month=9):
-    assert p.shop_step(listing(gold, month), mem) == [p.pad('down')]  # cursor to クースカン
+    assert p.shop_step(listing(gold, month), mem) == [p.pad('down', 6)]  # cursor to クースカン
     assert mem['shop']['want'] == ['クースカン', 1, 24]
     assert p.quantity_step(quote(gold, count=1, cost=24, month=month), mem) == [p.pad('a')]
 

@@ -17,8 +17,13 @@ import threading
 import time
 import uuid
 
+from .corner_occupancy import TERMINAL_OUTCOMES, append_terminal_observation, parse_timestamp
 from .corner_catalog import (
+    DURATION_CLASSES,
+    RETIRED_ADAPTERS,
+    RETIRED_CORNER_IDS,
     configured_interval_seconds,
+    configured_post_corner_gap_seconds,
     cooldown_seconds,
     load_catalog,
     prediction_handoff_seconds,
@@ -26,7 +31,7 @@ from .corner_catalog import (
     rotation_enabled,
     schedule_mode,
 )
-from . import corner_notice
+from . import corner_notice, corner_timetable
 from .corner_adapters import (
     make_corner_adapter,
     CornerExecutionCoordinator,
@@ -74,11 +79,11 @@ STOP_REQUEST_SWEEP_LIMIT = 64
 
 
 def _corner_has_game(corner, game):
-    """True when a catalog row owns ``game`` directly or as a text subgame."""
+    """True when a catalog row owns ``game`` directly or as a nested subgame."""
 
     if corner.game == game:
         return True
-    if corner.adapter == "text_game":
+    if corner.adapter in {"text_game", "kenbun"}:
         return game in corner.games
     return False
 
@@ -236,6 +241,13 @@ def _error_kind(exc):
     return "unexpected"
 
 
+def finite_positive_seconds(value):
+    """True for a real positive finite interval, never bool/None/NaN/corrupt."""
+
+    return (type(value) in (int, float) and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+
+
 def timestamp(value):
     if isinstance(value, str):
         parsed = dt.datetime.fromisoformat(value)
@@ -274,6 +286,37 @@ def clear_rotation_stop_request(g, state_path):
     return True
 
 
+def failure_followup_corner(state):
+    """The corner whose abnormal terminal outcome makes another corner due now."""
+
+    result = state.get("last_result")
+    if (isinstance(result, dict)
+            and result.get("status") in {"interrupted", "expired", "unverified", "failed"}
+            and isinstance(result.get("corner"), str)):
+        return result["corner"]
+    return None
+
+
+def failure_followup_due(state) -> bool:
+    """Whether the last corner outcome makes the next distinct corner due now."""
+
+    return failure_followup_corner(state) is not None
+
+
+def _without_corners(corners, *excluded):
+    blocked = {corner for corner in excluded if isinstance(corner, str)}
+    return [corner for corner in corners if corner not in blocked]
+
+
+def failure_retry_exclusion(state, eligible):
+    """Avoid an instant same-corner retry when a distinct follow-up exists."""
+
+    failed = failure_followup_corner(state)
+    if failed is not None and any(corner != failed for corner in eligible):
+        return failed
+    return None
+
+
 def overdue_wait(state, now, *, warn_after=OVERDUE_WAIT_WARN_S):
     """Overdue-wait probe for read-only projections of the ledger (#4333).
 
@@ -304,9 +347,11 @@ def overdue_wait(state, now, *, warn_after=OVERDUE_WAIT_WARN_S):
 class CornerRotationManager:
     def __init__(self, g, *, clock=time.time, sleep=time.sleep, seed=None,
                  catalog=None, adapter_factory=make_corner_adapter, executor=None,
-                 prediction_guard=None, prediction_state=None, speech=None):
+                 prediction_guard=None, prediction_state=None, speech=None,
+                 timetable_sender=None):
         self.g, self.clock = g, clock
         self.catalog = tuple(load_catalog(g) if catalog is None else catalog)
+        self.corners_by_id = {c.id: c for c in self.catalog}
         self.adapters = {c.id: adapter_factory(g, c) for c in self.catalog}
         self.executor = executor or CornerExecutionCoordinator(g, clock=clock, sleep=sleep)
         self.seed = seed
@@ -316,6 +361,10 @@ class CornerRotationManager:
         self.cooldown_seconds = cooldown_seconds(g)
         # Fixed interval-mode cadence, or None for the 24h/N target.
         self.configured_interval = configured_interval_seconds(g)
+        self.explicit_post_corner_gap_seconds = {
+            duration_class: configured_post_corner_gap_seconds(g, duration_class)
+            for duration_class in DURATION_CLASSES
+        }
         self.prediction_hold_wait_seconds = prediction_hold_wait_seconds(g)
         self.prediction_handoff_seconds = prediction_handoff_seconds(g)
         self.path = Path(g.state_dir) / LEDGER_FILE
@@ -328,10 +377,14 @@ class CornerRotationManager:
         self._prediction_state = prediction_state
         # Delivery is injected so tests never touch the shared audio queue.
         self._speech = speech
+        # Chat delivery is likewise injected in tests. Production resolves the
+        # ordinary outbound queue lazily so importing this module has no VM dependency.
+        self._timetable_sender = timetable_sender
         # The wait reason most recently seen in this ledger (set by ``load``,
         # advanced by ``save``). ``save`` compares the state's reason against
         # it to keep ``reason_since`` at the moment the reason first appeared.
         self._saved_reason = None
+        self._occupancy_logged = set()
 
     @contextmanager
     def locked(self):
@@ -472,17 +525,34 @@ class CornerRotationManager:
         return max(proven) if proven else None
 
 
-    def _text_game_parent_by_subgame(self):
-        """Map nested text-game names to their current parent catalog row."""
+    def _nested_parent_by_subgame(self):
+        """Map nested and pre-parent identity names to their parent row."""
 
-        return {
-            game: corner
-            for corner in getattr(self, "catalog", ())
-            if corner.adapter == "text_game"
-            for game in corner.games
-        }
+        parents = {}
+        for corner in getattr(self, "catalog", ()):
+            if corner.adapter not in {"text_game", "kenbun"}:
+                continue
+            for game in corner.games:
+                parents[game] = corner
+                if corner.adapter == "kenbun" and game.endswith("-view"):
+                    # Individual new-corner catalog rows used the bare topic id
+                    # (for example geography-world) while the durable pin is the
+                    # concrete view name. Accept that old identity only during
+                    # migration; new requests still carry the exact nested game.
+                    parents[game.removesuffix("-view")] = corner
+        return parents
 
-    def _migrate_text_game_identity(self, state):
+    @staticmethod
+    def _nested_pin_for_identity(parent, identity):
+        if identity in parent.games:
+            return identity
+        if parent.adapter == "kenbun" and isinstance(identity, str):
+            view = f"{identity}-view"
+            if view in parent.games:
+                return view
+        return None
+
+    def _migrate_nested_identity(self, state):
         """Upgrade pre-parent individual CLI corner identities in memory.
 
         Production once had one catalog row per CLI game.  A config deploy can
@@ -493,7 +563,7 @@ class CornerRotationManager:
         the optional ``game`` field; ``corner`` becomes the catalog identity.
         """
 
-        parents = self._text_game_parent_by_subgame()
+        parents = self._nested_parent_by_subgame()
         if not parents or not isinstance(state, dict):
             return state
 
@@ -506,9 +576,12 @@ class CornerRotationManager:
             old = value["corner"]
             if value.get("game") not in (None, old):
                 return value
+            pin = self._nested_pin_for_identity(parent, old)
+            if pin is None:
+                return value
             migrated = dict(value)
             migrated["corner"] = parent.id
-            migrated["game"] = old
+            migrated["game"] = pin
             return migrated
 
         for key in (
@@ -570,13 +643,13 @@ class CornerRotationManager:
                 "id": corner.id,
                 "adapter": corner.adapter,
                 "game": corner.game,
-                **({"games": list(corner.games)} if corner.adapter == "text_game" else {}),
+                **({"games": list(corner.games)} if corner.adapter in {"text_game", "kenbun"} else {}),
             }
             for corner in self.catalog
         }
         current_by_game = {corner.game: corner for corner in self.catalog}
         for corner in self.catalog:
-            if corner.adapter == "text_game":
+            if corner.adapter in {"text_game", "kenbun"}:
                 current_by_game.update((game, corner) for game in corner.games)
         legacy = (
             ("retro_corner.json", "game", None),
@@ -584,6 +657,9 @@ class CornerRotationManager:
             ("paper_corner_manual.json", "paper", ("paper", "paper-view")),
             ("soren91_corner.json", "meriken", ("meriken", "soren91")),
             ("nethack_corner.json", "nethack", ("nethack", "nethack")),
+            # Retired chart-659: preserve old state visibility for the
+            # compatibility observer after the catalog row is removed.
+            ("chart_corner_659_runtime.json", "chart", ("chart-659", "chart-659")),
         )
         for filename, adapter, fixed_identity in legacy:
             path = Path(self.g.state_dir) / filename
@@ -659,7 +735,7 @@ class CornerRotationManager:
                 for item in rotation.get("selection_history", []):
                     game = item["game"]
                     corner_id = next((c.id for c in self.catalog if c.game == game), None)
-                    parent = self._text_game_parent_by_subgame().get(game)
+                    parent = self._nested_parent_by_subgame().get(game)
                     if corner_id is None and parent is not None:
                         corner_id = parent.id
                     if corner_id is None:
@@ -679,7 +755,13 @@ class CornerRotationManager:
                 or not isinstance(state.get("history"), list)
                 or state.get("status") not in {"ready", "waiting", "running", "recovery_required"}):
             raise RotationError("invalid rotation state")
-        state = self._migrate_text_game_identity(state)
+        state = self._migrate_nested_identity(state)
+        if state.get("timetable") is not None:
+            try:
+                state["timetable"] = corner_timetable.validate_ledger(state["timetable"])
+            except (TypeError, ValueError) as exc:
+                raise RotationError("invalid rotation timetable") from exc
+        state = self._retire_removed_corner_requests(state, now)
         known = state.get("known_corners")
         if known is not None:
             if not isinstance(known, dict):
@@ -737,6 +819,64 @@ class CornerRotationManager:
                 timestamp(queued["trigger_at"])
         return state
 
+    def _retire_removed_corner_requests(self, state, now):
+        """Release legacy reservations that name a retired corner.
+
+        An old ledger written before chart-659 retirement can still hold it in
+        pending/manual_pending/queued_manual. The removed adapter cannot run,
+        so clear those reservations with a fixed audit result instead of
+        raising catalog-mismatch every tick or wedging recovery.
+        """
+        known = state.get("known_corners") or {}
+
+        def retired_corner_id(corner):
+            if corner in RETIRED_CORNER_IDS:
+                return True
+            record = known.get(corner) if isinstance(known, dict) else None
+            return isinstance(record, dict) and record.get("adapter") in RETIRED_ADAPTERS
+
+        def retired(value):
+            return isinstance(value, dict) and retired_corner_id(value.get("corner"))
+
+        changed = False
+        for key in ("pending", "manual_pending", "queued_manual"):
+            request = state.get(key)
+            if retired(request):
+                state[key] = None
+                state["last_result"] = {
+                    "corner": request.get("corner"),
+                    "request_id": request.get("request_id"),
+                    "status": "interrupted",
+                    "at": now,
+                    "reason": "retired-corner",
+                }
+                changed = True
+        timetable = state.get("timetable")
+        if isinstance(timetable, dict) and isinstance(timetable.get("entries"), list):
+            current_corners = {corner.id for corner in self.catalog}
+            entries = [
+                corner for corner in timetable["entries"]
+                if corner in current_corners and not retired_corner_id(corner)
+            ]
+            if len(entries) != len(timetable["entries"]):
+                if entries:
+                    migrated = dict(timetable)
+                    migrated["entries"] = entries
+                    markers = timetable.get("history_markers")
+                    if isinstance(markers, dict):
+                        migrated["history_markers"] = {
+                            corner: markers.get(corner) for corner in entries
+                        }
+                    state["timetable"] = migrated
+                else:
+                    state.pop("timetable", None)
+        if retired(state.get("queued_manual_cancel")):
+            state["queued_manual_cancel"] = None
+            changed = True
+        if changed and state.get("status") == "running":
+            state.update(status="waiting", reason="retired-corner-request-dropped")
+        return state
+
     @contextmanager
     def _manual_queue_lock(self):
         # Independent of the execution lock, which a live corner may hold for
@@ -762,11 +902,21 @@ class CornerRotationManager:
             raise RotationError(
                 "invalid manual queue inbox", reason_code="state_unavailable"
             )
-        parent = self._text_game_parent_by_subgame().get(request.get("corner"))
+        if request.get("corner") in RETIRED_CORNER_IDS:
+            # Drop a queued request from a retired corner instead of raising
+            # catalog-mismatch or reserving a slot that can never run.
+            try:
+                self._manual_queue_path.unlink()
+            except OSError:
+                pass
+            return None
+        parent = self._nested_parent_by_subgame().get(request.get("corner"))
         if parent is not None and request.get("game") in (None, request["corner"]):
-            request = dict(request)
-            request["game"] = request["corner"]
-            request["corner"] = parent.id
+            pin = self._nested_pin_for_identity(parent, request["corner"])
+            if pin is not None:
+                request = dict(request)
+                request["game"] = pin
+                request["corner"] = parent.id
         self._validate_request_game_owner(request)
         uuid.UUID(request["request_id"])
         timestamp(request["selected_at"])
@@ -995,7 +1145,7 @@ class CornerRotationManager:
         actual = request.get("game")
         if game != row.game:
             return actual == game
-        return actual is None or (row.adapter == "text_game" and actual in row.games)
+        return actual is None or (row.adapter in {"text_game", "kenbun"} and actual in row.games)
 
     def cancel_scheduled_manual(self, game):
         """Cancel only a still-in-inbox scheduled request.
@@ -1263,14 +1413,14 @@ class CornerRotationManager:
             raise RotationError("invalid known corner ledger")
         for corner in self.catalog:
             current = {"id": corner.id, "adapter": corner.adapter, "game": corner.game}
-            if corner.adapter == "text_game":
+            if corner.adapter in {"text_game", "kenbun"}:
                 current["games"] = list(corner.games)
             previous = known.get(corner.id)
             if (isinstance(previous, dict)
                     and (previous.get("adapter"), previous.get("game"),
                          tuple(previous.get("games") or ()))
                     != (corner.adapter, corner.game,
-                        tuple(corner.games if corner.adapter == "text_game" else ()))):
+                        tuple(corner.games if corner.adapter in {"text_game", "kenbun"} else ()))):
                 retired_key = f"retired:{corner.id}:{previous.get('game', 'unknown')}"
                 known.setdefault(retired_key, previous)
             known[corner.id] = current
@@ -1430,6 +1580,7 @@ class CornerRotationManager:
                 status = raw.get("status", "idle")
                 if status not in BUSY | TERMINAL:
                     raise RotationError("unknown adapter state", kind="adapter-state")
+                self._record_corner_occupancy(history_id, raw, now)
                 try:
                     self._notice_unowned_terminal(state, corner_id, adapter, raw, now)
                 except Exception as exc:
@@ -1578,7 +1729,65 @@ class CornerRotationManager:
                     previous = max((r["at"] for r in state["history"] if r["corner"] == history_id), default=-1)
                     if stamp > previous:
                         state["history"].append(dict(corner=history_id, at=stamp, source="execution"))
+                    # #7423: an unowned terminal outcome is still the newest end
+                    # evidence for the shared slot. Reflect it into
+                    # last_result/last_slot_at so interval due times and the
+                    # failure follow-up anchor on the actual end instead of a
+                    # stale owned result; owned rows converge through their own
+                    # completion paths. The comparison is independent of the
+                    # history append above so a ledger written before this
+                    # reflection existed still heals on the next tick.
+                    if status in {"completed", "interrupted", "expired"} and not own:
+                        result = state.get("last_result")
+                        try:
+                            result_at = (timestamp(result["at"])
+                                         if isinstance(result, dict)
+                                         and result.get("at") is not None else -1)
+                        except Exception:
+                            result_at = -1
+                        request_id = raw.get("rotation_request_id")
+                        request_id = request_id if isinstance(request_id, str) else None
+                        # The same terminal event is re-observed every tick;
+                        # once it is reflected (or an owned completion path
+                        # already wrote the identical event), re-writing it
+                        # would only make the clamped ``at`` drift forward and
+                        # clobber metadata like ``reason``. Genuinely newer
+                        # evidence still replaces the record.
+                        same_event = (isinstance(result, dict)
+                                      and result.get("corner") == history_id
+                                      and result.get("status") == status
+                                      and result.get("request_id") == request_id)
+                        if stamp > result_at and not same_event:
+                            reflected = {"corner": history_id, "status": status, "at": stamp}
+                            if request_id is not None:
+                                reflected["request_id"] = request_id
+                            state["last_result"] = reflected
+                            try:
+                                last_slot = (timestamp(state["last_slot_at"])
+                                             if state.get("last_slot_at") is not None else -1)
+                            except Exception:
+                                last_slot = -1
+                            state["last_slot_at"] = max(last_slot, stamp)
         return busy
+
+    def _record_corner_occupancy(self, corner_id, raw, now):
+        """Best-effort measurement row; never gates or alters rotation."""
+        started = parse_timestamp(raw.get("started_at"))
+        ended = parse_timestamp(raw.get("ended_at"))
+        if ended is None:
+            ended = parse_timestamp(raw.get("completed_at"))
+        if raw.get("status") not in TERMINAL_OUTCOMES or started is None or ended is None:
+            return
+        key = (corner_id, started, ended)
+        if key in self._occupancy_logged:
+            return
+        try:
+            append_terminal_observation(self.g.state_dir, corner_id, raw, recorded_at=now)
+        except Exception as exc:
+            print(f"[corner-rotation] occupancy log failed: {type(exc).__name__}",
+                  file=sys.stderr)
+        else:
+            self._occupancy_logged.add(key)
 
     def _state_path_blocked(self, corner_id):
         """True while this corner's shared state file holds an unretired owner."""
@@ -1596,6 +1805,100 @@ class CornerRotationManager:
         if self.configured_interval is not None:
             return self.configured_interval
         return DAY / len(eligible) if eligible else None
+
+    def _fixed_round_interval(self, state, eligible):
+        """Active-round cadence base: never shrink it, but allow it to lengthen.
+
+        The post-corner gaps and the legacy start-anchored fallback both derive
+        from the interval policy.  While a fixed round is active, a dynamic
+        24h/N derivation must not shrink mid-round when more corners become
+        eligible; a longer target (fewer eligible corners) still wins.
+        """
+        current = self._target_interval(eligible)
+        if state.get("timetable") is None:
+            return current
+        captured = state.get("interval_seconds")
+        if not (type(captured) in (int, float) and not isinstance(captured, bool)
+                and math.isfinite(captured) and captured > 0):
+            return current
+        captured = float(captured)
+        if (type(current) in (int, float) and not isinstance(current, bool)
+                and math.isfinite(current) and current > 0):
+            return max(captured, float(current))
+        return captured
+
+    def _completion_gap_seconds(self, corner_id, eligible=None, state=None):
+        """Post-completion gap for one catalog corner.
+
+        Explicit ``*_gap_minutes`` values are authoritative. Without them the
+        legacy interval policy remains the base: medium and long use the full
+        target interval, short uses half of it. That preserves the 24h/N
+        behavior of configs which never opted into the owner-facing tiers.
+        While a fixed round is active the derivation uses the round's captured
+        cadence base, so a growing eligible set cannot shrink the round's gaps.
+        """
+        corner = self.corners_by_id.get(corner_id)
+        duration_class = getattr(corner, "duration_class", "medium")
+        explicit = self.explicit_post_corner_gap_seconds.get(duration_class)
+        if explicit is not None:
+            return explicit
+        if eligible is None:
+            eligible, _ = self._eligible()
+        if state is not None:
+            interval = self._fixed_round_interval(state, eligible)
+        else:
+            interval = self._target_interval(eligible)
+        if interval is None:
+            # No currently eligible corner means no automatic dispatch either;
+            # keep the dormant ledger inert rather than making it immediately due.
+            return DAY
+        return interval / 2.0 if duration_class == "short" else interval
+
+    def _completion_due_at(self, corner_id, finished, eligible=None, state=None):
+        """Next due time after one corner completed normally.
+
+        The owner-facing interval tiers are end-to-start gaps rather than a
+        start-to-start cadence: a long corner must not consume the following
+        Soren interval merely because it occupied the screen for hours.
+        Unknown/removed catalog entries conservatively use the medium tier.
+        """
+        return timestamp(finished) + self._completion_gap_seconds(corner_id, eligible, state=state)
+
+    def _request_completed_at(self, adapter, request_id, fallback):
+        """Best durable completion timestamp for an exact request, clamped to now."""
+        values = []
+        for raw in adapter.observations():
+            if (raw.get("rotation_request_id") == request_id
+                    and raw.get("completed_at") is not None):
+                values.append(timestamp(raw["completed_at"]))
+        if not values:
+            return timestamp(fallback)
+        return min(max(values), timestamp(fallback))
+
+    def _interval_next_due_at(self, state, eligible):
+        """Resolve the authoritative interval-mode due time for a free slot.
+
+        ``last_result`` is durable evidence of the corner that most recently
+        ended. A normal completion anchors the wait at its completion time so
+        the tiered gap survives process restarts; abnormal outcomes are made
+        due immediately by their terminal handling instead.  Rows without
+        completion evidence keep the legacy start-plus-interval anchor, which
+        uses the fixed round's cadence base while a round is active.
+        """
+        result = state.get("last_result")
+        if (isinstance(result, dict) and result.get("status") == "completed"
+                and isinstance(result.get("corner"), str)
+                and result.get("at") is not None):
+            return self._completion_due_at(
+                result["corner"], timestamp(result["at"]), eligible, state=state)
+        if state.get("last_slot_at") is not None:
+            interval = self._fixed_round_interval(state, eligible)
+            if interval is not None:
+                return timestamp(state["last_slot_at"]) + interval
+            stored = state.get("interval_seconds")
+            if finite_positive_seconds(stored):
+                return timestamp(state["last_slot_at"]) + stored
+        return timestamp(state["next_due_at"])
 
     def _eligible(self, *, include_manual_only=False):
         result, excluded = [], {}
@@ -1671,6 +1974,231 @@ class CornerRotationManager:
     def _pick(self, state, candidates):
         return min(candidates, key=lambda corner: self._rank(state, corner))
 
+    @staticmethod
+    def _timetable_entries(state):
+        return corner_timetable.ledger_entries(state.get("timetable"))
+
+    def _auto_notice_due_at(self, state, now, eligible):
+        """Anchor the next automatic slot the way the dispatcher does.
+
+        Normal completions use their post-corner gap and legacy rows fall back
+        to start+interval; an abnormal terminal outcome makes a distinct
+        follow-up due immediately.
+        """
+        if failure_followup_corner(state) is not None:
+            return now
+        if state.get("last_slot_at") is not None:
+            return self._interval_next_due_at(state, eligible)
+        return timestamp(state["next_due_at"])
+
+    def _auto_notice_choice(self, state, now, eligible, reserved_corner=None, *,
+                            allow_planned=True):
+        """Choose the next automatic corner without consulting a fixed timetable."""
+        planned = None
+        if allow_planned:
+            planned = self._planned_notice(state, now, eligible, reserved_corner)
+        due_at = self._auto_notice_due_at(state, now, eligible)
+        if planned is not None:
+            # The promised corner survives, but its clock is re-anchored the
+            # same way the dispatcher computes it: a completion or failure
+            # after the original announcement must not leave a stale time on
+            # the viewer-facing card.
+            return planned[0], due_at, "auto"
+        candidates = self._auto_candidates(
+            state, eligible, max(due_at, now), reserved_corner
+        )
+        if not candidates:
+            least_cooled = self._least_cooled_corner(
+                state["history"],
+                _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
+            )
+            if least_cooled is not None:
+                candidates = [least_cooled]
+        if due_at is not None and candidates:
+            return self._pick(state, candidates), due_at, "auto"
+        return None
+
+    def _maybe_generate_timetable(self, state, now, eligible, future_manual=None, *,
+                                  ignore_planned=False):
+        """Build one fixed automatic-corner round in memory, or ``None``.
+
+        The caller owns the atomic save.  A future scheduled manual corner is
+        excluded because that manual run is effectively its turn in this round;
+        an immediate/due manual takes the slot first, so generation waits.
+        """
+        if self.schedule_mode != "interval" or not eligible:
+            return None
+        if state.get("pending") is not None or state.get("manual_pending") is not None:
+            return None
+        if state.get("timetable") is not None:
+            return None
+        queued = future_manual if isinstance(future_manual, dict) else state.get("queued_manual")
+        reserved_corner = None
+        if isinstance(queued, dict):
+            trigger_at = queued.get("trigger_at")
+            if trigger_at is None or now >= timestamp(trigger_at):
+                return None
+            reserved_corner = queued.get("corner")
+        roster = [corner for corner in eligible if corner != reserved_corner]
+        if not roster:
+            return None
+        decision = self._auto_notice_choice(
+            state, now, eligible, reserved_corner,
+            allow_planned=not ignore_planned,
+        )
+        if decision is None:
+            return None
+        head, due_at, _source = decision
+        if head not in roster:
+            return None
+        interval = self._target_interval(eligible)
+        if interval is None or interval <= 0:
+            return None
+        first_at = max(timestamp(due_at), now)
+        entries = corner_timetable.simulate_order(
+            seed=state["seed"], first_slot=state["slot"], roster=roster,
+            first=head, first_at=first_at, interval=interval,
+            cooldown=self.cooldown_seconds, history=state["history"],
+        )
+        history_markers = {corner: None for corner in entries}
+        for row in state["history"]:
+            corner = row.get("corner")
+            if corner in history_markers and (
+                    history_markers[corner] is None or row["at"] > history_markers[corner]):
+                history_markers[corner] = float(row["at"])
+        record = {
+            "schema": corner_timetable.SCHEMA,
+            "entries": entries,
+            "generated_at": float(now),
+            "announcement_key": uuid.uuid4().hex,
+            "history_markers": history_markers,
+        }
+        state["timetable"] = record
+        return record
+
+    def _send_timetable_chat(self, text, delivery_key):
+        if self._timetable_sender is not None:
+            self._timetable_sender(text, delivery_key)
+            return
+        if os.environ.get("DOCICH_DISABLE_TIMETABLE_CHAT") == "1":
+            return
+        from .trading.soren_output import enqueue_chat
+
+        enqueue_chat(
+            self.g, text, source="corner-timetable", delivery_key=delivery_key,
+        )
+
+    def _announce_timetable_once(self, record):
+        """Best-effort one-shot schedule post; never retry any part."""
+        try:
+            parts = corner_timetable.schedule_chunks(record["entries"])
+            parts.append(corner_timetable.explanation_text(self.clock()))
+            parts = [corner_timetable.validate_chat_part(part) for part in parts]
+        except Exception:
+            return
+        key = record.get("announcement_key", "unknown")
+        for index, part in enumerate(parts, start=1):
+            try:
+                self._send_timetable_chat(part, f"corner-timetable:{key}:{index}")
+            except Exception:
+                break
+
+    def _sync_timetable_projection(self, state, now):
+        """Repair the public projection from durable state; never affect dispatch."""
+        try:
+            if self.schedule_mode != "interval":
+                corner_timetable.clear_projection(self.g.state_dir)
+            else:
+                corner_timetable.sync_projection(
+                    self.g.state_dir, self._timetable_entries(state), now,
+                )
+        except Exception:
+            pass
+
+    def _clear_timetable_projection(self):
+        try:
+            corner_timetable.clear_projection(self.g.state_dir)
+        except Exception:
+            pass
+
+    def _ensure_timetable(self, state, now, eligible, future_manual, *, busy):
+        """Generate, durably claim, project, and announce one new round."""
+        if busy or not self._sorengame_on_air():
+            return None
+        record = self._maybe_generate_timetable(state, now, eligible, future_manual)
+        if record is None:
+            return None
+        self.save(state)
+        self._sync_timetable_projection(state, now)
+        self._announce_timetable_once(record)
+        return record
+
+    @staticmethod
+    def _timetable_entry_reused_after_freeze(state, markers, corner):
+        uses = [row["at"] for row in state["history"] if row.get("corner") == corner]
+        baseline = markers.get(corner)
+        return bool(uses) if baseline is None else any(at > baseline for at in uses)
+
+    def _timetable_notice_head(self, state, reserved_corner):
+        entries = self._timetable_entries(state)
+        if not entries:
+            return None
+        record = state.get("timetable")
+        markers = record.get("history_markers", {}) if isinstance(record, dict) else {}
+        for corner in entries:
+            if (corner != reserved_corner
+                    and not self._timetable_entry_reused_after_freeze(state, markers, corner)):
+                return corner
+        return None
+
+    def _consume_timetable_choice(self, state, eligible, reserved_corner, now):
+        """Consume skips plus the first entry still safe to run as promised.
+
+        The fixed round is authoritative: a corner is not invalidated merely
+        because another catalog row became newly attractive after the roster was
+        frozen.  Cooldown ordering was already applied by the shadow simulation.
+        What does invalidate an entry is a hard visibility/reservation change or
+        real use newer than the history marker captured at generation (manual or
+        out-of-band execution).  Returns ``(chosen, exhausted, cooldown_exempt)``.
+        """
+        entries = self._timetable_entries(state)
+        if not entries:
+            return None, False, False
+        record = state.get("timetable")
+        markers = record.get("history_markers", {}) if isinstance(record, dict) else {}
+        eligible_set = set(eligible)
+        chosen = None
+        tail = []
+        for corner in entries:
+            if chosen is None:
+                reused_after_freeze = self._timetable_entry_reused_after_freeze(
+                    state, markers, corner,
+                )
+                if (corner in eligible_set and corner != reserved_corner
+                        and not reused_after_freeze):
+                    chosen = corner
+                # Entries before the first valid one are this dispatch's skips;
+                # deliberately do not carry them into the tail.
+            else:
+                tail.append(corner)
+        if chosen is None:
+            state.pop("timetable", None)
+            return None, True, False
+        if tail:
+            state["timetable"]["entries"] = tail
+            if isinstance(state["timetable"].get("history_markers"), dict):
+                old_markers = state["timetable"]["history_markers"]
+                state["timetable"]["history_markers"] = {
+                    corner: old_markers.get(corner) for corner in tail
+                }
+        else:
+            state.pop("timetable", None)
+        cooling = any(
+            row.get("corner") == chosen and row["at"] > now - self.cooldown_seconds
+            for row in state["history"]
+        )
+        return chosen, False, cooling
+
     def _planned_notice(self, state, now, eligible, reserved_corner=None):
         """The already-published corner while it is still a valid candidate.
 
@@ -1690,8 +2218,9 @@ class CornerRotationManager:
         candidates = self._auto_candidates(state, eligible, at, reserved_corner)
         if current["corner"] in candidates:
             return current["corner"], due_at, "auto"
+        least_pool = _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible))
         if not candidates and self._least_cooled_corner(
-                state["history"], eligible, reserved_corner) == current["corner"]:
+                state["history"], least_pool) == current["corner"]:
             # The exhausted rotation promised the least-cooled corner; keep
             # that promise until another corner becomes the least cooled.
             return current["corner"], due_at, "auto"
@@ -1714,25 +2243,19 @@ class CornerRotationManager:
         reserved_corner = manual[0] if manual is not None else None
         auto = None
         if self.schedule_mode == "interval" and eligible:
-            auto = self._planned_notice(state, now, eligible, reserved_corner)
-            if auto is None:
-                # Mirror the dispatcher's own anchor: the fixed interval is
-                # measured from the last actual start.
-                due_at = timestamp(state["next_due_at"])
-                if state.get("last_slot_at") is not None:
-                    due_at = (timestamp(state["last_slot_at"])
-                              + self._target_interval(eligible))
-                candidates = self._auto_candidates(
-                    state, eligible, max(due_at, now), reserved_corner
-                )
-                if not candidates:
-                    least_cooled = self._least_cooled_corner(
-                        state["history"], eligible, reserved_corner
-                    )
-                    if least_cooled is not None:
-                        candidates = [least_cooled]
-                if due_at is not None and candidates:
-                    auto = (self._pick(state, candidates), due_at, "auto")
+            entries = self._timetable_entries(state)
+            if entries:
+                head = self._timetable_notice_head(state, reserved_corner)
+                if head is not None:
+                    # The fixed round decides the order, never a timing
+                    # compressed by long corners; the clock is the
+                    # dispatcher's own anchor.
+                    due_at = self._auto_notice_due_at(state, now, eligible)
+                    auto = (head, due_at, "auto")
+                else:
+                    auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
+            else:
+                auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
         if manual is not None and (auto is None or manual[1] <= auto[1]):
             return manual
         return auto
@@ -2048,7 +2571,7 @@ class CornerRotationManager:
 
     def _corner_owned_games(self, adapter):
         corner = getattr(adapter, "corner", None)
-        if getattr(corner, "adapter", None) == "text_game":
+        if getattr(corner, "adapter", None) in {"text_game", "kenbun"}:
             return set(getattr(corner, "games", ()) or ())
         game = self._corner_game(adapter)
         return {game} if game is not None else set()
@@ -2531,6 +3054,7 @@ class CornerRotationManager:
         # latch must not fall into the clock-gap quarantine below (#986).
         state["last_seen_at"] = now
         state.update(status="waiting", reason=RELEASED_REASON,
+                     next_due_at=now,
                      last_result={"corner": reservation["corner"],
                                   "request_id": reservation["request_id"],
                                   "status": "unverified", "at": now})
@@ -2649,6 +3173,55 @@ class CornerRotationManager:
         except (GameSwitchBusyError, OSError, ValueError, KeyError, TypeError):
             return False
 
+    def _reconcile_broadcast_yield(self, state):
+        """ADR 0009 段階 4: allowlist 対象コーナー占有中は broadcast yield を活性化する。
+
+        観測ベースの reconcile（状態機械に介入しない）:
+        - pending / manual_pending の予約があって yield 決定が出るコーナーなら活性化、
+          それ以外では非活性化する。activate は TTL つきで、万が一 deactivate を
+          逃しても状態は自然に失効する（fail-closed）。
+        - 既定 OFF (YieldConfig.enabled=False) では決定が常に legacy になり、
+          ドライバ呼び出しは一度も発生しない。従来挙動は一切変わらない。
+        - すべての失敗は飲み込む: rotation の tick を止めてはいけない。
+        """
+        try:
+            from .yield_mode import YieldConfig, decide_corner_yield
+            config = YieldConfig.from_env()
+            if not config.enabled:
+                return
+            corner = None
+            for key in ("pending", "manual_pending"):
+                reservation = state.get(key)
+                if isinstance(reservation, dict) and reservation.get("corner"):
+                    corner = reservation["corner"]
+                    break
+            adapter = None
+            if corner:
+                for spec in (getattr(self, "catalog", None) or ()):
+                    if spec.id == corner:
+                        adapter = spec.adapter
+                        break
+            decision = decide_corner_yield(corner or "", config, adapter=adapter)
+            from . import yield_driver
+            if decision.yields:
+                # 既に活性でもコーナーまたは pip 指定が変わったなら張り直す
+                # （activate は冪等に上書きする）。pip_mode=show のコーナーへ
+                # 切り替わったのに hidden のまま残る事故を防ぐ。
+                current = yield_driver.read_yield_state()
+                wants_rect = decision.pip_rect if decision.pip_mode == "show" else None
+                if (current.get("corner") != decision.corner
+                        or (current.get("pip_rect") if current.get("pip_mode") == "show" else None) != wants_rect):
+                    yield_driver.activate_yield(
+                        decision.corner,
+                        pip_mode=decision.pip_mode,
+                        pip_rect=decision.pip_rect,
+                    )
+            else:
+                if yield_driver.yield_active():
+                    yield_driver.deactivate_yield()
+        except Exception:
+            return
+
     def tick(self):
         # The stream's title/category are announced by a game-switch commit,
         # but nothing commits a runtime restored outside the plane (failed
@@ -2688,12 +3261,15 @@ class CornerRotationManager:
         except Exception:
             pass
         if not rotation_enabled(self.g):
+            self._clear_timetable_projection()
             return {"status": "disabled"}
         with self.locked() as acquired:
             if not acquired:
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)
+            if self.schedule_mode != "interval":
+                state.pop("timetable", None)
             self._remember_catalog(state)
             # Terminal corner state invalidates the durable records a dead run
             # left behind: a stale stop marker must not instantly stop the next
@@ -2702,6 +3278,7 @@ class CornerRotationManager:
             # recovery_required tick cleans them too.
             self._sweep_terminal_stop_requests()
             self._sweep_orphaned_auto_restore(state)
+            self._reconcile_broadcast_yield(state)
             if state["status"] == "recovery_required":
                 # A corner failure must not stop the other corners once the
                 # shared slot is provably free; the timer retries this every
@@ -2713,10 +3290,12 @@ class CornerRotationManager:
                 if outcome is None:
                     # A latched rotation cannot promise a start time.
                     self._clear_notice()
+                    self._clear_timetable_projection()
                     return {"status": "recovery_required", "reason": state.get("reason")}
             future_manual = self._import_manual_queue(state, now)
             if now < state["last_seen_at"]:
                 self._clear_notice()
+                self._clear_timetable_projection()
                 return self._wait(state, "clock-regressed")
             last_alive = self._last_proven_alive_at(state)
             if last_alive is None or now - last_alive > DAY:
@@ -2731,6 +3310,7 @@ class CornerRotationManager:
             state["last_seen_at"] = now
             if now < state.get("clock_hold_until", 0):
                 self._clear_notice()
+                self._clear_timetable_projection()
                 return self._wait(state, "clock-gap-quarantine")
             try:
                 manual = state.get("manual_pending")
@@ -2830,7 +3410,7 @@ class CornerRotationManager:
                     return outcome
                 eligible, excluded = self._eligible()
                 manual_eligible, _ = self._eligible(include_manual_only=True)
-                interval = self._target_interval(eligible)
+                interval = self._fixed_round_interval(state, eligible)
                 state.update(
                     eligible=eligible, excluded=excluded,
                     # interval_seconds only describes the interval policy; the
@@ -2838,6 +3418,21 @@ class CornerRotationManager:
                     interval_seconds=interval if self.schedule_mode == "interval" else None,
                 )
                 pending = state.get("pending")
+                # Commit a reviewed queued-manual cancellation before freezing a
+                # round or making any dispatch decision with the reservation.
+                # The inbox may still hold a future schedule, so refresh the
+                # local view after the commit rather than using the pre-cancel
+                # copy imported at the top of this tick.
+                if not busy:
+                    cancel_intent = state.get("queued_manual_cancel")
+                    if isinstance(cancel_intent, dict):
+                        self._commit_queued_manual_cancel(state, cancel_intent, now)
+                        future_manual = self._import_manual_queue(state, now)
+                # A fixed round is created as soon as the next automatic corner
+                # can be decided, not when the slot is already due.  Its durable
+                # save is also the one-shot chat-announcement claim.
+                self._ensure_timetable(state, now, eligible, future_manual, busy=busy)
+                self._sync_timetable_projection(state, now)
                 # Publish (or withdraw) the next-corner notice before any wait
                 # or dispatch below, so a promise never outlives its slot.
                 self._sync_notice(state, now, eligible, future_manual)
@@ -2847,9 +3442,6 @@ class CornerRotationManager:
                     # the wedge is exactly what we are trying to observe.
                     self.save(state)
                     return self._wait(state, "other-corner-needs-finish-or-recovery")
-                cancel_intent = state.get("queued_manual_cancel")
-                if isinstance(cancel_intent, dict):
-                    self._commit_queued_manual_cancel(state, cancel_intent, now)
                 queued = state.get("queued_manual")
                 queued_due = True
                 if queued is not None and queued.get("trigger_at") is not None:
@@ -2870,8 +3462,11 @@ class CornerRotationManager:
                     if not eligible:
                         return self._wait(state, "no-enabled-corner")
                     if self.schedule_mode == "interval":
-                        if state.get("last_slot_at") is not None:
-                            state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
+                        immediate_failure_followup = failure_followup_due(state)
+                        if state.get("last_slot_at") is not None and not immediate_failure_followup:
+                            state["next_due_at"] = self._interval_next_due_at(state, eligible)
+                        if immediate_failure_followup:
+                            state["next_due_at"] = now
                         if now < state["next_due_at"]:
                             return self._wait(state, "not-due")
                     else:
@@ -2909,7 +3504,7 @@ class CornerRotationManager:
                         # rolling cooldown has elapsed.
                         least_cooled = self._least_cooled_corner(
                             state["history"],
-                            [c for c in eligible if c != reserved_corner],
+                            _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
                         )
                         if least_cooled is not None:
                             candidates = [least_cooled]
@@ -2924,14 +3519,27 @@ class CornerRotationManager:
                             state["next_due_at"] = trigger_due
                             return self._wait(state, "scheduled-manual-not-due")
                         return self._wait(state, "all-corners-cooling-down")
-                    # The advance notice decided this corner before it was due
-                    # (the dashboard has already promised it). Honour that
-                    # decision whenever the corner is still a valid candidate;
-                    # re-draw only when the candidate set invalidated it.
-                    announced = corner_notice.read(self.g)
-                    planned = (announced.get("corner")
-                               if announced and announced.get("source") == "auto" else None)
-                    chosen = planned if planned in candidates else self._pick(state, candidates)
+                    chosen = None
+                    if self._timetable_entries(state):
+                        # A fixed round is authoritative once generated; cooldown
+                        # ordering was already applied by its shadow simulation.
+                        # Entries invalidated by post-freeze manual use, pauses or
+                        # catalog changes are consumed as skips only here, never
+                        # pre-emptively by the advance notice.
+                        chosen, _exhausted, timetable_cooling = self._consume_timetable_choice(
+                            state, eligible, reserved_corner, now,
+                        )
+                        if chosen is not None:
+                            cooldown_exempt = timetable_cooling
+                    if chosen is None:
+                        # The advance notice decided this corner before it was due
+                        # (the dashboard has already promised it). Honour that
+                        # decision whenever the corner is still a valid candidate;
+                        # re-draw only when the candidate set invalidated it.
+                        announced = corner_notice.read(self.g)
+                        planned = (announced.get("corner")
+                                   if announced and announced.get("source") == "auto" else None)
+                        chosen = planned if planned in candidates else self._pick(state, candidates)
                     pending = dict(corner=chosen, phase="selected", selected_at=now,
                                    cooldown_exempt=cooldown_exempt,
                                    request_id=str(uuid.uuid5(uuid.NAMESPACE_URL,
@@ -2939,6 +3547,7 @@ class CornerRotationManager:
                     state["pending"] = pending
                     state["slot"] += 1
                     self.save(state)  # write-ahead reservation, before any side effect
+                    self._sync_timetable_projection(state, now)
                     # The stream leaves sorengame now: withdraw the notice until
                     # the next slot ends and a new one can be decided.
                     self._clear_notice()
@@ -2957,16 +3566,30 @@ class CornerRotationManager:
                     # Re-check cooldown after importing concurrent/manual
                     # activity. The exhausted-rotation choice is the deliberate
                     # exception: it is already the least-cooled candidate.
-                    if (pending.get("source") != "manual"
-                            and not pending.get("cooldown_exempt")
-                            and any(
-                                r["corner"] == pending["corner"] and r["at"] > now - self.cooldown_seconds
-                                for r in state["history"])):
-                        return self._wait(state, "selected-corner-cooling-down")
+                    if pending.get("source") != "manual":
+                        selected_at = timestamp(pending["selected_at"])
+                        reused_while_cooling = any(
+                            r["corner"] == pending["corner"]
+                            and r["at"] > selected_at
+                            and r["at"] > now - self.cooldown_seconds
+                            for r in state["history"]
+                        )
+                        cooling = any(
+                            r["corner"] == pending["corner"] and r["at"] > now - self.cooldown_seconds
+                            for r in state["history"]
+                        )
+                        if reused_while_cooling or (cooling and not pending.get("cooldown_exempt")):
+                            return self._wait(state, "selected-corner-cooling-down")
                     pending["phase"] = "dispatched"
                     state["last_slot_at"] = now
+                    transient_interval = state["interval_seconds"]
+                    if not finite_positive_seconds(transient_interval):
+                        # A dynamic-interval ledger with no eligible corner has
+                        # no cadence to anchor; the value is informational while
+                        # this pending runs and is recomputed at its terminal.
+                        transient_interval = 0
                     state["next_due_at"] = (
-                        now + state["interval_seconds"]
+                        now + transient_interval
                         if self.schedule_mode == "interval" else now
                     )
                     source = "manual-reservation" if pending.get("source") == "manual" else "reservation"
@@ -2990,16 +3613,20 @@ class CornerRotationManager:
                     state["last_seen_at"], timestamp(self.clock()))
                 status = result if isinstance(result, str) else result.status
                 for raw in adapter.observations():
+                    self._record_corner_occupancy(pending["corner"], raw, timestamp(self.clock()))
                     if raw.get("rotation_request_id") == pending["request_id"] and raw.get("started_at") is not None:
                         actual_start = timestamp(raw["started_at"])
                         state["last_slot_at"] = max(state["last_slot_at"], actual_start)
-                        if state["interval_seconds"] is not None:
+                        if finite_positive_seconds(state["interval_seconds"]):
                             state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
                 if status == "completed":
-                    finished = timestamp(self.clock())
+                    finished = self._request_completed_at(
+                        adapter, pending["request_id"], timestamp(self.clock()))
                     state["history"].append(dict(corner=pending["corner"], at=max(now, finished), source="completion"))
                     state.update(pending=None, status="ready", last_result={"corner": pending["corner"],
                                  "request_id": pending["request_id"], "status": status, "at": finished})
+                    if self.schedule_mode == "interval":
+                        state["next_due_at"] = self._completion_due_at(pending["corner"], finished, eligible, state=state)
                     self._sweep_orphaned_auto_restore(state)
                     # Compact only old history, after successful execution; retain
                     # at least the last use of every ID including removed entries.
@@ -3258,10 +3885,18 @@ class CornerRotationManager:
                 dict(corner=corner_id, at=max(now, finished), source="completion"))
         self._sweep_orphaned_auto_restore(state)
         state.pop("auto_plane_recovery", None)
-        state.update(last_seen_at=now, status="ready", reason=None,
-                     last_result={"corner": corner_id,
-                                  "request_id": reservation["request_id"],
-                                  "status": observed, "at": finished})
+        state_update = dict(last_seen_at=now, status="ready", reason=None,
+                            last_result={"corner": corner_id,
+                                         "request_id": reservation["request_id"],
+                                         "status": observed, "at": finished})
+        if observed == "completed" and self.schedule_mode == "interval":
+            state_update["next_due_at"] = self._completion_due_at(corner_id, finished, state=state)
+        # A corner that could not start or ended abnormally must not leave the
+        # stream idle until the ordinary interval. Keep the failed corner in
+        # its rolling cooldown, but make the next distinct corner due now.
+        if observed in {"interrupted", "expired"}:
+            state_update["next_due_at"] = now
+        state.update(**state_update)
         return {"status": "ready", "corner": corner_id,
                 "result": observed, "recovered": True}
 
@@ -3406,7 +4041,7 @@ def run_manual(g, manager, games):
         if now < state["last_seen_at"]:
             raise RotationError("clock regressed")
         eligible, _ = rotation._eligible()
-        interval_seconds = (rotation._target_interval(eligible)
+        interval_seconds = (rotation._fixed_round_interval(state, eligible)
                             if rotation.schedule_mode == "interval" else None)
         state.update(
             eligible=eligible,
@@ -3414,7 +4049,7 @@ def run_manual(g, manager, games):
         )
         path = getattr(manager, "state_path", None) or manager.path
         def matching_pairs(corner):
-            if corner.adapter == "text_game":
+            if corner.adapter in {"text_game", "kenbun"}:
                 return [(corner, game) for game in corner.games
                         if game in games
                         and rotation._pinned_manual_subgame_eligible(
@@ -3483,7 +4118,8 @@ def run_manual(g, manager, games):
             state["history"].append(dict(corner=chosen.id, at=now, source="manual-reservation"))
             state["last_slot_at"] = now
             state["next_due_at"] = (now + interval_seconds
-                                    if rotation.schedule_mode == "interval" else now)
+                                    if rotation.schedule_mode == "interval"
+                                    and finite_positive_seconds(interval_seconds) else now)
         # Limit multi-game retro manual starts to the same reserved selection.
         if hasattr(manager, "config"):
             overrides = {"games": [selected_game]}
@@ -3572,12 +4208,15 @@ def run_manual(g, manager, games):
                 return CornerResult("expired", game=selected_game)
             state.update(status="waiting", reason="manual-execution-pending")
             if status == "completed":
-                finished = timestamp(rotation.clock())
+                finished = rotation._request_completed_at(
+                    selected_adapter, request["request_id"], timestamp(rotation.clock()))
                 state["history"].append(dict(corner=chosen.id, at=finished, source="manual-completion"))
                 state["last_slot_at"] = max(now, finished)
+                state["last_result"] = {"corner": chosen.id, "request_id": request["request_id"],
+                                        "status": "completed", "at": finished}
                 if eligible:
                     state["next_due_at"] = (
-                        state["last_slot_at"] + interval_seconds
+                        rotation._completion_due_at(chosen.id, finished, eligible, state=state)
                         if rotation.schedule_mode == "interval" else finished
                     )
                 state.update(status="ready", reason=None)

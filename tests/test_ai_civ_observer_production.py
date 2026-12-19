@@ -125,7 +125,7 @@ def _transport(calls, *, snapshot=None, health=None):
     return transport
 
 
-def test_production_catalog_registers_ai_civ_observer_manual_only():
+def test_production_catalog_registers_ai_civ_observer_for_auto_rotation():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
     from docich.ai_civ_observer_config import load_ai_civ_observer_config
@@ -137,7 +137,7 @@ def test_production_catalog_registers_ai_civ_observer_manual_only():
         "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
         "opencode-go-api:deepseek-v4.1-flash")
     assert (row.adapter, row.game) == ("ai_civ_observer", VIEW_NAME)
-    assert row.enabled is True and row.manual_only is True
+    assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 5 and row.audio_enabled is False
     assert row.fetch_on_start is False and row.target_matches is None
@@ -156,7 +156,6 @@ def test_ai_civ_catalog_row_is_fail_closed(tmp_path):
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="other-view",manual_only=true,duration_minutes=5}',
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",manual_only=true,duration_minutes=5,fetch_on_start=true}',
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",manual_only=true,duration_minutes=5,audio_enabled="yes"}',
-        '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",duration_minutes=5,audio_enabled=false}',
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",manual_only=true,audio_enabled=false}',
     ):
         with pytest.raises(CornerCatalogError, match="ai_civ_observer"):
@@ -183,8 +182,10 @@ def test_adapter_uses_shared_newcorner_lifecycle_and_config_gate(tmp_path, monke
 
     disabled = _global(tmp_path / "disabled", enabled=False)
     assert AiCivObserverCornerAdapter(disabled, corner).eligible() is False
+    # The row-specific config is the gate; the generic new-corner experiment
+    # flag intentionally does not gate this independent observer pipeline.
     monkeypatch.delenv("DOCICH_NEW_CORNER_ENABLED", raising=False)
-    assert adapter.eligible() is False
+    assert adapter.eligible() is True
 
 
 def test_missing_narration_chain_is_valid_deterministic_opt_out(tmp_path):
@@ -243,6 +244,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     def fake_narration(draft, *, agents, env, timeout_sec):
         assert agents == "amd-api:DeepSeek-V4-Flash"
         assert env["DOCICH_AI_CIV_NARRATION_ENABLED"] == "1"
+        assert env["DOCICH_ALLOW_REAL_AI"] == "1"
         assert draft["health"]["tickMode"]
         return NarrationResult("ok", {
             "summary": "LLM生成の観測概要です。",
@@ -257,6 +259,9 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     adapter = AiCivObserverProgramViewAdapter(g, spec)
     payload = adapter.write_session_payload()
 
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "ok"
+    assert evidence["stage"] == "production"
     assert [call["url"].split("?")[0] for call in calls] == [
         f"{BASE_URL}/api/meta",
         f"{BASE_URL}/api/health",
@@ -358,6 +363,30 @@ def test_viewer_focus_command_prioritizes_the_matched_agent_in_the_payload(tmp_p
 
     pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
     assert pending["record"]["focusAgentTracks"][0]["id"] == "agent-1"
+
+
+def test_invalid_narration_input_uses_the_deterministic_record(tmp_path, monkeypatch):
+    import docich.adapters.ai_civ_observer_program as program
+
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "fetch_observation",
+        lambda base_url, *, region_id, previous: client_fetch_observation(
+            base_url,
+            region_id=region_id,
+            previous=previous,
+            transport=_transport(calls),
+        ),
+    )
+    monkeypatch.setattr(program, "generate_narration", lambda *args, **kwargs: NarrationResult("invalid_input"))
+
+    payload = AiCivObserverProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path)
+    ).write_session_payload()
+
+    assert payload["record"]["production"]["narrationStatus"] == "deterministic-invalid_input"
+    assert payload["record"]["observation"]["summary"]
 
 
 def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_path, monkeypatch):
@@ -1472,12 +1501,18 @@ def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, m
         adapter.build_session_payload()
     assert not adapter.payload_path.exists()
     assert not pending_path(g.state_dir).exists()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "material_unavailable"
+    assert evidence["stage"] == "material"
 
     disabled = _global(tmp_path / "disabled", enabled=False)
     disabled_adapter = AiCivObserverProgramViewAdapter(disabled, _spec(tmp_path / "disabled"))
     with pytest.raises(Exception, match="disabled"):
         disabled_adapter.build_session_payload()
     assert not disabled_adapter.payload_path.exists()
+    evidence = json.loads(disabled_adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "disabled"
+    assert evidence["stage"] == "config"
 
 def _runtime_identity(*, generation=9, runtime_id="g9-a1b2c3d4", lease_id=None):
     return {

@@ -1790,6 +1790,8 @@ def _battle_resource_event(record):
         # flag instead of the renderer reading a missing key as False. Keep
         # the two supporting reasons next to it for triage.
         'egg_summon_seen': metric.get('egg_summon_seen') is True,
+        'egg_last_resort_gates': (metric.get('egg_last_resort_gates')
+                                  if isinstance(metric.get('egg_last_resort_gates'), dict) else None),
         'egg_available_unused': metric.get('egg_available_unused') is True,
         'egg_battle': metric.get('egg_battle') is True,
         'egg_ledger_only': resources.get('egg_ledger_only') is True,
@@ -4229,6 +4231,34 @@ def _dropped_cards_for_step(records, step):
     return dropped
 
 
+
+def _autocarry_empty_rows_for_step(mem, step):
+    """The departure-time auto-carry evaluation persisted for this sortie step.
+
+    docich#7361: 監査に渡る records は発射確認の frame 分だけで、出撃時点の
+    cards_autocarry_empty は別 frame にこぼれる。v2111 の帳簿
+    （autocarry_empty_recorded）は chapter 寿命で mem に残るため、監査は
+    そこから直接読む。v2111 初期の値は detail なしの True で、その場合は
+    記録があった事実だけを返す。
+    """
+    recorded = mem.get('autocarry_empty_recorded')
+    if not isinstance(recorded, dict) or step not in recorded:
+        return []
+    detail = recorded.get(step)
+    if not isinstance(detail, dict):
+        return [{'path': None, 'stock': None, 'skip_reasons': None,
+                 'spent': None, 'dropped': None, 'fixed': None, 'limit': None,
+                 'detail_missing': True}]
+    return [{
+        'path': detail.get('path'),
+        'stock': detail.get('stock'),
+        'skip_reasons': detail.get('skip_reasons'),
+        'spent': detail.get('spent'),
+        'dropped': detail.get('dropped'),
+        'fixed': detail.get('fixed'),
+        'limit': detail.get('limit'),
+    }]
+
 def _sortie_cards_event(record, mem, records=None):
     if not isinstance(record, dict) or record.get('decision') not in LAUNCH_DECISIONS:
         return None
@@ -4294,6 +4324,21 @@ def _sortie_cards_event(record, mem, records=None):
         stock = _fallback_carry_stock(stock, general)
     elif planned and not any(card in stock for card in planned):
         stock = _fallback_carry_stock(stock, general)
+    # docich#7366: ここまでの在庫は月末（監査時）スナップショットであり、
+    # 出撃後に台帳へ入った札を「出撃時に携行できた」と誤判定する。出撃時の
+    # 自動携行評価（chapter 寿命の帳簿 autocarry_empty_recorded、在庫は
+    # フィルタ前の全正エントリ）が残っていればそれが出撃時点の台帳なので、
+    # スナップショットに無い札は携行不可能だったとして落とす。帳簿が無い
+    # （kit 非空・v2111 初期の detail なし）場合は従来どおり月末在庫で判断する。
+    departure_rows = _autocarry_empty_rows_for_step(mem, step)
+    departure_stock = None
+    for row in departure_rows:
+        if isinstance(row, dict) and isinstance(row.get('stock'), dict):
+            departure_stock = row['stock']
+            break
+    if departure_stock is not None:
+        stock = {name: count for name, count in stock.items()
+                 if type(departure_stock.get(name)) is int and departure_stock[name] > 0}
     if not stock:
         return None
     carried = _sortie_carried_cards(mem, step, record, records)
@@ -4335,6 +4380,7 @@ def _sortie_cards_event(record, mem, records=None):
                           if isinstance(card, str)][:12],
         'reason': _bounded_text(record.get('reason'), 200),
         'at': record.get('at') if type(record.get('at')) in (int, float) else None,
+        'autocarry_empty': _autocarry_empty_rows_for_step(mem, step),
     }
 
 
@@ -8128,8 +8174,25 @@ def render(record):
                if carried_observed else
                ["- 型: 出撃確認の実測レシートなし。非携行とは断定できず、自動Issue化しない"]),
             f"- 決定: {sortie_cards.get('decision')} / 理由: {sortie_cards.get('reason') or '不明'}",
-            '',
         ]
+        for entry in (sortie_cards.get('autocarry_empty') or [])[:3]:
+            if entry.get('detail_missing'):
+                body += ['- 出撃時の自動携行評価: 記録あり・detail なし（v2111 初期の帳簿）']
+                continue
+            skip = entry.get('skip_reasons')
+            skip_text = ' / '.join(f"{name}:{why}" for name, why in sorted((skip or {}).items())) or 'なし'
+            body += [
+                f"- 出撃時の自動携行評価（{entry.get('path') or '不明'}）:"
+                f" 在庫 {entry.get('stock')} / 除外理由 {skip_text}"
+                f" / spent {entry.get('spent')} / dropped {entry.get('dropped')}"
+                + (f" / fixed {entry.get('fixed')}" if entry.get('fixed') else ''),
+            ]
+        if not (sortie_cards.get('autocarry_empty') or []):
+            body += [
+                '- 出撃時の自動携行評価: 当月の記録に cards_autocarry_empty なし'
+                '（出撃が窓の外・在庫なし・または経路未到達）',
+            ]
+        body.append('')
     if battle_menu:
         body += [
             '### 戦闘Bメニュー',
@@ -8181,6 +8244,15 @@ def render(record):
             f" / この戦闘の召喚 {bool(battle.get('egg_summon_seen'))} (egg_summon_seen)"
             f" / menu未読 {bool(battle.get('egg_menu_unread_seen'))} (egg_menu_unread_seen)"
             f" / menu使用不可 {bool(battle.get('egg_menu_unavailable_seen'))} (egg_menu_unavailable_seen)",
+            # docich#7432: total_cap 救済再召喚がどのゲートで止まったかの内訳。
+            # dying=False なら危険HP未計測、visible_row=False なら白行が
+            # 見えず、last_resort_used=True なら戦闘1回枠を消費済み。
+            *([f"- 救済再召喚のゲート: block {battle['egg_last_resort_gates'].get('block')}"
+               f" / 危険HP計測 {battle['egg_last_resort_gates'].get('dying')}"
+               f" / 白行可視 {battle['egg_last_resort_gates'].get('visible_row')}"
+               f" / 枠消費済み {battle['egg_last_resort_gates'].get('last_resort_used')}"
+               f" (egg_last_resort_gates)"]
+              if isinstance(battle.get('egg_last_resort_gates'), dict) else []),
             f"- 結果の根拠: {battle.get('outcome_source') or '不明'} (outcome_source)",
             *([f"- 残資源（消費確定不能・署名未校正）: {battle.get('cards_unconfirmed_egg_drop')}"]
               if battle.get('cards_unconfirmed_egg_drop') else []),

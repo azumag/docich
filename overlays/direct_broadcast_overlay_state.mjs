@@ -14,6 +14,14 @@ const DEFAULT_NEXT_CORNER_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/next_cor
 const NEXT_CORNER_SCHEMA = 1;
 const NEXT_CORNER_MAX_AGE_SEC = 600;
 const NEXT_CORNER_DUE_GRACE_SEC = 900;
+// ADR 0009 段階 3: broadcast yield の PiP スロット。soviet_now#1078/#1081 の
+// 状態ファイルを読み、pip_mode=show かつスロット対応矩形のときだけ payload
+// に載せる。右レールの CSS スロットは「レール最上段を全幅で空ける」方式
+// だけを実装するため、x=960/y=0/w=320 以外の矩形は要素をかき消し得るので
+// 載せない（fail-closed。overlay 側でも独自に検証する多重防御）。
+const DEFAULT_BROADCAST_YIELD_FILE = '/home/ubuntu/soren/tmp/state/broadcast_yield.json';
+const PIP_RECT_RE = /^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$/;
+const PIP_SLOT = Object.freeze({ x: 960, w: 320, minH: 100, maxH: 400, screenH: 720 });
 // The speedrun timer is written by docich's rta hook while the corner runs.
 // Its path mirrors next_corner.json so Soren needs no server change.
 export const DEFAULT_GAME_SWITCH_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/game_switch.json`;
@@ -99,6 +107,28 @@ function readJson(file) {
   } catch {
     return {};
   }
+}
+
+
+function yieldPipState(file, nowSec) {
+  // fail-closed: 非活性・期限切れ・壊れたファイル・hidden・矩形不正はすべて null。
+  const state = readJson(file);
+  if (state.active !== true) return null;
+  const expires = Number(state.expires_at);
+  if (Number.isFinite(expires) && nowSec > expires) return null;
+  if (state.pip_mode !== 'show') return null;
+  const match = typeof state.pip_rect === 'string' ? PIP_RECT_RE.exec(state.pip_rect) : null;
+  if (!match) return null;
+  const w = Number(match[1]);
+  const h = Number(match[2]);
+  const x = Number(match[3]);
+  const y = Number(match[4]);
+  // 帯はレール最上段（y=0）か最下段（y+h=720）だけ。中途半端な縦位置や
+  // レール幅に合わない矩形は要素をかき消し得るため載せない。
+  if (x !== PIP_SLOT.x || w !== PIP_SLOT.w
+      || h < PIP_SLOT.minH || h > PIP_SLOT.maxH) return null;
+  if (y !== 0 && y + h !== PIP_SLOT.screenH) return null;
+  return { rect: { w, h, x, y } };
 }
 
 
@@ -789,11 +819,17 @@ export function buildDirectBroadcastOverlayState(config, nowMs = Date.now()) {
       || process.env.DOCICH_GAME_SWITCH_FILE
       || DEFAULT_GAME_SWITCH_FILE,
   );
+  const broadcastYieldFile = String(
+    sources.broadcastYieldFile
+      || process.env.BROADCAST_YIELD_STATE_FILE
+      || DEFAULT_BROADCAST_YIELD_FILE,
+  );
   return {
     gameGapEnabled: config?.gameGapEnabled === true,
     version: DIRECT_BROADCAST_VERSION,
     updatedAt: nowSec,
     nextCorner: nextCornerNotice(nextCornerFile, nowSec),
+    yieldPip: yieldPipState(broadcastYieldFile, nowSec),
     speedrunTimer: speedrunTimerState(speedrunTimerFile, gameSwitchFile, nowMs),
     feeds: {
       showStatusG,

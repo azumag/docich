@@ -34,17 +34,21 @@ read -r key_type key_body _ < "$pubkey_file"
 install -d -o root -g root -m 0755 /usr/local/libexec/azumag-vm-ops
 install -o root -g root -m 0644 "$source_dir/ops_brief.py" /usr/local/libexec/azumag-vm-ops/ops_brief.py
 install -o root -g root -m 0644 "$source_dir/projection_io.py" /usr/local/libexec/azumag-vm-ops/projection_io.py
-# Do not downgrade to a gateway without partial projection while the state holds
-# projection_advanced: the older one ignores the ledger and stops every deploy
-# with projection drift. Reinstall the newer gateway, or finish the A/B and let
-# a full deploy clear the ledger first.
-# #4412: the gateway loads the A/B pre-flight module next to itself.
-install -o root -g root -m 0644 "$source_dir/ab_gate_preflight.py" /usr/local/libexec/azumag-vm-ops/ab_gate_preflight.py
+# Do not downgrade to a gateway that does not read the partial-projection ledger
+# while the state holds projection_advanced: such a gateway ignores the ledger
+# and stops every deploy with projection drift. Reinstall this gateway (it still
+# reads and converges legacy ledgers even though it no longer writes them), or
+# let a full deploy clear the ledger first.
 install -o root -g root -m 0755 "$gateway_source" /usr/local/libexec/azumag-vm-ops/gateway.py
+# Retired with the A/B deploy hold (owner decision 2026-12-20); remove stale copies.
+rm -f /usr/local/libexec/azumag-vm-ops/ab_gate_preflight.py
 install -o root -g root -m 0755 "$source_dir/stage_repair.py" /usr/local/libexec/azumag-vm-ops/stage_repair.py
-for helper in gateway_entry.py hanjuku_evidence_gateway.py hanjuku_evidence.py tsuitate_status_gateway.py; do
+for helper in gateway_entry.py hanjuku_evidence_gateway.py tsuitate_status_gateway.py; do
   install -o root -g root -m 0644 "$source_dir/$helper" "/usr/local/libexec/azumag-vm-ops/$helper"
 done
+# The unprivileged evidence assembler is deliberately no longer installed;
+# remove stale copies so no trusted shim can accidentally import them.
+rm -f /usr/local/libexec/azumag-vm-ops/hanjuku_evidence.py
 
 # Ubuntu 24.04 restricts unprivileged user namespaces through AppArmor by default.
 # Keep the host-wide restriction enabled and allow userns only for the operator-only

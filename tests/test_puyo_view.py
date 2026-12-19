@@ -1,4 +1,4 @@
-"""Read-only ぷよぷよクローン view and program-adapter contracts (offline only)."""
+"""Read-only 連鎖パズル対戦 view and program-adapter contracts (offline only)."""
 from __future__ import annotations
 
 import http.client
@@ -153,7 +153,7 @@ def test_handler_rejects_unsafe_runtime_ids_and_generations():
 def test_view_serves_broadcast_html_and_the_runtime_bound_projection(served):
     payload, port, lease = served
     status, body = _get(port, "/broadcast")
-    assert status == 200 and "ぷよぷよクローン" in body and "/api/puyo" in body
+    assert status == 200 and "連鎖パズル対戦" in body and "/api/puyo" in body
     status, body = _get(port, f"/api/puyo")
     assert status == 200
     data = json.loads(body)
@@ -324,10 +324,10 @@ def test_live_match_consumes_the_chat_inbox_and_records_a_full_round(tmp_path):
 
     inbox = tmp_path / "chat_inbox.jsonl"
     inbox.write_text(
-        '{"user_id":"u1","display_name":"たろう","text":"!puyo join"}\n'
+        '{"user_id":"u1","display_name":"たろう","text":"!rensa join"}\n'
         "not-json-line\n"
-        '{"user_id":"u1","display_name":"たろう","text":"!puyo nonsense"}\n'
-        '{"user_id":"u1","display_name":"たろう","text":"!puyo left"}\n',
+        '{"user_id":"u1","display_name":"たろう","text":"!rensa nonsense"}\n'
+        '{"user_id":"u1","display_name":"たろう","text":"!rensa left"}\n',
         encoding="utf-8",
     )
     state_dir = tmp_path / "state"
@@ -401,7 +401,7 @@ def test_consume_inbox_never_replays_after_size_overflow(tmp_path, monkeypatch):
     inbox = tmp_path / "chat_inbox.jsonl"
     live = LiveMatch(tmp_path / "puyo_match.json", inbox_file=inbox,
                      seed=7, sleep=lambda _s: None)
-    line = b'{"user_id":"u1","display_name":"P1","text":"!puyo join"}\n'
+    line = b'{"user_id":"u1","display_name":"P1","text":"!rensa join"}\n'
     inbox.write_bytes(line * 218000)  # ~10.0 MB: over the old 10,000,200 rewind point
 
     calls = {"n": 0}
@@ -429,13 +429,13 @@ def test_consume_inbox_treats_a_shrunk_file_as_rotation(tmp_path):
     live = LiveMatch(tmp_path / "puyo_match.json", inbox_file=inbox,
                      seed=7, sleep=lambda _s: None)
     inbox.write_text(
-        '{"user_id":"u1","display_name":"P1","text":"!puyo join"}\n'
-        '{"user_id":"u2","display_name":"P2","text":"!puyo join"}\n',
+        '{"user_id":"u1","display_name":"P1","text":"!rensa join"}\n'
+        '{"user_id":"u2","display_name":"P2","text":"!rensa join"}\n',
         encoding="utf-8")
     live.consume_inbox()
     assert live._offset == inbox.stat().st_size
     # a shorter rewrite is a rotation: consumed forward from its start
-    inbox.write_text('{"user_id":"u3","display_name":"P3","text":"!puyo join"}\n',
+    inbox.write_text('{"user_id":"u3","display_name":"P3","text":"!rensa join"}\n',
                      encoding="utf-8")
     live.consume_inbox()
     assert live._offset == inbox.stat().st_size
@@ -479,14 +479,14 @@ def test_consume_inbox_discards_an_oversized_line_through_its_newline(tmp_path):
     # prefix exactly 2 windows: after the second drop the offset lands at the
     # crafted tail, so the old code parsed and applied it on the next poll
     giant = b"x" * (INBOX_READ_BUDGET_BYTES * 2) \
-        + b'{"user_id":"u9","display_name":"P9","text":"!puyo join"}'
+        + b'{"user_id":"u9","display_name":"P9","text":"!rensa join"}'
     inbox.write_bytes(giant + b"\n")
     while live._offset < inbox.stat().st_size:
         live.consume_inbox()
     assert live.engine["roster"] == []  # the crafted tail was never applied
     assert live._offset == inbox.stat().st_size
     with inbox.open("ab") as stream:
-        stream.write(b'{"user_id":"u1","display_name":"P1","text":"!puyo join"}\n')
+        stream.write(b'{"user_id":"u1","display_name":"P1","text":"!rensa join"}\n')
     live.consume_inbox()
     assert [row["user_id"] for row in live.engine["roster"]] == ["u1"]
 
@@ -502,20 +502,20 @@ def test_consume_inbox_keeps_discarding_across_eof_until_newline(tmp_path):
                      seed=7, sleep=lambda _s: None)
     # prefix exactly one window, then a crafted join with NO trailing newline
     inbox.write_bytes(b"x" * INBOX_READ_BUDGET_BYTES
-                      + b'{"user_id":"u9","display_name":"P9","text":"!puyo join"}')
+                      + b'{"user_id":"u9","display_name":"P9","text":"!rensa join"}')
     live.consume_inbox()  # window full of the prefix: drop, enter discard
     live.consume_inbox()  # EOF: the crafted tail is skipped, discard persists
     assert live._offset == inbox.stat().st_size
     assert live.engine["roster"] == []
     # the line is appended to: the continuation is still the same line
     with inbox.open("ab") as stream:
-        stream.write(b'{"user_id":"u9","display_name":"P9","text":"!puyo join"}\n')
+        stream.write(b'{"user_id":"u9","display_name":"P9","text":"!rensa join"}\n')
     live.consume_inbox()
     assert live._offset == inbox.stat().st_size
     assert live.engine["roster"] == []  # discarded through the newline
     # a real new line after that newline applies normally
     with inbox.open("ab") as stream:
-        stream.write(b'{"user_id":"u1","display_name":"P1","text":"!puyo join"}\n')
+        stream.write(b'{"user_id":"u1","display_name":"P1","text":"!rensa join"}\n')
     live.consume_inbox()
     assert [row["user_id"] for row in live.engine["roster"]] == ["u1"]
 
@@ -537,7 +537,7 @@ def test_consume_inbox_keeps_discarding_across_eof_for_multi_window_giant(tmp_pa
     assert live._offset == inbox.stat().st_size
     # a crafted join appended as a continuation of the same physical line
     with inbox.open("ab") as stream:
-        stream.write(b'{"user_id":"u9","display_name":"P9","text":"!puyo join"}\n')
+        stream.write(b'{"user_id":"u9","display_name":"P9","text":"!rensa join"}\n')
     live.consume_inbox()
     assert live._offset == inbox.stat().st_size
     assert live.engine["roster"] == []

@@ -246,6 +246,12 @@ def _read_only_main(gateway, config_path: str, command: str):
         op, repo, target, sha = gateway.parse_command(cfg)
         if op not in READ_ONLY_OPS:
             return None
+        contract = gateway.contract_status_for_operation(cfg, repo, sha, op)
+        if contract is not None and not contract['gateway_contract_compatible']:
+            gateway.die('VM operation rejected: gateway_contract_incompatible '
+                        f"installed_version={contract['gateway_contract_version']} "
+                        f"required_version={contract['required_gateway_contract_version']}; "
+                        + gateway.DRIFT_RECOVERY)
         lock = gateway.state_root(cfg) / "vm-operations.lock"
         lock.parent.mkdir(parents=True, exist_ok=True)
         with open(lock, "a+") as handle:
@@ -260,6 +266,7 @@ def _read_only_main(gateway, config_path: str, command: str):
                 result = gateway.github_auth_diagnostics(cfg, repo, target, sha)
             else:
                 result = gateway.status_result(cfg, repo, target, sha)
+            result = gateway.merge_contract_notice(result, contract)
     except ValueError as exc:
         gateway.die("VM operation rejected: %s" % gateway.reason_code(exc))
     except Exception:

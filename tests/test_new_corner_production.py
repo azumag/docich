@@ -45,6 +45,7 @@ from docich.new_corner_manager import (  # noqa: E402
 )
 from docich.new_corner_production import (  # noqa: E402
     ENABLE_ENV,
+    REPAIR_LABEL,
     generated_keys,
     pick_theme_id,
     produce_record,
@@ -67,6 +68,7 @@ from docich.new_corner_view import (  # noqa: E402
     view_name_for,
 )
 from docich.adapters.new_corner_program import (  # noqa: E402
+    PREPARE_STATE_FILENAME,
     AdapterError,
     NewCornerProgramViewAdapter,
     new_corner_view_game_config,
@@ -108,10 +110,11 @@ def _global(tmp_path, config_text=""):
 # --- catalog and flag gate ----------------------------------------------------
 
 
-def test_production_catalog_registers_geography_world_flag_gated():
+def test_production_catalog_registers_geography_world_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
-    assert (row.adapter, row.game) == ("newcorner", VIEW_NAME)
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert (row.adapter, row.game) == ("kenbun", "kenbun")
+    assert VIEW_NAME in row.games
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 6 and row.audio_enabled is True
@@ -119,25 +122,17 @@ def test_production_catalog_registers_geography_world_flag_gated():
     assert row.fetch_on_start is False and row.target_matches is None
 
 
-def test_production_catalog_registers_international_politics_flag_gated():
+def test_production_catalog_registers_international_politics_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == INTERNATIONAL_ID)
-    assert (row.adapter, row.game) == ("newcorner", INTERNATIONAL_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.production_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert INTERNATIONAL_VIEW in row.games
+    assert row.production_enabled is True
 
 
-def test_production_catalog_registers_engineering_flag_gated():
+def test_production_catalog_registers_engineering_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == ENGINEERING_ID)
-    assert (row.adapter, row.game) == ("newcorner", ENGINEERING_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert ENGINEERING_VIEW in row.games
 
 
 def test_newcorner_catalog_row_requires_a_spec_id_and_derived_view(tmp_path):
@@ -244,14 +239,10 @@ def test_theme_candidates_load_and_select_for_international_politics():
     assert pick_theme_id(INTERNATIONAL_ID, generation=len(ids) + 1) == ids[0]
 
 
-def test_production_catalog_registers_english_flag_gated():
+def test_production_catalog_registers_english_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == ENGLISH_ID)
-    assert (row.adapter, row.game) == ("newcorner", ENGLISH_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert ENGLISH_VIEW in row.games
 
 
 def test_theme_candidates_load_and_select_for_english():
@@ -271,14 +262,10 @@ def test_theme_candidates_load_and_select_for_english():
     assert pick_theme_id(ENGLISH_ID, generation=len(ids) + 1) == ids[0]
 
 
-def test_production_catalog_registers_physics_flag_gated():
+def test_production_catalog_registers_physics_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == PHYSICS_ID)
-    assert (row.adapter, row.game) == ("newcorner", PHYSICS_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert PHYSICS_VIEW in row.games
 
 
 def test_theme_candidates_load_and_select_for_physics():
@@ -398,7 +385,7 @@ AGENTS = "openrouter-api:openai/gpt-4.1-nano,sarashina-api:sarashina3-nano"
 
 
 def _generator(output=None, *, theme_output=None):
-    def run(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def run(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         assert "openrouter-api" in agents
         if label == "RADIO:new-corner-theme":
             return DispatchResult(
@@ -607,14 +594,10 @@ def test_physics_produced_record_passes_the_same_contract_as_the_fixture():
 
 
 @pytest.mark.parametrize(("corner_id", "view_name", "first_theme"), ADDITIONAL_CORNERS)
-def test_additional_production_catalog_rows_are_flag_gated(corner_id, view_name, first_theme):
+def test_additional_production_catalog_rows_are_inside_kenbun(corner_id, view_name, first_theme):
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == corner_id)
-    assert (row.adapter, row.game) == ("newcorner", view_name)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert view_name in row.games
     assert list_theme_candidates(corner_id)[0]["id"] == first_theme
 
 
@@ -700,7 +683,7 @@ def test_dynamic_theme_generation_feeds_search_queries_and_history(tmp_path):
         collected.append(tuple(queries))
         return _bundle()
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             assert '"recentThemes":[]' in prompt_text.replace(" ", "")
@@ -731,7 +714,7 @@ def test_dynamic_theme_retries_a_duplicate_once(tmp_path):
     theme_outputs = iter((duplicate, _theme_payload()))
     labels = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             assert "panama-canal-corridor" in prompt_text
@@ -761,7 +744,7 @@ def test_dynamic_theme_fails_closed_when_the_retry_is_still_duplicate(tmp_path):
     )
     labels = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=json.dumps(duplicate))
@@ -783,7 +766,7 @@ def test_dynamic_theme_fails_closed_when_the_retry_is_still_duplicate(tmp_path):
     json.dumps(_theme_payload(searchQueries=["Malacca https://bad.example"])),
 ))
 def test_dynamic_theme_rejects_invalid_json_and_urls(raw_theme, tmp_path):
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=raw_theme)
         return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
@@ -821,7 +804,7 @@ def test_dynamic_theme_history_is_trimmed_to_thirty_entries(tmp_path):
 def test_explicit_geography_theme_id_keeps_the_fixed_selection_path(tmp_path):
     labels = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
 
@@ -843,7 +826,7 @@ def test_explicit_geography_theme_id_keeps_the_fixed_selection_path(tmp_path):
 def test_geography_generation_prompt_defines_the_map_spec_schema():
     prompts = []
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
         prompts.append(prompt_text)
@@ -862,6 +845,168 @@ def test_geography_generation_prompt_defines_the_map_spec_schema():
         "radiusKm", "latitude is within +/-90", "longitude within +/-180",
     ):
         assert required in prompts[0]
+
+
+def test_generation_schema_validators_are_passed_to_the_direct_chain():
+    validators = {}
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        validators[label] = validator
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert callable(validators["RADIO:new-corner-theme"])
+    assert validators["RADIO:new-corner-theme"]("not json") is False
+    assert validators["RADIO:new-corner-theme"](json.dumps(_theme_payload())) is True
+    assert callable(validators["CORNER:new-corner-draft"])
+    assert validators["CORNER:new-corner-draft"]("not json") is False
+    assert validators["CORNER:new-corner-draft"](json.dumps(_generation_payload())) is True
+
+
+def test_validator_rejection_is_reported_as_invalid_output():
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        assert label == "CORNER:new-corner-draft"
+        assert validator("not json") is False
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.phase == "draft"
+
+
+def test_schema_failure_gets_one_bounded_repair_with_verified_material():
+    invalid = json.dumps({**_generation_payload(), "unexpected": "schema noise"})
+    labels = []
+    repair_prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        labels.append(label)
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        if label == "CORNER:new-corner-draft":
+            assert validator(invalid) is False
+            return DispatchResult(returncode=1, output="")
+        assert label == REPAIR_LABEL
+        repair_prompts.append(prompt_text)
+        output = json.dumps(_generation_payload(), ensure_ascii=False)
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert labels == ["RADIO:new-corner-theme", "CORNER:new-corner-draft", REPAIR_LABEL]
+    assert len(repair_prompts) == 1
+    assert "invalidDraft" in repair_prompts[0]
+    assert "unexpected" in repair_prompts[0]
+    assert "Verified excerpt about Singapore" in repair_prompts[0]
+    assert "exactly these keys" in repair_prompts[0]
+    assert "extra_keys" in repair_prompts[0]
+
+
+def test_valid_initial_schema_does_not_spend_a_repair_call():
+    labels = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        labels.append(label)
+        if label == "RADIO:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        output = json.dumps(_generation_payload(), ensure_ascii=False)
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert labels == ["RADIO:new-corner-theme", "CORNER:new-corner-draft"]
+
+
+def test_theme_validator_rejection_is_reported_in_the_theme_phase():
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        assert label == "RADIO:new-corner-theme"
+        assert validator("not json") is False
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.phase == "theme"
+
+
+def test_single_markdown_json_fence_is_accepted_without_relaxing_the_schema():
+    def fenced(payload):
+        return "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "RADIO:new-corner-theme":
+            output = fenced(_theme_payload())
+        else:
+            output = fenced(_generation_payload())
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+
+
+def test_json_embedded_in_short_commentary_is_accepted_without_relaxing_the_schema():
+    def wrapped(payload):
+        return "Result:\n" + json.dumps(payload, ensure_ascii=False) + "\nEnd"
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "RADIO:new-corner-theme":
+            output = wrapped(_theme_payload())
+        else:
+            output = wrapped(_generation_payload())
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+
+
+def test_japanese_json_content_is_not_discarded_as_a_cli_work_note():
+    payload = {
+        **_generation_payload(),
+        "region": "確認します。この地域は海峡と港の関係を示します。",
+    }
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
 
 
 def test_produce_record_rejects_bad_model_output():
@@ -887,6 +1032,23 @@ def test_produce_record_rejects_bad_model_output():
             clock=lambda: 1000.0,
         )
         assert result.status in {"invalid_output", "invalid_record"}, output[:40]
+
+
+
+
+def test_invalid_output_reports_only_a_fixed_structural_reason():
+    payload = _generation_payload()
+    payload.pop("region")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload),
+        clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.phase == "draft"
+    assert result.reason == "missing_keys"
 
 
 def test_produce_record_rejects_failed_generation():
@@ -1141,10 +1303,20 @@ def _program_adapter(tmp_path, *, generation=4, config_text='[new_corner]\ndraft
     return NewCornerProgramViewAdapter(g, _spec(tmp_path, generation=generation))
 
 
+def test_program_adapter_declares_bounded_generation_preflight_outside_lock():
+    assert NewCornerProgramViewAdapter.preflight_timeout_s == 120.0
+    assert NewCornerProgramViewAdapter.preflight_outside_lock is True
+
+
 def test_program_adapter_requires_draft_agents_config(tmp_path):
     adapter = _program_adapter(tmp_path, config_text="")
     with pytest.raises(AdapterError, match="draft agents"):
         adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "draft_agents_missing"
+    assert evidence["stage"] == "config"
+    assert evidence["corner"] == CORNER_ID
+    assert evidence["game"] == VIEW_NAME
 
 
 def test_program_adapter_scopes_real_ai_consent_to_newcorner_preflight(tmp_path, monkeypatch):
@@ -1196,6 +1368,10 @@ def test_program_adapter_writes_a_payload_the_view_can_reload(tmp_path, monkeypa
     adapter = _program_adapter(tmp_path, generation=1)
     payload = adapter.write_session_payload()
     assert payload["corner"] == CORNER_ID
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "ok"
+    assert evidence["stage"] == "production"
+    assert evidence["generation"] == 1
     loaded = load_payload(adapter.payload_path)
     assert loaded["ok"] is True and loaded["corner"] == CORNER_ID
     runtime_state = json.loads(adapter.runtime_state_path.read_text(encoding="utf-8"))
@@ -1225,6 +1401,41 @@ def test_program_adapter_fails_closed_when_production_fails(tmp_path, monkeypatc
     adapter = _program_adapter(tmp_path)
     with pytest.raises(AdapterError, match="unavailable"):
         adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "disabled"
+    assert evidence["stage"] == "production"
+
+
+def test_program_adapter_preserves_the_fixed_production_phase_in_prepare_evidence(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+    from docich.new_corner_production import ProductionResult
+
+    monkeypatch.setattr(
+        new_corner_program, "produce_record",
+        lambda *a, **k: ProductionResult("invalid_output", phase="draft", reason="missing_keys"),
+    )
+    adapter = _program_adapter(tmp_path)
+    with pytest.raises(AdapterError, match="invalid_output"):
+        adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "invalid_output"
+    assert evidence["stage"] == "draft"
+    assert evidence["reason"] == "missing_keys"
+
+
+def test_program_adapter_records_an_unexpected_production_exception(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+
+    def fail_unexpectedly(*_args, **_kwargs):
+        raise RuntimeError("synthetic production crash")
+
+    monkeypatch.setattr(new_corner_program, "produce_record", fail_unexpectedly)
+    adapter = _program_adapter(tmp_path)
+    with pytest.raises(RuntimeError, match="synthetic production crash"):
+        adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "unknown"
+    assert evidence["stage"] == "production"
 
 
 # --- GameSwitch-integrated bounded lifecycle (lawsim/doushi contract) ---------
@@ -1524,7 +1735,7 @@ def test_geography_world_dynamic_record_view_audio_end_to_end(tmp_path, monkeypa
         collected.append(tuple(queries))
         return _bundle()
 
-    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
         labels.append(label)
         if label == "RADIO:new-corner-theme":
             return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))

@@ -10,10 +10,10 @@ from ... import hanjuku_chart as chart
 from ...hanjuku_reference import weakest_general
 from ..decision_log import _record
 from .egg_recovery import MONTH_SUB_EXIT_KINDS
-from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, menu_confirm_actions,
-                                 merchant_list_batch, menu_to, pad)
+from ..os_layer.commands import (MERCHANT_LIST_PAD_FRAMES, MERCHANT_LIST_RELEASE_MS,
+                                 menu_confirm_actions, menu_to, pad)
 from ..os_layer.font import UNKNOWN
-from ..os_layer.readers import ALL_CARD_NAMES, month_menu_ready
+from ..os_layer.readers import ALL_CARD_NAMES, month_menu_ready, _current
 from ..os_layer.roster import fixed_wage, run_identity
 from ..strategy.bargains import (HOLD_CAP, held, hold_room, merchant_card_spendable,
                                  note_card_bought, plan_bargains, unknown_stock_ask)
@@ -22,6 +22,21 @@ from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_R
                                 _merchant_spendable, _month_key, _refresh_egg_priority, _reserve_general_repair,
                                 _soldier_count_current, _soldier_count_scope, _soldiers_enough, refill_outcome,
                                 soldier_enough)
+
+
+def _merchant_pad(button):
+    return pad(button, MERCHANT_LIST_PAD_FRAMES)
+
+
+def _merchant_move_action(move):
+    """Keep single-row merchant correction moves on the calibrated slow tap."""
+    if not isinstance(move, dict):
+        return move
+    buttons = move.get('buttons')
+    if (move.get('type') == 'pad'
+            and isinstance(buttons, list) and len(buttons) == 1):
+        return _merchant_pad(buttons[0])
+    return move
 
 
 def _merchant_quote_decline(screen, mem, shop, want, reason):
@@ -334,7 +349,7 @@ def _finish_event_merchant_exit(mem, shop, header):
                 shop.pop(key, None)
 
 
-MERCHANT_SCAN_BATCH = 3
+MERCHANT_SCAN_BATCH = 1
 MERCHANT_SCAN_PRESS_LIMIT = 48
 
 
@@ -353,10 +368,18 @@ def _merchant_visible_rows(screen):
 
 
 def _scan_down_actions():
-    actions = [pad('down')]
+    actions = [_merchant_pad('down')]
     for _ in range(MERCHANT_SCAN_BATCH - 1):
-        actions.extend([{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad('down')])
+        actions.extend([{'type': 'wait', 'ms': MERCHANT_LIST_RELEASE_MS}, _merchant_pad('down')])
     return actions
+
+
+def _merchant_row_index(rows, hand):
+    """Nearest visible priced row for the hand cursor, or None."""
+    if hand is None or not rows:
+        return None
+    hand_y = hand[1] + 6
+    return min(range(len(rows)), key=lambda index: abs(rows[index][0] - hand_y))
 
 
 def _merchant_listing_scan_step(shop, rows, screen):
@@ -402,10 +425,12 @@ def _merchant_listing_scan_step(shop, rows, screen):
         seen[name] = price
     fingerprint = [name for _, name, _ in rows]
     cursor_y = screen.hand[1] if screen.hand else None
+    cursor_index = _merchant_row_index(rows, screen.hand)
     presses = int(scan.get('presses') or 0)
     if presses == 0:
         scan.update(first_fp=fingerprint, last_fp=fingerprint,
-                    last_cursor=cursor_y, same_batches=0, stale_batches=0,
+                    last_cursor=cursor_y, last_cursor_index=cursor_index,
+                    same_batches=0, stale_batches=0,
                     scrolled=False)
     else:
         same = fingerprint == scan.get('last_fp') and cursor_y == scan.get('last_cursor')
@@ -414,18 +439,88 @@ def _merchant_listing_scan_step(shop, rows, screen):
         if fingerprint != scan.get('first_fp'):
             scan['scrolled'] = True
         wrapped = scan.get('scrolled') and fingerprint == scan.get('first_fp')
-        bottom = same and scan['same_batches'] >= (2 if cursor_y is not None else 4)
+        bottom = (same and cursor_index == len(rows) - 1
+                  and scan['same_batches'] >= (2 if cursor_y is not None else 4))
         cycled = (scan.get('scrolled') and scan['stale_batches'] >= 2
                   and presses >= MERCHANT_SCAN_BATCH * 4)
-        if wrapped or bottom or cycled or presses >= MERCHANT_SCAN_PRESS_LIMIT:
+        # A catalogue that fits exactly in the eight-row window never changes
+        # its fingerprint: down at the bottom simply wraps the hand to the top.
+        # Without this proof the old scan confused that full catalogue with a
+        # paginated one and kept cycling until the hard 48-press cap (owner
+        # report 2026-12-20: the cursor went around and around before buying).
+        last_index = scan.get('last_cursor_index')
+        # The scan only ever sends down. In a scrolling catalogue the hand can
+        # therefore advance or remain at the bottom while the window moves, but
+        # it cannot move back to a smaller visible row. A backward cursor jump
+        # with an unchanged fingerprint is the wrap proof for a catalogue that
+        # fits entirely in the window.
+        unscrolled_wrap = (not scan.get('scrolled') and fingerprint == scan.get('first_fp')
+                           and type(last_index) is int and type(cursor_index) is int
+                           and cursor_index < last_index)
+        if wrapped or bottom or cycled or unscrolled_wrap or presses >= MERCHANT_SCAN_PRESS_LIMIT:
+            if unscrolled_wrap:
+                scan['no_scroll_wrap'] = True
             scan['complete'] = True
             shop['listing_scan_complete'] = True
             return None
 
     scan['last_fp'] = fingerprint
     scan['last_cursor'] = cursor_y
+    scan['last_cursor_index'] = cursor_index
     scan['presses'] = presses + MERCHANT_SCAN_BATCH
     return _scan_down_actions()
+
+
+def _merchant_menu_move(screen, shop, name, rows):
+    """One re-observed move toward a visible merchant row.
+
+    The merchant list is circular. Once the scan has proved that the whole
+    catalogue fits in the window, use the short circular direction:
+    top→bottom is one up press, not seven down presses. Hidden/paginated
+    catalogues keep the plain visible-row move.
+    """
+    move = _merchant_move_action(menu_to(screen, name))
+    if not (isinstance(move, dict) and move.get('type') == 'pad'
+            and move.get('buttons') in (['up'], ['down']) and len(rows) > 1):
+        return move
+    scan = shop.get('listing_scan') if isinstance(shop.get('listing_scan'), dict) else {}
+    complete_window = scan.get('no_scroll_wrap') is True
+    names = [row_name for _, row_name, _ in rows]
+    current = _current(screen)
+    if (not complete_window or current is None or len(set(names)) != len(names)
+            or current[2] not in names or name not in names):
+        return move
+    current_index = names.index(current[2])
+    target_index = names.index(name)
+    forward = (target_index - current_index) % len(names)
+    backward = (current_index - target_index) % len(names)
+    button = 'down' if forward <= backward else 'up'
+    if button == move.get('buttons')[0] or scan.get('reverse_wrap_failed') is True:
+        scan.pop('wrap_move', None)
+        return move
+    if button == 'down':
+        # This direction's wrap is the one the scan directly observed.
+        scan.pop('wrap_move', None)
+        return _merchant_pad(button)
+
+    # Downward wrap is proved by the scan; upward wrap is strongly implied by
+    # the circular list but is still a consequential purchase input. Retry one
+    # dropped input, then permanently fall back to the plain visible-row move
+    # for this vendor rather than pressing a dead reverse direction forever.
+    pending = scan.get('wrap_move') if isinstance(scan.get('wrap_move'), dict) else None
+    if (pending is not None and pending.get('target') == name
+            and pending.get('button') == button
+            and pending.get('start_index') == current_index):
+        attempts = int(pending.get('attempts') or 0) + 1
+        if attempts >= 2:
+            scan['reverse_wrap_failed'] = True
+            scan.pop('wrap_move', None)
+            return move
+        pending['attempts'] = attempts
+    else:
+        scan['wrap_move'] = {'target': name, 'button': button,
+                             'start_index': current_index, 'attempts': 0}
+    return _merchant_pad(button)
 
 
 def _scanned_merchant_move(screen, shop, name, rows):
@@ -448,7 +543,7 @@ def _scanned_merchant_move(screen, shop, name, rows):
     delta = order.index(name) - order.index(current)
     if delta == 0:
         return None
-    return pad('down' if delta > 0 else 'up')
+    return _merchant_pad('down' if delta > 0 else 'up')
 
 
 def _shop_list_exit(mem, shop, screen):
@@ -574,14 +669,20 @@ def shop_step(screen: Screen, mem):
             n = min(n, room)
         shop['items'][0] = [name, n]
         shop['want'] = [name, n, price]
-        move = menu_to(screen, name)
-        movement = merchant_list_batch(screen, name) or move
-        actions = menu_confirm_actions(screen, name, mem, move=movement,
-                                       release_ms=VISIBLE_LIST_RELEASE_MS)
-        if actions is not None:
+        move = _merchant_menu_move(screen, shop, name, rows)
+        # Merchant purchases are consequential and this list scrolls.  Do not
+        # chain a multi-row cursor batch, nor append A before re-observing the
+        # cursor: one dropped or duplicated directional input would otherwise
+        # confirm the wrong row.  The calibrated single tap is slower, but the
+        # next frame owns verification and only a cursor already on the target
+        # receives A (owner report after #7422, 2026-12-20).
+        if move == 'here':
             shop.pop('unread_selection', None)
-            return actions
-        if actions is None:
+            return [_merchant_pad('a')]
+        if move is not None:
+            shop.pop('unread_selection', None)
+            return [move]
+        if move is None:
             scanned_move = _scanned_merchant_move(screen, shop, name, rows)
             if scanned_move is not None:
                 return [scanned_move]

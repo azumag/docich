@@ -90,6 +90,24 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
+LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
+TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
+TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
+NEW_CORNER_PREPARE_STAGES = frozenset({
+    "config", "theme", "material", "draft", "record", "production", "validation", "storage",
+})
+NEW_CORNER_PREPARE_STATUSES = frozenset({
+    "ok", "disabled", "invalid_config", "invalid_input", "material_unavailable",
+    "input_limit", "timeout", "generation_failed", "invalid_output", "invalid_record",
+    "draft_agents_missing", "record_contract_failed", "record_too_large",
+    "record_store_failed", "unknown",
+})
+NEW_CORNER_PREPARE_REASONS = frozenset({
+    "empty_output", "output_too_large", "no_json", "json_parse_error",
+    "duplicate_key", "not_object", "missing_keys", "extra_keys",
+    "wrong_type", "invalid_text", "unsafe_url", "invalid_items",
+    "invalid_map_spec", "invalid_output",
+})
 
 # A switch that failed before the corner became active settles as
 # ``interrupted`` within about a minute, so the ``failed`` rule never sees it.
@@ -259,6 +277,26 @@ def _bool(value):
     return value if isinstance(value, bool) else None
 
 
+def _prepare_details(entry):
+    """Fixed new-corner preflight outcome, when the evidence file exists."""
+    if not isinstance(entry, dict) or entry.get("present") is not True:
+        return None
+    if entry.get("readable") is not True:
+        return {"prepare_status": "unknown", "prepare_stage": "unknown",
+                "prepare_reason": None, "prepare_age_sec": -1, "prepare_game": None}
+    age = _age(entry.get("age_sec"))
+    if age is not None and age > 30 * 86400:
+        age = None
+    reason = entry.get("reason")
+    return {
+        "prepare_status": _fixed(entry.get("status"), NEW_CORNER_PREPARE_STATUSES),
+        "prepare_stage": _fixed(entry.get("stage"), NEW_CORNER_PREPARE_STAGES),
+        "prepare_reason": reason if reason in NEW_CORNER_PREPARE_REASONS else None,
+        "prepare_age_sec": age if age is not None else -1,
+        "prepare_game": _safe_id(entry.get("game")),
+    }
+
+
 def _iso_utc(epoch):
     try:
         return dt.datetime.fromtimestamp(epoch, dt.timezone.utc).strftime(
@@ -293,22 +331,34 @@ def _snapshot(corners, rotation, audio_priority=None):
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
         switch = {}
-    new_corner = corners.get("new_corner")
+    new_corner = _corner_state_entries(corners, rotation).get("new_corner")
     if not isinstance(new_corner, dict):
         new_corner = {}
+    trpg = corners.get("trpg_ledger")
+    if not isinstance(trpg, dict):
+        trpg = {}
+    trpg_entries = trpg.get("entries_count")
+    trpg_has_entry = type(trpg_entries) is int and trpg_entries > 0
+    trpg_age = trpg.get("latest_age_sec")
+    trpg_poll_votes = trpg.get("latest_poll_votes_total")
     pending_age = rotation.get("pending_age_sec")
     next_due = rotation.get("next_corner_due_in_sec")
     next_age = rotation.get("next_corner_updated_age_sec")
+    last_age = rotation.get("last_result_age_sec")
     result = {
         "active_game": _safe_id(switch.get("active_game")) or "none",
         "switch_phase": _safe_id(switch.get("phase")) or "unknown",
         "new_corner_status": _safe_id(new_corner.get("status")) or "absent",
         "new_corner_game": _safe_id(new_corner.get("game")) or "none",
+        "new_corner_end_reason": _safe_id(new_corner.get("end_reason")) or "none",
+        "new_corner_start_failure_code": _safe_id(new_corner.get("start_failure_code")) or "none",
         "rotation_status": (
             rotation.get("status")
             if isinstance(rotation.get("status"), str)
             and rotation.get("status") in ROTATION_STATUSES else "unknown"
         ),
+        "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
+        "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
         "pending_corner": _safe_id(rotation.get("pending_corner")) or "none",
         "pending_phase": (
             rotation.get("pending_phase")
@@ -316,6 +366,23 @@ def _snapshot(corners, rotation, audio_priority=None):
         ),
         "pending_age_sec": (
             pending_age if type(pending_age) is int and 0 <= pending_age <= 86400 else -1
+        ),
+        "last_result_corner": _safe_id(rotation.get("last_result_corner")) or "none",
+        "last_result_status": _fixed(rotation.get("last_result_status"), LAST_RESULT_STATUSES),
+        "last_result_age_sec": (
+            last_age if type(last_age) is int and 0 <= last_age <= 30 * 86400 else -1
+        ),
+        "trpg_outcome": (
+            _fixed(trpg.get("latest_outcome"), TRPG_RUN_OUTCOMES) if trpg_has_entry else "none"
+        ),
+        "trpg_vote_source": (
+            _fixed(trpg.get("latest_vote_source"), TRPG_VOTE_SOURCES) if trpg_has_entry else "none"
+        ),
+        "trpg_poll_votes_total": (
+            trpg_poll_votes if type(trpg_poll_votes) is int and 0 <= trpg_poll_votes <= 100000 else -1
+        ),
+        "trpg_age_sec": (
+            trpg_age if type(trpg_age) is int and 0 <= trpg_age <= 30 * 86400 else -1
         ),
         "next_corner": _safe_id(rotation.get("next_corner")) or "none",
         "next_corner_due_in_sec": (
@@ -325,6 +392,9 @@ def _snapshot(corners, rotation, audio_priority=None):
             next_age if type(next_age) is int and 0 <= next_age <= 86400 else -1
         ),
     }
+    prepare = _prepare_details(corners.get("new_corner_prepare"))
+    if prepare is not None:
+        result.update(prepare)
     if isinstance(audio_priority, dict):
         mirror = audio_priority.get("mirror")
         framerate = mirror.get("framerate") if isinstance(mirror, dict) else None
@@ -461,6 +531,7 @@ def _later_completed_corner_state(states, corner, at):
 def _abnormal_rows(corners, rotation, now):
     rows = {}
     states = _corner_state_entries(corners, rotation)
+    prepare = _prepare_details(corners.get("new_corner_prepare"))
     for name in CORNER_STATE_NAMES:
         entry = states.get(name)
         if not isinstance(entry, dict):
@@ -510,6 +581,13 @@ def _abnormal_rows(corners, rotation, now):
         if start_failure_code is not None:
             row["end_reason"] = START_FAILURE_END_REASON
             row["start_failure_code"] = start_failure_code
+            if (name == "new_corner" and prepare is not None
+                    and prepare.get("prepare_game") == row.get("game")):
+                row["prepare_status"] = prepare["prepare_status"]
+                row["prepare_stage"] = prepare["prepare_stage"]
+                if prepare.get("prepare_reason"):
+                    row["prepare_reason"] = prepare["prepare_reason"]
+                row["prepare_age_sec"] = prepare["prepare_age_sec"]
         rows[name] = row
 
     audit = rotation.get("failed_corners")
@@ -744,6 +822,12 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
             lines.append(f"  - end_reason: `{row['end_reason']}`")
         if row.get("start_failure_code"):
             lines.append(f"  - start_failure_code: `{row['start_failure_code']}`")
+        if row.get("prepare_status"):
+            lines.append(f"  - prepare_status: `{row['prepare_status']}`")
+        if row.get("prepare_stage"):
+            lines.append(f"  - prepare_stage: `{row['prepare_stage']}`")
+        if row.get("prepare_reason"):
+            lines.append(f"  - prepare_reason: `{row['prepare_reason']}`")
         if row.get("audio_delivery_status"):
             lines.append(f"  - audio_delivery_status: `{row['audio_delivery_status']}`")
         if row.get("audio_delivery_reason"):
@@ -994,15 +1078,32 @@ def run(
             f"active_game={snapshot['active_game']} "
             f"switch_phase={snapshot['switch_phase']} "
             f"rotation_status={snapshot['rotation_status']} "
+            f"queued_manual={snapshot['queued_manual']} "
+            f"manual_pending={snapshot['manual_pending']} "
             f"new_corner_status={snapshot['new_corner_status']} "
             f"new_corner_game={snapshot['new_corner_game']} "
+            f"new_corner_end_reason={snapshot['new_corner_end_reason']} "
+            f"new_corner_start_failure={snapshot['new_corner_start_failure_code']} "
             f"pending_corner={snapshot['pending_corner']} "
             f"pending_phase={snapshot['pending_phase']} "
             f"pending_age_sec={snapshot['pending_age_sec']} "
+            f"last_result={snapshot['last_result_corner']}/{snapshot['last_result_status']} "
+            f"last_result_age_sec={snapshot['last_result_age_sec']} "
+            f"trpg_last={snapshot['trpg_outcome']}/{snapshot['trpg_vote_source']} "
+            f"trpg_poll_votes={snapshot['trpg_poll_votes_total']} "
+            f"trpg_age_sec={snapshot['trpg_age_sec']} "
             f"next_corner={snapshot['next_corner']} "
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
+        if "prepare_status" in snapshot:
+            line += (
+                f" prepare_status={snapshot['prepare_status']}"
+                f" prepare_stage={snapshot['prepare_stage']}"
+                f" prepare_age_sec={snapshot['prepare_age_sec']}"
+            )
+            if snapshot.get("prepare_reason"):
+                line += f" prepare_reason={snapshot['prepare_reason']}"
         if "hanjuku_mirror" in snapshot:
             line += (
                 f" hanjuku_mirror={snapshot['hanjuku_mirror']}"

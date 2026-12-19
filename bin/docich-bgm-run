@@ -49,7 +49,7 @@ SINK="${SOREN_BGM_SINK:-soren_null}"
 BGM_PULSE_SERVER="${PULSE_SERVER:-unix:/run/user/$UID/pulse/native}"
 VOL="${SOREN_BGM_VOLUME:-25}"
 STATE_DIR="${SOREN_BGM_STATE_DIR:-$RUNTIME_REPO/tmp/state}"
-docich_poll_sleep() { sleep "${1:-1}" 2>/dev/null || true; }
+source "$BGM_SCRIPT_DIR/lib/poll_wait.sh" 2>/dev/null || docich_poll_sleep() { sleep "${1:-1}" 2>/dev/null || true; }
 TAG="soren-bgm-loop"
 PLAYER_PID=""
 LAST_REPORT=""

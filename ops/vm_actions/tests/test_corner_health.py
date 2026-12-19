@@ -98,9 +98,18 @@ class AssessTests(unittest.TestCase):
     def test_fixed_enums_stay_in_sync_with_the_rotation_ledger(self):
         sys.path.insert(0, str(ROOT / "src"))
         from docich.corner_rotation import ERROR_KINDS, FAILED_CORNER_REASONS
+        from docich.adapters.new_corner_program import PREPARE_STAGES, PREPARE_STATUSES
+        from ops.vm_actions import collect_diagnostics as collector
 
         self.assertEqual(health.ERROR_KINDS, ERROR_KINDS)
         self.assertEqual(health.FAILED_CORNER_REASONS, FAILED_CORNER_REASONS)
+        self.assertEqual(health.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
+        self.assertEqual(health.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
+        self.assertEqual(health.LAST_RESULT_STATUSES, collector.ROTATION_LAST_RESULT_STATUSES)
+        self.assertEqual(health.TRPG_RUN_OUTCOMES, collector.TRPG_RUN_OUTCOMES)
+        self.assertEqual(health.TRPG_VOTE_SOURCES, collector.TRPG_VOTE_SOURCES)
+        self.assertEqual(collector.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
+        self.assertEqual(collector.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
 
     def test_healthy_snapshot_has_no_alerts(self):
         assessment = health.assess(base_document())
@@ -122,10 +131,20 @@ class AssessTests(unittest.TestCase):
                     "phase": "ready",
                     "active_game": "geography-world-view",
                 },
+                "trpg_ledger": {
+                    "present": True,
+                    "readable": True,
+                    "entries_count": 1,
+                    "latest_outcome": "completed",
+                    "latest_vote_source": "twitch-poll",
+                    "latest_poll_votes_total": 4,
+                    "latest_age_sec": 33,
+                },
             },
         )
         document["diagnostics"]["corners"]["corner_rotation"].update(
             pending_corner="geography-world", pending_phase="dispatched", pending_age_sec=42,
+            last_result_corner="trpg-corner", last_result_status="completed", last_result_age_sec=77,
             next_corner="geography-world", next_corner_due_in_sec=120,
             next_corner_updated_age_sec=20)
         snapshot = health.assess(document)["snapshot"]
@@ -134,10 +153,21 @@ class AssessTests(unittest.TestCase):
             "switch_phase": "ready",
             "new_corner_status": "active",
             "new_corner_game": "geography-world-view",
+            "new_corner_end_reason": "none",
+            "new_corner_start_failure_code": "none",
             "rotation_status": "running",
+            "queued_manual": "absent",
+            "manual_pending": "absent",
             "pending_corner": "geography-world",
             "pending_phase": "dispatched",
             "pending_age_sec": 42,
+            "last_result_corner": "trpg-corner",
+            "last_result_status": "completed",
+            "last_result_age_sec": 77,
+            "trpg_outcome": "completed",
+            "trpg_vote_source": "twitch-poll",
+            "trpg_poll_votes_total": 4,
+            "trpg_age_sec": 33,
             "next_corner": "geography-world",
             "next_corner_due_in_sec": 120,
             "next_corner_updated_age_sec": 20,
@@ -145,20 +175,38 @@ class AssessTests(unittest.TestCase):
 
         document["diagnostics"]["corners"]["game_switch"]["active_game"] = "SECRET/unsafe"
         document["diagnostics"]["corners"]["new_corner"]["status"] = "do/not-publish"
+        document["diagnostics"]["corners"]["new_corner"]["end_reason"] = "SECRET/unsafe"
         document["diagnostics"]["corners"]["corner_rotation"].update(
             pending_corner="SECRET/unsafe", pending_phase="free-text", pending_age_sec=999999,
+            last_result_corner="SECRET/unsafe", last_result_status="free-text", last_result_age_sec=3000000,
             next_corner="SECRET/unsafe", next_corner_due_in_sec=999999,
             next_corner_updated_age_sec=999999)
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot["active_game"], "none")
         self.assertEqual(snapshot["new_corner_status"], "absent")
+        self.assertEqual(snapshot["new_corner_end_reason"], "none")
+        self.assertEqual(snapshot["new_corner_start_failure_code"], "none")
         self.assertEqual(snapshot["pending_corner"], "none")
         self.assertEqual(snapshot["pending_phase"], "none")
         self.assertEqual(snapshot["pending_age_sec"], -1)
+        self.assertEqual(snapshot["last_result_corner"], "none")
+        self.assertEqual(snapshot["last_result_status"], "unknown")
+        self.assertEqual(snapshot["last_result_age_sec"], -1)
         self.assertEqual(snapshot["next_corner"], "none")
         self.assertEqual(snapshot["next_corner_due_in_sec"], -99999)
         self.assertEqual(snapshot["next_corner_updated_age_sec"], -1)
         self.assertNotIn("hanjuku_mirror", snapshot)
+
+    def test_snapshot_projects_manual_queue_presence_without_identity(self):
+        document = base_document(rotation={
+            "queued_manual": True,
+            "manual_pending": True,
+            "manual_pending_corner": "PRIVATE-CORNER",
+        })
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["queued_manual"], "present")
+        self.assertEqual(snapshot["manual_pending"], "present")
+        self.assertNotIn("PRIVATE-CORNER", json.dumps(snapshot))
 
     def test_snapshot_projects_only_the_bounded_hanjuku_mirror_framerate(self):
         document = base_document()
@@ -184,6 +232,90 @@ class AssessTests(unittest.TestCase):
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot["hanjuku_mirror"], "absent")
         self.assertEqual(snapshot["hanjuku_mirror_framerate"], -1)
+
+    def test_snapshot_uses_hard_ceiling_new_corner_fallback(self):
+        document = base_document(rotation={"status": "running"})
+        rotation = document["diagnostics"]["corners"]["corner_rotation"]
+        rotation["corner_states"] = {
+            "new_corner": {
+                "present": True,
+                "readable": True,
+                "status": "interrupted",
+                "game": "geography-world-view",
+            },
+        }
+        document["diagnostics"]["corners"] = {
+            "status": "output_omitted",
+            "reason": "hard_ceiling",
+            "corner_rotation": rotation,
+            "game_switch": {"phase": "ready", "active_game": "sorengame"},
+        }
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["new_corner_status"], "interrupted")
+        self.assertEqual(snapshot["new_corner_game"], "geography-world-view")
+
+    def test_snapshot_and_start_failure_project_prepare_evidence(self):
+        document = base_document(
+            states={
+                "new_corner": {
+                    "readable": True,
+                    "status": "interrupted",
+                    "game": "geography-world-view",
+                    "completed_at": NOW - 900,
+                    "end_reason": "switch-terminal-before-corner-active",
+                    "start_failure_code": "prepare_failed",
+                },
+                "new_corner_prepare": {
+                    "present": True,
+                    "readable": True,
+                    "status": "material_unavailable",
+                    "stage": "production",
+                    "reason": "missing_keys",
+                    "game": "geography-world-view",
+                    "age_sec": 870,
+                },
+            },
+        )
+        assessment = health.assess(document)
+        snapshot = assessment["snapshot"]
+        self.assertEqual(snapshot["new_corner_end_reason"], "switch-terminal-before-corner-active")
+        self.assertEqual(snapshot["new_corner_start_failure_code"], "prepare_failed")
+        self.assertEqual(snapshot["prepare_status"], "material_unavailable")
+        self.assertEqual(snapshot["prepare_stage"], "production")
+        self.assertEqual(snapshot["prepare_reason"], "missing_keys")
+        self.assertEqual(snapshot["prepare_age_sec"], 870)
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["prepare_status"], "material_unavailable")
+        self.assertEqual(row["prepare_stage"], "production")
+        self.assertEqual(row["prepare_reason"], "missing_keys")
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertIn("prepare_status: `material_unavailable`", body)
+        self.assertIn("prepare_reason: `missing_keys`", body)
+
+    def test_prepare_evidence_does_not_attach_to_a_different_new_corner_game(self):
+        document = base_document(
+            states={
+                "new_corner": {
+                    "readable": True,
+                    "status": "interrupted",
+                    "game": "geography-world-view",
+                    "completed_at": NOW - 900,
+                    "end_reason": "switch-terminal-before-corner-active",
+                    "start_failure_code": "prepare_failed",
+                },
+                "new_corner_prepare": {
+                    "present": True,
+                    "readable": True,
+                    "status": "generation_failed",
+                    "stage": "production",
+                    "game": "english-view",
+                    "age_sec": 870,
+                },
+            },
+        )
+        row = health.assess(document)["abnormal"][0]
+        self.assertNotIn("prepare_status", row)
 
     def test_missing_or_unreadable_rotation_is_unavailable(self):
         for document in (
@@ -1050,7 +1182,34 @@ class RunTests(unittest.TestCase):
             health.EXIT_OK,
         )
         self.assertEqual(gh.mutations(), [])
-        self.assertTrue(any(line.startswith("corner health snapshot: ") for line in logs))
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("last_result=none/unknown", snapshot)
+        self.assertIn("trpg_last=none/none", snapshot)
+        self.assertIn("new_corner_end_reason=none", snapshot)
+        self.assertIn("new_corner_start_failure=none", snapshot)
+
+    def test_snapshot_log_includes_fixed_prepare_stage(self):
+        path = self._write(base_document(states={
+            "new_corner_prepare": {
+                "present": True,
+                "readable": True,
+                "status": "invalid_output",
+                "stage": "draft",
+                "reason": "json_parse_error",
+                "game": "geography-world-view",
+                "age_sec": 42,
+            },
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("prepare_status=invalid_output", snapshot)
+        self.assertIn("prepare_stage=draft", snapshot)
+        self.assertIn("prepare_reason=json_parse_error", snapshot)
+        self.assertIn("prepare_age_sec=42", snapshot)
 
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()
@@ -1106,6 +1265,20 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("github.ref_protected == true", self.text)
         self.assertIn("environment: vm-operations", self.text)
         self.assertIn("issues: write", self.text)
+
+    def test_successful_production_deploy_triggers_a_post_deploy_probe(self):
+        self.assertIn('workflows: ["VM operations"]', self.text)
+        self.assertIn("types: [completed]", self.text)
+        self.assertIn("github.event_name == 'workflow_run'", self.text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", self.text)
+        self.assertIn("github.event.workflow_run.event == 'push'", self.text)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", self.text)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", self.text)
+        self.assertIn("github.event.workflow_run.actor.id == 9018513", self.text)
+        self.assertIn("github.event.workflow_run.actor.id == 158243242", self.text)
+
+    def test_owner_dispatch_gate_cannot_cover_workflow_run_implicitly(self):
+        self.assertIn("github.event_name == 'workflow_dispatch' &&\n            github.actor_id == 9018513", self.text)
 
     def test_uses_read_only_diagnostics_and_the_health_module(self):
         self.assertIn("diagnostics docich production", self.text)

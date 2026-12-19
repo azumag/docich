@@ -235,7 +235,10 @@ def _note_autocarry_empty(mem, order, detail):
     recorded = mem.setdefault('autocarry_empty_recorded', {})
     if not isinstance(recorded, dict) or step in recorded:
         return
-    recorded[step] = True
+    # docich#7361: 月末監査は発射確認の frame 記録しか見ず、出撃時のこの診断は
+    # 窓の外にこぼれる。chapter 寿命のこの帳簿に detail を残せば、監査は mem
+    # から直接読んで起票へ同梱できる（v2111 では True だけで経路を残せなかった）。
+    recorded[step] = detail
     _record(mem, 'cards_autocarry_empty', chart_step=step,
             observed_metric=detail,
             reason='台帳に在庫があるのに自動携行が空を返したため、評価時の入力と除外理由を記録する')
@@ -265,19 +268,25 @@ def _auto_carry_safe_cards(mem, order, limit=None):
         fixed = ()
         if step and _plan_region(mem).get('active') == step:
             fixed = tuple(mem.get('picked') or ())
+        trace = {}
         chosen = select_normal_sortie_cards(
-            mem, order, limit=limit, fixed=fixed, excluded=spent | dropped)
+            mem, order, limit=limit, fixed=fixed, excluded=spent | dropped,
+            trace=trace)
         if chosen:
             _record(mem, 'cards_autocarried', chart_step=step,
                     observed_metric={'cards': chosen},
                     reason='計画にカードが無いが通常キット (kit_policy) で選定できる札が在庫にあるため最大3枚まで携行する')
         elif _positive_stock_entries(mem):
-            _note_autocarry_empty(mem, order, {
+            detail = {
                 'path': 'normal_sortie_selector',
                 'stock': dict(sorted(_positive_stock_entries(mem).items())),
                 'spent': sorted(spent), 'dropped': sorted(dropped),
                 'fixed': list(fixed), 'limit': limit,
-            })
+            }
+            # docich#7366: selector の決定的入力（敵・卵否定・予約・利用可能在庫）を
+            # 写し、監査時再評価との発散を起票だけで読み切れるようにする。
+            detail.update({k: v for k, v in trace.items() if v is not None})
+            _note_autocarry_empty(mem, order, detail)
         return chosen
     stock = mem.get('card_stock')
     if not isinstance(stock, dict):
@@ -449,7 +458,7 @@ def _ally_egg_absent_for_capture(mem, general):
 
 def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
                                max_id_sum=ENEMY_EGG_CARD_ID_SUM,
-                               planned_reserve=None, excluded=()):
+                               planned_reserve=None, excluded=(), trace=None):
     """Choose the carry kit for a marker ('normal_sortie') ordinary order.
 
     Pure: reads ``mem``/``order``/``planned_reserve`` without mutating them
@@ -464,10 +473,16 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
     if not isinstance(order, dict):
         return []
     if _is_boss_order(order, mem) or chart.is_boss_castle(order.get('target')):
+        if isinstance(trace, dict):
+            trace['gate'] = 'boss_order'
         return []
     if order.get('corridor') is True and order.get('purpose') == 'move':
+        if isinstance(trace, dict):
+            trace['gate'] = 'corridor_move'
         return []
     if type(limit) is not int or limit < 0:
+        if isinstance(trace, dict):
+            trace['gate'] = 'bad_limit'
         return []
     fixed_list = [c for c in (fixed or ()) if isinstance(c, str) and c in CARD_IDS]
     fixed_id = sum(CARD_IDS[c] for c in fixed_list)
@@ -574,8 +589,30 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
                  nonstrong_droppers + (copies if is_dropper_only else 0))
         walk(index + 1, chosen, id_sum, nonstrong_droppers)
 
+    if isinstance(trace, dict):
+        # docich#7366: 出撃時に空・監査時に非空という発散の切り分けには、
+        # 評価時点の敵・卵否定・予約・利用可能在庫が要る。selector は純粋関数を
+        # 保ち、渡された時だけ入力の写しを残す（監査では渡さない）。
+        enemy_name = None
+        if isinstance(enemy, dict):
+            enemy_name = enemy.get('name') or enemy.get('general')
+        trace.update({
+            'enemy': enemy_name,
+            'enemy_max_hp': enemy_max,
+            'ally_max_hp': ally_max,
+            'need_denial': need_denial,
+            'boss_need': dict(sorted(boss_need.items())) or None,
+            'plan_reserve': dict(sorted(plan_reserve.items())) or None,
+            'avail': dict(sorted(avail.items())) or None,
+            'kinds': list(kinds),
+            'dropper_set': sorted(dropper_set) or None,
+            'excluded': sorted(excluded_set) or None,
+        })
     walk(0, [], 0, 0)
-    return list(best) if best is not None else list(fixed_list)
+    chosen_final = list(best) if best is not None else list(fixed_list)
+    if isinstance(trace, dict):
+        trace['chosen'] = list(chosen_final)
+    return chosen_final
 
 
 # One Down moves the cursor one row and, from the fourth row, scrolls the panel

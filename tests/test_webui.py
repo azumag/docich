@@ -1846,6 +1846,21 @@ class TestHttpHandlers(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _write_newcorner_catalog_config(self, *, enabled=True, paused=False, production=True):
+        path = Path(self.g.config_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            '[corner_rotation]\n'
+            'enabled = true\n'
+            'schedule_mode = "queue"\n'
+            'corners = [{id = "kenbun", adapter = "kenbun", game = "kenbun", '
+            'games = ["geography-world-view"], '
+            f'enabled = {str(enabled).lower()}, paused = {str(paused).lower()}, '
+            'duration_minutes = 1, audio_enabled = true, '
+            f'production_enabled = {str(production).lower()}}}]\n',
+            encoding="utf-8",
+        )
+
     def _write_tsuitate_catalog_config(self, *, enabled=True, paused=False, rotation=True):
         path = Path(self.g.config_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1945,6 +1960,68 @@ class TestHttpHandlers(unittest.TestCase):
         self.assertNotIn(json.loads(owner)["request_id"], json.dumps(view))
         self.assertEqual(view["catalog"][0]["manual_mode"], "queue")
         self.assertTrue(view["catalog"][0]["manual"])
+
+    def test_geography_manual_start_uses_common_queue_when_production_gate_is_open(self):
+        self._write_newcorner_catalog_config()
+        self._write_rotation_state(status="ready", pending=None)
+        with mock.patch.dict(os.environ, {"DOCICH_NEW_CORNER_ENABLED": "1"}), \
+                mock.patch("docich.new_corner_manager.NewCornerManager.run_rotation") as run, \
+                mock.patch("docich.webui.subprocess.Popen") as popen:
+            status, data = self._request("POST", "/api/corners", {
+                "action": "start", "corner": "kenbun", "confirm": True})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["status"], "queued")
+        self.assertIsNone(data["duration_minutes"])
+        self.assertEqual(data["corner"], {
+            "id": "kenbun", "adapter": "kenbun",
+            "game": "kenbun", "target": "rotation",
+        })
+        run.assert_not_called()
+        popen.assert_not_called()
+        status, view = self._request("GET", "/api/corners")
+        self.assertEqual(status, 200, view)
+        self.assertEqual(view["rotation"]["queued_manual"]["corner"], "kenbun")
+        row = view["catalog"][0]
+        self.assertTrue(row["manual"])
+        self.assertTrue(row["manual_start"])
+        self.assertTrue(row["manual_stop"])
+        self.assertEqual(row["manual_mode"], "queue")
+        self.assertEqual(row["state_file"], "new_corner")
+
+    def test_geography_manual_start_stays_closed_when_production_gate_is_closed(self):
+        self._write_newcorner_catalog_config()
+        self._write_rotation_state(status="ready", pending=None)
+        with mock.patch.dict(os.environ, {"DOCICH_NEW_CORNER_ENABLED": "0"}):
+            status, data = self._request("POST", "/api/corners", {
+                "action": "start", "corner": "kenbun", "confirm": True})
+        self.assertEqual(status, 409, data)
+        self.assertEqual(data["error"], "kenbun_manual_refused")
+        self.assertFalse((Path(self.g.state_dir) / "corner_manual_queue.json").exists())
+
+    def test_geography_manual_stop_requests_owned_finish(self):
+        from docich.corner_rotation import CornerRotationManager, STOP_REQUEST_DIR
+        self._write_newcorner_catalog_config()
+        run_dir = Path(self.g.state_dir)
+        run_dir.mkdir(parents=True, exist_ok=True)
+        state = run_dir / "new_corner.json"
+        state.write_text(json.dumps({"schema_version": 1, "status": "active",
+                                     "game": "geography-world-view"}))
+        before = state.read_bytes()
+        with CornerRotationManager(self.g).locked() as acquired, \
+                mock.patch("docich.game_switch.GameSwitchCoordinator.switch") as switch, \
+                mock.patch("docich.webui.subprocess.Popen") as popen:
+            self.assertTrue(acquired)
+            status, data = self._request("POST", "/api/corners", {
+                "action": "stop", "corner": "kenbun", "confirm": True})
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["status"], "queued")
+        marker = json.loads((run_dir / STOP_REQUEST_DIR / state.name).read_text())
+        self.assertEqual(marker["state_file"], state.name)
+        self.assertEqual(state.read_bytes(), before)
+        switch.assert_not_called()
+        popen.assert_not_called()
+        _, view = self._request("GET", "/api/corners")
+        self.assertEqual(view["corners"]["new_corner"]["status"], "active")
 
     def test_tsuitate_manual_start_uses_common_queue_and_stays_manual_only(self):
         self._write_tsuitate_catalog_config()

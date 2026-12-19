@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Shell bridge to docich's native Direct HTTP generation chain.
+# stdout is reserved for generated text; diagnostics stay on stderr/sidecars.
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd)"
+export PYTHONPATH="$ROOT/src"
+exec python3 -P -m docich.direct_generate_cli "$@"

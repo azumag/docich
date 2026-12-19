@@ -1,15 +1,15 @@
-# ぷよぷよクローン — 設計 (企画)
+# 連鎖パズル対戦 — 設計 (企画)
 
 **Date:** 2026-10-18
 **Status:** Planning / non-production.
-**Source issue:** azumag/docich#698 (ぷよぷよクローン)
+**Source issue:** azumag/docich#698
 
 ## Goal
 
 Define the planning and input contract for a stream corner that presents an
-original falling-block "connect 4+" puzzle clone in the style of Puyo Puyo
-(ぷよぷよクローン): rules, piece pairs, controls, chain mechanics, scoring,
-win/loss, the AI opponent, the spectator view, and viewer (同志) participation.
+independent falling-block "connect 4+" chain-puzzle game: rules, piece pairs,
+controls, chain mechanics, scoring, win/loss, the AI opponent, the spectator
+view, and viewer (同志) participation. The public corner name is 連鎖パズル対戦.
 
 This corner is the single-game sibling of the participatory multi-game corner
 (azumag/docich#699). It fixes only the input contract so overlay, progression,
@@ -22,9 +22,8 @@ match runtime, and production startup can be designed separately.
 - No overlay wiring, progression frames, external model billing, deployment,
   or production startup.
 - The fixed fixtures are synthetic and are used only for contract acceptance.
-- No claim that this corner is the original Puyo Puyo, nor a derivative that
-  reproduces Sega's original assets. 「ぷよぷよ」 is a trademark of its owner;
-  this clone is an independent original implementation of the same genre.
+- No third-party game assets, branding, product names, or derivative presentation.
+  This is an independent original implementation.
 
 ## Input contract
 
@@ -43,15 +42,12 @@ Each corner run becomes one structured record (`game` container) containing:
 The fixture also carries `verifiedWebMaterial` (citation provenance) and a
 `nonProductionAcceptance` block.
 
-## Slug variants
+## Naming
 
-The operator may name this corner with any of the following slugs. Every
-variant ships an equivalent fixture and contract test so the corner is
-recognizable regardless of the name used:
-
-- `puyo-puyo-clone` (canonical, from the issue title)
-- `puyo-puyo`
-- `puyo-clone`
+The public name is 連鎖パズル対戦 and the public chat command prefix is
+`!rensa`. Early planning slugs derived from the source issue title are
+obsolete and must not be used in broadcast-facing copy. Internal module and
+state identifiers remain compatibility identifiers only.
 
 ## Non-production acceptance conditions
 
@@ -155,14 +151,14 @@ follows the read-only synthetic-view precedent (`doushi_corner.py` /
   `enabled = true`, and even then manual-queue-only until a later approved
   step drops `manual_only`.
 * WebUI: the row is visible in manual diagnostics and can be queued/stopped
-  (`("puyo", "ぷよぷよクローン")` label) once enabled.
+  (`("puyo", "連鎖パズル対戦")` label) once enabled.
 
 While `enabled = false` the corner can never be selected, not even manually
 (`disabled-or-paused`); enabling is an explicit owner action on the VM.
 
 ## 明示的に後回し (not in PR-3)
 
-チャット参加 (`!puyo join`), progression/成績記録, ネット対戦, TTS,
+チャット参加 (`!rensa join`), progression/成績記録, ネット対戦, TTS,
 自動ローテーション組入 (`enabled = true` / `manual_only = false`),
 本番起動 — each stays a separate explicitly approved slice.
 
@@ -176,7 +172,7 @@ While `enabled = false` the corner can never be selected, not even manually
 
 * `puyo_corner.py` に参加者名簿とチャット操作キューを追加 (引擎はインターネットも
   Twitch も扱わない。入力は呼び出し側が供給する):
-  - `parse_chat(text)`: `!puyo join` / `!puyo leave` / `!puyo <action>`
+  - `parse_chat(text)`: `!rensa join` / `!rensa leave` / `!rensa <action>`
     (action は `ACTIONS` のトークン、大小文字は同一視)。それ以外は None (fail-closed)。
   - `observe_chat(state, user_id=, display_name=, text=, now=)`:
     講読 → 名簿更新/キュー投入。戻り値は `join` / `leave` / `action` / `ignored`。
@@ -208,14 +204,14 @@ While `enabled = false` the corner can never be selected, not even manually
 * `/api/puyo` は callable provider に対応し、ライブ本体は `phase` / `participants`
   を返す。provider が失敗したら `{ok:false}` を返す (stale データを出さない)。
 * HTML: 参加者名と状態 (`対局中` / `対局終了`) を表示、案内タグ
-  「チャット参加 !puyo join」。
+  「チャット参加 !rensa join」。
 
 ### 読み上げ (opt-in)
 
 * `puyo_narration.py`: doushi_narration と同じ二つの検証済みシンク
   (`overlay_queue.append_event`, category=game / `soren_output.enqueue_audio_text`)。
   固定文のみ・数字有界・チャットの表示名は読まない。
-  - start: 対戦開始 + `!puyo join` 案内 (スロット開始時に1回)。
+  - start: 対戦開始 + `!rensa join` 案内 (スロット開始時に1回)。
   - result: 台帳の今枠内ラウンド記録 (`started_at-60s ≤ ended_at` かつ直近7日) から
     勝者/得点/参加者数を1文で。検証できない記録は読まない (fail-closed)。
 * `PuyoProgramManager(audio_enabled=, announce=)`: at-most-once 記録を状態に残す
@@ -241,9 +237,8 @@ config マージ後の VM 配備・GameSwitch 経由の初回予約・`chat_inbo
 この PR の範囲では未実行・未検証。PR 本文と本節に事実として記録する。
 ## Engine integration from PR #2491 (owner-approved merge, 2026-10-18)
 
-The owner directed merging the closed PR #2491 engine branch
-(`feat/698-puyo-puyo-clone-core`) into this PR so both implementations become
-one module. Integrated features, all still offline:
+The owner directed merging the closed PR #2491 engine branch into this PR so
+both implementations become one module. Integrated features, all still offline:
 
 * **Tsu-faithful scoring tables** — `_chain_score` is now
   `(chain power + color bonus + connected-group bonus) x perPuyo x blocks`

@@ -3172,6 +3172,74 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
             reason=reason)
 
 
+# docich#7370: consecutive text/unknown frames without any battle evidence
+# while a battle record is open. 80 observations is about two minutes at the
+# normal cadence. A live battle shows its panel, a battle menu, or a battle
+# kind long before that; a record that old on pure narration is the starved
+# end detection of a finished fight (g1706 ch7 4-12: the year-end present
+# line held 300 s while the leftover record -- with summon_scene latched --
+# disabled phase_a_escape, the scene holds, and event text advance, and the
+# corner died screen_stalled).
+BATTLE_TEXT_STALE_MAX = 80
+
+
+def note_battle_text_stale(mem, kind, panel_present):
+    """Count battle-evidence-free text/unknown frames on the open record.
+
+    Returns True once the count reaches BATTLE_TEXT_STALE_MAX, when the caller
+    must close the record. Any other kind -- or a frame whose battle panel is
+    still visible -- is live evidence and restarts the count. The count is
+    deliberately kind-only: a long summon scene that keeps interleaving menus
+    or the panel never accumulates, while pure narration with no panel at all
+    is exactly the shape whose escape paths the leftover record suppresses.
+    """
+    cur = mem.get('battle')
+    if not isinstance(cur, dict):
+        return False
+    if kind not in ('text', 'unknown') or panel_present:
+        cur.pop('text_stale_n', None)
+        return False
+    cur['text_stale_n'] = int(cur.get('text_stale_n') or 0) + 1
+    return cur['text_stale_n'] >= BATTLE_TEXT_STALE_MAX
+
+
+def close_stale_text_battle(mem, screen_kind):
+    """Close a battle record whose end detection starved on pure narration.
+
+    Unlike battle_end there is no outcome to settle: the fight is not
+    observable any more, so no win/loss is recorded and no general is marked
+    defeated. Card evidence migrates exactly as in battle_end so the monthly
+    audit still sees what was selected. The attack plan entry is dropped with
+    the record -- the sortie this battle belonged to is over either way.
+    """
+    cur = mem.get('battle')
+    if not isinstance(cur, dict):
+        return False
+    if _is_boss_entry_seed(cur):
+        _close_boss_entry_seed(
+            mem, cur, screen_kind,
+            '戦闘前記録のまま戦闘証拠のない文体画面が上限まで続いたため、生存不能な記録として閉じる')
+        return True
+    _migrate_card_evidence(mem)
+    labels = _battle_labels(cur)
+    stale_n = int(cur.get('text_stale_n') or 0)
+    mem['battle_seen'] = None
+    mem.pop('melee_opening_candidate', None)
+    mem.pop('boss_seed_handoff', None)
+    mem.pop('battle', None)
+    _plan_region(mem)['attack'] = None
+    _record(mem, 'battle_stale_text_expired', **labels,
+            ally=cur.get('ally'), enemy=cur.get('enemy'), castle=cur.get('castle'),
+            side=cur.get('side'), screen_kind=screen_kind,
+            observed_metric={'text_stale_observations': stale_n,
+                             'limit': BATTLE_TEXT_STALE_MAX,
+                             'summon_scene': bool(cur.get('summon_scene')),
+                             'ally_hp': cur.get('ally_hp'),
+                             'enemy_hp': cur.get('enemy_hp')},
+            reason='戦闘パネル・メニューを伴わない文体/unknown画面が上限まで続いたため、終了検出を逃した戦闘記録を勝敗なしで閉じて会話の脱出経路を回復する')
+    return True
+
+
 def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False,
                attack_continues=False, panel_changed=False):
     _hold_general_loss_metric(mem)
@@ -3514,6 +3582,11 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                                  int(predecessor_egg.get('egg_selected') or 0)),
                              'egg_summon_seen': bool(cur.get('egg_summon_seen')
                                                      or predecessor_egg.get('egg_summon_seen')),
+                             # docich#7432: 卵を残して敗北した戦闘で、total_cap
+                             # の救済再召喚（last resort）がどのゲートで止まった
+                             # かの内訳。None は block 未発生または未評価。
+                             'egg_last_resort_gates': (cur.get('egg_last_resort_gates')
+                                                       or predecessor_egg.get('egg_last_resort_gates')),
                              # owner (F2): 白行の実測。台帳由来の
                              # own_egg_positive_observed だけでは「使える卵を
                              # 見た」証拠にならないため、監査が両者を区別

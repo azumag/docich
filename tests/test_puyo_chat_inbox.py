@@ -77,7 +77,7 @@ class TestAppendChat(ChatInboxTestBase):
         runtime = self._activate()
         result = inbox.append_chat(
             self.state_dir, user_id="12345",
-            display_name="viewer", text="!puyo join", msg_id="m1")
+            display_name="viewer", text="!rensa join", msg_id="m1")
         self.assertEqual(result, {"status": "appended"})
         lines = self._lines(runtime)
         self.assertEqual(len(lines), 1)
@@ -85,7 +85,7 @@ class TestAppendChat(ChatInboxTestBase):
         self.assertEqual(set(lines[0]), {"user_id", "display_name", "text"})
         self.assertEqual(
             lines[0],
-            {"user_id": "12345", "display_name": "viewer", "text": "!puyo join"})
+            {"user_id": "12345", "display_name": "viewer", "text": "!rensa join"})
 
     def test_text_is_truncated_at_200_chars(self):
         runtime = self._activate()
@@ -99,10 +99,10 @@ class TestAppendChat(ChatInboxTestBase):
         runtime = self._activate()
         first = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="dup-1")
+            text="!rensa join", msg_id="dup-1")
         second = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="dup-1")
+            text="!rensa join", msg_id="dup-1")
         self.assertEqual(first["status"], "appended")
         self.assertEqual(second, {"status": "skipped", "reason": "duplicate"})
         self.assertEqual(len(self._lines(runtime)), 1)
@@ -131,7 +131,7 @@ class TestAppendChat(ChatInboxTestBase):
             with self.assertRaises(inbox.ChatInboxError):
                 inbox.append_chat(
                     self.state_dir, user_id="1", display_name="v",
-                    text="!puyo join", msg_id="short-write",
+                    text="!rensa join", msg_id="short-write",
                 )
 
     def test_short_inbox_write_rolls_back_partial_jsonl(self):
@@ -228,14 +228,14 @@ class TestFailClosed(ChatInboxTestBase):
         self.state_dir.mkdir(parents=True)
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="m1")
+            text="!rensa join", msg_id="m1")
         self.assertEqual(result, {"status": "skipped", "reason": "no_puyo_slot"})
         self.assertEqual(list(self.state_dir.rglob("chat_inbox.jsonl")), [])
 
     def test_missing_state_dir_is_noop(self):
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="m1")
+            text="!rensa join", msg_id="m1")
         self.assertEqual(result, {"status": "skipped", "reason": "no_puyo_slot"})
 
     def test_corrupt_canonical_is_noop(self):
@@ -244,7 +244,7 @@ class TestFailClosed(ChatInboxTestBase):
                                                        encoding="utf-8")
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="m1")
+            text="!rensa join", msg_id="m1")
         self.assertEqual(result, {"status": "skipped", "reason": "no_puyo_slot"})
 
     def test_other_game_active_is_noop(self):
@@ -252,7 +252,7 @@ class TestFailClosed(ChatInboxTestBase):
         runtime = self._activate(game="nethack")
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="m1")
+            text="!rensa join", msg_id="m1")
         self.assertEqual(result, {"status": "skipped", "reason": "no_puyo_slot"})
         self.assertFalse(self._inbox(runtime).exists())
 
@@ -266,7 +266,7 @@ class TestFailClosed(ChatInboxTestBase):
         try:
             result = inbox.append_chat(
                 self.state_dir, user_id="1", display_name="v",
-                text="!puyo join", msg_id="switching")
+                text="!rensa join", msg_id="switching")
         finally:
             lock.release()
         self.assertEqual(result, {"status": "skipped", "reason": "switch_busy"})
@@ -282,7 +282,7 @@ class TestFailClosed(ChatInboxTestBase):
         self.store.canonical.save(state)
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="draining")
+            text="!rensa join", msg_id="draining")
         self.assertEqual(result, {"status": "skipped", "reason": "no_puyo_slot"})
         self.assertFalse(self._inbox(runtime).exists())
 
@@ -291,7 +291,7 @@ class TestFailClosed(ChatInboxTestBase):
         runtime = self._activate(make_dir=False)
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="m1")
+            text="!rensa join", msg_id="m1")
         self.assertEqual(result, {"status": "skipped", "reason": "no_puyo_slot"})
         self.assertFalse(self._inbox(runtime).exists())
 
@@ -299,7 +299,7 @@ class TestFailClosed(ChatInboxTestBase):
         runtime = self._activate()
         result = inbox.append_chat(
             self.state_dir, user_id="", display_name="v",
-            text="!puyo join", msg_id="m1")
+            text="!rensa join", msg_id="m1")
         self.assertEqual(result["status"], "skipped")
         self.assertFalse(self._inbox(runtime).exists())
 
@@ -329,7 +329,7 @@ class TestSeenSidecar(ChatInboxTestBase):
             with self.assertRaises(inbox.ChatInboxError):
                 inbox.append_chat(
                     self.state_dir, user_id="1", display_name="v",
-                    text="!puyo join", msg_id="short-id",
+                    text="!rensa join", msg_id="short-id",
                 )
         # A failed reservation must never reach the consumer inbox.
         self.assertEqual(len(self._lines(runtime)), 0)
@@ -355,7 +355,7 @@ class TestSeenSidecar(ChatInboxTestBase):
             with self.assertRaises(inbox.ChatInboxError):
                 inbox.append_chat(
                     self.state_dir, user_id="1", display_name="v",
-                    text="!puyo join", msg_id="torn-id",
+                    text="!rensa join", msg_id="torn-id",
                 )
         # (a) the torn tail is rolled back: the sidecar keeps its exact
         # pre-failure content, with no newline-less fragment.
@@ -363,21 +363,21 @@ class TestSeenSidecar(ChatInboxTestBase):
         # (b) dedup still works for ids that were already recorded.
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="m1",
+            text="!rensa join", msg_id="m1",
         )
         self.assertEqual(result, {"status": "skipped", "reason": "duplicate"})
         # (c) the next id lands on its own line instead of concatenating
         # onto a torn tail, so its dedup record stays usable on retry.
         result = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="next-id",
+            text="!rensa join", msg_id="next-id",
         )
         self.assertEqual(result["status"], "appended")
         self.assertEqual(
             seen.read_text(encoding="utf-8").splitlines(), ["m1", "next-id"])
         retry = inbox.append_chat(
             self.state_dir, user_id="1", display_name="v",
-            text="!puyo join", msg_id="next-id",
+            text="!rensa join", msg_id="next-id",
         )
         self.assertEqual(retry, {"status": "skipped", "reason": "duplicate"})
 
@@ -390,11 +390,11 @@ class TestSeenSidecar(ChatInboxTestBase):
         with patch.object(inbox, "_append_line", side_effect=OSError("disk full")):
             with self.assertRaises(inbox.ChatInboxError):
                 inbox.append_chat(self.state_dir, user_id="1",
-                                  display_name="v", text="!puyo join",
+                                  display_name="v", text="!rensa join",
                                   msg_id="reserved-id")
         self.assertEqual(self._lines(runtime), [])
         result = inbox.append_chat(self.state_dir, user_id="1",
-                                   display_name="v", text="!puyo join",
+                                   display_name="v", text="!rensa join",
                                    msg_id="reserved-id")
         self.assertEqual(result, {"status": "skipped", "reason": "duplicate"})
         self.assertEqual(self._lines(runtime), [])
@@ -476,7 +476,7 @@ class TestMain(unittest.TestCase):
                     "--state-dir", str(state_dir),
                     "--user-id", "42",
                     "--display-name", "viewer",
-                    "--text", "!puyo join",
+                    "--text", "!rensa join",
                     "--msg-id", "abc-1",
                 ])
             self.assertEqual(rc, 0)
@@ -488,7 +488,7 @@ class TestMain(unittest.TestCase):
                     "--state-dir", str(state_dir),
                     "--user-id", "42",
                     "--display-name", "viewer",
-                    "--text", "!puyo join",
+                    "--text", "!rensa join",
                     "--msg-id", "abc-1",
                 ])
             self.assertEqual(rc, 0)

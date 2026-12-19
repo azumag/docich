@@ -112,6 +112,37 @@ html[data-prediction-active="1"] #feed { height: 578px; }
   gap: 4px;
   overflow: hidden;
 }
+
+/* ADR 0009 段階 3: yield PiP スロット。既定（data-soren-pip なし）では
+   display:none でレイアウトに一切影響しない。pip 中は右レールを flex
+   列にしてスロット分だけ #feed を自動で縮める。固定高ルール（予想・
+   次コーナー・コーナー別バリアント）との詳細度競合を避けるため、
+   pip 契約の幾何だけは !important で固定する（ pip は一時的な安全
+   モードであり、かき消し禁止の契約が最優先）。 */
+#soren-pip-slot { display: none; }
+html[data-soren-pip="1"] #broadcast-sidebar {
+  display: flex !important;
+  flex-direction: column !important;
+}
+html[data-soren-pip="1"] #broadcast-sidebar .feed-head,
+html[data-soren-pip="1"] #broadcast-sidebar #next-corner,
+html[data-soren-pip="1"] #broadcast-sidebar #prediction-round {
+  flex: 0 0 auto !important;
+}
+html[data-soren-pip="1"] #soren-pip-slot {
+  display: block !important;
+  flex: 0 0 var(--soren-pip-spacer, 172px) !important;
+}
+/* 下寄せ矩形（既定の右下）ではスロットをレール末尾へ送り、
+   下部の帯を空ける。flex の order だけで制御し、DOM は無改変。 */
+html[data-soren-pip-pos="bottom"] #soren-pip-slot {
+  order: 10 !important;
+}
+html[data-soren-pip="1"] #feed {
+  flex: 1 1 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+}
 .feed-panel {
   min-width: 0;
   min-height: 0;
@@ -1508,6 +1539,7 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
   </section>
   <section id="bottom-rail" class="rail" aria-live="polite"><div id="toast-grid"></div></section>
   <aside id="broadcast-sidebar">
+    <div id="soren-pip-slot" aria-hidden="true"></div>
     <div class="feed-head"><span id="feed-label">GAME + OPS</span><span id="feed-age">--</span></div>
     <section id="next-corner" aria-label="次のコーナー" aria-live="polite"></section>
     <section id="prediction-round" aria-label="チャネルポイント予想" aria-live="polite"></section>
@@ -3955,7 +3987,40 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
     const text = progress ? progress.replace('｜終了', '\n終了') + (current ? '\n' + current : '') : '';
     if (panel.textContent !== text) { panel.textContent = text; panel.style.whiteSpace = 'pre-line'; }
   }
+  // ADR 0009 段階 3: yield PiP スロット。state.yieldPip はサーバ側で
+  // スロット対応矩形だけに検証済みだが、クライアントでも fail-closed に
+  // 値を検査する。不正・欠損・陳腐（updatedAt 10 秒超）なら属性を外し、
+  // 即座に通常レイアウトへ戻す。既定では属性が立たず、既存レイアウトは
+  // 1px も変わらない。
+  function renderPipSlot() {
+    const root = document.documentElement;
+    const rect = state?.yieldPip?.rect;
+    const fresh = Number.isFinite(state?.updatedAt)
+      && Math.abs(Math.floor(Date.now() / 1000) - state.updatedAt) <= 10;
+    const active = !!(fresh && rect
+      && Number.isFinite(rect.h) && Number.isFinite(rect.y)
+      && rect.h > 0 && rect.y >= 0);
+    if (active) {
+      // 帯の位置: 最上段（y=0）か最下段（y+h=720）。スロット高は
+      //   top:    rect.y + rect.h - padding-top(8)
+      //   bottom: (720 - padding-bottom(7)) - rect.y
+      // で、パディング分だけ帯がコンテンツ領域へ食い込む分を引く。
+      const bottom = rect.y + rect.h >= 720;
+      const spacer = bottom
+        ? Math.max(0, 720 - 7 - rect.y)
+        : Math.max(0, rect.y + rect.h - 8);
+      root.style.setProperty('--soren-pip-spacer', `${spacer}px`);
+      if (root.dataset.sorenPip !== '1') root.dataset.sorenPip = '1';
+      const pos = bottom ? 'bottom' : 'top';
+      if (root.dataset.sorenPipPos !== pos) root.dataset.sorenPipPos = pos;
+    } else {
+      root.style.removeProperty('--soren-pip-spacer');
+      if (root.dataset.sorenPip) delete root.dataset.sorenPip;
+      if (root.dataset.sorenPipPos) delete root.dataset.sorenPipPos;
+    }
+  }
   function render() {
+    renderPipSlot();
     renderPrediction();
     renderNextCorner();
     if (!state) return;

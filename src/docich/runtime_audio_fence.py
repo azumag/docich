@@ -50,17 +50,44 @@ def _trpg_live(run):
         raise ValueError('terminal or inactive run')
 
 
-def _geography_world_live(run):
-    if run.get('corner') != 'geography-world' or run.get('status') != 'active':
-        raise ValueError('terminal or inactive run')
+def _new_corner_live(corner_id):
+    def check(run):
+        if run.get('corner') != corner_id or run.get('status') != 'active':
+            raise ValueError('terminal or inactive run')
+    return check
+
+
+# Keep this tuple in sync with new_corner_runtime.CORNER_SPECS. The helper is
+# copied into the audio runtime as one standalone file, so it cannot import the
+# registry here; tests compare the two lists in the repository.
+NEW_CORNER_IDS = (
+    'world-history',
+    'research-paper',
+    'engineering',
+    'information_engineering',
+    'electronics',
+    'architecture',
+    'meriken-economics',
+    'meriken-business',
+    'mega-infrastructure',
+    'physics',
+    'english',
+    'international-politics',
+    'geography-world',
+    'math',
+    'ai-civilization-observer',
+)
 
 
 # game -> (run record file name, liveness predicate)
 GAMES = {
     'hanjuku-hero': ('hanjuku_run.json', _hanjuku_live),  # family: original-only
     'trpg-view': ('trpg_session.json', _trpg_live),
-    'geography-world-view': ('new_corner_runtime.json', _geography_world_live),
 }
+GAMES.update({
+    f'{corner_id}-view': ('new_corner_runtime.json', _new_corner_live(corner_id))
+    for corner_id in NEW_CORNER_IDS
+})
 
 
 def validate(value, *, enforce_expiry=True):
@@ -112,7 +139,9 @@ def sidecar(target):
 
 def required(target):
     name = Path(target).name
-    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:'))
+    # Retired chart-659 namespace stays required so leftover queued chart
+    # audio is rejected fail-closed instead of being played as ordinary audio.
+    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:', '_chart:chart-659.'))
             or sidecar(target).exists() or sidecar(target).is_symlink())
 
 

@@ -1,5 +1,8 @@
 # broadcast/radio_factcheck.sh - ファクトチェック, Webグラウンディング
 _RADIO_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+if [ -f "$_RADIO_DOCICH_ROOT/scripts/radio/direct_generate.sh" ]; then
+	. "$_RADIO_DOCICH_ROOT/scripts/radio/direct_generate.sh"
+fi
 
 _radio_extract_grounding_query() {
 	local corner_name="$1" prompt_context="$2" selected_news="${3:-}" query=""
@@ -163,6 +166,16 @@ _radio_factcheck_timeout_for_model() {
 	esac
 }
 
+# Direct HTTP chain-stage validation for fact-check candidates.  Length/style
+# comparison with the original body remains in the caller; this validator only
+# rejects structurally unusable or provider-error output before accepting a stage.
+_radio_is_valid_factcheck_candidate() {
+	local raw="$1" safe_script
+	[ -n "$raw" ] || return 1
+	safe_script=$(printf '%s\n' "$raw" | _radio_cleanup_fact_checked_text | _sanitize_onair_text | _normalize_radio_tone)
+	_is_valid_radio_talk "$safe_script"
+}
+
 _radio_fact_check_body() {
 	local corner_name="$1" prompt_context="$2" talk_body="$3" selected_news="${4:-}"
 	if ! _radio_should_fact_check "$corner_name"; then
@@ -241,39 +254,73 @@ PROMPT
 
 	local model
 	local seen_models=" "
-	local factcheck_agents=("${RADIO_FACT_CHECK_AGENT:-}" "${RADIO_FACT_CHECK_SECONDARY:-}" "${RADIO_FACT_CHECK_FALLBACK:-}" "${RADIO_FACT_CHECK_TERTIARY:-}" "${RADIO_FACT_CHECK_QUINARY:-}")
+	local direct_factcheck_enabled=0
+	local -a factcheck_agents=()
+	if [ "${DOCICH_RADIO_DIRECT_HTTP:-1}" = "1" ] &&
+		declare -F _docich_direct_generate >/dev/null 2>&1 &&
+		_docich_direct_generate_available; then
+		direct_factcheck_enabled=1
+		factcheck_agents+=("direct-http")
+	fi
+	if [ "$direct_factcheck_enabled" != "1" ] || [ "${DOCICH_RADIO_DIRECT_FALLBACK_CLI:-1}" != "0" ]; then
+		factcheck_agents+=("${RADIO_FACT_CHECK_AGENT:-}" "${RADIO_FACT_CHECK_SECONDARY:-}" "${RADIO_FACT_CHECK_FALLBACK:-}" "${RADIO_FACT_CHECK_TERTIARY:-}" "${RADIO_FACT_CHECK_QUINARY:-}")
+	fi
 	for model in "${factcheck_agents[@]}"; do
 		[ -n "$model" ] || continue
 		case "$seen_models" in
 		*" $model "*) continue ;;
 		esac
 		seen_models="${seen_models}${model} "
-		local model_timeout
-		model_timeout=$(_radio_factcheck_timeout_for_model "$model" "$factcheck_timeout")
-		log "[RADIO:${corner_name}] fact-check中... (${model}, timeout=${model_timeout}s)" >&2
-		raw_output=$(RADIO_OPENCODE_TIMEOUT="$model_timeout" _run_opencode_radio "$model" "$prompt_file")
+		local model_timeout model_log="$model"
+		if [ "$model" = "direct-http" ]; then
+			model_timeout="${DOCICH_RADIO_DIRECT_TIMEOUT:-120}"
+			log "[RADIO:${corner_name}] fact-check中... (direct-http, timeout=${model_timeout}s)" >&2
+			local direct_rc=0
+			if raw_output=$(_docich_direct_generate \
+				"RADIO:${corner_name}:factcheck" "$prompt_file" "${DOCICH_RADIO_DIRECT_AGENTS:-@direct_default}" \
+				"$model_timeout" "${DOCICH_RADIO_DIRECT_BUDGET:-120}" "_radio_is_valid_factcheck_candidate" \
+				"$factcheck_dir/direct_last_agent" "$factcheck_dir/direct_failure_kind"); then
+				direct_rc=0
+			else
+				direct_rc=$?
+			fi
+			if ! _docich_direct_fallback_allowed_rc "$direct_rc"; then
+				log "[RADIO:${corner_name}] fact-check direct-http制御終了(rc=${direct_rc})のためlegacy候補へ進まず元原稿で続行" >&2
+				break
+			fi
+			model_log=$(cat "$factcheck_dir/direct_last_agent" 2>/dev/null || true)
+			[ -n "$model_log" ] || model_log="direct-http"
+		else
+			model_timeout=$(_radio_factcheck_timeout_for_model "$model" "$factcheck_timeout")
+			log "[RADIO:${corner_name}] fact-check中... (${model}, timeout=${model_timeout}s)" >&2
+			raw_output=$(RADIO_OPENCODE_TIMEOUT="$model_timeout" _run_opencode_radio "$model" "$prompt_file")
+		fi
 		safe_script=$(printf '%s\n' "$raw_output" | _radio_cleanup_fact_checked_text | _sanitize_onair_text | _normalize_radio_tone)
 		issues=$(printf '%s\n' "$raw_output" | _radio_extract_fact_check_issues)
 		if _is_valid_radio_talk "$safe_script"; then
 			if ! _radio_fact_check_length_ok "$talk_body" "$safe_script"; then
 				last_candidate=""
-				log "[RADIO:${corner_name}] fact-check短文化しすぎ (${model}) -> 次候補へ" >&2
+				log "[RADIO:${corner_name}] fact-check短文化しすぎ (${model_log}) -> 次候補へ" >&2
 				continue
 			fi
 			style_reason=$(_radio_fact_check_style_reason "$talk_body" "$safe_script" "$issues")
 			if [ -n "$style_reason" ]; then
 				last_candidate=""
-				log "[RADIO:${corner_name}] fact-check平板化しすぎ (${model}) -> 次候補へ (${style_reason})" >&2
+				log "[RADIO:${corner_name}] fact-check平板化しすぎ (${model_log}) -> 次候補へ (${style_reason})" >&2
 				continue
 			fi
 			last_candidate="$safe_script"
 			issue_preview=$(printf '%s\n' "$issues" | sed '/^[[:space:]]*$/d' | head -n 2 | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g; s/[[:space:]]*$//')
 			if [ -n "$issue_preview" ] && [ "$issue_preview" != "なし" ]; then
-				log "[RADIO:${corner_name}] fact-check通過 (${model}): ${issue_preview}" >&2
+				log "[RADIO:${corner_name}] fact-check通過 (${model_log}): ${issue_preview}" >&2
 			else
-				log "[RADIO:${corner_name}] fact-check通過 (${model})" >&2
+				log "[RADIO:${corner_name}] fact-check通過 (${model_log})" >&2
 			fi
-			if command -v _ai_stats_record >/dev/null 2>&1; then
+			if [ "$model" = "direct-http" ]; then
+				if command -v _ai_stats_record >/dev/null 2>&1; then
+					_ai_stats_record "winner" "RADIO:${corner_name}:factcheck" "$model_log" "0" "$model_log"
+				fi
+			elif command -v _ai_stats_record >/dev/null 2>&1; then
 				local resolved_model="$model"
 				case "$model" in
 				openrouter:*) resolved_model="openrouter/${model#openrouter:}" ;;

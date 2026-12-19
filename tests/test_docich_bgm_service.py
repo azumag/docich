@@ -43,6 +43,7 @@ class DocichBgmServiceTests(unittest.TestCase):
         self.assertNotIn("games/soviet_now", runner)
         self.assertIn("DOCICH_BGM_OWNER", runner)
         self.assertIn("SOREN_BGM_STATE_DIR", runner)
+        self.assertIn('source "$BGM_SCRIPT_DIR/lib/poll_wait.sh"', runner)
         self.assertIn("inputs_signature", runner)
         self.assertIn("REVALIDATE_SECS", runner)
 
@@ -116,6 +117,40 @@ class DocichBgmServiceTests(unittest.TestCase):
             env_file = Path(tmp) / ".env"
             env_file.write_text("DOCICH_BGM_OWNER='docich'\n", encoding="utf-8")
             self.assertEqual(bgm_owner.resolve_unit(environ={}, env_file=env_file), bgm_owner.DOCICH_UNIT)
+
+    def test_status_reports_legacy_rollback_unit_and_guard_preconditions(self):
+        class Done:
+            def __init__(self, stdout="", returncode=0):
+                self.stdout = stdout
+                self.returncode = returncode
+
+        def run(argv, **kwargs):
+            if argv[:2] == ["systemctl", "is-enabled"]:
+                return Done("enabled\n")
+            if argv[:3] == ["systemctl", "is-active", "--quiet"]:
+                return Done(returncode=0 if argv[3] == bgm_install.LEGACY_UNIT_NAME else 1)
+            if argv[:2] == ["systemctl", "is-active"]:
+                return Done("active\n" if argv[2] == bgm_install.LEGACY_UNIT_NAME else "inactive\n")
+            raise AssertionError(argv)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            legacy_source_dir = home / "soren/deploy/soren-bgm"
+            legacy_source_dir.mkdir(parents=True)
+            unit_dir = Path(tmp) / "units"
+            unit_dir.mkdir()
+            source = "[Service]\nExecStart=/home/ubuntu/soren/bgm_worker.sh\n"
+            (legacy_source_dir / bgm_install.LEGACY_UNIT_NAME).write_text(source, encoding="utf-8")
+            (unit_dir / bgm_install.LEGACY_UNIT_NAME).write_text(source, encoding="utf-8")
+            guard = home / "soren/wait_soren_bgm_pulse.sh"
+            guard.write_text("#!/bin/sh\n", encoding="utf-8")
+            guard.chmod(0o755)
+            status = bgm_install.collect_status(bgm_install.Paths(home, unit_dir), run=run)
+
+        legacy = status["legacy_unit"]
+        self.assertTrue(legacy["installed"])
+        self.assertTrue(legacy["matches_source"])
+        self.assertTrue(status["legacy_pulse_guard_executable"])
 
     def test_install_print_config_and_status_are_read_only(self):
         for args in (["--print-config"], ["--status"]):

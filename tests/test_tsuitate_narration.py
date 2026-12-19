@@ -236,6 +236,25 @@ def test_announce_intro_publishes_both_sinks_once(env):
     assert "https://tsuitateviewer.web.app/" in chat[0][0]
 
 
+def test_brain_change_is_published_before_the_fixed_intro(env):
+    overlay, speech = [], []
+    change = "前回はbrain v36、今回はv37です。候補の順序を変える調整です。"
+    result = tn.announce_intro(
+        env.g, request_id="req-brain", brain_change=change, audio_enabled=True,
+        overlay=lambda root, event: overlay.append(event),
+        speech=lambda g, text, *, context, speaker: speech.append((text, context)),
+        chat=lambda *args, **kwargs: None,
+        now=lambda: 1234.0,
+    )
+
+    assert result["overlay"] == {"sent": 2, "failed": 0, "skipped": 0}
+    assert result["speech"] == {"sent": 2, "failed": 0, "skipped": 0}
+    assert [event["title"] for event in overlay] == [tn.BRAIN_CHANGE_TITLE, tn.INTRO_TITLE]
+    assert overlay[0]["source_id"] == "tsuitate:brain:req-brain"
+    assert overlay[1]["source_id"] == "tsuitate:intro:req-brain"
+    assert speech == [(change, tn.BRAIN_CHANGE_CONTEXT), (tn.INTRO_TEXT, tn.INTRO_CONTEXT)]
+
+
 def test_intro_chat_delivery_key_changes_per_corner_request(env):
     chat = []
     for request_id in ("req-a", "req-b"):

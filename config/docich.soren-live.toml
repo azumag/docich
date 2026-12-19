@@ -47,13 +47,20 @@ games = []
 
 [corner_rotation]
 enabled = true
-# "interval": 一定間隔。次の発火は「直近の発火 + interval_minutes」。
+# "interval": 通常終了したコーナーの duration_class 別の終了後ギャップを使う。
+# interval_minutes は実行中の予告・legacy ledger のfallback cadence。
 # "queue": 間隔アンカーを使わず、共有スロットが空き次第、cooldown外の候補から
 #          一様ランダム（seed再現・slotごとに再抽選）で連続発火する。
 schedule_mode = "interval"
-# 目標間隔（分）。30 = 30分ごとに1本。未設定なら 24h/N。
+# 基準間隔（分）。medium/long gapの既定値であり、実行中予告とlegacy ledgerでは
+# start+この値をfallbackに使う。未設定なら 24h/N。
 # 2026-12-09 オーナー判断: コーナー数の増加に合わせて30分間隔へ短縮する。
 interval_minutes = 30
+# 通常終了後から次コーナー開始までの待ち時間（分）。2026-12-20 オーナー判断:
+# 短いコーナーは15分、中程度は30分、半熟英雄など長時間も暫定30分。
+short_gap_minutes = 15
+medium_gap_minutes = 30
+long_gap_minutes = 30
 # 同一cornerの再選択を許すまでのrolling窓。予約・実開始・終了・手動使用を数える。
 # 全eligible cornerがcooldown中になった場合だけ、残りが最短のcornerを次の枠で開始する
 # （24h cooldownの唯一の例外、2026-11-22 オーナー決定）。
@@ -70,29 +77,29 @@ prediction_handoff_seconds = 0
 # 定期tickは canonical `docich-corner-rotation.timer`（移行期間は
 # `docich-retro-corner.timer` が同unitへのalias）が毎分実行する。
 corners = [
-  { id = "text-game", adapter = "text_game", game = "text-game", games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"], target_matches_by_game = { nsnake = 1 } },
-  { id = "nethack", adapter = "nethack", game = "nethack" },
+  { id = "text-game", adapter = "text_game", duration_class = "short", game = "text-game", games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"], target_matches_by_game = { nsnake = 1 } },
+  { id = "nethack", adapter = "nethack", duration_class = "long", game = "nethack" },
   # ROM本体は著作権物のためGit追跡外。自己吸い出しROMはVMにのみ配置し、
   # ROM/core/実行環境が揃ったVMでだけ適格性検査を通過して抽選される。
-  { id = "hanjuku-hero", adapter = "game", game = "hanjuku-hero" },
+  { id = "hanjuku-hero", adapter = "game", duration_class = "long", game = "hanjuku-hero" },
   # スピードラン。当面手動のみ（docs/features/hanjuku-speedrun-corner.md §7 Phase 1）。
-  { id = "hanjuku-speedrun", adapter = "game", game = "hanjuku-speedrun", manual_only = true },
+  { id = "hanjuku-speedrun", adapter = "game", duration_class = "long", game = "hanjuku-speedrun", manual_only = true },
   { id = "paper", adapter = "paper", game = "paper-view", live_eligible = false },
   { id = "meriken", adapter = "meriken", game = "soren91" },
   # beta.tsuitate.info の1局owner。次局開始可能なWorkerだけを自動抽選候補にする。
   { id = "tsuitate", adapter = "tsuitate", game = "tsuitate-view", audio_enabled = true },
   # 音声の再生完了receiptに合わせて全国→11地点→全国を進行。4分は安全上限で、完了時は即復帰。
-  { id = "weather", adapter = "weather", game = "weather-view", enabled = true, duration_minutes = 4, fetch_on_start = true, audio_enabled = true },
+  { id = "weather", adapter = "weather", duration_class = "short", game = "weather-view", enabled = true, duration_minutes = 4, fetch_on_start = true, audio_enabled = true },
   # 時事ニュースコーナー: soviet_now の「時事ニュース速報」アーカイブをまとめ、
   # 重要トピックをスライドで深掘りする。未解説速報がある時だけ適格。
-  { id = "jiji-news", adapter = "jiji_news", game = "jiji-news-view", enabled = true, duration_minutes = 9, audio_enabled = true },
+  { id = "jiji-news", adapter = "jiji_news", duration_class = "short", game = "jiji-news-view", enabled = true, duration_minutes = 9, audio_enabled = true },
   # 予想王: チャネルポイント予想の的中率ランキング（上位予想者のみ集計）。
   # 2026-10-14 オーナー承認で有効化（enabled = true）。
   # 2026-10-15 オーナー判断で読み上げを有効化（audio_enabled = true）。
   # 2026-10-15 オーナー判断で manual_only を解除し、24時間 rolling rotation の
   # 自動抽選に組み入れる（WebUI からの手動予約も従来どおり可能）。
   # コーナー紹介と上位3名のrankingを、共有 audio worker の既定音声で2発話する。
-  { id = "yosou-oh", adapter = "yoso", game = "yosou-view", enabled = true, audio_enabled = true, duration_minutes = 4 },
+  { id = "yosou-oh", adapter = "yoso", duration_class = "short", game = "yosou-view", enabled = true, audio_enabled = true, duration_minutes = 4 },
   # 同志カード大賞: TwiCaの opt-in 済みランキングから集計済みの4部門を表示する。
   # 公開は配信者単位の opt-in（既定OFF・設定UI無し）で、未 opt-in は 404 になり
   # 当該コーナーは開始しない。privacy 方針（周知・非表示申請は行わない。不適切名は
@@ -102,15 +109,16 @@ corners = [
   # doushi_corner.DEFAULT_DURATION_MINUTES（2分。duration_minutes 未指定時）。
   # 2026-11-23 オーナー承認: 読み上げを出す（doushi_narration.SPEECH_ENABLED）。
   # overlay の重複カードは出さない（画面は ranking view が表示する）。
-  { id = "doushi-card", adapter = "doushi", game = "doushi-view", enabled = true, audio_enabled = true },
-  # ぷよぷよクローン (#698): チャット参加 (!puyo join) つきの読み取り専用ビュー。
-  # 2026-10-18 オーナー承認 (Slack ts=1792288826): PR-4 で有効化 (手動予約可能に)。
-  # 読み上げも承認済みのため audio_enabled = true。自動抽選 (manual_only 外し) は
-  # 本番のチャット取り出し配線確認後の別承認ステップ。
-  { id = "puyo-corner", adapter = "puyo", game = "puyo-view", enabled = true, audio_enabled = true, manual_only = true },
-  # TRPG / マーダーミステリー (#684): PR-4 で有効化 (手動予約可能)。
-  # 読み上げを承認済みのため audio_enabled = true。自動抽選は別承認ステップ。
-  { id = "trpg-corner", adapter = "trpg", game = "trpg-view", enabled = true, audio_enabled = true, manual_only = true, duration_minutes = 8 },
+  { id = "doushi-card", adapter = "doushi", duration_class = "short", game = "doushi-view", enabled = true, audio_enabled = true },
+  # 連鎖パズル対戦 (#698): チャット参加 (!rensa join) つきの読み取り専用ビュー。
+  # 読み上げは 2026-10-18 オーナー承認済み。2026-12-19 のオーナー指示で
+  # 操作性と対局品質を設計からやり直すまで停止する。
+  { id = "puyo-corner", adapter = "puyo", game = "puyo-view", enabled = false, manual_only = true, audio_enabled = true },
+  # TRPG / マーダーミステリー (#684): deterministic fallback付きの自動生成シナリオで
+  # 無投票でも bounded に完走するため、自動抽選へ入れる。読み上げは承認済み。
+  # 行動選択は mystery と同じ Twitchアンケート基盤を使い、利用できないときだけ
+  # 従来のチャット投票 (!1..) へfallbackする。
+  { id = "trpg-corner", adapter = "trpg", duration_class = "short", game = "trpg-view", enabled = true, audio_enabled = true, duration_minutes = 8 },
   # AI探偵ミステリー: 視聴者参加型の1話完結推理コーナー（docich#684、2026-10-18
   # オーナー承認の案A＋統合判断）。事件の答え（犯人・手法・動機）は決定論エンジンが
   # 開始時にseed確定し、コミットメント（SHA-256）を配信ボードへ表示。調査の行動選択は
@@ -126,70 +134,25 @@ corners = [
   # 初回実走（slot 290・自動抽選・duration 完了・Soren 復帰）は 2026-10-18 に実測済み。
   # 2026-10-24 オーナー指示により manual_only を解除し、rolling rotation の
   # 自動抽選対象へ戻す。WebUI からの手動予約も引き続き可能。
-  { id = "communist-law-simulator", adapter = "lawsim", game = "lawsim-view", enabled = true, audio_enabled = true },
-  # チャート解説コーナー (#659): corner_659.py が決定論的に生成した音声原稿・
-  # 注文実況・約定時シグナル・アニメーションを loopback HTML view で配信する。
-  # 自動抽選は owner 承認前のため manual_only。音声は将来の読み上げ用 opt-in
-  # で、既定は false。外部API取得 (fetch_on_start) は行わない。
-  { id = "chart-659", adapter = "chart", game = "chart-659", enabled = true, manual_only = true, live_eligible = false, audio_enabled = false },
-  # geography-world (#5584): new_corner_runtime の共通 production adapter 初回発火対象。
-  # 実材料取得 (web_material) と RADIO:* direct 生成は program adapter の preflight が
-  # fail-closed で行う。新経路は DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格に
-  # なるため、flag OFF の間は既存 rotation への影響はゼロ。preview 検証後に正規
-  # リリース順序で flag ON にする。この行だけ production_enabled=true であり、
-  # master flag ON 時に本番 rotation へ出る newcorner は geography-world のみ。
-  # 音声同期は active_frame.json 経由で画面へ伝える。
-  { id = "geography-world", adapter = "newcorner", game = "geography-world-view", enabled = true, duration_minutes = 6, audio_enabled = true, production_enabled = true },
-  # international-politics (#1716): geography-world と同じ new_corner_runtime 共通
-  # production adapter 経路。テーマ候補は設計の優先領域に限定した seed で、実材料取得と
-  # RADIO:* direct 生成は program adapter の preflight が fail-closed で行う。
-  # DOCICH_NEW_CORNER_ENABLED=1 に加えて行の production_enabled=true が必要。未準備のため
-  # production_enabled は false のまま（省略）で、master flag ON でも rotation へ出ない。音声は未配線のため false。
-  { id = "international-politics", adapter = "newcorner", game = "international-politics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  # english (#1717): geography-world / international-politics と同じ new_corner_runtime 共通
-  # production adapter 経路。技術英語・ニュース英語・日常表現のローテーションを対象とし、
-  # テーマ候補は tests/fixtures/english_corner/theme_candidates.json の seed に限定する。
-  # DOCICH_NEW_CORNER_ENABLED=1 に加えて行の production_enabled=true が必要。未準備のため
-  # production_enabled は false のまま（省略）で、master flag ON でも rotation へ出ない。音声は未配線のため false。
-  { id = "english", adapter = "newcorner", game = "english-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  # engineering (#1707): エンジニアリング／工学紹介「構造と原理」。geography-world /
-  # international-politics / english と同じ new_corner_runtime 共通 production adapter 経路。
-  # テーマ候補は tests/fixtures/engineering_structure_principles_corner/theme_candidates.json
-  # の seed に限定し、実材料取得と CORNER:* direct 生成は program adapter の preflight が
-  # fail-closed で行う。DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、音声は未配線のため false。
-  { id = "engineering", adapter = "newcorner", game = "engineering-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  # physics (#1714): geography-world / international-politics / english / engineering と同じ
-  # new_corner_runtime 共通 production adapter 経路。身近な現象から物理法則・式・応用を
-  # 深掘りするテーマ候補は tests/fixtures/physics_corner/theme_candidates.json の seed に限定する。
-  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
-  # への影響はゼロ。音声は未配線のため false。
-  { id = "physics", adapter = "newcorner", game = "physics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  # architecture / electronics / information_engineering / mega-infrastructure
-  # (#1710/#1711/#1712/#1713): 同じ new_corner_runtime 共通 production adapter 経路。
-  # 各テーマ候補は tests/fixtures/<corner>/theme_candidates.json の seed に限定する。
-  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
-  # への影響はゼロ。音声は未配線のため false。
-  { id = "architecture", adapter = "newcorner", game = "architecture-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  { id = "electronics", adapter = "newcorner", game = "electronics-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  { id = "information_engineering", adapter = "newcorner", game = "information_engineering-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  { id = "mega-infrastructure", adapter = "newcorner", game = "mega-infrastructure-view", enabled = true, duration_minutes = 4, audio_enabled = false },
-  # world-history (#1719): 同じ new_corner_runtime 共通 production adapter 経路。
-  # 現在の問いから直接の前史・深層要因・転換点・複数地域視点・残存影響へ遡る。
-  # テーマ候補は tests/fixtures/world_history_corner/theme_candidates.json の seed に限定する。
-  # DOCICH_NEW_CORNER_ENABLED=1（既定OFF）でのみ適格になり、flag OFF の間は既存 rotation
-  # への影響はゼロ。音声は未配線のため false。
-  { id = "world-history", adapter = "newcorner", game = "world-history-view", enabled = true, duration_minutes = 4, audio_enabled = false },
+  { id = "communist-law-simulator", adapter = "lawsim", duration_class = "short", game = "lawsim-view", enabled = true, audio_enabled = true },
+  # 見聞コーナー: new_corner_runtime の共通 production topics を1つの親コーナーに
+  # まとめる。自動 rotation は親 `kenbun` だけを選び、実行時に request id から
+  # テキストベースゲームと同じ決定論ランダムで内部topicを選ぶ。個別view名を
+  # 手動予約するとそのtopicへpinできる。実材料取得と CORNER:* direct 生成は
+  # program adapter の preflight が fail-closed で行い、音声は runtime-fenced
+  # frame narration で同期する。6分は上限で、読み上げ完了時は即復帰する。
+  { id = "kenbun", adapter = "kenbun", duration_class = "short", game = "kenbun", enabled = true, duration_minutes = 6, audio_enabled = true, production_enabled = true, games = ["geography-world-view", "international-politics-view", "english-view", "engineering-view", "physics-view", "architecture-view", "electronics-view", "information_engineering-view", "mega-infrastructure-view", "world-history-view"] },
   # research-paper (#1706): URL-only discovery → arXiv primary verification →
   # CORNER direct draft を program adapter の preflight で fail-closed に行う。
   # GameSwitch runtime/rollback/restore は検証済みの共通 new-corner lifecycle を使う。
-  # 課金ゲート DOCICH_ALLOW_REAL_AI=1 と検索 credential は service env が握る。
-  # manual 1-slot の本番受入まで manual_only。音声は未配線のため false。
-  { id = "research-paper", adapter = "research_paper", game = "research-paper-view", enabled = true, manual_only = true, duration_minutes = 6, audio_enabled = false },
+  # provider credential は service env が握り、課金許可はこのコーナーの
+  # pipeline subprocess だけへ scoped に渡す。音声は未配線のため false。
+  { id = "research-paper", adapter = "research_paper", duration_class = "short", game = "research-paper-view", enabled = true, duration_minutes = 6, audio_enabled = false },
   # ai-civilization-observer (#1705): MoYoGarden を passive GET で定点観測し、
   # 前回保存スナップショットとの差分から bounded な観察日記を作る。
   # /api/events は upstream が activity を記録するため使わず、passive snapshot の
-  # events を local filter する。manual 1-slot の本番受入まで manual_only。
-  { id = "ai-civilization-observer", adapter = "ai_civ_observer", game = "ai-civilization-observer-view", enabled = true, manual_only = true, duration_minutes = 5, audio_enabled = false },
+  # events を local filter する。2026-12-19 のオーナー指示で自動抽選へ入れる。
+  { id = "ai-civilization-observer", adapter = "ai_civ_observer", duration_class = "short", game = "ai-civilization-observer-view", enabled = true, duration_minutes = 5, audio_enabled = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。

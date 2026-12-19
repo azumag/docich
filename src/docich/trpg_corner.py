@@ -228,6 +228,8 @@ def new_state() -> dict:
         "vote_order": {},     # user_id -> choice(str)  (last vote wins)
         "accusations": {},    # user_id -> {"suspect":..., "trick":...}
         "tally": None,
+        "vote_source": None,
+        "poll_votes_total": 0,
         "climax_result": None,
         "scores": {},
         "failure_reason": None,
@@ -269,6 +271,8 @@ def start(state: Any, scenario: Any, now: str | None = None) -> dict:
     state["vote_order"] = {}
     state["accusations"] = {}
     state["tally"] = None
+    state["vote_source"] = None
+    state["poll_votes_total"] = 0
     state["climax_result"] = None
     state["scores"] = {}
     state["failure_reason"] = None
@@ -288,6 +292,8 @@ def open_choice(state: Any, window_seconds: int = MAX_VOTE_WINDOW_DEFAULT, now: 
     state["votes"] = {}
     state["vote_order"] = {}
     state["tally"] = None
+    state["vote_source"] = None
+    state["poll_votes_total"] = 0
     return _transition(state, "CHOICE")
 
 
@@ -321,15 +327,40 @@ def record_vote(state: Any, user_id: Any, choice: Any, now: str | None = None) -
     return state
 
 
-def close_choice(state: Any, now: str | None = None) -> dict:
-    """CHOICE -> RESOLVE. Computes the tally."""
+def close_choice(state: Any, now: str | None = None, *, poll_counts: Any = None) -> dict:
+    """CHOICE -> RESOLVE. Computes the tally.
+
+    ``poll_counts`` is the aggregate count for a native Twitch poll. Helix does
+    not expose voter identities for polls, so those counts are kept as counts
+    instead of being rewritten into synthetic user ids.
+    """
     state = _dict(state, "state")
     if state.get("phase") != "CHOICE":
         raise TrpgCornerError("close_choice requires CHOICE phase")
     scene = _scene(state)
+    choice_count = len(scene["choices"])
     tally = {}
-    for i in range(1, len(scene["choices"]) + 1):
-        tally[str(i)] = len(state["votes"].get(str(i), []))
+    if poll_counts is not None:
+        if not isinstance(poll_counts, (list, tuple)) or len(poll_counts) != choice_count:
+            raise TrpgCornerError("invalid poll tally")
+        counts = []
+        total = 0
+        for value in poll_counts:
+            if isinstance(value, bool) or type(value) is not int or value < 0:
+                raise TrpgCornerError("invalid poll tally")
+            total += value
+            if value > MAX_PARTICIPANTS or total > MAX_PARTICIPANTS:
+                raise TrpgCornerError("invalid poll tally")
+            counts.append(value)
+        for i, count in enumerate(counts, 1):
+            tally[str(i)] = count
+        state["vote_source"] = "twitch-poll"
+        state["poll_votes_total"] = total
+    else:
+        for i in range(1, choice_count + 1):
+            tally[str(i)] = len(state["votes"].get(str(i), []))
+        state["vote_source"] = "chat"
+        state["poll_votes_total"] = 0
     state["tally"] = tally
     return _transition(state, "RESOLVE")
 
@@ -380,6 +411,8 @@ def advance_scene(state: Any, scene_id: str | None = None, now: str | None = Non
     state["votes"] = {}
     state["vote_order"] = {}
     state["tally"] = None
+    state["vote_source"] = None
+    state["poll_votes_total"] = 0
     return _transition(state, "SCENE")
 
 
@@ -685,7 +718,14 @@ def record_run(ledger: Any, state: Any, outcome: str | None = None, now: str | N
     # count unique participants across votes + accusations
     uniq = set((state.get("vote_order") or {}).keys()) | set((state.get("accusations") or {}).keys())
     participants = len(uniq)
-    votes_total = sum(len(v) for v in (state.get("votes") or {}).values())
+    poll_votes_total = state.get("poll_votes_total")
+    if isinstance(poll_votes_total, bool) or not isinstance(poll_votes_total, int) \
+            or not 0 <= poll_votes_total <= MAX_PARTICIPANTS:
+        poll_votes_total = 0
+    if state.get("vote_source") == "twitch-poll":
+        votes_total = poll_votes_total
+    else:
+        votes_total = sum(len(v) for v in (state.get("votes") or {}).values())
     entry = {
         "scenario_id": state.get("scenario_id"),
         "title": scen.get("title") if isinstance(scen, dict) else None,
@@ -695,6 +735,8 @@ def record_run(ledger: Any, state: Any, outcome: str | None = None, now: str | N
         "phase": phase,
         "participants": participants,
         "votes_total": votes_total,
+        "vote_source": state.get("vote_source"),
+        "poll_votes_total": poll_votes_total,
         "accusations": len(state.get("accusations") or {}),
         "climax_result": state.get("climax_result"),
         "scores": dict(state.get("scores") or {}),

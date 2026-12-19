@@ -1833,6 +1833,7 @@ CORNER_MANUAL_STATE_FILES = (
     "lawsim_corner",
     "jiji_news_corner",
     "trpg_corner_state",
+    "new_corner",
 )
 _ROTATION_STATUS_ENUM = frozenset({"ready", "waiting", "running", "recovery_required"})
 _ROTATION_ERROR_KIND_ENUM = frozenset({
@@ -1867,7 +1868,7 @@ _CORNER_MANUAL_LAUNCHERS = {
     "paper": ("docich-paper-corner-manual", False, False),
 }
 # Weather uses the durable common queue; it has no detached one-off runner.
-_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "chart", "jiji_news"})
+_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "jiji_news", "newcorner", "kenbun"})
 # hanjuku-hero (#2024) は非CLIゲームのため one-off runner を使えない。開始は
 # docich.hanjuku_corner / start-hanjuku と同じ共通 coordinator への durable 予約
 # (CornerRotationManager.queue_manual) で行う。adapter が game のままなので
@@ -1880,11 +1881,12 @@ _CORNER_QUEUED_MANUAL_LABELS = {
     "tsuitate": ("tsuitate", "衝立将棋"),
     "yoso": ("yoso", "予想王"),
     "doushi": ("doushi", "同志カード"),
-    "puyo": ("puyo", "ぷよぷよクローン"),
+    "puyo": ("puyo", "連鎖パズル対戦"),
     "trpg": ("trpg", "TRPG"),
-    "chart": ("chart", "チャート解説"),
     "jiji_news": ("jiji-news", "時事ニュース"),
     "mystery": ("mystery", "AI探偵ミステリー"),
+    "newcorner": ("new-corner", "生成コーナー"),
+    "kenbun": ("kenbun", "見聞コーナー"),
 }
 _MANUAL_RESERVATION_CORNERS = frozenset({
     "gnurobots", "text-game", "ninvaders", "nsnake", "bastet", "moon-buggy",
@@ -1896,6 +1898,8 @@ _MANUAL_RESERVATION_CORNERS = frozenset({
     "trpg-corner",
     "mystery",
     "jiji-news",
+    "geography-world",
+    "kenbun",
 })
 # rotation / 自動起動が書く base state の停止経路（webui stop は manual だけを見ない）。
 # paper は専用 restore CLI が scheduled service を止めて表示を復帰するため、
@@ -2455,6 +2459,8 @@ _CORNER_STATE_FILE_BY_ADAPTER = {
     "trpg": "trpg_corner_state",
     "mystery": "mystery_corner",
     "jiji_news": "jiji_news_corner",
+    "newcorner": "new_corner",
+    "kenbun": "new_corner",
 }
 
 
@@ -5638,6 +5644,8 @@ class _Handler(BaseHTTPRequestHandler):
             DoushiCornerAdapter,
             JijiNewsCornerAdapter,
             MysteryCornerAdapter,
+            NewCornerAdapter,
+            KenbunCornerAdapter,
             PuyoCornerAdapter,
             TrpgCornerAdapter,
             TsuitateCornerAdapter,
@@ -5652,6 +5660,7 @@ class _Handler(BaseHTTPRequestHandler):
         from .mystery_corner import MysteryCornerError
         from .puyo_program import PuyoProgramError
         from .trpg_program import TrpgProgramError
+        from .new_corner_manager import NewCornerError
 
         adapter_types = {
             "weather": WeatherCornerAdapter,
@@ -5662,6 +5671,8 @@ class _Handler(BaseHTTPRequestHandler):
             "puyo": PuyoCornerAdapter,
             "trpg": TrpgCornerAdapter,
             "mystery": MysteryCornerAdapter,
+            "newcorner": NewCornerAdapter,
+            "kenbun": KenbunCornerAdapter,
         }
         code_prefix, label = _CORNER_QUEUED_MANUAL_LABELS[row.adapter]
         if action == "start" and row.adapter == "weather" and "duration_minutes" in data:
@@ -5694,7 +5705,7 @@ class _Handler(BaseHTTPRequestHandler):
             return 409
         except (OSError, ValueError, WeatherCornerError, TsuitateCornerError,
                 YosoCornerError, DoushiCornerError, JijiNewsCornerError, PuyoProgramError,
-                MysteryCornerError, TrpgProgramError):
+                MysteryCornerError, TrpgProgramError, NewCornerError):
             self._send_error_json(409, f"{code_prefix}_manual_unavailable",
                                   f"{label}の設定または所有者の状態を確認できません")
             return 409

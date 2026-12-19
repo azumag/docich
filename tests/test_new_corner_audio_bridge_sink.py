@@ -98,3 +98,42 @@ def test_real_bridge_rejects_unfenced_or_wrong_namespace_new_corner_audio(tmp_pa
         )
 
     assert _items(queue) == []
+
+def test_real_bridge_enqueues_fenced_non_geography_new_corner_lines(tmp_path, monkeypatch):
+    queue, g = _bridge_root(tmp_path, monkeypatch)
+
+    soren_output.enqueue_audio_text(
+        g,
+        "英語の話題を読み上げます。",
+        context="new-corner:english-view",
+        runtime_fence=_fence(game="english-view"),
+        dedup_scope="new-corner:english-view:test:0",
+    )
+
+    items = _items(queue)
+    assert len(items) == 1
+    assert items[0].name.endswith("_new-corner:english-view.txt")
+
+
+def test_real_bridge_keeps_retired_chart_audio_namespace_rejected(tmp_path, monkeypatch):
+    queue, g = _bridge_root(tmp_path, monkeypatch)
+
+    with pytest.raises(soren_output.SorenOutputError):
+        soren_output.enqueue_audio_text(
+            g, "x", context="chart:chart-659",
+            dedup_scope="chart:test:unfenced",
+        )
+    with pytest.raises(soren_output.SorenOutputError):
+        soren_output.enqueue_audio_text(
+            g, "x", context="chart:chart-659",
+            runtime_fence=_fence(game="geography-world-view"),
+            dedup_scope="chart:test:wrong-game",
+        )
+    with pytest.raises(soren_output.SorenOutputError):
+        soren_output.enqueue_audio_text(
+            g, "x", context="chart:chart-659",
+            runtime_fence=_fence(game="chart-659"),
+            dedup_scope="chart:test:retired",
+        )
+
+    assert _items(queue) == []

@@ -1,4 +1,6 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
+// Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
+// corner speaks only complete reviewed version-to-version strategy summaries.
 export const BRAIN_VERSION = "tsuitate-brain-v38";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];

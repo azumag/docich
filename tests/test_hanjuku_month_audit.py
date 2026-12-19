@@ -3948,6 +3948,116 @@ def test_sortie_without_cards_despite_stock_is_recorded(runtime_dir):
     assert len(seen) == 1
 
 
+def test_sortie_without_cards_surfaces_autocarry_empty_evidence(runtime_dir):
+    # docich#7361: 監査に渡る records は frame 分だけで、出撃時の評価は別 frame。
+    # chapter 寿命の帳簿 autocarry_empty_recorded から detail を起票へ同梱する。
+    value = _cards_state()
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:1:M1': {
+        'path': 'safe_cards', 'stock': {'ノリウツール': 96},
+        'skip_reasons': {'ノリウツール': 'egg_drop'},
+        'spent': [], 'dropped': [], 'limit': 3}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    entries = records[0]['sortie_event']['autocarry_empty']
+    assert len(entries) == 1
+    assert entries[0]['path'] == 'safe_cards'
+    assert entries[0]['skip_reasons'] == {'ノリウツール': 'egg_drop'}
+    rendered = audit.render(records[0])
+    assert '出撃時の自動携行評価（safe_cards）' in rendered
+    assert 'ノリウツール:egg_drop' in rendered
+
+
+def test_sortie_without_cards_notes_missing_autocarry_evidence(runtime_dir):
+    value = _cards_state()
+    _measured_empty_kit(value)
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['sortie_event']['autocarry_empty'] == []
+    assert 'cards_autocarry_empty なし' in audit.render(records[0])
+
+
+def test_autocarry_empty_of_other_steps_is_not_attached(runtime_dir):
+    value = _cards_state()
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:9:M9': {
+        'path': 'safe_cards', 'stock': {'ノリウツール': 1}}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['sortie_event']['autocarry_empty'] == []
+
+
+def test_legacy_true_autocarry_entry_is_noted_without_detail(runtime_dir):
+    # v2111 初期の帳簿は detail なしの True。事実だけを起票へ残す。
+    value = _cards_state()
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:1:M1': True}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    entries = records[0]['sortie_event']['autocarry_empty']
+    assert entries[0]['detail_missing'] is True
+    assert 'detail なし' in audit.render(records[0])
+
+
+def test_anachronistic_stock_does_not_file(runtime_dir):
+    # docich#7366: 月末在庫にキャトルミューがあっても、出撃時の自動携行評価
+    # （chapter 寿命の帳簿）の在庫スナップショットに無ければ、その札は出撃
+    # 後に台帳へ入ったもので、出撃時には携行できなかった。誤起票しない。
+    value = _cards_state(stock={'キャトルミュー': 1, 'ノリウツール': 96})
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:1:M1': {
+        'path': 'normal_sortie_selector', 'stock': {'ノリウツール': 96},
+        'spent': [], 'dropped': [], 'fixed': [], 'limit': 3}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    incidents = audit.load_incidents(runtime_dir)
+    # ノリウツールは出撃時在庫にもあるので残留するが fallback 不適なら起票自体が消える。
+    # 少なくともキャトルミューだけの在庫では起票されないことを直接検証する。
+    for record in incidents:
+        assert 'キャトルミュー' not in (record['sortie_event'].get('inventory') or {})
+
+
+def test_anachronistic_only_card_files_nothing(runtime_dir):
+    # 月末在庫がキャトルミューだけで出撃時スナップショットに無い場合、
+    # 起票は完全に消える（#7366 の ch7 エピィと同じ構造）。
+    value = _cards_state(stock={'キャトルミュー': 1})
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:1:M1': {
+        'path': 'normal_sortie_selector',
+        'stock': {'ころぼぐんだん': 4, 'グリンボー': 9},
+        'spent': [], 'dropped': [], 'fixed': [], 'limit': 3}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    assert audit.load_incidents(runtime_dir) == []
+
+
+def test_card_in_departure_stock_still_files(runtime_dir):
+    # 出撃時スナップショットにもある札は従来どおり起票される（時間整合）。
+    value = _cards_state(stock={'ノリウツール': 96})
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:1:M1': {
+        'path': 'normal_sortie_selector', 'stock': {'ノリウツール': 96},
+        'spent': [], 'dropped': [], 'fixed': [], 'limit': 3}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['sortie_event']['inventory'] == {'ノリウツール': 96}
+
+
+def test_legacy_detail_missing_falls_back_to_month_end_stock(runtime_dir):
+    # v2111 初期の detail なし帳簿では出撃時在庫を復元できないため、
+    # 従来どおり月末在庫で判断する（後方互換）。
+    value = _cards_state(stock={'ノリウツール': 96})
+    _measured_empty_kit(value)
+    value['policy']['autocarry_empty_recorded'] = {'A:1:M1': True}
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['sortie_event']['inventory'] == {'ノリウツール': 96}
+
+
 def test_non_boss_sortie_ignores_boss_only_stock(runtime_dir):
     # #5510: メガパタ is an ordinary chapter-3 castle. バルムンク is
     # boss-only, so its field count cannot make this an unarmed-sortie defect.

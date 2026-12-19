@@ -45,8 +45,10 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             "ops/vm_actions/scan_sys_tmp_test_artifacts.py",
             "src/docich/runtime_backend.py",
             "src/docich/stream_identity.py",
+            "src/docich/bgm_owner.py",
             "src/docich/pulse_volume.py",
             "src/docich/corner_rotation.py",
+            "src/docich/corner_timetable.py",
             "src/docich/game_switch.py",
             "src/docich/hanjuku_manual_cancel.py",
             "src/docich/hanjuku_manual_evidence.py",
@@ -126,6 +128,11 @@ class DiagnosticsGatewayTests(unittest.TestCase):
         self.assertEqual(diag["supervisor_identity"]["loaded_functions_status"], "unverified")
         self.assertIsNone(diag["supervisor_identity"]["open_script_sha256"])
         self.assertEqual(self.snapshot(self.soren), before)
+
+    def test_corner_rotation_transitive_timetable_import_is_drift_verified(self):
+        gateway = load_gateway()
+        self.assertIn("src/docich/corner_timetable.py", gateway.DIAGNOSTICS_FILES)
+        self.assertTrue((ROOT / "src/docich/corner_timetable.py").is_file())
 
     def test_every_docich_module_the_collector_imports_is_drift_verified(self):
         # The gateway refuses to run a collector whose reviewed inputs drifted.

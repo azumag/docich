@@ -1,9 +1,11 @@
 # handoff / ops_brief の正本と配布
 
-運用正本は **承認済みの非公開共通領域で管理する `handoff.md`**。
-`DOCICH_HANDOFF_PATH` の絶対パス、または `--handoff` で明示参照し、
-primary checkout・worktreeの位置から推測しない。内部運用記録を含むため
-公開Gitへ追加しない。checkoutごとの複製やSorenサブモジュール・VM側への独立更新はしない。
+運用正本は **非公開リポジトリ `azumag/notes` の `handoff/<repository>/<kind>/<date>.md`**
+（2026-12-19〜。置き場所と読み書きの手順は `AGENTS.md` §1/§2）。内部運用記録を含むため
+公開Gitのdocichへ追加しない。docichのcheckoutごとの複製やSorenサブモジュール・VM側への独立更新はしない。
+旧単一ファイル `handoff.md` は旧正本で、新形式への内容移行は未実施。`DOCICH_HANDOFF_PATH` の絶対パス、
+または `--handoff` で明示参照し、primary checkout・worktreeの位置から推測しない。
+この文書で旧正本を参照するのは、`ops_brief.py` の旧artifact検証と `handoff_rotate.py` だけである。
 既存のVM側handoffは自動では削除しないが、この生成・検証・配布経路では読まない。
 
 **配信トピックの入力は handoff ではない。** 公開してよい小さな tracked
@@ -65,7 +67,11 @@ markdownのローカル照合が必要なら `materialize --output run/ops_brief
 旧 `handoff.md` 由来のartifactを検証する場合だけ共通正本を参照する。参照できない場合は
 既存投影を維持し、未読・更新未実施をPRへ残す。ソース欠落や照合失敗を成功扱いしない。
 
-## handoff の有界化とアーカイブ
+## handoff の有界化とアーカイブ（旧単一ファイル正本）
+
+2026-12-19〜の置き場所（`azumag/notes` の日付ごとのファイル）は日付で分かれて自然に有界なので、
+この節の `rotate` は不要である。以下は旧単一ファイル正本を整理・検証する場合の手順で、
+`handoff_rotate.py` とそのテストは旧正本のために残している。
 
 非公開 `handoff.md` は更新のたびに先頭へ節が増えるだけで、放置すると際限なく育つ。
 セッション開始時に全体を読むコストが見合わなくなるため、正本は **最新30節** に保つ。
@@ -90,6 +96,10 @@ python3 ops/local/handoff_rotate.py verify   # 記録した節がアーカイブ
 
 ## 共通正本への移行の境界
 
+2026-12-19 に、正本の置き場所はオーナー指示で `azumag/notes` の
+`handoff/<repository>/<kind>/<date>.md` に確定した。旧単一ファイル正本の内容は新形式へ未移行であり、
+移行済みとは書かない。以下は確定前の整理で、旧正本を扱う場合に読む。
+
 参照方法の整備と、非公開正本の移行は別の作業である。既存の承認済み共有場所・アクセス方法が
 確認できない環境では、正本の参照設定・移行は未完了と記録する。作業用workspace内の共有ディレクトリを
 全環境で永続共有される正本とみなさない。新しい共有権限・資格情報を設定したり、公開Git/Issueへ
@@ -97,13 +107,20 @@ python3 ops/local/handoff_rotate.py verify   # 記録した節がアーカイブ
 
 ローカルファイルの変更だけではGitHub Actionsは起動しない。公開用JSONの親PRを
 統合した時点で既存push deployが起動する。非公開handoffの自動アップロード、
-GitHub上の自動コミット、常駐watcherは導入しない。
+GitHub上の自動コミット、常駐watcherは導入しない（これはops_brief配布経路の話で、
+エージェントが区切りで `azumag/notes` へ節を書く手順は `AGENTS.md` §2）。
 
 ## 初回移行と検証の境界
 
 - `gateway.py` はVM上のroot-owned installed copyで動く。通常のコード配備だけでは
-  更新されない。承認済みownerの導入手順で **gateway.py、ops_brief.py、projection_io.pyをセット**で
-  installする必要がある。本変更の実装作業ではinstall/VM操作を行っていない。
+  更新されない。installed gateway対象ファイルを変えるPRには `gateway-install-required` ラベルを付け、
+  意図しない巻き込みは差分を戻す。互換判定はSHA完全一致ではなく `GATEWAY_CONTRACT_VERSION` /
+  `MIN_GATEWAY_CONTRACT_VERSION` で行い、要求バージョンを上げるのは新しい特権プリミティブや
+  破壊的なforced-command/schema変更のときだけに限る。deploy/rebaseline対象commitはbundle staged前は
+  production objectへ存在しないことがあるため、これらの回復primitiveだけはcheckout比較を遅延し、
+  staged直後・live mutation前に完全な契約検証を行う。承認済みownerの導入手順で
+  **gateway.py、ops_brief.py、projection_io.pyをセット**でinstallする必要がある。
+  本変更の実装作業ではinstall/VM操作を行っていない。
 - tracked source対応は2段階で導入する。旧gatewayは旧artifactしか `validate` できないため、
   配備順序を守る。
   1. **互換導入**: `ops_brief.py` がtracked source identityも受け付け、

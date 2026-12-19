@@ -75,7 +75,7 @@ def _fixture_record():
     return record
 
 
-def test_production_catalog_registers_research_paper_manual_only():
+def test_production_catalog_registers_research_paper_for_auto_rotation():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
     from docich.llm.policy import direct_chain
@@ -84,7 +84,7 @@ def test_production_catalog_registers_research_paper_manual_only():
     paper_config = load_research_paper_config(g)
     assert direct_chain(paper_config["script_agents"], {}, max_agents=8) == AGENTS
     assert (row.adapter, row.game) == ("research_paper", VIEW_NAME)
-    assert row.enabled is True and row.manual_only is True
+    assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 6 and row.audio_enabled is False
     assert row.fetch_on_start is False and row.target_matches is None
@@ -103,7 +103,6 @@ def test_research_paper_catalog_row_is_fail_closed(tmp_path):
         '{id="research-paper",adapter="research_paper",game="other-view",manual_only=true,duration_minutes=6}',
         '{id="research-paper",adapter="research_paper",game="research-paper-view",manual_only=true,duration_minutes=6,fetch_on_start=true}',
         '{id="research-paper",adapter="research_paper",game="research-paper-view",manual_only=true,duration_minutes=6,audio_enabled="yes"}',
-        '{id="research-paper",adapter="research_paper",game="research-paper-view",duration_minutes=6,audio_enabled=false}',
         '{id="research-paper",adapter="research_paper",game="research-paper-view",manual_only=true,audio_enabled=false}',
     ):
         with pytest.raises(CornerCatalogError, match="research_paper"):
@@ -190,7 +189,7 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
         assert queries == ["arxiv synthetic systems research"]
         assert env["DOCICH_RESEARCH_PAPER_DISCOVERY_ENABLED"] == "1"
         assert env["DOCICH_REPLY_WEB_SEARCH_ENABLED"] == "1"
-        assert "DOCICH_ALLOW_REAL_AI" not in env
+        assert env["DOCICH_ALLOW_REAL_AI"] == "1"
         assert 0 < timeout_sec <= 20
         return SimpleNamespace(
             ok=True,
@@ -211,7 +210,7 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
         assert metadata == {"trusted": True}
         assert agents == AGENTS
         assert env["DOCICH_RESEARCH_PAPER_DIRECT_ENABLED"] == "1"
-        assert "DOCICH_ALLOW_REAL_AI" not in env
+        assert env["DOCICH_ALLOW_REAL_AI"] == "1"
         assert 0 < timeout_sec <= 45
         return SimpleNamespace(ok=True, record=_fixture_record())
 
@@ -241,6 +240,10 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
     assert loaded["view"] == VIEW_NAME
     assert loaded["citationUrls"]
     assert loaded["statusEntry"]["totalFrames"] == len(loaded["frames"])
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["corner"] == CORNER_ID
+    assert evidence["game"] == VIEW_NAME
+    assert evidence["status"] == "ok" and evidence["stage"] == "production"
 
 
 def test_primary_fallback_uses_the_next_ranked_candidate(tmp_path, monkeypatch):
@@ -292,10 +295,14 @@ def test_disabled_or_failed_pipeline_fails_closed_before_switch(tmp_path, monkey
     with pytest.raises(AdapterError, match="disabled"):
         adapter.build_session_payload()
     assert called == []
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "disabled" and evidence["stage"] == "config"
 
     adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
     with pytest.raises(AdapterError, match="discovery unavailable"):
         adapter.build_session_payload()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "material_unavailable" and evidence["stage"] == "material"
 
 
 def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):
@@ -317,10 +324,15 @@ def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):
     monkeypatch.setattr(
         program,
         "generate_record",
-        lambda *args, **kwargs: SimpleNamespace(ok=False, status="generation_failed", record=None),
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="invalid_output", record=None, reason="missing_keys"
+        ),
     )
 
     adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
     with pytest.raises(AdapterError, match="draft unavailable"):
         adapter.write_session_payload()
     assert not adapter.payload_path.exists()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "invalid_output" and evidence["stage"] == "draft"
+    assert evidence["reason"] == "missing_keys"

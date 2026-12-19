@@ -105,7 +105,101 @@ def test_rotation_projection_never_emits_seed_or_request_text(tmp_path):
     assert projection["schedule_mode"] == "interval"
     assert projection["interval_seconds"] == 3600
     assert projection["cooldown_seconds"] == 86400.0
+    assert "last_result_corner" not in projection
+    assert "last_result_status" not in projection
+    assert "last_result_age_sec" not in projection
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+
+def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "ready", "last_seen_at": 100,
+        "last_result": {
+            "corner": "trpg-corner", "status": "completed", "at": 73,
+            "request_id": "DO-NOT-PUBLISH-REQUEST", "detail": "DO-NOT-PUBLISH-DETAIL",
+        },
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["corner_rotation"]
+    assert projection["last_result_corner"] == "trpg-corner"
+    assert projection["last_result_status"] == "completed"
+    assert projection["last_result_age_sec"] == 27
+    assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "ready", "last_seen_at": 100,
+        "last_result": {"corner": "SECRET/unsafe", "status": "free-text", "at": 200},
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["corner_rotation"]
+    assert projection["last_result_corner"] is None
+    assert projection["last_result_status"] == "unknown"
+    assert projection["last_result_age_sec"] is None
+    assert "SECRET" not in json.dumps(output)
+    assert "free-text" not in json.dumps(output)
+
+
+def test_trpg_ledger_projection_is_fixed_and_never_emits_ledger_text(tmp_path):
+    module = load_collector()
+    directory = tmp_path / "trpg"
+    directory.mkdir()
+    ledger = directory / "trpg_corner_ledger.json"
+    ledger.write_text(json.dumps({
+        "schema": 1,
+        "entries": [{
+            "scenario_id": "DO-NOT-PUBLISH-SCENARIO",
+            "title": "DO-NOT-PUBLISH-TITLE",
+            "outcome": "completed",
+            "vote_source": "twitch-poll",
+            "votes_total": 7,
+            "poll_votes_total": 7,
+            "participants": 3,
+            "failure_reason": "DO-NOT-PUBLISH-FAILURE",
+            "scores": {"SECRET-USER": 4},
+        }],
+    }))
+    os.utime(ledger, (73, 73))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["trpg_ledger"]
+    assert projection["present"] is True
+    assert projection["readable"] is True
+    assert projection["entries_count"] == 1
+    assert projection["latest_outcome"] == "completed"
+    assert projection["latest_vote_source"] == "twitch-poll"
+    assert projection["latest_votes_total"] == 7
+    assert projection["latest_poll_votes_total"] == 7
+    assert projection["latest_participants"] == 3
+    assert projection["latest_age_sec"] == 27
+    serialized = json.dumps(output)
+    assert "DO-NOT-PUBLISH" not in serialized
+    assert "SECRET-USER" not in serialized
+
+    ledger.write_text(json.dumps({
+        "schema": 1,
+        "entries": [{
+            "outcome": "free-text",
+            "vote_source": "SECRET/unsafe",
+            "votes_total": 100001,
+            "poll_votes_total": -1,
+            "participants": True,
+        }],
+    }))
+    os.utime(ledger, (200, 200))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["trpg_ledger"]
+    assert projection["latest_outcome"] == "unknown"
+    assert projection["latest_vote_source"] == "unknown"
+    assert projection["latest_votes_total"] is None
+    assert projection["latest_poll_votes_total"] is None
+    assert projection["latest_participants"] is None
+    assert projection["latest_age_sec"] is None
+    assert "SECRET" not in json.dumps(output)
+    assert "free-text" not in json.dumps(output)
 
 
 def test_rotation_next_corner_notice_projects_only_operational_clocks(tmp_path):
@@ -1162,6 +1256,12 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2111-autocarry-empty-diagnosis'
     state['bot_version']='hanjuku-chart-v2113-input-silence-owners'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2113-input-silence-owners'
+    state['bot_version']='hanjuku-chart-v2114-selector-input-trace'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2114-selector-input-trace'
+    state['bot_version']='hanjuku-chart-v2115-concert-b-rearm'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2115-concert-b-rearm'
+    state['bot_version']='hanjuku-chart-v2116-merchant-calibrated-batch'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2116-merchant-calibrated-batch'
     state['bot_version']='hanjuku-chart-v2108-source-probe-negative'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2108-source-probe-negative'
     state['bot_version']='hanjuku-chart-v2109-review-followups'
@@ -1321,7 +1421,7 @@ def test_yosou_end_reason_survives_diagnostics():
     # only place an operator can read why a bounded run ended. An unknown value
     # still collapses to None.
     module=load_collector()
-    for reason in ('duration','audio-complete','manual','operator-moved-during-yosou',
+    for reason in ('duration','audio-complete','audio-completed','manual','operator-moved-during-yosou',
                    'operator-moved-after-start','operator-moved-before-restore',
                    'operator-stopped-before-start'):
         output=module._project_corner_state(
@@ -1856,6 +1956,79 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert states['yoso_corner']['readable'] is True
     assert 'evidence' not in states['yoso_corner']
     assert len(json.dumps(decoded).encode('utf-8'))<=module.HARD_JSON_BYTES
+
+
+def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    now=int(time.time())
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':1,
+        'corner':'geography-world',
+        'game':'geography-world-view',
+        'generation':7,
+        'status':'material_unavailable',
+        'stage':'production',
+        'reason':'missing_keys',
+        'recorded_at':now-120,
+        'prompt':'DO-NOT-PUBLISH',
+    }),encoding='utf-8')
+
+    entry=module._collect_new_corner_prepare(state_dir,now)
+    assert entry['present'] is True and entry['readable'] is True
+    assert entry['status']=='material_unavailable'
+    assert entry['stage']=='production'
+    assert entry['reason']=='missing_keys'
+    assert entry['corner']=='geography-world'
+    assert entry['game']=='geography-world-view'
+    assert entry['generation']==7
+    assert entry['age_sec']==120
+    assert 'prompt' not in entry
+    assert 'DO-NOT-PUBLISH' not in json.dumps(entry)
+
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':1,'corner':'SECRET/unsafe','game':'SECRET/unsafe',
+        'generation':-1,'status':'free-text','stage':'free-text','reason':'free-text',
+        'recorded_at':'not-a-number'}),encoding='utf-8')
+    entry=module._collect_new_corner_prepare(state_dir,now)
+    assert entry['status']=='unknown'
+    assert entry['stage']=='production'
+    assert entry['reason'] is None
+    assert entry['corner'] is None and entry['game'] is None
+    assert entry['generation'] is None and entry['age_sec'] is None
+
+
+def test_new_corner_prepare_survives_the_corners_hard_ceiling():
+    module=load_collector()
+    corners={
+        'game_switch':{'present':True,'readable':True,'phase':'ready',
+                       'active_game':'sorengame'},
+        'corner_rotation':{'present':True,'readable':True,'status':'waiting',
+                           'failed_corners':[]},
+        'new_corner_prepare':{'present':True,'readable':True,
+                              'status':'generation_failed','stage':'production',
+                              'game':'geography-world-view','age_sec':30},
+    }
+    for index in range(160):
+        corners['pad_%03d'%index]={'present':True,'readable':True,
+                                   'status':'failed','game':'nsnake',
+                                   'evidence':'z'*400}
+    payload={
+        'meta':{'docich_head':'0'*40},
+        'ai':{'recent_events':[],'anomalous_components':{}},
+        'workers':{'details':{}},
+        'soren91_drop_profile':{'profileStatus':'ok','groups':{},'games':[],
+                                'slowest':[],'omittedComparisonGroups':0,
+                                'omittedGameGroups':0},
+        'corners':corners,
+        'storage_breakdown':{'filler':'w'*(44*1024)},
+    }
+    decoded=json.loads(module._diagnostics_budget(payload))
+    dec=decoded['corners']
+    assert dec['status']=='output_omitted'
+    assert dec['new_corner_prepare']['status']=='generation_failed'
+    assert dec['new_corner_prepare']['game']=='geography-world-view'
 
 
 def test_soren91_corner_reports_the_switch_error_that_ended_the_corner(tmp_path):
@@ -3179,12 +3352,15 @@ class CollectorContractTests(CollectorFixture):
         self.assertEqual(ai["all_failed"], 1)
         self.assertEqual(ai["queue_giveups"], 1)
         self.assertEqual(data["queues"]["queue_giveups_15m"], 1)
-        kinds = [e["event"] for e in ai["recent_events"]]
+        # The bounded envelope may omit detailed events to preserve required
+        # sections; inspect the collector projection directly for this contract.
+        detailed_events = load_collector()._collect_ai(self.soren, self.now)["recent_events"]
+        kinds = [e["event"] for e in detailed_events]
         self.assertIn("fail", kinds)
         self.assertIn("winner", kinds)
         self.assertIn("all_failed", kinds)
         self.assertNotIn("attempt", kinds)
-        fail_event = next(e for e in ai["recent_events"] if e["event"] == "fail" and e["rc"] == "79")
+        fail_event = next(e for e in detailed_events if e["event"] == "fail" and e["rc"] == "79")
         self.assertEqual(fail_event["provider"], "opencode")
         self.assertEqual(data["status"], "warn")
 
@@ -4266,6 +4442,23 @@ def test_manual_reservation_is_visible_without_automatic_pending(tmp_path):
     assert output["retro_corner"]["game_audio"]["status"] == "applied"
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
     assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+def test_manual_projection_accepts_geography_new_corner_owner(tmp_path):
+    module = load_collector()
+    data = {"manual_pending": {
+        "corner": "geography-world", "state_file": "new_corner.json",
+        "selected_at": 100, "request_id": "request-1",
+    }}
+    (tmp_path / "new_corner.json").write_text(json.dumps({
+        "rotation_request_id": "request-1", "status": "active",
+        "game": "geography-world-view",
+    }))
+    projection = module._rotation_manual_pending_projection(tmp_path, data, 200)
+    assert projection["manual_pending_corner"] == "geography-world"
+    assert projection["manual_pending_state_file"] == "new_corner"
+    assert projection["manual_pending_owner"] == "new_corner"
+    assert projection["manual_pending_owner_status"] == "active"
 
 
 def test_manual_projection_accepts_text_game_parent(tmp_path):

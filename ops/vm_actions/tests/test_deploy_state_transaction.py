@@ -7,8 +7,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ops.vm_actions.tests import _ab_gate_support
-
 ROOT = Path(__file__).resolve().parents[3]
 GATEWAY = ROOT / 'ops/vm_actions/gateway.py'
 
@@ -85,8 +83,8 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', subremote], check=True)
         subprocess.run(['git', '-C', subremote, 'config', 'user.email', 't@example.com'], check=True)
         subprocess.run(['git', '-C', subremote, 'config', 'user.name', 'T'], check=True)
-        (subremote / 'game.txt').write_text('v1\n')
-        subprocess.run(['git', '-C', subremote, 'add', 'game.txt'], check=True)
+        (subremote / 'strategy.py').write_text('v1\n')
+        subprocess.run(['git', '-C', subremote, 'add', 'strategy.py'], check=True)
         subprocess.run(['git', '-C', subremote, 'commit', '-qm', 'v1'], check=True)
 
         subprocess.run(['git', 'init', '-q', self.docich], check=True)
@@ -97,7 +95,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', '-C', self.docich, 'commit', '-qam', 'parent-v1'], check=True)
         old_parent = subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip()
         gw.write_json(gw.current_file(self.cfg, 'docich'), {'mode': 'git', 'sha': old_parent, 'previous_head': None})
-        (subremote / 'game.txt').write_text('v2\n')
+        (subremote / 'strategy.py').write_text('v2\n')
         subprocess.run(['git', '-C', subremote, 'commit', '-qam', 'v2'], check=True)
         sub_v2 = subprocess.check_output(['git', '-C', subremote, 'rev-parse', 'HEAD'], text=True).strip()
 
@@ -126,8 +124,7 @@ class DeployStateTransactionTests(unittest.TestCase):
                          intermediate=False, delete_file=False):
         live = self.base / 'soren-live'
         live.mkdir()
-        _ab_gate_support.install_clear_gate(live)
-        (live / 'game.txt').write_text(live_text)
+        (live / 'strategy.py').write_text(live_text)
         (live / 'runtime.txt').write_text('runtime-live-mutated\n')
         (live / 'second.txt').write_text('second-v1\n')
         if delete_file:
@@ -137,7 +134,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', 'init', '-q', subremote], check=True)
         subprocess.run(['git', '-C', subremote, 'config', 'user.email', 't@example.com'], check=True)
         subprocess.run(['git', '-C', subremote, 'config', 'user.name', 'T'], check=True)
-        (subremote / 'game.txt').write_text('v1\n')
+        (subremote / 'strategy.py').write_text('v1\n')
         (subremote / 'runtime.txt').write_text('runtime-source-v1\n')
         (subremote / 'second.txt').write_text('second-v1\n')
         if delete_file:
@@ -162,7 +159,7 @@ class DeployStateTransactionTests(unittest.TestCase):
             subprocess.run(['git', '-C', self.docich, 'add', 'intermediate.txt'], check=True)
             subprocess.run(['git', '-C', self.docich, 'commit', '-qm', 'intermediate'], check=True)
 
-        (subremote / 'game.txt').write_text('v2\n')
+        (subremote / 'strategy.py').write_text('v2\n')
         if delete_file:
             (subremote / 'deleted.txt').unlink()
         if change_second:
@@ -182,27 +179,6 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
         return live, subremote, old_parent, new_parent
 
-    def _assert_deferred(self, live, old_parent, new_parent, result, before, prior=None):
-        # docich#6588: docich advances, live projection bytes do not.
-        prior = prior or {}
-        self.assertEqual(result['projection']['status'], 'deferred')
-        self.assertEqual(result['projection']['from'], old_parent)
-        self.assertEqual(result['projection']['to'], old_parent)
-        self.assertEqual(result['projection']['pending_to'], new_parent)
-        self.assertEqual((live / 'game.txt').read_bytes(), before)
-        self.assertEqual((live / 'game.txt').stat().st_mode & 0o777, 0o644)
-        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertEqual(state['sha'], new_parent)
-        self.assertEqual(state['projection_base'], old_parent)
-        self.assertEqual(state['projection_deferred']['from'], old_parent)
-        self.assertEqual(state['projection_deferred']['to'], new_parent)
-        self.assertNotIn('deployment_intent', state)
-        self.assertEqual(state.get('managed_projection_files', {}), prior.get('managed_projection_files', {}))
-        self.assertEqual(state.get('pending_repairs', []), prior.get('pending_repairs', []))
-        head = subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip()
-        self.assertEqual(head, new_parent)
-        return state
-
     def _docich_only_commit(self, name):
         candidate = self.base / 'candidate-projection'
         (candidate / f'{name}.txt').write_text(name + '\n')
@@ -213,120 +189,103 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
         return sha
 
-    def test_consecutive_deferrals_keep_live_base_and_later_commit_applies_it(self):
+    def test_active_ab_state_does_not_defer_projection(self):
+        # Owner decision 2026-12-20: the A/B deploy hold is removed. A live
+        # ab_state.json (active experiment) must not hold back any projection
+        # byte; generation separation is soviet_now's own responsibility.
         live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.set_gate_rc(live, 1)
-        before = (live / 'game.txt').read_bytes()
+        state_dir = live / 'tmp' / 'state'
+        state_dir.mkdir(parents=True)
+        (state_dir / 'ab_state.json').write_text(
+            json.dumps({'a_hash': 'a' * 64, 'b_hash': 'b' * 64}), encoding='utf-8')
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-            later = self._docich_only_commit('later')
-            # The gitlink did not move after new_parent, but live is still at
-            # old_parent, so this docich-only deploy must defer again from it.
-            result = gw.deploy_git(self.cfg, 'docich', later)
-            self._assert_deferred(live, old_parent, later, result, before)
-            final = self._docich_only_commit('final')
-            _ab_gate_support.set_gate_rc(live, 0)
-            result = gw.deploy_git(self.cfg, 'docich', final)
-        self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': final})
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
-        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertEqual(state['sha'], final)
-        self.assertNotIn('projection_deferred', state)
-        self.assertNotIn('projection_base', state)
-
-    def test_ab_gate_active_defers_projection_and_deploys_docich(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.set_gate_rc(live, 1)
-        before = (live / 'game.txt').read_bytes()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        state = self._assert_deferred(live, old_parent, new_parent, result, before)
-        self.assertTrue(state['projection_deferred']['reason'].startswith('active:'))
-        markers = list((self.state / 'ab-gate').glob('*.json'))
-        self.assertTrue(markers)
-        self.assertEqual(json.loads(markers[-1].read_text())['outcome'], 'active')
-
-    def test_deferred_projection_is_applied_by_next_deploy_after_gate_clears(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.set_gate_rc(live, 1)
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-            status = gw.status_result(self.cfg, 'docich', 'production', new_parent)
-            self.assertEqual(status['status'], 'configured')
-            self.assertEqual(status['projection_deferred']['to'], new_parent)
-            _ab_gate_support.set_gate_rc(live, 0)
             result = gw.deploy_git(self.cfg, 'docich', new_parent)
         self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': new_parent})
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
         state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertNotIn('projection_deferred', state)
-        self.assertNotIn('projection_base', state)
         self.assertEqual(state['sha'], new_parent)
+        for key in ('projection_deferred', 'projection_base', 'projection_advanced'):
+            self.assertNotIn(key, state)
 
-    def test_deferred_deploy_ignores_live_preimage_drift(self):
-        # The 2026-12-10 VM had a 0664 runtime file whose bytes matched the old
-        # blob. A deferred deploy must not plan (and fail) on that drift.
+    def test_legacy_deferred_state_converges_on_next_deploy(self):
+        # A state written by a pre-removal gateway (partial projection ledger)
+        # must still converge: ledger entries are the live preimage, everything
+        # else projects from projection_base, and the legacy keys self-clean.
         live, subremote, old_parent, new_parent = self._projection_case()
-        (live / 'game.txt').chmod(0o664)
-        _ab_gate_support.set_gate_rc(live, 1)
+        import hashlib
+        advanced_text = 'advanced-independent\n'
+        (live / 'independent.sh').write_text(advanced_text)
+        ledger_meta = {'sha256': hashlib.sha256(advanced_text.encode()).hexdigest(), 'mode': 0o644}
+        # The ledger path is a real changed path in this deploy range, so give
+        # the submodule the same change: the converged result must be the new
+        # target bytes, not the ledger bytes.
+        (subremote / 'independent.sh').write_text('independent-v2\n')
+        subprocess.run(['git', '-C', subremote, 'add', '-A'], check=True)
+        subprocess.run(['git', '-C', subremote, 'commit', '-qm', 'independent'], check=True)
+        sub_v3 = subprocess.check_output(['git', '-C', subremote, 'rev-parse', 'HEAD'], text=True).strip()
+        candidate = self.base / 'candidate-projection'
+        subprocess.run(['git', '-C', candidate, 'update-index', '--cacheinfo',
+                        f'160000,{sub_v3},games/soviet_now'], check=True)
+        subprocess.run(['git', '-C', candidate, 'commit', '-qm', 'bump-again'], check=True)
+        final_parent = subprocess.check_output(['git', '-C', candidate, 'rev-parse', 'HEAD'], text=True).strip()
+        bundle = gw.bundle_file(self.cfg, 'docich', final_parent)
+        subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
+        # Hand-craft the exact state a pre-removal gateway would have left:
+        # docich at new_parent, live projection only converged to old_parent,
+        # one independent path ahead of base and recorded in the ledger.
+        state_path = gw.current_file(self.cfg, 'docich')
+        state = gw.read_json(state_path)
+        state.update({
+            'projection_base': old_parent,
+            'projection_deferred': {'reason': 'active:active_ab', 'from': old_parent, 'to': new_parent},
+            'projection_advanced': {'schema': 1, 'to': new_parent,
+                                    'files': {'games/soviet_now': {'independent.sh': ledger_meta}}},
+        })
+        gw.write_json(state_path, state)
+        # A base-preimage file: live holds old bytes for strategy.py (v1).
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual(result['projection']['status'], 'deferred')
-        self.assertEqual((live / 'game.txt').stat().st_mode & 0o777, 0o664)
-        self.assertEqual((live / 'game.txt').read_text(), 'v1\n')
+            result = gw.deploy_git(self.cfg, 'docich', final_parent)
+        self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': final_parent})
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
+        self.assertEqual((live / 'independent.sh').read_text(), 'independent-v2\n')
+        state = gw.read_json(state_path)
+        self.assertEqual(state['sha'], final_parent)
+        for key in ('projection_deferred', 'projection_base', 'projection_advanced'):
+            self.assertNotIn(key, state)
 
-    def test_ab_gate_invalid_state_defers_projection(self):
+    def test_legacy_ledger_path_drift_still_fails_closed(self):
+        # The ledger only trusts bytes it recorded; unknown live drift on a
+        # ledger path must still refuse the deploy instead of being overwritten.
         live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.write_raw_state(live, '{invalid json')
-        before = (live / 'game.txt').read_bytes()
+        import hashlib
+        advanced_text = 'advanced-independent\n'
+        ledger_meta = {'sha256': hashlib.sha256(advanced_text.encode()).hexdigest(), 'mode': 0o644}
+        (live / 'independent.sh').write_text('tampered-live\n')
+        state_path = gw.current_file(self.cfg, 'docich')
+        state = gw.read_json(state_path)
+        state.update({
+            'projection_base': old_parent,
+            'projection_deferred': {'reason': 'active:active_ab', 'from': old_parent, 'to': old_parent},
+            'projection_advanced': {'schema': 1, 'to': old_parent,
+                                    'files': {'games/soviet_now': {'independent.sh': ledger_meta}}},
+        })
+        gw.write_json(state_path, state)
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        self._assert_deferred(live, old_parent, new_parent, result, before)
-
-    def test_ab_gate_is_rechecked_before_first_live_write(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        before = (live / 'game.txt').read_bytes()
-        refusal = gw.ab_gate.GateRefused(gw.ab_gate.ACTIVE, 'active_ab')
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
-             mock.patch.object(gw.ab_gate, 'check', side_effect=[gw.ab_gate.CLEAR, refusal]) as check:
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual(check.call_count, 2)
-        self._assert_deferred(live, old_parent, new_parent, result, before)
-
-    def test_ab_gate_unknown_defers_projection(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        (live / 'strategy' / 'ab_gate_on_merge.sh').unlink()
-        before = (live / 'game.txt').read_bytes()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        state = self._assert_deferred(live, old_parent, new_parent, result, before)
-        self.assertTrue(state['projection_deferred']['reason'].startswith('unknown:'))
-
-    def test_ab_gate_is_not_consulted_without_projection_change(self):
-        live, subremote, _old_parent, new_parent = self._projection_case()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-        docich_only = self._docich_only_commit('docich-only')
-        _ab_gate_support.set_gate_rc(live, 1)
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
-             mock.patch.object(gw.ab_gate, 'check', side_effect=AssertionError('gate consulted')):
-            result = gw.deploy_git(self.cfg, 'docich', docich_only)
-        self.assertEqual(result['projection']['status'], 'applied')
-        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertEqual(state['sha'], docich_only)
-        self.assertNotIn('projection_deferred', state)
+            with self.assertRaisesRegex(ValueError, 'drift'):
+                gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual((live / 'independent.sh').read_text(), 'tampered-live\n')
 
     def test_projection_updates_only_changed_submodule_paths(self):
         live, subremote, _old_parent, new_parent = self._projection_case()
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
         self.assertEqual((live / 'runtime.txt').read_text(), 'runtime-live-mutated\n')
         self.assertFalse(gw.read_json(gw.current_file(self.cfg,'docich')).get('managed_projection_files',{}).get('games/soviet_now'))
-        (live / 'game.txt').write_text('runtime-updated\n')
+        (live / 'strategy.py').write_text('runtime-updated\n')
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'runtime-updated\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'runtime-updated\n')
 
 
     def test_projection_partial_write_failure_rolls_back_prior_files(self):
@@ -335,7 +294,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         calls = {'live': 0}
 
         def flaky_publish(source_fd, source_name, destination_fd, destination_name):
-            if source_name == 'after' and destination_name in {'game.txt', 'second.txt'}:
+            if source_name == 'after' and destination_name in {'strategy.py', 'second.txt'}:
                 calls['live'] += 1
                 if calls['live'] == 2:
                     raise OSError('simulated second projection write failure')
@@ -345,26 +304,26 @@ class DeployStateTransactionTests(unittest.TestCase):
              mock.patch.object(gw.projection_io, 'publish', side_effect=flaky_publish):
             with self.assertRaises(OSError):
                 gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v1\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v1\n')
         self.assertEqual((live / 'second.txt').read_text(), 'second-v1\n')
         self.assertEqual(subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip(), old_parent)
 
     def test_projection_adopts_exact_target_postimage_without_rewriting(self):
         live, subremote, _old_parent, new_parent = self._projection_case(live_text='v2\n')
-        inode = (live / 'game.txt').stat().st_ino
+        inode = (live / 'strategy.py').stat().st_ino
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
-        self.assertEqual((live / 'game.txt').stat().st_ino, inode)
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
+        self.assertEqual((live / 'strategy.py').stat().st_ino, inode)
         self.assertEqual(gw.read_json(gw.current_file(self.cfg, 'docich'))['sha'], new_parent)
 
     def test_projection_mixes_adopted_postimage_and_old_preimage_safely(self):
         live, subremote, _old_parent, new_parent = self._projection_case(change_second=True)
-        (live / 'game.txt').write_text('v2\n')
-        game_inode = (live / 'game.txt').stat().st_ino
+        (live / 'strategy.py').write_text('v2\n')
+        game_inode = (live / 'strategy.py').stat().st_ino
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').stat().st_ino, game_inode)
+        self.assertEqual((live / 'strategy.py').stat().st_ino, game_inode)
         self.assertEqual((live / 'second.txt').read_text(), 'second-v2\n')
         self.assertEqual(gw.read_json(gw.current_file(self.cfg, 'docich'))['sha'], new_parent)
 
@@ -373,7 +332,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             with self.assertRaises(ValueError):
                 gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'manual-hotfix\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'manual-hotfix\n')
         self.assertEqual(subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip(), old_parent)
 
 
@@ -402,7 +361,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         self.assertEqual(result, {'status': 'deployed', 'sha': new_parent, 'rebaselined_from': old_parent})
         self.assertEqual(intents[-1], {'from': old_parent, 'to': new_parent,
                                      'predeploy_head': new_parent})
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
         state = gw.read_json(gw.current_file(self.cfg, 'docich'))
         self.assertEqual(state['sha'], new_parent)
         self.assertNotIn('projection_base', state)
@@ -414,7 +373,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         intermediate = gw.git(self.docich, 'rev-parse', 'HEAD')
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
         state = gw.read_json(gw.current_file(self.cfg, 'docich'))
         self.assertEqual(state['rebaseline_history'][-1]['from'], old_parent)
         self.assertEqual(state['rebaseline_history'][-1]['to'], intermediate)
@@ -427,7 +386,7 @@ class DeployStateTransactionTests(unittest.TestCase):
              mock.patch.object(gw, '_plan_projections', return_value=([], [])):
             with self.assertRaisesRegex(ValueError, 'projection not converged'):
                 gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v1\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v1\n')
         self.assertEqual(gw.git(self.docich, 'rev-parse', 'HEAD'), new_parent)
         state = gw.read_json(gw.current_file(self.cfg, 'docich'))
         self.assertEqual(state['sha'], new_parent)
@@ -436,10 +395,10 @@ class DeployStateTransactionTests(unittest.TestCase):
     def test_converged_live_projection_is_allowed_as_noop(self):
         live, subremote, _old_parent, new_parent = self._projection_case(live_text='v2\n')
         self._advance_production_to(new_parent)
-        inode = (live / 'game.txt').stat().st_ino
+        inode = (live / 'strategy.py').stat().st_ino
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').stat().st_ino, inode)
+        self.assertEqual((live / 'strategy.py').stat().st_ino, inode)
         self.assertNotIn('projection_base', gw.read_json(gw.current_file(self.cfg, 'docich')))
 
     def test_failed_deploy_after_auto_rebaseline_retries_from_projection_base(self):
@@ -452,10 +411,10 @@ class DeployStateTransactionTests(unittest.TestCase):
         state = gw.read_json(gw.current_file(self.cfg, 'docich'))
         self.assertEqual(state['sha'], new_parent)
         self.assertEqual(state['projection_base'], old_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v1\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v1\n')
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
         self.assertNotIn('projection_base', gw.read_json(gw.current_file(self.cfg, 'docich')))
 
     def test_deleted_source_path_requires_live_absent(self):
@@ -489,7 +448,7 @@ class DeployStateTransactionTests(unittest.TestCase):
             state = gw.read_json(gw.current_file(self.cfg, 'docich'))
             self.assertEqual(state['projection_base'], old_parent)
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
         self.assertNotIn('projection_base', gw.read_json(gw.current_file(self.cfg, 'docich')))
 
 
@@ -497,25 +456,25 @@ class DeployStateTransactionTests(unittest.TestCase):
         patcher=mock.patch.dict('os.environ',{'VMOPS_TESTING':'1'})
         patcher.start();self.addCleanup(patcher.stop)
         old_sub=gw.submodule_gitlink_at(self.docich,old_parent,'games/soviet_now')
-        before=gw._expected_meta(subremote,gw._tree_entry(subremote,old_sub,'game.txt'))
-        (live/'game.txt').write_text(text)
-        after=gw._live_meta(live/'game.txt')
+        before=gw._expected_meta(subremote,gw._tree_entry(subremote,old_sub,'strategy.py'))
+        (live/'strategy.py').write_text(text)
+        after=gw._live_meta(live/'strategy.py')
         path=gw.current_file(self.cfg,'docich')
         state=gw.read_json(path)
         policy=self.base/'repair-policy.json'
         gw.write_json(policy,{'repair_kind':'test','projection':'games/soviet_now','health_command':['/usr/bin/true']})
         self.cfg['repair_policies']={'test':str(policy)}
         state['pending_repairs']=[{'policy_id':'test','id':'a'*32,'projection':'games/soviet_now','status':'active',
-                                   'files':{'game.txt':{'before':before,'after':after}}}]
+                                   'files':{'strategy.py':{'before':before,'after':after}}}]
         gw.write_json(path,state)
 
     def test_deploy_adopts_repair_without_rewriting_live(self):
         live,subremote,old,new=self._projection_case()
         self._record_pending(live,subremote,old)
-        inode=(live/'game.txt').stat().st_ino
+        inode=(live/'strategy.py').stat().st_ino
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             gw.deploy_git(self.cfg,'docich',new)
-        self.assertEqual((live/'game.txt').stat().st_ino,inode)
+        self.assertEqual((live/'strategy.py').stat().st_ino,inode)
         self.assertEqual(gw.read_json(gw.current_file(self.cfg,'docich'))['pending_repairs'],[])
 
     def test_partial_repair_adoption_manages_only_adopted_path(self):
@@ -531,9 +490,9 @@ class DeployStateTransactionTests(unittest.TestCase):
             gw.deploy_git(self.cfg,'docich',new)
         state=gw.read_json(state_path)
         self.assertEqual(set(state['pending_repairs'][0]['files']),{'second.txt'})
-        self.assertIn('game.txt',state['managed_projection_files']['games/soviet_now'])
+        self.assertIn('strategy.py',state['managed_projection_files']['games/soviet_now'])
         self.assertNotIn('second.txt',state['managed_projection_files']['games/soviet_now'])
-        (live/'game.txt').write_text('drift-after-adoption\n')
+        (live/'strategy.py').write_text('drift-after-adoption\n')
         self.assertEqual(gw.status_result(self.cfg,'docich','production',new)['status'],'drift')
 
     def test_later_main_updates_managed_repair_metadata(self):
@@ -541,7 +500,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         self._record_pending(live,subremote,old)
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             gw.deploy_git(self.cfg,'docich',new)
-        (subremote/'game.txt').write_text('v3\n')
+        (subremote/'strategy.py').write_text('v3\n')
         subprocess.run(['git','-C',subremote,'commit','-qam','v3'],check=True)
         sub_v3=gw.git(subremote,'rev-parse','HEAD')
         candidate=self.base/'candidate-v3'
@@ -555,9 +514,9 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git','-C',candidate,'bundle','create',bundle,'HEAD'],check=True)
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             gw.deploy_git(self.cfg,'docich',parent_v3)
-        self.assertEqual((live/'game.txt').read_text(),'v3\n')
-        managed=gw.read_json(gw.current_file(self.cfg,'docich'))['managed_projection_files']['games/soviet_now']['game.txt']
-        self.assertEqual(managed,gw._live_meta(live/'game.txt'))
+        self.assertEqual((live/'strategy.py').read_text(),'v3\n')
+        managed=gw.read_json(gw.current_file(self.cfg,'docich'))['managed_projection_files']['games/soviet_now']['strategy.py']
+        self.assertEqual(managed,gw._live_meta(live/'strategy.py'))
 
     def test_deploy_conflict_preserves_repair_and_parent_state(self):
         live,subremote,old,new=self._projection_case()
@@ -566,7 +525,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             with self.assertRaisesRegex(ValueError,'pending repair conflict'):
                 gw.deploy_git(self.cfg,'docich',new)
-        self.assertEqual((live/'game.txt').read_text(),'alternative-fix\n')
+        self.assertEqual((live/'strategy.py').read_text(),'alternative-fix\n')
         self.assertEqual(gw.git(self.docich,'rev-parse','HEAD'),old)
         self.assertEqual(gw.read_json(gw.current_file(self.cfg,'docich')),before)
 
@@ -576,7 +535,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         before=gw.read_json(gw.current_file(self.cfg,'docich'))
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}), mock.patch.object(gw,'write_json',side_effect=OSError('disk full')):
             with self.assertRaises(OSError):gw.deploy_git(self.cfg,'docich',new)
-        self.assertEqual((live/'game.txt').read_text(),'v2\n')
+        self.assertEqual((live/'strategy.py').read_text(),'v2\n')
         self.assertEqual((live/'second.txt').read_text(),'second-v1\n')
         self.assertEqual(gw.read_json(gw.current_file(self.cfg,'docich')),before)
 
@@ -586,11 +545,11 @@ class DeployStateTransactionTests(unittest.TestCase):
         real_apply=gw._apply_projection
         def racing(changes):
             real_apply(changes)
-            (live/'game.txt').write_text('manual-during-deploy\n')
+            (live/'strategy.py').write_text('manual-during-deploy\n')
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}), mock.patch.object(gw,'_apply_projection',side_effect=racing):
             with self.assertRaisesRegex(ValueError,'pending repair drift'):
                 gw.deploy_git(self.cfg,'docich',new)
-        self.assertEqual((live/'game.txt').read_text(),'manual-during-deploy\n')
+        self.assertEqual((live/'strategy.py').read_text(),'manual-during-deploy\n')
         self.assertEqual((live/'second.txt').read_text(),'second-v1\n')
         self.assertEqual(gw.read_json(gw.current_file(self.cfg,'docich'))['sha'],old)
 
@@ -601,7 +560,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             with self.assertRaisesRegex(ValueError,'health failed'):
                 gw.deploy_git(self.cfg,'docich',new)
-        self.assertEqual((live/'game.txt').read_text(),'v2\n')
+        self.assertEqual((live/'strategy.py').read_text(),'v2\n')
         self.assertEqual((live/'second.txt').read_text(),'second-v1\n')
         self.assertEqual(gw.read_json(gw.current_file(self.cfg,'docich'))['sha'],old)
 
@@ -610,11 +569,11 @@ class DeployStateTransactionTests(unittest.TestCase):
         real_apply=gw._apply_projection
         def race(changes):
             real_apply(changes)
-            (live/'game.txt').write_text('manual\n')
+            (live/'strategy.py').write_text('manual\n')
             raise OSError('later failure')
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}),mock.patch.object(gw,'_apply_projection',side_effect=race):
             with self.assertRaisesRegex(ValueError,'recovery required'):gw.deploy_git(self.cfg,'docich',new)
-        self.assertEqual((live/'game.txt').read_text(),'manual\n')
+        self.assertEqual((live/'strategy.py').read_text(),'manual\n')
         self.assertEqual((live/'second.txt').read_text(),'second-v1\n')
         self.assertEqual(gw.git(self.docich,'rev-parse','HEAD'),old)
         self.assertEqual(gw.read_json(gw.current_file(self.cfg,'docich'))['sha'],old)
@@ -624,7 +583,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         self._record_pending(live,subremote,old)
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             self.assertEqual(gw.status_result(self.cfg,'docich','production',old)['status'],'configured')
-            (live/'game.txt').write_text('manual\n')
+            (live/'strategy.py').write_text('manual\n')
             self.assertEqual(gw.status_result(self.cfg,'docich','production',old)['status'],'drift')
             path=gw.current_file(self.cfg,'docich');state=gw.read_json(path);state['pending_repairs'][0]['status']='applying';gw.write_json(path,state)
             self.assertEqual(gw.status_result(self.cfg,'docich','production',old)['status'],'recovery_required')
@@ -633,7 +592,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         live,subremote,old,new=self._projection_case(change_second=True)
         real_apply=gw._apply_projection
         def race(changes):
-            real_apply(changes);(live/'game.txt').write_text('manual\n');raise OSError('failure')
+            real_apply(changes);(live/'strategy.py').write_text('manual\n');raise OSError('failure')
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             with mock.patch.object(gw,'_apply_projection',side_effect=race),self.assertRaises(ValueError):
                 gw.deploy_git(self.cfg,'docich',new)
@@ -647,7 +606,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         def racing_write(path,value):
             real_write(path,value)
             if value.get('sha')==new and 'deployment_intent' not in value:
-                (live/'game.txt').write_text('manual-at-commit\n')
+                (live/'strategy.py').write_text('manual-at-commit\n')
         with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
             with mock.patch.object(gw,'write_json',side_effect=racing_write),self.assertRaises(ValueError):
                 gw.deploy_git(self.cfg,'docich',new)

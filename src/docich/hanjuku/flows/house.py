@@ -149,6 +149,7 @@ MARCH_LOCATIONS = frozenset({'いどうしています', 'しんぐんちゅう�
 CARRY_LOCATIONS = frozenset({'いまこちらにむかっております'})
 LEVEL_STATUS_WAIT = 12   # observations allowed for the two country-status pages
 LEVEL_REPRESS_EVERY = 3  # observations between A presses on the unopened ステータス row
+COUNTRY_PAGE1_SETTLE_LIMIT = 4  # changed receipt-row observations before giving up on an unstable page
 LEVEL_UNREAD_LIMIT = 2   # unread months in a chapter before the page is left alone
 COUNT_RETRY_LIMIT = 1    # status re-opens per visit when the level read left the count unread
 INTERRUPTION_RETRIES = 2
@@ -1322,13 +1323,19 @@ def _status_row_value(screen, label, *, unit=False):
     price or menu row: the digit must be followed by a counter (めい/にん/人).
     """
     for line in screen.lines:
-        joined = line.known.replace(' ', '')
+        # ``known`` deletes unknown tiles.  For a numeric receipt that lossy
+        # form is dangerous: 「32にん」 with an unrecognized tens tile becomes
+        # 「2にん」 and looks like an exact count.  Preserve unknown cells and
+        # fail closed whenever one occurs between the label and the digits;
+        # an unknown unit cell likewise fails the explicit counter check.
+        joined = line.text.replace(' ', '')
         idx = joined.find(label)
         if idx < 0:
             continue
         rest = joined[idx + len(label):]
         m = re.search(r'(\d+)', rest)
-        if not m:
+        if (not m or UNKNOWN in rest[:m.start()]
+                or rest[m.end():m.end() + 1] == UNKNOWN):
             continue
         if unit and rest[m.end():m.end() + 1] not in ('め', 'に', '人'):
             continue
@@ -1880,6 +1887,28 @@ def _step_once(screen, mem, frame):
         # not. Missing rows stay unknown and never fall back to old totals.
         page1 = 'そうちんぎん' in screen.text.replace(' ', '')
         if page1:
+            # Do not receipt the first frame of a page.  If the page is
+            # observed while being drawn, collapsing the row can make a
+            # partially present two-digit count look exact.  The rows are
+            # static once drawn, so require two identical observations of
+            # just the receipt rows before trusting them.  A flickering page
+            # advances without a numeric receipt rather than waiting forever.
+            labels = ('しゅうにゅう', 'そうちんぎん', 'しょうぐん', 'へいし')
+            fingerprint = tuple((line.y, line.text) for line in screen.lines
+                                if any(label in line.text for label in labels))
+            if state.get('country_page1_fingerprint') != fingerprint:
+                state['country_page1_fingerprint'] = fingerprint
+                waits = int(state.get('country_page1_waits') or 0) + 1
+                state['country_page1_waits'] = waits
+                if waits < COUNTRY_PAGE1_SETTLE_LIMIT:
+                    return []
+                state.pop('country_page1_fingerprint', None)
+                state.pop('country_page1_waits', None)
+                _record(mem, 'country_status_counts_unstable',
+                        observed_metric={'rows': [line.text[:40] for line in screen.lines][:12]},
+                        reason='国ステータス1頁目の人数行が安定しないため、誤った人数を receipt にせず次頁へ進む')
+                return [pad('a')]
+            state.pop('country_page1_waits', None)
             from ..os_layer.roster import run_identity
             scope = [mem.get('chapter'), mem.get('month')]
             generals, soldiers = _country_status_counts(screen)

@@ -1,7 +1,7 @@
-"""Read-only, loopback-only ぷよぷよクローン self-play presentation.
+"""Read-only, loopback-only 連鎖パズル対戦 self-play presentation.
 
-The view is the display half of the ぷよぷよクローン corner
-(``docs/superpowers/specs/2026-10-18-puyo-puyo-clone-corner-design.md``). It
+The view is the display half of the 連鎖パズル対戦 corner
+(``docs/superpowers/specs/2026-10-18-rensa-puzzle-match-corner-design.md``). It
 renders one already-played offline match summary to a fixed 960x540 frame and
 never fetches, never talks to Twitch and never starts anything: the program
 adapter plays the bounded self-play through ``puyo_corner`` before the switch
@@ -36,7 +36,7 @@ COLOR_CSS = {
 
 HTML = r'''<!doctype html>
 <html lang="ja" translate="no"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="google" content="notranslate">
-<title>ぷよぷよクローン</title>
+<title>連鎖パズル対戦</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0b1017;color:#f2f5f8;font-family:"Noto Sans CJK JP","Yu Gothic",sans-serif}
 #stage{position:absolute;width:960px;height:540px;transform-origin:top left;padding:12px 22px 12px;background:radial-gradient(ellipse at 30% 20%,#1b2a3c 0,#101823 58%,#0a0f15 100%);overflow:hidden}
@@ -57,15 +57,15 @@ h1{font-size:28px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
 </style>
 <div id="stage">
 <header>
-<div><span class="eyebrow">PUYO PUYO CLONE</span><h1>ぷよぷよクローン</h1><div class="sub">オフライン自対戦・4つ揃いで消える</div></div>
-<div class="tags"><span class="tag">チャット参加 !puyo join</span><span class="tag">連鎖ボーナス付き</span></div>
+<div><span class="eyebrow">CHAIN PUZZLE MATCH</span><h1>連鎖パズル対戦</h1><div class="sub">オフライン自対戦・4つ揃いで消える</div></div>
+<div class="tags"><span class="tag">チャット参加 !rensa join</span><span class="tag">連鎖ボーナス付き</span></div>
 </header>
 <div id="status-line"><span><i class="dot"></i><span id="state">対局を確認中</span></span><span><span id="participants"></span><span id="result"></span></span></div>
 <section id="boards">
 <div class="panel"><h2>プレイヤー</h2><div class="score" id="user-score"></div><div class="grid" id="user-grid"></div></div>
 <div class="panel"><h2>CPU</h2><div class="score" id="ai-score"></div><div class="grid" id="ai-grid"></div></div>
 </section>
-<div id="footer">出典：docich ぷよぷよクローン (#698) のオフライン自対戦による対局結果 ─ 6x12 盤・4つ以上同色で消去</div>
+<div id="footer">出典：docich 連鎖パズル対戦 (#698) のオフライン自対戦による対局結果 ─ 6x12 盤・4つ以上同色で消去</div>
 </div>
 <div id="unavailable" hidden>対局を確認できないため休止中</div>
 <script>
@@ -569,7 +569,7 @@ def serve(payload, *, port: int = DEFAULT_PORT, runtime_id: str = "preview",
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="ぷよぷよクローン自対戦の読み取り専用画面")
+    parser = argparse.ArgumentParser(description="連鎖パズル対戦自対戦の読み取り専用画面")
     parser.add_argument("--payload-file", type=Path, required=True)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--runtime-id", default="preview")
