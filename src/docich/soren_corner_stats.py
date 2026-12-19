@@ -1140,7 +1140,7 @@ def _hanjuku_pending_joins(policy, base_names):
 
 
 def _hanjuku_generals(policy: Mapping[str, object], identity):
-    """(count, month, base, joins) from the newest complete roster.
+    """(count, month, base, joins, source) from the best verified headcount.
 
     The roster is the game's own list of employed generals (the hero included).
     ``roster_survey`` keeps the receipt of a completed status walk and
@@ -1153,11 +1153,13 @@ def _hanjuku_generals(policy: Mapping[str, object], identity):
     departure is already removed from those lists by the brain. Anything
     older, another run/chapter or an invalid shape stays unknown.
 
-    When no complete list exists at all, the country-status page's own
-    headcount (``country_general_count``, the しょうぐん Nにん row the brain
-    reads each month in ``flows/house``) is the fallback. A roster walk can
-    stall for months (``roster_end_unconfirmed``), and without this source
-    the card stayed 不明 forever even though the game prints the count.
+    When no complete current-month list exists, the country-status page's own
+    current headcount (``country_general_count``, the しょうぐん Nにん row
+    the brain reads each month in ``flows/house``) wins over a previous-month
+    roster: that roster plus later joins is only a carry-forward estimate,
+    while the game prints the present total. Both current-month sources beat
+    any previous-month carry-forward, and the country count remains the
+    fallback when a roster walk stalls (``roster_end_unconfirmed``).
 
     Returns (count, month, base, joins, source); source is 'receipt',
     'record' or 'country', None when the count stays unknown.
@@ -1174,6 +1176,7 @@ def _hanjuku_generals(policy: Mapping[str, object], identity):
                   else [])
     candidates += [("receipt", policy.get("recruit_roster")),
                    ("record", policy.get("roster_last_complete"))]
+    previous_roster = None
     for kind, receipt in candidates:
         parsed = _hanjuku_roster_names(receipt)
         if parsed is None or receipt.get("identity") != identity:
@@ -1186,11 +1189,16 @@ def _hanjuku_generals(policy: Mapping[str, object], identity):
         joins = 0
         if kind == "record" or roster_month == previous_month:
             joins = _hanjuku_pending_joins(policy, names)
-        return base + joins, roster_month, base, joins, kind
+        result = (base + joins, roster_month, base, joins, kind)
+        if roster_month == current_month:
+            return result
+        if previous_roster is None:
+            previous_roster = result
     # 加入 announcements are not added on top of the page count: the number
-    # the game prints already includes this month's recruits, and without the
-    # roster's name list pending joins cannot be deduplicated against it.
+    # the game prints already includes this month's recruits, and the join
+    # handler increments this receipt when a later join is confirmed.
     country = policy.get("country_general_count")
+    country_result = None
     if isinstance(country, dict):
         scope = country.get("scope")
         count, tick = country.get("count"), country.get("tick")
@@ -1199,8 +1207,12 @@ def _hanjuku_generals(policy: Mapping[str, object], identity):
                 and scope[0] == chapter and scope[1] in (current_month, previous_month)
                 and type(count) is int and 0 <= count <= HANJUKU_MAX_GENERALS
                 and type(tick) is int and 0 <= tick <= current_tick):
-            return count, scope[1], count, 0, "country"
-    return None, None, None, None, None
+            country_result = (count, scope[1], count, 0, "country")
+    if country_result is not None and country_result[1] == current_month:
+        return country_result
+    if previous_roster is not None:
+        return previous_roster
+    return country_result or (None, None, None, None, None)
 
 
 def _policy_region(policy, key):
