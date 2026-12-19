@@ -1257,11 +1257,34 @@ class HanjukuStatusTest(unittest.TestCase):
                          (12, True))
         self.assertIn('将軍数: 12人（前月の国ステータス）',
                       '\n'.join(sd.render_hanjuku_status(result)))
-        # A complete roster always wins over the page count.
+        # A current-month complete roster still wins over the page count.
         self._roster()
         result = self.snapshot()['hanjuku']
         self.assertEqual((result['generals'], result['generals_source']),
                          (3, 'receipt'))
+
+    def test_current_country_count_wins_over_previous_month_roster_carry_forward(self):
+        """Live regression: a current 28にん page must not stay hidden behind 前月31+加入1."""
+        self._last_complete(month='5-3', names=[f'将軍{i}' for i in range(31)])
+        self._policy(roster_pending_joins=['ココット'],
+                     country_general_count=dict(scope=[2, '5-4'], identity=dict(self.identity),
+                                                tick=180, count=28, joined=[]))
+        result = self.snapshot()['hanjuku']
+        self.assertEqual((result['generals'], result['generals_previous'],
+                          result['generals_roster'], result['generals_joins'],
+                          result['generals_source']), (28, False, 28, 0, 'country'))
+        text = '\n'.join(sd.render_hanjuku_status(result))
+        self.assertIn('将軍数: 28人（国ステータス）', text)
+        self.assertNotIn('前月31人＋加入1名', text)
+
+    def test_previous_month_roster_still_wins_over_previous_month_country_count(self):
+        self._last_complete(month='5-3', names=[f'将軍{i}' for i in range(12)])
+        self._policy(roster_pending_joins=['ココット'],
+                     country_general_count=dict(scope=[2, '5-3'], identity=dict(self.identity),
+                                                tick=150, count=12, joined=[]))
+        result = self.snapshot()['hanjuku']
+        self.assertEqual((result['generals'], result['generals_source'],
+                          result['generals_joins']), (13, 'record', 1))
 
     def test_stale_or_foreign_country_status_count_stays_unknown(self):
         for extra in [dict(scope=[1, '5-3']), dict(scope=[2, '5-1']),
