@@ -209,6 +209,31 @@ def _arm_egg_resummon_last_resort(mem, battle, block_reason):
                 reason='召喚獣選択回数の上限で帰還した後も次の被弾で倒れる危険HPのため、白い卵行を根拠にこの戦闘1回だけ再召喚する')
 
 
+def _note_last_resort_gates(mem, battle, block_reason, visible_row):
+    """Latch why the once-per-battle survival resummon did not fire.
+
+    docich#7432 (ch7 ヘパイストス) repeated the egg-left loss signature even
+    after the total-cap exception shipped: the block decision alone cannot
+    show which gate (enemy-half dying measurement, white-row visibility, or
+    the once-per-battle latch) stopped the resummon. The gates are evaluated
+    on every menu frame, so keep the latest breakdown on the battle record;
+    the terminal evidence bundle projects it for the month audit. Recording
+    only, no decision change.
+    """
+    battle = _battle_scope(mem, battle)
+    if battle is None or not block_reason:
+        return
+    gates = {
+        'block': block_reason,
+        'total_cap': block_reason == 'total_cap',
+        'visible_row': bool(visible_row),
+        'dying': bool(_dying_with_egg(mem, battle)),
+        'last_resort_used': bool(battle.get('egg_resummon_last_resort_used')),
+    }
+    if battle.get('egg_last_resort_gates') != gates:
+        battle['egg_last_resort_gates'] = gates
+
+
 def _note_egg_resummon_blocked(mem, battle, block_reason):
     battle = _battle_scope(mem, battle)
     if battle is not None:
@@ -1403,6 +1428,8 @@ def _survival_menu(screen, mem, cur):
     resummon_block = _egg_resummon_block_reason(mem, cur)
     resummon_last_resort = (resummon_block == 'total_cap'
                             and _egg_resummon_last_resort(mem, cur, white_egg))
+    if resummon_block:
+        _note_last_resort_gates(mem, cur, resummon_block, white_egg)
     egg_ready = ('たまごをつかう' in labels and not egg_spent
                  and (white_egg or not _own_egg_empty(mem, cur)))
     if egg_ready and resummon_block and not resummon_last_resort:
@@ -2870,6 +2897,8 @@ def battle_menu_step(screen: Screen, mem):
     resummon_last_resort = (resummon_block == 'total_cap'
                             and _egg_resummon_last_resort(
                                 mem, cur, _white_egg_row_visible(screen)))
+    if resummon_block:
+        _note_last_resort_gates(mem, cur, resummon_block, _white_egg_row_visible(screen))
     if action == 'use_egg' and resummon_block and not resummon_last_resort:
         mem['indep_menu_action'] = 'pass'
         if isinstance(cur.get('independent'), dict):
@@ -5164,6 +5193,9 @@ def egg_battle_step(screen: Screen, mem):
     resummon_last_resort = (resummon_block == 'total_cap' and not melee_only
                             and _egg_resummon_last_resort(
                                 mem, battle, visible_egg_row and not empty_egg))
+    if resummon_block:
+        _note_last_resort_gates(mem, battle, resummon_block,
+                                visible_egg_row and not empty_egg)
     if isinstance(battle, dict):
         # This battle reached the summon menu. Keep the episode evidence even
         # after a later panel read resets egg_battle. The enemy general's
