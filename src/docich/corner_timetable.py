@@ -230,6 +230,8 @@ def schedule_chunks(entries, *, heading=AUTO_HEADING, continuation=AUTO_CONTINUA
         if len(current.encode("utf-8")) > CHAT_CHUNK_BYTES:
             raise ValueError("single timetable label exceeds the chat byte bound")
     chunks.append(current)
+    if any(_COMMAND_EXECUTION_RE.search(chunk) for chunk in chunks):
+        raise ValueError("timetable chat text matches the broadcast command filter")
     return chunks
 
 
