@@ -230,7 +230,8 @@ interval mode では、次の自動コーナーを最初に決められる時点
   公開投影や本文には出さない。壊れた `timetable` は順序を勝手に再構成しないため fail-closed で
   `RotationError` とする。旧 ledger の欠落は「一巡なし」として読める。
 - active な一巡がある間、`next_corner.json` の auto 予告は `entries` の先頭を使う。
-  notice 時点では eligibility の一時変化で先読み skip せず、固定順の先頭を表示し続ける。
+  ただし manual reserved・生成後の実使用という既確定の無効化だけは先読みし、次の有効な entry を示す。
+  eligibility の一時変化では先読み skip せず、固定順の先頭を表示し続ける。
   このため pause や一時的な disabled が起きた場合でも、実際の skip は dispatch 時にだけ確定する。
   例外として auto eligible が0件の間は既存仕様どおり予告自体を出さないが、ledger の残り順と
   `timetable.json` は保持する。retired / catalog から削除された corner は復帰しない永続除去として
@@ -247,11 +248,12 @@ interval mode では、次の自動コーナーを最初に決められる時点
   動的 dispatch に interval mode の順序を持ち越さない。interval へ戻ったときは新しい一巡を作り直す。
 - `state_dir/timetable.json` は公開投影で、`{"schema":1,"corners":[...],"updated_at":...}` だけを持つ。
   corner ID は `next_corner.json` で既に公開している運用 identity なので含めるが、seed・slot・
-  request UUID・announcement key・時刻は含めない。`entries` が空ならファイルを消す。
+  request UUID・announcement key・開始時刻・generated_at は含めない。`updated_at` は投影自体の
+  更新時刻として含める。`entries` が空ならファイルを消す。
   投影はラベルを持たず、表示側・投稿側は `corner_notice.corner_label` を使う。
   コーナー実行中も残り順は有効なので、pending だからという理由だけでは消さない。
   projection の書き込み・削除失敗は dispatch を止めない。
-- 時刻は載せない。2番目以降の開始時刻はコーナー長・prediction hold・manual割り込みで動くためで、
+- 開始時刻は載せない。2番目以降の開始時刻はコーナー長・prediction hold・manual割り込みで動くためで、
   確定できるのは順序だけである。次の1件の時刻は従来どおり `next_corner.json` が示す。
 - 新しい一巡を保存したら、その保存成功後に1回だけチャットへ全件の予定を投稿する。
   保存そのものが投稿権利の claim であり、送信失敗・chat pause・deferred・保存後の crash でも

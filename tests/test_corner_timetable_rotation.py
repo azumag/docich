@@ -353,6 +353,31 @@ def test_post_freeze_use_invalidates_only_that_entry(tmp_path):
     assert corner_timetable.validate_ledger(state["timetable"])
 
 
+def test_notice_skips_a_post_freeze_use_without_consuming_the_entry(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    entries = ["retro", "paper", "meriken"]
+    markers = {corner: 999_000.0 for corner in entries}
+    history = [
+        {"corner": "retro", "at": 999_000.0},
+        {"corner": "paper", "at": 999_000.0},
+        {"corner": "meriken", "at": 999_000.0},
+        {"corner": "retro", "at": 999_800.0},
+    ]
+    state = _frozen_state(entries, markers, history)
+    state.update(
+        next_due_at=1_000_000.0,
+        last_slot_at=999_000.0,
+        interval_seconds=3600.0,
+    )
+
+    decision = manager._next_corner_notice(state, 1_000_000.0, entries)
+
+    assert decision is not None
+    assert decision[0] == "paper"
+    assert state["timetable"]["entries"] == entries
+
+
 def test_future_manual_corner_is_excluded_from_the_frozen_roster(tmp_path):
     _g, clock, _executor, _sent, _spoken, make = _manager(tmp_path)
     manager = make()

@@ -1970,6 +1970,24 @@ class CornerRotationManager:
         self._announce_timetable_once(record)
         return record
 
+    @staticmethod
+    def _timetable_entry_reused_after_freeze(state, markers, corner):
+        uses = [row["at"] for row in state["history"] if row.get("corner") == corner]
+        baseline = markers.get(corner)
+        return bool(uses) if baseline is None else any(at > baseline for at in uses)
+
+    def _timetable_notice_head(self, state, reserved_corner):
+        entries = self._timetable_entries(state)
+        if not entries:
+            return None
+        record = state.get("timetable")
+        markers = record.get("history_markers", {}) if isinstance(record, dict) else {}
+        for corner in entries:
+            if (corner != reserved_corner
+                    and not self._timetable_entry_reused_after_freeze(state, markers, corner)):
+                return corner
+        return None
+
     def _consume_timetable_choice(self, state, eligible, reserved_corner, now):
         """Consume skips plus the first entry still safe to run as promised.
 
@@ -1990,11 +2008,8 @@ class CornerRotationManager:
         tail = []
         for corner in entries:
             if chosen is None:
-                uses = [row["at"] for row in state["history"] if row.get("corner") == corner]
-                baseline = markers.get(corner)
-                reused_after_freeze = (
-                    bool(uses) if baseline is None
-                    else any(at > baseline for at in uses)
+                reused_after_freeze = self._timetable_entry_reused_after_freeze(
+                    state, markers, corner,
                 )
                 if (corner in eligible_set and corner != reserved_corner
                         and not reused_after_freeze):
@@ -2067,13 +2082,17 @@ class CornerRotationManager:
         if self.schedule_mode == "interval" and eligible:
             entries = self._timetable_entries(state)
             if entries:
-                due_at = timestamp(state["next_due_at"])
-                if failure_followup_corner(state) is not None:
-                    due_at = now
-                elif state.get("last_slot_at") is not None:
-                    due_at = (timestamp(state["last_slot_at"])
-                              + self._fixed_round_interval(state, eligible))
-                auto = (entries[0], due_at, "auto")
+                head = self._timetable_notice_head(state, reserved_corner)
+                if head is not None:
+                    due_at = timestamp(state["next_due_at"])
+                    if failure_followup_corner(state) is not None:
+                        due_at = now
+                    elif state.get("last_slot_at") is not None:
+                        due_at = (timestamp(state["last_slot_at"])
+                                  + self._fixed_round_interval(state, eligible))
+                    auto = (head, due_at, "auto")
+                else:
+                    auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
             else:
                 auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
         if manual is not None and (auto is None or manual[1] <= auto[1]):
@@ -3338,15 +3357,17 @@ class CornerRotationManager:
                     # exception: it is already the least-cooled candidate.
                     if pending.get("source") != "manual":
                         selected_at = timestamp(pending["selected_at"])
-                        reused_after_selection = any(
-                            r["corner"] == pending["corner"] and r["at"] > selected_at
+                        reused_while_cooling = any(
+                            r["corner"] == pending["corner"]
+                            and r["at"] > selected_at
+                            and r["at"] > now - self.cooldown_seconds
                             for r in state["history"]
                         )
                         cooling = any(
                             r["corner"] == pending["corner"] and r["at"] > now - self.cooldown_seconds
                             for r in state["history"]
                         )
-                        if reused_after_selection or (cooling and not pending.get("cooldown_exempt")):
+                        if reused_while_cooling or (cooling and not pending.get("cooldown_exempt")):
                             return self._wait(state, "selected-corner-cooling-down")
                     pending["phase"] = "dispatched"
                     state["last_slot_at"] = now
@@ -3797,7 +3818,7 @@ def run_manual(g, manager, games):
         if now < state["last_seen_at"]:
             raise RotationError("clock regressed")
         eligible, _ = rotation._eligible()
-        interval_seconds = (rotation._target_interval(eligible)
+        interval_seconds = (rotation._fixed_round_interval(state, eligible)
                             if rotation.schedule_mode == "interval" else None)
         state.update(
             eligible=eligible,

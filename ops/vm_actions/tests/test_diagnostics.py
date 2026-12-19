@@ -128,6 +128,11 @@ class DiagnosticsGatewayTests(unittest.TestCase):
         self.assertIsNone(diag["supervisor_identity"]["open_script_sha256"])
         self.assertEqual(self.snapshot(self.soren), before)
 
+    def test_corner_rotation_transitive_timetable_import_is_drift_verified(self):
+        gateway = load_gateway()
+        self.assertIn("src/docich/corner_timetable.py", gateway.DIAGNOSTICS_FILES)
+        self.assertTrue((ROOT / "src/docich/corner_timetable.py").is_file())
+
     def test_every_docich_module_the_collector_imports_is_drift_verified(self):
         # The gateway refuses to run a collector whose reviewed inputs drifted.
         # A new `from docich...` import that is missing from DIAGNOSTICS_FILES
