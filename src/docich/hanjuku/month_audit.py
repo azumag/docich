@@ -4229,6 +4229,34 @@ def _dropped_cards_for_step(records, step):
     return dropped
 
 
+
+def _autocarry_empty_rows_for_step(mem, step):
+    """The departure-time auto-carry evaluation persisted for this sortie step.
+
+    docich#7361: 監査に渡る records は発射確認の frame 分だけで、出撃時点の
+    cards_autocarry_empty は別 frame にこぼれる。v2111 の帳簿
+    （autocarry_empty_recorded）は chapter 寿命で mem に残るため、監査は
+    そこから直接読む。v2111 初期の値は detail なしの True で、その場合は
+    記録があった事実だけを返す。
+    """
+    recorded = mem.get('autocarry_empty_recorded')
+    if not isinstance(recorded, dict) or step not in recorded:
+        return []
+    detail = recorded.get(step)
+    if not isinstance(detail, dict):
+        return [{'path': None, 'stock': None, 'skip_reasons': None,
+                 'spent': None, 'dropped': None, 'fixed': None, 'limit': None,
+                 'detail_missing': True}]
+    return [{
+        'path': detail.get('path'),
+        'stock': detail.get('stock'),
+        'skip_reasons': detail.get('skip_reasons'),
+        'spent': detail.get('spent'),
+        'dropped': detail.get('dropped'),
+        'fixed': detail.get('fixed'),
+        'limit': detail.get('limit'),
+    }]
+
 def _sortie_cards_event(record, mem, records=None):
     if not isinstance(record, dict) or record.get('decision') not in LAUNCH_DECISIONS:
         return None
@@ -4335,6 +4363,7 @@ def _sortie_cards_event(record, mem, records=None):
                           if isinstance(card, str)][:12],
         'reason': _bounded_text(record.get('reason'), 200),
         'at': record.get('at') if type(record.get('at')) in (int, float) else None,
+        'autocarry_empty': _autocarry_empty_rows_for_step(mem, step),
     }
 
 
@@ -8128,8 +8157,25 @@ def render(record):
                if carried_observed else
                ["- 型: 出撃確認の実測レシートなし。非携行とは断定できず、自動Issue化しない"]),
             f"- 決定: {sortie_cards.get('decision')} / 理由: {sortie_cards.get('reason') or '不明'}",
-            '',
         ]
+        for entry in (sortie_cards.get('autocarry_empty') or [])[:3]:
+            if entry.get('detail_missing'):
+                body += ['- 出撃時の自動携行評価: 記録あり・detail なし（v2111 初期の帳簿）']
+                continue
+            skip = entry.get('skip_reasons')
+            skip_text = ' / '.join(f"{name}:{why}" for name, why in sorted((skip or {}).items())) or 'なし'
+            body += [
+                f"- 出撃時の自動携行評価（{entry.get('path') or '不明'}）:"
+                f" 在庫 {entry.get('stock')} / 除外理由 {skip_text}"
+                f" / spent {entry.get('spent')} / dropped {entry.get('dropped')}"
+                + (f" / fixed {entry.get('fixed')}" if entry.get('fixed') else ''),
+            ]
+        if not (sortie_cards.get('autocarry_empty') or []):
+            body += [
+                '- 出撃時の自動携行評価: 当月の記録に cards_autocarry_empty なし'
+                '（出撃が窓の外・在庫なし・または経路未到達）',
+            ]
+        body.append('')
     if battle_menu:
         body += [
             '### 戦闘Bメニュー',
