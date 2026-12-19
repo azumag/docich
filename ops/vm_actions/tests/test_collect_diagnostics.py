@@ -1164,6 +1164,8 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2113-input-silence-owners'
     state['bot_version']='hanjuku-chart-v2114-selector-input-trace'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2114-selector-input-trace'
+    state['bot_version']='hanjuku-chart-v2115-concert-b-rearm'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2115-concert-b-rearm'
     state['bot_version']='hanjuku-chart-v2108-source-probe-negative'
     assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v2108-source-probe-negative'
     state['bot_version']='hanjuku-chart-v2109-review-followups'

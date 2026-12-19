@@ -118,3 +118,46 @@ def test_alternating_picker_detection_does_not_reset_b_budget():
     assert pressed[14:] == [['a']] * 6
     assert state['policy']['concert_picker_watch']['exhausted'] is True
     assert state['policy']['concert_picker_watch']['b_count'] == 8
+
+
+def test_qualitative_screen_change_rearms_b_budget_within_total_cap():
+    # docich#7370: 退出にBが要る画面へ後から進んだ時、exhausted のままでは
+    # 構造的に永久停滞する。kind/text が質的に変わったなら小幅に再武装する。
+    frame = concert_picker_frame()
+    state = {}
+    for _ in range(9):
+        actions, state = decide(frame, state)
+    assert state['policy']['concert_picker_watch']['exhausted'] is True
+    # 画面内容の質的変化を模す（実際には別画面へ進行した時に kind/text が変わる）。
+    state['policy']['concert_picker_watch']['qualitative_key'] = ['text', '別の画面文面']
+    actions, state = decide(frame, state)
+    assert buttons(actions) == ['b']
+    assert state['policy']['concert_picker_watch']['exhausted'] is False
+    assert state['policy']['concert_picker_watch']['b_count'] == 1
+
+
+def test_rearm_stops_after_total_b_cap():
+    frame = concert_picker_frame()
+    state = {}
+    # 再武装と枯渇を繰り返して通算Bを上限まで使い切る。
+    for _ in range(30):
+        watch = (state.get('policy') or {}).get('concert_picker_watch') or {}
+        if watch.get('exhausted'):
+            state['policy']['concert_picker_watch']['qualitative_key'] = ['text', 'x']
+        actions, state = decide(frame, state)
+    watch = state['policy']['concert_picker_watch']
+    assert watch['total_b'] >= 24
+    # 通算上限を超えた後は質的変化でも再武装せず A のまま。
+    state['policy']['concert_picker_watch']['qualitative_key'] = ['text', 'y']
+    actions, state = decide(frame, state)
+    assert buttons(actions) == ['a']
+
+
+def test_digest_only_change_does_not_rearm():
+    # カーソル移動など digest だけの変化では再武装しない（従来契約の維持）。
+    state = {}
+    for i, row in enumerate(range(178, 178 + 10)):
+        actions, state = decide(concert_picker_frame(gold_row=row), state)
+    assert state['policy']['concert_picker_watch']['exhausted'] is True
+    actions, state = decide(concert_picker_frame(gold_row=190), state)
+    assert buttons(actions) == ['a']
