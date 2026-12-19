@@ -3,10 +3,10 @@
 このリポジトリのエージェント向けルールは `AGENTS.md` に一本化している。作業を始める前に
 `AGENTS.md` を読み、特に以下を必ず守ること:
 
-1. 作業再開時は明示参照された非公開共通正本 `handoff.md` を読む。正本は最新30節に有界化され、あふれた節は隣の `handoff-archive/` にある。参照不能なら未読と記録し、通常の開発を進めてよい（`AGENTS.md` §1）。
-2. 区切りでは利用可能な共通正本を更新し、`python3 ops/local/handoff_rotate.py rotate` で有界化を保つ。正本不在を通常のcommit・pushの停止条件にしない。公開投影の更新時は tracked `ops/runtime_context/ops_brief_source.md` を編集して `build` / `check-source` を行う（§2）。
-3. 機密情報（ストリームキー・API キー・秘密鍵等）はどのファイルにも書かない。
-4. `handoff.md` とメモリは適宜棚卸し（整理・要約・訂正）する。
+1. 作業再開時は、非公開リポジトリ `azumag/notes`（clone は既定 `~/work/notes`、読む前に `pull --rebase`）の `handoff/<repository>/<kind>/<date>.md` を読む。このリポジトリは `<repository>`=`docich`、`<kind>` は暫定で `ops`。読めなければ未読と記録し、通常の開発を進めてよい（`AGENTS.md` §1）。
+2. 区切りでは同じ `handoff/<repository>/<kind>/<date>.md` の先頭へ節を追加し、対象パスだけを commit・push する（`AGENTS.md` §2）。日付ごとのファイルなので `handoff_rotate.py` による有界化は不要（旧単一ファイル `handoff.md` 用）。notes に書けなくても通常の commit・push は止めない。公開投影の更新時は tracked `ops/runtime_context/ops_brief_source.md` を編集して `build` / `check-source` を行う（§2）。
+3. 機密情報（ストリームキー・API キー・秘密鍵等）は notes の `handoff/` を含め、どのファイルにも書かない。
+4. notes の `handoff/` とメモリは適宜棚卸し（整理・要約・訂正）する。
 5. VM への本番反映とリポジトリへのコミット・push は同時に行う。
 6. `soviet_now` の `config.sh` 既定値変更は worker 完全再起動で反映する。
 7. 作業中は `codex_work_indicator.sh start/stop`（または webui 作業中バナー）で粒度細かく進捗を報告する。
