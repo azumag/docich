@@ -113,16 +113,18 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 「次：〜 / 18:00 予定」を出す。予告は推測ではなく、共通timerが
 **dueより前に確定させた次の1枠**である。
 
-- `CornerRotationManager._next_corner_notice` が、dispatchと同じ規則
+- `CornerRotationManager._next_corner_notice` が次のcornerと開始可能時刻を決める。
+  interval mode で固定一巡がある間はその先頭を使い、無い場合だけ dispatchと同じ規則
   （interval anchor → 全eligible cornerがcooldown中なら残り最短のcorner → 予約済みmanualが
-  先ならそれ）で次のcornerと開始可能時刻を決める。順位はdispatchと同じ
+  先ならそれ）で決める。動的順位はdispatchと同じ
   `seed`・`slot`・corner IDのSHA-256（cooldown fallbackだけは最終使用が最も古いcorner）。
 - 決定は `state_dir/next_corner.json` へboundedに投影する。seed・slot・request UUIDは
   含めない。`corner` / `label`（視聴者向け表示名）/ `when`（表示用時刻）/
   `due_at` / `source`（auto|manual）/ `hold` / `remaining_games` / `decided_at` /
   `updated_at` だけ。`remaining_games` は予想round（v2）の残り試合数（0〜100）で、
   `hold="prediction"` のときだけ意味を持つ。
-- dispatchは、予告したcornerがまだ候補ならそれを優先する。一度出した予告を
+- dispatchは、固定一巡がある間はその順序を優先し、無効なentryだけをdispatch時にskipする。
+  固定一巡が無い場合は、予告したcornerがまだ候補ならそれを優先する。一度出した予告を
   別のcornerへ差し替えないためで、候補から外れた（pause・cooldown・manual予約との
   競合）ときだけ引き直して投影も更新する。cooldown fallbackの予告も、そのcornerが
   引き続き残り最短である間は維持する。
@@ -197,6 +199,71 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
   再描画する（2026-11-15 追加）。inline レールは install 時に HTML を読むため、
   この step が無いと overlay HTML の変更が次の gitlink 変更まで配信へ出ない。
   `ops/vm_actions/soren_inline_overlay_refresh_epoch` を bump しても再描画できる。
+
+## 自動コーナーの一巡予定（`timetable.json`、`!timetable`、2026-12-20 オーナー依頼）
+
+interval mode では、次の自動コーナーを最初に決められる時点で、その先の自動抽選対象を
+**1回ずつちょうど1巡**する順序も確定する。目的は、サイドバーの「次のコーナー」だけでなく、
+そこから先にどの自動コーナーへ進むかを視聴者へ示すことである。queue mode では
+間隔ベースの一巡を作らない。
+
+- 生成タイミングは、前の枠が終わり `pending` / `manual_pending` が無い idle tick で、
+  auto の次コーナー決定が初めて成立した時点である。not-due 待ちや prediction hold /
+  prediction-pending でも生成する。pending write-ahead まで待たないため、通常は
+  `next_corner.json` の予告が出るのと同じタイミングで一巡も存在する。
+- roster は生成時点の auto eligible 集合。`manual_only`・disabled/paused・adapter unavailable は
+  既存の eligible 判定で除外する。未来時刻の manual 予約がある corner は、その manual 実行が
+  事実上その順番を担うため roster から外す。生成後に catalog へ追加された corner は次の一巡から入る。
+- 先頭はその時点の既存 auto 次コーナー決定（有効な既存予告を含む）に合わせる。残りは
+  seed/slot/corner の SHA-256 rank・rolling cooldown・全員 cooldown 時の least-cooled fallback を
+  shadow history / shadow slot 上で1 interval ずつ進めて決める。shadow 候補はその一巡で未選択の
+  roster corner に限る。本番相当の `(N-1) * interval < cooldown` ではこの制限は既存規則と同じ結果で、
+  それ以外の設定でも「各1回ずつ」を優先する。
+- 確定した順序は `corner_rotation.json` schema v1 の optional `timetable` に保存する。
+  ledger schema version は変えない。形式は `{"schema":1,"entries":[corner,...],"generated_at":...,
+  "announcement_key":...,"history_markers":{...}}` で、`entries` はこれから自動実行する残りだけを保持する。
+  実行・skip 済みの corner は残さない。`history_markers` は生成時に観測済みだった corner ごとの
+  最終使用時刻で、生成後の manual / 系外実行だけを検出する内部基準である。`announcement_key` は重複投稿抑止用の内部値で、
+  公開投影や本文には出さない。壊れた `timetable` は順序を勝手に再構成しないため fail-closed で
+  `RotationError` とする。旧 ledger の欠落は「一巡なし」として読める。
+- active な一巡がある間、`next_corner.json` の auto 予告は `entries` の先頭を使う。
+  notice 時点では eligibility の一時変化で先読み skip せず、固定順の先頭を表示し続ける。
+  このため pause や catalog 削除が起きた場合でも、実際の skip は dispatch 時にだけ確定する。
+- dispatch は `entries` の先頭から最初に安全な corner を選ぶ。cooldown 順位は生成時の
+  shadow simulation で済んでいるため、生成後に roster 外の corner が新しく eligible / attractive になっても
+  固定順を壊さない。無効になるのは、catalog から外れた・pause/disabled/adapter unavailable・
+  manual reserved・生成時点の `history_markers` より新しい実使用がある entry である。
+  それより前の corner はその dispatch の state 保存で skip として消費し、後続順は維持する。
+  有効な entry が1件も無ければ例外的に旧一巡を破棄し、その slot は従来の動的選択へ退避する。
+  次の idle tick から新しい一巡を作る。manual 実行は一巡の枠を消費しないが、同じ corner が
+  生成後に実行されていれば後で skip される。
+- `state_dir/timetable.json` は公開投影で、`{"schema":1,"corners":[...],"updated_at":...}` だけを持つ。
+  corner ID は `next_corner.json` で既に公開している運用 identity なので含めるが、seed・slot・
+  request UUID・announcement key・時刻は含めない。`entries` が空ならファイルを消す。
+  投影はラベルを持たず、表示側・投稿側は `corner_notice.corner_label` を使う。
+  コーナー実行中も残り順は有効なので、pending だからという理由だけでは消さない。
+  projection の書き込み・削除失敗は dispatch を止めない。
+- 時刻は載せない。2番目以降の開始時刻はコーナー長・prediction hold・manual割り込みで動くためで、
+  確定できるのは順序だけである。次の1件の時刻は従来どおり `next_corner.json` が示す。
+- 新しい一巡を保存したら、その保存成功後に1回だけチャットへ全件の予定を投稿する。
+  保存そのものが投稿権利の claim であり、送信失敗・chat pause・deferred・保存後の crash でも
+  再送しない（best-effort / at-most-once）。投稿は既存の Soren outbound queue 経路を使い、
+  430 UTF-8 bytes 以下へラベル単位で分割する。説明文も同時に投稿し、bot の通常投稿として
+  既存の self/announcement 分類に乗せる。Helix announce API は使わない。
+- `!timetable` はチャット本文が完全一致したときだけ反応する。入口は既存の
+  `bin/docich-puyo-chat-inbox` → `docich.puyo_chat_inbox.append_chat` で、soviet_now の
+  chat daemon は変更しない。処理は GameSwitch lock や puyo slot の有無に依存せず、
+  `corner_rotation.json` や rotation lock は読まず `timetable.json` だけを読む。
+  投影が無い・不正なら固定文「今は自動コーナーの一巡予定を出せません。」を返す。
+- コマンド応答は残りの予定を同じ 430 bytes 規則で投稿し、続けて `!timetable` の説明文を投稿する。
+  説明文は行頭を `!timetable` にせず、チャット入力・ユーザー名・msg-id を含めない。
+  全体 cooldown は120秒で、専用 lock と `corner_timetable_reply.json` に atomic claim する。
+  同一 msg-id の再配信は600秒・最大64件の bounded dedup で抑止する。claim 後の送信失敗でも
+  その場で再送せず、cooldown 中は無応答とする。コマンド処理が失敗しても puyo inbox への
+  通常 mirror は従来どおり続行する。
+- 初回デプロイでは既存 pending/running を対象外とし、その完了後の最初の idle tick から生成する。
+  ledger migration や backfill は不要。rollback した旧コードは未知の `timetable` を保持するだけで、
+  従来の動的選択を続ける。
 
 ## 永続化、キュー、所有権
 

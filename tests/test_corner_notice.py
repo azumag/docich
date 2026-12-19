@@ -20,6 +20,10 @@ from docich import corner_notice
 def test_geography_world_has_a_reviewed_broadcast_label():
     assert corner_notice.corner_label("geography-world") == "世界地理"
     assert corner_notice.corner_label("kenbun") == "見聞コーナー"
+    assert corner_notice.corner_label("jiji-news") == "時事ニュース"
+    assert corner_notice.corner_label("chart-659") == "チャート解説"
+    assert corner_notice.corner_label("research-paper") == "研究論文紹介"
+    assert corner_notice.corner_label("ai-civilization-observer") == "AI文明観察日記"
 
 
 class Adapter:
@@ -244,6 +248,10 @@ def test_notice_names_the_least_cooled_corner_after_every_corner_ran(tmp_path):
     ]
     state["last_slot_at"] = now - 1800
     state["next_due_at"] = now + 1800
+    # This test rewrites the rolling-history premise directly; remove the
+    # fixed round that the first tick generated so the legacy least-cooled
+    # notice rule is exercised rather than the intentionally frozen order.
+    state.pop("timetable", None)
     manager.path.write_text(json.dumps(state), encoding="utf-8")
 
     manager.tick()
