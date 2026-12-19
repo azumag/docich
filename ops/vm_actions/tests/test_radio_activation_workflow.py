@@ -13,20 +13,16 @@ class RadioActivationWorkflowTest(unittest.TestCase):
         self.assertIn('cat control/ops/vm_actions/restart_radio_worker.sh |', step)
         self.assertIn('exec docich production $SHA', step)
         self.assertIn('soren_restart_scope.py', step)
-        self.assertIn('soren_radio_activation_scope.py deferred', step)
-        self.assertIn('extract_compare_commit_shas.py', step)
-        self.assertIn('SOREN_ADVANCED_FILES', step)
-        self.assertIn('SOREN_ADVANCED_FROM', step)
-        self.assertIn('SOREN_ADVANCED_TO', step)
-        self.assertIn('scope_base_sha="$SOREN_ADVANCED_FROM"', step)
+        # Owner decision 2026-12-20: deploys are never deferred, so activation
+        # always classifies the applied projection range.
+        self.assertNotIn('soren_radio_activation_scope.py deferred', step)
+        self.assertNotIn('extract_compare_commit_shas.py', step)
+        self.assertNotIn('SOREN_ADVANCED', step)
         self.assertNotIn('VM_COMMAND', step)
-        # Full projection keeps the historical broad fail-closed scope. Partial
-        # projection uses only bytes advanced by this deploy so old radio history
-        # cannot retrigger a resident-worker replacement.
         self.assertIn('== applied &&', step)
-        self.assertIn('== deferred ]]; then', step)
-        # The epoch is a one-shot push decision and is not compared with the
-        # deferred projection base, which would repeat it on unrelated deploys.
+        self.assertNotIn('== deferred ]]; then', step)
+        # The epoch is a one-shot push decision, always compared with the
+        # immediate parent push.
         self.assertIn('push_before_sha="$BEFORE_SHA"', step)
         self.assertIn('git -C candidate diff --quiet "$push_before_sha" "$SHA" -- ops/vm_actions/radio_worker_restart_epoch', step)
         self.assertNotIn('git -C candidate diff --quiet "$scope_base_sha" "$SHA" -- ops/vm_actions/radio_worker_restart_epoch', step)

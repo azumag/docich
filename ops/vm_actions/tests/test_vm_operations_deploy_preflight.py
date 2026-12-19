@@ -80,37 +80,33 @@ class ProjectionResponseParseTests(unittest.TestCase):
                                 capture_output=True, text=True, check=True, timeout=30)
         return dict(line.split("=", 1) for line in result.stdout.splitlines())
 
-    def test_partial_projection_fields(self):
-        out = self.outputs({"projection": {
-            "status": "deferred", "reason": "active:active_ab", "from": "a" * 40,
-            "advanced": {"status": "refused", "files": 0, "error": "drift",
-                         "from": "b" * 40, "to": "c" * 40}}})
-        self.assertEqual(out["projection_status"], "deferred")
-        self.assertEqual(out["projection_advanced_status"], "refused")
-        self.assertEqual(out["projection_advanced_files"], "0")
-        self.assertEqual(out["projection_advanced_from"], "b" * 40)
-        self.assertEqual(out["projection_advanced_to"], "c" * 40)
-        self.assertEqual(out["projection_advanced_error"], "drift")
+    def test_applied_projection_fields(self):
+        # Owner decision 2026-12-20: deploys always apply the full projection;
+        # the parser exposes only status/from and no deferral vocabulary.
+        out = self.outputs({"projection": {"status": "applied", "from": "a" * 40, "to": "b" * 40}})
+        self.assertEqual(out["projection_status"], "applied")
+        self.assertEqual(out["projection_from"], "a" * 40)
+        self.assertNotIn("projection_reason", out)
+        self.assertNotIn("projection_advanced_status", out)
 
-    def test_old_gateway_and_hostile_values_stay_empty(self):
+    def test_hostile_or_legacy_values_stay_empty(self):
         for projection in ({"status": "deferred", "reason": "active:active_ab", "from": "a" * 40},
-                           {"status": "deferred", "advanced": {"status": "x\ny=1", "files": "9"}},
-                           {"status": "applied", "advanced": {"status": "applied", "files": 3}}):
+                           {"status": "x\ny=1", "from": "not-a-sha"},
+                           {"status": "applied", "from": "z" * 40}):
             with self.subTest(projection=projection):
                 out = self.outputs({"projection": projection})
-                self.assertEqual(out["projection_advanced_status"], "")
-                self.assertEqual(out["projection_advanced_files"], "")
-                self.assertEqual(out["projection_advanced_from"], "")
-                self.assertEqual(out["projection_advanced_to"], "")
-                self.assertEqual(out["projection_advanced_error"], "")
-                self.assertEqual(out["projection_status"], projection["status"])
+                # 'deferred' is no longer a valid deploy outcome: it must not
+                # propagate as a status the workflow branches on.
+                self.assertEqual(out["projection_status"], "")
+                self.assertEqual(out["projection_from"], "")
 
-    def test_refused_partial_projection_fails_the_run(self):
+    def test_no_deferral_handling_remains_in_the_workflow(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        step = text.split("- name: Fail on refused partial Soren projection", 1)[1].split("- name:", 1)[0]
-        self.assertIn("== 'refused'", step)
-        self.assertIn("!= 'pending_repair'", step)
-        self.assertIn("exit 1", step)
+        self.assertNotIn("Fail on refused partial Soren projection", text)
+        self.assertNotIn("Fail on Soren projection deferral", text)
+        self.assertNotIn("projection_advanced_files", text)
+        self.assertNotIn("soren_radio_activation_scope.py deferred", text)
+        self.assertNotIn("soren_chat_activation_scope.py deferred", text)
 
 
 class StatusHeadRefTests(unittest.TestCase):
