@@ -4540,6 +4540,7 @@ class GameSwitchCoordinator:
         self._log("prepared", phase="preparing")
         self._check_deadline(deadline)
 
+        yield_skip = False
         if old_active is not None:
             old_spec = RuntimeSpec.from_runtime(self.store.state_dir, old_active)
             try:
@@ -4555,7 +4556,23 @@ class GameSwitchCoordinator:
                 )
             boundary_method = getattr(old_adapter, "request_round_boundary", None)
             boundary_required = self._round_boundary_required(old_adapter)
-            if self._runtime_confirmed_dead(old_adapter, deadline):
+            yield_skip = self._yield_skip_for_old_active(old_active)
+            if yield_skip:
+                # ADR 0009 段階4: broadcast yield 活性時は drain を待たず即座に
+                # 配信面を明け渡し、sorengame の停止も行わない（バックグラウンド
+                # 継続プレイ）。state machine 上は quiescing へ遷移するが、
+                # stop_agent/cleanup/wait_stopped はすべてスキップする。
+                self._log(
+                    "yield_skip_drain",
+                    phase="preparing",
+                    detail="broadcast yield active; skipping round boundary and stop",
+                )
+                tx.transition(
+                    {"preparing"}, "quiescing",
+                    updates={"active": None, "previous": old_active},
+                    crash_hook=self.crash_hook,
+                )
+            elif self._runtime_confirmed_dead(old_adapter, deadline):
                 # Issue #3521: canonical active still tracks a runtime whose
                 # game already exited (e.g. quiesce_failed left it behind and
                 # presentation later went stopped).  A dead runtime has no
@@ -4664,37 +4681,48 @@ class GameSwitchCoordinator:
                     crash_hook=self.crash_hook,
                 )
             self._log("quiesce_started", phase="quiescing")
-            try:
-                self._call_adapter(
-                    lambda cancel: old_adapter.stop_agent(deadline, cancel),
-                    deadline,
-                    self.step_timeouts.stop_agent_s,
-                    "stop_agent",
+            if yield_skip:
+                # ADR 0009 段階4: yield 時は stop_agent/cleanup/wait_stopped を
+                # すべてスキップし、sorengame をバックグラウンドで継続させる。
+                # runtime は retiring にも入れず、canonical state からは
+                # 完全に外す（生存している runtime を停止済みとして追跡しない）。
+                self._log(
+                    "yield_skip_stop",
+                    phase="quiescing",
+                    detail="sorengame runtime spared for background play",
                 )
-                self._call_adapter(
-                    lambda cancel: old_adapter.cleanup_runtime(deadline, cancel),
-                    deadline,
-                    self.step_timeouts.cleanup_s,
-                    "cleanup",
-                )
-            except Exception as exc:
-                return self._rollback_locked(
-                    tx,
-                    acceptance,
-                    deadline,
-                    target=target,
-                    error_code=_failure_code(exc, ERROR_QUIESCE_FAILED),
-                    detail=_safe_detail(exc),
-                )
-            if not self._wait_stopped(old_adapter, deadline):
-                return self._rollback_locked(
-                    tx,
-                    acceptance,
-                    deadline,
-                    target=target,
-                    error_code=ERROR_QUIESCE_FAILED,
-                    detail="旧runtimeの停止を確認できませんでした",
-                )
+            else:
+                try:
+                    self._call_adapter(
+                        lambda cancel: old_adapter.stop_agent(deadline, cancel),
+                        deadline,
+                        self.step_timeouts.stop_agent_s,
+                        "stop_agent",
+                    )
+                    self._call_adapter(
+                        lambda cancel: old_adapter.cleanup_runtime(deadline, cancel),
+                        deadline,
+                        self.step_timeouts.cleanup_s,
+                        "cleanup",
+                    )
+                except Exception as exc:
+                    return self._rollback_locked(
+                        tx,
+                        acceptance,
+                        deadline,
+                        target=target,
+                        error_code=_failure_code(exc, ERROR_QUIESCE_FAILED),
+                        detail=_safe_detail(exc),
+                    )
+                if not self._wait_stopped(old_adapter, deadline):
+                    return self._rollback_locked(
+                        tx,
+                        acceptance,
+                        deadline,
+                        target=target,
+                        error_code=ERROR_QUIESCE_FAILED,
+                        detail="旧runtimeの停止を確認できませんでした",
+                    )
             self._log("quiesced", phase="quiescing")
         else:
             tx.transition({"preparing"}, "quiescing", crash_hook=self.crash_hook)
@@ -4782,10 +4810,12 @@ class GameSwitchCoordinator:
             "active_runtime": {k: candidate_rd[k] for k in
                                ("game", "runtime_id", "generation", "lease_id")},
         }
-        if old_for_retiring is not None:
+        if old_for_retiring is not None and not yield_skip:
             # Publish source identity + R atomically with the new active.
             # Keep the complete commit result to reconcile a crash before
             # finish_request even if a subsequent recovery loses active.
+            # ADR 0009 段階4: yield_skip 時は runtime が生存しているため
+            # retiring に入れない（停止済みとして追跡しない）。
             retired = copy.deepcopy(old_for_retiring)
             retired["retirement"] = copy.deepcopy(last_result)
             retiring = [retired, *retiring]
@@ -4842,6 +4872,22 @@ class GameSwitchCoordinator:
                 return True
             time.sleep(self.poll_interval_s)
         return self._probe_alive(adapter, deadline) is False
+
+    @staticmethod
+    def _yield_skip_for_old_active(old_active: object) -> bool:
+        """ADR 0009 段階4: yield 活性かつ旧 active が sorengame なら drain/停止をスキップ。
+
+        既定 OFF（yield ファイル不在）・fail-closed（読めなければ False）。
+        broadcast_yield の活性化は corner_rotation の reconcile が行い、
+        game_switch はその状態を読むだけで自分では activate しない。
+        """
+        if not isinstance(old_active, dict) or old_active.get("game") != "sorengame":
+            return False
+        try:
+            from .yield_driver import yield_active
+            return yield_active()
+        except Exception:
+            return False
 
     def _runtime_confirmed_dead(self, adapter: CoordinatorAdapter, deadline: float) -> bool:
         """True only when the adapter's liveness probe cleanly reports death.
