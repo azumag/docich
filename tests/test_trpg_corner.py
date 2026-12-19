@@ -358,3 +358,47 @@ def test_observe_chat_invalid_user_raises():
         tc.observe_chat(st, None, "!1")
     with pytest.raises(tc.TrpgCornerError):
         tc.observe_chat(st, "", "!1")
+
+
+def test_close_choice_accepts_bounded_native_poll_counts():
+    st = tc.new_state()
+    tc.start(st, make_scenario())
+    tc.open_choice(st)
+    tc.record_vote(st, 'chat-user', 1)
+    tc.close_choice(st, poll_counts=[0, 4])
+    assert st['tally'] == {'1': 0, '2': 4}
+    assert st['vote_source'] == 'twitch-poll'
+    assert st['poll_votes_total'] == 4
+    assert tc.winning_choice(st) == 2
+
+
+@pytest.mark.parametrize('counts', [[1], [1, -1], [1, True], [1, '2'], [1, 2, 3], '12'])
+def test_close_choice_rejects_invalid_native_poll_counts(counts):
+    st = tc.new_state()
+    tc.start(st, make_scenario())
+    tc.open_choice(st)
+    with pytest.raises(tc.TrpgCornerError, match='invalid poll tally'):
+        tc.close_choice(st, poll_counts=counts)
+    assert st['phase'] == 'CHOICE'
+    assert st['tally'] is None
+
+
+def test_native_poll_counts_are_recorded_in_run_ledger_without_fake_user_ids():
+    scen = make_scenario()
+    scen['scenes'][0]['next'] = {'1': None, '2': None}
+    st = tc.new_state()
+    tc.start(st, scen)
+    tc.open_choice(st)
+    tc.record_vote(st, 'chat-user', 1)
+    tc.close_choice(st, poll_counts=[0, 4])
+    tc.advance_scene(st)
+    assert st['phase'] == 'CLIMAX'
+    tc.close_climax(st)
+    tc.finish(st)
+    ledger = tc.new_ledger()
+    assert tc.record_run(ledger, st) is True
+    entry = ledger['entries'][0]
+    assert entry['votes_total'] == 4
+    assert entry['vote_source'] == 'twitch-poll'
+    assert entry['poll_votes_total'] == 4
+    assert 'chat-user' not in json.dumps(entry)

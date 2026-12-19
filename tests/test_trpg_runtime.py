@@ -130,6 +130,12 @@ def test_rejected_new_participant_does_not_mutate_state(phase, api, monkeypatch,
     assert len(st['vote_order'] if phase == 'CHOICE' else st['accusations']) == 1
 
 
+def test_production_adapter_wires_native_poll_client_factory(setup):
+    g, _ = setup
+    owner = TrpgCornerAdapter(g, load_catalog(g)[0])
+    assert owner.manager.poll_client_factory is session.default_poll_client_factory
+
+
 def test_missing_reviewed_scenario_is_ineligible_and_preflight_fails(setup, monkeypatch):
     g, spec = setup
     (g.repo_root / 'scenario.json').unlink()
@@ -236,6 +242,134 @@ def test_chat_cursor_partial_oversize_and_retained_rotation(setup, monkeypatch):
 def append_chat(g, user, text, *, newline=True):
     with session.chat_path(g).open('a') as stream:
         stream.write(json.dumps({'user_id': user, 'text': text}) + ('\n' if newline else ''))
+
+
+class FakePollClient:
+    def __init__(self, counts):
+        self.counts = counts
+        self.created = []
+        self.row = None
+
+    def create(self, title, choices, duration_s):
+        self.created.append({"title": title, "choices": choices, "duration_s": duration_s})
+        self.row = {
+            "id": "poll-1", "status": "COMPLETED", "title": title,
+            "choices": [
+                {"id": f"c{index}", "title": label, "votes": self.counts[index - 1]}
+                for index, label in enumerate(choices, 1)
+            ],
+        }
+        return [self.row]
+
+    def list(self, poll_id=None):
+        assert poll_id == "poll-1"
+        return [self.row]
+
+
+def poll_factory(client):
+    return lambda _g: (client, None)
+
+
+def test_native_twitch_poll_is_created_once_and_overrides_chat_fallback(setup, monkeypatch):
+    g, spec = setup
+    publishing = Mock()
+    monkeypatch.setattr(narration, 'publish', publishing)
+    client = FakePollClient([0, 4])
+    session.prepare(g, spec, now=0)
+    path, expected = spec.runtime_dir / session.SESSION_FILE, session.identity(spec)
+    session.tick(g, path, expected, now=0, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=3, poll_client_factory=poll_factory(client))
+    assert len(client.created) == 1
+    created = client.created[0]
+    assert created["title"] == session.POLL_QUESTION
+    assert created["duration_s"] == 60
+    assert len(created["choices"]) == 2
+    assert all(0 < len(label) <= session.POLL_CHOICE_LIMIT for label in created["choices"])
+    data = session.load(path, expected)
+    assert session.public(data, now=3)["poll_active"] is True
+    choice_calls = [call for call in publishing.call_args_list if call.kwargs['kind'] == 'choice']
+    assert 'Twitch投票' in choice_calls[-1].kwargs['overlay_body']
+    append_chat(g, 'chat-user', '!1')
+    session.tick(g, path, expected, now=62, poll_client_factory=poll_factory(client))
+    assert len(client.created) == 1  # restart/tick replay never creates a duplicate poll
+    session.tick(g, path, expected, now=63, poll_client_factory=poll_factory(client))
+    data = session.load(path, expected)
+    assert data['state']['phase'] == 'RESOLVE'
+    assert data['state']['vote_order'] == {'chat-user': '1'}
+    assert data['state']['tally'] == {'1': 0, '2': 4}
+    assert data['state']['vote_source'] == 'twitch-poll'
+    assert data['state']['poll_votes_total'] == 4
+    projected = session.public(data, now=63)
+    assert projected['votes'] == {'1': 0, '2': 4}
+    assert projected['poll_active'] is False
+    record = next(iter(data['polls'].values()))
+    assert record['id'] == 'poll-1'
+    assert record['counts'] == [0, 4]
+    session.tick(g, path, expected, now=66, poll_client_factory=poll_factory(client))
+    assert session.load(path, expected)['state']['phase'] == 'CLIMAX'
+
+
+class FlakyStatusPollClient(FakePollClient):
+    def __init__(self, counts):
+        super().__init__(counts)
+        self.status_failures = 1
+
+    def list(self, poll_id=None):
+        if self.status_failures:
+            self.status_failures -= 1
+            raise RuntimeError('synthetic status failure')
+        return super().list(poll_id)
+
+
+def test_poll_close_retries_transient_status_failure_before_tally(setup, monkeypatch):
+    g, spec = setup
+    monkeypatch.setattr(narration, 'publish', Mock())
+    client = FlakyStatusPollClient([0, 4])
+    session.prepare(g, spec, now=0)
+    path, expected = spec.runtime_dir / session.SESSION_FILE, session.identity(spec)
+    session.tick(g, path, expected, now=0, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=3, poll_client_factory=poll_factory(client))
+    session.tick(g, path, expected, now=63, poll_client_factory=poll_factory(client))
+    data = session.load(path, expected)
+    assert data['state']['phase'] == 'CHOICE'
+    record = next(iter(data['polls'].values()))
+    assert record['status_attempts'] == 1
+    session.tick(g, path, expected, now=64, poll_client_factory=poll_factory(client))
+    data = session.load(path, expected)
+    assert data['state']['phase'] == 'RESOLVE'
+    assert data['state']['tally'] == {'1': 0, '2': 4}
+    assert data['state']['vote_source'] == 'twitch-poll'
+
+
+def test_poll_unavailable_falls_back_to_chat_voting(setup, monkeypatch):
+    g, spec = setup
+    publishing = Mock()
+    monkeypatch.setattr(narration, 'publish', publishing)
+    session.prepare(g, spec, now=0)
+    path, expected = spec.runtime_dir / session.SESSION_FILE, session.identity(spec)
+    unavailable = lambda _g: (None, 'unconfigured')
+    session.tick(g, path, expected, now=0, poll_client_factory=unavailable)
+    session.tick(g, path, expected, now=3, poll_client_factory=unavailable)
+    data = session.load(path, expected)
+    assert session.public(data, now=3)['poll_active'] is False
+    record = next(iter(data['polls'].values()))
+    assert record['error'] == 'unconfigured'
+    choice_calls = [call for call in publishing.call_args_list if call.kwargs['kind'] == 'choice']
+    assert '!1' in choice_calls[-1].kwargs['overlay_body']
+    append_chat(g, 'chat-user', '!2')
+    session.tick(g, path, expected, now=63, poll_client_factory=unavailable)
+    data = session.load(path, expected)
+    assert data['state']['tally'] == {'1': 0, '2': 1}
+    assert data['state']['vote_source'] == 'chat'
+
+
+def test_poll_choice_labels_are_bounded_without_losing_numeric_mapping():
+    labels = session._poll_choice_labels(['あ' * 100, '  空白を   まとめる  '])
+    assert len(labels) == 2
+    assert all(label.startswith(f'{index}. ') for index, label in enumerate(labels, 1))
+    assert all(len(label) <= session.POLL_CHOICE_LIMIT for label in labels)
+    assert labels[0].endswith('…')
+    assert labels[1] == '2. 空白を まとめる'
 
 
 def test_activation_and_choice_open_exclude_preexisting_and_partial_ballots(setup, monkeypatch):

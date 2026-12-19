@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -110,7 +111,7 @@ def prepare(g, spec, *, now=None):
     data = {"schema": 1, **bound, "state": core.new_state(), "scenario": story,
             "scenario_meta": scenario_meta,
             "phase_at": None, "activated_at": None, "cursor": cursor_at_end(g),
-            "announced": None, "intro_sent": False, "recorded": False,
+            "announced": None, "intro_sent": False, "recorded": False, "polls": {},
             "view_identity": bound, "owners": [bound], "owner_request_id": None}
     atomic_write_json(spec.runtime_dir / SESSION_FILE, data)
     return data
@@ -182,6 +183,170 @@ def parse_chat(line):
     return uid, text
 
 
+# --- Native Twitch choice polls --------------------------------------------
+
+MAX_POLL_RECORDS = 64
+POLL_QUESTION = "TRPG: 次の行動は？"
+POLL_MIN_DURATION_S = 15
+POLL_MAX_DURATION_S = 1800
+POLL_CHOICE_LIMIT = 25
+POLL_STATUS_MAX_ATTEMPTS = 3
+_POLL_RETRY = object()
+
+
+def default_poll_client_factory(g):
+    from .mystery_api import configured_poll_client
+
+    return configured_poll_client(g)
+
+
+def _polls(data):
+    polls = data.get("polls")
+    if not isinstance(polls, dict):
+        polls = {}
+        data["polls"] = polls
+    while len(polls) > MAX_POLL_RECORDS:
+        polls.pop(next(iter(polls)))
+    return polls
+
+
+def _choice_poll_key(data):
+    state = data["state"]
+    raw = f"{state.get('scene_id')}:{data.get('phase_at')}"
+    return "choice-" + hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+
+
+def _choice_poll_record(data):
+    if data["state"].get("phase") != "CHOICE":
+        return None
+    record = _polls(data).get(_choice_poll_key(data))
+    return record if isinstance(record, dict) else None
+
+
+def _choice_poll_active(data):
+    record = _choice_poll_record(data)
+    return isinstance(record, dict) and isinstance(record.get("id"), str) and bool(record["id"])
+
+
+def _poll_choice_labels(choices):
+    labels = []
+    for index, choice in enumerate(choices, 1):
+        compact = " ".join(choice.split())
+        prefix = f"{index}. "
+        room = POLL_CHOICE_LIMIT - len(prefix)
+        if len(compact) > room:
+            compact = compact[:max(0, room - 1)] + "…"
+        labels.append(prefix + compact)
+    return labels
+
+
+def _poll_client(g, factory):
+    if factory is None:
+        return None, "disabled"
+    try:
+        client, reason = factory(g)
+    except Exception:
+        return None, "unavailable"
+    if client is None:
+        return None, reason if isinstance(reason, str) and reason else "unavailable"
+    return client, None
+
+
+def _valid_poll_counts(counts, choice_count):
+    if not isinstance(counts, list) or len(counts) != choice_count:
+        return False
+    total = 0
+    for value in counts:
+        if isinstance(value, bool) or type(value) is not int or value < 0:
+            return False
+        total += value
+        if value > core.MAX_PARTICIPANTS or total > core.MAX_PARTICIPANTS:
+            return False
+    return True
+
+
+def _ensure_choice_poll(g, data, now, path, factory):
+    """Create at most one native poll for the currently open choice window."""
+    state = data["state"]
+    if state.get("phase") != "CHOICE":
+        return None
+    key = _choice_poll_key(data)
+    polls = _polls(data)
+    record = polls.get(key)
+    if isinstance(record, dict) and (record.get("id") or record.get("create_attempted")):
+        return record if record.get("id") else None
+    scene = next(s for s in state["scenario"]["scenes"] if s["id"] == state["scene_id"])
+    choices = scene["choices"]
+    record = {"create_attempted": True, "created_at": now}
+    if not 2 <= len(choices) <= 5:
+        record["error"] = "unsupported"
+    else:
+        client, reason = _poll_client(g, factory)
+        if client is None:
+            record["error"] = reason[:32]
+        else:
+            duration = state.get("vote_window_seconds")
+            if type(duration) is not int:
+                duration = core.MAX_VOTE_WINDOW_DEFAULT
+            duration = max(POLL_MIN_DURATION_S, min(POLL_MAX_DURATION_S, duration))
+            try:
+                rows = client.create(POLL_QUESTION, _poll_choice_labels(choices), duration)
+                row = rows[0] if rows else None
+            except Exception:
+                row = None
+                record["error"] = "create_failed"
+            if isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]:
+                record.update(id=row["id"], status=row.get("status", "ACTIVE"))
+                record.pop("error", None)
+            elif "error" not in record:
+                record["error"] = "invalid_response"
+    polls[key] = record
+    # Persist immediately after creation so a manager restart cannot create a
+    # duplicate Twitch poll for the same choice window.
+    atomic_write_json(path, data)
+    return record if record.get("id") else None
+
+
+def _poll_status_retry(record, error):
+    attempts = record.get("status_attempts", 0)
+    if isinstance(attempts, bool) or type(attempts) is not int or attempts < 0:
+        attempts = 0
+    attempts += 1
+    record["status_attempts"] = attempts
+    if attempts < POLL_STATUS_MAX_ATTEMPTS:
+        return _POLL_RETRY
+    record["error"] = error
+    return None
+
+
+def _finish_choice_poll(g, data, now, factory):
+    """Read aggregate counts for this window's poll, or None for chat fallback."""
+    state = data["state"]
+    record = _choice_poll_record(data)
+    if not isinstance(record, dict) or not isinstance(record.get("id"), str):
+        return None
+    scene = next(s for s in state["scenario"]["scenes"] if s["id"] == state["scene_id"])
+    client, _reason = _poll_client(g, factory)
+    if client is None:
+        return _poll_status_retry(record, "unavailable")
+    try:
+        rows = client.list(record["id"])
+    except Exception:
+        return _poll_status_retry(record, "status_failed")
+    row = next((item for item in rows if item.get("id") == record["id"]), None)
+    if row is None:
+        return _poll_status_retry(record, "missing")
+    from .mystery_api import poll_choice_votes
+
+    counts = poll_choice_votes(row)
+    if not _valid_poll_counts(counts, len(scene["choices"])):
+        record["error"] = "invalid_response"
+        return None
+    record.update(status=row.get("status", "unknown"), counts=counts, finished_at=now)
+    record.pop("error", None)
+    return counts
+
+
 def consume(g, data, now, *, through=None):
     path = chat_path(g)
     cursor = data["cursor"]
@@ -237,10 +402,19 @@ def public(data, *, now=None):
     window = (state.get("vote_window_seconds") if phase == "CHOICE" else
               story["climax"]["window_seconds"] if phase == "CLIMAX" else 0)
     remaining = max(0, int((data["phase_at"] or 0) + (window or 0) - (time.time() if now is None else now)))
+    tally = state.get("tally") if isinstance(state.get("tally"), dict) else {}
+    votes = {}
+    for i in range(1, len(scene["choices"]) + 1):
+        value = tally.get(str(i))
+        if isinstance(value, bool) or type(value) is not int or value < 0:
+            value = len(state["votes"].get(str(i), []))
+        votes[str(i)] = value
+    poll_record = _choice_poll_record(data)
+    poll_error = poll_record.get("error", "") if isinstance(poll_record, dict) else ""
     out = {"ok": True, **{key: data[key] for key in IDENTITY_KEYS}, "phase": phase,
            "title": story["title"], "scene_text": scene["text"] if phase != "IDLE" else "",
-           "choices": scene["choices"], "votes": {str(i): len(state["votes"].get(str(i), []))
-                                                    for i in range(1, len(scene["choices"]) + 1)},
+           "choices": scene["choices"], "votes": votes,
+           "poll_active": _choice_poll_active(data), "poll_error": poll_error,
            "suspects": (story.get("climax") or {}).get("suspects", []),
            "participants": len(set(state["vote_order"]) | set(state["accusations"])),
            "accusations": len(state["accusations"]), "remaining_seconds": remaining}
@@ -264,7 +438,7 @@ def announce(g, data, audio_enabled, path):
     atomic_write_json(path, data)  # do not replay speech after a manager restart
     view = public(data)
     texts = {"SCENE": ("scene", narration.scene_text(state["scene_id"], view["scene_text"])),
-             "CHOICE": ("choice", narration.choice_text()),
+             "CHOICE": ("choice", narration.choice_text(native_poll=view["poll_active"])),
              "CLIMAX": ("accusation", narration.accusation_text()),
              "REVEAL": ("reveal", narration.reveal_text(view.get("answer", ""), view.get("trick", ""), ""))}
     messages = ([("intro", narration.intro_text())] if intro else [])
@@ -283,7 +457,8 @@ def announce(g, data, audio_enabled, path):
                           dedup_scope=scope)
 
 
-def tick(g, path, expected, *, audio_enabled=False, now=None, stop_reason=None, owner_request_id=None):
+def tick(g, path, expected, *, audio_enabled=False, now=None, stop_reason=None,
+         owner_request_id=None, poll_client_factory=None):
     now = time.time() if now is None else now
     data = load(path, expected)
     state = data["state"]
@@ -314,23 +489,31 @@ def tick(g, path, expected, *, audio_enabled=False, now=None, stop_reason=None, 
                 data["closing"] = cursor_at_end(g)
             drained = consume(g, data, now, through=data.get("closing"))
         if due and drained:
-            if phase == "SCENE":
-                core.open_choice(state, now=iso(now))
-            elif phase == "CHOICE":
-                core.close_choice(state, now=iso(now))
-            elif phase == "RESOLVE":
-                core.advance_scene(state, now=iso(now))
-                if state["phase"] == "END":
+            advance = True
+            poll_counts = None
+            if phase == "CHOICE":
+                poll_counts = _finish_choice_poll(g, data, now, poll_client_factory)
+                advance = poll_counts is not _POLL_RETRY
+            if advance:
+                if phase == "SCENE":
+                    core.open_choice(state, now=iso(now))
+                elif phase == "CHOICE":
+                    core.close_choice(state, now=iso(now), poll_counts=poll_counts)
+                elif phase == "RESOLVE":
+                    core.advance_scene(state, now=iso(now))
+                    if state["phase"] == "END":
+                        core.finish(state, now=iso(now))
+                elif phase == "CLIMAX":
+                    core.close_climax(state, now=iso(now))
+                elif phase == "REVEAL":
                     core.finish(state, now=iso(now))
-            elif phase == "CLIMAX":
-                core.close_climax(state, now=iso(now))
-            elif phase == "REVEAL":
-                core.finish(state, now=iso(now))
-            data["phase_at"] = now
-            data.pop("closing", None)
-            if state["phase"] in {"CHOICE", "CLIMAX"}:
-                # New windows start strictly after this observed byte boundary.
-                data["cursor"] = cursor_at_end(g)
+                data["phase_at"] = now
+                data.pop("closing", None)
+                if state["phase"] in {"CHOICE", "CLIMAX"}:
+                    # New windows start strictly after this observed byte boundary.
+                    data["cursor"] = cursor_at_end(g)
+    if state["phase"] == "CHOICE":
+        _ensure_choice_poll(g, data, now, path, poll_client_factory)
     announce(g, data, audio_enabled, path)
     if state["phase"] in TERMINAL and not data["recorded"]:
         def record():
