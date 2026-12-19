@@ -119,11 +119,9 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1705: ai-civilization-observer (manual-only) → 28本。
     # 2026-12-19 オーナー指示: 10個の newcorner 行を1つの見聞コーナー親枠へ統合 → 19本。
     assert len(catalog) == 19
-    # Issue #698: PR-4 activation (owner-approved) makes ぷよぷよクローン
-    # manual-bookable with audio opt-in; auto-rotation still excludes it
-    # until a later approved step drops manual_only.
+    # 2026-12-19 オーナー指示: 完成済みの手動専用コーナーは自動抽選へ入れる。
     puyo = next(c for c in catalog if c.id == "puyo-corner")
-    assert puyo.enabled and puyo.manual_only and puyo.audio_enabled
+    assert puyo.enabled and not puyo.manual_only and puyo.audio_enabled
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
     # #2694: 2026-10-24 オーナー指示で manual_only を解除し自動抽選へ復帰。
     assert lawsim.enabled and not lawsim.manual_only
@@ -348,19 +346,15 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "finished", "readyForNextRun": True,
     })
     eligible, excluded = manager._eligible()
-    # PR-4: puyo is enabled + manual_only -> manual-bookable but auto-excluded.
-    # mystery (#2492) is auto-eligible. lawsim (#2694) is auto-eligible again.
-    assert len(eligible) == 11
+    # 2026-12-19 オーナー指示: puyo/trpg/chart/research/ai-civ は自動抽選対象。
+    assert len(eligible) == 16
     assert {"paper", "meriken", "text-game", "nethack", "hanjuku-hero", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
-    assert excluded == {"puyo-corner": "manual-only", "trpg-corner": "manual-only",
-                        "chart-659": "manual-only",
+    assert excluded == {
                         # docich#5584/#1716/#1717/#1707: the new corner adapters are ineligible
                         # while DOCICH_NEW_CORNER_ENABLED is off (default),
                         # recorded as adapter-unavailable, not auto-eligible.
                         "kenbun": "adapter-unavailable",
-                        "research-paper": "manual-only",
-                        "ai-civilization-observer": "manual-only",
                         # 速報アーカイブが無い検証環境では fail-closed で不適格。
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
@@ -368,16 +362,11 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 10 and "tsuitate" not in eligible
+    assert len(eligible) == 15 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
-                        "puyo-corner": "manual-only",
-                        "trpg-corner": "manual-only",
-                        "chart-659": "manual-only",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).
                         "kenbun": "adapter-unavailable",
-                        "research-paper": "manual-only",
-                        "ai-civilization-observer": "manual-only",
                         "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
 
