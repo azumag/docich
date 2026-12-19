@@ -902,6 +902,22 @@ def test_validator_rejection_is_reported_as_invalid_output():
     )
 
     assert result.status == "invalid_output"
+    assert result.phase == "draft"
+
+
+def test_theme_validator_rejection_is_reported_in_the_theme_phase():
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        assert label == "RADIO:new-corner-theme"
+        assert validator("not json") is False
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.phase == "theme"
 
 
 def test_single_markdown_json_fence_is_accepted_without_relaxing_the_schema():
@@ -919,6 +935,40 @@ def test_single_markdown_json_fence_is_accepted_without_relaxing_the_schema():
     result = produce_record(
         CORNER_ID, env=_env(), agents=AGENTS,
         collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+
+
+def test_json_embedded_in_short_commentary_is_accepted_without_relaxing_the_schema():
+    def wrapped(payload):
+        return "Result:\n" + json.dumps(payload, ensure_ascii=False) + "\nEnd"
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "RADIO:new-corner-theme":
+            output = wrapped(_theme_payload())
+        else:
+            output = wrapped(_generation_payload())
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+
+
+def test_japanese_json_content_is_not_discarded_as_a_cli_work_note():
+    payload = {
+        **_generation_payload(),
+        "region": "確認します。この地域は海峡と港の関係を示します。",
+    }
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
     )
 
     assert result.status == "ok"
@@ -1297,6 +1347,22 @@ def test_program_adapter_fails_closed_when_production_fails(tmp_path, monkeypatc
     evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
     assert evidence["status"] == "disabled"
     assert evidence["stage"] == "production"
+
+
+def test_program_adapter_preserves_the_fixed_production_phase_in_prepare_evidence(tmp_path, monkeypatch):
+    from docich.adapters import new_corner_program
+    from docich.new_corner_production import ProductionResult
+
+    monkeypatch.setattr(
+        new_corner_program, "produce_record",
+        lambda *a, **k: ProductionResult("invalid_output", phase="draft"),
+    )
+    adapter = _program_adapter(tmp_path)
+    with pytest.raises(AdapterError, match="invalid_output"):
+        adapter.build_session_payload()
+    evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
+    assert evidence["status"] == "invalid_output"
+    assert evidence["stage"] == "draft"
 
 
 def test_program_adapter_records_an_unexpected_production_exception(tmp_path, monkeypatch):
