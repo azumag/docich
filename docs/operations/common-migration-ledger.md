@@ -1,6 +1,6 @@
 # 共通配信・半熟英雄の docich 移行台帳（ADR 0006 第2〜4段階）
 
-- 作成: 2026-11-09 / 更新: 2026-12-19/20（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設、PR 16 の pin 更新と本番実測、PR 18 事前の BGM guard executable 修正 pin を反映。それ以外の VM 実測は §2.2 の時点のまま）
+- 作成: 2026-11-09 / 更新: 2026-12-19/20（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設、PR 16 の pin 更新と本番実測、PR 18 の BGM owner 切替実測を反映。それ以外の VM 実測は §2.2 の時点のまま）
 - 正本: ADR 0006（リポジトリ境界）と ADR 0007（encoder の単一所有者）
 - 目的: soviet_now を**ソ連ゲーム専用**にし、他ゲームの表示・配信共通基盤を docich へ移す。移行中の重複は期限付きで許容し、本番実測後に旧経路を削除する。
 
@@ -36,7 +36,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示テンプレート実描画 | `/home/ubuntu/docich/overlays/direct_broadcast_overlay.html` | VM 再実測待ち |
 | 表示 state | `/__soren_overlay/broadcast/state` は docich の builder が応答 | VM 再実測待ち |
 | shared overlay service | 2026-12-05 01:13 JST 切替後、`docich-shared-overlay.service` が `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready` / `browserReady` / `windowReady` / `layoutReady` / `overlayReady` すべて `true` | **移行済み**（PR 8 で旧実装撤去待ち） |
-| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード（音声・ラジオ・コメントは docich 版へ委譲） | 音声は PR 12（§6.2）、ラジオは PR 14（§6.3）、コメントは PR 16（§6.4）の委譲切替を 2026-12-19 に実測。BGM は未移行 |
+| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード（音声・ラジオ・コメントは docich 版へ委譲） | 音声は PR 12（§6.2）、ラジオは PR 14（§6.3）、コメントは PR 16（§6.4）の委譲切替を 2026-12-19 に実測。BGM は PR 18（§6.5）の owner 切替を 2026-12-20 に実測 |
 | 半熟の表示データ整形（本番経路） | soviet_now 側実装が応答 | コード上は docich 優先読込へ委譲済み。本番で docich 版が実際に使われているかは VM 実測待ち |
 | 現在のコーナー | `game_switch.json` phase=ready / hanjuku-hero / g1163 | VM 再実測待ち |
 
@@ -54,7 +54,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | TTS / say consumer（`say_enqueue.sh`、TTS スクリプト群、`closed_captions`、`audio_worker.sh`） | docich 側が正典（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` を使用）。soviet_now の `say_enqueue.sh`・TTS スクリプト群・`workers/audio_worker.sh` などは docich 版へ委譲（`soviet_now#1067`、pin `24eec5ac4`。委譲できないときはローカル旧実装へフォールバック） | §6.2 の残件確認後に soviet_now の旧ローカル実装を撤去 | 委譲済み・本番で docich 版 `say_enqueue.sh` / `voicevox_tts.sh` の実行を実測（2026-12-19。`audio_worker.sh` 本体の docich 版実行は推定。§6.2） |
 | ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | docich 側へコード配置済み（`scripts/radio/`。`radio_worker.sh`、ラジオライブラリ 11 本、`fetch_radio_grounding.py`）。soviet_now 側の `workers/radio_worker.sh`・`broadcast/radio_*.sh`・`fetch_radio_grounding.py` は docich 版へ委譲するラッパー（`soviet_now#1069`） | docich の radio service | 委譲で切替（PR 14）・本番実測済み（2026-12-19、§6.3。未確認項目あり） |
 | コメント（`comment.sh`、`comment_lib.sh`、chat/comment worker） | docich 側へコード移設済み（`scripts/comment/`。`chat_worker.sh`、`comment.sh`、`comment_lib.sh`、`comment_quality.sh`、`comment_runtime_policy.sh`、`comment_screen_context.sh`、`comment_semantic_quality.py`）。soviet_now 側の `workers/chat_worker.sh`・`broadcast/comment*.sh`・`lib/comment_semantic_quality.py` は docich 版へ委譲するラッパー（`soviet_now#1071`） | docich の comment service | 委譲で切替・本番実測済み（PR 16、`soviet_now#1071`、pin `c0f4f5816a`、`docich#7389` `2d3b5088c1`。2026-12-19、§6.4。semantic quality gate の留保あり） |
-| BGM（`bgm_worker.sh`、`soren-bgm.service`） | soviet_now | `docich-bgm.service` | 未着手 |
+| BGM（`bgm_worker.sh`、`soren-bgm.service`） | `docich-bgm.service` が本番稼働。soviet_now の旧 worker/unit は rollback 用に残置 | `docich-bgm.service` | owner 切替済み・本番実測済み（2026-12-20、§6.5。旧実装削除は未実施） |
 | `#826` の prepass バイパス | soviet_now で外部ゲームコーナー汎用・既定 ON に一般化済み（`aec128f34` / `64fe311e1`） | 外部コーナー汎用の判定（既定 ON） | コード適用済み・本番実測待ち |
 | encoder | docich（ADR 0007 段階 E 適用済み） | 旧 Soren 実装の撤去（段階 F: `lib/direct_stream.py` / `direct_stream.sh`） | 移行済み（段階 F は §4 の 21） |
 | OBS 関連（`obs_*.sh`、backend `obs` 分岐、`obs.service` drop-in、`obs_capture_watchdog`） | soviet_now に残存 | 撤去（ADR 0007 段階 G） | 未着手（§4 の 22） |
@@ -89,8 +89,8 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 14 | soviet_now | ラジオを切り替え、旧実装を削除 | 13 | 再起動で数秒ラジオ停止 → **委譲で切替・本番実測済み**（`soviet_now#1069`、pin `ac18c04bc`。2026-12-19、§6.3）。旧実装はフォールバックとして残置し、削除は未実施 |
 | 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる → **コード移設済み**（`scripts/comment/`。PR 16 で委譲切替・本番実測済み） |
 | 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | worker 再起動の数秒コメント停止 → **委譲で切替・本番実測済み**（`soviet_now#1071`、pin `c0f4f5816a`、`docich#7389` `2d3b5088c1`。2026-12-19、§6.4）。旧実装は委譲失敗時のフォールバックとして残置し、削除は未実施 |
-| 17 | docich | BGM を移設 | — | なし（配置準備のみ）→ **コード・unit・配置CLI追加済み**（PR 18 切替待ち） |
-| 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 数秒無音。切替前に `soviet_now#1072`（`wait_soren_bgm_pulse.sh` の executable bit 修正）を pin `ae9047cc` で配置。owner 切替・本番実測・旧実装削除は未実施 |
+| 17 | docich | BGM を移設 | — | なし（配置準備のみ）→ **コード・unit・配置CLI追加済み**（PR 18 で切替済み） |
+| 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 数秒無音 → **owner 切替・本番実測済み**（`soviet_now#1072`、pin `ae9047cc`、docich#7400/#7403。2026-12-20、§6.5）。旧実装は rollback 用フォールバックとして残置し、削除は未実施 |
 | 19 | docich | status / event overlay の renderer を移設 | 3 | なし → **コード実装済み**（`broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`）。本番実測待ち |
 | 20 | 両方 | 第5段階: 残骸削除、`soren-runtime` の worker 縮小、ADR 更新、pin | all | なし |
 | 21 | soviet_now | ADR 0007 段階 F: 旧 `direct_stream` 実装（`lib/direct_stream.py`、`direct_stream.sh`、関連テスト・参照）を撤去 | 段階 E の本番実測（2026-11-07 適用済み） | なし（互換アダプター撤去のみ） |
@@ -173,6 +173,19 @@ encoder（`docich-stream.service`）と Xvfb（`:99`）、RTMP relay は今回�
 - 推定: `chat_worker` 環境の `DOCICH_ROOT` / `SOREN_ROOT` は worker wrapper の delegation branch だけが export するため、docich `scripts/comment/chat_worker.sh` 経由で起動した強い証拠と判断する。`lib/comment_semantic_quality.py` の未投影は、protected な `core/config.sh` / `lib/ai_generate*.sh` と同じ squash commit に入ったことによる A/B co-change hold と推定する。
 - semantic quality gate の留保: 本番 `lib/ai_generate.sh` は A/B 保護で base 版のままで、validator に prompt file を渡さない。docich 側 semantic stage は prompt file が第 2 引数または `AI_VALIDATOR_PROMPT_FILE` で渡された時だけ実行されるため、現時点の live 生成経路では semantic quality gate は実質 inactive と判断する。offline replay では実生成 artifact 131 pair が 131/131 return code 0（`not_applicable` 102、`pass` 29、reject/timeout/error なし、最大 0.129 秒）だったが、これは live 有効化の証拠ではない。将来 A/B 解除で `lib/ai_generate.sh` が投影されるか、docich 側が prompt file を渡す修正をした時点で初めて live 有効化される可能性がある。
 - 未確認: semantic quality gate 自体の live 挙動、長期安定性、closed-caption translation の `Connection refused`（deploy 前から継続している既存問題で、原因調査は未実施）。旧ローカル実装は委譲失敗時のフォールバックとして残置している。
+
+### 6.5 BGM owner 切替実測（2026-12-20）
+
+- 対象: `soviet_now#1072`（`wait_soren_bgm_pulse.sh` executable bit 修正）、pin `ae9047cc3b855992822131224d97e36885602b1a`、docich#7403（pin 更新）、docich#7400（`docich-bgm-run` / installer status / cutover runbook）。
+- deploy 実測: #7403 は main `b42925f1092d9998c1d34c28d0c63e5ddfeb2e95`、run `50509644696` success で投影された。A/B gate 継続のため projection deferred だが、`SOREN_ADVANCED_FILES=2` で guard 修正を含む独立ファイルが先行投影された。#7400 の merge commit `d416b49750238f781d1ee535f9e8e9e3354b8358` 用 run `50510104852` は、並行 merge で main が `f835cc21210cf85e42d38d20b6ab8c7d90398725` へ進んだため `stale production deployment refused; current main has advanced` で fail-closed し、production を変更しなかった。最新 main `f835cc2121` の run `50510113164` は success で、#7400 の内容を含む HEAD が deploy された。
+- 切替前ファイル実測: `/home/ubuntu/soren/wait_soren_bgm_pulse.sh` は mode 755、sha256 `3ea42d504c0cfe0a44f3d1ad8c73f1e4ae779bb5beeed686a65cf65d65e12867` で pin と一致した。`docich-bgm.service` の source/installed unit は sha256 `d46aa47a0a13a64a57c87e29e8a5a3590eb301b03e94c659358e12f47b64d74e` で一致し、runner/pulse guard も executable だった。
+- legacy rollback 整備: 切替前の `/etc/systemd/system/soren-bgm.service` は旧版で、`PULSE_SERVER` / `ExecStartPre` / exit 75 扱いがなかった。バックアップ `/home/ubuntu/soren/tmp/systemd-unit-backups/soren-bgm.service.20261219T161756Z.bak` を残し、reviewed source を root:root 0644 で install して daemon-reload した。post-install は source/pin/installed が sha256 `0709a4e0a771897286e97ab1c5149d61faacdfbeb2c2c0bf24ac72b69db69b6b` で一致し、稼働中 legacy MainPID `884255` は変わらなかった。
+- owner 切替実測: `docich-bgm.service` を enable し、`/home/ubuntu/soren/.env` に `DOCICH_BGM_OWNER=docich` を 1 件だけ追加した。編集はバックアップ `/home/ubuntu/soren/tmp/env-backups/.env.before-docich-bgm-owner-20261219T162121Z.bak`、mode 0600 維持、atomic replace、件数検証つきで行い、ファイル内容や他の値は出力していない。`bin/docich-bgm-install --status` は切替前に owner `docich` / resolved unit `docich-bgm.service` を返した。
+- service 切替実測: `systemctl stop soren-bgm.service` → `systemctl start docich-bgm.service` は stop 118 ms / start 77 ms / total 195 ms だった。切替後 legacy は inactive/enabled、docich は active/enabled、MainPID `782603`、cmdline `/bin/bash /home/ubuntu/docich/bin/docich-bgm-run`、cgroup `/system.slice/docich-bgm.service` だった。
+- 状態実測: `/home/ubuntu/soren/tmp/state/bgm_worker.json` は worker PID `782603`、`player_pid=0`、`state=blocked`、`reason=excluded_game` へ更新された。canonical game は `phase=ready` / `active.game=sorengame` で fallback BGM 対象外のため、player がいない idle 状態は正しい。切替前後とも fallback player は存在せず、Soren 本編側の ffplay PID `498112`（`node soviet_local.mjs` 配下、tmux scope）は継続した。この ffplay は stray fallback player ではなく native game 音楽と判断する。
+- diagnostics 実測: read-only diagnostics は `corner_bgm.ownership=single_active`、`unit=docich-bgm.service`、`service=active`、`worker_present=true`、`player_present=false`、`reason=excluded_game`、`corner_bgm_split_brain=false` を返した。PulseAudio server PID `1088857` は `user@1001.service/session.slice/pulseaudio.service` にあり、docich/legacy BGM unit への cgroup entanglement は見ていない。diagnostics 全体は stale `audio_gaps` により warn だったが、BGM owner 切替に帰属する trigger ではない。
+- rollback 経路: legacy unit は enabled のまま残し、owner を `soren` へ戻すか assignment を除去して legacy unit を start すれば戻せる。切替後の unit byte match と guard executable は `bin/docich-bgm-install --status` で確認済み。実際の rollback 操作は実施していない。
+- 未確認: fallback BGM が eligible なコーナーでの player 起動・音声再生、長期安定性、boot 後自動復帰、旧実装削除。現時点では `sorengame` 側音楽を止めない限り audible interruption が 0 秒だったとは断言しない（fallback player は切替前後とも存在しなかった）。
 
 ## 7. 未確認・リスク
 
