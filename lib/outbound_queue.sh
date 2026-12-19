@@ -849,7 +849,8 @@ _enqueue_audio_text_unlocked() {
 	case "$source" in
 	hanjuku_commentary|hanjuku:commentary) source_game="hanjuku-hero" ;;
 	trpg:*) source_game="trpg-view" ;;
-	new-corner:geography-world-view) source_game="geography-world-view" ;;
+	chart:chart-659) source_game="chart-659" ;;
+	new-corner:*-view) source_game="${source#new-corner:}" ;;
 	esac
 	if [ -n "$runtime_fence" ]; then
 		encoded_fence=$(python3 "$OUTBOUND_CHAT_RUNTIME_FENCE_PY" encode "$runtime_fence") || return 1
