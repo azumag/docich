@@ -12,8 +12,8 @@ from test_hanjuku_card_wear_down import memory as card_memory
 def test_1000g_merchant_buys_both_without_monthly_caps(ready):
     rows = (('ノリウツール', 18), ('ミックミー', 40))
     # 強い札（価格の高いミックミー）が先頭。カーソルを下げてから選択する。
-    assert p.shop_step(listing(1000, rows), ready) == [p.pad('down')]
-    assert p.shop_step(listing(1000, rows, selected=1), ready) == [p.pad('a')]
+    assert p.shop_step(listing(1000, rows), ready) == [p.pad('down', 6)]
+    assert p.shop_step(listing(1000, rows, selected=1), ready) == [p.pad('a', 6)]
     shop = ready['shop']
     planned = dict(shop['items'])
     assert shop['rich_merchant'] is True
@@ -35,7 +35,7 @@ def test_real_quotes_remain_affordable_after_first_large_purchase(ready):
     assert shop['bought'] == [[first_name, first_qty, dict(rows)[first_name]]]
     after_first = 1000 - first_cost
     # 次の購入対象（ノリウツール）は支払い後カーソルが乗っているため、Aで選択する。
-    assert p.shop_step(listing(after_first, rows), ready) == [p.pad('a')]
+    assert p.shop_step(listing(after_first, rows), ready) == [p.pad('a', 6)]
     second_name, second_qty = shop['items'][0]
     second_cost = second_qty * dict(rows)[second_name]
     assert p.quantity_step(quote(after_first, count=second_qty, cost=second_cost), ready) == [p.pad('a')]

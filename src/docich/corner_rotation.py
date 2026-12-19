@@ -3112,6 +3112,39 @@ class CornerRotationManager:
         except (GameSwitchBusyError, OSError, ValueError, KeyError, TypeError):
             return False
 
+    def _reconcile_broadcast_yield(self, state):
+        """ADR 0009 段階 4: allowlist 対象コーナー占有中は broadcast yield を活性化する。
+
+        観測ベースの reconcile（状態機械に介入しない）:
+        - pending / manual_pending の予約があって yield 決定が出るコーナーなら活性化、
+          それ以外では非活性化する。activate は TTL つきで、万が一 deactivate を
+          逃しても状態は自然に失効する（fail-closed）。
+        - 既定 OFF (YieldConfig.enabled=False) では決定が常に legacy になり、
+          ドライバ呼び出しは一度も発生しない。従来挙動は一切変わらない。
+        - すべての失敗は飲み込む: rotation の tick を止めてはいけない。
+        """
+        try:
+            from .yield_mode import YieldConfig, decide_corner_yield
+            config = YieldConfig.from_env()
+            if not config.enabled:
+                return
+            corner = None
+            for key in ("pending", "manual_pending"):
+                reservation = state.get(key)
+                if isinstance(reservation, dict) and reservation.get("corner"):
+                    corner = reservation["corner"]
+                    break
+            decision = decide_corner_yield(corner or "", config)
+            from . import yield_driver
+            if decision.yields:
+                if not yield_driver.yield_active():
+                    yield_driver.activate_yield(decision.corner)
+            else:
+                if yield_driver.yield_active():
+                    yield_driver.deactivate_yield()
+        except Exception:
+            return
+
     def tick(self):
         # The stream's title/category are announced by a game-switch commit,
         # but nothing commits a runtime restored outside the plane (failed
@@ -3168,6 +3201,7 @@ class CornerRotationManager:
             # recovery_required tick cleans them too.
             self._sweep_terminal_stop_requests()
             self._sweep_orphaned_auto_restore(state)
+            self._reconcile_broadcast_yield(state)
             if state["status"] == "recovery_required":
                 # A corner failure must not stop the other corners once the
                 # shared slot is provably free; the timer retries this every

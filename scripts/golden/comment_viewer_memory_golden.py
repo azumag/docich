@@ -56,7 +56,20 @@ SHELL = {
 
 
 def run(sn, commit, out_path):
-    (sn / "lib/comment_viewer_memory.py").write_text(STUB, encoding="utf-8")
+    # ADR 0006 PR16: the pin's comment.sh is a fail-closed delegation shim and
+    # the canonical implementation resolves the helper as
+    # "$_COMMENT_DOCICH_ROOT/src/docich/comment/viewer_memory.py" anchored to its
+    # own physical location. Intercept it in a copied shadow docich tree (the
+    # delegation guard resolves paths physically, so a symlinked tree would not
+    # be accepted) and point DOCICH_ROOT there.
+    shadow = Path(tempfile.mkdtemp(prefix="golden-docich-shadow-"))
+    for sub in ("scripts", "lib"):
+        src = ROOT / sub
+        if src.is_dir():
+            shutil.copytree(src, shadow / sub)
+    helper = shadow / "src/docich/comment/viewer_memory.py"
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    helper.write_text(STUB, encoding="utf-8")
     results = []
     for index, (op, env, stub_out, stub_rc, with_sidecar) in enumerate(CASES):
         log = sn / f"stub_{index}.log"
@@ -65,7 +78,8 @@ def run(sn, commit, out_path):
         sidecar.unlink(missing_ok=True)
         if with_sidecar:
             sidecar.write_text("{}", encoding="utf-8")
-        case_env = {**env, "GOLDEN_STUB_LOG": str(log), "GOLDEN_STUB_RC": str(stub_rc)}
+        case_env = {**env, "DOCICH_ROOT": str(shadow),
+                    "GOLDEN_STUB_LOG": str(log), "GOLDEN_STUB_RC": str(stub_rc)}
         if stub_out is not None:
             case_env["GOLDEN_STUB_OUT"] = stub_out
         raw = bash(SHELL[op] + '; printf "\\n__RC__=%s" "$?"', sn, env=case_env)
@@ -84,6 +98,7 @@ def run(sn, commit, out_path):
         },
         "target": TARGET, "sidecar": SIDECAR, "cases": results,
     }
+    shutil.rmtree(shadow, ignore_errors=True)
     out_path.write_text(json.dumps(golden, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     print(f"wrote {out_path} ({len(results)} cases) from soviet_now {commit[:8]}")
 
