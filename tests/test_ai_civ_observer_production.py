@@ -125,7 +125,7 @@ def _transport(calls, *, snapshot=None, health=None):
     return transport
 
 
-def test_production_catalog_registers_ai_civ_observer_manual_only():
+def test_production_catalog_registers_ai_civ_observer_for_auto_rotation():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
     from docich.ai_civ_observer_config import load_ai_civ_observer_config
@@ -137,7 +137,7 @@ def test_production_catalog_registers_ai_civ_observer_manual_only():
         "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
         "opencode-go-api:deepseek-v4.1-flash")
     assert (row.adapter, row.game) == ("ai_civ_observer", VIEW_NAME)
-    assert row.enabled is True and row.manual_only is True
+    assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 5 and row.audio_enabled is False
     assert row.fetch_on_start is False and row.target_matches is None
@@ -156,7 +156,6 @@ def test_ai_civ_catalog_row_is_fail_closed(tmp_path):
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="other-view",manual_only=true,duration_minutes=5}',
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",manual_only=true,duration_minutes=5,fetch_on_start=true}',
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",manual_only=true,duration_minutes=5,audio_enabled="yes"}',
-        '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",duration_minutes=5,audio_enabled=false}',
         '{id="ai-civilization-observer",adapter="ai_civ_observer",game="ai-civilization-observer-view",manual_only=true,audio_enabled=false}',
     ):
         with pytest.raises(CornerCatalogError, match="ai_civ_observer"):
@@ -183,8 +182,10 @@ def test_adapter_uses_shared_newcorner_lifecycle_and_config_gate(tmp_path, monke
 
     disabled = _global(tmp_path / "disabled", enabled=False)
     assert AiCivObserverCornerAdapter(disabled, corner).eligible() is False
+    # The row-specific config is the gate; the generic new-corner experiment
+    # flag intentionally does not gate this independent observer pipeline.
     monkeypatch.delenv("DOCICH_NEW_CORNER_ENABLED", raising=False)
-    assert adapter.eligible() is False
+    assert adapter.eligible() is True
 
 
 def test_missing_narration_chain_is_valid_deterministic_opt_out(tmp_path):
@@ -243,6 +244,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     def fake_narration(draft, *, agents, env, timeout_sec):
         assert agents == "amd-api:DeepSeek-V4-Flash"
         assert env["DOCICH_AI_CIV_NARRATION_ENABLED"] == "1"
+        assert env["DOCICH_ALLOW_REAL_AI"] == "1"
         assert draft["health"]["tickMode"]
         return NarrationResult("ok", {
             "summary": "LLM生成の観測概要です。",

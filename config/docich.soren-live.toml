@@ -104,13 +104,12 @@ corners = [
   # overlay の重複カードは出さない（画面は ranking view が表示する）。
   { id = "doushi-card", adapter = "doushi", game = "doushi-view", enabled = true, audio_enabled = true },
   # ぷよぷよクローン (#698): チャット参加 (!puyo join) つきの読み取り専用ビュー。
-  # 2026-10-18 オーナー承認 (Slack ts=1792288826): PR-4 で有効化 (手動予約可能に)。
-  # 読み上げも承認済みのため audio_enabled = true。自動抽選 (manual_only 外し) は
-  # 本番のチャット取り出し配線確認後の別承認ステップ。
-  { id = "puyo-corner", adapter = "puyo", game = "puyo-view", enabled = true, audio_enabled = true, manual_only = true },
-  # TRPG / マーダーミステリー (#684): PR-4 で有効化 (手動予約可能)。
-  # 読み上げを承認済みのため audio_enabled = true。自動抽選は別承認ステップ。
-  { id = "trpg-corner", adapter = "trpg", game = "trpg-view", enabled = true, audio_enabled = true, manual_only = true, duration_minutes = 8 },
+  # 読み上げは 2026-10-18 オーナー承認済み。2026-12-19 のオーナー指示で、
+  # 完成済みの手動専用コーナーとして自動抽選へ入れる。
+  { id = "puyo-corner", adapter = "puyo", game = "puyo-view", enabled = true, audio_enabled = true },
+  # TRPG / マーダーミステリー (#684): deterministic fallback付きの自動生成シナリオで
+  # 無投票でも bounded に完走するため、自動抽選へ入れる。読み上げは承認済み。
+  { id = "trpg-corner", adapter = "trpg", game = "trpg-view", enabled = true, audio_enabled = true, duration_minutes = 8 },
   # AI探偵ミステリー: 視聴者参加型の1話完結推理コーナー（docich#684、2026-10-18
   # オーナー承認の案A＋統合判断）。事件の答え（犯人・手法・動機）は決定論エンジンが
   # 開始時にseed確定し、コミットメント（SHA-256）を配信ボードへ表示。調査の行動選択は
@@ -129,9 +128,9 @@ corners = [
   { id = "communist-law-simulator", adapter = "lawsim", game = "lawsim-view", enabled = true, audio_enabled = true },
   # チャート解説コーナー (#659): corner_659.py が決定論的に生成した音声原稿・
   # 注文実況・約定時シグナル・アニメーションを loopback HTML view で配信する。
-  # 自動抽選は owner 承認前のため manual_only。音声は将来の読み上げ用 opt-in
-  # で、既定は false。外部API取得 (fetch_on_start) は行わない。
-  { id = "chart-659", adapter = "chart", game = "chart-659", enabled = true, manual_only = true, live_eligible = false, audio_enabled = false },
+  # 音声原稿を runtime-fenced TTS で再生し、アニメーション画面と同じ bounded slot
+  # で自動抽選へ入れる。外部API取得 (fetch_on_start) は行わない。
+  { id = "chart-659", adapter = "chart", game = "chart-659", enabled = true, live_eligible = false, audio_enabled = true },
   # 見聞コーナー: new_corner_runtime の共通 production topics を1つの親コーナーに
   # まとめる。自動 rotation は親 `kenbun` だけを選び、実行時に request id から
   # テキストベースゲームと同じ決定論ランダムで内部topicを選ぶ。個別view名を
@@ -142,14 +141,14 @@ corners = [
   # research-paper (#1706): URL-only discovery → arXiv primary verification →
   # CORNER direct draft を program adapter の preflight で fail-closed に行う。
   # GameSwitch runtime/rollback/restore は検証済みの共通 new-corner lifecycle を使う。
-  # 課金ゲート DOCICH_ALLOW_REAL_AI=1 と検索 credential は service env が握る。
-  # manual 1-slot の本番受入まで manual_only。音声は未配線のため false。
-  { id = "research-paper", adapter = "research_paper", game = "research-paper-view", enabled = true, manual_only = true, duration_minutes = 6, audio_enabled = false },
+  # provider credential は service env が握り、課金許可はこのコーナーの
+  # pipeline subprocess だけへ scoped に渡す。音声は未配線のため false。
+  { id = "research-paper", adapter = "research_paper", game = "research-paper-view", enabled = true, duration_minutes = 6, audio_enabled = false },
   # ai-civilization-observer (#1705): MoYoGarden を passive GET で定点観測し、
   # 前回保存スナップショットとの差分から bounded な観察日記を作る。
   # /api/events は upstream が activity を記録するため使わず、passive snapshot の
-  # events を local filter する。manual 1-slot の本番受入まで manual_only。
-  { id = "ai-civilization-observer", adapter = "ai_civ_observer", game = "ai-civilization-observer-view", enabled = true, manual_only = true, duration_minutes = 5, audio_enabled = false },
+  # events を local filter する。2026-12-19 のオーナー指示で自動抽選へ入れる。
+  { id = "ai-civilization-observer", adapter = "ai_civ_observer", game = "ai-civilization-observer-view", enabled = true, duration_minutes = 5, audio_enabled = false },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。

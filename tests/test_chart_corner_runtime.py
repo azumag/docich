@@ -111,12 +111,12 @@ def _adapter(g, switch, now, sleep, *, duration=1):
 # --- catalog / adapter identity -----------------------------------------------
 
 
-def test_production_catalog_registers_chart_manual_only():
+def test_production_catalog_registers_chart_for_auto_rotation():
     catalog = load_catalog(load_global(ROOT, ROOT / "config/docich.soren-live.toml"))
     row = next(c for c in catalog if c.id == "chart-659")
     assert (row.adapter, row.game) == ("chart", VIEW_NAME)
-    assert row.enabled and row.manual_only and row.live_eligible is False
-    assert row.fetch_on_start is False and row.audio_enabled is False
+    assert row.enabled and row.manual_only is False and row.live_eligible is False
+    assert row.fetch_on_start is False and row.audio_enabled is True
 
 
 def test_catalog_row_requires_reviewed_identity(tmp_path):
@@ -129,10 +129,10 @@ def test_catalog_row_requires_reviewed_identity(tmp_path):
     row = load('{id="chart-659",adapter="chart",game="chart-659",enabled=false,manual_only=true}')
     assert len(row) == 1 and row[0].manual_only is True
     assert load('{id="chart-659",adapter="chart",game="chart-659",manual_only=true,duration_minutes=5}')[0].duration_minutes == 5
+    assert load('{id="chart-659",adapter="chart",game="chart-659",audio_enabled=true}')[0].audio_enabled is True
     for bad in (
         '{id="chart",adapter="chart",game="chart-659",manual_only=true}',
         '{id="chart-659",adapter="chart",game="other-view",manual_only=true}',
-        '{id="chart-659",adapter="chart",game="chart-659"}',
     ):
         with pytest.raises(CornerCatalogError):
             load(bad)
@@ -175,6 +175,55 @@ def test_runs_bounded_slot_then_restores_previous_game(tmp_path):
     assert state["ends_at"] - state["started_at"] == 60
     canonical, _ = store.canonical.load()
     assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
+
+
+def test_audio_lines_are_queued_once_with_the_exact_runtime_fence(tmp_path):
+    g, now, store, switch = _setup(tmp_path)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _adapter(g, switch, now, sleep)
+    adapter.manager.audio_enabled = True
+    adapter.manager._audio_lines = lambda identity: ("一行目です。", "二行目です。")
+    spoken = []
+
+    def speech(given_g, text, **kwargs):
+        spoken.append((text, kwargs))
+
+    adapter.manager.speech = speech
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text())
+    identity = state["chart_runtime_identity"]
+    assert len(spoken) == 2
+    assert [item[0] for item in spoken] == ["一行目です。", "二行目です。"]
+    for index, (_text, kwargs) in enumerate(spoken):
+        assert kwargs["context"] == "chart:chart-659"
+        assert kwargs["runtime_fence"]["game"] == VIEW_NAME
+        assert all(kwargs["runtime_fence"][key] == identity[key] for key in
+                   ("game", "runtime_id", "generation", "lease_id"))
+        assert kwargs["dedup_scope"] == f"chart:{identity['runtime_id']}:{index}"
+    assert state["narration"] == {"sent": 2, "failed": 0, "skipped": 0}
+
+
+def test_chart_view_writes_its_live_runtime_record(tmp_path):
+    from docich.chart_view import RUNTIME_RECORD_FILENAME, write_runtime_record
+
+    payload = tmp_path / "runtime" / "chart_view_payload.json"
+    payload.parent.mkdir()
+    payload.write_text("{}", encoding="utf-8")
+    lease = str(uuid.uuid4())
+    write_runtime_record(payload, "g7-abcdef12", generation=7, lease_id=lease)
+    record = json.loads((payload.parent / RUNTIME_RECORD_FILENAME).read_text())
+    assert record["game"] == VIEW_NAME
+    assert record["runtime_id"] == "g7-abcdef12"
+    assert record["generation"] == 7 and record["lease_id"] == lease
+    assert record["status"] == "active" and type(record["pid"]) is int
+
+    before = (payload.parent / RUNTIME_RECORD_FILENAME).read_bytes()
+    write_runtime_record(payload, "preview")
+    assert (payload.parent / RUNTIME_RECORD_FILENAME).read_bytes() == before
 
 
 def test_manual_stop_restores_before_duration(tmp_path):

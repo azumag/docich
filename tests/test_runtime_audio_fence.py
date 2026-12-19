@@ -197,6 +197,41 @@ class RuntimeAudioFenceTests(unittest.TestCase):
                     fence.check(self.canonical, target)
                 run.write_text(original, encoding="utf-8")
 
+    def test_chart_fence_accepts_exact_live_runtime_and_rejects_terminal_record(self):
+        identity = {
+            "game": "chart-659",
+            "runtime_id": "g6-abcdef12",
+            "generation": 6,
+            "lease_id": "lease-6",
+            "expires_at": time.time() + 30,
+        }
+        active = {key: identity[key] for key in fence.KEYS}
+        self.canonical.write_text(json.dumps({"phase": "ready", "active": active}), encoding="utf-8")
+        run = self.state / "runtimes" / "g6-abcdef12" / "chart_view_runtime.json"
+        run.parent.mkdir(parents=True)
+        run.write_text(json.dumps({**active, "status": "active", "pid": 1234}), encoding="utf-8")
+        target = self.root / "comment_announce_1_chart:chart-659.txt"
+        target.write_text("チャートを解説します。", encoding="utf-8")
+        fence.sidecar(target).write_text(json.dumps(identity), encoding="utf-8")
+
+        fence.check(self.canonical, target)
+
+        for change in ({"status": "completed"}, {"pid": 0}, {"generation": 7}):
+            with self.subTest(change=change):
+                original = json.loads(run.read_text(encoding="utf-8"))
+                run.write_text(json.dumps({**original, **change}), encoding="utf-8")
+                with self.assertRaises((ValueError, OSError)):
+                    fence.check(self.canonical, target)
+                run.write_text(json.dumps(original), encoding="utf-8")
+
+    def test_a_chart_source_requires_its_sidecar_even_when_missing(self):
+        target = self.root / "comment_announce_1_chart:chart-659.playing"
+        target.write_text("チャートを解説します。", encoding="utf-8")
+        fence.sidecar(target).unlink(missing_ok=True)
+        self.assertTrue(fence.required(target))
+        with self.assertRaises((ValueError, OSError)):
+            fence.check(self.canonical, target)
+
     def test_a_new_corner_source_requires_its_sidecar_even_when_missing(self):
         target = self.root / "comment_announce_1_new-corner:geography-world-view.playing"
         target.write_text("地図を見ています。", encoding="utf-8")

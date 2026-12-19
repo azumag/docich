@@ -50,6 +50,11 @@ def _trpg_live(run):
         raise ValueError('terminal or inactive run')
 
 
+def _chart_live(run):
+    if run.get('status') != 'active' or type(run.get('pid')) is not int or run.get('pid') < 1:
+        raise ValueError('terminal or inactive run')
+
+
 def _new_corner_live(corner_id):
     def check(run):
         if run.get('corner') != corner_id or run.get('status') != 'active':
@@ -83,6 +88,7 @@ NEW_CORNER_IDS = (
 GAMES = {
     'hanjuku-hero': ('hanjuku_run.json', _hanjuku_live),  # family: original-only
     'trpg-view': ('trpg_session.json', _trpg_live),
+    'chart-659': ('chart_view_runtime.json', _chart_live),
 }
 GAMES.update({
     f'{corner_id}-view': ('new_corner_runtime.json', _new_corner_live(corner_id))
@@ -139,7 +145,7 @@ def sidecar(target):
 
 def required(target):
     name = Path(target).name
-    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:'))
+    return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:', '_chart:chart-659.'))
             or sidecar(target).exists() or sidecar(target).is_symlink())
 
 

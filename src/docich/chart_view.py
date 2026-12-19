@@ -28,6 +28,7 @@ from .corner_659 import (
     MAX_COMMENTARY_LINES,
     SCHEMA_VERSION,
 )
+from .game_switch import atomic_write_json
 
 DEFAULT_PORT = 8810
 VIEW_NAME = "chart-659"
@@ -36,6 +37,7 @@ READY_PATH = "/api/chart-659"
 MAX_PAYLOAD_BYTES = 512 * 1024
 MAX_CANDLES = 400
 MAX_RUNTIME_ID_CHARS = 128
+RUNTIME_RECORD_FILENAME = "chart_view_runtime.json"
 CAVEAT_FOOTER = "価格・注文・シグナルはすべて合成データです。実際の取引判断には使えません。"
 
 HTML = r'''<!doctype html>
@@ -427,6 +429,34 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
     return Handler
 
 
+def write_runtime_record(payload_file: Path, runtime_id: str, *, generation=None, lease_id=None) -> None:
+    """Publish this view process as the live run record used by the audio fence.
+
+    The file stays inside the generation-owned transient runtime directory;
+    only fixed identity/process facts are written, never chart content.
+    Preview invocations without a GameSwitch lease deliberately write no
+    record and therefore cannot carry runtime-fenced narration.
+    """
+    if generation is None or lease_id is None:
+        return
+    if type(generation) is not int or generation < 1:
+        raise ChartViewError("invalid generation")
+    try:
+        if not isinstance(lease_id, str) or str(uuid.UUID(lease_id)) != lease_id:
+            raise ValueError
+    except (ValueError, TypeError, AttributeError):
+        raise ChartViewError("invalid lease id") from None
+    atomic_write_json(Path(payload_file).parent / RUNTIME_RECORD_FILENAME, {
+        "schema_version": 1,
+        "game": VIEW_NAME,
+        "runtime_id": runtime_id,
+        "generation": generation,
+        "lease_id": lease_id,
+        "status": "active",
+        "pid": os.getpid(),
+    })
+
+
 def serve(payload: dict, *, port: int = DEFAULT_PORT, runtime_id: str = "preview",
           generation=None, lease_id=None) -> None:
     if type(port) is not int or not 1024 <= port <= 65535:
@@ -449,6 +479,8 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     try:
         payload = load_payload(args.payload_file)
+        write_runtime_record(args.payload_file, args.runtime_id,
+                             generation=args.generation, lease_id=args.lease_id)
         serve(payload, port=args.port, runtime_id=args.runtime_id,
               generation=args.generation, lease_id=args.lease_id)
     except (OSError, ChartViewError):

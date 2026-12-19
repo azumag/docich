@@ -7,8 +7,8 @@ runtime identity and a fixed end time.  The actual chart content is generated
 fail-closed by the program adapter before the switch commits, so no chart state
 is computed or fetched while the view is on air.
 
-The corner is manual-only (``manual_only = true``) and non-live by default;
-auto-rotation needs a separate owner approval, like the other new view corners.
+The corner is non-live; audio narration is an explicit catalog opt-in and is
+bound to the live chart runtime through the shared runtime fence.
 """
 from __future__ import annotations
 
@@ -17,6 +17,8 @@ import json
 import time
 import uuid
 from pathlib import Path
+
+from .naming import runtime_directory
 
 from .chart_view import VIEW_NAME
 from .game_switch import (
@@ -35,6 +37,12 @@ DEFAULT_DURATION_MINUTES = 2
 MAX_DURATION_MINUTES = 14
 RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
 PENDING_SWITCH_STATUSES = frozenset({"queued", "in_progress", "busy"})
+PAYLOAD_FILENAME = "chart_view_payload.json"
+MAX_PAYLOAD_BYTES = 600 * 1024
+MAX_AUDIO_LINES = 40
+MAX_AUDIO_LINE_CHARS = 60
+AUDIO_CONTEXT = "chart:chart-659"
+FENCE_LIFETIME_S = 120
 
 
 class ChartCornerRuntimeError(RuntimeError):
@@ -67,7 +75,8 @@ class ChartCornerManager:
     """Run one bounded chart commentary display under the shared GameSwitch slot."""
 
     def __init__(self, g, *, duration_minutes=DEFAULT_DURATION_MINUTES, coordinator=None,
-                 clock=time.time, sleep=time.sleep, poll_s=1.0):
+                 clock=time.time, sleep=time.sleep, poll_s=1.0,
+                 audio_enabled=False, speech=None):
         if type(duration_minutes) is not int or not 1 <= duration_minutes <= MAX_DURATION_MINUTES:
             raise ChartCornerRuntimeError(
                 f"chart corner duration must be an integer from 1 to {MAX_DURATION_MINUTES} minutes")
@@ -75,6 +84,11 @@ class ChartCornerManager:
             raise ChartCornerRuntimeError("chart corner poll interval must be positive")
         self.g = g
         self.duration_minutes = duration_minutes
+        self.audio_enabled = audio_enabled is True
+        if speech is None:
+            from .trading.soren_output import enqueue_audio_text
+            speech = enqueue_audio_text
+        self.speech = speech
         self.clock, self.sleep, self.poll_s = clock, sleep, float(poll_s)
         self.path = Path(g.state_dir) / STATE_FILENAME
         self.state_path = self.path
@@ -283,12 +297,70 @@ class ChartCornerManager:
         except ChartCornerRuntimeError:
             return False
 
+    def _audio_lines(self, identity):
+        """Read this generation's bounded narration script from its transient payload."""
+        if not isinstance(identity, dict) or not isinstance(identity.get("runtime_id"), str):
+            return ()
+        try:
+            path = runtime_directory(Path(self.g.state_dir), identity["runtime_id"]) / PAYLOAD_FILENAME
+            if path.is_symlink() or path.stat().st_size > MAX_PAYLOAD_BYTES:
+                return ()
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeError):
+            return ()
+        audio = payload.get("audio") if isinstance(payload, dict) else None
+        lines = audio.get("lines") if isinstance(audio, dict) else None
+        if (not isinstance(lines, list) or len(lines) > MAX_AUDIO_LINES
+                or any(not isinstance(line, str) or not 1 <= len(line) <= MAX_AUDIO_LINE_CHARS
+                       or any(ord(ch) < 32 or ord(ch) == 127 for ch in line)
+                       for line in lines)):
+            return ()
+        return tuple(line.strip() for line in lines if line.strip())
+
+    def _publish_audio(self, state):
+        """Queue the generated overview once, fenced to this exact live runtime.
+
+        Queue failures are recorded as bounded counters rather than corner
+        failures: the visual corner can still complete, while a superseded or
+        stopped runtime can never start speaking because every line carries
+        the shared runtime fence.
+        """
+        if state.get("narration") is not None:
+            return
+        result = {"sent": 0, "failed": 0, "skipped": 0}
+        if not self.audio_enabled:
+            result["skipped"] = 1
+            state["narration"] = result
+            self._save(state)
+            return
+        identity = state.get(RUNTIME_IDENTITY_KEY)
+        lines = self._audio_lines(identity if isinstance(identity, dict) else {})
+        if not lines:
+            result["failed"] = 1
+            state["narration"] = result
+            self._save(state)
+            return
+        fence = {**identity, "expires_at": time.time() + FENCE_LIFETIME_S}
+        for index, line in enumerate(lines):
+            try:
+                self.speech(
+                    self.g, line, context=AUDIO_CONTEXT,
+                    runtime_fence=fence,
+                    dedup_scope=f"chart:{identity['runtime_id']}:{index}",
+                )
+                result["sent"] += 1
+            except Exception:
+                result["failed"] += 1
+        state["narration"] = result
+        self._save(state)
+
     def _wait_and_restore(self, state):
         identity = state.get(RUNTIME_IDENTITY_KEY)
         if (not isinstance(identity, dict)
                 or set(identity) != set(RUNTIME_IDENTITY_KEYS)
                 or identity.get("game") != VIEW_NAME):
             raise ChartCornerRuntimeError("chart runtime owner identity is missing")
+        self._publish_audio(state)
         while True:
             if self._stop_requested():
                 return self._restore(state, end_reason="manual")

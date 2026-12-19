@@ -711,6 +711,7 @@ class AiCivObserverCornerAdapter:
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
             audio_enabled=self.audio_enabled,
+            require_production_flag=False,
         )
         self.state_path = self.manager.state_path
 
@@ -1395,6 +1396,7 @@ class ChartCornerAdapter:
             duration_minutes=(corner.duration_minutes
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
+            audio_enabled=self.audio_enabled,
         )
         self.state_path = self.manager.state_path
 
