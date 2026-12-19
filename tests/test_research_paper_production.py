@@ -240,6 +240,10 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
     assert loaded["view"] == VIEW_NAME
     assert loaded["citationUrls"]
     assert loaded["statusEntry"]["totalFrames"] == len(loaded["frames"])
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["corner"] == CORNER_ID
+    assert evidence["game"] == VIEW_NAME
+    assert evidence["status"] == "ok" and evidence["stage"] == "production"
 
 
 def test_primary_fallback_uses_the_next_ranked_candidate(tmp_path, monkeypatch):
@@ -291,10 +295,14 @@ def test_disabled_or_failed_pipeline_fails_closed_before_switch(tmp_path, monkey
     with pytest.raises(AdapterError, match="disabled"):
         adapter.build_session_payload()
     assert called == []
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "disabled" and evidence["stage"] == "config"
 
     adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
     with pytest.raises(AdapterError, match="discovery unavailable"):
         adapter.build_session_payload()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "material_unavailable" and evidence["stage"] == "material"
 
 
 def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):
@@ -316,10 +324,15 @@ def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):
     monkeypatch.setattr(
         program,
         "generate_record",
-        lambda *args, **kwargs: SimpleNamespace(ok=False, status="generation_failed", record=None),
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="invalid_output", record=None, reason="missing_keys"
+        ),
     )
 
     adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
     with pytest.raises(AdapterError, match="draft unavailable"):
         adapter.write_session_payload()
     assert not adapter.payload_path.exists()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["status"] == "invalid_output" and evidence["stage"] == "draft"
+    assert evidence["reason"] == "missing_keys"

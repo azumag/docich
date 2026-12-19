@@ -271,6 +271,7 @@ def test_phase3_migrated_labels_are_pinned():
     assert mystery_narration.NARRATION_LABEL == "CORNER:mystery-narration"
     assert new_corner_production.LABEL == "CORNER:new-corner-draft"
     assert research_paper_draft.LABEL == "CORNER:paper-corner-draft"
+    assert research_paper_draft.REPAIR_LABEL == "CORNER:paper-corner-draft-repair"
     assert corner_script.SCRIPT_LABEL == "CORNER:paper-script"
     assert corner_script.NEXT_SCRIPT_LABEL == "CORNER:paper-next"
     assert paper_ai_canary.CANARY_LABEL == "CORNER:paper-canary"
