@@ -327,9 +327,9 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
                  env: dict[str, str]) -> ProviderResult:
     """Explicit direct API specs never start OpenCode or invent a fallback.
 
-    Normal COMMENT/RADIO/CORNER/IMPROVE generation is allowed; RESEARCH/PREPASS remain
-    separate. CC_TRANSLATION is admitted only as an exact label (no prefix
-    match) and only here: the caption adapter calls call_agent directly and
+    Normal COMMENT/RADIO/CORNER/IMPROVE generation is allowed; RESEARCH and
+    non-RADIO PREPASS remain separate. CC_TRANSLATION is admitted only as an exact
+    label (no prefix match) and only here: the caption adapter calls call_agent directly and
     never goes through dispatch(), so validate_label and the COMMENT/RADIO
     queue/backoff lanes do not apply to it. The request's ordered agents, if
     any, are still the operator's explicit application-level fallback policy.

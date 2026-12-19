@@ -39,9 +39,10 @@ LABEL_LANES = (
     ("RESEARCH", "research", "AI_RESEARCH_LANE_LOCK"),
 )
 # Label prefixes whose normal generation may use the bounded direct chat API.
-# RESEARCH/PREPASS substrings stay CLI-only regardless of prefix.
+# RESEARCH substrings stay CLI-only regardless of prefix. RADIO prepass is
+# part of the ADR 0008 Direct HTTP migration; other PREPASS lanes stay CLI-only.
 DIRECT_LABEL_PREFIXES = ("COMMENT", "RADIO", "CORNER", "IMPROVE")
-_DIRECT_FORBIDDEN_WORDS = ("RESEARCH", "PREPASS")
+_DIRECT_FORBIDDEN_WORDS = ("RESEARCH",)
 # Lanes that share the RADIO timeout / queue-wait / 429-backoff defaults.
 RADIO_LIKE_PREFIXES = ("RADIO", "CORNER", "IMPROVE")
 RETIRED_PROVIDER_RE = re.compile(r"(^|[:/])minimax([:/-]|$)", re.IGNORECASE)
@@ -71,13 +72,18 @@ def direct_label_allowed(label: str) -> bool:
     """Whether a label may use the bounded direct chat API.
 
     Single source of truth shared by dispatch and providers. Labels containing
-    RESEARCH or PREPASS stay CLI-only whatever their prefix; do not relax this
-    here (the RESEARCH lane is deliberately not direct-API capable).
+    RESEARCH stays CLI-only whatever its prefix (the RESEARCH lane is
+    deliberately not direct-API capable). PREPASS is admitted only for RADIO,
+    where ADR 0008 makes the research memo part of the Direct HTTP migration.
     """
 
     label = str(label or "")
-    return (label.startswith(DIRECT_LABEL_PREFIXES)
-            and not any(word in label.upper() for word in _DIRECT_FORBIDDEN_WORDS))
+    upper = label.upper()
+    if not label.startswith(DIRECT_LABEL_PREFIXES):
+        return False
+    if any(word in upper for word in _DIRECT_FORBIDDEN_WORDS):
+        return False
+    return "PREPASS" not in upper or upper.startswith("RADIO:")
 
 
 def _parse_one(raw: str) -> AgentSpec:
