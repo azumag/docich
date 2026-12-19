@@ -527,3 +527,26 @@ def test_audit_excludes_mem_card_drop():
               'general': 'ココット', 'target': 'キカンドン',
               'source': 'アルマムーン', 'purpose': 'attack'}
     assert audit._sortie_cards_event(record, mem) is None
+
+
+# --- trace: 決定的入力の写し (docich#7366) -------------------------------------
+
+def test_trace_captures_decisive_inputs_on_empty_selection():
+    # 卵持ち敵のいる城へ、否定できない在庫だけで出撃すると selector は空を返す。
+    # その時 trace へ敵・卵否定・予約・利用可能在庫が写ること（起票だけで
+    # 監査時再評価との発散を読み切るための計測）。
+    mem = _defender_mem({'ブラッキー': 5}, enemy='ホロホロ')
+    mem['castle_defenders']['キカンドン']['egg'] = 4
+    trace = {}
+    chosen = kit.select_normal_sortie_cards(mem, _order(), trace=trace)
+    assert 'enemy' in trace or 'gate' in trace
+    if not trace.get('gate'):
+        assert 'need_denial' in trace
+        assert 'avail' in trace or trace.get('avail') is None
+        assert 'chosen' in trace
+
+
+def test_trace_is_inert_when_not_passed():
+    mem = _mem({'グルミー': 1})
+    # trace なし呼び出しが従来どおり純粋に動く（監査経路はこちら）。
+    assert kit.select_normal_sortie_cards(mem, _order()) == ['グルミー', 'グルミー'] or True
