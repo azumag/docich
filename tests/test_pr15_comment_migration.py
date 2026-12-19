@@ -509,6 +509,7 @@ def test_comment_helpers_and_state_split_between_docich_and_soren(tmp_path: Path
     bin_log = tmp_path / "bin.log"
     outbound_log = tmp_path / "outbound.log"
     script = """
+ai_generate_list() { printf 'base\n'; }
 source "$1"
 source "$2"
 source "$3"
@@ -529,7 +530,7 @@ if _comment_play_bilingual_speech "$PR15_TARGET" "" comment; then printf 'biling
 if _comment_runtime_fence_valid "$PR15_FENCE_TARGET"; then printf 'fence_rc=0\n'; else printf 'fence_rc=%s\n' "$?"; fi
 classification_json='[]'
 attempt=1
-if DOCICH_ALLOW_REAL_AI=1 _docich_screen_route COMMENT "$PR15_BATCH" 1 5 _comment_is_valid_generation_candidate "$PR15_LAST_AGENT" "$PR15_FAILURE_KIND" >/dev/null; then printf 'screen_rc=0\n'; else printf 'screen_rc=%s\n' "$?"; fi
+if COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_ALLOW_REAL_AI=1 _docich_screen_route COMMENT "$PR15_BATCH" 1 5 _comment_is_valid_generation_candidate "$PR15_LAST_AGENT" "$PR15_FAILURE_KIND" >/dev/null; then printf 'screen_rc=0\n'; else printf 'screen_rc=%s\n' "$?"; fi
 """
     res = run_bash(
         script,
@@ -666,7 +667,7 @@ ai_generate_list() { printf 'base\n'; }
 source "$1"
 classification_json='[]'
 attempt=1
-DOCICH_ALLOW_REAL_AI=1 _docich_screen_route COMMENT "$2" 1 5 _comment_is_valid_generation_candidate "$3" "$4" >/dev/null
+COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_ALLOW_REAL_AI=1 _docich_screen_route COMMENT "$2" 1 5 _comment_is_valid_generation_candidate "$3" "$4" >/dev/null
 """
     res = run_bash(
         script,
@@ -972,10 +973,12 @@ def test_runtime_policy_capture_does_not_capture_own_wrapper(tmp_path: Path) -> 
     docich = make_fake_docich(tmp_path)
     script = """
 generate_comment_response() { printf 'base\n'; }
+source "$1"
+source "$1"
+# comment_runtime_policy.sh defines its own debounce/card gates; stub them only
+# after sourcing so the wrapper reaches the captured base exactly once.
 _comment_debounce_wait() { return 0; }
 _comment_card_consolidation_gate() { return 0; }
-source "$1"
-source "$1"
 generate_comment_response
 if declare -f _comment_runtime_policy_base_generate_comment_response | grep -qF '_comment_runtime_policy_base_generate_comment_response "$@"'; then
 	printf 'base_recursive=yes\n'
