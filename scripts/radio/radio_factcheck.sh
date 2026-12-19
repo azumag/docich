@@ -316,7 +316,11 @@ PROMPT
 			else
 				log "[RADIO:${corner_name}] fact-check通過 (${model_log})" >&2
 			fi
-			if command -v _ai_stats_record >/dev/null 2>&1; then
+			if [ "$model" = "direct-http" ]; then
+				if command -v _ai_stats_record >/dev/null 2>&1; then
+					_ai_stats_record "winner" "RADIO:${corner_name}:factcheck" "$model_log" "0" "$model_log"
+				fi
+			elif command -v _ai_stats_record >/dev/null 2>&1; then
 				local resolved_model="$model"
 				case "$model" in
 				openrouter:*) resolved_model="openrouter/${model#openrouter:}" ;;

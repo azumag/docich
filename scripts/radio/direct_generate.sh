@@ -50,6 +50,51 @@ _docich_direct_validator_wrapper() {
 	printf '%s' "$wrapper"
 }
 
+# Legacy shell observability reads tmp/state/ai_stats.  The native dispatcher
+# keeps its detailed telemetry in its own stats directory; this opt-in second
+# projection preserves the established WebUI/runtime-diagnostics contract for
+# shell callers without sharing incompatible queue/backoff lock layouts.
+_docich_direct_legacy_stats_dir() {
+	if [ -n "${DOCICH_LLM_LEGACY_STATS_DIR:-}" ]; then
+		printf '%s' "$DOCICH_LLM_LEGACY_STATS_DIR"
+	elif [ -n "${AI_STATS_DIR:-}" ]; then
+		printf '%s' "$AI_STATS_DIR"
+	elif [ -n "${ELOOP_LIB_DIR:-}" ]; then
+		printf '%s' "$ELOOP_LIB_DIR/tmp/state/ai_stats"
+	else
+		printf '%s' "tmp/state/ai_stats"
+	fi
+}
+
+# In the hybrid shell migration, an all-stage Direct HTTP failure is followed
+# by the legacy CLI chain when that fallback is enabled.  Suppress the native
+# chain-final all_failed row in that case so a legacy recovery is not counted
+# as a terminal outage.  With the fallback explicitly disabled, the direct
+# chain is terminal and may emit all_failed.
+_docich_direct_legacy_all_failed() {
+	case "$1" in
+	COMMENT*)
+		[ "${DOCICH_COMMENT_DIRECT_FALLBACK_CLI:-1}" = "1" ] && printf '%s' 0 || printf '%s' 1
+		;;
+	RADIO*)
+		[ "${DOCICH_RADIO_DIRECT_FALLBACK_CLI:-1}" = "1" ] && printf '%s' 0 || printf '%s' 1
+		;;
+	*)
+		printf '%s' 1
+		;;
+	esac
+}
+
+# Fact-check has additional length/style acceptance checks after the provider
+# chain returns.  Let that caller record winner only after final acceptance;
+# other direct shell lanes treat chain validation as the selection boundary.
+_docich_direct_legacy_winner() {
+	case "$1" in
+	RADIO:*:factcheck) printf '%s' 0 ;;
+	*) printf '%s' 1 ;;
+	esac
+}
+
 # Run one generation through the native Direct HTTP chain.  stdout is exactly
 # the accepted candidate; operational detail remains on stderr/sidecars.
 # Arguments: label prompt_file agents timeout_sec budget_sec validator_fn
@@ -73,7 +118,11 @@ _docich_direct_generate() {
 		printf -v validator_cmd '%q' "$wrapper"
 		cmd+=(--validator-cmd "$validator_cmd")
 	fi
-	if DOCICH_ALLOW_REAL_AI=1 "${cmd[@]}"; then
+	if DOCICH_ALLOW_REAL_AI=1 \
+		DOCICH_LLM_LEGACY_STATS_DIR="$(_docich_direct_legacy_stats_dir)" \
+		DOCICH_LLM_LEGACY_ALL_FAILED="$(_docich_direct_legacy_all_failed "$label")" \
+		DOCICH_LLM_LEGACY_WINNER="$(_docich_direct_legacy_winner "$label")" \
+		"${cmd[@]}"; then
 		rc=0
 	else
 		rc=$?

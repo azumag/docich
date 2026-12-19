@@ -16,6 +16,9 @@ def _write_fake_direct(tmp_path: Path) -> Path:
         """#!/usr/bin/env bash
 {
   echo invocation
+  printf 'legacy_stats=%s\n' "${DOCICH_LLM_LEGACY_STATS_DIR:-unset}"
+  printf 'legacy_all_failed=%s\n' "${DOCICH_LLM_LEGACY_ALL_FAILED:-unset}"
+  printf 'legacy_winner=%s\n' "${DOCICH_LLM_LEGACY_WINNER:-unset}"
   printf '%s\n' "$@"
 } >> "${FAKE_ARGS_LOG:?}"
 case "${FAKE_DIRECT_MODE:-success}" in
@@ -148,6 +151,7 @@ run_case() {{
 }}
 export FAKE_ARGS_LOG={_q(args_log)}
 export DOCICH_DIRECT_GENERATE_BIN={_q(fake)}
+export ELOOP_LIB_DIR={_q(tmp_path / "soren")}
 export FAKE_DIRECT_MODE=success
 run_case
 export FAKE_DIRECT_MODE=fail
@@ -164,6 +168,9 @@ run_case
     ]
     args = args_log.read_text(encoding="utf-8")
     assert args.count("invocation") == 2
+    expected_stats = str(tmp_path / "soren" / "tmp/state/ai_stats")
+    assert args.count(f"legacy_stats={expected_stats}\n") == 2
+    assert args.count("legacy_all_failed=0\n") == 2
     assert "--label\nRADIO:theme\n" in args
     assert "--agents\n@direct_default\n" in args
     assert "--timeout\n120\n" in args
@@ -202,6 +209,7 @@ def test_factcheck_direct_success_fallback_and_switch(tmp_path: Path) -> None:
     fake = _write_fake_direct(tmp_path)
     args_log = tmp_path / "direct.args"
     legacy_log = tmp_path / "legacy.log"
+    stats_log = tmp_path / "stats.log"
     body = f"""
 source {shlex.quote(str(ROOT / "scripts/radio/radio_factcheck.sh"))}
 log() {{ :; }}
@@ -215,6 +223,7 @@ _is_valid_radio_talk() {{ [ -n "$1" ]; }}
 _radio_fact_check_length_ok() {{ return 0; }}
 _radio_fact_check_style_reason() {{ return 0; }}
 _run_opencode_radio() {{ echo legacy >>{_q(legacy_log)}; printf '%s' legacy-output; return 0; }}
+_ai_stats_record() {{ printf '%s %s %s\n' "$1" "$2" "$3" >>{_q(stats_log)}; }}
 run_case() {{
   local out rc
   out=$(_radio_fact_check_body weather context original-body 2>/dev/null)
@@ -243,7 +252,10 @@ run_case
     assert "--label\nRADIO:weather:factcheck\n" in args
     assert "--timeout\n120\n" in args
     assert "--budget\n120\n" in args
+    assert args.count("legacy_winner=0\n") == 2
     assert legacy_log.read_text(encoding="utf-8").count("legacy") == 2
+    stats = stats_log.read_text(encoding="utf-8")
+    assert stats.count("winner RADIO:weather:factcheck direct-http\n") == 1
 
 
 @pytest.mark.parametrize("control_rc", [91, 92, 124, 130])

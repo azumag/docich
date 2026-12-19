@@ -31,7 +31,7 @@ from .policy import (
     validate_label,
 )
 from .providers import call_agent
-from .telemetry import record
+from .telemetry import record, record_legacy
 
 
 ProviderCaller = Callable[[AgentSpec, DispatchRequest, float, dict[str, str]], ProviderResult]
@@ -291,6 +291,21 @@ class Dispatcher:
         self.telemetry_dir = Path(
             self.env.get("DOCICH_LLM_STATS_DIR", self.state_dir / "stats")
         )
+        legacy_stats = self.env.get("DOCICH_LLM_LEGACY_STATS_DIR", "")
+        self.legacy_stats_dir = Path(legacy_stats) if legacy_stats else None
+        self.legacy_include_all_failed = self.env.get("DOCICH_LLM_LEGACY_ALL_FAILED", "1") != "0"
+        self.legacy_include_winner = self.env.get("DOCICH_LLM_LEGACY_WINNER", "1") != "0"
+
+    def _record(self, legacy_agents: tuple[AgentSpec, ...] = (), **kwargs) -> None:
+        record(self.telemetry_dir, **kwargs)
+        if self.legacy_stats_dir is not None:
+            record_legacy(
+                self.legacy_stats_dir,
+                agents=legacy_agents,
+                include_all_failed=self.legacy_include_all_failed,
+                include_winner=self.legacy_include_winner,
+                **kwargs,
+            )
 
     def dispatch(
         self,
@@ -315,7 +330,7 @@ class Dispatcher:
             deadline = direct_deadline if deadline is None else min(deadline, direct_deadline)
         if not _radio_improve_gate(request, self.env, deadline):
             _write_sidecar(failure_kind_file, "gate_giveup")
-            record(self.telemetry_dir, event="failure", label=request.label, returncode=91, failure_kind="gate_giveup")
+            self._record(event="failure", label=request.label, returncode=91, failure_kind="gate_giveup")
             return DispatchResult(91, failure_kind="gate_giveup", detail="gate_giveup")
 
         skipped = 0
@@ -325,18 +340,18 @@ class Dispatcher:
         for spec in request.agents:
             if request.images and not image_capable(spec, self.env):
                 skipped += 1
-                record(self.telemetry_dir, event="skipped", label=request.label,
+                self._record(event="skipped", label=request.label,
                        spec=spec, failure_kind="unsupported_image_model")
                 continue
             if not allow_vercel(spec, self.env):
                 skipped += 1
-                record(self.telemetry_dir, event="skipped", label=request.label, spec=spec, failure_kind="disabled")
+                self._record(event="skipped", label=request.label, spec=spec, failure_kind="disabled")
                 continue
             remaining = self.store.remaining(spec)
             if remaining > 0:
                 skipped += 1
                 saw_rate_limit = True
-                record(self.telemetry_dir, event="skipped", label=request.label, spec=spec, failure_kind="backoff")
+                self._record(event="skipped", label=request.label, spec=spec, failure_kind="backoff")
                 continue
             if request.cancelled is not None and request.cancelled():
                 # The caller (e.g. a rolled-back game switch) no longer wants
@@ -401,7 +416,7 @@ class Dispatcher:
                             result = ProviderResult(1, failure_kind="image_context_expired")
                         else:
                             attempted += 1
-                            record(self.telemetry_dir, event="attempt", label=request.label, spec=spec)
+                            self._record(event="attempt", label=request.label, spec=spec)
                             result = self.provider_caller(spec, request, provider_timeout_sec, self.env)
             except Exception:
                 # Adapter bugs and unavailable binaries are a normal fallback
@@ -417,7 +432,7 @@ class Dispatcher:
                 result = ProviderResult(1, failure_kind="provider_failed", detail="adapter_error")
             if request.images and result.failure_kind == "image_context_expired":
                 _write_sidecar(failure_kind_file, "image_context_expired")
-                record(self.telemetry_dir, event="failure", label=request.label,
+                self._record(event="failure", label=request.label,
                        failure_kind="image_context_expired", returncode=1)
                 return DispatchResult(1, failure_kind="image_context_expired",
                                       attempted=attempted, skipped=skipped)
@@ -433,8 +448,7 @@ class Dispatcher:
             output = result.output if isinstance(result.output, str) else ""
             latency_ms = int((time.monotonic() - started) * 1000)
             if deadline_exhausted:
-                record(
-                    self.telemetry_dir,
+                self._record(
                     event="failure",
                     label=request.label,
                     spec=spec,
@@ -445,7 +459,7 @@ class Dispatcher:
                 _write_sidecar(failure_kind_file, "timeout")
                 return DispatchResult(124, failure_kind="timeout", attempted=attempted, skipped=skipped)
             if returncode == 92:
-                record(self.telemetry_dir, event="queue_giveup", label=request.label, spec=spec, returncode=92, failure_kind="queue_giveup", latency_ms=latency_ms)
+                self._record(event="queue_giveup", label=request.label, spec=spec, returncode=92, failure_kind="queue_giveup", latency_ms=latency_ms)
                 _write_sidecar(failure_kind_file, "queue_giveup")
                 return DispatchResult(92, failure_kind="queue_giveup", attempted=attempted, skipped=skipped)
 
@@ -460,7 +474,7 @@ class Dispatcher:
             if valid:
                 self.store.clear_failure(spec)
                 _write_sidecar(last_agent_file, spec.raw)
-                record(self.telemetry_dir, event="success", label=request.label, spec=spec, latency_ms=latency_ms)
+                self._record(event="success", label=request.label, spec=spec, latency_ms=latency_ms)
                 return DispatchResult(
                     0,
                     output=output,
@@ -484,8 +498,7 @@ class Dispatcher:
                     self.store.set(spec, failure_backoff_seconds(self.env, streak))
                 except OSError:
                     pass
-            record(
-                self.telemetry_dir,
+            self._record(
                 event="failure",
                 label=request.label,
                 spec=spec,
@@ -496,7 +509,8 @@ class Dispatcher:
 
         final_kind = "rate_limit" if saw_rate_limit else "failed"
         _write_sidecar(failure_kind_file, final_kind)
-        record(self.telemetry_dir, event="failure", label=request.label, returncode=1, failure_kind=final_kind)
+        self._record(event="failure", label=request.label, returncode=1, failure_kind=final_kind,
+                     legacy_agents=request.agents)
         return DispatchResult(
             1,
             failure_kind=final_kind,
