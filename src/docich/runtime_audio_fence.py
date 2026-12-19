@@ -51,8 +51,15 @@ def _trpg_live(run):
 
 
 def _chart_live(run):
-    if run.get('status') != 'active' or type(run.get('pid')) is not int or run.get('pid') < 1:
+    pid = run.get('pid')
+    if run.get('status') != 'active' or type(pid) is not int or pid < 1:
         raise ValueError('terminal or inactive run')
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        raise ValueError('terminal or inactive run') from None
+    except PermissionError:
+        pass
 
 
 def _new_corner_live(corner_id):

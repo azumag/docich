@@ -209,7 +209,7 @@ class RuntimeAudioFenceTests(unittest.TestCase):
         self.canonical.write_text(json.dumps({"phase": "ready", "active": active}), encoding="utf-8")
         run = self.state / "runtimes" / "g6-abcdef12" / "chart_view_runtime.json"
         run.parent.mkdir(parents=True)
-        run.write_text(json.dumps({**active, "status": "active", "pid": 1234}), encoding="utf-8")
+        run.write_text(json.dumps({**active, "status": "active", "pid": os.getpid()}), encoding="utf-8")
         target = self.root / "comment_announce_1_chart:chart-659.txt"
         target.write_text("チャートを解説します。", encoding="utf-8")
         fence.sidecar(target).write_text(json.dumps(identity), encoding="utf-8")
