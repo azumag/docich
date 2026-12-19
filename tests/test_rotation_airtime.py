@@ -98,3 +98,99 @@ def test_cli_rejects_shapeless_ledger(tmp_path):
         capture_output=True, text=True, timeout=30,
     )
     assert proc.returncode == 1
+
+
+def test_cli_reads_append_only_occupancy_jsonl(tmp_path):
+    path = tmp_path / "corner_occupancy.jsonl"
+    row = {
+        "schema_version": 1,
+        "corner": "weather",
+        "request_id": "req-1",
+        "started_at": 1000.0,
+        "ended_at": 1600.0,
+        "outcome": "completed",
+    }
+    path.write_text(json.dumps(row) + "\n", encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), str(path), "--json"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["input"]["segments_by_evidence"] == {"corner_occupancy": 1}
+    assert report["days"][0]["by_corner"] == {"weather": 10.0}
+
+
+def test_cli_maps_adapter_state_view_to_catalog_corner(tmp_path):
+    path = tmp_path / "weather_corner.json"
+    path.write_text(json.dumps({
+        "status": "completed",
+        "game": "weather-view",
+        "rotation_request_id": "req-weather",
+        "started_at": "2026-12-19T10:00:00+09:00",
+        "completed_at": "2026-12-19T10:04:00+09:00",
+    }), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), str(path), "--json"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["input"]["segments_by_evidence"] == {"adapter-state": 1}
+    assert report["days"][0]["day"] == "2026-12-19"
+    assert report["days"][0]["by_corner"] == {"weather": 4.0}
+
+
+def test_adapter_state_nested_games_map_to_parent_corners(tmp_path):
+    retro = tmp_path / "retro_corner.json"
+    retro.write_text(json.dumps({
+        "status": "completed", "game": "nsnake", "rotation_request_id": "req-retro",
+        "started_at": 1000.0, "completed_at": 1600.0,
+    }), encoding="utf-8")
+    kenbun = tmp_path / "new_corner.json"
+    kenbun.write_text(json.dumps({
+        "status": "interrupted", "game": "geography-world-view", "corner": "geography-world",
+        "rotation_request_id": "req-kenbun", "started_at": 2000.0, "completed_at": 2600.0,
+    }), encoding="utf-8")
+
+    loaded = rotation_airtime.load_inputs([tmp_path], rotation_airtime.DEFAULT_CATALOG)
+    by_corner = {row["corner"]: row for row in loaded["segments"]}
+    assert by_corner["text-game"]["start"] == 1000.0
+    assert by_corner["kenbun"]["outcome"] == "interrupted"
+
+
+def test_directory_input_dedupes_occupancy_and_adapter_state_and_skips_ledger(tmp_path):
+    row = {
+        "corner": "weather", "request_id": "req-weather",
+        "started_at": 1000.0, "ended_at": 1600.0, "outcome": "completed",
+    }
+    (tmp_path / "corner_occupancy.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    (tmp_path / "weather_corner.json").write_text(json.dumps({
+        "status": "completed", "game": "weather-view", "rotation_request_id": "req-weather",
+        "started_at": 1000.0, "completed_at": 1600.0,
+    }), encoding="utf-8")
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({"history": [
+        {"corner": "paper", "at": 2000.0, "source": "reservation"},
+        {"corner": "paper", "at": 2600.0, "source": "completion"},
+    ]}), encoding="utf-8")
+
+    loaded = rotation_airtime.load_inputs([tmp_path], rotation_airtime.DEFAULT_CATALOG)
+    assert len(loaded["segments"]) == 1
+    assert loaded["segments"][0]["corner"] == "weather"
+    assert loaded["unknowns"]["duplicate_rows"] == 1
+    assert loaded["evidence_counts"] == {"corner_occupancy": 1}
+
+
+def test_cli_reads_adapter_state_without_request_id_by_fixed_filename(tmp_path):
+    path = tmp_path / "paper_corner_manual.json"
+    path.write_text(json.dumps({
+        "status": "completed", "started_at": 1000.0, "completed_at": 1600.0,
+    }), encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, str(TOOL), str(path), "--json"],
+        capture_output=True, text=True, timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    report = json.loads(proc.stdout)
+    assert report["input"]["segments_by_evidence"] == {"adapter-state": 1}
+    assert report["days"][0]["by_corner"] == {"paper": 10.0}
