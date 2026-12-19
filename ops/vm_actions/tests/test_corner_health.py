@@ -141,6 +141,8 @@ class AssessTests(unittest.TestCase):
             "new_corner_status": "active",
             "new_corner_game": "geography-world-view",
             "rotation_status": "running",
+            "queued_manual": "absent",
+            "manual_pending": "absent",
             "pending_corner": "geography-world",
             "pending_phase": "dispatched",
             "pending_age_sec": 42,
@@ -165,6 +167,17 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["next_corner_due_in_sec"], -99999)
         self.assertEqual(snapshot["next_corner_updated_age_sec"], -1)
         self.assertNotIn("hanjuku_mirror", snapshot)
+
+    def test_snapshot_projects_manual_queue_presence_without_identity(self):
+        document = base_document(rotation={
+            "queued_manual": True,
+            "manual_pending": True,
+            "manual_pending_corner": "PRIVATE-CORNER",
+        })
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["queued_manual"], "present")
+        self.assertEqual(snapshot["manual_pending"], "present")
+        self.assertNotIn("PRIVATE-CORNER", json.dumps(snapshot))
 
     def test_snapshot_projects_only_the_bounded_hanjuku_mirror_framerate(self):
         document = base_document()

@@ -334,6 +334,8 @@ def _snapshot(corners, rotation, audio_priority=None):
             if isinstance(rotation.get("status"), str)
             and rotation.get("status") in ROTATION_STATUSES else "unknown"
         ),
+        "queued_manual": "present" if rotation.get("queued_manual") is True else "absent",
+        "manual_pending": "present" if rotation.get("manual_pending") is True else "absent",
         "pending_corner": _safe_id(rotation.get("pending_corner")) or "none",
         "pending_phase": (
             rotation.get("pending_phase")
@@ -1032,6 +1034,8 @@ def run(
             f"active_game={snapshot['active_game']} "
             f"switch_phase={snapshot['switch_phase']} "
             f"rotation_status={snapshot['rotation_status']} "
+            f"queued_manual={snapshot['queued_manual']} "
+            f"manual_pending={snapshot['manual_pending']} "
             f"new_corner_status={snapshot['new_corner_status']} "
             f"new_corner_game={snapshot['new_corner_game']} "
             f"pending_corner={snapshot['pending_corner']} "
