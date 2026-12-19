@@ -50,6 +50,10 @@ from .game_switch import (GameSwitchBusyError, GameSwitchLock, GameSwitchStore, 
 from .naming import NameValidationError, runtime_directory
 from .puyo_corner import MAX_NAME_CHARS, MAX_USER_ID_CHARS
 from .puyo_view import VIEW_NAME
+from .timetable_chat import (
+    handle_chat as handle_timetable_command,
+    is_command as is_timetable_command,
+)
 
 INBOX_FILENAME = "chat_inbox.jsonl"
 SEEN_FILENAME = "chat_inbox.seen"
@@ -219,10 +223,23 @@ def append_chat(state_dir, *, user_id, display_name, text, msg_id=None) -> dict:
         except ViewerFocusError as exc:
             raise ChatInboxError("viewer focus update failed") from exc
 
+    # ``!timetable`` is also game-independent, but unlike the focus command it
+    # is strictly best-effort: a projection, lock, or chat-queue failure must
+    # never change whether the ordinary puyo mirror row is written.
+    timetable_update = None
+    if is_timetable_command(text):
+        try:
+            timetable_update = handle_timetable_command(state_dir, text=text, msg_id=msg_id)
+        except Exception:
+            timetable_update = {"status": "error"}
+
     def with_focus_status(result: dict) -> dict:
-        if focus_update is None:
-            return result
-        return {**result, "viewerFocus": dict(focus_update)}
+        enriched = dict(result)
+        if focus_update is not None:
+            enriched["viewerFocus"] = dict(focus_update)
+        if timetable_update is not None:
+            enriched["timetable"] = dict(timetable_update)
+        return enriched
 
     # The coordinator takes the exclusive lock when switching slots. Keep a
     # shared lock across canonical resolution AND the append so a switch

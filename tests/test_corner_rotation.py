@@ -1743,6 +1743,107 @@ def test_late_actual_start_reanchors_next_slot(setup):
     assert state(manager)["next_due_at"] == clock[0] + DAY / 3
 
 
+def test_manual_run_does_not_shrink_the_active_round_interval(setup, monkeypatch):
+    from docich import corner_rotation
+
+    g, clock, catalog, _executor, make = setup
+    initial = make()
+    initial.tick()
+    generated_interval = DAY / len(catalog)
+    assert state(initial)["interval_seconds"] == generated_interval
+
+    expanded = make(catalog + [Corner("weather", "weather", "weather-view")])
+    monkeypatch.setattr(corner_rotation, "CornerRotationManager", lambda _: expanded)
+    owner = SimpleNamespace(
+        path=g.state_dir / "paper_corner_manual.json",
+        run_rotation=lambda _request_id: "completed",
+    )
+    clock[0] += 10
+
+    assert corner_rotation.run_manual(g, owner, ["paper-view"]) == "completed"
+
+    saved = state(expanded)
+    assert saved["interval_seconds"] == generated_interval
+    assert saved["next_due_at"] == clock[0] + generated_interval
+
+
+def test_manual_pending_dispatch_tolerates_a_dynamic_interval_without_eligible(setup):
+    _g, clock, catalog, executor, make = setup
+    manual_only = replace(catalog[0], manual_only=True)
+    manager = make([manual_only,
+                    replace(catalog[1], enabled=False), replace(catalog[2], enabled=False)])
+    now = clock[0]
+    ledger = manager.load(now)
+    ledger["pending"] = {
+        "corner": manual_only.id,
+        "phase": "selected",
+        "selected_at": now,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "source": "manual",
+    }
+    ledger["interval_seconds"] = None
+    manager.save(ledger)
+
+    # With every automatic corner ineligible a dynamic 24h/N config has no
+    # cadence to anchor; the transient dispatch fallback must not crash the
+    # tick on the missing interval.
+    outcome = manager.tick()
+
+    assert outcome["status"] == "ready"
+    assert executor.calls[0]["corner"] == manual_only.id
+
+
+def test_stale_reuse_after_selection_does_not_wait_forever(setup):
+    _g, clock, _catalog, executor, make = setup
+    manager = make()
+    manager.cooldown_seconds = 3600
+    now = clock[0]
+    saved = manager.load(now)
+    saved["pending"] = {
+        "corner": "paper",
+        "phase": "selected",
+        "selected_at": now - 10800,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "cooldown_exempt": False,
+    }
+    saved["history"] = [
+        {"corner": "paper", "at": now - 7200, "source": "manual-completion"},
+    ]
+    saved["status"] = "waiting"
+    manager.save(saved)
+
+    outcome = manager.tick()
+
+    assert outcome["status"] == "ready"
+    assert executor.calls[0]["corner"] == "paper"
+
+
+@pytest.mark.parametrize("cooldown_exempt", [False, True])
+def test_recent_reuse_after_selection_waits_for_cooldown(setup, cooldown_exempt):
+    _g, clock, _catalog, executor, make = setup
+    manager = make()
+    manager.cooldown_seconds = 3600
+    now = clock[0]
+    saved = manager.load(now)
+    saved["pending"] = {
+        "corner": "paper",
+        "phase": "selected",
+        "selected_at": now - 900,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "cooldown_exempt": cooldown_exempt,
+    }
+    saved["history"] = [
+        {"corner": "paper", "at": now - 300, "source": "manual-completion"},
+    ]
+    saved["status"] = "waiting"
+    manager.save(saved)
+
+    outcome = manager.tick()
+
+    assert outcome["reason"] == "selected-corner-cooling-down"
+    assert executor.calls == []
+
+
 def test_manual_queue_replay_uses_same_durable_request(setup, monkeypatch):
     from docich import corner_rotation
     g, _, _, executor, make = setup
@@ -3788,6 +3889,30 @@ def test_queued_manual_cancel_intent_commits_on_next_free_tick(setup):
             == 'owner-cancelled-queued-reservation-cancelled')
     assert ledger['pending'] is None
     assert not owner._manual_queue_path.exists()
+
+
+def test_future_manual_cancel_commits_before_freezing_the_next_round(setup):
+    _, clock, _, executor, make = setup
+    owner = make()
+    owner.queue_manual('nsnake', trigger_at=clock[0] + 3600)
+    with owner.locked() as acquired:
+        assert acquired
+        busy = make()
+        review = busy.cancel_queued_manual('nsnake')
+        outcome = busy.cancel_queued_manual(
+            'nsnake', apply=True, expected=review['fingerprint'])
+        assert outcome['status'] == 'cancel_requested'
+
+    make().tick()
+
+    ledger = state(owner)
+    assert ledger['queued_manual_cancel'] is None
+    assert ledger['queued_manual'] is None
+    assert not owner._manual_queue_path.exists()
+    assert executor.calls and executor.calls[0].get('source') != 'manual'
+    round_corners = set(ledger['timetable']['entries'])
+    round_corners.add(executor.calls[0]['corner'])
+    assert round_corners == {'retro', 'paper', 'meriken'}
 
 
 def test_queued_manual_cancel_intent_refuses_changed_reservation(setup):

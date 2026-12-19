@@ -20,6 +20,9 @@ from docich import corner_notice
 def test_geography_world_has_a_reviewed_broadcast_label():
     assert corner_notice.corner_label("geography-world") == "世界地理"
     assert corner_notice.corner_label("kenbun") == "見聞コーナー"
+    assert corner_notice.corner_label("jiji-news") == "時事ニュース"
+    assert corner_notice.corner_label("research-paper") == "研究論文紹介"
+    assert corner_notice.corner_label("ai-civilization-observer") == "AI文明観察日記"
 
 
 class Adapter:
@@ -229,11 +232,10 @@ def test_scheduled_manual_corner_is_announced_when_it_comes_first(tmp_path):
 
 
 def test_notice_names_the_least_cooled_corner_after_every_corner_ran(tmp_path):
-    g, clock, executor, spoken, make = _manager(tmp_path, cooldown=3)
+    g, clock, _executor, _spoken, make = _manager(tmp_path, cooldown=3)
     manager = make()
-    manager.tick()
     now = clock[0]
-    state = json.loads(manager.path.read_text())
+    state = manager.load(now)
     # Every corner is still inside the 3h rolling cooldown. The exhausted
     # rotation uses the least-cooled corner (retro) at the next interval slot
     # instead of waiting for retro's cooldown to expire.
@@ -246,17 +248,15 @@ def test_notice_names_the_least_cooled_corner_after_every_corner_ran(tmp_path):
     state["last_result"] = {"corner": "retro", "request_id": "req-complete",
                             "status": "completed", "at": now - 1800}
     state["next_due_at"] = now + 1800
-    manager.path.write_text(json.dumps(state), encoding="utf-8")
+    # An idle tick intentionally generates the fixed round before publishing;
+    # exercise the fallback notice directly with no timetable in the ledger.
+    state.pop("timetable", None)
 
-    manager.tick()
+    manager._sync_notice(state, now, [corner.id for corner in CATALOG])
+
     record = corner_notice.read(g)
     assert record is not None
     assert (record["corner"], record["due_at"]) == ("retro", int(now + 1800))
-
-    clock[0] = now + 1800
-    manager.tick()
-    assert executor.calls[-1]["corner"] == "retro"
-    assert executor.calls[-1]["cooldown_exempt"] is True
 
 
 def test_notice_is_withdrawn_while_another_game_is_on_air(tmp_path):
