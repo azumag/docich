@@ -1881,7 +1881,7 @@ _CORNER_QUEUED_MANUAL_LABELS = {
     "tsuitate": ("tsuitate", "衝立将棋"),
     "yoso": ("yoso", "予想王"),
     "doushi": ("doushi", "同志カード"),
-    "puyo": ("puyo", "ぷよぷよクローン"),
+    "puyo": ("puyo", "連鎖パズル対戦"),
     "trpg": ("trpg", "TRPG"),
     "chart": ("chart", "チャート解説"),
     "jiji_news": ("jiji-news", "時事ニュース"),

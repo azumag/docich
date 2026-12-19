@@ -1,7 +1,7 @@
 """Twitch chat → live puyo slot ``chat_inbox.jsonl`` producer (docich#3372).
 
 The consumer contract is owned by this repository (spec:
-``docs/superpowers/specs/2026-10-18-puyo-puyo-clone-corner-design.md``):
+``docs/superpowers/specs/2026-10-18-rensa-puzzle-match-corner-design.md``):
 the chat router appends JSON lines ``{"user_id","display_name","text"}``
 (text ≤200 chars) to ``<runtime_dir>/chat_inbox.jsonl`` of the *currently
 running* puyo-view slot.  ``docich.puyo_view --live --inbox-file`` drains

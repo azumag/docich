@@ -103,7 +103,7 @@ corners = [
   # 2026-11-23 オーナー承認: 読み上げを出す（doushi_narration.SPEECH_ENABLED）。
   # overlay の重複カードは出さない（画面は ranking view が表示する）。
   { id = "doushi-card", adapter = "doushi", game = "doushi-view", enabled = true, audio_enabled = true },
-  # ぷよぷよクローン (#698): チャット参加 (!puyo join) つきの読み取り専用ビュー。
+  # 連鎖パズル対戦 (#698): チャット参加 (!rensa join) つきの読み取り専用ビュー。
   # 読み上げは 2026-10-18 オーナー承認済み。2026-12-19 のオーナー指示で
   # いったん手動専用へ戻す。
   { id = "puyo-corner", adapter = "puyo", game = "puyo-view", enabled = true, manual_only = true, audio_enabled = true },

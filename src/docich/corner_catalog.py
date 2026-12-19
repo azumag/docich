@@ -243,7 +243,7 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("doushi duration_minutes must be an integer 1-14")
         elif item.adapter == "puyo":
-            # ぷよぷよクローン offline self-play view (Issue #698).
+            # 連鎖パズル対戦 offline self-play view (Issue #698).
             # audio/fetch/live settings are out of scope for this adapter.
             if item.id != "puyo-corner" or item.game != "puyo-view":
                 raise CornerCatalogError("puyo requires id=puyo-corner and game=puyo-view")

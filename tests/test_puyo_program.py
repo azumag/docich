@@ -1,4 +1,4 @@
-"""Offline lifecycle checks for the default-disabled ぷよぷよクローン corner."""
+"""Offline lifecycle checks for the default-disabled 連鎖パズル対戦 corner."""
 from __future__ import annotations
 
 import json
@@ -147,7 +147,7 @@ def _puyo_adapter(g, corner, switch, now, sleep):
 
 
 def test_production_catalog_keeps_puyo_manual_with_the_tts_opt_in():
-    # 2026-12-19 オーナー指示: ぷよクローンはいったん手動専用へ戻す。
+    # 2026-12-19 オーナー指示: 連鎖パズル対戦はいったん手動専用へ戻す。
     import tomllib
 
     raw = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
@@ -399,8 +399,8 @@ def test_puyo_slot_announces_start_and_result_once(tmp_path):
     assert adapter.manager.run_rotation(request_id) == "completed"
 
     assert len(calls) == 2
-    assert calls[0]["title"] == "ぷよぷよ対戦開始"
-    assert "!puyo join" in calls[0]["body"]
+    assert calls[0]["title"] == "連鎖パズル対戦開始"
+    assert "!rensa join" in calls[0]["body"]
     assert calls[1]["request_id"] == request_id
     assert "プレイヤーの勝ち" in calls[1]["body"] or "結果" in calls[1]["body"]
     for row in calls:

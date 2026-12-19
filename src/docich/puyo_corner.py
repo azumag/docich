@@ -1,10 +1,10 @@
-"""Offline core for the ぷよぷよクローン corner (Issue #698).
+"""Offline core for the 連鎖パズル対戦 corner (Issue #698).
 
 No Twitch I/O, no shell execution, no game switch, no production writes.
 Board engine + match state machine + fail-closed validation + ledger only.
 Wiring into a live corner tick (reading the chat daemon, rendering the
 960x540 view, TTS, GameSwitch) is a separate, explicitly enabled step — see
-``docs/superpowers/specs/2026-10-18-puyo-puyo-clone-corner-design.md``.
+``docs/superpowers/specs/2026-10-18-rensa-puzzle-match-corner-design.md``.
 
 Precedent: ``trpg_corner.py`` (Issue #684 offline core: state machine +
 ledger + fail-closed validation, no live I/O).
@@ -89,7 +89,7 @@ MAX_BYTES = 256 * 1024
 # Chat participation (Issue #698 PR-4, offline core: no Twitch I/O here — the
 # production chat router on the VM feeds ``observe_chat``; the corner itself
 # stays bounded and fail-closed either way).
-CHAT_PREFIX = "!puyo"
+CHAT_PREFIX = "!rensa"
 MAX_ROSTER = 16
 MAX_NAME_CHARS = 32
 MAX_USER_ID_CHARS = 64
@@ -1530,7 +1530,7 @@ def overlay_draft(state: Any) -> dict:
                 "text": "・".join(names[:MAX_ROSTER_DISPLAY]),
             })
     return {
-        "title": "ぷよぷよクローン",
+        "title": "連鎖パズル対戦",
         "phase": str(state.get("phase")),
         "sections": sections[:MAX_OVERLAY_SECTIONS],
     }

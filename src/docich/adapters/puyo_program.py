@@ -1,4 +1,4 @@
-"""GameSwitch-owned read-only ぷよぷよクローン self-play view.
+"""GameSwitch-owned read-only 連鎖パズル対戦 self-play view.
 
 The adapter plays one bounded offline self-play through ``puyo_corner``
 exactly once before the switch commits (seed derived from a fresh runtime id,
@@ -48,7 +48,7 @@ def puyo_view_game_config() -> GameConfig:
     """Return the synthetic view definition; it is not a playable game."""
     return GameConfig(
         name=VIEW_NAME,
-        title="ぷよぷよクローン",
+        title="連鎖パズル対戦",
         adapter="program",
         raw={"cli": {"cols": 80, "rows": 24, "font": "monospace", "font_size": 18}},
         agent=GameAgentConfig(enabled=False),
@@ -126,7 +126,7 @@ class PuyoProgramViewAdapter(ProgramViewAdapter):
             if state["phase"] == "ROUND_OVER":
                 finish(state)
         except Exception as exc:  # engine contracts: never put garbage on air
-            raise AdapterError("ぷよぷよクローンの対局を進められなかったため開始できません") from exc
+            raise AdapterError("連鎖パズル対戦の対局を進められなかったため開始できません") from exc
         payload = match_payload_from_state(state)
         try:
             self.spec.runtime_dir.mkdir(parents=True, exist_ok=True)
@@ -139,12 +139,12 @@ class PuyoProgramViewAdapter(ProgramViewAdapter):
                 allow_nan=False,
             ).encode("utf-8")
             if len(body) > MAX_PAYLOAD_BYTES:
-                raise AdapterError("ぷよぷよクローンの対局データが大きすぎるため開始できません")
+                raise AdapterError("連鎖パズル対戦の対局データが大きすぎるため開始できません")
             self.payload_path.write_bytes(body)
         except AdapterError:
             raise
         except (OSError, ValueError):
-            raise AdapterError("ぷよぷよクローンの対局データを保存できません") from None
+            raise AdapterError("連鎖パズル対戦の対局データを保存できません") from None
         return payload
 
     @staticmethod

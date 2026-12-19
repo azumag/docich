@@ -598,7 +598,7 @@ def test_overlay_draft_is_bounded_and_pure():
     pc.start(st, now="2026-10-18T01:00:00+00:00")
     pc.tick(st, now="2026-10-18T01:00:01+00:00")
     draft = pc.overlay_draft(st)
-    assert draft["title"] == "ぷよぷよクローン"
+    assert draft["title"] == "連鎖パズル対戦"
     assert draft["phase"] == "MATCH"
     keys = [section["key"] for section in draft["sections"]]
     assert len(draft["sections"]) <= pc.MAX_OVERLAY_SECTIONS
@@ -636,31 +636,31 @@ def chat(st, user_id, display_name, text, now=None):
 def test_parse_chat_accepts_only_exact_commands():
     # Chat verbs and action tokens are case-insensitive; the argument must be
     # exactly one token.
-    assert pc.parse_chat("!puyo join") == ("join", "")
-    assert pc.parse_chat("!puyo JOIN") == ("join", "")
-    assert pc.parse_chat("!puyo leave") == ("leave", "")
-    assert pc.parse_chat("!puyo hard_drop") == ("action", "hard_drop")
-    assert pc.parse_chat("!puyo LEFT") == ("action", "left")
-    for bad in ("!puyo", "!puyo  join?extra", "!puyo unknown", "puyo join",
-                "!pujo join", "!puyo hard_drop now", None, 5,
-                "!puyo rotate_cw!!", "!choice 1"):
+    assert pc.parse_chat("!rensa join") == ("join", "")
+    assert pc.parse_chat("!rensa JOIN") == ("join", "")
+    assert pc.parse_chat("!rensa leave") == ("leave", "")
+    assert pc.parse_chat("!rensa hard_drop") == ("action", "hard_drop")
+    assert pc.parse_chat("!rensa LEFT") == ("action", "left")
+    for bad in ("!rensa", "!rensa  join?extra", "!rensa unknown", "puyo join",
+                "!pujo join", "!rensa hard_drop now", None, 5,
+                "!rensa rotate_cw!!", "!choice 1"):
         assert pc.parse_chat(bad) is None
 
 
 def test_join_roster_is_bounded_dedupe_and_idempotent(tmp_path):
     st = seeded_state()
-    assert chat(st, "u1", "たろう", "!puyo join") == "join"
+    assert chat(st, "u1", "たろう", "!rensa join") == "join"
     assert st["roster"] == [{
         "user_id": "u1", "display_name": "たろう",
         "joined_at": None if False else st["roster"][0]["joined_at"],
     }] and len(st["roster"][0]["joined_at"]) > 0
     # re-join refreshes the display name, never duplicates
     pc.observe_chat(st, user_id="u1", display_name="じろう",
-                    text="!puyo join", now="2026-10-18T01:00:09+00:00")
+                    text="!rensa join", now="2026-10-18T01:00:09+00:00")
     assert len(st["roster"]) == 1 and st["roster"][0]["display_name"] == "じろう"
     for i in range(2, pc.MAX_ROSTER + 2):
         try:
-            chat(st, f"u{i}", f"n{i}", "!puyo join")
+            chat(st, f"u{i}", f"n{i}", "!rensa join")
         except pc.PuyoCornerError as exc:
             assert exc.code == "roster_full"
             assert len(st["roster"]) == pc.MAX_ROSTER
@@ -669,8 +669,8 @@ def test_join_roster_is_bounded_dedupe_and_idempotent(tmp_path):
         pytest.fail("roster bound was not enforced")
     # roster survives reset (new round, same participants), queue is per-round
     st_run = started(seed=2)
-    pc.observe_chat(st_run, user_id="u1", display_name="たろう", text="!puyo join")
-    chat(st_run, "u1", "たろう", "!puyo right")
+    pc.observe_chat(st_run, user_id="u1", display_name="たろう", text="!rensa join")
+    chat(st_run, "u1", "たろう", "!rensa right")
     assert len(st_run["chat_queue"]) == 1
     pc.timeout(st_run, now="2026-10-18T01:01:30+00:00")
     pc.reset(st_run, now="2026-10-18T01:01:31+00:00")
@@ -680,40 +680,40 @@ def test_join_roster_is_bounded_dedupe_and_idempotent(tmp_path):
 
 def test_leave_is_idempotent_and_purges_queued_actions():
     st = started()
-    chat(st, "u1", "たろう", "!puyo join", now="2026-10-18T01:00:01+00:00")
-    assert chat(st, "u1", "たろう", "!puyo left") == "action"
+    chat(st, "u1", "たろう", "!rensa join", now="2026-10-18T01:00:01+00:00")
+    assert chat(st, "u1", "たろう", "!rensa left") == "action"
     assert len(st["chat_queue"]) == 1
-    assert chat(st, "u1", "たろう", "!puyo leave") == "leave"
+    assert chat(st, "u1", "たろう", "!rensa leave") == "leave"
     assert st["roster"] == [] and st["chat_queue"] == []
-    assert chat(st, "u1", "たろう", "!puyo leave") == "leave"
+    assert chat(st, "u1", "たろう", "!rensa leave") == "leave"
     assert st["roster"] == []
 
 
 def test_chat_actions_require_roster_match_phase_and_queue_bounds():
     st = seeded_state()
     with pytest.raises(pc.PuyoCornerError) as exc:
-        chat(st, "u1", "たろう", "!puyo left")
+        chat(st, "u1", "たろう", "!rensa left")
     assert exc.value.code == "not_live"
     st = started()
     with pytest.raises(pc.PuyoCornerError) as exc:
-        chat(st, "ghost", "ばれ", "!puyo left")
+        chat(st, "ghost", "ばれ", "!rensa left")
     assert exc.value.code == "not_in_roster"
-    chat(st, "u1", "たろう", "!puyo join")
+    chat(st, "u1", "たろう", "!rensa join")
     for _ in range(pc.MAX_PENDING_PER_USER):
-        chat(st, "u1", "たろう", "!puyo right")
+        chat(st, "u1", "たろう", "!rensa right")
     with pytest.raises(pc.PuyoCornerError) as exc:
-        chat(st, "u1", "たろう", "!puyo right")
+        chat(st, "u1", "たろう", "!rensa right")
     assert exc.value.code == "chat_queue_full"
     assert len(st["chat_queue"]) == pc.MAX_PENDING_PER_USER
     # unknown actions are ignored before any roster check
-    assert chat(st, "u1", "たろう", "!puyo nonsense") == "ignored"
+    assert chat(st, "u1", "たろう", "!rensa nonsense") == "ignored"
 
 
 def test_chat_driven_pair_replaces_the_user_plan_and_replays_deterministically():
     st = started(seed=11)
-    chat(st, "u1", "たろう", "!puyo join")
+    chat(st, "u1", "たろう", "!rensa join")
     pc.observe_chat(st, user_id="u1", display_name="たろう",
-                    text="!puyo left", now="2026-10-18T01:00:02+00:00")
+                    text="!rensa left", now="2026-10-18T01:00:02+00:00")
     pc.play_match(st, max_steps=1)
     assert st["chat_queue"] == []  # queued action consumed
     # deterministic replay: the same feed reproduces the same board
@@ -723,9 +723,9 @@ def test_chat_driven_pair_replaces_the_user_plan_and_replays_deterministically()
         sort_keys=True)
     twin = started(seed=11)
     pc.observe_chat(twin, user_id="u1", display_name="たろう",
-                    text="!puyo join", now=None)
+                    text="!rensa join", now=None)
     pc.observe_chat(twin, user_id="u1", display_name="たろう",
-                    text="!puyo left", now="2026-10-18T01:00:02+00:00")
+                    text="!rensa left", now="2026-10-18T01:00:02+00:00")
     pc.play_match(twin, max_steps=1)
     assert json.dumps(
         {"user_board": twin["user_board"], "ai_board": twin["ai_board"],
@@ -735,8 +735,8 @@ def test_chat_driven_pair_replaces_the_user_plan_and_replays_deterministically()
 
 def test_chat_run_round_still_tops_out_within_budgets():
     st = started(seed=3)
-    chat(st, "u1", "たろう", "!puyo join")
-    chat(st, "u2", "じろう", "!puyo join")
+    chat(st, "u1", "たろう", "!rensa join")
+    chat(st, "u2", "じろう", "!rensa join")
     pc.play_match(st)
     if st["phase"] == "ROUND_OVER":
         pc.finish(st, now="2026-10-18T01:00:09+00:00")
@@ -753,8 +753,8 @@ def test_chat_run_round_still_tops_out_within_budgets():
 
 def test_overlay_draft_lists_participants_bounded_and_keeps_section_cap():
     st = started()
-    chat(st, "u1", "たろう", "!puyo join")
-    chat(st, "u2", "じろう", "!puyo join")
+    chat(st, "u1", "たろう", "!rensa join")
+    chat(st, "u2", "じろう", "!rensa join")
     draft = pc.overlay_draft(st)
     keys = [s["key"] for s in draft["sections"]]
     assert keys[:7] == [

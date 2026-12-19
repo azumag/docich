@@ -119,7 +119,7 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1705: ai-civilization-observer (manual-only) → 28本。
     # 2026-12-19 オーナー指示: 10個の newcorner 行を1つの見聞コーナー親枠へ統合 → 19本。
     assert len(catalog) == 19
-    # 2026-12-19 オーナー指示: ぷよクローンはいったん手動専用へ戻す。
+    # 2026-12-19 オーナー指示: 連鎖パズル対戦はいったん手動専用へ戻す。
     puyo = next(c for c in catalog if c.id == "puyo-corner")
     assert puyo.enabled and puyo.manual_only and puyo.audio_enabled
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
