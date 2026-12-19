@@ -146,8 +146,8 @@ def _puyo_adapter(g, corner, switch, now, sleep):
 # ---------------------------------------------------------------------------
 
 
-def test_production_catalog_activates_puyo_with_the_tts_opt_in():
-    # 2026-12-19 オーナー指示: 完成済みの手動専用コーナーを自動抽選へ入れる。
+def test_production_catalog_keeps_puyo_manual_with_the_tts_opt_in():
+    # 2026-12-19 オーナー指示: ぷよクローンはいったん手動専用へ戻す。
     import tomllib
 
     raw = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
@@ -158,7 +158,7 @@ def test_production_catalog_activates_puyo_with_the_tts_opt_in():
     assert row["adapter"] == "puyo" and row["game"] == "puyo-view"
     assert row["enabled"] is True
     assert row["audio_enabled"] is True
-    assert "manual_only" not in row
+    assert row["manual_only"] is True
 
 
 def test_puyo_catalog_row_requires_the_reviewed_identity_and_bounds(tmp_path):
