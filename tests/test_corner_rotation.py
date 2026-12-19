@@ -1767,6 +1767,32 @@ def test_manual_run_does_not_shrink_the_active_round_interval(setup, monkeypatch
     assert saved["next_due_at"] == clock[0] + generated_interval
 
 
+def test_manual_pending_dispatch_tolerates_a_dynamic_interval_without_eligible(setup):
+    _g, clock, catalog, executor, make = setup
+    manual_only = replace(catalog[0], manual_only=True)
+    manager = make([manual_only,
+                    replace(catalog[1], enabled=False), replace(catalog[2], enabled=False)])
+    now = clock[0]
+    ledger = manager.load(now)
+    ledger["pending"] = {
+        "corner": manual_only.id,
+        "phase": "selected",
+        "selected_at": now,
+        "request_id": "0a774e68-0458-4f63-9a5f-b9ad2f2cf91d",
+        "source": "manual",
+    }
+    ledger["interval_seconds"] = None
+    manager.save(ledger)
+
+    # With every automatic corner ineligible a dynamic 24h/N config has no
+    # cadence to anchor; the transient dispatch fallback must not crash the
+    # tick on the missing interval.
+    outcome = manager.tick()
+
+    assert outcome["status"] == "ready"
+    assert executor.calls[0]["corner"] == manual_only.id
+
+
 def test_stale_reuse_after_selection_does_not_wait_forever(setup):
     _g, clock, _catalog, executor, make = setup
     manager = make()

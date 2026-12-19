@@ -92,7 +92,8 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 - 通常終了後の待ち時間は、終えたcornerの `duration_class` に対応する `short_gap_minutes` /
   `medium_gap_minutes` / `long_gap_minutes`。`interval_minutes` は medium/long の既定値と、
   実行中の予告・legacy ledger fallback の基準である。未設定時の従来型anchorは86400/N秒で、
-  毎tickに実効Nを再評価する。N=0なら待機する。
+  毎tickに実効Nを再評価する。ただし active な固定一巡の間は、implicit ギャップ導出と fallback
+  anchor の基準は一巡の cadence 水準（下記）を下限として縮まない。N=0なら待機する。
 - 選択候補は有効cornerのうち、予約・実開始・終了・手動使用が直近24時間にないもの。
   終了時刻も使用に数える保守的な契約とし、長時間枠・遅延開始でcooldownが短くならない。
   24時間ちょうどで再び候補になる。したがってclass別ギャップとfallback cadenceは目標であり、
@@ -230,9 +231,16 @@ interval mode では、次の自動コーナーを最初に決められる時点
   実際の開始間隔は通常の interval mode と同じく終了時刻へ `duration_class` 別ギャップを加えた
   end-to-start で決まる（長時間cornerが後続のギャップを食い潰さない #7416 の契約を一巡内でも維持する）。
   24h/N の動的 interval を使う設定では、active な一巡の cadence 基準を途中で短くしない。
-  eligible 数が増えても生成時点の間隔を保つ一方、pause 等で eligible 数が減って 24h/N が
-  長くなる場合は従来どおり長い方へ合わせる。この基準は implicit ギャップ（`*_gap_minutes` 未設定時）の
+  基準は生成時点の間隔を下限とする水準線で、eligible 数が増えても縮まない一方、pause 等で
+  eligible 数が減って 24h/N が長くなればその長い方へ合わせ、一度長くなった水準は eligible が
+  戻っても一巡の間は維持する。この基準は implicit ギャップ（`*_gap_minutes` 未設定時）の
   導出と、実行中・legacy ledger の start+interval fallback anchor の両方に使う。
+  保護の範囲は一巡の entry それぞれの開始までであり、最終 entry を消化した時点で一巡は
+  終了する。最終 entry の完了後に次の一巡の先頭を待つギャップは、その時点の実効 N と
+  class別ギャップに従う（次の一巡は新しい roster と生成時点の基準で作り直される）。
+  shadow simulation の interval 刻みは cooldown 順位の近似であり、実際の間隔は終了時刻+
+  class別ギャップで動くため、short 主体の一巡では実開始が simulated 時刻より早くなり、
+  実行時に cooldown 内の entry が `cooldown_exempt` で始まりうる。順序の固定だけが契約である。
 - 確定した順序は `corner_rotation.json` schema v1 の optional `timetable` に保存する。
   ledger schema version は変えない。形式は `{"schema":1,"entries":[corner,...],"generated_at":...,
   "announcement_key":...,"history_markers":{...}}` で、`entries` はこれから自動実行する残りだけを保持する。
@@ -248,8 +256,9 @@ interval mode では、次の自動コーナーを最初に決められる時点
   `timetable.json` は保持する。retired / catalog から削除された corner は復帰しない永続除去として
   load 時に entries から除く。
 - dispatch は `entries` の先頭から最初に安全な corner を選ぶ。cooldown 順位は生成時の
-  shadow simulation で済んでいるため、生成後に roster 外の corner が新しく eligible / attractive になっても
-  固定順を壊さない。無効になるのは、catalog から外れた・pause/disabled/adapter unavailable・
+  shadow simulation で近似済みであり（実間隔は class別ギャップで動くため cooldown 内の
+  entry は `cooldown_exempt` で始まりうる）、生成後に roster 外の corner が新しく
+  eligible / attractive になっても固定順を壊さない。無効になるのは、catalog から外れた・pause/disabled/adapter unavailable・
   manual reserved・生成時点の `history_markers` より新しい実使用がある entry である。
   それより前の corner はその dispatch の state 保存で skip として消費し、後続順は維持する。
   有効な entry が1件も無ければ例外的に旧一巡を破棄し、その slot は従来の動的選択へ退避する。

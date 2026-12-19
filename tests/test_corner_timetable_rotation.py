@@ -187,6 +187,33 @@ def test_notice_keeps_the_fixed_head_until_dispatch_even_if_temporarily_ineligib
     assert record["corner"] == head
 
 
+def test_planned_notice_is_reanchored_to_the_completion_anchor(tmp_path):
+    g, clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    now = clock[0]
+    # A completion after the original announcement re-anchors the next
+    # automatic slot: the promised corner survives, but the viewer-facing
+    # clock must follow the dispatcher's completion-plus-gap anchor rather
+    # than the stale published time.
+    state = {
+        "seed": "test-seed",
+        "slot": 1,
+        "history": [],
+        "last_result": {"corner": "paper", "request_id": "req-1",
+                        "status": "completed", "at": now - 600},
+        "last_slot_at": now - 3600,
+        "next_due_at": now + 3600,
+        "interval_seconds": 3600.0,
+    }
+    corner_notice.publish(g, corner="retro", due_at=now + 3600, source="auto", now=now)
+
+    decision = manager._next_corner_notice(state, now, ["retro", "paper"])
+
+    assert decision is not None
+    assert decision[0] == "retro"
+    assert decision[1] == now - 600 + 3600
+
+
 def test_queue_mode_does_not_generate_a_fixed_round(tmp_path):
     g, _clock, executor, sent, _spoken, make = _manager(tmp_path, mode="queue")
     manager = make()

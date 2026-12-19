@@ -240,6 +240,13 @@ def _error_kind(exc):
     return "unexpected"
 
 
+def finite_positive_seconds(value):
+    """True for a real positive finite interval, never bool/None/NaN/corrupt."""
+
+    return (type(value) in (int, float) and not isinstance(value, bool)
+            and math.isfinite(value) and value > 0)
+
+
 def timestamp(value):
     if isinstance(value, str):
         parsed = dt.datetime.fromisoformat(value)
@@ -1827,8 +1834,9 @@ class CornerRotationManager:
             interval = self._fixed_round_interval(state, eligible)
             if interval is not None:
                 return timestamp(state["last_slot_at"]) + interval
-            if state.get("interval_seconds") is not None:
-                return timestamp(state["last_slot_at"]) + state["interval_seconds"]
+            stored = state.get("interval_seconds")
+            if finite_positive_seconds(stored):
+                return timestamp(state["last_slot_at"]) + stored
         return timestamp(state["next_due_at"])
 
     def _eligible(self, *, include_manual_only=False):
@@ -1909,24 +1917,32 @@ class CornerRotationManager:
     def _timetable_entries(state):
         return corner_timetable.ledger_entries(state.get("timetable"))
 
+    def _auto_notice_due_at(self, state, now, eligible):
+        """Anchor the next automatic slot the way the dispatcher does.
+
+        Normal completions use their post-corner gap and legacy rows fall back
+        to start+interval; an abnormal terminal outcome makes a distinct
+        follow-up due immediately.
+        """
+        if failure_followup_corner(state) is not None:
+            return now
+        if state.get("last_slot_at") is not None:
+            return self._interval_next_due_at(state, eligible)
+        return timestamp(state["next_due_at"])
+
     def _auto_notice_choice(self, state, now, eligible, reserved_corner=None, *,
                             allow_planned=True):
         """Choose the next automatic corner without consulting a fixed timetable."""
-        auto = None
+        planned = None
         if allow_planned:
-            auto = self._planned_notice(state, now, eligible, reserved_corner)
-        if auto is not None:
-            return auto
-        # Mirror the dispatcher's own anchor: normal completions use their
-        # post-corner gap and legacy rows fall back to start+interval, except
-        # that an abnormal terminal outcome makes a distinct follow-up due
-        # immediately.
-        immediate_failure_corner = failure_followup_corner(state)
-        due_at = timestamp(state["next_due_at"])
-        if immediate_failure_corner is not None:
-            due_at = now
-        elif state.get("last_slot_at") is not None:
-            due_at = self._interval_next_due_at(state, eligible)
+            planned = self._planned_notice(state, now, eligible, reserved_corner)
+        due_at = self._auto_notice_due_at(state, now, eligible)
+        if planned is not None:
+            # The promised corner survives, but its clock is re-anchored the
+            # same way the dispatcher computes it: a completion or failure
+            # after the original announcement must not leave a stale time on
+            # the viewer-facing card.
+            return planned[0], due_at, "auto"
         candidates = self._auto_candidates(
             state, eligible, max(due_at, now), reserved_corner
         )
@@ -2170,15 +2186,10 @@ class CornerRotationManager:
             if entries:
                 head = self._timetable_notice_head(state, reserved_corner)
                 if head is not None:
-                    # Mirror the dispatcher's own anchor: normal completions use
-                    # their post-corner gap, while legacy rows fall back to
-                    # start+interval.  The fixed round decides the order, never
-                    # a timing compressed by long corners.
-                    due_at = timestamp(state["next_due_at"])
-                    if failure_followup_corner(state) is not None:
-                        due_at = now
-                    elif state.get("last_slot_at") is not None:
-                        due_at = self._interval_next_due_at(state, eligible)
+                    # The fixed round decides the order, never a timing
+                    # compressed by long corners; the clock is the
+                    # dispatcher's own anchor.
+                    due_at = self._auto_notice_due_at(state, now, eligible)
                     auto = (head, due_at, "auto")
                 else:
                     auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
@@ -3460,8 +3471,14 @@ class CornerRotationManager:
                             return self._wait(state, "selected-corner-cooling-down")
                     pending["phase"] = "dispatched"
                     state["last_slot_at"] = now
+                    transient_interval = state["interval_seconds"]
+                    if not finite_positive_seconds(transient_interval):
+                        # A dynamic-interval ledger with no eligible corner has
+                        # no cadence to anchor; the value is informational while
+                        # this pending runs and is recomputed at its terminal.
+                        transient_interval = 0
                     state["next_due_at"] = (
-                        now + state["interval_seconds"]
+                        now + transient_interval
                         if self.schedule_mode == "interval" else now
                     )
                     source = "manual-reservation" if pending.get("source") == "manual" else "reservation"
@@ -3488,7 +3505,7 @@ class CornerRotationManager:
                     if raw.get("rotation_request_id") == pending["request_id"] and raw.get("started_at") is not None:
                         actual_start = timestamp(raw["started_at"])
                         state["last_slot_at"] = max(state["last_slot_at"], actual_start)
-                        if state["interval_seconds"] is not None:
+                        if finite_positive_seconds(state["interval_seconds"]):
                             state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
                 if status == "completed":
                     finished = self._request_completed_at(
@@ -3989,7 +4006,8 @@ def run_manual(g, manager, games):
             state["history"].append(dict(corner=chosen.id, at=now, source="manual-reservation"))
             state["last_slot_at"] = now
             state["next_due_at"] = (now + interval_seconds
-                                    if rotation.schedule_mode == "interval" else now)
+                                    if rotation.schedule_mode == "interval"
+                                    and finite_positive_seconds(interval_seconds) else now)
         # Limit multi-game retro manual starts to the same reserved selection.
         if hasattr(manager, "config"):
             overrides = {"games": [selected_game]}
