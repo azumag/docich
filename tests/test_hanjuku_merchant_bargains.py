@@ -91,6 +91,7 @@ def test_a_full_first_page_is_scanned_before_priority_cards_are_bought(ready):
     assert ['エンジェリン', 2] in ready['shop']['items']
     assert ready['shop']['listed']['ファバード'] == 40
     assert ready['shop']['listed']['エンジェリン'] == 32
+    assert ready['shop']['listing_scan'].get('no_scroll_wrap') is not True
 
 
 def test_a_scanned_target_outside_the_current_window_is_navigated_to(ready):
