@@ -8009,7 +8009,7 @@ def _project_corner_state(data):
                            "released-failure-before-retry",
                            "case-completed", "case-error",
                            "duration",
-                           "audio-complete",
+                           "audio-complete", "audio-completed",
                            "operator-moved-after-start",
                            "operator-moved-before-restore",
                            "operator-stopped-before-start",
