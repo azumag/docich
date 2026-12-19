@@ -4324,6 +4324,21 @@ def _sortie_cards_event(record, mem, records=None):
         stock = _fallback_carry_stock(stock, general)
     elif planned and not any(card in stock for card in planned):
         stock = _fallback_carry_stock(stock, general)
+    # docich#7366: ここまでの在庫は月末（監査時）スナップショットであり、
+    # 出撃後に台帳へ入った札を「出撃時に携行できた」と誤判定する。出撃時の
+    # 自動携行評価（chapter 寿命の帳簿 autocarry_empty_recorded、在庫は
+    # フィルタ前の全正エントリ）が残っていればそれが出撃時点の台帳なので、
+    # スナップショットに無い札は携行不可能だったとして落とす。帳簿が無い
+    # （kit 非空・v2111 初期の detail なし）場合は従来どおり月末在庫で判断する。
+    departure_rows = _autocarry_empty_rows_for_step(mem, step)
+    departure_stock = None
+    for row in departure_rows:
+        if isinstance(row, dict) and isinstance(row.get('stock'), dict):
+            departure_stock = row['stock']
+            break
+    if departure_stock is not None:
+        stock = {name: count for name, count in stock.items()
+                 if type(departure_stock.get(name)) is int and departure_stock[name] > 0}
     if not stock:
         return None
     carried = _sortie_carried_cards(mem, step, record, records)
