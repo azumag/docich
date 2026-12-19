@@ -351,6 +351,7 @@ def _snapshot(corners, rotation, audio_priority=None):
         "new_corner_status": _safe_id(new_corner.get("status")) or "absent",
         "new_corner_game": _safe_id(new_corner.get("game")) or "none",
         "new_corner_end_reason": _safe_id(new_corner.get("end_reason")) or "none",
+        "new_corner_start_failure_code": _safe_id(new_corner.get("start_failure_code")) or "none",
         "rotation_status": (
             rotation.get("status")
             if isinstance(rotation.get("status"), str)
@@ -1082,6 +1083,7 @@ def run(
             f"new_corner_status={snapshot['new_corner_status']} "
             f"new_corner_game={snapshot['new_corner_game']} "
             f"new_corner_end_reason={snapshot['new_corner_end_reason']} "
+            f"new_corner_start_failure={snapshot['new_corner_start_failure_code']} "
             f"pending_corner={snapshot['pending_corner']} "
             f"pending_phase={snapshot['pending_phase']} "
             f"pending_age_sec={snapshot['pending_age_sec']} "
