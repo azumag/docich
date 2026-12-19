@@ -37,14 +37,14 @@ const state = {
 };
 
 test("v19 tries a high-coverage adjacent response before speculative king escapes", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v37");
   const choice = chooseMove(state, { profile, seed: "fixture:68" });
   assert.equal(choice.usi, "3a4b");
   assert.notEqual(choice.usi, "4a3b");
   assert.equal(choice.features.kingMove, 0);
 });
 
-test("v36 makes the hypothesis probe available with two attempts", () => {
+test("v37 keeps a high-risk hypothesis probe available with two attempts", () => {
   const three = chooseMove({ ...state, attemptBudget: 3 }, { profile, seed: "fixture:68" });
   assert.equal(three.usi, "3a4b");
   assert.equal(three.features.kingMove, 0);

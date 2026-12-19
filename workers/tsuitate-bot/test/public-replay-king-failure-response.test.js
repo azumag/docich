@@ -12,14 +12,13 @@ const pieces = [
 
 /**
  * Own-view only, reconstructed from a finished public replay at ply 75. The
- * sente king is in check with three attempts remaining. v25 first probes the
- * king move 7h8i; after only that same-turn foul is observed, v25 still spends
- * the next attempt on another king probe. v26 admitted checker-hypothesis
- * responses only after that king probe failed with two attempts left. v35
- * admits the close high-coverage response pool as soon as three attempts
- * remain, so the first choice here is the non-king bishop response 8h7g. v36
- * keeps that response pool available with two attempts, before any king probe
- * has failed. No hidden piece, future foul, or terminal result is supplied.
+ * sente king is in check. v35 admitted the close high-coverage response pool
+ * once three attempts remained. v37 keeps that three-attempt behavior, but at
+ * two attempts it compares the best visible king escape's exposure plus active
+ * checker-hypothesis risk before spending an attempt on a speculative response.
+ * In this fixture that risk is low, so the two-attempt pool probes king moves;
+ * the final-attempt response fallback is unchanged. No hidden piece, future
+ * foul, or terminal result is supplied.
  */
 const state = {
   ruleset: "tsuitate-9x9",
@@ -42,28 +41,39 @@ const state = {
   ],
 };
 
-test("v35 uses close hypothesis responses in the three-attempt and post-failure pools", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v36");
+test("v37 keeps close hypothesis responses in the three-attempt pool", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v37");
   const first = chooseMove(state, { profile, seed: "fixture:75" });
   assert.equal(first.usi, "8h7g");
   assert.equal(first.features.kingMove, 0);
+});
+
+test("v37 gates two-attempt hypothesis probes by visible king risk", () => {
+  const first = chooseMove({ ...state, attemptBudget: 2 }, {
+    profile,
+    seed: "fixture:75",
+    forbiddenMoves: [],
+    foulMoves: [],
+  });
+  assert.equal(first.usi, "7h8i");
+  assert.equal(first.features.kingMove, 1);
   const second = chooseMove({ ...state, attemptBudget: 2 }, {
     profile,
     seed: "fixture:75",
     forbiddenMoves: ["7h8i"],
     foulMoves: ["7h8i"],
   });
-  assert.equal(second.usi, "8h7i");
-  assert.equal(second.features.kingMove, 0);
+  assert.equal(second.usi, "7h7i");
+  assert.equal(second.features.kingMove, 1);
 });
 
-test("v36 uses close hypothesis responses at two attempts before a king probe fails", () => {
-  const second = chooseMove({ ...state, attemptBudget: 2 }, {
+test("v37 keeps the final-attempt non-king response fallback", () => {
+  const final = chooseMove({ ...state, attemptBudget: 1 }, {
     profile,
     seed: "fixture:75",
     forbiddenMoves: ["7h8i"],
-    foulMoves: [],
+    foulMoves: ["7h8i"],
   });
-  assert.equal(second.usi, "8h7g");
-  assert.equal(second.features.kingMove, 0);
+  assert.equal(final.usi, "8h7i");
+  assert.equal(final.features.kingMove, 0);
 });

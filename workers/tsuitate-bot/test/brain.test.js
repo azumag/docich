@@ -208,7 +208,7 @@ test("check probes every visible escape first and answers the check once they ar
       exhausted.push(next.usi);
     }
     assert.equal(next.features.kingMove, 0);
-    // 王手が確定していない局面でも、v36は長い隠れ玉射線を開く手だけを弱く退ける。
+    // 王手が確定していない局面でも、v36以降は長い隠れ玉射線を開く手だけを弱く退ける。
     for (const patch of [{ inCheck: null }, { inCheck: false }]) {
       assert.equal(chooseMove(observation(pieces, { color, turn: color, ...patch }), options).usi, quiet);
     }
@@ -329,7 +329,7 @@ test("check-response drops include blocks but exclude knight origins and rays be
 
 test("public attempt budget gates escapes and low-budget responses", () => {
   // v14: 脱出候補がすべて露出度48以上でも、残り2試行以上なら玉脱出を先に試す。
-  // v36では、残り2試行から高coverageの近接応手を玉probeより先に試す。
+  // v37では、残り2試行でも玉riskが高い場合だけ高coverageの近接応手を玉probeより先に試す。
   // 最後の1試行は応手を優先するが、低coverageかつ低riskなら玉脱出へfallbackする。
   const options = { sfen: "9/9/9/9/9/9/9/3P1G3/3LKL3 b - 1", color: "b",
     gameId: "final-attempt", ply: 0, inCheck: true, profile: { ...LINEAR_PROFILE, exploration: 0 } };

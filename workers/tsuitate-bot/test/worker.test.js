@@ -1496,7 +1496,7 @@ test("offline review classifies incomplete stored positions without making them 
   assert.equal(exported.trainingEligible, false);
 });
 
-for (const previous of ["tsuitate-brain-v1", "tsuitate-brain-v2", "tsuitate-brain-v3", "tsuitate-brain-v4", "tsuitate-brain-v5", "tsuitate-brain-v6", "tsuitate-brain-v7", "tsuitate-brain-v8", "tsuitate-brain-v9", "tsuitate-brain-v10"]) {
+for (const previous of ["tsuitate-brain-v1", "tsuitate-brain-v2", "tsuitate-brain-v3", "tsuitate-brain-v4", "tsuitate-brain-v5", "tsuitate-brain-v6", "tsuitate-brain-v7", "tsuitate-brain-v8", "tsuitate-brain-v9", "tsuitate-brain-v10", "tsuitate-brain-v36"]) {
 test(`${previous} sessions cannot change brain midgame but their terminal records remain reviewable`, async () => {
   const binding = stateBinding();
   assert.equal((await post(initialFixture, { binding })).status, 200);
