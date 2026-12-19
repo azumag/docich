@@ -1136,7 +1136,7 @@ class DoushiCornerAdapter:
 
 
 class PuyoCornerAdapter:
-    """Bounded ぷよぷよクローン self-play view through the shared slot.
+    """Bounded 連鎖パズル対戦 self-play view through the shared slot.
 
     Read-only display of one played offline match (Issue #698, default
     disabled and manual_only). No audio, no fetch and no live_eligible run.

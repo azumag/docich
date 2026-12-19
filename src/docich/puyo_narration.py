@@ -1,4 +1,4 @@
-"""Bounded ぷよぷよクローン announcements for the shared overlay/audio queues.
+"""Bounded 連鎖パズル対戦 announcements for the shared overlay/audio queues.
 
 The corner manager owns *when* this runs; this module only formats the
 already-validated match result and hands it to the reviewed shared sinks:
@@ -24,7 +24,7 @@ import time
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
-TITLE = "ぷよぷよクローン"
+TITLE = "連鎖パズル対戦"
 CONTEXT = "puyo:match"
 #: one bounded utterance; sentences are never cut in half.
 MAX_SPEECH = 240
@@ -32,14 +32,14 @@ SOURCE_PREFIX = "puyo"
 LEDGER_FILE = "puyo_corner_ledger.json"
 LEDGER_RECENT_S = 7 * 24 * 3600
 
-START_TITLE = "ぷよぷよ対戦開始"
+START_TITLE = "連鎖パズル対戦開始"
 START_BODY = (
-    "ぷよぷよクローンを開始します。チャットで !puyo join と打つと参加でき、"
-    "参加者は向かって左の盤を動かせます（!puyo left/right/rotate_cw/"
+    "連鎖パズル対戦を開始します。チャットで !rensa join と打つと参加でき、"
+    "参加者は向かって左の盤を動かせます（!rensa left/right/rotate_cw/"
     "rotate_ccw/soft_drop/hard_drop）。"
 )
 
-RESULT_HEAD = "ぷよぷよの対戦結果です。"
+RESULT_HEAD = "連鎖パズルの対戦結果です。"
 
 
 def start_speech() -> str:

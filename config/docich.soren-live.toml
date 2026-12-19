@@ -103,10 +103,10 @@ corners = [
   # 2026-11-23 オーナー承認: 読み上げを出す（doushi_narration.SPEECH_ENABLED）。
   # overlay の重複カードは出さない（画面は ranking view が表示する）。
   { id = "doushi-card", adapter = "doushi", game = "doushi-view", enabled = true, audio_enabled = true },
-  # ぷよぷよクローン (#698): チャット参加 (!puyo join) つきの読み取り専用ビュー。
-  # 読み上げは 2026-10-18 オーナー承認済み。2026-12-19 のオーナー指示で、
-  # 完成済みの手動専用コーナーとして自動抽選へ入れる。
-  { id = "puyo-corner", adapter = "puyo", game = "puyo-view", enabled = true, audio_enabled = true },
+  # 連鎖パズル対戦 (#698): チャット参加 (!rensa join) つきの読み取り専用ビュー。
+  # 読み上げは 2026-10-18 オーナー承認済み。2026-12-19 のオーナー指示で
+  # 操作性と対局品質を設計からやり直すまで停止する。
+  { id = "puyo-corner", adapter = "puyo", game = "puyo-view", enabled = false, manual_only = true, audio_enabled = true },
   # TRPG / マーダーミステリー (#684): deterministic fallback付きの自動生成シナリオで
   # 無投票でも bounded に完走するため、自動抽選へ入れる。読み上げは承認済み。
   { id = "trpg-corner", adapter = "trpg", game = "trpg-view", enabled = true, audio_enabled = true, duration_minutes = 8 },
