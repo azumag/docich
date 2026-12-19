@@ -62,6 +62,45 @@ def test_catalogue_scan_moves_one_row_per_observation():
     assert mem['shop']['listing_scan']['presses'] == 1
 
 
+def test_full_visible_catalogue_stops_at_cursor_wrap_and_returns_upward():
+    """An exactly window-sized catalogue must not loop to the 48-press cap."""
+    mem = memory()
+    mem['shop'].pop('listing_scan_complete', None)
+    assert shop_step(native(0), mem) == [merchant_pad('down')]
+    for index in (3, 4, 6, 7):
+        assert shop_step(native(index), mem) == [merchant_pad('down')]
+        assert mem['shop'].get('listing_scan_complete') is not True
+    # Down on the bottom row of an unscrolled full catalogue wraps to the top.
+    # That proof completes the scan; since every row is visible, bottom is one
+    # up press away rather than another full downward trip.
+    assert shop_step(native(0), mem) == [merchant_pad('up')]
+    scan = mem['shop']['listing_scan']
+    assert scan['no_scroll_wrap'] is True
+    assert mem['shop']['listing_scan_complete'] is True
+    assert scan['presses'] < 8
+
+
+def test_completed_unscrolled_catalogue_uses_the_short_reverse_wrap():
+    mem = memory()
+    mem['shop']['listing_scan'] = {'complete': True, 'no_scroll_wrap': True,
+                                   'seen': {name: 1 for name in NAMES}, 'order': list(NAMES)}
+    assert shop_step(native(0), mem) == [merchant_pad('up')]
+    mem = memory(target=NAMES[0])
+    mem['shop']['listing_scan'] = {'complete': True, 'no_scroll_wrap': True,
+                                   'seen': {name: 1 for name in NAMES}, 'order': list(NAMES)}
+    assert shop_step(native(7), mem) == [merchant_pad('down')]
+
+
+def test_a_dead_reverse_wrap_input_falls_back_to_visible_row_movement():
+    mem = memory()
+    mem['shop']['listing_scan'] = {'complete': True, 'no_scroll_wrap': True,
+                                   'seen': {name: 1 for name in NAMES}, 'order': list(NAMES)}
+    assert shop_step(native(0), mem) == [merchant_pad('up')]
+    assert shop_step(native(0), mem) == [merchant_pad('up')]
+    assert shop_step(native(0), mem) == [merchant_pad('down')]
+    assert mem['shop']['listing_scan']['reverse_wrap_failed'] is True
+
+
 @pytest.mark.parametrize('origin,target,direction,count', [(0, 7, 'down', 3), (0, 3, 'down', 3),
     (3, 7, 'down', 3), (6, 0, 'up', 3), (7, 0, 'up', 3), (7, 4, 'up', 3)])
 def test_native_paths_have_bounded_taps_with_releases_and_fresh_feedback(origin, target, direction, count):
