@@ -48,6 +48,9 @@ class Paths:
         self.soren_root = self.home / "soren"
         self.unit_source = self.docich_root / "deploy/docich-bgm" / UNIT_NAME
         self.unit_target = Path(unit_dir) / UNIT_NAME
+        self.legacy_unit_source = self.soren_root / "deploy/soren-bgm" / LEGACY_UNIT_NAME
+        self.legacy_unit_target = Path(unit_dir) / LEGACY_UNIT_NAME
+        self.legacy_pulse_guard = self.soren_root / "wait_soren_bgm_pulse.sh"
         self.runner = self.docich_root / "bin/docich-bgm-run"
         self.pulse_guard = self.docich_root / "bin/docich-bgm-wait-pulse"
         self.env_file = Path(DEFAULT_ENV_FILE) if self.home == DEFAULT_HOME else self.soren_root / ".env"
@@ -111,6 +114,8 @@ def _resolved_unit(paths: Paths, run: Runner) -> str:
 def collect_status(paths: Paths, run: Runner = subprocess.run) -> dict[str, object]:
     source_hash = sha256_of(paths.unit_source)
     installed_hash = sha256_of(paths.unit_target)
+    legacy_source_hash = sha256_of(paths.legacy_unit_source)
+    legacy_installed_hash = sha256_of(paths.legacy_unit_target)
     return {
         "contract": BGM_INSTALL_CONTRACT_VERSION,
         "unit": {
@@ -122,9 +127,13 @@ def collect_status(paths: Paths, run: Runner = subprocess.run) -> dict[str, obje
         },
         "legacy_unit": {
             "name": LEGACY_UNIT_NAME,
+            "source_sha256": legacy_source_hash,
+            "installed": legacy_installed_hash is not None,
+            "matches_source": legacy_installed_hash is not None and legacy_installed_hash == legacy_source_hash,
             "enabled": _systemctl_value(LEGACY_UNIT_NAME, "is-enabled", run),
             "active": _systemctl_value(LEGACY_UNIT_NAME, "is-active", run),
         },
+        "legacy_pulse_guard_executable": paths.legacy_pulse_guard.is_file() and os.access(paths.legacy_pulse_guard, os.X_OK),
         "runner_executable": paths.runner.is_file() and os.access(paths.runner, os.X_OK),
         "pulse_guard_executable": paths.pulse_guard.is_file() and os.access(paths.pulse_guard, os.X_OK),
         "env": {"owner": _env_owner_enum(paths.env_file)},
@@ -137,6 +146,9 @@ def print_config(paths: Paths) -> dict[str, object]:
         "contract": BGM_INSTALL_CONTRACT_VERSION,
         "unit_source": str(paths.unit_source),
         "unit_target": str(paths.unit_target),
+        "legacy_unit_source": str(paths.legacy_unit_source),
+        "legacy_unit_target": str(paths.legacy_unit_target),
+        "legacy_pulse_guard": str(paths.legacy_pulse_guard),
         "runner": str(paths.runner),
         "pulse_guard": str(paths.pulse_guard),
         "env_file": str(paths.env_file),
