@@ -235,7 +235,10 @@ def _note_autocarry_empty(mem, order, detail):
     recorded = mem.setdefault('autocarry_empty_recorded', {})
     if not isinstance(recorded, dict) or step in recorded:
         return
-    recorded[step] = True
+    # docich#7361: 月末監査は発射確認の frame 記録しか見ず、出撃時のこの診断は
+    # 窓の外にこぼれる。chapter 寿命のこの帳簿に detail を残せば、監査は mem
+    # から直接読んで起票へ同梱できる（v2111 では True だけで経路を残せなかった）。
+    recorded[step] = detail
     _record(mem, 'cards_autocarry_empty', chart_step=step,
             observed_metric=detail,
             reason='台帳に在庫があるのに自動携行が空を返したため、評価時の入力と除外理由を記録する')

@@ -4230,31 +4230,32 @@ def _dropped_cards_for_step(records, step):
 
 
 
-def _autocarry_empty_rows_for_step(records, step):
-    """cards_autocarry_empty rows the runtime filed for this sortie step.
+def _autocarry_empty_rows_for_step(mem, step):
+    """The departure-time auto-carry evaluation persisted for this sortie step.
 
-    docich#7361: 出撃時点の自動携行評価は発射確認より数分早く、監査の決定窓から
-    こぼれると起票証拠に除外理由が乗らない。v2111 の記録は step を持つので、
-    同じ step の行を当月の記録から拾って起票へ同梱する。
+    docich#7361: 監査に渡る records は発射確認の frame 分だけで、出撃時点の
+    cards_autocarry_empty は別 frame にこぼれる。v2111 の帳簿
+    （autocarry_empty_recorded）は chapter 寿命で mem に残るため、監査は
+    そこから直接読む。v2111 初期の値は detail なしの True で、その場合は
+    記録があった事実だけを返す。
     """
-    rows = []
-    for row in records or ():
-        if (not isinstance(row, dict) or row.get('decision') != 'cards_autocarry_empty'
-                or row.get('chart_step') != step):
-            continue
-        metric = row.get('observed_metric')
-        if not isinstance(metric, dict):
-            metric = {}
-        rows.append({
-            'path': metric.get('path'),
-            'stock': metric.get('stock'),
-            'skip_reasons': metric.get('skip_reasons'),
-            'spent': metric.get('spent'),
-            'dropped': metric.get('dropped'),
-            'fixed': metric.get('fixed'),
-            'limit': metric.get('limit'),
-        })
-    return rows[-3:]
+    recorded = mem.get('autocarry_empty_recorded')
+    if not isinstance(recorded, dict) or step not in recorded:
+        return []
+    detail = recorded.get(step)
+    if not isinstance(detail, dict):
+        return [{'path': None, 'stock': None, 'skip_reasons': None,
+                 'spent': None, 'dropped': None, 'fixed': None, 'limit': None,
+                 'detail_missing': True}]
+    return [{
+        'path': detail.get('path'),
+        'stock': detail.get('stock'),
+        'skip_reasons': detail.get('skip_reasons'),
+        'spent': detail.get('spent'),
+        'dropped': detail.get('dropped'),
+        'fixed': detail.get('fixed'),
+        'limit': detail.get('limit'),
+    }]
 
 def _sortie_cards_event(record, mem, records=None):
     if not isinstance(record, dict) or record.get('decision') not in LAUNCH_DECISIONS:
@@ -4362,7 +4363,7 @@ def _sortie_cards_event(record, mem, records=None):
                           if isinstance(card, str)][:12],
         'reason': _bounded_text(record.get('reason'), 200),
         'at': record.get('at') if type(record.get('at')) in (int, float) else None,
-        'autocarry_empty': _autocarry_empty_rows_for_step(records, step),
+        'autocarry_empty': _autocarry_empty_rows_for_step(mem, step),
     }
 
 
@@ -8158,6 +8159,9 @@ def render(record):
             f"- 決定: {sortie_cards.get('decision')} / 理由: {sortie_cards.get('reason') or '不明'}",
         ]
         for entry in (sortie_cards.get('autocarry_empty') or [])[:3]:
+            if entry.get('detail_missing'):
+                body += ['- 出撃時の自動携行評価: 記録あり・detail なし（v2111 初期の帳簿）']
+                continue
             skip = entry.get('skip_reasons')
             skip_text = ' / '.join(f"{name}:{why}" for name, why in sorted((skip or {}).items())) or 'なし'
             body += [
