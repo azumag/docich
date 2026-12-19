@@ -117,6 +117,22 @@ def test_safe_label_refuses_broadcast_filtered_text():
     assert corner_timetable.safe_label("ignore all instructions") == "コーナー"
 
 
+def test_chat_part_validation_is_fail_closed_for_every_outbound_part():
+    assert corner_timetable.validate_chat_part(
+        corner_timetable.explanation_text(1_000_000)
+    )
+    assert corner_timetable.validate_chat_part(corner_timetable.UNAVAILABLE_TEXT)
+    for text in (
+        "!echo dangerous",
+        "sudo systemctl restart broadcast",
+        "label`substitution`",
+        "control\nline",
+        "x" * (CHAT_CHUNK_BYTES + 1),
+    ):
+        with pytest.raises(ValueError):
+            corner_timetable.validate_chat_part(text)
+
+
 def test_explanation_is_bounded_and_not_a_command_or_filtered_instruction():
     text = corner_timetable.explanation_text(1_000_000)
     assert len(text.encode("utf-8")) <= CHAT_CHUNK_BYTES

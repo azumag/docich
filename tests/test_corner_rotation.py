@@ -3692,6 +3692,30 @@ def test_queued_manual_cancel_intent_commits_on_next_free_tick(setup):
     assert not owner._manual_queue_path.exists()
 
 
+def test_future_manual_cancel_commits_before_freezing_the_next_round(setup):
+    _, clock, _, executor, make = setup
+    owner = make()
+    owner.queue_manual('nsnake', trigger_at=clock[0] + 3600)
+    with owner.locked() as acquired:
+        assert acquired
+        busy = make()
+        review = busy.cancel_queued_manual('nsnake')
+        outcome = busy.cancel_queued_manual(
+            'nsnake', apply=True, expected=review['fingerprint'])
+        assert outcome['status'] == 'cancel_requested'
+
+    make().tick()
+
+    ledger = state(owner)
+    assert ledger['queued_manual_cancel'] is None
+    assert ledger['queued_manual'] is None
+    assert not owner._manual_queue_path.exists()
+    assert executor.calls and executor.calls[0].get('source') != 'manual'
+    round_corners = set(ledger['timetable']['entries'])
+    round_corners.add(executor.calls[0]['corner'])
+    assert round_corners == {'retro', 'paper', 'meriken'}
+
+
 def test_queued_manual_cancel_intent_refuses_changed_reservation(setup):
     _, _, _, _, make = setup
     owner = make()

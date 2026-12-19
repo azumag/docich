@@ -224,6 +224,16 @@ def safe_label(corner: str) -> str:
     return label
 
 
+def validate_chat_part(part) -> str:
+    """Fail closed on any text unsuitable for one broadcast chat message."""
+    if (not isinstance(part, str) or not part or part.startswith("!")
+            or len(part.encode("utf-8")) > CHAT_CHUNK_BYTES
+            or any(ord(ch) < 32 or ord(ch) == 127 or ch in _FORBIDDEN_CHARS for ch in part)
+            or _broadcast_filtered(part)):
+        raise ValueError("unsafe timetable chat text")
+    return part
+
+
 def schedule_chunks(entries, *, heading=AUTO_HEADING, continuation=AUTO_CONTINUATION) -> list[str]:
     """Format labels into UTF-8 bounded chunks, splitting only between items."""
     labels = [safe_label(corner) for corner in entries]
@@ -244,13 +254,13 @@ def schedule_chunks(entries, *, heading=AUTO_HEADING, continuation=AUTO_CONTINUA
         if len(current.encode("utf-8")) > CHAT_CHUNK_BYTES:
             raise ValueError("single timetable label exceeds the chat byte bound")
     chunks.append(current)
-    if any(_broadcast_filtered(chunk) for chunk in chunks):
-        raise ValueError("timetable chat text matches the broadcast command filter")
+    for chunk in chunks:
+        validate_chat_part(chunk)
     return chunks
 
 
 def explanation_text(now) -> str:
-    """Bounded command explanation, varying by minute for IRC echo dedup."""
+    """Bounded command explanation, varying by second for IRC echo dedup."""
     moment = dt.datetime.fromtimestamp(float(now), tz=DISPLAY_TZ)
     return (
         "チャットで !timetable と送ると、このあとの自動コーナー予定を表示します。"

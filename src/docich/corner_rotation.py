@@ -571,28 +571,6 @@ class CornerRotationManager:
                 # observer would double-count one owner and miss release rows
                 # that were migrated to the parent key.
                 known.pop(old, None)
-        timetable = state.get("timetable")
-        if isinstance(timetable, dict) and isinstance(timetable.get("entries"), list):
-            migrated_entries = []
-            for corner in timetable["entries"]:
-                parent = parents.get(corner) if isinstance(corner, str) else None
-                target = parent.id if parent is not None else corner
-                if target not in migrated_entries:
-                    migrated_entries.append(target)
-            timetable = dict(timetable)
-            timetable["entries"] = migrated_entries
-            markers = timetable.get("history_markers")
-            if isinstance(markers, dict):
-                migrated_markers = {}
-                for corner, marker in markers.items():
-                    parent = parents.get(corner) if isinstance(corner, str) else None
-                    target = parent.id if parent is not None else corner
-                    if target not in migrated_markers:
-                        migrated_markers[target] = marker
-                timetable["history_markers"] = {
-                    corner: migrated_markers.get(corner) for corner in migrated_entries
-                }
-            state["timetable"] = timetable
         return state
 
     def _validate_request_game_owner(self, request):
@@ -805,14 +783,14 @@ class CornerRotationManager:
         """
         known = state.get("known_corners") or {}
 
-        def retired(value):
-            if not isinstance(value, dict):
-                return False
-            corner = value.get("corner")
+        def retired_corner_id(corner):
             if corner in RETIRED_CORNER_IDS:
                 return True
             record = known.get(corner) if isinstance(known, dict) else None
             return isinstance(record, dict) and record.get("adapter") in RETIRED_ADAPTERS
+
+        def retired(value):
+            return isinstance(value, dict) and retired_corner_id(value.get("corner"))
 
         changed = False
         for key in ("pending", "manual_pending", "queued_manual"):
@@ -827,6 +805,25 @@ class CornerRotationManager:
                     "reason": "retired-corner",
                 }
                 changed = True
+        timetable = state.get("timetable")
+        if isinstance(timetable, dict) and isinstance(timetable.get("entries"), list):
+            current_corners = {corner.id for corner in self.catalog}
+            entries = [
+                corner for corner in timetable["entries"]
+                if corner in current_corners and not retired_corner_id(corner)
+            ]
+            if len(entries) != len(timetable["entries"]):
+                if entries:
+                    migrated = dict(timetable)
+                    migrated["entries"] = entries
+                    markers = timetable.get("history_markers")
+                    if isinstance(markers, dict):
+                        migrated["history_markers"] = {
+                            corner: markers.get(corner) for corner in entries
+                        }
+                    state["timetable"] = migrated
+                else:
+                    state.pop("timetable", None)
         if retired(state.get("queued_manual_cancel")):
             state["queued_manual_cancel"] = None
             changed = True
@@ -1704,6 +1701,16 @@ class CornerRotationManager:
             return self.configured_interval
         return DAY / len(eligible) if eligible else None
 
+    def _fixed_round_interval(self, state, eligible):
+        """Cadence captured with the active round, or the current target."""
+        if state.get("timetable") is None:
+            return self._target_interval(eligible)
+        value = state.get("interval_seconds")
+        if (type(value) in (int, float) and not isinstance(value, bool)
+                and math.isfinite(value) and value > 0):
+            return float(value)
+        return self._target_interval(eligible)
+
     def _eligible(self, *, include_manual_only=False):
         result, excluded = [], {}
         for corner in sorted(self.catalog, key=lambda c: c.id):
@@ -1883,6 +1890,7 @@ class CornerRotationManager:
         try:
             parts = corner_timetable.schedule_chunks(record["entries"])
             parts.append(corner_timetable.explanation_text(self.clock()))
+            parts = [corner_timetable.validate_chat_part(part) for part in parts]
         except Exception:
             return
         key = record.get("announcement_key", "unknown")
@@ -1912,7 +1920,7 @@ class CornerRotationManager:
 
     def _ensure_timetable(self, state, now, eligible, future_manual, *, busy):
         """Generate, durably claim, project, and announce one new round."""
-        if busy:
+        if busy or not self._sorengame_on_air():
             return None
         record = self._maybe_generate_timetable(state, now, eligible, future_manual)
         if record is None:
@@ -2021,7 +2029,7 @@ class CornerRotationManager:
                 due_at = timestamp(state["next_due_at"])
                 if state.get("last_slot_at") is not None:
                     due_at = (timestamp(state["last_slot_at"])
-                              + self._target_interval(eligible))
+                              + self._fixed_round_interval(state, eligible))
                 auto = (entries[0], due_at, "auto")
             else:
                 auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
@@ -2987,6 +2995,8 @@ class CornerRotationManager:
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)
+            if self.schedule_mode != "interval":
+                state.pop("timetable", None)
             self._remember_catalog(state)
             # Terminal corner state invalidates the durable records a dead run
             # left behind: a stale stop marker must not instantly stop the next
@@ -3126,7 +3136,7 @@ class CornerRotationManager:
                     return outcome
                 eligible, excluded = self._eligible()
                 manual_eligible, _ = self._eligible(include_manual_only=True)
-                interval = self._target_interval(eligible)
+                interval = self._fixed_round_interval(state, eligible)
                 state.update(
                     eligible=eligible, excluded=excluded,
                     # interval_seconds only describes the interval policy; the
@@ -3134,6 +3144,16 @@ class CornerRotationManager:
                     interval_seconds=interval if self.schedule_mode == "interval" else None,
                 )
                 pending = state.get("pending")
+                # Commit a reviewed queued-manual cancellation before freezing a
+                # round or making any dispatch decision with the reservation.
+                # The inbox may still hold a future schedule, so refresh the
+                # local view after the commit rather than using the pre-cancel
+                # copy imported at the top of this tick.
+                if not busy:
+                    cancel_intent = state.get("queued_manual_cancel")
+                    if isinstance(cancel_intent, dict):
+                        self._commit_queued_manual_cancel(state, cancel_intent, now)
+                        future_manual = self._import_manual_queue(state, now)
                 # A fixed round is created as soon as the next automatic corner
                 # can be decided, not when the slot is already due.  Its durable
                 # save is also the one-shot chat-announcement claim.
@@ -3148,9 +3168,6 @@ class CornerRotationManager:
                     # the wedge is exactly what we are trying to observe.
                     self.save(state)
                     return self._wait(state, "other-corner-needs-finish-or-recovery")
-                cancel_intent = state.get("queued_manual_cancel")
-                if isinstance(cancel_intent, dict):
-                    self._commit_queued_manual_cancel(state, cancel_intent, now)
                 queued = state.get("queued_manual")
                 queued_due = True
                 if queued is not None and queued.get("trigger_at") is not None:

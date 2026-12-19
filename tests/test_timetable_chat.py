@@ -21,7 +21,7 @@ def test_exact_command_posts_remaining_schedule_then_explanation(tmp_path):
     corner_timetable.write_projection(state_dir, ["weather", "meriken", "paper"], 1_000_000)
     sent = []
     result = timetable_chat.handle_chat(
-        state_dir, text="  !timetable  ", msg_id="m1",
+        state_dir, text="!timetable", msg_id="m1",
         clock=lambda: 1_000_100.0, sender=_sender(sent),
     )
     assert result["status"] == "replied"
@@ -37,7 +37,8 @@ def test_exact_command_posts_remaining_schedule_then_explanation(tmp_path):
 
 def test_non_exact_or_response_text_does_not_retrigger(tmp_path):
     sent = []
-    for text in ("!timetable now", "prefix !timetable", "!TIMETABLE"):
+    for text in ("!timetable now", "prefix !timetable", "!TIMETABLE",
+                 "  !timetable  ", "!timetable\n"):
         assert timetable_chat.handle_chat(
             tmp_path, text=text, msg_id=text, clock=lambda: 1.0, sender=_sender(sent),
         ) is None

@@ -23,6 +23,7 @@ from .corner_timetable import (
     explanation_text,
     read_projection,
     schedule_chunks,
+    validate_chat_part,
 )
 from .game_switch import atomic_write_json
 
@@ -36,7 +37,7 @@ SEEN_LIMIT = 64
 
 
 def is_command(text) -> bool:
-    return isinstance(text, str) and text.strip() == COMMAND
+    return isinstance(text, str) and text == COMMAND
 
 
 def _state_path(state_dir) -> Path:
@@ -176,6 +177,7 @@ def handle_chat(state_dir, *, text, msg_id=None, clock=time.time, sender=None) -
         else:
             parts = [UNAVAILABLE_TEXT]
         parts.append(explanation_text(now))
+        parts = [validate_chat_part(part) for part in parts]
         if sender is None:
             sender = _production_sender()
         failed = False

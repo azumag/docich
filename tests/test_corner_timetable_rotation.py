@@ -44,18 +44,21 @@ CATALOG = [
 ]
 
 
-def _manager(tmp_path, *, mode="interval"):
+def _manager(tmp_path, *, mode="interval", interval_minutes=60):
     path = tmp_path / "config.toml"
-    path.write_text(
-        "[corner_rotation]\n"
-        "enabled=true\n"
-        f'schedule_mode="{mode}"\n'
-        "interval_minutes=60\n"
-        "cooldown_hours=3\n"
-        "[paths]\n"
-        'state_dir="run"\n',
-        encoding="utf-8",
-    )
+    lines = [
+        "[corner_rotation]",
+        "enabled=true",
+        f'schedule_mode="{mode}"',
+    ]
+    if interval_minutes is not None:
+        lines.append(f"interval_minutes={interval_minutes}")
+    lines.extend([
+        "cooldown_hours=3",
+        "[paths]",
+        'state_dir="run"',
+    ])
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     g = load_global(tmp_path, path)
     clock = [1_000_000.0]
     executor = Executor()
@@ -110,6 +113,48 @@ def test_round_is_generated_before_notice_and_announced_once(tmp_path):
     assert len(sent) == post_count
 
 
+def test_schedule_post_failure_is_not_retried_after_the_durable_claim(tmp_path):
+    _g, _clock, _executor, sent, _spoken, make = _manager(tmp_path)
+    calls = [0]
+
+    def fail_second_part(text, delivery_key):
+        calls[0] += 1
+        if calls[0] == 2:
+            raise OSError("chat queue unavailable")
+        sent.append((text, delivery_key))
+
+    manager = make(timetable_sender=fail_second_part)
+    assert manager.tick()["status"] == "ready"
+    assert calls[0] == 2
+    assert len(sent) == 1
+
+    restarted = make(timetable_sender=fail_second_part)
+    restarted.tick()
+    assert calls[0] == 2
+    assert len(sent) == 1
+
+
+def test_production_chat_sender_uses_corner_source_and_delivery_key(tmp_path, monkeypatch):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    from docich.trading import soren_output
+
+    calls = []
+    monkeypatch.delenv("DOCICH_DISABLE_TIMETABLE_CHAT", raising=False)
+    monkeypatch.setattr(
+        soren_output, "enqueue_chat",
+        lambda g, text, **kwargs: calls.append((g, text, kwargs)),
+    )
+    manager = make(timetable_sender=None)
+    manager._send_timetable_chat("予定本文", "corner-timetable:key:1")
+
+    assert len(calls) == 1
+    assert calls[0][1] == "予定本文"
+    assert calls[0][2] == {
+        "source": "corner-timetable",
+        "delivery_key": "corner-timetable:key:1",
+    }
+
+
 def test_invalid_head_is_skipped_only_at_dispatch_and_tail_order_is_kept(tmp_path):
     g, clock, executor, sent, _spoken, make = _manager(tmp_path)
     manager = make()
@@ -149,6 +194,100 @@ def test_queue_mode_does_not_generate_a_fixed_round(tmp_path):
     assert "timetable" not in _ledger(manager)
     assert corner_timetable.read_projection(g.state_dir) is None
     assert sent == []
+
+
+def test_generation_waits_until_sorengame_is_on_air(tmp_path):
+    g, clock, _executor, sent, _spoken, make = _manager(tmp_path)
+    switch = Path(g.state_dir) / "game_switch.json"
+    switch.parent.mkdir(parents=True, exist_ok=True)
+    switch.write_text(
+        json.dumps({"phase": "ready", "active": {"game": "hanjuku-hero"}}),
+        encoding="utf-8",
+    )
+    manager = make()
+    manager.tick()
+
+    assert sent == []
+    assert "timetable" not in _ledger(manager)
+
+    switch.write_text(
+        json.dumps({"phase": "ready", "active": {"game": "sorengame"}}),
+        encoding="utf-8",
+    )
+    clock[0] += 3600
+    manager.tick()
+    assert sent
+    assert "timetable" in _ledger(manager)
+
+
+def test_retired_corner_is_pruned_from_a_loaded_fixed_round(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    manager.tick()
+    ledger = _ledger(manager)
+    entries = list(ledger["timetable"]["entries"])
+    retired = "chart-659"
+    old_head = entries[0]
+    entries[0] = retired
+    markers = ledger["timetable"]["history_markers"]
+    markers[retired] = markers.pop(old_head)
+    ledger["timetable"]["entries"] = entries
+    manager.path.write_text(json.dumps(ledger), encoding="utf-8")
+
+    loaded = manager.load(1_000_000.0)
+
+    assert retired not in loaded["timetable"]["entries"]
+    assert set(loaded["timetable"]["history_markers"]) == set(loaded["timetable"]["entries"])
+    assert corner_timetable.validate_ledger(loaded["timetable"])
+
+
+def test_unhashable_timetable_entry_fails_closed_as_state_corruption(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    manager.tick()
+    ledger = _ledger(manager)
+    ledger["timetable"] = {
+        "schema": 1,
+        "entries": [[]],
+        "generated_at": 999_500.0,
+        "announcement_key": "abcdef123456",
+        "history_markers": {},
+    }
+    manager.path.write_text(json.dumps(ledger), encoding="utf-8")
+
+    with pytest.raises(RotationError):
+        manager.load(1_000_000.0)
+
+
+def test_active_round_keeps_the_interval_captured_at_generation(tmp_path):
+    _g, clock, _executor, _sent, _spoken, make = _manager(
+        tmp_path, interval_minutes=None,
+    )
+    initial = make(catalog=CATALOG[:3])
+    initial.tick()
+    generated_interval = 24 * 3600 / 3
+    assert _ledger(initial)["interval_seconds"] == generated_interval
+
+    expanded = make()
+    clock[0] += 1
+    expanded.tick()
+
+    assert _ledger(initial)["interval_seconds"] == generated_interval
+
+
+def test_queue_mode_discards_a_stale_fixed_round_instead_of_reusing_it(tmp_path):
+    g, clock, _executor, sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    manager.tick()
+    assert "timetable" in _ledger(manager)
+
+    queue_manager = make()
+    queue_manager.schedule_mode = "queue"
+    clock[0] += 1
+    queue_manager.tick()
+
+    assert "timetable" not in _ledger(manager)
+    assert corner_timetable.read_projection(g.state_dir) is None
 
 
 def test_corrupt_timetable_is_fail_closed(tmp_path):

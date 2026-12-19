@@ -210,7 +210,8 @@ interval mode では、次の自動コーナーを最初に決められる時点
 - 生成タイミングは、前の枠が終わり `pending` / `manual_pending` が無い idle tick で、
   auto の次コーナー決定が初めて成立した時点である。not-due 待ちや prediction hold /
   prediction-pending でも生成する。pending write-ahead まで待たないため、通常は
-  `next_corner.json` の予告が出るのと同じタイミングで一巡も存在する。
+  `next_corner.json` の予告が出るのと同じタイミングで一巡も存在する。ただし予告と同じく、
+  共有 game switch 上で sorengame 以外が映っている間は生成せず、チャットへの自動投稿も行わない。
 - roster は生成時点の auto eligible 集合。`manual_only`・disabled/paused・adapter unavailable は
   既存の eligible 判定で除外する。未来時刻の manual 予約がある corner は、その manual 実行が
   事実上その順番を担うため roster から外す。生成後に catalog へ追加された corner は次の一巡から入る。
@@ -218,7 +219,9 @@ interval mode では、次の自動コーナーを最初に決められる時点
   seed/slot/corner の SHA-256 rank・rolling cooldown・全員 cooldown 時の least-cooled fallback を
   shadow history / shadow slot 上で1 interval ずつ進めて決める。shadow 候補はその一巡で未選択の
   roster corner に限る。本番相当の `(N-1) * interval < cooldown` ではこの制限は既存規則と同じ結果で、
-  それ以外の設定でも「各1回ずつ」を優先する。
+  それ以外の設定でも「各1回ずつ」を優先する。24h/N の動的 interval を使う設定では、
+  生成時点の interval を active な一巡が終わるまで固定し、途中で eligible 数が増えても
+  その一巡の cadence だけは短くしない。
 - 確定した順序は `corner_rotation.json` schema v1 の optional `timetable` に保存する。
   ledger schema version は変えない。形式は `{"schema":1,"entries":[corner,...],"generated_at":...,
   "announcement_key":...,"history_markers":{...}}` で、`entries` はこれから自動実行する残りだけを保持する。
@@ -228,7 +231,10 @@ interval mode では、次の自動コーナーを最初に決められる時点
   `RotationError` とする。旧 ledger の欠落は「一巡なし」として読める。
 - active な一巡がある間、`next_corner.json` の auto 予告は `entries` の先頭を使う。
   notice 時点では eligibility の一時変化で先読み skip せず、固定順の先頭を表示し続ける。
-  このため pause や catalog 削除が起きた場合でも、実際の skip は dispatch 時にだけ確定する。
+  このため pause や一時的な disabled が起きた場合でも、実際の skip は dispatch 時にだけ確定する。
+  例外として auto eligible が0件の間は既存仕様どおり予告自体を出さないが、ledger の残り順と
+  `timetable.json` は保持する。retired / catalog から削除された corner は復帰しない永続除去として
+  load 時に entries から除く。
 - dispatch は `entries` の先頭から最初に安全な corner を選ぶ。cooldown 順位は生成時の
   shadow simulation で済んでいるため、生成後に roster 外の corner が新しく eligible / attractive になっても
   固定順を壊さない。無効になるのは、catalog から外れた・pause/disabled/adapter unavailable・
@@ -237,6 +243,8 @@ interval mode では、次の自動コーナーを最初に決められる時点
   有効な entry が1件も無ければ例外的に旧一巡を破棄し、その slot は従来の動的選択へ退避する。
   次の idle tick から新しい一巡を作る。manual 実行は一巡の枠を消費しないが、同じ corner が
   生成後に実行されていれば後で skip される。
+- schedule mode が interval 以外へ切り替わった tick では、古い固定順は破棄する。queue mode の
+  動的 dispatch に interval mode の順序を持ち越さない。interval へ戻ったときは新しい一巡を作り直す。
 - `state_dir/timetable.json` は公開投影で、`{"schema":1,"corners":[...],"updated_at":...}` だけを持つ。
   corner ID は `next_corner.json` で既に公開している運用 identity なので含めるが、seed・slot・
   request UUID・announcement key・時刻は含めない。`entries` が空ならファイルを消す。
@@ -249,7 +257,9 @@ interval mode では、次の自動コーナーを最初に決められる時点
   保存そのものが投稿権利の claim であり、送信失敗・chat pause・deferred・保存後の crash でも
   再送しない（best-effort / at-most-once）。投稿は既存の Soren outbound queue 経路を使い、
   430 UTF-8 bytes 以下へラベル単位で分割する。説明文も同時に投稿し、bot の通常投稿として
-  既存の self/announcement 分類に乗せる。Helix announce API は使わない。
+  既存の self/announcement 分類に乗せる。Helix announce API は使わない。予定本文だけでなく
+  説明文・固定文も送信直前に同じ broadcast filter / 禁止文字 / byte 上限で検査し、
+  1件でも unsafe ならその投稿を行わない。
 - `!timetable` はチャット本文が完全一致したときだけ反応する。入口は既存の
   `bin/docich-puyo-chat-inbox` → `docich.puyo_chat_inbox.append_chat` で、soviet_now の
   chat daemon は変更しない。処理は GameSwitch lock や puyo slot の有無に依存せず、
