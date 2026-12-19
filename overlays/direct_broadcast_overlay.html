@@ -133,6 +133,11 @@ html[data-soren-pip="1"] #soren-pip-slot {
   display: block !important;
   flex: 0 0 var(--soren-pip-spacer, 172px) !important;
 }
+/* 下寄せ矩形（既定の右下）ではスロットをレール末尾へ送り、
+   下部の帯を空ける。flex の order だけで制御し、DOM は無改変。 */
+html[data-soren-pip-pos="bottom"] #soren-pip-slot {
+  order: 10 !important;
+}
 html[data-soren-pip="1"] #feed {
   flex: 1 1 auto !important;
   height: auto !important;
@@ -3996,14 +4001,22 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       && Number.isFinite(rect.h) && Number.isFinite(rect.y)
       && rect.h > 0 && rect.y >= 0);
     if (active) {
-      // スロットの高さは「矩形の下端 - レール padding-top(8px)」。
-      // rect.y=0 強制なので実質 rect.h - 8。負なら 0 に張り付ける。
-      const spacer = Math.max(0, rect.y + rect.h - 8);
+      // 帯の位置: 最上段（y=0）か最下段（y+h=720）。スロット高は
+      //   top:    rect.y + rect.h - padding-top(8)
+      //   bottom: (720 - padding-bottom(7)) - rect.y
+      // で、パディング分だけ帯がコンテンツ領域へ食い込む分を引く。
+      const bottom = rect.y + rect.h >= 720;
+      const spacer = bottom
+        ? Math.max(0, 720 - 7 - rect.y)
+        : Math.max(0, rect.y + rect.h - 8);
       root.style.setProperty('--soren-pip-spacer', `${spacer}px`);
       if (root.dataset.sorenPip !== '1') root.dataset.sorenPip = '1';
+      const pos = bottom ? 'bottom' : 'top';
+      if (root.dataset.sorenPipPos !== pos) root.dataset.sorenPipPos = pos;
     } else {
       root.style.removeProperty('--soren-pip-spacer');
       if (root.dataset.sorenPip) delete root.dataset.sorenPip;
+      if (root.dataset.sorenPipPos) delete root.dataset.sorenPipPos;
     }
   }
   function render() {

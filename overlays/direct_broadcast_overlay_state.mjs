@@ -21,7 +21,7 @@ const NEXT_CORNER_DUE_GRACE_SEC = 900;
 // 載せない（fail-closed。overlay 側でも独自に検証する多重防御）。
 const DEFAULT_BROADCAST_YIELD_FILE = '/home/ubuntu/soren/tmp/state/broadcast_yield.json';
 const PIP_RECT_RE = /^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$/;
-const PIP_SLOT = Object.freeze({ x: 960, y: 0, w: 320, minH: 100, maxH: 400 });
+const PIP_SLOT = Object.freeze({ x: 960, w: 320, minH: 100, maxH: 400, screenH: 720 });
 // The speedrun timer is written by docich's rta hook while the corner runs.
 // Its path mirrors next_corner.json so Soren needs no server change.
 export const DEFAULT_GAME_SWITCH_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/game_switch.json`;
@@ -123,8 +123,11 @@ function yieldPipState(file, nowSec) {
   const h = Number(match[2]);
   const x = Number(match[3]);
   const y = Number(match[4]);
-  if (x !== PIP_SLOT.x || y !== PIP_SLOT.y || w !== PIP_SLOT.w
+  // 帯はレール最上段（y=0）か最下段（y+h=720）だけ。中途半端な縦位置や
+  // レール幅に合わない矩形は要素をかき消し得るため載せない。
+  if (x !== PIP_SLOT.x || w !== PIP_SLOT.w
       || h < PIP_SLOT.minH || h > PIP_SLOT.maxH) return null;
+  if (y !== 0 && y + h !== PIP_SLOT.screenH) return null;
   return { rect: { w, h, x, y } };
 }
 

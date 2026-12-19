@@ -2,8 +2,8 @@
 //
 // - 既定 OFF（yieldPip なし）ではスロットが display:none で、既存要素の
 //   幾何が 1px も変わらないことを固定する。
-// - pip 表示中はスロットがレール最上段を占め、#feed は矩形下端（y=180）
-//   ちょうどに押し下げられ、要素はかき消されず圧縮される。
+// - pip 表示中は矩形の帯位置（最上段 or 最下段）にスロットが現れ、#feed
+//   は帯の外へ押し出され、要素はかき消されず圧縮される。既定は右下帯。
 // - pip 解除後は既定レイアウトへ完全一致で戻る（残留ゼロ）。
 //
 // playwright は docich 本体の依存ではないため、解決できない環境では
@@ -80,7 +80,7 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
         const res = await origFetch(url, opts);
         if (window.__testPip && String(url).includes('/__soren_overlay/broadcast/state')) {
           const body = await res.json();
-          body.yieldPip = { rect: { w: 320, h: 180, x: 960, y: 0 } };
+          body.yieldPip = { rect: window.__testPipRect || { w: 320, h: 180, x: 960, y: 540 } };
           return new Response(JSON.stringify(body), {
             status: 200, headers: { 'content-type': 'application/json' },
           });
@@ -104,14 +104,25 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
     await page.waitForTimeout(1500);
     const pipOn = await measure();
 
-    // スロットはレール最上段に現れ、feed は矩形下端 y=180 ちょうどへ
-    // 押し下げられる。重なりゼロ（かき消し禁止）を幾何で確認する。
+    // 既定の右下帯: スロットはレール最下段に現れ、feed の下端は帯の上端
+    // y=540 ちょうどに押し上げられる。重なりゼロ（かき消し禁止）を幾何で確認。
     assert.equal(pipOn.slotDisplay, 'block');
     assert.equal(pipOn.pipAttr, '1');
-    assert.equal(pipOn.feed.y, 180);
+    assert.ok(Math.abs(pipOn.feed.y + pipOn.feed.h - 540) <= 1, `feed 下端は帯上端 540 ±1px: ${pipOn.feed.y + pipOn.feed.h}`);
     assert.ok(pipOn.feed.h < before.feed.h, 'feed は縮む（消えない）');
     assert.ok(pipOn.feed.h > 0, 'feed は残る');
     assert.deepEqual(pipOn.sidebar, before.sidebar, 'レール自体は不変');
+
+    // 上段帯（y=0 の矩形）でも帯の外へ押し出されることを確認する。
+    await page.evaluate(() => { window.__testPipRect = { w: 320, h: 180, x: 960, y: 0 }; });
+    await page.waitForTimeout(1500);
+    const pipTop = await measure();
+    assert.equal(pipTop.feed.y, 180);
+    assert.ok(pipTop.feed.h > 0, '上段帯でも feed は残る');
+    await page.evaluate(() => { window.__testPipRect = { w: 320, h: 180, x: 960, y: 540 }; });
+    await page.waitForTimeout(1500);
+    const pipBottomAgain = await measure();
+    assert.ok(Math.abs(pipBottomAgain.feed.y + pipBottomAgain.feed.h - 540) <= 1);
 
     // pip 解除で完全復元（残留ゼロ）。
     await page.evaluate(() => { window.__testPip = false; });

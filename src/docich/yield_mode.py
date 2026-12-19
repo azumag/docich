@@ -56,11 +56,12 @@ OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
 PIP_RECT_PATTERN = re.compile(
     r"^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$")
 PIP_SLOT_X = 960
-PIP_SLOT_Y = 0
 PIP_SLOT_W = 320
 PIP_SLOT_MIN_H = 100
 PIP_SLOT_MAX_H = 400
-DEFAULT_PIP_RECT = "320x180@(960,0)"
+PIP_SCREEN_H = 720
+# 既定は owner 確定シーケンス（soviet_now 側 kiosk クランプ対策と整合）の右下。
+DEFAULT_PIP_RECT = "320x180@(960,540)"
 
 # yield 対象になりうるのは sorengame が配信面を明け渡すコーナーだけであり、
 # sorengame 自身・soren91 は対象外。allowlist への明記が前提で、ここでは
@@ -84,12 +85,17 @@ def parse_pip_rect(text) -> tuple[int, int, int, int] | None:
 def pip_rect_slot_compatible(rect: tuple[int, int, int, int]) -> bool:
     """右レール PiP スロットが要素をかき消さずに確保できる幾何かどうか。
 
-    現行のスロット実装は「レール最上段を全幅で空けて下へ詰める」方式のみ
-    対応するため、x=960/y=0/w=320 以外の矩形はレール要素に重なり得る。
+    スロット実装は「レール全幅の帯を空けて要素を詰める」方式で、レール
+    最上段（y=0）または最下段（y+h=720）の帯だけに対応する。x/w がずれた
+    矩形はレール要素やゲーム矩形に重なり得るため受理しない。中途半端な
+    縦位置（上下どちらにも張り付かない）も帯を構成できないため拒否する。
     """
     w, h, x, y = rect
-    return (x == PIP_SLOT_X and y == PIP_SLOT_Y and w == PIP_SLOT_W
-            and PIP_SLOT_MIN_H <= h <= PIP_SLOT_MAX_H)
+    if x != PIP_SLOT_X or w != PIP_SLOT_W:
+        return False
+    if not PIP_SLOT_MIN_H <= h <= PIP_SLOT_MAX_H:
+        return False
+    return y == 0 or y + h == PIP_SCREEN_H
 
 
 def normalize_pip_rect(text) -> str | None:

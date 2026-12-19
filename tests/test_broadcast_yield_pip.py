@@ -58,27 +58,27 @@ class YieldPipStateTest(unittest.TestCase):
     def test_valid_show_rect_is_carried(self):
         now = int(time.time())
         self._write({"active": True, "corner": "hanjuku-hero",
-                     "pip_mode": "show", "pip_rect": "320x180@(960,0)",
+                     "pip_mode": "show", "pip_rect": "320x180@(960,540)",
                      "expires_at": now + 300})
         pip = self._yield_pip(now * 1000)
-        self.assertEqual(pip, {"rect": {"w": 320, "h": 180, "x": 960, "y": 0}})
+        self.assertEqual(pip, {"rect": {"w": 320, "h": 180, "x": 960, "y": 540}})
 
     def test_inactive_is_null(self):
         now = int(time.time())
         self._write({"active": False, "pip_mode": "show",
-                     "pip_rect": "320x180@(960,0)", "expires_at": now + 300})
+                     "pip_rect": "320x180@(960,540)", "expires_at": now + 300})
         self.assertIsNone(self._yield_pip(now * 1000))
 
     def test_expired_is_null(self):
         now = int(time.time())
         self._write({"active": True, "pip_mode": "show",
-                     "pip_rect": "320x180@(960,0)", "expires_at": now - 1})
+                     "pip_rect": "320x180@(960,540)", "expires_at": now - 1})
         self.assertIsNone(self._yield_pip(now * 1000))
 
     def test_hidden_is_null(self):
         now = int(time.time())
         self._write({"active": True, "pip_mode": "hidden",
-                     "pip_rect": "320x180@(960,0)", "expires_at": now + 300})
+                     "pip_rect": "320x180@(960,540)", "expires_at": now + 300})
         self.assertIsNone(self._yield_pip(now * 1000))
 
     def test_no_pip_keys_is_null(self):
@@ -89,8 +89,9 @@ class YieldPipStateTest(unittest.TestCase):
     def test_slot_incompatible_rects_are_null(self):
         # 要素をかき消し得る幾何は overlay 側でも拒否する（多重防御）。
         now = int(time.time())
-        for rect in ("300x180@(960,0)", "320x180@(968,0)", "320x180@(960,38)",
-                     "320x99@(960,0)", "320x401@(960,0)", "320x180@(0,0)",
+        for rect in ("300x180@(960,540)", "320x180@(968,540)", "320x180@(960,38)",
+                     "320x99@(960,540)", "320x401@(960,0)", "320x180@(0,540)",
+                     "320x180@(960,270)", "400x180@(880,540)",
                      "garbage", "320x180", "320x180@960"):
             with self.subTest(rect=rect):
                 self._write({"active": True, "pip_mode": "show", "pip_rect": rect,
@@ -104,7 +105,7 @@ class YieldPipStateTest(unittest.TestCase):
     def test_height_variants_within_slot_bounds_pass(self):
         now = int(time.time())
         self._write({"active": True, "pip_mode": "show",
-                     "pip_rect": "320x240@(960,0)", "expires_at": now + 300})
+                     "pip_rect": "320x240@(960,480)", "expires_at": now + 300})
         pip = self._yield_pip(now * 1000)
         self.assertEqual(pip["rect"]["h"], 240)
 
