@@ -60,7 +60,10 @@ KNOWN_INFRA_PIDFILES = ("tmp/state/start_all.pid",)
 # Separately supervised common-corner music; it is not a start_all worker and
 # shares no AI queue. Missing playback is normal outside eligible corners.
 CORNER_BGM = {
+    # ``unit`` remains the safe legacy default for existing consumers. Owner-aware
+    # diagnostics use ``units`` plus docich.bgm_owner.resolve_unit().
     "unit": "soren-bgm.service",
+    "units": ("soren-bgm.service", "docich-bgm.service"),
     "state_file": "tmp/state/bgm_worker.json",
     "diagnostics_key": "corner_bgm",
     "heartbeat_max_age_sec": 90,
