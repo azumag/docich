@@ -4295,3 +4295,49 @@ def test_retired_chart_game_switch_adapter_is_teardown_only(tmp_path):
         adapter.preflight(1000.0, None)
     with pytest.raises(AdapterError):
         adapter.materialize_runtime(1000.0, None)
+
+
+def test_observe_appends_terminal_occupancy_once(setup):
+    g, clock, _, _, make = setup
+    manager = make()
+    state = manager.load(clock[0])
+    manager.adapters["paper"].states = [{
+        "status": "completed",
+        "rotation_request_id": "req-paper-occupancy",
+        "started_at": clock[0] - 240.0,
+        "completed_at": clock[0],
+    }]
+
+    assert manager._observe(state, clock[0]) is False
+    path = Path(g.state_dir) / "corner_occupancy.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["corner"] == "paper"
+    assert rows[0]["request_id"] == "req-paper-occupancy"
+    assert rows[0]["started_at"] == clock[0] - 240.0
+    assert rows[0]["ended_at"] == clock[0]
+
+    assert manager._observe(state, clock[0] + 1.0) is False
+    rows_again = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert rows_again == rows
+
+
+def test_occupancy_log_failure_does_not_block_observe(setup, monkeypatch, capsys):
+    import docich.corner_rotation as rotation_module
+
+    g, clock, _, _, make = setup
+    manager = make()
+    state = manager.load(clock[0])
+    manager.adapters["paper"].states = [{
+        "status": "completed",
+        "rotation_request_id": "req-paper-occupancy-error",
+        "started_at": clock[0] - 240.0,
+        "completed_at": clock[0],
+    }]
+
+    def fail_append(*args, **kwargs):
+        raise OSError("injected occupancy write failure")
+
+    monkeypatch.setattr(rotation_module, "append_terminal_observation", fail_append)
+    assert manager._observe(state, clock[0]) is False
+    assert "occupancy log failed: OSError" in capsys.readouterr().err

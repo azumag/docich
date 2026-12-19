@@ -1,0 +1,263 @@
+"""ADR 0009 段階4: game_switch の yield スキップ配線テスト。
+
+broadcast yield が活性かつ旧 active が sorengame の場合:
+- drain（round boundary wait）をスキップする
+- stop_agent/cleanup_runtime/wait_stopped をスキップする
+- runtime を retiring に入れない
+
+既定 OFF（yield 非活性）では従来どおり drain+stop が行われる。
+"""
+import json
+import sys
+import uuid
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from docich.game_switch import GameSwitchCoordinator, GameSwitchStore, StepTimeouts  # noqa: E402
+
+
+class YieldTrackingAdapter:
+    """drain/stop が呼ばれたかを記録するモックアダプタ。"""
+
+    agent_enabled = False
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.name = "soren" if spec.game == "sorengame" else "cli"
+        self.requires_round_boundary = spec.game == "sorengame"
+        self.round_boundary_timeout_s = 5.0 if spec.game == "sorengame" else None
+        self.live = False
+        self.drain_called = False
+        self.stop_agent_called = False
+        self.cleanup_called = False
+
+    def preflight(self, deadline, cancel):
+        pass
+
+    def materialize_runtime(self, deadline, cancel):
+        self.live = True
+
+    def readiness(self, deadline, cancel):
+        pass
+
+    def alive(self, deadline, cancel):
+        return self.live
+
+    def cleanup_runtime(self, deadline, cancel):
+        self.cleanup_called = True
+        self.live = False
+
+    def start_agent(self, deadline, cancel):
+        return None
+
+    def stop_agent(self, deadline, cancel):
+        self.stop_agent_called = True
+
+    def request_round_boundary(self, request_id, deadline, cancel):
+        self.drain_called = True
+
+    def cancel_round_boundary(self, request_id, deadline, cancel):
+        return True
+
+
+def _make_coordinator(tmp_path, adapters_tracker):
+    def factory(spec):
+        if spec.game not in adapters_tracker:
+            adapters_tracker[spec.game] = YieldTrackingAdapter(spec)
+        return adapters_tracker[spec.game]
+
+    return GameSwitchCoordinator(
+        GameSwitchStore(tmp_path / "run"), factory,
+        default_timeout_s=10.0, quiesce_verify_timeout_s=0.3, poll_interval_s=0.01,
+        round_reacquire_timeout_s=0.3,
+        step_timeouts=StepTimeouts(
+            preflight_s=1.0, round_boundary_s=3.0, stop_agent_s=1.0,
+            start_s=1.0, agent_start_s=1.0, cleanup_s=1.0, probe_s=0.3,
+        ),
+    )
+
+
+def _write_yield_state(tmp_path, *, active=True):
+    """yield 状態ファイルを書く。"""
+    state_file = tmp_path / "broadcast_yield.json"
+    import time
+    state = {
+        "active": active,
+        "corner": "weather",
+        "activated_at": time.time(),
+        "expires_at": time.time() + 3600,
+    }
+    state_file.write_text(json.dumps(state), encoding="utf-8")
+    return str(state_file)
+
+
+@pytest.fixture()
+def yield_env(tmp_path, monkeypatch):
+    """yield 状態ファイルパスを環境変数で差し替える。"""
+    state_file = _write_yield_state(tmp_path, active=True)
+    monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", state_file)
+    return state_file
+
+
+@pytest.fixture()
+def no_yield_env(tmp_path, monkeypatch):
+    """yield 状態ファイルが存在しない環境。"""
+    monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(tmp_path / "nonexistent.json"))
+    return str(tmp_path / "nonexistent.json")
+
+
+class TestYieldSkipDrainAndStop:
+    """yield 活性時に drain+stop がスキップされることを検証。"""
+
+    def test_yield_active_skips_drain_and_stop_for_sorengame(self, tmp_path, yield_env):
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        # まず sorengame を起動
+        result = coord.start("sorengame", request_id=str(uuid.uuid4()))
+        assert result.status == "succeeded"
+        sorengame_adapter = trackers["sorengame"]
+        assert sorengame_adapter.live
+
+        # weather-view に切替（yield 活性）
+        result = coord.switch("weather-view", request_id=str(uuid.uuid4()))
+        assert result.status == "succeeded"
+
+        # drain+stop がスキップされた
+        assert not sorengame_adapter.drain_called, "drain should be skipped when yield is active"
+        assert not sorengame_adapter.stop_agent_called, "stop_agent should be skipped"
+        assert not sorengame_adapter.cleanup_called, "cleanup should be skipped"
+        # sorengame は still running（停止されていない）
+        assert sorengame_adapter.live, "sorengame should still be running"
+
+    def test_yield_active_sorengame_not_in_retiring(self, tmp_path, yield_env):
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        coord.start("sorengame", request_id=str(uuid.uuid4()))
+        coord.switch("weather-view", request_id=str(uuid.uuid4()))
+
+        # canonical state を確認: retiring に sorengame がいない
+        with coord.store.lock(exclusive=False):
+            canonical, _ = coord.store.canonical.load()
+        retiring = canonical.get("retiring") or []
+        retiring_games = [r.get("game") for r in retiring]
+        assert "sorengame" not in retiring_games, (
+            f"sorengame should not be in retiring when yield is active, got {retiring_games}"
+        )
+
+    def test_no_yield_normal_drain_and_stop(self, tmp_path, no_yield_env):
+        """既定 OFF: yield 非活性なら従来どおり drain+stop。"""
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        coord.start("sorengame", request_id=str(uuid.uuid4()))
+        sorengame_adapter = trackers["sorengame"]
+
+        result = coord.switch("weather-view", request_id=str(uuid.uuid4()))
+        assert result.status == "succeeded"
+
+        # drain+stop が実行された
+        assert sorengame_adapter.drain_called, "drain should be called when yield is inactive"
+        assert sorengame_adapter.stop_agent_called, "stop_agent should be called"
+        assert sorengame_adapter.cleanup_called, "cleanup should be called"
+        assert not sorengame_adapter.live, "sorengame should be stopped"
+
+    def test_yield_active_non_sorengame_unaffected(self, tmp_path, yield_env):
+        """yield 活性でも旧 active が sorengame 以外なら従来どおり。"""
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        # nethack を起動（sorengame ではない）
+        coord.start("nethack", request_id=str(uuid.uuid4()))
+        nethack_adapter = trackers["nethack"]
+
+        result = coord.switch("weather-view", request_id=str(uuid.uuid4()))
+        assert result.status == "succeeded"
+
+        # nethack には yield が適用されない（stop される）
+        assert nethack_adapter.stop_agent_called, "non-sorengame should be stopped normally"
+        assert nethack_adapter.cleanup_called, "non-sorengame cleanup should run"
+
+    def test_yield_inactive_file_normal_behavior(self, tmp_path, monkeypatch):
+        """yield ファイルが inactive なら通常動作。"""
+        state_file = tmp_path / "broadcast_yield.json"
+        import time
+        state_file.write_text(json.dumps({
+            "active": False,
+            "corner": "weather",
+            "activated_at": time.time() - 100,
+            "expires_at": time.time() + 3600,
+        }), encoding="utf-8")
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(state_file))
+
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        coord.start("sorengame", request_id=str(uuid.uuid4()))
+        sorengame_adapter = trackers["sorengame"]
+
+        result = coord.switch("weather-view", request_id=str(uuid.uuid4()))
+        assert result.status == "succeeded"
+        assert sorengame_adapter.drain_called, "drain should proceed when yield is inactive"
+
+    def test_yield_expired_file_normal_behavior(self, tmp_path, monkeypatch):
+        """yield ファイルが期限切れなら通常動作。"""
+        state_file = tmp_path / "broadcast_yield.json"
+        import time
+        state_file.write_text(json.dumps({
+            "active": True,
+            "corner": "weather",
+            "activated_at": time.time() - 7200,
+            "expires_at": time.time() - 100,  # expired
+        }), encoding="utf-8")
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(state_file))
+
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        coord.start("sorengame", request_id=str(uuid.uuid4()))
+        sorengame_adapter = trackers["sorengame"]
+
+        result = coord.switch("weather-view", request_id=str(uuid.uuid4()))
+        assert result.status == "succeeded"
+        assert sorengame_adapter.drain_called, "drain should proceed when yield is expired"
+
+    def test_yield_broken_file_normal_behavior(self, tmp_path, monkeypatch):
+        """yield ファイルが壊れていれば通常動作（fail-open-to-normal）。"""
+        state_file = tmp_path / "broadcast_yield.json"
+        state_file.write_text("{broken json", encoding="utf-8")
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(state_file))
+
+        trackers = {}
+        coord = _make_coordinator(tmp_path, trackers)
+        coord.start("sorengame", request_id=str(uuid.uuid4()))
+        sorengame_adapter = trackers["sorengame"]
+
+        result = coord.switch("weather-view", request_id=str(uuid.uuid4()))
+        assert result.status == "succeeded"
+        assert sorengame_adapter.drain_called, "drain should proceed when yield file is broken"
+
+
+class TestYieldSkipHelper:
+    """_yield_skip_for_old_active の単体テスト。"""
+
+    def test_sorengame_with_yield_active(self, tmp_path, yield_env):
+        old_active = {"game": "sorengame", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is True
+
+    def test_sorengame_without_yield(self, tmp_path, no_yield_env):
+        old_active = {"game": "sorengame", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is False
+
+    def test_non_sorengame_with_yield(self, tmp_path, yield_env):
+        old_active = {"game": "nethack", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is False
+
+    def test_none_old_active(self, tmp_path, yield_env):
+        assert GameSwitchCoordinator._yield_skip_for_old_active(None) is False
+
+    def test_non_dict_old_active(self, tmp_path, yield_env):
+        assert GameSwitchCoordinator._yield_skip_for_old_active("sorengame") is False
+
+    def test_soren91_never_yields(self, tmp_path, yield_env):
+        """soren91 は yield 対象外（game 名が sorengame ではないため）。"""
+        old_active = {"game": "soren91", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is False

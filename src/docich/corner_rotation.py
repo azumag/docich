@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 
+from .corner_occupancy import TERMINAL_OUTCOMES, append_terminal_observation, parse_timestamp
 from .corner_catalog import (
     DURATION_CLASSES,
     RETIRED_ADAPTERS,
@@ -383,6 +384,7 @@ class CornerRotationManager:
         # advanced by ``save``). ``save`` compares the state's reason against
         # it to keep ``reason_since`` at the moment the reason first appeared.
         self._saved_reason = None
+        self._occupancy_logged = set()
 
     @contextmanager
     def locked(self):
@@ -1578,6 +1580,7 @@ class CornerRotationManager:
                 status = raw.get("status", "idle")
                 if status not in BUSY | TERMINAL:
                     raise RotationError("unknown adapter state", kind="adapter-state")
+                self._record_corner_occupancy(history_id, raw, now)
                 try:
                     self._notice_unowned_terminal(state, corner_id, adapter, raw, now)
                 except Exception as exc:
@@ -1727,6 +1730,25 @@ class CornerRotationManager:
                     if stamp > previous:
                         state["history"].append(dict(corner=history_id, at=stamp, source="execution"))
         return busy
+
+    def _record_corner_occupancy(self, corner_id, raw, now):
+        """Best-effort measurement row; never gates or alters rotation."""
+        started = parse_timestamp(raw.get("started_at"))
+        ended = parse_timestamp(raw.get("ended_at"))
+        if ended is None:
+            ended = parse_timestamp(raw.get("completed_at"))
+        if raw.get("status") not in TERMINAL_OUTCOMES or started is None or ended is None:
+            return
+        key = (corner_id, started, ended)
+        if key in self._occupancy_logged:
+            return
+        try:
+            append_terminal_observation(self.g.state_dir, corner_id, raw, recorded_at=now)
+        except Exception as exc:
+            print(f"[corner-rotation] occupancy log failed: {type(exc).__name__}",
+                  file=sys.stderr)
+        else:
+            self._occupancy_logged.add(key)
 
     def _state_path_blocked(self, corner_id):
         """True while this corner's shared state file holds an unretired owner."""
@@ -3536,6 +3558,7 @@ class CornerRotationManager:
                     state["last_seen_at"], timestamp(self.clock()))
                 status = result if isinstance(result, str) else result.status
                 for raw in adapter.observations():
+                    self._record_corner_occupancy(pending["corner"], raw, timestamp(self.clock()))
                     if raw.get("rotation_request_id") == pending["request_id"] and raw.get("started_at") is not None:
                         actual_start = timestamp(raw["started_at"])
                         state["last_slot_at"] = max(state["last_slot_at"], actual_start)
