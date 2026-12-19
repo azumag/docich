@@ -7,8 +7,6 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ops.vm_actions.tests import _ab_gate_support
-
 ROOT = Path(__file__).resolve().parents[3]
 GATEWAY = ROOT / 'ops/vm_actions/gateway.py'
 
@@ -126,7 +124,6 @@ class DeployStateTransactionTests(unittest.TestCase):
                          intermediate=False, delete_file=False):
         live = self.base / 'soren-live'
         live.mkdir()
-        _ab_gate_support.install_clear_gate(live)
         (live / 'strategy.py').write_text(live_text)
         (live / 'runtime.txt').write_text('runtime-live-mutated\n')
         (live / 'second.txt').write_text('second-v1\n')
@@ -182,27 +179,6 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
         return live, subremote, old_parent, new_parent
 
-    def _assert_deferred(self, live, old_parent, new_parent, result, before, prior=None):
-        # docich#6588: docich advances, live projection bytes do not.
-        prior = prior or {}
-        self.assertEqual(result['projection']['status'], 'deferred')
-        self.assertEqual(result['projection']['from'], old_parent)
-        self.assertEqual(result['projection']['to'], old_parent)
-        self.assertEqual(result['projection']['pending_to'], new_parent)
-        self.assertEqual((live / 'strategy.py').read_bytes(), before)
-        self.assertEqual((live / 'strategy.py').stat().st_mode & 0o777, 0o644)
-        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertEqual(state['sha'], new_parent)
-        self.assertEqual(state['projection_base'], old_parent)
-        self.assertEqual(state['projection_deferred']['from'], old_parent)
-        self.assertEqual(state['projection_deferred']['to'], new_parent)
-        self.assertNotIn('deployment_intent', state)
-        self.assertEqual(state.get('managed_projection_files', {}), prior.get('managed_projection_files', {}))
-        self.assertEqual(state.get('pending_repairs', []), prior.get('pending_repairs', []))
-        head = subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip()
-        self.assertEqual(head, new_parent)
-        return state
-
     def _docich_only_commit(self, name):
         candidate = self.base / 'candidate-projection'
         (candidate / f'{name}.txt').write_text(name + '\n')
@@ -213,108 +189,91 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
         return sha
 
-    def test_consecutive_deferrals_keep_live_base_and_later_commit_applies_it(self):
+    def test_active_ab_state_does_not_defer_projection(self):
+        # Owner decision 2026-12-20: the A/B deploy hold is removed. A live
+        # ab_state.json (active experiment) must not hold back any projection
+        # byte; generation separation is soviet_now's own responsibility.
         live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.set_gate_rc(live, 1)
-        before = (live / 'strategy.py').read_bytes()
+        state_dir = live / 'tmp' / 'state'
+        state_dir.mkdir(parents=True)
+        (state_dir / 'ab_state.json').write_text(
+            json.dumps({'a_hash': 'a' * 64, 'b_hash': 'b' * 64}), encoding='utf-8')
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-            later = self._docich_only_commit('later')
-            # The gitlink did not move after new_parent, but live is still at
-            # old_parent, so this docich-only deploy must defer again from it.
-            result = gw.deploy_git(self.cfg, 'docich', later)
-            self._assert_deferred(live, old_parent, later, result, before)
-            final = self._docich_only_commit('final')
-            _ab_gate_support.set_gate_rc(live, 0)
-            result = gw.deploy_git(self.cfg, 'docich', final)
-        self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': final})
-        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
-        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertEqual(state['sha'], final)
-        self.assertNotIn('projection_deferred', state)
-        self.assertNotIn('projection_base', state)
-
-    def test_ab_gate_active_defers_projection_and_deploys_docich(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.set_gate_rc(live, 1)
-        before = (live / 'strategy.py').read_bytes()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        state = self._assert_deferred(live, old_parent, new_parent, result, before)
-        self.assertTrue(state['projection_deferred']['reason'].startswith('active:'))
-        markers = list((self.state / 'ab-gate').glob('*.json'))
-        self.assertTrue(markers)
-        self.assertEqual(json.loads(markers[-1].read_text())['outcome'], 'active')
-
-    def test_deferred_projection_is_applied_by_next_deploy_after_gate_clears(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.set_gate_rc(live, 1)
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-            status = gw.status_result(self.cfg, 'docich', 'production', new_parent)
-            self.assertEqual(status['status'], 'configured')
-            self.assertEqual(status['projection_deferred']['to'], new_parent)
-            _ab_gate_support.set_gate_rc(live, 0)
             result = gw.deploy_git(self.cfg, 'docich', new_parent)
         self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': new_parent})
         self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
         state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertNotIn('projection_deferred', state)
-        self.assertNotIn('projection_base', state)
         self.assertEqual(state['sha'], new_parent)
+        for key in ('projection_deferred', 'projection_base', 'projection_advanced'):
+            self.assertNotIn(key, state)
 
-    def test_deferred_deploy_ignores_live_preimage_drift(self):
-        # The 2026-12-10 VM had a 0664 runtime file whose bytes matched the old
-        # blob. A deferred deploy must not plan (and fail) on that drift.
+    def test_legacy_deferred_state_converges_on_next_deploy(self):
+        # A state written by a pre-removal gateway (partial projection ledger)
+        # must still converge: ledger entries are the live preimage, everything
+        # else projects from projection_base, and the legacy keys self-clean.
         live, subremote, old_parent, new_parent = self._projection_case()
-        (live / 'strategy.py').chmod(0o664)
-        _ab_gate_support.set_gate_rc(live, 1)
+        import hashlib
+        advanced_text = 'advanced-independent\n'
+        (live / 'independent.sh').write_text(advanced_text)
+        ledger_meta = {'sha256': hashlib.sha256(advanced_text.encode()).hexdigest(), 'mode': 0o644}
+        # The ledger path is a real changed path in this deploy range, so give
+        # the submodule the same change: the converged result must be the new
+        # target bytes, not the ledger bytes.
+        (subremote / 'independent.sh').write_text('independent-v2\n')
+        subprocess.run(['git', '-C', subremote, 'add', '-A'], check=True)
+        subprocess.run(['git', '-C', subremote, 'commit', '-qm', 'independent'], check=True)
+        sub_v3 = subprocess.check_output(['git', '-C', subremote, 'rev-parse', 'HEAD'], text=True).strip()
+        candidate = self.base / 'candidate-projection'
+        subprocess.run(['git', '-C', candidate, 'update-index', '--cacheinfo',
+                        f'160000,{sub_v3},games/soviet_now'], check=True)
+        subprocess.run(['git', '-C', candidate, 'commit', '-qm', 'bump-again'], check=True)
+        final_parent = subprocess.check_output(['git', '-C', candidate, 'rev-parse', 'HEAD'], text=True).strip()
+        bundle = gw.bundle_file(self.cfg, 'docich', final_parent)
+        subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
+        # Hand-craft the exact state a pre-removal gateway would have left:
+        # docich at new_parent, live projection only converged to old_parent,
+        # one independent path ahead of base and recorded in the ledger.
+        state_path = gw.current_file(self.cfg, 'docich')
+        state = gw.read_json(state_path)
+        state.update({
+            'projection_base': old_parent,
+            'projection_deferred': {'reason': 'active:active_ab', 'from': old_parent, 'to': new_parent},
+            'projection_advanced': {'schema': 1, 'to': new_parent,
+                                    'files': {'games/soviet_now': {'independent.sh': ledger_meta}}},
+        })
+        gw.write_json(state_path, state)
+        # A base-preimage file: live holds old bytes for strategy.py (v1).
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual(result['projection']['status'], 'deferred')
-        self.assertEqual((live / 'strategy.py').stat().st_mode & 0o777, 0o664)
-        self.assertEqual((live / 'strategy.py').read_text(), 'v1\n')
+            result = gw.deploy_git(self.cfg, 'docich', final_parent)
+        self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': final_parent})
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
+        self.assertEqual((live / 'independent.sh').read_text(), 'independent-v2\n')
+        state = gw.read_json(state_path)
+        self.assertEqual(state['sha'], final_parent)
+        for key in ('projection_deferred', 'projection_base', 'projection_advanced'):
+            self.assertNotIn(key, state)
 
-    def test_ab_gate_invalid_state_defers_projection(self):
+    def test_legacy_ledger_path_drift_still_fails_closed(self):
+        # The ledger only trusts bytes it recorded; unknown live drift on a
+        # ledger path must still refuse the deploy instead of being overwritten.
         live, subremote, old_parent, new_parent = self._projection_case()
-        _ab_gate_support.write_raw_state(live, '{invalid json')
-        before = (live / 'strategy.py').read_bytes()
+        import hashlib
+        advanced_text = 'advanced-independent\n'
+        ledger_meta = {'sha256': hashlib.sha256(advanced_text.encode()).hexdigest(), 'mode': 0o644}
+        (live / 'independent.sh').write_text('tampered-live\n')
+        state_path = gw.current_file(self.cfg, 'docich')
+        state = gw.read_json(state_path)
+        state.update({
+            'projection_base': old_parent,
+            'projection_deferred': {'reason': 'active:active_ab', 'from': old_parent, 'to': old_parent},
+            'projection_advanced': {'schema': 1, 'to': old_parent,
+                                    'files': {'games/soviet_now': {'independent.sh': ledger_meta}}},
+        })
+        gw.write_json(state_path, state)
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        self._assert_deferred(live, old_parent, new_parent, result, before)
-
-    def test_ab_gate_is_rechecked_before_first_live_write(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        before = (live / 'strategy.py').read_bytes()
-        refusal = gw.ab_gate.GateRefused(gw.ab_gate.ACTIVE, 'active_ab')
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
-             mock.patch.object(gw.ab_gate, 'check', side_effect=[gw.ab_gate.CLEAR, refusal]) as check:
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual(check.call_count, 2)
-        self._assert_deferred(live, old_parent, new_parent, result, before)
-
-    def test_ab_gate_unknown_defers_projection(self):
-        live, subremote, old_parent, new_parent = self._projection_case()
-        (live / 'strategy' / 'ab_gate_on_merge.sh').unlink()
-        before = (live / 'strategy.py').read_bytes()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            result = gw.deploy_git(self.cfg, 'docich', new_parent)
-        state = self._assert_deferred(live, old_parent, new_parent, result, before)
-        self.assertTrue(state['projection_deferred']['reason'].startswith('unknown:'))
-
-    def test_ab_gate_is_not_consulted_without_projection_change(self):
-        live, subremote, _old_parent, new_parent = self._projection_case()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-        docich_only = self._docich_only_commit('docich-only')
-        _ab_gate_support.set_gate_rc(live, 1)
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
-             mock.patch.object(gw.ab_gate, 'check', side_effect=AssertionError('gate consulted')):
-            result = gw.deploy_git(self.cfg, 'docich', docich_only)
-        self.assertEqual(result['projection']['status'], 'applied')
-        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
-        self.assertEqual(state['sha'], docich_only)
-        self.assertNotIn('projection_deferred', state)
+            with self.assertRaisesRegex(ValueError, 'drift'):
+                gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual((live / 'independent.sh').read_text(), 'tampered-live\n')
 
     def test_projection_updates_only_changed_submodule_paths(self):
         live, subremote, _old_parent, new_parent = self._projection_case()

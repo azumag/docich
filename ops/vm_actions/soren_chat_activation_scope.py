@@ -109,71 +109,6 @@ def comparison_has_chat_runtime_change(data, before, after):
                for item in files)
 
 
-def _load_gateway_policy():
-    """Load only sibling trusted policy constants from the control checkout."""
-    import importlib.util
-    path = Path(__file__).with_name('gateway.py')
-    spec = importlib.util.spec_from_file_location('vmops_chat_activation_gateway', path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def _valid_detail(detail, sha):
-    if not isinstance(detail, dict) or detail.get('sha') != sha:
-        raise ValueError('commit detail is unverified')
-    files = detail.get('files')
-    if not isinstance(files, list) or not files or not all(isinstance(item, dict) for item in files):
-        raise ValueError('commit detail file list unavailable')
-    # GitHub caps this array at 300.  At the cap truncation is indistinguishable
-    # from an exact 300-file commit, so the co-change proof is unavailable.
-    if len(files) >= 300:
-        raise ValueError('commit detail file list is truncated')
-    return files
-
-
-def deferred_runtime_projected(data, details, before, after, is_runtime_path, policy=None) -> bool:
-    """Whether a deferred/partial projection provably included a runtime file.
-
-    This mirrors the gateway's co-change hold using one verified commit-detail
-    response per compared commit.  It is deliberately strict: malformed,
-    truncated, diverged or rollback-shaped input is not proof of projection.
-    """
-    _files, commit_shas, status = verify_comparison(data, before, after)
-    if status != 'ahead' or len(commit_shas) > 50:
-        return False
-    if policy is None:
-        policy = _load_gateway_policy()
-    if not isinstance(details, dict) or set(details) != set(commit_shas):
-        raise ValueError('commit detail set is incomplete')
-
-    detail_files = {sha: _valid_detail(details[sha], sha) for sha in commit_shas}
-    holds = set()
-    for files in detail_files.values():
-        if any(policy._is_ab_protected_path(item.get('filename')) for item in files):
-            holds.update(
-                item.get('filename')
-                for item in files
-                if not policy._is_ab_protected_path(item.get('filename'))
-                and (item.get('filename') not in policy.AB_INDEPENDENT_EVAL_SOURCED
-                     or item.get('status') == 'removed')
-            )
-
-    for files in detail_files.values():
-        for item in files:
-            path = item.get('filename')
-            if (is_runtime_path(path)
-                    and not policy._is_ab_protected_path(path)
-                    and path not in holds):
-                return True
-    return False
-
-
-def deferred_chat_runtime_projected(data, details, before, after, policy=None) -> bool:
-    """Whether a deferred/partial projection provably included a chat runtime file."""
-    return deferred_runtime_projected(data, details, before, after, is_chat_runtime_path, policy)
-
-
 def classify_applied(data, before, after) -> str:
     try:
         if comparison_has_chat_runtime_change(data, before, after):
@@ -186,13 +121,6 @@ def classify_applied(data, before, after) -> str:
         return 'restart'
 
 
-def classify_deferred(data, details, before, after) -> str:
-    try:
-        return 'restart' if deferred_chat_runtime_projected(data, details, before, after) else 'skip'
-    except ValueError:
-        return 'unknown'
-
-
 def _read_json(path: Path):
     if path.stat().st_size > 8 * 1024 * 1024:
         raise ValueError('json too large')
@@ -201,23 +129,12 @@ def _read_json(path: Path):
 
 def main(args):
     try:
-        if len(args) not in (5, 6):
+        if len(args) != 5 or args[1] != 'applied':
             return 2
-        mode = args[1]
         data = _read_json(Path(args[2]))
         before, after = args[3], args[4]
-        if mode == 'applied' and len(args) == 5:
-            print(classify_applied(data, before, after))
-            return 0
-        if mode == 'deferred' and len(args) == 6:
-            detail_dir = Path(args[5])
-            details = {}
-            for path in detail_dir.iterdir():
-                if SHA_RE.fullmatch(path.name):
-                    details[path.name] = _read_json(path)
-            print(classify_deferred(data, details, before, after))
-            return 0
-        return 2
+        print(classify_applied(data, before, after))
+        return 0
     except (OSError, ValueError, TypeError, AttributeError, json.JSONDecodeError):
         return 2
 
