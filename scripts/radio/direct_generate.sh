@@ -82,6 +82,19 @@ _docich_direct_generate() {
 	return "$rc"
 }
 
+# Terminal dispatcher control outcomes are not provider failures.  In
+# particular rc 91/92 are runtime gate/queue give-up contracts, rc 124 means
+# the bounded chain already consumed its time budget, and rc 130 is an
+# interrupt.  Retrying those through the legacy CLI would change the contract
+# or silently exceed the operator budget.  Ordinary rc 1/2 failures may use
+# the caller's legacy fallback.
+_docich_direct_fallback_allowed_rc() {
+	case "$1" in
+	91|92|124|130) return 1 ;;
+	*) return 0 ;;
+	esac
+}
+
 # Radio generation policy shared by ai_generate_list call sites.  Direct HTTP
 # gets the long-generation ceiling explicitly; all-stage failure falls back to
 # the exact legacy ai_generate_list invocation unless the operator disables it.
@@ -102,7 +115,8 @@ _docich_radio_generate_with_ai_fallback() {
 		fi
 		[ "$rc" -eq 0 ] || output=""
 	fi
-	if { [ "$direct_attempted" != "1" ] || [ "${DOCICH_RADIO_DIRECT_FALLBACK_CLI:-1}" = "1" ]; } &&
+	if { [ "$direct_attempted" != "1" ] ||
+		{ [ "${DOCICH_RADIO_DIRECT_FALLBACK_CLI:-1}" = "1" ] && _docich_direct_fallback_allowed_rc "$rc"; }; } &&
 		{ [ "$rc" -ne 0 ] || [ -z "$output" ]; }; then
 		if [ -n "$failure_kind_file" ]; then
 			if output=$(ai_generate_list "$label" "$prompt_file" "$legacy_agents" \
