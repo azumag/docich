@@ -279,17 +279,33 @@ def _theme_prompt(recent: Sequence[Mapping[str, str]]) -> str:
     return value
 
 
+def _schema_validation(parser):
+    """Validate provider output inside the fallback chain and remember a schema failure."""
+    state = {"invalid": False}
+
+    def validate(output):
+        try:
+            parser(output)
+        except (TypeError, UnicodeError, ValueError, json.JSONDecodeError):
+            state["invalid"] = True
+            return False
+        return True
+
+    return validate, state
+
+
 def _generate_geography_theme(*, env, chain, generator, timeout_deadline: float,
                               clock, state_dir) -> tuple[dict[str, object], tuple[str, ...]]:
     history = _load_theme_history(state_dir)
     for _attempt in range(2):
-        remaining = timeout_deadline - clock()
-        if remaining <= 0:
+        if timeout_deadline - clock() <= 0:
             raise _ThemeFailure("timeout")
         try:
             prompt = _theme_prompt(history)
         except (TypeError, UnicodeError, ValueError) as exc:
             raise _ThemeFailure("input_limit") from exc
+        validator, validation = _schema_validation(_generated_theme)
+        remaining = timeout_deadline - clock()
         try:
             result = (generator or run_prompt)(
                 None,
@@ -298,13 +314,14 @@ def _generate_geography_theme(*, env, chain, generator, timeout_deadline: float,
                 prompt_text=prompt,
                 timeout_sec=remaining,
                 env=dict(env),
+                validator=validator,
             )
         except Exception as exc:
             raise _ThemeFailure("generation_failed") from exc
         if clock() >= timeout_deadline:
             raise _ThemeFailure("timeout")
         if type(result) is not DispatchResult or not result.ok:
-            raise _ThemeFailure("generation_failed")
+            raise _ThemeFailure("invalid_output" if validation["invalid"] else "generation_failed")
         try:
             theme = _generated_theme(result.output)
         except (TypeError, UnicodeError, ValueError) as exc:
@@ -559,9 +576,11 @@ def produce_record(
     except (TypeError, UnicodeError, ValueError):
         return ProductionResult("input_limit")
 
-    remaining = deadline - clock()
-    if remaining <= 0:
+    if deadline - clock() <= 0:
         return ProductionResult("timeout")
+    keys = generated_keys(corner_id)
+    validator, validation = _schema_validation(lambda output: _generated(output, keys))
+    remaining = deadline - clock()
     try:
         result = (generator or run_prompt)(
             None,
@@ -570,12 +589,13 @@ def produce_record(
             prompt_text=prompt,
             timeout_sec=remaining,
             env=dict(env),
+            validator=validator,
         )
         if clock() >= deadline:
             return ProductionResult("timeout")
         if type(result) is not DispatchResult or not result.ok:
-            return ProductionResult("generation_failed")
-        generated = _generated(result.output, generated_keys(corner_id))
+            return ProductionResult("invalid_output" if validation["invalid"] else "generation_failed")
+        generated = _generated(result.output, keys)
     except (TypeError, UnicodeError, ValueError):
         return ProductionResult("invalid_output")
     except Exception:
