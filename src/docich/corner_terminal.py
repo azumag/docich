@@ -1,6 +1,9 @@
 """Read-only terminal observations shared by scheduling and slot ownership."""
 import datetime as dt
+import json
 import math
+import os
+from pathlib import Path
 
 from .game_switch import GameSwitchStore
 
@@ -89,3 +92,84 @@ def normalize_terminal_paper_failure(state_dir, state, target_game="paper-view")
     normalized = dict(state)
     normalized["status"] = "completed"
     return normalized
+
+
+_RETIRED_CHART_TERMINAL_STATUSES = frozenset({"idle", "completed", "interrupted", "expired"})
+
+
+def _chart_runtime_alive(state_dir, state):
+    """Whether the old chart view's runtime record proves a live PID.
+
+    True: live owner. False: no live record (missing or dead PID). None: the
+    record is unreadable/ambiguous, so callers keep the fail-closed canonical
+    check instead of guessing.
+    """
+    identity = state.get("chart_runtime_identity")
+    if not isinstance(identity, dict):
+        return None
+    runtime_id = identity.get("runtime_id")
+    if (not isinstance(runtime_id, str) or not runtime_id
+            or runtime_id in {".", ".."} or "/" in runtime_id or "\\" in runtime_id):
+        return None
+    path = Path(state_dir) / "runtimes" / runtime_id / "chart_view_runtime.json"
+    try:
+        if path.is_symlink():
+            return None
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    pid = record.get("pid")
+    if record.get("status") != "active" or type(pid) is not int or pid < 1:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return None
+    return True
+
+
+def normalize_terminal_chart_state(state_dir, state, target_game="chart-659"):
+    """Treat leftover retired chart-659 state as terminal once no owner remains.
+
+    chart-659 was removed from the catalog. An old ledger can still list it in
+    ``known_corners`` and a chart state file may still be ``starting`` or
+    ``active``; without this normalization the retired observer would pin the
+    shared rotation slot forever. A live view PID or a canonical GameSwitch
+    state that still owns chart-659 stays busy (fail closed).
+    """
+    if (not isinstance(state, dict)
+            or state.get("status") in _RETIRED_CHART_TERMINAL_STATUSES):
+        return state
+    if state.get("game", target_game) != target_game:
+        return state
+    alive = _chart_runtime_alive(state_dir, state)
+    if alive is True:
+        return state
+    if alive is False:
+        normalized = dict(state)
+        normalized["status"] = "interrupted"
+        return normalized
+    try:
+        canonical, missing = GameSwitchStore(state_dir).canonical.load()
+    except Exception:
+        return state
+    if missing:
+        normalized = dict(state)
+        normalized["status"] = "interrupted"
+        return normalized
+    phase = canonical.get("phase")
+    active = canonical.get("active")
+    active_game = active.get("game") if isinstance(active, dict) else None
+    if phase in {"idle", "ready"} and active_game != target_game:
+        normalized = dict(state)
+        normalized["status"] = "interrupted"
+        return normalized
+    return state

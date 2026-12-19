@@ -849,6 +849,7 @@ _enqueue_audio_text_unlocked() {
 	case "$source" in
 	hanjuku_commentary|hanjuku:commentary) source_game="hanjuku-hero" ;;
 	trpg:*) source_game="trpg-view" ;;
+	# Retired chart-659 namespace: keep it bound so old producers stay fail-closed.
 	chart:chart-659) source_game="chart-659" ;;
 	new-corner:*-view) source_game="${source#new-corner:}" ;;
 	esac

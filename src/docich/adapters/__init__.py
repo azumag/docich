@@ -83,8 +83,10 @@ def make_coordinator_adapter(g, spec: RuntimeSpec):
         from .weather_program import make_weather_view_adapter
         return make_weather_view_adapter(g, spec)
     if spec.game == "chart-659":
-        from .chart_659_program import make_chart_view_adapter
-        return make_chart_view_adapter(g, spec)
+        # Retired view: keep a teardown-only adapter so an older persisted
+        # GameSwitch runtime can be stopped/recovered without an import error.
+        from .retired_chart_program import make_retired_chart_view_adapter
+        return make_retired_chart_view_adapter(g, spec)
     if spec.game == "tsuitate-view":
         from .tsuitate_program import make_tsuitate_view_adapter
         return make_tsuitate_view_adapter(g, spec)

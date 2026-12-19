@@ -1868,7 +1868,7 @@ _CORNER_MANUAL_LAUNCHERS = {
     "paper": ("docich-paper-corner-manual", False, False),
 }
 # Weather uses the durable common queue; it has no detached one-off runner.
-_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "chart", "jiji_news", "newcorner", "kenbun"})
+_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "jiji_news", "newcorner", "kenbun"})
 # hanjuku-hero (#2024) は非CLIゲームのため one-off runner を使えない。開始は
 # docich.hanjuku_corner / start-hanjuku と同じ共通 coordinator への durable 予約
 # (CornerRotationManager.queue_manual) で行う。adapter が game のままなので
@@ -1883,7 +1883,6 @@ _CORNER_QUEUED_MANUAL_LABELS = {
     "doushi": ("doushi", "同志カード"),
     "puyo": ("puyo", "連鎖パズル対戦"),
     "trpg": ("trpg", "TRPG"),
-    "chart": ("chart", "チャート解説"),
     "jiji_news": ("jiji-news", "時事ニュース"),
     "mystery": ("mystery", "AI探偵ミステリー"),
     "newcorner": ("new-corner", "生成コーナー"),
