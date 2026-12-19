@@ -53,6 +53,7 @@ def test_national_counts_replace_old_four_before_recruitment_planning():
     main = _main_on('ステータス')
     assert house.step(parse(main), mem, main) == [p.pad('a')]
     page = _country_page1(generals=6, soldiers=0)
+    assert house.step(parse(page), mem, page) == []
     assert house.step(parse(page), mem, page) == [p.pad('a')]
     assert roster.country_count(mem, 'generals') == 6
     assert roster.country_count(mem, 'soldiers') == 0
@@ -128,6 +129,7 @@ def test_fresh_count_replaces_an_unpaid_batch_planned_from_four_generals():
     main = _main_on('ステータス', month=8)
     assert house.step(parse(main), mem, main) == [p.pad('a')]
     page = _country_page1(month=8, generals=6, soldiers=70)
+    assert house.step(parse(page), mem, page) == []
     assert house.step(parse(page), mem, page) == [p.pad('a')]
     assert 'recruit_batch' not in shop
     assert 'recruit_measured_budget' not in shop

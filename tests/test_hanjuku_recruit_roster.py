@@ -424,6 +424,7 @@ def test_field_scan_then_month_boundary_rescans_with_count_only(names):
     status_frame=_main_on('ステータス')
     assert house.step(parse(status_frame),mem,status_frame)==[]
     page1=_country_page1()
+    assert house.step(parse(page1),mem,page1)==[]
     assert house.step(parse(page1),mem,page1)==[p.pad('a')]
     page2=_country_page2()
     assert house.step(parse(page2),mem,page2)==[p.pad('b')]
@@ -539,6 +540,8 @@ def _month_roster(state, visited=None):
         c.text(24, 39, 'わがくにの じょうたい')
         c.text(24, 71, 'しゅうにゅう 300G')
         page1 = c.frame()  # no readable headcount; not zero
+    if visited is None:
+        assert house.step(parse(page1), mem, page1) == []
     assert house.step(parse(page1), mem, page1) == [p.pad('a')]
     page2 = _country_page2()
     assert house.step(parse(page2), mem, page2) == [p.pad('b')]
