@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import fcntl
-import hashlib
 import os
 from pathlib import Path
 import re
@@ -20,6 +19,7 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gateway as drift_gateway
 import hanjuku_evidence as evidence
 
 OPERATION = "hanjuku_evidence"
@@ -131,8 +131,14 @@ def operations_lock():
 
 
 def verify_installed_source(sha):
-    # Compare bytes but never execute candidate/repository code. A stale
-    # installed exporter must be explicitly upgraded, not silently substituted.
+    """Return fixed drift metadata while preserving untrusted/unknown failures.
+
+    Evidence list/export are read-only operations over already-recorded files.
+    A byte-proven stale root-owned installation therefore warns instead of
+    rejecting the evidence operation. Missing or unreadable checkout/installed
+    bytes are not a proven drift and still fail closed.
+    """
+    warnings = []
     for name in INSTALLED_FILES:
         installed = _trusted_read(INSTALL / name, 256 * 1024)
         result = subprocess.run(
@@ -142,9 +148,40 @@ def verify_installed_source(sha):
             timeout=10, check=False,
             env={"PATH": "/usr/bin:/bin", "LANG": "C", "GIT_OPTIONAL_LOCKS": "0"},
         )
-        if (result.returncode != 0 or len(result.stdout) > 256 * 1024
-                or hashlib.sha256(result.stdout).digest() != hashlib.sha256(installed).digest()):
+        if result.returncode != 0 or len(result.stdout) > 256 * 1024:
             raise evidence.EvidenceError("installed_source_mismatch")
+        warning = drift_gateway.source_drift_metadata(installed, result.stdout, source=name)
+        if warning is not None:
+            warnings.append(warning)
+    if not warnings:
+        return None
+    primary = next(
+        (warning for warning in warnings if warning["drift_source"] == "gateway.py"),
+        warnings[0],
+    )
+    first = dict(primary)
+    first["drift_sources"] = [warning["drift_source"] for warning in warnings]
+    return first
+
+
+def warn_installed_source_drift(drift):
+    if drift is None:
+        return
+    print(
+        "gateway_drift=true "
+        f"installed_sha={drift['installed_sha']} "
+        f"checkout_sha={drift['checkout_sha']} "
+        "recovery=install_vm_gateway.sh",
+        file=sys.stderr,
+    )
+
+
+def query_payload_with_drift(payload, drift):
+    if drift is None:
+        return payload
+    data = evidence._json(payload)
+    data.update(drift)
+    return evidence._dump(data)
 
 
 def _ready(core, cfg, sha):
@@ -234,9 +271,10 @@ def query(core, config_path, command):
     cfg = load_config(config_path)
     with operations_lock():
         _ready(core, cfg, sha)
-        verify_installed_source(sha)
+        drift = verify_installed_source(sha)
         if mode == "list":
             payload = _completed_candidates(PRODUCTION / "run-soren-live")
+            payload = query_payload_with_drift(payload, drift)
             if not 0 < len(payload) <= MAX_QUERY_JSON:
                 raise evidence.EvidenceError("query_too_large")
         else:
@@ -247,6 +285,7 @@ def query(core, config_path, command):
             if not 0 < len(payload) <= evidence.MAX_TOTAL:
                 raise evidence.EvidenceError("archive_too_large")
         _ready(core, cfg, sha)
+        warn_installed_source_drift(drift)
     return payload
 
 
@@ -256,12 +295,13 @@ def export(core, config_path, command, raw):
     cfg = load_config(config_path)
     with operations_lock():
         _ready(core, cfg, sha)
-        verify_installed_source(sha)
+        drift = verify_installed_source(sha)
         identity, data, missing = evidence.snapshot(PRODUCTION / "run-soren-live", runtime_id)
         ciphertext = evidence.encrypt(evidence.build_archive(identity, data, missing), cert)
         if not 0 < len(ciphertext) <= MAX_CIPHERTEXT:
             raise evidence.EvidenceError("ciphertext_too_large")
         _ready(core, cfg, sha)
+        warn_installed_source_drift(drift)
     return ciphertext
 
 

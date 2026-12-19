@@ -178,10 +178,43 @@ class GatewayTests(EvidenceFixture, unittest.TestCase):
         with self.assertRaises((OSError, g.evidence.EvidenceError)):
             self.export()
 
-    def test_installed_source_must_match_pinned_commit(self):
+    def test_installed_source_drift_warns_but_read_only_export_runs(self):
         (self.install / "hanjuku_evidence.py").write_text("# stale source\n")
-        with self.assertRaisesRegex(g.evidence.EvidenceError, "installed_source_mismatch"):
-            self.export()
+        stderr = io.StringIO()
+        with redirect_stderr(stderr):
+            ciphertext = self.export()
+        self.assertTrue(ciphertext)
+        warning = stderr.getvalue()
+        self.assertIn("gateway_drift=true", warning)
+        self.assertIn("installed_sha=", warning)
+        self.assertIn("checkout_sha=", warning)
+        self.assertIn("install_vm_gateway.sh", warning)
+
+    def test_installed_source_drift_is_embedded_in_read_only_query_json(self):
+        (self.install / "gateway.py").write_text("# stale gateway\n")
+        payload = g.query(
+            self.core,
+            self.cfg_path,
+            f"hanjuku_evidence_query docich production {self.sha} list",
+        )
+        data = json.loads(payload)
+        self.assertTrue(data["gateway_drift"])
+        self.assertEqual(data["drift_source"], "gateway.py")
+        self.assertRegex(data["installed_sha"], r"^[0-9a-f]{64}$")
+        self.assertRegex(data["checkout_sha"], r"^[0-9a-f]{64}$")
+        self.assertIn("install_vm_gateway.sh", data["drift_recovery"])
+        self.assertEqual(data["drift_sources"], ["gateway.py"])
+
+    def test_matching_installed_source_has_no_drift_warning_in_query_json(self):
+        payload = g.query(
+            self.core,
+            self.cfg_path,
+            f"hanjuku_evidence_query docich production {self.sha} list",
+        )
+        data = json.loads(payload)
+        self.assertNotIn("gateway_drift", data)
+        self.assertNotIn("installed_sha", data)
+        self.assertNotIn("checkout_sha", data)
 
     def test_untrusted_installed_permissions(self):
         (self.install / "hanjuku_evidence.py").chmod(0o666)

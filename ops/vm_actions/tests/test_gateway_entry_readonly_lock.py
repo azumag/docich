@@ -37,6 +37,8 @@ class GatewayEntryReadOnlyLockTests(unittest.TestCase):
         core.status_result = Mock(return_value={"status": "configured", "sha": self.sha})
         core.diagnostics_result = Mock(return_value={"status": "diagnosed", "sha": self.sha, "diagnostics": {"status": "ok"}})
         core.github_auth_diagnostics = Mock(return_value={"status": "diagnosed", "sha": self.sha, "api_read": "verified"})
+        core.installed_source_drift = Mock(return_value=None)
+        core.merge_drift_warning = Mock(side_effect=lambda result, drift: dict(result) if drift is None else {**result, **drift})
         core.reason_code = Mock(return_value="operation_rejected")
         core._log_unexpected_traceback = Mock()
         core.main = Mock(return_value=None)
@@ -73,6 +75,32 @@ class GatewayEntryReadOnlyLockTests(unittest.TestCase):
                 core.main.assert_not_called()
                 flock.assert_called_once()
                 self.assertEqual(flock.call_args.args[1], entry.fcntl.LOCK_SH | entry.fcntl.LOCK_NB)
+
+    def test_read_only_result_carries_drift_warning_metadata(self):
+        core = self.fake_gateway()
+        drift = {
+            "gateway_drift": True,
+            "installed_sha": "a" * 64,
+            "checkout_sha": "b" * 64,
+            "drift_recovery": "rerun ops/vm_actions/install_vm_gateway.sh through the administrator path",
+        }
+        core.installed_source_drift.return_value = drift
+        with patch.object(entry.fcntl, "flock", return_value=None):
+            rc, payload = self.run_entry(core, f"status docich production {self.sha}")
+        self.assertEqual(rc, 0)
+        self.assertTrue(payload["gateway_drift"])
+        self.assertEqual(payload["installed_sha"], "a" * 64)
+        self.assertEqual(payload["checkout_sha"], "b" * 64)
+        self.assertIn("install_vm_gateway.sh", payload["drift_recovery"])
+
+    def test_matching_read_only_source_has_no_drift_warning(self):
+        core = self.fake_gateway()
+        with patch.object(entry.fcntl, "flock", return_value=None):
+            rc, payload = self.run_entry(core, f"status docich production {self.sha}")
+        self.assertEqual(rc, 0)
+        self.assertNotIn("gateway_drift", payload)
+        self.assertNotIn("installed_sha", payload)
+        self.assertNotIn("checkout_sha", payload)
 
     def test_read_only_fails_fast_when_writer_owns_operation_lock(self):
         core = self.fake_gateway()
