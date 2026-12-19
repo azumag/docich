@@ -1794,7 +1794,7 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
     result['git_gc']=_post_op_git_gc(cfg,repo,root,sha,'post_deploy')
     return result
 
-def deploy_prod(cfg,repo,sha, *, verify_contract=False):
+def deploy_prod(cfg,repo,sha, *, verify_contract=True):
     return deploy_git(cfg,repo,sha, verify_contract=verify_contract)
 
 def rebaseline_git(cfg,repo,sha, *, verify_contract=False):
@@ -1843,7 +1843,7 @@ def rebaseline_git(cfg,repo,sha, *, verify_contract=False):
     result['git_gc']=_post_op_git_gc(cfg,repo,root,sha,'grace')
     return result
 
-def rebaseline(cfg,repo,sha, *, verify_contract=False):
+def rebaseline(cfg,repo,sha, *, verify_contract=True):
     return rebaseline_git(cfg,repo,sha, verify_contract=verify_contract)
 
 def sandbox_argv(work:Path):
@@ -2855,8 +2855,8 @@ def main():
             if op=='upload': result=upload(cfg,repo,target,sha)
             elif op=='bootstrap': result=bootstrap(cfg,repo,sha)
             elif op=='deploy':
-                result=deploy_preview(cfg,repo,sha) if target=='preview' else deploy_prod(cfg,repo,sha,verify_contract=True)
-            elif op=='rebaseline': result=rebaseline(cfg,repo,sha,verify_contract=True)
+                result=deploy_preview(cfg,repo,sha) if target=='preview' else deploy_prod(cfg,repo,sha)
+            elif op=='rebaseline': result=rebaseline(cfg,repo,sha)
             elif op=='exec': result=execute(cfg,repo,target,sha)
             elif op=='reconcile': result=reconcile_presynced(cfg,repo,target,sha)
             elif op=='configure_jev': result=configure_jev(cfg,repo,target,sha)
