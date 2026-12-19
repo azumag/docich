@@ -9832,6 +9832,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2112-command-open-kind-trace",
             "hanjuku-chart-v2113-input-silence-owners",
             "hanjuku-chart-v2114-selector-input-trace",
+            "hanjuku-chart-v2115-concert-b-rearm",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
