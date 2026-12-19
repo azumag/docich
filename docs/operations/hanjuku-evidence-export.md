@@ -33,11 +33,11 @@ GitHub connectorのworkflow artifacts一覧とdownloadを使う。export artifac
 
 認可はowner ID・comment author ID・固定Issue・protected main・workflow refを固定する。
 Actionsは実行前と公開直前に最新mainを照合し、gatewayはproduction configured SHAを検証する。
-root-owned導入コードと指定commitの差異（drift）も検出するが、evidence list/exportは
-VM状態を変更しないread-only operationなので、byte差異が確実な場合は拒否せず、
-`gateway_drift`・installed/checkout SHA・管理者経路での `install_vm_gateway.sh` 再実行案内を
-JSONまたはstderrへ付けて実行する。導入ファイルが読めない・権限が不正・指定commit側を
-確認できない場合はdriftと確定できないため、従来どおりfail-closedで拒否する。
+root-owned gatewayと指定commitの関係はSHA完全一致ではなく契約バージョンで判定する。
+`installed_version >= required_version` なら、互換なsource差異があってもevidence list/exportを
+拒否せず、`gateway_sha_differs`・installed/checkout SHA・両契約バージョンを情報として
+JSONまたはstderrへ付けて実行する。`installed_version < required_version`、バージョン不正、
+導入ファイルが読めない、権限不正、指定commit側を確認できない場合はfail-closedで拒否する。
 mainが進んだ場合は失敗し、新しいコメントで再実行する。
 production configured SHAの照合では、通常のpush deployがevent SHAへ追従する時間だけを扱うため、
 mainがevent SHAのままであることを各回で再確認しながら最大120秒だけ再確認する。それでも一致しない場合、
@@ -78,9 +78,11 @@ Python標準ライブラリと `/usr/bin/openssl` のOpenSSL 3、Linuxを使用�
 4. pinned known_hostsでSSH接続し、固定 `hanjuku_evidence docich production <SHA>` だけを呼ぶ。
    stdinは `{schema: 1, runtime_id, recipient}` の固定JSON。余分なキー、秘密鍵は拒否する。
 5. VMは既存のdeployment lockを共有・非ブロッキングで取得する。本番statusがconfigured、
-   実SHA一致を確認し、root-ownedなインストール済み6ファイルを指定commitと比較する。
-   byte差異だけが検出された場合はread-only exportを継続し、stderrへdrift警告を返す。
-   未信頼な権限・欠落・指定commit側の確認失敗では収集しない。
+   実SHA一致を確認し、root-owned gatewayの契約バージョンが指定commitの要求バージョン以上かを
+   検証する。互換ならSHA差異は情報ログだけとし、非互換・バージョン不正・未信頼な権限・
+   指定commit側の確認失敗では収集しない。アーカイブ組み立て・整形を行う
+   `hanjuku_evidence.py` は特権を必要としないため、root-owned installからは分離し、
+   検証済みproductionの指定commitから読み込む。
 6. 固定 `/home/ubuntu/docich/run-soren-live` 配下の終了済みランを読み取り、
    平文ZIPをディスク保存せず暗号化する。stdoutは暗号文だけで、拒否時は固定エラーと空stdout。
 7. ActionsはサイズとDER AuthEnvelopedDataの外側の形式を検査し、`evidence.cms` **だけ**を
@@ -105,18 +107,22 @@ Actions側の外形検査はMAC検証ではなく、MAC検証は秘密鍵を持�
 新operationが拒否された際のexec/diagnosticsへのフォールバックはない。
 
 管理者がレビュー済みprotected mainから既存 `ops/vm_actions/install_vm_gateway.sh` を更新実行する。
-既存のActions SSH公開鍵を用い、秘密鍵の再生成・公開は不要。installerは3つの新しいhelperを
-root-ownedで配置し、既存のforced-commandをPython `-I`で起動するentryへ切り替える。
-既存のroot-owned設定・他のauthorized_keysは従来どおり保持する。
-この管理者操作を、通常deployや公開リポジトリの汎用execへ紛れ込ませない。
+既存のActions SSH公開鍵を用い、秘密鍵の再生成・公開は不要。installerはforced-command entryと
+特権境界を持つ最小helperをroot-ownedで配置し、既存のforced-commandをPython `-I`で起動するentryへ
+切り替える。`hanjuku_evidence.py` は特権不要なアーカイブ組み立て・整形だけを担当するため、
+trusted installには含めず、検証済みproductionの指定commitから読み込む。これにより証拠の出力形式や
+収集対象の通常修正は通常deployだけで反映される。既存のroot-owned設定・他のauthorized_keysは保持し、
+この管理者操作を通常deployや公開リポジトリの汎用execへ紛れ込ませない。
 
-evidence helper導入前のgatewayは新operationを拒否する。helperの欠落やroot-owned権限不正、
+evidence helper導入前のgatewayは新operationを拒否する。trusted helperの欠落やroot-owned権限不正、
 指定commit側を確認できない場合も拒否する。root-owned設定のproduction rootとoperations stateが
 既定の固定パスと違う場合も、勝手に別のrootへ広げず拒否する。`VMOPS_TESTING`による本番チェックの
-無効化はない。導入済み6ファイルと指定commitのbyte差異は、read-only evidence list/exportでは
-警告付きで実行する。警告の解消、および書き込み・状態変更系operationのfail-closed解除には、
-レビュー済みprotected mainから再び管理者が `install_vm_gateway.sh` を実行する必要がある。
-自動自己更新は行わない。
+無効化はない。`GATEWAY_CONTRACT_VERSION` はinstalled gateway自身の契約版、
+`MIN_GATEWAY_CONTRACT_VERSION` はcheckoutが要求する最小契約版である。新しい特権プリミティブ、
+forced-command/結果schemaの破壊的変更、旧installed gatewayでは安全に処理できない境界変更のときだけ
+要求バージョンを上げる。日常の運用改善、証跡出力修正、互換なリファクタでは上げない。
+`installed_version < required_version` の解除には、レビュー済みprotected mainから管理者が
+`install_vm_gateway.sh` を実行する必要がある。自動自己更新は行わない。
 
 新operationだけにCPU 60秒・アドレス空間512 MiB・実時間120秒・core dump無効を適用する。
 Actions側も実時間と一時ファイル容量を制限する。ゲームや配信のプロセス制限は変更しない。

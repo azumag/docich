@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -180,6 +181,24 @@ class TsuitateStatusGatewayProjectionTests(unittest.TestCase):
         # _ready() runs git status on the production checkout. 256 MiB is not
         # enough for that read on the live repository; keep at least 512 MiB.
         self.assertGreaterEqual(self.module.MAX_ADDRESS_SPACE, 512 * 1024 * 1024)
+
+    def test_gateway_contract_compatibility_replaces_sha_equality(self):
+        core = Mock()
+        base = {"gateway_contract_version": 1, "required_gateway_contract_version": 1,
+                "gateway_contract_compatible": True, "gateway_sha_differs": True}
+        core.installed_contract_status.return_value = base
+        self.module._verify_gateway_contract(core, {}, "a" * 40)
+        core.installed_contract_status.return_value = {**base, "gateway_contract_version": 2}
+        self.module._verify_gateway_contract(core, {}, "a" * 40)
+        core.installed_contract_status.return_value = {
+            **base, "required_gateway_contract_version": 2,
+            "gateway_contract_compatible": False,
+        }
+        with self.assertRaisesRegex(self.module.QueryError, "gateway_contract_incompatible"):
+            self.module._verify_gateway_contract(core, {}, "a" * 40)
+        core.installed_contract_status.side_effect = ValueError("gateway_contract_version_invalid")
+        with self.assertRaisesRegex(self.module.QueryError, "gateway_contract_version_invalid"):
+            self.module._verify_gateway_contract(core, {}, "a" * 40)
 
 
 class TsuitateStatusReplyTests(unittest.TestCase):

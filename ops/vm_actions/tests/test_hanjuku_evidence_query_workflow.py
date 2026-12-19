@@ -255,7 +255,8 @@ class QueryGatewayTests(EvidenceFixture, unittest.TestCase):
         with patch.object(gateway, "load_config", return_value={}), \
                 patch.object(gateway, "operations_lock") as lock, \
                 patch.object(gateway, "_ready"), \
-                patch.object(gateway, "verify_installed_source"), \
+                patch.object(gateway, "verify_gateway_contract", return_value=None), \
+                patch.object(gateway, "activate_checkout_evidence", return_value=gateway.evidence), \
                 patch.object(gateway.evidence, "snapshot", return_value=({"runtime_id": RID}, {}, [])), \
                 patch.object(gateway.evidence, "build_archive", return_value=archive):
             lock.return_value.__enter__ = Mock(return_value=None)
@@ -369,6 +370,57 @@ class WorkflowContractTests(unittest.TestCase):
         )
         result = self.run_list_validator(payload)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_list_validator_accepts_fixed_contract_notice_metadata(self):
+        payload = self.candidate_list(self.candidate())
+        payload.update(
+            gateway_sha_differs=True,
+            contract_source="gateway.py",
+            gateway_contract_version=1,
+            required_gateway_contract_version=1,
+            installed_sha="a" * 64,
+            checkout_sha="b" * 64,
+        )
+        result = self.run_list_validator(payload)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_list_validator_rejects_malformed_contract_notice_metadata(self):
+        for key, value in (
+            ("gateway_sha_differs", False),
+            ("contract_source", "hanjuku_evidence.py"),
+            ("gateway_contract_version", 0),
+            ("required_gateway_contract_version", "1"),
+            ("installed_sha", "not-a-sha"),
+        ):
+            with self.subTest(key=key):
+                payload = self.candidate_list(self.candidate())
+                payload.update(
+                    gateway_sha_differs=True,
+                    contract_source="gateway.py",
+                    gateway_contract_version=1,
+                    required_gateway_contract_version=1,
+                    installed_sha="a" * 64,
+                    checkout_sha="b" * 64,
+                )
+                payload[key] = value
+                result = self.run_list_validator(payload)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("invalid Hanjuku candidate gateway notice", result.stderr)
+
+    def test_list_validator_rejects_mixed_legacy_and_contract_notice_metadata(self):
+        payload = self.candidate_list(self.candidate())
+        payload.update(
+            gateway_sha_differs=True,
+            contract_source="gateway.py",
+            gateway_contract_version=1,
+            required_gateway_contract_version=1,
+            installed_sha="a" * 64,
+            checkout_sha="b" * 64,
+            gateway_drift=True,
+        )
+        result = self.run_list_validator(payload)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("invalid Hanjuku candidate gateway notice", result.stderr)
 
     def test_list_validator_rejects_malformed_drift_warning_metadata(self):
         for key, value in (

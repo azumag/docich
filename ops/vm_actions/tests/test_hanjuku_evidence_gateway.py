@@ -58,11 +58,19 @@ class GatewayTests(EvidenceFixture, unittest.TestCase):
         self.cfg = {"state": str(self.ops), "repos": {"docich": {
             "production": str(self.production), "mode": "git"}}}
         self.cfg_path.write_text(json.dumps(self.cfg))
-        for name in g.INSTALLED_FILES:
+        gateway_source = (b"GATEWAY_CONTRACT_VERSION = 1\n"
+                          b"MIN_GATEWAY_CONTRACT_VERSION = 1\n"
+                          b"# Synthetic compatible gateway\n")
+        for name in g.TRUSTED_INTERFACE_FILES:
             src = self.production / "ops/vm_actions" / name
             src.parent.mkdir(parents=True, exist_ok=True)
-            src.write_text("# Synthetic installed source: " + name + "\n")
+            if name == "gateway.py":
+                src.write_bytes(gateway_source)
+            else:
+                src.write_text("# Synthetic installed source: " + name + "\n")
             shutil.copyfile(src, self.install / name)
+        evidence_source = self.production / "ops/vm_actions/hanjuku_evidence.py"
+        evidence_source.write_bytes((HERE / "hanjuku_evidence.py").read_bytes())
         self.git("init", "-q")
         self.git("add", "ops")
         self.git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -178,46 +186,71 @@ class GatewayTests(EvidenceFixture, unittest.TestCase):
         with self.assertRaises((OSError, g.evidence.EvidenceError)):
             self.export()
 
-    def test_installed_source_drift_warns_but_read_only_export_runs(self):
-        (self.install / "hanjuku_evidence.py").write_text("# stale source\n")
+    def compatible_gateway(self, marker):
+        return (b"GATEWAY_CONTRACT_VERSION = 1\n"
+                b"MIN_GATEWAY_CONTRACT_VERSION = 1\n"
+                + f"# Synthetic compatible gateway {marker}\n".encode())
+
+    def test_compatible_gateway_sha_difference_informs_but_read_only_export_runs(self):
+        (self.install / "gateway.py").write_bytes(self.compatible_gateway("installed"))
         stderr = io.StringIO()
         with redirect_stderr(stderr):
             ciphertext = self.export()
         self.assertTrue(ciphertext)
         warning = stderr.getvalue()
-        self.assertIn("gateway_drift=true", warning)
+        self.assertIn("gateway_sha_differs=true", warning)
         self.assertIn("installed_sha=", warning)
         self.assertIn("checkout_sha=", warning)
-        self.assertIn("install_vm_gateway.sh", warning)
+        self.assertIn("contract_version=1", warning)
+        self.assertIn("required_version=1", warning)
+        self.assertNotIn("install_vm_gateway.sh", warning)
+        self.assertEqual(g.evidence.__name__, "hanjuku_evidence_checkout")
 
-    def test_installed_source_drift_is_embedded_in_read_only_query_json(self):
-        (self.install / "gateway.py").write_text("# stale gateway\n")
+    def test_compatible_gateway_sha_difference_is_embedded_in_read_only_query_json(self):
+        (self.install / "gateway.py").write_bytes(self.compatible_gateway("installed"))
         payload = g.query(
             self.core,
             self.cfg_path,
             f"hanjuku_evidence_query docich production {self.sha} list",
         )
         data = json.loads(payload)
-        self.assertTrue(data["gateway_drift"])
-        self.assertEqual(data["drift_source"], "gateway.py")
+        self.assertTrue(data["gateway_sha_differs"])
+        self.assertEqual(data["contract_source"], "gateway.py")
+        self.assertEqual(data["gateway_contract_version"], 1)
+        self.assertEqual(data["required_gateway_contract_version"], 1)
         self.assertRegex(data["installed_sha"], r"^[0-9a-f]{64}$")
         self.assertRegex(data["checkout_sha"], r"^[0-9a-f]{64}$")
-        self.assertIn("install_vm_gateway.sh", data["drift_recovery"])
-        self.assertEqual(data["drift_sources"], ["gateway.py"])
+        self.assertNotIn("drift_recovery", data)
+        self.assertNotIn("gateway_drift", data)
 
-    def test_matching_installed_source_has_no_drift_warning_in_query_json(self):
+    def test_matching_installed_source_has_no_sha_notice_in_query_json(self):
         payload = g.query(
             self.core,
             self.cfg_path,
             f"hanjuku_evidence_query docich production {self.sha} list",
         )
         data = json.loads(payload)
+        self.assertNotIn("gateway_sha_differs", data)
         self.assertNotIn("gateway_drift", data)
         self.assertNotIn("installed_sha", data)
         self.assertNotIn("checkout_sha", data)
 
+    def test_incompatible_gateway_contract_fails_closed(self):
+        contract = {
+            "gateway_contract_version": 1,
+            "required_gateway_contract_version": 2,
+            "gateway_contract_compatible": False,
+            "gateway_sha_differs": True,
+            "contract_source": "gateway.py",
+            "installed_sha": "a" * 64,
+            "checkout_sha": "b" * 64,
+        }
+        with patch.object(g.drift_gateway, "installed_contract_status", return_value=contract):
+            with self.assertRaisesRegex(g.evidence.EvidenceError, "gateway_contract_incompatible"):
+                self.export()
+
     def test_untrusted_installed_permissions(self):
-        (self.install / "hanjuku_evidence.py").chmod(0o666)
+        (self.install / "gateway.py").chmod(0o666)
         with self.assertRaisesRegex(g.evidence.EvidenceError, "untrusted_installation"):
             self.export()
 
@@ -386,7 +419,8 @@ raise SystemExit(g.main(None, '/not-production'))
     def test_installer_uses_root_owned_isolated_entry(self):
         script = (HERE / "install_vm_gateway.sh").read_text()
         self.assertIn('/usr/bin/python3 -I /usr/local/libexec/azumag-vm-ops/gateway_entry.py', script)
-        self.assertIn('gateway_entry.py hanjuku_evidence_gateway.py hanjuku_evidence.py', script)
+        self.assertIn('gateway_entry.py hanjuku_evidence_gateway.py tsuitate_status_gateway.py', script)
+        self.assertNotIn('hanjuku_evidence_gateway.py hanjuku_evidence.py', script)
         self.assertIn('install -o root -g root -m 0644 "$source_dir/$helper"', script)
         subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
