@@ -220,8 +220,8 @@ interval mode では、次の自動コーナーを最初に決められる時点
   shadow history / shadow slot 上で1 interval ずつ進めて決める。shadow 候補はその一巡で未選択の
   roster corner に限る。本番相当の `(N-1) * interval < cooldown` ではこの制限は既存規則と同じ結果で、
   それ以外の設定でも「各1回ずつ」を優先する。24h/N の動的 interval を使う設定では、
-  生成時点の interval を active な一巡が終わるまで固定し、途中で eligible 数が増えても
-  その一巡の cadence だけは短くしない。
+  active な一巡の cadence を途中で短くしない。eligible 数が増えても生成時点の間隔を保つ一方、
+  pause 等で eligible 数が減って 24h/N が長くなる場合は従来どおり長い方へ合わせる。
 - 確定した順序は `corner_rotation.json` schema v1 の optional `timetable` に保存する。
   ledger schema version は変えない。形式は `{"schema":1,"entries":[corner,...],"generated_at":...,
   "announcement_key":...,"history_markers":{...}}` で、`entries` はこれから自動実行する残りだけを保持する。

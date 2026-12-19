@@ -1701,14 +1701,19 @@ class CornerRotationManager:
         return DAY / len(eligible) if eligible else None
 
     def _fixed_round_interval(self, state, eligible):
-        """Cadence captured with the active round, or the current target."""
+        """Active-round cadence: never shrink it, but allow it to lengthen."""
+        current = self._target_interval(eligible)
         if state.get("timetable") is None:
-            return self._target_interval(eligible)
-        value = state.get("interval_seconds")
-        if (type(value) in (int, float) and not isinstance(value, bool)
-                and math.isfinite(value) and value > 0):
-            return float(value)
-        return self._target_interval(eligible)
+            return current
+        captured = state.get("interval_seconds")
+        if not (type(captured) in (int, float) and not isinstance(captured, bool)
+                and math.isfinite(captured) and captured > 0):
+            return current
+        captured = float(captured)
+        if (type(current) in (int, float) and not isinstance(current, bool)
+                and math.isfinite(current) and current > 0):
+            return max(captured, float(current))
+        return captured
 
     def _eligible(self, *, include_manual_only=False):
         result, excluded = [], {}
