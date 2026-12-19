@@ -3948,6 +3948,53 @@ def test_sortie_without_cards_despite_stock_is_recorded(runtime_dir):
     assert len(seen) == 1
 
 
+def test_sortie_without_cards_surfaces_autocarry_empty_evidence(runtime_dir):
+    # docich#7361: 出撃時点の cards_autocarry_empty（v2111）は発射確認より早く、
+    # 監査の決定窓からこぼれる。同じ step の行を起票証拠へ同梱する。
+    value = _cards_state()
+    _measured_empty_kit(value)
+    autocarry_row = {'decision': 'cards_autocarry_empty', 'chart_step': 'A:1:M1',
+                     'observed_metric': {'path': 'safe_cards',
+                                         'stock': {'ノリウツール': 96},
+                                         'skip_reasons': {'ノリウツール': 'egg_drop'},
+                                         'spent': [], 'dropped': [], 'limit': 3},
+                     'at': 990}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [autocarry_row, _launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    entries = records[0]['sortie_event']['autocarry_empty']
+    assert len(entries) == 1
+    assert entries[0]['path'] == 'safe_cards'
+    assert entries[0]['skip_reasons'] == {'ノリウツール': 'egg_drop'}
+    rendered = audit.render(records[0])
+    assert '出撃時の自動携行評価（safe_cards）' in rendered
+    assert 'ノリウツール:egg_drop' in rendered
+
+
+def test_sortie_without_cards_notes_missing_autocarry_evidence(runtime_dir):
+    value = _cards_state()
+    _measured_empty_kit(value)
+    audit.observe(runtime_dir, audit.capture(value), value, [_launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['sortie_event']['autocarry_empty'] == []
+    assert 'cards_autocarry_empty なし' in audit.render(records[0])
+
+
+def test_autocarry_empty_of_other_steps_is_not_attached(runtime_dir):
+    value = _cards_state()
+    _measured_empty_kit(value)
+    other_step = {'decision': 'cards_autocarry_empty', 'chart_step': 'A:9:M9',
+                  'observed_metric': {'path': 'safe_cards', 'stock': {'ノリウツール': 1}},
+                  'at': 990}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [other_step, _launch_record()], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['sortie_event']['autocarry_empty'] == []
+
+
 def test_non_boss_sortie_ignores_boss_only_stock(runtime_dir):
     # #5510: メガパタ is an ordinary chapter-3 castle. バルムンク is
     # boss-only, so its field count cannot make this an unarmed-sortie defect.
