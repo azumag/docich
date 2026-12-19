@@ -25,6 +25,7 @@ FIXED_REJECTION_REASONS = {
     "gateway_contract_invalid",
     "gateway_contract_version_invalid",
     "installed_source_mismatch",
+    "installed_source_too_large",
     "invalid_command",
     "invalid_configuration",
     "invalid_frame",
