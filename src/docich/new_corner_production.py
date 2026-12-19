@@ -211,12 +211,19 @@ def _append_theme_history(state_dir, history: list[dict[str, str]],
         raise _ThemeFailure("invalid_input") from exc
 
 
+def _final_json_text(raw: str) -> str:
+    text = extract_final_text(raw).strip()
+    fenced = re.fullmatch(
+        r"```(?:json)?\s*(.*?)\s*```", text, flags=re.IGNORECASE | re.DOTALL)
+    return fenced.group(1).strip() if fenced else text
+
+
 def _generated_theme(raw: str) -> dict[str, object]:
     if not isinstance(raw, str) or len(raw.encode("utf-8")) > 8192:
         raise ValueError("invalid_output")
     try:
         data = json.loads(
-            extract_final_text(raw),
+            _final_json_text(raw),
             object_pairs_hook=_pairs,
             parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("nonfinite")),
         )
@@ -436,7 +443,7 @@ def _generated(raw: str, keys: Sequence[str]) -> dict[str, object]:
         raise ValueError("invalid_output")
     try:
         data = json.loads(
-            extract_final_text(raw),
+            _final_json_text(raw),
             object_pairs_hook=_pairs,
             parse_constant=lambda _value: (_ for _ in ()).throw(ValueError("nonfinite")),
         )
