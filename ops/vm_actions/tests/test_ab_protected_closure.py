@@ -30,6 +30,9 @@ SHELL_SOURCE_LINE = re.compile(r'\bsource\s+["$./]')
 JS_IMPORT = re.compile(r'''(?:\bfrom|\bimport)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]''')
 PATH_JOIN = re.compile(r'''path\.join\(\s*__dirname\s*((?:\s*,\s*['"][^'"]+['"])+)\s*\)''')
 PATH_JOIN_PART = re.compile(r'''['"]([^'"]+)['"]''')
+CODE_EXTS = ('.sh', '.py', '.mjs', '.js', '.pl')
+# $ELOOP_LIB_DIR/x and ${ELOOP_LIB_DIR:-.}/x.
+ELOOP_REF = re.compile(r'\$\{?ELOOP_LIB_DIR(?::-\.)?\}?/([A-Za-z0-9_./-]+)')
 
 
 class ProtectedClosureTest(unittest.TestCase):
@@ -46,6 +49,11 @@ class ProtectedClosureTest(unittest.TestCase):
         return (SOREN / rel).read_text(encoding='utf-8')
 
     def assert_protected(self, paths):
+        def declared(rel):
+            return (rel in gw.AB_PROTECTED_EXACT_PATHS
+                    or rel.startswith(gw.AB_PROTECTED_PATH_PREFIXES)
+                    or gw._matches_top_level(rel, gw.AB_PROTECTED_GLOBS))
+        self.assertEqual(sorted(p for p in paths if not declared(p)), [])
         self.assertEqual(sorted(p for p in paths if not gw._is_ab_protected_path(p)), [])
 
     def test_sourced_shell_files(self):
@@ -60,7 +68,8 @@ class ProtectedClosureTest(unittest.TestCase):
                 sourced.update(found)
         sourced &= self.tracked
         for known in ('core/config.sh', 'broadcast/radio_state.sh', 'eloop.sh',
-                      'lib/poll_wait.sh', 'soren91_control.sh', 'lib/bridge_recovery.sh'):
+                      'lib/poll_wait.sh', 'soren91_control.sh', 'lib/bridge_recovery.sh',
+                      'infra/cleanup.sh'):
             self.assertIn(known, sourced)
         self.assertTrue(gw._is_ab_protected_path('lib/bridge_recovery.sh'))
         self.assert_protected(sourced - gw.AB_INDEPENDENT_EVAL_SOURCED)
@@ -145,9 +154,38 @@ class ProtectedClosureTest(unittest.TestCase):
                                  if not line.lstrip().startswith('#'))
                 queue.extend(f'lib/{name}' for name in reference.findall(code)
                              if f'lib/{name}' in self.tracked)
-        for known in ('lib/opencode_db_retention.sh', 'lib/opencode_rate_limit_guard.py'):
+        for known in ('lib/opencode_db_retention.sh', 'lib/opencode_rate_limit_guard.py',
+                      'lib/model_output_guard.py'):
             self.assertIn(known, seen)
         self.assert_protected(seen)
+
+    def test_references_of_protected_shell_files(self):
+        # A file a protected shell script reaches through $ELOOP_LIB_DIR is a
+        # runtime dependency even when it is executed instead of sourced.
+        # Broadcast helpers are exempt through AB_INDEPENDENT_EVAL_SOURCED.
+        # Other reference spellings (bare ./x, ${dir}/x) cannot be resolved
+        # statically here; the projection diff and PR review cover them.
+        refs = set()
+        for name in sorted(self.tracked):
+            if not name.endswith('.sh') or not gw._is_ab_protected_path(name):
+                continue
+            for line in self.read(name).splitlines():
+                if line.lstrip().startswith('#'):
+                    continue
+                refs.update(m.rstrip('.,:;"\'') for m in ELOOP_REF.findall(line))
+        # Only executable references: a data or prompt file has no code contract.
+        refs &= {p for p in self.tracked if p.endswith(CODE_EXTS)}
+        for known in ('infra/history_retention.py', 'lib/corner_boundary.py',
+                      'lib/corner_notice_state.py', 'screenshot_bridge.mjs'):
+            self.assertIn(known, refs)
+        self.assert_protected(refs - gw.AB_INDEPENDENT_EVAL_SOURCED)
+
+    def test_independent_allowlists_are_retired(self):
+        for name in ('AB_INDEPENDENT_EXACT_PATHS', 'AB_INDEPENDENT_PATH_PREFIXES',
+                     'AB_INDEPENDENT_GLOBS'):
+            with self.subTest(name=name):
+                self.assertFalse(hasattr(gw, name), name)
+        self.assertTrue(hasattr(gw, 'AB_INDEPENDENT_EVAL_SOURCED'))
 
 
 if __name__ == '__main__':

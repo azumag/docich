@@ -175,10 +175,10 @@ production deployment は owner-only control plane（`ops/vm_actions/` + `.githu
 
 A/B 実験が判定するのは **sorengame の戦略の腕（root/代替）だけ** であり、放送・コメント・ニュース等の配信系ファイルは判定対象ではない。ゲート有効時も docich 本体はデプロイされ、soviet_now は非依存パスだけが部分投影される（`projection_advanced` 台帳）。「A/B 中だから soren 全体が止まる」と扱わないこと。
 
-ただし、止まるのは判定系だけではない。gateway（`ops/vm_actions/gateway.py` の `_is_ab_protected_path`）は fail-closed で、**`AB_INDEPENDENT_*` に分類されていないパスはすべて保護扱い**になる。
+ただし、止まるのは判定系だけではない。gateway（`ops/vm_actions/gateway.py` の `_is_ab_protected_path`）は、**形式不正なパスと `AB_PROTECTED_*` に明示されたソ連ゲーム関連パスだけを保護扱い**にし、それ以外の正当なパスは非依存として部分投影する。
 
-- `core/`（`core/config.sh` の放送用既定値も含む）や `lib/ai_generate*.sh` のような共有ファイルは、放送に使う変更でもゲートが開くまで投影されない。
-- 新しい配信系ヘルパーは、分類するまで保護扱いになる。分類するときは、そのヘルパーが読み込むファイルも同時に投影されることを確かめる（`lib/weather_audio_consumer.py` は `lib/outbound_queue_state.py` を import 時に読む）。ADR 0006 で soviet_now 側に足す docich 委譲ラッパーも同じで、未分類のままだと同じ PR の音声ファイルまで保持される（soviet_now#1066 / #1067 で実際に起きた）。
+- `core/`（`core/config.sh` の放送用既定値も含む）や `lib/ai_generate.sh` などの共有ファイルは、放送に使う変更でもゲートが開くまで投影されない。
+- 新しい配信系ヘルパーは既定で非依存になる。そのヘルパーが読み込むファイルも同時に投影されることを確かめる（`lib/weather_audio_consumer.py` は `lib/outbound_queue_state.py` を import 時に読むため `AB_PROTECTED_*` に明示している）。ADR 0006 で soviet_now 側に足す docich 委譲ラッパーも、読み込む docich 側ファイルとの整合を同じように確認する（soviet_now#1066 / #1067 の教訓）。
 - 非依存パスでも、保護扱いのパスと同じコミットに入ると共変保持（co-change hold）で外れる（eval-sourced ファイルは削除の場合を除き対象外）。配信系の変更は、保護扱いのパスの変更と**別PR**に分けること（soviet_now は squash merge なので、同じ PR 内でコミットを分けても 1 コミットになる）。混ぜるとゲートが開くまで投影されず、#1018 のような「main と gitlink は一致するのに VM の soren ファイルだけ古い」状態になる。
 - 分けて避けられるのは同じコミット内の保持だけで、**コミット（PR）をまたぐ依存は検出されない**。投影される側は、保護側が古いままでも動くように書くこと。
 
