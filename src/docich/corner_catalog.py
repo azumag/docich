@@ -185,8 +185,11 @@ def load_catalog(g) -> tuple[Corner, ...]:
                         raise CornerCatalogError(
                             "target_matches_by_game keys must be text_game games with integer values 1-100"
                         )
+        elif item.adapter == "kenbun":
+            if item.target_matches_by_game is not None:
+                raise CornerCatalogError("target_matches_by_game requires text_game adapter")
         elif item.games or item.target_matches_by_game is not None:
-            raise CornerCatalogError("games and target_matches_by_game require text_game adapter")
+            raise CornerCatalogError("games and target_matches_by_game require text_game or kenbun adapter")
         if item.adapter == "weather":
             if (item.id != "weather" or item.game != "weather-view"
                     or item.duration_minutes is not None and (
@@ -388,6 +391,30 @@ def load_catalog(g) -> tuple[Corner, ...]:
                 )
             if type(item.duration_minutes) is not int or not 1 <= item.duration_minutes <= 14:
                 raise CornerCatalogError("research_paper duration_minutes must be an integer 1-14")
+        elif item.adapter == "kenbun":
+            # One 見聞コーナー parent. Its nested entries are the reviewed
+            # generic new_corner_runtime topics, addressed by their view names
+            # so existing manual pins such as geography-world-view remain valid.
+            # Automatic rotation sees only the parent; the adapter selects the
+            # concrete topic deterministically for each request, exactly like
+            # text-game selects one CLI subgame.
+            from .new_corner_runtime import CORNER_SPECS
+            from .new_corner_view import view_name_for
+            if item.id != "kenbun" or item.game != "kenbun":
+                raise CornerCatalogError("kenbun requires id=kenbun and game=kenbun")
+            valid = {view_name_for(corner_id) for corner_id in CORNER_SPECS}
+            if (not isinstance(item.games, tuple) or not item.games
+                    or any(not isinstance(game, str) or game not in valid for game in item.games)
+                    or len(set(item.games)) != len(item.games)):
+                raise CornerCatalogError("kenbun games must be unique new-corner view names")
+            if item.fetch_on_start or type(item.audio_enabled) is not bool:
+                raise CornerCatalogError(
+                    "kenbun accepts no fetch_on_start; audio_enabled is a boolean opt-in"
+                )
+            if item.duration_minutes is not None and (
+                    type(item.duration_minutes) is not int
+                    or not 1 <= item.duration_minutes <= 14):
+                raise CornerCatalogError("kenbun duration_minutes must be an integer 1-14")
         elif item.adapter == "newcorner":
             # data-driven production adapter for every new_corner_runtime
             # corner (#5584): the catalog id selects CORNER_SPECS and the game
@@ -418,8 +445,8 @@ def load_catalog(g) -> tuple[Corner, ...]:
             or not 1 <= item.target_matches <= 100
         ):
             raise CornerCatalogError("target_matches requires game/text_game adapter and integer 1-100")
-        if item.production_enabled and item.adapter != "newcorner":
-            raise CornerCatalogError("production_enabled requires the newcorner adapter")
+        if item.production_enabled and item.adapter not in {"newcorner", "kenbun"}:
+            raise CornerCatalogError("production_enabled requires the newcorner or kenbun adapter")
         if any(type(value) is not bool for value in
                (item.enabled, item.paused, item.live_eligible, item.manual_only,
                 item.production_enabled)) or item.live_eligible:
@@ -428,7 +455,7 @@ def load_catalog(g) -> tuple[Corner, ...]:
     if len({c.id for c in result}) != len(result) or len({c.game for c in result}) != len(result):
         raise CornerCatalogError("duplicate corner id or game")
     corner_games = {c.game for c in result}
-    nested = [game for c in result if c.adapter == "text_game" for game in c.games]
+    nested = [game for c in result if c.adapter in {"text_game", "kenbun"} for game in c.games]
     if len(set(nested)) != len(nested) or any(game in corner_games for game in nested):
-        raise CornerCatalogError("text_game subgames must not duplicate corner games")
+        raise CornerCatalogError("nested corner games must not duplicate corner games")
     return tuple(result)

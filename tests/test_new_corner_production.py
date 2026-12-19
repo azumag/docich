@@ -110,10 +110,11 @@ def _global(tmp_path, config_text=""):
 # --- catalog and flag gate ----------------------------------------------------
 
 
-def test_production_catalog_registers_geography_world_flag_gated():
+def test_production_catalog_registers_geography_world_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
-    assert (row.adapter, row.game) == ("newcorner", VIEW_NAME)
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert (row.adapter, row.game) == ("kenbun", "kenbun")
+    assert VIEW_NAME in row.games
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
     assert row.duration_minutes == 6 and row.audio_enabled is True
@@ -121,25 +122,17 @@ def test_production_catalog_registers_geography_world_flag_gated():
     assert row.fetch_on_start is False and row.target_matches is None
 
 
-def test_production_catalog_registers_international_politics_flag_gated():
+def test_production_catalog_registers_international_politics_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == INTERNATIONAL_ID)
-    assert (row.adapter, row.game) == ("newcorner", INTERNATIONAL_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.production_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert INTERNATIONAL_VIEW in row.games
+    assert row.production_enabled is True
 
 
-def test_production_catalog_registers_engineering_flag_gated():
+def test_production_catalog_registers_engineering_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == ENGINEERING_ID)
-    assert (row.adapter, row.game) == ("newcorner", ENGINEERING_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert ENGINEERING_VIEW in row.games
 
 
 def test_newcorner_catalog_row_requires_a_spec_id_and_derived_view(tmp_path):
@@ -246,14 +239,10 @@ def test_theme_candidates_load_and_select_for_international_politics():
     assert pick_theme_id(INTERNATIONAL_ID, generation=len(ids) + 1) == ids[0]
 
 
-def test_production_catalog_registers_english_flag_gated():
+def test_production_catalog_registers_english_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == ENGLISH_ID)
-    assert (row.adapter, row.game) == ("newcorner", ENGLISH_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert ENGLISH_VIEW in row.games
 
 
 def test_theme_candidates_load_and_select_for_english():
@@ -273,14 +262,10 @@ def test_theme_candidates_load_and_select_for_english():
     assert pick_theme_id(ENGLISH_ID, generation=len(ids) + 1) == ids[0]
 
 
-def test_production_catalog_registers_physics_flag_gated():
+def test_production_catalog_registers_physics_inside_kenbun():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == PHYSICS_ID)
-    assert (row.adapter, row.game) == ("newcorner", PHYSICS_VIEW)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert PHYSICS_VIEW in row.games
 
 
 def test_theme_candidates_load_and_select_for_physics():
@@ -609,14 +594,10 @@ def test_physics_produced_record_passes_the_same_contract_as_the_fixture():
 
 
 @pytest.mark.parametrize(("corner_id", "view_name", "first_theme"), ADDITIONAL_CORNERS)
-def test_additional_production_catalog_rows_are_flag_gated(corner_id, view_name, first_theme):
+def test_additional_production_catalog_rows_are_inside_kenbun(corner_id, view_name, first_theme):
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
-    row = next(c for c in load_catalog(g) if c.id == corner_id)
-    assert (row.adapter, row.game) == ("newcorner", view_name)
-    assert row.enabled is True and row.manual_only is False
-    assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 4 and row.audio_enabled is False
-    assert row.fetch_on_start is False and row.target_matches is None
+    row = next(c for c in load_catalog(g) if c.id == "kenbun")
+    assert view_name in row.games
     assert list_theme_candidates(corner_id)[0]["id"] == first_theme
 
 

@@ -820,6 +820,7 @@ class RetiredCornerObserver:
         "meriken": "soren91_corner.json",
         "nethack": "nethack_corner.json",
         "newcorner": "new_corner.json",
+        "kenbun": "new_corner.json",
         "research_paper": "new_corner.json",
         "ai_civ_observer": "new_corner.json",
     }
@@ -840,13 +841,13 @@ class RetiredCornerObserver:
             state = json.loads(path.read_text())
             if not isinstance(state, dict):
                 raise CornerExecutionError("invalid retired corner state")
-            if self.adapter_name == "text_game":
+            if self.adapter_name in {"text_game", "kenbun"}:
                 owned = self.games or (self.game,)
                 if state.get("game") not in owned:
                     continue
             elif self.adapter_name != "paper" and state.get("game", self.game) != self.game:
                 continue
-            if self.adapter_name == "paper" or self.adapter_name == "text_game" or state.get("game", self.game) == self.game:
+            if self.adapter_name == "paper" or self.adapter_name in {"text_game", "kenbun"} or state.get("game", self.game) == self.game:
                 if self.adapter_name == "paper":
                     state = normalize_terminal_paper_failure(self.g.state_dir, state, self.game)
                 yield state
@@ -860,7 +861,7 @@ class RetiredCornerObserver:
         root = Path(self.g.state_dir)
         if self.adapter_name == "paper":
             return ((root / "locks/paper-improve.lock", root / "trading/paper_improve_status.json"),)
-        games = self.games if self.adapter_name == "text_game" and self.games else (self.game,)
+        games = self.games if self.adapter_name in {"text_game", "kenbun"} and self.games else (self.game,)
         return tuple((root / "locks" / f"corner-improve-{game}.lock",
                       root / f"corner_improve_{game}.json")
                      for game in games)
@@ -1474,6 +1475,157 @@ class NewCornerAdapter:
         return self.manager.resources_released()
 
 
+class KenbunCornerAdapter:
+    """One 見聞コーナー parent that delegates to a random new-corner topic.
+
+    The selection contract intentionally mirrors TextGameCornerAdapter: a
+    queued request may pin one nested view, an interrupted retry keeps the
+    topic already recorded for the same request, and otherwise the request id
+    seeds a deterministic choice while avoiding the immediately previous topic
+    when another candidate is playable. The concrete NewCornerManager still
+    owns the shared ``new_corner.json`` file and GameSwitch lifecycle.
+    """
+
+    def __init__(self, g, corner):
+        from .new_corner_manager import DEFAULT_DURATION_MINUTES, STATE_FILENAME
+        from .new_corner_runtime import CORNER_SPECS
+        from .new_corner_view import view_name_for
+
+        valid = {view_name_for(corner_id): corner_id for corner_id in CORNER_SPECS}
+        if (corner.id != "kenbun" or corner.game != "kenbun"
+                or not corner.games or any(game not in valid for game in corner.games)
+                or len(set(corner.games)) != len(corner.games)
+                or corner.live_eligible is not False):
+            raise CornerExecutionError("Kenbun identity/safety contract mismatch")
+        if type(corner.audio_enabled) is not bool:
+            raise CornerExecutionError("Kenbun corner requires a boolean audio_enabled")
+        if type(corner.production_enabled) is not bool:
+            raise CornerExecutionError("Kenbun corner requires a boolean production_enabled")
+        self.g, self.corner = g, corner
+        self.audio_enabled = corner.audio_enabled
+        self.duration_minutes = (corner.duration_minutes
+                                 if corner.duration_minutes is not None
+                                 else DEFAULT_DURATION_MINUTES)
+        self.corner_ids = {game: valid[game] for game in corner.games}
+        self.state_path = Path(g.state_dir) / STATE_FILENAME
+        self._managers = {}
+        self.manager = _KenbunManagerFacade(self)
+
+    def _manager_for_game(self, game):
+        if game not in self.corner_ids:
+            raise CornerExecutionError("requested game is outside the kenbun corner")
+        manager = self._managers.get(game)
+        if manager is None:
+            from .new_corner_manager import NewCornerManager
+
+            manager = NewCornerManager(
+                self.g,
+                self.corner_ids[game],
+                duration_minutes=self.duration_minutes,
+                audio_enabled=self.audio_enabled,
+                production_corner_enabled=self.corner.production_enabled,
+            )
+            self._managers[game] = manager
+        return manager
+
+    def _paused(self, game):
+        return (Path(self.g.state_dir) / "corners" / f"{game}.paused").exists()
+
+    def _state(self):
+        try:
+            state = json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _candidates(self):
+        return [game for game in self.corner.games
+                if not self._paused(game) and self._manager_for_game(game).eligible()]
+
+    def _select_game(self, request_id, pinned=None):
+        if not isinstance(request_id, str) or not request_id:
+            raise CornerExecutionError("kenbun selection requires a request id")
+        state = self._state()
+        current = state.get("game")
+        if pinned is not None:
+            if pinned not in self.corner.games:
+                raise CornerExecutionError("requested game is outside the kenbun corner")
+            if (state.get("rotation_request_id") == request_id and current == pinned
+                    or pinned in self._candidates()):
+                return pinned
+            raise CornerExecutionError("requested kenbun topic is not playable")
+        if state.get("rotation_request_id") == request_id and current in self.corner.games:
+            return current
+        candidates = self._candidates()
+        if not candidates:
+            raise CornerExecutionError("no playable kenbun topic")
+        if len(candidates) > 1 and current in self.corner.games:
+            candidates = [game for game in candidates if game != current]
+        return min(
+            candidates,
+            key=lambda game: hashlib.sha256(f"{request_id}:{game}".encode()).digest(),
+        )
+
+    def _owner_manager(self):
+        game = self._state().get("game")
+        if game not in self.corner.games:
+            return None
+        return self._manager_for_game(game)
+
+    def eligible(self):
+        return bool(self._candidates())
+
+    def subgame_eligible(self, game):
+        return game in self._candidates()
+
+    def observations(self):
+        state = self._state()
+        if state.get("game") in self.corner.games:
+            return iter([state])
+        return iter(())
+
+    def run(self, request):
+        game = self._select_game(request["request_id"], pinned=request.get("game"))
+        return self._manager_for_game(game).run_rotation(request["request_id"])
+
+    def reconcile_failed_start(self, request_id, *, state_file=None):
+        if state_file is not None and state_file != self.state_path.name:
+            return False
+        manager = self._owner_manager()
+        return False if manager is None else manager.reconcile_failed_start(request_id)
+
+    def settle_released_failure(self, request_id):
+        manager = self._owner_manager()
+        return False if manager is None else manager.settle_released_failure(request_id)
+
+    def resources_released(self):
+        manager = self._owner_manager()
+        return True if manager is None else manager.resources_released()
+
+
+class _KenbunManagerFacade:
+    """Expose the shared-slot surface while delegating owner-specific actions."""
+
+    def __init__(self, adapter):
+        self._adapter = adapter
+        self.state_path = adapter.state_path
+        from .game_switch import GameSwitchStore
+
+        self.store = GameSwitchStore(adapter.g.state_dir)
+
+    def run_rotation(self, request_id):
+        manager = self._adapter._owner_manager()
+        if manager is None:
+            raise CornerExecutionError("kenbun state has no owned topic")
+        return manager.run_rotation(request_id)
+
+    def stop(self):
+        manager = self._adapter._owner_manager()
+        if manager is None:
+            return "not-active"
+        return manager.stop()
+
+
 ADAPTERS = {
     "game": GameCornerAdapter,
     "text_game": TextGameCornerAdapter,
@@ -1491,6 +1643,7 @@ ADAPTERS = {
     "jiji_news": JijiNewsCornerAdapter,
     "chart": ChartCornerAdapter,
     "newcorner": NewCornerAdapter,
+    "kenbun": KenbunCornerAdapter,
     "research_paper": ResearchPaperCornerAdapter,
     "ai_civ_observer": AiCivObserverCornerAdapter,
 }

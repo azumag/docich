@@ -53,6 +53,28 @@ class RuntimeAudioFenceTests(unittest.TestCase):
         self.assertIn("trpg-view", fence.GAMES)
         self.assertIn("geography-world-view", fence.GAMES)
 
+    def test_new_corner_fence_registry_matches_the_runtime_specs(self):
+        from docich.new_corner_runtime import CORNER_SPECS
+
+        self.assertEqual(tuple(sorted(fence.NEW_CORNER_IDS)), tuple(sorted(CORNER_SPECS)))
+        for corner_id in CORNER_SPECS:
+            with self.subTest(corner_id=corner_id):
+                self.assertIn(f"{corner_id}-view", fence.GAMES)
+
+    def test_non_geography_new_corner_fence_accepts_its_live_runtime(self):
+        self.identity["game"] = "english-view"
+        fence.sidecar(self.target).write_text(json.dumps(self.identity), encoding="utf-8")
+        active = {key: self.identity[key] for key in fence.KEYS}
+        self.canonical.write_text(json.dumps({"phase": "ready", "active": active}), encoding="utf-8")
+        self.run = self.state / "runtimes" / "g3-abcdef" / "new_corner_runtime.json"
+        self.run.write_text(json.dumps({**active, "corner": "english", "status": "active"}), encoding="utf-8")
+
+        fence.check(self.canonical, self.target)
+
+        self.run.write_text(json.dumps({**active, "corner": "english", "status": "completed"}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            fence.check(self.canonical, self.target)
+
     def test_expiry_boundary_matches_max_lifetime(self):
         now = 1_800_000_000.0
         with patch.object(fence.time, "time", return_value=now):
