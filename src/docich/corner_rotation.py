@@ -1729,6 +1729,45 @@ class CornerRotationManager:
                     previous = max((r["at"] for r in state["history"] if r["corner"] == history_id), default=-1)
                     if stamp > previous:
                         state["history"].append(dict(corner=history_id, at=stamp, source="execution"))
+                    # #7423: an unowned terminal outcome is still the newest end
+                    # evidence for the shared slot. Reflect it into
+                    # last_result/last_slot_at so interval due times and the
+                    # failure follow-up anchor on the actual end instead of a
+                    # stale owned result; owned rows converge through their own
+                    # completion paths. The comparison is independent of the
+                    # history append above so a ledger written before this
+                    # reflection existed still heals on the next tick.
+                    if status in {"completed", "interrupted", "expired"} and not own:
+                        result = state.get("last_result")
+                        try:
+                            result_at = (timestamp(result["at"])
+                                         if isinstance(result, dict)
+                                         and result.get("at") is not None else -1)
+                        except Exception:
+                            result_at = -1
+                        request_id = raw.get("rotation_request_id")
+                        request_id = request_id if isinstance(request_id, str) else None
+                        # The same terminal event is re-observed every tick;
+                        # once it is reflected (or an owned completion path
+                        # already wrote the identical event), re-writing it
+                        # would only make the clamped ``at`` drift forward and
+                        # clobber metadata like ``reason``. Genuinely newer
+                        # evidence still replaces the record.
+                        same_event = (isinstance(result, dict)
+                                      and result.get("corner") == history_id
+                                      and result.get("status") == status
+                                      and result.get("request_id") == request_id)
+                        if stamp > result_at and not same_event:
+                            reflected = {"corner": history_id, "status": status, "at": stamp}
+                            if request_id is not None:
+                                reflected["request_id"] = request_id
+                            state["last_result"] = reflected
+                            try:
+                                last_slot = (timestamp(state["last_slot_at"])
+                                             if state.get("last_slot_at") is not None else -1)
+                            except Exception:
+                                last_slot = -1
+                            state["last_slot_at"] = max(last_slot, stamp)
         return busy
 
     def _record_corner_occupancy(self, corner_id, raw, now):
