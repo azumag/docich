@@ -2,6 +2,7 @@
 
 - 作成: 2026-11-09 / 更新: 2026-12-19/20（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設、PR 16 の pin 更新と本番実測、PR 18 の BGM owner 切替実測に加え、2026-12-20 は PR 8/12/14/16/18/21/22 の旧実装撤去完了と pin `189af60b09` を反映。それ以外の VM 実測は §2.2 の時点のまま）
 - 正本: ADR 0006（リポジトリ境界）と ADR 0007（encoder の単一所有者）
+- 注意（2026-12-20）: owner 決定で docich gateway の A/B deploy hold（`AB_PROTECTED_*`・共変保持・部分投影）は撤廃された。本台帳内の「A/B の co-change hold で未投影」「部分投影が drift で拒否」「`AB_INDEPENDENT_*` への登録」等の記述は当時の運用記録であり、現在は deploy が常に全範囲を投影する。実験世代の分離は soviet_now `strategy/ab_integrity.sh` の責務（soviet_now #1084）。`soren_radio_activation_scope.py` / `extract_compare_commit_shas.py` は撤廃に伴い削除済み。
 - 目的: soviet_now を**ソ連ゲーム専用**にし、他ゲームの表示・配信共通基盤を docich へ移す。移行中の重複は期限付きで許容し、本番実測後に旧経路を削除する。
 
 ## 1. 最終形（soviet_now に残すもの）

@@ -186,16 +186,14 @@ worker（radio/chat/improve_daemon）は起動時に `core/config.sh` の `VAR="
 
 production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。ただし protected main への push による固定 production deploy に限り、owner の Devin GitHub App（`devin-ai-integration[bot]`）が merge した commit も owner の push と同じく自動 deploy する（2026-12-05 owner 決定: bot merge で本番反映が止まる事案の解消）。手動の workflow_dispatch operation は従来どおり owner-only で、bot identity では実行できない。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。
 
-#### A/B ゲートの範囲と部分投影（2026-12-15 オーナー明言）
+#### A/B 実験とデプロイの分離（2026-12-20 オーナー決定: deploy hold 撤廃）
 
-A/B 実験が判定するのは **sorengame の戦略の腕（root/代替）だけ** であり、放送・コメント・ニュース等の配信系ファイルは判定対象ではない。ゲート有効時も docich 本体はデプロイされ、soviet_now は非依存パスだけが部分投影される（`projection_advanced` 台帳）。「A/B 中だから soren 全体が止まる」と扱わないこと。
+A/B 実験中のデプロイ保留（`AB_PROTECTED_*` 保護パス・共変保持・部分投影）は 2026-12-20 の owner 決定で**撤廃**された。deploy は A/B 実験の有無にかかわらず常に gitlink 差分の全範囲を `/home/ubuntu/soren` へ投影する。「A/B 中だから soren が止まる」という状態はもう存在しない。
 
-ただし、止まるのは判定系だけではない。gateway（`ops/vm_actions/gateway.py` の `_is_ab_protected_path`）は、**形式不正なパスと `AB_PROTECTED_*` に明示されたソ連ゲーム関連パスだけを保護扱い**にし、それ以外の正当なパスは非依存として部分投影する。
-
-- `core/`（`core/config.sh` の放送用既定値も含む）や `lib/ai_generate.sh` などの共有ファイルは、放送に使う変更でもゲートが開くまで投影されない。
-- 新しい配信系ヘルパーは既定で非依存になる。そのヘルパーが読み込むファイルも同時に投影されることを確かめる（`lib/weather_audio_consumer.py` は `lib/outbound_queue_state.py` を import 時に読むため `AB_PROTECTED_*` に明示している）。ADR 0006 で soviet_now 側に足す docich 委譲ラッパーも、読み込む docich 側ファイルとの整合を同じように確認する（soviet_now#1066 / #1067 の教訓）。
-- 非依存パスでも、保護扱いのパスと同じコミットに入ると共変保持（co-change hold）で外れる（eval-sourced ファイルは削除の場合を除き対象外）。配信系の変更は、保護扱いのパスの変更と**別PR**に分けること（soviet_now は squash merge なので、同じ PR 内でコミットを分けても 1 コミットになる）。混ぜるとゲートが開くまで投影されず、#1018 のような「main と gitlink は一致するのに VM の soren ファイルだけ古い」状態になる。
-- 分けて避けられるのは同じコミット内の保持だけで、**コミット（PR）をまたぐ依存は検出されない**。投影される側は、保護側が古いままでも動くように書くこと。
+- 実験世代の分離は soviet_now 側の責務。`strategy/ab_integrity.sh` が戦略コア（policy bundle: strategy AST + analyze_board.py + strategy_runner.py + helpers）の drift を検出し、`stale_core_drift` で retire または `AB_ON_ROOT_DRIFT` 方針の rebase で仕切り直す（soviet_now #1084）。配信・音声・overlay・yield 等の非コア変更では実験はリセットされない。
+- 過去の部分投影 state（`projection_base` / `projection_deferred` / `projection_advanced`）が残る VM は、最初の成功 deploy で全範囲に収束しキーが消える。state は手で編集しない。
+- この変更は `GATEWAY_CONTRACT_VERSION` 2 への bump を伴い、旧 version-1 gateway では deploy を serve しない。管理者経路で `install_vm_gateway.sh` を再実行してから deploy が再開する。
+- 配信系とゲームコアの変更を別 PR に分ける運用は、実験保護のためではなくなったが、レビューしやすさのため引き続き推奨する。
 
 ## 10. Runtime diagnostics contract
 
