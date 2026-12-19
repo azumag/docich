@@ -71,6 +71,103 @@ def die(msg='VM operation rejected'):
 
 UNEXPECTED_TRACEBACK_MAX = 32768
 
+# Operations that only read VM state or export already-recorded evidence may
+# run from the root-owned installed gateway even when that copy is older than
+# the requested checkout. Everything else is treated as mutating by default;
+# newly added operations must explicitly opt in here only after review.
+READ_ONLY_DRIFT_ACTIONS = frozenset({
+    'status', 'diagnostics', 'github_auth_diagnostics',
+    'hanjuku_evidence', 'hanjuku_evidence_query',
+})
+GATEWAY_INSTALL_DIR = Path('/usr/local/libexec/azumag-vm-ops')
+GATEWAY_TRUSTED_UID = 0
+GATEWAY_SOURCE_MAX = 256 * 1024
+DRIFT_RECOVERY = 'rerun ops/vm_actions/install_vm_gateway.sh through the administrator path'
+
+
+def drift_action_is_read_only(action):
+    return action in READ_ONLY_DRIFT_ACTIONS
+
+
+def source_drift_metadata(installed, checkout, *, source='gateway.py'):
+    """Fixed public warning metadata for a known installed/checkout mismatch."""
+    if installed == checkout:
+        return None
+    return {
+        'gateway_drift': True,
+        'drift_source': source,
+        'installed_sha': hashlib.sha256(installed).hexdigest(),
+        'checkout_sha': hashlib.sha256(checkout).hexdigest(),
+        'drift_recovery': DRIFT_RECOVERY,
+    }
+
+
+def _trusted_source_read(path, *, trusted_uid=GATEWAY_TRUSTED_UID, limit=GATEWAY_SOURCE_MAX):
+    flags = os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_NOFOLLOW', 0)
+    dir_flags = (os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0) | getattr(os, 'O_DIRECTORY', 0)
+                 | getattr(os, 'O_NOFOLLOW', 0))
+    directory = os.open(path.parent, dir_flags)
+    try:
+        directory_meta = os.fstat(directory)
+        meta = os.stat(path.name, dir_fd=directory, follow_symlinks=False)
+        if (directory_meta.st_uid != trusted_uid or directory_meta.st_mode & 0o022
+                or not stat.S_ISREG(meta.st_mode) or meta.st_uid != trusted_uid
+                or meta.st_mode & 0o022 or meta.st_size > limit):
+            raise ValueError('untrusted_installation')
+        fd = os.open(path.name, flags, dir_fd=directory)
+        try:
+            chunks = []
+            total = 0
+            while True:
+                chunk = os.read(fd, min(65536, limit + 1 - total))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total += len(chunk)
+                if total > limit:
+                    raise ValueError('installed_source_too_large')
+            return b''.join(chunks)
+        finally:
+            os.close(fd)
+    finally:
+        os.close(directory)
+
+
+def _checkout_source(production, sha, name):
+    result = subprocess.run(
+        ['/usr/bin/git', '-C', str(production), '-c', 'core.hooksPath=/dev/null',
+         'show', f'{sha}:ops/vm_actions/{name}'],
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        timeout=10, check=False,
+        env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'GIT_OPTIONAL_LOCKS': '0'},
+    )
+    if result.returncode != 0 or len(result.stdout) > GATEWAY_SOURCE_MAX:
+        raise ValueError('checkout_source_unavailable')
+    return result.stdout
+
+
+def installed_source_drift(cfg, repo, sha, *, name='gateway.py', install_dir=GATEWAY_INSTALL_DIR):
+    """Return fixed mismatch metadata, or None when installed bytes match."""
+    # Legacy gateway integration tests execute the repository copy directly in
+    # synthetic roots and already use VMOPS_TESTING for their config boundary.
+    # Production evidence gateways do not honor this bypass; the forced SSH
+    # command path does not provide a way for callers to set it.
+    if os.environ.get('VMOPS_TESTING') == '1':
+        return None
+    production = Path(cfg['repos'][repo]['production'])
+    installed = _trusted_source_read(install_dir / name)
+    checkout = _checkout_source(production, sha, name)
+    return source_drift_metadata(installed, checkout, source=name)
+
+
+def merge_drift_warning(result, drift):
+    if drift is not None and isinstance(result, dict):
+        merged = dict(result)
+        merged.update(drift)
+        return merged
+    return result
+
+
 def _log_unexpected_traceback(cfg):
     """Best-effort owner-only record of an unexpected failure (docich#410).
 
@@ -2670,6 +2767,11 @@ def main():
     cfg = None; op = None; sha = None
     try:
         cfg=load_config(Path(sys.argv[1])); op,repo,target,sha=parse_command(cfg)
+        drift=installed_source_drift(cfg,repo,sha)
+        if drift is not None and not drift_action_is_read_only(op):
+            die('VM operation rejected: installed_source_mismatch '
+                f"installed_sha={drift['installed_sha']} checkout_sha={drift['checkout_sha']}; "
+                + DRIFT_RECOVERY)
         lock=state_root(cfg)/'vm-operations.lock'; lock.parent.mkdir(parents=True,exist_ok=True)
         with open(lock,'a+') as f:
             fcntl.flock(f,fcntl.LOCK_EX)
@@ -2691,6 +2793,7 @@ def main():
             elif op=='diagnostics': result=diagnostics_result(cfg,repo,target,sha)
             elif op=='github_auth_diagnostics': result=github_auth_diagnostics(cfg,repo,target,sha)
             else: result=status_result(cfg,repo,target,sha)
+            if drift_action_is_read_only(op): result=merge_drift_warning(result,drift)
     except ValueError as exc:
         if op=='deploy': _record_deploy_reject(cfg,sha,reason_code(exc))
         die('VM operation rejected: %s' % reason_code(exc))
