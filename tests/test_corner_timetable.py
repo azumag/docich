@@ -94,7 +94,7 @@ def test_schedule_chunks_are_utf8_bounded_and_preserve_all_labels():
     entries = [
         "text-game", "nethack", "hanjuku-hero", "paper", "meriken", "tsuitate",
         "weather", "jiji-news", "yosou-oh", "doushi-card", "puyo-corner",
-        "trpg-corner", "mystery", "communist-law-simulator", "chart-659",
+        "trpg-corner", "mystery", "communist-law-simulator",
         "kenbun", "research-paper", "ai-civilization-observer",
     ]
     chunks = corner_timetable.schedule_chunks(entries)

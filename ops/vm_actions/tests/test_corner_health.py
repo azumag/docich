@@ -105,6 +105,9 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(health.FAILED_CORNER_REASONS, FAILED_CORNER_REASONS)
         self.assertEqual(health.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(health.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
+        self.assertEqual(health.LAST_RESULT_STATUSES, collector.ROTATION_LAST_RESULT_STATUSES)
+        self.assertEqual(health.TRPG_RUN_OUTCOMES, collector.TRPG_RUN_OUTCOMES)
+        self.assertEqual(health.TRPG_VOTE_SOURCES, collector.TRPG_VOTE_SOURCES)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
 
@@ -128,10 +131,20 @@ class AssessTests(unittest.TestCase):
                     "phase": "ready",
                     "active_game": "geography-world-view",
                 },
+                "trpg_ledger": {
+                    "present": True,
+                    "readable": True,
+                    "entries_count": 1,
+                    "latest_outcome": "completed",
+                    "latest_vote_source": "twitch-poll",
+                    "latest_poll_votes_total": 4,
+                    "latest_age_sec": 33,
+                },
             },
         )
         document["diagnostics"]["corners"]["corner_rotation"].update(
             pending_corner="geography-world", pending_phase="dispatched", pending_age_sec=42,
+            last_result_corner="trpg-corner", last_result_status="completed", last_result_age_sec=77,
             next_corner="geography-world", next_corner_due_in_sec=120,
             next_corner_updated_age_sec=20)
         snapshot = health.assess(document)["snapshot"]
@@ -146,6 +159,13 @@ class AssessTests(unittest.TestCase):
             "pending_corner": "geography-world",
             "pending_phase": "dispatched",
             "pending_age_sec": 42,
+            "last_result_corner": "trpg-corner",
+            "last_result_status": "completed",
+            "last_result_age_sec": 77,
+            "trpg_outcome": "completed",
+            "trpg_vote_source": "twitch-poll",
+            "trpg_poll_votes_total": 4,
+            "trpg_age_sec": 33,
             "next_corner": "geography-world",
             "next_corner_due_in_sec": 120,
             "next_corner_updated_age_sec": 20,
@@ -155,6 +175,7 @@ class AssessTests(unittest.TestCase):
         document["diagnostics"]["corners"]["new_corner"]["status"] = "do/not-publish"
         document["diagnostics"]["corners"]["corner_rotation"].update(
             pending_corner="SECRET/unsafe", pending_phase="free-text", pending_age_sec=999999,
+            last_result_corner="SECRET/unsafe", last_result_status="free-text", last_result_age_sec=3000000,
             next_corner="SECRET/unsafe", next_corner_due_in_sec=999999,
             next_corner_updated_age_sec=999999)
         snapshot = health.assess(document)["snapshot"]
@@ -163,6 +184,9 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["pending_corner"], "none")
         self.assertEqual(snapshot["pending_phase"], "none")
         self.assertEqual(snapshot["pending_age_sec"], -1)
+        self.assertEqual(snapshot["last_result_corner"], "none")
+        self.assertEqual(snapshot["last_result_status"], "unknown")
+        self.assertEqual(snapshot["last_result_age_sec"], -1)
         self.assertEqual(snapshot["next_corner"], "none")
         self.assertEqual(snapshot["next_corner_due_in_sec"], -99999)
         self.assertEqual(snapshot["next_corner_updated_age_sec"], -1)
@@ -1151,7 +1175,9 @@ class RunTests(unittest.TestCase):
             health.EXIT_OK,
         )
         self.assertEqual(gh.mutations(), [])
-        self.assertTrue(any(line.startswith("corner health snapshot: ") for line in logs))
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("last_result=none/unknown", snapshot)
+        self.assertIn("trpg_last=none/none", snapshot)
 
     def test_snapshot_log_includes_fixed_prepare_stage(self):
         path = self._write(base_document(states={

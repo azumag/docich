@@ -21,7 +21,6 @@ def test_geography_world_has_a_reviewed_broadcast_label():
     assert corner_notice.corner_label("geography-world") == "世界地理"
     assert corner_notice.corner_label("kenbun") == "見聞コーナー"
     assert corner_notice.corner_label("jiji-news") == "時事ニュース"
-    assert corner_notice.corner_label("chart-659") == "チャート解説"
     assert corner_notice.corner_label("research-paper") == "研究論文紹介"
     assert corner_notice.corner_label("ai-civilization-observer") == "AI文明観察日記"
 

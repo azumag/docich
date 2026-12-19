@@ -34,14 +34,14 @@ from docich.broadcast_view import (  # noqa: E402
 from docich.game_switch import RuntimeSpec  # noqa: E402
 from docich.naming import runtime_names  # noqa: E402
 from docich.trading.markets import program as market_program  # noqa: E402
-from docich import chart_view, doushi_view, jiji_news_view, lawsim_view, mystery_view, new_corner_view, othello_view, puyo_view, trpg_view, tsuitate_view, weather_view, yoso_view  # noqa: E402
+from docich import doushi_view, jiji_news_view, lawsim_view, mystery_view, new_corner_view, othello_view, puyo_view, trpg_view, tsuitate_view, weather_view, yoso_view  # noqa: E402
 
 #: Every docich HTML broadcast view, by the game name its adapter is registered
 #: under.  A new view must be added here and must use the shared standard.
 BROADCAST_VIEWS = (
     "paper-view", "weather-view", "tsuitate-view", "yosou-view", "doushi-view",
     "othello-view", "puyo-view",
-    "mystery-view", "lawsim-view", "trpg-view", "chart-659", "jiji-news-view",
+    "mystery-view", "lawsim-view", "trpg-view", "jiji-news-view",
     "geography-world-view", "international-politics-view", "engineering-view",
     "english-view", "physics-view", "architecture-view", "electronics-view",
     "information_engineering-view", "mega-infrastructure-view", "world-history-view",
@@ -108,7 +108,6 @@ def test_served_japanese_pages_declare_notranslate():
         "market-view": market_program.HTML,
         "puyo-view": puyo_view.HTML,
         "trpg-view": trpg_view.HTML,
-        "chart-659": chart_view.HTML,
         "jiji-news-view": jiji_news_view.HTML,
         "geography-world-view": new_corner_view.HTML,
         "international-politics-view": new_corner_view.HTML,

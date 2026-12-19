@@ -170,6 +170,12 @@ sys.path.insert(0, str(PROD_ROOT / "src"))
 
 from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E402
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
+from docich.bgm_owner import (  # noqa: E402
+    BgmOwnerError as _BgmOwnerError,
+    DOCICH_UNIT as _BGM_DOCICH_UNIT,
+    SOREN_UNIT as _BGM_SOREN_UNIT,
+    resolve_unit as _resolve_bgm_unit,
+)
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
 from docich.hanjuku.state.regions import plan as _plan_region, owned_value, peek_owned_value  # noqa: E402
 from docich.hanjuku_egg_reference import GENERAL_EGGS as _HANJUKU_GENERAL_EGGS  # noqa: E402
@@ -2989,10 +2995,10 @@ def _audio_priority_cgroup(proc_root, pid):
     """Project the unified cgroup path of one audio process (#2008).
 
     A read-only, bounded system path. It answers a question diagnostics could
-    not answer before: whether the shared PulseAudio server lives inside the
-    ``soren-bgm.service`` cgroup (killed by that unit's restart, 2026-10-11
-    05:55/08:05) or under the user manager as intended. Anything unexpected is
-    projected as None, never guessed.
+    not answer before: whether the shared PulseAudio server lives inside either
+    BGM unit's cgroup (killed by that unit's restart, 2026-10-11 05:55/08:05)
+    or under the user manager as intended. Anything unexpected is projected as
+    None, never guessed.
     """
     raw = _read_text_capped(proc_root / str(pid) / "cgroup", limit=4096)
     if not raw:
@@ -3007,6 +3013,17 @@ def _audio_priority_cgroup(proc_root, pid):
         if not all(ch.isalnum() or ch in "/@._:-" for ch in path):
             return None
         return path
+    return None
+
+
+def _audio_priority_bgm_cgroup_owner(path):
+    """Return the fixed BGM owner whose unit cgroup contains ``path``."""
+    if not isinstance(path, str):
+        return None
+    for owner, unit in (("soren", _BGM_SOREN_UNIT), ("docich", _BGM_DOCICH_UNIT)):
+        needle = "/" + unit
+        if path.endswith(needle) or needle + "/" in path:
+            return owner
     return None
 
 
@@ -3083,7 +3100,12 @@ def _audio_priority_scan(proc_root, uid, module):
         # The first process of each kind defines its owning cgroup; one bounded
         # path per kind is what the #2008 safety question needs.
         if summary["cgroup"] is None:
-            summary["cgroup"] = _audio_priority_cgroup(proc_root, pid)
+            cgroup = _audio_priority_cgroup(proc_root, pid)
+            summary["cgroup"] = cgroup
+            if kind == "pulseaudio":
+                bgm_owner = _audio_priority_bgm_cgroup_owner(cgroup)
+                if bgm_owner is not None:
+                    summary["bgm_cgroup_owner"] = bgm_owner
         try:
             tids = os.listdir(base / "task")
         except OSError:
@@ -6683,7 +6705,6 @@ CORNER_STATE_FILES = {
     "soren91_corner": "soren91_corner.json",
     "soren91_corner_manual": "soren91_corner_manual.json",
     "retro_corner_manual": "retro_corner_manual.json",
-    "chart": "chart_corner_659_runtime.json",
     "new_corner": "new_corner.json",
 }
 
@@ -6782,6 +6803,12 @@ ROTATION_STATUSES = frozenset({
     "recovery_required", "failed", "completed", "interrupted", "expired",
     "running", "promoted", "kept", "improved", "dry-run", "skipped", "ab-staged",
 })
+ROTATION_LAST_RESULT_STATUSES = frozenset({
+    "completed", "interrupted", "expired", "unverified", "failed",
+})
+TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
+TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
+TRPG_MAX_PARTICIPANTS = 100000
 
 # Fixed end-of-corner improvement reason taxonomy. Keep in sync with
 # docich.corner_improve; unknown values stay "unknown" instead of leaking
@@ -7286,55 +7313,6 @@ def _rotation_evidence_file(state_dir, relative):
         return True, False, None
 
 
-def _chart_corner_projection(state_dir, state):
-    """Read chart corner runtime state and project only status/time/end_reason/runtime ownership.
-
-    Projects exactly: status, started_at, completed_at, end_reason, runtime_identity (game only).
-    Never emits: generated manuscript, secrets, payload bodies, or arbitrary runtime fields.
-    """
-    if not isinstance(state, dict):
-        return {
-            "status": "unknown",
-            "started_at": None,
-            "completed_at": None,
-            "end_reason": None,
-            "runtime_identity": None,
-        }
-
-    # Status - bounded status string
-    status = state.get("status")
-    if status not in frozenset({"idle", "ready", "starting", "active", "restoring",
-                                 "preparing", "recovery_required", "failed",
-                                 "completed", "interrupted", "expired", "running",
-                                 "promoted", "kept", "improved", "dry-run", "skipped",
-                                 "ab-staged"}):
-        status = "unknown"
-
-    # Runtime identity - only game field, never secrets or manuscript
-    identity = state.get("chart_runtime_identity") if isinstance(state.get("chart_runtime_identity"), dict) else None
-    runtime_game = identity.get("game") if identity and isinstance(identity.get("game"), str) and identity["game"] else None
-
-    # Time fields - use _rotation_time for consistent formatting
-    started_at = _rotation_time(state.get("started_at"))
-    completed_at = _rotation_time(state.get("completed_at"))
-
-    # End reason - only allow known values, unknown otherwise
-    end_reason = state.get("end_reason")
-    if end_reason not in frozenset({"duration", "manual", "switch-terminal-before-corner-active",
-                                      "released-failure-before-retry", "operator-moved-after-start",
-                                      "operator-moved-during-chart", "operator-moved-before-restore",
-                                      "operator-stopped-before-start", "unknown", None}):
-        end_reason = "unknown"
-
-    return {
-        "status": status,
-        "started_at": started_at,
-        "completed_at": completed_at,
-        "end_reason": end_reason,
-        "runtime_identity": runtime_game,
-    }
-
-
 def _rotation_enum(value, allowed):
     return value if isinstance(value, str) and value in allowed else "unknown"
 
@@ -7501,14 +7479,14 @@ def _program_state_dir():
     return PROD_ROOT / "run-soren-live"
 
 
-def _load_state_file(path):
+def _load_state_file(path, *, limit=65536):
     """Return (present, readable, data) for a fixed corner state file."""
     try:
         if not path.is_file():
             return False, False, None
     except OSError:
         return False, False, None
-    raw = _read_text_capped(path, 65536)
+    raw = _read_text_capped(path, limit)
     if raw is None or not raw.strip():
         return True, False, None
     try:
@@ -11404,6 +11382,56 @@ def _collect_hanjuku_checkpoint(state_dir, corner):
     return out
 
 
+def _bounded_participant_count(value):
+    if isinstance(value, bool) or type(value) is not int:
+        return None
+    return value if 0 <= value <= TRPG_MAX_PARTICIPANTS else None
+
+
+def _collect_trpg_ledger(state_dir, now):
+    """Fixed terminal-run evidence for the TRPG native-poll path.
+
+    The ledger itself is local operator state and may contain scenario titles,
+    user ids and free-form failure details. This projection emits only fixed
+    enums and bounded counts for its newest terminal entry.
+    """
+    path = Path(state_dir) / "trpg" / "trpg_corner_ledger.json"
+    present, readable, data = _load_state_file(path, limit=256 * 1024)
+    out = {
+        "present": present,
+        "readable": readable,
+        "entries_count": None,
+        "latest_outcome": "unknown",
+        "latest_vote_source": "unknown",
+        "latest_votes_total": None,
+        "latest_poll_votes_total": None,
+        "latest_participants": None,
+        "latest_age_sec": None,
+    }
+    if not readable:
+        return out
+    entries = data.get("entries")
+    if data.get("schema") != 1 or not isinstance(entries, list):
+        return out
+    out["entries_count"] = min(len(entries), 1000)
+    latest = entries[-1] if entries and isinstance(entries[-1], dict) else None
+    if latest is None:
+        return out
+    try:
+        age = int(now - path.stat().st_mtime)
+        out["latest_age_sec"] = min(30 * 86400, age) if age >= 0 else None
+    except OSError:
+        pass
+    out.update(
+        latest_outcome=_rotation_enum(latest.get("outcome"), TRPG_RUN_OUTCOMES),
+        latest_vote_source=_rotation_enum(latest.get("vote_source"), TRPG_VOTE_SOURCES),
+        latest_votes_total=_bounded_participant_count(latest.get("votes_total")),
+        latest_poll_votes_total=_bounded_participant_count(latest.get("poll_votes_total")),
+        latest_participants=_bounded_participant_count(latest.get("participants")),
+    )
+    return out
+
+
 def _collect_corner_files(state_dir, payload, now):
     present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES["corner_rotation"])
     rotation_data = data if readable else None
@@ -11438,6 +11466,12 @@ def _collect_corner_files(state_dir, payload, now):
             # An older deployed docich may not carry the probe yet; absence of
             # the helper must never break the diagnostics collection itself.
             overdue = None
+        last_result = data.get("last_result") if isinstance(data.get("last_result"), dict) else {}
+        last_result_at = _finite_number(last_result.get("at"))
+        last_result_age = (
+            min(30 * 86400, max(0, int(now - last_result_at)))
+            if last_result_at is not None and 0 <= last_result_at <= now else None
+        )
         rotation.update(
             status=status if status in {"ready", "waiting", "running", "recovery_required"} else "unknown",
             reason=_bounded_str(data.get("reason"), 64),
@@ -11470,6 +11504,12 @@ def _collect_corner_files(state_dir, payload, now):
             error_kind=_rotation_error_kind(data.get("error_kind")),
             excluded=_rotation_excluded_projection(data.get("excluded")),
         )
+        if last_result:
+            rotation.update(
+                last_result_corner=_prepare_safe_id(last_result.get("corner")),
+                last_result_status=_rotation_enum(last_result.get("status"), ROTATION_LAST_RESULT_STATUSES),
+                last_result_age_sec=last_result_age,
+            )
         rotation.update(_rotation_pending_projection(state_dir, data, now))
         rotation.update(_rotation_next_notice_projection(state_dir, now))
         rotation.update(_rotation_manual_pending_projection(state_dir, data, now))
@@ -11477,6 +11517,7 @@ def _collect_corner_files(state_dir, payload, now):
         rotation.update(_rotation_auto_restore_projection(data))
         rotation.update(_rotation_released_settles_projection(data))
         rotation.update(_rotation_auto_plane_recovery_projection(data))
+    payload["trpg_ledger"] = _collect_trpg_ledger(state_dir, now)
     mode, cooldown = _rotation_policy()
     rotation.update(schedule_mode=mode, cooldown_seconds=cooldown)
     payload["corner_rotation"] = rotation
@@ -11524,23 +11565,6 @@ def _collect_corner_files(state_dir, payload, now):
             }
         )
     payload["game_switch"] = entry
-
-    # Chart corner runtime projection (docich#4640)
-    chart_present, chart_readable, chart_data = _load_state_file(
-        state_dir / CORNER_STATE_FILES["chart"]
-    )
-    chart_projection = _chart_corner_projection(state_dir, chart_data) if chart_readable else {
-        "status": "unknown",
-        "started_at": None,
-        "completed_at": None,
-        "end_reason": None,
-        "runtime_identity": None,
-    }
-    payload["chart_corner"] = {
-        "present": chart_present,
-        "readable": chart_readable,
-        **chart_projection,
-    }
 
     payload["weather_corner"] = _weather_corner_projection(
         state_dir, rotation_data, rotation_data is not None
@@ -12467,6 +12491,7 @@ def _collect_programs(state_dir, soren, now, *, decision_plans=None):
             "malformed_count": 0,
             "head": None,
         },
+        "trpg_ledger": {"present": False, "readable": False},
         "retro_corner": {"present": False, "readable": False},
         "paper_corner": {"present": False, "readable": False},
         "paper_corner_manual": {"present": False, "readable": False},
@@ -14066,6 +14091,7 @@ SEVERITY_TRIGGERS = (
     "corner_rotation_recovery_required",
     "corner_rotation_overdue",
     "game_switch_in_flight_expired",
+    "corner_bgm_split_brain",
     "required_worker_stale",
     "required_worker_down",
     "paused_workers_actionable",
@@ -14147,7 +14173,7 @@ def _opencode_retention_health_triggers(opencode_retention):
     return triggers
 
 
-def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
+def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
     """Evaluate every severity condition and name the branches that fired.
 
     Returns ``{"status": ..., "triggers": {name: bool}}``. Unlike the former
@@ -14188,6 +14214,12 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     )
     triggers["game_switch_in_flight_expired"] = _game_switch_in_flight_expired(
         corners.get("game_switch") if isinstance(corners, dict) else None
+    )
+    # Both BGM owner units running at once is never a valid handoff state;
+    # without a severity branch the fail-closed corner_bgm projection would
+    # stay invisible to the runtime health alert.
+    triggers["corner_bgm_split_brain"] = (
+        isinstance(corner_bgm, dict) and corner_bgm.get("ownership") == "split_brain"
     )
     triggers["paused_workers_actionable"] = _paused_workers_actionable(workers)
     triggers["unregistered_workers_actionable"] = _unregistered_workers_actionable(workers)
@@ -14249,10 +14281,10 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     return {"status": status, "triggers": triggers}
 
 
-def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
+def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None, corner_bgm=None):
     return _severity_report(
         workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
-        opencode_retention=opencode_retention
+        opencode_retention=opencode_retention, corner_bgm=corner_bgm
     )["status"]
 
 
@@ -15380,19 +15412,63 @@ def _bgm_owned_player(pid, worker_pid, proc_root=Path('/proc')):
         return False
 
 
+def _corner_bgm_active_probe(unit):
+    """Probe one fixed BGM unit with the same read-only owner semantics."""
+    answer = _systemctl_system(['is-active', '--quiet', unit])
+    if answer is None:
+        return None
+    return answer[0] == 0
+
+
 def _collect_corner_bgm(soren, now):
     """Small independent BGM summary, retained when generic Pulse rows drop.
 
     Live ownership and the worker heartbeat are distinct from audibility.
     No environment, arbitrary command line, player stderr or audio is emitted.
     """
-    result = dict(service='unknown', worker_present=None, telemetry='missing',
+    unit_names = tuple(_REG.CORNER_BGM.get('units') or (_REG.CORNER_BGM['unit'],))
+    probe_states = {name: _corner_bgm_active_probe(name) for name in unit_names}
+    active_units = tuple(name for name in unit_names if probe_states.get(name) is True)
+    if len(active_units) > 1:
+        ownership = 'split_brain'
+    elif any(state is None for state in probe_states.values()):
+        ownership = 'unknown'
+    elif active_units:
+        ownership = 'single_active'
+    else:
+        ownership = 'none_active'
+
+    result = dict(service='unknown', unit='unresolved', ownership=ownership,
+                  worker_present=None, telemetry='missing',
                   state='unknown', reason='unknown', age_sec=None,
                   player_present=None, player_exits=None, last_exit=None,
                   pulse_readable=False, identified_streams=None,
                   owned_streams=None, streams=[])
-    unit = _systemctl_system(['show', _REG.CORNER_BGM['unit'],
-                             '--property=ActiveState,MainPID'])
+    selected_unit = None
+    try:
+        candidate = _resolve_bgm_unit(
+            environ={},
+            env_file=Path(soren) / '.env',
+            probe=lambda name: probe_states.get(name) is True,
+        )
+        if candidate in unit_names:
+            selected_unit = candidate
+            result['unit'] = candidate
+        else:
+            result['resolution'] = 'unexpected_unit'
+    except _BgmOwnerError as exc:
+        message = str(exc)
+        if 'both bgm units' in message:
+            result['resolution'] = 'split_brain'
+        elif 'invalid' in message:
+            result['resolution'] = 'invalid_owner'
+        else:
+            result['resolution'] = 'unresolved'
+
+    unit = None
+    if selected_unit is not None:
+        unit = _systemctl_system(['show', selected_unit,
+                                  '--property=ActiveState,MainPID'])
     worker_pid = None
     if unit and unit[0] == 0:
         props = dict(line.split('=', 1) for line in unit[1].splitlines() if '=' in line)
@@ -21245,9 +21321,10 @@ def main(argv):
     hanjuku_resume = _collect_hanjuku_resume(_program_state_dir())
     lifecycle_pause = _collect_lifecycle_pause(soren, now, workers)
     opencode_retention = _collect_opencode_retention(soren, now)
+    corner_bgm = _collect_corner_bgm(soren, time.time())
     severity_report = _severity_report(
         workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
-        opencode_retention=opencode_retention
+        opencode_retention=opencode_retention, corner_bgm=corner_bgm
     )
     title_sync = _collect_stream_title_sync(
         soren, now, meta.get("soren_gitlink_sha"), meta.get("soren_code")
@@ -21296,7 +21373,7 @@ def main(argv):
         "pulse_sink_inputs": _collect_pulse_sink_inputs(),
         "pulse_source_outputs": _collect_pulse_source_outputs(),
         "encoder": _collect_encoder(_program_state_dir(), soren, now),
-        "corner_bgm": _collect_corner_bgm(soren, time.time()),
+        "corner_bgm": corner_bgm,
         "resolver_daemon": _collect_resolver_daemon(),
         "nethack_history": _collect_nethack_history(_program_state_dir(), now),
         "nethack_xlog": _collect_nethack_xlog(now),

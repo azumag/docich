@@ -79,7 +79,6 @@ CORNER_LABELS = {
     "geography-world": "世界地理",
     "kenbun": "見聞コーナー",
     "jiji-news": "時事ニュース",
-    "chart-659": "チャート解説",
     "research-paper": "研究論文紹介",
     "ai-civilization-observer": "AI文明観察日記",
 }

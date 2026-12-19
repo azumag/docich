@@ -37,7 +37,7 @@ _comment_runtime_fence_valid() {
 		return $?
 	fi
 	fence=$(_comment_runtime_fence_path "$target")
-	case "$target" in *_hanjuku_commentary.txt|*_hanjuku_commentary.playing|*_hanjuku:commentary.txt|*_hanjuku:commentary.playing|*_trpg:*.txt|*_trpg:*.playing) ;; *)
+	case "$target" in *_hanjuku_commentary.txt|*_hanjuku_commentary.playing|*_hanjuku:commentary.txt|*_hanjuku:commentary.playing|*_trpg:*.txt|*_trpg:*.playing|*_chart:chart-659.txt|*_chart:chart-659.playing) ;; *)
 		[ -e "$fence" ] || [ -L "$fence" ] || return 0 ;;
 	esac
 	python3 "$_COMMENT_DOCICH_ROOT/src/docich/runtime_audio_fence.py" check \

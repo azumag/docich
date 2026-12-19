@@ -11,6 +11,13 @@ class CornerCatalogError(ValueError):
     pass
 
 
+# Adapters that were retired from the catalog. An older persisted config may
+# still list one (for example chart-659); load_catalog ignores those rows so
+# rotation startup and tests do not fail on the removed adapter.
+RETIRED_ADAPTERS = frozenset({"chart"})
+RETIRED_CORNER_IDS = frozenset({"chart-659"})
+
+
 @dataclass(frozen=True)
 class Corner:
     id: str
@@ -162,6 +169,9 @@ def load_catalog(g) -> tuple[Corner, ...]:
             validate_game_name(item.game)
         except (TypeError, ValueError) as exc:
             raise CornerCatalogError("invalid corner identity") from exc
+        if item.adapter in RETIRED_ADAPTERS:
+            # Retired corner rows in an old config are ignored, never scheduled.
+            continue
         if item.adapter not in ADAPTERS:
             raise CornerCatalogError("unsupported corner adapter")
         if item.adapter == "text_game":
@@ -325,22 +335,6 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     type(item.duration_minutes) is not int
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("jiji_news duration_minutes must be an integer 1-14")
-        elif item.adapter == "chart":
-            # チャート解説コーナー (issue #659): non-live read-only view.
-            # Content is generated offline by the program adapter before the
-            # switch; fetch_on_start is rejected and speech is an explicit opt-in.
-            if item.id != "chart-659" or item.game != "chart-659":
-                raise CornerCatalogError(
-                    "chart requires id=chart-659 and game=chart-659"
-                )
-            if item.fetch_on_start or type(item.audio_enabled) is not bool:
-                raise CornerCatalogError(
-                    "chart accepts no fetch_on_start; audio_enabled is a boolean opt-in"
-                )
-            if item.duration_minutes is not None and (
-                    type(item.duration_minutes) is not int
-                    or not 1 <= item.duration_minutes <= 14):
-                raise CornerCatalogError("chart duration_minutes must be an integer 1-14")
         elif item.adapter == "ai_civ_observer":
             # The observer uses the shared new-corner lifecycle, but its
             # passive MoYoGarden snapshot/diff pipeline is distinct.

@@ -9,7 +9,11 @@ import json
 import os
 from pathlib import Path
 
-from .corner_terminal import failed_improvement_is_terminal, normalize_terminal_paper_failure
+from .corner_terminal import (
+    failed_improvement_is_terminal,
+    normalize_terminal_chart_state,
+    normalize_terminal_paper_failure,
+)
 from .retro_corner import RetroCornerManager, load_retro_corner_config
 from .tsuitate_beta_control import CAPABILITY_ENV_KEYS as CONTROL_ENV_KEYS
 
@@ -816,6 +820,8 @@ class RetiredCornerObserver:
         "mystery": "mystery_corner.json",
         "lawsim": "lawsim_corner.json",
         "jiji_news": "jiji_news_corner.json",
+        # Retired corner: keep the mapping so old ledgers with known_corners
+        # still load and their leftover state can be observed/normalized.
         "chart": "chart_corner_659_runtime.json",
         "trpg": "trpg_corner_state.json",
         "meriken": "soren91_corner.json",
@@ -839,8 +845,17 @@ class RetiredCornerObserver:
         for path in paths:
             if not path.exists():
                 continue
-            state = json.loads(path.read_text())
+            try:
+                state = json.loads(path.read_text())
+            except (OSError, ValueError):
+                if self.adapter_name == "chart":
+                    # Retired chart state cannot own a run; corrupt leftovers
+                    # must not break rotation startup.
+                    continue
+                raise
             if not isinstance(state, dict):
+                if self.adapter_name == "chart":
+                    continue
                 raise CornerExecutionError("invalid retired corner state")
             if self.adapter_name in {"text_game", "kenbun"}:
                 owned = self.games or (self.game,)
@@ -851,6 +866,8 @@ class RetiredCornerObserver:
             if self.adapter_name == "paper" or self.adapter_name in {"text_game", "kenbun"} or state.get("game", self.game) == self.game:
                 if self.adapter_name == "paper":
                     state = normalize_terminal_paper_failure(self.g.state_dir, state, self.game)
+                elif self.adapter_name == "chart":
+                    state = normalize_terminal_chart_state(self.g.state_dir, state, self.game)
                 yield state
 
     def reconcile_terminal_failures(self):
@@ -1376,53 +1393,6 @@ class JijiNewsCornerAdapter:
         return runner() if callable(runner) else None
 
 
-class ChartCornerAdapter:
-    """Bounded チャート解説コーナー display through the shared slot.
-
-    The content is generated fail-closed by the program adapter before the
-    switch commits. Speech is an opt-in via audio_enabled (future narration).
-    """
-
-    def __init__(self, g, corner):
-        from .chart_corner_runtime import DEFAULT_DURATION_MINUTES, ChartCornerManager
-        from .chart_view import VIEW_NAME
-
-        if corner.game != VIEW_NAME or corner.live_eligible is not False:
-            raise CornerExecutionError("Chart identity/safety contract mismatch")
-        if type(corner.audio_enabled) is not bool:
-            raise CornerExecutionError("Chart corner requires a boolean audio_enabled")
-        self.audio_enabled = corner.audio_enabled
-        self.g, self.corner = g, corner
-        self.manager = ChartCornerManager(
-            g,
-            duration_minutes=(corner.duration_minutes
-                              if corner.duration_minutes is not None
-                              else DEFAULT_DURATION_MINUTES),
-            audio_enabled=self.audio_enabled,
-        )
-        self.state_path = self.manager.state_path
-
-    def eligible(self):
-        return self.manager.eligible()
-
-    def observations(self):
-        return iter(self.manager.observations())
-
-    def run(self, request):
-        return self.manager.run_rotation(request["request_id"])
-
-    def reconcile_failed_start(self, request_id, *, state_file=None):
-        if state_file is not None and state_file != self.state_path.name:
-            return False
-        return self.manager.reconcile_failed_start(request_id)
-
-    def settle_released_failure(self, request_id):
-        return self.manager.settle_released_failure(request_id)
-
-    def resources_released(self):
-        return self.manager.resources_released()
-
-
 class NewCornerAdapter:
     """Bounded new_corner_runtime view through the shared slot (#5584).
 
@@ -1645,7 +1615,6 @@ ADAPTERS = {
     "mystery": MysteryCornerAdapter,
     "lawsim": LawSimCornerAdapter,
     "jiji_news": JijiNewsCornerAdapter,
-    "chart": ChartCornerAdapter,
     "newcorner": NewCornerAdapter,
     "kenbun": KenbunCornerAdapter,
     "research_paper": ResearchPaperCornerAdapter,

@@ -128,11 +128,6 @@ corners = [
   # 2026-10-24 オーナー指示により manual_only を解除し、rolling rotation の
   # 自動抽選対象へ戻す。WebUI からの手動予約も引き続き可能。
   { id = "communist-law-simulator", adapter = "lawsim", game = "lawsim-view", enabled = true, audio_enabled = true },
-  # チャート解説コーナー (#659): corner_659.py が決定論的に生成した音声原稿・
-  # 注文実況・約定時シグナル・アニメーションを loopback HTML view で配信する。
-  # 音声原稿を runtime-fenced TTS で再生し、アニメーション画面と同じ bounded slot
-  # で自動抽選へ入れる。外部API取得 (fetch_on_start) は行わない。
-  { id = "chart-659", adapter = "chart", game = "chart-659", enabled = true, live_eligible = false, audio_enabled = true },
   # 見聞コーナー: new_corner_runtime の共通 production topics を1つの親コーナーに
   # まとめる。自動 rotation は親 `kenbun` だけを選び、実行時に request id から
   # テキストベースゲームと同じ決定論ランダムで内部topicを選ぶ。個別view名を

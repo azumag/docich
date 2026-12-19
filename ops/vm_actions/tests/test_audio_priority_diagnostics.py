@@ -270,6 +270,20 @@ class AudioPriorityKeeperTests(unittest.TestCase):
             out["targets"]["pulseaudio"]["cgroup"],
             "/system.slice/soren-bgm.service",
         )
+        self.assertEqual(out["targets"]["pulseaudio"]["bgm_cgroup_owner"], "soren")
+
+    def test_target_cgroup_marks_docich_bgm_entanglement(self):
+        self.proc.process(
+            202, "pulseaudio", ["/usr/bin/pulseaudio", "--daemon"],
+            thread_nices=(-10,),
+            cgroup="0::/system.slice/docich-bgm.service\n",
+        )
+        out = self.collect()
+        self.assertEqual(
+            out["targets"]["pulseaudio"]["cgroup"],
+            "/system.slice/docich-bgm.service",
+        )
+        self.assertEqual(out["targets"]["pulseaudio"]["bgm_cgroup_owner"], "docich")
 
     def test_target_cgroup_projects_the_intended_user_unit(self):
         self.proc.process(

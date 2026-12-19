@@ -50,18 +50,6 @@ def _trpg_live(run):
         raise ValueError('terminal or inactive run')
 
 
-def _chart_live(run):
-    pid = run.get('pid')
-    if run.get('status') != 'active' or type(pid) is not int or pid < 1:
-        raise ValueError('terminal or inactive run')
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        raise ValueError('terminal or inactive run') from None
-    except PermissionError:
-        pass
-
-
 def _new_corner_live(corner_id):
     def check(run):
         if run.get('corner') != corner_id or run.get('status') != 'active':
@@ -95,7 +83,6 @@ NEW_CORNER_IDS = (
 GAMES = {
     'hanjuku-hero': ('hanjuku_run.json', _hanjuku_live),  # family: original-only
     'trpg-view': ('trpg_session.json', _trpg_live),
-    'chart-659': ('chart_view_runtime.json', _chart_live),
 }
 GAMES.update({
     f'{corner_id}-view': ('new_corner_runtime.json', _new_corner_live(corner_id))
@@ -152,6 +139,8 @@ def sidecar(target):
 
 def required(target):
     name = Path(target).name
+    # Retired chart-659 namespace stays required so leftover queued chart
+    # audio is rejected fail-closed instead of being played as ordinary audio.
     return (any(source in name for source in ('_hanjuku_commentary.', '_hanjuku:commentary.', '_trpg:', '_new-corner:', '_chart:chart-659.'))
             or sidecar(target).exists() or sidecar(target).is_symlink())
 

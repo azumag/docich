@@ -45,6 +45,7 @@ class DiagnosticsGatewayTests(unittest.TestCase):
             "ops/vm_actions/scan_sys_tmp_test_artifacts.py",
             "src/docich/runtime_backend.py",
             "src/docich/stream_identity.py",
+            "src/docich/bgm_owner.py",
             "src/docich/pulse_volume.py",
             "src/docich/corner_rotation.py",
             "src/docich/game_switch.py",

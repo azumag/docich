@@ -1,6 +1,6 @@
 # 共通配信・半熟英雄の docich 移行台帳（ADR 0006 第2〜4段階）
 
-- 作成: 2026-11-09 / 更新: 2026-12-19（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設、PR 16 の pin 更新を反映。それ以外の VM 実測は §2.2 の時点のまま）
+- 作成: 2026-11-09 / 更新: 2026-12-19/20（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設、PR 16 の pin 更新と本番実測を反映。それ以外の VM 実測は §2.2 の時点のまま）
 - 正本: ADR 0006（リポジトリ境界）と ADR 0007（encoder の単一所有者）
 - 目的: soviet_now を**ソ連ゲーム専用**にし、他ゲームの表示・配信共通基盤を docich へ移す。移行中の重複は期限付きで許容し、本番実測後に旧経路を削除する。
 
@@ -36,7 +36,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示テンプレート実描画 | `/home/ubuntu/docich/overlays/direct_broadcast_overlay.html` | VM 再実測待ち |
 | 表示 state | `/__soren_overlay/broadcast/state` は docich の builder が応答 | VM 再実測待ち |
 | shared overlay service | 2026-12-05 01:13 JST 切替後、`docich-shared-overlay.service` が `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready` / `browserReady` / `windowReady` / `layoutReady` / `overlayReady` すべて `true` | **移行済み**（PR 8 で旧実装撤去待ち） |
-| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード（音声・ラジオは docich 版へ委譲） | 音声は PR 12（§6.2）、ラジオは PR 14（§6.3）の委譲切替を 2026-12-19 に実測。コメントは PR 16 で委譲切替（pin `c0f4f581`）・本番実測待ち。BGM は未移行 |
+| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード（音声・ラジオ・コメントは docich 版へ委譲） | 音声は PR 12（§6.2）、ラジオは PR 14（§6.3）、コメントは PR 16（§6.4）の委譲切替を 2026-12-19 に実測。BGM は未移行 |
 | 半熟の表示データ整形（本番経路） | soviet_now 側実装が応答 | コード上は docich 優先読込へ委譲済み。本番で docich 版が実際に使われているかは VM 実測待ち |
 | 現在のコーナー | `game_switch.json` phase=ready / hanjuku-hero / g1163 | VM 再実測待ち |
 
@@ -53,7 +53,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 音声 queue / fence（`outbound_queue.sh`、`runtime_audio_fence.py`、`outbound_queue_order.py`、`outbound_queue_state.py`） | docich に正典移設済み。soviet_now は `lib/docich_queue_helper.py` 経由で `DOCICH_ROOT` 優先委譲（`soviet_now#1066`、pin 更新済み） | 本番実測後に soviet_now の旧ローカル実装を撤去 | コード委譲済み・VM 実測待ち |
 | TTS / say consumer（`say_enqueue.sh`、TTS スクリプト群、`closed_captions`、`audio_worker.sh`） | docich 側が正典（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` を使用）。soviet_now の `say_enqueue.sh`・TTS スクリプト群・`workers/audio_worker.sh` などは docich 版へ委譲（`soviet_now#1067`、pin `24eec5ac4`。委譲できないときはローカル旧実装へフォールバック） | §6.2 の残件確認後に soviet_now の旧ローカル実装を撤去 | 委譲済み・本番で docich 版 `say_enqueue.sh` / `voicevox_tts.sh` の実行を実測（2026-12-19。`audio_worker.sh` 本体の docich 版実行は推定。§6.2） |
 | ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | docich 側へコード配置済み（`scripts/radio/`。`radio_worker.sh`、ラジオライブラリ 11 本、`fetch_radio_grounding.py`）。soviet_now 側の `workers/radio_worker.sh`・`broadcast/radio_*.sh`・`fetch_radio_grounding.py` は docich 版へ委譲するラッパー（`soviet_now#1069`） | docich の radio service | 委譲で切替（PR 14）・本番実測済み（2026-12-19、§6.3。未確認項目あり） |
-| コメント（`comment.sh`、`comment_lib.sh`、chat/comment worker） | docich 側へコード移設済み（`scripts/comment/`。`chat_worker.sh`、`comment.sh`、`comment_lib.sh`、`comment_quality.sh`、`comment_runtime_policy.sh`、`comment_screen_context.sh`、`comment_semantic_quality.py`）。soviet_now 側の `workers/chat_worker.sh`・`broadcast/comment*.sh`・`lib/comment_semantic_quality.py` は docich 版へ委譲するラッパー（`soviet_now#1071`） | docich の comment service | 委譲で切替（PR 16）・本番実測待ち |
+| コメント（`comment.sh`、`comment_lib.sh`、chat/comment worker） | docich 側へコード移設済み（`scripts/comment/`。`chat_worker.sh`、`comment.sh`、`comment_lib.sh`、`comment_quality.sh`、`comment_runtime_policy.sh`、`comment_screen_context.sh`、`comment_semantic_quality.py`）。soviet_now 側の `workers/chat_worker.sh`・`broadcast/comment*.sh`・`lib/comment_semantic_quality.py` は docich 版へ委譲するラッパー（`soviet_now#1071`） | docich の comment service | 委譲で切替・本番実測済み（PR 16、`soviet_now#1071`、pin `c0f4f5816a`、`docich#7389` `2d3b5088c1`。2026-12-19、§6.4。semantic quality gate の留保あり） |
 | BGM（`bgm_worker.sh`、`soren-bgm.service`） | soviet_now | `docich-bgm.service` | 未着手 |
 | `#826` の prepass バイパス | soviet_now で外部ゲームコーナー汎用・既定 ON に一般化済み（`aec128f34` / `64fe311e1`） | 外部コーナー汎用の判定（既定 ON） | コード適用済み・本番実測待ち |
 | encoder | docich（ADR 0007 段階 E 適用済み） | 旧 Soren 実装の撤去（段階 F: `lib/direct_stream.py` / `direct_stream.sh`） | 移行済み（段階 F は §4 の 21） |
@@ -87,8 +87,8 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 12 | soviet_now | audio worker を切り替え、旧実装を削除 | 11 | 切替時に 2〜5 秒の無音 → **委譲で切替・本番実測済み**（`soviet_now#1067`、pin `24eec5ac4`。2026-12-19、§6.2）。旧実装は委譲失敗時のフォールバックとして残置し、削除は未実施 |
 | 13 | docich | ラジオを移設 | 11 | なし（配置と契約テストのみ）→ **コード移設済み**（`scripts/radio/`。PR 14 で委譲切替済み） |
 | 14 | soviet_now | ラジオを切り替え、旧実装を削除 | 13 | 再起動で数秒ラジオ停止 → **委譲で切替・本番実測済み**（`soviet_now#1069`、pin `ac18c04bc`。2026-12-19、§6.3）。旧実装はフォールバックとして残置し、削除は未実施 |
-| 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる → **コード移設済み**（`scripts/comment/`。PR 16 で委譲切替済み） |
-| 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | worker 再起動の数秒コメント停止 → **委譲で切替**（`soviet_now#1071`、pin `c0f4f581`）。本番実測待ち。旧実装はフォールバックとして残置し、削除は未実施 |
+| 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる → **コード移設済み**（`scripts/comment/`。PR 16 で委譲切替・本番実測済み） |
+| 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | worker 再起動の数秒コメント停止 → **委譲で切替・本番実測済み**（`soviet_now#1071`、pin `c0f4f5816a`、`docich#7389` `2d3b5088c1`。2026-12-19、§6.4）。旧実装は委譲失敗時のフォールバックとして残置し、削除は未実施 |
 | 17 | docich | BGM を移設 | — | なし（配置準備のみ）→ **コード・unit・配置CLI追加済み**（PR 18 切替待ち） |
 | 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 同上 |
 | 19 | docich | status / event overlay の renderer を移設 | 3 | なし → **コード実装済み**（`broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`）。本番実測待ち |
@@ -162,6 +162,17 @@ encoder（`docich-stream.service`）と Xvfb（`:99`）、RTMP relay は今回�
 - PID 維持: encoder / relay / shared overlay / Xvfb / soren-runtime / audio / chat / kick / youtube の PID は不変だった。一方、deploy 標準 step で status overlay watcher（`generate_soren_overlay.sh watch`）が入れ替わった。
 - 既存挙動: 旧プロセスの TERM 時に見られる `longjmp causes uninitialized stack frame` 終了は 2026-12-18 の再起動でも発生していた既存挙動で、今回の切替による退行とは確認されていない。
 - 未確認: `fetch_radio_grounding.py` の委譲、theme / fact-check / corner / 速報の各経路、配信音声そのもの、TERM 時の docich 版停止挙動、長期安定性。旧ローカル実装はフォールバックとして温存している。
+
+### 6.4 コメント worker 切替実測（2026-12-19）
+
+- 対象: `soviet_now#1071` / pin `c0f4f5816a6024c86ece348281232495f68f4f20`、docich pin 更新 `#7389`（main `2d3b5088c1008194b3a931f1108d4d2c4a4256e2`）。installed gateway は `docich#7386`（`b2e14cde71`、保護対象明示方式）適用済みで、checkout / installed の SHA-256 一致を確認済みだった。
+- deploy / gateway 実測: `vm-operations.yml` run `50497281705` は成功し、read-only status は `configured` / `last_deploy_reject:null` だった。観測中に無関係な `#7388`（direct descendant `167898597240a7812a442cf660a993a8118d9ccc`）も deploy されたが、`SOREN_ADVANCED_FILES` は 0、chat/kick の追加再起動はなく、最終 status も `configured` / `last_deploy_reject:null` / `pending_repairs:[]` だった。
+- 投影ファイル実測: 対象 7 ファイル中 6 ファイルが pin と SHA-256/mode で一致した（`workers/chat_worker.sh` は 755、`broadcast/comment.sh` / `comment_lib.sh` / `comment_quality.sh` / `comment_runtime_policy.sh` / `comment_screen_context.sh` は 644）。`lib/comment_semantic_quality.py` は本番へ未投影だったが、docich canonical の `scripts/comment/comment_semantic_quality.py` は HEAD と一致して存在した。
+- プロセス実測: deploy hook（`restart_chat_kick_workers.sh`）が `chat_worker` と `kick_worker` を再起動した。`chat_worker` は PID `136423` / child `136900`、cmdline `/bin/bash /home/ubuntu/soren/workers/chat_worker.sh dociai`、親は supervisor / `soren-runtime` PID `3258754` だった。`chat_worker` 環境には `DOCICH_ROOT=/home/ubuntu/docich` と `SOREN_ROOT=/home/ubuntu/soren` があった。encoder / relay / shared overlay / Xvfb / `soren-runtime` / `audio_worker` / `radio_worker` / `youtube_worker` の PID は切替前から不変だった。
+- 実コメント応答の実測: 視聴者コメント 2 件（`stream_bug_report` 188 字、`chitchat` 130 字）が生成、queue 投入、音声再生完了まで進んだ。restart 後の `ai_stats` COMMENT rows は 2 回とも `attempt` → `ok rc=0` → `winner rc=0` → `chain_summary term=winner` で、fail=0 / invalid=0。`ai_stderr` には `[COMMENT] 分類器: docich` が記録された。
+- 推定: `chat_worker` 環境の `DOCICH_ROOT` / `SOREN_ROOT` は worker wrapper の delegation branch だけが export するため、docich `scripts/comment/chat_worker.sh` 経由で起動した強い証拠と判断する。`lib/comment_semantic_quality.py` の未投影は、protected な `core/config.sh` / `lib/ai_generate*.sh` と同じ squash commit に入ったことによる A/B co-change hold と推定する。
+- semantic quality gate の留保: 本番 `lib/ai_generate.sh` は A/B 保護で base 版のままで、validator に prompt file を渡さない。docich 側 semantic stage は prompt file が第 2 引数または `AI_VALIDATOR_PROMPT_FILE` で渡された時だけ実行されるため、現時点の live 生成経路では semantic quality gate は実質 inactive と判断する。offline replay では実生成 artifact 131 pair が 131/131 return code 0（`not_applicable` 102、`pass` 29、reject/timeout/error なし、最大 0.129 秒）だったが、これは live 有効化の証拠ではない。将来 A/B 解除で `lib/ai_generate.sh` が投影されるか、docich 側が prompt file を渡す修正をした時点で初めて live 有効化される可能性がある。
+- 未確認: semantic quality gate 自体の live 挙動、長期安定性、closed-caption translation の `Connection refused`（deploy 前から継続している既存問題で、原因調査は未実施）。旧ローカル実装は委譲失敗時のフォールバックとして残置している。
 
 ## 7. 未確認・リスク
 
