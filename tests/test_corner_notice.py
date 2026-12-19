@@ -244,7 +244,9 @@ def test_notice_names_the_least_cooled_corner_after_every_corner_ran(tmp_path):
         {"corner": "meriken", "at": now - 3600, "source": "completion"},
         {"corner": "paper", "at": now - 600, "source": "completion"},
     ]
-    state["last_slot_at"] = now - 1800
+    state["last_slot_at"] = now - 3600
+    state["last_result"] = {"corner": "retro", "request_id": "req-complete",
+                            "status": "completed", "at": now - 1800}
     state["next_due_at"] = now + 1800
     # An idle tick intentionally generates the fixed round before publishing;
     # exercise the fallback notice directly with no timetable in the ledger.

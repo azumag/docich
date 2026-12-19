@@ -53,12 +53,14 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 
 ## dispatch policy（`schedule_mode`）
 
-- `interval`: 目標間隔は `interval_minutes`（分）秒。未設定なら 86400/N秒で、毎tickに実効Nを
-  再評価する（N=0なら待機）。次の発火は「直近の発火 + 目標間隔」。遅延やcornerの長さによって
-  本数/日を保証しない。取りこぼしは1回にまとめ、過去slotを連発しない。
-  例: `interval_minutes=30` なら30分ごとに1本。N件を消化して全eligible cornerが
-  24h cooldown中でも次のinterval枠は空けず、残りクールダウンが最短のcornerを開始する
-  （2026-11-22 オーナー決定）。
+- `interval`: 通常終了したcornerの `duration_class` ごとの終了後ギャップで次を待つ。
+  `short_gap_minutes` / `medium_gap_minutes` / `long_gap_minutes`（分）が正本で、
+  production は 2026-12-20 オーナー判断どおり short=15・medium=30・long=30（暫定）。
+  明示がなければ medium/long は `interval_minutes`、short はその半分を使う。
+  したがって長時間cornerが画面を占有しても、その終了後に同じギャップを取る。
+  異常終了・開始失敗・中断ではこのギャップを待たず、直近の失敗cornerを避けて次を即時起動する。
+  N件を消化して全eligible cornerが24h cooldown中でも次の枠は空けず、残りクールダウンが
+  最短のcornerを開始する（2026-11-22 オーナー決定）。
 - `queue`: 間隔アンカーを使わず、共有スロットが空き次第、rolling cooldown外の候補から
   **一様ランダム**に1本選んで連続発火する。乱数は `seed`・`slot`・corner IDのSHA-256で
   与えるため、同じledger seedと同じslotでは再現でき、再起動で再抽選しない（`slot`は発火ごとに
@@ -87,15 +89,20 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 
 ## 時間と重複排除（interval mode）
 
-- 目標間隔は `interval_minutes` 設定時はその値、未設定なら86400/N秒。毎tickに実効Nを再評価する。N=0なら待機する。
+- 通常終了後の待ち時間は、終えたcornerの `duration_class` に対応する `short_gap_minutes` /
+  `medium_gap_minutes` / `long_gap_minutes`。`interval_minutes` は medium/long の既定値と、
+  実行中の予告・legacy ledger fallback の基準である。未設定時の従来型anchorは86400/N秒で、
+  毎tickに実効Nを再評価する。N=0なら待機する。
 - 選択候補は有効cornerのうち、予約・実開始・終了・手動使用が直近24時間にないもの。
   終了時刻も使用に数える保守的な契約とし、長時間枠・遅延開始でcooldownが短くならない。
-  24時間ちょうどで再び候補になる。したがって `interval_minutes`（未設定なら24/N）は目標であり、
+  24時間ちょうどで再び候補になる。したがってclass別ギャップとfallback cadenceは目標であり、
   遅延やcornerの長さによって本数/日を保証しない。候補空は待機せず、最後の使用が最も古いcorner（残りクールダウン最短）を
   次の枠で開始する。次の枠はinterval modeではinterval anchor、queue modeでは共有slotが
   空いた時点。予約済みmanualのcornerと休止・無効のcornerはこのfallbackから除外する。
 - 初回はdue。既存retro履歴があれば引き継ぐ。取りこぼしは1回にまとめ、過去slotを連発しない。
-  次回は実際に受理/開始したslotから `interval_minutes`（未設定なら24/N）。queuedの遅延開始が分かればanchorを更新する。
+  通常終了が確定したslotは、終了時刻へ `duration_class` 別ギャップを加えた時刻を `next_due_at` にする。
+  実行中やlegacy ledgerだけが見える間は、実際に受理/開始したslotから `interval_minutes`（未設定なら24/N）を
+  fallback anchorとし、queuedの遅延開始が分かれば更新する。
 - 永続seed、slot番号、corner IDのSHA-256順位で候補を選ぶ。登録順に依存せず、同じseedと
   clockで再現可能。seedは初回だけ生成し、再起動による再抽選をしない。全cornerがcooldown中の
   fallbackだけは、最後の使用が最も古いcornerを選ぶ（同時刻ならcorner ID順で安定）。
@@ -219,9 +226,13 @@ interval mode では、次の自動コーナーを最初に決められる時点
   seed/slot/corner の SHA-256 rank・rolling cooldown・全員 cooldown 時の least-cooled fallback を
   shadow history / shadow slot 上で1 interval ずつ進めて決める。shadow 候補はその一巡で未選択の
   roster corner に限る。本番相当の `(N-1) * interval < cooldown` ではこの制限は既存規則と同じ結果で、
-  それ以外の設定でも「各1回ずつ」を優先する。24h/N の動的 interval を使う設定では、
-  active な一巡の cadence を途中で短くしない。eligible 数が増えても生成時点の間隔を保つ一方、
-  pause 等で eligible 数が減って 24h/N が長くなる場合は従来どおり長い方へ合わせる。
+  それ以外の設定でも「各1回ずつ」を優先する。一巡が固定するのは順序だけであり、各 entry の
+  実際の開始間隔は通常の interval mode と同じく終了時刻へ `duration_class` 別ギャップを加えた
+  end-to-start で決まる（長時間cornerが後続のギャップを食い潰さない #7416 の契約を一巡内でも維持する）。
+  24h/N の動的 interval を使う設定では、active な一巡の cadence 基準を途中で短くしない。
+  eligible 数が増えても生成時点の間隔を保つ一方、pause 等で eligible 数が減って 24h/N が
+  長くなる場合は従来どおり長い方へ合わせる。この基準は implicit ギャップ（`*_gap_minutes` 未設定時）の
+  導出と、実行中・legacy ledger の start+interval fallback anchor の両方に使う。
 - 確定した順序は `corner_rotation.json` schema v1 の optional `timetable` に保存する。
   ledger schema version は変えない。形式は `{"schema":1,"entries":[corner,...],"generated_at":...,
   "announcement_key":...,"history_markers":{...}}` で、`entries` はこれから自動実行する残りだけを保持する。

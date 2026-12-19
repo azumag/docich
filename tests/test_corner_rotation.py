@@ -11,7 +11,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from docich.config import load_global
-from docich.corner_catalog import Corner, load_catalog, CornerCatalogError
+from docich.corner_catalog import Corner, configured_post_corner_gap_seconds, load_catalog, CornerCatalogError
 from docich.corner_rotation import (
     CornerRotationManager,
     RotationError,
@@ -90,6 +90,13 @@ def test_flat_live_catalog_and_financial_boundary():
     assert text_game.adapter == "text_game" and text_game.game == "text-game"
     assert text_game.games == ("ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console")
     assert text_game.target_matches_by_game == {"nsnake": 1}
+    assert text_game.duration_class == "short"
+    assert next(c for c in catalog if c.id == "weather").duration_class == "short"
+    assert next(c for c in catalog if c.id == "yosou-oh").duration_class == "short"
+    assert next(c for c in catalog if c.id == "doushi-card").duration_class == "short"
+    assert next(c for c in catalog if c.id == "hanjuku-hero").duration_class == "long"
+    assert next(c for c in catalog if c.id == "nethack").duration_class == "long"
+    assert next(c for c in catalog if c.id == "mystery").duration_class == "medium"
     assert all(c.target_matches is None for c in catalog)
 
 
@@ -101,6 +108,12 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     assert raw["enabled"] is True
     # 2026-12-09 オーナー判断: 自動抽選対象の増加に合わせた30分間隔。
     assert raw["interval_minutes"] == 30
+    assert raw["short_gap_minutes"] == 15
+    assert raw["medium_gap_minutes"] == 30
+    assert raw["long_gap_minutes"] == 30
+    assert configured_post_corner_gap_seconds(g, "short") == 900
+    assert configured_post_corner_gap_seconds(g, "medium") == 1800
+    assert configured_post_corner_gap_seconds(g, "long") == 1800
     assert raw["prediction_hold_wait_minutes"] == 90
     assert raw["prediction_handoff_seconds"] == 0
     catalog = load_catalog(g)
@@ -1211,6 +1224,78 @@ def test_catalog_rejects_unsafe_or_unknown_entries(tmp_path, entry):
         load_catalog(load_global(tmp_path, path))
 
 
+@pytest.mark.parametrize("entry", [
+    'id="paper",adapter="paper",game="paper-view",duration_class="tiny"',
+    'id="paper",adapter="paper",game="paper-view",duration_class=15',
+])
+def test_catalog_rejects_unknown_duration_class(tmp_path, entry):
+    path = tmp_path / "config.toml"
+    path.write_text('[corner_rotation]\nenabled=true\ncorners=[{' + entry + '}]')
+    with pytest.raises(CornerCatalogError):
+        load_catalog(load_global(tmp_path, path))
+
+
+@pytest.mark.parametrize("key", ["short_gap_minutes", "medium_gap_minutes", "long_gap_minutes"])
+def test_rotation_config_rejects_invalid_duration_gap(tmp_path, key):
+    path = tmp_path / "config.toml"
+    path.write_text(f'[corner_rotation]\nenabled=true\n{key}=0\n')
+    with pytest.raises(CornerCatalogError):
+        load_catalog(load_global(tmp_path, path))
+
+
+def test_completed_short_corner_uses_end_to_start_gap(setup):
+    _, clock, catalog, executor, make = setup
+    short = replace(catalog[0], duration_class="short")
+    original_execute = executor.execute
+    def slow_execute(adapter, request):
+        adapter.states = [{
+            "status": "completed", "rotation_request_id": request["request_id"],
+            "started_at": clock[0], "completed_at": clock[0] + 500,
+        }]
+        clock[0] += 600
+        return original_execute(adapter, request)
+    executor.execute = slow_execute
+
+    start = clock[0]
+    manager = make([short])
+    manager.configured_interval = 1800
+    assert manager.tick()["status"] == "ready"
+    finished = start + 600
+    corner_finished = start + 500
+    assert clock[0] == finished
+    assert state(manager)["next_due_at"] == corner_finished + 900
+
+    clock[0] = corner_finished + 899
+    manager = make([short])
+    manager.configured_interval = 1800
+    assert manager.tick()["reason"] == "not-due"
+    assert state(manager)["next_due_at"] == corner_finished + 900
+
+
+def test_reconciled_completion_uses_completion_time_gap(setup):
+    _, clock, catalog, _executor, make = setup
+    short = replace(catalog[0], duration_class="short")
+    manager = make([short])
+    manager.configured_interval = 1800
+    started = clock[0] - 1200
+    completed = clock[0] - 30
+    request_id = "00000000-0000-4000-8000-000000000001"
+    ledger = manager.load(clock[0])
+    manager.adapters[short.id].states = [{
+        "status": "completed", "rotation_request_id": request_id,
+        "started_at": started, "completed_at": completed,
+    }]
+
+    outcome = manager._resolve_reservation(
+        ledger,
+        {"corner": short.id, "request_id": request_id},
+        clock[0], manual=False,
+    )
+
+    assert outcome["status"] == "ready"
+    assert ledger["next_due_at"] == completed + 900
+
+
 def test_pause_marker_changes_N_without_forgetting_history(setup):
     g, clock, _, executor, make = setup
     make().tick()
@@ -1467,8 +1552,8 @@ def test_resolved_long_slot_ledger_activity_skips_quarantine(setup):
         last_seen_at=clock[0] - 30 * 3600,
         last_slot_at=clock[0] - 30 * 3600,
         last_result={"corner": "retro", "request_id": "req-1",
-                     "status": "completed", "at": clock[0] - 60},
-        history=[{"corner": "retro", "at": clock[0] - 60,
+                     "status": "completed", "at": clock[0] - DAY / 3},
+        history=[{"corner": "retro", "at": clock[0] - DAY / 3,
                   "source": "completion"}],
         next_due_at=clock[0] - 3500,
     )

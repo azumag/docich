@@ -18,9 +18,11 @@ import time
 import uuid
 
 from .corner_catalog import (
+    DURATION_CLASSES,
     RETIRED_ADAPTERS,
     RETIRED_CORNER_IDS,
     configured_interval_seconds,
+    configured_post_corner_gap_seconds,
     cooldown_seconds,
     load_catalog,
     prediction_handoff_seconds,
@@ -341,6 +343,7 @@ class CornerRotationManager:
                  timetable_sender=None):
         self.g, self.clock = g, clock
         self.catalog = tuple(load_catalog(g) if catalog is None else catalog)
+        self.corners_by_id = {c.id: c for c in self.catalog}
         self.adapters = {c.id: adapter_factory(g, c) for c in self.catalog}
         self.executor = executor or CornerExecutionCoordinator(g, clock=clock, sleep=sleep)
         self.seed = seed
@@ -350,6 +353,10 @@ class CornerRotationManager:
         self.cooldown_seconds = cooldown_seconds(g)
         # Fixed interval-mode cadence, or None for the 24h/N target.
         self.configured_interval = configured_interval_seconds(g)
+        self.explicit_post_corner_gap_seconds = {
+            duration_class: configured_post_corner_gap_seconds(g, duration_class)
+            for duration_class in DURATION_CLASSES
+        }
         self.prediction_hold_wait_seconds = prediction_hold_wait_seconds(g)
         self.prediction_handoff_seconds = prediction_handoff_seconds(g)
         self.path = Path(g.state_dir) / LEDGER_FILE
@@ -1732,7 +1739,13 @@ class CornerRotationManager:
         return DAY / len(eligible) if eligible else None
 
     def _fixed_round_interval(self, state, eligible):
-        """Active-round cadence: never shrink it, but allow it to lengthen."""
+        """Active-round cadence base: never shrink it, but allow it to lengthen.
+
+        The post-corner gaps and the legacy start-anchored fallback both derive
+        from the interval policy.  While a fixed round is active, a dynamic
+        24h/N derivation must not shrink mid-round when more corners become
+        eligible; a longer target (fewer eligible corners) still wins.
+        """
         current = self._target_interval(eligible)
         if state.get("timetable") is None:
             return current
@@ -1745,6 +1758,78 @@ class CornerRotationManager:
                 and math.isfinite(current) and current > 0):
             return max(captured, float(current))
         return captured
+
+    def _completion_gap_seconds(self, corner_id, eligible=None, state=None):
+        """Post-completion gap for one catalog corner.
+
+        Explicit ``*_gap_minutes`` values are authoritative. Without them the
+        legacy interval policy remains the base: medium and long use the full
+        target interval, short uses half of it. That preserves the 24h/N
+        behavior of configs which never opted into the owner-facing tiers.
+        While a fixed round is active the derivation uses the round's captured
+        cadence base, so a growing eligible set cannot shrink the round's gaps.
+        """
+        corner = self.corners_by_id.get(corner_id)
+        duration_class = getattr(corner, "duration_class", "medium")
+        explicit = self.explicit_post_corner_gap_seconds.get(duration_class)
+        if explicit is not None:
+            return explicit
+        if eligible is None:
+            eligible, _ = self._eligible()
+        if state is not None:
+            interval = self._fixed_round_interval(state, eligible)
+        else:
+            interval = self._target_interval(eligible)
+        if interval is None:
+            # No currently eligible corner means no automatic dispatch either;
+            # keep the dormant ledger inert rather than making it immediately due.
+            return DAY
+        return interval / 2.0 if duration_class == "short" else interval
+
+    def _completion_due_at(self, corner_id, finished, eligible=None, state=None):
+        """Next due time after one corner completed normally.
+
+        The owner-facing interval tiers are end-to-start gaps rather than a
+        start-to-start cadence: a long corner must not consume the following
+        Soren interval merely because it occupied the screen for hours.
+        Unknown/removed catalog entries conservatively use the medium tier.
+        """
+        return timestamp(finished) + self._completion_gap_seconds(corner_id, eligible, state=state)
+
+    def _request_completed_at(self, adapter, request_id, fallback):
+        """Best durable completion timestamp for an exact request, clamped to now."""
+        values = []
+        for raw in adapter.observations():
+            if (raw.get("rotation_request_id") == request_id
+                    and raw.get("completed_at") is not None):
+                values.append(timestamp(raw["completed_at"]))
+        if not values:
+            return timestamp(fallback)
+        return min(max(values), timestamp(fallback))
+
+    def _interval_next_due_at(self, state, eligible):
+        """Resolve the authoritative interval-mode due time for a free slot.
+
+        ``last_result`` is durable evidence of the corner that most recently
+        ended. A normal completion anchors the wait at its completion time so
+        the tiered gap survives process restarts; abnormal outcomes are made
+        due immediately by their terminal handling instead.  Rows without
+        completion evidence keep the legacy start-plus-interval anchor, which
+        uses the fixed round's cadence base while a round is active.
+        """
+        result = state.get("last_result")
+        if (isinstance(result, dict) and result.get("status") == "completed"
+                and isinstance(result.get("corner"), str)
+                and result.get("at") is not None):
+            return self._completion_due_at(
+                result["corner"], timestamp(result["at"]), eligible, state=state)
+        if state.get("last_slot_at") is not None:
+            interval = self._fixed_round_interval(state, eligible)
+            if interval is not None:
+                return timestamp(state["last_slot_at"]) + interval
+            if state.get("interval_seconds") is not None:
+                return timestamp(state["last_slot_at"]) + state["interval_seconds"]
+        return timestamp(state["next_due_at"])
 
     def _eligible(self, *, include_manual_only=False):
         result, excluded = [], {}
@@ -1832,16 +1917,16 @@ class CornerRotationManager:
             auto = self._planned_notice(state, now, eligible, reserved_corner)
         if auto is not None:
             return auto
-        # Mirror the dispatcher's own anchor: the fixed interval is measured
-        # from the last actual start, except that an abnormal terminal outcome
-        # makes a distinct follow-up due immediately.
+        # Mirror the dispatcher's own anchor: normal completions use their
+        # post-corner gap and legacy rows fall back to start+interval, except
+        # that an abnormal terminal outcome makes a distinct follow-up due
+        # immediately.
         immediate_failure_corner = failure_followup_corner(state)
         due_at = timestamp(state["next_due_at"])
         if immediate_failure_corner is not None:
             due_at = now
         elif state.get("last_slot_at") is not None:
-            due_at = (timestamp(state["last_slot_at"])
-                      + self._fixed_round_interval(state, eligible))
+            due_at = self._interval_next_due_at(state, eligible)
         candidates = self._auto_candidates(
             state, eligible, max(due_at, now), reserved_corner
         )
@@ -2085,12 +2170,15 @@ class CornerRotationManager:
             if entries:
                 head = self._timetable_notice_head(state, reserved_corner)
                 if head is not None:
+                    # Mirror the dispatcher's own anchor: normal completions use
+                    # their post-corner gap, while legacy rows fall back to
+                    # start+interval.  The fixed round decides the order, never
+                    # a timing compressed by long corners.
                     due_at = timestamp(state["next_due_at"])
                     if failure_followup_corner(state) is not None:
                         due_at = now
                     elif state.get("last_slot_at") is not None:
-                        due_at = (timestamp(state["last_slot_at"])
-                                  + self._fixed_round_interval(state, eligible))
+                        due_at = self._interval_next_due_at(state, eligible)
                     auto = (head, due_at, "auto")
                 else:
                     auto = self._auto_notice_choice(state, now, eligible, reserved_corner)
@@ -3254,7 +3342,7 @@ class CornerRotationManager:
                     if self.schedule_mode == "interval":
                         immediate_failure_followup = failure_followup_due(state)
                         if state.get("last_slot_at") is not None and not immediate_failure_followup:
-                            state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
+                            state["next_due_at"] = self._interval_next_due_at(state, eligible)
                         if immediate_failure_followup:
                             state["next_due_at"] = now
                         if now < state["next_due_at"]:
@@ -3403,10 +3491,13 @@ class CornerRotationManager:
                         if state["interval_seconds"] is not None:
                             state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
                 if status == "completed":
-                    finished = timestamp(self.clock())
+                    finished = self._request_completed_at(
+                        adapter, pending["request_id"], timestamp(self.clock()))
                     state["history"].append(dict(corner=pending["corner"], at=max(now, finished), source="completion"))
                     state.update(pending=None, status="ready", last_result={"corner": pending["corner"],
                                  "request_id": pending["request_id"], "status": status, "at": finished})
+                    if self.schedule_mode == "interval":
+                        state["next_due_at"] = self._completion_due_at(pending["corner"], finished, eligible, state=state)
                     self._sweep_orphaned_auto_restore(state)
                     # Compact only old history, after successful execution; retain
                     # at least the last use of every ID including removed entries.
@@ -3669,6 +3760,8 @@ class CornerRotationManager:
                             last_result={"corner": corner_id,
                                          "request_id": reservation["request_id"],
                                          "status": observed, "at": finished})
+        if observed == "completed" and self.schedule_mode == "interval":
+            state_update["next_due_at"] = self._completion_due_at(corner_id, finished, state=state)
         # A corner that could not start or ended abnormally must not leave the
         # stream idle until the ordinary interval. Keep the failed corner in
         # its rolling cooldown, but make the next distinct corner due now.
@@ -3985,12 +4078,15 @@ def run_manual(g, manager, games):
                 return CornerResult("expired", game=selected_game)
             state.update(status="waiting", reason="manual-execution-pending")
             if status == "completed":
-                finished = timestamp(rotation.clock())
+                finished = rotation._request_completed_at(
+                    selected_adapter, request["request_id"], timestamp(rotation.clock()))
                 state["history"].append(dict(corner=chosen.id, at=finished, source="manual-completion"))
                 state["last_slot_at"] = max(now, finished)
+                state["last_result"] = {"corner": chosen.id, "request_id": request["request_id"],
+                                        "status": "completed", "at": finished}
                 if eligible:
                     state["next_due_at"] = (
-                        state["last_slot_at"] + interval_seconds
+                        rotation._completion_due_at(chosen.id, finished, eligible, state=state)
                         if rotation.schedule_mode == "interval" else finished
                     )
                 state.update(status="ready", reason=None)

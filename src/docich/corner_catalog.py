@@ -45,6 +45,9 @@ class Corner:
     # newcorner only: the master env flag may start this prepared corner in
     # production rotation. Unprepared rows stay registered but ineligible.
     production_enabled: bool = False
+    # Scheduler-only length tier. After a normal completion the next corner
+    # waits for the tier-specific post-corner gap configured below.
+    duration_class: str = "medium"
 
 
 # Dispatch policies. "interval" keeps a fixed cadence: `interval_minutes` when
@@ -57,6 +60,13 @@ MAX_COOLDOWN_HOURS = 24 * 30
 # value a cadence rather than a hidden second cooldown.
 MIN_INTERVAL_MINUTES = 1.0
 MAX_INTERVAL_MINUTES = 24 * 60.0
+# Owner-facing corner length tiers. Medium and long default to the configured
+# interval (30 minutes in production), while short defaults to half of it.
+# Keeping long separate lets operations tune long-form corners without another
+# schema change.
+DURATION_CLASSES = ("short", "medium", "long")
+
+
 # A prediction in flight delays the announced corner; the rotation holds the
 # due slot instead of spending its normal wait and expiring it. The bound is a
 # safety valve for a stuck prediction, not a second cooldown.
@@ -89,6 +99,17 @@ def rotation_config(g) -> dict:
             "corner_rotation.interval_minutes must be a number of minutes between "
             f"{MIN_INTERVAL_MINUTES:g} and {MAX_INTERVAL_MINUTES:g}"
         )
+    for duration_class in DURATION_CLASSES:
+        key = f"{duration_class}_gap_minutes"
+        if key not in raw:
+            continue
+        gap = raw[key]
+        if (type(gap) not in (int, float) or isinstance(gap, bool)
+                or not 0 < float(gap) <= MAX_INTERVAL_MINUTES):
+            raise CornerCatalogError(
+                f"corner_rotation.{key} must be a positive number of minutes up to "
+                f"{MAX_INTERVAL_MINUTES:g}"
+            )
     hold_wait = raw.get("prediction_hold_wait_minutes", DEFAULT_PREDICTION_HOLD_WAIT_MINUTES)
     if (type(hold_wait) is not int or isinstance(hold_wait, bool)
             or not 0 <= hold_wait <= MAX_PREDICTION_HOLD_WAIT_MINUTES):
@@ -125,6 +146,15 @@ def configured_interval_seconds(g) -> float | None:
     return None if interval is None else float(interval) * 60.0
 
 
+def configured_post_corner_gap_seconds(g, duration_class: str) -> float | None:
+    """Explicit post-completion gap, or None for the interval-derived default."""
+
+    if duration_class not in DURATION_CLASSES:
+        raise CornerCatalogError("unknown corner duration class")
+    minutes = rotation_config(g).get(f"{duration_class}_gap_minutes")
+    return None if minutes is None else float(minutes) * 60.0
+
+
 def prediction_hold_wait_seconds(g) -> float:
     """How long a due corner waits for an in-flight prediction before fallback."""
 
@@ -152,7 +182,7 @@ def load_catalog(g) -> tuple[Corner, ...]:
             "id", "adapter", "game", "enabled", "paused", "live_eligible", "target_matches",
             "games", "target_matches_by_game",
             "duration_minutes", "audio_enabled", "fetch_on_start", "manual_only",
-            "production_enabled",
+            "production_enabled", "duration_class",
         }:
             raise CornerCatalogError("invalid corner catalog entry")
         row = dict(row)
@@ -169,6 +199,8 @@ def load_catalog(g) -> tuple[Corner, ...]:
             validate_game_name(item.game)
         except (TypeError, ValueError) as exc:
             raise CornerCatalogError("invalid corner identity") from exc
+        if item.duration_class not in DURATION_CLASSES:
+            raise CornerCatalogError("invalid corner duration class")
         if item.adapter in RETIRED_ADAPTERS:
             # Retired corner rows in an old config are ignored, never scheduled.
             continue
