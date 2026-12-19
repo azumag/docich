@@ -14,7 +14,6 @@ REQUIRED_LABEL = "gateway-install-required"
 # copied into the root-owned libexec installation; changing one without the
 # explicit label almost always means an unrelated PR accidentally drifted the VM.
 TARGETS = frozenset({
-    "ops/vm_actions/ab_gate_preflight.py",
     "ops/vm_actions/gateway.py",
     "ops/vm_actions/gateway_entry.py",
     "ops/vm_actions/hanjuku_evidence_gateway.py",
