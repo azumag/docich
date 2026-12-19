@@ -74,8 +74,7 @@ jobs:
             --root-path 'tests/*twica*' \
             --root-path '.github/scripts/soren_gitlink_gate.py' \
             --soren-path 'lib/twica_legacy_owner.mjs' \
-            --soren-path 'tests/test_twica_legacy_owner.mjs' \
-            --soren-path 'direct_stream.sh')"
+            --soren-path 'tests/test_twica_legacy_owner.mjs')"
           [[ "$run" == true || "$run" == false ]]
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
@@ -124,4 +123,3 @@ jobs:
           node --test games/soviet_now/tests/test_twica_legacy_owner.mjs
           bash -n bin/docich-twica-common
           sh -n bin/docich-twica-ffmpeg
-          bash -n games/soviet_now/direct_stream.sh

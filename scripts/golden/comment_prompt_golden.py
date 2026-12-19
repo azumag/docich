@@ -42,6 +42,31 @@ CONTEXT_NAMES = [
     "sing_reference", "_prediction_cycle_games", "self_chat_context",
 ]
 
+DOCICH_ROOT = Path(os.environ["DOCICH_ROOT"]) if os.environ.get("DOCICH_ROOT") else Path(__file__).resolve().parents[2]
+
+
+def legacy_text(sn, relpath):
+    """Verbatim text of a legacy shell implementation file.
+
+    After ADR 0006 PR12/14/16 the pin's ``broadcast/`` entries are fail-closed
+    delegation shims; the canonical implementation they delegate to lives in
+    this repository under ``scripts/comment/`` / ``scripts/radio/``. Production
+    resolves through the same delegation, so read the same target here.
+    """
+    text = (sn / relpath).read_text(encoding="utf-8")
+    if "docich delegation target unavailable" not in text:
+        return text
+    base = Path(relpath).name
+    for subsys in ("comment", "radio", "audio"):
+        candidate = DOCICH_ROOT / "scripts" / subsys / base
+        if candidate.is_file():
+            return candidate.read_text(encoding="utf-8")
+    candidate = DOCICH_ROOT / "lib" / base
+    if candidate.is_file():
+        return candidate.read_text(encoding="utf-8")
+    return text
+
+
 COMMENTS_BLOCK = ("viewer_a: 音声が聞こえません\n"
                   "Wizebot: bob が【SR】赤い星 を獲得しました（112 種中 112 種所持）\n"
                   "carol: $current_time の ${time_period} って何？ $$ 100%\n"
@@ -69,7 +94,7 @@ def context(mode, sn):
 
 def bash(script, sn, env=None, stdin=None, args=()):
     base = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "HOME": os.environ.get("HOME", "/tmp"),
-            "ELOOP_LIB_DIR": str(sn)}
+            "ELOOP_LIB_DIR": str(sn), "DOCICH_ROOT": str(DOCICH_ROOT)}
     # Load exactly like production (eloop_lib.sh), so later layers such as
     # comment_runtime_policy.sh wrap the comment.sh definitions. The checkout
     # has no .env; nothing is started.
@@ -101,7 +126,7 @@ def bash_many(sn, calls, env=None):
     bash process / one eloop_lib load.
     """
     base = {"PATH": os.environ["PATH"], "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8",
-            "HOME": os.environ.get("HOME", "/tmp"), "ELOOP_LIB_DIR": str(sn)}
+            "HOME": os.environ.get("HOME", "/tmp"), "ELOOP_LIB_DIR": str(sn), "DOCICH_ROOT": str(DOCICH_ROOT)}
     base.update(env or {})
     lines = ["set --", "source ./eloop_lib.sh >/dev/null 2>&1; log(){ :; }",
              "_docich_batch_errexit=0",
@@ -161,7 +186,7 @@ def bash_many(sn, calls, env=None):
 
 def inline_python(sn, start_marker, end_marker):
     """The verbatim python source of an inline block in generate_comment_response."""
-    text = (sn / "broadcast/comment.sh").read_text(encoding="utf-8")
+    text = legacy_text(sn, "broadcast/comment.sh")
     start = text.index(start_marker) + len(start_marker)
     return text[start:text.index(end_marker, start)]
 
@@ -293,9 +318,9 @@ def generate(sn, commit, out_path):
             text=True)
 
     # Verbatim heredocs / policy strings / default resolution of generate_comment_response.
-    text = (sn / "broadcast/comment.sh").read_text(encoding="utf-8")
+    text = legacy_text(sn, "broadcast/comment.sh")
     contract = inline_python(sn, "<<'COMMENTREPLYCONTRACT'\n", "COMMENTREPLYCONTRACT\n")
-    policy_text = (sn / "broadcast/comment_runtime_policy.sh").read_text(encoding="utf-8")
+    policy_text = legacy_text(sn, "broadcast/comment_runtime_policy.sh")
     start = policy_text.index("<<'COMMENTRUNTIMEPOLICY'\n") + len("<<'COMMENTRUNTIMEPOLICY'\n")
     policy_contract = policy_text[start:policy_text.index("COMMENTRUNTIMEPOLICY\n", start)]
     retry_addendum = inline_python(sn, "<<'RETRYCOMMENT'\n", "RETRYCOMMENT\n")

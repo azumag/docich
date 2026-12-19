@@ -1,5 +1,6 @@
 """Process-crash and concurrent delivery regression tests (no live output)."""
 import hashlib
+import shutil
 import os
 from pathlib import Path
 import subprocess
@@ -197,7 +198,20 @@ def test_hanjuku_terminal_outbox_file_is_consumed_by_real_comment_consumer(tmp_p
     player = tmp_path / "say_enqueue.sh"
     player.write_text('#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "$CONSUMED"\n')
     player.chmod(0o755)
+    # ADR 0006 PR12/14/16: the pin's broadcast/ entries are fail-closed
+    # delegation shims, and the canonical comment consumer resolves its audio
+    # player as "$DOCICH_ROOT/scripts/audio/say_enqueue.sh" anchored to its own
+    # location. Build a shadow docich tree (copied, since the delegation guard
+    # resolves paths physically) with the stub player in that exact position.
+    shadow = tmp_path / "docich"
+    for sub in ("scripts/audio", "scripts/comment", "scripts/radio", "lib"):
+        src = repo / sub
+        if src.is_dir():
+            shutil.copytree(src, shadow / sub)
+    shutil.copy(player, shadow / "scripts/audio/say_enqueue.sh")
+    (shadow / "scripts/audio/say_enqueue.sh").chmod(0o755)
     env = dict(os.environ,
+               DOCICH_ROOT=str(shadow),
                ELOOP_LIB_DIR=str(soren_root), COMMENT_QUEUE_DIR=str(queue),
                COMMENT_PLAYED_HASHES_FILE=str(played_hashes),
                COMMENT_VIEWER_MEMORY_ENABLED="0", COMMENT_SPOKEN_HISTORY_DIR=str(tmp_path / "history"),
