@@ -36,7 +36,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示テンプレート実描画 | `/home/ubuntu/docich/overlays/direct_broadcast_overlay.html` | VM 再実測待ち |
 | 表示 state | `/__soren_overlay/broadcast/state` は docich の builder が応答 | VM 再実測待ち |
 | shared overlay service | 2026-12-05 01:13 JST 切替後、`docich-shared-overlay.service` が `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready` / `browserReady` / `windowReady` / `layoutReady` / `overlayReady` すべて `true` | **移行済み**（PR 8 で旧実装撤去待ち） |
-| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード | 未移行。VM 再実測待ち（音声のみ 2026-12-19 に PR 12 の委譲切替を実測。§6.2） |
+| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード（音声・ラジオは docich 版へ委譲） | 音声は PR 12（§6.2）、ラジオは PR 14（§6.3）の委譲切替を 2026-12-19 に実測。コメントは PR 15 で docich へコード移設済み・PR 16 切替待ち。BGM は未移行 |
 | 半熟の表示データ整形（本番経路） | soviet_now 側実装が応答 | コード上は docich 優先読込へ委譲済み。本番で docich 版が実際に使われているかは VM 実測待ち |
 | 現在のコーナー | `game_switch.json` phase=ready / hanjuku-hero / g1163 | VM 再実測待ち |
 

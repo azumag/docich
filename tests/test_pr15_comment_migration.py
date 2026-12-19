@@ -509,6 +509,7 @@ def test_comment_helpers_and_state_split_between_docich_and_soren(tmp_path: Path
     bin_log = tmp_path / "bin.log"
     outbound_log = tmp_path / "outbound.log"
     script = """
+log() { :; }
 ai_generate_list() { printf 'base\n'; }
 source "$1"
 source "$2"
@@ -612,7 +613,7 @@ printf '[]\n'
 """,
     )
     res = run_bash(
-        'source "$1"; _classify_comments "$2" >/dev/null',
+        'log() { :; }; source "$1"; _classify_comments "$2" >/dev/null',
         docich / "scripts" / "comment" / "comment.sh",
         batch,
         cwd=soren,
@@ -894,16 +895,25 @@ def test_comment_semantic_quality_rejects_candidate_via_docich_path(tmp_path: Pa
     assert semantic_rc(docich, soren, "頑張ってください。", prompt) == 1
     assert semantic_rc(docich, soren, "今3位です。", prompt) == 0
 
-    # rc=2 from the helper remains fail-open, as before.
+    # The opt-out skips the real helper, which would otherwise reject this reply.
+    assert semantic_rc(docich, soren, "頑張ってください。", prompt, {"COMMENT_SEMANTIC_QUALITY_ENABLED": "0"}) == 0
+
+    # rc=2 from the docich helper remains fail-open, as before.
     failopen_root = tmp_path / "failopen"
     failopen_docich = make_fake_docich(failopen_root)
     failopen_soren = make_fake_soren(failopen_root)
+    failopen_log = tmp_path / "failopen.log"
     (failopen_docich / "scripts" / "comment" / "comment_semantic_quality.py").write_text(
-        "import sys\nraise SystemExit(2)\n",
+        "import os\n"
+        "with open(os.environ['PR15_FAILOPEN_LOG'], 'a', encoding='utf-8') as log:\n"
+        "    log.write('FAILOPEN_CALLED\\n')\n"
+        "raise SystemExit(2)\n",
         encoding="utf-8",
     )
-    assert semantic_rc(failopen_docich, failopen_soren, "頑張ってください。", prompt) == 0
-    assert semantic_rc(failopen_docich, failopen_soren, "頑張ってください。", prompt, {"COMMENT_SEMANTIC_QUALITY_ENABLED": "0"}) == 0
+    assert semantic_rc(
+        failopen_docich, failopen_soren, "頑張ってください。", prompt, {"PR15_FAILOPEN_LOG": str(failopen_log)}
+    ) == 0
+    assert failopen_log.read_text(encoding="utf-8") == "FAILOPEN_CALLED\n"
 
 
 def test_eloop_order_double_source_keeps_final_definitions_without_recursion(tmp_path: Path) -> None:
