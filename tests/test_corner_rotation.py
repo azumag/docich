@@ -2465,9 +2465,16 @@ def test_recover_reconciles_an_exact_failed_start_without_relaunching(setup):
     assert final["pending"] is None
     assert final["last_result"]["request_id"] == request_id
     assert final["last_result"]["status"] == "interrupted"
+    assert final["next_due_at"] == clock[0]
     assert any(row["corner"] == corner_id and row["source"] == "completion"
                for row in final["history"])
     assert len(executor.calls) == calls
+
+    next_outcome = manager.tick()
+    assert next_outcome["status"] == "ready", next_outcome
+    assert next_outcome["corner"] != corner_id
+    assert state(manager)["next_due_at"] > clock[0]
+    assert manager.tick()["reason"] == "not-due"
 
 
 def test_recover_keeps_failed_start_latched_until_corner_resources_are_released(setup):

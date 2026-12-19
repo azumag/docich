@@ -276,6 +276,14 @@ def clear_rotation_stop_request(g, state_path):
     return True
 
 
+def failure_followup_due(state) -> bool:
+    """Whether the last corner outcome makes the next distinct corner due now."""
+
+    result = state.get("last_result")
+    return (isinstance(result, dict)
+            and result.get("status") in {"interrupted", "expired", "unverified", "failed"})
+
+
 def overdue_wait(state, now, *, warn_after=OVERDUE_WAIT_WARN_S):
     """Overdue-wait probe for read-only projections of the ledger (#4333).
 
@@ -2607,6 +2615,7 @@ class CornerRotationManager:
         # latch must not fall into the clock-gap quarantine below (#986).
         state["last_seen_at"] = now
         state.update(status="waiting", reason=RELEASED_REASON,
+                     next_due_at=now,
                      last_result={"corner": reservation["corner"],
                                   "request_id": reservation["request_id"],
                                   "status": "unverified", "at": now})
@@ -2946,8 +2955,11 @@ class CornerRotationManager:
                     if not eligible:
                         return self._wait(state, "no-enabled-corner")
                     if self.schedule_mode == "interval":
-                        if state.get("last_slot_at") is not None:
+                        immediate_failure_followup = failure_followup_due(state)
+                        if state.get("last_slot_at") is not None and not immediate_failure_followup:
                             state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
+                        if immediate_failure_followup:
+                            state["next_due_at"] = now
                         if now < state["next_due_at"]:
                             return self._wait(state, "not-due")
                     else:
@@ -3334,10 +3346,16 @@ class CornerRotationManager:
                 dict(corner=corner_id, at=max(now, finished), source="completion"))
         self._sweep_orphaned_auto_restore(state)
         state.pop("auto_plane_recovery", None)
-        state.update(last_seen_at=now, status="ready", reason=None,
-                     last_result={"corner": corner_id,
-                                  "request_id": reservation["request_id"],
-                                  "status": observed, "at": finished})
+        state_update = dict(last_seen_at=now, status="ready", reason=None,
+                            last_result={"corner": corner_id,
+                                         "request_id": reservation["request_id"],
+                                         "status": observed, "at": finished})
+        # A corner that could not start or ended abnormally must not leave the
+        # stream idle until the ordinary interval. Keep the failed corner in
+        # its rolling cooldown, but make the next distinct corner due now.
+        if observed in {"interrupted", "expired"}:
+            state_update["next_due_at"] = now
+        state.update(**state_update)
         return {"status": "ready", "corner": corner_id,
                 "result": observed, "recovered": True}
 

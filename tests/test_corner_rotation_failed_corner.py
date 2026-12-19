@@ -181,6 +181,7 @@ def test_failed_corner_is_released_and_the_next_corner_runs(tmp_path):
     assert failed["corner"] == outcome["corner"]
     assert state["status"] == "waiting"
     assert state["pending"] is None
+    assert state["next_due_at"] == 1000000.0
     # The failed use still counts toward the rolling cooldown.
     assert any(row["corner"] == failed["corner"] and row["source"] == "failure"
                for row in state["history"])
