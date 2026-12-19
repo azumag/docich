@@ -276,6 +276,37 @@ def clear_rotation_stop_request(g, state_path):
     return True
 
 
+def failure_followup_corner(state):
+    """The corner whose abnormal terminal outcome makes another corner due now."""
+
+    result = state.get("last_result")
+    if (isinstance(result, dict)
+            and result.get("status") in {"interrupted", "expired", "unverified", "failed"}
+            and isinstance(result.get("corner"), str)):
+        return result["corner"]
+    return None
+
+
+def failure_followup_due(state) -> bool:
+    """Whether the last corner outcome makes the next distinct corner due now."""
+
+    return failure_followup_corner(state) is not None
+
+
+def _without_corners(corners, *excluded):
+    blocked = {corner for corner in excluded if isinstance(corner, str)}
+    return [corner for corner in corners if corner not in blocked]
+
+
+def failure_retry_exclusion(state, eligible):
+    """Avoid an instant same-corner retry when a distinct follow-up exists."""
+
+    failed = failure_followup_corner(state)
+    if failed is not None and any(corner != failed for corner in eligible):
+        return failed
+    return None
+
+
 def overdue_wait(state, now, *, warn_after=OVERDUE_WAIT_WARN_S):
     """Overdue-wait probe for read-only projections of the ledger (#4333).
 
@@ -1766,8 +1797,9 @@ class CornerRotationManager:
         candidates = self._auto_candidates(state, eligible, at, reserved_corner)
         if current["corner"] in candidates:
             return current["corner"], due_at, "auto"
+        least_pool = _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible))
         if not candidates and self._least_cooled_corner(
-                state["history"], eligible, reserved_corner) == current["corner"]:
+                state["history"], least_pool) == current["corner"]:
             # The exhausted rotation promised the least-cooled corner; keep
             # that promise until another corner becomes the least cooled.
             return current["corner"], due_at, "auto"
@@ -1794,8 +1826,11 @@ class CornerRotationManager:
             if auto is None:
                 # Mirror the dispatcher's own anchor: the fixed interval is
                 # measured from the last actual start.
+                immediate_failure_corner = failure_followup_corner(state)
                 due_at = timestamp(state["next_due_at"])
-                if state.get("last_slot_at") is not None:
+                if immediate_failure_corner is not None:
+                    due_at = now
+                elif state.get("last_slot_at") is not None:
                     due_at = (timestamp(state["last_slot_at"])
                               + self._target_interval(eligible))
                 candidates = self._auto_candidates(
@@ -1803,7 +1838,8 @@ class CornerRotationManager:
                 )
                 if not candidates:
                     least_cooled = self._least_cooled_corner(
-                        state["history"], eligible, reserved_corner
+                        state["history"],
+                        _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
                     )
                     if least_cooled is not None:
                         candidates = [least_cooled]
@@ -2607,6 +2643,7 @@ class CornerRotationManager:
         # latch must not fall into the clock-gap quarantine below (#986).
         state["last_seen_at"] = now
         state.update(status="waiting", reason=RELEASED_REASON,
+                     next_due_at=now,
                      last_result={"corner": reservation["corner"],
                                   "request_id": reservation["request_id"],
                                   "status": "unverified", "at": now})
@@ -2946,8 +2983,11 @@ class CornerRotationManager:
                     if not eligible:
                         return self._wait(state, "no-enabled-corner")
                     if self.schedule_mode == "interval":
-                        if state.get("last_slot_at") is not None:
+                        immediate_failure_followup = failure_followup_due(state)
+                        if state.get("last_slot_at") is not None and not immediate_failure_followup:
                             state["next_due_at"] = state["last_slot_at"] + state["interval_seconds"]
+                        if immediate_failure_followup:
+                            state["next_due_at"] = now
                         if now < state["next_due_at"]:
                             return self._wait(state, "not-due")
                     else:
@@ -2985,7 +3025,7 @@ class CornerRotationManager:
                         # rolling cooldown has elapsed.
                         least_cooled = self._least_cooled_corner(
                             state["history"],
-                            [c for c in eligible if c != reserved_corner],
+                            _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
                         )
                         if least_cooled is not None:
                             candidates = [least_cooled]
@@ -3334,10 +3374,16 @@ class CornerRotationManager:
                 dict(corner=corner_id, at=max(now, finished), source="completion"))
         self._sweep_orphaned_auto_restore(state)
         state.pop("auto_plane_recovery", None)
-        state.update(last_seen_at=now, status="ready", reason=None,
-                     last_result={"corner": corner_id,
-                                  "request_id": reservation["request_id"],
-                                  "status": observed, "at": finished})
+        state_update = dict(last_seen_at=now, status="ready", reason=None,
+                            last_result={"corner": corner_id,
+                                         "request_id": reservation["request_id"],
+                                         "status": observed, "at": finished})
+        # A corner that could not start or ended abnormally must not leave the
+        # stream idle until the ordinary interval. Keep the failed corner in
+        # its rolling cooldown, but make the next distinct corner due now.
+        if observed in {"interrupted", "expired"}:
+            state_update["next_due_at"] = now
+        state.update(**state_update)
         return {"status": "ready", "corner": corner_id,
                 "result": observed, "recovered": True}
 
