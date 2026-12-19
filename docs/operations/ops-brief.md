@@ -113,7 +113,8 @@ GitHub上の自動コミット、常駐watcherは導入しない（これはops_
 ## 初回移行と検証の境界
 
 - `gateway.py` はVM上のroot-owned installed copyで動く。通常のコード配備だけでは
-  更新されない。承認済みownerの導入手順で **gateway.py、ops_brief.py、projection_io.pyをセット**で
+  更新されない。installed gateway対象ファイルを変えるPRには `gateway-install-required` ラベルを付け、
+  意図しない巻き込みは差分を戻す。承認済みownerの導入手順で **gateway.py、ops_brief.py、projection_io.pyをセット**で
   installする必要がある。本変更の実装作業ではinstall/VM操作を行っていない。
 - tracked source対応は2段階で導入する。旧gatewayは旧artifactしか `validate` できないため、
   配備順序を守る。
