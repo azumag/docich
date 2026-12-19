@@ -17,11 +17,22 @@ drain スキップ配線）は別レイヤーで行い、このモジュール�
 - yield 中に sorengame が再起動しても配信面・X11 フォーカスを奪わない
   契約は、実行レイヤーが引き継ぐ不変条件として decision に carry する
   （``must_not_steal_focus`` は常に True。呼び出し側が反しないための目印）。
+
+pip_mode の 2 系統契約（ADR 0009 §5.4 / 段階 3）:
+
+- 共通オーバーレイ可視系のコーナー（adapter が game/text_game/nethack の
+  ゲーム矩形系）でのみ ``pip_mode = show`` + ``pip_rect`` が許可される。
+- 1280x720 フルスクリーン系（weather・jiji-news 等の view コーナー）は
+  共通オーバーレイが全面で覆われるため PiP の配置先が存在せず、
+  ``show`` を設定しても hidden へ縮退する（fail-closed。yield 自体は行う）。
+- adapter が不明（catalog から引けない）なら show は成立させない。
+  「分からないものは表示しない」が配置事故の最も安全な側だからである。
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Mapping
 
@@ -31,10 +42,81 @@ HARD_EXCLUDED_CORNERS = frozenset({"soren91"})
 PIP_MODES = frozenset({"hidden", "show"})
 DEFAULT_PIP_MODE = "hidden"
 
+# 共通オーバーレイ可視系（960x540 ゲーム矩形＋共有レール）の adapter。
+# これ以外（view 系フルスクリーンコーナー）は共通オーバーレイが全面で
+# 覆われるため、右レールの PiP スロットは配信に出ない。meriken は soren91
+# 自身で HARD_EXCLUDED なのでここには含めない。paper は game="paper-view"
+# の view 描画で矩形系ではないため含めない（live_eligible=false でもある）。
+OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
+
+# PiP スロットが対応できる唯一の幾何: 右レール（x=960..1280）の最上段を
+# レール全幅で空ける配置だけが、既存要素を1pxも覆わずに CSS で確保できる。
+# x/y/w がずれた矩形は要素をかき消すため受け付けない（fail-closed で hidden
+# へ縮退）。高さ h だけは可変とし、レール縦方向の収まり（720 内）を残す。
+PIP_RECT_PATTERN = re.compile(
+    r"^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$")
+PIP_SLOT_X = 960
+PIP_SLOT_Y = 0
+PIP_SLOT_W = 320
+PIP_SLOT_MIN_H = 100
+PIP_SLOT_MAX_H = 400
+DEFAULT_PIP_RECT = "320x180@(960,0)"
+
 # yield 対象になりうるのは sorengame が配信面を明け渡すコーナーだけであり、
 # sorengame 自身・soren91 は対象外。allowlist への明記が前提で、ここでは
 # 防御的に sorengame 自身も拒否する（自分自身への yield は意味を持たない）。
 NEVER_YIELDED_FOR = frozenset({"sorengame"}) | HARD_EXCLUDED_CORNERS
+
+
+def parse_pip_rect(text) -> tuple[int, int, int, int] | None:
+    """``WxH@(X,Y)`` 形式を (w, h, x, y) に展開する。形式不正は None。"""
+    if not isinstance(text, str):
+        return None
+    match = PIP_RECT_PATTERN.match(text)
+    if not match:
+        return None
+    w, h, x, y = (int(match.group(i)) for i in range(1, 5))
+    if w < 16 or h < 16 or x < 0 or y < 0:
+        return None
+    return (w, h, x, y)
+
+
+def pip_rect_slot_compatible(rect: tuple[int, int, int, int]) -> bool:
+    """右レール PiP スロットが要素をかき消さずに確保できる幾何かどうか。
+
+    現行のスロット実装は「レール最上段を全幅で空けて下へ詰める」方式のみ
+    対応するため、x=960/y=0/w=320 以外の矩形はレール要素に重なり得る。
+    """
+    w, h, x, y = rect
+    return (x == PIP_SLOT_X and y == PIP_SLOT_Y and w == PIP_SLOT_W
+            and PIP_SLOT_MIN_H <= h <= PIP_SLOT_MAX_H)
+
+
+def normalize_pip_rect(text) -> str | None:
+    """受理できる pip_rect を正規形 ``WxH@(X,Y)`` で返す。受理不能は None。"""
+    rect = parse_pip_rect(text)
+    if rect is None or not pip_rect_slot_compatible(rect):
+        return None
+    w, h, x, y = rect
+    return f"{w}x{h}@({x},{y})"
+
+
+def parse_allowlist_entry(value) -> tuple[str, str | None]:
+    """allowlist 1 エントリを (pip_mode, pip_rect|None) に正規化する。
+
+    エントリは文字列（pip_mode のみ。pip_rect は既定）か、
+    ``{"pip_mode": ..., "pip_rect": ...}`` のオブジェクトを取る。
+    不明な pip_mode は hidden に倒し、pip_rect は正規形のみ残す。
+    """
+    pip_mode = DEFAULT_PIP_MODE
+    pip_rect = None
+    if isinstance(value, str):
+        pip_mode = value if value in PIP_MODES else DEFAULT_PIP_MODE
+    elif isinstance(value, dict):
+        raw_mode = value.get("pip_mode")
+        pip_mode = raw_mode if raw_mode in PIP_MODES else DEFAULT_PIP_MODE
+        pip_rect = normalize_pip_rect(value.get("pip_rect"))
+    return pip_mode, pip_rect
 
 
 @dataclass(frozen=True)
@@ -44,6 +126,10 @@ class YieldDecision:
     mode: str  # "yield" | "legacy"
     corner: str
     pip_mode: str = DEFAULT_PIP_MODE
+    # pip_mode=show のときの PiP 配置矩形（正規形 ``WxH@(X,Y)``）。
+    # hidden / legacy では None。実行レイヤーは show かつ非 None のときだけ
+    # soviet_now 側制御へ引き渡す。
+    pip_rect: str | None = None
     reason: str = ""
     # 実行レイヤーが必ず守るべき不変条件の目印（ADR 0009 §4）。
     # yield 中に sorengame が再起動してもフォアグラウンドの配信面・
@@ -63,8 +149,10 @@ class YieldConfig:
     """yield モードの設定。enabled が False（既定）なら全決定は legacy。"""
 
     enabled: bool = False
-    # corner name -> pip_mode ("hidden" | "show")。pip_mode 未指定は hidden。
-    allowlist: Mapping[str, str] = field(default_factory=dict)
+    # corner name -> pip_mode 文字列、または
+    # {"pip_mode": ..., "pip_rect": ...} のオブジェクト。
+    # pip_mode 未指定は hidden、pip_rect 未指定は既定矩形。
+    allowlist: Mapping[str, object] = field(default_factory=dict)
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> "YieldConfig":
@@ -72,13 +160,14 @@ class YieldConfig:
 
         - ``SOREN_YIELD_MODE_ENABLED``: "1" で有効（既定無効）
         - ``SOREN_YIELD_CORNER_ALLOWLIST``: JSON object
-          ``{"weather": "hidden", "jiji-news": "show"}`` または配列
+          ``{"weather": "hidden", "hanjuku-hero": {"pip_mode": "show",
+          "pip_rect": "320x180@(960,0)"}}`` または配列
           ``["weather", "jiji-news"]``（pip_mode は hidden 既定）
         """
         env = os.environ if env is None else env
         enabled = str(env.get("SOREN_YIELD_MODE_ENABLED", "") or "").strip() == "1"
         raw = str(env.get("SOREN_YIELD_CORNER_ALLOWLIST", "") or "").strip()
-        allowlist: dict[str, str] = {}
+        allowlist: dict[str, object] = {}
         if raw:
             try:
                 parsed = json.loads(raw)
@@ -93,13 +182,17 @@ class YieldConfig:
                 for key, value in parsed.items():
                     if not isinstance(key, str) or not key:
                         continue
-                    allowlist[key] = value if value in PIP_MODES else DEFAULT_PIP_MODE
+                    if isinstance(value, str):
+                        allowlist[key] = (value if value in PIP_MODES
+                                          else DEFAULT_PIP_MODE)
+                    elif isinstance(value, dict):
+                        allowlist[key] = dict(value)
             else:
                 return cls(enabled=False, allowlist={})
         return cls(enabled=enabled, allowlist=allowlist)
 
 
-def validate_allowlist(allowlist: Mapping[str, str]) -> list[str]:
+def validate_allowlist(allowlist: Mapping[str, object]) -> list[str]:
     """allowlist の問題点を列挙する（診断用。拒否は決定時に強制される）。"""
     problems: list[str] = []
     for corner in allowlist:
@@ -107,13 +200,27 @@ def validate_allowlist(allowlist: Mapping[str, str]) -> list[str]:
             problems.append(f"{corner}: ADR 0009 で明示除外されており yield 対象にできない")
         if corner in NEVER_YIELDED_FOR and corner not in HARD_EXCLUDED_CORNERS:
             problems.append(f"{corner}: 自分自身への yield は意味を持たない")
-        if allowlist[corner] not in PIP_MODES:
-            problems.append(f"{corner}: 不明な pip_mode {allowlist[corner]!r}（hidden に倒す）")
+        pip_mode, pip_rect = parse_allowlist_entry(allowlist[corner])
+        raw = allowlist[corner]
+        raw_mode = raw if isinstance(raw, str) else (
+            raw.get("pip_mode") if isinstance(raw, dict) else None)
+        if raw_mode not in PIP_MODES:
+            problems.append(f"{corner}: 不明な pip_mode {raw_mode!r}（hidden に倒す）")
+        if isinstance(raw, dict) and raw.get("pip_rect") is not None and pip_rect is None:
+            problems.append(
+                f"{corner}: pip_rect {raw.get('pip_rect')!r} はスロット非対応"
+                "（x=960,y=0,w=320,h=100..400 のみ。hidden に倒す）")
     return problems
 
 
-def decide_corner_yield(corner: str, config: YieldConfig | None = None) -> YieldDecision:
-    """コーナー開始時の yield 可否を決定する。すべての不明瞭さは legacy に倒す。"""
+def decide_corner_yield(corner: str, config: YieldConfig | None = None,
+                        *, adapter: str | None = None) -> YieldDecision:
+    """コーナー開始時の yield 可否を決定する。すべての不明瞭さは legacy に倒す。
+
+    ``adapter`` は catalog から引いたコーナーの adapter。pip_mode=show の
+    成立判定に使う（共通オーバーレイ可視系かどうか）。adapter 不明のまま
+    show は成立させない。
+    """
     config = config or YieldConfig()
     corner = str(corner or "")
 
@@ -130,13 +237,36 @@ def decide_corner_yield(corner: str, config: YieldConfig | None = None) -> Yield
         return legacy(f"{corner} 自身への yield は無効")
     if corner not in config.allowlist:
         return legacy("allowlist 外（fail-closed）")
-    pip_mode = config.allowlist.get(corner)
-    if pip_mode not in PIP_MODES:
-        pip_mode = DEFAULT_PIP_MODE
+    pip_mode, pip_rect = parse_allowlist_entry(config.allowlist.get(corner))
+    reason = "allowlisted"
+    if pip_mode != "show":
+        # hidden では矩形を載せない: 実行レイヤーが誤って表示側に倒れる
+        # 経路を決定の時点で断つ。
+        pip_rect = None
+    if pip_mode == "show":
+        # (b) フルスクリーン系 / adapter 不明では show は成立させない。
+        # yield（裏進行）自体は行い、表示だけ hidden に縮退する。
+        if adapter not in OVERLAY_VISIBLE_ADAPTERS:
+            pip_mode = DEFAULT_PIP_MODE
+            pip_rect = None
+            reason = ("allowlisted; pip_mode=show は共通オーバーレイ可視系"
+                      f"（adapter={adapter!r} では不可）ではないため hidden に縮退")
+        else:
+            # pip_rect 未指定は既定矩形。指定がスロット非対応なら hidden へ縮退
+            # （ずれた矩形はレール要素をかき消すため、表示しない側に倒す）。
+            if pip_rect is None:
+                raw = config.allowlist.get(corner)
+                if isinstance(raw, dict) and raw.get("pip_rect") is not None:
+                    pip_mode = DEFAULT_PIP_MODE
+                    reason = ("allowlisted; pip_rect がスロット非対応のため"
+                              " hidden に縮退")
+                else:
+                    pip_rect = normalize_pip_rect(DEFAULT_PIP_RECT)
     return YieldDecision(
         mode="yield",
         corner=corner,
         pip_mode=pip_mode,
-        reason="allowlisted",
+        pip_rect=pip_rect,
+        reason=reason,
         skip_drain=True,
     )

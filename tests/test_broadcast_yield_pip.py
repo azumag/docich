@@ -1,0 +1,172 @@
+"""ADR 0009 段階 3: 右レール PiP スロットと pip_mode 連携の契約テスト。
+
+1. state builder は yield 状態の pip_mode=show かつスロット対応矩形のみを
+   payload に載せる（fail-closed。それ以外は null）。
+2. overlay HTML は既定（data-soren-pip 属性なし）でスロットが display:none
+   となり、既存レイアウトに一切影響しない（1px 回帰禁止）。
+3. pip 用 CSS ルールはすべて html[data-soren-pip="1"] にゲートされ、
+   かき消し禁止のためスロットは #feed の兄弟として縦に積まれる。
+"""
+import json
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+STATE = ROOT / "overlays" / "direct_broadcast_overlay_state.mjs"
+TEMPLATE = ROOT / "overlays" / "direct_broadcast_overlay.html"
+
+
+def build_state(sources: dict, now_ms: int, cwd: str) -> dict:
+    script = (
+        "const m=await import(process.argv[1]);"
+        "const s=m.buildDirectBroadcastOverlayState("
+        "{sources:JSON.parse(process.argv[2])}, Number(process.argv[3]));"
+        "console.log(JSON.stringify(s.yieldPip));"
+    )
+    result = subprocess.run(
+        ["node", "--input-type=module", "-e", script,
+         STATE.as_uri(), json.dumps(sources), str(now_ms)],
+        cwd=cwd, capture_output=True, text=True, timeout=10, check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    return json.loads(result.stdout or "null")
+
+
+class YieldPipStateTest(unittest.TestCase):
+    def setUp(self):
+        if shutil.which("node") is None:
+            self.skipTest("Node.js is not installed")
+        self.tmp = tempfile.TemporaryDirectory(prefix="docich-yield-pip-")
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.yield_file = self.root / "broadcast_yield.json"
+
+    def _write(self, payload):
+        self.yield_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    def _yield_pip(self, now_ms):
+        return build_state(
+            {"broadcastYieldFile": str(self.yield_file)}, now_ms, self.tmp.name)
+
+    def test_missing_file_is_null(self):
+        self.assertIsNone(self._yield_pip(int(time.time() * 1000)))
+
+    def test_valid_show_rect_is_carried(self):
+        now = int(time.time())
+        self._write({"active": True, "corner": "hanjuku-hero",
+                     "pip_mode": "show", "pip_rect": "320x180@(960,0)",
+                     "expires_at": now + 300})
+        pip = self._yield_pip(now * 1000)
+        self.assertEqual(pip, {"rect": {"w": 320, "h": 180, "x": 960, "y": 0}})
+
+    def test_inactive_is_null(self):
+        now = int(time.time())
+        self._write({"active": False, "pip_mode": "show",
+                     "pip_rect": "320x180@(960,0)", "expires_at": now + 300})
+        self.assertIsNone(self._yield_pip(now * 1000))
+
+    def test_expired_is_null(self):
+        now = int(time.time())
+        self._write({"active": True, "pip_mode": "show",
+                     "pip_rect": "320x180@(960,0)", "expires_at": now - 1})
+        self.assertIsNone(self._yield_pip(now * 1000))
+
+    def test_hidden_is_null(self):
+        now = int(time.time())
+        self._write({"active": True, "pip_mode": "hidden",
+                     "pip_rect": "320x180@(960,0)", "expires_at": now + 300})
+        self.assertIsNone(self._yield_pip(now * 1000))
+
+    def test_no_pip_keys_is_null(self):
+        now = int(time.time())
+        self._write({"active": True, "corner": "weather", "expires_at": now + 300})
+        self.assertIsNone(self._yield_pip(now * 1000))
+
+    def test_slot_incompatible_rects_are_null(self):
+        # 要素をかき消し得る幾何は overlay 側でも拒否する（多重防御）。
+        now = int(time.time())
+        for rect in ("300x180@(960,0)", "320x180@(968,0)", "320x180@(960,38)",
+                     "320x99@(960,0)", "320x401@(960,0)", "320x180@(0,0)",
+                     "garbage", "320x180", "320x180@960"):
+            with self.subTest(rect=rect):
+                self._write({"active": True, "pip_mode": "show", "pip_rect": rect,
+                             "expires_at": now + 300})
+                self.assertIsNone(self._yield_pip(now * 1000))
+
+    def test_broken_json_is_null(self):
+        self.yield_file.write_text("{broken", encoding="utf-8")
+        self.assertIsNone(self._yield_pip(int(time.time() * 1000)))
+
+    def test_height_variants_within_slot_bounds_pass(self):
+        now = int(time.time())
+        self._write({"active": True, "pip_mode": "show",
+                     "pip_rect": "320x240@(960,0)", "expires_at": now + 300})
+        pip = self._yield_pip(now * 1000)
+        self.assertEqual(pip["rect"]["h"], 240)
+
+
+class OverlayPipTemplateTest(unittest.TestCase):
+    """HTML テンプレートの静的契約（既定 OFF 1px 回帰禁止とかき消し禁止）。"""
+
+    def setUp(self):
+        self.html = TEMPLATE.read_text(encoding="utf-8")
+
+    def test_slot_is_first_child_of_sidebar(self):
+        self.assertIn(
+            '<aside id="broadcast-sidebar">\n'
+            '    <div id="soren-pip-slot" aria-hidden="true"></div>\n'
+            '    <div class="feed-head">',
+            self.html,
+        )
+
+    def test_slot_is_display_none_by_default(self):
+        # 既定ではボックスを生成しないためレイアウトは完全に不変。
+        self.assertIn("#soren-pip-slot { display: none; }", self.html)
+
+    def test_every_pip_geometry_rule_is_gated(self):
+        # pip 用の表示ルールはすべて html[data-soren-pip="1"] にゲートされている。
+        for line in self.html.splitlines():
+            stripped = line.strip()
+            if "#soren-pip-slot" in stripped and "display" in stripped and "{" in stripped:
+                if stripped.startswith("#soren-pip-slot"):
+                    continue  # 既定の display:none ルール
+                self.assertTrue(
+                    stripped.startswith('html[data-soren-pip="1"]'),
+                    f"ungated pip rule: {stripped}",
+                )
+
+    def test_no_existing_rule_references_pip(self):
+        # 既存の要素ルール（feed/sidebar/rail 等）が pip 属性を前提条件に
+        # していないこと: pip は追加専用で、既定経路の宣言は無改変。
+        import re
+        for match in re.finditer(r"html\[data-soren-pip[^\]]*\][^{]*\{", self.html):
+            selector = match.group(0)
+            self.assertNotIn(".rail", selector)
+
+    def test_render_pip_slot_wired_before_state_guard(self):
+        # 状態が欠損しても pip を解除できるよう、render() の早い段階で呼ばれる。
+        idx_render = self.html.index("function render() {")
+        idx_call = self.html.index("renderPipSlot();", idx_render)
+        idx_guard = self.html.index("if (!state) return;", idx_render)
+        self.assertLess(idx_call, idx_guard)
+
+    def test_render_pip_slot_clears_attribute_when_inactive(self):
+        self.assertIn("delete root.dataset.sorenPip", self.html)
+        self.assertIn("removeProperty('--soren-pip-spacer')", self.html)
+
+    def test_render_pip_slot_requires_freshness(self):
+        # サーバ停止で状態が陳腐化したらスロットを畳む（fail-closed）。
+        self.assertIn("state.updatedAt", self.html)
+        self.assertIn("<= 10", self.html)
+
+    def test_slot_height_derives_from_rect(self):
+        # スロット高は rect の下端からレール padding-top を引いた値。
+        self.assertIn("rect.y + rect.h - 8", self.html)
+
+
+if __name__ == "__main__":
+    unittest.main()
