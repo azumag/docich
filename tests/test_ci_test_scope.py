@@ -138,6 +138,16 @@ def test_audio_migration_files_run_full_suite_even_beside_documentation(relevant
     assert scope.choose_suite(['docs/a.md', relevant], seams)[0] == 'full'
 
 
+@pytest.mark.parametrize('relevant', [
+    'scripts/comment/chat_worker.sh',
+    'scripts/comment/comment.sh',
+    'scripts/comment/comment_lib.sh',
+    'scripts/comment/comment_semantic_quality.py',
+])
+def test_comment_migration_files_run_full_suite_even_beside_documentation(relevant, seams):
+    assert scope.choose_suite(['docs/a.md', relevant], seams)[0] == 'full'
+
+
 def test_no_change_list_gets_the_full_suite(seams):
     assert scope.choose_suite([], seams)[0] == 'full'
 

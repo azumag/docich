@@ -1,6 +1,6 @@
 # 共通配信・半熟英雄の docich 移行台帳（ADR 0006 第2〜4段階）
 
-- 作成: 2026-11-09 / 更新: 2026-12-19（PR 12 の本番実測と PR 13 のラジオ移設を反映。それ以外の VM 実測は §2.2 の時点のまま）
+- 作成: 2026-11-09 / 更新: 2026-12-19（PR 12 の本番実測、PR 13 のラジオ移設、PR 14 の本番実測、PR 15 のコメント移設を反映。それ以外の VM 実測は §2.2 の時点のまま）
 - 正本: ADR 0006（リポジトリ境界）と ADR 0007（encoder の単一所有者）
 - 目的: soviet_now を**ソ連ゲーム専用**にし、他ゲームの表示・配信共通基盤を docich へ移す。移行中の重複は期限付きで許容し、本番実測後に旧経路を削除する。
 
@@ -52,8 +52,8 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | shared overlay service（wrapper / Node runner / unit） | `docich-shared-overlay.service` が本番稼働 | `docich-shared-overlay.service` | **移行済み**（PR 8 で旧実装撤去待ち） |
 | 音声 queue / fence（`outbound_queue.sh`、`runtime_audio_fence.py`、`outbound_queue_order.py`、`outbound_queue_state.py`） | docich に正典移設済み。soviet_now は `lib/docich_queue_helper.py` 経由で `DOCICH_ROOT` 優先委譲（`soviet_now#1066`、pin 更新済み） | 本番実測後に soviet_now の旧ローカル実装を撤去 | コード委譲済み・VM 実測待ち |
 | TTS / say consumer（`say_enqueue.sh`、TTS スクリプト群、`closed_captions`、`audio_worker.sh`） | docich 側が正典（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` を使用）。soviet_now の `say_enqueue.sh`・TTS スクリプト群・`workers/audio_worker.sh` などは docich 版へ委譲（`soviet_now#1067`、pin `24eec5ac4`。委譲できないときはローカル旧実装へフォールバック） | §6.2 の残件確認後に soviet_now の旧ローカル実装を撤去 | 委譲済み・本番で docich 版 `say_enqueue.sh` / `voicevox_tts.sh` の実行を実測（2026-12-19。`audio_worker.sh` 本体の docich 版実行は推定。§6.2） |
-| ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | docich 側へコード配置済み（`scripts/radio/`。`radio_worker.sh`、ラジオライブラリ 11 本、`fetch_radio_grounding.py`）。soviet_now 側の `workers/radio_worker.sh`・`broadcast/radio_*.sh`・`fetch_radio_grounding.py` は docich 版へ委譲するラッパー（`soviet_now#1069`） | docich の radio service | 委譲で切替（PR 14）・本番実測待ち |
-| コメント（`comment.sh`、`comment_lib.sh`、chat/comment worker） | soviet_now | docich の comment service | 未着手 |
+| ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | docich 側へコード配置済み（`scripts/radio/`。`radio_worker.sh`、ラジオライブラリ 11 本、`fetch_radio_grounding.py`）。soviet_now 側の `workers/radio_worker.sh`・`broadcast/radio_*.sh`・`fetch_radio_grounding.py` は docich 版へ委譲するラッパー（`soviet_now#1069`） | docich の radio service | 委譲で切替（PR 14）・本番実測済み（2026-12-19、§6.3。未確認項目あり） |
+| コメント（`comment.sh`、`comment_lib.sh`、chat/comment worker） | docich 側へコード移設済み（`scripts/comment/`。`chat_worker.sh`、`comment.sh`、`comment_lib.sh`、`comment_quality.sh`、`comment_runtime_policy.sh`、`comment_screen_context.sh`、`comment_semantic_quality.py`）。soviet_now 側の実行経路は未切替（PR 16 待ち） | docich の comment service | コード移設済み（`scripts/comment/`）・PR 16 切替待ち（本番影響なし） |
 | BGM（`bgm_worker.sh`、`soren-bgm.service`） | soviet_now | `docich-bgm.service` | 未着手 |
 | `#826` の prepass バイパス | soviet_now で外部ゲームコーナー汎用・既定 ON に一般化済み（`aec128f34` / `64fe311e1`） | 外部コーナー汎用の判定（既定 ON） | コード適用済み・本番実測待ち |
 | encoder | docich（ADR 0007 段階 E 適用済み） | 旧 Soren 実装の撤去（段階 F: `lib/direct_stream.py` / `direct_stream.sh`） | 移行済み（段階 F は §4 の 21） |
@@ -86,8 +86,8 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 11 | docich | TTS / say consumer と audio worker を移設 | 9,10 | なし（配置と契約テストのみ）→ **コード移設済み**（`scripts/audio/`・`lib/closed_captions.sh`。controller は `src/docich/captions.py` 正典。PR 12 で委譲切替済み） |
 | 12 | soviet_now | audio worker を切り替え、旧実装を削除 | 11 | 切替時に 2〜5 秒の無音 → **委譲で切替・本番実測済み**（`soviet_now#1067`、pin `24eec5ac4`。2026-12-19、§6.2）。旧実装は委譲失敗時のフォールバックとして残置し、削除は未実施 |
 | 13 | docich | ラジオを移設 | 11 | なし（配置と契約テストのみ）→ **コード移設済み**（`scripts/radio/`。PR 14 で委譲切替済み） |
-| 14 | soviet_now | ラジオを切り替え、旧実装を削除 | 13 | 再起動で数秒ラジオ停止 → **委譲で切替**（`soviet_now#1069`、pin `ac18c04bc`）。本番実測待ち。旧実装は委譲失敗時のフォールバックとして残置し、削除は未実施 |
-| 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる |
+| 14 | soviet_now | ラジオを切り替え、旧実装を削除 | 13 | 再起動で数秒ラジオ停止 → **委譲で切替・本番実測済み**（`soviet_now#1069`、pin `ac18c04bc`。2026-12-19、§6.3）。旧実装はフォールバックとして残置し、削除は未実施 |
+| 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる → **コード移設済み**（`scripts/comment/`）・PR 16 切替待ち |
 | 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | 同上 |
 | 17 | docich | BGM を移設 | — | なし（配置準備のみ）→ **コード・unit・配置CLI追加済み**（PR 18 切替待ち） |
 | 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 同上 |
@@ -99,6 +99,20 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 注記（PR 12）: `ops/vm_actions/speak_audio_worker.sh` と `ops/vm_actions/report_pr_merge_audio.sh` は現在 `$SOREN_ROOT/workers/audio_worker.sh` の存在および `/proc/<pid>/cmdline` の `workers/audio_worker.sh` を確認している。また `audio_worker.sh` が source する `$SOREN_ROOT/eloop_lib.sh` 経由の `broadcast/comment_lib.sh` は `./say_enqueue.sh` を呼んでいる。PR 12 で起動対象を `scripts/audio/audio_worker.sh` へ切り替える際は、これらと `comment_lib.sh` 側の `say_enqueue.sh` 呼び出し経路、関連テスト、再起動・diagnostics の起動パス/cmdline 判定も同時に更新する。PR 11 では変更しない。
 
 注記（PR 14）: soviet_now の `broadcast/radio_*.sh` は、`eloop_lib.sh` の読み込み順（`radio_state` → `radio_engine` → … → `radio_celebration`）を保ったまま、docich の `scripts/radio/radio_*.sh` を source する委譲ラッパーにする。同名関数の上書きに順序依存があるため（`_is_valid_comment_talk`、`_docich_soren91_corner_active`、`_random_pick_news_block`、`radio_news_context.sh` による `_prepare_news_prompt_blocks` の包み直し）、ラッパー内で他のラジオ lib を読まない。docich 版は `_RADIO_DOCICH_ROOT` を `BASH_SOURCE` から求めるので、ラッパーは docich の実ファイルを直接 source する。`broadcast/scheduler.sh` は eval-sourced でコメント系に依存するため soviet_now に残す。soviet_now の `workers/radio_worker.sh` は docich の `scripts/radio/radio_worker.sh` へ委譲する。`ops/vm_actions/restart_radio_worker.sh` は `/proc/<pid>/cmdline` に `workers/radio_worker.sh` を要求するので、`soviet_now#1069` は `workers/audio_worker.sh` と同じく source して `exit $?` する形で cmdline を保った（判定は変更していない）。docich 側 `scripts/radio/` の変更は soren の projection に現れず `soren_radio_activation_scope.py` の再起動判定に乗らないため、docich 版 worker の `_runtime_source_signature`（docich の `scripts/radio/*.sh`・`lib/*.sh` を含む）が変更を検知して `eloop_lib.sh` を再読込する。worker 本体（`radio_worker.sh`）の変更はこの再読込では反映されず、再起動が要る。`ops/vm_actions/gateway.py` の A/B 分類では、`workers/radio_worker.sh` を docich#7355 で `AB_INDEPENDENT_EXACT_PATHS` に登録した（`broadcast/radio_*.sh` は `AB_INDEPENDENT_EVAL_SOURCED`、`fetch_radio_grounding.py` は `AB_INDEPENDENT_EXACT_PATHS` に登録済み。docich#7349 の教訓）。VM の installed gateway（`/usr/local/libexec/azumag-vm-ops/gateway.py`）へも 2026-12-19 に `install_vm_gateway.sh` で導入し、checkout と SHA-256 一致を確認した。残る隙間: `soren_radio_activation_scope.py` の `is_radio_runtime_path` は `broadcast/radio_*`・`broadcast/scheduler.sh`・`lib/outbound_queue.sh` だけを見るため、`workers/radio_worker.sh` だけを変える A/B 部分投影では push deploy が radio worker を自動再起動しない（`soviet_now#1069` は `broadcast/radio_*.sh` を同じコミットで変えたので対象になる）。その場合は `radio_worker_restart_epoch` を更新するか、手動で再起動する。PR 13 では soviet_now 側・systemd unit・`ops/vm_actions/*` を変更しない。
+
+注記（PR 16）: PR 16 で soviet_now のコメント実行経路を docich へ切り替える前に、以下を確認する。
+
+- 委譲対象と有効化順序: soren `eloop_lib.sh` は soren の `broadcast/comment*.sh` を source するため、PR 15 時点では docich `scripts/comment/` は実行経路に乗らない。docich コピーが使われるのは、PR 16 で soren 側 `broadcast/comment*.sh` と `workers/chat_worker.sh` を docich コピーへ委譲するラッパーにした後である。
+- chat worker ラッパー: soviet_now 側 `workers/chat_worker.sh` は自分の位置から `SOREN_ROOT` を求めて export し、docich コピーを **exec ではなく source** して `exit $?` する（`$0` を wrapper のまま保つため）。
+- gateway の A/B 分類: `ops/vm_actions/gateway.py` では `broadcast/comment*.sh` と `lib/chat_clip_queue.sh` が `AB_INDEPENDENT_EVAL_SOURCED`、`lib/comment_` 接頭辞が独立扱いだが、`workers/chat_worker.sh` は未分類で保護扱いになる。PR 14 の `workers/radio_worker.sh`（docich#7355）と同様に、PR 16 の前に `workers/chat_worker.sh` の分類を追加する（docich#7349 の教訓）。必要なら installed gateway への反映も PR 14 と同様に確認する。
+- cmdline 消費者: 本番の chat worker cmdline は `/bin/bash /home/ubuntu/soren/workers/chat_worker.sh <channel>` を維持する必要がある。`ops/vm_actions/restart_chat_kick_workers.sh` の `*"workers/${name}.sh"*`、`ops/vm_actions/configure_comment_classifier_jev.py` の `WORKER_PATTERN`、soviet_now `start_all.sh` の `[/ ]workers/chat_worker[.]sh` が `workers/chat_worker.sh` を照合する。`comment.sh` の `_kill_comment_gen` も `"/workers/chat_worker.sh"` を保護判定に使う。
+- 再 exec 方式: docich `scripts/comment/chat_worker.sh` は再 exec 先に `$0` を cd 前に絶対化した「起動エントリ」を使う。soviet_now 側 `workers/chat_worker.sh` は `audio_worker.sh` 方式（docich コピーを `source` して `exit $?`、exec しない）のラッパーにし、`$0` を wrapper のまま保つ。docich 自身を `${BASH_SOURCE[0]}` で再 exec すると cmdline から `workers/chat_worker.sh` が消えて上記消費者が壊れる。`$SOREN_ROOT/workers/chat_worker.sh` 固定も単体実行時に誤遷移するため使わない。docich コピーは相対 `SOREN_ROOT` を cd 後に `$PWD` で絶対化し、再 exec へ渡す。
+- `comment_semantic_quality` の挙動変化: 本番 soren には `lib/comment_semantic_quality.py` が存在せず（A/B の co-change 保持で未投影）、現行の `_comment_semantic_quality_accepts` は `[ -f "$helper" ] || return 0` で常に素通りしている。docich コピーは `scripts/comment/comment_semantic_quality.py` を指すため、PR 16 で切り替えた瞬間に本番で初めて semantic quality が有効になる。`COMMENT_SEMANTIC_QUALITY_ENABLED` の既定は `core/config.sh:219` で 1 なので、この切替で semantic quality が実際に有効になる。PR 16 ではこの挙動変化を前提に確認し、必要なら既存の `COMMENT_SEMANTIC_QUALITY_ENABLED=0` の退避手段も検討する。
+- reload ゲートの遅延: `docich_reload_due`（docich `lib/poll_wait.sh`）は soren の `.env` / `eloop_lib.sh` / `core|lib|strategy|broadcast|infra/*.sh` の mtime と 300 秒の安全網だけを見る。docich `scripts/comment/` だけの変更は即時再読込されず、最大 300 秒で反映される。PR 15 では `poll_wait` を変更しない。
+- 再起動スコープの隙間: `ops/vm_actions/soren_chat_activation_scope.py` は soren 側パスだけを見るため、docich 側だけの変更は chat worker の自動再起動に乗らない。PR 16 では soren 側ラッパーを変更するため再起動対象になるが、その後の docich 側のみの変更は reload ゲート（または手動再起動）に依存する。
+- mode drift の教訓: 切替前に本番 soren の対象ファイルの mode と内容を pin と照合する。PR 14 では `fetch_radio_grounding.py` の mode 754 が pin の 644 と不一致だったため部分投影が drift で拒否された（内容は同一だった）。PR 16 でも `workers/chat_worker.sh` と `broadcast/comment*.sh` の mode を先に確認し、644/755 の不整合を直してから push deploy する。
+- 依存ヘルパーとフォールバック境界: docich `scripts/comment/comment_lib.sh` は `runtime_audio_fence.py`・`bilingual_comment_tts.sh` を docich 側へ直接呼び、`BILINGUAL_TTS_HELPER` で docich `src/docich/comment/bilingual.py` を指定する。そのため soren 側ラッパーが持っていたローカル実装フォールバックは通らない。soren 側 `lib/comment_bilingual.py` の撤去・残置と矛盾しないことを PR 16 で確認する。
+- また、PR 15 では `games/soviet_now`・systemd unit・`ops/vm_actions/*`・本番ファイルを変更しない。旧ローカル実装はフォールバックとして残置する。
 
 21・22 は ADR 0006 の移行段階とは独立しており、encoder 切替の実測を前提に先行実施できる。段階 F/G の詳細は ADR 0007 §4 を正本とする。
 
@@ -139,6 +153,16 @@ encoder（`docich-stream.service`）と Xvfb（`:99`）、RTMP relay は今回�
 - 実測: 本番のラジオニュース生成中に `/home/ubuntu/docich/scripts/audio/say_enqueue.sh --render-only` と `/home/ubuntu/docich/scripts/audio/voicevox_tts.sh` のプロセスを観測した（docich 版の実行）。`audio_worker` を単独で TERM 再起動すると約 1 秒で supervisor が再起動し、停止・起動ログにエラーはなかった。テスト発話 1 件とラジオニュース 1 件（計 2 件）が最後まで再生された。encoder（`docich-stream`）・relay・overlay・`soren-runtime`・Xvfb の PID は前後で不変だった。本番 projection で音声系 16 ファイル中 15 ファイルが main と一致した（sha 照合）。
 - 推定: `workers/audio_worker.sh` 自体が docich 版を実行していること（ラッパーの前提条件からの推定で、直接の観測ではない）。
 - 未確認: 半熟実況時の `runtime_audio_fence`。`lib/outbound_queue_state.py` は `core/config.sh` との同時コミットにより A/B ゲート待ちで未投影。
+
+### 6.3 ラジオ worker 切替実測（2026-12-19）
+
+- 対象: `soviet_now#1069` / docich pin 更新 `#7363`。初回 deploy は、soren の `fetch_radio_grounding.py` が mode 754（内容は pin 前と同一）だったため部分投影が drift で拒否された。mode 644 に整合させて push deploy を再実行し成功した。
+- worker 切替: `restart_radio_worker.sh` は 16:33:11 JST に exit 0 で終了し、`radio_worker` の PID は `3388647` → `2532824` となった。cmdline は `./workers/radio_worker.sh` を保持した。
+- 動的読込の観測: inotify で 16:34:11 / 16:35:12 / 16:36:13 に、docich `scripts/radio/*.sh`（`radio_worker.sh` を含む）・docich `lib/*.sh` と両ディレクトリの open を 1 回あたり 17 件観測した。旧 worker の 80 秒観測では `scripts/radio` の open は 0 件だった。docich 版 worker 本体の署名走査が働いていることを示す。
+- 初回生成・再生: 起動後初回のニュースセグメントは 16:35:10 に生成投入され、16:36:20 に生成完了、16:37:47 に再生開始、16:41:31 に再生完了した。起動後のラジオログのエラーは 0 件だった。
+- PID 維持: encoder / relay / shared overlay / Xvfb / soren-runtime / audio / chat / kick / youtube の PID は不変だった。一方、deploy 標準 step で status overlay watcher（`generate_soren_overlay.sh watch`）が入れ替わった。
+- 既存挙動: 旧プロセスの TERM 時に見られる `longjmp causes uninitialized stack frame` 終了は 2026-12-18 の再起動でも発生していた既存挙動で、今回の切替による退行とは確認されていない。
+- 未確認: `fetch_radio_grounding.py` の委譲、theme / fact-check / corner / 速報の各経路、配信音声そのもの、TERM 時の docich 版停止挙動、長期安定性。旧ローカル実装はフォールバックとして温存している。
 
 ## 7. 未確認・リスク
 
