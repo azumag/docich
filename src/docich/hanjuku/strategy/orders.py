@@ -3180,6 +3180,29 @@ def order_dispatch_starved(mem) -> bool:
     return int(row.get('frames') or 0) <= ORDER_DISPATCH_STARVE_YIELD_LIMIT
 
 
+def order_dispatch_starved_peek(mem) -> bool:
+    """Read-only view of an armed dispatch starvation wait.
+
+    ``order_dispatch_starved`` arms ``order_dispatch_since`` on first sight,
+    records the starvation, and manages the bounded yield burst, so flow
+    owners that only need to know "is a pending order already starved" must
+    not call it (extra calls would double-charge the yield frames). The
+    orchestrator already evaluates it every observation, so the counter is
+    armed whenever starvation genuinely develops; this peek only reports
+    whether that armed wait is past the bound while a dispatch-pending order
+    still exists. No recording, no arming, no yield accounting.
+    """
+    since = mem.get('order_dispatch_since')
+    if type(since) is not int:
+        return False
+    tick = mem.get('tick')
+    if type(tick) is not int:
+        return False
+    if tick - since < ORDER_DISPATCH_STARVE_TICKS:
+        return False
+    return bool(_dispatch_pending(mem))
+
+
 
 def _rescue_transit_boss_arrivals(mem):
     """One-time hotload migration for boss orders killed by pre-v1822 transit settle (docich#6483).

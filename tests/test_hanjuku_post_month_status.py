@@ -3130,3 +3130,103 @@ def test_month_end_defers_a_named_recall_task_until_the_next_roster_scan(monkeyp
     assert 'retreat_rechecks' not in _flow(mem)
     assert any(row.get('resulting_event') == 'recall_deferred_month_end'
                for row in mem['_records'])
+
+
+# ---------------------------------------------------------------------------
+# docich#7448: boss-phase sortie starvation outranks monthly bookkeeping scans
+# ---------------------------------------------------------------------------
+
+def _boss_starved_mem(**overrides):
+    """Chapter 1 boss-only phase: every normal castle held, the boss site enemy,
+    one pending order whose dispatch wait is past the starvation bound."""
+    from docich import hanjuku_chart as chart
+    from docich.hanjuku.strategy import orders as _orders_mod
+    non_boss = [c for c in chart.castles(1) if not chart.is_boss_castle(c)]
+    home = chart.home_castle(1)
+    starve = _orders_mod.ORDER_DISPATCH_STARVE_TICKS
+    base = memory(chapter=1, tick=10_000,
+                  captured=list(non_boss), lost=[],
+                  chart_plan={'request_id': 'p', 'orders': [
+                      {'step': 'A:p:M1', 'general': 'ゼウス', 'source': home,
+                       'target': chart.boss_castle(1), 'cards': [], 'after': None,
+                       'purpose': 'attack', 'note': 't'}]},
+                  garrison={home: ['どうし', 'ゼウス', 'ココット']},
+                  world={'sorties': {}},
+                  order_dispatch_since=10_000 - starve - 1)
+    base.update(overrides)
+    return base
+
+
+def test_starved_boss_phase_abandons_a_bookkeeping_scan():
+    mem = _boss_starved_mem()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'roster'
+    assert post.step(Screen([], None, '', kind='map'), mem, None, boss_dispatch=True) is None
+    assert 'post_month_status' not in _flow(mem)
+    rec = [r for r in mem['_records'] if r['decision'] == 'post_month_boss_scan_abandoned']
+    assert rec and rec[0].get('observed_metric', {}).get('starved') is True
+
+
+def test_unstarved_boss_phase_keeps_the_scan():
+    mem = _boss_starved_mem()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'roster'
+    # boss_dispatch=False: the ordinary ownership rules decide, the scan stays.
+    assert post.step(Screen([], None, '', kind='map'), mem, None, boss_dispatch=False) is not None or \
+        'post_month_status' in _flow(mem)
+    assert 'post_month_status' in _flow(mem)
+
+
+def test_starved_boss_phase_keeps_maintenance_tasks():
+    mem = _boss_starved_mem()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'wait_repair'
+    assert post.step(Screen([], None, '', kind='map'), mem, None, boss_dispatch=True) is not None or \
+        'post_month_status' in _flow(mem)
+    assert 'post_month_status' in _flow(mem)
+    assert not [r for r in mem['_records']
+                if r['decision'] == 'post_month_boss_scan_abandoned'
+                and r.get('observed_metric', {}).get('starved') is True]
+
+
+def test_starved_scan_survives_outside_the_boss_phase():
+    mem = _boss_starved_mem(captured=[])
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'roster'
+    post.step(Screen([], None, '', kind='map'), mem, None, boss_dispatch=True)
+    assert 'post_month_status' in _flow(mem)
+
+
+def test_battle_resume_drops_a_scan_when_the_dispatch_is_starved():
+    mem = _boss_starved_mem()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'roster'
+    post.resume_after_battle(mem, {'ally': 'ゼウス'})
+    assert 'post_month_status' not in _flow(mem)
+    assert any(r['decision'] == 'post_month_boss_scan_resume_dropped' for r in mem['_records'])
+
+
+def test_battle_resume_keeps_a_scan_when_not_starved():
+    mem = _boss_starved_mem(order_dispatch_since=10_000)
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'roster'
+    state['names'] = ['ゼウス']
+    post.resume_after_battle(mem, {'ally': 'ゼウス'})
+    assert 'post_month_status' in _flow(mem)
+
+
+def test_battle_resume_keeps_task_work_even_when_starved():
+    mem = _boss_starved_mem()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'task_menu'
+    state['job'] = {'kind': 'repair', 'general': 'ゼウス'}
+    post.resume_after_battle(mem, {'ally': 'ゼウス'})
+    assert 'post_month_status' in _flow(mem)
+    assert not [r for r in mem['_records'] if r['decision'] == 'post_month_boss_scan_resume_dropped']
