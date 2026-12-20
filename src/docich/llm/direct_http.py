@@ -547,8 +547,10 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
                 raise ValueError("invalid chat response")
             return content  # Preserve caller-owned structured reply payloads.
         return clean_reply(message["content"])
-    except (DirectChatTruncated, DirectChatError):
+    except (DirectChatTruncated, DirectChatRateLimit):
         raise
+    except DirectChatError as exc:
+        raise DirectChatError("LLM request failed", reason=exc.reason) from None
     except HTTPError as exc:
         limited = s.provider != "compatible" and exc.code == 429
         reason = "rate_limit" if limited else _http_error_reason(exc.code)
