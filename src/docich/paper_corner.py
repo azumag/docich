@@ -381,8 +381,8 @@ class PaperCornerManager:
             self.save(state)
         if not report['speech']:
             speech_kwargs = {}
-            generation_model = report.get('generation_model')
-            if isinstance(generation_model, str) and generation_model:
+            generation_model = clean_generation_model_metadata(report.get('generation_model'))
+            if generation_model:
                 try:
                     parameters = inspect.signature(self.speech).parameters.values()
                     accepts_model = any(
