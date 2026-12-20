@@ -914,9 +914,20 @@ def _chapter_one_transition(live, *, transition_age=10, include_chapter_rows=Tru
              'enemy': '別章の敵', 'chapter': 2, 'at': live.now - 20, 'step': 4},
         ])
     rows.append({'decision': 'chapter_seen', 'chapter': 2, **IDENTITY,
-                 'observed_metric': {'chapter': 2},
+                 'observed_metric': {'chapter': 2}, 'previous_stage': 1,
                  'at': live.now - transition_age, 'step': 5})
     _decision(live.runtime / 'hanjuku_decisions.jsonl', *rows)
+
+
+def test_same_chapter_resume_evidence_is_not_a_clear_transition(live):
+    _write(live.runtime / 'hanjuku_progress.json',
+           {**IDENTITY, 'schema': 1, 'cleared': 1, 'ambiguous': False,
+            'frame_sha256': 'a' * 64})
+    _decision(live.runtime / 'hanjuku_decisions.jsonl',
+              {'decision': 'chapter_seen', 'chapter': 2, **IDENTITY,
+               'observed_metric': {'chapter': 2}, 'previous_stage': 2,
+               'at': live.now - 10, 'step': 1})
+    assert periodic._chapter_transition(live.runtime, RUN) is None
 
 
 def test_reflection_validation_rejects_periodic_or_forward_looking_frames():
@@ -941,6 +952,7 @@ def test_chapter_clear_reflection_preempts_the_regular_interval(live, monkeypatc
     request = periodic.tick(g, live.game, live.runtime, RUN, IDENTITY, now=live.now)
 
     assert request is not None and spawned == [live.runtime]
+    assert json.loads((live.runtime / periodic.STATE).read_text())['chapter_reflection_pending_seq'] == request['seq']
     value = request['situation']
     assert value['reflection'] == {'kind': 'chapter_clear', 'chapter': 1}
     assert value['window']['wins'] == 1 and value['window']['losses'] == 0
@@ -1004,6 +1016,28 @@ def test_chapter_reflection_failure_is_quiet_after_the_retry_limit(live):
 
     assert state['last_chapter_reflection'] == 1
     assert state['chapter_reflection_target'] is None
+
+
+def test_lost_reflection_worker_uses_the_reflection_retry_budget(live, monkeypatch):
+    monkeypatch.setattr(periodic, '_spawn', lambda *args: pytest.fail('must not respawn yet'))
+    g = SimpleNamespace(repo_root=live.root, config_path=live.root / 'config.toml')
+    state = _state(live)
+    state['run_started_at'] = live.now - 1000
+    state['chapter_reflection_target'] = 1
+    state['chapter_reflection_pending_seq'] = 1
+    state['pending_seq'] = 1
+    state['seq'] = 1
+    state['last_attempt_at'] = live.now - periodic.PENDING_TIMEOUT_S - 1
+    periodic._save_state(live.runtime, state)
+
+    assert periodic.tick(g, live.game, live.runtime, RUN, IDENTITY, now=live.now) is None
+    saved = json.loads((live.runtime / periodic.STATE).read_text())
+    assert saved['pending_seq'] is None
+    assert saved['chapter_reflection_pending_seq'] is None
+    assert saved['chapter_reflection_failures'] == 1
+    assert saved['failures'] == 0
+    assert saved['chapter_reflection_target'] == 1
+    assert saved['chapter_reflection_next_at'] == live.now + 300
 
 
 def test_periodic_failures_do_not_consume_reflection_retries(live):

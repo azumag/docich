@@ -228,7 +228,8 @@ def _state(runtime_dir, identity):
             ('last_chapter_reflection', 0), ('chapter_reflection_next_at', 0.0),
             ('chapter_reflection_target', None),
             ('chapter_transition_scan_at', 0.0),
-            ('chapter_reflection_failures', 0)):
+            ('chapter_reflection_failures', 0),
+            ('chapter_reflection_pending_seq', None)):
         value = row.get(key, default)
         state[key] = value
     if not _record(state['next_at']):
@@ -258,6 +259,10 @@ def _state(runtime_dir, identity):
     if (type(state['chapter_reflection_failures']) is not int
             or not 0 <= state['chapter_reflection_failures'] <= 9):
         state['chapter_reflection_failures'] = 0
+    if (state['chapter_reflection_pending_seq'] is not None
+            and (type(state['chapter_reflection_pending_seq']) is not int
+                 or state['chapter_reflection_pending_seq'] < 1)):
+        state['chapter_reflection_pending_seq'] = None
     state['recent_texts'] = [text for text in state['recent_texts'][-RECENT:]]
     if not isinstance(state.get('focus_history'), list):
         state['focus_history'] = []
@@ -884,6 +889,7 @@ def _chapter_transition(runtime_dir, run):
         chapter = metric.get('chapter') if type(metric.get('chapter')) is int else record.get('chapter')
         at = record.get('at')
         if (type(chapter) is not int or not 2 <= chapter <= 12
+                or record.get('previous_stage') != chapter - 1
                 or type(at) not in (int, float) or not math.isfinite(at)):
             continue
         if latest is None or at > latest['at']:
@@ -2167,6 +2173,8 @@ def _apply(runtime_dir, state, result, cfg, now):
             if state.get('chapter_reflection_target') == reflection_chapter:
                 state['chapter_reflection_target'] = None
     state['last_result_seq'] = result['seq']
+    if is_reflection and state.get('chapter_reflection_pending_seq') == result['seq']:
+        state['chapter_reflection_pending_seq'] = None
     state['pending_seq'] = None
     state['defer_since'] = None
     _log(runtime_dir, {'event': 'applied', 'status': status, 'seq': result['seq'],
@@ -2215,8 +2223,22 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
                     if changed:
                         _save_state(runtime_dir, state)
                     return None
+            reflection_pending = (state['chapter_reflection_pending_seq'] is not None
+                                  and state['chapter_reflection_pending_seq'] == state['pending_seq'])
             state['pending_seq'] = None
-            state['failures'] = min(9, state['failures'] + 1)
+            if reflection_pending:
+                state['chapter_reflection_pending_seq'] = None
+                state['chapter_reflection_failures'] = min(
+                    9, state['chapter_reflection_failures'] + 1)
+                state['chapter_reflection_next_at'] = now + cfg['retry_s']
+                if (state['chapter_reflection_failures'] > RETRY_LIMIT
+                        and type(state.get('chapter_reflection_target')) is int):
+                    state['last_chapter_reflection'] = max(
+                        state.get('last_chapter_reflection') or 0,
+                        state['chapter_reflection_target'])
+                    state['chapter_reflection_target'] = None
+            else:
+                state['failures'] = min(9, state['failures'] + 1)
             state['next_at'] = now + cfg['retry_s']
             _log(runtime_dir, {'event': 'worker_lost', 'seq': state['seq']})
             changed = True
@@ -2305,14 +2327,26 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
                      next_at=now + cfg['interval_s'], defer_since=None)
         if reflection_chapter is not None:
             state['chapter_reflection_next_at'] = now + cfg['retry_s']
+            state['chapter_reflection_pending_seq'] = seq
+        else:
+            state['chapter_reflection_pending_seq'] = None
         _save_state(runtime_dir, state)
         try:
             config_path = getattr(g, 'config_path', None) or (
                 Path(g.repo_root) / 'config/docich.toml')
             _spawn(g.repo_root, runtime_dir, fd, config_path)
         except Exception:
-            state.update(pending_seq=None, failures=min(9, state['failures'] + 1),
-                         next_at=now + cfg['retry_s'])
+            state['pending_seq'] = None
+            state['chapter_reflection_pending_seq'] = None
+            if reflection_chapter is not None:
+                state['chapter_reflection_failures'] = min(
+                    9, state['chapter_reflection_failures'] + 1)
+                if state['chapter_reflection_failures'] > RETRY_LIMIT:
+                    state['last_chapter_reflection'] = reflection_chapter
+                    state['chapter_reflection_target'] = None
+            else:
+                state['failures'] = min(9, state['failures'] + 1)
+            state['next_at'] = now + cfg['retry_s']
             _save_state(runtime_dir, state)
             _log(runtime_dir, {'event': 'skipped', 'reason': 'spawn_failed'})
             return None
