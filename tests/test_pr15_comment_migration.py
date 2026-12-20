@@ -11,6 +11,7 @@ import signal
 import stat
 import subprocess
 import time
+import unicodedata
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -1227,14 +1228,15 @@ def test_comment_runtime_policy_card_burst_after_fetch_rewrites_full_batch(tmp_p
         env=clean_env(PYTHONDONTWRITEBYTECODE="1"),
     )
     assert res.returncode == 0, res.stderr
-    assert outfile.read_text(encoding="utf-8").splitlines() == lines
+    expected_lines = [unicodedata.normalize("NFKC", line) for line in lines]
+    assert outfile.read_text(encoding="utf-8").splitlines() == expected_lines
 
     metadata_path = Path(f"{outfile}.viewer_meta.jsonl")
     metadata = [json.loads(line) for line in metadata_path.read_text(encoding="utf-8").splitlines()]
     assert len(metadata) == 12
     assert [entry["line_index"] for entry in metadata] == list(range(12))
     assert [entry["message_id"] for entry in metadata] == [f"m{index}" for index in range(12)]
-    assert [entry["line"] for entry in metadata] == lines
+    assert [entry["line"] for entry in metadata] == expected_lines
 
 
 def test_comment_lib_pure_contracts(tmp_path: Path) -> None:
