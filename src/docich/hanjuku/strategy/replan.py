@@ -3563,6 +3563,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):
+        if (order.get('source') == order.get('target')
+                and order.get('source_probe') is not True
+                and order.get('roster_probe') is not True):
+            continue        # a self-target order can never move anyone and the game rejects it
         if order.get('purpose') == 'move':
             leg = (order.get('source'), order.get('target'))
             if (leg[1], leg[0]) in pairs:

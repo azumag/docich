@@ -3,8 +3,9 @@
 Every アルマムーン→タタール move died on target_not_under_marker while the
 map estimate was sound; the hub's flag is drawn apart from the ordinary
 castle rows, so the owner tone the other castles carry may not be readable.
-The hub is unique, and the cell match still bounds the marker to its chart
-cell, so any roof tone beside the marker backs it.
+The hub is unique, so any roof tone beside the marker may satisfy the
+roof-locality part. Exact castle identity still requires the roof
+constellation so a same-coloured source castle cannot be confirmed instead.
 """
 import sys
 from pathlib import Path
@@ -32,6 +33,7 @@ def test_the_hub_accepts_a_roof_with_the_other_tone(monkeypatch):
     monkeypatch.setattr(m, '_cursor', lambda *_: (100, 60))
     monkeypatch.setattr(m, 'castle_roofs',
                         lambda *_: [{'kind': 'enemy', 'target': (101, 61), 'clipped': False}])
+    monkeypatch.setattr(m, 'observed_cursor_cell', lambda *_args: list(cell))
     mem = memory()
     order = {'step': 's1', 'target': hub}
     assert m._cell_match_evidence(SCREEN, mem, order, object()) is True

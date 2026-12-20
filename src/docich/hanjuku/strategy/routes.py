@@ -813,6 +813,10 @@ def move_leg(mem, source, target, owned=None):
 def order_allowed(mem, order, source):
     owned = _owned(mem)
     target = order.get('target')
+    if (source and target and source == target
+            and order.get('source_probe') is not True
+            and order.get('roster_probe') is not True):
+        return False
     # An adopted attack must still target an enemy castle at the moment it
     # commits, even in chapters without a measured road graph. A stale plan
     # cannot turn a newly captured castle into an attack.

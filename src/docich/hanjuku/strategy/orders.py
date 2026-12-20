@@ -3412,6 +3412,19 @@ def _follow_general(mem, order, garrison, owned):
     general = order.get('general')
     owned = owned & set(chart.castles(mem.get('chapter') or 0))
     source = _source(order, mem)
+    if (source and source == order.get('target')
+            and order.get('source_probe') is not True
+            and order.get('roster_probe') is not True):
+        overrides = _plan_region(mem).setdefault('source_override', {})
+        removed = overrides.pop(order['step'], None) is not None
+        local = order['step'].rsplit(':', 1)[-1] if isinstance(order.get('step'), str) else None
+        if local and overrides.get(local) == order.get('target'):
+            removed = overrides.pop(local, None) is not None or removed
+        if removed:
+            source = _source(order, mem)
+            _record(mem, 'order_self_target_source_cleared', chart_step=order.get('step'),
+                    observed_metric={'target': order.get('target'), 'source': source},
+                    reason='出撃元上書きが出撃先と同じ城を指していたため、自己出撃を避けて除去する')
     if _is_boss_order(order, mem) and order.get('purpose') != 'move':
         base_source = order.get('source')
         if order.get('target') in chart.boss_sites(4):
@@ -3502,8 +3515,16 @@ def _follow_general(mem, order, garrison, owned):
     if not general or general in (garrison.get(source) or ()):
         return
     where = next((c for c, names in garrison.items() if general in (names or ()) and c in owned), None)
-    if where and where != source and not _plan_region(mem).get('source_override', {}).get(order['step']):
-        _plan_region(mem).setdefault('source_override', {})[order['step']] = where
+    overrides = _plan_region(mem).setdefault('source_override', {})
+    if where == order.get('target'):
+        # A general already standing at the destination must not be sent from
+        # that destination to itself.  Drop a stale override instead of making
+        # the effective source and target equal.
+        if overrides.get(order['step']) == where:
+            overrides.pop(order['step'], None)
+        return
+    if where and where != source and not overrides.get(order['step']):
+        overrides[order['step']] = where
         _record(mem, 'order_source_changed', chart_step=order['step'], strategy_variant='follow_general',
                 observed_metric={'source': source, 'general_at': where},
                 reason=f'{general}は{where}にいると記録されているため、そこから出撃させる')
