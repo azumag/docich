@@ -897,6 +897,62 @@ def test_top_applies_within_each_decision_segment(tmp_path, capsys):
     assert 'late-minor' not in decisions
 
 
+def test_scan_trace_attributes_interval_time_to_previous_decisions(tmp_path):
+    root = tmp_path / 'bundle'
+    segments = [
+        segment(0, segment_ms=2_000, cumulative_ms=2_000),
+        segment(1, segment_ms=4_000, cumulative_ms=6_000),
+    ]
+    rows = [
+        {'elapsed_ms': 0, 'decisions': ['a', 'b']},
+        {'elapsed_ms': 1_000, 'decisions': ['a']},
+        {'elapsed_ms': 3_000, 'decisions': ['b']},
+        {'elapsed_ms': None, 'decisions': ['untimed']},
+        {'elapsed_ms': 6_000},
+    ]
+    write_trace(root, rows)
+    scan = report.scan_trace(root / 'spool', segments, top=10)
+    assert scan['decision_ms'] == {'a': 2_500, 'b': 3_500}
+    assert scan['decision_ms_by_segment'][(0, 0)] == {'a': 2_500, 'b': 500}
+    assert scan['decision_ms_by_segment'][(1, 1)] == {'b': 3_000}
+
+
+def test_scan_trace_decision_time_resets_on_reversed_time(tmp_path):
+    root = tmp_path / 'bundle'
+    rows = [
+        {'elapsed_ms': 0, 'decisions': ['a']},
+        {'elapsed_ms': 1_000, 'decisions': ['b']},
+        {'elapsed_ms': 500, 'decisions': ['c']},
+        {'elapsed_ms': 1_500, 'decisions': ['c']},
+    ]
+    write_trace(root, rows)
+    scan = report.scan_trace(root / 'spool', [], top=10)
+    assert scan['decision_ms'] == {'a': 1_000, 'c': 1_000}
+    assert 'b' not in scan['decision_ms']
+
+
+def test_decision_time_section_splits_and_applies_top_per_segment(tmp_path, capsys):
+    segments = [
+        segment(0, segment_ms=10_000, cumulative_ms=10_000),
+        segment(1, segment_ms=15_000, cumulative_ms=25_000),
+    ]
+    rows = [
+        {'elapsed_ms': 0, 'decisions': ['order_start']},
+        {'elapsed_ms': 5_000, 'decisions': ['battle_result']},
+        {'elapsed_ms': 12_000, 'decisions': ['order_start']},
+        {'elapsed_ms': 20_000},
+    ]
+    root = make_bundle(tmp_path / 'bundle', 'a1', segments=segments, trace_rows=rows)
+    status, out, err = run_report(
+        ['--attempt', 'a1', '--bundle', str(root), '--top', '1'], capsys)
+    assert status == 0, err
+    section = out.split('### 判断名別の所要時間', 1)[1]
+    assert '| 1話 | battle_result | 0:00:07.000 |' in section
+    assert '| 2話 | order_start | 0:00:08.000 |' in section
+    assert '| 1話 | order_start |' not in section
+    assert '等分' in section
+
+
 def test_build_segments_writer_keeps_history_quarantine_and_repair(tmp_path):
     data_dir = tmp_path / 'speedrun-data'
     data_dir.mkdir()

@@ -338,6 +338,8 @@ def scan_trace(spool_dir, segments, *, top=TOP_DEFAULT, gap_ms=GAP_MS_DEFAULT):
         'gaps': [],
         'decisions': Counter(),
         'decisions_by_segment': {},
+        'decision_ms': Counter(),
+        'decision_ms_by_segment': {},
         'phase_ms': Counter(),
         'months': [],
         'battles': None,
@@ -355,6 +357,8 @@ def scan_trace(spool_dir, segments, *, top=TOP_DEFAULT, gap_ms=GAP_MS_DEFAULT):
     latest_valid_elapsed = None
     previous_phase_elapsed = None
     previous_phase = None
+    previous_decision_elapsed = None
+    previous_decision_names = []
     battle_min = None
     battle_max = None
     top_sequence = 0
@@ -363,6 +367,14 @@ def scan_trace(spool_dir, segments, *, top=TOP_DEFAULT, gap_ms=GAP_MS_DEFAULT):
         top_sequence += 1
         stats['observations'] += 1
         elapsed = _int(row.get('elapsed_ms'))
+        decisions = row.get('decisions')
+        names = []
+        if isinstance(decisions, list):
+            for decision in decisions:
+                if isinstance(decision, str) and decision.strip():
+                    name = decision.strip()
+                    if name not in names:
+                        names.append(name)
         reversed_time = (elapsed is not None and previous_valid_elapsed is not None
                          and elapsed < previous_valid_elapsed)
 
@@ -385,6 +397,8 @@ def scan_trace(spool_dir, segments, *, top=TOP_DEFAULT, gap_ms=GAP_MS_DEFAULT):
             previous_phase_elapsed = elapsed
             phase = row.get('phase')
             previous_phase = phase if isinstance(phase, str) and phase else None
+            previous_decision_elapsed = elapsed
+            previous_decision_names = names
 
         reason = row.get('hold_reason')
         reason = reason.strip() if isinstance(reason, str) and reason.strip() else None
@@ -432,17 +446,33 @@ def scan_trace(spool_dir, segments, *, top=TOP_DEFAULT, gap_ms=GAP_MS_DEFAULT):
             previous_phase_elapsed = elapsed
             phase = row.get('phase')
             previous_phase = phase if isinstance(phase, str) and phase else None
+            if (previous_decision_elapsed is not None
+                    and elapsed >= previous_decision_elapsed
+                    and previous_decision_names):
+                duration = elapsed - previous_decision_elapsed
+                if duration > 0:
+                    key = (_segment_for_elapsed(
+                        segments, previous_decision_elapsed) or '全体')
+                    per_segment = stats['decision_ms_by_segment'].setdefault(
+                        key, Counter())
+                    share, remainder = divmod(
+                        duration, len(previous_decision_names))
+                    for index, name in enumerate(previous_decision_names):
+                        amount = share + (1 if index < remainder else 0)
+                        if amount <= 0:
+                            continue
+                        stats['decision_ms'][name] += amount
+                        per_segment[name] += amount
+            previous_decision_elapsed = elapsed
+            previous_decision_names = names
 
-        decisions = row.get('decisions')
-        if isinstance(decisions, list):
+        if names:
             key = _segment_for_elapsed(segments, elapsed)
             key = key if key is not None else '全体'
             per_segment = stats['decisions_by_segment'].setdefault(key, Counter())
-            for decision in decisions:
-                if isinstance(decision, str) and decision.strip():
-                    name = decision.strip()
-                    stats['decisions'][name] += 1
-                    per_segment[name] += 1
+            for name in names:
+                stats['decisions'][name] += 1
+                per_segment[name] += 1
 
         month = row.get('month')
         if isinstance(month, str) and month and month not in stats['months']:
@@ -716,21 +746,9 @@ def _decision_lines(scan, top):
         lines.append('')
         return lines
 
-    def key_order(item):
-        key = item[0]
-        if isinstance(key, tuple):
-            if len(key) == 2 and key[0] == 'unconfirmed':
-                return (1, key[1], 0)
-            if len(key) == 2 and key[0] == 'after_final':
-                return (1, 99, 0)
-            return (0, key[0], key[1])
-        if key == '全体':
-            return (2, 0, 0)
-        return (3, 0, 0)
-
     lines.append('| 区間 | 判断名 | 出現観測数 |')
     lines.append('|---|---|---:|')
-    for key, counter in sorted(grouped, key=key_order):
+    for key, counter in sorted(grouped, key=_decision_key_order):
         label = _segment_key_label(key)
         # ``--top`` applies inside each segment: a very frequent decision in
         # an early chapter must not hide the dominant decisions later on.
@@ -738,6 +756,42 @@ def _decision_lines(scan, top):
             lines.append(f'| {_escape(label)} | {_escape(name)} | {count} |')
     lines.append('')
     lines.append('注: 出現観測数は、その判断名を含む観測行の数。trace は観測ごとに判断名を重複排除し最大6件まで記録するため、実際の判断実行回数ではない。')
+    lines.append('')
+    return lines
+
+
+def _decision_key_order(item):
+    key = item[0]
+    if isinstance(key, tuple):
+        if len(key) == 2 and key[0] == 'unconfirmed':
+            return (1, key[1], 0)
+        if len(key) == 2 and key[0] == 'after_final':
+            return (1, 99, 0)
+        return (0, key[0], key[1])
+    if key == '全体':
+        return (2, 0, 0)
+    return (3, 0, 0)
+
+
+def _decision_time_lines(scan, top):
+    lines = ['### 判断名別の所要時間', '']
+    grouped = [(key, counter) for key, counter in
+               scan['decision_ms_by_segment'].items()
+               if any(duration > 0 for duration in counter.values())]
+    if not grouped:
+        lines.append('該当なし。')
+        lines.append('')
+        return lines
+    lines.append('| 区間 | 判断名 | 判断後の経過時間 |')
+    lines.append('|---|---|---:|')
+    for key, counter in sorted(grouped, key=_decision_key_order):
+        label = _segment_key_label(key)
+        items = sorted(counter.items(),
+                       key=lambda pair: (-pair[1], pair[0]))
+        for name, duration in items[:top]:
+            lines.append(f'| {_escape(label)} | {_escape(name)} | {format_ms(duration)} |')
+    lines.append('')
+    lines.append('注: その観測で判断した内容の直後から次の観測までの経過時間を、同じ観測の判断名へ等分して帰属させた推定値。1観測に複数の判断がある場合は等分し、判断名のない観測や最終観測より後の時間は含まない。`--top` は区間ごとに適用する。')
     lines.append('')
     return lines
 
@@ -801,6 +855,7 @@ def _improvement_lines(item, *, top, gap_ms):
     lines.extend(_gaps_lines(scan, top, gap_ms))
     lines.extend(_decision_lines(scan, top))
     lines.extend(_sortie_failure_lines(item, top))
+    lines.extend(_decision_time_lines(scan, top))
     return lines
 
 
