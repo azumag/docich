@@ -1519,6 +1519,73 @@ html[data-hanjuku-summon="1"] .hanjuku-monster-hp { font-size: 12px; }
 html[data-hanjuku-summon="1"] .hanjuku-monster-stats span { font-size: 11px; }
 html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
 
+/* ADR 0009 段階 3: PiP スロット表示中は右レールをコンパクト化する。
+   PiP 用の帯を空けても #feed 内の要素を消さず可視域へ収めるため、
+   余白・フォントサイズ・行高だけを詰める（既定レイアウトは無改変）。 */
+html[data-soren-pip="1"] #feed { gap: 4px; }
+html[data-soren-pip="1"] #next-corner { margin-top: 4px; height: 48px; padding: 3px 6px; }
+html[data-soren-pip="1"] #next-corner .next-corner-label,
+html[data-soren-pip="1"] #next-corner .next-corner-when { font-size: 13px; line-height: 16px; }
+html[data-soren-pip="1"] #prediction-round {
+  margin-top: 4px; height: 46px; padding: 4px; font-size: 8px; line-height: 12px;
+}
+html[data-soren-pip="1"] .hanjuku-card { padding: 3px 2px 0; }
+html[data-soren-pip="1"] .hanjuku-period { margin-top: 2px; }
+html[data-soren-pip="1"] .hanjuku-chapter { font-size: 20px; line-height: 1.1; }
+html[data-soren-pip="1"] .hanjuku-month { font-size: 10px; }
+html[data-soren-pip="1"] .hanjuku-kpis { gap: 2px 8px; margin-top: 2px; margin-bottom: 0; }
+html[data-soren-pip="1"] .hanjuku-label { font-size: 10px; }
+html[data-soren-pip="1"] .hanjuku-value,
+html[data-soren-pip="1"] .hanjuku-kpi:nth-child(2) .hanjuku-value {
+  font-size: 18px; line-height: 1.12;
+}
+html[data-soren-pip="1"] .hanjuku-status {
+  margin-top: 3px; padding: 3px 6px; font-size: 13px; line-height: 1.25;
+}
+html[data-soren-pip="1"] .hanjuku-duel {
+  margin-top: 3px; padding: 3px 6px; font-size: 13px; line-height: 1.25;
+}
+html[data-soren-pip="1"] .hanjuku-details {
+  gap: 3px; margin-top: 3px; font-size: 14px; line-height: 1.25;
+}
+html[data-soren-pip="1"] .hanjuku-group,
+html[data-soren-pip="1"] .hanjuku-detail-row,
+html[data-soren-pip="1"] .hanjuku-records { padding: 3px 7px; }
+html[data-soren-pip="1"] .hanjuku-group-title,
+html[data-soren-pip="1"] .hanjuku-detail-label { margin-bottom: 1px; font-size: 11px; }
+html[data-soren-pip="1"] .hanjuku-troops { font-size: 18px; }
+html[data-soren-pip="1"] .hanjuku-castles,
+html[data-soren-pip="1"] .hanjuku-orders { font-size: 12px; }
+html[data-soren-pip="1"] .hanjuku-note { font-size: 9px; line-height: 1.25; }
+html[data-soren-pip="1"] .ops-dashboard,
+html[data-soren-pip="1"] .game-dashboard { padding: 5px 6px; gap: 3px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-title-row,
+html[data-soren-pip="1"] .game-dashboard .game-title-row { min-height: 18px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-title-row .game-title {
+  font-size: 11px; line-height: 14px;
+}
+html[data-soren-pip="1"] .ops-dashboard .dash-pill { padding: 2px 5px; font-size: 7px; }
+html[data-soren-pip="1"] .ops-dashboard .dash-kpi { padding: 4px 6px; }
+html[data-soren-pip="1"] .ops-dashboard .dash-kpi-label { font-size: 6px; }
+html[data-soren-pip="1"] .ops-dashboard .dash-kpi-value {
+  margin-top: 1px; font-size: 16px; line-height: 1;
+}
+html[data-soren-pip="1"] .ops-dashboard .dash-kpi-sub { display: none; }
+html[data-soren-pip="1"] .ops-dashboard .ops-system-metrics { padding: 2px 5px; gap: 3px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-metric-row { min-height: 13px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-metric-label,
+html[data-soren-pip="1"] .ops-dashboard .ops-metric-state { font-size: 6px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-metric-value,
+html[data-soren-pip="1"] .ops-dashboard .ops-metric-spark { font-size: 8px; line-height: 10px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-services-head,
+html[data-soren-pip="1"] .ops-dashboard .ops-alerts-head { font-size: 6px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-service { padding: 3px 5px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-service-name,
+html[data-soren-pip="1"] .ops-dashboard .ops-service-value { font-size: 7px; }
+html[data-soren-pip="1"] .ops-dashboard .ops-alert {
+  padding: 3px 6px; font-size: 8px; line-height: 1.2;
+}
+
 </style>
 </head>
 <body>
@@ -2118,6 +2185,26 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
     const available = Math.max(0, panel.clientHeight - header.offsetHeight);
     container.style.height = `${available}px`;
     container.style.overflow = 'hidden';
+    if (document.documentElement.dataset.sorenPip === '1') {
+      // PiP 表示中は余白付きで帯を空けるため、クラスを付ける前後で実寸を
+      // 測り直して本当に収まる最小のコンパクト段階を選ぶ。CSS の height:100%
+      // と flex 縮小で scrollHeight が可用高に丸まるのを避けるため、計測時だけ
+      // height:auto へ戻す（子要素を縮めず自然高を測る）。
+      const hasAlerts = dash.className.includes('has-alerts');
+      const base = hasAlerts ? 'ops-dashboard has-alerts' : 'ops-dashboard';
+      const measure = (extra) => {
+        dash.className = extra ? `${base} ${extra}` : base;
+        const previousHeight = dash.style.height;
+        dash.style.height = 'auto';
+        const natural = dash.scrollHeight;
+        dash.style.height = previousHeight;
+        return natural;
+      };
+      if (measure('') <= available + 1) return;
+      if (measure('compact') <= available + 1) return;
+      dash.className = `${base} micro`;
+      return;
+    }
     dash.className = dash.className.replace(/\s+(?:compact|micro)\b/g, '');
     if (available < 105) {
       dash.className += ' micro';
