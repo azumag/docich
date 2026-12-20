@@ -571,6 +571,9 @@ def _picker_y_route(screen, mem, recall, goal, frame=None):
 
 
 UNVERIFIED_LAUNCH_LIMIT = 3   # Y-view observations without the unit before rearm
+# Chapters whose world map draws marching units as portraits, never as the
+# (255,24,0) triangle the survey reads (g1190 2026-11-16 chapter 9).
+PORTRAIT_MARCH_CHAPTERS = frozenset({9})
 
 
 def _settle_unverified_launches(mem, markers):
@@ -584,7 +587,16 @@ def _settle_unverified_launches(mem, markers):
     are launches, a launch without a march record misses again, and after
     UNVERIFIED_LAUNCH_LIMIT such views it goes back to pending so the plan can
     pick it again next month.
+
+    That inference is valid only where marching units use the triangle marker.
+    In portrait-march chapters the same survey is blind by construction, so
+    absence of triangles must neither arm nor advance the rearm watch; launch
+    probes, source rosters, arrivals and overdue reconciliation remain the
+    deciders there.
     """
+    if mem.get('chapter') in PORTRAIT_MARCH_CHAPTERS:
+        mem.pop('launch_unverified', None)
+        return
     launched = _world(mem).get('launched_orders') or {}
     if not launched:
         mem.pop('launch_unverified', None)
@@ -3792,9 +3804,6 @@ LAUNCH_PROBE_NEW_MARKER_PX = 4  # centre distance that still counts as the same 
 # while only the hero's own marker was on the view).
 LAUNCH_PROBE_MIN_BOX = 20      # bounding-box pixels for a plausible unit marker
 LAUNCH_PROBE_ROSTER_TICKS = 200  # blind probe ticks to wait for the source roster before rollback
-# Chapters whose world map draws marching units as portraits, never as the
-# (255,24,0) triangle the survey reads (g1190 2026-11-16 chapter 9).
-PORTRAIT_MARCH_CHAPTERS = frozenset({9})
 LAUNCH_MISS_LIMIT = 2           # unverified launches an order may retry before failing
 
 
