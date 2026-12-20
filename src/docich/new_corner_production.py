@@ -54,7 +54,7 @@ from .web_material import (
 ENABLE_ENV = "DOCICH_NEW_CORNER_ENABLED"
 LABEL = "CORNER:new-corner-draft"
 REPAIR_LABEL = "CORNER:new-corner-draft-repair"
-THEME_LABEL = "RADIO:new-corner-theme"
+THEME_LABEL = "CORNER:new-corner-theme"
 THEME_HISTORY_FILENAME = "geography_world_theme_history.json"
 MAX_THEME_HISTORY = 30
 MAX_DIRECT_REQUEST_BYTES = 32768
