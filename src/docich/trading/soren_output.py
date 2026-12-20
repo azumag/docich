@@ -22,6 +22,13 @@ class HanjukuTerminalPendingError(SorenOutputError):
     """A validated earlier recap must enter the shared queue before new audio."""
 
 
+def clean_generation_model_metadata(value: object) -> str:
+    """Return bounded chain-agent metadata for speech sidecars, or empty."""
+    if not isinstance(value, str) or len(value) > 128:
+        return ""
+    return value if re.fullmatch(r"[A-Za-z0-9._:/-]+", value) else ""
+
+
 # Every scheduled/manual/operator PAPER corner is hosted by Meriken.
 # Ordinary trading notifications retain the shared worker's default voice.
 PAPER_PERSONA_CHUKA = "chuka"
@@ -262,8 +269,7 @@ def enqueue_audio_text(
 
     if not text or not text.strip():
         raise SorenOutputError("empty audio text")
-    if generation_model and (len(generation_model) > 128
-                             or not re.fullmatch(r"[A-Za-z0-9._:/-]+", generation_model)):
+    if generation_model and clean_generation_model_metadata(generation_model) != generation_model:
         raise SorenOutputError("invalid generation model metadata")
     _retry_pending_hanjuku_terminal(g)
     root = resolve_soren_root(g)

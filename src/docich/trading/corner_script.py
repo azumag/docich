@@ -1485,10 +1485,9 @@ def parse_next_narration(text: str, target_key: str | None = None) -> dict:
 
 
 def _generation_model_metadata(value: object) -> str:
-    """Bounded chain-agent metadata safe for the audio overlay sidecar."""
-    if not isinstance(value, str) or len(value) > 128:
-        return ""
-    return value if re.fullmatch(r"[A-Za-z0-9._:/-]+", value) else ""
+    from .soren_output import clean_generation_model_metadata
+
+    return clean_generation_model_metadata(value)
 
 
 def valid_next_narration_candidate(text: str, target_key: str | None = None) -> bool:

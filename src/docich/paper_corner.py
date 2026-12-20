@@ -6,7 +6,6 @@ import fcntl
 import json
 import inspect
 import os
-import re
 import sys
 import threading
 from pathlib import Path
@@ -24,7 +23,9 @@ from .game_switch import (GameSwitchError, GameSwitchStore,
 from .overlay_queue import OVERLAY_BODY_LIMIT
 from .tmux import Tmux
 from .trading.presentation import write_presentation
-from .trading.soren_output import send_overlay, enqueue_paper_corner_speech
+from .trading.soren_output import (
+    clean_generation_model_metadata, enqueue_paper_corner_speech, send_overlay,
+)
 
 # Each fixed slot gets a bounded generation attempt before its own fallback.
 NARRATION_AI_RETRIES = 2
@@ -719,8 +720,8 @@ class PaperCornerManager:
                         'topic': str(result.get('topic', '')), 'source': 'ai',
                         'failure': None}
                 generation_model = result.get('generation_model')
-                if (isinstance(generation_model, str) and len(generation_model) <= 128
-                        and re.fullmatch(r"[A-Za-z0-9._:/-]+", generation_model)):
+                generation_model = clean_generation_model_metadata(generation_model)
+                if generation_model:
                     item['generation_model'] = generation_model
                 return item
             last_reason = ('model-done' if status == 'done' else
