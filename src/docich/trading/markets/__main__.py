@@ -71,7 +71,13 @@ class Runtime:
             return value.strip()
         profile = tomllib.loads(self.g.config_path.read_text())
         fallback = profile.get("paper_corner", {}).get("improve_agents", "")
-        return fallback.strip() if isinstance(fallback, str) else ""
+        if not isinstance(fallback, str):
+            return ""
+        from ...llm.policy import resolve_toml_chain
+        try:
+            return resolve_toml_chain(profile, fallback)
+        except ValueError:
+            return ""
 
     def _selector_state(self) -> dict:
         path = self.root / "selector-state.json"

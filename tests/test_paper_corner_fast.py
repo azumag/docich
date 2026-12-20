@@ -44,6 +44,8 @@ def _manager(tmp_path, *, script_agents="", direct_script_agents="", clock=lambd
         "[trading]\npaper_worker_enabled = true\nnotifications_enabled = true\n"
         "notification_speech_enabled = true\n"
         f'[webui]\nsoren_root = "{tmp_path}/soren"\n'
+        '[llm.chains]\n'
+        'direct_default = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"\n'
         "[paper_corner]\nenabled = true\nstart_hour = 22\n" + agents_line + direct_line,
         encoding="utf-8",
     )
@@ -90,6 +92,35 @@ def test_direct_script_flag_selects_separate_direct_only_chain(tmp_path, monkeyp
     item = mgr._generate_narration_text(1, [], "fallback")
     assert item["source"] == "ai"
     assert calls[0]["agents"] == "opencode:legacy"
+
+
+def test_direct_default_preset_is_used_for_script_generation(tmp_path, monkeypatch):
+    from docich.trading import corner_script
+
+    mgr, _coord = _manager(
+        tmp_path,
+        script_agents="@direct_default",
+        direct_script_agents="@direct_default",
+    )
+    calls = []
+
+    def generate(*args, **kwargs):
+        calls.append(kwargs)
+        return {"status": "item", "topic": "相場", "text": "direct台本です。"}
+
+    monkeypatch.setattr(corner_script, "generate_next_narration", generate)
+    item = mgr._generate_narration_text(1, [], "fallback")
+
+    expected = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"
+    assert item["source"] == "ai"
+    assert calls[0]["agents"] == expected
+    assert calls[0]["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
+
+    monkeypatch.setenv("DOCICH_PAPER_SCRIPT_DIRECT_ENABLED", "1")
+    calls.clear()
+    item = mgr._generate_narration_text(1, [], "fallback")
+    assert item["source"] == "ai"
+    assert calls[0]["agents"] == expected
 
 
 def test_invalid_direct_script_flag_falls_back_without_ai(tmp_path, monkeypatch):

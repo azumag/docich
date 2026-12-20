@@ -63,6 +63,66 @@ def manager(g, **kwargs):
     return PaperCornerManager(g, **kwargs)
 
 
+def _chain_config(tmp_path, *, script='@direct_default', direct_script='@direct_default',
+                  improve='@direct_default', improve_direct='@direct_default'):
+    chain = 'amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214'
+    cfg = tmp_path / 'config.toml'
+    cfg.write_text(f'''[paths]
+state_dir = "run"
+[trading]
+paper_worker_enabled = true
+notifications_enabled = true
+notification_speech_enabled = true
+[webui]
+soren_root = "{tmp_path}/soren"
+[llm.chains]
+direct_default = "{chain}"
+[paper_corner]
+enabled = true
+start_hour = 22
+script_agents = "{script}"
+direct_script_agents = "{direct_script}"
+improve_agents = "{improve}"
+improve_direct_agents = "{improve_direct}"
+''')
+    return load_global(tmp_path, cfg), chain
+
+
+def test_paper_agents_resolve_direct_default_presets(tmp_path):
+    from docich.trading.cli import _paper_corner_improve_agents
+
+    g, chain = _chain_config(tmp_path)
+    mgr = manager(g)
+    assert mgr.script_agents == chain
+    assert mgr.direct_script_agents == chain
+    assert mgr.improve_agents == chain
+    assert _paper_corner_improve_agents(g) == chain
+
+
+def test_paper_agents_reject_unknown_presets_fail_closed(tmp_path, monkeypatch):
+    from docich.trading.cli import _paper_corner_improve_agents
+
+    g, _chain = _chain_config(tmp_path, script='@missing', direct_script='@missing',
+                              improve='@missing', improve_direct='@missing')
+    mgr = manager(g)
+    assert mgr.script_agents == ''
+    assert mgr.direct_script_agents == ''
+    assert mgr.improve_agents == ''
+    assert _paper_corner_improve_agents(g) == ''
+
+    monkeypatch.setenv('DOCICH_PAPER_SCRIPT_DIRECT_ENABLED', '1')
+    assert mgr._script_agents_for_dispatch() == ''
+
+
+def test_improve_direct_unknown_preset_is_fail_closed(tmp_path, monkeypatch):
+    from docich.trading.cli import TradingCliError, _paper_corner_improve_agents
+
+    g, _chain = _chain_config(tmp_path, improve_direct='@missing')
+    monkeypatch.setenv('DOCICH_PAPER_IMPROVE_DIRECT_ENABLED', '1')
+    with pytest.raises(TradingCliError, match='improve_direct_agents is required'):
+        _paper_corner_improve_agents(g)
+
+
 @pytest.mark.parametrize('manual', [False, True])
 @pytest.mark.parametrize('busy', [None, 'writer', 'switch'])
 def test_terminal_failure_reconciliation_holds_both_ownership_guards(tmp_path, monkeypatch, manual, busy):
@@ -649,8 +709,11 @@ def test_production_profile_initializes_paper_and_full_rotation_offline(tmp_path
     monkeypatch.setattr(subprocess, 'Popen', reject_runtime)
     config = ROOT / 'config/docich.soren-live.toml'
     g = replace(load_global(ROOT, config), state_dir=tmp_path / 'state')
-    expected = ('cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast' if flag == '1'
-                else tomllib.loads(config.read_text())['paper_corner']['improve_agents'])
+    from docich.llm.policy import resolve_toml_chain
+    profile = tomllib.loads(config.read_text())
+    expected = resolve_toml_chain(
+        profile,
+        profile['paper_corner']['improve_direct_agents' if flag == '1' else 'improve_agents'])
     paper = manager(g)
     rotation = CornerRotationManager(g)
     assert paper.improve_agents == expected

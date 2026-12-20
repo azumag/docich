@@ -15,7 +15,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import Mapping
+from typing import Callable, Mapping
 
 from ..config import GlobalConfig
 
@@ -152,6 +152,7 @@ def generate_text(
     timeout: int = 600,
     overall_timeout_s: float | None = None,
     env: Mapping[str, str] | None = None,
+    validator: Callable[[str], bool] | None = None,
 ) -> str:
     """Run one AI generation and return its stdout.
 
@@ -194,6 +195,7 @@ def generate_text(
             timeout=timeout,
             timeout_sec=overall_timeout,
             env=None if env is None else dict(env),
+            validator=validator,
         )
     except (AiError, OSError) as exc:
         raise AiTextError(f"AI呼び出しに失敗しました: {_safe_detail(exc)}", kind="invocation-error") from exc

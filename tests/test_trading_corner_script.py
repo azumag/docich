@@ -936,6 +936,8 @@ def test_covered_entry_skips_generic_counts_and_truncates_long_openings():
 
 def test_parse_next_narration_accepts_item_and_done():
     assert parse_next_narration('{"done": true}') == {"status": "done"}
+    with pytest.raises(CornerScriptError):
+        parse_next_narration('{"done": true}', target_key="news")
     assert parse_next_narration('{"topic": "相場", "text": " 本文です "}') == {
         "status": "item", "topic": "相場", "text": "本文です",
     }
@@ -974,6 +976,32 @@ def test_generate_next_narration_parses_item_then_done(tmp_path, monkeypatch):
         object(), trading_dir=tmp_path, agents="opencode:x", now=1010.0,
         timeframe_facts=_TIMEFRAME_FACTS,
     ) == {"status": "done"}
+
+
+def test_generate_next_narration_passes_output_validator_to_chain(tmp_path, monkeypatch):
+    from docich.trading import corner_script
+
+    _write_status(tmp_path)
+    monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "1")
+    monkeypatch.setattr(corner_script, "prepare_research_context", lambda *a, **k: {})
+    seen = {}
+
+    def fake_generate(*args, **kwargs):
+        seen.update(kwargs)
+        return '{"slot":"corner","topic":"相場","text":"AIの本文です。"}'
+
+    monkeypatch.setattr(corner_script, "generate_text", fake_generate)
+    item = generate_next_narration(
+        object(), trading_dir=tmp_path, agents="opencode:x", now=1010.0,
+        timeframe_facts=_TIMEFRAME_FACTS, target_key="corner",
+    )
+    assert item["status"] == "item"
+    validator = seen["validator"]
+    assert validator('{"slot":"corner","topic":"相場","text":"本文です。"}') is True
+    assert validator('{"done":true}') is False
+    assert validator('{"slot":"news","topic":"相場","text":"本文です。"}') is False
+    assert validator('not json') is False
+    assert validator('{"topic":"見出しだけ"}') is False
 
 
 def test_generate_next_narration_reports_unusable_output_as_failure(tmp_path, monkeypatch):

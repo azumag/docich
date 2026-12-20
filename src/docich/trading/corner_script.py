@@ -538,6 +538,14 @@ def parse_script(text: str) -> dict:
     return segments
 
 
+def valid_script_candidate(text: str) -> bool:
+    try:
+        parse_script(text)
+    except CornerScriptError:
+        return False
+    return True
+
+
 def merge_script_segments(fallback: Mapping[str, object], parsed: Mapping[str, object]) -> dict:
     """Overlay parsed AI segments on the deterministic fallback.
 
@@ -1231,7 +1239,8 @@ def generate_corner_script(
     try:
         prompt = build_prompt(facts)
         raw = generate_text(
-            g, label=SCRIPT_LABEL, agents=cleaned_agents, prompt_text=prompt, timeout=timeout
+            g, label=SCRIPT_LABEL, agents=cleaned_agents, prompt_text=prompt, timeout=timeout,
+            validator=valid_script_candidate,
         )
         model_data = extract_json_object(raw)
         parsed = parse_script(raw)
@@ -1446,7 +1455,9 @@ def parse_next_narration(text: str, target_key: str | None = None) -> dict:
     if not isinstance(data, Mapping):
         raise CornerScriptError("次の台本のJSONオブジェクトを抽出できません")
     if data.get("done") is True:
-        return {"status": "done"}
+        if target_key is None:
+            return {"status": "done"}
+        raise CornerScriptError("固定枠の次の台本に有効な本文がありません")
     if target_key is not None and data.get("slot") != target_key:
         raise CornerScriptError("次の台本の枠が一致しません")
     body = data.get("text")
@@ -1471,6 +1482,14 @@ def parse_next_narration(text: str, target_key: str | None = None) -> dict:
         if isinstance(hints, list):
             item["improvement_hints"] = hints[:4]
     return item
+
+
+def valid_next_narration_candidate(text: str, target_key: str | None = None) -> bool:
+    try:
+        parse_next_narration(text, target_key)
+    except CornerScriptError:
+        return False
+    return True
 
 
 def generate_next_narration(
@@ -1535,6 +1554,7 @@ def generate_next_narration(
         raw = generate_text(
             g, label=NEXT_SCRIPT_LABEL, agents=cleaned_agents, prompt_text=prompt,
             timeout=timeout, env=env,
+            validator=lambda text: valid_next_narration_candidate(text, target_key),
         )
         item = parse_next_narration(raw, target_key)
         if (

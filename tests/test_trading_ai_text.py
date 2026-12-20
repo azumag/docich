@@ -49,7 +49,7 @@ def test_non_dict_json_returns_none():
 def _patch_dispatch(monkeypatch, result: DispatchResult):
     import docich.ai_generate as ai_generate
 
-    def _fake_dispatch(g, *, label, agents, prompt_text, timeout, timeout_sec, env=None):
+    def _fake_dispatch(g, *, label, agents, prompt_text, timeout, timeout_sec, env=None, validator=None):
         return result
 
     monkeypatch.setattr(ai_generate, "run_prompt", _fake_dispatch)
@@ -107,7 +107,7 @@ def test_generate_text_explicit_env_carries_gate_without_touching_process_env(mo
     monkeypatch.delenv("DOCICH_ALLOW_REAL_AI", raising=False)
     seen = {}
 
-    def _fake_dispatch(g, *, label, agents, prompt_text, timeout, timeout_sec, env=None):
+    def _fake_dispatch(g, *, label, agents, prompt_text, timeout, timeout_sec, env=None, validator=None):
         seen["env"] = env
         return DispatchResult(0, output="hello")
 
@@ -117,6 +117,24 @@ def test_generate_text_explicit_env_carries_gate_without_touching_process_env(mo
     assert generate_text(None, label="RADIO:x", agents="a", prompt_text="p", env=env) == "hello"
     assert seen["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
     assert "DOCICH_ALLOW_REAL_AI" not in os.environ
+
+
+def test_generate_text_forwards_validator_to_native_dispatch(monkeypatch):
+    import docich.ai_generate as ai_generate
+
+    seen = {}
+
+    def dispatch(g, **kwargs):
+        seen.update(kwargs)
+        return DispatchResult(0, output="answer")
+
+    monkeypatch.setattr(ai_generate, "run_prompt", dispatch)
+    validator = lambda text: text == "answer"
+    assert generate_text(
+        None, label="CORNER:x", agents="codex", prompt_text="p",
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, validator=validator,
+    ) == "answer"
+    assert seen["validator"] is validator
 
 
 def test_generate_text_default_total_budget_is_compatible(monkeypatch):

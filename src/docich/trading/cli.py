@@ -141,7 +141,11 @@ def _paper_corner_improve_agents(
         return ""
     if not isinstance(value, str):
         raise TradingCliError(f"paper_corner.{key} must be a string")
-    agents = value.strip()
+    from ..llm.policy import resolve_toml_chain
+    try:
+        agents = resolve_toml_chain(data, value)
+    except ValueError:
+        agents = ""
     if flag == "1":
         if not agents:
             raise TradingCliError(
