@@ -15,6 +15,7 @@ yield 状態を activate/deactivate する薄い実行レイヤー。状態フ�
 from __future__ import annotations
 
 import json
+import math
 import os
 import subprocess
 import time
@@ -74,7 +75,13 @@ def deactivate_yield(*, script: str | None = None) -> YieldDriveResult:
 
 
 def read_yield_state(*, state_file: str | None = None) -> dict:
-    """活性な yield 状態を返す。非活性・期限切れ・読めない場合は空 dict。"""
+    """活性な yield 状態を返す。非活性・期限切れ・読めない場合は空 dict。
+
+    #7525: ``expires_at`` の欠損・非数値・NaN/Infinity は fail-closed で
+    非活性に倒す。破損した状態ファイルが期限判定をすり抜けて恒久的に
+    活性扱いされることを防ぐ（bool は int のサブクラスなので厳密な型
+    比較で除外する）。
+    """
     path = state_file or os.environ.get(
         "BROADCAST_YIELD_STATE_FILE", "/home/ubuntu/soren/tmp/state/broadcast_yield.json"
     )
@@ -85,7 +92,9 @@ def read_yield_state(*, state_file: str | None = None) -> dict:
     if not isinstance(state, dict) or state.get("active") is not True:
         return {}
     expires = state.get("expires_at")
-    if isinstance(expires, (int, float)) and time.time() > expires:
+    if type(expires) not in (int, float) or not math.isfinite(expires) or expires <= 0:
+        return {}
+    if time.time() > expires:
         return {}
     return state
 

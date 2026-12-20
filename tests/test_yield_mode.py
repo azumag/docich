@@ -14,6 +14,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import textwrap
 import unittest
 from pathlib import Path
@@ -515,6 +516,66 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class TestReadYieldStateFailClosed(unittest.TestCase):
+    """#7525: expires_at の欠損・非数値・NaN/Infinity は fail-closed で非活性。
+
+    破損した状態ファイルが期限判定をすり抜けて恒久的に活性扱いされる
+    ことを防ぐ。bool は int のサブクラスなので厳密型比較で除外する。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state_file = os.path.join(self.tmp.name, "by.json")
+
+    def _write_raw(self, text):
+        Path(self.state_file).write_text(text, encoding="utf-8")
+
+    def _active_with(self, expires_repr):
+        return '{"active": true, "corner": "weather", "expires_at": %s}' % expires_repr
+
+    def test_valid_state_is_returned(self):
+        self._write_raw(self._active_with(str(time.time() + 300)))
+        state = yield_driver.read_yield_state(state_file=self.state_file)
+        self.assertEqual(state.get("corner"), "weather")
+
+    def test_missing_expires_is_inactive(self):
+        self._write_raw('{"active": true, "corner": "weather"}')
+        self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+    def test_null_expires_is_inactive(self):
+        self._write_raw(self._active_with("null"))
+        self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+    def test_string_expires_is_inactive(self):
+        self._write_raw(self._active_with('"9999999999"'))
+        self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+    def test_nan_expires_is_inactive(self):
+        # Python の json.loads は非標準の NaN/Infinity を受け入れるため、
+        # 実際に float('nan') が state へ入りうる。
+        self._write_raw(self._active_with("NaN"))
+        self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+    def test_infinity_expires_is_inactive(self):
+        self._write_raw(self._active_with("Infinity"))
+        self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+    def test_bool_expires_is_inactive(self):
+        self._write_raw(self._active_with("true"))
+        self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+    def test_zero_and_negative_expires_are_inactive(self):
+        for value in ("0", "-100"):
+            with self.subTest(value=value):
+                self._write_raw(self._active_with(value))
+                self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+    def test_expired_valid_state_is_inactive(self):
+        self._write_raw(self._active_with(str(time.time() - 10)))
+        self.assertEqual(yield_driver.read_yield_state(state_file=self.state_file), {})
+
+
 class TestRotationReconcileWiring(unittest.TestCase):
     """corner_rotation._reconcile_broadcast_yield の配線テスト。
 
@@ -579,6 +640,21 @@ class TestRotationReconcileWiring(unittest.TestCase):
     def test_default_off_never_touches_driver(self):
         self._reconcile({"pending": {"corner": "weather"}}, {})
         self.assertFalse(os.path.exists(self.state_file))
+
+    def test_disabled_env_deactivates_lingering_yield_state(self):
+        """#7525: SOREN_YIELD_MODE_ENABLED 無効化時に活性中の状態を解除する。
+
+        緊急ロールバックでフラグを戻しても broadcast_yield.json が最大 TTL
+        残り、game_switch のスキップが効き続けていた。無効化後の reconcile
+        は活性な状態を deactivate してから抜ける（ファイル不在では従来どおり
+        ドライバを呼ばない）。
+        """
+        # enabled な環境で一度 activate してから、無効化後の reconcile を走らせる
+        env = self._enabled_env({"weather": "hidden"})
+        self._reconcile({"pending": {"corner": "weather"}}, env)
+        self.assertTrue(yield_driver.yield_active(state_file=self.state_file))
+        self._reconcile({"pending": {"corner": "weather"}}, {})
+        self.assertFalse(yield_driver.yield_active(state_file=self.state_file))
 
     def test_allowlisted_corner_activates_and_end_deactivates(self):
         env = self._enabled_env({"weather": "hidden"})

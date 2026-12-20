@@ -80,13 +80,17 @@ def _make_coordinator(tmp_path, adapters_tracker):
     )
 
 
-def _write_yield_state(tmp_path, *, active=True):
-    """yield 状態ファイルを書く。"""
+def _write_yield_state(tmp_path, *, active=True, corner="weather-view"):
+    """yield 状態ファイルを書く。
+
+    #7525: game_switch は切替先 target と state の corner が一致するときだけ
+    スキップするため、テストの corner は切替先（weather-view）に揃える。
+    """
     state_file = tmp_path / "broadcast_yield.json"
     import time
     state = {
         "active": active,
-        "corner": "weather",
+        "corner": corner,
         "activated_at": time.time(),
         "expires_at": time.time() + 3600,
     }
@@ -96,9 +100,10 @@ def _write_yield_state(tmp_path, *, active=True):
 
 @pytest.fixture()
 def yield_env(tmp_path, monkeypatch):
-    """yield 状態ファイルパスを環境変数で差し替える。"""
+    """yield 状態ファイルパスと有効化フラグを環境変数で差し替える。"""
     state_file = _write_yield_state(tmp_path, active=True)
     monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", state_file)
+    monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
     return state_file
 
 
@@ -184,11 +189,12 @@ class TestYieldSkipDrainAndStop:
         import time
         state_file.write_text(json.dumps({
             "active": False,
-            "corner": "weather",
+            "corner": "weather-view",
             "activated_at": time.time() - 100,
             "expires_at": time.time() + 3600,
         }), encoding="utf-8")
         monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(state_file))
+        monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
 
         trackers = {}
         coord = _make_coordinator(tmp_path, trackers)
@@ -205,11 +211,12 @@ class TestYieldSkipDrainAndStop:
         import time
         state_file.write_text(json.dumps({
             "active": True,
-            "corner": "weather",
+            "corner": "weather-view",
             "activated_at": time.time() - 7200,
             "expires_at": time.time() - 100,  # expired
         }), encoding="utf-8")
         monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(state_file))
+        monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
 
         trackers = {}
         coord = _make_coordinator(tmp_path, trackers)
@@ -225,6 +232,7 @@ class TestYieldSkipDrainAndStop:
         state_file = tmp_path / "broadcast_yield.json"
         state_file.write_text("{broken json", encoding="utf-8")
         monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(state_file))
+        monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
 
         trackers = {}
         coord = _make_coordinator(tmp_path, trackers)
@@ -241,23 +249,52 @@ class TestYieldSkipHelper:
 
     def test_sorengame_with_yield_active(self, tmp_path, yield_env):
         old_active = {"game": "sorengame", "generation": 1}
-        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is True
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "weather-view") is True
 
     def test_sorengame_without_yield(self, tmp_path, no_yield_env):
         old_active = {"game": "sorengame", "generation": 1}
-        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is False
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "weather-view") is False
 
     def test_non_sorengame_with_yield(self, tmp_path, yield_env):
         old_active = {"game": "nethack", "generation": 1}
-        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is False
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "weather-view") is False
 
     def test_none_old_active(self, tmp_path, yield_env):
-        assert GameSwitchCoordinator._yield_skip_for_old_active(None) is False
+        assert GameSwitchCoordinator._yield_skip_for_old_active(None, "weather-view") is False
 
     def test_non_dict_old_active(self, tmp_path, yield_env):
-        assert GameSwitchCoordinator._yield_skip_for_old_active("sorengame") is False
+        assert GameSwitchCoordinator._yield_skip_for_old_active("sorengame", "weather-view") is False
 
     def test_soren91_never_yields(self, tmp_path, yield_env):
         """soren91 は yield 対象外（game 名が sorengame ではないため）。"""
         old_active = {"game": "soren91", "generation": 1}
-        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active) is False
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "weather-view") is False
+
+    def test_mismatched_target_does_not_skip(self, tmp_path, yield_env):
+        """#7525: yield が別コーナー向けに活性なとき、非一致 target ではスキップしない。
+
+        状態ファイルが活性なまま手動割り込み等で別コーナーへ切り替わると、
+        drain/stop を飛ばして sorengame がバックグラウンド残留していた。
+        """
+        old_active = {"game": "sorengame", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "hanjuku-hero") is False
+
+    def test_soren91_target_does_not_skip(self, tmp_path, monkeypatch):
+        """#7525: 切替先が hard 除外の soren91 ならスキップしない。"""
+        state_file = _write_yield_state(tmp_path, active=True, corner="soren91")
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", state_file)
+        monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
+        old_active = {"game": "sorengame", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "soren91") is False
+
+    def test_env_disabled_does_not_skip(self, tmp_path, monkeypatch):
+        """#7525: SOREN_YIELD_MODE_ENABLED 無効化後はスキップが効き続けない。
+
+        緊急ロールバックでフラグを戻しても状態ファイルが残る間スキップが
+        継続していた。env フラグを game_switch でも確認する。
+        """
+        state_file = _write_yield_state(tmp_path, active=True)
+        monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", state_file)
+        monkeypatch.delenv("SOREN_YIELD_MODE_ENABLED", raising=False)
+        old_active = {"game": "sorengame", "generation": 1}
+        assert GameSwitchCoordinator._yield_skip_for_old_active(old_active, "weather-view") is False
