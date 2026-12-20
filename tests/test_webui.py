@@ -1664,9 +1664,12 @@ class TestHttpHandlers(unittest.TestCase):
         status, data = self._request("POST", "/api/audio/enqueue", {"text": "削除対象", "source": "webui_test"})
         self.assertEqual(status, 200, data)
         fname = data["filename"]
+        meta = webui._generation_meta_sidecar_path(self.soren / "tmp/.comment_queue" / fname)
+        self.assertTrue(meta.is_file())
         status, data = self._request("DELETE", f"/api/audio/queue/{fname}")
         self.assertEqual(status, 200, data)
         self.assertEqual(data["deleted"], fname)
+        self.assertFalse(meta.exists())
         status, data = self._request("DELETE", f"/api/audio/queue/{fname}")
         self.assertEqual(status, 404)
 
@@ -1675,13 +1678,16 @@ class TestHttpHandlers(unittest.TestCase):
         self.assertEqual(status, 400)
 
     def test_audio_clear(self):
-        self._request("POST", "/api/audio/enqueue", {"text": "クリア対象", "source": "webui_test"})
+        _status, queued = self._request("POST", "/api/audio/enqueue", {"text": "クリア対象", "source": "webui_test"})
+        meta = webui._generation_meta_sidecar_path(self.soren / "tmp/.comment_queue" / queued["filename"])
+        self.assertTrue(meta.is_file())
         status, data = self._request("DELETE", "/api/audio/queue")
         self.assertEqual(status, 200, data)
         self.assertIn("cleared", data)
         status, data = self._request("GET", "/api/audio/queue")
         self.assertEqual(status, 200)
         self.assertEqual(data["count"], 0)
+        self.assertFalse(meta.exists())
 
     def test_token_auth_required(self):
         self.g.webui.token = "supersecret123"

@@ -1144,8 +1144,10 @@ def _audio_generation_meta_json(source: str, generation_model: str = "") -> str:
 
 def _generation_meta_sidecar_path(dest: Path) -> Path:
     text = str(dest)
-    if text.endswith(".txt"):
-        text = text[:-len(".txt")]
+    for suffix in (".playing", ".txt"):
+        if text.endswith(suffix):
+            text = text[:-len(suffix)]
+            break
     return Path(text + ".meta.json")
 
 
@@ -6405,8 +6407,9 @@ class _Handler(BaseHTTPRequestHandler):
                 target.unlink()
                 deleted = True
             # also remove sidecars
-            for suf in [".speaker", ".mode", ".meta"]:
-                side = Path(str(target) + suf)
+            sides = [Path(str(target) + suf) for suf in (".speaker", ".mode", ".meta")]
+            sides.append(_generation_meta_sidecar_path(target))
+            for side in sides:
                 try:
                     if side.is_file():
                         side.unlink()
@@ -6437,8 +6440,9 @@ class _Handler(BaseHTTPRequestHandler):
                     try:
                         p.unlink()
                         count += 1
-                        for suf in [".speaker", ".mode", ".meta"]:
-                            side = Path(str(p) + suf)
+                        sides = [Path(str(p) + suf) for suf in (".speaker", ".mode", ".meta")]
+                        sides.append(_generation_meta_sidecar_path(p))
+                        for side in sides:
                             try:
                                 if side.is_file():
                                     side.unlink()
