@@ -349,6 +349,23 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertNotIn("concurrency:", text)
         self.assertIn("Actions keeps only one running plus one pending", text)
 
+    def test_exec_retries_only_the_deploy_availability_window(self):
+        text = WF.read_text(encoding="utf-8")
+        step = text[text.index("Queue the sentence for the VM audio-worker"):]
+        # The parity status can pass between two deploy operations.  Until the
+        # deploy stages the pushed objects, exec is rejected as
+        # checkout_source_unavailable; once the next operation starts it can be
+        # gateway_busy.  Both are bounded deploy-race retries, while every other
+        # fixed rejection remains fail-closed.
+        self.assertIn("for attempt in $(seq 1 12); do", step)
+        self.assertIn(
+            "grep -Eqx 'VM operation rejected: (gateway_busy|checkout_source_unavailable)'",
+            step,
+        )
+        self.assertIn("sleep $(( attempt <= 4 ? 5 : 15 ))", step)
+        self.assertIn('cat "$error_file" >&2', step)
+        self.assertIn(': > "$error_file"', step)
+
     def test_vm_steps_run_only_after_a_merged_pr_is_found(self):
         text = WF.read_text(encoding="utf-8")
         self.assertLess(

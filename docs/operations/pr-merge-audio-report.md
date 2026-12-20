@@ -112,6 +112,11 @@ VM側の `ops/vm_actions/report_pr_merge_audio.sh` は base64・サイズ・UTF-
   `status` は `gateway_busy` で即時拒否されるため、この固定理由だけを最大 18 回
   （前半 5 秒・後半 15 秒の上限付きバックオフ）再試行します。drift・認可エラー・
   gateway 不在など他の拒否は再試行しません。
+- parity status は deploy workflow の操作と操作の隙間で成功し得ます。このとき production の
+  object database へ merge commit がまだ staged されていないと、後続の `exec` だけが
+  `checkout_source_unavailable` で拒否され、次の deploy operation 開始済みなら `gateway_busy`
+  になります。enqueue step はこの2つの固定理由だけを最大 12 回（前半 5 秒・後半 15 秒）
+  再試行し、それ以外の拒否は従来どおり fail-closed で失敗させます。
 - 連続 merge の待機中 run が捨てられないよう、workflow に共有 concurrency group を置かず、
   各 push が独立して実行されます。enqueue の実行は VM gateway の排他ロックで直列化されます。
 
