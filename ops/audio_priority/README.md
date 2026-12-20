@@ -4,6 +4,26 @@
 PulseAudioへ届く音に数十〜百数十msの無音欠落(ぷつぷつ)が入っていた。エンコーダ入力(`soren_null.monitor`)を録音して
 測った(変更前 92秒に7回、RetroArchのnice -10後は 8→0→3回で欠落も短い)。
 
+## cgroup v2 cpu.weight (2026-12-21 追加)
+
+nice だけでは scope/cgroup をまたぐCPUの取り合いを制御できない。カーネルは root cpu cgroup 以外に
+いるタスクの autogroup を参照せず(`kernel/sched/autogroup.c` の `task_wants_autogroup`)、cgroup v2 では
+cpu.weight の階層積だけが取り分を決める。実機の対照実験で、nice -10 の RetroArch は全飽和下で
+実行時間が半減し(976ms/20s)、autogroup nice -15 は全く効かず、tmux scope の cpu.weight=1000 で
+自然需要のほぼ全量(2017ms/20s)を確保できることを確認した。したがって優先度維持は2層で行う:
+
+1. `priority.py` が RetroArch の属する tmux-spawn scope の cpu.weight を 1000 に保つ
+   (scope 名は transient なので走査で発見して追随。上げる方向にだけ作用し、パスは所有者UIDの
+   tmux-spawn scope だけに厳密検証で限定し、readback で検証する)。
+2. systemd drop-in で固定的なweight配分(インストールは `ops/vm_actions/install_audio_cpu_weight.sh`):
+   - `soren-runtime.service` = 20(AIバースト源は譲る)
+   - `docich-stream.service` = 1000(配信エンコーダ)
+   - `user@<uid>.service` = 1000(ユーザーマネージャ全体をSSHセッションより優先)
+
+unit の `ProtectControlGroups=yes` は weight 書き込みに cgroupfs への書き込みが要るため外してある。
+書き込み先はカーネルの所有権チェックと priority.py 側の二重の限定で、ubuntu 所有の委譲済み
+tmux-spawn scope の cpu.weight だけに制限される。
+
 `priority.py` は5秒ごとに次のプロセスの全スレッドを nice -10 に保つ。優先度を上げる方向にだけ作用し、所有者・comm・引数が一致したものだけを触る。
 
 | 分類 | 条件 |
@@ -25,6 +45,11 @@ unitの `[Install]` / `WantedBy=multi-user.target` により、`enable` 後はVM
 これらの読み取りと `setpriority` は原子的ではないため、最後の確認直後の終了・再利用・同時変更まで完全には防げない。
 
 ## インストール(root)
+正規手順はレビュー済みの固定スクリプト(2026-12-21 以降。drop-in と keeper を一括で入れ、全writeをreadback検証する):
+```bash
+sudo bash /home/ubuntu/docich/ops/vm_actions/install_audio_cpu_weight.sh
+```
+参考・個別に入れる場合の手順:
 ```bash
 install -d -m 0755 -o root -g root /usr/local/libexec/azumag-vm-ops /usr/local/libexec/azumag-vm-ops/audio_priority
 install -m 0755 -o root -g root ops/audio_priority/priority.py /usr/local/libexec/azumag-vm-ops/audio_priority/priority.py
@@ -35,6 +60,7 @@ python3 /usr/local/libexec/azumag-vm-ops/audio_priority/priority.py --once --dry
 
 ## 戻し方
 `systemctl disable --now docich-audio-priority.service`。既に上がったnice値は対象プロセスの再起動で元に戻る(即時に戻すなら `renice -n 0 -p <tid>`)。
+cpu.weight の配分を戻す場合は `/etc/systemd/system/soren-runtime.service.d/cpu-weight.conf`、`/etc/systemd/system/docich-stream.service.d/cpu-weight.conf`、`/etc/systemd/system/user@<uid>.service.d/cpu-weight.conf` を削除して `systemctl daemon-reload`。keeper が scope に書いた weight は scope の終了とともに消える。
 
 ## 確認
 - 稼働: `journalctl -u docich-audio-priority -f` に `reniced pid=... kind=...` が(変更があるときだけ)出る。
