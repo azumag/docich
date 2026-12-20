@@ -476,6 +476,57 @@ enqueue_chat_message() {
 	return 0
 }
 
+# _outbound_queue_has_msg_files DIR
+#   DIR に消費対象の .msg ファイルが存在するかを fork なしで判定する。
+#   shopt (nullglob/dotglob/failglob) は変更しない。failglob 有効時は
+#   安全側（非アイドル扱い）に倒す。
+_outbound_queue_has_msg_files() {
+	local dir="${1:-}" file
+	[ -n "$dir" ] && [ -d "$dir" ] || return 1
+	if shopt -q failglob; then
+		return 0
+	fi
+	for file in "$dir"/*.msg "$dir"/.*.msg "$dir"/.msg; do
+		if [ -f "$file" ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+# _outbound_queue_ensure_dirs
+#   9 個のキューディレクトリを確認し、欠けていればまとめて作成する。
+#   すべて存在する場合のアイドル tick を fork 0 回にする。
+_outbound_queue_ensure_dirs() {
+	if [ -d "$OUTBOUND_CHAT_PENDING_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_PROCESSING_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_SENT_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_FAILED_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_UNKNOWN_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_DLQ_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_EXPIRED_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_META_DIR" ] \
+		&& [ -d "$OUTBOUND_CHAT_DEDUP_DIR" ]; then
+		return 0
+	fi
+	mkdir -p "$OUTBOUND_CHAT_PENDING_DIR" "$OUTBOUND_CHAT_PROCESSING_DIR" "$OUTBOUND_CHAT_SENT_DIR" "$OUTBOUND_CHAT_FAILED_DIR" "$OUTBOUND_CHAT_UNKNOWN_DIR" "$OUTBOUND_CHAT_DLQ_DIR" "$OUTBOUND_CHAT_EXPIRED_DIR" "$OUTBOUND_CHAT_META_DIR" "$OUTBOUND_CHAT_DEDUP_DIR" 2>/dev/null || true
+}
+
+# _outbound_queue_is_idle
+#   consume_once が何もする必要のないアイドル状態かを判定する。
+_outbound_queue_is_idle() {
+	if _outbound_queue_has_msg_files "$OUTBOUND_CHAT_PENDING_DIR"; then
+		return 1
+	fi
+	if _outbound_queue_has_msg_files "$OUTBOUND_CHAT_PROCESSING_DIR"; then
+		return 1
+	fi
+	if [ -f "$OUTBOUND_CHAT_QUEUE_STATE_PY" ] && [ -e "$OUTBOUND_CHAT_QUEUE_DIR/.capacity_pressure" ]; then
+		return 1
+	fi
+	return 0
+}
+
 # outbound_queue_consume_once
 #   pending/ から最も古い1件を取得して送信し、sent/ に移動する。
 #   Twitch 送信には ./twitch_chat.sh send を使用。
@@ -483,7 +534,10 @@ enqueue_chat_message() {
 #   Twitch 送信成功後に YouTube の安全な送信予算へ意味単位で分割して mirror する。
 #   戻り値: 0=送信成功, 1=キューが空 or 送信失敗
 outbound_queue_consume_once() {
-	mkdir -p "$OUTBOUND_CHAT_PENDING_DIR" "$OUTBOUND_CHAT_PROCESSING_DIR" "$OUTBOUND_CHAT_SENT_DIR" "$OUTBOUND_CHAT_FAILED_DIR" "$OUTBOUND_CHAT_UNKNOWN_DIR" "$OUTBOUND_CHAT_DLQ_DIR" "$OUTBOUND_CHAT_EXPIRED_DIR" "$OUTBOUND_CHAT_META_DIR" 2>/dev/null || true
+	_outbound_queue_ensure_dirs
+	if _outbound_queue_is_idle; then
+		return 1
+	fi
 
 	local use_state=0 owner lease_sec claim_out basename claim_file
 	if [ -f "$OUTBOUND_CHAT_QUEUE_STATE_PY" ]; then
