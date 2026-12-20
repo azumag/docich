@@ -1484,6 +1484,13 @@ def parse_next_narration(text: str, target_key: str | None = None) -> dict:
     return item
 
 
+def _generation_model_metadata(value: object) -> str:
+    """Bounded chain-agent metadata safe for the audio overlay sidecar."""
+    if not isinstance(value, str) or len(value) > 128:
+        return ""
+    return value if re.fullmatch(r"[A-Za-z0-9._:/-]+", value) else ""
+
+
 def valid_next_narration_candidate(text: str, target_key: str | None = None) -> bool:
     try:
         parse_next_narration(text, target_key)
@@ -1557,6 +1564,9 @@ def generate_next_narration(
             validator=lambda text: valid_next_narration_candidate(text, target_key),
         )
         item = parse_next_narration(raw, target_key)
+        generation_model = _generation_model_metadata(getattr(raw, "agent", ""))
+        if generation_model and isinstance(item, dict) and item.get("status") == "item":
+            item["generation_model"] = generation_model
         if (
             isinstance(item, Mapping)
             and item.get("status") == "item"
