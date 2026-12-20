@@ -275,6 +275,26 @@ def test_reconcile_orphan_reaps_receipt_without_starting_a_candidate(tmp_path):
     assert not any(call[0] == "create" for call in runner.calls)
 
 
+def test_reconcile_orphan_filesystem_errors_use_fixed_codes(tmp_path, monkeypatch):
+    runner = FakeDaemon(tmp_path)
+    orphan_file = tmp_path / "sandbox.active"
+    orphan_file.write_bytes(b"\xff")
+    with pytest.raises(SandboxError, match="invalid_cleanup_receipt"):
+        runner.reconcile_orphan()
+
+    orphan_file.write_text("docich-paper-" + "f" * 32)
+    original_read_text = Path.read_text
+
+    def unreadable(self, *args, **kwargs):
+        if self == orphan_file:
+            raise PermissionError("receipt unreadable")
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    with pytest.raises(SandboxError, match="sandbox_cleanup_unavailable"):
+        runner.reconcile_orphan()
+
+
 def test_invalid_cleanup_receipt_and_concurrent_run_cannot_start_container(tmp_path):
     runner = FakeDaemon(tmp_path)
     (tmp_path / "sandbox.active").write_text("unrelated-production-container")

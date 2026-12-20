@@ -187,6 +187,29 @@ def test_orphan_reconcile_failure_is_health_evidence_without_candidate_quarantin
     assert result["error_codes"] == ["sandbox_control_failed"]
 
 
+def test_orphan_reconcile_os_error_does_not_stop_paused_valuation(tmp_path):
+    class Runner:
+        def reconcile_orphan(self):
+            raise PermissionError("receipt unreadable")
+
+    trading_dir = tmp_path / "trading"
+    identity = _experiment(trading_dir)
+    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
+    try:
+        store.pause(identity)
+    finally:
+        store.close()
+
+    result = run_cycle(trading_dir, image=IMAGE, gateway=Gateway(), runner=Runner(), now_fn=lambda: NOW)
+    assert result["completed"] == 1
+    assert result["error_codes"] == ["sandbox_cleanup_unavailable"]
+    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
+    try:
+        assert store.experiment(identity)["phase"] == "paused"
+    finally:
+        store.close()
+
+
 def test_failures_cli_is_read_only_and_returns_bounded_details(tmp_path):
     trading_dir = tmp_path / "trading"
     missing = run_args(

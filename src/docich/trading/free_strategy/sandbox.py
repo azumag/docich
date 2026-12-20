@@ -297,13 +297,19 @@ class DockerSandbox:
 
     @contextmanager
     def _singleflight(self):
-        self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            lock = (self.state_dir / "sandbox.lock").open("a+")
+        except OSError as exc:
+            raise SandboxError("sandbox_lock_unavailable") from exc
         # Never replace or unlink this inode: all processes share one execution slot.
-        with (self.state_dir / "sandbox.lock").open("a+") as lock:
+        with lock:
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as exc:
                 raise SandboxError("sandbox_busy") from exc
+            except OSError as exc:
+                raise SandboxError("sandbox_lock_unavailable") from exc
             yield
 
     def _create_args(self, name: str) -> list[str]:
@@ -403,13 +409,21 @@ class DockerSandbox:
     def _cleanup_orphan(self) -> bool:
         # Kill/reap only this runner's orphan after host crash before doing more work.
         orphan_file = self.state_dir / "sandbox.active"
-        if not orphan_file.exists():
-            return False
-        orphan = orphan_file.read_text().strip()
+        try:
+            if not orphan_file.exists():
+                return False
+            orphan = orphan_file.read_text().strip()
+        except UnicodeError as exc:
+            raise SandboxError("invalid_cleanup_receipt") from exc
+        except OSError as exc:
+            raise SandboxError("sandbox_cleanup_unavailable") from exc
         if not re.fullmatch(r"docich-paper-[0-9a-f]{32}", orphan):
             raise SandboxError("invalid_cleanup_receipt")
         self._remove(orphan)
-        orphan_file.unlink()
+        try:
+            orphan_file.unlink()
+        except OSError as exc:
+            raise SandboxError("sandbox_cleanup_unavailable") from exc
         return True
 
     def reconcile_orphan(self) -> bool:
@@ -426,11 +440,14 @@ class DockerSandbox:
             self._cleanup_orphan()
             orphan_file = self.state_dir / "sandbox.active"
             name = "docich-paper-" + uuid.uuid4().hex
-            with orphan_file.open("w") as handle:
-                os.chmod(orphan_file, 0o600)
-                handle.write(name)
-                handle.flush()
-                os.fsync(handle.fileno())
+            try:
+                with orphan_file.open("w") as handle:
+                    os.chmod(orphan_file, 0o600)
+                    handle.write(name)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except OSError as exc:
+                raise SandboxError("sandbox_cleanup_unavailable") from exc
             try:
                 self._command(*self._create_args(name))
                 try:
@@ -450,7 +467,10 @@ class DockerSandbox:
             finally:
                 # A failed cleanup leaves a durable receipt and fails this decision.
                 self._remove(name)
-                orphan_file.unlink()
+                try:
+                    orphan_file.unlink()
+                except OSError as exc:
+                    raise SandboxError("sandbox_cleanup_unavailable") from exc
             return decision
 
     def _forensic_run(self, artifact: Artifact, context: dict) -> dict:

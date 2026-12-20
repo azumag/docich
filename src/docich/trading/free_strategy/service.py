@@ -139,6 +139,8 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
                     reconcile_orphan()
                 except StrategyError as exc:
                     codes.append(str(exc))
+                except (OSError, UnicodeError):
+                    codes.append("sandbox_cleanup_unavailable")
             ids = store.observed_ids()
             mirror_ids = set(store.observed_mirror_ids())
             markets = gateway.discover_markets() if ids else {}
