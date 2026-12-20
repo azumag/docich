@@ -108,7 +108,7 @@ const feedbackCaptureMoves = [
 ];
 
 test("v37 probes a low-risk king escape before a two-attempt hypothesis response", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v38");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v39");
   const choice = chooseMove(lowRiskKingState, {
     profile, seed: "fixture:53", recentMoves: lowRiskKingMoves,
   });

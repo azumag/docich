@@ -45,7 +45,7 @@ const options = {
 };
 
 test("v34 demotes a low-budget move that opens a long hidden king ray", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v38");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v39");
   const choice = chooseMove({ ...state, attemptBudget: 1 }, options);
   assert.equal(choice.usi, "3g3f");
   assert.notEqual(choice.usi, "4f5e");
