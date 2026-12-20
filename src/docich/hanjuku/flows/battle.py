@@ -248,16 +248,20 @@ def _single_use_egg_type(mem, general):
     for name in (general, canonical):
         if isinstance(name, str) and name and name not in names:
             names.append(name)
-    measured = False
+    measured_absent = False
     for name in names:
         rec = egg_memory.record(mem, name)
-        if rec is not None:
-            measured = True
+        if rec is None:
+            continue
+        if rec.get('egg') is not None:
             egg = rec.get('egg')
             break
-    if measured and egg is None:
+        if rec.get('present') is False or rec.get('broken') is True:
+            measured_absent = True
+            break
+    if measured_absent:
         return None                         # measured なし/こわれている must not fall back to pickup provenance
-    if egg is None and not measured:
+    if egg is None:
         for name in names:
             egg = (mem.get('egg_types') or {}).get(name)
             if egg is not None:

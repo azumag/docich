@@ -151,6 +151,27 @@ def test_pickup_owner_receipt_survives_an_unread_type_for_use_detection():
     assert rec['broken'] is False              # 初期卵なし将軍は「なし」になる
 
 
+def test_count_only_observation_of_an_initial_one_shot_egg_still_settles_after_use():
+    mem = _memory(ally='チキータ', ally_egg_summoned=True)
+    egg_memory.observe(mem, 'チキータ', egg=None, uses=1, present=True,
+                       source=egg_memory.STATUS)
+
+    _close_battle(mem)
+
+    rec = egg_memory.record(mem, 'チキータ')
+    assert rec['source'] == egg_memory.BATTLE_USE
+    assert rec['present'] is False
+    assert rec['broken'] is True
+
+
+def test_a_broken_shell_counts_as_an_empty_egg_for_the_next_battle():
+    mem = _memory(ally='チキータ', ally_egg_summoned=True)
+
+    _close_battle(mem)
+
+    assert judgment_battle._own_egg_empty(mem, {'ally': 'チキータ'}) is True
+
+
 def test_initial_king_egg_also_becomes_a_repairable_broken_shell_after_use():
     mem = _memory(ally='ハバティー', ally_egg_summoned=True)
 
