@@ -81,6 +81,8 @@ export function reconcileLegacyFrame({ item, enabled }) {
   if (!frame) {
     frame = document.createElement('iframe');
     frame.id = id;
+    // legacy 経路も同じ overlay 面なので、yield PiP の hide 対象クラスを揃える。
+    frame.className = 'soren-direct-overlay-surface';
     frame.title = item.title;
     frame.setAttribute('aria-hidden', 'true');
     frame.setAttribute('allowtransparency', 'true');
