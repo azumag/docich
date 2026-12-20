@@ -66,6 +66,36 @@ def test_fully_covered_tens_digit_cannot_become_a_valid_one_digit_hp():
     assert parse(frame).battle is None
 
 
+def test_grey_cover_over_hundreds_digit_cannot_become_a_lower_hp():
+    c = panel(104, 90)
+    # A mid-grey achromatic sprite is invisible to the dark-glyph reader but
+    # is not the panel's clean blank paper.  Without pixel validation the
+    # remaining "04" is right-shifted into HP 4.
+    cover = (180, 180, 180)
+    for y in range(176, 184):
+        for x in range(88, 96):
+            c.put(x, y, cover)
+    frame = c.frame()
+    row = next(l for l in read_lines(frame, predicate=dark, rect=(0, 160, 256, 200))
+               if l.y == 176)
+    assert ''.join(dict(row.cells).get(x, ' ') for x in range(88, 112, 8)) == ' 04'
+    assert parse(frame).battle is None
+
+
+def test_grey_cover_over_tens_digit_in_leading_position_cannot_become_a_lower_hp():
+    c = panel(104, 90)
+    cover = (180, 180, 180)
+    for x0 in (88, 96):
+        for y in range(176, 184):
+            for x in range(x0, x0 + 8):
+                c.put(x, y, cover)
+    frame = c.frame()
+    row = next(l for l in read_lines(frame, predicate=dark, rect=(0, 160, 256, 200))
+               if l.y == 176)
+    assert ''.join(dict(row.cells).get(x, ' ') for x in range(88, 112, 8)) == '  4'
+    assert parse(frame).battle is None
+
+
 def test_non_hp_sprite_colours_do_not_disable_a_clear_panel():
     c = panel()
     c.put(80, 170, (57, 165, 123))
