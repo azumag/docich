@@ -415,10 +415,17 @@ def test_boss_entry_evidence_requires_a_boss_site():
 
 
 def _run_boss(runtime, count=401, *, battle_at=None, hp=False,
-              live_sortie=False, sortie_age=10, entry_at=None, entry_plan_at=None):
+              live_sortie=False, sortie_age=10, entry_at=None, entry_plan_at=None,
+              pursuit=False, pursuit_stale=False):
     for index in range(count):
         at = 1000 + index * STEP
         value = _boss_state(month='1-1', tick=index)
+        if pursuit or pursuit_stale:
+            pursuit_tick = index - audit.PROGRESS_BOSS_PURSUIT_FRESH_TICKS - 1 \
+                if pursuit_stale else index
+            value['policy']['boss_wave_generals'] = {'G': {
+                'step': 'A:1:M1', 'launched': 0, 'pursuit_tick': pursuit_tick,
+            }}
         if hp:
             value['policy']['boss_hp_seen'] = {'hp': 50, 'castle': 'ボス', 'tick': index}
         if entry_plan_at == index:
@@ -467,6 +474,54 @@ def test_boss_phase_without_a_battle_is_recorded_after_the_grace(runtime_dir):
     assert record['boss_phase']['observed_s'] >= audit.BOSS_NO_BATTLE_SECONDS
     assert 'ボスフェーズでボス戦闘ゼロ' in audit._issue_title(record)
     assert '### ボスフェーズ' in audit.render(record)
+
+
+def test_ch9_fresh_boss_pursuit_defers_no_battle_only_until_the_wait_cap(runtime_dir):
+    _run_boss(runtime_dir, count=500, pursuit=True)
+    assert audit.load_incidents(runtime_dir) == []
+    saved = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())
+    assert saved['boss']['moving_boss_ambush_deferred'] is True
+
+    for index in range(500, 2401):
+        at = 1000 + index * STEP
+        value = _boss_state(month='1-1', tick=index)
+        value['policy']['boss_wave_generals'] = {'G': {
+            'step': 'A:1:M1', 'launched': 0, 'pursuit_tick': index,
+        }}
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=at)
+    record = audit.load_incidents(runtime_dir)[0]
+    assert record['kind'] == 'boss_phase_no_battle'
+    assert record['boss_phase']['observed_s'] >= audit.BOSS_MOVING_AMBUSH_WAIT_SECONDS
+    assert record['boss_phase']['moving_boss_ambush_wait_capped'] is True
+    assert 'moving_boss_wait_capped' in record['signals']
+
+
+def test_ch9_pursuit_stop_before_the_wait_cap_reports_without_the_cap_marker(runtime_dir):
+    _run_boss(runtime_dir, count=500, pursuit=True)
+    assert audit.load_incidents(runtime_dir) == []
+    for index in range(500, 510):
+        at = 1000 + index * STEP
+        value = _boss_state(month='1-1', tick=index)
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=at)
+    record = audit.load_incidents(runtime_dir)[0]
+    assert record['kind'] == 'boss_phase_no_battle'
+    assert record['boss_phase']['moving_boss_ambush_wait_capped'] is False
+    assert 'moving_boss_wait_capped' not in record['signals']
+
+
+def test_ch9_placed_orbit_wave_counts_as_ambush_work_without_a_fresh_probe():
+    mem = _boss_state()['policy']
+    assert audit._moving_boss_ambush_active(mem) is False
+    mem['boss_wave_generals'] = {'G': {'step': 'A:1:M1', 'orbit_cell': [668, 312]}}
+    assert audit._moving_boss_ambush_active(mem) is True
+
+
+def test_ch9_stale_boss_pursuit_does_not_defer_no_battle(runtime_dir):
+    _run_boss(runtime_dir, count=500, pursuit_stale=True)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['kind'] == 'boss_phase_no_battle'
+    assert records[0]['boss_phase']['observed_s'] < audit.BOSS_MOVING_AMBUSH_WAIT_SECONDS
 
 
 def test_boss_phase_defers_after_measured_entry_then_reports_after_grace(runtime_dir):
