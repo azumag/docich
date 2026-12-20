@@ -3728,13 +3728,10 @@ _comment_run_thumbnail_ocr_cached() {
 	local ttl_trimmed="${ttl_raw#"${ttl_raw%%[![:space:]]*}"}"
 	ttl_trimmed="${ttl_trimmed%"${ttl_trimmed##*[![:space:]]}"}"
 	local ttl_is_zero=0
-	case "${ttl_trimmed#+}" in
-	0 | 0*[!1-9]*)
-		case "${ttl_trimmed#+}" in
-		*[!0]*) ;;
-		*) ttl_is_zero=1 ;;
-		esac
-		;;
+	local ttl_unsigned="${ttl_trimmed#[-+]}"
+	case "$ttl_unsigned" in
+	'' | *[!0]*) ;;
+	*) ttl_is_zero=1 ;;
 	esac
 	local cache_key=""
 	if [ "$ttl_is_zero" -eq 0 ]; then
@@ -4093,8 +4090,8 @@ $advice_text"
 			"${comment_batch_context_raw:-}" \
 			"${self_chat_context_raw:-}" \
 			"${recent_spoken_comment_context_raw:-}" \
-			"${viewer_memory_context_raw:-}" \
-			"${comment_ops_context_raw:-}" \
+			"${viewer_memory_context_raw:-（該当する投稿者別メモなし）}" \
+			"${comment_ops_context_raw:-（取得失敗）}" \
 			"${comment_followup_hints_raw:-}" \
 			"${comment_advice_context_raw:-}" \
 			"${strategy_advice_candidates_main_raw:-}" \
@@ -4294,25 +4291,20 @@ else:
 		codex_advice_candidates="${codex_advice_candidates:-（なし）}"
 		comment_advice_context="${comment_advice_context:-（なし）}"
 		celebration_history_context="${celebration_history_context:-（なし）}"
+		previous_comments_context="${previous_comments_context:-（なし）}"
+		recent_spoken_comment_context="${recent_spoken_comment_context:-（なし）}"
+		viewer_memory_context="${viewer_memory_context:-（該当する投稿者別メモなし）}"
+		comment_followup_hints="${comment_followup_hints:-（なし）}"
+		comment_ops_context="${comment_ops_context:-（取得失敗）}"
+		self_chat_context="${self_chat_context:-（なし）}"
+		# 前方の文脈バッチで大きな巡回文脈は sanitize 済み。ここでは後段の2つだけを処理する。
 		{
-			IFS= read -r -d '' previous_comments_context || true
-			IFS= read -r -d '' recent_spoken_comment_context || true
-			IFS= read -r -d '' viewer_memory_context || true
-			IFS= read -r -d '' comment_followup_hints || true
 			IFS= read -r -d '' comment_thumbnail_ocr_context || true
 			IFS= read -r -d '' game_state_context || true
-			IFS= read -r -d '' comment_ops_context || true
-			IFS= read -r -d '' self_chat_context || true
 		} < <(
 			printf '%s\0' \
-				"${previous_comments_context:-（なし）}" \
-				"${recent_spoken_comment_context:-（なし）}" \
-				"${viewer_memory_context:-（該当する投稿者別メモなし）}" \
-				"${comment_followup_hints:-（なし）}" \
 				"${comment_thumbnail_ocr_context:-（なし）}" \
-				"${game_state_context:-（取得失敗）}" \
-				"${comment_ops_context:-（取得失敗）}" \
-				"${self_chat_context:-（なし）}" |
+				"${game_state_context:-（取得失敗）}" |
 				_sanitize_comment_prompt_context_batch
 		)
 
