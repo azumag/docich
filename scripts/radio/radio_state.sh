@@ -843,6 +843,32 @@ raise SystemExit(0)
 PY
 }
 
+_radio_recover_stale_deferred_playing() {
+	local stale_playing="$1" stale_mtime="" stale_age=0 retry_file=""
+	stale_mtime=$(stat -f %m "$stale_playing" 2>/dev/null) \
+		|| stale_mtime=$(stat -c %Y "$stale_playing" 2>/dev/null) \
+		|| stale_mtime=""
+	case "$stale_mtime" in
+	'' | *[!0-9]*) return 0 ;;
+	esac
+	stale_age=$(($(date +%s) - stale_mtime))
+	[ "$stale_age" -le "$RADIO_STATE_STALE_SEC" ] && return 0
+	# say_enqueue がまだ動いている場合は stale 復帰しない（重複再生の原因になる）
+	if pgrep -f "say_enqueue.sh.*$(basename "$stale_playing")" >/dev/null 2>&1; then
+		log "[RADIO:deferred] stale だが say_enqueue 実行中 → スキップ: $(basename "$stale_playing") age=${stale_age}s"
+		return 0
+	fi
+	retry_file="${stale_playing%.playing}.txt"
+	if [ -f "$retry_file" ]; then
+		rm -f "$stale_playing"
+		log "[RADIO:deferred] stale playing削除: $(basename "$stale_playing") age=${stale_age}s"
+	else
+		mv "$stale_playing" "$retry_file" 2>/dev/null || true
+		log "[RADIO:deferred] stale playing復帰: $(basename "$retry_file") age=${stale_age}s"
+	fi
+	return 0
+}
+
 _play_deferred_radio_queue_once() {
 	_radio_cleanup_orphan_render_artifacts
 	# 番組枠コーナー中は deferred ラジオを再生しない。生成側（scheduler）の
@@ -859,6 +885,19 @@ _play_deferred_radio_queue_once() {
 	comment_total=$((comment_queued + comment_playing))
 	[ "$comment_total" -gt 0 ] && return 0
 
+	local deferred_queue_dir="${RADIO_DEFERRED_QUEUE_DIR:-tmp/.radio_deferred_queue}"
+	[ -d "$deferred_queue_dir" ] || return 0
+	if ! shopt -q failglob; then
+		local _deferred_candidate _deferred_has_work=0
+		for _deferred_candidate in "$deferred_queue_dir"/radio_*.txt "$deferred_queue_dir"/radio_*.playing; do
+			if [ -f "$_deferred_candidate" ]; then
+				_deferred_has_work=1
+				break
+			fi
+		done
+		[ "$_deferred_has_work" -eq 1 ] || return 0
+	fi
+
 	# say_enqueue プロセスが溜まりすぎている場合はスキップ（蓄積→重複再生を防止）
 	local _say_proc_count
 	_say_proc_count=$(pgrep -fc 'say_enqueue.sh' 2>/dev/null || echo 0)
@@ -868,36 +907,42 @@ _play_deferred_radio_queue_once() {
 	fi
 
 	local stale_playing=""
-	for stale_playing in "$RADIO_DEFERRED_QUEUE_DIR"/radio_*.playing; do
-		[ -f "$stale_playing" ] || continue
-		local stale_mtime="" stale_age=0 retry_file=""
-		stale_mtime=$(stat -f %m "$stale_playing" 2>/dev/null) \
-			|| stale_mtime=$(stat -c %Y "$stale_playing" 2>/dev/null) \
-			|| stale_mtime=""
-		case "$stale_mtime" in
-		'' | *[!0-9]*) continue ;;
-		esac
-		stale_age=$(($(date +%s) - stale_mtime))
-		[ "$stale_age" -le "$RADIO_STATE_STALE_SEC" ] && continue
-		# say_enqueue がまだ動いている場合は stale 復帰しない（重複再生の原因になる）
-		if pgrep -f "say_enqueue.sh.*$(basename "$stale_playing")" >/dev/null 2>&1; then
-			log "[RADIO:deferred] stale だが say_enqueue 実行中 → スキップ: $(basename "$stale_playing") age=${stale_age}s"
-			continue
-		fi
-		retry_file="${stale_playing%.playing}.txt"
-		if [ -f "$retry_file" ]; then
-			rm -f "$stale_playing"
-			log "[RADIO:deferred] stale playing削除: $(basename "$stale_playing") age=${stale_age}s"
-		else
-			mv "$stale_playing" "$retry_file" 2>/dev/null || true
-			log "[RADIO:deferred] stale playing復帰: $(basename "$retry_file") age=${stale_age}s"
-		fi
-	done
+	if shopt -q failglob; then
+		while IFS= read -r stale_playing; do
+			[ -f "$stale_playing" ] || continue
+			_radio_recover_stale_deferred_playing "$stale_playing"
+		done < <(find "$deferred_queue_dir" -maxdepth 1 -name 'radio_*.playing' -print 2>/dev/null || true)
+	else
+		for stale_playing in "$deferred_queue_dir"/radio_*.playing; do
+			[ -f "$stale_playing" ] || continue
+			_radio_recover_stale_deferred_playing "$stale_playing"
+		done
+	fi
 
-	local qf
-	qf=$(ls -1 "$RADIO_DEFERRED_QUEUE_DIR"/radio_*.txt 2>/dev/null | sort | head -n 1)
-	[ -n "$qf" ] || return 0
-	[ -f "$qf" ] || return 0
+	local qf=""
+	if shopt -q failglob; then
+		local _cand
+		qf=$(
+			find "$deferred_queue_dir" -maxdepth 1 -name 'radio_*.txt' -print 2>/dev/null |
+			while IFS= read -r _cand; do
+				[ -f "$_cand" ] || continue
+				printf '%s\n' "$_cand"
+			done |
+			sort |
+			head -n 1 || true
+		)
+	else
+		local _deferred_txt_candidate _deferred_has_txt=0
+		for _deferred_txt_candidate in "$deferred_queue_dir"/radio_*.txt; do
+			if [ -f "$_deferred_txt_candidate" ]; then
+				_deferred_has_txt=1
+				break
+			fi
+		done
+		[ "$_deferred_has_txt" -eq 1 ] || return 0
+		qf=$(ls -1 "$deferred_queue_dir"/radio_*.txt 2>/dev/null | sort | head -n 1 || true)
+	fi
+	[ -n "$qf" ] && [ -f "$qf" ] || return 0
 
 	local deferred_corner=""
 	deferred_corner=$(basename "$qf" | sed -E 's/^radio_[0-9]+_[0-9]+_([^_]+)_.*/\1/')

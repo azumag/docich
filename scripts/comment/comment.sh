@@ -430,12 +430,38 @@ PY
 }
 
 get_comment_backlog_counts() {
-	local queued playing
-	queued=$(ls -1 "$COMMENT_QUEUE_DIR"/comment_*.txt 2>/dev/null | wc -l | tr -d ' ')
-	playing=$(ls -1 "$COMMENT_QUEUE_DIR"/comment_*.playing 2>/dev/null | wc -l | tr -d ' ')
-	queued=${queued:-0}
-	playing=${playing:-0}
-	echo "${queued} ${playing}"
+	local dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" queued=0 playing=0 f need_ls=0
+	[ -d "$dir" ] || { printf '0 0\n'; return 0; }
+	if shopt -q failglob; then
+		queued=$(find "$dir" -maxdepth 1 -name 'comment_*.txt' -print 2>/dev/null | wc -l | tr -d ' ' || true)
+		playing=$(find "$dir" -maxdepth 1 -name 'comment_*.playing' -print 2>/dev/null | wc -l | tr -d ' ' || true)
+	else
+		for f in "$dir"/comment_*.txt; do
+			if [ -d "$f" ]; then
+				need_ls=1
+				break
+			fi
+			if [ -e "$f" ] || [ -L "$f" ]; then
+				queued=$((queued + 1))
+			fi
+		done
+		if [ "$need_ls" -eq 0 ]; then
+			for f in "$dir"/comment_*.playing; do
+				if [ -d "$f" ]; then
+					need_ls=1
+					break
+				fi
+				if [ -e "$f" ] || [ -L "$f" ]; then
+					playing=$((playing + 1))
+				fi
+			done
+		fi
+		if [ "$need_ls" -eq 1 ]; then
+			queued=$(ls -1 "$dir"/comment_*.txt 2>/dev/null | wc -l | tr -d ' ' || true)
+			playing=$(ls -1 "$dir"/comment_*.playing 2>/dev/null | wc -l | tr -d ' ' || true)
+		fi
+	fi
+	printf '%s %s\n' "${queued:-0}" "${playing:-0}"
 }
 
 is_comment_backlog_high() {

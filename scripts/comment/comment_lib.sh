@@ -44,37 +44,63 @@ _comment_runtime_fence_valid() {
 		"${SOREN_ACTIVE_GAME_CONTEXT_FILE:-/home/ubuntu/docich/run-soren-live/game_switch.json}" "$target"
 }
 
+_recover_orphan_comment_playing_file() {
+	local orphan="$1" now mtime age recovered
+	[ -f "$orphan" ] || return 0
+	now=$(date +%s)
+	mtime=$(stat -f %m "$orphan" 2>/dev/null) \
+		|| mtime=$(stat -c %Y "$orphan" 2>/dev/null) \
+		|| mtime="$now"
+	age=$((now - mtime))
+	# 直近で生成された .playing はリネーム直後の可能性があるためスキップ
+	if [ "$age" -lt 30 ]; then
+		return 0
+	fi
+	recovered="${orphan%.playing}.txt"
+	if _comment_weather_audio_managed "$orphan"; then
+		# Once claimed, a worker crash leaves playback uncertain. Preserve the
+		# at-most-once contract: write interrupted and never put it back in FIFO.
+		if python3 "${ELOOP_LIB_DIR:-.}/lib/weather_audio_consumer.py" recover \
+			--queue-dir "${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" "$orphan" >/dev/null 2>&1; then
+			rm -f "$orphan" "$(_comment_weather_audio_sidecar_path "$orphan")"
+			echo "[_play_comment_queue $(date '+%H:%M:%S') PID=${_cp_my_pid:-$$}] weather_corner孤児をinterruptedとして確定: $(basename "$orphan")" >> tmp/.say_queue/debug.log
+		else
+			echo "[_play_comment_queue $(date '+%H:%M:%S') PID=${_cp_my_pid:-$$}] weather_corner孤児のreceipt更新待ち: $(basename "$orphan")" >> tmp/.say_queue/debug.log
+		fi
+		return 0
+	fi
+	if mv "$orphan" "$recovered" 2>/dev/null; then
+		echo "[_play_comment_queue $(date '+%H:%M:%S') PID=${_cp_my_pid:-$$}] リカバリ: $orphan → $recovered" >> tmp/.say_queue/debug.log
+	fi
+	return 0
+}
+
 _recover_orphan_comment_playing_files() {
+	local dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" orphan has_playing=0
+	[ -d "$dir" ] || return 0
+	if ! shopt -q failglob; then
+		for orphan in "$dir"/*.playing; do
+			if [ -f "$orphan" ]; then
+				has_playing=1
+				break
+			fi
+		done
+		[ "$has_playing" -eq 1 ] || return 0
+	fi
 	# コメント用 say_enqueue が動作中なら .playing は現役の可能性が高いので触らない
 	if pgrep -f "say_enqueue.sh --no-preempt .*\\.comment_queue/.*\\.playing" >/dev/null 2>&1; then
-		return
+		return 0
 	fi
-	for orphan in "$COMMENT_QUEUE_DIR"/*.playing; do
-		[ -f "$orphan" ] || continue
-		local now mtime age
-		now=$(date +%s)
-		mtime=$(stat -f %m "$orphan" 2>/dev/null) \
-			|| mtime=$(stat -c %Y "$orphan" 2>/dev/null) \
-			|| mtime="$now"
-		age=$((now - mtime))
-		# 直近で生成された .playing はリネーム直後の可能性があるためスキップ
-		[ "$age" -lt 30 ] && continue
-		local recovered="${orphan%.playing}.txt"
-		if _comment_weather_audio_managed "$orphan"; then
-			# Once claimed, a worker crash leaves playback uncertain. Preserve the
-			# at-most-once contract: write interrupted and never put it back in FIFO.
-			if python3 "${ELOOP_LIB_DIR:-.}/lib/weather_audio_consumer.py" recover \
-				--queue-dir "$COMMENT_QUEUE_DIR" "$orphan" >/dev/null 2>&1; then
-				rm -f "$orphan" "$(_comment_weather_audio_sidecar_path "$orphan")"
-				echo "[_play_comment_queue $(date '+%H:%M:%S') PID=$_cp_my_pid] weather_corner孤児をinterruptedとして確定: $(basename "$orphan")" >> tmp/.say_queue/debug.log
-			else
-				echo "[_play_comment_queue $(date '+%H:%M:%S') PID=$_cp_my_pid] weather_corner孤児のreceipt更新待ち: $(basename "$orphan")" >> tmp/.say_queue/debug.log
-			fi
-			continue
-		fi
-		mv "$orphan" "$recovered" 2>/dev/null
-		echo "[_play_comment_queue $(date '+%H:%M:%S') PID=$_cp_my_pid] リカバリ: $orphan → $recovered" >> tmp/.say_queue/debug.log
-	done
+	if shopt -q failglob; then
+		while IFS= read -r orphan; do
+			_recover_orphan_comment_playing_file "$orphan"
+		done < <(find "$dir" -maxdepth 1 -name '*.playing' ! -name '.*' -print 2>/dev/null || true)
+	else
+		for orphan in "$dir"/*.playing; do
+			[ -f "$orphan" ] || continue
+			_recover_orphan_comment_playing_file "$orphan"
+		done
+	fi
 }
 
 _comment_speaker_sidecar_candidates() {
@@ -303,13 +329,25 @@ _comment_queue_priority() {
 }
 
 _comment_queue_ordered_files() {
-	find "$COMMENT_QUEUE_DIR" -maxdepth 1 -type f -name '*.txt' ! -name 'played_hashes.txt' -print 2>/dev/null |
+	local dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" candidate has_candidate=0
+	[ -d "$dir" ] || return 0
+	if ! shopt -q failglob; then
+		for candidate in "$dir"/*.txt "$dir"/.*.txt "$dir"/.txt; do
+			[ -f "$candidate" ] || continue
+			[ -L "$candidate" ] && continue
+			[ "${candidate##*/}" = "played_hashes.txt" ] && continue
+			has_candidate=1
+			break
+		done
+		[ "$has_candidate" -eq 1 ] || return 0
+	fi
+	find "$dir" -maxdepth 1 -type f -name '*.txt' ! -name 'played_hashes.txt' -print 2>/dev/null |
 	while IFS= read -r qf; do
 		[ -f "$qf" ] || continue
 		printf '%s\t%s\n' "$(_comment_queue_priority "$qf")" "$qf"
 	done |
 	sort -k1,1 -k2,2 |
-	cut -f2-
+	cut -f2- || true
 }
 
 _comment_audio_ttl_expired() {
