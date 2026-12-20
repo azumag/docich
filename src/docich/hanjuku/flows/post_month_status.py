@@ -364,7 +364,14 @@ def _camp_row_stale(row, mem):
 
 def _pre_scan_recalls(tasks, statuses, mem):
     urgent = []
-    boss_phase_rescue = _camp_stays(mem)
+    # docich#7493: boss_only_phase is not chapter-9-only. In ch10 the full
+    # 32-general roster scan plus boss battles can consume the short month, so
+    # an intact cached camp reaches its recall task only inside the month-end
+    # margin and is cut by the next scene for months. ``_tasks`` has already
+    # excluded siege-holding/boss-move camps; any remaining recall is an army
+    # out of play and must run before the bookkeeping rescan in this phase.
+    from ..strategy.orders import boss_only_phase
+    boss_phase_rescue = _camp_stays(mem) or boss_only_phase(mem)
     for job in tasks:
         name = job.get('name') if isinstance(job, dict) else None
         row = statuses.get(name) if isinstance(name, str) else None
