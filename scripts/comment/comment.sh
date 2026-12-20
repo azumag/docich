@@ -4102,9 +4102,6 @@ $advice_text"
 	)
 	local _catchphrase_note=""
 	_catchphrase_note=$(_build_soviet_catchphrase_note "$recent_spoken_comment_context")
-	if [ -n "$_catchphrase_note" ]; then
-		recent_spoken_comment_context="${recent_spoken_comment_context}"$'\n'"${_catchphrase_note}"
-	fi
 	if [ "$comment_mode_for_advice" = "soren91" ]; then
 		strategy_advice_candidates="$strategy_advice_candidates_soren91"
 	else
@@ -4297,16 +4294,27 @@ else:
 		comment_followup_hints="${comment_followup_hints:-（なし）}"
 		comment_ops_context="${comment_ops_context:-（取得失敗）}"
 		self_chat_context="${self_chat_context:-（なし）}"
-		# 前方の文脈バッチで大きな巡回文脈は sanitize 済み。ここでは後段の2つだけを処理する。
+		# 前方の文脈バッチで大きな巡回文脈は sanitize 済み。ここでは後段の2つと、
+		# 内部生成のcatchphrase注記だけを処理する（注記はsanitize後に本文へ連結する）。
+		local _catchphrase_note_sanitized=""
 		{
 			IFS= read -r -d '' comment_thumbnail_ocr_context || true
 			IFS= read -r -d '' game_state_context || true
+			IFS= read -r -d '' _catchphrase_note_sanitized || true
 		} < <(
 			printf '%s\0' \
 				"${comment_thumbnail_ocr_context:-（なし）}" \
-				"${game_state_context:-（取得失敗）}" |
+				"${game_state_context:-（取得失敗）}" \
+				"${_catchphrase_note:-}" |
 				_sanitize_comment_prompt_context_batch
 		)
+		if [ -n "$_catchphrase_note" ]; then
+			_catchphrase_note="$_catchphrase_note_sanitized"
+			[ "$_catchphrase_note" != "（なし）" ] || _catchphrase_note=""
+		fi
+		if [ -n "$_catchphrase_note" ]; then
+			recent_spoken_comment_context="${recent_spoken_comment_context}"$'\n'"${_catchphrase_note}"
+		fi
 
 		# Export all template variables (safe: inside subshell)
 		local _prediction_cycle_games="${MIN_GAMES_BEFORE_IMPROVE:-12}"

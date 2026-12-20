@@ -174,6 +174,8 @@ def with_catchphrase_cooldown(ctx: dict) -> dict:
     spoken = out.get("recent_spoken_comment_context") or ""
     note = catchphrase_cooldown_note(spoken)
     if note:
+        note = sanitize_context(note)
+    if note and note != NONE:
         out["recent_spoken_comment_context"] = spoken + "\n" + note
     return out
 
