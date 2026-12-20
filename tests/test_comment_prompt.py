@@ -556,3 +556,227 @@ printf '%s\0%s\0%s\0' "$r_empty" "$r_nonempty" "$empty_called"
     assert parts[0] == "（なし）"
     assert parts[2] == "（なし）"
     assert parts[4] == "盤面A"
+
+
+def test_sanitize_front_context_batch_12_values_match_single(tmp_path):
+    values = [
+        "",
+        "   \n\n",
+        "直前コメント\nError: drop",
+        "盤面A\n✗ read failed\n残す",
+        "HTTP 429 Too Many Requests",
+        "（なし）",
+        "  前後空白  ",
+        "タブ\tと行末   \n次の行",
+        "Error: 私の国では計画経済",
+        "→ grep\nread ok",
+        "日本語\n\n複数行",
+        "最後の値",
+    ]
+    assert len(values) == 12
+    input_file = tmp_path / "input.bin"
+    out_single = tmp_path / "single.bin"
+    out_batch = tmp_path / "batch.bin"
+    input_file.write_bytes(b"\0".join(v.encode("utf-8") for v in values) + b"\0")
+    script = r'''
+input_file="$1"
+out_single="$2"
+out_batch="$3"
+_sanitize_comment_prompt_context_batch < "$input_file" > "$out_batch"
+: > "$out_single"
+while IFS= read -r -d '' item; do
+	single=$(printf '%s' "$item" | _sanitize_comment_prompt_context)
+	printf '%s\0' "$single" >> "$out_single"
+done < "$input_file"
+'''
+    proc = _run_comment_sh(script, (str(input_file), str(out_single), str(out_batch)))
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    single = _split_nul(out_single.read_bytes())
+    batch = _split_nul(out_batch.read_bytes())
+    assert len(single) == len(values)
+    assert len(batch) == len(values)
+    assert single == batch
+    assert [p.decode("utf-8") for p in batch] == [prompt.sanitize_context(v) for v in values]
+
+
+def _run_comment_sh_at(cwd, script, args=(), env=None):
+    base = dict(os.environ)
+    base["PYTHONIOENCODING"] = "utf-8"
+    base.setdefault("PYTHONUTF8", "1")
+    base["COMMENT_SH"] = str(COMMENT_SH)
+    if env:
+        base.update(env)
+    return subprocess.run(
+        [BASH, "-c", script, "test", *args],
+        cwd=cwd,
+        env=base,
+        capture_output=True,
+        timeout=60,
+    )
+
+
+_FRONT_CONTEXT_HARNESS = r'''
+source "$COMMENT_SH"
+log(){ printf '%s\n' "$*" >> "$LOG_FILE"; }
+_kill_comment_gen(){ :; }
+_comment_failure_backoff_remaining(){ printf '0'; }
+_filter_already_processed_comment_lines(){ printf '%s' "$1"; }
+_comment_needs_thumbnail_context(){ return 1; }
+_split_self_comment_batch(){
+  printf '%s\n' 'viewer1: 画面見て' > "$3"
+  : > "$4"
+  printf '%s\n' 'dociai: 自分の投稿' > "$5"
+  printf '%s\n' '{"login":"dociai"}' > "$6"
+  return 0
+}
+_comment_batch_metadata_path(){ printf '%s.meta' "$1"; }
+_is_recent_comment_batch_processed(){ return 1; }
+_is_comment_batch_inflight(){ return 1; }
+_mark_comment_batch_inflight(){ :; }
+_clear_comment_batch_inflight(){ :; }
+_mark_comment_batch_processed(){ :; }
+_record_processed_comment_lines(){ :; }
+_has_processed_comment_line(){ return 1; }
+_write_comment_gen_detail(){ :; }
+_radio_past_topics_block(){ :; }
+_broadcast_host_mode(){ printf main; }
+_comment_game_profile(){ :; }
+_comment_log_game_profile(){ :; }
+_comment_profile_field(){ return 1; }
+_build_comment_game_context(){ :; }
+_build_comment_celebration_history_context(){ :; }
+_build_self_chat_context(){
+  if [ -s "${1:-}" ]; then printf 'SELF_PRESENT:%s\n' "$1" >> "$ORDER_LOG"; else printf 'SELF_MISSING:%s\n' "${1:-}" >> "$ORDER_LOG"; fi
+  printf 'self raw line\nError: drop'
+}
+_build_recent_spoken_comment_context(){ printf 'Error: 私の国では計画経済'; }
+_build_comment_viewer_memory_context(){ :; }
+_build_comment_ops_context(){ :; }
+_build_comment_followup_hints(){ :; }
+_extract_structured_advice_from_comments(){ :; }
+_read_advice_context_tail(){ :; }
+eval "$(declare -f _build_soviet_catchphrase_note | sed '1s/_build_soviet_catchphrase_note/_orig_build_soviet_catchphrase_note/')"
+_build_soviet_catchphrase_note(){
+  printf 'CATCHPHRASE:%s\n' "${1:-}" >> "$ORDER_LOG"
+  _orig_build_soviet_catchphrase_note "$@"
+}
+eval "$(declare -f _sanitize_comment_prompt_context_batch | sed '1s/_sanitize_comment_prompt_context_batch/_orig_sanitize_comment_prompt_context_batch/')"
+_sanitize_comment_prompt_context_batch(){
+  printf 'BATCH_START\n' >> "$ORDER_LOG"
+  local _in _out
+  _in=$(mktemp)
+  _out=$(mktemp)
+  cat > "$_in"
+  cp "$_in" "$BATCH_INPUT_FILE"
+  _orig_sanitize_comment_prompt_context_batch < "$_in" > "$_out"
+  cp "$_out" "$BATCH_OUTPUT_FILE"
+  printf 'BATCH_DONE\n' >> "$ORDER_LOG"
+  cat "$_out"
+  rm -f "$_in" "$_out"
+}
+eval "$(declare -f _sanitize_comment_prompt_context | sed '1s/_sanitize_comment_prompt_context/_orig_sanitize_comment_prompt_context/')"
+_sanitize_comment_prompt_context(){
+  printf 'SINGLE\n' >> "$ORDER_LOG"
+  _orig_sanitize_comment_prompt_context "$@"
+}
+_classify_comments(){ printf '[]'; }
+_apply_announcement_classification(){ printf '%s' "$1"; }
+_comment_classification_english_count(){ printf '0'; }
+_comment_category_allows_advice_append(){ return 0; }
+_append_structured_strategy_advice_at_intake(){ :; }
+_queue_stream_bug_reports_from_classification(){ :; }
+_ingest_stream_bug_reports_redacted(){ :; }
+_maybe_gc_redacted_diag_spool(){ :; }
+_comment_special_corner_memo(){ :; }
+_comment_profile_apply_persona(){ return 1; }
+_my_pid(){ printf '%s' "$$"; }
+disown(){ :; }
+COMMENT_QUEUE_DIR=tmp/.comment_queue
+COMMENT_GEN_STATE_FILE=tmp/state/generation
+COMMENT_GEN_DETAIL_FILE=tmp/state/detail.json
+COMMENT_BATCH_HISTORY_FILE=tmp/state/batch_history
+COMMENT_BATCH_INFLIGHT_FILE=tmp/state/inflight
+COMMENT_BATCH_DEDUP_TTL=900
+COMMENT_PROCESSED_LINES_FILE=tmp/state/processed
+COMMENT_PROCESSED_LINES_TTL=900
+COMMENT_PROCESSED_LINES_MAX=4000
+COMMENT_ADVICE_FILE=tmp/advice
+COMMENT_SPOKEN_HISTORY_DIR=tmp/state/spoken
+COMMENT_SPOKEN_HISTORY_MAX_FILES=20
+COMMENT_CONTEXT_HISTORY_FILE=tmp/.viewer_chat/comment_context_history.log
+ELOOP_LIB_DIR="$LIB_DIR"
+COMMENT_THUMBNAIL_OCR_CACHE_FILE=tmp/state/comment_thumbnail_ocr_cache.json
+generate_comment_response twitch
+wait
+'''
+
+
+def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
+    work = tmp_path / "work"
+    work.mkdir()
+    for rel in ("tmp/.twitch_chat", "tmp/.comment_queue", "tmp/state", "tmp/.viewer_chat"):
+        (work / rel).mkdir(parents=True, exist_ok=True)
+    (work / "tmp/twitch_comments.txt").write_text("viewer1: 画面見て\n", encoding="utf-8")
+    history = work / "tmp/.viewer_chat/comment_context_history.log"
+    old_lines = [f"old-{i}" for i in range(1, 14)]
+    history.write_text("\n".join(old_lines) + "\n", encoding="utf-8")
+    (work / "twitch_chat.sh").write_text(
+        '#!/bin/bash\ncase "$1" in fetch) exit 0;; ack-batch) exit 0;; esac\n',
+        encoding="utf-8",
+    )
+    (work / "twitch_chat.sh").chmod(0o755)
+    lib_dir = tmp_path / "lib"
+    (lib_dir / "soren91").mkdir(parents=True)
+    (lib_dir / "soren91/result_screen_ocr.mjs").write_text("// stub\n", encoding="utf-8")
+    order_log = tmp_path / "order.log"
+    batch_input = tmp_path / "batch.in"
+    batch_output = tmp_path / "batch.out"
+    log_file = tmp_path / "log.txt"
+    (tmp_path / "home").mkdir()
+    proc = _run_comment_sh_at(
+        work,
+        _FRONT_CONTEXT_HARNESS,
+        env={
+            "LIB_DIR": str(lib_dir),
+            "LOG_FILE": str(log_file),
+            "ORDER_LOG": str(order_log),
+            "BATCH_INPUT_FILE": str(batch_input),
+            "BATCH_OUTPUT_FILE": str(batch_output),
+            "HOME": str(tmp_path / "home"),
+            "PYTHONPATH": str(ROOT / "src"),
+        },
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+
+    order_lines = order_log.read_text(encoding="utf-8").splitlines()
+    assert "SINGLE" not in order_lines
+    assert order_lines.count("BATCH_START") == 1
+    assert order_lines.count("BATCH_DONE") == 1
+    catchphrase_lines = [line for line in order_lines if line.startswith("CATCHPHRASE:")]
+    assert catchphrase_lines == ["CATCHPHRASE:（なし）"]
+    self_lines = [
+        line for line in order_lines
+        if line.startswith("SELF_PRESENT:") or line.startswith("SELF_MISSING:")
+    ]
+    assert len(self_lines) == 1
+    assert self_lines[0].startswith("SELF_PRESENT:")
+    self_path = Path(self_lines[0].split(":", 1)[1])
+    assert not self_path.exists()
+    assert order_lines.index(self_lines[0]) < order_lines.index("BATCH_START")
+    assert order_lines.index("BATCH_DONE") < order_lines.index("CATCHPHRASE:（なし）")
+
+    in_parts = [part.decode("utf-8") for part in _split_nul(batch_input.read_bytes())]
+    out_parts = [part.decode("utf-8") for part in _split_nul(batch_output.read_bytes())]
+    assert len(in_parts) == 12
+    assert len(out_parts) == 12
+    expected_prev = "\n".join(old_lines[-12:])
+    assert in_parts[0] == expected_prev
+    assert out_parts[0] == expected_prev
+    assert "viewer1: 画面見て" not in in_parts[0]
+    assert in_parts[2] == "self raw line\nError: drop"
+    assert out_parts[2] == "self raw line"
+    assert in_parts[3] == "Error: 私の国では計画経済"
+    assert out_parts[3] == "（なし）"
+    assert "【頻度注意】" not in batch_input.read_text(encoding="utf-8", errors="replace")
+    assert "【頻度注意】" not in batch_output.read_text(encoding="utf-8", errors="replace")
+    assert history.read_text(encoding="utf-8").splitlines() == old_lines + ["viewer1: 画面見て"]

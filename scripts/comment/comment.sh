@@ -3581,6 +3581,163 @@ os.replace(tmp, path)
 ' 2>/dev/null || true
 }
 
+_comment_sha256_file() {
+	local file="${1:-}"
+	[ -f "$file" ] || return 1
+	local digest=""
+	if command -v sha256sum >/dev/null 2>&1; then
+		digest=$(sha256sum "$file" 2>/dev/null | awk '{print $1}')
+	elif command -v shasum >/dev/null 2>&1; then
+		digest=$(shasum -a 256 "$file" 2>/dev/null | awk '{print $1}')
+	else
+		return 1
+	fi
+	case "$digest" in
+	'' | *[!0-9a-f]*) return 1 ;;
+	esac
+	[ "${#digest}" -eq 64 ] || return 1
+	printf '%s\n' "$digest"
+}
+
+_comment_thumbnail_ocr_cache_key() {
+	local image="${1:-}"
+	local script="${2:-}"
+	local image_hash script_hash
+	image_hash=$(_comment_sha256_file "$image") || return 1
+	script_hash=$(_comment_sha256_file "$script") || return 1
+	case "$image_hash" in
+	'' | *[!0-9a-f]*) return 1 ;;
+	esac
+	[ "${#image_hash}" -eq 64 ] || return 1
+	case "$script_hash" in
+	'' | *[!0-9a-f]*) return 1 ;;
+	esac
+	[ "${#script_hash}" -eq 64 ] || return 1
+	printf '%s:%s\n' "$image_hash" "$script_hash"
+}
+
+_comment_thumbnail_ocr_cache_lookup() {
+	local key="${1:-}"
+	local cache_file="${2:-}"
+	local ttl="${3:-}"
+	[ -n "$key" ] || return 1
+	[ -f "$cache_file" ] || return 1
+	python3 - "$key" "$cache_file" "$ttl" <<'PY'
+import json
+import sys
+import time
+
+key, cache_file, ttl_raw = sys.argv[1:4]
+try:
+    ttl = int(ttl_raw)
+except Exception:
+    ttl = 1800
+if ttl < 0:
+    ttl = 1800
+if ttl == 0:
+    raise SystemExit(1)
+try:
+    with open(cache_file, "r", encoding="utf-8") as stream:
+        doc = json.load(stream)
+except Exception:
+    raise SystemExit(1)
+if not isinstance(doc, dict):
+    raise SystemExit(1)
+if str(doc.get("hash") or "") != key:
+    raise SystemExit(1)
+context = doc.get("context")
+if not isinstance(context, str) or not context or "\x00" in context:
+    raise SystemExit(1)
+ts = doc.get("ts")
+if not isinstance(ts, int) or isinstance(ts, bool):
+    raise SystemExit(1)
+age = int(time.time()) - ts
+if not (0 <= age < ttl):
+    raise SystemExit(1)
+sys.stdout.write(context)
+PY
+}
+
+_comment_thumbnail_ocr_cache_store() {
+	local key="${1:-}"
+	local context="${2:-}"
+	local cache_file="${3:-}"
+	[ -n "$cache_file" ] || return 1
+	local cache_dir
+	cache_dir=$(dirname "$cache_file") || return 1
+	[ ! -d "$cache_file" ] || return 1
+	mkdir -p "$cache_dir" 2>/dev/null || return 1
+	local tmp_file
+	tmp_file=$(mktemp "${cache_dir}/.comment_thumbnail_ocr_cache.XXXXXX" 2>/dev/null) || return 1
+	if ! python3 - "$tmp_file" "$key" "$context" <<'PY'
+import json
+import sys
+import time
+
+out_path, key, context = sys.argv[1:4]
+if "\x00" in context:
+    raise SystemExit(1)
+doc = {"hash": key, "context": context, "ts": int(time.time())}
+with open(out_path, "w", encoding="utf-8") as stream:
+    json.dump(doc, stream, ensure_ascii=False)
+PY
+	then
+		rm -f "$tmp_file" 2>/dev/null || true
+		return 1
+	fi
+	if ! mv -f "$tmp_file" "$cache_file" 2>/dev/null; then
+		rm -f "$tmp_file" 2>/dev/null || true
+		return 1
+	fi
+	return 0
+}
+
+_COMMENT_THUMBNAIL_OCR_CONTEXT=""
+_comment_run_thumbnail_ocr_cached() {
+	local image_file="${1:-}"
+	local ocr_script="${2:-}"
+	local cache_file="${3:-}"
+	_COMMENT_THUMBNAIL_OCR_CONTEXT=""
+	local ttl_raw="${COMMENT_THUMBNAIL_OCR_CACHE_TTL_SEC:-1800}"
+	local ttl_trimmed="${ttl_raw#"${ttl_raw%%[![:space:]]*}"}"
+	ttl_trimmed="${ttl_trimmed%"${ttl_trimmed##*[![:space:]]}"}"
+	local ttl_is_zero=0
+	case "${ttl_trimmed#+}" in
+	0 | 0*[!1-9]*)
+		case "${ttl_trimmed#+}" in
+		*[!0]*) ;;
+		*) ttl_is_zero=1 ;;
+		esac
+		;;
+	esac
+	local cache_key=""
+	if [ "$ttl_is_zero" -eq 0 ]; then
+		cache_key=$(_comment_thumbnail_ocr_cache_key "$image_file" "$ocr_script" 2>/dev/null || true)
+		local cached=""
+		if cached=$(_comment_thumbnail_ocr_cache_lookup "$cache_key" "$cache_file" "$ttl_raw" 2>/dev/null); then
+			log "[COMMENT] 配信サムネイルOCRキャッシュヒット"
+			_COMMENT_THUMBNAIL_OCR_CONTEXT="$cached"
+			return 0
+		fi
+	fi
+	local ocr_json=""
+	ocr_json=$(timeout --kill-after=5s 25s node "$ocr_script" "$image_file" 2>/dev/null || true)
+	if [ -z "$ocr_json" ]; then
+		_COMMENT_THUMBNAIL_OCR_CONTEXT="（配信サムネイルOCR失敗）"
+		return 0
+	fi
+	local context=""
+	context=$(printf '%s' "$ocr_json" | python3 -c "import json,sys; d=json.load(sys.stdin); assert isinstance(d, dict); lines=(d.get('lines') or [])[:8]; print('\n'.join(f'- {line}' for line in lines) if lines else '（OCRで読める文字なし）')" 2>/dev/null) || true
+	if [ -z "$context" ]; then
+		return 0
+	fi
+	if [ -n "$cache_key" ]; then
+		_comment_thumbnail_ocr_cache_store "$cache_key" "$context" "$cache_file" >/dev/null 2>&1 || true
+	fi
+	_COMMENT_THUMBNAIL_OCR_CONTEXT="$context"
+	return 0
+}
+
 generate_comment_response() {
 	local viewer_chat_source="${1:-twitch}"
 	local viewer_chat_script="./twitch_chat.sh"
@@ -3653,15 +3810,11 @@ generate_comment_response() {
 	local comment_thumbnail_ocr_context="（通常コメントのためサムネイルOCR省略）"
 	if [ "$viewer_chat_source" = "twitch" ] && _comment_needs_thumbnail_context "$twitch_comments" && curl -sf -o "$comment_screenshot" -m 5 "https://static-cdn.jtvnw.net/previews-ttv/live_user_azumagbanjo-1280x720.jpg" 2>/dev/null; then
 		log "[COMMENT] 配信サムネイル取得: $comment_screenshot"
-		local comment_thumbnail_ocr_json=""
 		local comment_ocr_script="$ELOOP_LIB_DIR/soren91/result_screen_ocr.mjs"
 		if [ -f "$comment_ocr_script" ]; then
-			comment_thumbnail_ocr_json=$(timeout --kill-after=5s 25s node "$comment_ocr_script" "$comment_screenshot" 2>/dev/null || true)
-			if [ -n "$comment_thumbnail_ocr_json" ]; then
-				comment_thumbnail_ocr_context=$(printf '%s' "$comment_thumbnail_ocr_json" | python3 -c "import json,sys; d=json.load(sys.stdin); lines=(d.get('lines') or [])[:8]; print('\n'.join(f'- {line}' for line in lines) if lines else '（OCRで読める文字なし）')" 2>/dev/null)
-			else
-				comment_thumbnail_ocr_context="（配信サムネイルOCR失敗）"
-			fi
+			local comment_thumbnail_ocr_cache_file="${COMMENT_THUMBNAIL_OCR_CACHE_FILE:-${TMP_STATE_DIR:-tmp/state}/comment_thumbnail_ocr_cache.json}"
+			_comment_run_thumbnail_ocr_cached "$comment_screenshot" "$comment_ocr_script" "$comment_thumbnail_ocr_cache_file" || true
+			comment_thumbnail_ocr_context="${_COMMENT_THUMBNAIL_OCR_CONTEXT:-}"
 		fi
 	else
 		rm -f "$comment_screenshot"
@@ -3804,8 +3957,8 @@ generate_comment_response() {
 
 	local comment_context_history_file="${COMMENT_CONTEXT_HISTORY_FILE:-tmp/.viewer_chat/comment_context_history.log}"
 	mkdir -p "$(dirname "$comment_context_history_file")" 2>/dev/null || true
-	local previous_comments_context=""
-	[ -f "$comment_context_history_file" ] && previous_comments_context=$(tail -12 "$comment_context_history_file" 2>/dev/null | _sanitize_comment_prompt_context)
+	local previous_comments_context_raw=""
+	[ -f "$comment_context_history_file" ] && previous_comments_context_raw=$(tail -12 "$comment_context_history_file" 2>/dev/null)
 	# 重複追記防止: 直前の内容と同一でなければ追記
 	local _last_context_lines=""
 	if [ -f "$comment_context_history_file" ]; then
@@ -3821,25 +3974,20 @@ generate_comment_response() {
 		mv "${comment_context_history_file}.tmp" "$comment_context_history_file"
 	fi
 
-	local comment_batch_context=""
-	comment_batch_context=$(printf '%s\n' "$twitch_comments_for_prompt" | _format_comment_batch_context | _sanitize_comment_prompt_context)
+	local comment_batch_context_raw=""
+	comment_batch_context_raw=$(printf '%s\n' "$twitch_comments_for_prompt" | _format_comment_batch_context)
 	# 自分が投稿したチャットは、第三者のコメントとは別枠で自分の既発言として渡す (#2373)。
-	local self_chat_context=""
-	self_chat_context=$(_build_self_chat_context "$comment_self_raw_file" "$comment_self_metadata_file" | _sanitize_comment_prompt_context)
+	local self_chat_context_raw=""
+	self_chat_context_raw=$(_build_self_chat_context "$comment_self_raw_file" "$comment_self_metadata_file")
 	rm -f "$comment_self_raw_file" "$comment_self_metadata_file"
-	local recent_spoken_comment_context=""
-	recent_spoken_comment_context=$(_build_recent_spoken_comment_context "$_spoken_ctx_mode" | _sanitize_comment_prompt_context)
-	local _catchphrase_note=""
-	_catchphrase_note=$(_build_soviet_catchphrase_note "$recent_spoken_comment_context")
-	if [ -n "$_catchphrase_note" ]; then
-		recent_spoken_comment_context="${recent_spoken_comment_context}"$'\n'"${_catchphrase_note}"
-	fi
-	local viewer_memory_context=""
-	viewer_memory_context=$(_build_comment_viewer_memory_context "$comment_prompt_batch_file" "$viewer_chat_source" "$_spoken_ctx_mode" | _sanitize_comment_prompt_context)
-	local comment_ops_context=""
-	comment_ops_context=$(_build_comment_ops_context "$_spoken_ctx_mode" "$_game_profile_json" | _sanitize_comment_prompt_context)
-	local comment_followup_hints=""
-	comment_followup_hints=$(_build_comment_followup_hints "$comment_prompt_batch_file" "$_spoken_ctx_mode" | _sanitize_comment_prompt_context)
+	local recent_spoken_comment_context_raw=""
+	recent_spoken_comment_context_raw=$(_build_recent_spoken_comment_context "$_spoken_ctx_mode")
+	local viewer_memory_context_raw=""
+	viewer_memory_context_raw=$(_build_comment_viewer_memory_context "$comment_prompt_batch_file" "$viewer_chat_source" "$_spoken_ctx_mode")
+	local comment_ops_context_raw=""
+	comment_ops_context_raw=$(_build_comment_ops_context "$_spoken_ctx_mode" "$_game_profile_json")
+	local comment_followup_hints_raw=""
+	comment_followup_hints_raw=$(_build_comment_followup_hints "$comment_prompt_batch_file" "$_spoken_ctx_mode")
 	local comment_mode_for_advice=""
 	comment_mode_for_advice=$(_broadcast_host_mode 2>/dev/null || printf '%s' "main")
 	local structured_advice_candidates=""
@@ -3849,57 +3997,93 @@ generate_comment_response() {
 	local strategy_advice_candidates_soren91=""
 	local comment_advice_candidates=""
 	local codex_advice_candidates=""
+	local strategy_advice_candidates_main_raw=""
+	local strategy_advice_candidates_soren91_raw=""
+	local comment_advice_candidates_raw=""
+	local codex_advice_candidates_raw=""
 	if [ -n "$structured_advice_candidates" ]; then
 		while IFS=$'\t' read -r advice_kind advice_mode advice_text; do
 			[ -n "$advice_text" ] || continue
 			case "$advice_kind" in
 			strategy)
 				if [ "$advice_mode" = "main" ]; then
-					if [ -n "$strategy_advice_candidates_main" ]; then
-						strategy_advice_candidates_main="${strategy_advice_candidates_main}
+					if [ -n "$strategy_advice_candidates_main_raw" ]; then
+						strategy_advice_candidates_main_raw="${strategy_advice_candidates_main_raw}
 $advice_text"
 					else
-						strategy_advice_candidates_main="$advice_text"
+						strategy_advice_candidates_main_raw="$advice_text"
 					fi
 				elif [ "$advice_mode" = "soren91" ]; then
-					if [ -n "$strategy_advice_candidates_soren91" ]; then
-						strategy_advice_candidates_soren91="${strategy_advice_candidates_soren91}
+					if [ -n "$strategy_advice_candidates_soren91_raw" ]; then
+						strategy_advice_candidates_soren91_raw="${strategy_advice_candidates_soren91_raw}
 $advice_text"
 					else
-						strategy_advice_candidates_soren91="$advice_text"
+						strategy_advice_candidates_soren91_raw="$advice_text"
 					fi
 				fi
 				;;
 			comment)
-				if [ -n "$comment_advice_candidates" ]; then
-					comment_advice_candidates="${comment_advice_candidates}
+				if [ -n "$comment_advice_candidates_raw" ]; then
+					comment_advice_candidates_raw="${comment_advice_candidates_raw}
 $advice_text"
 				else
-					comment_advice_candidates="$advice_text"
+					comment_advice_candidates_raw="$advice_text"
 				fi
 				;;
 			codex)
-				if [ -n "$codex_advice_candidates" ]; then
-					codex_advice_candidates="${codex_advice_candidates}
+				if [ -n "$codex_advice_candidates_raw" ]; then
+					codex_advice_candidates_raw="${codex_advice_candidates_raw}
 $advice_text"
 				else
-					codex_advice_candidates="$advice_text"
+					codex_advice_candidates_raw="$advice_text"
 				fi
 				;;
 			esac
 		done <<<"$structured_advice_candidates"
+	fi
+	local comment_advice_context_raw=""
+	comment_advice_context_raw=$(_read_advice_context_tail "$COMMENT_ADVICE_FILE" 15)
+
+	local previous_comments_context="" comment_batch_context="" self_chat_context="" recent_spoken_comment_context="" viewer_memory_context="" comment_ops_context="" comment_followup_hints="" comment_advice_context="" strategy_advice_candidates_main="" strategy_advice_candidates_soren91="" comment_advice_candidates="" codex_advice_candidates=""
+	{
+		IFS= read -r -d '' previous_comments_context || true
+		IFS= read -r -d '' comment_batch_context || true
+		IFS= read -r -d '' self_chat_context || true
+		IFS= read -r -d '' recent_spoken_comment_context || true
+		IFS= read -r -d '' viewer_memory_context || true
+		IFS= read -r -d '' comment_ops_context || true
+		IFS= read -r -d '' comment_followup_hints || true
+		IFS= read -r -d '' comment_advice_context || true
+		IFS= read -r -d '' strategy_advice_candidates_main || true
+		IFS= read -r -d '' strategy_advice_candidates_soren91 || true
+		IFS= read -r -d '' comment_advice_candidates || true
+		IFS= read -r -d '' codex_advice_candidates || true
+	} < <(
+		printf '%s\0' \
+			"${previous_comments_context_raw:-}" \
+			"${comment_batch_context_raw:-}" \
+			"${self_chat_context_raw:-}" \
+			"${recent_spoken_comment_context_raw:-}" \
+			"${viewer_memory_context_raw:-}" \
+			"${comment_ops_context_raw:-}" \
+			"${comment_followup_hints_raw:-}" \
+			"${comment_advice_context_raw:-}" \
+			"${strategy_advice_candidates_main_raw:-}" \
+			"${strategy_advice_candidates_soren91_raw:-}" \
+			"${comment_advice_candidates_raw:-}" \
+			"${codex_advice_candidates_raw:-}" |
+			_sanitize_comment_prompt_context_batch
+	)
+	local _catchphrase_note=""
+	_catchphrase_note=$(_build_soviet_catchphrase_note "$recent_spoken_comment_context")
+	if [ -n "$_catchphrase_note" ]; then
+		recent_spoken_comment_context="${recent_spoken_comment_context}"$'\n'"${_catchphrase_note}"
 	fi
 	if [ "$comment_mode_for_advice" = "soren91" ]; then
 		strategy_advice_candidates="$strategy_advice_candidates_soren91"
 	else
 		strategy_advice_candidates="$strategy_advice_candidates_main"
 	fi
-	local comment_advice_context=""
-	comment_advice_context=$(_read_advice_context_tail "$COMMENT_ADVICE_FILE" 15 | _sanitize_comment_prompt_context)
-	strategy_advice_candidates_main=$(_sanitize_comment_prompt_context_or_none "${strategy_advice_candidates_main:-}")
-	strategy_advice_candidates_soren91=$(_sanitize_comment_prompt_context_or_none "${strategy_advice_candidates_soren91:-}")
-	comment_advice_candidates=$(_sanitize_comment_prompt_context_or_none "${comment_advice_candidates:-}")
-	codex_advice_candidates=$(_sanitize_comment_prompt_context_or_none "${codex_advice_candidates:-}")
 
 	# コメント分類器を実行
 	local classification_json=""
