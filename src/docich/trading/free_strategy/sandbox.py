@@ -102,7 +102,7 @@ def _diagnostic_exit(_code, _error=None):
         if _line:
             _suffix += ":" + str(_line)
     try:
-        _os.write(2, (_PREFIX + _code + _suffix + "\\n").encode("ascii"))
+        _os.write(2, ("\\n" + _PREFIX + _code + _suffix + "\\n").encode("ascii"))
     except BaseException:
         pass
     raise SystemExit(1)
@@ -400,20 +400,31 @@ class DockerSandbox:
             "container_status": status,
         }
 
+    def _cleanup_orphan(self) -> bool:
+        # Kill/reap only this runner's orphan after host crash before doing more work.
+        orphan_file = self.state_dir / "sandbox.active"
+        if not orphan_file.exists():
+            return False
+        orphan = orphan_file.read_text().strip()
+        if not re.fullmatch(r"docich-paper-[0-9a-f]{32}", orphan):
+            raise SandboxError("invalid_cleanup_receipt")
+        self._remove(orphan)
+        orphan_file.unlink()
+        return True
+
+    def reconcile_orphan(self) -> bool:
+        """Retry a durable cleanup receipt even when every candidate is quarantined."""
+        with self._singleflight():
+            return self._cleanup_orphan()
+
     def _run_once(self, *, source: str, context: dict, symbols: list[str], forensic: bool = False) -> dict:
         payload = encode({"source": source, "context": context})
         if len(payload) > MAX_INPUT:
             raise SandboxError("sandbox_input_limit")
         with self._singleflight():
             self.preflight()
-            # Kill/reap only this runner's orphan after host crash before doing more work.
+            self._cleanup_orphan()
             orphan_file = self.state_dir / "sandbox.active"
-            if orphan_file.exists():
-                orphan = orphan_file.read_text().strip()
-                if not re.fullmatch(r"docich-paper-[0-9a-f]{32}", orphan):
-                    raise SandboxError("invalid_cleanup_receipt")
-                self._remove(orphan)
-                orphan_file.unlink()
             name = "docich-paper-" + uuid.uuid4().hex
             with orphan_file.open("w") as handle:
                 os.chmod(orphan_file, 0o600)

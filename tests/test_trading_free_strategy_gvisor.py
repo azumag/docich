@@ -227,6 +227,19 @@ def test_real_failure_replay_classifies_candidate_stage_without_raw_output(runne
     assert "decision failure" not in json.dumps(detail)
 
 
+def test_real_failure_marker_survives_unterminated_candidate_stderr(runner):
+    source = 'import os\ndef decide(c):\n    os.write(2, b"progress")\n    raise RuntimeError("hidden message")'
+    with pytest.raises(SandboxError) as error:
+        run_source(runner, source)
+    assert str(error.value) == "strategy_decide_exception"
+    forensic = error.value.diagnostics["forensic"]
+    assert forensic["guest_diagnostic"] == "strategy_decide_exception"
+    assert forensic["guest_exception"] == "RuntimeError"
+    assert forensic["guest_line"] == 4
+    assert "progress" not in json.dumps(error.value.diagnostics)
+    assert "hidden message" not in json.dumps(error.value.diagnostics)
+
+
 @pytest.mark.parametrize("descriptor", [1, 2])
 def test_real_guest_stdout_and_stderr_floods_are_stopped_and_cleaned(runner, descriptor):
     source = f"import os\nwhile True:\n    os.write({descriptor}, b'x' * 8192)"

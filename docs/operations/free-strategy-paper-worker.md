@@ -205,6 +205,8 @@ sudo systemctl daemon-reload
 
 `sandbox_container_start_failed` はコンテナが `created` のまま開始されなかったインフラ側失敗です。候補コードは実行されていないので quarantine せず、次cycleで再試行します。`sandbox_timeout` でも容器状態が `created` なら同じく開始前のインフラ失敗、`running` なら候補側timeout証拠として区別します。一方、`strategy_*` の失敗は従来どおり fail-closed に quarantine します。`strategy_execution_not_reproduced` でも現行方針ではdecisionを採用せず quarantine します（再現性の有無をalpha評価と混同しないための記録です）。
 
+container cleanupに失敗した場合は従来どおり `sandbox.active` receiptを残します。workerは実行対象candidateが0件でもcycleごとに同じ排他ロックと固定名検証で回収を再試行するため、単独候補がquarantineされた後でも timeout した診断containerを放置しません。receiptを持たないlegacy containerまで自動削除はしません。
+
 失敗証拠は `free-strategies/lab.sqlite3` の `execution_failures` table に入ります。インフラ失敗が続いてもDBが無制限に増えないよう、experimentごと最新20件・全体最新200件だけを残します。read-only確認は次を使います。
 
 ```sh

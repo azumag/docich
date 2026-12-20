@@ -162,6 +162,31 @@ def test_unencodable_failure_detail_falls_back_to_fixed_receipt(tmp_path):
         store.close()
 
 
+def test_cycle_reconciles_sandbox_orphan_even_without_active_candidates(tmp_path):
+    class Runner:
+        reconciled = False
+
+        def reconcile_orphan(self):
+            self.reconciled = True
+            return True
+
+    runner = Runner()
+    result = run_cycle(tmp_path / "trading", image=IMAGE, gateway=Gateway(), runner=runner, now_fn=lambda: NOW)
+    assert runner.reconciled is True
+    assert result["status"] == "idle"
+    assert result["error_codes"] == []
+
+
+def test_orphan_reconcile_failure_is_health_evidence_without_candidate_quarantine(tmp_path):
+    class Runner:
+        def reconcile_orphan(self):
+            raise SandboxError("sandbox_control_failed")
+
+    result = run_cycle(tmp_path / "trading", image=IMAGE, gateway=Gateway(), runner=Runner(), now_fn=lambda: NOW)
+    assert result["status"] == "degraded"
+    assert result["error_codes"] == ["sandbox_control_failed"]
+
+
 def test_failures_cli_is_read_only_and_returns_bounded_details(tmp_path):
     trading_dir = tmp_path / "trading"
     missing = run_args(

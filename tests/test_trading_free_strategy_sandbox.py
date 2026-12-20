@@ -263,6 +263,18 @@ def test_cleanup_failure_rejects_valid_decision_and_retry_reaps_exact_orphan(tmp
     assert not runner.containers
 
 
+def test_reconcile_orphan_reaps_receipt_without_starting_a_candidate(tmp_path):
+    runner = FakeDaemon(tmp_path)
+    orphan = "docich-paper-" + "f" * 32
+    runner.containers.add(orphan)
+    (tmp_path / "sandbox.active").write_text(orphan)
+    assert runner.reconcile_orphan() is True
+    assert not runner.containers
+    assert not (tmp_path / "sandbox.active").exists()
+    assert runner.reconcile_orphan() is False
+    assert not any(call[0] == "create" for call in runner.calls)
+
+
 def test_invalid_cleanup_receipt_and_concurrent_run_cannot_start_container(tmp_path):
     runner = FakeDaemon(tmp_path)
     (tmp_path / "sandbox.active").write_text("unrelated-production-container")

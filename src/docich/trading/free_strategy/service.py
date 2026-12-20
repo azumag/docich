@@ -133,6 +133,12 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
         runner_verified = False
         write_health(directory, now=now_fn(), status="running", codes=[])
         try:
+            reconcile_orphan = getattr(runner, "reconcile_orphan", None)
+            if callable(reconcile_orphan):
+                try:
+                    reconcile_orphan()
+                except StrategyError as exc:
+                    codes.append(str(exc))
             ids = store.observed_ids()
             mirror_ids = set(store.observed_mirror_ids())
             markets = gateway.discover_markets() if ids else {}
