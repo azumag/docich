@@ -2,13 +2,14 @@
 from copy import deepcopy
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from docich.hanjuku_bot import decide
 from docich.hanjuku_pixels import Frame, read_png
 from docich.hanjuku_screen import Screen, parse, resume_battle_menu_panel
-from docich.hanjuku.flows.battle_menus import orphan_battle_menu_step
+from docich.hanjuku.flows.battle_menus import monster_menu_step, orphan_battle_menu_step
 
 ROOT = Path(__file__).parent / 'fixtures/hanjuku'
 IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'g741-defa2f9a',
@@ -130,3 +131,45 @@ def test_resume_cue_requires_the_measured_disabled_parent(change):
     for key, value in change.items():
         setattr(parsed, key, value)
     assert not resume_battle_menu_panel(parsed)
+
+
+def _monster_screen(skills=('だいじしん', 'ハルマゲドン', 'たまごに もどれ'),
+                    ally=('ally', 'ちきゅうちゃん', 9999),
+                    enemy=('enemy', 'ミュスカデ', 57)):
+    menu_rows = [SimpleNamespace(known=text, y=176 + i * 16) for i, text in enumerate(skills)]
+    egg_rows = [SimpleNamespace(side=side, name=name, hp=hp)
+                for row in (ally, enemy) if row is not None
+                for side, name, hp in (row,)]
+    return Screen([], 176, '', kind='monster_menu', menu_rows=menu_rows, egg_rows=egg_rows)
+
+
+def test_readable_monster_menu_releases_orphan_owner():
+    # g1740 ch10 9-12: battle_opening_b_preempt left mem['battle'] unset while
+    # the summon event transitioned into a readable ちきゅうちゃん menu.
+    mem = {'_run_identity': IDENTITY, '_records': [],
+           'orphan_battle_menu': {'identity': IDENTITY, 'attempts': 2},
+           'resume_battle_menu': {'readings': 0}}
+    menu = _monster_screen()
+    assert orphan_battle_menu_step(menu, mem) is None
+    assert 'orphan_battle_menu' not in mem and 'resume_battle_menu' not in mem
+    assert mem['_records'][-1]['decision'] == 'battle_menu_reobserved'
+    assert mem['_records'][-1]['observed_metric'] == {'screen': 'monster_menu'}
+    actions = monster_menu_step(menu, mem)
+    assert actions == [{'type': 'pad', 'buttons': ['down'], 'hold_ms': 67}]
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'skills': ('たまごに もどれ',)},
+    {'skills': ()},
+    {'ally': None},
+    {'enemy': None},
+    {'ally': ('ally', '', 9999)},
+    {'ally': ('ally', 'ちきゅうちゃん', 0)},
+    {'ally': ('ally', 'ちきゅうちゃん', True)},
+    {'enemy': ('enemy', 'ミュスカデ', None)},
+])
+def test_partial_monster_menu_keeps_orphan_owner(kwargs):
+    mem = {'_run_identity': IDENTITY, '_records': [],
+           'orphan_battle_menu': {'identity': IDENTITY, 'attempts': 2}}
+    assert orphan_battle_menu_step(_monster_screen(**kwargs), mem) == []
+    assert mem['orphan_battle_menu']['attempts'] == 2
