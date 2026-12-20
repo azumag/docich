@@ -106,7 +106,7 @@ CHAT_LIMITS = DirectLimits(max_tokens=500, request_bytes=32768, response_bytes=M
 # Long corner output (e.g. a 5-7 slide JSON script) does not finish within the
 # chat's 45 s / 4096 tokens, so generation gets its own, larger ceilings.
 GENERATION_LIMITS = DirectLimits(max_tokens=8192, request_bytes=196608, response_bytes=196608,
-                                 max_timeout_sec=120.0)
+                                 max_timeout_sec=240.0)
 DIRECT_LIMITS = MappingProxyType({"chat": CHAT_LIMITS, "generation": GENERATION_LIMITS})
 # The research proposal keeps its own, smaller request cap.
 STRICT_PROPOSAL_REQUEST_BYTES = 16384
@@ -171,6 +171,7 @@ _DIRECT_CHAT_MODEL_TABLE = {
         "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
         "@cf/zai-org/glm-4.7-flash",
         "@cf/deepseek-ai/deepseek-v4.1-flash-1214",
+        "meta/muse-ember-1.1",
     ),
     "sarashina": (
         "sarashina3-nano",
@@ -191,6 +192,13 @@ DIRECT_CHAT_MODELS = MappingProxyType(
     {profile: frozenset(models) for profile, models in _DIRECT_CHAT_MODEL_TABLE.items()}
 )
 _ROUTER_MODELS = frozenset({"auto", "openrouter/auto", "openrouter/free"})
+# Workers AI IDs use "@cf/..."; third-party models on the Cloudflare REST API
+# use "<author>/<model>" (for example "meta/muse-ember-1.1"). Router and
+# dynamic-route IDs stay out.
+_CLOUDFLARE_MODEL_RE = re.compile(
+    r"(?:@cf/[A-Za-z0-9._/-]{1,240}"
+    r"|(?!cf/|dynamic/)[a-z0-9][a-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._/-]{0,239})"
+)
 _GATEWAY_BASE_URLS = {
     "openrouter": "https://openrouter.ai/api/v1",
     "vercel": "https://ai-gateway.vercel.sh/v1",
@@ -206,7 +214,7 @@ def _model_shape_ok(profile: str, model: str) -> bool:
     if model in _ROUTER_MODELS or name in _ROUTER_MODELS:
         return False
     if profile == "cloudflare":
-        return model.startswith("@cf/")
+        return _CLOUDFLARE_MODEL_RE.fullmatch(model) is not None
     if profile == "vercel":
         return not colon
     if profile == "opencode-go":
@@ -384,7 +392,7 @@ def direct_chat_options(settings) -> dict:
     if provider == "cloudflare":
         if (upstream or settings.billing_mode
                 or not re.fullmatch(r"https://api\.cloudflare\.com/client/v4/accounts/[a-f0-9]{32}/ai/v1", settings.base_url)
-                or not re.fullmatch(r"@cf/[A-Za-z0-9._/-]{1,240}", settings.model)):
+                or _CLOUDFLARE_MODEL_RE.fullmatch(settings.model) is None):
             raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
         return {"options": {"rejectIfBusy": True}}
     if provider == "sarashina":
@@ -433,7 +441,10 @@ def direct_settings_from_env(profile: str, model: str, env: Mapping[str, str]) -
         key_name = "CLOUDFLARE_API_TOKEN"
         account = env.get("DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID", "")
         base = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1"
-        model = "@" + model if model.startswith("cf/") else ""
+        if model.startswith("cf/"):
+            model = "@" + model
+        elif _CLOUDFLARE_MODEL_RE.fullmatch(model) is None:
+            model = ""
     elif profile == "sarashina":
         key_name = "SARASHINA_RELAY_TOKEN"
         base = env.get("DOCICH_CHAT_SARASHINA_UPSTREAM", "").strip().rstrip("/")

@@ -256,6 +256,7 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     assert direct_http.DIRECT_CHAT_MODELS["amd"] == {
         "DeepSeek-V4-Flash", "DeepSeek-V4.1-Flash"}
     assert "@cf/zai-org/glm-4.7-flash" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
+    assert "meta/muse-ember-1.1" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
     assert direct_http.DIRECT_CHAT_MODELS["opencode-go"] == {
         "deepseek-v4.1-flash", "deepseek-v4-flash",
         "muse-spark-1.3-contributor", "muse-spark-1.2-contributor", "mimo-v2.6-flash"}
@@ -270,6 +271,8 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     ("openrouter", "openrouter/auto:free", False), ("openrouter", ":free", False),
     ("vercel", "vendor/model", True), ("vercel", "vendor/model:free", False),
     ("cloudflare", "@cf/vendor/model", True), ("cloudflare", "cf/vendor/model", False),
+    ("cloudflare", "meta/muse-ember-1.1", True), ("cloudflare", "meta/muse-ember-1.1:free", False),
+    ("cloudflare", "dynamic/route", False),
     ("opencode-go", "deepseek-v4.1-flash", True), ("opencode-go", "deepseek-v4.1-flash:free", False),
     ("opencode-go", "opencode-go/deepseek-v4.1-flash", False),
 ])
@@ -759,7 +762,7 @@ def _big_messages(size):
 def test_limits_table_keeps_the_chat_contract_and_fits_the_worker():
     assert direct_http.CHAT_LIMITS == direct_http.DirectLimits(500, 32768, 65536, 45.0)
     assert direct_http.CHAT_LIMITS.max_timeout_sec == direct_http.MAX_DIRECT_TIMEOUT_SEC == 45.0
-    assert direct_http.GENERATION_LIMITS == direct_http.DirectLimits(8192, 196608, 196608, 120.0)
+    assert direct_http.GENERATION_LIMITS == direct_http.DirectLimits(8192, 196608, 196608, 240.0)
     assert direct_http.MAX_RESPONSE_BYTES == direct_http.CHAT_LIMITS.response_bytes
     assert direct_http.STRICT_PROPOSAL_REQUEST_BYTES == 16384
     generation = direct_http.GENERATION_LIMITS
@@ -815,7 +818,7 @@ def test_default_post_and_complete_keep_the_500_token_chat_contract(monkeypatch)
 @pytest.mark.parametrize("limits,timeout,ok", [
     ("chat", 45.0, True), ("chat", 45.5, False), ("chat", 90.0, False),
     ("generation", 45.5, True), ("generation", 90.0, True), ("generation", 120.0, True),
-    ("generation", 120.5, False), ("generation", float("inf"), False),
+    ("generation", 240.0, True), ("generation", 240.5, False), ("generation", float("inf"), False),
 ])
 def test_post_timeout_ceiling_per_use(limits, timeout, ok):
     opener = _opener(_reply())
@@ -833,7 +836,8 @@ def test_post_timeout_ceiling_per_use(limits, timeout, ok):
 
 @pytest.mark.parametrize("limits,timeout,ok", [
     ("chat", 45.0, True), ("chat", 46.0, False),
-    ("generation", 90.0, True), ("generation", 120.0, True), ("generation", 121.0, False),
+    ("generation", 90.0, True), ("generation", 120.0, True), ("generation", 240.0, True),
+    ("generation", 241.0, False),
 ])
 def test_complete_timeout_ceiling_per_use(monkeypatch, limits, timeout, ok):
     seen = []
@@ -850,7 +854,8 @@ def test_complete_timeout_ceiling_per_use(monkeypatch, limits, timeout, ok):
 
 
 @pytest.mark.parametrize("limits,timeout,code", [
-    ("chat", 45, 0), ("chat", 46, 2), ("generation", 90, 0), ("generation", 120, 0), ("generation", 121, 2),
+    ("chat", 45, 0), ("chat", 46, 2), ("generation", 90, 0), ("generation", 120, 0),
+    ("generation", 240, 0), ("generation", 241, 2),
 ])
 def test_worker_timeout_ceiling_follows_the_requested_limits(monkeypatch, limits, timeout, code):
     seen = []
@@ -1040,6 +1045,7 @@ def test_other_profiles_send_no_opencode_session(name):
 
 
 CF_DEEPSEEK = "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+CF_MUSE = "meta/muse-ember-1.1"
 
 
 def test_cloudflare_deepseek_v41_flash_is_registered_and_accepted():
@@ -1053,6 +1059,20 @@ def test_cloudflare_deepseek_v41_flash_is_registered_and_accepted():
     assert direct_http.direct_chat_options(settings) == {"options": {"rejectIfBusy": True}}
     # The neighbouring IDs stay outside the allowlist.
     for near in ("cf/deepseek-ai/deepseek-v4.1-flash", "cf/deepseek-ai/deepseek-v4.1-flash-1215"):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.direct_settings_from_env("cloudflare", near, env)
+
+
+def test_cloudflare_muse_ember_11_is_registered_and_accepted():
+    assert CF_MUSE in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
+    assert direct_http._model_shape_ok("cloudflare", CF_MUSE)
+    env = {"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "SYNTHETIC_KEY"}
+    settings = direct_http.direct_settings_from_env("cloudflare", CF_MUSE, env)
+    assert settings.model == CF_MUSE
+    assert settings.base_url == "https://api.cloudflare.com/client/v4/accounts/" + "0" * 32 + "/ai/v1"
+    assert direct_http.direct_chat_options(settings) == {"options": {"rejectIfBusy": True}}
+    # Neighbouring or unprefixed Workers AI IDs stay outside the allowlist.
+    for near in ("meta/muse-ember-1.1-free", "meta/muse-ember-1.0", "cf/meta/muse-ember-1.1"):
         with pytest.raises(direct_http.DirectChatError):
             direct_http.direct_settings_from_env("cloudflare", near, env)
 

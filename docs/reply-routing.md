@@ -154,7 +154,9 @@ Discordでは `DOCICH_DISCORD_LLM_PROVIDER` を `compatible`（従来の既定�
 `openrouter`/`vercel`/`cloudflare` から明示する。named profileは固定HTTPS base、
 単一model、既存の明示API keyが必要。modelは具体IDの固定allowlistで、
 OpenRouter/Vercelは`openai/gpt-4.1-nano`/`openai/gpt-6-luna`、
-Cloudflareは`@cf/meta/llama-3.1-8b-instruct-fp8-fast`だけを受理する。
+Cloudflareは固定allowlistのWorkers AI `@cf/...`（`@cf/meta/llama-3.1-8b-instruct-fp8-fast`、
+`@cf/zai-org/glm-4.7-flash`、`@cf/deepseek-ai/deepseek-v4.1-flash-1214`）と
+REST APIの第三者モデル`meta/muse-ember-1.1`だけを受理する。
 `:online`等のvariant、`vmc/...` virtual model、自動router、未知IDはPOST前拒否。
 OpenRouterのonline variantはweb pluginを有効化し、Vercel virtual modelはrequestの
 provider/fallback制限を上書きし得るため、safe alphabetだけには依存しない。
@@ -166,9 +168,10 @@ OpenRouter/Vercelは
   singletonへ固定し、`allow_fallbacks=false`、`require_parameters=true`を送信する。
 - Vercel base: `https://ai-gateway.vercel.sh/v1`。OpenAI互換RESTの
   `providerOptions.gateway.only`へsingletonを送る。`order`だけには依存しない。
-- Cloudflare Workers AI base: `https://api.cloudflare.com/client/v4/accounts/<32hex-account-id>/ai/v1`。
-  `@cf/...`の単一model、`options.rejectIfBusy=true`。Cloudflare AI Gatewayや
-  第三者providerへ切り替えない。
+- Cloudflare Workers AI / REST API base: `https://api.cloudflare.com/client/v4/accounts/<32hex-account-id>/ai/v1`。
+  `@cf/...`またはREST APIの`author/model`（`meta/muse-ember-1.1`）の単一model、
+  `options.rejectIfBusy=true`。動的ルーティングや他providerへのfallbackは行わない。
+  第三者モデルはCloudflareのUnified Billingで課金される。
 
 OpenRouter/Vercelのnamed profileは
 `DOCICH_DISCORD_LLM_BILLING_MODE=credits_only`も必要。この値はoperatorによる
@@ -196,10 +199,12 @@ routing有効時のAPI-onlyも分類からの残り45秒をbounded callbackへ�
   既存`AI_GATEWAY_API_KEY`またはその`_FILE`、
   `DOCICH_CHAT_VERCEL_UPSTREAM=openai`、
   `DOCICH_CHAT_VERCEL_BILLING_MODE=credits_only`
-- `cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast`:
+- `cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast` /
+  `cloudflare-api:meta/muse-ember-1.1`:
   既存`CLOUDFLARE_API_TOKEN`またはその`_FILE`、
   `DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID=<32hex>`。
-  safe agent alphabet上の`cf/...`を固定HTTP modelの`@cf/...`へ投影する。
+  safe agent alphabet上の`cf/...`を固定HTTP modelの`@cf/...`へ投影し、
+  `meta/...`などのREST API第三者モデルはそのまま送る。
 
 新specは通常のCOMMENT/RADIO/CORNER/IMPROVE生成で利用できる(許可ラベルは`llm.policy.direct_label_allowed`が唯一の判定。dispatchとprovidersで同じ関数を使う)。RESEARCH/PREPASSは引き続き拒否し、検索・コード調査の権限境界へdirect生成specを流用しない。RADIO側もagent chainへ`*-api:`を明示した場合だけdirect APIを使い、既存の`opencode:`/`opencode-go:`設定を暗黙変換しない。
 

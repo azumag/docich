@@ -156,7 +156,7 @@ _docich_radio_generate_with_ai_fallback() {
 		direct_attempted=1
 		if output=$(_docich_direct_generate \
 			"$label" "$prompt_file" "${DOCICH_RADIO_DIRECT_AGENTS:-@direct_default}" \
-			"${DOCICH_RADIO_DIRECT_TIMEOUT:-120}" "${DOCICH_RADIO_DIRECT_BUDGET:-120}" \
+			"${DOCICH_RADIO_DIRECT_TIMEOUT:-240}" "${DOCICH_RADIO_DIRECT_BUDGET:-240}" \
 			"$validator" "$last_agent_file" "$failure_kind_file"); then
 			rc=0
 		else

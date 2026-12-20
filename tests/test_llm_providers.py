@@ -394,10 +394,16 @@ def test_dispatcher_falls_back_through_the_three_direct_stages_and_records_backo
     assert result.last_agent == "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
     assert (result.attempted, result.skipped) == (3, 0)
 
-    store = BackoffStore(tmp_path / "llm" / "backoff", tmp_path / "llm" / "failure_streak")
+    store = BackoffStore(
+        tmp_path / "llm" / "backoff",
+        tmp_path / "llm" / "failure_streak",
+        tmp_path / "llm" / "failure_backoff",
+    )
     amd, go, cloudflare = parse_agents(DIRECT_CHAIN, {})
     assert store.remaining(amd) > 0         # 429 -> rate-limit backoff
-    assert store.remaining(go) > 0          # failure -> failure backoff
+    assert store.remaining(go) == 0         # generic failure is scoped, not rate-limit global
+    assert store.failure_remaining(go, "CORNER:test") > 0
+    assert store.failure_remaining(go, "RADIO:test") == 0
     assert store.remaining(cloudflare) == 0
 
     # The next call skips the backed-off stages and goes straight to stage 3.
@@ -449,12 +455,12 @@ def test_direct_chat_requests_generation_limits_for_every_lane_and_cc_translatio
 def test_direct_chat_clamps_its_timeout_to_the_generation_ceiling():
     from docich.llm.direct_http import GENERATION_LIMITS
     spec = parse_agents("sarashina-api:sarashina3-nano")[0]
-    for timeout, expected in ((90, 90.0), (120, 120.0), (240, GENERATION_LIMITS.max_timeout_sec)):
+    for timeout, expected in ((90, 90.0), (120, 120.0), (240, 240.0), (300, GENERATION_LIMITS.max_timeout_sec)):
         with mock.patch(TRANSPORT, return_value="ok") as answer:
             result = call_agent(spec, _request(spec), timeout=timeout, env=_sarashina_env())
         assert result.returncode == 0
         assert answer.call_args.args[2] == expected
-    assert GENERATION_LIMITS.max_timeout_sec == 120.0
+    assert GENERATION_LIMITS.max_timeout_sec == 240.0
 
 
 def test_direct_chat_maps_truncation_to_a_fixed_failure_kind():
@@ -732,6 +738,30 @@ def test_cloudflare_deepseek_v41_flash_reaches_transport_with_soren_env(tmp_path
     assert result.returncode == 0
     settings = _sent(answer)
     assert settings.model == "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+    assert answer.call_args.kwargs == {"raw_reply": True, "limits": "generation"}
+
+
+def test_cloudflare_muse_ember_11_parses_alone_and_in_three_stage_chain():
+    from docich.llm.policy import direct_chain
+
+    alone = parse_agents("cloudflare-api:meta/muse-ember-1.1", {})
+    assert [(s.provider, s.model) for s in alone] == [
+        ("cloudflare-api", "meta/muse-ember-1.1")]
+    chain = ("amd-api:DeepSeek-V4.1-Flash,cloudflare-api:meta/muse-ember-1.1,"
+             "opencode-go-api:deepseek-v4.1-flash")
+    assert [s.provider for s in parse_agents(chain, {})] == [
+        "amd-api", "cloudflare-api", "opencode-go-api"]
+    assert direct_chain(chain, {}, max_agents=3) == chain
+
+
+def test_cloudflare_muse_ember_11_reaches_transport_with_soren_env(tmp_path):
+    _owner_files(tmp_path, soren=f"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID={CF_ACCOUNT}\n"
+                                 "CLOUDFLARE_API_TOKEN=SYNTHETIC_CF\n")
+    result, answer = _direct_call("cloudflare-api:meta/muse-ember-1.1",
+                                  {"HOME": str(tmp_path)})
+    assert result.returncode == 0
+    settings = _sent(answer)
+    assert settings.model == "meta/muse-ember-1.1"
     assert answer.call_args.kwargs == {"raw_reply": True, "limits": "generation"}
 
 
