@@ -431,7 +431,16 @@ def _begin_card_flow(mem, cur, flow, *, source):
     flow.setdefault('enemy_hp_at_open', cur.get('enemy_hp'))
     flow.setdefault('enemy_soldiers_at_open', cur.get('enemy_soldiers'))
     if flow.get('stage') == 'menu':
-        flow.setdefault('menu_open_issued_at', time.monotonic())
+        raw_b = cur.pop('opening_menu_b_issued_at', None)
+        pre_tick = cur.pop('opening_menu_b_tick', None)
+        cur_tick = mem.get('tick') if isinstance(mem, dict) else None
+        if (type(raw_b) in (int, float)
+                and 0.0 <= time.monotonic() - float(raw_b) <= 5.0
+                and (pre_tick is None or cur_tick is None or pre_tick == cur_tick)):
+            flow.setdefault('menu_open_issued_at', float(raw_b))
+            flow['opening_b_reused'] = True
+        else:
+            flow.setdefault('menu_open_issued_at', time.monotonic())
     cur['card_flow'] = flow
     tick = mem.get('tick') if isinstance(mem, dict) else None
     opening = {'card': flow.get('card'), 'stage': flow.get('stage'), 'source': source,

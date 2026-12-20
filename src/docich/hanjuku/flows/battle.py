@@ -25,6 +25,7 @@ from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
 from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW,
                                OPENING_RESOURCE_MENU_LIMIT,
+                               OPENING_RESOURCE_MENU_MAX_HP_TENTHS,
                                CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
                                ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP,
@@ -122,6 +123,7 @@ def observe_entry_return(screen, mem):
     _forget_boss_entry(mem, entry.get('general'))
     _plan_region(mem)['attack'] = None
     mem.pop('battle_seen', None)
+    mem.pop('opening_menu_b_sent', None)
 
 
 # The fight's own dialogue (the king's lines, the end message) is the only
@@ -209,6 +211,38 @@ def observe_season_king_panel(screen, mem):
             context=cur.get('context', 'message'), enemy_hp=king.hp, ally_hp=ally.hp,
             castle=cur.get('castle'), reason='四季王戦の召喚獣戦パネルで将軍名と四季王のHPを確認')
     _tally(mem, 'battles_started')
+
+
+def _opening_b_preempt_wanted(mem, b) -> bool:
+    """Whether the first complete battle panel should pre-open the B menu.
+
+    Opening battle records still wait for two identical name reads, so fades
+    cannot fix a garbled general name.  Sending B on the first frame only opens
+    the command menu (never selects a card/egg/retreat); frame 2 reuses its
+    issued_at timestamp instead of sending a second toggling B.
+    """
+    if mem.get('egg_battle'):
+        return False
+    if not (type(b.ally_hp) is int and b.ally_hp > 0
+            and type(b.enemy_hp) is int and b.enemy_hp > 0):
+        return False
+    event = mem.get('duel_event')
+    if isinstance(event, dict):
+        now = mem.get('tick')
+        tick = event.get('tick')
+        if (type(now) is not int or type(tick) is not int
+                or 0 <= now - tick <= DUEL_EVENT_WINDOW):
+            return False
+    if b.ally_hp <= GENERAL_CRITICAL_RETREAT_HP:
+        return True
+    if b.ally_hp * 10 <= b.enemy_hp * 7:
+        return True
+    ally_name = 'しゅじんこう' if b.ally == NAME else b.ally
+    ally_max = general_max_hp(ally_name)
+    if (type(ally_max) is int and ally_max > 0
+            and b.ally_hp * 10 <= ally_max * OPENING_RESOURCE_MENU_MAX_HP_TENTHS):
+        return True
+    return False
 
 
 def _battle_start_ally_hp(mem, ally, ally_hp):
@@ -1478,6 +1512,7 @@ def battle_step(screen: Screen, mem):
         cur.pop('unlocated_successor_seen', None)
         cur.pop('finished_replacement_seen', None)
         mem.pop('battle_seen', None)
+        mem.pop('opening_menu_b_sent', None)
     if cur is None:
         # Fades dim the panel and can drop dakuten; open a battle record only
         # after two consecutive identical readings of both names.
@@ -1495,8 +1530,21 @@ def battle_step(screen: Screen, mem):
             if not critical_opening:
                 mem['battle_seen'] = reading
                 mem['melee_opening_candidate'] = candidate
+                if (not seeded_opening and not mem.get('opening_menu_b_sent')
+                        and _opening_b_preempt_wanted(mem, b)):
+                    mem['opening_menu_b_sent'] = {
+                        'reading': reading,
+                        'issued_at': time.monotonic(),
+                        'ally_hp': b.ally_hp,
+                        'enemy_hp': b.enemy_hp,
+                    }
+                    _record(mem, 'battle_opening_b_preempt', enemy=b.enemy, ally=b.ally,
+                            observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp},
+                            reason='開幕1フレーム目の2回一致待ちを保ちつつ、低HP・不利局面のためメニュー開放Bを先行送信する')
+                    return [pad('b')]
                 return []
         mem['battle_seen'] = None
+        opening_b = mem.pop('opening_menu_b_sent', None)
         previous_candidate = mem.pop('melee_opening_candidate', None)
         # The panel's opponent is a chapter fact: a general whose debut
         # chapter is later than ours proves the game advanced (g454: ピオーネ/
@@ -1518,6 +1566,11 @@ def battle_step(screen: Screen, mem):
                                **context}
         if critical_opening:
             cur['critical_opening_single_panel'] = True
+        if (isinstance(opening_b, dict)
+                and type(opening_b.get('issued_at')) in (int, float)
+                and 0.0 <= time.monotonic() - float(opening_b['issued_at']) <= 5.0):
+            cur['opening_menu_b_issued_at'] = float(opening_b['issued_at'])
+            cur['opening_menu_b_tick'] = int(mem.get('tick') or 0)
         pending_readthrough = mem.pop('battle_occlusion_readthrough_pending', None)
         if (isinstance(pending_readthrough, dict)
                 and pending_readthrough.get('pair') == [b.enemy, b.ally]):
@@ -2214,7 +2267,7 @@ def battle_step(screen: Screen, mem):
                                       'remainder', 'egg_state')}}
                        if drop_evidence else {}),
                     resulting_event='card_planned')
-            return [pad('b')]
+            return [] if (cur.get('card_flow') or {}).pop('opening_b_reused', None) else [pad('b')]
     preempt = _defender_egg_open(mem, cur)
     if preempt is None:
         preempt = _defender_summon_open(mem, cur)
@@ -2795,7 +2848,7 @@ def _defense_kit_read_open(mem, cur):
                              'limit': DEFENDER_EGG_OPEN_LIMIT},
             expected_metric='実切り札一覧の札名を読む（選択・消費なし）',
             reason='防衛戦の開幕卵落は携行不明のため、実メニューの札名を有界で読む')
-    return [pad('b')]
+    return [] if (cur.get('card_flow') or {}).pop('opening_b_reused', None) else [pad('b')]
 
 
 def _opening_resource_menu_open(mem, cur):

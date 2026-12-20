@@ -130,7 +130,7 @@ def test_the_attack_plan_general_can_resolve_a_faded_voicing_mark():
                       battle=Battle('カイン', 74, 'カルバンゾー', 27, ally_field=ally_field))
     mem = {'chapter': 12, 'tick': 100,
            'plan': {'attack': {'general': 'ガルバンゾー', 'side': 'attack', 'castle': CASTLE}}}
-    assert policy.battle_step(observed, mem) == []
+    assert policy.battle_step(observed, mem) == [policy.pad('b')]
     assert mem['battle_seen'] == ['カイン', 'ガルバンゾー'] and 'battle' not in mem
     [readthrough] = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
     assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
@@ -143,7 +143,7 @@ def test_the_attack_plan_general_can_resolve_a_faded_voicing_mark():
 def test_the_attack_plan_general_can_resolve_a_first_covered_ally_name():
     mem = {'chapter': 12, 'tick': 100,
            'plan': {'attack': {'general': 'レモン', 'side': 'attack', 'castle': CASTLE}}}
-    assert policy.battle_step(screen(KAIN), mem) == []
+    assert policy.battle_step(screen(KAIN), mem) == [policy.pad('b')]
     assert mem['battle_seen'] == ['カイン', 'レモン'] and 'battle' not in mem
     [readthrough] = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
     assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
@@ -157,7 +157,7 @@ def test_the_defense_garrison_can_resolve_a_first_covered_ally_name():
     mem = {'chapter': 12, 'tick': 100,
            'plan': {'attack': {'general': None, 'side': 'defense', 'castle': CASTLE}},
            'world': {'garrison': {CASTLE: ['グレイ', 'レモン']}}}
-    assert policy.battle_step(screen(KAIN), mem) == []
+    assert policy.battle_step(screen(KAIN), mem) == [policy.pad('b')]
     assert mem['battle_seen'] == ['カイン', 'レモン'] and 'battle' not in mem
     [readthrough] = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
     assert (readthrough['side'], readthrough['fragment'], readthrough['adopted_name'],
@@ -251,7 +251,7 @@ def test_a_covered_name_does_not_close_another_generals_finished_fight():
 def test_a_covered_name_confirms_the_pending_opening_instead_of_restarting_it():
     mem = {'chapter': 12, 'tick': 100}
     clean = Screen([], None, '', kind='battle', battle=Battle('カイン', 74, 'レモン', 27))
-    assert policy.battle_step(clean, mem) == []
+    assert policy.battle_step(clean, mem) == [policy.pad('b')]
     assert mem['battle_seen'] == ['カイン', 'レモン'] and 'battle' not in mem
     policy.battle_step(screen(KAIN), mem)
     assert (mem['battle']['enemy'], mem['battle']['ally']) == ('カイン', 'レモン')
