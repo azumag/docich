@@ -6755,9 +6755,10 @@ def _prepare_entry(data, now):
 
 
 # schema_version 2 stores one entry per game because the state file is shared
-# by every new-corner program adapter; bound the map so a corrupt file cannot
-# grow the envelope.
-NEW_CORNER_PREPARE_MAX_ENTRIES = 4
+# by every new-corner program adapter. Bound the diagnostic envelope against a
+# corrupt file, but keep enough room for the whole registered catalog and put
+# non-ok outcomes first so a success cannot displace failure evidence.
+NEW_CORNER_PREPARE_MAX_ENTRIES = 32
 
 
 def _collect_new_corner_prepare(state_dir, now):
@@ -6767,13 +6768,19 @@ def _collect_new_corner_prepare(state_dir, now):
     if not readable:
         return entry
     if data.get("schema_version") == 2 and isinstance(data.get("entries"), dict):
-        entries = {}
-        for key, value in data["entries"].items():
-            if len(entries) >= NEW_CORNER_PREPARE_MAX_ENTRIES:
-                break
+        rows = []
+        for value in data["entries"].values():
             row = _prepare_entry(value, now)
             if row["game"] is not None:
-                entries[row["game"]] = row
+                rows.append(row)
+        rows.sort(key=lambda row: (
+            row["status"] == "ok",
+            -(row["recorded_at"] or 0),
+            row["game"],
+        ))
+        entries = {}
+        for row in rows[:NEW_CORNER_PREPARE_MAX_ENTRIES]:
+            entries[row["game"]] = row
         entry["entries"] = entries
         return entry
     if data.get("schema_version") != 1:
