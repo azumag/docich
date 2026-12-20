@@ -520,7 +520,7 @@ def test_run_prompt_forwards_validator_and_chain_budget():
         return True
 
     with mock.patch.object(ai_generate, "Dispatcher", FakeDispatcher):
-        result = ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4-Flash",
+        result = ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4.1-Flash",
                                         prompt_text="synthetic", timeout=120, timeout_sec=300.,
                                         env={"DOCICH_ALLOW_REAL_AI": "1"}, validator=check,
                                         direct_chain_budget_sec=300.)
@@ -529,7 +529,7 @@ def test_run_prompt_forwards_validator_and_chain_budget():
     assert seen["request"].direct_chain_budget_sec == 300.
     assert seen["kwargs"]["overall_timeout_sec"] == 300.
     with mock.patch.object(ai_generate, "Dispatcher", FakeDispatcher):
-        ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4-Flash",
+        ai_generate.run_prompt(None, label="CORNER:x", agents="amd-api:DeepSeek-V4.1-Flash",
                                prompt_text="synthetic", env={"DOCICH_ALLOW_REAL_AI": "1"})
     assert seen["request"].validator is None and seen["request"].direct_chain_budget_sec is None
 

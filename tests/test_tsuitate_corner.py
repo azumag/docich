@@ -1687,7 +1687,7 @@ def test_review_announcement_receives_the_winning_generation_model(tmp_path, mon
     class ReviewTuple(tuple):
         def __new__(cls):
             obj = super().__new__(cls, ("AIによる感想戦です。次は反則を減らします。", "ai", "none"))
-            obj.generation_model = "amd-api:DeepSeek-V4-Flash"
+            obj.generation_model = "amd-api:DeepSeek-V4.1-Flash"
             return obj
 
     published = []
@@ -1710,7 +1710,7 @@ def test_review_announcement_receives_the_winning_generation_model(tmp_path, mon
 
     manager._announce_review_once(manager._read_state())
 
-    assert published == [("AIによる感想戦です。次は反則を減らします。", "amd-api:DeepSeek-V4-Flash")]
+    assert published == [("AIによる感想戦です。次は反則を減らします。", "amd-api:DeepSeek-V4.1-Flash")]
 
 
 def test_review_show_passes_bot_color_to_chunk_commentary(tmp_path, monkeypatch):

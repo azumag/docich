@@ -1196,11 +1196,11 @@ def test_worker_retries_an_invalid_answer_then_delivers(live, monkeypatch):
     status, text, attempts, role = worker.consume(
         SimpleNamespace(repo_root=live.root, state_dir=live.root), live.runtime, now=live.now,
         generate_fn=lambda *args: worker.GenerationOutput(
-            next(answers), 'RADIO_AGENTS', 'amd-api:DeepSeek-V4-Flash'),
+            next(answers), 'RADIO_AGENTS', 'amd-api:DeepSeek-V4.1-Flash'),
         deliver_fn=deliver)
     assert status == 'enqueued' and attempts == 2
     assert text == LONG_A
-    assert delivered_kwargs[-1]['generation_model'] == 'amd-api:DeepSeek-V4-Flash'
+    assert delivered_kwargs[-1]['generation_model'] == 'amd-api:DeepSeek-V4.1-Flash'
 
 
 def test_periodic_delivery_keeps_the_soren_fence_within_120_seconds(live, monkeypatch):
@@ -1232,13 +1232,13 @@ def test_delivery_uses_the_fenced_audio_queue_and_posts_no_chat(live, monkeypatc
     status = hanjuku_narration.deliver_periodic(
         SimpleNamespace(state_dir=live.root, repo_root=live.root), live.game,
         live.runtime, IDENTITY, '第8章の14年2月、所持金は732ゴールドです。',
-        at=live.now, max_age=60, seq=3, generation_model='amd-api:DeepSeek-V4-Flash')
+        at=live.now, max_age=60, seq=3, generation_model='amd-api:DeepSeek-V4.1-Flash')
     assert status == 'enqueued' and len(queued) == 1
     args, kwargs = queued[0]
     assert args[1] == '第8章の14年2月、所持金は732ゴールドです。'
     assert kwargs['context'] == 'hanjuku_commentary'
     assert kwargs['runtime_fence'] == {**IDENTITY, 'expires_at': live.now + 60}
-    assert kwargs['generation_model'] == 'amd-api:DeepSeek-V4-Flash'
+    assert kwargs['generation_model'] == 'amd-api:DeepSeek-V4.1-Flash'
     assert json.loads((live.runtime / 'hanjuku_narration.jsonl').read_text())['status'] == 'enqueued'
 
 def test_prompt_requires_desumasu_tone(live):
@@ -1291,7 +1291,7 @@ def test_style_accepts_a_plain_statement_of_the_choice():
     assert periodic.style_ok(text) is True
 
 
-DIRECT_DEFAULT = ('amd-api:DeepSeek-V4-Flash,'
+DIRECT_DEFAULT = ('amd-api:DeepSeek-V4.1-Flash,'
                   'cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,'
                   'opencode-go-api:deepseek-v4.1-flash')
 CHAIN_DOC = {'llm': {'chains': {'direct_default': DIRECT_DEFAULT}}}
@@ -1319,7 +1319,7 @@ def test_periodic_hanjuku_hero_config_resolves_through_parent_config(tmp_path):
                           root / 'config/docich.soren-live.toml')
 
     assert cfg['agents'] == DIRECT_DEFAULT
-    assert cfg['agents'].split(',')[0] == 'amd-api:DeepSeek-V4-Flash'
+    assert cfg['agents'].split(',')[0] == 'amd-api:DeepSeek-V4.1-Flash'
 
 
 def test_hanjuku_presets_resolve_in_the_default_quickstart_profile():
@@ -1365,7 +1365,7 @@ def test_periodic_direct_chain_uses_native_dispatch_contract(monkeypatch, tmp_pa
     def fake_run_prompt(g, **kwargs):
         seen.update(kwargs)
         return SimpleNamespace(returncode=0, output='{"texts": ["本文"]}',
-                               last_agent='amd-api:DeepSeek-V4-Flash', failure_kind=None)
+                               last_agent='amd-api:DeepSeek-V4.1-Flash', failure_kind=None)
 
     def fake_subprocess_run(cmd, **kwargs):
         queue_calls.append((cmd, kwargs))
@@ -1383,7 +1383,7 @@ def test_periodic_direct_chain_uses_native_dispatch_contract(monkeypatch, tmp_pa
     output, role = generated
 
     assert output == '{"texts": ["本文"]}' and role == 'RADIO_AGENTS'
-    assert generated.agent == 'amd-api:DeepSeek-V4-Flash'
+    assert generated.agent == 'amd-api:DeepSeek-V4.1-Flash'
     assert seen['label'] == 'RADIO:hanjuku-commentary'
     assert seen['agents'] == DIRECT_DEFAULT
     assert 119 <= seen['timeout'] <= 120

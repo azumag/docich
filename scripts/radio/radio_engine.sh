@@ -1678,17 +1678,17 @@ _radio_generate_and_play() {
 	local radio_allow_claude_fallback=false
 	host_mode_generated=$(_broadcast_host_mode 2>/dev/null || printf '%s' "main")
 	if [ "$host_mode_generated" = "soren91" ]; then
-		radio_primary_agent="${RADIO_SOREN91_AGENT:-amd:DeepSeek-V4-Flash}"
-		radio_second_agent="${RADIO_SOREN91_FALLBACK:-amd:DeepSeek-V4-Flash}"
+		radio_primary_agent="${RADIO_SOREN91_AGENT:-amd:DeepSeek-V4.1-Flash}"
+		radio_second_agent="${RADIO_SOREN91_FALLBACK:-amd:DeepSeek-V4.1-Flash}"
 		radio_third_agent=""
 		radio_allow_claude_fallback=false
 	else
-		radio_prepass_agent="${RADIO_MAIN_PREPASS_AGENT:-amd:DeepSeek-V4-Flash}"
-		radio_prepass_agents="${RADIO_PREPASS_AGENTS:-opencode:deepseek-v4-flash-free,codex:openrouter/free,opencode-go:deepseek-v4-flash,amd:DeepSeek-V4-Flash}"
-		radio_agents_list="${RADIO_AGENTS:-opencode-go:deepseek-v4-flash,amd:DeepSeek-V4-Flash}"
+		radio_prepass_agent="${RADIO_MAIN_PREPASS_AGENT:-amd:DeepSeek-V4.1-Flash}"
+		radio_prepass_agents="${RADIO_PREPASS_AGENTS:-opencode:deepseek-v4-flash-free,codex:openrouter/free,opencode-go:deepseek-v4-flash,amd:DeepSeek-V4.1-Flash}"
+		radio_agents_list="${RADIO_AGENTS:-opencode-go:deepseek-v4-flash,amd:DeepSeek-V4.1-Flash}"
 		# 後方互換 (soren91モード向け)
-		radio_primary_agent="${RADIO_MAIN_AGENT:-amd:DeepSeek-V4-Flash}"
-		radio_second_agent="${RADIO_MAIN_FALLBACK:-amd:DeepSeek-V4-Flash}"
+		radio_primary_agent="${RADIO_MAIN_AGENT:-amd:DeepSeek-V4.1-Flash}"
+		radio_second_agent="${RADIO_MAIN_FALLBACK:-amd:DeepSeek-V4.1-Flash}"
 	fi
 	if [ -n "${RADIO_QUALITY_REPAIR_AGENTS:-}" ]; then
 		radio_repair_agents="$RADIO_QUALITY_REPAIR_AGENTS"

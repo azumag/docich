@@ -44,7 +44,7 @@ def _write_detail(root: Path, pid: int, ts: int) -> None:
             {
                 "ts": ts,
                 "owner_pid": pid,
-                "model": "amd:DeepSeek-V4-Flash",
+                "model": "amd:DeepSeek-V4.1-Flash",
                 "preview": "こんにちは世界",
                 "count": 3,
                 "attempt": 1,
@@ -77,7 +77,7 @@ def test_detail_fields_surfaced_and_live_pid_extends_window(soren_root):
     assert gen["owner_alive"] is True
     assert gen["stale_sec"] == 300
     assert gen["fresh"] is True
-    assert gen["model"] == "amd:DeepSeek-V4-Flash"
+    assert gen["model"] == "amd:DeepSeek-V4.1-Flash"
     assert gen["preview"] == "こんにちは世界"
     assert gen["count"] == 3
     assert gen["attempt"] == 1

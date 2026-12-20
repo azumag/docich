@@ -444,15 +444,15 @@ def test_production_dispatch_passes_the_validator_and_long_budgets(tmp_path, mon
 
     def fake_run_prompt(g, **kwargs):
         seen.update(kwargs)
-        return DispatchResult(0, output=good, last_agent="amd-api:DeepSeek-V4-Flash")
+        return DispatchResult(0, output=good, last_agent="amd-api:DeepSeek-V4.1-Flash")
 
     monkeypatch.setattr(ai_generate, "run_prompt", fake_run_prompt)
     payload = briefing.generate_briefing(
         soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
-        script_agents="amd-api:DeepSeek-V4-Flash", env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+        script_agents="amd-api:DeepSeek-V4.1-Flash", env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
     )
     assert payload["generation_source"] == "ai"
-    assert payload["generation_model"] == "amd-api:DeepSeek-V4-Flash"
+    assert payload["generation_model"] == "amd-api:DeepSeek-V4.1-Flash"
     assert seen["label"] == "CORNER:jiji-news-briefing"
     assert (seen["timeout"], seen["timeout_sec"]) == (briefing.LLM_STAGE_TIMEOUT_S, briefing.LLM_TOTAL_TIMEOUT_S)
     assert seen["direct_chain_budget_sec"] == briefing.LLM_TOTAL_TIMEOUT_S
@@ -472,11 +472,11 @@ def test_invalid_ai_output_does_not_attribute_fallback_slides_to_the_model(tmp_p
     monkeypatch.setattr(
         "docich.ai_generate.run_prompt",
         lambda *_args, **_kwargs: DispatchResult(
-            0, output="not json", last_agent="amd-api:DeepSeek-V4-Flash"),
+            0, output="not json", last_agent="amd-api:DeepSeek-V4.1-Flash"),
     )
     payload = briefing.generate_briefing(
         soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
-        script_agents="amd-api:DeepSeek-V4-Flash", env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+        script_agents="amd-api:DeepSeek-V4.1-Flash", env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
     )
 
     assert payload["generation_source"] == "fallback"

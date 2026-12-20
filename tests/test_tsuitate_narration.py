@@ -290,14 +290,14 @@ def test_announce_review_passes_generation_model_to_speech(env):
         env.g, "感想戦の本文です。", request_id="req-model", audio_enabled=True,
         overlay=lambda *_args: None,
         speech=lambda g, text, **kwargs: speech.append((text, kwargs)),
-        generation_model="amd-api:DeepSeek-V4-Flash",
+        generation_model="amd-api:DeepSeek-V4.1-Flash",
     )
 
     assert result["speech"]["sent"] == 1
     assert speech == [("感想戦の本文です。", {
         "context": tn.REVIEW_CONTEXT,
         "speaker": "",
-        "generation_model": "amd-api:DeepSeek-V4-Flash",
+        "generation_model": "amd-api:DeepSeek-V4.1-Flash",
     })]
 
 
@@ -354,7 +354,7 @@ def test_review_label_is_a_dispatch_legal_identifier():
 # --- 本番の感想戦チェーン: Direct HTTP 3 段と fail-closed（ADR 0008）-------------
 
 LIVE_CONFIG = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
-LIVE_CHAIN = ("amd-api:DeepSeek-V4-Flash,"
+LIVE_CHAIN = ("amd-api:DeepSeek-V4.1-Flash,"
               "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
               "opencode-go-api:deepseek-v4.1-flash")
 # 3 段すべての設定値。プロセス環境から外し、補完ファイル（#7235）も存在しない
@@ -380,7 +380,7 @@ def test_live_review_chain_is_the_three_stage_direct_chain():
     assert direct_chain(agents, {}, max_agents=8) == LIVE_CHAIN
     specs = parse_agents(agents, {})
     assert [(spec.provider, spec.model) for spec in specs] == [
-        ("amd-api", "DeepSeek-V4-Flash"),
+        ("amd-api", "DeepSeek-V4.1-Flash"),
         ("cloudflare-api", "cf/deepseek-ai/deepseek-v4.1-flash-1214"),
         ("opencode-go-api", "deepseek-v4.1-flash"),
     ]
@@ -407,8 +407,8 @@ def test_review_agents_with_a_bad_preset_fails_closed(tmp_path, body):
 
 def test_review_agents_keeps_a_literal_chain(tmp_path):
     path = tmp_path / "docich.toml"
-    path.write_text('[tsuitate_corner]\nreview_agents = " amd-api:DeepSeek-V4-Flash "\n', encoding="utf-8")
-    assert tn.review_agents(SimpleNamespace(config_path=path)) == "amd-api:DeepSeek-V4-Flash"
+    path.write_text('[tsuitate_corner]\nreview_agents = " amd-api:DeepSeek-V4.1-Flash "\n', encoding="utf-8")
+    assert tn.review_agents(SimpleNamespace(config_path=path)) == "amd-api:DeepSeek-V4.1-Flash"
 
 
 @pytest.fixture
@@ -452,7 +452,7 @@ def _configure_all_stages(monkeypatch):
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "synthetic-go")
 
 
-@pytest.mark.parametrize("agents", ["amd-api:DeepSeek-V4-Flash", LIVE_CHAIN])
+@pytest.mark.parametrize("agents", ["amd-api:DeepSeek-V4.1-Flash", LIVE_CHAIN])
 def test_live_review_without_direct_settings_falls_back_closed(live_dispatch, agents):
     live_dispatch.transport.reply = lambda _settings: GOOD_REVIEW
 
@@ -480,7 +480,7 @@ def test_live_review_falls_back_through_all_three_stages_in_order(live_dispatch)
     assert (text, kind, failure) == (GOOD_REVIEW, "ai", "none")
     assert outcome.generation_model == "opencode-go-api:deepseek-v4.1-flash"
     assert [call[:2] for call in live_dispatch.calls] == [
-        ("amd", "DeepSeek-V4-Flash"),
+        ("amd", "DeepSeek-V4.1-Flash"),
         ("cloudflare", "@cf/deepseek-ai/deepseek-v4.1-flash-1214"),
         ("opencode-go", "deepseek-v4.1-flash"),
     ]
@@ -491,12 +491,12 @@ def test_live_review_uses_the_direct_amd_transport(live_dispatch):
     live_dispatch.transport.reply = lambda _settings: GOOD_REVIEW
 
     outcome = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
-                             agents="amd-api:DeepSeek-V4-Flash")
+                             agents="amd-api:DeepSeek-V4.1-Flash")
     text, kind, failure = outcome
 
     assert (text, kind, failure) == (GOOD_REVIEW, "ai", "none")
-    assert outcome.generation_model == "amd-api:DeepSeek-V4-Flash"
-    assert live_dispatch.calls == [("amd", "DeepSeek-V4-Flash", "https://amd.example.invalid/v1")]
+    assert outcome.generation_model == "amd-api:DeepSeek-V4.1-Flash"
+    assert live_dispatch.calls == [("amd", "DeepSeek-V4.1-Flash", "https://amd.example.invalid/v1")]
 
 
 @pytest.mark.parametrize(("error", "expected"), [("failure", "provider"), ("rate_limit", "rate_limit")])
@@ -513,7 +513,7 @@ def test_live_review_transport_failure_falls_back_closed(live_dispatch, error, e
     live_dispatch.transport.reply = fail
 
     text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
-                                         agents="amd-api:DeepSeek-V4-Flash")
+                                         agents="amd-api:DeepSeek-V4.1-Flash")
 
     assert (text, kind, failure) == (tn.fallback_text(SUMMARY, TERMINAL), "fallback", expected)
     assert len(live_dispatch.calls) == 1

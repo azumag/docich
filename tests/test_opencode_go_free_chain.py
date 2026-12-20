@@ -162,10 +162,10 @@ def test_webui_chain_defaults_exclude_vercel_temporarily():
         raws = _raws(chain)
         assert all(not raw.startswith("vercel:") for raw in raws), chain
         assert raws[:2] == [
-            "amd:DeepSeek-V4-Flash",
+            "amd:DeepSeek-V4.1-Flash",
             "opencode-go:muse-ember-1.1",
         ], chain
-    assert webui.DEFAULTS["PEAK_HOURS_PRIORITY_AGENT"] == "amd:DeepSeek-V4-Flash"
+    assert webui.DEFAULTS["PEAK_HOURS_PRIORITY_AGENT"] == "amd:DeepSeek-V4.1-Flash"
 
 
 def test_config_toml_values_do_not_reintroduce_free_go_models():

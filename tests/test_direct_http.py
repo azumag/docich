@@ -253,7 +253,8 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
         direct_http.DIRECT_CHAT_MODELS["openrouter"] = frozenset()
     assert {"inclusionai/ling-3.0-flash-fin", "zai/glm-5.3-flash", "xiaomi/mimo-v2.5",
             "xiaomi/mimo-v2.5-pro", "alibaba/qwen3.8-flash"} <= direct_http.DIRECT_CHAT_MODELS["vercel"]
-    assert direct_http.DIRECT_CHAT_MODELS["amd"] == {"DeepSeek-V4-Flash"}
+    assert direct_http.DIRECT_CHAT_MODELS["amd"] == {
+        "DeepSeek-V4-Flash", "DeepSeek-V4.1-Flash"}
     assert "@cf/zai-org/glm-4.7-flash" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
     assert direct_http.DIRECT_CHAT_MODELS["opencode-go"] == {
         "deepseek-v4.1-flash", "deepseek-v4-flash",

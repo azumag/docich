@@ -1,5 +1,5 @@
 {
-  "AI_COMMON_AGENTS": "amd:DeepSeek-V4-Flash,opencode-go:muse-ember-1.1,opencode-go:muse-spark-1.3-contributor,opencode-go:muse-spark-1.2-contributor,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash",
+  "AI_COMMON_AGENTS": "amd:DeepSeek-V4.1-Flash,opencode-go:muse-ember-1.1,opencode-go:muse-spark-1.3-contributor,opencode-go:muse-spark-1.2-contributor,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash",
   "MODEL_IMPROVE_LIST": "opencode-go:muse-spark-1.3-contributor,opencode-go:muse-spark-1.2-contributor,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash",
   "MODEL_IMPROVE_PEAK_LIST": "",
   "RADIO_AGENTS": "",
@@ -12,8 +12,8 @@
   "PEAK_HOURS_AGENT_SWAP_ENABLED": "1",
   "PEAK_HOURS_WINDOWS": "10-13,15-19",
   "PEAK_HOURS_TZ": "Asia/Tokyo",
-  "PEAK_HOURS_PRIORITY_AGENT": "amd:DeepSeek-V4-Flash",
-  "PEAK_HOURS_AGENT_PREFERENCE": "amd:DeepSeek-V4-Flash,opencode-go:muse-ember-1.1,opencode-go:muse-spark-1.3-contributor,opencode-go:muse-spark-1.2-contributor",
+  "PEAK_HOURS_PRIORITY_AGENT": "amd:DeepSeek-V4.1-Flash",
+  "PEAK_HOURS_AGENT_PREFERENCE": "amd:DeepSeek-V4.1-Flash,opencode-go:muse-ember-1.1,opencode-go:muse-spark-1.3-contributor,opencode-go:muse-spark-1.2-contributor",
   "PEAK_HOURS_QUEUE_GATE_ENABLED": "1",
   "IMPROVE_PEAK_CHAIN_ENABLED": "0",
   "IMPROVE_PEAK_HOUR_DEFER_ENABLED": "0",

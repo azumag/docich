@@ -65,7 +65,7 @@ def manager(g, **kwargs):
 
 def _chain_config(tmp_path, *, script='@direct_default', direct_script='@direct_default',
                   improve='@direct_default', improve_direct='@direct_default'):
-    chain = 'amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214'
+    chain = 'amd-api:DeepSeek-V4.1-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214'
     cfg = tmp_path / 'config.toml'
     cfg.write_text(f'''[paths]
 state_dir = "run"

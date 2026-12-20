@@ -130,6 +130,7 @@ _DIRECT_CHAT_MODEL_TABLE = {
     ),
     "amd": (
         "DeepSeek-V4-Flash",
+        "DeepSeek-V4.1-Flash",
     ),
     "cloudflare": (
         "@cf/meta/llama-3.1-8b-instruct-fp8-fast",

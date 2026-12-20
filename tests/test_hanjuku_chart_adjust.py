@@ -1467,7 +1467,7 @@ def test_acceptable_orders_keeps_valid_rows_and_names_each_refused_one():
                        {'step': 'J1', 'reason': 'duplicate step'}]
 
 
-DIRECT_DEFAULT = ('amd-api:DeepSeek-V4-Flash,'
+DIRECT_DEFAULT = ('amd-api:DeepSeek-V4.1-Flash,'
                   'cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,'
                   'opencode-go-api:deepseek-v4.1-flash')
 CHAIN_DOC = {'llm': {'chains': {'direct_default': DIRECT_DEFAULT}}}
@@ -1532,13 +1532,13 @@ def test_chart_default_generate_uses_direct_contract(monkeypatch):
     def fake_run_prompt(g, **kwargs):
         seen.update(kwargs)
         return SimpleNamespace(returncode=0, output='{"orders": []}',
-                               last_agent='amd-api:DeepSeek-V4-Flash', failure_kind=None)
+                               last_agent='amd-api:DeepSeek-V4.1-Flash', failure_kind=None)
 
     monkeypatch.setattr(ai_generate, 'run_prompt', fake_run_prompt)
     output, agent = worker._default_generate(
         object(), {'agents': DIRECT_DEFAULT, 'timeout_s': 180}, 'prompt', validator=validator)
 
-    assert (output, agent) == ('{"orders": []}', 'amd-api:DeepSeek-V4-Flash')
+    assert (output, agent) == ('{"orders": []}', 'amd-api:DeepSeek-V4.1-Flash')
     assert seen['label'] == worker.LABEL
     assert seen['agents'] == DIRECT_DEFAULT
     assert seen['timeout'] == 180
@@ -1560,7 +1560,7 @@ def test_worker_passes_chart_validation_into_the_native_chain(tmp_path, monkeypa
     def fake_run_prompt(g, **kwargs):
         seen.update(kwargs)
         return SimpleNamespace(returncode=0, output=json.dumps(body, ensure_ascii=False),
-                               last_agent='amd-api:DeepSeek-V4-Flash', failure_kind=None)
+                               last_agent='amd-api:DeepSeek-V4.1-Flash', failure_kind=None)
 
     monkeypatch.setattr(ai_generate, 'run_prompt', fake_run_prompt)
     assert worker.consider(None, Game(), tmp_path, background=False)
@@ -1568,4 +1568,4 @@ def test_worker_passes_chart_validation_into_the_native_chain(tmp_path, monkeypa
     validator = seen['validator']
     assert validator(json.dumps(body, ensure_ascii=False)) is True
     assert validator('not json') is False
-    assert adjust.load(tmp_path)['source'] == 'llm:amd-api:DeepSeek-V4-Flash'
+    assert adjust.load(tmp_path)['source'] == 'llm:amd-api:DeepSeek-V4.1-Flash'

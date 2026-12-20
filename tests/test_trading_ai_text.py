@@ -103,10 +103,10 @@ def test_generate_text_success_returns_stripped_output(monkeypatch):
 def test_generate_text_success_carries_the_winning_agent(monkeypatch):
     monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "1")
     _patch_dispatch(monkeypatch, DispatchResult(
-        0, output="hello", last_agent="amd-api:DeepSeek-V4-Flash"))
+        0, output="hello", last_agent="amd-api:DeepSeek-V4.1-Flash"))
     output = generate_text(None, label="RADIO:x", agents="a", prompt_text="p")
     assert output == "hello"
-    assert output.agent == "amd-api:DeepSeek-V4-Flash"
+    assert output.agent == "amd-api:DeepSeek-V4.1-Flash"
 
 
 def test_generate_text_explicit_env_carries_gate_without_touching_process_env(monkeypatch):
