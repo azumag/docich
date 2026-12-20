@@ -5,6 +5,7 @@ process stays up for monitoring and never stops the worker/encoder by itself.
 """
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 from typing import Any
@@ -14,10 +15,8 @@ from ..common.contract import (EXPECTED_SOURCE, Envelope, Snapshot,
                                validate_envelope, validate_snapshot)
 from dataclasses import replace
 from ..common.publish import load_published, publish_atomic
+from ..common.subscriptions import validate_desired_subscriptions
 from .client import BridgeClient, BridgeError
-
-DEFAULT_SNAPSHOT_NAME = "market-snapshot.json"
-
 
 def _host_epoch() -> str:
     try:
@@ -32,7 +31,9 @@ class MarketBridgeProvider:
                  generation: int = 1, host_epoch: str | None = None,
                  expected_source: str | None = None, lease_ttl_s: float = 5.0,
                  max_source_age_s: float = 15.0, required_symbols: tuple[str, ...] = (),
-                 fetch_scanner: bool = False, snapshot_name: str = DEFAULT_SNAPSHOT_NAME,
+                 fetch_scanner: bool = False, snapshot_name: str | None = None,
+                 subscriptions_path: Path | str | None = None,
+                 subscription_max_symbols: int = 50,
                  clock=time.time, monotonic=time.monotonic) -> None:
         if market not in ("stocks", "fx"):
             raise ValueError("invalid_market")
@@ -48,7 +49,9 @@ class MarketBridgeProvider:
         self.max_source_age_s = max_source_age_s
         self.required_symbols = tuple(required_symbols)
         self.fetch_scanner = fetch_scanner
-        self.snapshot_name = snapshot_name
+        self.snapshot_name = snapshot_name or f"market-{market}-envelope.json"
+        self.subscriptions_path = Path(subscriptions_path) if subscriptions_path is not None else None
+        self.subscription_max_symbols = subscription_max_symbols
         self.clock = clock
         self.monotonic = monotonic
 
@@ -57,6 +60,9 @@ class MarketBridgeProvider:
         self._last_upstream_sequence = -1
         self._published_sequence = 0
         self._last_reason = "provider_unavailable"
+        self._last_subscription_key: tuple[str, ...] | None = None
+        self._last_subscription_status = "disabled" if self.subscriptions_path is None else "absent"
+        self._last_subscription_count = 0
 
     @property
     def alive(self) -> bool:
@@ -70,10 +76,61 @@ class MarketBridgeProvider:
     def read_published(self) -> Envelope | None:
         return load_published(self.path)
 
+    def sync_subscriptions(self, now: float | None = None) -> tuple[bool, str]:
+        """Validate and forward the worker's desired quote set at most once per change.
+
+        A missing file is not a feed failure: the provider may start before the
+        worker. Invalid/stale input is never forwarded.  A PUT failure is recorded
+        for diagnostics; quote validation remains the final fail-closed gate.
+        """
+        if self.subscriptions_path is None:
+            self._last_subscription_status = "disabled"
+            return True, "disabled"
+        now = self.clock() if now is None else float(now)
+        try:
+            raw = self.subscriptions_path.read_text(encoding="utf-8")
+            if len(raw) > 64 * 1024:
+                raise ValueError("payload_too_large")
+            payload = json.loads(raw)
+        except FileNotFoundError:
+            self._last_subscription_status = "absent"
+            return True, "absent"
+        except (OSError, UnicodeError, ValueError):
+            self._last_subscription_status = "invalid_schema"
+            return False, "invalid_schema"
+        symbols, reason = validate_desired_subscriptions(
+            payload, expected_market=self.market, now=now,
+            max_symbols=self.subscription_max_symbols)
+        if reason != "ok":
+            self._last_subscription_status = reason
+            return False, reason
+        self._last_subscription_count = len(symbols)
+        if symbols == self._last_subscription_key:
+            self._last_subscription_status = "ok"
+            return True, "ok"
+        if not symbols:
+            # Empty is a valid desired state, but registration is additive-only:
+            # there is nothing useful or safe to transmit as a registration plan.
+            self._last_subscription_key = symbols
+            self._last_subscription_status = "ok"
+            return True, "ok"
+        try:
+            self.client.put("/v1/subscriptions", {"symbols": list(symbols)})
+        except BridgeError as exc:
+            self._last_subscription_status = exc.reason
+            return False, exc.reason
+        except Exception:
+            self._last_subscription_status = "upstream_error"
+            return False, "upstream_error"
+        self._last_subscription_key = symbols
+        self._last_subscription_status = "ok"
+        return True, "ok"
+
     def poll(self) -> Envelope:
         """One bounded fetch+validate+publish cycle.  Always returns an envelope."""
         now = self.clock()
         mon = self.monotonic()
+        self.sync_subscriptions(now)
         ok = False
         reason = "provider_unavailable"
         snap: Snapshot | None = None
@@ -84,14 +141,18 @@ class MarketBridgeProvider:
                 # an older one is rejected below as generation_conflict.
                 self.generation = snap.generation
                 self._last_upstream_sequence = -1
-                self._published_sequence = 0
+                # A new upstream generation may have lost bridge-local desired
+                # subscriptions; allow the unchanged file to be forwarded again.
+                self._last_subscription_key = None
             ok, reason = validate_snapshot(
                 snap, expected_market=self.market, expected_source=self.expected_source,
                 source_epoch=self.source_epoch, generation=self.generation, now=now,
                 max_source_age_s=self.max_source_age_s,
                 required_symbols=self.required_symbols)
             if ok and self.fetch_scanner:
-                ok, reason = self._validate_scanner(snap, now)
+                ok, reason, candidates = self._validate_scanner(snap, now)
+                if ok:
+                    snap = replace(snap, candidates=candidates)
             if ok and snap.upstream_sequence <= self._last_upstream_sequence:
                 ok, reason = False, "sequence_regressed"
         except BridgeError as exc:
@@ -118,21 +179,23 @@ class MarketBridgeProvider:
         self._last_envelope = published
         return published
 
-    def _validate_scanner(self, snap: Snapshot, now: float) -> tuple[bool, str]:
+    def _validate_scanner(self, snap: Snapshot, now: float) -> tuple[bool, str, tuple]:
         try:
             payload = self.client.get("/v1/scanner")
         except BridgeError as exc:
-            return False, exc.reason
+            return False, exc.reason, ()
         if not isinstance(payload, dict) or int(payload.get("generation", -1)) != self.generation:
-            return False, "generation_conflict"
+            return False, "generation_conflict", ()
         from ..common.contract import decode_candidate  # local import keeps namespace small
         raw = payload.get("candidates", [])
         if not isinstance(raw, list):
-            return False, "invalid_schema"
+            return False, "invalid_schema", ()
+        if len(raw) > 100:
+            return False, "payload_too_large", ()
         try:
-            candidates = tuple(decode_candidate(c) for c in raw[:100])
+            candidates = tuple(decode_candidate(c) for c in raw)
         except (ValueError, TypeError):
-            return False, "invalid_schema"
+            return False, "invalid_schema", ()
         merged = Snapshot(
             market=snap.market, source=snap.source, source_epoch=snap.source_epoch,
             generation=snap.generation, sequence=snap.sequence,
@@ -140,11 +203,12 @@ class MarketBridgeProvider:
             reason=snap.reason, market_state=snap.market_state,
             source_ts=snap.source_ts, received_ts=snap.received_ts,
             quotes=snap.quotes, candidates=candidates)
-        return validate_snapshot(
+        ok, reason = validate_snapshot(
             merged, expected_market=self.market, expected_source=self.expected_source,
             source_epoch=self.source_epoch, generation=self.generation, now=now,
             max_source_age_s=self.max_source_age_s,
             required_symbols=self.required_symbols)
+        return ok, reason, candidates if ok else ()
 
     def _publish(self, snap: Snapshot, now: float) -> Envelope:
         envelope = Envelope(
@@ -195,4 +259,6 @@ class MarketBridgeProvider:
             "reason": reason, "generation": self.generation,
             "source": self.expected_source, "publisher": self.publisher,
             "host_epoch": self.host_epoch,
+            "subscriptions": {"status": self._last_subscription_status,
+                              "symbol_count": self._last_subscription_count},
         }

@@ -41,5 +41,8 @@ credential_file = "<owner-private-config>/market-bridge-stocks.key"
 lease_ttl_s = 5.0
 max_source_age_s = 15.0
 state_dir = "<state-dir>/market-data"
-snapshot_name = "market-snapshot.json"
+snapshot_name = "market-stocks-envelope.json"
 fetch_scanner = true
+# Read-only desired quote set written by the Linux PAPER worker; the provider
+# validates it and is the only component allowed to PUT /v1/subscriptions.
+subscriptions_file = "<state-dir>/market-data/market-stocks-subscriptions.json"
