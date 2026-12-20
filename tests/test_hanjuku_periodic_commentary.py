@@ -888,6 +888,198 @@ def test_scheduler_does_nothing_when_disabled_or_terminal(live, monkeypatch):
     assert not (live.runtime / periodic.REQUEST).exists()
 
 
+REFLECTION_TEXT = ('第1章を1勝0敗で終えました。ながはま城を確保した流れを支えに、'
+                   '司令部は兵力と資金を温存しながら前線を整えました。'
+                   '攻め急がず拠点を作った判断が、この章の大きな収穫です。'
+                   '苦しい場面でも守りを崩さず、次につなぐ形を作れました。'
+                   '城を増やす判断と戦線を保つ判断がそろった、十分な章でした。'
+                   '人民の戦いはまだ続きますが、第1章は堅実な立ち上がりだったと感じます。')
+
+
+def _chapter_one_transition(live, *, transition_age=10, include_chapter_rows=True):
+    _write(live.runtime / 'hanjuku_progress.json',
+           {**IDENTITY, 'schema': 1, 'cleared': 1, 'ambiguous': False,
+            'frame_sha256': 'a' * 64})
+    _write(live.runtime / 'hanjuku_bot.json', _bot(chapter=2))
+    rows = []
+    if include_chapter_rows:
+        rows.extend([
+            {'decision': 'battle_result', 'outcome': 'win', 'ally': 'エピィ',
+             'enemy': 'ミュスカデ', 'chapter': 1, 'at': live.now - 500, 'step': 1},
+            {'decision': 'castle_owned_observed', 'castle': 'ながはま',
+             'chapter': 1, 'at': live.now - 400, 'step': 2},
+            {'decision': 'order_launched', 'general': 'エピィ', 'target': 'ながはま',
+             'chapter': 1, 'at': live.now - 350, 'step': 3},
+            {'decision': 'battle_result', 'outcome': 'loss', 'ally': 'エピィ',
+             'enemy': '別章の敵', 'chapter': 2, 'at': live.now - 20, 'step': 4},
+        ])
+    rows.append({'decision': 'chapter_seen', 'chapter': 2, **IDENTITY,
+                 'observed_metric': {'chapter': 2}, 'previous_stage': 1,
+                 'at': live.now - transition_age, 'step': 5})
+    _decision(live.runtime / 'hanjuku_decisions.jsonl', *rows)
+
+
+def test_same_chapter_resume_evidence_is_not_a_clear_transition(live):
+    _write(live.runtime / 'hanjuku_progress.json',
+           {**IDENTITY, 'schema': 1, 'cleared': 1, 'ambiguous': False,
+            'frame_sha256': 'a' * 64})
+    _decision(live.runtime / 'hanjuku_decisions.jsonl',
+              {'decision': 'chapter_seen', 'chapter': 2, **IDENTITY,
+               'observed_metric': {'chapter': 2}, 'previous_stage': 2,
+               'at': live.now - 10, 'step': 1})
+    assert periodic._chapter_transition(live.runtime, RUN) is None
+
+
+def test_reflection_validation_rejects_periodic_or_forward_looking_frames():
+    facts = [{'kind': 'chapter_reflection', 'chapter': 1}]
+    assert periodic.reflection_ok(REFLECTION_TEXT, facts) is True
+    assert periodic.reflection_ok(REFLECTION_TEXT + '次は第2章を狙います。', facts) is False
+    assert periodic.reflection_ok(REFLECTION_TEXT.replace('第1章', '第2章'), facts) is False
+    assert periodic.reflection_ok('第1章では拠点の確保を狙い、攻め急がずに進んだ判断でした。', facts) is True
+    assert periodic.reflection_ok('第１章を１勝０敗で終えました。', facts) is True
+    assert periodic.reflection_ok('第1章を終えました。今後は補給線の立て直しを目指しましょう。', facts) is False
+    assert periodic.reflection_ok('第1章では補給線の立て直しを目指そうと考えた判断でした。', facts) is True
+    assert periodic.reflection_ok('第1章では拠点確保を狙う判断が効きました。', facts) is True
+    assert periodic.reflection_ok('第1章では拠点の確保を狙うため、兵力を温存しました。', facts) is True
+    assert periodic.reflection_ok('第1章は堅実な立ち上がりと言えます。', facts) is True
+    assert periodic.reflection_ok('第1章では次の章へ進める形を作れました。', facts) is True
+    assert periodic.reflection_ok('第1章で目指すべきだったのは堅実な拠点確保でした。', facts) is True
+    assert periodic.reflection_ok('この30分は第1章を振り返ります。', facts) is False
+    assert periodic.reflection_ok('章の感想だけを述べます。', facts) is False
+    assert periodic.reflection_ok('この章の感想だけを述べます。', facts) is False
+    assert periodic.reflection_ok('次は第2章を狙います。', []) is True
+
+
+def test_chapter_clear_reflection_preempts_the_regular_interval(live, monkeypatch):
+    _chapter_one_transition(live)
+    spawned = []
+    monkeypatch.setattr(periodic, '_spawn', lambda repo, runtime, fd, config: spawned.append(runtime))
+    g = SimpleNamespace(repo_root=live.root, config_path=live.root / 'config.toml')
+    state = _state(live)
+    state['run_started_at'] = live.now
+    state['next_at'] = live.now + 1800
+    periodic._save_state(live.runtime, state)
+
+    request = periodic.tick(g, live.game, live.runtime, RUN, IDENTITY, now=live.now)
+
+    assert request is not None and spawned == [live.runtime]
+    assert json.loads((live.runtime / periodic.STATE).read_text())['chapter_reflection_pending_seq'] == request['seq']
+    value = request['situation']
+    assert value['reflection'] == {'kind': 'chapter_clear', 'chapter': 1}
+    assert value['window']['wins'] == 1 and value['window']['losses'] == 0
+    assert value['window']['captures'] == 1 and value['window']['orders'] == 1
+    assert value['window']['battles'] == 1
+    assert '別章の敵' not in json.dumps(value, ensure_ascii=False)
+    assert '第1章クリア直後の振り返り' in periodic.build_prompt(value)
+
+
+def test_stale_chapter_transition_only_sets_the_rollout_baseline(live, monkeypatch):
+    _chapter_one_transition(live, transition_age=1000)
+    monkeypatch.setattr(periodic, '_spawn', lambda *args: pytest.fail('must not spawn'))
+    g = SimpleNamespace(repo_root=live.root, config_path=live.root / 'config.toml')
+    state = _state(live)
+    state['run_started_at'] = live.now
+    state['next_at'] = live.now + 1800
+    periodic._save_state(live.runtime, state)
+
+    assert periodic.tick(g, live.game, live.runtime, RUN, IDENTITY, now=live.now) is None
+    saved = json.loads((live.runtime / periodic.STATE).read_text())
+    assert saved['last_chapter_reflection'] == 1
+    assert saved['chapter_reflection_target'] is None
+
+
+def test_chapter_reflection_result_is_marked_exactly_once(live, monkeypatch):
+    _chapter_one_transition(live)
+    value = periodic.situation(live.runtime, RUN, _state(live), live.now,
+                             reflection_chapter=1)
+    request = {'schema': 1, 'version': periodic.VERSION, **IDENTITY, 'seq': 1,
+               'at': live.now, 'expires_at': live.now + periodic.REQUEST_TTL_S,
+               'recent_texts': [], 'situation': value}
+    _write(live.runtime / periodic.REQUEST, request)
+    monkeypatch.setattr(worker, 'load_game', lambda *args: live.game)
+    monkeypatch.setattr(worker, 'current', lambda *args, **kwargs: RUN)
+
+    status, text, _attempts, _role = worker.consume(
+        SimpleNamespace(repo_root=live.root, state_dir=live.root), live.runtime,
+        now=live.now,
+        generate_fn=lambda *args: (json.dumps({'texts': [REFLECTION_TEXT]},
+                                              ensure_ascii=False), 'RADIO_AGENTS'),
+        deliver_fn=lambda *args, **kwargs: 'enqueued')
+
+    assert status == 'enqueued' and text == REFLECTION_TEXT
+    result = json.loads((live.runtime / periodic.RESULT).read_text())
+    assert result['reflection_chapter'] == 1
+    state = periodic._state(live.runtime, IDENTITY)
+    state['chapter_reflection_target'] = 1
+    periodic._apply(live.runtime, state, result, periodic.config(live.game), live.now + 1)
+    assert state['last_chapter_reflection'] == 1
+    assert state['chapter_reflection_target'] is None
+
+
+def test_chapter_reflection_failure_is_quiet_after_the_retry_limit(live):
+    state = periodic._state(live.runtime, IDENTITY)
+    state['chapter_reflection_target'] = 1
+    state['chapter_reflection_failures'] = periodic.RETRY_LIMIT
+    result = {'schema': 1, **IDENTITY, 'seq': 1, 'at': live.now,
+              'status': 'generation_failed', 'attempts': 2, 'reflection_chapter': 1}
+
+    periodic._apply(live.runtime, state, result, periodic.config(live.game), live.now)
+
+    assert state['last_chapter_reflection'] == 1
+    assert state['chapter_reflection_target'] is None
+
+
+def test_lost_reflection_worker_uses_the_reflection_retry_budget(live, monkeypatch):
+    monkeypatch.setattr(periodic, '_spawn', lambda *args: pytest.fail('must not respawn yet'))
+    g = SimpleNamespace(repo_root=live.root, config_path=live.root / 'config.toml')
+    state = _state(live)
+    state['run_started_at'] = live.now - 1000
+    state['chapter_reflection_target'] = 1
+    state['chapter_reflection_pending_seq'] = 1
+    state['pending_seq'] = 1
+    state['seq'] = 1
+    state['last_attempt_at'] = live.now - periodic.PENDING_TIMEOUT_S - 1
+    periodic._save_state(live.runtime, state)
+
+    assert periodic.tick(g, live.game, live.runtime, RUN, IDENTITY, now=live.now) is None
+    saved = json.loads((live.runtime / periodic.STATE).read_text())
+    assert saved['pending_seq'] is None
+    assert saved['chapter_reflection_pending_seq'] is None
+    assert saved['chapter_reflection_failures'] == 1
+    assert saved['failures'] == 0
+    assert saved['chapter_reflection_target'] == 1
+    assert saved['chapter_reflection_next_at'] == live.now + 300
+
+
+def test_periodic_failures_do_not_consume_reflection_retries(live):
+    state = periodic._state(live.runtime, IDENTITY)
+    state['chapter_reflection_target'] = 1
+    state['failures'] = periodic.RETRY_LIMIT
+    result = {'schema': 1, **IDENTITY, 'seq': 1, 'at': live.now,
+              'status': 'generation_failed', 'attempts': 1, 'reflection_chapter': 1}
+
+    periodic._apply(live.runtime, state, result, periodic.config(live.game), live.now)
+
+    assert state['chapter_reflection_failures'] == 1
+    assert state['chapter_reflection_target'] == 1
+    assert state['last_chapter_reflection'] == 0
+
+
+def test_chapter_reflection_without_chapter_rows_stays_quiet(live, monkeypatch):
+    _chapter_one_transition(live, include_chapter_rows=False)
+    monkeypatch.setattr(periodic, '_spawn', lambda *args: pytest.fail('must not spawn'))
+    g = SimpleNamespace(repo_root=live.root, config_path=live.root / 'config.toml')
+    state = _state(live)
+    state['run_started_at'] = live.now
+    state['next_at'] = live.now + 1800
+    periodic._save_state(live.runtime, state)
+
+    assert periodic.tick(g, live.game, live.runtime, RUN, IDENTITY, now=live.now) is None
+    saved = json.loads((live.runtime / periodic.STATE).read_text())
+    assert saved['last_chapter_reflection'] == 1
+    assert saved['chapter_reflection_target'] is None
+
+
 def _request(live, recent=()):
     value = periodic.situation(live.runtime, RUN, _state(live), live.now)
     return {'schema': 1, 'version': periodic.VERSION, **IDENTITY, 'seq': 1,

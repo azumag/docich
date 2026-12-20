@@ -52,6 +52,8 @@ DEFER_STEP_S = 30
 RETRY_LIMIT = 2
 NO_MATERIAL_RETRY_S = 60
 MIN_WINDOW_S = 600
+REFLECTION_FRESH_S = 900
+TRANSITION_SCAN_S = 30
 
 RETRY_STATUSES = frozenset({'duplicate', 'invalid_output', 'generation_failed',
                             'timeout', 'unavailable', 'worker_error',
@@ -222,7 +224,12 @@ def _state(runtime_dir, identity):
             ('last_delivered_at', None), ('pending_seq', None),
             ('last_result_seq', 0), ('failures', 0), ('recent_texts', []),
             ('defer_since', None), ('run_started_at', 0.0), ('focus_history', []),
-            ('last_macro', {}), ('macro_history', [])):
+            ('last_macro', {}), ('macro_history', []),
+            ('last_chapter_reflection', 0), ('chapter_reflection_next_at', 0.0),
+            ('chapter_reflection_target', None),
+            ('chapter_transition_scan_at', 0.0),
+            ('chapter_reflection_failures', 0),
+            ('chapter_reflection_pending_seq', None)):
         value = row.get(key, default)
         state[key] = value
     if not _record(state['next_at']):
@@ -238,6 +245,24 @@ def _state(runtime_dir, identity):
         state['defer_since'] = None
     if not _record(state['run_started_at']):
         state['run_started_at'] = 0.0
+    if (type(state['last_chapter_reflection']) is not int
+            or not 0 <= state['last_chapter_reflection'] <= 12):
+        state['last_chapter_reflection'] = 0
+    if not _record(state['chapter_reflection_next_at']):
+        state['chapter_reflection_next_at'] = 0.0
+    if (state['chapter_reflection_target'] is not None
+            and (type(state['chapter_reflection_target']) is not int
+                 or not 1 <= state['chapter_reflection_target'] <= 12)):
+        state['chapter_reflection_target'] = None
+    if not _record(state['chapter_transition_scan_at']):
+        state['chapter_transition_scan_at'] = 0.0
+    if (type(state['chapter_reflection_failures']) is not int
+            or not 0 <= state['chapter_reflection_failures'] <= 9):
+        state['chapter_reflection_failures'] = 0
+    if (state['chapter_reflection_pending_seq'] is not None
+            and (type(state['chapter_reflection_pending_seq']) is not int
+                 or state['chapter_reflection_pending_seq'] < 1)):
+        state['chapter_reflection_pending_seq'] = None
     state['recent_texts'] = [text for text in state['recent_texts'][-RECENT:]]
     if not isinstance(state.get('focus_history'), list):
         state['focus_history'] = []
@@ -446,12 +471,13 @@ def _decision_rows(runtime_dir):
                 yield item
 
 
-def _recent_events(runtime_dir, start, end):
+def _recent_events(runtime_dir, start, end, chapter=None):
     records = []
     for record in _decision_rows(runtime_dir):
         at = record.get('at')
         if (type(at) not in (int, float) or not math.isfinite(at)
-                or not start <= at <= end or record.get('decision') not in INTERESTING):
+                or not start <= at <= end or record.get('decision') not in INTERESTING
+                or (chapter is not None and record.get('chapter') != chapter)):
             continue
         fact = _event_fact(record)
         if fact:
@@ -787,13 +813,14 @@ def _focus_outcome(fact, at, records):
     return launched
 
 
-def _focus_candidates(runtime_dir, start, end):
+def _focus_candidates(runtime_dir, start, end, chapter=None):
     found = []
     records = []
     for record in _decision_rows(runtime_dir):
         at = record.get('at')
         if (type(at) not in (int, float) or not math.isfinite(at)
-                or not start <= at <= end):
+                or not start <= at <= end
+                or (chapter is not None and record.get('chapter') != chapter)):
             continue
         records.append((at, record))
         fact = _focus_fact(record)
@@ -827,6 +854,47 @@ def _choose_focus(found, history):
         last.get(item[1]['category'], -1),
         -item[0]))
     return fact
+
+
+def _policy_and_progress(runtime_dir, run):
+    """Read the bounded policy/progress evidence for this exact run."""
+    try:
+        bot = read_record(Path(runtime_dir) / 'hanjuku_bot.json', limit=256 * 1024)
+        if any(bot.get(key) is not None and bot.get(key) != value
+               for key, value in checked_identity(run).items()):
+            bot = {}
+    except Exception:
+        bot = {}
+    policy = bot.get('policy') if isinstance(bot.get('policy'), dict) else {}
+    try:
+        progress = read_record(Path(runtime_dir) / 'hanjuku_progress.json', limit=8192)
+        if any(progress.get(key) not in (None, value) for key, value in checked_identity(run).items()):
+            progress = {}
+    except Exception:
+        progress = {}
+    return policy, progress
+
+
+def _chapter_transition(runtime_dir, run):
+    """Latest measured chapter transition in this run, as a cleared count."""
+    identity = checked_identity(run)
+    latest = None
+    for record in _decision_rows(runtime_dir):
+        if record.get('decision') != 'chapter_seen':
+            continue
+        if any(key in record and record.get(key) != value
+               for key, value in identity.items()):
+            continue
+        metric = record.get('observed_metric') if isinstance(record.get('observed_metric'), dict) else {}
+        chapter = metric.get('chapter') if type(metric.get('chapter')) is int else record.get('chapter')
+        at = record.get('at')
+        if (type(chapter) is not int or not 2 <= chapter <= 12
+                or record.get('previous_stage') != chapter - 1
+                or type(at) not in (int, float) or not math.isfinite(at)):
+            continue
+        if latest is None or at > latest['at']:
+            latest = {'cleared': chapter - 1, 'at': at}
+    return latest
 
 
 def _progress(policy, progress):
@@ -1157,31 +1225,33 @@ def _macro_angles(macro, history):
     return angles
 
 
-def situation(runtime_dir, run, state, now):
+def situation(runtime_dir, run, state, now, *, reflection_chapter=None):
     """A bounded, whitelisted snapshot; no paths, identities or free-form reasons."""
-    try:
-        bot = read_record(Path(runtime_dir) / 'hanjuku_bot.json', limit=256 * 1024)
-        if any(bot.get(key) is not None and bot.get(key) != value
-               for key, value in checked_identity(run).items()):
-            bot = {}
-    except Exception:
-        bot = {}
-    policy = bot.get('policy') if isinstance(bot.get('policy'), dict) else {}
-    try:
-        progress = read_record(Path(runtime_dir) / 'hanjuku_progress.json', limit=8192)
-        if any(progress.get(key) not in (None, value) for key, value in checked_identity(run).items()):
-            progress = {}
-    except Exception:
-        progress = {}
-    last = state.get('last_delivered_at')
-    if not isinstance(last, (int, float)) or not math.isfinite(last) or last > now:
-        last = max(state.get('run_started_at') or 0, now - 900.0)
-    window_start = max(last, now - 2 * 900.0)
-    events = _recent_events(runtime_dir, window_start, now)
-    focus = _choose_focus(_focus_candidates(runtime_dir, window_start, now),
+    policy, progress = _policy_and_progress(runtime_dir, run)
+    if reflection_chapter is not None:
+        rows = []
+        for record in _decision_rows(runtime_dir):
+            at = record.get('at')
+            if (type(at) in (int, float) and math.isfinite(at) and at <= now
+                    and record.get('chapter') == reflection_chapter):
+                rows.append(record)
+        if not rows:
+            return None
+        window_start = min(record['at'] for record in rows)
+    else:
+        last = state.get('last_delivered_at')
+        if not isinstance(last, (int, float)) or not math.isfinite(last) or last > now:
+            last = max(state.get('run_started_at') or 0, now - 900.0)
+        window_start = max(last, now - 2 * 900.0)
+    events = _recent_events(runtime_dir, window_start, now, chapter=reflection_chapter)
+    focus = _choose_focus(_focus_candidates(runtime_dir, window_start, now,
+                                            chapter=reflection_chapter),
                           state.get('focus_history') or [])
     progress_value = _progress(policy, progress)
-    current = _current(policy)
+    # A chapter retrospective is evidence about the finished chapter.  Current
+    # battle/order/economy state belongs to the next chapter and would invite
+    # anachronistic claims, so it is deliberately absent there.
+    current = {} if reflection_chapter is not None else _current(policy)
     if focus is None:
         order = current.get('order') if isinstance(current.get('order'), dict) else None
         if order and _name(order.get('target')):
@@ -1213,7 +1283,9 @@ def situation(runtime_dir, run, state, now):
 
     for index, record in enumerate(_decision_rows(runtime_dir)):
         at = record.get('at')
-        if type(at) not in (int, float) or not math.isfinite(at) or not window_start <= at <= now:
+        if (type(at) not in (int, float) or not math.isfinite(at)
+                or not window_start <= at <= now
+                or (reflection_chapter is not None and record.get('chapter') != reflection_chapter)):
             continue
         kind = record.get('decision')
         metric = record.get('observed_metric') if isinstance(record.get('observed_metric'), dict) else {}
@@ -1254,7 +1326,7 @@ def situation(runtime_dir, run, state, now):
         window.update(top_general=general, top_general_wins=count)
     if not events and not current and not progress_value and not focus:
         return None
-    macro = _macro(policy, window, state)
+    macro = {} if reflection_chapter is not None else _macro(policy, window, state)
     result = {'window': window, 'events': events, 'current': current}
     if macro:
         result['macro'] = macro
@@ -1265,6 +1337,8 @@ def situation(runtime_dir, run, state, now):
         result['focus'] = focus
     if progress_value:
         result['progress'] = progress_value
+    if reflection_chapter is not None:
+        result['reflection'] = {'kind': 'chapter_clear', 'chapter': reflection_chapter}
     return result
 
 
@@ -1273,6 +1347,10 @@ def flatten(situation_value):
     facts = []
     if isinstance(situation_value.get('progress'), dict):
         facts.append({'kind': 'progress', **situation_value['progress']})
+    if isinstance(situation_value.get('reflection'), dict):
+        chapter = situation_value['reflection'].get('chapter')
+        if type(chapter) is int:
+            facts.append({'kind': 'chapter_reflection', 'chapter': chapter})
     if isinstance(situation_value.get('window'), dict):
         facts.append({'kind': 'window', **situation_value['window']})
     for event in situation_value.get('events') or []:
@@ -1297,10 +1375,20 @@ def flatten(situation_value):
 def build_prompt(situation_value, recent=(), avoid=(), persona=None):
     avoid = [text for text in [*recent, *avoid] if isinstance(text, str)][-8:]
     persona = persona or DEFAULT_PERSONA
+    reflection = situation_value.get('reflection') if isinstance(situation_value, dict) else None
+    reflection_chapter = reflection.get('chapter') if isinstance(reflection, dict) else None
     return '\n'.join([
         'あなたはSFC「半熟英雄」の長期戦を観戦する、ソ連の放送局の現場解説員です。',
         'ペルソナ: ' + persona,
         '',
+        *([
+            '## 今回の枠（章クリア振り返り。後述の定期報告の構成指示より優先）',
+            f'これは第{reflection_chapter}章クリア直後の振り返りです。状況の events と window は'
+            f'第{reflection_chapter}章の観測済み記録です。章全体を回顧し、重要な転換点・勝敗・城の出入り・'
+            '兵站判断を振り返ってください。最後は次の予定の報告ではなく、この章を終えた感想で'
+            '締めてください。「この30分」など定期報告の枠として書かないでください。',
+            '',
+        ] if type(reflection_chapter) is int else []),
         '## 役割',
         '視聴者に、司令部の戦況と戦略意図をわかりやすく解説してください。',
         '事実を並べるのではなく、司令部がなぜその判断を選んだのかを戦略の言葉で'
@@ -1705,6 +1793,24 @@ def history_ok(text):
     return True
 
 
+def reflection_ok(text, facts):
+    """Chapter retrospectives must be retrospectives, not periodic previews."""
+    reflection = next((fact for fact in facts
+                       if fact.get('kind') == 'chapter_reflection'), None)
+    if not isinstance(reflection, dict):
+        return True
+    chapter = reflection.get('chapter')
+    normalized = re.sub(r'\s+', '', text).translate(str.maketrans('０１２３４５６７８９', '0123456789'))
+    if type(chapter) is int:
+        if f'{chapter}章' not in normalized:
+            return False
+        if any(int(value) != chapter for value in re.findall(r'([0-9]+)章', normalized)):
+            return False
+    if re.search(r'(?:この)?30分|三十分|定期報告', normalized):
+        return False
+    return not re.search(r'次の章では|次章では|次は|これから|今後|予定', normalized)
+
+
 def focus_clear(text, focus, facts, max_names=4):
     """The first two sentences must name the focus; keep background names small."""
     if not isinstance(focus, dict):
@@ -2023,6 +2129,8 @@ def _result(runtime_dir, identity, now):
 
 def _apply(runtime_dir, state, result, cfg, now):
     status = result['status']
+    reflection_chapter = result.get('reflection_chapter')
+    is_reflection = type(reflection_chapter) is int and 1 <= reflection_chapter <= 12
     changed = True
     if status == 'enqueued' and not (isinstance(result.get('text'), str)
                                      and MIN_TEXT <= len(result['text'].strip()) <= MAX_TEXT):
@@ -2045,14 +2153,31 @@ def _apply(runtime_dir, state, result, cfg, now):
         state['last_delivered_at'] = result['at']
         state['next_at'] = max(result['at'] + cfg['interval_s'], now + 60.0)
         state['failures'] = 0
+        if is_reflection:
+            state['chapter_reflection_failures'] = 0
     elif status in RETRY_STATUSES:
-        state['failures'] = min(9, state['failures'] + 1)
-        state['next_at'] = now + (cfg['interval_s'] if state['failures'] > RETRY_LIMIT
+        if is_reflection:
+            state['chapter_reflection_failures'] = min(
+                9, state['chapter_reflection_failures'] + 1)
+        else:
+            state['failures'] = min(9, state['failures'] + 1)
+        failures = state['chapter_reflection_failures'] if is_reflection else state['failures']
+        state['next_at'] = now + (cfg['interval_s'] if failures > RETRY_LIMIT
                                   else cfg['retry_s'])
     else:
         state['failures'] = 0
         state['next_at'] = now + cfg['interval_s']
+    if is_reflection:
+        delay = cfg['interval_s'] if status in QUIET_STATUSES else cfg['retry_s']
+        state['chapter_reflection_next_at'] = now + delay
+        if status == 'enqueued' or state['chapter_reflection_failures'] > RETRY_LIMIT:
+            state['last_chapter_reflection'] = max(
+                state.get('last_chapter_reflection') or 0, reflection_chapter)
+            if state.get('chapter_reflection_target') == reflection_chapter:
+                state['chapter_reflection_target'] = None
     state['last_result_seq'] = result['seq']
+    if is_reflection and state.get('chapter_reflection_pending_seq') == result['seq']:
+        state['chapter_reflection_pending_seq'] = None
     state['pending_seq'] = None
     state['defer_since'] = None
     _log(runtime_dir, {'event': 'applied', 'status': status, 'seq': result['seq'],
@@ -2101,12 +2226,50 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
                     if changed:
                         _save_state(runtime_dir, state)
                     return None
+            reflection_pending = (state['chapter_reflection_pending_seq'] is not None
+                                  and state['chapter_reflection_pending_seq'] == state['pending_seq'])
             state['pending_seq'] = None
-            state['failures'] = min(9, state['failures'] + 1)
+            if reflection_pending:
+                state['chapter_reflection_pending_seq'] = None
+                state['chapter_reflection_failures'] = min(
+                    9, state['chapter_reflection_failures'] + 1)
+                state['chapter_reflection_next_at'] = now + cfg['retry_s']
+                if (state['chapter_reflection_failures'] > RETRY_LIMIT
+                        and type(state.get('chapter_reflection_target')) is int):
+                    state['last_chapter_reflection'] = max(
+                        state.get('last_chapter_reflection') or 0,
+                        state['chapter_reflection_target'])
+                    state['chapter_reflection_target'] = None
+            else:
+                state['failures'] = min(9, state['failures'] + 1)
             state['next_at'] = now + cfg['retry_s']
             _log(runtime_dir, {'event': 'worker_lost', 'seq': state['seq']})
             changed = True
-    if now < state['next_at']:
+    transition = None
+    if (state['chapter_reflection_target'] is None
+            and now - state['chapter_transition_scan_at'] >= TRANSITION_SCAN_S):
+        state['chapter_transition_scan_at'] = now
+        changed = True
+        transition = _chapter_transition(runtime_dir, run)
+    if transition is not None:
+        if now - transition['at'] <= REFLECTION_FRESH_S:
+            if transition['cleared'] > state['last_chapter_reflection']:
+                state['chapter_reflection_target'] = transition['cleared']
+                changed = True
+        elif transition['cleared'] > state['last_chapter_reflection']:
+            # A transition already old when this feature first sees it is a
+            # baseline, not a fresh clear worth interrupting the schedule for.
+            state['last_chapter_reflection'] = transition['cleared']
+            changed = True
+    reflection_chapter = None
+    if (type(state['chapter_reflection_target']) is int
+            and now >= state['chapter_reflection_next_at']):
+        reflection_chapter = state['chapter_reflection_target']
+    if reflection_chapter is not None and state['pending_seq'] is not None:
+        if changed:
+            _save_state(runtime_dir, state)
+        return None
+    if now < state['next_at'] and reflection_chapter is None:
         if changed:
             _save_state(runtime_dir, state)
         return None
@@ -2117,7 +2280,8 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
         return None
     cfg = live
     last = state.get('last_delivered_at')
-    if (isinstance(last, (int, float)) and math.isfinite(last)
+    if (reflection_chapter is None
+            and isinstance(last, (int, float)) and math.isfinite(last)
             and 0 <= now - last < MIN_WINDOW_S):
         state['next_at'] = max(now + 30.0, last + MIN_WINDOW_S)
         _save_state(runtime_dir, state)
@@ -2133,9 +2297,15 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
             return None
     else:
         state['defer_since'] = None
-    value = situation(runtime_dir, run, state, now)
+    value = situation(runtime_dir, run, state, now,
+                      reflection_chapter=reflection_chapter)
     if value is None:
         state['next_at'] = now + NO_MATERIAL_RETRY_S
+        if reflection_chapter is not None:
+            # Historical decision rows cannot appear later; without them a
+            # chapter-specific retrospective would be ungrounded, so stay quiet.
+            state['last_chapter_reflection'] = reflection_chapter
+            state['chapter_reflection_target'] = None
         _save_state(runtime_dir, state)
         _log(runtime_dir, {'event': 'skipped', 'reason': 'no_material'})
         return None
@@ -2158,14 +2328,28 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
             return None
         state.update(seq=seq, last_attempt_at=now, pending_seq=seq,
                      next_at=now + cfg['interval_s'], defer_since=None)
+        if reflection_chapter is not None:
+            state['chapter_reflection_next_at'] = now + cfg['retry_s']
+            state['chapter_reflection_pending_seq'] = seq
+        else:
+            state['chapter_reflection_pending_seq'] = None
         _save_state(runtime_dir, state)
         try:
             config_path = getattr(g, 'config_path', None) or (
                 Path(g.repo_root) / 'config/docich.toml')
             _spawn(g.repo_root, runtime_dir, fd, config_path)
         except Exception:
-            state.update(pending_seq=None, failures=min(9, state['failures'] + 1),
-                         next_at=now + cfg['retry_s'])
+            state['pending_seq'] = None
+            state['chapter_reflection_pending_seq'] = None
+            if reflection_chapter is not None:
+                state['chapter_reflection_failures'] = min(
+                    9, state['chapter_reflection_failures'] + 1)
+                if state['chapter_reflection_failures'] > RETRY_LIMIT:
+                    state['last_chapter_reflection'] = reflection_chapter
+                    state['chapter_reflection_target'] = None
+            else:
+                state['failures'] = min(9, state['failures'] + 1)
+            state['next_at'] = now + cfg['retry_s']
             _save_state(runtime_dir, state)
             _log(runtime_dir, {'event': 'skipped', 'reason': 'spawn_failed'})
             return None

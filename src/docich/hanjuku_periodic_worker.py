@@ -245,6 +245,14 @@ def _delivery_status(value):
     return 'delivery_failed'
 
 
+def _request_reflection_chapter(value):
+    if not isinstance(value, dict) or not isinstance(value.get('situation'), dict):
+        return None
+    reflection = value['situation'].get('reflection')
+    chapter = reflection.get('chapter') if isinstance(reflection, dict) else None
+    return chapter if type(chapter) is int and 1 <= chapter <= 12 else None
+
+
 def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
     """Consume one request.  Returns ``(status, text, attempts, role)``."""
     runtime = Path(runtime)
@@ -256,16 +264,19 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         return 'stale', None, 0, None
     if runtime.name != identity['runtime_id']:
         return 'stale', None, 0, None
+    request_reflection_chapter = _request_reflection_chapter(request_file)
     try:
         game = load_game(g, 'hanjuku-hero')
         cfg = periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))
     except Exception:
         _write_result(runtime, identity, int(request_file.get('seq') or 0),
-                      'unavailable', None, 0, None)
+                      'unavailable', None, 0, None,
+                      reflection_chapter=request_reflection_chapter)
         return 'unavailable', None, 0, None
     if not cfg['enabled']:
         _write_result(runtime, identity, int(request_file.get('seq') or 0),
-                      'disabled', None, 0, None)
+                      'disabled', None, 0, None,
+                      reflection_chapter=request_reflection_chapter)
         return 'disabled', None, 0, None
     if cfg.get('agents'):
         os.environ['HANJUKU_PERIODIC_AGENTS'] = cfg['agents']
@@ -273,10 +284,11 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         os.environ.pop('HANJUKU_PERIODIC_AGENTS', None)
     try:
         request = checked_request(runtime, identity, now)
+        request_reflection_chapter = _request_reflection_chapter(request)
         current(g, game, runtime, request, now=now)
     except periodic.PeriodicError as exc:
         _write_result(runtime, identity, int(request_file.get('seq') or 0), exc.reason,
-                      None, 0, None)
+                      None, 0, None, reflection_chapter=request_reflection_chapter)
         return exc.reason, None, 0, None
     facts = periodic.flatten(request['situation'])
     focus_fact = request['situation'].get('focus') if isinstance(request['situation'], dict) else None
@@ -337,7 +349,8 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
                 ('grounded', lambda text: True)):
             valid = [text for text in candidates
                      if periodic.valid_text(text, facts)
-                     and periodic.history_ok(text) and predicate(text)]
+                     and periodic.history_ok(text) and periodic.reflection_ok(text, facts)
+                     and predicate(text)]
             if valid:
                 tier = name
                 break
@@ -359,7 +372,8 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         status = 'enqueued'
         break
     if chosen is None:
-        _write_result(runtime, identity, request['seq'], status, None, attempts, role)
+        _write_result(runtime, identity, request['seq'], status, None, attempts, role,
+                      reflection_chapter=request_reflection_chapter)
         _log(runtime, {'event': 'skipped', 'reason': status, 'seq': request['seq'],
                        'attempts': attempts})
         return status, None, attempts, role
@@ -368,7 +382,8 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         if not periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))['enabled']:
             raise periodic.PeriodicError('disabled')
     except periodic.PeriodicError as exc:
-        _write_result(runtime, identity, request['seq'], exc.reason, None, attempts, role)
+        _write_result(runtime, identity, request['seq'], exc.reason, None, attempts, role,
+                      reflection_chapter=request_reflection_chapter)
         return exc.reason, None, attempts, role
     if deliver_fn is None:
         from .hanjuku_narration import deliver_periodic as deliver_fn
@@ -381,19 +396,21 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
     status = _delivery_status(delivered)
     if status == 'enqueued':
         _write_result(runtime, identity, request['seq'], status, chosen, attempts, role,
-                      focus=focus, macro=macro, macro_angles=macro_angles)
+                      focus=focus, macro=macro, macro_angles=macro_angles,
+                      reflection_chapter=request_reflection_chapter)
         _log(runtime, {'event': 'deliver_enqueued', 'seq': request['seq'],
                        'attempts': attempts, 'chars': len(chosen),
                        **({'role': role} if role else {})})
         return status, chosen, attempts, role
-    _write_result(runtime, identity, request['seq'], status, None, attempts, role)
+    _write_result(runtime, identity, request['seq'], status, None, attempts, role,
+                      reflection_chapter=request_reflection_chapter)
     _log(runtime, {'event': 'deliver_failed', 'reason': status,
                    'seq': request['seq'], 'attempts': attempts})
     return status, None, attempts, role
 
 
 def _write_result(runtime, identity, seq, status, text, attempts, role, focus=None,
-                  macro=None, macro_angles=None):
+                  macro=None, macro_angles=None, reflection_chapter=None):
     value = {'schema': 1, **identity, 'seq': seq, 'at': time.time(), 'status': status,
              'attempts': attempts}
     if isinstance(text, str):
@@ -407,6 +424,8 @@ def _write_result(runtime, identity, seq, status, text, attempts, role, focus=No
     if isinstance(macro_angles, list):
         value['macro_angles'] = [axis for axis in macro_angles[:2]
                                  if axis in periodic.MACRO_AXES]
+    if type(reflection_chapter) is int and 1 <= reflection_chapter <= 12:
+        value['reflection_chapter'] = reflection_chapter
     try:
         atomic_write_json(Path(runtime) / periodic.RESULT, value)
     except Exception:
