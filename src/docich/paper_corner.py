@@ -386,8 +386,10 @@ class PaperCornerManager:
                 try:
                     parameters = inspect.signature(self.speech).parameters.values()
                     accepts_model = any(
-                        parameter.name == 'generation_model'
-                        or parameter.kind is inspect.Parameter.VAR_KEYWORD
+                        parameter.kind is inspect.Parameter.VAR_KEYWORD
+                        or (parameter.name == 'generation_model'
+                            and parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                                   inspect.Parameter.KEYWORD_ONLY))
                         for parameter in parameters
                     )
                 except (TypeError, ValueError):
