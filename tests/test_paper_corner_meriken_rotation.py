@@ -180,9 +180,22 @@ def test_paper_owned_rotation_uses_same_text_rules_and_override_without_changing
     intro = "PAPER・暗号資産の模擬売買コーナーです。"
     text = intro + "結論からお伝えしますと、損益は確認待ちです。"
     assert soren_output.pick_paper_persona(key, corner_owner="paper") == "meriken"
-    soren_output.enqueue_paper_corner_speech(g, text, event_id=key)
-    soren_output.enqueue_paper_corner_speech(g, text, event_id=key)
+    soren_output.enqueue_paper_corner_speech(
+        g, text, event_id=key, generation_model="amd-api:DeepSeek-V4-Flash")
+    soren_output.enqueue_paper_corner_speech(
+        g, text, event_id=key, generation_model="amd-api:DeepSeek-V4-Flash")
     queue = tmp_path / "tmp/.comment_queue"
     audio, = queue.glob("*_crypto_paper.txt")
     assert audio.read_text().strip() == "損益は確認待ちです。"
     assert Path(str(audio) + ".speaker").read_text() == "314"
+    meta = json.loads(Path(str(audio)[:-len(".txt")] + ".meta.json").read_text(encoding="utf-8"))
+    assert meta == {"model": "amd-api:DeepSeek-V4-Flash", "corner": "crypto_paper"}
+
+
+def test_paper_speech_rejects_invalid_generation_model_metadata(tmp_path, monkeypatch):
+    monkeypatch.setattr(soren_output, "resolve_soren_root", lambda _g: tmp_path)
+    g = load_global(tmp_path)
+    with pytest.raises(soren_output.SorenOutputError):
+        soren_output.enqueue_paper_corner_speech(
+            g, "本文です。", event_id="corner-rotation:paper:2026-10-05:script:1",
+            generation_model="bad model with spaces")

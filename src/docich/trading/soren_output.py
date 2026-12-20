@@ -172,12 +172,15 @@ def _retry_pending_hanjuku_terminal(g: GlobalConfig, *, exclude_key: str = "") -
             )
 
 
-def enqueue_paper_corner_speech(g: GlobalConfig, text: str, *, event_id: str = "") -> None:
+def enqueue_paper_corner_speech(g: GlobalConfig, text: str, *, event_id: str = "",
+                                generation_model: str = "") -> None:
     """PAPER-owned delivery, including the shared rotation namespace."""
-    enqueue_speech(g, text, event_id=event_id, corner_owner="paper")
+    enqueue_speech(g, text, event_id=event_id, corner_owner="paper",
+                   generation_model=generation_model)
 
 
-def enqueue_speech(g: GlobalConfig, text: str, *, event_id: str = "", corner_owner: str = "") -> None:
+def enqueue_speech(g: GlobalConfig, text: str, *, event_id: str = "", corner_owner: str = "",
+                   generation_model: str = "") -> None:
     # Reuse the same production Soren comment-audio queue used by Web UI.  The
     # paper event id is a durable sink-side dedupe key so a crash after enqueue
     # but before notification ACK cannot cause a later replay.
@@ -190,7 +193,8 @@ def enqueue_speech(g: GlobalConfig, text: str, *, event_id: str = "", corner_own
     try:
         from .. import webui
         result = webui._enqueue_audio_text(
-            root, speech_text, "crypto_paper", speaker=speaker, delivery_key=event_id
+            root, speech_text, "crypto_paper", speaker=speaker, delivery_key=event_id,
+            generation_model=generation_model,
         )
     except Exception as exc:
         raise SorenOutputError("Soren audio queue delivery failed") from exc

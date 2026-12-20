@@ -602,18 +602,25 @@ class TestAudioQueue(unittest.TestCase):
             root = Path(tmp)
             real_replace = os.replace
             def crash_before_publish(src, dst):
-                if Path(dst).name.startswith("comment_announce_"):
+                if Path(dst).name.startswith("comment_announce_") and Path(dst).suffix == ".txt":
                     raise SystemExit("process died before publish")
                 return real_replace(src, dst)
             with mock.patch("docich.webui.os.replace", side_effect=crash_before_publish):
                 with self.assertRaises(SystemExit):
-                    webui._enqueue_audio_text(root, "PAPER 模擬通知", "crypto_paper", delivery_key="crash:prepared")
+                    webui._enqueue_audio_text(
+                        root, "PAPER 模擬通知", "crypto_paper", delivery_key="crash:prepared",
+                        generation_model="amd-api:DeepSeek-V4-Flash")
             queue = root / "tmp/.comment_queue"
             self.assertEqual(list(queue.glob("comment_announce_*.txt")), [])
             with mock.patch("docich.webui.time.time", return_value=time.time() + 1000):
                 result = webui._enqueue_audio_text(root, "PAPER 模擬通知", "crypto_paper", delivery_key="crash:prepared")
             self.assertFalse(result["dedup"])
-            self.assertEqual(len(list(queue.glob("comment_announce_*.txt"))), 1)
+            audio = list(queue.glob("comment_announce_*.txt"))
+            self.assertEqual(len(audio), 1)
+            meta = json.loads(Path(str(audio[0])[:-len(".txt")] + ".meta.json").read_text(encoding="utf-8"))
+            # The first crashed attempt persisted the model in the receipt; the
+            # retry need not know it again for the same durable event.
+            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4-Flash", "corner": "crypto_paper"})
 
     def test_audio_delivery_publish_crash_remains_dedup_after_consumption(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -621,7 +628,7 @@ class TestAudioQueue(unittest.TestCase):
             real_replace = os.replace
             def crash_after_publish(src, dst):
                 result = real_replace(src, dst)
-                if Path(dst).name.startswith("comment_announce_"):
+                if Path(dst).name.startswith("comment_announce_") and Path(dst).suffix == ".txt":
                     Path(dst).unlink()  # consumer can finish before producer ACK
                     raise SystemExit("process died after publish")
                 return result
@@ -663,6 +670,10 @@ class TestAudioQueue(unittest.TestCase):
                 webui._enqueue_audio_text(root, "ok", "bad source!")
             with self.assertRaises(ValueError):
                 webui._enqueue_audio_text(root, "ok", "webui_test", speaker="bad speaker!")
+            with self.assertRaises(ValueError):
+                webui._enqueue_audio_text(
+                    root, "ok", "crypto_paper", delivery_key="fill:event",
+                    generation_model="bad model with spaces")
 
     def test_list_audio_queue(self):
         with tempfile.TemporaryDirectory() as tmp:
