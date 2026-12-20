@@ -13,6 +13,7 @@ from docich.hanjuku_bot import classify, decide
 ORDINARY_A = {'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}
 from docich.hanjuku_pixels import Frame, read_png
 from docich.hanjuku.state.regions import flow as _flow, journal as _journal, world as _world
+from docich.hanjuku.state import egg_memory
 
 
 class Canvas(BaseCanvas):
@@ -565,6 +566,25 @@ def test_necessary_broken_egg_repair_has_no_wage_hold(gold, dispatched):
     assert (_state_flow(mem)['house']['phase'] != 'close') is dispatched
     deferred = any(r['decision'] == 'house_general_deferred' for r in mem.get('_records', []))
     assert deferred is (not dispatched)
+
+
+def test_acquired_one_shot_broken_shell_is_not_queued_for_repair():
+    mem = memory('leave_roster', pending=['ゼウス'])
+    egg_memory.observe(mem, 'ゼウス', egg=None, uses=None, present=False,
+                       broken=True, source=egg_memory.BATTLE_USE, unrepairable=True)
+    # A later status row rewrites the same broken shell but must not erase the
+    # acquired one-shot provenance that makes it unrepairable.
+    egg_memory.observe(mem, 'ゼウス', egg=None, uses=None, present=False,
+                       broken=True, source=egg_memory.STATUS)
+
+    house._next_general(mem)
+
+    assert _state_flow(mem)['house']['phase'] == 'close'
+    assert _state_flow(mem)['house']['pending'] == []
+
+    egg_memory.observe(mem, 'ゼウス', egg='ワンダーエッグ', uses=4, present=True,
+                       source=egg_memory.STATUS)
+    assert egg_memory.broken_unrepairable_one_shot(mem, 'ゼウス') is False
 
 
 @pytest.mark.parametrize('gold,item', [(49, None), (50, 'ピアス'), (60, 'ピアス'), (79, 'ピアス')])

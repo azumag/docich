@@ -116,7 +116,7 @@ def test_an_egg_is_the_screens_reading_else_the_rosters():
     mem = memory()
     mem['egg_types'].update({'キャラウェイ': 'いっぱつエッグ', 'ヘスティア': 'くさってる'})
     assert orders._holds_egg(mem, 'キャラウェイ')            # bought or given since
-    assert not orders._holds_egg(mem, 'ヘスティア')
+    assert orders._holds_egg(mem, 'ヘスティア')              # くさってる is the usable zombie egg type
     assert orders._holds_egg(mem, 'ゼウス') and not orders._holds_egg(mem, 'カペリーニ')
     mem['egg_uses']['アルテミス'] = 0
     assert not orders._holds_egg(mem, 'アルテミス')

@@ -2119,8 +2119,11 @@ def _battle_egg_table(mem, general, side):
             egg_for_use = observed_type
             if egg_for_use is None:
                 egg_for_use = (reference.general_profile(canonical) or {}).get('egg_type')
-            if egg_for_use in ('いっぱつ', 'いっぱつエッグ'):
-                uses = 0
+            if reference.normalize_egg_type(egg_for_use) in ('いっぱつ', 'キング'):
+                # The transformation reference makes a use-once egg broken/none
+                # after the summon, not the same type with one zero-use row left.
+                observed_type = '－'
+                uses = None
     enemy_uses_observed = None
     if side != 'ally':
         # egg_uses/egg_memory are allied roster ledgers. Enemy use counts are
@@ -2175,12 +2178,14 @@ def _egg_plan(mem, cur):
     enemy_max, ally_max, excluded = _egg_max_hp(cur)
     total = (enemy_max + ally_max
              if type(enemy_max) is int and type(ally_max) is int else None)
-    # 敵卵の状態: 静的な保有能力と、この戦闘で観測した使用/落下推定を分ける。
-    # どちらも「実際に落とした」確定証跡ではない (既存の egg_drop_watch と同じ)。
+    # 敵卵の状態: 静的な保有能力と、この戦闘で観測した使用/落下を分ける。
+    # HP低下だけの落下は unconfirmed、固定台詞で読めたものだけ confirmed。
     if triggers.has_egg is False:
         egg_state = 'none'
     elif triggers.has_egg is None:
         egg_state = 'unknown'
+    elif cur.get('enemy_egg_drop_confirmed') is True:
+        egg_state = 'dropped_confirmed'
     elif cur.get('enemy_egg_drop_expected') is True:
         egg_state = 'dropped_unconfirmed'
     elif cur.get('egg_battle') or cur.get('card_summon_observed'):
@@ -2218,6 +2223,7 @@ def _egg_plan(mem, cur):
                        else 'unknown' if excluded or total is None or egg_state == 'unknown'
                        else 'no_egg' if egg_state == 'none'
                        else 'used' if egg_state == 'used'
+                       else 'dropped_confirmed' if egg_state == 'dropped_confirmed'
                        else 'dropped_unconfirmed' if egg_state == 'dropped_unconfirmed'
                        # 思考0は敵の自発使用がないだけで、卵落としの対象外ではない。
                        # 携行が未確認でも実行面は fail-closed で not_droppable のままにし、
