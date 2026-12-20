@@ -137,8 +137,11 @@ class BroadcastTemplateOwnershipTest(unittest.TestCase):
         # The fixed bottom-rail box keeps short text readable at 12px and only
         # steps down as the weighted character count grows.
         html = TEMPLATE.read_text(encoding="utf-8")
-        self.assertIn("function speechBodyLabel(label)", html)
-        self.assertIn("text.replace(/^読み上げ中\\s*/, '')", html)
+        self.assertIn("function speechParts(item)", html)
+        self.assertIn("function speechCard(generators)", html)
+        self.assertIn("return `読み上げ中：${elapsedSecondsLabel(epoch)}`;", html)
+        self.assertIn("body: `${parts.kind} / ${parts.provider} / ${parts.model}`,", html)
+        self.assertIn("const displayItems = [...speechStatusCards, ...generatorEvents, ...events];", html)
         self.assertIn("function sayBodyFit(text)", html)
         self.assertIn("if (weight <= 42) return { fontSize: '12px', lineClamp: '2' };", html)
         self.assertIn("if (weight <= 60) return { fontSize: '11px', lineClamp: '3' };", html)

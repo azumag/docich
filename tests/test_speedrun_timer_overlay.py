@@ -448,8 +448,15 @@ def test_speech_playback_stays_in_the_lower_card_without_the_top_banner(overlay_
             assert await page.locator("#summary").evaluate(
                 "(el) => getComputedStyle(el).display") == "grid"
             titles = await page.locator("#toast-grid .toast .toast-title").all_inner_texts()
-            assert "読み上げ中" in titles
+            assert any(re.fullmatch(r"読み上げ中：\d+秒", title) for title in titles)
             assert "AI思考中" not in titles
+            first_speech_title = await page.locator("#toast-grid .toast.say .toast-title").first.inner_text()
+            await page.wait_for_function(
+                "(initial) => document.querySelector('#toast-grid .toast.say .toast-title')?.textContent !== initial",
+                arg=first_speech_title,
+                timeout=3000)
+            body = await page.locator("#toast-grid .toast.say .toast-body").first.inner_text()
+            assert body == "コメント / — / —"
         finally:
             await context.close()
 
@@ -469,8 +476,40 @@ def test_reading_and_generation_stay_in_lower_cards_without_the_top_banner(overl
                 timeout=4000)
             assert "active" not in ((await page.locator("#gen-top").get_attribute("class")) or "")
             titles = await page.locator("#toast-grid .toast .toast-title").all_inner_texts()
-            assert "読み上げ中" in titles
+            assert any(re.fullmatch(r"読み上げ中：\d+秒", title) for title in titles)
             assert "AI思考中" in titles
+        finally:
+            await context.close()
+
+    _run(scenario, overlay_url)
+
+
+def test_speech_card_schema_is_unified_when_events_exist(overlay_url):
+    async def scenario(browser, url):
+        now_sec = int(time.time())
+        speech_state = _state(None)
+        speech_state["notifications"]["generators"] = [{
+            "key": "say",
+            "label": "読み上げ中 (半熟英雄実況 / Direct HTTP amd-api DeepSeek-V4-Flash)",
+            "icon": "🔊",
+            "ts": now_sec - 2,
+            "speech_kind": "半熟英雄実況",
+            "generation_provider": "Direct HTTP amd-api",
+            "generation_model": "DeepSeek-V4-Flash",
+        }]
+        speech_state["notifications"]["events"] = [
+            {"ts": now_sec, "category": "system", "title": "通常イベント", "body": "イベント本文"},
+        ]
+        context, page, _holder = await _open_page(browser, url, speech_state)
+        try:
+            await page.wait_for_function(
+                "() => [...document.querySelectorAll('#toast-grid .toast.say .toast-title')].some((el) => /^読み上げ中：\\d+秒$/.test(el.textContent))",
+                timeout=4000)
+            body = await page.locator("#toast-grid .toast.say .toast-body").first.inner_text()
+            assert body == "半熟英雄実況 / Direct HTTP amd-api / DeepSeek-V4-Flash"
+            titles = await page.locator("#toast-grid .toast .toast-title").all_inner_texts()
+            assert "通常イベント" in titles
+            assert not any("🔊 読み上げ中" in title for title in titles)
         finally:
             await context.close()
 

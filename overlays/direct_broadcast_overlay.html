@@ -1715,6 +1715,12 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     const seconds = Math.max(0, Math.floor(Date.now() / 1000) - Number(epoch || 0));
     return `${Math.floor(seconds / 60)}:${pad(seconds % 60)}`;
   }
+  function elapsedSecondsLabel(epoch) {
+    return `${Math.max(0, Math.floor(Date.now() / 1000) - Number(epoch || 0))}秒`;
+  }
+  function speechTitle(epoch) {
+    return `読み上げ中：${elapsedSecondsLabel(epoch)}`;
+  }
   function ageLabel(epoch) {
     const seconds = Math.max(0, Math.floor(Date.now() / 1000) - Number(epoch || 0));
     return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m`;
@@ -3948,18 +3954,36 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       liveStatus: true,
     };
   }
-  function speechBodyLabel(label) {
-    const text = String(label || '').trim();
-    const detail = text.replace(/^読み上げ中\s*/, '').trim();
-    return detail || text;
+  function splitLegacySpeechLabel(label) {
+    let detail = String(label || '').replace(/^読み上げ中\s*/, '').trim();
+    if (detail.startsWith('(') && detail.endsWith(')')) detail = detail.slice(1, -1).trim();
+    const parts = detail.split(/\s+\/\s+/).map((part) => part.trim()).filter(Boolean);
+    const generation = parts.length > 1 ? parts.slice(1).join(' / ') : '';
+    const match = generation.match(/^(Direct HTTP|coding agent)\s+(\S+)\s+(.+)$/);
+    return {
+      kind: parts[0] || '',
+      provider: match ? `${match[1]} ${match[2]}` : generation,
+      model: match ? match[3] : '',
+    };
+  }
+  function speechParts(item) {
+    const legacy = splitLegacySpeechLabel(item?.label);
+    const part = (value, fallback) => String(value || '').trim() || String(fallback || '').trim() || '—';
+    return {
+      kind: part(item?.speech_kind, legacy.kind),
+      provider: part(item?.generation_provider, legacy.provider),
+      model: part(item?.generation_model, legacy.model),
+    };
   }
   function speechCard(generators) {
-    const labels = generators.map((item) => speechBodyLabel(item.label)).filter(Boolean).sort();
+    const item = [...generators].sort((a, b) => Number(b?.ts || 0) - Number(a?.ts || 0))[0] || {};
+    const parts = speechParts(item);
     return {
       category: 'say',
       title: '読み上げ中',
-      body: labels.join(' / ') || '音声を再生中',
+      body: `${parts.kind} / ${parts.provider} / ${parts.model}`,
       liveStatus: true,
+      startedAt: Number(item.ts || 0),
     };
   }
   function toastTextWeight(text) {
@@ -3980,7 +4004,8 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     const rawGenerators = Array.isArray(state?.notifications?.generators) ? state.notifications.generators : [];
     const speechGenerators = rawGenerators.filter((item) => isSpeechGenerator(item));
     const thinkingGenerators = rawGenerators.filter((item) => !isSpeechGenerator(item));
-    const generatorEvents = rawGenerators.map((item) => ({
+    const speechStatusCards = speechGenerators.length ? [speechCard(speechGenerators)] : [];
+    const generatorEvents = thinkingGenerators.map((item) => ({
       category: item.key || 'worker',
       title: `${item.icon || '⏳'} ${item.label || '生成中'}`,
       body: `処理継続中 ${elapsedLabel(item.ts)}`,
@@ -3988,12 +4013,11 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     }));
     if (!events.length && rawGenerators.length) {
       // 音声合成/再生はAI思考へ混ぜない。読み上げとAI思考は別カードで示す。
-      const statusCards = [];
-      if (speechGenerators.length) statusCards.push(speechCard(speechGenerators));
+      const statusCards = [...speechStatusCards];
       if (thinkingGenerators.length) statusCards.push(aiThinkingCard(thinkingGenerators));
       return [...statusCards, ...liveStatusCards().slice(0, Math.max(0, TOASTS_PER_PAGE - statusCards.length))];
     }
-    const displayItems = [...generatorEvents, ...events];
+    const displayItems = [...speechStatusCards, ...generatorEvents, ...events];
     if (!displayItems.length) {
       return liveStatusCards();
     }
@@ -4004,7 +4028,7 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
   function renderToasts() {
     const items = currentToasts();
     const key = JSON.stringify(items.map((item) => item.liveStatus
-      ? ['live-status', item.category, item.title, item.body]
+      ? ['live-status', item.category, item.title, item.body, item.startedAt || 0]
       : [item.ts, item.category, item.title, item.body]));
     const now = Math.floor(Date.now() / 1000);
     if (key === lastToastKey) {
@@ -4012,6 +4036,9 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       for (const card of toastGrid.querySelectorAll('.toast[data-live-status="1"]')) {
         const time = card.querySelector('.toast-time');
         if (time) time.textContent = timeLabel(now);
+        const speechStartedAt = Number(card.dataset.speechStartedAt || 0);
+        const title = card.querySelector('.toast-title');
+        if (title && speechStartedAt) title.textContent = speechTitle(speechStartedAt);
       }
       return;
     }
@@ -4037,7 +4064,11 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       head.className = 'toast-head';
       const title = document.createElement('div');
       title.className = 'toast-title';
-      title.textContent = item.title || item.category || 'event';
+      const speechStartedAt = category === 'say' && item.liveStatus ? Number(item.startedAt || item.ts || 0) : 0;
+      if (speechStartedAt) card.dataset.speechStartedAt = String(speechStartedAt);
+      title.textContent = speechStartedAt
+        ? speechTitle(speechStartedAt)
+        : (item.title || item.category || 'event');
       const time = document.createElement('div');
       time.className = 'toast-time';
       time.textContent = item.liveStatus ? timeLabel(now) : timeLabel(item.ts);

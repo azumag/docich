@@ -191,27 +191,36 @@ def _corner_label(raw: object) -> str:
     return _clean_overlay_text(value.replace("_", " "), 32)
 
 
-def _generation_label(raw: object) -> str:
+def _generation_parts(raw: object) -> tuple[str, str]:
+    """(generation provider label, model name) for the speaking card schema."""
     value = _clean_overlay_text(raw, 96)
     if not value or value == "unknown":
-        return ""
+        return "", ""
     if value == "docich-native":
-        return value
+        return value, ""
     provider, _, model = value.partition(":")
     model_name = model.rsplit("/", 1)[-1] if model else ""
     if provider.endswith(DIRECT_PROVIDER_SUFFIX):
-        return f"Direct HTTP {provider} {model_name or model or value}"
+        return f"Direct HTTP {provider}", model_name or model or value
     if model:
-        return f"coding agent {provider} {model_name or model}"
-    return f"coding agent {value}"
+        return f"coding agent {provider}", model_name or model
+    return f"coding agent {value}", ""
 
 
-def _speech_details(label_hint: str, content: str, base_path: Path) -> list[str]:
+def _generation_label(raw: object) -> str:
+    provider, model = _generation_parts(raw)
+    return " ".join(part for part in (provider, model) if part)
+
+
+def _speech_display_parts(label_hint: str, content: str, base_path: Path) -> dict[str, str]:
     meta = _read_speech_meta(content, base_path)
     chain = meta.get("chain") if isinstance(meta.get("chain"), dict) else {}
-    corner = _corner_label(meta.get("corner") or label_hint)
-    model = _generation_label(meta.get("model") or chain.get("final") or chain.get("primary"))
-    return [part for part in (corner, model) if part]
+    provider, model = _generation_parts(meta.get("model") or chain.get("final") or chain.get("primary"))
+    return {
+        "speech_kind": _corner_label(meta.get("corner") or label_hint),
+        "generation_provider": provider,
+        "generation_model": model,
+    }
 
 
 def _pid_alive(pid: int) -> bool:
@@ -455,7 +464,10 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
                 pass
         if say_found:
             label = "読み上げ中"
-            details = _speech_details(say_label_extra, say_content, base_path)
+            display_parts = _speech_display_parts(say_label_extra, say_content, base_path)
+            provider_model = " ".join(part for part in (
+                display_parts["generation_provider"], display_parts["generation_model"]) if part)
+            details = [part for part in (display_parts["speech_kind"], provider_model) if part]
             if details:
                 label = f"読み上げ中 ({' / '.join(details)})"
             # owner が死んでいる古い ghost は弾く（上ですでに window で弾いている）
@@ -465,6 +477,7 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
                 "label": label,
                 "phase": say_phase,
                 "ts": say_ts,
+                **display_parts,
             })
 
     return indicators
@@ -535,19 +548,6 @@ html, body {{
   overflow: hidden;
 }}
 #work-indicator.active {{ display: grid; }}
-#work-indicator.comment {{
-  background: rgba(32, 18, 78, 0.96);
-  border-color: rgba(167, 139, 250, 0.82);
-}}
-#work-indicator.comment .work-bar {{
-  background: linear-gradient(180deg, #7c3aed, #a78bfa);
-}}
-#work-indicator.comment .work-elapsed {{
-  color: #ddd6fe;
-}}
-#work-indicator.comment .work-body {{
-  color: #ede9fe;
-}}
 .work-bar {{
   background: linear-gradient(180deg, #f97316, #facc15);
 }}
@@ -678,9 +678,7 @@ html, body {{
   font-weight: 800;
   line-height: 1.15;
 }}
-.gen-loader.comment {{ border-left-color: #a78bfa; border-color: rgba(167, 139, 250, 0.55); }}
 .gen-loader.radio {{ border-left-color: #22c55e; border-color: rgba(34, 197, 94, 0.55); }}
-.gen-loader.say {{ border-left-color: #f97316; border-color: rgba(249, 115, 22, 0.55); }}
 .gen-loader .gen-icon {{ font-size: 18px; line-height: 1; }}
 .gen-loader .gen-label {{
   flex: 1;
@@ -709,9 +707,7 @@ html, body {{
   border-radius: 50%;
   animation: genSpin 0.8s linear infinite;
 }}
-.gen-loader.comment .gen-spinner {{ border-top-color: #a78bfa; }}
 .gen-loader.radio .gen-spinner {{ border-top-color: #22c55e; }}
-.gen-loader.say .gen-spinner {{ border-top-color: #f97316; }}
 @keyframes genSpin {{ to {{ transform: rotate(360deg); }} }}
 @keyframes genDots {{
   0% {{ content: ""; }}
@@ -760,30 +756,17 @@ function elapsedLabel(startedAt) {{
   const secs = elapsed % 60;
   return `${{mins}}:${{pad(secs)}}`;
 }}
-const commentGen = (GEN || []).find(g => String(g.key||'') === 'comment');
-const speechGen = (GEN || []).find(g => String(g.key||'') === 'say');
-const bannerGen = speechGen || commentGen;
-const bannerIcon = speechGen ? '🔊' : '🧠';
-const bannerLabel = speechGen ? '読み上げ中' : 'AI思考中';
-const bannerBody = speechGen ? '音声を読み上げています…' : 'AIが応答を生成しています…';
+// GEN stays embedded as the direct-overlay data source, but the legacy visible
+// surface must not draw a second speech/comment generation overlay.  The lower
+// direct broadcast card owns those states in one format.
 if (WORK && WORK.active) {{
   workIndicator.classList.add('active');
   workIndicator.querySelector('.work-title').textContent = WORK.title || 'システム自動分析・修正作業中';
   workIndicator.querySelector('.work-elapsed').textContent = elapsedLabel(WORK.ts);
-  let body = WORK.body || '';
-  if (bannerGen) {{
-    body = body ? `${{body}}  |  ${{bannerIcon}} ${{bannerLabel}} ${{elapsedLabel(bannerGen.ts)}}` : `${{bannerIcon}} ${{bannerLabel}} ${{elapsedLabel(bannerGen.ts)}}`;
-  }}
-  workIndicator.querySelector('.work-body').textContent = body;
-}} else if (bannerGen) {{
-  workIndicator.classList.add('active');
-  workIndicator.classList.add('comment');
-  workIndicator.querySelector('.work-title').textContent = `${{bannerIcon}} ${{bannerLabel}}`;
-  workIndicator.querySelector('.work-elapsed').textContent = elapsedLabel(bannerGen.ts);
-  workIndicator.querySelector('.work-body').textContent = bannerBody;
+  workIndicator.querySelector('.work-body').textContent = WORK.body || '';
 }}
 for (const g of (GEN || [])) {{
-  if (bannerGen && String(g.key||'') === String(bannerGen.key||'')) continue;
+  if (['comment', 'say'].includes(String(g.key || ''))) continue;
   const row = document.createElement('div');
   row.className = `gen-loader ${{g.key || ''}}`;
   row.innerHTML = `<span class="gen-spinner"></span><span class="gen-icon"></span><span class="gen-label"></span><span class="gen-elapsed"></span>`;

@@ -18,7 +18,7 @@ SPEC.loader.exec_module(MODULE)
 
 
 class BroadcastEventOverlayTests(unittest.TestCase):
-    def test_reusable_renderer_preserves_toast_work_and_generation_indicators(self):
+    def test_reusable_renderer_preserves_toast_work_and_generation_indicator_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             events = root / "events.jsonl"
@@ -85,6 +85,8 @@ class BroadcastEventOverlayTests(unittest.TestCase):
             html = out.read_text(encoding="utf-8")
             self.assertIn("読み上げ中", html)
             self.assertNotIn("Say生成中", html)
+            self.assertIn("if (['comment', 'say'].includes(String(g.key || ''))) continue;", html)
+            self.assertNotIn("bannerGen", html)
 
     def test_live_speaking_marker_keeps_long_playback_visible(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -177,6 +179,9 @@ class BroadcastEventOverlayTests(unittest.TestCase):
                 indicators[0]["label"],
                 "読み上げ中 (半熟英雄実況 / Direct HTTP amd-api DeepSeek-V4-Flash)",
             )
+            self.assertEqual(indicators[0]["speech_kind"], "半熟英雄実況")
+            self.assertEqual(indicators[0]["generation_provider"], "Direct HTTP amd-api")
+            self.assertEqual(indicators[0]["generation_model"], "DeepSeek-V4-Flash")
 
     def test_corner_labels_cover_common_python_corners(self):
         self.assertEqual(MODULE._corner_label("crypto_paper"), "PAPERコーナー")
@@ -191,6 +196,14 @@ class BroadcastEventOverlayTests(unittest.TestCase):
         self.assertEqual(
             MODULE._generation_label("cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"),
             "Direct HTTP cloudflare-api deepseek-v4.1-flash-1214",
+        )
+        self.assertEqual(
+            MODULE._generation_parts("opencode-go:deepseek-v4.1-flash"),
+            ("coding agent opencode-go", "deepseek-v4.1-flash"),
+        )
+        self.assertEqual(
+            MODULE._generation_parts("cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"),
+            ("Direct HTTP cloudflare-api", "deepseek-v4.1-flash-1214"),
         )
 
     def test_standalone_cli_renders_without_submodule(self):
