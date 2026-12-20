@@ -134,7 +134,7 @@ def test_direct_chat_specs_preserve_legacy_cli_and_use_explicit_profiles():
             "DOCICH_CHAT_VERCEL_UPSTREAM": "openai", "DOCICH_CHAT_VERCEL_BILLING_MODE": "credits_only"}),
         ("cloudflare", "cf/meta/llama-3.1-8b-instruct-fp8-fast", "CLOUDFLARE_API_TOKEN", {
             "DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID": "a" * 32}),
-        ("amd", "DeepSeek-V4-Flash", "AMD_API_KEY", {
+        ("amd", "DeepSeek-V4.1-Flash", "AMD_API_KEY", {
             "DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1"}),
     ]:
         spec = parse_agents(provider + "-api:" + model)[0]
@@ -315,7 +315,7 @@ def test_amd_key_file_readable_by_others_is_ignored(tmp_path):
 
 # --- 多段 Direct HTTP チェーン: amd-api -> opencode-go-api -> cloudflare-api (ADR 0008) ---
 
-DIRECT_CHAIN = ("amd-api:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash,"
+DIRECT_CHAIN = ("amd-api:DeepSeek-V4.1-Flash,opencode-go-api:deepseek-v4.1-flash,"
                 "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast")
 
 
@@ -339,11 +339,11 @@ def test_three_stage_direct_chain_parses_and_cli_mixing_stays_rejected():
 
     specs = parse_agents(DIRECT_CHAIN, {})
     assert [(spec.provider, spec.model) for spec in specs] == [
-        ("amd-api", "DeepSeek-V4-Flash"), ("opencode-go-api", "deepseek-v4.1-flash"),
+        ("amd-api", "DeepSeek-V4.1-Flash"), ("opencode-go-api", "deepseek-v4.1-flash"),
         ("cloudflare-api", "cf/meta/llama-3.1-8b-instruct-fp8-fast")]
     assert direct_chain(DIRECT_CHAIN, {}, max_agents=3) == DIRECT_CHAIN
     for mixed in ("opencode-go-api:deepseek-v4.1-flash,opencode-go:deepseek-v4.1-flash",
-                  "amd:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash",
+                  "amd:DeepSeek-V4.1-Flash,opencode-go-api:deepseek-v4.1-flash",
                   "opencode-go-api:deepseek-v4.1-flash,codex"):
         with pytest.raises(LlmError):
             parse_agents(mixed, {})
@@ -498,7 +498,7 @@ def test_dispatcher_records_truncation_and_falls_back(tmp_path):
 # --- Direct HTTP: 未設定の値だけをオーナー管理ファイルから補完する ---
 # 値はすべて合成。HTTP 送信は TRANSPORT の差し替えで止める。
 
-AMD_SPEC = "amd-api:DeepSeek-V4-Flash"
+AMD_SPEC = "amd-api:DeepSeek-V4.1-Flash"
 GO_SPEC = "opencode-go-api:deepseek-v4.1-flash"
 CF_SPEC = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
 CF_ACCOUNT = "a" * 32
@@ -555,7 +555,7 @@ def test_amd_api_fills_key_and_upstream_from_owner_files(tmp_path):
     assert (result.returncode, result.output) == (0, "direct ok")
     settings = _sent(answer)
     assert (settings.api_key, settings.base_url, settings.model) == (
-        "SYNTHETIC_AMD", "https://amd.example.test/v1", "DeepSeek-V4-Flash")
+        "SYNTHETIC_AMD", "https://amd.example.test/v1", "DeepSeek-V4.1-Flash")
     assert env == {"HOME": str(tmp_path)}  # the caller's dict is not changed either
 
 
@@ -566,7 +566,7 @@ def test_direct_env_copies_only_the_profile_keys(tmp_path):
     _owner_files(tmp_path, litellm=LITELLM, direct=DIRECT,
                  soren="OPENCODE_GO_API_KEY=SYN_GO_NEW\nOPENROUTER_API_KEY=SYNTHETIC_OR\n")
     env = {"HOME": str(tmp_path)}
-    amd = _direct_env(AgentSpec(raw=AMD_SPEC, provider="amd-api", model="DeepSeek-V4-Flash"), env)
+    amd = _direct_env(AgentSpec(raw=AMD_SPEC, provider="amd-api", model="DeepSeek-V4.1-Flash"), env)
     assert amd == {**env, "AMD_API_KEY": "SYNTHETIC_AMD",
                    "DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1"}
     go = _direct_env(AgentSpec(raw=GO_SPEC, provider="opencode-go-api",
@@ -717,7 +717,7 @@ def test_cloudflare_deepseek_v41_flash_parses_alone_and_in_three_stage_chain():
     alone = parse_agents("cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214", {})
     assert [(s.provider, s.model) for s in alone] == [
         ("cloudflare-api", "cf/deepseek-ai/deepseek-v4.1-flash-1214")]
-    chain = ("amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
+    chain = ("amd-api:DeepSeek-V4.1-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
              "opencode-go-api:deepseek-v4.1-flash")
     assert [s.provider for s in parse_agents(chain, {})] == [
         "amd-api", "cloudflare-api", "opencode-go-api"]
@@ -738,8 +738,8 @@ def test_cloudflare_deepseek_v41_flash_reaches_transport_with_soren_env(tmp_path
 # --- [llm.chains] プリセット解決 ---
 
 PRESET_DOC = {"llm": {"chains": {
-    "direct_default": "  amd-api:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash  ",
-    "empty": "   ", "nested": "@direct_default", "not_str": ["amd-api:DeepSeek-V4-Flash"],
+    "direct_default": "  amd-api:DeepSeek-V4.1-Flash,opencode-go-api:deepseek-v4.1-flash  ",
+    "empty": "   ", "nested": "@direct_default", "not_str": ["amd-api:DeepSeek-V4.1-Flash"],
 }}}
 
 
@@ -749,9 +749,9 @@ def test_resolve_toml_chain_presets_and_literals():
     for raw in ("", "   ", None, 0, ["@direct_default"]):
         assert resolve_toml_chain(PRESET_DOC, raw) == ""
     assert resolve_toml_chain(PRESET_DOC, "  opencode-go:deepseek-v4.1-flash ") == "opencode-go:deepseek-v4.1-flash"
-    assert resolve_toml_chain({}, "amd-api:DeepSeek-V4-Flash") == "amd-api:DeepSeek-V4-Flash"
+    assert resolve_toml_chain({}, "amd-api:DeepSeek-V4.1-Flash") == "amd-api:DeepSeek-V4.1-Flash"
     assert resolve_toml_chain(PRESET_DOC, " @direct_default ") == (
-        "amd-api:DeepSeek-V4-Flash,opencode-go-api:deepseek-v4.1-flash")
+        "amd-api:DeepSeek-V4.1-Flash,opencode-go-api:deepseek-v4.1-flash")
 
 
 def test_resolve_toml_chain_rejects_bad_references():

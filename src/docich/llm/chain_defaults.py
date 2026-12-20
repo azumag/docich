@@ -40,7 +40,7 @@ OWNED_KEYS = (
 _SH_SAFE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\-,]*$")
 
 _AI_COMMON_AGENTS = (
-    "amd:DeepSeek-V4-Flash",
+    "amd:DeepSeek-V4.1-Flash",
     "opencode-go:muse-ember-1.1",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",
@@ -56,7 +56,7 @@ _MODEL_IMPROVE_LIST = (
 )
 
 _PEAK_HOURS_AGENT_PREFERENCE = (
-    "amd:DeepSeek-V4-Flash",
+    "amd:DeepSeek-V4.1-Flash",
     "opencode-go:muse-ember-1.1",
     "opencode-go:muse-spark-1.3-contributor",
     "opencode-go:muse-spark-1.2-contributor",

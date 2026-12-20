@@ -270,7 +270,7 @@ class PaperTests(unittest.TestCase):
         r = self.runtime()
         try:
             r.settings["ai"]["agents"] = ""
-            chain = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"
+            chain = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"
             r.g.config_path.write_text(
                 '[llm.chains]\n'
                 f'direct_default = "{chain}"\n'

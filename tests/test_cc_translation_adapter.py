@@ -167,12 +167,12 @@ class CcTranslationAdapterTest(unittest.TestCase):
                 parse_upstream(raw)
 
     def test_upstream_list_parses_fallback_chain(self):
-        specs = parse_upstreams("vercel-api:m1, amd-api:DeepSeek-V4-Flash ,sarashina-api:sarashina3-nano")
+        specs = parse_upstreams("vercel-api:m1, amd-api:DeepSeek-V4.1-Flash ,sarashina-api:sarashina3-nano")
         self.assertEqual(
             [(s.provider, s.model) for s in specs],
             [
                 ("vercel-api", "m1"),
-                ("amd-api", "DeepSeek-V4-Flash"),
+                ("amd-api", "DeepSeek-V4.1-Flash"),
                 ("sarashina-api", "sarashina3-nano"),
             ],
         )
@@ -290,12 +290,12 @@ class CcTranslationFallbackTest(unittest.TestCase):
                 return type("R", (), {"returncode": 1, "failure_kind": "rate_limit", "output": ""})()
             return type("R", (), {"returncode": 0, "failure_kind": "", "output": "ok"})()
 
-        specs = parse_upstreams("vercel-api:m1,amd-api:DeepSeek-V4-Flash")
+        specs = parse_upstreams("vercel-api:m1,amd-api:DeepSeek-V4.1-Flash")
         with unittest.mock.patch("docich.llm.providers.call_agent", side_effect=fake_call_agent):
             translate = dispatch_translator(specs, {})
             output, kind = translate("ja", 5.0)
         self.assertEqual((output, kind), ("ok", ""))
-        self.assertEqual([raw for raw, _ in calls], ["vercel-api:m1", "amd-api:DeepSeek-V4-Flash"])
+        self.assertEqual([raw for raw, _ in calls], ["vercel-api:m1", "amd-api:DeepSeek-V4.1-Flash"])
         self.assertTrue(all(0 < t <= 5.0 for _, t in calls))
 
     def test_all_upstreams_fail_returns_last_kind(self):
@@ -303,7 +303,7 @@ class CcTranslationFallbackTest(unittest.TestCase):
             kind = "rate_limit" if spec.provider == "vercel-api" else "provider_failed"
             return type("R", (), {"returncode": 1, "failure_kind": kind, "output": ""})()
 
-        specs = parse_upstreams("vercel-api:m1,amd-api:DeepSeek-V4-Flash")
+        specs = parse_upstreams("vercel-api:m1,amd-api:DeepSeek-V4.1-Flash")
         with unittest.mock.patch("docich.llm.providers.call_agent", side_effect=fake_call_agent):
             translate = dispatch_translator(specs, {})
             output, kind = translate("ja", 5.0)

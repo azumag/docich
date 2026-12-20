@@ -179,10 +179,10 @@ def test_scene_generation_agent_reaches_delivery(live):
         return 'enqueued'
     status = consume(
         live,
-        generate=lambda *a: worker.GenerationOutput(OUTPUT, 'RADIO_AGENTS', 'amd:DeepSeek-V4-Flash'),
+        generate=lambda *a: worker.GenerationOutput(OUTPUT, 'RADIO_AGENTS', 'amd:DeepSeek-V4.1-Flash'),
         deliver=deliver)
     assert status == 'enqueued'
-    assert delivered['generation_model'] == 'amd:DeepSeek-V4-Flash'
+    assert delivered['generation_model'] == 'amd:DeepSeek-V4.1-Flash'
 
 
 def test_success_and_delivery_failure_are_separate_stages(live):

@@ -70,10 +70,10 @@ class TestSorenOutputAdapter(unittest.TestCase):
                 run.return_value = mock.Mock(returncode=0, stderr="")
                 soren_output.enqueue_audio_text(
                     g, "本文", context="weather",
-                    generation_model="amd-api:DeepSeek-V4-Flash",
+                    generation_model="amd-api:DeepSeek-V4.1-Flash",
                 )
             env = run.call_args.kwargs["env"]
-            self.assertEqual(env["COMMENT_AUDIO_GENERATION_MODEL"], "amd-api:DeepSeek-V4-Flash")
+            self.assertEqual(env["COMMENT_AUDIO_GENERATION_MODEL"], "amd-api:DeepSeek-V4.1-Flash")
 
             with mock.patch("subprocess.run") as run:
                 run.return_value = mock.Mock(returncode=0, stderr="")

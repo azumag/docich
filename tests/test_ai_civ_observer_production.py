@@ -51,7 +51,7 @@ def _config_text(*, enabled=True, narration=True):
         f"enabled={'true' if enabled else 'false'}\n"
         f"base_url=\"{BASE_URL}\"\n"
         "region_id=\"garden-1\"\n"
-        + ("narration_agents=\"amd-api:DeepSeek-V4-Flash\"\n" if narration else "")
+        + ("narration_agents=\"amd-api:DeepSeek-V4.1-Flash\"\n" if narration else "")
         + "[paths]\nstate_dir=\"run\"\n"
     )
 
@@ -133,7 +133,7 @@ def test_production_catalog_registers_ai_civ_observer_for_auto_rotation():
 
     observer_config = load_ai_civ_observer_config(g)
     assert direct_chain(observer_config["narration_agents"], {}, max_agents=8) == (
-        "amd-api:DeepSeek-V4-Flash,"
+        "amd-api:DeepSeek-V4.1-Flash,"
         "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
         "opencode-go-api:deepseek-v4.1-flash")
     assert (row.adapter, row.game) == ("ai_civ_observer", VIEW_NAME)
@@ -242,7 +242,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     monkeypatch.setattr(program, "fetch_observation", fake_fetch)
 
     def fake_narration(draft, *, agents, env, timeout_sec):
-        assert agents == "amd-api:DeepSeek-V4-Flash"
+        assert agents == "amd-api:DeepSeek-V4.1-Flash"
         assert env["DOCICH_AI_CIV_NARRATION_ENABLED"] == "1"
         assert env["DOCICH_ALLOW_REAL_AI"] == "1"
         assert draft["health"]["tickMode"]
@@ -2453,9 +2453,9 @@ def _observer_config_file(tmp_path, narration_agents, extra=""):
 def test_observer_config_resolves_chain_presets(tmp_path):
     from docich.ai_civ_observer_config import load_ai_civ_observer_config
 
-    preset = '[llm.chains]\ndirect_default = "amd-api:DeepSeek-V4-Flash"\n'
+    preset = '[llm.chains]\ndirect_default = "amd-api:DeepSeek-V4.1-Flash"\n'
     g = _observer_config_file(tmp_path, "@direct_default", preset)
-    assert load_ai_civ_observer_config(g)["narration_agents"] == "amd-api:DeepSeek-V4-Flash"
+    assert load_ai_civ_observer_config(g)["narration_agents"] == "amd-api:DeepSeek-V4.1-Flash"
     g = _observer_config_file(tmp_path, " opencode-go-api:deepseek-v4.1-flash ")
     assert load_ai_civ_observer_config(g)["narration_agents"] == "opencode-go-api:deepseek-v4.1-flash"
 

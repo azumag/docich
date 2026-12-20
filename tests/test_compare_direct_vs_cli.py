@@ -67,7 +67,7 @@ def test_dry_run_never_calls_run_prompt(archive, monkeypatch, capsys):
 
     assert cmp.main(["--archive-path", str(archive)]) == 0
     out = capsys.readouterr().out
-    assert "dry-run" in out and "amd-api:DeepSeek-V4-Flash" in out
+    assert "dry-run" in out and "amd-api:DeepSeek-V4.1-Flash" in out
 
 
 def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, monkeypatch):
@@ -145,7 +145,7 @@ def test_execute_reports_dispatch_errors_without_their_message(archive, monkeypa
         raise RuntimeError("secret-ish detail must not leak")
 
     monkeypatch.setattr(cmp, "run_prompt", fake_run_prompt)
-    report = cmp.compare(corner="jiji_news", agents=["amd-api:DeepSeek-V4-Flash"], args=_args(archive),
+    report = cmp.compare(corner="jiji_news", agents=["amd-api:DeepSeek-V4.1-Flash"], args=_args(archive),
                          execute=True, base_env={})
     row = report["results"][0]
     assert row["failure_kind"] == "error:RuntimeError"

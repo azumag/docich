@@ -12,7 +12,7 @@ from docich.llm.contracts import ProviderResult  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 LIVE_CONFIG = ROOT / "config" / "docich.soren-live.toml"
 DIRECT_DEFAULT = (
-    "amd-api:DeepSeek-V4-Flash,"
+    "amd-api:DeepSeek-V4.1-Flash,"
     "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
     "opencode-go-api:deepseek-v4.1-flash"
 )
@@ -102,7 +102,7 @@ def test_real_execution_requires_explicit_allow_env(monkeypatch, capsys, tmp_pat
     rc = direct_generate_cli.main([
         "--label", "COMMENT",
         "--prompt-file", str(prompt),
-        "--agents", "amd-api:DeepSeek-V4-Flash",
+        "--agents", "amd-api:DeepSeek-V4.1-Flash",
         "--config", str(LIVE_CONFIG),
     ])
     captured = capsys.readouterr()

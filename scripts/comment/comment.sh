@@ -4136,12 +4136,12 @@ PY
 		local attempt=1 generation_ok=false
 		local comment_agent_list=""
 		if [ "$_comment_mode_generated" = "soren91" ]; then
-			comment_agent_list="${COMMENT_SOREN91_AGENT:-amd:DeepSeek-V4-Flash}"
+			comment_agent_list="${COMMENT_SOREN91_AGENT:-amd:DeepSeek-V4.1-Flash}"
 			if [ -n "${COMMENT_SOREN91_FALLBACK:-}" ] && [ "$COMMENT_SOREN91_FALLBACK" != "$comment_agent_list" ]; then
 				comment_agent_list="${comment_agent_list},${COMMENT_SOREN91_FALLBACK}"
 			fi
 		else
-			comment_agent_list="${COMMENT_AGENTS:-amd:DeepSeek-V4-Flash}"
+			comment_agent_list="${COMMENT_AGENTS:-amd:DeepSeek-V4.1-Flash}"
 		fi
 		# ピーク時間帯は設定された候補の順序だけを入れ替える。
 		local comment_agent_list_before="$comment_agent_list"

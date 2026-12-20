@@ -253,11 +253,11 @@ def test_direct_speech_generation_model_is_forwarded_to_queue(tmp_path, monkeypa
     monkeypatch.setattr(narration, "enqueue_audio_text", capture)
     status = narration.speech(
         g, "政府が重要政策を発表しました。", audio_enabled=True,
-        generation_model="amd-api:DeepSeek-V4-Flash",
+        generation_model="amd-api:DeepSeek-V4.1-Flash",
     )
 
     assert status == "sent"
-    assert calls[0][1]["generation_model"] == "amd-api:DeepSeek-V4-Flash"
+    assert calls[0][1]["generation_model"] == "amd-api:DeepSeek-V4.1-Flash"
     assert calls[0][1]["context"] == narration.CONTEXT
 
 

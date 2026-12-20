@@ -3,7 +3,7 @@ import json
 from docich.ai_civ_observer_narration import ENABLE_ENV, generate_narration
 from docich.llm.contracts import DispatchResult
 
-AGENT = "amd-api:DeepSeek-V4-Flash"
+AGENT = "amd-api:DeepSeek-V4.1-Flash"
 
 
 def draft():

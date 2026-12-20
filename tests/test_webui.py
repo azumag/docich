@@ -108,7 +108,7 @@ class TestEffectiveValue(unittest.TestCase):
     def test_defaults(self):
         self.assertEqual(
             webui._effective_value("AI_COMMON_AGENTS", {}).split(",")[:2],
-            ["amd:DeepSeek-V4-Flash", "opencode-go:muse-ember-1.1"],
+            ["amd:DeepSeek-V4.1-Flash", "opencode-go:muse-ember-1.1"],
         )
         self.assertEqual(webui._effective_value("AI_AGENT_BACKOFF_SEC", {}), "600")
 
@@ -609,7 +609,7 @@ class TestAudioQueue(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     webui._enqueue_audio_text(
                         root, "PAPER 模擬通知", "crypto_paper", delivery_key="crash:prepared",
-                        generation_model="amd-api:DeepSeek-V4-Flash")
+                        generation_model="amd-api:DeepSeek-V4.1-Flash")
             queue = root / "tmp/.comment_queue"
             self.assertEqual(list(queue.glob("comment_announce_*.txt")), [])
             with mock.patch("docich.webui.time.time", return_value=time.time() + 1000):
@@ -620,7 +620,7 @@ class TestAudioQueue(unittest.TestCase):
             meta = json.loads(Path(str(audio[0])[:-len(".txt")] + ".meta.json").read_text(encoding="utf-8"))
             # The first crashed attempt persisted the model in the receipt; the
             # retry need not know it again for the same durable event.
-            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4-Flash", "corner": "crypto_paper"})
+            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4.1-Flash", "corner": "crypto_paper"})
 
     def test_audio_delivery_publish_crash_remains_dedup_after_consumption(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -665,10 +665,10 @@ class TestAudioQueue(unittest.TestCase):
             (root / "tmp/state").mkdir(parents=True)
             res = webui._enqueue_audio_text(
                 root, "生成metadataテスト", "webui_test",
-                generation_model="amd-api:DeepSeek-V4-Flash")
+                generation_model="amd-api:DeepSeek-V4.1-Flash")
             audio = root / "tmp/.comment_queue" / res["filename"]
             meta = json.loads(Path(str(audio)[:-len(".txt")] + ".meta.json").read_text(encoding="utf-8"))
-            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4-Flash", "corner": "webui_test"})
+            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4.1-Flash", "corner": "webui_test"})
 
     def test_enqueue_validation(self):
         with tempfile.TemporaryDirectory() as tmp:

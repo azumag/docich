@@ -1218,7 +1218,7 @@ if _comment_generation_debug_summary "$3" >/dev/null; then printf 'minimal_meta_
     assert values["minimal_meta_summary"] == "no"
 
     model_meta = tmp_path / "model.meta.json"
-    model_meta.write_text(json.dumps({"model": "amd-api:DeepSeek-V4-Flash", "corner": "jiji-news"}), encoding="utf-8")
+    model_meta.write_text(json.dumps({"model": "amd-api:DeepSeek-V4.1-Flash", "corner": "jiji-news"}), encoding="utf-8")
     model_target = tmp_path / "model.playing"
     model_target.write_text("本文\n", encoding="utf-8")
     res = run_bash(
@@ -1229,7 +1229,7 @@ if _comment_generation_debug_summary "$3" >/dev/null; then printf 'minimal_meta_
         env=clean_env(PR15_OUTBOUND_LOG=str(tmp_path / "outbound.log")),
     )
     assert res.returncode == 0, res.stderr
-    assert "model=amd-api:DeepSeek-V4-Flash" in res.stdout
+    assert "model=amd-api:DeepSeek-V4.1-Flash" in res.stdout
 
     queue = tmp_path / "queue"
     queue.mkdir()

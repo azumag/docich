@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """CLI と Direct HTTP の出力品質を同じ入力で並べて比べる、本番を汚さない比較ツール。
 
-`[jiji_news_corner] script_agents` を CLI（``amd:DeepSeek-V4-Flash``）から
+`[jiji_news_corner] script_agents` を CLI（``amd:DeepSeek-V4.1-Flash``）から
 Direct HTTP（``@direct_default``）へ切り替える前の確認用。本番と同じ
 ``build_llm_prompt()`` と ``docich.ai_generate.run_prompt``（同じ label / timeout）を
 使い、エージェントを 1 つずつ単独で呼んで結果を表にする。
@@ -17,7 +17,7 @@ Direct HTTP（``@direct_default``）へ切り替える前の確認用。本番�
 Usage:
     python3 scripts/compare_direct_vs_cli.py                 # ドライラン
     python3 scripts/compare_direct_vs_cli.py --execute --show-preview
-    python3 scripts/compare_direct_vs_cli.py --execute --json --agents amd-api:DeepSeek-V4-Flash
+    python3 scripts/compare_direct_vs_cli.py --execute --json --agents amd-api:DeepSeek-V4.1-Flash
 """
 
 from __future__ import annotations
@@ -42,8 +42,8 @@ from docich.ai_generate import run_prompt  # noqa: E402
 
 DEFAULT_CONFIG = REPO_ROOT / "config" / "docich.soren-live.toml"
 DEFAULT_AGENTS = (
-    "amd:DeepSeek-V4-Flash",
-    "amd-api:DeepSeek-V4-Flash",
+    "amd:DeepSeek-V4.1-Flash",
+    "amd-api:DeepSeek-V4.1-Flash",
     "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214",
     "opencode-go-api:deepseek-v4.1-flash",
 )

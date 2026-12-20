@@ -152,7 +152,7 @@ class BroadcastEventOverlayTests(unittest.TestCase):
             content = queue / "comment_1_hanjuku_commentary.playing"
             content.write_text("本文\n", encoding="utf-8")
             (queue / "comment_1_hanjuku_commentary.meta.json").write_text(
-                '{"model":"amd-api:DeepSeek-V4-Flash","corner":"hanjuku_commentary"}\n',
+                '{"model":"amd-api:DeepSeek-V4.1-Flash","corner":"hanjuku_commentary"}\n',
                 encoding="utf-8",
             )
             (state_dir / "speaking.json").write_text(
@@ -175,7 +175,7 @@ class BroadcastEventOverlayTests(unittest.TestCase):
                 indicators = MODULE.read_gen_indicators(1200)
             self.assertEqual(
                 indicators[0]["label"],
-                "読み上げ中 (半熟英雄実況 / Direct HTTP amd-api DeepSeek-V4-Flash)",
+                "読み上げ中 (半熟英雄実況 / Direct HTTP amd-api DeepSeek-V4.1-Flash)",
             )
 
     def test_corner_labels_cover_common_python_corners(self):

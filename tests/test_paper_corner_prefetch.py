@@ -145,7 +145,7 @@ def test_ai_generation_model_is_durable_and_reaches_speech(tmp_path, monkeypatch
     def fake_next(*args, **kwargs):
         return {"status": "item", "topic": kwargs["target_key"],
                 "text": f"{kwargs['target_key']}本文",
-                "generation_model": "amd-api:DeepSeek-V4-Flash"}
+                "generation_model": "amd-api:DeepSeek-V4.1-Flash"}
 
     monkeypatch.setattr(corner_script, "generate_next_narration", fake_next)
 
@@ -153,10 +153,10 @@ def test_ai_generation_model_is_durable_and_reaches_speech(tmp_path, monkeypatch
 
     saved = json.loads(mgr.path.read_text())
     assert all(saved["reports"][f"script:{index}"]["generation_model"]
-               == "amd-api:DeepSeek-V4-Flash" for index in range(1, 10))
+               == "amd-api:DeepSeek-V4.1-Flash" for index in range(1, 10))
     script_calls = [kwargs for text, kwargs in spoken if text.endswith("本文")]
     assert len(script_calls) == 9
-    assert all(kwargs.get("generation_model") == "amd-api:DeepSeek-V4-Flash"
+    assert all(kwargs.get("generation_model") == "amd-api:DeepSeek-V4.1-Flash"
                for kwargs in script_calls)
     opening = next(kwargs for text, kwargs in spoken if text.startswith("PAPER・暗号資産コーナーです"))
     assert "generation_model" not in opening
