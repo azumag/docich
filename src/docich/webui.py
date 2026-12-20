@@ -6406,15 +6406,17 @@ class _Handler(BaseHTTPRequestHandler):
             if target.is_file():
                 target.unlink()
                 deleted = True
-            # also remove sidecars
-            sides = [Path(str(target) + suf) for suf in (".speaker", ".mode", ".meta")]
-            sides.append(_generation_meta_sidecar_path(target))
-            for side in sides:
-                try:
-                    if side.is_file():
-                        side.unlink()
-                except Exception:
-                    pass
+                # Sidecars belong to the deleted payload.  When the worker has
+                # already claimed/renamed that payload, a 404 must not weaken
+                # the in-flight playback by stripping voice or metadata.
+                sides = [Path(str(target) + suf) for suf in (".speaker", ".mode", ".meta")]
+                sides.append(_generation_meta_sidecar_path(target))
+                for side in sides:
+                    try:
+                        if side.is_file():
+                            side.unlink()
+                    except Exception:
+                        pass
             # if deleted .txt, also check .playing counterpart? not needed
         except Exception as exc:
             self._send_error_json(500, "delete_failed", str(exc))

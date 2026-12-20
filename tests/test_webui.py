@@ -1673,6 +1673,21 @@ class TestHttpHandlers(unittest.TestCase):
         status, data = self._request("DELETE", f"/api/audio/queue/{fname}")
         self.assertEqual(status, 404)
 
+    def test_audio_delete_miss_preserves_claimed_item_sidecars(self):
+        qdir = self.soren / "tmp/.comment_queue"
+        qdir.mkdir(parents=True, exist_ok=True)
+        fname = "comment_announce_claimed_webui_test.txt"
+        meta = qdir / "comment_announce_claimed_webui_test.meta.json"
+        speaker = qdir / f"{fname}.speaker"
+        meta.write_text('{"corner":"webui_test"}\n', encoding="utf-8")
+        speaker.write_text("46", encoding="utf-8")
+
+        status, data = self._request("DELETE", f"/api/audio/queue/{fname}")
+
+        self.assertEqual(status, 404, data)
+        self.assertTrue(meta.is_file())
+        self.assertTrue(speaker.is_file())
+
     def test_audio_delete_traversal_rejected(self):
         status, data = self._request("DELETE", "/api/audio/queue/..%2F..%2Fetc%2Fpasswd.txt")
         self.assertEqual(status, 400)
