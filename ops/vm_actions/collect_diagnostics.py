@@ -9830,6 +9830,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2122-status-digit-failclosed",
             "hanjuku-chart-v2123-boss-scan-starvation-yield",
             "hanjuku-chart-v2124-country-page1-fingerprint-json",
+            "hanjuku-chart-v2125-chapter7-duel-guard",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

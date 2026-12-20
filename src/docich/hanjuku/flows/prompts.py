@@ -8,7 +8,7 @@ from __future__ import annotations
 import random
 import re
 
-from ..os_layer.screen import HEADER as HEADER_RE, SUMMER_BONUS_CHOICES, Screen
+from ..os_layer.screen import HEADER as HEADER_RE, SUMMER_BONUS_CHOICES, Screen, month_confirmation_positions
 from ... import hanjuku_reference as reference
 from ..decision_log import _record
 from ..identity import run_identity
@@ -100,6 +100,9 @@ DUEL_DECLINE_GENERALS = 20     # owner 2026-11-25: an ample army also declines t
 DUEL_HERO_COMBAT = reference.general_strength('しゅじんこう')[1]
 DUEL_DECLINE_OPPONENT_COMBAT = DUEL_HERO_COMBAT
 DUEL_DECLINE_CHAPTER = 7       # owner 2026-12-17: 7話以降の果たし合いはすべて断る
+DUEL_GUARD_SETTLE = 3          # 未認識の果たし合い文面で yes_no 出現を待つ観測回数
+DUEL_GUARD_CHOICE_HOLD = 12    # 選択肢の手・文言の断片が見えるときに再観測で待つ上限
+DUEL_GUARD_FORCED_MAX = 4      # 同一テキスト画面での強制 down/a 送信上限
 DUEL_DECLINE_VARIANTS = frozenset({
     'decline_duel_funded', 'decline_duel_army', 'decline_duel_strong_opponent',
     'decline_duel_chapter7',
@@ -670,6 +673,118 @@ def _duel_opponent(screen, mem):
     if type(combat) is not int:
         return None, None, None
     return name, combat, source
+
+
+def _duel_chapter_guard_active(mem):
+    """True when a non-betrayal duel event must be declined by chapter rule."""
+    if not isinstance(mem, dict):
+        return False
+    chapter = mem.get('chapter')
+    return (type(chapter) is int and chapter >= DUEL_DECLINE_CHAPTER
+            and _fresh_duel_event(mem) is not None)
+
+
+def duel_guard_step(screen: Screen, mem, *, phase=None):
+    """Block blind A advances during chapter 7+ non-betrayal duel events.
+
+    In live chapter 9/12 runs (g1740 34765/38234/38964, g1635 60580/62163),
+    note_duel_event() already saw the duel text, yet yes_no was never
+    classified and legacy_actions() pressed A through text/unknown frames
+    straight into battle_event_duel.  Hold unknown frames, decline directly if
+    いかんッ is already readable, and otherwise walk down before confirming so
+    an unread yes/no never confirms うむッ!.
+    """
+    if not isinstance(mem, dict):
+        return None
+    if screen.kind in ('map', 'map_target', 'month_menu', 'battle', 'world_map'):
+        # Keep duel_event for battle._bind_event_duel; drop only the guard.
+        mem.pop('duel_guard', None)
+        return None
+    if not _duel_chapter_guard_active(mem):
+        mem.pop('duel_guard', None)
+        return None
+    if screen.kind == 'yes_no' or month_confirmation_positions(screen):
+        mem.pop('duel_guard', None)
+        return None
+    if screen.kind not in ('text', 'unknown'):
+        return None
+    guard = mem.get('duel_guard')
+    if not isinstance(guard, dict):
+        guard = mem['duel_guard'] = {}
+    chapter = mem.get('chapter')
+    text = screen.text or ''
+    flat = ''.join(text.split())
+    if screen.kind == 'unknown':
+        guard['held'] = True
+        if not guard.get('unknown_hold_logged'):
+            guard['unknown_hold_logged'] = True
+            _record(mem, 'situation_held', screen=screen.kind,
+                    observed_metric={'duel_guard': True, 'chapter': chapter,
+                                     'text': text[-80:]},
+                    reason='第7話以降の果たし合いイベント中の不明画面のため、既定のAを送らず再観測する')
+        return []
+    # If the yes/no screen lost うむッ but いかんッ and the hand are readable,
+    # decline immediately instead of waiting for both labels.
+    if 'いかんッ' in flat and screen.hand is not None:
+        move = menu_to(screen, 'いかんッ', exact=False)
+        confirm_batch = menu_confirm_batch(screen, 'いかんッ', move, mem)
+        if move == 'here' or confirm_batch is not None:
+            mem.pop('duel_event', None)
+            mem.pop('duel_guard', None)
+            _record(mem, 'prompt', choice='いかんッ!', prompt=text[-40:],
+                    reason=f'第{chapter}話（{DUEL_DECLINE_CHAPTER}話以降）のため欠字のある果たし合い確認も断る',
+                    strategy_variant='decline_duel_chapter7',
+                    observed_metric={'chapter': chapter, 'duel_guard': True,
+                                     'partial_choice': True})
+            return [pad('a')] if move == 'here' else confirm_batch
+        if move is not None:
+            guard['held'] = True
+            return [move]
+    band = any(176 <= y <= 208 and word for _, y, word in _options(screen))
+    choice_suspect = (screen.hand is not None or 'うむッ' in flat
+                      or 'いかんッ' in flat or band)
+    key = text[-40:]
+    same = guard.get('key') == key
+    held = (int(guard.get('held_observations') or 0) + 1) if same else 1
+    moved = bool(guard.get('moved')) if same else False
+    forced = int(guard.get('forced') or 0) if same else 0
+    logged = bool(guard.get('hold_logged')) if same else False
+    limit = DUEL_GUARD_CHOICE_HOLD if choice_suspect else DUEL_GUARD_SETTLE
+    if held <= limit or forced >= DUEL_GUARD_FORCED_MAX:
+        guard.update(key=key, held=True, held_observations=held,
+                     moved=moved, forced=forced, hold_logged=True,
+                     choice_suspect=bool(choice_suspect))
+        if not logged:
+            _record(mem, 'situation_held', screen=screen.kind,
+                    observed_metric={'duel_guard': True, 'chapter': chapter,
+                                     'hand_visible': screen.hand is not None,
+                                     'choice_suspect': bool(choice_suspect),
+                                     'held_observations': held,
+                                     'rows': [line.text[:40] for line in screen.lines][:12],
+                                     'text': text[-80:]},
+                    reason='第7話以降の果たし合いイベント中のため、盲目Aを抑止して選択肢の出現・認識を待つ')
+        return []
+    if not moved:
+        guard.update(key=key, held=True, held_observations=held,
+                     moved=True, forced=forced + 1, hold_logged=True,
+                     choice_suspect=bool(choice_suspect))
+        _record(mem, 'duel_guard_forced_move', screen=screen.kind,
+                observed_metric={'chapter': chapter, 'held_observations': held,
+                                 'hand_visible': screen.hand is not None,
+                                 'choice_suspect': bool(choice_suspect),
+                                 'text': text[-80:]},
+                reason='第7話以降の果たし合いで確認画面が読めないまま上限に達したため、まず下へ1回動かして再観測する')
+        return [pad('down')]
+    guard.update(key=key, held=True, held_observations=held,
+                 moved=True, forced=forced + 1, hold_logged=True,
+                 choice_suspect=bool(choice_suspect))
+    _record(mem, 'duel_guard_forced_answer', screen=screen.kind,
+            observed_metric={'chapter': chapter, 'held_observations': held,
+                             'hand_visible': screen.hand is not None,
+                             'choice_suspect': bool(choice_suspect),
+                             'text': text[-80:]},
+            reason='第7話以降の果たし合いで下移動後も同一画面が続くため、Aを1回送って進行または断りを確定する')
+    return [pad('a')]
 
 
 def yes_no_step(screen: Screen, mem):

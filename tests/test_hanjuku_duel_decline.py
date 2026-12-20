@@ -878,3 +878,98 @@ def test_betrayal_surviving_month_menu_keeps_month_owner():
     assert policy.month_step(screen, mem) == []
     assert not any(r.get('strategy_variant', '').startswith('decline_duel')
                    for r in mem.get('_records', []))
+
+
+# ------------------------------------------------------ chapter 7+ duel_guard
+
+def test_duel_guard_holds_text_then_moves_down_before_confirming():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    screen = _duel_text_screen('8ねん4のつき949Gわたしとはたしあいをしてそなたがかてばはいかにくわわろう。')
+    policy.note_duel_event(screen, mem)
+    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+        assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    assert any(r['decision'] == 'situation_held' and r['observed_metric'].get('duel_guard')
+               for r in mem['_records'])
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('down')]
+    assert mem['_records'][-1]['decision'] == 'duel_guard_forced_move'
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'duel_guard_forced_answer'
+    # duel_event stays armed until an explicit decline or battle end.
+    assert 'duel_event' in mem
+
+    # Changing text resets moved so the next unread screen starts with down again.
+    mem['tick'] = 101
+    next_screen = _duel_text_screen('8ねん4のつき949Gいってごあいて')
+    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+        assert prompts_flow.duel_guard_step(next_screen, mem, phase='dialogue') == []
+    assert prompts_flow.duel_guard_step(next_screen, mem, phase='dialogue') == [policy.pad('down')]
+
+
+def test_duel_guard_holds_unknown_frames_in_chapter7_plus():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    policy.note_duel_event(_duel_text_screen('いってごあいて'), mem)
+    unknown = Screen([], None, '', kind='unknown')
+    assert prompts_flow.duel_guard_step(unknown, mem, phase='dialogue') == []
+    assert mem['duel_guard']['held'] is True
+    assert mem['_records'][-1]['decision'] == 'situation_held'
+
+
+def test_duel_guard_declines_partial_choice_when_ikan_and_hand_are_readable():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    policy.note_duel_event(_duel_text_screen('いってごあいて'), mem)
+    # うむッ! is missing so screen.kind falls back to 'text', but いかんッ! is readable.
+    lines = [_line(167, 24, 'いってごあいて'), _line(199, 184, 'いかんッ!')]
+    screen = Screen(lines, (162, 195, 182, 208), 'いってごあいていかんッ!', kind='text')
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
+    assert mem['_records'][-1]['strategy_variant'] == 'decline_duel_chapter7'
+    assert 'duel_event' not in mem
+    assert 'duel_guard' not in mem
+
+
+@pytest.mark.parametrize('chapter,betrayal', [(6, False), (9, True)])
+def test_duel_guard_skips_early_chapters_and_betrayal(chapter, betrayal):
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem = {'chapter': chapter, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    text = 'うらぎりものだ' if betrayal else 'わたしとはたしあいをして'
+    screen = _duel_text_screen(text)
+    policy.note_duel_event(screen, mem)
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') is None
+    assert 'duel_guard' not in mem
+
+
+def test_duel_guard_releases_on_yes_no_and_battle_without_dropping_event_on_battle():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    policy.note_duel_event(_duel_text_screen('はたしあい'), mem)
+    mem['duel_guard'] = {'held': True, 'key': 'x'}
+    battle = Screen([], None, '', kind='battle')
+    assert prompts_flow.duel_guard_step(battle, mem, phase='battle') is None
+    assert 'duel_guard' not in mem
+    assert 'duel_event' in mem
+
+    mem['duel_guard'] = {'held': True, 'key': 'x'}
+    yn = yes_no_screen('ごあいてか?', header={'gold': 100})
+    assert prompts_flow.duel_guard_step(yn, mem, phase='dialogue') is None
+    assert 'duel_guard' not in mem
+
+
+def test_decide_blocks_blind_a_on_chapter9_duel_text():
+    c = Canvas()
+    c.text(56, 7, '9わ8ねん4のつき949G')
+    c.text(24, 151, 'いってごあいて')
+    frame = c.frame()
+    actions, state = decide(frame, {'policy': {'chapter': 9, 'tick': 100, '_run_identity': IDENT}},
+                            run_identity=IDENT)
+    assert actions == []
+    assert any(r.get('decision') == 'situation_held'
+               and (r.get('observed_metric') or {}).get('duel_guard')
+               for r in state['_records'])
+    assert state['policy']['duel_guard']['held'] is True

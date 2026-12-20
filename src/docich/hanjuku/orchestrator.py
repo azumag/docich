@@ -2931,6 +2931,11 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         bijin_guard_hold = (actions == [] and (
             mem.get('bijin_gift_hold') is True or
             (mem.get('bijin_guard') or {}).get('held') is True))
+    duel_guard_hold = False
+    if actions is None:
+        actions = prompts_flow.duel_guard_step(screen, mem, phase=phase)
+        duel_guard_hold = (actions == []
+                           and (mem.get('duel_guard') or {}).get('held') is True)
     if actions is None:
         actions = month_flow.army_count_pending_step(screen, mem)
     if actions is None and event_confirmation:
@@ -3255,7 +3260,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A battle's summon/monster dialogue has its own reviewed pacing
     # (battle_menus_flow.summon_dialogue_pace): never shortcut it here, or an
     # A lands on the skill box before the page settles.
-    event_guarded = (trade_guard_hold or bijin_guard_hold
+    event_guarded = (trade_guard_hold or bijin_guard_hold or duel_guard_hold
                      or mem.get('bijin_gift_hold') is True
                      or (mem.get('trade_guard') or {}).get('held') is True
                      or bool(mem.get('battle'))
@@ -3266,7 +3271,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # dialogue/text screen can be advanced with A even just after a battle
     # (ch2 3-x balloon-finch line held indefinitely). OCR can also fail on a
     # no-hand message panel; with no cursor there is still nothing to choose.
-    named_hold = (trade_guard_hold or bijin_guard_hold
+    named_hold = (trade_guard_hold or bijin_guard_hold or duel_guard_hold
                   or mem.get('bijin_gift_hold') is True
                   or (mem.get('trade_guard') or {}).get('held') is True)
     battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
@@ -3371,7 +3376,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         recruit_guard = None
     unowned_menu = (kind == 'month_menu' and not bounded_wait
             and not army_owned and recruit_guard is None
-            and not trade_guard_hold and not bijin_guard_hold and not event_guarded
+            and not trade_guard_hold and not bijin_guard_hold and not duel_guard_hold and not event_guarded
             and not mem.get('_map_registration_hold')
             and not isinstance(mem.get('orphan_battle_menu'), dict)
             and not _post_month_menu_owns(mem)
@@ -3599,7 +3604,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         escape = battle_menus_flow.egg_menu_escape(screen, mem)
         if escape is not None:
             actions = escape
-    if (not actions and streak>hold_max and not trade_guard_hold and not bijin_guard_hold
+    if (not actions and streak>hold_max and not trade_guard_hold and not bijin_guard_hold and not duel_guard_hold
             # docich#6394: an uncalibrated card announce/list is already owned
             # by card_list_step and has its own bounded exit. The generic text
             # fallback fires much sooner and presses A through the evidence
