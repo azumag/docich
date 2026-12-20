@@ -98,11 +98,11 @@ def test_native_menu_frost_baby_prefers_ogyaa_in_monster_duels():
     assert low_mem['monster_menu_choice'] == 'skill1'
 
 
-def test_native_menu_frost_baby_switches_to_babuu_when_enemy_soldiers_are_gone():
-    """Owner 2026-12-17: 敵召喚獣でも兵士数 zero なら単騎として扱う。
+def test_native_menu_frost_baby_keeps_ogyaa_when_enemy_soldiers_are_gone():
+    """Owner 2026-12-20: モンスター戦では兵士数 zero でもオギャーでよい。
 
-    以前は敵がモンスター名だと兵士計測を読まず None 固定だったため、
-    フロストベビーが将軍だけの相手へオギャーを選び続けた。
+    バブーは任意なので、敵召喚獣との戦いでは兵士列がなくなっても
+    単体技へ切り替えない。将軍戦の兵士数評価とは分ける。
     """
     skills = ('バブー', 'オギャー')
     screen, mem = policy_case('フロストベビー', 'エッグスライム', skills,
@@ -113,12 +113,13 @@ def test_native_menu_frost_baby_switches_to_babuu_when_enemy_soldiers_are_gone()
 
     mem['tick'] = int(mem.get('tick') or 0) + 20
     screen.field_soldiers = (None, 0)
-    assert monster_menu_step(screen, mem) == [pad('a')]
-    assert mem['monster_menu_choice'] == 'skill1'
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
     assert mem['monster_menu_choice_enemy_soldiers'] == 0
     evidence = mem['_records'][-1]['observed_metric']['monster_attack_policy']
     assert evidence['enemy_soldiers'] == 0
     assert evidence['frost_lone_general'] is True
+    assert evidence['rule'] == 'frost_baby_ogyaa'
 
 
 def test_native_lone_human_general_field_unit_is_zero_soldiers():

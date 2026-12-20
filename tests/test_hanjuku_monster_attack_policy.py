@@ -177,11 +177,11 @@ def test_frost_baby_uses_babuu_once_the_general_is_alone():
                   battle=measured_zero) == 'skill1'
 
 
-def test_frost_baby_monster_duel_follows_the_measured_soldier_count():
-    """Owner correction 2026-12-17: 敵が召喚中でも兵士数を見る。
+def test_frost_baby_monster_duel_keeps_ogyaa_even_without_soldiers():
+    """Owner correction 2026-12-20: モンスター戦はオギャーだけでよい。
 
-    オギャーは兵士が残る間だけの既定で、兵士数 zero を実測した単騎へは
-    全体技を固定せず単体技バブーを選ぶ。
+    バブーは任意なので、兵士数 zero を実測していてもモンスター戦では
+    単体技へ戻さない。低HPの止めと自傷回避だけは従来どおり優先する。
     """
     skills = attack_skills('フロストベビー')
     with_soldiers = {'enemy_soldiers': 3}
@@ -194,9 +194,11 @@ def test_frost_baby_monster_duel_follows_the_measured_soldier_count():
     measured_zero = {'enemy_soldiers': 0}
     zero_evidence = {}
     assert choose('フロストベビー', 'エッグスライム', *skills,
-                  battle=measured_zero, evidence=zero_evidence) == 'skill1'
+                  battle=measured_zero, evidence=zero_evidence) == 'skill2'
+    assert zero_evidence['rule'] == 'frost_baby_ogyaa'
     assert zero_evidence['frost_lone_general'] is True
-    assert zero_evidence['rule'] == 'damage_rank'
+    assert choose('フロストベビー', 'エッグスライム', *skills,
+                  enemy_hp=10, battle=measured_zero) == 'skill1'
 
 
 def test_all_attack_wins_only_against_a_general_with_soldiers():
