@@ -405,9 +405,76 @@ def test_work_and_comment_shrink_to_chips_while_the_timer_stays_visible(overlay_
             assert "active" in (await work.get_attribute("class"))
             assert "作業中バナー" in (await work.inner_text())
             assert "active" in (await comment.get_attribute("class"))
-            assert "コメント生成中" in (await comment.inner_text())
+            assert "AI思考中" in (await comment.inner_text())
             assert "active" not in ((await page.locator("#work").get_attribute("class")) or "")
             assert "active" not in ((await page.locator("#gen-top").get_attribute("class")) or "")
+        finally:
+            await context.close()
+
+    _run(scenario, overlay_url)
+
+
+def test_generation_uses_ai_thinking_banner_without_comment_wording(overlay_url):
+    async def scenario(browser, url):
+        context, page, _holder = await _open_page(browser, url, _state(None, comment=True))
+        try:
+            await page.wait_for_function(
+                "() => (document.querySelector('#gen-top')?.className || '').includes('active')",
+                timeout=4000)
+            label = await page.locator("#gen-top .gen-top-label").inner_text()
+            assert "AI思考中" in label
+            assert "コメント生成中" not in label
+            body = await page.locator("#gen-top .gen-top-body").inner_text()
+            assert "コメント生成中" not in body
+            assert await page.locator("#toast-grid .toast").first.inner_text() != ""
+            first_title = await page.locator("#toast-grid .toast .toast-title").first.inner_text()
+            assert first_title == "AI思考中"
+        finally:
+            await context.close()
+
+    _run(scenario, overlay_url)
+
+
+def test_speech_playback_uses_reading_banner_and_not_ai_thinking(overlay_url):
+    async def scenario(browser, url):
+        now_sec = int(time.time())
+        speech_state = _state(None)
+        speech_state["notifications"]["generators"] = [
+            {"key": "say", "label": "読み上げ中 (コメント)", "icon": "🔊", "ts": now_sec - 2},
+        ]
+        context, page, _holder = await _open_page(browser, url, speech_state)
+        try:
+            await page.wait_for_function(
+                "() => (document.querySelector('#gen-top')?.className || '').includes('active')",
+                timeout=4000)
+            label = await page.locator("#gen-top .gen-top-label").inner_text()
+            assert "読み上げ中" in label
+            assert "AI思考中" not in label
+            titles = await page.locator("#toast-grid .toast .toast-title").all_inner_texts()
+            assert "読み上げ中" in titles
+            assert "AI思考中" not in titles
+        finally:
+            await context.close()
+
+    _run(scenario, overlay_url)
+
+
+def test_reading_banner_wins_while_generation_still_gets_a_lower_card(overlay_url):
+    async def scenario(browser, url):
+        now_sec = int(time.time())
+        both_state = _state(None, comment=True)
+        both_state["notifications"]["generators"].append(
+            {"key": "say", "label": "読み上げ中 (コメント)", "icon": "🔊", "ts": now_sec - 2})
+        context, page, _holder = await _open_page(browser, url, both_state)
+        try:
+            await page.wait_for_function(
+                "() => (document.querySelector('#gen-top')?.className || '').includes('active')",
+                timeout=4000)
+            label = await page.locator("#gen-top .gen-top-label").inner_text()
+            assert "読み上げ中" in label
+            titles = await page.locator("#toast-grid .toast .toast-title").all_inner_texts()
+            assert "読み上げ中" in titles
+            assert "AI思考中" in titles
         finally:
             await context.close()
 

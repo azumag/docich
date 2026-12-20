@@ -1533,7 +1533,7 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
     </div>
     <div id="gen-top" aria-live="polite">
       <div class="gen-top-bar"></div>
-      <div class="gen-top-copy"><div class="gen-top-title"><span class="gen-top-spinner"></span><span class="gen-top-label">💬 コメント生成中</span></div><div class="gen-top-body">AIがコメントを生成しています…</div></div>
+      <div class="gen-top-copy"><div class="gen-top-title"><span class="gen-top-spinner"></span><span class="gen-top-label">🧠 AI思考中</span></div><div class="gen-top-body">AIが応答を生成しています…</div></div>
       <div class="gen-top-elapsed"></div>
     </div>
   </section>
@@ -3708,7 +3708,24 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       if (model.classes.includes('is-running')) speedrunView.runningCell = view;
     }
   }
-  function renderSpeedrunChips(workActive, workState, commentActive, cg) {
+  function isSpeechGenerator(item) {
+    return String(item?.key || '') === 'say';
+  }
+  function generatorBanner(gens) {
+    const speech = gens.find((g) => isSpeechGenerator(g)) || null;
+    if (speech) {
+      return { item: speech, icon: '🔊', label: '読み上げ中', body: '音声を読み上げています…' };
+    }
+    const thinking = gens.filter((g) => !isSpeechGenerator(g));
+    if (!thinking.length) return null;
+    return {
+      item: thinking[0],
+      icon: '🧠',
+      label: 'AI思考中',
+      body: 'AIが応答を生成しています…',
+    };
+  }
+  function renderSpeedrunChips(workActive, workState, bannerActive, banner) {
     if (workActive) {
       speedrunView.workChip.textContent = `⚙ ${String(workState.title || '作業中').slice(0, 18)}`;
       speedrunView.workChip.classList.add('active');
@@ -3716,8 +3733,8 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       speedrunView.workChip.textContent = '';
       speedrunView.workChip.classList.remove('active');
     }
-    if (commentActive) {
-      speedrunView.commentChip.textContent = `💬 ${String(cg?.label || 'コメント生成中').slice(0, 16)}`;
+    if (bannerActive) {
+      speedrunView.commentChip.textContent = `${banner?.icon || '🧠'} ${String(banner?.label || 'AI思考中').slice(0, 16)}`;
       speedrunView.commentChip.classList.add('active');
     } else {
       speedrunView.commentChip.textContent = '';
@@ -3757,25 +3774,25 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
     const workState = state?.notifications?.work || {};
     const workActive = Boolean(workState.active);
     const genTop = document.getElementById('gen-top');
-    let commentActive = false;
-    let cg = null;
+    let bannerActive = false;
+    let banner = null;
     try {
       const gens = Array.isArray(state?.notifications?.generators) ? state.notifications.generators : [];
-      cg = gens.find((g) => String(g.key||'') === 'comment') || null;
-      commentActive = Boolean(cg);
-    } catch { commentActive = false; cg = null; }
-    // スピードランタイマー > 作業中 > コメント生成中 > 4行サマリ。
-    // タイマー中は作業/コメントを左下の小さなチップへ縮め、タイマーを隠さない。
+      banner = generatorBanner(gens);
+      bannerActive = Boolean(banner);
+    } catch { bannerActive = false; banner = null; }
+    // スピードランタイマー > 作業中 > 読み上げ/AI思考 > 4行サマリ。
+    // タイマー中は作業/読み上げ/AI思考を左下の小さなチップへ縮め、タイマーを隠さない。
     if (state?.speedrunTimer && speedrunSurfaceVisible()) {
       summary.style.display = 'none';
       work.classList.remove('active');
       genTop.classList.remove('active');
       renderSpeedrunTimer(state.speedrunTimer);
-      renderSpeedrunChips(workActive, workState, commentActive, cg);
+      renderSpeedrunChips(workActive, workState, bannerActive, banner);
       return;
     }
     renderSpeedrunTimer(null);
-    // 作業インジケーター領域にコメント生成中を表示: work優先、次にcomment、最後にサマリ
+    // 作業インジケーター領域に読み上げ/AI思考を表示: work優先、次に読み上げ/AI思考、最後にサマリ
     if (workActive) {
       work.classList.add('active');
       genTop.classList.remove('active');
@@ -3783,19 +3800,20 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       work.querySelector('.work-title').textContent = workState.title || 'システム作業中';
       work.querySelector('.work-body').textContent = workState.body || '';
       work.querySelector('.work-elapsed').textContent = elapsedLabel(workState.ts);
-      // work中でもコメント生成中なら work の body に追記で示す
-      if (commentActive) {
+      if (bannerActive) {
         const bodyEl = work.querySelector('.work-body');
-        if (bodyEl && cg) bodyEl.textContent = `${workState.body || ''}  |  ${cg.icon || '💬'} ${cg.label || 'コメント生成中'} ${elapsedLabel(cg.ts)}`.trim();
+        if (bodyEl && banner) bodyEl.textContent = `${workState.body || ''}  |  ${banner.icon} ${banner.label} ${elapsedLabel(banner.item?.ts)}`.trim();
       }
-    } else if (commentActive) {
+    } else if (bannerActive) {
       work.classList.remove('active');
       summary.style.display = 'none';
       genTop.classList.add('active');
       const labelEl = genTop.querySelector('.gen-top-label');
-      if (labelEl) labelEl.textContent = `${cg.icon || '💬'} ${cg.label || 'コメント生成中'}`;
+      if (labelEl) labelEl.textContent = `${banner.icon} ${banner.label}`;
+      const bodyEl = genTop.querySelector('.gen-top-body');
+      if (bodyEl) bodyEl.textContent = banner.body;
       const elapsedEl = genTop.querySelector('.gen-top-elapsed');
-      if (elapsedEl) elapsedEl.textContent = elapsedLabel(cg.ts);
+      if (elapsedEl) elapsedEl.textContent = elapsedLabel(banner.item?.ts);
     } else {
       work.classList.remove('active');
       genTop.classList.remove('active');
@@ -3844,12 +3862,23 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       liveStatus: true,
     };
   }
+  function speechCard(generators) {
+    const labels = generators.map((item) => String(item.label || '').trim()).filter(Boolean).sort();
+    return {
+      category: 'say',
+      title: '読み上げ中',
+      body: labels.join(' / ') || '音声を再生中',
+      liveStatus: true,
+    };
+  }
   function currentToasts() {
     const now = Math.floor(Date.now() / 1000);
     const visibleSec = Number(state?.notifications?.visibleSec || 18);
     const events = (Array.isArray(state?.notifications?.events) ? state.notifications.events : [])
       .filter((item) => now - Number(item.ts || 0) <= visibleSec);
     const rawGenerators = Array.isArray(state?.notifications?.generators) ? state.notifications.generators : [];
+    const speechGenerators = rawGenerators.filter((item) => isSpeechGenerator(item));
+    const thinkingGenerators = rawGenerators.filter((item) => !isSpeechGenerator(item));
     const generatorEvents = rawGenerators.map((item) => ({
       category: item.key || 'worker',
       title: `${item.icon || '⏳'} ${item.label || '生成中'}`,
@@ -3857,8 +3886,11 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       ts: item.ts || now,
     }));
     if (!events.length && rawGenerators.length) {
-      // AI思考中は下枠の先頭カードを思考中表示へ置き換え、LIVE STATUS は2枚へ圧縮する。
-      return [aiThinkingCard(rawGenerators), ...liveStatusCards().slice(0, TOASTS_PER_PAGE - 1)];
+      // 音声合成/再生はAI思考へ混ぜない。読み上げとAI思考は別カードで示す。
+      const statusCards = [];
+      if (speechGenerators.length) statusCards.push(speechCard(speechGenerators));
+      if (thinkingGenerators.length) statusCards.push(aiThinkingCard(thinkingGenerators));
+      return [...statusCards, ...liveStatusCards().slice(0, Math.max(0, TOASTS_PER_PAGE - statusCards.length))];
     }
     const displayItems = [...generatorEvents, ...events];
     if (!displayItems.length) {

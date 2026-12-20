@@ -155,10 +155,10 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
                         "ts": ts,
                     })
 
-    # --- Say生成中: tmp/.say_queue/current_source または .voicevox_synth_lock ---
+    # --- 読み上げ中: tmp/.say_queue/current_source または .voicevox_synth_lock ---
     # VOICEVOX 合成・再生は say_enqueue.sh が tmp/.say_queue 以下で管理する。
-    # 合成は数秒〜十数秒、チャンク分割時は最大数十秒かかる。AI生成と同様に
-    # LIVE STATUS 枠で AI思考中と同じ扱いで表示する。
+    # ここは文章を考えるAI生成ではなく音声出力の工程なので、AI思考中へ混ぜず
+    # 合成・再生待ち・再生をまとめて「読み上げ中」と表示する。
     say_queue_raw = os.environ.get("EVENT_OVERLAY_SAY_QUEUE_DIR", "tmp/.say_queue")
     say_alive_stale = int(os.environ.get("EVENT_OVERLAY_SAY_STALE_SEC", "40") or "40")
     say_dead_stale = int(os.environ.get("EVENT_OVERLAY_SAY_DEAD_STALE_SEC", "10") or "10")
@@ -169,10 +169,41 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
         say_label_extra = ""
         say_found = False
         say_phase = ""
+        # 0) speaking.json – 実再生中は再生時間が 40s を超えても残す。
+        # current_source は phase 遷移時にしか更新されないため、長文ラジオでは
+        # 従来の 40s 窓では再生途中に消えていた。pid 生存を必須にし、crash 後の
+        # stale speaking marker だけでは表示しない。
+        speaking_raw = (os.environ.get("EVENT_OVERLAY_SPEAKING_STATE_FILE", "")
+                        or os.environ.get("SPEAKING_STATE_FILE", ""))
+        speaking_path = resolve(speaking_raw) if speaking_raw else base_path / "tmp/state/speaking.json"
+        try:
+            speaking_data = json.loads(speaking_path.read_text(encoding="utf-8", errors="replace"))
+        except (OSError, json.JSONDecodeError):
+            speaking_data = {}
+        if isinstance(speaking_data, dict) and speaking_data.get("speaking") is True:
+            try:
+                speaking_pid = int(speaking_data.get("pid") or 0)
+            except (TypeError, ValueError):
+                speaking_pid = 0
+            if speaking_pid > 0 and _pid_alive(speaking_pid):
+                try:
+                    say_ts = int(speaking_data.get("since") or 0)
+                except (TypeError, ValueError):
+                    say_ts = 0
+                if say_ts <= 0:
+                    try:
+                        say_ts = int(speaking_path.stat().st_mtime)
+                    except OSError:
+                        say_ts = now
+                say_owner_pid = speaking_pid
+                say_phase = "playing"
+                say_found = True
         # 1) current_source – 再生ロック取得後の再生待ち/再生中/リトライ待ち
         cs_path = qdir / "current_source"
         try:
-            line = cs_path.read_text(encoding="utf-8", errors="replace").strip()
+            line = ""
+            if not say_found:
+                line = cs_path.read_text(encoding="utf-8", errors="replace").strip()
             if line:
                 parts = line.split("|")
                 owner_raw = parts[0] if len(parts) > 0 else ""
@@ -263,7 +294,7 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
             except Exception:
                 pass
         if say_found:
-            label = "Say生成中"
+            label = "読み上げ中"
             hint = say_label_extra.strip() if say_label_extra else ""
             if hint:
                 hl = hint.lower()
@@ -280,12 +311,13 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
                 else:
                     hint = hint[:20]
                 if hint:
-                    label = f"Say生成中 ({hint})"
+                    label = f"読み上げ中 ({hint})"
             # owner が死んでいる古い ghost は弾く（上ですでに window で弾いている）
             indicators.append({
                 "key": "say",
                 "icon": "🔊",
                 "label": label,
+                "phase": say_phase,
                 "ts": say_ts,
             })
 
@@ -583,24 +615,29 @@ function elapsedLabel(startedAt) {{
   return `${{mins}}:${{pad(secs)}}`;
 }}
 const commentGen = (GEN || []).find(g => String(g.key||'') === 'comment');
+const speechGen = (GEN || []).find(g => String(g.key||'') === 'say');
+const bannerGen = speechGen || commentGen;
+const bannerIcon = speechGen ? '🔊' : '🧠';
+const bannerLabel = speechGen ? '読み上げ中' : 'AI思考中';
+const bannerBody = speechGen ? '音声を読み上げています…' : 'AIが応答を生成しています…';
 if (WORK && WORK.active) {{
   workIndicator.classList.add('active');
   workIndicator.querySelector('.work-title').textContent = WORK.title || 'システム自動分析・修正作業中';
   workIndicator.querySelector('.work-elapsed').textContent = elapsedLabel(WORK.ts);
   let body = WORK.body || '';
-  if (commentGen) {{
-    body = body ? `${{body}}  |  ${{commentGen.icon||'💬'}} ${{commentGen.label||'コメント生成中'}} ${{elapsedLabel(commentGen.ts)}}` : `${{commentGen.icon||'💬'}} ${{commentGen.label||'コメント生成中'}} ${{elapsedLabel(commentGen.ts)}}`;
+  if (bannerGen) {{
+    body = body ? `${{body}}  |  ${{bannerIcon}} ${{bannerLabel}} ${{elapsedLabel(bannerGen.ts)}}` : `${{bannerIcon}} ${{bannerLabel}} ${{elapsedLabel(bannerGen.ts)}}`;
   }}
   workIndicator.querySelector('.work-body').textContent = body;
-}} else if (commentGen) {{
+}} else if (bannerGen) {{
   workIndicator.classList.add('active');
   workIndicator.classList.add('comment');
-  workIndicator.querySelector('.work-title').textContent = `${{commentGen.icon||'💬'}} ${{commentGen.label||'コメント生成中'}}`;
-  workIndicator.querySelector('.work-elapsed').textContent = elapsedLabel(commentGen.ts);
-  workIndicator.querySelector('.work-body').textContent = 'AIがコメントを生成しています…';
+  workIndicator.querySelector('.work-title').textContent = `${{bannerIcon}} ${{bannerLabel}}`;
+  workIndicator.querySelector('.work-elapsed').textContent = elapsedLabel(bannerGen.ts);
+  workIndicator.querySelector('.work-body').textContent = bannerBody;
 }}
 for (const g of (GEN || [])) {{
-  if (String(g.key||'') === 'comment') continue;
+  if (bannerGen && String(g.key||'') === String(bannerGen.key||'')) continue;
   const row = document.createElement('div');
   row.className = `gen-loader ${{g.key || ''}}`;
   row.innerHTML = `<span class="gen-spinner"></span><span class="gen-icon"></span><span class="gen-label"></span><span class="gen-elapsed"></span>`;
