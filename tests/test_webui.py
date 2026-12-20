@@ -602,18 +602,25 @@ class TestAudioQueue(unittest.TestCase):
             root = Path(tmp)
             real_replace = os.replace
             def crash_before_publish(src, dst):
-                if Path(dst).name.startswith("comment_announce_"):
+                if Path(dst).name.startswith("comment_announce_") and Path(dst).suffix == ".txt":
                     raise SystemExit("process died before publish")
                 return real_replace(src, dst)
             with mock.patch("docich.webui.os.replace", side_effect=crash_before_publish):
                 with self.assertRaises(SystemExit):
-                    webui._enqueue_audio_text(root, "PAPER 模擬通知", "crypto_paper", delivery_key="crash:prepared")
+                    webui._enqueue_audio_text(
+                        root, "PAPER 模擬通知", "crypto_paper", delivery_key="crash:prepared",
+                        generation_model="amd-api:DeepSeek-V4-Flash")
             queue = root / "tmp/.comment_queue"
             self.assertEqual(list(queue.glob("comment_announce_*.txt")), [])
             with mock.patch("docich.webui.time.time", return_value=time.time() + 1000):
                 result = webui._enqueue_audio_text(root, "PAPER 模擬通知", "crypto_paper", delivery_key="crash:prepared")
             self.assertFalse(result["dedup"])
-            self.assertEqual(len(list(queue.glob("comment_announce_*.txt"))), 1)
+            audio = list(queue.glob("comment_announce_*.txt"))
+            self.assertEqual(len(audio), 1)
+            meta = json.loads(Path(str(audio[0])[:-len(".txt")] + ".meta.json").read_text(encoding="utf-8"))
+            # The first crashed attempt persisted the model in the receipt; the
+            # retry need not know it again for the same durable event.
+            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4-Flash", "corner": "crypto_paper"})
 
     def test_audio_delivery_publish_crash_remains_dedup_after_consumption(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -621,7 +628,7 @@ class TestAudioQueue(unittest.TestCase):
             real_replace = os.replace
             def crash_after_publish(src, dst):
                 result = real_replace(src, dst)
-                if Path(dst).name.startswith("comment_announce_"):
+                if Path(dst).name.startswith("comment_announce_") and Path(dst).suffix == ".txt":
                     Path(dst).unlink()  # consumer can finish before producer ACK
                     raise SystemExit("process died after publish")
                 return result
@@ -652,6 +659,17 @@ class TestAudioQueue(unittest.TestCase):
             self.assertTrue(side.is_file())
             self.assertEqual(side.read_text(encoding="utf-8"), "46")
 
+    def test_enqueue_generation_model_sidecar_without_delivery_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tmp/state").mkdir(parents=True)
+            res = webui._enqueue_audio_text(
+                root, "生成metadataテスト", "webui_test",
+                generation_model="amd-api:DeepSeek-V4-Flash")
+            audio = root / "tmp/.comment_queue" / res["filename"]
+            meta = json.loads(Path(str(audio)[:-len(".txt")] + ".meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4-Flash", "corner": "webui_test"})
+
     def test_enqueue_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -663,6 +681,14 @@ class TestAudioQueue(unittest.TestCase):
                 webui._enqueue_audio_text(root, "ok", "bad source!")
             with self.assertRaises(ValueError):
                 webui._enqueue_audio_text(root, "ok", "webui_test", speaker="bad speaker!")
+            with self.assertRaises(ValueError):
+                webui._enqueue_audio_text(
+                    root, "ok", "crypto_paper", delivery_key="fill:event",
+                    generation_model="bad model with spaces")
+            with self.assertRaises(ValueError):
+                webui._enqueue_audio_text(
+                    root, "ok", "crypto_paper", delivery_key="fill:event",
+                    generation_model="/bad-prefix")
 
     def test_list_audio_queue(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1638,24 +1664,45 @@ class TestHttpHandlers(unittest.TestCase):
         status, data = self._request("POST", "/api/audio/enqueue", {"text": "削除対象", "source": "webui_test"})
         self.assertEqual(status, 200, data)
         fname = data["filename"]
+        meta = webui._generation_meta_sidecar_path(self.soren / "tmp/.comment_queue" / fname)
+        self.assertTrue(meta.is_file())
         status, data = self._request("DELETE", f"/api/audio/queue/{fname}")
         self.assertEqual(status, 200, data)
         self.assertEqual(data["deleted"], fname)
+        self.assertFalse(meta.exists())
         status, data = self._request("DELETE", f"/api/audio/queue/{fname}")
         self.assertEqual(status, 404)
+
+    def test_audio_delete_miss_preserves_claimed_item_sidecars(self):
+        qdir = self.soren / "tmp/.comment_queue"
+        qdir.mkdir(parents=True, exist_ok=True)
+        fname = "comment_announce_claimed_webui_test.txt"
+        meta = qdir / "comment_announce_claimed_webui_test.meta.json"
+        speaker = qdir / f"{fname}.speaker"
+        meta.write_text('{"corner":"webui_test"}\n', encoding="utf-8")
+        speaker.write_text("46", encoding="utf-8")
+
+        status, data = self._request("DELETE", f"/api/audio/queue/{fname}")
+
+        self.assertEqual(status, 404, data)
+        self.assertTrue(meta.is_file())
+        self.assertTrue(speaker.is_file())
 
     def test_audio_delete_traversal_rejected(self):
         status, data = self._request("DELETE", "/api/audio/queue/..%2F..%2Fetc%2Fpasswd.txt")
         self.assertEqual(status, 400)
 
     def test_audio_clear(self):
-        self._request("POST", "/api/audio/enqueue", {"text": "クリア対象", "source": "webui_test"})
+        _status, queued = self._request("POST", "/api/audio/enqueue", {"text": "クリア対象", "source": "webui_test"})
+        meta = webui._generation_meta_sidecar_path(self.soren / "tmp/.comment_queue" / queued["filename"])
+        self.assertTrue(meta.is_file())
         status, data = self._request("DELETE", "/api/audio/queue")
         self.assertEqual(status, 200, data)
         self.assertIn("cleared", data)
         status, data = self._request("GET", "/api/audio/queue")
         self.assertEqual(status, 200)
         self.assertEqual(data["count"], 0)
+        self.assertFalse(meta.exists())
 
     def test_token_auth_required(self):
         self.g.webui.token = "supersecret123"

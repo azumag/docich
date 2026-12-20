@@ -863,17 +863,19 @@ class TsuitateCornerManager:
                 from .tsuitate_narration import review_agents, review_text
 
                 agents = self.review_agents or review_agents(self.g)
-                text, kind, model_failure = review_text(self.g, summary, terminal, agents=agents)
+                outcome = review_text(self.g, summary, terminal, agents=agents)
             else:
                 outcome = self.review_text(self.g, summary, terminal,
                                            agents=self.review_agents)
-                # Injected hooks keep the older two-tuple contract.
-                text, kind = outcome[0], outcome[1]
-                model_failure = outcome[2] if len(outcome) > 2 else "none"
+            # Injected hooks keep the older two-tuple contract.
+            text, kind = outcome[0], outcome[1]
+            model_failure = outcome[2] if len(outcome) > 2 else "none"
+            generation_model = getattr(outcome, "generation_model", "")
         except Exception:
             from .tsuitate_narration import fallback_text
 
             text, kind, model_failure = fallback_text(summary, terminal), "fallback", "exception"
+            generation_model = ""
         if not isinstance(text, str) or not text:
             return
         if kind not in {"ai", "fallback"}:
@@ -899,7 +901,8 @@ class TsuitateCornerManager:
         try:
             if self.announce_review is None:
                 result = announce_review(self.g, text, request_id=request_id, body=body,
-                                         audio_enabled=self.audio_enabled)
+                                         audio_enabled=self.audio_enabled,
+                                         generation_model=generation_model)
             else:
                 result = self.announce_review(self.g, text, request_id=request_id, body=body,
                                               audio_enabled=self.audio_enabled)

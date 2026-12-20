@@ -978,6 +978,26 @@ def test_generate_next_narration_parses_item_then_done(tmp_path, monkeypatch):
     ) == {"status": "done"}
 
 
+def test_generate_next_narration_carries_the_winning_agent(tmp_path, monkeypatch):
+    from docich.trading import corner_script
+    from docich.trading.ai_text import GeneratedText
+
+    _write_status(tmp_path)
+    monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "1")
+    monkeypatch.setattr(corner_script, "prepare_research_context", lambda *a, **k: {})
+    monkeypatch.setattr(
+        corner_script, "generate_text",
+        lambda *a, **k: GeneratedText(
+            '{"topic":"相場","text":"AIの本文です。"}', "amd-api:DeepSeek-V4-Flash"),
+    )
+
+    item = generate_next_narration(
+        object(), trading_dir=tmp_path, agents="amd-api:DeepSeek-V4-Flash", now=1010.0,
+        timeframe_facts=_TIMEFRAME_FACTS,
+    )
+    assert item["generation_model"] == "amd-api:DeepSeek-V4-Flash"
+
+
 def test_generate_next_narration_passes_output_validator_to_chain(tmp_path, monkeypatch):
     from docich.trading import corner_script
 

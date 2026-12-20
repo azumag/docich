@@ -23,7 +23,9 @@ from .game_switch import (GameSwitchError, GameSwitchStore,
 from .overlay_queue import OVERLAY_BODY_LIMIT
 from .tmux import Tmux
 from .trading.presentation import write_presentation
-from .trading.soren_output import send_overlay, enqueue_paper_corner_speech
+from .trading.soren_output import (
+    clean_generation_model_metadata, enqueue_paper_corner_speech, send_overlay,
+)
 
 # Each fixed slot gets a bounded generation attempt before its own fallback.
 NARRATION_AI_RETRIES = 2
@@ -378,7 +380,23 @@ class PaperCornerManager:
             report['overlay'] = True
             self.save(state)
         if not report['speech']:
-            self.speech(self.g, report['text'], event_id=event_id)
+            speech_kwargs = {}
+            generation_model = clean_generation_model_metadata(report.get('generation_model'))
+            if generation_model:
+                try:
+                    parameters = inspect.signature(self.speech).parameters.values()
+                    accepts_model = any(
+                        parameter.kind is inspect.Parameter.VAR_KEYWORD
+                        or (parameter.name == 'generation_model'
+                            and parameter.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                                                   inspect.Parameter.KEYWORD_ONLY))
+                        for parameter in parameters
+                    )
+                except (TypeError, ValueError):
+                    accepts_model = False
+                if accepts_model:
+                    speech_kwargs['generation_model'] = generation_model
+            self.speech(self.g, report['text'], event_id=event_id, **speech_kwargs)
             report['speech'] = True
             self.save(state)
 
@@ -700,9 +718,14 @@ class PaperCornerManager:
                 continue
             status = result.get('status') if isinstance(result, dict) else None
             if status == 'item' and isinstance(result.get('text'), str) and result['text'].strip():
-                return {'text': result['text'].strip(),
+                item = {'text': result['text'].strip(),
                         'topic': str(result.get('topic', '')), 'source': 'ai',
                         'failure': None}
+                generation_model = result.get('generation_model')
+                generation_model = clean_generation_model_metadata(generation_model)
+                if generation_model:
+                    item['generation_model'] = generation_model
+                return item
             last_reason = ('model-done' if status == 'done' else
                            str(result.get('reason') or 'generation-failed')[:120]
                            if isinstance(result, dict) else 'invalid-response')
@@ -722,8 +745,11 @@ class PaperCornerManager:
             state['ai_failure_reason'] = failure
             state['degraded'] = True
             self.save(state)
-        return {'key': f'script:{index}', 'text': item['text'],
-                'topic': item.get('topic', ''), 'source': item.get('source', 'fallback')}
+        result = {'key': f'script:{index}', 'text': item['text'],
+                  'topic': item.get('topic', ''), 'source': item.get('source', 'fallback')}
+        if item.get('generation_model'):
+            result['generation_model'] = item['generation_model']
+        return result
 
     def _start_prefetch(self, state, index, report):
         """Generate one future slot in the background while speech drains.
@@ -1314,6 +1340,8 @@ class PaperCornerManager:
                 report = {'slot': slot, 'text': item['text'],
                           'topic': item.get('topic', ''), 'source': item['source'],
                           'overlay': False, 'speech': False, 'drained': False}
+                if item.get('generation_model'):
+                    report['generation_model'] = item['generation_model']
                 state.setdefault('reports', {})[key] = report
                 self.save(state)
             state['display_mode'] = 'live' if slot == 'live' else 'paper'

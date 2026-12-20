@@ -168,6 +168,7 @@ PROMPT_FNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.md$")
 AUDIO_TEXT_LIMIT = 1000
 AUDIO_SOURCE_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 AUDIO_SPEAKER_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+AUDIO_GENERATION_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 AUDIO_QUEUE_PREVIEW_LEN = 120
 
 # --- stream control constants ---------------------------------------------------
@@ -1134,9 +1135,61 @@ def _cleanup_orphan_speaker_sidecar(dest: Path, speaker: str) -> None:
         pass
 
 
+def _audio_generation_meta_json(source: str, generation_model: str = "") -> str:
+    payload = {"corner": source}
+    if generation_model:
+        payload = {"model": generation_model, "corner": source}
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
+def _generation_meta_sidecar_path(dest: Path) -> Path:
+    text = str(dest)
+    for suffix in (".playing", ".txt"):
+        if text.endswith(suffix):
+            text = text[:-len(suffix)]
+            break
+    return Path(text + ".meta.json")
+
+
+def _stage_generation_meta_sidecar(queue_dir: Path, dest: Path, meta_json: str) -> None:
+    """Atomically publish overlay metadata before the queue payload."""
+    if not meta_json:
+        return
+    sidecar = _generation_meta_sidecar_path(dest)
+    tmp_meta: Path | None = None
+    try:
+        queue_dir.mkdir(parents=True, exist_ok=True)
+        fd, tmp_meta_str = tempfile.mkstemp(dir=str(queue_dir), prefix=".meta.")
+        tmp_meta = Path(tmp_meta_str)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(meta_json)
+            handle.flush()
+            os.fsync(handle.fileno())
+        tmp_meta.chmod(0o644)
+        os.replace(str(tmp_meta), str(sidecar))
+    except Exception:
+        pass
+    finally:
+        if tmp_meta is not None:
+            try:
+                if tmp_meta.exists():
+                    tmp_meta.unlink()
+            except Exception:
+                pass
+
+
+def _cleanup_orphan_generation_meta_sidecar(dest: Path, meta_json: str) -> None:
+    if not meta_json:
+        return
+    try:
+        _generation_meta_sidecar_path(dest).unlink()
+    except Exception:
+        pass
+
+
 def _enqueue_audio_delivery(
     soren_root: Path, text: str, delivery: str, *, source: str = "crypto_paper", speaker: str = "",
-    wait_for_lock: bool = True,
+    wait_for_lock: bool = True, generation_model: str = "",
 ) -> dict[str, Any]:
     """Publish once by atomically moving a prepared payload into the queue.
 
@@ -1167,6 +1220,7 @@ def _enqueue_audio_delivery(
     receipt_key = delivery if source == "crypto_paper" else f"{source}\0{delivery}"
     key = hashlib.sha256(receipt_key.encode("utf-8")).hexdigest()
     marker = receipts / key
+    requested_meta_json = _audio_generation_meta_json(source, generation_model)
     # The lock inode is permanent; the kernel releases it when a process dies.
     with (receipts / ".publish.lock").open("a") as lock:
         lock_flags = fcntl.LOCK_EX if wait_for_lock else fcntl.LOCK_EX | fcntl.LOCK_NB
@@ -1183,6 +1237,11 @@ def _enqueue_audio_delivery(
                         handle.write(content)
                         handle.flush()
                         os.fsync(handle.fileno())
+                with (stage / "meta.json").open("w", encoding="utf-8") as handle:
+                    handle.write(requested_meta_json)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                (stage / "meta.json").chmod(0o644)
                 (stage / "payload").chmod(0o644)
                 os.replace(stage, marker)
             finally:
@@ -1205,15 +1264,23 @@ def _enqueue_audio_delivery(
         if not payload.exists():
             return {"ok": True, "dedup": True, "filename": None}
         dest = queue / filename
-        # The sidecar goes first: the worker claims *.txt only, so an early
+        try:
+            meta_json = (marker / "meta.json").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            meta_json = requested_meta_json
+        except OSError:
+            meta_json = ""
+        # The sidecars go first: the worker claims *.txt only, so an early
         # sidecar cannot trigger consumption, while a late one could be missed
         # by an immediate claim.
+        _stage_generation_meta_sidecar(queue, dest, meta_json)
         _stage_speaker_sidecar(queue, dest, speaker)
         # This rename is both publication and the durable committed state.
         # Do not recreate/remove the receipt on any exception after this point.
         try:
             os.replace(payload, dest)
         except Exception:
+            _cleanup_orphan_generation_meta_sidecar(dest, meta_json)
             _cleanup_orphan_speaker_sidecar(dest, speaker)
             raise
         return {"ok": True, "dedup": False, "filename": filename, "path": str(dest)}
@@ -1348,6 +1415,17 @@ def _validate_audio_source(source: str) -> str:
     return s
 
 
+def _validate_audio_generation_model(generation_model: str) -> str:
+    if not generation_model:
+        return ""
+    s = str(generation_model).strip()
+    if not s:
+        return ""
+    if not AUDIO_GENERATION_MODEL_RE.match(s):
+        raise ValueError(f"generation_model が不正です: {s!r}")
+    return s
+
+
 def _validate_audio_speaker(speaker: str) -> str:
     if not speaker:
         return ""
@@ -1368,10 +1446,12 @@ def _enqueue_audio_text(
     speaker: str = "",
     *,
     delivery_key: str = "",
+    generation_model: str = "",
 ) -> dict[str, Any]:
     cleaned = _validate_audio_text(text)
     src = _validate_audio_source(source)
     spk = _validate_audio_speaker(speaker)
+    model = _validate_audio_generation_model(generation_model)
     delivery = _validate_audio_delivery_key(delivery_key)
     if src == "hanjuku_terminal" and not delivery:
         raise ValueError("hanjuku_terminal requires a durable delivery_key")
@@ -1381,7 +1461,7 @@ def _enqueue_audio_text(
         # Each durable source keeps its own semantic queue classification.
         return _enqueue_audio_delivery(
             soren_root, cleaned, delivery, source=src, speaker=spk,
-            wait_for_lock=(src == "crypto_paper"),
+            wait_for_lock=(src == "crypto_paper"), generation_model=model,
         )
     claimed = _comment_audio_claim_enqueue_key(soren_root, cleaned)
     if not claimed:
@@ -1406,12 +1486,15 @@ def _enqueue_audio_text(
             os.fsync(fh.fileno())
         tmp_fd = None
         tmp_path.chmod(0o644)
-        # Same ordering contract as the durable path: sidecar first, payload
-        # publication second, so an immediate worker claim keeps the voice.
+        meta_json = _audio_generation_meta_json(src, model)
+        # Same ordering contract as the durable path: sidecars first, payload
+        # publication second, so an immediate worker claim keeps metadata/voice.
+        _stage_generation_meta_sidecar(queue_dir, dest, meta_json)
         _stage_speaker_sidecar(queue_dir, dest, spk)
         try:
             os.replace(str(tmp_path), str(dest))
         except Exception:
+            _cleanup_orphan_generation_meta_sidecar(dest, meta_json)
             _cleanup_orphan_speaker_sidecar(dest, spk)
             raise
         return {"ok": True, "dedup": False, "filename": filename, "path": str(dest)}
@@ -6323,14 +6406,17 @@ class _Handler(BaseHTTPRequestHandler):
             if target.is_file():
                 target.unlink()
                 deleted = True
-            # also remove sidecars
-            for suf in [".speaker", ".mode", ".meta"]:
-                side = Path(str(target) + suf)
-                try:
-                    if side.is_file():
-                        side.unlink()
-                except Exception:
-                    pass
+                # Sidecars belong to the deleted payload.  When the worker has
+                # already claimed/renamed that payload, a 404 must not weaken
+                # the in-flight playback by stripping voice or metadata.
+                sides = [Path(str(target) + suf) for suf in (".speaker", ".mode", ".meta")]
+                sides.append(_generation_meta_sidecar_path(target))
+                for side in sides:
+                    try:
+                        if side.is_file():
+                            side.unlink()
+                    except Exception:
+                        pass
             # if deleted .txt, also check .playing counterpart? not needed
         except Exception as exc:
             self._send_error_json(500, "delete_failed", str(exc))
@@ -6356,8 +6442,9 @@ class _Handler(BaseHTTPRequestHandler):
                     try:
                         p.unlink()
                         count += 1
-                        for suf in [".speaker", ".mode", ".meta"]:
-                            side = Path(str(p) + suf)
+                        sides = [Path(str(p) + suf) for suf in (".speaker", ".mode", ".meta")]
+                        sides.append(_generation_meta_sidecar_path(p))
+                        for side in sides:
                             try:
                                 if side.is_file():
                                     side.unlink()

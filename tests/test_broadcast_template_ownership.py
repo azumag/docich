@@ -131,6 +131,23 @@ class BroadcastTemplateOwnershipTest(unittest.TestCase):
         self.assertLessEqual(
             rows + 2 * px(card, "padding") + 2 * px(card, "border"), outer)
 
+
+    def test_speaking_card_body_scales_to_fit_the_fixed_box(self):
+        # Owner 2026-12-20: provider/model metadata made the speech card longer.
+        # The fixed bottom-rail box keeps short text readable at 12px and only
+        # steps down as the weighted character count grows.
+        html = TEMPLATE.read_text(encoding="utf-8")
+        self.assertIn("function speechBodyLabel(label)", html)
+        self.assertIn("text.replace(/^読み上げ中\\s*/, '')", html)
+        self.assertIn("function sayBodyFit(text)", html)
+        self.assertIn("if (weight <= 42) return { fontSize: '12px', lineClamp: '2' };", html)
+        self.assertIn("if (weight <= 60) return { fontSize: '11px', lineClamp: '3' };", html)
+        self.assertIn("if (weight <= 80) return { fontSize: '10px', lineClamp: '3' };", html)
+        self.assertIn("return { fontSize: '9px', lineClamp: '3' };", html)
+        self.assertIn("body.style.webkitLineClamp = fit.lineClamp;", html)
+        say_body = _declarations(html, ".toast.say .toast-body")
+        self.assertIn("line-height: 1.3;", say_body)
+
     def test_notification_strip_draws_no_colored_left_band(self):
         # Owner 2026-11-08: the left overlay's notification strip (decisions,
         # decision entries, state-change toasts) must not draw the colored

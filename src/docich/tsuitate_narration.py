@@ -41,7 +41,9 @@ from pathlib import Path
 
 from .comment_queue import comment_queue_dir, is_quiet
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
-from .trading.soren_output import enqueue_audio_text, enqueue_chat, resolve_soren_root
+from .trading.soren_output import (
+    clean_generation_model_metadata, enqueue_audio_text, enqueue_chat, resolve_soren_root,
+)
 from .tsuitate_prose import dedupe_text
 
 TITLE = "AI衝立将棋"
@@ -272,6 +274,18 @@ def build_chunk_prompt(facts: str) -> str:
     )
 
 
+def _model_tuple(values, generation_model: str = ""):
+    """A backward-compatible tuple carrying optional speech metadata."""
+    return _GenerationModelTuple(tuple(values), generation_model)
+
+
+class _GenerationModelTuple(tuple):
+    def __new__(cls, values, generation_model: str = ""):
+        obj = super().__new__(cls, values)
+        obj.generation_model = clean_generation_model_metadata(generation_model)
+        return obj
+
+
 def select_chunk(text, cards) -> str | None:
     """Only a supplied card can go on air, never the model's arbitrary prose."""
     if not isinstance(text, str) or len(text) > 100:
@@ -329,8 +343,10 @@ def generate(g, agents: str, summary, terminal, *, generate_fn=None) -> tuple[st
     the dispatch it makes.
     """
     if generate_fn is not None:
-        text = sanitize(generate_fn(g, agents, summary, terminal))
-        return (text, "none") if text else (None, "unsafe")
+        generated = generate_fn(g, agents, summary, terminal)
+        text = sanitize(generated)
+        generation_model = getattr(generated, "agent", "") if text else ""
+        return _model_tuple((text, "none") if text else (None, "unsafe"), generation_model)
     from .ai_generate import run_prompt
 
     env = {**os.environ, "DOCICH_ALLOW_REAL_AI": "1"}
@@ -341,7 +357,9 @@ def generate(g, agents: str, summary, terminal, *, generate_fn=None) -> tuple[st
     if result.returncode != 0:
         return None, _model_failure(getattr(result, "failure_kind", None))
     text = sanitize(result.output)
-    return (text, "none") if text else (None, "unsafe")
+    if text:
+        return _model_tuple((text, "none"), result.last_agent)
+    return None, "unsafe"
 
 
 def review_text(g, summary, terminal, *, agents="",
@@ -352,12 +370,15 @@ def review_text(g, summary, terminal, *, agents="",
     :data:`MODEL_FAILURES` and says why the model prose was not used.
     """
     if agents:
+        generation_model = ""
         try:
-            text, failure = generate(g, agents, summary, terminal, generate_fn=generate_fn)
+            outcome = generate(g, agents, summary, terminal, generate_fn=generate_fn)
+            text, failure = outcome
+            generation_model = getattr(outcome, "generation_model", "")
         except Exception:
             text, failure = None, "exception"
         if text:
-            return text, "ai", "none"
+            return _model_tuple((text, "ai", "none"), generation_model)
         return fallback_text(summary, terminal), "fallback", failure
     return fallback_text(summary, terminal), "fallback", "none"
 
@@ -388,7 +409,9 @@ def _publish(g, items, *, request_id, audio_enabled, overlay, speech, now, speak
     result = {"overlay": _counts(len(items)), "speech": _counts(
         len(items), skipped=0 if audio_enabled else len(items)),
         "overlay_events": len(items), "speech_items": len(items)}
-    for kind, title, body, text in items:
+    for item in items:
+        kind, title, body, text = item[:4]
+        generation_model = clean_generation_model_metadata(item[4] if len(item) > 4 else "")
         try:
             overlay(resolve_soren_root(g), _event(kind, title, body, request_id, now))
             result["overlay"]["sent"] += 1
@@ -398,7 +421,9 @@ def _publish(g, items, *, request_id, audio_enabled, overlay, speech, now, speak
         if not audio_enabled:
             continue
         try:
-            speech(g, text, context=CONTEXTS.get(kind, REVIEW_CONTEXT), speaker=speaker)
+            speech_kwargs = {"generation_model": generation_model} if generation_model else {}
+            speech(g, text, context=CONTEXTS.get(kind, REVIEW_CONTEXT), speaker=speaker,
+                   **speech_kwargs)
             result["speech"]["sent"] += 1
         except Exception:
             result["speech"]["failed"] += 1
@@ -473,11 +498,11 @@ def overlay_body(text, terminal) -> str:
 
 
 def announce_review(g, text, *, request_id, body=None, audio_enabled=False, overlay=None,
-                    speech=None, now=time.time, speaker="") -> dict:
+                    speech=None, now=time.time, speaker="", generation_model="") -> dict:
     """Publish the 感想戦. Never raises."""
     overlay_body_text = body if isinstance(body, str) and body else text
     return _publish(
-        g, [("review", REVIEW_TITLE, overlay_body_text, text)],
+        g, [("review", REVIEW_TITLE, overlay_body_text, text, generation_model)],
         request_id=request_id, audio_enabled=audio_enabled,
         overlay=append_event if overlay is None else overlay,
         speech=enqueue_audio_text if speech is None else speech,

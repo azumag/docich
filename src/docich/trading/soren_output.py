@@ -22,6 +22,13 @@ class HanjukuTerminalPendingError(SorenOutputError):
     """A validated earlier recap must enter the shared queue before new audio."""
 
 
+def clean_generation_model_metadata(value: object) -> str:
+    """Return bounded chain-agent metadata for speech sidecars, or empty."""
+    if not isinstance(value, str) or len(value) > 128:
+        return ""
+    return value if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", value) else ""
+
+
 # Every scheduled/manual/operator PAPER corner is hosted by Meriken.
 # Ordinary trading notifications retain the shared worker's default voice.
 PAPER_PERSONA_CHUKA = "chuka"
@@ -172,12 +179,15 @@ def _retry_pending_hanjuku_terminal(g: GlobalConfig, *, exclude_key: str = "") -
             )
 
 
-def enqueue_paper_corner_speech(g: GlobalConfig, text: str, *, event_id: str = "") -> None:
+def enqueue_paper_corner_speech(g: GlobalConfig, text: str, *, event_id: str = "",
+                                generation_model: str = "") -> None:
     """PAPER-owned delivery, including the shared rotation namespace."""
-    enqueue_speech(g, text, event_id=event_id, corner_owner="paper")
+    enqueue_speech(g, text, event_id=event_id, corner_owner="paper",
+                   generation_model=generation_model)
 
 
-def enqueue_speech(g: GlobalConfig, text: str, *, event_id: str = "", corner_owner: str = "") -> None:
+def enqueue_speech(g: GlobalConfig, text: str, *, event_id: str = "", corner_owner: str = "",
+                   generation_model: str = "") -> None:
     # Reuse the same production Soren comment-audio queue used by Web UI.  The
     # paper event id is a durable sink-side dedupe key so a crash after enqueue
     # but before notification ACK cannot cause a later replay.
@@ -189,8 +199,10 @@ def enqueue_speech(g: GlobalConfig, text: str, *, event_id: str = "", corner_own
         speaker = resolve_meriken_speaker(g, root)
     try:
         from .. import webui
+        model_kwargs = {"generation_model": generation_model} if generation_model else {}
         result = webui._enqueue_audio_text(
-            root, speech_text, "crypto_paper", speaker=speaker, delivery_key=event_id
+            root, speech_text, "crypto_paper", speaker=speaker, delivery_key=event_id,
+            **model_kwargs,
         )
     except Exception as exc:
         raise SorenOutputError("Soren audio queue delivery failed") from exc
@@ -258,8 +270,7 @@ def enqueue_audio_text(
 
     if not text or not text.strip():
         raise SorenOutputError("empty audio text")
-    if generation_model and (len(generation_model) > 128
-                             or not re.fullmatch(r"[A-Za-z0-9._:/-]+", generation_model)):
+    if generation_model and clean_generation_model_metadata(generation_model) != generation_model:
         raise SorenOutputError("invalid generation model metadata")
     _retry_pending_hanjuku_terminal(g)
     root = resolve_soren_root(g)

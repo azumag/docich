@@ -640,6 +640,7 @@ html, body { color: #deedf7; font-family: "Noto Sans JP", "Segoe UI", sans-serif
 .toast-title { color: #e3eef7; font-size: 13px; font-weight: 600; }
 .toast-time { color: #93afc4; font-size: 8px; font-weight: 400; }
 .toast-body { margin-top: 0; padding: 4px 8px; color: #b9cedf; font-size: 9px; line-height: 1.45; font-weight: 400; }
+.toast.say .toast-body { padding-top: 3px; padding-bottom: 3px; line-height: 1.3; }
 /* PAPER fill/settlement: preserve the financial headline instead of ellipsizing it. */
 .toast.paper-pnl .toast-head { height: auto; min-height: 24px; align-items: flex-start; }
 .toast.paper-pnl .toast-title {
@@ -3823,14 +3824,29 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       liveStatus: true,
     };
   }
+  function speechBodyLabel(label) {
+    const text = String(label || '').trim();
+    const detail = text.replace(/^読み上げ中\s*/, '').trim();
+    return detail || text;
+  }
   function speechCard(generators) {
-    const labels = generators.map((item) => String(item.label || '').trim()).filter(Boolean).sort();
+    const labels = generators.map((item) => speechBodyLabel(item.label)).filter(Boolean).sort();
     return {
       category: 'say',
       title: '読み上げ中',
       body: labels.join(' / ') || '音声を再生中',
       liveStatus: true,
     };
+  }
+  function toastTextWeight(text) {
+    return Array.from(String(text || '')).reduce((units, ch) => units + (ch.codePointAt(0) < 128 ? 1 : 2), 0);
+  }
+  function sayBodyFit(text) {
+    const weight = toastTextWeight(text);
+    if (weight <= 42) return { fontSize: '12px', lineClamp: '2' };
+    if (weight <= 60) return { fontSize: '11px', lineClamp: '3' };
+    if (weight <= 80) return { fontSize: '10px', lineClamp: '3' };
+    return { fontSize: '9px', lineClamp: '3' };
   }
   function currentToasts() {
     const now = Math.floor(Date.now() / 1000);
@@ -3904,6 +3920,11 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       const body = document.createElement('div');
       body.className = 'toast-body';
       body.textContent = item.body || '';
+      if (category === 'say') {
+        const fit = sayBodyFit(body.textContent);
+        body.style.fontSize = fit.fontSize;
+        body.style.webkitLineClamp = fit.lineClamp;
+      }
       head.append(title, time);
       copy.append(head, body);
       card.append(bar, copy);
