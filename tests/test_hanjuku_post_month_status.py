@@ -192,6 +192,31 @@ def test_ch9_boss_phase_nonwave_camp_precedes_the_scan_even_when_fresh():
     assert state['scan_after_tasks'] is True
 
 
+def test_ch10_boss_phase_intact_camp_precedes_the_scan_even_when_fresh():
+    """docich#7493: ch10 プラリネ waited behind the full boss-phase scan.
+
+    The cached row was fresh and intact, so it was neither broken nor stale;
+    the recall still had to precede the scan because boss-only months can be
+    consumed by battles before the post-scan recall task starts.
+    """
+    from docich import hanjuku_chart as chart
+    castles = chart.castles(10)
+    normal = [name for name in castles if name not in chart.boss_sites(10)]
+    mem = _persistent_memory('プラリネ', 'ゼウス', month='10-6',
+                             chapter=10, captured=normal)
+    mem['general_statuses']['scope'] = [10, '10-5']
+    mem['general_statuses']['statuses']['プラリネ'].update(
+        location='camp', castle=None, broken=False, hp=87, max_hp=87,
+        observed_tick=100)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    assert state['stage'] == 'process'
+    assert state['tasks'] == [
+        {'kind': 'recall', 'name': 'プラリネ', 'pre_scan': True}]
+    assert state['scan_after_tasks'] is True
+
+
 def test_floor_yield_arms_only_the_current_dispatch_frame():
     """docich#5812: the yielded frame carries a scoped dispatch latch."""
     from docich.hanjuku.strategy.orders import (active_sortie_floor_dispatch,
