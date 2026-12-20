@@ -86,31 +86,13 @@ def _too_hurt_to_attack(mem, general):
     return hp < max(1, int(maximum * ATTACK_MIN_HP_RATIO))
 
 
-# Chapter 10 (owner 2026-11-25): the map's cliffs only allow these approaches.
-# ジュアム is reachable only from ケントルム/カロナック, ケントルム only from
-# ファルゲ/コッカーニュ, カロナック only from カルカル/トルストリア, and the
-# boss may only be entered from アルマムーン (owner 2026-12-10:
-# ファルゲ cannot march there directly either; owner 2026-12-14:
-# トルストリアも除外しアルマムーンのみ).
-CH10_APPROACH = {
-    'ジュアム': ('ケントルム', 'カロナック'),
-    'ケントルム': ('ファルゲ', 'コッカーニュ'),
-    'カロナック': ('カルカル', 'トルストリア'),
-    'ボス': routes.CHAPTER10_BOSS_SOURCES,
-}
-
-# Castle pairs (both directions) a rear general may walk on the way to a boss
-# source. Only the boss gather and the sole-starved consolidation use them:
-# they are not ``routes.legs()``, so attacks and retakes are unaffected.
-CH10_GATHER_LEGS = (
-    ('ジュアム', 'カロナック'), ('ジュアム', 'ケントルム'),
-    ('ケントルム', 'ファルゲ'), ('ケントルム', 'コッカーニュ'),
-    ('カロナック', 'トルストリア'), ('カロナック', 'カルカル'),
-    ('ファルゲ', 'アルマムーン'),
-    ('コッカーニュ', 'マカリア'),
-    ('マカリア', 'アルマムーン'), ('ピランドリア', 'アルマムーン'),
-    ('ピランドリア', 'トルストリア'), ('カルカル', 'トルストリア'),
-)
+# Chapter 10 terrain/gather constants live in routes so every commit gate
+# (interim planning, chart-adjusted explicit orders and transfers) uses the
+# same measured direct-march truth.  Keep the established replan aliases for
+# the gather code and regression tests.
+CH10_APPROACH = {**routes.CHAPTER10_APPROACH,
+                 'ボス': routes.CHAPTER10_BOSS_SOURCES}
+CH10_GATHER_LEGS = routes.CHAPTER10_GATHER_LEGS
 
 
 def _drop_depleted_sources(mem, owned):
