@@ -1089,3 +1089,79 @@ def test_style_rejects_delegation_phrasing():
 def test_style_accepts_a_plain_statement_of_the_choice():
     text = 'この月は守りを固めました。将軍は城に残しました。次は補給です。'
     assert periodic.style_ok(text) is True
+
+
+DIRECT_DEFAULT = ('amd-api:DeepSeek-V4-Flash,'
+                  'cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,'
+                  'opencode-go-api:deepseek-v4.1-flash')
+CHAIN_DOC = {'llm': {'chains': {'direct_default': DIRECT_DEFAULT}}}
+
+
+def test_periodic_settings_resolve_direct_default_from_parent_toml():
+    cfg = periodic.settings({'enabled': True, 'agents': '@direct_default'}, chain_doc=CHAIN_DOC)
+
+    assert cfg['enabled'] is True
+    assert cfg['agents'] == DIRECT_DEFAULT
+
+
+def test_periodic_unknown_preset_is_fail_closed_not_legacy_fallback():
+    cfg = periodic.settings({'enabled': True, 'agents': '@missing_chain'}, chain_doc=CHAIN_DOC)
+
+    assert cfg['enabled'] is False
+    assert cfg['agents'] == ''
+
+
+def test_periodic_hanjuku_hero_config_resolves_through_parent_config(tmp_path):
+    root = Path(__file__).resolve().parents[1]
+    game = _game(agents='@unused')
+
+    cfg = periodic.config(game, root / 'config/games/hanjuku-hero.toml',
+                          root / 'config/docich.soren-live.toml')
+
+    assert cfg['agents'] == DIRECT_DEFAULT
+    assert cfg['agents'].split(',')[0] == 'amd-api:DeepSeek-V4-Flash'
+
+
+def test_periodic_candidate_output_validator_requires_grounded_candidate():
+    text = '戦況は守り寄りで、補給の回復が焦点です。' * 10
+    output = json.dumps({'texts': [text]}, ensure_ascii=False)
+
+    assert worker.valid_periodic_candidate_output(output, []) is True
+    assert worker.valid_periodic_candidate_output('not json', []) is False
+    assert worker.valid_periodic_candidate_output(json.dumps({'texts': ['short']}), []) is False
+
+
+def test_periodic_direct_chain_uses_native_dispatch_contract(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    from docich import ai_generate
+    seen = {}
+    validator = lambda text: True
+
+    def fake_run_prompt(g, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, output='{"texts": ["本文"]}',
+                               last_agent='amd-api:DeepSeek-V4-Flash', failure_kind=None)
+
+    monkeypatch.setenv('HANJUKU_PERIODIC_AGENTS', DIRECT_DEFAULT)
+    monkeypatch.setattr(ai_generate, 'run_prompt', fake_run_prompt)
+
+    output, role = worker.generate_periodic_prompt(
+        object(), tmp_path, 'prompt', 300, validator=validator)
+
+    assert output == '{"texts": ["本文"]}' and role == 'RADIO_AGENTS'
+    assert seen['label'] == 'RADIO:hanjuku-commentary'
+    assert seen['agents'] == DIRECT_DEFAULT
+    assert seen['timeout'] == 300
+    assert seen['timeout_sec'] == 300.0
+    assert seen['validator'] is validator
+    assert seen['env']['DOCICH_ALLOW_REAL_AI'] == '1'
+
+
+def test_periodic_legacy_chain_still_uses_existing_shell_path(monkeypatch, tmp_path):
+    called = []
+    monkeypatch.setenv('HANJUKU_PERIODIC_AGENTS', 'opencode-go:deepseek-v4.1-flash')
+    monkeypatch.setattr(worker, 'generate_prompt',
+                        lambda *args: called.append(args) or ('legacy', 'RADIO_AGENTS'))
+
+    assert worker.generate_periodic_prompt(object(), tmp_path, 'prompt', 30) == ('legacy', 'RADIO_AGENTS')
+    assert len(called) == 1

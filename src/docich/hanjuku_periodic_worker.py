@@ -65,7 +65,7 @@ def current(g, game, runtime, request, *, now=None):
 
     now = time.time() if now is None else now
     try:
-        enabled = periodic.config(game, periodic._game_config_path(g))['enabled']
+        enabled = periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))['enabled']
     except Exception:
         enabled = False
     if not enabled:
@@ -86,6 +86,44 @@ def current(g, game, runtime, request, *, now=None):
     if not request['at'] <= now < request['expires_at']:
         raise periodic.PeriodicError('stale')
     return run
+
+
+def _uses_direct_chain(agents: str) -> bool:
+    try:
+        from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        specs = parse_agents(agents, os.environ)
+    except Exception:
+        return False
+    return any(spec.provider in DIRECT_CHAT_PROVIDERS for spec in specs)
+
+
+def generate_periodic_prompt(g, runtime, prompt, timeout, validator=None):
+    """Generate periodic commentary, using native dispatch for Direct HTTP chains."""
+    agents = os.environ.get('HANJUKU_PERIODIC_AGENTS', '').strip()
+    if not agents or not _uses_direct_chain(agents):
+        return generate_prompt(g, runtime, prompt, timeout)
+    from .ai_generate import run_prompt
+    env = {**os.environ, 'DOCICH_ALLOW_REAL_AI': '1'}
+    result = run_prompt(g, label='RADIO:hanjuku-commentary', agents=agents,
+                        prompt_text=prompt, timeout=max(1, int(timeout)),
+                        timeout_sec=max(1.0, float(timeout)), env=env,
+                        validator=validator)
+    if result.returncode != 0 or not result.output.strip():
+        reason = result.failure_kind if result.failure_kind in {
+            'timeout', 'queue_giveup', 'gate_giveup', 'rate_limit', 'backoff',
+            'unavailable', 'generation_failed'} else 'generation_failed'
+        raise SceneError(reason)
+    return result.output, 'RADIO_AGENTS'
+
+
+def valid_periodic_candidate_output(output: str, facts) -> bool:
+    """Whether a response has at least one parseable grounded candidate."""
+    try:
+        candidates = periodic.parse_candidates(output)
+    except periodic.PeriodicError:
+        return False
+    return any(periodic.valid_text(text, facts) and periodic.history_ok(text)
+               for text in candidates)
 
 
 def _delivery_status(value):
@@ -114,7 +152,7 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         return 'stale', None, 0, None
     try:
         game = load_game(g, 'hanjuku-hero')
-        cfg = periodic.config(game, periodic._game_config_path(g))
+        cfg = periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))
     except Exception:
         _write_result(runtime, identity, int(request_file.get('seq') or 0),
                       'unavailable', None, 0, None)
@@ -158,8 +196,12 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
             request['situation'], recent, avoid, cfg.get('persona'))
         attempts += 1
         try:
-            output, result_role = (generate_fn or generate_prompt)(
-                g, runtime, prompt, remaining)
+            if generate_fn is None:
+                output, result_role = generate_periodic_prompt(
+                    g, runtime, prompt, remaining,
+                    validator=lambda text: valid_periodic_candidate_output(text, facts))
+            else:
+                output, result_role = generate_fn(g, runtime, prompt, remaining)
         except SceneError as exc:
             status = exc.reason if exc.reason in {
                 'disabled', 'stale', 'unavailable', 'timeout',
@@ -217,7 +259,7 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         return status, None, attempts, role
     try:
         current(g, game, runtime, request)
-        if not periodic.config(game, periodic._game_config_path(g))['enabled']:
+        if not periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))['enabled']:
             raise periodic.PeriodicError('disabled')
     except periodic.PeriodicError as exc:
         _write_result(runtime, identity, request['seq'], exc.reason, None, attempts, role)

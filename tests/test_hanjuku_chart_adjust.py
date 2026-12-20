@@ -1465,3 +1465,83 @@ def test_acceptable_orders_keeps_valid_rows_and_names_each_refused_one():
     assert accepted == [good]
     assert dropped == [{'step': 'J2', 'reason': 'invalid source/target castle'},
                        {'step': 'J1', 'reason': 'duplicate step'}]
+
+
+DIRECT_DEFAULT = ('amd-api:DeepSeek-V4-Flash,'
+                  'cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,'
+                  'opencode-go-api:deepseek-v4.1-flash')
+CHAIN_DOC = {'llm': {'chains': {'direct_default': DIRECT_DEFAULT}}}
+
+
+def test_chart_adjust_resolves_direct_default_from_parent_toml():
+    cfg = adjust.settings({
+        'enabled': True,
+        'agents': '@direct_default',
+        'direct_enabled': True,
+        'direct_agents': '@direct_default',
+    }, chain_doc=CHAIN_DOC)
+
+    assert cfg['enabled'] is True
+    assert cfg['agents'] == DIRECT_DEFAULT
+    assert cfg['direct_enabled'] is True
+
+
+def test_chart_adjust_unknown_preset_is_fail_closed():
+    cfg = adjust.settings({
+        'enabled': True,
+        'agents': '@missing_chain',
+        'direct_enabled': True,
+        'direct_agents': '@missing_chain',
+    }, chain_doc=CHAIN_DOC)
+
+    assert cfg['enabled'] is False
+    assert cfg['agents'] == ''
+
+
+def test_hanjuku_hero_config_resolves_chart_presets_through_parent_config():
+    import tomllib
+    root = Path(__file__).resolve().parents[1]
+    game_doc = tomllib.loads((root / 'config/games/hanjuku-hero.toml').read_text())
+    parent_doc = tomllib.loads((root / 'config/docich.soren-live.toml').read_text())
+
+    cfg = adjust.settings(game_doc['hanjuku']['chart_adjust'], chain_doc=parent_doc)
+
+    assert cfg['agents'] == parent_doc['llm']['chains']['direct_default']
+    assert all(part.split(':', 1)[0].endswith('-api') for part in cfg['agents'].split(','))
+
+
+def test_chart_candidate_validator_rejects_invalid_and_accepts_startable_chart(tmp_path):
+    from docich import hanjuku_chart_worker as worker
+    request = _requested(tmp_path)
+    source_payload = json.loads((tmp_path / adjust.REQUEST_FILE).read_text(encoding='utf-8'))
+    source_payload['garrison'] = {'ゴーメン': ['ココット', 'アテナ'], 'スペンソニア': [chart.HERO]}
+    request.update(garrison=source_payload['garrison'])
+    body = adjusted_doc(request['request_id'])
+
+    assert worker.valid_chart_candidate_text('not json', request) is False
+    assert worker.valid_chart_candidate_text(json.dumps(body, ensure_ascii=False), request) is True
+
+
+def test_chart_default_generate_uses_direct_contract(monkeypatch):
+    from types import SimpleNamespace
+    from docich import ai_generate
+    from docich import hanjuku_chart_worker as worker
+    seen = {}
+    validator = lambda text: True
+
+    def fake_run_prompt(g, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, output='{"orders": []}',
+                               last_agent='amd-api:DeepSeek-V4-Flash', failure_kind=None)
+
+    monkeypatch.setattr(ai_generate, 'run_prompt', fake_run_prompt)
+    output, agent = worker._default_generate(
+        object(), {'agents': DIRECT_DEFAULT, 'timeout_s': 180}, 'prompt', validator=validator)
+
+    assert (output, agent) == ('{"orders": []}', 'amd-api:DeepSeek-V4-Flash')
+    assert seen['label'] == worker.LABEL
+    assert seen['agents'] == DIRECT_DEFAULT
+    assert seen['timeout'] == 180
+    assert seen['timeout_sec'] == 210.0
+    assert seen['validator'] is validator
+    assert seen['env']['DOCICH_ALLOW_REAL_AI'] == '1'

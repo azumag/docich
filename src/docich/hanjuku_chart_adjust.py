@@ -72,15 +72,16 @@ def hero_guard_short(names, general, unavailable=(), *, sole_castle=False) -> bo
     return left < HERO_CASTLE_GUARD
 
 
-def settings(raw) -> dict:
+def settings(raw, chain_doc=None) -> dict:
     """``[hanjuku.chart_adjust]``: a non-empty ``agents`` chain is consent to
     billed LLM chart generation; ``interim_jev`` enables the JEV interim choice;
     ``rate_limit_cooldown_s`` pauses generation after a provider rate limit (#2936)."""
     raw = raw if isinstance(raw, dict) else {}
     enabled = raw.get('enabled', False)
-    agents = raw.get('agents', '')
+    from .llm.toml_reference import resolve_chain_reference
+    agents, _broken_agents = resolve_chain_reference(chain_doc, raw.get('agents', ''))
     direct_enabled = raw.get('direct_enabled', False)
-    direct_agents = raw.get('direct_agents', '')
+    direct_agents, broken_direct = resolve_chain_reference(chain_doc, raw.get('direct_agents', ''))
     timeout = raw.get('timeout_s', 180)
     attempts = raw.get('max_attempts', 2)
     interim = raw.get('interim_jev', False)
@@ -92,7 +93,10 @@ def settings(raw) -> dict:
         raise ValueError('invalid hanjuku.chart_adjust.agents')
     if not isinstance(direct_agents, str) or len(direct_agents) > 1024:
         raise ValueError('invalid hanjuku.chart_adjust.direct_agents')
-    if direct_enabled:
+    if broken_direct:
+        # A bad direct-only reference must not silently reopen the legacy chain.
+        agents = ''
+    elif direct_enabled:
         if not direct_agents.strip():
             raise ValueError('hanjuku.chart_adjust.direct_agents is required when direct_enabled')
         from .llm.policy import direct_chain
@@ -117,9 +121,9 @@ def settings(raw) -> dict:
             'interim_jev': interim, 'interim_timeout_ms': interim_timeout}
 
 
-def game_settings(game) -> dict:
+def game_settings(game, chain_doc=None) -> dict:
     hanjuku = game.raw.get('hanjuku') if isinstance(game.raw.get('hanjuku'), dict) else {}
-    return settings(hanjuku.get('chart_adjust'))
+    return settings(hanjuku.get('chart_adjust'), chain_doc=chain_doc)
 
 
 PLAN_PREFIX = 'A:'
