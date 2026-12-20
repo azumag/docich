@@ -1801,11 +1801,16 @@ def reflection_ok(text, facts):
         return True
     chapter = reflection.get('chapter')
     normalized = re.sub(r'\s+', '', text)
-    if type(chapter) is int and f'{chapter}章' not in normalized and 'この章' not in normalized:
-        return False
+    if type(chapter) is int:
+        if f'{chapter}章' not in normalized:
+            return False
+        if any(int(value) != chapter for value in re.findall(r'([0-9]+)章', normalized)):
+            return False
     if re.search(r'(?:この)?30分|三十分|定期報告', normalized):
         return False
-    return not re.search(r'次は|これから|予定|狙(?:う|い)|目指(?:す|し)', normalized)
+    return not re.search(
+        r'次は|これから|予定|狙(?:う|います|っていく|っています)|'
+        r'目指(?:す|します|していく|しています)', normalized)
 
 
 def focus_clear(text, focus, facts, max_names=4):
