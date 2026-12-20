@@ -5154,12 +5154,15 @@ def _hero_marching(mem):
 
 
 def _own_egg_empty(mem, battle):
-    """Only this named general's observed integer zero excludes its egg.
+    """Observed absence/breakage or an integer zero excludes this egg.
 
     A missing or unread count is unknown. Selection alone is not a use
     receipt, so neither this gate nor _egg_recheck invents a decrement.
     """
     ally = battle.get('ally') if isinstance(battle, dict) else None
+    rec = egg_memory.record(mem, ally) if ally else None
+    if rec is not None and (rec.get('broken') is True or rec.get('present') is False):
+        return True
     uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
     if uses is not None and uses > 0:
         if ally in (mem.get('egg_zero_owners') or []):
