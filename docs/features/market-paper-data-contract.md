@@ -1,0 +1,254 @@
+# 株・FX PAPER コーナーのデータ契約と開始制御（設計確定案）
+
+2026-12-21 時点の設計確定案。対象は #581 / #603 の Windows kabu/MT5 + Tailscale bridge を使う
+**PAPER 限定**の株・FXコーナーである。実注文経路、実資金口座への発注、live 昇格は対象外。
+この文書は後続の実装PRが従う契約を固定するもので、market の `enabled`、Tailscale、Windows、
+production service、secret、deploy をここで変更しない。
+
+## 1. 構成と信頼境界
+
+```text
+Windows (read-only only)
+  kabuステーション / MT5 Demo
+    -> market bridge (loopback HTTP, marketごとに1プロセス)
+    -> Tailscale Serve (owner承認後に限定公開)
+
+Linux production VM
+  MarketBridgeProvider (marketごとに1つだけの network client/publisher)
+    -> <state_dir>/market-data/market-{stocks,fx}-envelope.json へ atomic publish
+    -> 必要なら PUT /v1/subscriptions だけを bridge へ送る
+
+  read-only consumers
+    -> MarketCorner readiness
+    -> resident PAPER worker の quote input
+    -> stocks selector の candidate input
+    -> owner-only diagnostics
+```
+
+原則:
+
+- Windows は価格・ランキング取得専用とし、order/cancel/account/proxy endpoint を作らない。
+- Linux 側の台帳、戦略、集計、番組状態を正本とする。Windows cache や bridge の状態を台帳へ逆流させない。
+- network を読むのは market ごとに1つの provider だけにする。corner、worker、dashboard、diagnostics は
+  bridge へ直接接続せず、publish 済み envelope を読む。
+- consumer は publisher プロセス内のメモリではなく、ディスク上の最新 envelope だけを見る。
+  これにより corner の oneshot プロセスと resident worker が同じ判定材料を共有する。
+- publisher は単一 writer。consumer は書き換えず、検証失敗時は fail-closed で売買・開始を止める。
+
+## 2. envelope の consumer 検証
+
+publish 済み envelope の consumer 側検証は少なくとも次を行う。
+
+1. schema version、market、source allowlist を検査する。
+2. `host_epoch` が現在の Linux boot id と一致することを検査する。VM reboot 後に残った古い ready を信頼しない。
+3. `lease_deadline` が現在時刻より未来で、publish 時刻から異常に長くないことを検査する。
+4. `source_ts` / `received_ts` の未来時刻、逆転、鮮度を検査する。
+5. envelope 内部で `generation` が一致していること、quotes/candidates のサイズと symbol 形を検査する。
+6. worker が売買に使うのは `status="ready"` の envelope だけにする。`warming_up` は接続障害ではないが取引可能状態ではない。
+7. ファイルが無い、壊れている、期限切れ、market/source が違う場合は `provider_unavailable` 系の固定 reason で fail-closed にする。
+
+consumer は `source_epoch` を外部設定値として固定しない。epoch/generation の採用は publisher の責務であり、
+consumer は publisher が検証済みの envelope を読む。これは envelope の検証を省略する意味ではなく、
+Windows 再接続ごとの運用値を corner/worker の設定へ散らさないための境界である。
+
+## 3. source_epoch / generation / sequence の採用
+
+bridge の `source_epoch` は Windows terminal/session の epoch であり、再接続や端末世代の変化で変わり得る。
+したがって固定設定値として全 consumer に配るのではなく、provider が次の規則で採用する。
+
+1. 初回観測では、認証・schema・market/source が正しい1つの完全な snapshot から
+   `(generation, source_epoch)` を原子に採用する。
+2. 同じ generation では source_epoch を変えない。変わったら `generation_conflict` として拒否する。
+3. 同じ generation では `upstream_sequence` の非単調増加を `sequence_regressed` として拒否する。
+4. より大きい generation は、完全な1 snapshot が認証・検証を通ったときだけ採用し、epoch と upstream sequence をその世代へ切り替える。
+5. より小さい generation は常に拒否する。provider 再起動後は最後に publish した envelope を cursor として読み、
+   少なくともその世代より古い generation へ戻らない。
+6. cursor ファイルが無い初回だけ bootstrap を許可する。inventory 後は必要に応じて owner 設定で
+   `expected_source_epoch` を pin できるようにするが、corner/worker へは配らない。
+
+publish 済み envelope 自体が generation/epoch を含むため、これを cursor の正本に使う。別の cursor ファイルを
+使う場合も envelope と矛盾したら fail-closed にする。envelope を削除すると再 bootstrap が必要になるため、
+容量GCの対象にしない。
+
+## 4. symbol 正規化
+
+wire 上の canonical symbol は次の形に固定する。
+
+- 株: `JP.` + 4文字の英数字（例: `JP.7203`）
+- FX: 6文字の英大文字（例: `USDJPY`）
+
+既存 PAPER worker の内部 symbol は従来どおりとする。
+
+- 株: `7203`
+- FX: JPY建てだけ `USD_JPY` / `EUR_JPY`
+
+変換は consumer 側の1箇所に集約する。`USDJPY` は `USD_JPY` へ変換するが、JPY建て以外の cross は
+損益換算 feed が無いため読み捨てる。1:1 換算や暗黙の円換算をしない。株の `JP.` prefix は wire 側だけの識別子であり、
+既存台帳の銘柄表記は変更しない。
+
+## 5. stocks selector と ranking candidate
+
+kabu ranking は全銘柄の完全なリアルタイムスキャンではない。50銘柄上限の quote 登録とは分けて扱う。
+
+### 5.1 wire が運ぶもの
+
+bridge/provider は ranking の**観測値**を運び、戦略スコアを確定させない。candidate には少なくとも次を含める。
+
+- symbol / rank / source_ts
+- 現在値（観測値）
+- 累積売買高・累積売買代金など、ranking API が返す生の数量
+- 観測時刻と bridge 受信時刻
+
+rank/score は ranking の順位情報として残してよいが、docich selector の momentum/volume/volatility 特徴量とは混同しない。
+
+### 5.2 特徴量を計算する場所
+
+momentum、volume acceleration、volatility、rolling turnover は Linux worker 側の stateful feature builder で計算する。
+Windows bridge は生の ranking 観測を返し、Linux worker は連続した envelope からだけ時系列を作る。
+これにより戦略・比較実験・hysteresis を Linux 側へ閉じ込め、Windows の再構成で戦略状態が変わることを避ける。
+
+feature builder の原則:
+
+- 欠損期間をまたいで短時間変化率を計算しない。
+- 観測不足の間は candidate を作らず、selector warmup として扱う。
+- 累積数量は差分から rolling turnover/volume を計算する。当日累積値をそのまま短時間流動性とみなさない。
+- 欠損・未来時刻・逆行した累積値はその銘柄だけ除外し、feed 全体の世代混在は全体を拒否する。
+
+### 5.3 spread/tradeable の tri-state
+
+ranking だけでは bid/ask spread と気配の tradeable 状態が分からない。そこで selector candidate の
+spread/tradeable は `known` / `unknown` を区別する。unknown を 0 spread や tradeable=true へ捏造しない。
+
+- spread が既知なら selector policy の max spread と score penalty に使う。
+- unknown なら selection では不明扱いのまま評価し、実際の新規 entry は必ず個別 quote の spread/tradeable 検証を通るまで行わない。
+- ranking に現れることは約定可能性の証明にしない。
+- selector が wide spread の銘柄を選んでしまっても、worker の execution quote gate が entry を止める。
+
+この構造にすると unknown spread で無限に悪い銘柄を選び続ける可能性があるため、focused universe の滞留時間・
+quote 取得失敗回数を diagnostics に出し、継続的に quote を取れない銘柄は cooldown 対象にする。
+
+## 6. quote subscription 計画
+
+worker/selector が必要とする quote symbol は Linux 側で決める。corner や worker が Windows へ直接接続せず、
+次の间接契約にする。
+
+```text
+worker/selector
+  -> <state_dir>/market-data/market-stocks-subscriptions.json (atomic write)
+  -> Linux provider が schema/symbol/個数を検証
+  -> PUT /v1/subscriptions (quote subscription のみ)
+```
+
+優先順位は保有銘柄、focused universe、探索対象の順とする。worker が新規 entry に使う symbol は最大20件を維持する。
+保有銘柄は決済監視のため常に探索対象より優先する。
+
+kabu の登録解除は共有端末で副作用を持つため、初期は additive-only を既定とする。
+`/unregister/all` は実装しない。個別 `/unregister` も、Windows inventory で他 kabu client がいないことと、
+bridge が自分で登録した銘柄だけを persistent に区別できることが確認されるまで使わない。
+additive-only の間は登録枠の消費を diagnostics に出し、上限に達したら新しい探索銘柄の quote を取らず
+`upstream_unavailable` 系で fail-closed にする。保有銘柄を外さない。
+
+## 7. kabu 取得方式と token
+
+初期実装は PUSH websocket を必須にしない。次の REST budget で開始する。
+
+- ranking: 5秒ごとを上限
+- board quote: 保有 + focused の最大20件を5秒周期で上限（4 req/s）
+- その他 metadata は cache し、情報系の秒間10件の目安を超えない
+
+5秒周期でも `quote_age_s=15` の既存上限内に収まる。遅延実測が悪い場合だけ PUSH cache を別設計で検討する。
+PUSH へ移行しても consumer 契約は変えない。
+
+token は Windows 実機 inventory で他 client の有無を確認するまで、bridge が無制限に再発行しない。
+初期は owner 管理の token を外部から読む形を基本とし、401/token expiry を fail-closed で通知する。
+専用端末であることが確認できた場合だけ、owner-local secret からの bounded token refresh を別PRで許可する。
+早朝の強制 logout へ無制限 retry や PC 再起動で応えない。
+
+## 8. 09:00 株コーナーの warmup と skip/cancel
+
+kabu ranking は朝にクリアされ、09:00 直後まで空になり得る。これは接続障害ではなく `warming_up` である。
+一方、現行実装のように開始前 readiness が1回 false なら即 skip すると、正常な寄り付き待ちで毎日コーナーが始まらない。
+したがって株コーナーの開始制御を次の状態機械にする。
+
+```text
+scheduled
+  -> checking
+       ├─ hard failure             -> skipped_unavailable
+       ├─ ready                    -> waiting_boundary
+       └─ warming_up               -> warming_up
+                                        ├─ ready (deadline内) -> waiting_boundary
+                                        ├─ hard failure       -> skipped_unavailable
+                                        └─ warmup deadline    -> skipped_unavailable
+
+waiting_boundary
+  ├─ hard failure -> skipped_unavailable
+  └─ ready + boundary -> starting -> active
+
+active
+  └─ failure -> cancelling -> restoring -> cancelled_unavailable
+```
+
+契約:
+
+- warmup 状態では program slot を取得せず、画面も切り替えない。通常番組を維持する。
+- warmup deadline は株コーナー開始予定 + 180 秒（09:03）を初期値とする。10:00 の終了時刻は延長しない。
+- waitable reason は `warming_up` / `preopen_empty_ranking` に限定する。`stale_data`、auth failure、schema failure、
+  bridge unreachable は warmup にしない。
+- 初回 ready 後に boundary/turn を待つ間も readiness probe を続ける。切替直前に必ず再検査する。
+- 初回 ready 後に hard failure へ落ちた場合は同じ枠を skip する。ready 後に再び warmup へ戻った場合も、
+  切替前に安定したデータ供給が証明できないため同じ枠は skip とする。
+- skip/cancel 済みの `(market, JST放送日, slot start)` は provider 復旧や timer 再実行で再開しない。
+- 株の 08:55 precheck は resident provider の連続 readiness と owner-only diagnostics で行う。corner 本体が
+  08:55 から program slot を占有する実装にはしない。
+- FX では `warming_up` を現時点の正常状態として扱わない。将来必要なら市場ごとの waitable reason を明示設定する。
+
+## 9. worker の market-bridge feed
+
+`feed="market-bridge"` は file feed と同じく read-only input だが、consumer は legacy 複数ファイルではなく
+1つの envelope を検証する。worker の既存 `quote_age_s`、spread、板数量、JPY建て、市場開場 gate は維持する。
+
+- readiness と quote を同じ envelope/generation から読む。別ファイルの組み合わせで fresh/stale を混在させない。
+- 必要 symbol が envelope に無い場合は fail-closed。subscription 反映待ちの間も無い価格を捏造しない。
+- 株では selector が無効または candidate 不足でも、保有銘柄の quote があれば exit-only を継続する。
+- FX は常駐 worker を止めず、データ欠損期間は entry 停止・report 不完全として記録する。後から通過価格を補填しない。
+
+legacy file feed は既存検証資産との互換のため残すが、market-bridge 経路の有効化後は新規 production input にしない。
+削除は MT5/kabu 経路の soak 後に別レビューとする。
+
+## 10. 実装分割
+
+後続は独立 revert できるよう、少なくとも次の PR に分ける。
+
+1. warmup 状態機械 PR
+   - `MarketCorner` の warmup/deadline/hard failure 分離
+   - boundary/turn 待機中の readiness probe hook
+   - fake provider による再開禁止・deadline・切替前再検査テスト
+   - market `enabled` は変更しない
+
+2. consumer 結線 PR
+   - published envelope reader、symbol 正規化、`feed="market-bridge"` の quote input
+   - MarketCorner への read-only readiness provider 接続
+   - subscriptions desired-state file の schema と provider 側の同期枠組み
+   - 既存 file feed と enabled を変更しない
+
+3. selector feature contract PR
+   - ranking raw candidate schema、Linux feature builder、unknown spread/tradeable、cooldown diagnostics
+   - additive-only registration budget の diagnostics
+   - selector 有効化はしない
+
+4. 番組演出 PR
+   - dashboard の銘柄・ポジション・selector/feed 状態の可視化
+   - 実況文を損益だけでなく、データ品質・選択銘柄・決済理由へ拡張
+   - AI 実況を加える場合も deterministic fallback と入力 facts を固定し、実データ/orders 権限を与えない
+
+5. deployment/inventory PR群（owner 承認待ち）
+   - Windows inventory、実 client、installer、Tailscale、systemd unit、diagnostics、soak
+   - これらは今回の Windows inventory 保留により着手しない
+
+## 11. 変えないもの
+
+- `config/market-paper.toml` の `stocks.enabled=false` / `fx.enabled=false`
+- PAPER 限定、実注文経路なし、live promotion なし
+- Windows 実機設定、Tailscale ACL/Serve、production unit、deploy、credential
+- 既存の暗号通貨コーナー、配信 encoder、GameSwitch の責務分離
+- API利用資格・市場データの公開配信/再配布権限の確認（技術接続とは別の有効化条件）
