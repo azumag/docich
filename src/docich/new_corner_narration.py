@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 import time
 
-from .comment_queue import comment_queue_dir
+from .comment_queue import comment_queue_dir, discard_unplayed_item
 from .game_switch import atomic_write_json
 from .new_corner_runtime import CORNER_SPECS
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
@@ -156,9 +156,6 @@ def cancel_pending(g, *, queue_dir: Path | None = None) -> int:
     except OSError:
         return 0
     for path in candidates:
-        try:
-            path.unlink()
+        if discard_unplayed_item(path):
             removed += 1
-        except (FileNotFoundError, OSError):
-            continue
     return removed

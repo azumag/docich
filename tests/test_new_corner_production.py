@@ -1717,11 +1717,18 @@ def test_new_corner_voice_markers_match_game_scoped_and_legacy_sources(tmp_path,
     ):
         (queue / name).write_text("x", encoding="utf-8")
 
+    (queue / "comment_announce_1_new-corner.meta.json").write_text("x", encoding="utf-8")
+    (queue / "comment_announce_1_new-corner.dedup_key").write_text("x", encoding="utf-8")
+    (queue / "comment_announce_3_new-corner:geography-world-view.meta.json").write_text("x", encoding="utf-8")
+
     assert narration.voice_items_in_flight(None) == 3
     assert narration.cancel_pending(None, queue_dir=queue) == 2
     assert not (queue / "comment_announce_1_new-corner.txt").exists()
     assert not (queue / "comment_announce_2_new-corner:geography-world-view.txt").exists()
+    assert not (queue / "comment_announce_1_new-corner.meta.json").exists()
+    assert not (queue / "comment_announce_1_new-corner.dedup_key").exists()
     assert (queue / "comment_announce_3_new-corner:geography-world-view.playing").exists()
+    assert (queue / "comment_announce_3_new-corner:geography-world-view.meta.json").exists()
 
 
 def test_geography_world_dynamic_record_view_audio_end_to_end(tmp_path, monkeypatch):

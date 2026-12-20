@@ -890,7 +890,7 @@ _enqueue_audio_text_unlocked() {
 	local destfile="${queue_dir}/${filename}"
 
 	local fencefile="${destfile%.txt}.runtime_fence.json"
-	local generation_metafile="" generation_model="${COMMENT_AUDIO_GENERATION_MODEL:-}"
+	local generation_metafile="${destfile%.txt}.meta.json" generation_model="${COMMENT_AUDIO_GENERATION_MODEL:-}"
 	# Sidecar carrying the scoped dedup identity for the consumer.
 	if [ -n "$dedup_key" ]; then
 		dedup_key_file="${destfile%.txt}.dedup_key"
@@ -900,7 +900,6 @@ _enqueue_audio_text_unlocked() {
 		*[!A-Za-z0-9._:/-]*) return 1 ;;
 		esac
 		[ "${#generation_model}" -le 128 ] || return 1
-		generation_metafile="${destfile%.txt}.meta.json"
 	fi
 	# Publish metadata first: a consumer must never see unfenced Hanjuku text.
 	if [ -n "$encoded_fence" ]; then
@@ -912,8 +911,10 @@ _enqueue_audio_text_unlocked() {
 	if [ -n "$dedup_key_file" ]; then
 		printf '%s' "$dedup_key" > "$dedup_key_file" 2>/dev/null || true
 	fi
-	if [ -n "$generation_metafile" ]; then
+	if [ -n "$generation_model" ]; then
 		printf '{"model":"%s","corner":"%s"}\n' "$generation_model" "$source" >"$generation_metafile" 2>/dev/null || return 1
+	else
+		printf '{"corner":"%s"}\n' "$source" >"$generation_metafile" 2>/dev/null || return 1
 	fi
 	if ! printf '%s\n' "$text" > "$tmpfile" 2>/dev/null || ! mv "$tmpfile" "$destfile" 2>/dev/null; then
 		rm -f "$tmpfile" "$fencefile" "${destfile}.speaker" "$dedup_key_file" "$generation_metafile"

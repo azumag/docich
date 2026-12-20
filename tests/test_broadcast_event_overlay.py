@@ -178,6 +178,11 @@ class BroadcastEventOverlayTests(unittest.TestCase):
                 "読み上げ中 (半熟英雄実況 / Direct HTTP DeepSeek-V4-Flash)",
             )
 
+    def test_corner_labels_cover_common_python_corners(self):
+        self.assertEqual(MODULE._corner_label("crypto_paper"), "PAPERコーナー")
+        self.assertEqual(MODULE._corner_label("tsuitate:review"), "AI衝立将棋")
+        self.assertEqual(MODULE._corner_label("trpg:scene"), "TRPG")
+
     def test_speaking_indicator_marks_cli_agent_generation(self):
         self.assertEqual(
             MODULE._generation_label("opencode-go:deepseek-v4.1-flash"),

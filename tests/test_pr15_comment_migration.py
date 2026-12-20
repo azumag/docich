@@ -1199,6 +1199,7 @@ source "$2"
 printf 'meta_label=%s\n' "$(_comment_playback_context_label "$3")"
 printf 'ranking_label=%s\n' "$(_comment_playback_context_label "$4")"
 printf 'weather_label=%s\n' "$(_comment_playback_context_label "$5")"
+if _comment_generation_debug_summary "$3" >/dev/null; then printf 'minimal_meta_summary=yes\n'; else printf 'minimal_meta_summary=no\n'; fi
 """
     res = run_bash(
         script,
@@ -1214,6 +1215,21 @@ printf 'weather_label=%s\n' "$(_comment_playback_context_label "$5")"
     assert values["meta_label"] == "custom_label"
     assert values["ranking_label"] == "soren91:ranking_comment"
     assert values["weather_label"] == "weather_corner"
+    assert values["minimal_meta_summary"] == "no"
+
+    model_meta = tmp_path / "model.meta.json"
+    model_meta.write_text(json.dumps({"model": "amd-api:DeepSeek-V4-Flash", "corner": "jiji-news"}), encoding="utf-8")
+    model_target = tmp_path / "model.playing"
+    model_target.write_text("本文\n", encoding="utf-8")
+    res = run_bash(
+        'source "$1"; source "$2"; _comment_generation_debug_summary "$3"',
+        comment,
+        lib,
+        model_target,
+        env=clean_env(PR15_OUTBOUND_LOG=str(tmp_path / "outbound.log")),
+    )
+    assert res.returncode == 0, res.stderr
+    assert "model=amd-api:DeepSeek-V4-Flash" in res.stdout
 
     queue = tmp_path / "queue"
     queue.mkdir()

@@ -576,6 +576,7 @@ class JijiNewsCornerManager:
                 speech_status = speech(
                     observer_g, speech_text, audio_enabled=True, speaker=self.speaker,
                     request_id=request,
+                    generation_model=payload.get("generation_model", ""),
                 )
                 if speech_status == "sent":
                     try:

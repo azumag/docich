@@ -116,13 +116,27 @@ def test_interruption_cancels_only_unplayed_jiji_news_markers(tmp_path):
 
 def test_cancel_pending_ignores_other_contexts_and_missing_queue(tmp_path):
     g, queue = _g(tmp_path)
-    (queue / "comment_1_jiji-news.txt").write_text("x", encoding="utf-8")
+    queued = queue / "comment_1_jiji-news.txt"
+    queued.write_text("x", encoding="utf-8")
+    for name in (
+        "comment_1_jiji-news.meta.json",
+        "comment_1_jiji-news.runtime_fence.json",
+        "comment_1_jiji-news.dedup_key",
+        "comment_1_jiji-news.mode",
+        "comment_1_jiji-news.speaker",
+        "comment_1_jiji-news.txt.speaker",
+    ):
+        (queue / name).write_text("x", encoding="utf-8")
+    playing = queue / "comment_3_jiji-news.playing"
     (queue / "comment_2_other.txt").write_text("x", encoding="utf-8")
-    (queue / "comment_3_jiji-news.playing").write_text("x", encoding="utf-8")
+    playing.write_text("x", encoding="utf-8")
+    (queue / "comment_3_jiji-news.meta.json").write_text("x", encoding="utf-8")
 
     assert narration.cancel_pending(g) == 1
     assert (queue / "comment_2_other.txt").exists()
-    assert (queue / "comment_3_jiji-news.playing").exists()
+    assert playing.exists()
+    assert (queue / "comment_3_jiji-news.meta.json").exists()
+    assert not list(queue.glob("comment_1_jiji-news*"))
     assert narration.cancel_pending(g, queue_dir=tmp_path / "missing") == 0
 
 
@@ -227,6 +241,24 @@ def test_direct_speech_send_is_sanitized_immediately_before_queueing(tmp_path, m
 
     assert status == "sent"
     assert sent == ["速報 詳細 政府が重要政策を発表しました。"]
+
+
+def test_direct_speech_generation_model_is_forwarded_to_queue(tmp_path, monkeypatch):
+    g, _queue = _g(tmp_path)
+    calls = []
+
+    def capture(_g, text, **kwargs):
+        calls.append((text, kwargs))
+
+    monkeypatch.setattr(narration, "enqueue_audio_text", capture)
+    status = narration.speech(
+        g, "政府が重要政策を発表しました。", audio_enabled=True,
+        generation_model="amd-api:DeepSeek-V4-Flash",
+    )
+
+    assert status == "sent"
+    assert calls[0][1]["generation_model"] == "amd-api:DeepSeek-V4-Flash"
+    assert calls[0][1]["context"] == narration.CONTEXT
 
 
 def test_direct_speech_send_skips_agent_meta_or_json_fragments(tmp_path, monkeypatch):

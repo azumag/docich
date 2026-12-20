@@ -328,6 +328,8 @@ except Exception:
     raise SystemExit(1)
 
 chain = data.get("chain") or {}
+if not data.get("model") and not data.get("mode") and not any(chain.get(key) for key in ("primary", "secondary", "tertiary", "final")):
+    raise SystemExit(1)
 parts = [
     f"mode={data.get('mode') or '-'}",
     f"model={data.get('model') or 'unknown'}",

@@ -837,6 +837,8 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
                 if llm_allowed else None)
     slides = None
     generation_source = "fallback"
+    generation_model = ""
+    candidate_generation_model = ""
     if script_agents:
         try:
             prompt = build_llm_prompt(newest_first, material=material)
@@ -863,12 +865,16 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
                                         cancelled=(lambda: bool(cancel is not None and cancel.is_set()))
                                         if cancel is not None else None)
                     output = result.output if result.returncode == 0 else ""
+                    last_agent = getattr(result, "last_agent", "")
+                    if result.returncode == 0 and isinstance(last_agent, str):
+                        candidate_generation_model = last_agent
             if not isinstance(output, str):
                 output = getattr(output, "output", "")
             raw = _extract_json_object(output if isinstance(output, str) else "")
             if raw is not None:
                 slides = validate_slides(raw.get("slides"))
                 generation_source = "ai"
+                generation_model = candidate_generation_model
         except Exception:
             slides = None
     if slides is None:
@@ -917,6 +923,8 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
         "slide_count": len(slides),
         "active_slide_index": 0,
     }
+    if generation_model:
+        payload["generation_model"] = generation_model
     payload = validate_briefing_payload(payload)
     if mark_covered:
         used_ids = [record["id"] for record in newest_first[:MAX_DIGEST_ITEMS]]

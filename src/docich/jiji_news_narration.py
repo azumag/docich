@@ -14,7 +14,7 @@ from pathlib import Path
 import hashlib
 import time
 
-from .comment_queue import comment_queue_dir
+from .comment_queue import comment_queue_dir, discard_unplayed_item
 from .game_switch import atomic_write_json
 from .jiji_news_briefing import (
     _speech_text_abnormal,
@@ -221,7 +221,8 @@ def playback_timeout_seconds(text: str) -> float:
     return max(VOICE_PLAYBACK_TIMEOUT_S, estimate * 2.0 + 20.0)
 
 
-def speech(g, text, *, audio_enabled=True, speaker=None, request_id=None) -> str:
+def speech(g, text, *, audio_enabled=True, speaker=None, request_id=None,
+           generation_model="") -> str:
     if not audio_enabled or not isinstance(text, str) or not text.strip():
         return "skipped"
     if _speech_text_machine_like(text):
@@ -231,7 +232,10 @@ def speech(g, text, *, audio_enabled=True, speaker=None, request_id=None) -> str
         return "skipped"
     scope = speech_dedup_scope(request_id)
     try:
-        enqueue_audio_text(g, text, context=CONTEXT, speaker=speaker or "", dedup_scope=scope)
+        enqueue_kwargs = ({"generation_model": generation_model}
+                          if isinstance(generation_model, str) and generation_model else {})
+        enqueue_audio_text(g, text, context=CONTEXT, speaker=speaker or "", dedup_scope=scope,
+                           **enqueue_kwargs)
         return "sent"
     except Exception:
         return "failed"
@@ -261,13 +265,8 @@ def cancel_pending(g, *, queue_dir: Path | None = None) -> int:
     except OSError:
         return 0
     for path in candidates:
-        try:
-            path.unlink()
+        if discard_unplayed_item(path):
             removed += 1
-        except FileNotFoundError:
-            continue
-        except OSError:
-            continue
     return removed
 
 
@@ -392,8 +391,11 @@ def run_slide_narration(g, payload: dict, progress_file: Path, *, audio_enabled=
                 try:
                     before_items = voice_item_snapshot(g)
                     log_offset = played_log_offset(g)
+                    speak_kwargs = ({"generation_model": validated.get("generation_model", "")}
+                                    if speech_fn is None else {})
                     speak(g, slide["speech_text"], audio_enabled=True, speaker=speaker,
-                          request_id=(f"{request_id}:{index}" if request_id else f"slide:{index}"))
+                          request_id=(f"{request_id}:{index}" if request_id else f"slide:{index}"),
+                          **speak_kwargs)
                     queue_name = find_new_voice_item(g, before_items, sanitize_speech_text(slide["speech_text"]))
                 except Exception:
                     pass

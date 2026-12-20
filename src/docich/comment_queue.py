@@ -100,3 +100,34 @@ def is_quiet(directory: Path) -> bool:
     """
     counts = backlog_counts(directory)
     return counts is None or counts == (0, 0)
+
+
+def discard_unplayed_item(path: Path) -> bool:
+    """Remove one still-queued item and the sidecars published with it.
+
+    The payload is removed first. If the audio worker wins the race and renames
+    it to ``.playing``, ``unlink`` fails and every sidecar is left for the
+    worker that now owns the item. Sidecar cleanup is best-effort because the
+    cancellation itself has already committed once the payload is gone.
+    """
+    path = Path(path)
+    if path.suffix != QUEUED_SUFFIX:
+        return False
+    try:
+        path.unlink()
+    except (FileNotFoundError, OSError):
+        return False
+    stem = Path(str(path)[:-len(QUEUED_SUFFIX)])
+    sidecars = [
+        *(Path(str(stem) + suffix) for suffix in (
+            ".meta.json", ".runtime_fence.json", ".dedup_key", ".mode",
+            ".speaker", ".viewer_memory.json", ".weather_audio.json",
+        )),
+        Path(str(path) + ".speaker"),
+    ]
+    for sidecar in sidecars:
+        try:
+            sidecar.unlink()
+        except (FileNotFoundError, OSError):
+            pass
+    return True
