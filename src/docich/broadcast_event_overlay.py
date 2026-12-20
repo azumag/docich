@@ -178,6 +178,8 @@ def _corner_label(raw: object) -> str:
     if value in CORNER_LABELS:
         return CORNER_LABELS[value]
     lower = value.lower()
+    if lower.startswith(("pr_merge_report", "pr merge report")):
+        return "マージ報告"
     if lower.startswith("radio_render:"):
         value = value.split(":", 1)[1]
     elif lower.startswith("radio:"):
