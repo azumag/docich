@@ -139,6 +139,16 @@ class OutboundQueueShellContractTests(unittest.TestCase):
         self.assertEqual(json.loads(sidecar.read_text(encoding="utf-8"))["game"], "hanjuku-hero")
         self.assertTrue(Path(str(target) + ".speaker").exists())
 
+    def test_audio_enqueue_always_publishes_corner_metadata_without_a_model(self):
+        result = self.shell('enqueue_audio_text narration jiji-news')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        target, = (self.work / "comment queue").glob("*.txt")
+        meta = Path(str(target)[:-4] + ".meta.json")
+        self.assertEqual(
+            json.loads(meta.read_text(encoding="utf-8")),
+            {"corner": "jiji-news", "contextLabel": "jiji-news"},
+        )
+
     def test_audio_generation_metadata_is_published_before_text_and_validated(self):
         result = self.shell(
             'COMMENT_AUDIO_GENERATION_MODEL="amd-api:DeepSeek-V4-Flash"; '
@@ -149,7 +159,7 @@ class OutboundQueueShellContractTests(unittest.TestCase):
         meta = Path(str(target)[:-4] + ".meta.json")
         self.assertEqual(
             json.loads(meta.read_text(encoding="utf-8")),
-            {"model": "amd-api:DeepSeek-V4-Flash", "corner": "weather"},
+            {"model": "amd-api:DeepSeek-V4-Flash", "corner": "weather", "contextLabel": "weather"},
         )
 
         result = self.shell(

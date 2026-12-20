@@ -229,6 +229,24 @@ def test_direct_speech_send_is_sanitized_immediately_before_queueing(tmp_path, m
     assert sent == ["速報 詳細 政府が重要政策を発表しました。"]
 
 
+def test_direct_speech_generation_model_is_forwarded_to_queue(tmp_path, monkeypatch):
+    g, _queue = _g(tmp_path)
+    calls = []
+
+    def capture(_g, text, **kwargs):
+        calls.append((text, kwargs))
+
+    monkeypatch.setattr(narration, "enqueue_audio_text", capture)
+    status = narration.speech(
+        g, "政府が重要政策を発表しました。", audio_enabled=True,
+        generation_model="amd-api:DeepSeek-V4-Flash",
+    )
+
+    assert status == "sent"
+    assert calls[0][1]["generation_model"] == "amd-api:DeepSeek-V4-Flash"
+    assert calls[0][1]["context"] == narration.CONTEXT
+
+
 def test_direct_speech_send_skips_agent_meta_or_json_fragments(tmp_path, monkeypatch):
     g, _queue = _g(tmp_path)
     sent = []

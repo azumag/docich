@@ -444,7 +444,7 @@ def test_production_dispatch_passes_the_validator_and_long_budgets(tmp_path, mon
 
     def fake_run_prompt(g, **kwargs):
         seen.update(kwargs)
-        return DispatchResult(0, output=good)
+        return DispatchResult(0, output=good, last_agent="amd-api:DeepSeek-V4-Flash")
 
     monkeypatch.setattr(ai_generate, "run_prompt", fake_run_prompt)
     payload = briefing.generate_briefing(
@@ -452,12 +452,35 @@ def test_production_dispatch_passes_the_validator_and_long_budgets(tmp_path, mon
         script_agents="amd-api:DeepSeek-V4-Flash", env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
     )
     assert payload["generation_source"] == "ai"
+    assert payload["generation_model"] == "amd-api:DeepSeek-V4-Flash"
     assert seen["label"] == "CORNER:jiji-news-briefing"
     assert (seen["timeout"], seen["timeout_sec"]) == (briefing.LLM_STAGE_TIMEOUT_S, briefing.LLM_TOTAL_TIMEOUT_S)
     assert seen["direct_chain_budget_sec"] == briefing.LLM_TOTAL_TIMEOUT_S
     assert seen["validator"] is briefing.llm_output_valid
     # One stage may use the generation ceiling; the chain fits three of them at most.
     assert briefing.LLM_STAGE_TIMEOUT_S <= 120 and briefing.LLM_TOTAL_TIMEOUT_S <= 360
+
+
+def test_invalid_ai_output_does_not_attribute_fallback_slides_to_the_model(tmp_path, monkeypatch):
+    from docich.llm.contracts import DispatchResult
+
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_archive(root, [_record(1)])
+
+    monkeypatch.setattr(
+        "docich.ai_generate.run_prompt",
+        lambda *_args, **_kwargs: DispatchResult(
+            0, output="not json", last_agent="amd-api:DeepSeek-V4-Flash"),
+    )
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="amd-api:DeepSeek-V4-Flash", env={"DOCICH_ALLOW_REAL_AI": "1"}, mark_covered=False,
+    )
+
+    assert payload["generation_source"] == "fallback"
+    assert "generation_model" not in payload
 
 
 def test_llm_chain_is_skipped_when_cancelled_or_deadline_expired(tmp_path):
