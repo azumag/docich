@@ -130,8 +130,8 @@ class TestYieldDecisionContract(unittest.TestCase):
         config = YieldConfig(enabled=True, allowlist={"hanjuku-hero": "show"})
         decision = decide_corner_yield("hanjuku-hero", config, adapter="game")
         self.assertEqual(decision.pip_mode, "show")
-        # 矩形未指定なら既定 320x180@(960,540) が載る
-        self.assertEqual(decision.pip_rect, "320x180@(960,540)")
+        # 矩形未指定なら既定 256x144@(992,560)（余白付き）が載る
+        self.assertEqual(decision.pip_rect, "256x144@(992,560)")
 
 
 class TestPipModeValidation(unittest.TestCase):
@@ -167,7 +167,7 @@ class TestPipModeValidation(unittest.TestCase):
             with self.subTest(adapter=adapter):
                 decision = decide_corner_yield("x", config, adapter=adapter)
                 self.assertEqual(decision.pip_mode, "show")
-                self.assertEqual(decision.pip_rect, "320x180@(960,540)")
+                self.assertEqual(decision.pip_rect, "256x144@(992,560)")
 
     def test_view_adapters_all_degrade(self):
         config = YieldConfig(enabled=True, allowlist={"x": "show"})
@@ -190,9 +190,9 @@ class TestPipModeValidation(unittest.TestCase):
     def test_slot_incompatible_rect_degrades_to_hidden(self):
         # x/y/w がスロット幾何（960,0,320）とずれた矩形はレール要素を
         # かき消し得るため受理しない（かき消し禁止の fail-closed）。
-        for rect in ("300x180@(960,0)", "320x180@(968,0)", "320x180@(960,38)",
+        for rect in ("159x180@(960,0)", "321x180@(960,0)", "320x180@(1000,0)",
                      "320x99@(960,0)", "320x401@(960,0)", "320x180@(0,0)",
-                     "320x180@(960,270)", "400x180@(880,540)"):
+                     "320x180@(960,270)", "400x180@(880,540)", "256x144@(1030,560)"):
             with self.subTest(rect=rect):
                 config = YieldConfig(enabled=True, allowlist={
                     "hanjuku-hero": {"pip_mode": "show", "pip_rect": rect},
@@ -524,7 +524,7 @@ class TestRotationReconcilePip(unittest.TestCase):
         self._reconcile({"pending": {"corner": "hanjuku-hero"}}, env, catalog=self._catalog())
         state = self._state()
         self.assertEqual(state.get("pip_mode"), "show")
-        self.assertEqual(state.get("pip_rect"), "320x180@(960,540)")
+        self.assertEqual(state.get("pip_rect"), "256x144@(992,560)")
 
     def test_fullscreen_corner_show_degrades_and_state_has_no_pip(self):
         env = self._enabled_env({"weather": "show"})

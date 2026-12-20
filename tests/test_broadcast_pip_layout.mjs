@@ -80,7 +80,7 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
         const res = await origFetch(url, opts);
         if (window.__testPip && String(url).includes('/__soren_overlay/broadcast/state')) {
           const body = await res.json();
-          body.yieldPip = { rect: window.__testPipRect || { w: 320, h: 180, x: 960, y: 540 } };
+          body.yieldPip = { rect: window.__testPipRect || { w: 256, h: 144, x: 992, y: 560 } };
           return new Response(JSON.stringify(body), {
             status: 200, headers: { 'content-type': 'application/json' },
           });
@@ -104,11 +104,11 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
     await page.waitForTimeout(1500);
     const pipOn = await measure();
 
-    // 既定の右下帯: スロットはレール最下段に現れ、feed の下端は帯の上端
-    // y=540 ちょうどに押し上げられる。重なりゼロ（かき消し禁止）を幾何で確認。
+    // 既定の右下帯: スロットはレール最下段に現れ、feed の下端は PiP 上端
+    // y=560 から余白 16px を引いた y=544 に押し上げられる。
     assert.equal(pipOn.slotDisplay, 'block');
     assert.equal(pipOn.pipAttr, '1');
-    assert.ok(Math.abs(pipOn.feed.y + pipOn.feed.h - 540) <= 1, `feed 下端は帯上端 540 ±1px: ${pipOn.feed.y + pipOn.feed.h}`);
+    assert.ok(Math.abs(pipOn.feed.y + pipOn.feed.h - 544) <= 1, `feed 下端は 544 ±1px: ${pipOn.feed.y + pipOn.feed.h}`);
     assert.ok(pipOn.feed.h < before.feed.h, 'feed は縮む（消えない）');
     assert.ok(pipOn.feed.h > 0, 'feed は残る');
     assert.deepEqual(pipOn.sidebar, before.sidebar, 'レール自体は不変');
@@ -117,7 +117,7 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
     await page.evaluate(() => { window.__testPipRect = { w: 320, h: 180, x: 960, y: 0 }; });
     await page.waitForTimeout(1500);
     const pipTop = await measure();
-    assert.equal(pipTop.feed.y, 180);
+    assert.ok(Math.abs(pipTop.feed.y - 196) <= 1, `top band feed y=196 ±1px: ${pipTop.feed.y}`);
     assert.ok(pipTop.feed.h > 0, '上段帯でも feed は残る');
     await page.evaluate(() => { window.__testPipRect = { w: 320, h: 180, x: 960, y: 540 }; });
     await page.waitForTimeout(1500);

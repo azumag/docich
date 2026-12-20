@@ -4015,14 +4015,15 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       && Number.isFinite(rect.h) && Number.isFinite(rect.y)
       && rect.h > 0 && rect.y >= 0);
     if (active) {
-      // 帯の位置: 最上段（y=0）か最下段（y+h=720）。スロット高は
-      //   top:    rect.y + rect.h - padding-top(8)
-      //   bottom: (720 - padding-bottom(7)) - rect.y
-      // で、パディング分だけ帯がコンテンツ領域へ食い込む分を引く。
-      const bottom = rect.y + rect.h >= 720;
+      // 帯の位置: 右レール内の上段か下段。PiP の周囲には 16px の余白を
+      // 確保し、スロット高は帯の端から 16px 外側まで予約する:
+      //   top:    rect.y + rect.h + gap - padding-top(8)
+      //   bottom: (720 - padding-bottom(7)) - (rect.y - gap)
+      const PIP_SLOT_GAP = 16;
+      const bottom = rect.y + rect.h / 2 >= 360;
       const spacer = bottom
-        ? Math.max(0, 720 - 7 - rect.y)
-        : Math.max(0, rect.y + rect.h - 8);
+        ? Math.max(0, 720 - 7 - (rect.y - PIP_SLOT_GAP))
+        : Math.max(0, rect.y + rect.h + PIP_SLOT_GAP - 8);
       root.style.setProperty('--soren-pip-spacer', `${spacer}px`);
       if (root.dataset.sorenPip !== '1') root.dataset.sorenPip = '1';
       const pos = bottom ? 'bottom' : 'top';
