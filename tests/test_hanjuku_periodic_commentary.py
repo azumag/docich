@@ -1122,6 +1122,26 @@ def test_periodic_hanjuku_hero_config_resolves_through_parent_config(tmp_path):
     assert cfg['agents'].split(',')[0] == 'amd-api:DeepSeek-V4-Flash'
 
 
+def test_hanjuku_presets_resolve_in_the_default_quickstart_profile():
+    root = Path(__file__).resolve().parents[1]
+    game = _game(agents='@unused')
+
+    cfg = periodic.config(game, root / 'config/games/hanjuku-hero.toml',
+                          root / 'config/docich.toml')
+
+    from docich import hanjuku_chart_adjust as chart_adjust
+    import tomllib
+    with (root / 'config/games/hanjuku-hero.toml').open('rb') as stream:
+        raw_game = tomllib.load(stream)
+    with (root / 'config/docich.toml').open('rb') as stream:
+        chain_doc = tomllib.load(stream)
+    chart = chart_adjust.settings(raw_game['hanjuku']['chart_adjust'],
+                                  chain_doc=chain_doc)
+
+    assert cfg['agents'] == DIRECT_DEFAULT
+    assert chart['agents'] == DIRECT_DEFAULT
+
+
 def test_periodic_candidate_output_validator_requires_grounded_candidate():
     text = '戦況は守り寄りで、補給の回復が焦点です。' * 10
     output = json.dumps({'texts': [text]}, ensure_ascii=False)
@@ -1134,16 +1154,29 @@ def test_periodic_candidate_output_validator_requires_grounded_candidate():
 def test_periodic_direct_chain_uses_native_dispatch_contract(monkeypatch, tmp_path):
     from types import SimpleNamespace
     from docich import ai_generate
+    import docich.trading.soren_output as soren_output
     seen = {}
+    queue_calls = []
     validator = lambda text: True
+    root = tmp_path / 'soren'
+    root.mkdir()
+    (root / 'eloop_lib.sh').write_text('# test fixture\n')
 
     def fake_run_prompt(g, **kwargs):
         seen.update(kwargs)
         return SimpleNamespace(returncode=0, output='{"texts": ["本文"]}',
                                last_agent='amd-api:DeepSeek-V4-Flash', failure_kind=None)
 
+    def fake_subprocess_run(cmd, **kwargs):
+        queue_calls.append((cmd, kwargs))
+        if '_ai_generation_queue_enter' in cmd[2]:
+            return SimpleNamespace(returncode=0, stdout='queue-token\n', stderr='')
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
     monkeypatch.setenv('HANJUKU_PERIODIC_AGENTS', DIRECT_DEFAULT)
     monkeypatch.setattr(ai_generate, 'run_prompt', fake_run_prompt)
+    monkeypatch.setattr(soren_output, 'resolve_soren_root', lambda g: root)
+    monkeypatch.setattr(worker.subprocess, 'run', fake_subprocess_run)
 
     output, role = worker.generate_periodic_prompt(
         object(), tmp_path, 'prompt', 300, validator=validator)
@@ -1151,10 +1184,45 @@ def test_periodic_direct_chain_uses_native_dispatch_contract(monkeypatch, tmp_pa
     assert output == '{"texts": ["本文"]}' and role == 'RADIO_AGENTS'
     assert seen['label'] == 'RADIO:hanjuku-commentary'
     assert seen['agents'] == DIRECT_DEFAULT
-    assert seen['timeout'] == 300
-    assert seen['timeout_sec'] == 300.0
+    assert 119 <= seen['timeout'] <= 120
+    assert 119.0 < seen['timeout_sec'] <= 120.0
     assert seen['validator'] is validator
     assert seen['env']['DOCICH_ALLOW_REAL_AI'] == '1'
+    assert len(queue_calls) == 2
+    acquire_cmd, acquire_kwargs = queue_calls[0]
+    assert '_ai_generation_queue_enter' in acquire_cmd[2]
+    assert 'tmp/state/radio_worker.paused' in acquire_cmd[2]
+    assert 'tmp/state/audio_worker.paused' in acquire_cmd[2]
+    assert acquire_kwargs['env']['AI_GENERATION_QUEUE_OWNER_PID'] == str(os.getpid())
+    assert acquire_kwargs['env']['AI_GENERATION_QUEUE_MAX_WAIT_SEC'] == '120'
+    assert acquire_kwargs['env']['AI_GENERATION_QUEUE_MAX_WAIT_SEC_HARD_CAP'] == '1'
+    release_cmd, _release_kwargs = queue_calls[1]
+    assert '_ai_generation_queue_leave' in release_cmd[2]
+    assert release_cmd[-1] == 'queue-token'
+
+
+@pytest.mark.parametrize('rc,reason', [(3, 'disabled'), (92, 'queue_giveup')])
+def test_periodic_direct_gate_or_queue_failure_happens_before_billing(
+        monkeypatch, tmp_path, rc, reason):
+    from docich import ai_generate
+    import docich.trading.soren_output as soren_output
+    root = tmp_path / 'soren'
+    root.mkdir()
+    (root / 'eloop_lib.sh').write_text('# test fixture\n')
+    called = []
+
+    monkeypatch.setenv('HANJUKU_PERIODIC_AGENTS', DIRECT_DEFAULT)
+    monkeypatch.setattr(soren_output, 'resolve_soren_root', lambda g: root)
+    monkeypatch.setattr(worker.subprocess, 'run',
+                        lambda *args, **kwargs: SimpleNamespace(
+                            returncode=rc, stdout='', stderr=''))
+    monkeypatch.setattr(ai_generate, 'run_prompt',
+                        lambda *args, **kwargs: called.append(args) or None)
+
+    with pytest.raises(worker.SceneError) as excinfo:
+        worker.generate_periodic_prompt(object(), tmp_path, 'prompt', 30)
+    assert excinfo.value.reason == reason
+    assert called == []
 
 
 def test_periodic_legacy_chain_still_uses_existing_shell_path(monkeypatch, tmp_path):
