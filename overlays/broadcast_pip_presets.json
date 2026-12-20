@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "screen": {
+    "width": 1280,
+    "height": 720
+  },
+  "slots": {
+    "sidebar": {
+      "kind": "sidebar",
+      "x": 960,
+      "minW": 160,
+      "maxW": 320,
+      "minH": 100,
+      "maxH": 400,
+      "bandMargin": 64
+    },
+    "bottom-rail": {
+      "kind": "bottom-rail",
+      "x": 640,
+      "maxX": 960,
+      "y": 630,
+      "maxY": 720,
+      "minW": 120,
+      "maxW": 300,
+      "minH": 60,
+      "maxH": 90,
+      "gap": 9,
+      "columns": 3
+    }
+  },
+  "presets": {
+    "default": {
+      "rect": "256x144@(992,560)",
+      "slot": "sidebar"
+    },
+    "small": {
+      "rect": "192x108@(1072,596)",
+      "slot": "sidebar"
+    },
+    "320p": {
+      "rect": "320x180@(960,540)",
+      "slot": "sidebar"
+    },
+    "live_status": {
+      "rect": "144x81@(808,635)",
+      "slot": "bottom-rail"
+    }
+  }
+}

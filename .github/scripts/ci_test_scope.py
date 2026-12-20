@@ -64,6 +64,7 @@ TEST_RELEVANT = [
     # browser contracts; an overlay-only change must not skip the suite.
     'overlays/**/*.mjs',
     'overlays/**/*.html',
+    'overlays/**/*.json',
     'tools/hanjuku_speedrun_fork.py',
     '.github/workflows/ci.yml',
     '.github/scripts/ci_test_scope.py',

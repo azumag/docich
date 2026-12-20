@@ -1,9 +1,10 @@
-// ADR 0009 段階 3: 右レール PiP スロットのブラウザレイアウト回帰テスト。
+// ADR 0009 段階 3: PiP スロット（sidebar / bottom-rail）のブラウザレイアウト回帰テスト。
 //
 // - 既定 OFF（yieldPip なし）ではスロットが display:none で、既存要素の
 //   幾何が 1px も変わらないことを固定する。
 // - pip 表示中は矩形の帯位置（最上段 or 最下段）にスロットが現れ、#feed
 //   は帯の外へ押し出され、要素はかき消されず圧縮される。既定は右下帯。
+// - bottom-rail PiP は右レールを圧縮せず、下レール右側に 9px の隙間を残す。
 // - pip 解除後は既定レイアウトへ完全一致で戻る（残留ゼロ）。
 //
 // playwright は docich 本体の依存ではないため、解決できない環境では
@@ -40,9 +41,8 @@ const chromium = await loadChromium();
 
 test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
   const html = fs.readFileSync(TEMPLATE, 'utf8');
-  const nowSec = Math.floor(Date.now() / 1000);
   const stateBody = (yieldPip) => JSON.stringify({
-    version: 1, updatedAt: nowSec, yieldPip,
+    version: 1, updatedAt: Math.floor(Date.now() / 1000), yieldPip,
     feeds: { showStatus: { text: '' } }, notifications: {},
   });
   const server = http.createServer((req, res) => {
@@ -70,6 +70,8 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
         feed: box(document.getElementById('feed')),
         slotDisplay: getComputedStyle(document.getElementById('soren-pip-slot')).display,
         pipAttr: document.documentElement.dataset.sorenPip || null,
+        pipPosAttr: document.documentElement.dataset.sorenPipPos || null,
+        pipSlotAttr: document.documentElement.dataset.sorenPipSlot || null,
       };
     });
 
@@ -95,6 +97,8 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
     // 既定 OFF: スロットはボックスを生成せず、レール幾何は現行値のまま。
     assert.equal(before.slotDisplay, 'none');
     assert.equal(before.pipAttr, null);
+    assert.equal(before.pipPosAttr, null);
+    assert.equal(before.pipSlotAttr, null);
     assert.deepEqual(before.sidebar, { x: 960, y: 0, w: 320, h: 720 });
     // 現行レイアウトの実測値（改修前と同一であることを固定する）。
     assert.deepEqual(before.feed, { x: 970, y: 8, w: 303, h: 680 });
@@ -108,6 +112,7 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
     // y=560 から余白 16px を引いた y=544 に押し上げられる。
     assert.equal(pipOn.slotDisplay, 'block');
     assert.equal(pipOn.pipAttr, '1');
+    assert.equal(pipOn.pipSlotAttr, 'sidebar');
     assert.ok(Math.abs(pipOn.feed.y + pipOn.feed.h - 544) <= 1, `feed 下端は 544 ±1px: ${pipOn.feed.y + pipOn.feed.h}`);
     assert.ok(pipOn.feed.h < before.feed.h, 'feed は縮む（消えない）');
     assert.ok(pipOn.feed.h > 0, 'feed は残る');
@@ -165,7 +170,7 @@ test('broadcast pip slot compacts the right rail without clipping alerts', { ski
   ].join('\n');
   const stateBody = (pipOn) => JSON.stringify({
     version: 1,
-    updatedAt: nowSec,
+    updatedAt: Math.floor(Date.now() / 1000),
     yieldPip: pipOn ? { rect: { w: 256, h: 144, x: 992, y: 560 } } : null,
     gameGapEnabled: true,
     feeds: {
@@ -291,6 +296,118 @@ test('broadcast pip slot compacts the right rail without clipping alerts', { ski
     const off = await measure();
     assert.equal(off.pip, null);
     assert.ok(off.hanjukuCard.bottom <= off.panelG.bottom + 1, 'default hanjuku card layout intact');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('broadcast bottom-rail pip reserves live-status width without compressing the sidebar', { skip: !chromium }, async () => {
+  const html = fs.readFileSync(TEMPLATE, 'utf8');
+  const nowSec = Math.floor(Date.now() / 1000);
+  let pipOn = false;
+  const liveStatusText = [
+    'Backend FFMPEG LIVE fps=20.0',
+    'Game RUNNING',
+    'LastDrop 0s',
+  ].join('\n');
+  const stateBody = () => JSON.stringify({
+    version: 1,
+    updatedAt: Math.floor(Date.now() / 1000),
+    yieldPip: pipOn ? {
+      rect: { w: 144, h: 81, x: 808, y: 635 },
+      slot: 'bottom-rail',
+    } : null,
+    feeds: {
+      showStatus: { text: liveStatusText, updatedAt: nowSec, lineCount: 3 },
+      systemMetrics: {},
+    },
+    notifications: {},
+  });
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/__soren_overlay/broadcast/state')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(stateBody());
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(html);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    const measure = () => page.evaluate(() => {
+      const rectOf = (el) => {
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { x: r.x, y: r.y, w: r.width, h: r.height, right: r.right };
+      };
+      const rail = document.getElementById('bottom-rail');
+      return {
+        pip: document.documentElement.dataset.sorenPip || null,
+        pipPos: document.documentElement.dataset.sorenPipPos || null,
+        pipSlot: document.documentElement.dataset.sorenPipSlot || null,
+        spacer: document.documentElement.style.getPropertyValue('--soren-pip-spacer') || null,
+        railRightVar: document.documentElement.style.getPropertyValue('--soren-pip-rail-right') || null,
+        paddingRight: getComputedStyle(rail).paddingRight,
+        rail: rectOf(rail),
+        grid: rectOf(document.getElementById('toast-grid')),
+        toasts: [...document.querySelectorAll('#toast-grid .toast')].map(rectOf),
+        feed: rectOf(document.getElementById('feed')),
+      };
+    });
+    await page.goto(`http://127.0.0.1:${port}/overlay.html`);
+    await page.waitForTimeout(1400);
+    const before = await measure();
+    assert.equal(before.pipSlot, null);
+    assert.equal(before.paddingRight, '8px');
+    assert.ok(Math.abs(before.grid.w - 944) <= 1, `default toast grid width: ${before.grid.w}`);
+    assert.equal(before.toasts.length, 3);
+
+    pipOn = true;
+    await page.waitForTimeout(1500);
+    const on = await measure();
+    assert.equal(on.pip, null, 'bottom-rail PiP must not compress the sidebar');
+    assert.equal(on.pipPos, null);
+    assert.equal(on.spacer, null);
+    assert.equal(on.pipSlot, 'bottom-rail');
+    assert.equal(on.railRightVar, '161px');
+    assert.equal(on.paddingRight, '161px');
+    assert.ok(Math.abs(on.grid.w - 791) <= 1, `bottom-rail toast grid width: ${on.grid.w}`);
+    assert.equal(on.toasts.length, 3);
+    const expectedColumns = [8, 274, 540];
+    on.toasts.forEach((toast, index) => {
+      assert.ok(Math.abs(toast.x - expectedColumns[index]) <= 1,
+        `toast ${index} x: ${toast.x}`);
+      assert.ok(Math.abs(toast.w - 259) <= 1,
+        `toast ${index} width: ${toast.w}`);
+    });
+    assert.ok(Math.abs((808 - on.toasts[2].right) - 9) <= 1,
+      `third live-status card keeps a 9px gap before the PiP: ${808 - on.toasts[2].right}`);
+    assert.deepEqual({ x: on.feed.x, y: on.feed.y, w: on.feed.w, h: on.feed.h },
+      { x: before.feed.x, y: before.feed.y, w: before.feed.w, h: before.feed.h },
+      'sidebar feed geometry is unchanged');
+
+    // The same rule applies when only the bottom surface iframe is rendered.
+    await page.evaluate(() => { document.documentElement.dataset.sorenRegion = 'bottom'; });
+    const regionBottom = await measure();
+    assert.equal(regionBottom.pipSlot, 'bottom-rail');
+    assert.equal(regionBottom.paddingRight, '161px');
+    assert.ok(Math.abs(regionBottom.grid.w - 791) <= 1,
+      `region=bottom toast grid width: ${regionBottom.grid.w}`);
+
+    await page.evaluate(() => { document.documentElement.dataset.sorenRegion = 'full'; });
+    pipOn = false;
+    await page.waitForTimeout(1500);
+    const after = await measure();
+    assert.equal(after.pipSlot, null);
+    assert.equal(after.railRightVar, null);
+    assert.equal(after.paddingRight, '8px');
+    assert.ok(Math.abs(after.grid.w - 944) <= 1, `restored toast grid width: ${after.grid.w}`);
+    assert.deepEqual({ x: after.feed.x, y: after.feed.y, w: after.feed.w, h: after.feed.h },
+      { x: before.feed.x, y: before.feed.y, w: before.feed.w, h: before.feed.h });
   } finally {
     await browser.close();
     server.close();

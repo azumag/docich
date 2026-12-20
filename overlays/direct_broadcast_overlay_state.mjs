@@ -1,4 +1,6 @@
 import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 
 import { normalizeActiveGameContext } from './active_game_context.mjs';
 
@@ -15,16 +17,15 @@ const NEXT_CORNER_SCHEMA = 1;
 const NEXT_CORNER_MAX_AGE_SEC = 600;
 const NEXT_CORNER_DUE_GRACE_SEC = 900;
 // ADR 0009 段階 3: broadcast yield の PiP スロット。soviet_now#1078/#1081 の
-// 状態ファイルを読み、pip_mode=show かつスロット対応矩形のときだけ payload
-// に載せる。右レールの CSS スロットは「右レール内の上下端に帯を空ける」方式
-// のため、レール外・はみ出し・途中の縦位置の矩形は要素をかき消し得るので
-// 載せない（fail-closed。overlay 側でも独自に検証する多重防御）。
+// 状態ファイルを読み、pip_mode=show かつカタログのスロット対応矩形のときだけ
+// payload に載せる。カタログが欠損・破損していてもこのモジュール自体は
+// 読み込めるようにし、yieldPip だけを null に倒す（fail-closed。legacy
+// fallback へ誤って落とさない）。
 const DEFAULT_BROADCAST_YIELD_FILE = '/home/ubuntu/soren/tmp/state/broadcast_yield.json';
 const PIP_RECT_RE = /^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$/;
-const PIP_SLOT = Object.freeze({
-  x: 960, screenW: 1280, minW: 160, maxW: 320,
-  minH: 100, maxH: 400, screenH: 720, bandMargin: 64,
-});
+const OVERLAY_DIR = path.dirname(fileURLToPath(import.meta.url));
+const PIP_CATALOG_FILE = path.resolve(OVERLAY_DIR, 'broadcast_pip_presets.json');
+const PIP_CATALOG = loadPipCatalog();
 // The speedrun timer is written by docich's rta hook while the corner runs.
 // Its path mirrors next_corner.json so Soren needs no server change.
 export const DEFAULT_GAME_SWITCH_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/game_switch.json`;
@@ -113,8 +114,98 @@ function readJson(file) {
 }
 
 
+function finiteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+
+function pipSidebarCompatible(rect, catalog) {
+  const slot = catalog.slots.sidebar;
+  const screen = catalog.screen;
+  const { w, h, x, y } = rect;
+  if (w < slot.minW || w > slot.maxW || h < slot.minH || h > slot.maxH) return false;
+  if (x < slot.x || x + w > screen.width) return false;
+  if (y < 0 || y + h > screen.height) return false;
+  const topBand = y <= slot.bandMargin;
+  const bottomBand = y + h >= screen.height - slot.bandMargin;
+  return topBand || bottomBand;
+}
+
+
+function pipBottomRailCompatible(rect, catalog) {
+  const slot = catalog.slots['bottom-rail'];
+  const { w, h, x, y } = rect;
+  if (w < slot.minW || w > slot.maxW || h < slot.minH || h > slot.maxH) return false;
+  return x >= slot.x && x + w <= slot.maxX && y >= slot.y && y + h <= slot.maxY;
+}
+
+
+function pipRectSlotKind(rect, catalog = PIP_CATALOG) {
+  if (!catalog) return null;
+  if (pipSidebarCompatible(rect, catalog)) return 'sidebar';
+  if (pipBottomRailCompatible(rect, catalog)) return 'bottom-rail';
+  return null;
+}
+
+
+function validPipCatalog(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.schema !== 1) return null;
+  const screen = raw.screen;
+  const slots = raw.slots;
+  const presets = raw.presets;
+  if (!screen || !slots || !presets
+      || !finiteNumber(screen.width) || !finiteNumber(screen.height)
+      || screen.width <= 0 || screen.height <= 0) return null;
+  const sidebar = slots.sidebar;
+  const bottomRail = slots['bottom-rail'];
+  if (!sidebar || sidebar.kind !== 'sidebar'
+      || !finiteNumber(sidebar.x) || !finiteNumber(sidebar.minW) || !finiteNumber(sidebar.maxW)
+      || !finiteNumber(sidebar.minH) || !finiteNumber(sidebar.maxH) || !finiteNumber(sidebar.bandMargin)
+      || sidebar.x < 0 || sidebar.x >= screen.width
+      || sidebar.minW <= 0 || sidebar.minW > sidebar.maxW
+      || sidebar.minH <= 0 || sidebar.minH > sidebar.maxH
+      || sidebar.bandMargin < 0) return null;
+  if (!bottomRail || bottomRail.kind !== 'bottom-rail'
+      || !finiteNumber(bottomRail.x) || !finiteNumber(bottomRail.maxX)
+      || !finiteNumber(bottomRail.y) || !finiteNumber(bottomRail.maxY)
+      || !finiteNumber(bottomRail.minW) || !finiteNumber(bottomRail.maxW)
+      || !finiteNumber(bottomRail.minH) || !finiteNumber(bottomRail.maxH)
+      || !finiteNumber(bottomRail.gap) || !finiteNumber(bottomRail.columns)
+      || bottomRail.x < 0 || bottomRail.x >= bottomRail.maxX
+      || bottomRail.y < 0 || bottomRail.y >= bottomRail.maxY
+      || bottomRail.minW <= 0 || bottomRail.minW > bottomRail.maxW
+      || bottomRail.minH <= 0 || bottomRail.minH > bottomRail.maxH
+      || bottomRail.gap < 0 || bottomRail.columns < 1) return null;
+  const catalog = { schema: 1, screen, slots, presets };
+  for (const required of ['default', 'small', '320p', 'live_status']) {
+    if (!Object.prototype.hasOwnProperty.call(presets, required)) return null;
+  }
+  for (const [name, preset] of Object.entries(presets)) {
+    if (!name || !preset || typeof preset !== 'object' || Array.isArray(preset)) return null;
+    if (!Object.prototype.hasOwnProperty.call(slots, preset.slot)) return null;
+    const match = typeof preset.rect === 'string' ? PIP_RECT_RE.exec(preset.rect) : null;
+    if (!match) return null;
+    const rect = { w: Number(match[1]), h: Number(match[2]), x: Number(match[3]), y: Number(match[4]) };
+    if (rect.w < 16 || rect.h < 16 || rect.x < 0 || rect.y < 0) return null;
+    if (pipRectSlotKind(rect, catalog) !== preset.slot) return null;
+  }
+  return catalog;
+}
+
+
+function loadPipCatalog() {
+  try {
+    return validPipCatalog(JSON.parse(fs.readFileSync(PIP_CATALOG_FILE, 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+
 function yieldPipState(file, nowSec) {
-  // fail-closed: 非活性・期限切れ・壊れたファイル・hidden・矩形不正はすべて null。
+  // fail-closed: 非活性・期限切れ・壊れたファイル・hidden・矩形不正・
+  // カタログ欠損はすべて null。
+  if (!PIP_CATALOG) return null;
   const state = readJson(file);
   if (state.active !== true) return null;
   const expires = Number(state.expires_at);
@@ -126,16 +217,10 @@ function yieldPipState(file, nowSec) {
   const h = Number(match[2]);
   const x = Number(match[3]);
   const y = Number(match[4]);
-  // 帯は右レール内の最上段または最下段だけ。レール外・はみ出し・中途半端な
-  // 縦位置は要素をかき消し得るため載せない（余白付きの既定矩形は受理する）。
-  if (w < PIP_SLOT.minW || w > PIP_SLOT.maxW
-      || h < PIP_SLOT.minH || h > PIP_SLOT.maxH) return null;
-  if (x < PIP_SLOT.x || x + w > PIP_SLOT.screenW) return null;
-  if (y < 0 || y + h > PIP_SLOT.screenH) return null;
-  const topBand = y <= PIP_SLOT.bandMargin;
-  const bottomBand = y + h >= PIP_SLOT.screenH - PIP_SLOT.bandMargin;
-  if (!topBand && !bottomBand) return null;
-  return { rect: { w, h, x, y } };
+  if (w < 16 || h < 16 || x < 0 || y < 0) return null;
+  const slot = pipRectSlotKind({ w, h, x, y });
+  if (!slot) return null;
+  return { rect: { w, h, x, y }, slot };
 }
 
 

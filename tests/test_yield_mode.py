@@ -496,6 +496,7 @@ class TestYieldDriverPipArgs(unittest.TestCase):
         self.assertEqual(args[0], "activate")
         self.assertEqual(args[3], "show")
         self.assertEqual(args[4], "320x180@(960,540)")
+        self.assertEqual(len(args), 5, "generic-v2 の第6引数は付けない")
 
     def test_hidden_or_no_rect_passes_no_pip_args(self):
         script, args_file = self._script_recording_args()
@@ -685,6 +686,15 @@ class TestRotationReconcilePip(unittest.TestCase):
         state = self._state()
         self.assertTrue(state.get("active"))
         self.assertNotIn("pip_mode", state)
+
+    def test_live_status_preset_activates_with_bottom_rail_rect_in_state(self):
+        env = self._enabled_env({
+            "hanjuku-hero": {"pip_mode": "show", "pip_rect": "live_status"},
+        })
+        self._reconcile({"pending": {"corner": "hanjuku-hero"}}, env, catalog=self._catalog())
+        state = self._state()
+        self.assertEqual(state.get("pip_mode"), "show")
+        self.assertEqual(state.get("pip_rect"), "144x81@(808,635)")
 
     def test_pip_state_rewritten_when_corner_changes_hidden_to_show(self):
         # hidden の yield が張られたあと show コーナーへ切り替わったら、
