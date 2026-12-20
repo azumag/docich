@@ -531,7 +531,17 @@ def _opening_b_preempt_wanted(mem, b) -> bool:
     """
     if mem.get('egg_battle'):
         return False
-    if not (type(b.ally_hp) is int and b.ally_hp > 0
+    # A battle always opens above zero HP, so a 0 is a failed read and the
+    # last measured HP stands in for it the same way as battle_start
+    # (#5983).  Without the correction the guard below rejects exactly the
+    # openings the preempt exists for: a successor chain's first frame can
+    # read the carry-over ally as 0 while her real HP is critical, the raw
+    # zero fails `ally_hp > 0`, and no menu ever opens (docich#7522:
+    # ヘスティア entered the エッジ successor fight at HP 5 after the
+    # マフィン fight, the opening frame read 0, and she died in 22 seconds
+    # with every card held).
+    ally_hp, _ally_hp_unread = _battle_start_ally_hp(mem, b.ally, b.ally_hp)
+    if not (type(ally_hp) is int and ally_hp > 0
             and type(b.enemy_hp) is int and b.enemy_hp > 0):
         return False
     event = mem.get('duel_event')
@@ -541,9 +551,9 @@ def _opening_b_preempt_wanted(mem, b) -> bool:
         if (type(now) is not int or type(tick) is not int
                 or 0 <= now - tick <= DUEL_EVENT_WINDOW):
             return False
-    if b.ally_hp <= GENERAL_CRITICAL_RETREAT_HP:
+    if ally_hp <= GENERAL_CRITICAL_RETREAT_HP:
         return True
-    if b.ally_hp * 10 <= b.enemy_hp * 7:
+    if ally_hp * 10 <= b.enemy_hp * 7:
         return True
     return False
 
@@ -1841,8 +1851,10 @@ def battle_step(screen: Screen, mem):
                         'ally_hp': b.ally_hp,
                         'enemy_hp': b.enemy_hp,
                     }
+                    evaluated_hp = _battle_start_ally_hp(mem, b.ally, b.ally_hp)[0]
                     _record(mem, 'battle_opening_b_preempt', enemy=b.enemy, ally=b.ally,
-                            observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp},
+                            observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp,
+                                             'ally_hp_evaluated': evaluated_hp},
                             reason='開幕1フレーム目の2回一致待ちを保ちつつ、低HP・不利局面のためメニュー開放Bを先行送信する')
                     return [pad('b')]
                 return []
@@ -3646,6 +3658,22 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         outcome = 'loss'
     else:
         outcome = 'unclassified'
+    if type(ally_hp) is int and ally_hp > 0 and isinstance(cur.get('ally'), str):
+        # general_hp is otherwise written only with the entry HP at
+        # battle_start, so after a grind the fallback read is stale exactly
+        # when a successor chain needs it: the next fight's opening frame
+        # can misread the carry-over ally as 0 and the correction then
+        # restores the HP she entered the *previous* fight with, not the
+        # HP she ended it at (docich#7522: ヘスティア beat マフィン at 5 HP
+        # and the エッジ opening read 0).  The closing measurement is the
+        # freshest known HP; sortie/deploy readers already prefer recency
+        # and a regenerated HP is stale either way.
+        name = 'しゅじんこう' if cur.get('ally') == NAME else cur.get('ally')
+        known = _world(mem).setdefault('general_hp', {})
+        row = known.get(cur['ally']) if isinstance(known.get(cur['ally']), dict) else {}
+        maximum = row.get('max') or general_max_hp(name) or ally_hp
+        known[cur['ally']] = {'hp': int(ally_hp), 'max': int(maximum),
+                              'tick': int(mem.get('tick') or 0)}
     from ..strategy.campaign import canonical_castle_name
     castle = canonical_castle_name(mem, cur.get('castle'))
     from ...hanjuku_map_sources import SEASON_KINGS
