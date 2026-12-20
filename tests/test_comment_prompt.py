@@ -670,7 +670,7 @@ _build_self_chat_context(){
   if [ -s "${1:-}" ]; then printf 'SELF_PRESENT:%s\n' "$1" >> "$ORDER_LOG"; else printf 'SELF_MISSING:%s\n' "${1:-}" >> "$ORDER_LOG"; fi
   printf 'self raw line\nError: drop'
 }
-_build_recent_spoken_comment_context(){ printf 'Error: 私の国では計画経済'; }
+_build_recent_spoken_comment_context(){ printf '私の国では計画経済\nError: drop'; }
 _build_comment_viewer_memory_context(){ :; }
 _build_comment_ops_context(){ :; }
 _build_comment_followup_hints(){ :; }
@@ -788,7 +788,7 @@ def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
     assert order_lines.count("BATCH_START") == 2
     assert order_lines.count("BATCH_DONE") == 2
     catchphrase_lines = [line for line in order_lines if line.startswith("CATCHPHRASE:")]
-    assert catchphrase_lines == ["CATCHPHRASE:（なし）"]
+    assert catchphrase_lines == ["CATCHPHRASE:私の国では計画経済"]
     self_lines = [
         line for line in order_lines
         if line.startswith("SELF_PRESENT:") or line.startswith("SELF_MISSING:")
@@ -798,24 +798,27 @@ def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
     self_path = Path(self_lines[0].split(":", 1)[1])
     assert not self_path.exists()
     assert order_lines.index(self_lines[0]) < order_lines.index("BATCH_START")
-    assert order_lines.index("BATCH_DONE") < order_lines.index("CATCHPHRASE:（なし）")
+    batch_starts = [i for i, line in enumerate(order_lines) if line == "BATCH_START"]
+    batch_dones = [i for i, line in enumerate(order_lines) if line == "BATCH_DONE"]
+    catchphrase_index = order_lines.index("CATCHPHRASE:私の国では計画経済")
+    assert batch_dones[0] < catchphrase_index < batch_starts[1]
 
     in_parts = [part.decode("utf-8") for part in _split_nul(batch_input.read_bytes())]
     out_parts = [part.decode("utf-8") for part in _split_nul(batch_output.read_bytes())]
-    assert len(in_parts) == 14
-    assert len(out_parts) == 14
+    assert len(in_parts) == 15
+    assert len(out_parts) == 15
     expected_prev = "\n".join(old_lines[-12:])
     assert in_parts[0] == expected_prev
     assert out_parts[0] == expected_prev
     assert "viewer1: 画面見て" not in in_parts[0]
     assert in_parts[2] == "self raw line\nError: drop"
     assert out_parts[2] == "self raw line"
-    assert in_parts[3] == "Error: 私の国では計画経済"
-    assert out_parts[3] == "（なし）"
+    assert in_parts[3] == "私の国では計画経済\nError: drop"
+    assert out_parts[3] == "私の国では計画経済"
     assert out_parts[4] == "（該当する投稿者別メモなし）"
     assert out_parts[5] == "（取得失敗）"
-    assert in_parts[12:] == ["（通常コメントのためサムネイルOCR省略）", "（取得失敗）"]
-    assert out_parts[12:] == in_parts[12:]
-    assert "【頻度注意】" not in batch_input.read_text(encoding="utf-8", errors="replace")
-    assert "【頻度注意】" not in batch_output.read_text(encoding="utf-8", errors="replace")
+    assert in_parts[12:14] == ["（通常コメントのためサムネイルOCR省略）", "（取得失敗）"]
+    assert out_parts[12:14] == in_parts[12:14]
+    assert in_parts[14].startswith("【頻度注意】直近の返答でソ連定番フレーズ")
+    assert out_parts[14] == in_parts[14]
     assert history.read_text(encoding="utf-8").splitlines() == old_lines + ["viewer1: 画面見て"]
