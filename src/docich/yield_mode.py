@@ -13,7 +13,9 @@ drain スキップ配線）は別レイヤーで行い、このモジュール�
 - fail-closed: allowlist に無いコーナー、pip_mode が不明、設定が壊れている
   場合はすべて legacy に倒す。pip_mode の既定は hidden。
 - soren91 は allowlist に書かれても強制拒否する。ADR 0009 で明示除外と
-  定められた対象であり、設定ミスで yield 化されてはいけない。
+  定められた対象であり、設定ミスで yield 化されてはいけない。soren91 を
+  表示するコーナー id ``meriken``（adapter=meriken, game=soren91）も同じく
+  強制拒否する。
 - yield 中に sorengame が再起動しても配信面・X11 フォーカスを奪わない
   契約は、実行レイヤーが引き継ぐ不変条件として decision に carry する
   （``must_not_steal_focus`` は常に True。呼び出し側が反しないための目印）。
@@ -36,8 +38,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Mapping
 
-# ADR 0009: soren91 は yield 対象から明示除外。allowlist に書かれても拒否する。
-HARD_EXCLUDED_CORNERS = frozenset({"soren91"})
+# ADR 0009: soren91 は yield 対象から明示除外（owner 指示で触れない）。
+# allowlist に書かれても拒否する。コーナー id "soren91" に加え、soren91 を
+# 表示するコーナー id "meriken"（adapter=meriken, game=soren91）も除外する。
+HARD_EXCLUDED_CORNERS = frozenset({"soren91", "meriken"})
 
 PIP_MODES = frozenset({"hidden", "show"})
 DEFAULT_PIP_MODE = "hidden"

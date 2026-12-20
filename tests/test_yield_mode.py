@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 from docich.yield_mode import (  # noqa: E402
     DEFAULT_CORNER_ALLOWLIST,
     DEFAULT_PIP_MODE,
+    HARD_EXCLUDED_CORNERS,
     OVERLAY_VISIBLE_ADAPTERS,
     YieldConfig,
     decide_corner_yield,
@@ -189,6 +190,44 @@ class TestSoren91HardRejection(unittest.TestCase):
         problems = validate_allowlist({"soren91": "hidden", "weather": "hidden"})
         self.assertTrue(any("soren91" in p for p in problems))
         self.assertFalse(any("weather" in p for p in problems))
+
+    def test_meriken_rejected_even_when_allowlisted(self):
+        # corner id "meriken" は game=soren91 のコーナー。ADR 0009 の soren91
+        # 明示除外に照らし、allowlist に書かれても yield させない。
+        config = YieldConfig(enabled=True, allowlist={"meriken": "show"})
+        decision = decide_corner_yield("meriken", config, adapter="meriken")
+        self.assertEqual(decision.mode, "legacy")
+        self.assertIn("除外", decision.reason)
+
+    def test_meriken_rejected_via_env_allowlist(self):
+        for value in ("show", {"pip_mode": "show",
+                               "pip_rect": "256x144@(992,560)"}):
+            with self.subTest(value=value):
+                config = YieldConfig.from_env({
+                    "SOREN_YIELD_MODE_ENABLED": "1",
+                    "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({"meriken": value}),
+                })
+                decision = decide_corner_yield("meriken", config, adapter="meriken")
+                self.assertEqual(decision.mode, "legacy")
+
+    def test_validate_allowlist_flags_meriken(self):
+        problems = validate_allowlist({"meriken": "hidden", "weather": "hidden"})
+        self.assertTrue(any("meriken" in p for p in problems))
+        self.assertFalse(any("weather" in p for p in problems))
+
+    def test_every_catalog_soren91_corner_is_hard_excluded(self):
+        # カタログ上 game=soren91 のコーナーはすべて HARD_EXCLUDED_CORNERS に
+        # 入っていること（soren91 明示除外の取りこぼし防止）。
+        import tomllib
+        root = Path(__file__).resolve().parent.parent
+        raw = tomllib.loads(
+            (root / "config" / "docich.soren-live.toml").read_text(encoding="utf-8"))
+        soren91 = [row["id"] for row in raw["corner_rotation"]["corners"]
+                   if row.get("game") == "soren91"]
+        self.assertTrue(soren91)
+        for corner in soren91:
+            with self.subTest(corner=corner):
+                self.assertIn(corner, HARD_EXCLUDED_CORNERS)
 
     def test_sorengame_itself_never_yielded(self):
         config = self.config_with("sorengame")
