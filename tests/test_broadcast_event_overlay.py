@@ -40,6 +40,8 @@ class BroadcastEventOverlayTests(unittest.TestCase):
                 "EVENT_OVERLAY_COMMENT_GEN_STATE": str(comment),
                 "EVENT_OVERLAY_RADIO_STATE": str(root / "missing-radio"),
                 "EVENT_OVERLAY_SAY_QUEUE_DIR": str(root / "missing-say"),
+                "EVENT_OVERLAY_SPEAKING_STATE_FILE": "",
+                "SPEAKING_STATE_FILE": "",
                 "CODEX_WORK_OVERLAY_STALE_SEC": "3600",
             }
             with mock.patch.dict(os.environ, env, clear=False):
@@ -52,6 +54,91 @@ class BroadcastEventOverlayTests(unittest.TestCase):
             self.assertIn('http-equiv="refresh" content="2"', html)
             self.assertIn("const VISIBLE_SEC = 18;", html)
             self.assertEqual(stat.S_IMODE(out.stat().st_mode), 0o644)
+
+    def test_say_queue_is_projected_as_reading_not_say_generation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            events = root / "events.jsonl"
+            out = root / "overlay.html"
+            say_dir = root / "say-queue"
+            say_dir.mkdir()
+            events.write_text("", encoding="utf-8")
+            (say_dir / "current_source").write_text(
+                f"{os.getpid()}|playing|source|98|comment:reply\n",
+                encoding="utf-8",
+            )
+            env = {
+                "EVENT_OVERLAY_STATE_BASE": str(root),
+                "EVENT_OVERLAY_COMMENT_GEN_STATE": str(root / "missing-comment"),
+                "EVENT_OVERLAY_RADIO_STATE": str(root / "missing-radio"),
+                "EVENT_OVERLAY_SAY_QUEUE_DIR": str(say_dir),
+                "EVENT_OVERLAY_SPEAKING_STATE_FILE": "",
+                "SPEAKING_STATE_FILE": "",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                indicators = MODULE.read_gen_indicators(100)
+                MODULE.render_event_overlay(events, out, keep=180, visible_sec=18, now=100)
+            self.assertEqual(len(indicators), 1)
+            self.assertEqual(indicators[0]["key"], "say")
+            self.assertEqual(indicators[0]["label"], "読み上げ中 (コメント)")
+            self.assertEqual(indicators[0]["phase"], "playing")
+            html = out.read_text(encoding="utf-8")
+            self.assertIn("読み上げ中", html)
+            self.assertNotIn("Say生成中", html)
+
+    def test_live_speaking_marker_keeps_long_playback_visible(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            say_dir = root / "say-queue"
+            state_dir = root / "tmp/state"
+            say_dir.mkdir()
+            state_dir.mkdir(parents=True)
+            (state_dir / "speaking.json").write_text(
+                '{"speaking":true,"since":10,"reason":"tts:comment","pid":%d,"token":"t"}\n' % os.getpid(),
+                encoding="utf-8",
+            )
+            (say_dir / "current_source").write_text(
+                "99999999|playing|source|1199|comment:reply\n",
+                encoding="utf-8",
+            )
+            env = {
+                "EVENT_OVERLAY_STATE_BASE": str(root),
+                "EVENT_OVERLAY_COMMENT_GEN_STATE": str(root / "missing-comment"),
+                "EVENT_OVERLAY_RADIO_STATE": str(root / "missing-radio"),
+                "EVENT_OVERLAY_SAY_QUEUE_DIR": str(say_dir),
+                "EVENT_OVERLAY_SPEAKING_STATE_FILE": "",
+                "SPEAKING_STATE_FILE": "",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                indicators = MODULE.read_gen_indicators(1200)
+            self.assertEqual(len(indicators), 1)
+            self.assertEqual(indicators[0]["key"], "say")
+            self.assertEqual(indicators[0]["label"], "読み上げ中")
+            self.assertEqual(indicators[0]["phase"], "playing")
+            self.assertEqual(indicators[0]["ts"], 10)
+
+    def test_dead_speaking_marker_does_not_create_a_ghost(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            say_dir = root / "say-queue"
+            state_dir = root / "tmp/state"
+            say_dir.mkdir()
+            state_dir.mkdir(parents=True)
+            (state_dir / "speaking.json").write_text(
+                '{"speaking":true,"since":1190,"reason":"tts:comment","pid":99999999,"token":"t"}\n',
+                encoding="utf-8",
+            )
+            env = {
+                "EVENT_OVERLAY_STATE_BASE": str(root),
+                "EVENT_OVERLAY_COMMENT_GEN_STATE": str(root / "missing-comment"),
+                "EVENT_OVERLAY_RADIO_STATE": str(root / "missing-radio"),
+                "EVENT_OVERLAY_SAY_QUEUE_DIR": str(say_dir),
+                "EVENT_OVERLAY_SPEAKING_STATE_FILE": "",
+                "SPEAKING_STATE_FILE": "",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                indicators = MODULE.read_gen_indicators(1200)
+            self.assertEqual(indicators, [])
 
     def test_standalone_cli_renders_without_submodule(self):
         with tempfile.TemporaryDirectory() as tmp:

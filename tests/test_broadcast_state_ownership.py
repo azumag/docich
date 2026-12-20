@@ -1,11 +1,14 @@
 """Source-of-truth contract for the moved multigame broadcast-state module."""
+import importlib.util
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import time
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 STATE = ROOT / "overlays" / "direct_broadcast_overlay_state.mjs"
@@ -32,6 +35,53 @@ class BroadcastStateOwnershipTest(unittest.TestCase):
                 cwd=tmp, capture_output=True, text=True, timeout=10, check=False,
             )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_event_renderer_reading_projection_survives_the_state_builder(self):
+        if shutil.which("node") is None:
+            self.skipTest("Node.js is not installed")
+        renderer_path = ROOT / "src" / "docich" / "broadcast_event_overlay.py"
+        spec = importlib.util.spec_from_file_location("docich_event_overlay_for_state_test", renderer_path)
+        renderer = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(renderer)
+        with tempfile.TemporaryDirectory(prefix="docich-broadcast-state-") as tmpdir:
+            tmp = Path(tmpdir)
+            events = tmp / "events.jsonl"
+            html = tmp / "event-overlay.html"
+            say_dir = tmp / "say-queue"
+            say_dir.mkdir()
+            events.write_text("", encoding="utf-8")
+            (say_dir / "current_source").write_text(
+                f"{os.getpid()}|playing|source|98|comment:reply\n",
+                encoding="utf-8",
+            )
+            env = {
+                "EVENT_OVERLAY_STATE_BASE": str(tmp),
+                "EVENT_OVERLAY_COMMENT_GEN_STATE": str(tmp / "missing-comment"),
+                "EVENT_OVERLAY_RADIO_STATE": str(tmp / "missing-radio"),
+                "EVENT_OVERLAY_SAY_QUEUE_DIR": str(say_dir),
+                "EVENT_OVERLAY_SPEAKING_STATE_FILE": "",
+                "SPEAKING_STATE_FILE": "",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                renderer.render_event_overlay(events, html, keep=10, visible_sec=18, now=100)
+            script = (
+                "const m=await import(process.argv[1]);"
+                "const s=m.buildDirectBroadcastOverlayState("
+                "{sources:{eventHtmlFile:process.argv[2]}}, 100000);"
+                "console.log(JSON.stringify(s.notifications.generators));"
+            )
+            result = subprocess.run(
+                ["node", "--input-type=module", "-e", script, STATE.as_uri(), str(html)],
+                cwd=tmp, capture_output=True, text=True, timeout=10, check=False,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        generators = json.loads(result.stdout or "[]")
+        say = next((item for item in generators if item.get("key") == "say"), None)
+        self.assertIsNotNone(say)
+        self.assertEqual(say["label"], "読み上げ中 (コメント)")
+        self.assertEqual(say["phase"], "playing")
+
 
 class NextCornerNoticeTest(unittest.TestCase):
     """The sidebar notice is a bounded projection of docich's rotation record."""
