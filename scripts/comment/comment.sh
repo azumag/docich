@@ -3776,6 +3776,9 @@ generate_comment_response() {
 
 	# 先に未読を取得。生成失敗時はpendingを維持し、成功時のみ処理済み行を削除する。
 	"$viewer_chat_script" fetch
+	if declare -F _comment_card_burst_after_fetch >/dev/null 2>&1; then
+		_comment_card_burst_after_fetch "$viewer_chat_source" "$viewer_chat_outfile" "$viewer_chat_dir" || true
+	fi
 
 	local twitch_comments=""
 	if [ -f "$viewer_chat_outfile" ] && [ -s "$viewer_chat_outfile" ]; then

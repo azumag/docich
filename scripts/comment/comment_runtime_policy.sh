@@ -3,6 +3,7 @@
 # bounded quiet window before the existing comment generator snapshots pending.
 # Re-sourcing eloop_lib.sh is supported: comment.sh refreshes the underlying
 # functions first, then this file captures the fresh bases again.
+_COMMENT_DOCICH_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 _comment_runtime_policy_capture() {
 	local name="$1" saved="$2" marker="$3" definition
@@ -186,7 +187,10 @@ _is_valid_comment_talk() {
 _comment_debounce_fetch() {
 	local source="${1:-twitch}"
 	case "$source" in
-	twitch|Twitch|"") ./twitch_chat.sh fetch 2>/dev/null || true ;;
+	twitch|Twitch|"")
+		./twitch_chat.sh fetch 2>/dev/null || true
+		_comment_card_burst_after_fetch twitch 'tmp/twitch_comments.txt' "${TWITCH_CHAT_DIR:-tmp/.twitch_chat}" 2>/dev/null || true
+		;;
 	youtube|YouTube|yt) ./youtube_chat.sh fetch 2>/dev/null || true ;;
 	kick|Kick) ./kick_chat.sh fetch 2>/dev/null || true ;;
 	*) return 1 ;;
@@ -224,6 +228,28 @@ _comment_debounce_is_card_batch() {
 	grep -Eq "$_COMMENT_CARD_ACQUIRED_RE|$_COMMENT_CARD_MULTI_RE" "$path" 2>/dev/null
 }
 
+_comment_debounce_card_count() {
+	local path="$1" count=0
+	[ -s "$path" ] || {
+		printf '%s' 0
+		return 0
+	}
+	count=$(grep -Ec "$_COMMENT_CARD_ACQUIRED_RE|$_COMMENT_CARD_MULTI_RE" "$path" 2>/dev/null || true)
+	case "$count" in
+	''|*[!0-9]*) count=0 ;;
+	esac
+	printf '%s' "$count"
+}
+
+_comment_debounce_effective_max_wait() {
+	local path="$1" base_max="$2" burst_max="$3"
+	if [ "$(_comment_debounce_card_count "$path")" -ge 2 ]; then
+		printf '%s' "$burst_max"
+	else
+		printf '%s' "$base_max"
+	fi
+}
+
 _comment_debounce_now() {
 	date +%s
 }
@@ -242,19 +268,21 @@ _comment_debounce_uint() {
 }
 
 _comment_debounce_wait() {
-	local source="${1:-twitch}" outfile="" quiet card_quiet max_wait
+	local source="${1:-twitch}" outfile="" quiet card_quiet max_wait card_burst_max_wait
 	outfile=$(_comment_debounce_outfile "$source") || return 1
 	quiet=$(_comment_debounce_uint "${COMMENT_DEBOUNCE_SEC:-3}" 3 30)
 	card_quiet=$(_comment_debounce_uint "${COMMENT_CARD_DEBOUNCE_SEC:-6}" 6 30)
 	max_wait=$(_comment_debounce_uint "${COMMENT_DEBOUNCE_MAX_SEC:-12}" 12 60)
+	card_burst_max_wait=$(_comment_debounce_uint "${COMMENT_CARD_BURST_DEBOUNCE_MAX_SEC:-24}" 24 60)
 	[ "$max_wait" -lt "$quiet" ] && max_wait="$quiet"
 	[ "$max_wait" -lt "$card_quiet" ] && max_wait="$card_quiet"
+	[ "$card_burst_max_wait" -lt "$max_wait" ] && card_burst_max_wait="$max_wait"
 
 	_comment_debounce_fetch "$source" || true
 	[ -s "$outfile" ] || return 1
 	[ "$quiet" -eq 0 ] && [ "$card_quiet" -eq 0 ] && return 0
 
-	local started last_changed now sig new_sig target_quiet
+	local started last_changed now sig new_sig target_quiet effective_max_wait
 	started=$(_comment_debounce_now)
 	last_changed="$started"
 	sig=$(_comment_debounce_signature "$outfile")
@@ -265,7 +293,8 @@ _comment_debounce_wait() {
 		if _comment_debounce_is_card_batch "$outfile"; then
 			target_quiet="$card_quiet"
 		fi
-		if [ $((now - last_changed)) -ge "$target_quiet" ] || [ $((now - started)) -ge "$max_wait" ]; then
+		effective_max_wait=$(_comment_debounce_effective_max_wait "$outfile" "$max_wait" "$card_burst_max_wait")
+		if [ $((now - last_changed)) -ge "$target_quiet" ] || [ $((now - started)) -ge "$effective_max_wait" ]; then
 			return 0
 		fi
 		[ -f tmp/stop ] && return 1
@@ -325,6 +354,105 @@ if len(viewers) != 1:
     raise SystemExit(1)
 sys.stdout.write(next(iter(viewers)))
 PY
+}
+
+# twitch_chat.sh の通常バッチは先頭10件までだが、TwiCa のN連個別通知は
+# 最大15件まで同じ視聴者へ連続する。通常コメントの10件上限は変えず、
+# 10件境界をまたいで同一視聴者のカード通知が連続するときだけ、その連続分を
+# 最大15件までOUTFILEへ載せる。途中に通常コメントや別視聴者の通知が入った
+# 場合は順序を入れ替えず、連続が切れた位置までに留める。
+_comment_card_burst_batch_limit() {
+	local pending_path="$1" base_limit="${2:-10}" burst_limit="${3:-15}"
+	python3 - "$pending_path" "$base_limit" "$burst_limit" <<'PY' 2>/dev/null
+import re
+import sys
+import unicodedata
+from pathlib import Path
+
+pending_path = Path(sys.argv[1])
+try:
+    base_limit = max(1, int(sys.argv[2]))
+    burst_limit = max(base_limit, int(sys.argv[3]))
+except (TypeError, ValueError):
+    print(10)
+    raise SystemExit(0)
+
+CARD_RE = re.compile(
+    r"(?P<viewer>[^:\n]{1,80}?)\s*が\s*(?:【[^】]{1,80}】|\[[^\]]{1,80}\])\s*[^を]{0,360}?を獲得しました"
+)
+MULTI_RE = re.compile(
+    r"(?P<viewer>[^:\n]{1,80}?)\s*が\s*[0-9]+\s*連ガチャで\s*[^を]{0,200}?を獲得しました"
+)
+PREFIX_RE = re.compile(r"^(?:\[(?:BITS|SUB|視聴記録)\]\s*)+", re.IGNORECASE)
+
+
+def collapse(value: str) -> str:
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value or "")).strip()
+
+
+def card_key(line: str) -> str:
+    line = PREFIX_RE.sub("", line)
+    for pattern in (CARD_RE, MULTI_RE):
+        match = pattern.search(line)
+        if not match:
+            continue
+        viewer = collapse(match.group("viewer")).lstrip("@").casefold()
+        if viewer:
+            return viewer
+    return ""
+
+
+try:
+    rows = pending_path.read_text(encoding="utf-8", errors="replace").splitlines()
+except OSError:
+    print(base_limit)
+    raise SystemExit(0)
+
+lines = []
+for raw in rows[:burst_limit]:
+    line = collapse(raw.split("\t")[-1])
+    if line:
+        lines.append(line)
+
+if len(lines) <= base_limit:
+    print(base_limit)
+    raise SystemExit(0)
+
+owner = card_key(lines[base_limit - 1])
+if not owner or card_key(lines[base_limit]) != owner:
+    print(base_limit)
+    raise SystemExit(0)
+
+limit = base_limit
+for line in lines[base_limit:burst_limit]:
+    if card_key(line) != owner:
+        break
+    limit += 1
+print(limit)
+PY
+}
+
+_comment_card_burst_after_fetch() {
+	local source="$1" outfile="$2" chat_dir="$3" pending_path base_limit burst_limit limit helper
+	case "$source" in
+	twitch|Twitch|"") ;;
+	*) return 0 ;;
+	esac
+	pending_path="$chat_dir/pending.log"
+	[ -s "$pending_path" ] || return 0
+	base_limit=10
+	burst_limit=$(_comment_debounce_uint "${COMMENT_CARD_BURST_BATCH_LIMIT:-15}" 15 15)
+	[ "$burst_limit" -gt "$base_limit" ] || return 0
+	limit=$(_comment_card_burst_batch_limit "$pending_path" "$base_limit" "$burst_limit" 2>/dev/null || true)
+	case "$limit" in
+	''|*[!0-9]*) return 1 ;;
+	esac
+	[ "$limit" -gt "$base_limit" ] || return 0
+	[ "$limit" -le "$burst_limit" ] || limit="$burst_limit"
+	helper="$_COMMENT_DOCICH_ROOT/src/docich/comment/viewer_memory.py"
+	[ -f "$helper" ] || return 1
+	python3 "$helper" emit-batch \
+		--pending "$pending_path" --out "$outfile" --source twitch --limit "$limit" >/dev/null
 }
 
 _comment_card_hold_state_path() {

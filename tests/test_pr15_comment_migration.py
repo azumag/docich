@@ -1130,6 +1130,113 @@ _append_comment_reply_contract "$2"
     assert contract.count("【視聴者の呼称・連続カード通知の最終契約】") == 1
 
 
+def test_comment_runtime_policy_card_burst_batch_limit(tmp_path: Path) -> None:
+    docich = make_fake_docich(tmp_path)
+    policy = docich / "scripts" / "comment" / "comment_runtime_policy.sh"
+    pending = tmp_path / "pending.log"
+
+    def burst_limit(rows: list[str]) -> str:
+        pending.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+        res = run_bash(
+            'source "$1"; _comment_card_burst_batch_limit "$2" 10 15',
+            policy,
+            pending,
+            env=clean_env(),
+        )
+        assert res.returncode == 0, res.stderr
+        return res.stdout.strip()
+
+    def fullwidth_card(index: int, viewer: str = "alice") -> str:
+        return f"DoCiAI: {viewer}が【レア】カード{index}を獲得しました（112種中{index}種所持）"
+
+    def ascii_card(index: int, viewer: str = "alice") -> str:
+        return f"DoCiAI: {viewer} が [コモン] カード{index} を獲得しました. Lv.1"
+
+    assert burst_limit([fullwidth_card(index) for index in range(12)]) == "12"
+    assert burst_limit([fullwidth_card(index) for index in range(16)]) == "15"
+    assert burst_limit([f"viewer: 通常コメント{index}" for index in range(12)]) == "10"
+
+    mixed_width = [fullwidth_card(index) for index in range(9)]
+    mixed_width.extend(ascii_card(index) for index in range(9, 12))
+    assert burst_limit(mixed_width) == "12"
+
+    prefixed = [f"viewer: 通常コメント{index}" for index in range(9)]
+    prefixed.extend(fullwidth_card(index) for index in range(9, 12))
+    assert burst_limit(prefixed) == "12"
+
+    interrupted = [fullwidth_card(index) for index in range(10)]
+    interrupted.extend(["viewer: 割り込みコメント", fullwidth_card(11)])
+    assert burst_limit(interrupted) == "10"
+
+    other_viewer = [fullwidth_card(index) for index in range(10)]
+    other_viewer.extend(fullwidth_card(index, viewer="bob") for index in range(10, 12))
+    assert burst_limit(other_viewer) == "10"
+
+
+def test_comment_runtime_policy_card_burst_debounce_max_is_selective(tmp_path: Path) -> None:
+    docich = make_fake_docich(tmp_path)
+    policy = docich / "scripts" / "comment" / "comment_runtime_policy.sh"
+    batch = tmp_path / "batch.txt"
+
+    def effective_max(rows: list[str]) -> str:
+        batch.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+        res = run_bash(
+            'source "$1"; _comment_debounce_effective_max_wait "$2" 12 24',
+            policy,
+            batch,
+            env=clean_env(),
+        )
+        assert res.returncode == 0, res.stderr
+        return res.stdout.strip()
+
+    one_card = ["DoCiAI: aliceが【レア】カード1を獲得しました"]
+    two_cards = [one_card[0], "DoCiAI: aliceが【レア】カード2を獲得しました"]
+    assert effective_max(one_card) == "12"
+    assert effective_max(two_cards) == "24"
+    assert effective_max(["viewer: 通常1", "viewer: 通常2"]) == "12"
+    assert effective_max([one_card[0], "viewer: 通常2"]) == "12"
+
+
+def test_comment_runtime_policy_card_burst_after_fetch_rewrites_full_batch(tmp_path: Path) -> None:
+    docich = make_fake_docich(tmp_path)
+    real_helper = REPO_ROOT / "src" / "docich" / "comment" / "viewer_memory.py"
+    fake_helper = docich / "src" / "docich" / "comment" / "viewer_memory.py"
+    shutil.copy2(real_helper, fake_helper)
+    policy = docich / "scripts" / "comment" / "comment_runtime_policy.sh"
+    chat_dir = tmp_path / "chat"
+    chat_dir.mkdir()
+    pending = chat_dir / "pending.log"
+    outfile = tmp_path / "twitch_comments.txt"
+
+    lines = [
+        f"DoCiAI: aliceが【レア】カード{index}を獲得しました（112種中{index}種所持）"
+        for index in range(12)
+    ]
+    rows = [
+        f"id=m{index}\tuser-id=bot-id\tlogin=dociai\tdisplay=DoCiAI\tflags=trusted-card\t{line}"
+        for index, line in enumerate(lines)
+    ]
+    pending.write_text("".join(f"{row}\n" for row in rows), encoding="utf-8")
+    outfile.write_text("".join(f"{line}\n" for line in lines[:10]), encoding="utf-8")
+
+    res = run_bash(
+        'source "$1"; _comment_card_burst_after_fetch twitch "$2" "$3"',
+        policy,
+        outfile,
+        chat_dir,
+        env=clean_env(PYTHONDONTWRITEBYTECODE="1"),
+    )
+    assert res.returncode == 0, res.stderr
+    assert outfile.read_text(encoding="utf-8").splitlines() == lines
+
+    metadata_path = Path(f"{outfile}.viewer_meta.jsonl")
+    metadata = [json.loads(line) for line in metadata_path.read_text(encoding="utf-8").splitlines()]
+    assert len(metadata) == 12
+    assert [entry["line_index"] for entry in metadata] == list(range(12))
+    assert [entry["message_id"] for entry in metadata] == [f"m{index}" for index in range(12)]
+    assert [entry["line"] for entry in metadata] == lines
+
+
 def test_comment_lib_pure_contracts(tmp_path: Path) -> None:
     docich = make_fake_docich(tmp_path)
     comment = docich / "scripts" / "comment" / "comment.sh"
