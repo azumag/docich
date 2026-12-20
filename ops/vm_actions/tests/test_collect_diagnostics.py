@@ -111,6 +111,61 @@ def test_rotation_projection_never_emits_seed_or_request_text(tmp_path):
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
 
 
+def test_kenbun_eligibility_projection_reports_flag_and_pause_markers(tmp_path):
+    module = load_collector()
+    prod = tmp_path / "docich"
+    (prod / "config").mkdir(parents=True)
+    (prod / "config" / "docich.soren-live.toml").write_text(
+        '[corner_rotation]\n'
+        'enabled=true\n'
+        'corners=[{id="kenbun",adapter="kenbun",game="kenbun",'
+        'games=["english-view","physics-view"]}]\n',
+        encoding="utf-8",
+    )
+    state = tmp_path / "state"
+    (state / "corners").mkdir(parents=True)
+    (state / "corners" / "english-view.paused").write_text("", encoding="utf-8")
+    (state / "corner_rotation.json").write_text(json.dumps({
+        "status": "waiting",
+        "eligible": ["kenbun"],
+        "excluded": {},
+    }), encoding="utf-8")
+    env_line = (
+        "Environment=XDG_RUNTIME_DIR=/run/user/1000 "
+        "DOCICH_NEW_CORNER_ENABLED=1 SECRET_TOKEN=DO-NOT-PUBLISH\n"
+        "UnsetEnvironment=\n"
+    )
+    with mock.patch.object(module, "PROD_ROOT", prod), \
+         mock.patch.object(
+             module, "_rotation_timer_selection",
+             return_value=("docich-corner-rotation.timer", False)), \
+         mock.patch.object(module, "_systemctl_user",
+                           return_value=(0, env_line)):
+        output = {}
+        module._collect_corner_files(state, output, 100)
+    rotation = output["corner_rotation"]
+    assert rotation["kenbun_eligible"] is True
+    assert rotation["kenbun_paused_topics"] == {
+        "configured": 2,
+        "paused_count": 1,
+        "paused": ["english-view"],
+    }
+    assert rotation["kenbun_production_flag"] is True
+    assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+    with mock.patch.object(module, "PROD_ROOT", prod), \
+         mock.patch.object(
+             module, "_rotation_timer_selection",
+             return_value=("docich-corner-rotation.timer", False)), \
+         mock.patch.object(
+             module, "_systemctl_user",
+             return_value=(0, "Environment=DOCICH_NEW_CORNER_ENABLED=1\n"
+                              "UnsetEnvironment=DOCICH_NEW_CORNER_ENABLED\n")):
+        output = {}
+        module._collect_corner_files(state, output, 100)
+    assert output["corner_rotation"]["kenbun_production_flag"] is False
+
+
 def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
     module = load_collector()
     (tmp_path / "corner_rotation.json").write_text(json.dumps({

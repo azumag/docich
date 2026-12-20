@@ -11474,6 +11474,89 @@ def _collect_trpg_ledger(state_dir, now):
     return out
 
 
+KENBUN_CORNER_ID = "kenbun"
+KENBUN_MAX_TOPICS = 32
+
+
+def _kenbun_pause_projection(state_dir):
+    """Bounded nested-topic pause markers for the kenbun parent corner.
+
+    The nested view names come only from the reviewed production catalog row;
+    filesystem entries are never published. Missing/invalid config degrades to
+    ``None`` rather than guessing.
+    """
+    try:
+        import tomllib
+
+        raw = _read_text_capped(
+            PROD_ROOT / "config" / "docich.soren-live.toml",
+            _PROD_CONFIG_TOML_MAX_CHARS,
+        ) or ""
+        rows = tomllib.loads(raw).get("corner_rotation", {}).get("corners", [])
+    except Exception:
+        return None
+    if not isinstance(rows, list):
+        return None
+    games = None
+    for row in rows:
+        if isinstance(row, dict) and row.get("id") == KENBUN_CORNER_ID:
+            raw_games = row.get("games")
+            if (isinstance(raw_games, list) and raw_games
+                    and all(isinstance(game, str) and game for game in raw_games)):
+                games = raw_games[:KENBUN_MAX_TOPICS]
+            break
+    if games is None:
+        return None
+    corners = Path(state_dir) / "corners"
+    paused = []
+    for game in games:
+        try:
+            if (corners / f"{game}.paused").exists():
+                paused.append(game)
+        except OSError:
+            continue
+    return {
+        "configured": len(games),
+        "paused_count": len(paused),
+        "paused": paused,
+    }
+
+
+def _kenbun_production_flag():
+    """Whether the rotation service unit has the kenbun production env flag.
+
+    Reads only the effective systemd Environment/UnsetEnvironment properties
+    and returns a boolean (never raw environment values or file contents).
+    """
+    if not (PROD_ROOT / "config" / "docich.soren-live.toml").is_file():
+        return None
+    timer_unit, _ = _rotation_timer_selection()
+    if not isinstance(timer_unit, str) or not timer_unit.endswith(".timer"):
+        return None
+    service_unit = timer_unit[:-len(".timer")] + ".service"
+    result = _systemctl_user([
+        "show", service_unit,
+        "--property=Environment",
+        "--property=UnsetEnvironment",
+    ])
+    if result is None:
+        return None
+    rc, out = result
+    if rc != 0:
+        return None
+    env_value = ""
+    unset_value = ""
+    for line in out.splitlines():
+        if line.startswith("Environment="):
+            env_value = line[len("Environment="):]
+        elif line.startswith("UnsetEnvironment="):
+            unset_value = line[len("UnsetEnvironment="):]
+    if re.search(r"(?:^|\s)DOCICH_NEW_CORNER_ENABLED(?:=|\s|$)", unset_value):
+        return False
+    return bool(re.search(
+        r"(?:^|\s)DOCICH_NEW_CORNER_ENABLED=1(?:\s|$)", env_value))
+
+
 def _collect_corner_files(state_dir, payload, now):
     present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES["corner_rotation"])
     rotation_data = data if readable else None
@@ -11545,6 +11628,12 @@ def _collect_corner_files(state_dir, payload, now):
             scheduled_manual_blocked_reason=scheduled_blocked_reason,
             error_kind=_rotation_error_kind(data.get("error_kind")),
             excluded=_rotation_excluded_projection(data.get("excluded")),
+            kenbun_eligible=(
+                KENBUN_CORNER_ID in data["eligible"]
+                if isinstance(data.get("eligible"), list) else None
+            ),
+            kenbun_paused_topics=_kenbun_pause_projection(state_dir),
+            kenbun_production_flag=_kenbun_production_flag(),
         )
         if last_result:
             rotation.update(
