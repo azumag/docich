@@ -16,7 +16,10 @@ PrivateTmp=yes
 PrivateNetwork=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
-ProtectControlGroups=yes
+# ProtectControlGroups=yes は意図的に外す(2026-12-21): cpu.weight の書き込みには
+# cgroupfs への書き込みが必要なため。書き込み先はカーネルの所有権チェックにより
+# ubuntu 所有の委譲済み cgroup(ユーザーマネージャ配下の tmux-spawn scope)に限られ、
+# priority.py 側でもパスの厳密検証と所有者確認で二重に限定する。
 RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes

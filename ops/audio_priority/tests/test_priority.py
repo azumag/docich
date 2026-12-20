@@ -163,6 +163,108 @@ class ApplyTests(unittest.TestCase):
                 self.assertEqual(prio.main(['--uid', str(UID), '--once']), 1)
 
 
+class ScopeWeightTests(unittest.TestCase):
+    SCOPE = ('/user.slice/user-1001.slice/user@1001.service/app.slice/'
+             'tmux-spawn-93dd4680-5628-4661-ab85-404ddbd3e982.scope')
+
+    def _fake_tree(self, temp, current='100', owner=UID):
+        root = pathlib.Path(temp)
+        weight = root / self.SCOPE.lstrip('/') / 'cpu.weight'
+        weight.parent.mkdir(parents=True)
+        weight.write_text(current + '\n')
+        return weight
+
+    def _proc(self, pid=10):
+        return P(pid, UID, 'retroarch', ('retroarch',), 100)
+
+    def test_valid_scope_path_accepts_only_the_owned_tmux_scope_shape(self):
+        self.assertTrue(prio.valid_scope_path(self.SCOPE, UID))
+        for bad in (
+            None, '', '/', '/user.slice', self.SCOPE + '/child',
+            self.SCOPE.replace('1001', '1002'),  # 他ユーザー
+            self.SCOPE.replace('user@1001.service', 'user@1001.service.evil'),
+            self.SCOPE.replace('app.slice', 'session.slice'),
+            self.SCOPE.replace('tmux-spawn-93dd', 'tmux-spawn-93dg'),  # hex以外
+            self.SCOPE.replace('.scope', '.service'),
+            '/system.slice/soren-runtime.service',
+            '/user.slice/user-1001.slice/session-1.scope',
+            self.SCOPE.replace('tmux-spawn-93dd4680-5628-4661-ab85-404ddbd3e982', 'tmux-spawn-short'),
+        ):
+            with self.subTest(bad=bad):
+                self.assertFalse(prio.valid_scope_path(bad, UID))
+
+    def test_writes_weight_when_below_target_and_verifies_readback(self):
+        with tempfile.TemporaryDirectory() as temp:
+            weight = self._fake_tree(temp, '100')
+            with mock.patch.object(prio, 'CGROUP_V2_ROOT', temp), \
+                    mock.patch.object(prio, 'proc_cgroup_v2', return_value=self.SCOPE), \
+                    mock.patch.object(prio.os, 'stat', return_value=SimpleNamespace(st_uid=UID)):
+                warnings = prio.Warnings()
+                self.assertTrue(prio.apply_scope_weight(self._proc(), UID, 1000, False, warnings))
+            self.assertEqual(weight.read_text().strip(), '1000')
+            self.assertEqual(warnings.errors, 0)
+
+    def test_never_lowers_an_already_higher_weight(self):
+        with tempfile.TemporaryDirectory() as temp:
+            weight = self._fake_tree(temp, '2000')
+            with mock.patch.object(prio, 'CGROUP_V2_ROOT', temp), \
+                    mock.patch.object(prio, 'proc_cgroup_v2', return_value=self.SCOPE), \
+                    mock.patch.object(prio.os, 'stat', return_value=SimpleNamespace(st_uid=UID)):
+                self.assertFalse(prio.apply_scope_weight(self._proc(), UID, 1000, False, prio.Warnings()))
+            self.assertEqual(weight.read_text().strip(), '2000')
+
+    def test_dry_run_never_writes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            weight = self._fake_tree(temp, '100')
+            stdout = io.StringIO()
+            with mock.patch.object(prio, 'CGROUP_V2_ROOT', temp), \
+                    mock.patch.object(prio, 'proc_cgroup_v2', return_value=self.SCOPE), \
+                    mock.patch.object(prio.os, 'stat', return_value=SimpleNamespace(st_uid=UID)), \
+                    contextlib.redirect_stdout(stdout):
+                self.assertTrue(prio.apply_scope_weight(self._proc(), UID, 1000, True, prio.Warnings()))
+            self.assertEqual(weight.read_text().strip(), '100')
+            self.assertIn('would weight', stdout.getvalue())
+
+    def test_refuses_foreign_owner_and_unexpected_layout(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self._fake_tree(temp, '100')
+            for owner, path in ((0, self.SCOPE), (UID, '/system.slice/soren-runtime.service'), (UID, None)):
+                with self.subTest(owner=owner, path=path):
+                    with mock.patch.object(prio, 'CGROUP_V2_ROOT', temp), \
+                            mock.patch.object(prio, 'proc_cgroup_v2', return_value=path), \
+                            mock.patch.object(prio.os, 'stat', return_value=SimpleNamespace(st_uid=owner)):
+                        self.assertFalse(prio.apply_scope_weight(self._proc(), UID, 1000, False, prio.Warnings()))
+
+    def test_changed_process_identity_is_skipped(self):
+        proc = self._proc()
+        self.assertFalse(prio.apply_scope_weight(proc, UID, 1000, False, prio.Warnings(),
+                                                 replace(proc, starttime=999)))
+
+    def test_apply_once_weights_only_retroarch_scopes(self):
+        retro = P(10, UID, 'retroarch', ('retroarch',), 100)
+        pulse = P(11, UID, 'pulseaudio', ('pulseaudio',), 100)
+        calls = []
+        with mock.patch.object(prio, 'scan', return_value=([retro, pulse], {10: {}, 11: {}})), \
+                mock.patch.object(prio, '_process', side_effect=lambda pid: {10: retro, 11: pulse}[pid]), \
+                mock.patch.object(prio, 'apply_scope_weight',
+                                  side_effect=lambda *a, **k: calls.append(a[0].pid) or False):
+            prio.apply_once(UID, -10, True, prio.Warnings(), 1000)
+        self.assertEqual(calls, [10])
+
+    def test_scope_weight_zero_disables_scope_writes(self):
+        retro = P(10, UID, 'retroarch', ('retroarch',), 100)
+        with mock.patch.object(prio, 'scan', return_value=([retro], {10: {}})), \
+                mock.patch.object(prio, 'apply_scope_weight') as weight:
+            prio.apply_once(UID, -10, True, prio.Warnings(), 0)
+        weight.assert_not_called()
+
+    def test_cli_validates_scope_weight_range(self):
+        for bad in ('-1', '10001'):
+            with self.subTest(bad=bad):
+                with self.assertRaises(SystemExit):
+                    prio.main(['--scope-weight', bad, '--uid', str(UID), '--once'])
+
+
 class ProcReadTests(unittest.TestCase):
     def test_stat_parser_preserves_thread_nice_and_starttime_with_unusual_comm(self):
         fields = ['S'] + ['0'] * 21
