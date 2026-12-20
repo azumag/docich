@@ -413,6 +413,19 @@ COMMENT_SH = ROOT / "scripts/comment/comment.sh"
 BASH = shutil.which("bash") or "/bin/bash"
 _DEFAULTS_START = "\t\t# Pre-resolve defaults for envsubst\n"
 _DEFAULTS_END = "\n\n\t\t# Export all template variables"
+_DEFAULTS_FIRST_BATCH_NAMES = {
+    "comment_batch_context",
+    "strategy_advice_candidates",
+    "comment_advice_candidates",
+    "codex_advice_candidates",
+    "comment_advice_context",
+    "previous_comments_context",
+    "recent_spoken_comment_context",
+    "viewer_memory_context",
+    "comment_followup_hints",
+    "comment_ops_context",
+    "self_chat_context",
+}
 _DEFAULTS_OUTPUT_NAMES = (
     "comment_batch_context",
     "strategy_advice_candidates",
@@ -495,6 +508,10 @@ def test_shell_defaults_block_matches_golden_defaults():
     for case in GOLDEN["prompt_defaults"]:
         lines = ["unset " + " ".join(_DEFAULTS_OUTPUT_NAMES)]
         for name, value in case["input"].items():
+            # By this point the front-context batch has already sanitized these
+            # variables in production; only the two late contexts enter this block raw.
+            if name in _DEFAULTS_FIRST_BATCH_NAMES:
+                value = prompt.sanitize_context(value)
             lines.append(f"{name}={shlex.quote(value)}")
         lines.append(block)
         lines.append(
@@ -509,7 +526,11 @@ def test_shell_defaults_block_matches_golden_defaults():
             name: part.decode("utf-8")
             for name, part in zip(_DEFAULTS_OUTPUT_NAMES, parts)
         }
-        assert got == case["output"]
+        expected = dict(case["output"])
+        for name in _DEFAULTS_FIRST_BATCH_NAMES:
+            if name in case["input"]:
+                expected[name] = prompt.sanitize_context(case["input"][name])
+        assert got == expected
 
 
 def test_sanitize_or_none_short_circuits_empty_without_sanitizer(tmp_path):
@@ -667,9 +688,9 @@ _sanitize_comment_prompt_context_batch(){
   _in=$(mktemp)
   _out=$(mktemp)
   cat > "$_in"
-  cp "$_in" "$BATCH_INPUT_FILE"
+  cat "$_in" >> "$BATCH_INPUT_FILE"
   _orig_sanitize_comment_prompt_context_batch < "$_in" > "$_out"
-  cp "$_out" "$BATCH_OUTPUT_FILE"
+  cat "$_out" >> "$BATCH_OUTPUT_FILE"
   printf 'BATCH_DONE\n' >> "$ORDER_LOG"
   cat "$_out"
   rm -f "$_in" "$_out"
@@ -689,6 +710,7 @@ _ingest_stream_bug_reports_redacted(){ :; }
 _maybe_gc_redacted_diag_spool(){ :; }
 _comment_special_corner_memo(){ :; }
 _comment_profile_apply_persona(){ return 1; }
+_comment_generate_attempt_text(){ printf 'viewer1: 了解です。'; return 0; }
 _my_pid(){ printf '%s' "$$"; }
 disown(){ :; }
 COMMENT_QUEUE_DIR=tmp/.comment_queue
@@ -728,6 +750,19 @@ def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
     lib_dir = tmp_path / "lib"
     (lib_dir / "soren91").mkdir(parents=True)
     (lib_dir / "soren91/result_screen_ocr.mjs").write_text("// stub\n", encoding="utf-8")
+    prompts = lib_dir / "prompts"
+    prompts.mkdir()
+    for name in (
+        "comment_persona_main.md",
+        "comment_ui_memo_main.md",
+        "comment_channel_intro_main.md",
+        "comment_game_rules.md",
+        "comment_game_rules_ja.md",
+        "comment_template.md",
+    ):
+        (prompts / name).write_text("stub\n", encoding="utf-8")
+    (lib_dir / "lib").mkdir()
+    (lib_dir / "lib/raid_research.py").write_text("raise SystemExit(0)\n", encoding="utf-8")
     order_log = tmp_path / "order.log"
     batch_input = tmp_path / "batch.in"
     batch_output = tmp_path / "batch.out"
@@ -750,8 +785,8 @@ def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
 
     order_lines = order_log.read_text(encoding="utf-8").splitlines()
     assert "SINGLE" not in order_lines
-    assert order_lines.count("BATCH_START") == 1
-    assert order_lines.count("BATCH_DONE") == 1
+    assert order_lines.count("BATCH_START") == 2
+    assert order_lines.count("BATCH_DONE") == 2
     catchphrase_lines = [line for line in order_lines if line.startswith("CATCHPHRASE:")]
     assert catchphrase_lines == ["CATCHPHRASE:（なし）"]
     self_lines = [
@@ -767,8 +802,8 @@ def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
 
     in_parts = [part.decode("utf-8") for part in _split_nul(batch_input.read_bytes())]
     out_parts = [part.decode("utf-8") for part in _split_nul(batch_output.read_bytes())]
-    assert len(in_parts) == 12
-    assert len(out_parts) == 12
+    assert len(in_parts) == 14
+    assert len(out_parts) == 14
     expected_prev = "\n".join(old_lines[-12:])
     assert in_parts[0] == expected_prev
     assert out_parts[0] == expected_prev
@@ -777,6 +812,10 @@ def test_front_context_batch_wiring_and_catchphrase_order(tmp_path):
     assert out_parts[2] == "self raw line"
     assert in_parts[3] == "Error: 私の国では計画経済"
     assert out_parts[3] == "（なし）"
+    assert out_parts[4] == "（該当する投稿者別メモなし）"
+    assert out_parts[5] == "（取得失敗）"
+    assert in_parts[12:] == ["（通常コメントのためサムネイルOCR省略）", "（取得失敗）"]
+    assert out_parts[12:] == in_parts[12:]
     assert "【頻度注意】" not in batch_input.read_text(encoding="utf-8", errors="replace")
     assert "【頻度注意】" not in batch_output.read_text(encoding="utf-8", errors="replace")
     assert history.read_text(encoding="utf-8").splitlines() == old_lines + ["viewer1: 画面見て"]
