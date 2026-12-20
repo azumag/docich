@@ -1463,6 +1463,44 @@ def _sortie_event(record):
     }
 
 
+
+def _castle_ownership_events(runtime, state, event, now):
+    """Ownership decisions on the cancelled/failed sortie's castles.
+
+    #7530: a move-order cancellation is explainable when the target castle
+    was lost mid-march, but the incident only listed the month's plain
+    lost-castle names without their timing.  Correlate the decision rows so
+    the next incident shows whether the loss came before or after the
+    cancellation instead of requiring a VM log dive.
+    """
+    target = event.get('target')
+    source = event.get('source')
+    castles = {name for name in (target, source) if isinstance(name, str) and name}
+    if not castles:
+        return []
+    since = max(0.0, float(now) - 900)
+    rows = _read_decisions(runtime, since, now, state.get('identity'))
+    cancel_at = event.get('at') if type(event.get('at')) in (int, float) else None
+    out = []
+    for row in rows:
+        if row.get('decision') not in ('castle_lost_observed', 'castle_owned_observed'):
+            continue
+        castle = row.get('castle')
+        if not isinstance(castle, str) or castle not in castles:
+            continue
+        at = row.get('at') if type(row.get('at')) in (int, float) else None
+        entry = {
+            'decision': row['decision'],
+            'castle': castle,
+            'at': at,
+            'role': 'target' if castle == target else 'source',
+        }
+        if cancel_at is not None and at is not None:
+            entry['seconds_before_cancel'] = round(cancel_at - at, 1)
+        out.append(entry)
+    return out[-4:]
+
+
 def _build_sortie_incident(runtime, state, after, event, now):
     mem = after.get('policy') or {}
     context = _context(after)
@@ -1470,6 +1508,9 @@ def _build_sortie_incident(runtime, state, after, event, now):
                            state.get('identity'))
     counts = _decision_counts(rows)
     departures, launch_events = _departures(rows)
+    castle_events = _castle_ownership_events(runtime, state, event, now)
+    if castle_events:
+        event['castle_events'] = castle_events
     month_sorties = (context or {}).get('month_sorties') or {}
     confirmed = month_sorties.get('launches') if isinstance(month_sorties, dict) else None
     battle_count = sum(counts.get(name, 0) for name in counts
@@ -8426,6 +8467,13 @@ def render(record):
             f" / 対象: {sortie.get('target') or '不明'} / 目的: {sortie.get('purpose') or '不明'}",
             f"- 理由: {sortie.get('reason') or '不明'} ({sortie.get('reason_code')})"
             f" / misses: {sortie.get('misses')}",
+            *([f"- 城所有の変化（直近15分）: "
+               + ' / '.join(
+                   f"{row.get('decision')} {row.get('castle')}"
+                   + (f"（キャンセル{abs(float(row['seconds_before_cancel'])):.0f}秒{'前' if float(row['seconds_before_cancel']) >= 0 else '後'}）"
+                      if type(row.get('seconds_before_cancel')) in (int, float) else '')
+                   for row in sortie['castle_events'])]
+              if isinstance(sortie.get('castle_events'), list) and sortie['castle_events'] else []),
             '',
         ]
     if camp:
