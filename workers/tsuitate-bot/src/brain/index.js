@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v39";
+export const BRAIN_VERSION = "tsuitate-brain-v40";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -9,6 +9,9 @@ const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
 // holds an opponent piece. `age` counts our turns since that observation.
 const KNOWN_ENEMY_LIMIT = 40;
 const RECAPTURE_AGE_LIMIT = 2;
+const RECAPTURE_MOVE_ORDER_AGE_LIMIT = 4;
+const RECAPTURE_MOVE_ORDER_MARGIN = 2;
+const KING_RECAPTURE_EXPOSURE_LIMIT = 15;
 // A king move onto the freshest capture-evidence square can remove the checker
 // itself. Age 0/1 is the fresh tier visible at the start of our turn; older
 // squares have survived too many opponent-move opportunities for this ordering.
@@ -768,7 +771,10 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const recaptures = observation.inCheck === true ? [] : available.filter((candidate) => {
     if (candidate.usi[1] === "*") return false;
     const age = recaptureAge.get(candidate.usi.slice(2, 4));
-    return age !== undefined && age <= RECAPTURE_AGE_LIMIT;
+    if (age === undefined || age > RECAPTURE_AGE_LIMIT) return false;
+    if (candidate.role !== "K") return true;
+    const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+    return kingPiece && escapeExposure(observation, kingPiece.square, candidate.usi.slice(2, 4)) < KING_RECAPTURE_EXPOSURE_LIMIT;
   });
   // While checked, fresh capture evidence on a response line is a plausible
   // checker: a move there can capture it, while a drop can only block. These
@@ -950,6 +956,15 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
         || (a.usi < b.usi ? -1 : a.usi > b.usi ? 1 : 0));
       selected = dropPool[0];
     }
+  }
+  if (observation.inCheck !== true && selected.role !== "K" && selected.usi[1] !== "*") {
+    const olderRecaptures = pool.filter((candidate) => candidate.role !== "K" && candidate.usi[1] !== "*"
+      && (recaptureAge.get(candidate.usi.slice(2, 4)) ?? Infinity) > RECAPTURE_AGE_LIMIT
+      && (recaptureAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= RECAPTURE_MOVE_ORDER_AGE_LIMIT
+      && (pastFoulCounts.get(candidate.usi.replace(/\+$/, "")) ?? 0) < 1
+      && vacatedKingRayExposure(observation, candidate.usi.slice(0, 2), candidate.usi.slice(2, 4)) < VACATED_KING_RAY_HIDDEN_TAIL_LIMIT
+      && candidate.score + RECAPTURE_MOVE_ORDER_MARGIN >= selected.score);
+    if (olderRecaptures.length) selected = selectFrom(olderRecaptures);
   }
   if (observation.inCheck === true && observation.attemptBudget === 1
       && selected.role !== "K" && selected.usi[1] !== "*" && selected.priority > 0 && selected.priority < 100
