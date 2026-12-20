@@ -245,3 +245,11 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
     COMMENT / CORNER / IMPROVE を cloudflare へフォールバックさせない。429 の明示 rate-limit
     backoff は従来どおりエージェント単位で全用途共通とし、`AI_BACKOFF_SEC_ITEMS` の照合は
     大文字小文字を無視する。
+11. （2026-12-21）`cloudflare-api:meta/muse-ember-1.1` の本番失敗は Cloudflare の
+    Unified Billing credits 不足（HTTP 402 / code 2021）で、コード修正では解消できない。
+    クレジット追加までは Cloudflare 段が失敗するため、`opencode-go-api:muse-ember-1.1` を
+    Direct HTTP の allowlist と既定チェーンへ追加する（本番 `/chat/completions` 200 確認）。
+    DeepSeek のピーク時間帯（`PEAK_HOURS_WINDOWS` / `PEAK_HOURS_TZ` /
+    `PEAK_HOURS_AGENT_SWAP_ENABLED`）は、Direct HTTP チェーンの `muse-ember-1.1` 候補を
+    削除せず先頭へ安定並べ替えする。Cloudflare の第三者モデルを使うには Cloudflare AI Gateway
+    ダッシュボードでクレジットを追加する必要がある。

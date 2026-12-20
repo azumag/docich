@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 LIVE_CONFIG = ROOT / "config" / "docich.soren-live.toml"
 DIRECT_DEFAULT = (
     "amd-api:DeepSeek-V4.1-Flash,"
+    "opencode-go-api:muse-ember-1.1,"
     "cloudflare-api:meta/muse-ember-1.1,"
     "opencode-go-api:deepseek-v4.1-flash"
 )
@@ -31,6 +32,7 @@ def _llm_env(monkeypatch, tmp_path):
     monkeypatch.setenv("AI_FAIL_STREAK_DIR", str(tmp_path / "streak"))
     monkeypatch.setenv("DOCICH_LLM_STATS_DIR", str(tmp_path / "stats"))
     monkeypatch.setenv("AI_GENERATION_QUEUE_ENABLED", "0")
+    monkeypatch.setenv("PEAK_HOURS_AGENT_SWAP_ENABLED", "0")
 
 
 def test_direct_default_resolves_to_live_three_stage_direct_http_chain():

@@ -204,9 +204,16 @@ routing有効時のAPI-onlyも分類からの残り45秒をbounded callbackへ�
   既存`CLOUDFLARE_API_TOKEN`またはその`_FILE`、
   `DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID=<32hex>`。
   safe agent alphabet上の`cf/...`を固定HTTP modelの`@cf/...`へ投影し、
-  `meta/...`などのREST API第三者モデルはそのまま送る。
+  `meta/...`などのREST API第三者モデルはそのまま送る。`meta/...`はCloudflareの
+  Unified Billing creditsが必要で、未投入時はHTTP 402になる。
+- `opencode-go-api:deepseek-v4.1-flash` / `opencode-go-api:muse-ember-1.1`:
+  既存`OPENCODE_GO_API_KEY`またはその`_FILE`、固定base `https://opencode.ai/zen/go/v1`。
+  リクエストごとに`x-opencode-session`を付与する。
 
 新specは通常のCOMMENT/RADIO/CORNER/IMPROVE生成で利用できる(許可ラベルは`llm.policy.direct_label_allowed`が唯一の判定。dispatchとprovidersで同じ関数を使う)。RESEARCH/PREPASSは引き続き拒否し、検索・コード調査の権限境界へdirect生成specを流用しない。RADIO側もagent chainへ`*-api:`を明示した場合だけdirect APIを使い、既存の`opencode:`/`opencode-go:`設定を暗黙変換しない。
+Direct HTTPチェーンでも、DeepSeekのピーク時間帯（`PEAK_HOURS_WINDOWS` 既定 `10-13,15-19`、
+`PEAK_HOURS_TZ` 既定 `Asia/Tokyo`、`PEAK_HOURS_AGENT_SWAP_ENABLED=1`）は
+`muse-ember-1.1`候補を先頭へ安定並べ替えする。候補の削除・追加はしない。
 
 CORNER/IMPROVEレーンはRADIOと同じtimeout(240秒)・キュー待機上限(300秒)・429バックオフ(18000秒)を既定とし、RESEARCHは従来の既定(300秒/待機なし/600秒)のまま。PAPER改善・NetHack改善・レトロ改善のラベルは`RADIO:`から`IMPROVE:`へ移した(Phase 3で市場改善系lab/selector-labも`IMPROVE:`へ)。Phase 3でコーナー系(mystery/tsuitate/trpg/paper-script等)のラベルも`RADIO:`から`CORNER:`へ移した。キューは`improve`レーンで独立し、ライブのラジオ生成を守る`_radio_improve_gate`(Soren改善ジョブ稼働中は待つ)の対象外になる。retro-improveのゲート免除特例(`_radio_improve_gate`の分岐)は、IMPROVE:レーン自体がゲート対象外のため不要になり削除した。
 

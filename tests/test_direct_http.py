@@ -259,6 +259,7 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     assert "meta/muse-ember-1.1" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
     assert direct_http.DIRECT_CHAT_MODELS["opencode-go"] == {
         "deepseek-v4.1-flash", "deepseek-v4-flash",
+        "muse-ember-1.1",
         "muse-spark-1.3-contributor", "muse-spark-1.2-contributor", "mimo-v2.6-flash"}
 
 
@@ -303,7 +304,8 @@ def test_shape_gate_still_applies_to_an_allowlisted_variant(monkeypatch):
     ("opencode-go", dict(upstream="deepseek")), ("opencode-go", dict(billing_mode="credits_only")),
     ("opencode-go", dict(model="auto")), ("opencode-go", dict(model="longcat-2.5-preview-free")),
     ("opencode-go", dict(model="space-bunny-free")), ("opencode-go", dict(model="muse-ember-1.1-free")),
-    ("opencode-go", dict(model="muse-ember-1.1")), ("opencode-go", dict(model="omen-alpha")),
+    ("opencode-go", dict(model="muse-ember-1.0")), ("opencode-go", dict(model="muse-ember-1.1:free")),
+    ("opencode-go", dict(model="omen-alpha")),
     ("opencode-go", dict(model="deepseek-v4.1-flash:free")), ("opencode-go", dict(model="DeepSeek-V4-Flash")),
     ("opencode-go", dict(api_key="")), ("opencode-go", dict(api_key="has space")),
 ])
@@ -315,6 +317,17 @@ def test_invalid_profiles_fail(name, changes):
 def test_opencode_go_options_add_nothing_and_share_the_research_endpoint():
     assert direct_http.direct_chat_options(profile("opencode-go")) == {}
     assert direct_http.OPENCODE_GO_BASE_URL == research_api.BASE_URL == "https://opencode.ai/zen/go/v1"
+
+
+def test_opencode_go_muse_ember_11_is_registered_and_accepted():
+    env = {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"}
+    settings = direct_http.direct_settings_from_env("opencode-go", "muse-ember-1.1", env)
+    assert settings.model == "muse-ember-1.1"
+    assert settings.base_url == "https://opencode.ai/zen/go/v1"
+    assert direct_http.direct_chat_options(settings) == {}
+    for near in ("muse-ember-1.0", "muse-ember-1.1-free", "muse-ember-1.1:free"):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.direct_settings_from_env("opencode-go", near, env)
 
 
 def test_opencode_go_settings_from_env_reads_key_or_file_and_fails_closed(tmp_path):
