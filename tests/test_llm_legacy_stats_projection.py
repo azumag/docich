@@ -175,3 +175,127 @@ def test_projection_is_opt_in(tmp_path):
     assert result.returncode == 0
     assert not legacy.exists()
     assert [row["event"] for row in _rows(Path(env["DOCICH_LLM_STATS_DIR"]))] == ["attempt", "success"]
+
+
+def test_direct_provider_failure_detail_is_native_only(tmp_path):
+    env = _env(tmp_path)
+    spec = AgentSpec("amd-api:DeepSeek-V4.1-Flash", "amd-api", "DeepSeek-V4.1-Flash")
+    dispatcher = Dispatcher(
+        env=env,
+        provider_caller=lambda *args: ProviderResult(
+            1, failure_kind="provider_failed", detail="direct_timeout"),
+    )
+
+    result = dispatcher.dispatch(DispatchRequest("COMMENT", "synthetic", (spec,)))
+
+    assert result.returncode == 1
+    native = _rows(tmp_path / "native-stats")
+    failure = next(row for row in native
+                   if row["event"] == "failure" and row["agent"] == spec.raw)
+    assert failure["failure_kind"] == "provider_failed"
+    assert failure["detail"] == "direct_timeout"
+    legacy = _rows(tmp_path / "ai_stats")
+    assert legacy and all("detail" not in row for row in legacy)
+    legacy_text = (tmp_path / "ai_stats" / f"{time.strftime('%Y%m%d')}.jsonl").read_text(
+        encoding="utf-8")
+    assert "direct_timeout" not in legacy_text
+
+
+def test_non_direct_provider_failure_detail_is_not_recorded(tmp_path):
+    env = _env(tmp_path)
+    spec = _spec("opencode:only")
+    dispatcher = Dispatcher(
+        env=env,
+        provider_caller=lambda *args: ProviderResult(
+            1, failure_kind="provider_failed", detail="direct_timeout"),
+    )
+
+    result = dispatcher.dispatch(DispatchRequest("COMMENT", "synthetic", (spec,)))
+
+    assert result.returncode == 1
+    native = _rows(tmp_path / "native-stats")
+    failure = next(row for row in native
+                   if row["event"] == "failure" and row["agent"] == spec.raw)
+    assert "detail" not in failure
+
+
+def test_validator_failure_detail_is_native_only_and_skips_backoff(tmp_path):
+    env = _env(tmp_path)
+    spec = _spec("opencode:only")
+
+    class Validator:
+        def evaluate(self, output):
+            assert output == "PRIVATE_CANDIDATE"
+            return False, "validator_invalid_comment_talk"
+
+        def __call__(self, output):
+            return self.evaluate(output)[0]
+
+    dispatcher = Dispatcher(
+        env=env,
+        provider_caller=lambda *args: ProviderResult(0, output="PRIVATE_CANDIDATE"),
+    )
+
+    result = dispatcher.dispatch(DispatchRequest(
+        "COMMENT", "synthetic", (spec,), validator=Validator()))
+
+    assert result.returncode == 1
+    native = _rows(tmp_path / "native-stats")
+    failure = next(row for row in native
+                   if row["event"] == "failure" and row["agent"] == spec.raw)
+    assert failure["failure_kind"] == "validator_failed"
+    assert failure["rc"] == 0
+    assert failure["detail"] == "validator_invalid_comment_talk"
+    legacy = _rows(tmp_path / "ai_stats")
+    assert legacy and all("detail" not in row for row in legacy)
+    legacy_text = (tmp_path / "ai_stats" / f"{time.strftime('%Y%m%d')}.jsonl").read_text(
+        encoding="utf-8")
+    assert "validator_invalid_comment_talk" not in legacy_text
+    native_text = (tmp_path / "native-stats" / f"{time.strftime('%Y%m%d')}.jsonl").read_text(
+        encoding="utf-8")
+    assert "PRIVATE_CANDIDATE" not in legacy_text
+    assert "PRIVATE_CANDIDATE" not in native_text
+    assert not (tmp_path / "backoff").exists()
+    assert not (tmp_path / "streak").exists()
+
+
+def test_validate_output_reasons_and_legacy_callable_compatibility(tmp_path):
+    from docich.llm.dispatch import _validate_output
+
+    class Evaluator:
+        def __init__(self, result=None, error=None):
+            self.result = result
+            self.error = error
+
+        def evaluate(self, output):
+            if self.error is not None:
+                raise self.error
+            return self.result
+
+    assert _validate_output(Evaluator((True, "")), "x") == (True, "")
+    assert _validate_output(Evaluator((False, "validator_timeout")), "x") == (
+        False, "validator_timeout")
+    assert _validate_output(Evaluator((False, "unknown_reason")), "x") == (
+        False, "validator_rejected")
+    assert _validate_output(Evaluator(("yes", "")), "x") == (False, "validator_exception")
+    assert _validate_output(Evaluator(error=RuntimeError("PRIVATE")), "x") == (
+        False, "validator_exception")
+    assert _validate_output(lambda output: output == "good", "good") == (True, "")
+    assert _validate_output(lambda output: False, "good") == (False, "validator_rejected")
+    assert _validate_output(lambda output: 1 / 0, "good") == (False, "validator_exception")
+
+
+def test_unknown_native_detail_is_dropped(tmp_path):
+    from docich.llm.telemetry import record
+
+    record(
+        tmp_path / "native-stats",
+        event="failure",
+        label="COMMENT",
+        spec=_spec("opencode:only"),
+        returncode=1,
+        failure_kind="provider_failed",
+        detail="PRIVATE_DETAIL",
+    )
+    rows = _rows(tmp_path / "native-stats")
+    assert rows and "detail" not in rows[0]

@@ -86,8 +86,9 @@ def test_comment_direct_success_fallback_and_switches(tmp_path: Path) -> None:
     legacy_log = tmp_path / "legacy.log"
     body = f"""
 source {shlex.quote(str(ROOT / "scripts/comment/comment.sh"))}
-ai_generate_list() {{ echo legacy >>{_q(legacy_log)}; printf '%s' legacy-text; return 0; }}
+ai_generate_list() {{ echo legacy >>{_q(legacy_log)}; printf '%s\n' "${{5:-}}" >>{_q(tmp_path / "legacy.validator")}; printf '%s' legacy-text; return 0; }}
 _comment_is_valid_generation_candidate() {{ [ "$1" = "direct-text" ]; }}
+_comment_is_valid_generation_candidate_detailed() {{ [ "$1" = "direct-text" ]; }}
 printf '%s' prompt >{_q(prompt)}
 run_case() {{
   local out rc
@@ -130,6 +131,8 @@ run_case
     assert "--validator-cmd\n" in args
     assert "--budget" not in args
     assert legacy_log.read_text(encoding="utf-8").count("legacy") == 3
+    assert set((tmp_path / "legacy.validator").read_text(encoding="utf-8").splitlines()) == {
+        "_comment_is_valid_generation_candidate"}
 
 
 def test_radio_helper_direct_success_fallback_and_switch(tmp_path: Path) -> None:
@@ -362,3 +365,91 @@ def test_target_call_sites_use_direct_http_bridge() -> None:
     rollback_lines = rollback.splitlines()
     assert any("_run_claude_radio" in line for line in rollback_lines[330:365])
     assert "docich-direct-generate" not in rollback
+
+
+def test_comment_direct_uses_detailed_validator_and_legacy_uses_bool_wrapper(tmp_path: Path) -> None:
+    fake = _write_fake_direct(tmp_path)
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("prompt", encoding="utf-8")
+    args_log = tmp_path / "direct.args"
+    legacy_validator_log = tmp_path / "legacy.validator"
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/comment/comment.sh"))}
+ai_generate_list() {{ printf '%s\n' "${{5:-}}" >>{_q(legacy_validator_log)}; printf '%s' legacy-text; return 0; }}
+_comment_is_valid_generation_candidate() {{ return 1; }}
+_comment_is_valid_generation_candidate_detailed() {{ [ "$1" = "direct-text" ]; }}
+printf '%s' prompt >{_q(prompt)}
+run_case() {{
+  local out rc
+  if out=$(_comment_generate_attempt_text {_q(prompt)} legacy-agents 90 {_q(tmp_path / "last")} {_q(tmp_path / "failure")}); then
+    rc=0
+  else
+    rc=$?
+  fi
+  printf '%s:%s\n' "$rc" "$out"
+}}
+export FAKE_ARGS_LOG={_q(args_log)}
+export DOCICH_DIRECT_GENERATE_BIN={_q(fake)}
+export FAKE_DIRECT_EXERCISE_VALIDATOR=1
+export FAKE_DIRECT_OUTPUT=direct-text
+run_case
+export DOCICH_COMMENT_DIRECT_HTTP=0
+run_case
+"""
+    result = _run_case(tmp_path, "comment_detailed_validator", body)
+    _assert_ok(result)
+    assert result.stdout.splitlines() == ["0:direct-text", "0:legacy-text"]
+    assert legacy_validator_log.read_text(encoding="utf-8").splitlines() == [
+        "_comment_is_valid_generation_candidate"]
+
+
+def test_comment_generation_candidate_exit_codes_and_bool_wrapper(tmp_path: Path) -> None:
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/comment/comment.sh"))}
+_contains_provider_error_text() {{ return 1; }}
+_comment_guard_japanese_text() {{ printf '%s' "$1"; }}
+_clean_comment_talk() {{ printf '%s' "$1"; }}
+_sanitize_onair_text() {{ cat; }}
+_is_valid_comment_talk() {{ return 0; }}
+_comment_semantic_quality_accepts() {{ return 0; }}
+call_detailed() {{
+  local rc=0
+  _comment_generation_candidate_exit_code "$1" || rc=$?
+  printf '%s' "$rc"
+}}
+call_bool() {{
+  if _comment_is_valid_generation_candidate "$1"; then printf '0'; else printf '1'; fi
+}}
+printf 'accept=%s\n' "$(call_detailed ok)"
+printf 'empty=%s\n' "$(call_detailed '')"
+_contains_provider_error_text() {{ return 0; }}
+printf 'provider=%s\n' "$(call_detailed x)"
+_contains_provider_error_text() {{ return 1; }}
+_comment_guard_japanese_text() {{ printf ''; }}
+printf 'guard=%s\n' "$(call_detailed x)"
+printf 'guard_bool=%s\n' "$(call_bool x)"
+_comment_guard_japanese_text() {{ printf '%s' "$1"; }}
+_clean_comment_talk() {{ printf ''; }}
+printf 'clean=%s\n' "$(call_detailed x)"
+_clean_comment_talk() {{ printf '%s' "$1"; }}
+_is_valid_comment_talk() {{ return 1; }}
+printf 'talk=%s\n' "$(call_detailed x)"
+_is_valid_comment_talk() {{ return 0; }}
+_comment_semantic_quality_accepts() {{ return 1; }}
+printf 'semantic=%s\n' "$(call_detailed x)"
+_comment_semantic_quality_accepts() {{ return 0; }}
+printf 'accept_bool=%s\n' "$(call_bool ok)"
+"""
+    result = _run_case(tmp_path, "comment_exit_codes", body)
+    _assert_ok(result)
+    assert result.stdout.splitlines() == [
+        "accept=0",
+        "empty=10",
+        "provider=11",
+        "guard=12",
+        "guard_bool=1",
+        "clean=13",
+        "talk=14",
+        "semantic=15",
+        "accept_bool=0",
+    ]

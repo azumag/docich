@@ -7,7 +7,7 @@ import os
 import time
 from pathlib import Path
 
-from .contracts import AgentSpec
+from .contracts import AgentSpec, KNOWN_FAILURE_DETAILS
 
 
 def record(
@@ -19,6 +19,7 @@ def record(
     returncode: int = 0,
     failure_kind: str = "",
     latency_ms: int = 0,
+    detail: str = "",
 ) -> None:
     """Write only fixed metadata; prompt, output, stderr and credentials never enter it."""
 
@@ -36,6 +37,8 @@ def record(
         "failure_kind": failure_kind,
         "latency_ms": max(int(latency_ms), 0),
     }
+    if isinstance(detail, str) and detail in KNOWN_FAILURE_DETAILS:
+        row["detail"] = detail
     try:
         directory.mkdir(parents=True, exist_ok=True)
         target = directory / f"{time.strftime('%Y%m%d')}.jsonl"

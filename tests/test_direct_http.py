@@ -956,6 +956,7 @@ def test_other_non_stop_finishes_stay_generic_failures(finish):
         with pytest.raises(direct_http.DirectChatError) as caught:
             direct_http.post_chat_completion(profile("amd"), MESSAGES, limits="generation")
     assert type(caught.value) is direct_http.DirectChatError
+    assert caught.value.reason == "invalid_response"
 
 
 def test_worker_reports_truncation_as_a_fixed_token(serve):
@@ -1054,3 +1055,175 @@ def test_cloudflare_deepseek_v41_flash_is_registered_and_accepted():
     for near in ("cf/deepseek-ai/deepseek-v4.1-flash", "cf/deepseek-ai/deepseek-v4.1-flash-1215"):
         with pytest.raises(direct_http.DirectChatError):
             direct_http.direct_settings_from_env("cloudflare", near, env)
+
+
+# --- failure detail reasons (bounded, no body/URL/header/key exposure) -----------
+
+def _post_error(monkeypatch, exc, *, provider="amd", **kwargs):
+    opener = mock.Mock()
+    opener.open.side_effect = exc
+    with mock.patch.object(direct_http, "build_opener", return_value=opener):
+        with pytest.raises(direct_http.DirectChatError) as caught:
+            direct_http.post_chat_completion(profile(provider), MESSAGES, **kwargs)
+    return caught.value
+
+
+@pytest.mark.parametrize("code,reason", [
+    (400, "http_400"), (401, "http_401"), (403, "http_403"), (404, "http_404"),
+    (418, "http_4xx"), (500, "http_5xx"), (503, "http_5xx"),
+    (302, "http_other"),
+])
+def test_post_http_error_reason_classification(monkeypatch, code, reason):
+    from urllib.error import HTTPError
+    exc = HTTPError("https://example.invalid/v1/chat/completions", code, "PRIVATE_HEADER", {},
+                    io.BytesIO(b"PRIVATE_BODY"))
+    caught = _post_error(monkeypatch, exc)
+    assert type(caught) is direct_http.DirectChatError
+    assert caught.reason == reason
+    assert str(caught) == "LLM request failed"
+    assert "PRIVATE" not in str(caught) and "PRIVATE" not in repr(caught.reason)
+
+
+def test_named_and_compatible_429_are_classified_differently(monkeypatch):
+    from urllib.error import HTTPError
+    named = HTTPError("https://example.invalid", 429, "PRIVATE_HEADER", {}, io.BytesIO(b"PRIVATE_BODY"))
+    caught = _post_error(monkeypatch, named, provider="amd")
+    assert type(caught) is direct_http.DirectChatRateLimit
+    assert caught.reason == "rate_limit"
+    assert str(caught) == "LLM rate limited"
+    compatible = HTTPError("https://example.invalid", 429, "PRIVATE_HEADER", {}, io.BytesIO(b"PRIVATE_BODY"))
+    caught = _post_error(monkeypatch, compatible, provider="compatible")
+    assert type(caught) is direct_http.DirectChatError and caught.reason == "http_429"
+
+
+@pytest.mark.parametrize("exc,reason", [
+    (TimeoutError("PRIVATE_TIMEOUT"), "timeout"),
+    (OSError("PRIVATE_TRANSPORT"), "transport_error"),
+])
+def test_post_network_error_reasons(monkeypatch, exc, reason):
+    caught = _post_error(monkeypatch, exc)
+    assert type(caught) is direct_http.DirectChatError
+    assert caught.reason == reason
+    assert "PRIVATE" not in str(caught) and "PRIVATE" not in repr(caught.reason)
+
+
+def test_post_urlerror_timeout_and_transport_reasons(monkeypatch):
+    import socket
+    from urllib.error import URLError
+    assert _post_error(monkeypatch, URLError(TimeoutError("PRIVATE"))).reason == "timeout"
+    assert _post_error(monkeypatch, URLError(socket.timeout("PRIVATE"))).reason == "timeout"
+    assert _post_error(monkeypatch, URLError(OSError("PRIVATE"))).reason == "transport_error"
+
+
+def test_post_http_exception_and_bad_json_reasons(monkeypatch):
+    import http.client
+    assert _post_error(monkeypatch, http.client.HTTPException("PRIVATE")).reason == "transport_error"
+    assert _post_error(monkeypatch, ValueError("PRIVATE")).reason == "invalid_response"
+    assert _post_error(monkeypatch, KeyError("PRIVATE")).reason == "invalid_response"
+    assert _post_error(monkeypatch, TypeError("PRIVATE")).reason == "invalid_response"
+
+
+def test_post_input_and_profile_errors_carry_reasons(monkeypatch):
+    with mock.patch.object(direct_http, "build_opener") as opener:
+        with pytest.raises(direct_http.DirectChatError) as caught:
+            direct_http.post_chat_completion(profile("amd"), MESSAGES, timeout_sec=0)
+        assert caught.value.reason == "invalid_request"
+        with pytest.raises(direct_http.DirectChatError) as caught:
+            direct_http.post_chat_completion(profile("compatible"), MESSAGES, limits="generation")
+        assert caught.value.reason == "invalid_request"
+        with pytest.raises(direct_http.DirectChatError) as caught:
+            direct_http.post_chat_completion(profile("amd", api_key=""), MESSAGES)
+        assert caught.value.reason == "invalid_profile"
+        opener.assert_not_called()
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.direct_chat_options(profile("amd", api_key=""))
+    assert caught.value.reason == "invalid_profile"
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.DirectChatSettings.from_profile(object())
+    assert caught.value.reason == "invalid_profile"
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http._limits("bogus")
+    assert caught.value.reason == "invalid_request"
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http._max_tokens(501, direct_http.CHAT_LIMITS)
+    assert caught.value.reason == "invalid_request"
+
+
+@pytest.mark.parametrize("token", sorted(direct_http.WORKER_REPORTABLE_REASONS))
+def test_complete_chat_once_round_trips_reportable_worker_tokens(monkeypatch, token):
+    monkeypatch.setattr(direct_http, "_run_isolated",
+                        lambda *a: json.dumps({"error": token}).encode())
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 3)
+    assert type(caught.value) is direct_http.DirectChatError
+    assert caught.value.reason == token
+    assert str(caught.value) == "LLM request failed"
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"error":"invalid_request"}', b'{"error":"invalid_profile"}',
+    b'{"error":"worker_error"}', b'{"error":"bogus"}', b'{"error":1}',
+    b'{"error":"timeout","extra":1}',
+])
+def test_complete_chat_once_unknown_worker_tokens_are_invalid_response(monkeypatch, raw):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: raw)
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 3)
+    assert type(caught.value) is direct_http.DirectChatError
+    assert caught.value.reason == "invalid_response"
+
+
+def test_complete_chat_once_truncated_token_and_internal_failures(monkeypatch):
+    monkeypatch.setattr(direct_http, "_run_isolated",
+                        lambda *a: b'{"error":"truncated"}')
+    with pytest.raises(direct_http.DirectChatTruncated) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 3)
+    assert caught.value.reason == "truncated"
+    monkeypatch.setattr(direct_http, "_run_isolated",
+                        lambda *a: (_ for _ in ()).throw(OSError("PRIVATE_SPAWN")))
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 3)
+    assert caught.value.reason == "worker_error"
+    assert "PRIVATE" not in str(caught.value)
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: b"not json")
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 3)
+    assert caught.value.reason == "invalid_response"
+
+
+def test_complete_chat_once_input_errors_carry_reasons(monkeypatch):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: pytest.fail("spawned"))
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 0)
+    assert caught.value.reason == "invalid_request"
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), [], 3)
+    assert caught.value.reason == "invalid_request"
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 3, limits="bogus")
+    assert caught.value.reason == "invalid_request"
+
+
+def test_run_isolated_failure_reasons(monkeypatch):
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http._run_isolated([sys.executable, "-I", "-c", "import time; time.sleep(5)"],
+                                  b"", {}, 0.2)
+    assert caught.value.reason == "worker_timeout"
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http._run_isolated([sys.executable, "-I", "-c", "raise SystemExit(3)"], b"", {}, 10)
+    assert caught.value.reason == "worker_error"
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http._run_isolated([sys.executable], b"", {}, 0)
+    assert caught.value.reason == "invalid_request"
+
+
+def test_worker_emits_reportable_reason_and_silences_input_errors(monkeypatch):
+    def raise_reason(*args, **kwargs):
+        raise direct_http.DirectChatError("LLM request failed", reason="http_404")
+    monkeypatch.setattr(direct_http, "post_chat_completion", raise_reason)
+    assert _worker(_payload()) == (0, b'{"error":"http_404"}')
+
+    def raise_input(*args, **kwargs):
+        raise direct_http.DirectChatError("LLM request failed", reason="invalid_request")
+    monkeypatch.setattr(direct_http, "post_chat_completion", raise_input)
+    assert _worker(_payload()) == (1, b"")

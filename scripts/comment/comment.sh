@@ -3478,17 +3478,32 @@ _comment_semantic_quality_accepts() {
 	return 0
 }
 
-_comment_is_valid_generation_candidate() {
+# Detailed candidate classification for the Direct HTTP validator bridge:
+# 0 = accepted, 10..15 = fixed rejection reasons. No candidate text is emitted.
+_comment_generation_candidate_exit_code() {
 	local raw="$1" prompt_file="${2:-${AI_VALIDATOR_PROMPT_FILE:-}}" cleaned guarded
-	[ -n "$raw" ] || return 1
-	_contains_provider_error_text "$raw" && return 1
+	[ -n "$raw" ] || return 10
+	_contains_provider_error_text "$raw" && return 11
 	guarded=$(_comment_guard_japanese_text "$raw")
-	[ -n "$guarded" ] || return 1
+	[ -n "$guarded" ] || return 12
 	cleaned=$(_clean_comment_talk "$guarded" 1)
 	cleaned=$(printf '%s' "$cleaned" | _sanitize_onair_text)
-	[ -n "$cleaned" ] || return 1
-	_is_valid_comment_talk "$cleaned" || return 1
-	_comment_semantic_quality_accepts "$cleaned" "$prompt_file"
+	[ -n "$cleaned" ] || return 13
+	_is_valid_comment_talk "$cleaned" || return 14
+	_comment_semantic_quality_accepts "$cleaned" "$prompt_file" || return 15
+	return 0
+}
+
+# 0/1 compatibility wrapper for the legacy ai_generate_list validator contract.
+_comment_is_valid_generation_candidate() {
+	local rc=0
+	_comment_generation_candidate_exit_code "$@" || rc=$?
+	[ "$rc" -eq 0 ] && return 0
+	return 1
+}
+
+_comment_is_valid_generation_candidate_detailed() {
+	_comment_generation_candidate_exit_code "$@"
 }
 
 # Generate one text-only comment candidate through ADR 0008 Direct HTTP first,
@@ -3505,7 +3520,7 @@ _comment_generate_attempt_text() {
 		direct_attempted=1
 		if output=$(_docich_direct_generate \
 			"COMMENT" "$prompt_file" "${DOCICH_COMMENT_DIRECT_AGENTS:-@direct_default}" \
-			"${COMMENT_AGENT_TIMEOUT:-45}" "" "_comment_is_valid_generation_candidate" \
+			"${COMMENT_AGENT_TIMEOUT:-45}" "" "_comment_is_valid_generation_candidate_detailed" \
 			"$last_agent_file" "$failure_kind_file"); then
 			rc=0
 		else

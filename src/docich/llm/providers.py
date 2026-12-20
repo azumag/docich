@@ -28,6 +28,25 @@ PROVIDER_ERROR_RE = re.compile(
 MAX_OUTPUT_BYTES = 1024 * 1024
 MAX_STDERR_BYTES = 64 * 1024
 
+_DIRECT_DETAIL_BY_REASON = {
+    "timeout": "direct_timeout",
+    "worker_timeout": "direct_worker_timeout",
+    "transport_error": "direct_transport_error",
+    "http_400": "direct_http_400",
+    "http_401": "direct_http_401",
+    "http_403": "direct_http_403",
+    "http_404": "direct_http_404",
+    "http_429": "direct_http_429",
+    "http_4xx": "direct_http_4xx",
+    "http_5xx": "direct_http_5xx",
+    "http_other": "direct_http_other",
+    "invalid_profile": "direct_invalid_profile",
+    "invalid_request": "direct_invalid_request",
+    "invalid_response": "direct_invalid_response",
+    "worker_error": "direct_worker_error",
+    "provider_failed": "direct_chat_failed",
+}
+
 
 def _rate_limited(text: str) -> bool:
     return bool(RATE_LIMIT_RE.search(text or ""))
@@ -354,6 +373,14 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
         return ProviderResult(79, failure_kind="rate_limit", detail="rate_limit")
     except _direct_http.DirectChatTruncated:
         return ProviderResult(1, failure_kind="truncated", detail="truncated")
+    except _direct_http.DirectChatError as exc:
+        if exc.reason == "rate_limit":
+            return ProviderResult(79, failure_kind="rate_limit", detail="rate_limit")
+        if exc.reason == "truncated":
+            return ProviderResult(1, failure_kind="truncated", detail="truncated")
+        return ProviderResult(
+            1, failure_kind="provider_failed",
+            detail=_DIRECT_DETAIL_BY_REASON.get(exc.reason, "direct_chat_failed"))
     except Exception:
         return ProviderResult(1, failure_kind="provider_failed", detail="direct_chat_failed")
     output = _clean_model_output(output)
