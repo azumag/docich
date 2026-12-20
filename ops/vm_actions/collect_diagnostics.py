@@ -9828,6 +9828,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2120-battle-stale-text-expiry",
             "hanjuku-chart-v2121-merchant-wrap-scan",
             "hanjuku-chart-v2122-status-digit-failclosed",
+            "hanjuku-chart-v2123-boss-scan-starvation-yield",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

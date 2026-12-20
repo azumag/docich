@@ -2001,6 +2001,15 @@ def reenter_after_reanchor(mem, resume):
 # monthly owner still expects that now-closed panel. Re-enter the same owner
 # rather than letting an exhausted [] handler or the sortie planner take over.
 _BATTLE_SCAN_STAGES = frozenset({PostMonthStage.ROSTER, PostMonthStage.STATUS, PostMonthStage.ROSTER_NEXT})
+
+# 簿記 (死亡確認・現況読み) のための scan 系 stage。boss 出撃の飢餓時に打ち切って
+# よいのはこれらだけで、TASK_/LOCATE_/WAIT_REPAIR/WAIT_RECALL/TO_CAMP/PROCESS は
+# 実行中の保守処理なので対象外 (完了まで従来どおり所有する)。
+SCAN_BOOKKEEPING_STAGES = frozenset({
+    PostMonthStage.MANIFEST, PostMonthStage.MANIFEST_LIST, PostMonthStage.MANIFEST_CLOSE,
+    PostMonthStage.AWAIT_MAP,
+    PostMonthStage.ROSTER, PostMonthStage.STATUS, PostMonthStage.ROSTER_NEXT,
+})
 _BATTLE_TASK_STAGES = frozenset({
     PostMonthStage.TASK_MENU, PostMonthStage.TASK_SELECT, PostMonthStage.TASK_JUMP,
     PostMonthStage.LOCATE_OPEN, PostMonthStage.LOCATE_INFO, PostMonthStage.LOCATE_RESET,
@@ -2020,6 +2029,21 @@ def resume_after_battle(mem, battle):
             state.get('scope') != [mem.get('chapter'), mem.get('month')]):
         return
     stage = state.get('stage')
+    # docich#7448: ボスフェーズの連戦下で、この resume が戦闘ごとに scan を
+    # 検証済み先頭へやり直しさせると、scan は永久に完了せず出撃も進まない
+    # (ch8 ノブナーガ 6-9/6-10 で月内 order_start 0)。出撃が飢餓上限を超えた
+    # 月では scan の再開自体を行わず state を手放す。保守タスクの resume
+    # (TASK_/LOCATE_ 系) は対象外で、従来どおり中断箇所から再開する。
+    if stage in SCAN_BOOKKEEPING_STAGES:
+        from ..strategy.orders import boss_only_phase, order_dispatch_starved_peek
+        if boss_only_phase(mem) and order_dispatch_starved_peek(mem):
+            _log(mem, 'post_month_boss_scan_resume_dropped',
+                 general=battle.get('ally') if isinstance(battle, dict) else None,
+                 observed_metric={'stage': stage},
+                 reason='ボスフェーズで出撃指示が飢餓しているため、戦闘で中断した簿記確認を再開せず'
+                        'フィールドを出撃計画へ明け渡す')
+            _flow(mem).pop('post_month_status', None)
+            return
     actor = battle.get('ally') if isinstance(battle, dict) else None
     statuses = state.get('statuses') or {}
     if actor in statuses:
@@ -2126,6 +2150,23 @@ def step(screen, mem, frame, *, boss_dispatch=False):
              reason='ボス波が飛んでいるため月次確認を打ち切り、フィールドをボス追撃へ明け渡す')
         _flow(mem).pop('post_month_status', None)
         return None
+    # docich#7448: boss_only_phase で出撃指示が飢餓上限を超えた月では、簿記
+    # スキャンが防御戦の合間の map を使い続けて出撃フローが next_order の評価に
+    # すら到達しない (ch8 ノブナーガ 6-9/6-10: 2ヶ月連続 order_start 0)。ch9 の
+    # ボス波打ち切りと同じく月次簿記よりボス出撃を優先するが、対象は scan 系
+    # stage のみとし、実行中の保守処理 (repair/recall/locate/task) は従来どおり
+    # 完了させる。OPEN_MENU は menu 操作中のため除外し、ROSTER 等へ進んだ時点で
+    # 次の観測が打ち切る。放棄された scan は月をまたがない限り再アームされない。
+    if (boss_dispatch and state.get('stage') in SCAN_BOOKKEEPING_STAGES):
+        from ..strategy.orders import boss_only_phase
+        if boss_only_phase(mem):
+            _log(mem, 'post_month_boss_scan_abandoned',
+                 observed_metric={'steps': state.get('steps'), 'stage': state.get('stage'),
+                                  'starved': True},
+                 reason='ボスフェーズで出撃指示が飢餓しているため月次の簿記確認を打ち切り、'
+                        'フィールドを出撃計画へ明け渡す')
+            _flow(mem).pop('post_month_status', None)
+            return None
     # docich#4658: a sortie's castle jump owns the field and its menus. The
     # monthly scan used to reopen and close the same main menu while the jump
     # was mid-navigation: 106 of 106 jumps failed with 'menu_not_open' and no
