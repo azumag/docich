@@ -753,3 +753,65 @@ def test_hero_hub_move_does_not_take_the_near_reinforcement_promotion():
     assert any(o.get('hero_hub_move') is True for o in orders), orders[:4]
     replan._note_hero_hub_move(mem)
     assert replan._hub_reinforce_available(mem) is True
+
+
+def test_hub_waves_precede_garrison_rotation(monkeypatch):
+    """Chapter 11 keeps its same-castle waves ahead of rear-castle rotation.
+
+    The plan accepts at most 16 rows. While the hub is the next enemy castle,
+    staging and rotation easily fill that budget; if rotation is enumerated
+    first, every ``波状攻撃`` row is trimmed even though measured spares exist.
+    """
+    from docich import hanjuku_reference as reference
+    from docich.hanjuku.strategy import replan
+
+    names = list(reference.GENERAL_STATS)[1:]
+    garrison = {}
+    index = 0
+    for castle in ('アルマムーン', *FRONT):
+        count = 5 if castle == 'タプロベイン' else 3
+        garrison[castle] = names[index:index + count]
+        index += count
+
+    def rotation_fixture(*_args, **_kwargs):
+        return [{'general': garrison['アルマムーン'][0], 'source': 'アルマムーン',
+                 'target': 'マランマ', 'cards': [], 'after': None, 'purpose': 'move',
+                 'garrison_rotate': True, 'note': 'rotation fixture'}]
+
+    monkeypatch.setattr(replan, '_garrison_rotation', rotation_fixture)
+    mem = memory(FRONT, garrison)
+    rows = list(replan.interim_candidates(mem).values())
+    first_wave = next((i for i, order in enumerate(rows)
+                      if '波状攻撃' in (order.get('note') or '')), None)
+    first_rotation = next((i for i, order in enumerate(rows)
+                           if order.get('note') == 'rotation fixture'), None)
+    assert first_wave is not None, rows
+    assert first_rotation is not None, rows
+    assert first_wave < first_rotation
+
+
+def test_chapter11_attacks_survive_the_mechanical_plan_trim(monkeypatch):
+    """A crowded chapter-11 plan keeps its late attack rows instead of filling
+    all sixteen slots with rear-castle movement."""
+    from docich.hanjuku.strategy import replan
+    from docich.hanjuku.state.regions import plan as plan_region
+
+    castles = ['マランマ', 'ゴンダル', 'チリベット', 'ジャンセニア', 'タプロベイン']
+    candidates = {}
+    for index in range(15):
+        target = castles[index % len(castles)]
+        candidates[f'move{index}'] = {
+            'general': f'mv{index}', 'source': 'アルマムーン', 'target': target,
+            'cards': [], 'after': None, 'purpose': 'move', 'note': 'rear movement'}
+    for index in range(5):
+        candidates[f'wave{index}'] = {
+            'general': f'wv{index}', 'source': 'タプロベイン', 'target': 'タタール',
+            'cards': [], 'after': None, 'purpose': 'attack', 'note': '波状攻撃'}
+
+    monkeypatch.setattr(replan, 'interim_candidates', lambda *_args, **_kwargs: candidates)
+    mem = {'chapter': 11, '_records': [], 'chart_adjust': {}}
+    replan._mechanical_chart(mem, mem['chart_adjust'], 'a' * 16, 'b' * 64)
+    orders = (plan_region(mem).get('chart_plan') or {}).get('orders') or []
+    assert len(orders) == 16
+    assert len([o for o in orders if o.get('purpose') == 'attack']) == 5
+    assert any(o.get('purpose') == 'move' for o in orders)

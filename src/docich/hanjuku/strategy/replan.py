@@ -3553,9 +3553,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     staging_follower_moves = [o for o in moves if o.get('staging_follower') is True
                               and o.get('hero_escort_move') is not True
                               and id(o) not in front_ids]
-    # 第12話では波状攻撃を駐留回しより前に置く（16件上限の切り詰めで波が先に
-    # 落ちると出撃増にならない。切り詰め側でも第12話の攻撃・奪還を保護する）。
-    wave_block = ((*wave_orders, *stage_more, *rotation) if chapter == 12
+    # 第11・12話では波状攻撃を駐留回しより前に置く（16件上限の切り詰めで波が先に
+    # 落ちると出撃増にならない。切り詰め側でも第11・12話の攻撃・奪還を保護する）。
+    wave_block = ((*wave_orders, *stage_more, *rotation) if chapter in (11, 12)
                   else (*stage_more, *rotation, *wave_orders))
     # 第12話のハブ集結（本城→ハブ）は奪還・ボス波・中継より先に並べる
     # （オーナー 2026-12-15: 集結を優先し、各城への分散はその後ハブから）。
@@ -5007,16 +5007,16 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     trimmed = []
     if len(orders) > chart_adjust.MAX_ORDERS:
         def _protected(o):
-            # 第12話の通常攻撃・奪還も保護する（16件超過時に波状攻撃が先に落ちて
-            # 「押し出し・出撃増」と逆になるため。2026-12-14）。
+            # 第11・12話の通常攻撃・奪還も保護する（16件超過時に波状攻撃が先に落ちて
+            # 「押し出し・出撃増」と逆になるため。2026-12-14 / 2026-12-21）。
             return (chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
                     or o.get('hero_escort_move') is True
-                    or (mem.get('chapter') == 12 and o.get('purpose') in ('attack', 'retake')))
+                    or (mem.get('chapter') in (11, 12) and o.get('purpose') in ('attack', 'retake')))
         protected = [o for o in orders if _protected(o)]
         rest = [o for o in orders if not _protected(o)]
         keep = protected[:chart_adjust.MAX_ORDERS]
-        if mem.get('chapter') == 12 and rest:
-            # 保護対象（ボス波・第12話の攻撃/奪還）だけで枠が埋まると、追従・中継の
+        if mem.get('chapter') in (11, 12) and rest:
+            # 保護対象（ボス波・第11・12話の攻撃/奪還）だけで枠が埋まると、追従・中継の
             # 移動が全て落ちて滞留が戻る（2026-12-14 レビュー必須3）。移動系の
             # 確保枠は保護対象の件数によらず単調に reserve 件確保する（従来条件では
             # 保護15件で1件・16件で4件という崖があった。レビュー必須5）。
