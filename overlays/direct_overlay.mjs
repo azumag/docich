@@ -684,6 +684,8 @@ export async function installInlineDirectBroadcastOverlay(page, config, options 
       document.getElementById(item.elementId)?.remove();
       const frame = document.createElement('iframe');
       frame.id = item.elementId;
+      // yield PiP (PIP_HIDE_SELECTORS) が overlay 面を畳むための収束クラス。
+      frame.className = 'soren-direct-overlay-surface';
       frame.title = item.title;
       frame.setAttribute('aria-hidden', 'true');
       frame.setAttribute('allowtransparency', 'true');
@@ -782,6 +784,8 @@ function overlayInstaller(surfaces) {
       const makeFrame = (index) => {
         const frame = document.createElement('iframe');
         frame.id = index === 0 ? item.elementId : `${item.elementId}-buffer`;
+        // buffer 複製も同じ overlay 面なので、yield PiP の hide 対象クラスを揃える。
+        frame.className = 'soren-direct-overlay-surface';
         frame.title = index === 0 ? item.title : `${item.title} buffer`;
         frame.setAttribute('aria-hidden', 'true');
         if (item.region) frame.dataset.sorenOverlayRegion = item.region;

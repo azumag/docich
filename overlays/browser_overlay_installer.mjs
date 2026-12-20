@@ -16,6 +16,8 @@ export function overlayInstaller(surfaces) {
       const makeFrame = (index) => {
         const frame = document.createElement('iframe');
         frame.id = index === 0 ? item.elementId : `${item.elementId}-buffer`;
+        // buffer 複製も同じ overlay 面なので、yield PiP の hide 対象クラスを揃える。
+        frame.className = 'soren-direct-overlay-surface';
         frame.title = index === 0 ? item.title : `${item.title} buffer`;
         frame.setAttribute('aria-hidden', 'true');
         if (item.region) frame.dataset.sorenOverlayRegion = item.region;
