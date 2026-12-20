@@ -132,7 +132,7 @@ class PeriodicError(RuntimeError):
 
 # ---------------------------------------------------------------- settings
 
-def settings(raw):
+def settings(raw, chain_doc=None):
     raw = raw if isinstance(raw, dict) else {}
     enabled = raw.get('enabled', False)
     if type(enabled) is not bool:
@@ -149,12 +149,16 @@ def settings(raw):
         if key == 'max_attempts' and type(value) is not int:
             raise ValueError('periodic_commentary.max_attempts must be an integer')
         result[key] = int(value) if key == 'max_attempts' else float(value)
-    agents = raw.get('agents', '')
+    from .llm.toml_reference import resolve_chain_reference
+    agents, broken_agents = resolve_chain_reference(chain_doc, raw.get('agents', ''))
     if not isinstance(agents, str) or (
             agents and not re.fullmatch(
                 r'[A-Za-z0-9._:/-]{1,80}(?:,[A-Za-z0-9._:/-]{1,80}){0,7}', agents)):
         raise ValueError('periodic_commentary.agents is invalid')
     result['agents'] = agents
+    if broken_agents:
+        # An unresolved preset must not fall through to the legacy default chain.
+        result['enabled'] = False
     persona = raw.get('persona', DEFAULT_PERSONA)
     if (not isinstance(persona, str) or len(persona) > 500
             or re.search(r'[\x00-\x1f<>]', persona)):
@@ -163,21 +167,23 @@ def settings(raw):
     return result
 
 
-def config(game, game_config_path=None):
+def config(game, game_config_path=None, chain_config_path=None):
     """Read the per-game opt-in; a live file is preferred when available."""
+    from .llm.toml_reference import load_chain_document
+    chain_doc = load_chain_document(chain_config_path)
     if game_config_path is not None:
         try:
             with Path(game_config_path).open('rb') as stream:
                 doc = tomllib.load(stream)
             raw = (doc.get('hanjuku') or {}).get('periodic_commentary')
-            return settings(raw)
+            return settings(raw, chain_doc=chain_doc)
         except FileNotFoundError:
             pass
         except Exception:
-            return settings({})  # unreadable game config must not speak
+            return settings({}, chain_doc=chain_doc)  # unreadable game config must not speak
     raw = game.raw.get('hanjuku') if isinstance(game.raw, dict) else {}
     raw = raw.get('periodic_commentary') if isinstance(raw, dict) else {}
-    return settings(raw)
+    return settings(raw, chain_doc=chain_doc)
 
 
 def _game_config_path(g):
@@ -2078,7 +2084,7 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
         # The first observation initializes the schedule from the live game
         # config, so enabling the section does not require a corner restart
         # before the first 15-minute wait.
-        cfg = config(game, _game_config_path(g))
+        cfg = config(game, _game_config_path(g), getattr(g, 'config_path', None))
         state['run_started_at'] = now
         state['next_at'] = now + cfg['interval_s']
         changed = True
@@ -2104,7 +2110,7 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
         if changed:
             _save_state(runtime_dir, state)
         return None
-    live = config(game, _game_config_path(g))
+    live = config(game, _game_config_path(g), getattr(g, 'config_path', None))
     if not live['enabled']:
         state['next_at'] = now + live['interval_s']
         _save_state(runtime_dir, state)

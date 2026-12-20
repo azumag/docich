@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import signal
 import stat
+import subprocess
 import sys
 import time
 
@@ -65,7 +66,7 @@ def current(g, game, runtime, request, *, now=None):
 
     now = time.time() if now is None else now
     try:
-        enabled = periodic.config(game, periodic._game_config_path(g))['enabled']
+        enabled = periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))['enabled']
     except Exception:
         enabled = False
     if not enabled:
@@ -86,6 +87,149 @@ def current(g, game, runtime, request, *, now=None):
     if not request['at'] <= now < request['expires_at']:
         raise periodic.PeriodicError('stale')
     return run
+
+
+def _uses_direct_chain(agents: str) -> bool:
+    try:
+        from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        specs = parse_agents(agents, os.environ)
+    except Exception:
+        return False
+    return any(spec.provider in DIRECT_CHAT_PROVIDERS for spec in specs)
+
+
+_RADIO_QUEUE_LABEL = 'RADIO:hanjuku-commentary'
+# This is a shell boundary into Soren's canonical dispatcher policy. Python
+# does not reimplement the operator config: sourcing eloop_lib.sh applies the
+# same EXPLORE_MODE / STREAMING_ENABLED / pause markers and queue priority
+# rules as the legacy generation path. stdout carries only the opaque token.
+_RADIO_QUEUE_ACQUIRE = r'''cd -- "$1" || exit 2
+[ -f ./eloop_lib.sh ] || exit 2
+case "$2" in ''|*[!0-9]*) exit 2 ;; esac
+[ "$2" -ge 1 ] && [ "$2" -le 300 ] || exit 2
+source ./eloop_lib.sh >/dev/null 2>&1 || exit 2
+_hanjuku_periodic_radio_disabled() {
+    [ "${EXPLORE_MODE:-0}" = 1 ] || [ "${STREAMING_ENABLED:-1}" != 1 ] \
+       || [ -f tmp/stop ] || [ -f tmp/state/radio_worker.paused ] \
+       || [ -f tmp/state/audio_worker.paused ]
+}
+_hanjuku_periodic_radio_disabled && exit 3
+if [ "${AI_GENERATION_QUEUE_ENABLED:-1}" != "1" ]; then
+    exit 0
+fi
+# Keep an operator-configured shorter radio wait, while never letting this
+# 120-second generation budget wait longer than the budget itself.
+queue_cap=$(_ai_generation_queue_max_wait_sec 'RADIO:hanjuku-commentary')
+case "$queue_cap" in ''|*[!0-9]*) queue_cap="$2" ;; esac
+if [ "$queue_cap" -gt 0 ] && [ "$queue_cap" -lt "$2" ]; then
+    queue_wait="$queue_cap"
+else
+    queue_wait="$2"
+fi
+export AI_GENERATION_QUEUE_MAX_WAIT_SEC="$queue_wait"
+export AI_GENERATION_QUEUE_MAX_WAIT_SEC_HARD_CAP=1
+_ai_generation_queue_enter 'RADIO:hanjuku-commentary' || exit $?
+token="${AI_GENERATION_QUEUE_LAST_TOKEN:-}"
+if _hanjuku_periodic_radio_disabled; then
+    [ -z "$token" ] || _ai_generation_queue_leave "$token" 'RADIO:hanjuku-commentary'
+    exit 3
+fi
+printf '%s\n' "$token"
+'''
+_RADIO_QUEUE_RELEASE = r'''cd -- "$1" || exit 2
+[ -f ./eloop_lib.sh ] || exit 2
+source ./eloop_lib.sh >/dev/null 2>&1 || exit 2
+_ai_generation_queue_leave "$2" 'RADIO:hanjuku-commentary'
+'''
+
+
+def _radio_queue_env():
+    return {**os.environ, 'AI_GENERATION_QUEUE_OWNER_PID': str(os.getpid())}
+
+
+def _run_radio_queue(root, script, timeout, extra=()):
+    try:
+        return subprocess.run(
+            ['bash', '-c', script, 'hanjuku-periodic-radio-queue', str(root), *extra],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            timeout=max(2.0, float(timeout)), env=_radio_queue_env())
+    except subprocess.TimeoutExpired:
+        raise SceneError('timeout') from None
+    except OSError:
+        raise SceneError('unavailable') from None
+
+
+def _acquire_radio_generation_slot(g, timeout):
+    """Enter Soren's existing radio generation slot, or fail before billing."""
+    from .trading.soren_output import resolve_soren_root
+    try:
+        root = resolve_soren_root(g)
+    except Exception:
+        raise SceneError('unavailable') from None
+    if not (root / 'eloop_lib.sh').is_file():
+        raise SceneError('unavailable')
+    budget = max(1.0, min(float(timeout), 120.0))
+    # The shell gate can overshoot by one polling interval even with a hard cap.
+    completed = _run_radio_queue(root, _RADIO_QUEUE_ACQUIRE, budget + 10.0,
+                                 (str(max(1, int(budget))),))
+    if completed.returncode == 3:
+        raise SceneError('disabled')
+    if completed.returncode == 92:
+        raise SceneError('queue_giveup')
+    if completed.returncode == 2:
+        raise SceneError('unavailable')
+    if completed.returncode != 0:
+        raise SceneError('queue_giveup' if completed.returncode == 1 else 'generation_failed')
+    token = completed.stdout.strip()
+    if '\n' in token or len(token) > 160:
+        raise SceneError('generation_failed')
+    return root, token, budget
+
+
+def _release_radio_generation_slot(root, token):
+    if not token:
+        return
+    try:
+        _run_radio_queue(root, _RADIO_QUEUE_RELEASE, 5.0, (token,))
+    except SceneError:
+        pass
+
+
+def generate_periodic_prompt(g, runtime, prompt, timeout, validator=None):
+    """Generate periodic commentary, using native dispatch for Direct HTTP chains."""
+    agents = os.environ.get('HANJUKU_PERIODIC_AGENTS', '').strip()
+    if not agents or not _uses_direct_chain(agents):
+        return generate_prompt(g, runtime, prompt, timeout)
+    from .ai_generate import run_prompt
+    started = time.monotonic()
+    root, queue_token, budget = _acquire_radio_generation_slot(g, timeout)
+    try:
+        remaining = budget - (time.monotonic() - started)
+        if remaining < 1.0:
+            raise SceneError('timeout')
+        env = {**os.environ, 'DOCICH_ALLOW_REAL_AI': '1'}
+        result = run_prompt(g, label=_RADIO_QUEUE_LABEL, agents=agents,
+                            prompt_text=prompt, timeout=max(1, int(remaining)),
+                            timeout_sec=remaining, env=env,
+                            validator=validator)
+    finally:
+        _release_radio_generation_slot(root, queue_token)
+    if result.returncode != 0 or not result.output.strip():
+        reason = result.failure_kind if result.failure_kind in {
+            'timeout', 'queue_giveup', 'gate_giveup', 'rate_limit', 'backoff',
+            'unavailable', 'generation_failed'} else 'generation_failed'
+        raise SceneError(reason)
+    return result.output, 'RADIO_AGENTS'
+
+
+def valid_periodic_candidate_output(output: str, facts) -> bool:
+    """Whether a response has at least one parseable grounded candidate."""
+    try:
+        candidates = periodic.parse_candidates(output)
+    except periodic.PeriodicError:
+        return False
+    return any(periodic.valid_text(text, facts) and periodic.history_ok(text)
+               for text in candidates)
 
 
 def _delivery_status(value):
@@ -114,7 +258,7 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         return 'stale', None, 0, None
     try:
         game = load_game(g, 'hanjuku-hero')
-        cfg = periodic.config(game, periodic._game_config_path(g))
+        cfg = periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))
     except Exception:
         _write_result(runtime, identity, int(request_file.get('seq') or 0),
                       'unavailable', None, 0, None)
@@ -158,8 +302,12 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
             request['situation'], recent, avoid, cfg.get('persona'))
         attempts += 1
         try:
-            output, result_role = (generate_fn or generate_prompt)(
-                g, runtime, prompt, remaining)
+            if generate_fn is None:
+                output, result_role = generate_periodic_prompt(
+                    g, runtime, prompt, remaining,
+                    validator=lambda text: valid_periodic_candidate_output(text, facts))
+            else:
+                output, result_role = generate_fn(g, runtime, prompt, remaining)
         except SceneError as exc:
             status = exc.reason if exc.reason in {
                 'disabled', 'stale', 'unavailable', 'timeout',
@@ -217,7 +365,7 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         return status, None, attempts, role
     try:
         current(g, game, runtime, request)
-        if not periodic.config(game, periodic._game_config_path(g))['enabled']:
+        if not periodic.config(game, periodic._game_config_path(g), getattr(g, 'config_path', None))['enabled']:
             raise periodic.PeriodicError('disabled')
     except periodic.PeriodicError as exc:
         _write_result(runtime, identity, request['seq'], exc.reason, None, attempts, role)
