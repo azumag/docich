@@ -1470,7 +1470,7 @@ _radio_native_consumer_enabled_for() {
 }
 
 _radio_native_generate_script() {
-	local topic="$1" body_file="$2" summary_file="$3"
+	local topic="$1" body_file="$2" summary_file="$3" agent_file="${4:-}"
 	local root="${DOCICH_RADIO_NATIVE_ROOT:-}"
 	local agents="${DOCICH_RADIO_NATIVE_AGENTS:-}"
 	local request_file result_file bridge_rc parse_meta parse_rc
@@ -1540,7 +1540,7 @@ json.dump({"topic": topic, "queries": [topic], "agents": agents}, sys.stdout, en
 		return 1
 	fi
 
-	parse_meta=$(python3 - "$result_file" "$body_file" "$summary_file" <<'PY'
+	parse_meta=$(python3 - "$result_file" "$body_file" "$summary_file" "$agent_file" <<'PY'
 import json
 import re
 import sys
@@ -1570,6 +1570,9 @@ if not isinstance(body, str) or not body or not isinstance(summary, str) or not 
     raise SystemExit(1)
 Path(sys.argv[2]).write_text(body, encoding="utf-8")
 Path(sys.argv[3]).write_text(summary, encoding="utf-8")
+agent = data.get("agent")
+if isinstance(agent, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", agent) and len(sys.argv) > 4 and sys.argv[4]:
+    Path(sys.argv[4]).write_text(agent, encoding="utf-8")
 PY
 	)
 	parse_rc=$?
@@ -1698,22 +1701,25 @@ _radio_generate_and_play() {
 		radio_repair_agents="$radio_agents_list"
 	fi
 	if _radio_native_consumer_enabled_for "$corner_name" "$topic"; then
-		local _native_body_file _native_summary_file _native_meta _native_body _native_summary
+		local _native_body_file _native_summary_file _native_agent_file _native_meta _native_body _native_summary _native_agent
 		local _native_talk_file _native_deferred_file _native_history_line
 		_native_body_file=$(mktemp /tmp/eloop_radio_native_body_XXXXXXXX)
 		_native_summary_file=$(mktemp /tmp/eloop_radio_native_summary_XXXXXXXX)
-		if ! _native_meta=$(_radio_native_generate_script "$topic" "$_native_body_file" "$_native_summary_file"); then
+		_native_agent_file=$(mktemp /tmp/eloop_radio_native_agent_XXXXXXXX)
+		if ! _native_meta=$(_radio_native_generate_script "$topic" "$_native_body_file" "$_native_summary_file" "$_native_agent_file"); then
 			log "[RADIO:${corner_name}] docich native hold/failure (${_native_meta:-bridge_failed})"
 			_write_radio_corner_status "native_generation_failed" "$corner_name" "$game_num" "$score" "$topic" "${_native_meta:-bridge_failed}" "$selected_news"
 			_radio_clear_state "$corner_name" "native_generation_failed"
-			rm -f "$_native_body_file" "$_native_summary_file" "$prompt_file" 2>/dev/null || true
+			rm -f "$_native_body_file" "$_native_summary_file" "$_native_agent_file" "$prompt_file" 2>/dev/null || true
 			rmdir "$inflight_dir" 2>/dev/null || true
 			return 1
 		fi
 
 		_native_body=$(cat "$_native_body_file" 2>/dev/null)
 		_native_summary=$(cat "$_native_summary_file" 2>/dev/null)
-		rm -f "$_native_body_file" "$_native_summary_file" "$prompt_file" 2>/dev/null || true
+		_native_agent=$(cat "$_native_agent_file" 2>/dev/null)
+		rm -f "$_native_body_file" "$_native_summary_file" "$_native_agent_file" "$prompt_file" 2>/dev/null || true
+		[ -n "$_native_agent" ] || _native_agent="docich-native"
 		_native_body=$(_ensure_corner_announce "$_native_body" "$corner_name")
 		_native_body=$(printf '%s' "$_native_body" | _normalize_radio_tone)
 		local _native_quality
@@ -1735,7 +1741,7 @@ _radio_generate_and_play() {
 
 		_native_talk_file=$(mktemp /tmp/eloop_radio_talk_XXXXXXXX)
 		printf '%s\n' "$_native_body" >"$_native_talk_file"
-		_radio_store_generation_meta "$_native_talk_file" "$corner_name" "$host_mode_generated" "docich-native" "$game_num" "$score" "1" "$topic" "$selected_news" "docich-native" "" ""
+		_radio_store_generation_meta "$_native_talk_file" "$corner_name" "$host_mode_generated" "$_native_agent" "$game_num" "$score" "1" "$topic" "$selected_news" "$_native_agent" "" ""
 		_native_history_line="[$(date '+%H:%M')] Game#${game_num} ${score}pts [${corner_name}]: ${_native_summary}"
 		_native_deferred_file=$(_enqueue_deferred_radio_talk "$_native_talk_file" "$game_num" "$corner_name" "$host_mode_generated" "$_native_history_line" || true)
 		if [ -n "$_native_deferred_file" ]; then
@@ -1746,7 +1752,7 @@ _radio_generate_and_play() {
 				[ -n "$_native_cc_text" ] && printf '%s' "$_native_cc_text" >"${_native_deferred_file%.txt}.cc_text"
 			fi
 			_radio_mark_done "$done_marker"
-			_radio_set_state "queued" "$corner_name" "$(_radio_build_overlay_detail "$topic" "$selected_news" "docich-native")"
+			_radio_set_state "queued" "$corner_name" "$(_radio_build_overlay_detail "$topic" "$selected_news" "$_native_agent")"
 			_write_radio_corner_status "queued" "$corner_name" "$game_num" "$score" "$topic" "deferred" "$selected_news" "{\"deferred_file\": \"$(basename "$_native_deferred_file")\", \"generator\": \"docich-native\"}"
 			log "[RADIO:${corner_name}] docich native -> deferred queue: $(basename "$_native_deferred_file")"
 			rmdir "$inflight_dir" 2>/dev/null || true

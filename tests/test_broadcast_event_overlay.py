@@ -113,7 +113,7 @@ class BroadcastEventOverlayTests(unittest.TestCase):
                 indicators = MODULE.read_gen_indicators(1200)
             self.assertEqual(len(indicators), 1)
             self.assertEqual(indicators[0]["key"], "say")
-            self.assertEqual(indicators[0]["label"], "読み上げ中")
+            self.assertEqual(indicators[0]["label"], "読み上げ中 (コメント)")
             self.assertEqual(indicators[0]["phase"], "playing")
             self.assertEqual(indicators[0]["ts"], 10)
 
@@ -139,6 +139,54 @@ class BroadcastEventOverlayTests(unittest.TestCase):
             with mock.patch.dict(os.environ, env, clear=False):
                 indicators = MODULE.read_gen_indicators(1200)
             self.assertEqual(indicators, [])
+
+    def test_speaking_indicator_reads_generation_meta_for_live_playback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            say_dir = root / "say-queue"
+            state_dir = root / "tmp/state"
+            queue = root / "tmp/.comment_queue"
+            say_dir.mkdir()
+            state_dir.mkdir(parents=True)
+            queue.mkdir(parents=True)
+            content = queue / "comment_1_hanjuku_commentary.playing"
+            content.write_text("本文\n", encoding="utf-8")
+            (queue / "comment_1_hanjuku_commentary.meta.json").write_text(
+                '{"model":"amd-api:DeepSeek-V4-Flash","corner":"hanjuku_commentary"}\n',
+                encoding="utf-8",
+            )
+            (state_dir / "speaking.json").write_text(
+                '{"speaking":true,"since":10,"reason":"tts","pid":%d}\n' % os.getpid(),
+                encoding="utf-8",
+            )
+            (say_dir / "current_source").write_text(
+                f"99999999|playing|{content}|1199|hanjuku_commentary\n",
+                encoding="utf-8",
+            )
+            env = {
+                "EVENT_OVERLAY_STATE_BASE": str(root),
+                "EVENT_OVERLAY_COMMENT_GEN_STATE": str(root / "missing-comment"),
+                "EVENT_OVERLAY_RADIO_STATE": str(root / "missing-radio"),
+                "EVENT_OVERLAY_SAY_QUEUE_DIR": str(say_dir),
+                "EVENT_OVERLAY_SPEAKING_STATE_FILE": "",
+                "SPEAKING_STATE_FILE": "",
+            }
+            with mock.patch.dict(os.environ, env, clear=False):
+                indicators = MODULE.read_gen_indicators(1200)
+            self.assertEqual(
+                indicators[0]["label"],
+                "読み上げ中 (半熟英雄実況 / Direct HTTP DeepSeek-V4-Flash)",
+            )
+
+    def test_speaking_indicator_marks_cli_agent_generation(self):
+        self.assertEqual(
+            MODULE._generation_label("opencode-go:deepseek-v4.1-flash"),
+            "coding agent opencode-go:deepseek-v4.1-flash",
+        )
+        self.assertEqual(
+            MODULE._generation_label("cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"),
+            "Direct HTTP deepseek-v4.1-flash-1214",
+        )
 
     def test_standalone_cli_renders_without_submodule(self):
         with tempfile.TemporaryDirectory() as tmp:

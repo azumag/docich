@@ -23,6 +23,7 @@ MAX_RESPONSE_BYTES = 131072
 _REQUEST_KEYS = frozenset({"topic", "queries", "agents"})
 _STATUS = re.compile(r"[a-z_]{1,40}\Z")
 _SCOPES = frozenset({"unknown", "api_only", "web"})
+_AGENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 
 
 class ConsumerRequestError(ValueError):
@@ -86,11 +87,16 @@ def _wire(result: ScriptResult) -> dict[str, object]:
                 or not isinstance(script.summary, str) or not script.summary
                 or not isinstance(script.selected_news, str)):
             raise ValueError("invalid_response")
+        agent = result.agent if isinstance(result.agent, str) else ""
+        if agent and not _AGENT.fullmatch(agent):
+            raise ValueError("invalid_response")
         payload.update({
             "body": script.body,
             "summary": script.summary,
             "selected_news": script.selected_news,
         })
+        if agent:
+            payload["agent"] = agent
     return payload
 
 

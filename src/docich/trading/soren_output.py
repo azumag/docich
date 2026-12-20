@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 from pathlib import Path
 
 from ..comment_queue import comment_queue_dir
@@ -240,6 +241,7 @@ def enqueue_chat(
 def enqueue_audio_text(
     g: GlobalConfig, text: str, *, context: str = "soren91", speaker: str = "",
     runtime_fence: dict | None = None, dedup_scope: str = "",
+    generation_model: str = "",
 ) -> None:
     """Enqueue one TTS line into the Soren audio queue with an explicit speaker.
 
@@ -256,6 +258,9 @@ def enqueue_audio_text(
 
     if not text or not text.strip():
         raise SorenOutputError("empty audio text")
+    if generation_model and (len(generation_model) > 128
+                             or not re.fullmatch(r"[A-Za-z0-9._:/-]+", generation_model)):
+        raise SorenOutputError("invalid generation model metadata")
     _retry_pending_hanjuku_terminal(g)
     root = resolve_soren_root(g)
     command = ["bash", "-c",
@@ -274,6 +279,10 @@ def enqueue_audio_text(
         env = os.environ.copy()
         # Share the reader's resolved queue without sourcing the whole .env.
         env["COMMENT_QUEUE_DIR"] = str(comment_queue_dir(root))
+        if generation_model:
+            env["COMMENT_AUDIO_GENERATION_MODEL"] = generation_model
+        else:
+            env.pop("COMMENT_AUDIO_GENERATION_MODEL", None)
         proc = subprocess.run(
             command,
             cwd=str(root),

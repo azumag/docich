@@ -215,6 +215,15 @@ def test_success_envelope_and_selection_are_unchanged(monkeypatch, status, scope
     }
 
 
+def test_success_envelope_includes_the_winning_agent_when_present(monkeypatch):
+    script = ParsedScript("公開トピックを紹介します。" * 12, "要約です。", "選択ニュース")
+    monkeypatch.setattr(consumer, "generate_script",
+                        lambda *a, **k: ScriptResult("ok", "web", script, agent="amd-api:DeepSeek-V4-Flash"))
+    stdout = io.StringIO()
+    assert consumer.main([], stdin=io.StringIO(request()), stdout=stdout, env={}) == 0
+    assert json.loads(stdout.getvalue())["agent"] == "amd-api:DeepSeek-V4-Flash"
+
+
 @pytest.mark.parametrize("script", [None, ParsedScript("", "summary"), ParsedScript("body", ""), ParsedScript("body", "summary", None)])
 def test_malformed_success_cannot_cross_process_boundary(monkeypatch, script):
     monkeypatch.setattr(consumer, "generate_script", lambda *a, **k: ScriptResult("ok", "web", script))

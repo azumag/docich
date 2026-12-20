@@ -25,7 +25,7 @@ from .config import load_global, load_game
 from .game_switch import atomic_write_json
 from .hanjuku_run import append_log
 from .hanjuku_scene_process import SceneProcessUnavailable, enable_subreaper
-from .hanjuku_scene_worker import ROLES, SceneError, generate_prompt
+from .hanjuku_scene_worker import GenerationOutput, ROLES, SceneError, generate_prompt
 from .retroarch_boundary import read_record
 
 IDENTITY_KEYS = ('game', 'runtime_id', 'generation', 'lease_id')
@@ -219,7 +219,7 @@ def generate_periodic_prompt(g, runtime, prompt, timeout, validator=None):
             'timeout', 'queue_giveup', 'gate_giveup', 'rate_limit', 'backoff',
             'unavailable', 'generation_failed'} else 'generation_failed'
         raise SceneError(reason)
-    return result.output, 'RADIO_AGENTS'
+    return GenerationOutput(result.output, 'RADIO_AGENTS', result.last_agent or '')
 
 
 def valid_periodic_candidate_output(output: str, facts) -> bool:
@@ -292,6 +292,7 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
     status = 'invalid_output'
     chosen = None
     role = None
+    generation_agent = ''
     for _attempt in range(cfg['max_attempts']):
         remaining = min(cfg['generation_timeout_s'],
                         request['expires_at'] - time.time() - 2)
@@ -303,11 +304,13 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         attempts += 1
         try:
             if generate_fn is None:
-                output, result_role = generate_periodic_prompt(
+                generated = generate_periodic_prompt(
                     g, runtime, prompt, remaining,
                     validator=lambda text: valid_periodic_candidate_output(text, facts))
             else:
-                output, result_role = generate_fn(g, runtime, prompt, remaining)
+                generated = generate_fn(g, runtime, prompt, remaining)
+            output, result_role = generated
+            generation_agent = getattr(generated, 'agent', '')
         except SceneError as exc:
             status = exc.reason if exc.reason in {
                 'disabled', 'stale', 'unavailable', 'timeout',
@@ -373,9 +376,11 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
     if deliver_fn is None:
         from .hanjuku_narration import deliver_periodic as deliver_fn
     try:
+        delivery_kwargs = ({'generation_model': generation_agent}
+                           if generation_agent else {})
         delivered = deliver_fn(g, game, runtime, identity, chosen,
                                at=request['at'], max_age=periodic.REQUEST_TTL_S,
-                               seq=request['seq'])
+                               seq=request['seq'], **delivery_kwargs)
     except Exception:
         delivered = 'delivery_failed'
     status = _delivery_status(delivered)

@@ -990,18 +990,25 @@ def test_worker_is_silent_when_every_candidate_repeats(live, monkeypatch):
 
 def test_worker_retries_an_invalid_answer_then_delivers(live, monkeypatch):
     delivered = []
+    delivered_kwargs = []
     _write(live.runtime / periodic.REQUEST, _request(live))
     monkeypatch.setattr(worker, 'load_game', lambda *args: live.game)
     monkeypatch.setattr(worker, 'current', lambda *args, **kwargs: RUN)
     answers = iter([
         json.dumps({'texts': ['第9章に進みました。']}, ensure_ascii=False),
         json.dumps({'texts': [LONG_A]}, ensure_ascii=False)])
+    def deliver(*args, **kwargs):
+        delivered.append(args)
+        delivered_kwargs.append(kwargs)
+        return 'enqueued'
     status, text, attempts, role = worker.consume(
         SimpleNamespace(repo_root=live.root, state_dir=live.root), live.runtime, now=live.now,
-        generate_fn=lambda *args: (next(answers), 'RADIO_AGENTS'),
-        deliver_fn=lambda *args, **kwargs: delivered.append(args) or 'enqueued')
+        generate_fn=lambda *args: worker.GenerationOutput(
+            next(answers), 'RADIO_AGENTS', 'amd-api:DeepSeek-V4-Flash'),
+        deliver_fn=deliver)
     assert status == 'enqueued' and attempts == 2
     assert text == LONG_A
+    assert delivered_kwargs[-1]['generation_model'] == 'amd-api:DeepSeek-V4-Flash'
 
 
 def test_periodic_delivery_keeps_the_soren_fence_within_120_seconds(live, monkeypatch):
@@ -1033,12 +1040,13 @@ def test_delivery_uses_the_fenced_audio_queue_and_posts_no_chat(live, monkeypatc
     status = hanjuku_narration.deliver_periodic(
         SimpleNamespace(state_dir=live.root, repo_root=live.root), live.game,
         live.runtime, IDENTITY, '第8章の14年2月、所持金は732ゴールドです。',
-        at=live.now, max_age=60, seq=3)
+        at=live.now, max_age=60, seq=3, generation_model='amd-api:DeepSeek-V4-Flash')
     assert status == 'enqueued' and len(queued) == 1
     args, kwargs = queued[0]
     assert args[1] == '第8章の14年2月、所持金は732ゴールドです。'
     assert kwargs['context'] == 'hanjuku_commentary'
     assert kwargs['runtime_fence'] == {**IDENTITY, 'expires_at': live.now + 60}
+    assert kwargs['generation_model'] == 'amd-api:DeepSeek-V4-Flash'
     assert json.loads((live.runtime / 'hanjuku_narration.jsonl').read_text())['status'] == 'enqueued'
 
 def test_prompt_requires_desumasu_tone(live):
@@ -1178,10 +1186,12 @@ def test_periodic_direct_chain_uses_native_dispatch_contract(monkeypatch, tmp_pa
     monkeypatch.setattr(soren_output, 'resolve_soren_root', lambda g: root)
     monkeypatch.setattr(worker.subprocess, 'run', fake_subprocess_run)
 
-    output, role = worker.generate_periodic_prompt(
+    generated = worker.generate_periodic_prompt(
         object(), tmp_path, 'prompt', 300, validator=validator)
+    output, role = generated
 
     assert output == '{"texts": ["本文"]}' and role == 'RADIO_AGENTS'
+    assert generated.agent == 'amd-api:DeepSeek-V4-Flash'
     assert seen['label'] == 'RADIO:hanjuku-commentary'
     assert seen['agents'] == DIRECT_DEFAULT
     assert 119 <= seen['timeout'] <= 120

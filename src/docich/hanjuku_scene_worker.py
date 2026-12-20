@@ -52,6 +52,15 @@ CARD_ROLE_MEANINGS = {
 }
 
 
+class GenerationOutput(tuple):
+    """Two-value generation return with optional winning-agent metadata."""
+
+    def __new__(cls, output: str, role: str | None, agent: str = ""):
+        value = super().__new__(cls, (output, role))
+        value.agent = agent if isinstance(agent, str) else ""
+        return value
+
+
 class SceneError(RuntimeError):
     def __init__(self, reason):
         self.reason = reason if reason in REASONS else 'worker_error'
@@ -283,7 +292,12 @@ def generate_prompt(g, runtime, prompt, timeout):
             role = json.loads(meta.read_text(encoding='utf-8')).get('role')
         except (OSError, ValueError, TypeError):
             role = None
-        return output_path.read_text(encoding='utf-8'), role if role in ROLES else None
+        try:
+            agent = last.read_text(encoding='utf-8').strip() if last.is_file() else ''
+        except OSError:
+            agent = ''
+        return GenerationOutput(output_path.read_text(encoding='utf-8'),
+                                role if role in ROLES else None, agent)
 
 
 def generate(g, runtime, snapshot, cfg, prompt):
@@ -358,8 +372,10 @@ def consume(g, runtime, *, cfg=None, generate_fn=None, deliver_fn=None):
         record(runtime, state, 'requested')
         record(runtime, state, 'generate_started')
         started = time.monotonic()
-        output, role = (generate_fn or generate)(g, runtime, snapshot, cfg,
-                                               build_prompt(snapshot, state.get('recent_texts') or []))
+        generated = (generate_fn or generate)(g, runtime, snapshot, cfg,
+                                             build_prompt(snapshot, state.get('recent_texts') or []))
+        output, role = generated
+        generation_agent = getattr(generated, 'agent', '')
         state['role'] = role if role in ROLES else None
         current(g, runtime, snapshot)
         text = parse_output(output, snapshot)
@@ -374,7 +390,10 @@ def consume(g, runtime, *, cfg=None, generate_fn=None, deliver_fn=None):
         current(g, runtime, snapshot)
         if deliver_fn is None:
             from .hanjuku_narration import deliver_scene as deliver_fn
-        status = deliver_fn(g, load_game(g, 'hanjuku-hero'), Path(runtime), snapshot, text)
+        delivery_kwargs = ({'generation_model': generation_agent}
+                           if generation_agent else {})
+        status = deliver_fn(g, load_game(g, 'hanjuku-hero'), Path(runtime), snapshot, text,
+                            **delivery_kwargs)
         if status != 'enqueued':
             record(runtime, state, 'deliver_failed', reason='delivery_failed')
             return 'delivery_failed'
