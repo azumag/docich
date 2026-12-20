@@ -17,6 +17,7 @@ from docich.hanjuku import month_audit as audit
 from docich.hanjuku.flows import battle as B
 from docich.hanjuku.flows import battle_menus as BM
 from docich.hanjuku.os_layer.screen import Battle, EggRow
+from docich.hanjuku.state import egg_memory
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Screen, parse
 from test_hanjuku_house import status
@@ -438,8 +439,7 @@ def _normal_menu_screen(words, **changes):
     return Screen(**fields)
 
 
-@pytest.mark.parametrize('body,broken', [
-    ('こわれている', True), ('なし', False), ('くさってる4', False)])
+@pytest.mark.parametrize('body,broken', [('こわれている', True), ('なし', False)])
 def test_t19_status_unusable_egg_overrides_a_stale_positive_ledger(
         runtime_dir, body, broken):
     mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=False)
@@ -455,6 +455,15 @@ def test_t19_status_unusable_egg_overrides_a_stale_positive_ledger(
     assert mem['battle']['own_egg_positive_observed'] is False
     incidents = run_battle(runtime_dir, mem)
     assert incidents == []
+
+
+def test_t19_status_rotten_egg_is_the_usable_zombie_type(runtime_dir):
+    mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=False)
+    info = house._observe_status(parse(status('キッシュ', 'くさってる4')), mem)
+    assert info['broken'] is False
+    assert mem['egg_types']['キッシュ'] == 'くさってる'
+    assert mem['egg_uses']['キッシュ'] == 4
+    assert egg_memory.holds_egg(mem, 'キッシュ') is True
 
 
 @pytest.mark.parametrize('words,side', [

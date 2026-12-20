@@ -313,6 +313,13 @@ def test_boss_battles_are_excluded_and_eggless_or_used_eggs_do_not_fire():
     assert policy._egg_plan(dropped, dropped['battle'])['verdict'] == 'dropped_unconfirmed'
     assert policy._egg_plan(dropped, dropped['battle'])['dropper'] is None
     assert policy._egg_drop_tactics(dropped, dropped['battle'], 'キッシュ') == []
+    # 固定台詞で確認した落下も再使用しないが、未確認推定とは区別する。
+    confirmed = mem('1-C2', ally='ココット')
+    opening(confirmed, 'キッシュ', 26, 'ココット', 24)
+    confirmed['battle']['enemy_egg_drop_expected'] = True
+    confirmed['battle']['enemy_egg_drop_confirmed'] = True
+    assert policy._egg_plan(confirmed, confirmed['battle'])['verdict'] == 'dropped_confirmed'
+    assert policy._egg_drop_tactics(confirmed, confirmed['battle'], 'キッシュ') == []
 
 
 def test_used_and_uncarried_cards_are_not_offered_even_when_they_would_drop():

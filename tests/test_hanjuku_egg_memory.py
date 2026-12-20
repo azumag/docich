@@ -87,6 +87,12 @@ def test_an_old_egg_type_without_an_observation_loses_to_the_measured_row():
     assert replan._boss_eggless(mem, NAME) is True
 
 
+def test_a_legacy_no_egg_type_is_not_held():
+    mem = memory()
+    mem['egg_types'][NAME] = '－'
+    assert orders._holds_egg(mem, NAME) is False
+
+
 def test_egg_type_read_prefers_the_record_but_keeps_the_legacy_fallback():
     mem = memory()
     mem['egg_types'][NAME] = 'スロットエッグ'

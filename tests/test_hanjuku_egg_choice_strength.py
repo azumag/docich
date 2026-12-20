@@ -20,10 +20,40 @@ def test_the_total_is_the_sum_of_the_five_stats():
     assert reference.egg_monster_total('未知のモンスター') is None
 
 
-def test_the_strongest_candidate_wins_regardless_of_row_order():
-    # おめでとり 1000 x (攻撃1 x ミカンをおす 1x16) = 16000; エッグスライム 525,
-    # コロボックル 464. あたためる (自爆) is not counted.
-    names = ['エッグスライム', 'おめでとり', 'コロボックル']
+def test_the_owner_priority_order_is_canonical_and_complete():
+    assert len(reference.EGG_CHOICE_PRIORITY) == len(set(reference.EGG_CHOICE_PRIORITY)) == 78
+    assert [name for name in reference.EGG_CHOICE_PRIORITY
+            if reference.egg_monster_key(name) != name] == []
+    # 所有者表記ゆれの解釈を固定する。
+    for index, name in ((5, 'ピスクピグプレム'), (9, 'ルキュフェル'),
+                        (22, 'シカルドラゴン'), (25, 'あ た し ♥'),
+                        (40, 'てつじん８ごう'), (65, 'メイジュース')):
+        assert reference.EGG_CHOICE_PRIORITY[index] == name
+
+
+def test_the_owner_priority_outranks_the_computed_damage_score():
+    # バールはカバドラゴンより計算スコアが高いが、owner順ではカバドラゴンが先。
+    assert reference.egg_monster_strength('バール') > reference.egg_monster_strength('カバドラゴン')
+    assert reference.strongest_egg_candidate(['バール', 'カバドラゴン']) == 'カバドラゴン'
+    # にんげんライダーはデビルウーマンより計算スコアが低いが、owner順では先。
+    assert reference.egg_monster_strength('デビルウーマン') > reference.egg_monster_strength('にんげんライダー')
+    assert reference.strongest_egg_candidate(['デビルウーマン', 'にんげんライダー']) == 'にんげんライダー'
+
+
+def test_owner_priority_uses_the_same_screen_spelling_aliases_as_the_picker():
+    assert (reference.egg_choice_priority('フリージボーイ')
+            == reference.egg_choice_priority('フリージーボーイ'))
+    assert (reference.egg_choice_priority('タマゴキャリー')
+            == reference.egg_choice_priority('たまごキャリー'))
+    names = ['フリージボーイ', 'コロコロムシ', 'タマゴキャリー']
+    assert reference.strongest_egg_candidate(names) == 'タマゴキャリー'
+
+
+def test_unlisted_candidates_fall_back_to_strength_regardless_of_row_order():
+    # おめでとり 1000 x (攻撃1 x ミカンをおす 1x16) = 16000。あたためる (自爆)
+    # は数えない。owner順に無い候補だけのときだけ、この強さ順へ落ちる。
+    names = ['マミー', 'おめでとり', 'ウゴカザル']
+    assert all(reference.egg_choice_priority(name) is None for name in names)
     assert reference.strongest_egg_candidate(names) == 'おめでとり'
     assert reference.strongest_egg_candidate(list(reversed(names))) == 'おめでとり'
 
@@ -60,9 +90,12 @@ def test_a_powerless_summon_loses_to_any_fighter_even_with_more_hp():
     assert reference.strongest_egg_candidate(['しろまどうし', 'ニンフ', 'ゾンビ']) == 'ニンフ'
 
 
-def test_all_powerless_candidates_still_pick_one():
-    # しろまどうし 786 x 8 = 6288 > ゾンビ 2655 > ウゴカザル 960.
-    assert reference.strongest_egg_candidate(['ゾンビ', 'しろまどうし', 'ウゴカザル']) == 'しろまどうし'
+def test_all_unlisted_powerless_candidates_still_pick_one():
+    # しろまどうし 786 x 8 = 6288 > ウゴカザル 960。owner順に載るゾンビは
+    # 明示順があるため、この計算 fallback の対象にしない。
+    names = ['ウゴカザル', 'しろまどうし', 'あけまつ']
+    assert all(reference.egg_choice_priority(name) is None for name in names)
+    assert reference.strongest_egg_candidate(names) == 'しろまどうし'
 
 
 def test_live_g1635_triple_keeps_its_pick_and_ranks_by_damage():
@@ -73,12 +106,13 @@ def test_live_g1635_triple_keeps_its_pick_and_ranks_by_damage():
         ['ぞうさんだいおう', 1, 375750], ['フロストベビー', 1, 132990], ['しろまどうし', 0, 6288]]
 
 
-def test_damage_outranks_raw_hp_among_fighters():
-    # Old 5-stat total: ハデデス 699 > ラビットサタン 544. ハデデス's ダジャレ is
-    # 自爆 and ギャグ is ALL 11 -> 666 x 15 x 11 = 109890; ラビットサタン
-    # 513 x 12 x (ラビットキック 7x4) = 172368.
-    assert reference.egg_monster_total('ハデデス') > reference.egg_monster_total('ラビットサタン')
-    assert reference.strongest_egg_candidate(['ハデデス', 'ラビットサタン']) == 'ラビットサタン'
+def test_damage_outranks_raw_hp_among_unlisted_fighters():
+    # Old 5-stat total: ちきゅうちゃん 10028 > てんりゅう 1250. Even so the
+    # fallback damage score is 149985 vs 547200.
+    names = ['ちきゅうちゃん', 'てんりゅう']
+    assert all(reference.egg_choice_priority(name) is None for name in names)
+    assert reference.egg_monster_total('ちきゅうちゃん') > reference.egg_monster_total('てんりゅう')
+    assert reference.strongest_egg_candidate(names) == 'てんりゅう'
 
 
 def test_effect_only_fighters_are_not_powerless():
@@ -143,7 +177,7 @@ def test_the_picker_chooses_the_strongest_visible_monster(monkeypatch):
 
     events = []
     monkeypatch.setattr(screen_mod, 'egg_choice_names',
-                        lambda screen: ['エッグスライム', 'おめでとり', 'コロボックル'])
+                        lambda screen: ['マミー', 'おめでとり', 'ウゴカザル'])
     monkeypatch.setattr(menus, '_screen_egg_empty', lambda *a, **kw: False)
     monkeypatch.setattr(menus, '_summon_scene', lambda mem: None)
     monkeypatch.setattr(menus, '_battle_menu_to', lambda screen, name: 'here')
@@ -161,7 +195,7 @@ def test_the_picker_chooses_the_strongest_visible_monster(monkeypatch):
     selects = [kw for name, kw in events if name == 'egg_choice_select']
     assert [kw['observed_metric'].get('choice') for kw in selects] == ['おめでとり']
     assert selects[0]['observed_metric']['scores'] == [
-        ['エッグスライム', 1, 525], ['おめでとり', 1, 16000], ['コロボックル', 1, 464]]
+        ['マミー', 1, 497], ['おめでとり', 1, 16000], ['ウゴカザル', 0, 960]]
 
 
 def test_the_picker_moves_off_a_powerless_row_under_the_knight():

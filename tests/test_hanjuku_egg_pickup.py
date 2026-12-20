@@ -120,18 +120,22 @@ def test_measured_one_shot_summon_spends_the_egg_for_the_next_projection():
                        present=True, source=egg_memory.BATTLE_PICKUP)
 
     live_table = judgment_battle._battle_egg_table(mem, 'ラズベリー', 'ally')
-    assert live_table['remaining_uses'] == 0
+    assert live_table['egg_type'] == '－'
+    assert live_table['egg_kind'] == 'none'
+    assert live_table['remaining_uses'] is None
 
     _close_battle(mem)
 
-    assert mem['egg_uses']['ラズベリー'] == 0
-    assert 'ラズベリー' in mem['egg_zero_owners']
+    assert 'ラズベリー' not in mem['egg_uses']
+    assert 'ラズベリー' not in mem['egg_types']
+    assert 'ラズベリー' not in mem.get('egg_zero_owners', [])
     rec = egg_memory.record(mem, 'ラズベリー')
-    assert (rec['uses'], rec['source']) == (0, egg_memory.BATTLE_USE)
+    assert (rec['egg'], rec['uses'], rec['present'], rec['broken'], rec['source']) == (
+        None, None, False, False, egg_memory.BATTLE_USE)
     table = judgment_battle._battle_egg_table(mem, 'ラズベリー', 'ally')
-    assert table['remaining_uses'] == 0
-    current = next(row for row in table['table'] if row['current'])
-    assert current['monster'] == 'エッグマン'
+    assert table['egg_type'] == '－'
+    assert table['egg_kind'] == 'none'
+    assert table['table'] == []
 
 
 def test_pickup_owner_receipt_survives_an_unread_type_for_use_detection():
@@ -140,8 +144,55 @@ def test_pickup_owner_receipt_survives_an_unread_type_for_use_detection():
 
     _close_battle(mem)
 
-    assert mem['egg_types']['ラズベリー'] == 'いっぱつエッグ'
-    assert mem['egg_uses']['ラズベリー'] == 0
+    assert 'ラズベリー' not in mem.get('egg_types', {})
+    assert 'ラズベリー' not in mem.get('egg_uses', {})
+    rec = egg_memory.record(mem, 'ラズベリー')
+    assert rec['present'] is False
+    assert rec['broken'] is False              # 初期卵なし将軍は「なし」になる
+
+
+def test_count_only_observation_of_an_initial_one_shot_egg_still_settles_after_use():
+    mem = _memory(ally='チキータ', ally_egg_summoned=True)
+    egg_memory.observe(mem, 'チキータ', egg=None, uses=1, present=True,
+                       source=egg_memory.STATUS)
+
+    _close_battle(mem)
+
+    rec = egg_memory.record(mem, 'チキータ')
+    assert rec['source'] == egg_memory.BATTLE_USE
+    assert rec['present'] is False
+    assert rec['broken'] is True
+
+
+def test_a_broken_shell_counts_as_an_empty_egg_for_the_next_battle():
+    mem = _memory(ally='チキータ', ally_egg_summoned=True)
+
+    _close_battle(mem)
+
+    assert judgment_battle._own_egg_empty(mem, {'ally': 'チキータ'}) is True
+
+
+def test_initial_king_egg_also_becomes_a_repairable_broken_shell_after_use():
+    mem = _memory(ally='ハバティー', ally_egg_summoned=True)
+
+    _close_battle(mem)
+
+    rec = egg_memory.record(mem, 'ハバティー')
+    assert rec['present'] is False
+    assert rec['broken'] is True
+    assert rec.get('unrepairable') is not True
+
+
+def test_acquired_one_shot_broken_shell_keeps_unrepairable_provenance():
+    mem = _memory(ally='ゼウス', ally_egg_summoned=True)
+    mem['egg_pickup_owners'] = ['ゼウス']
+
+    _close_battle(mem)
+
+    rec = egg_memory.record(mem, 'ゼウス')
+    assert rec['broken'] is True
+    assert rec['unrepairable'] is True
+    assert egg_memory.broken_unrepairable_one_shot(mem, 'ゼウス') is True
 
 
 def test_initial_one_shot_general_also_spends_the_static_type():
@@ -149,9 +200,12 @@ def test_initial_one_shot_general_also_spends_the_static_type():
 
     _close_battle(mem)
 
-    assert mem['egg_uses']['チキータ'] == 0
-    assert mem['egg_types']['チキータ'] == 'いっぱつエッグ'
-    assert egg_memory.record(mem, 'チキータ')['uses'] == 0
+    assert 'チキータ' not in mem.get('egg_uses', {})
+    assert 'チキータ' not in mem.get('egg_types', {})
+    rec = egg_memory.record(mem, 'チキータ')
+    assert rec['uses'] is None
+    assert rec['present'] is False
+    assert rec['broken'] is True               # 初期所持の使い切り卵は「こわれている」になる
 
 
 def test_acquired_one_shot_is_not_a_repair_target_unlike_initial_one_shot():

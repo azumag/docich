@@ -14,6 +14,7 @@ snapshots; when a record is absent the legacy reading is used as a fallback.
 """
 from __future__ import annotations
 
+from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import GENERAL_EGGS
 from ...hanjuku_egg_stock import observed_uses
 
@@ -27,6 +28,8 @@ CAMP = 'camp'
 RECOVERY = 'recovery'
 BATTLE_PICKUP = 'battle_pickup'
 BATTLE_USE = 'battle_use'
+BATTLE_TRANSFORM = 'battle_transform'
+BATTLE_BROKEN = 'battle_broken'
 
 ROTTEN = 'くさってる'
 _FULL_USES = 4
@@ -38,7 +41,7 @@ def _tick(mem):
 
 
 def observe(mem, general, *, egg=None, uses=None, present=None, source,
-            broken=False):
+            broken=False, unrepairable=False):
     """Write one egg observation, including a measured "no egg".
 
     ``present`` means "an egg of some kind is held" — a spent (uses=0) egg is
@@ -49,13 +52,21 @@ def observe(mem, general, *, egg=None, uses=None, present=None, source,
     """
     uses = observed_uses(uses)
     if present is None:
-        present = bool(egg) and egg != ROTTEN
+        present = bool(egg)
     rec = {'egg': egg if isinstance(egg, str) else None,
            'uses': uses,
            'present': bool(present),
            'broken': bool(broken),
            'observed_tick': _tick(mem),
            'source': source}
+    prior = (mem.get(KEY) or {}).get(general)
+    if unrepairable or (broken and isinstance(prior, dict)
+                        and prior.get('broken') is True and prior.get('unrepairable') is True):
+        # A repeated broken status row is the same shell, not a new egg. Keep
+        # the acquired one-shot provenance until a positive egg observation
+        # replaces the record; repair/refusal behavior must not depend on which
+        # subsystem happened to write the newest broken row.
+        rec['unrepairable'] = True
     mem.setdefault(KEY, {})[general] = rec
     return rec
 
@@ -155,9 +166,11 @@ def holds_egg(mem, general):
     rec = record(mem, general)
     if rec is not None:
         return (bool(rec.get('present')) and current_uses(mem, general, rec) != 0
-                and not rec.get('broken') and rec.get('egg') != ROTTEN)
+                and not rec.get('broken'))
     kind = (mem.get('egg_types') or {}).get(general)
-    held = kind != ROTTEN if kind is not None else bool((GENERAL_EGGS.get(general) or (False,))[0])
+    normalized = reference.normalize_egg_type(kind)
+    held = (normalized not in (None, '－') if kind is not None
+            else bool((GENERAL_EGGS.get(general) or (False,))[0]))
     return held and (mem.get('egg_uses') or {}).get(general) != 0
 
 
@@ -175,7 +188,6 @@ def eggless(mem, general, status_row=None):
         return False
     rec = latest_at(mem, general, status_row.get('tick'))
     if rec is not None and (rec.get('present') and not rec.get('broken')
-                            and rec.get('egg') != ROTTEN
                             and current_uses(mem, general, rec) != 0):
         return False
     return True
@@ -191,7 +203,7 @@ def egg_rank(mem, general, status_row=None):
     rec = latest_at(mem, general, row.get('tick') if row else None)
     if rec is not None:
         if (not rec.get('present') or rec.get('broken')
-                or current_uses(mem, general, rec) == 0 or rec.get('egg') == ROTTEN):
+                or current_uses(mem, general, rec) == 0):
             return 2
         return 0 if isinstance(rec.get('egg'), str) and rec['egg'] else 1
     if row:
@@ -202,13 +214,25 @@ def egg_rank(mem, general, status_row=None):
             return 2
         egg = row.get('egg')
         if isinstance(egg, str) and egg:
-            return 2 if egg == ROTTEN else 0
+            return 0
     uses = (mem.get('egg_uses') or {}).get(general)
     if type(uses) is int and uses <= 0:
         return 2
     if isinstance((mem.get('egg_types') or {}).get(general), str):
         return 0 if type(uses) is int and uses > 0 else 1
     return 1
+
+
+def broken_unrepairable_one_shot(mem, general):
+    """A broken shell left by an acquired use-once egg, which cannot be repaired.
+
+    The provenance is stored on the use observation itself: a later positive
+    transformation/status observation replaces the record and therefore does
+    not keep blocking repair of an unrelated egg.
+    """
+    rec = record(mem, general)
+    return bool(isinstance(rec, dict) and rec.get('broken') is True
+                and rec.get('unrepairable') is True)
 
 
 def acquired_unrepairable_one_shot(mem, general, egg=None):

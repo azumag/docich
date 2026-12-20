@@ -454,6 +454,34 @@ EGG_POWERLESS_MONSTERS: frozenset[str] = frozenset({
     'しろまどうし', 'ゾンビ', 'ウゴカザル', 'あけまつ', 'エッグマン', 'しんエッグマン',
 })
 
+# Owner 2026-12-20: 選べるエッグはこの優先順で選ぶ。表記ゆれを正典の
+# 画面/スキル表の名前へ直した順序であり、一覧に無い候補だけ従来の強さ順へ落とす。
+EGG_CHOICE_PRIORITY: tuple[str, ...] = (
+    'ハデス', 'カバドラゴン', 'バール', 'ムーンマッスル', 'レッドドラゴン',
+    'ピスクピグプレム', 'スカイプリンセス', 'フランソワーズ', 'ハデデス', 'ルキュフェル',
+    'サイクロプス', 'にんげんライダー', 'デビルウーマン', 'アレス', 'バブリー',
+    'ぞうさんだいおう', 'たまごまじん', 'アマゾン', 'スモーキーガスト', 'アモン',
+    'ハニワゴーレム', 'フロストベビー', 'シカルドラゴン', 'テュポーン', 'ラビットサタン',
+    'あ た し ♥', 'デス', 'ヘビーモス', 'とうめいにんげん', 'メデューサ',
+    'ガートルード', 'クレクレ', 'スロウケンタ', 'マシンナイト', 'ドラゴンパピー',
+    'ぼーぼーどり', 'ヒュドラ', 'グランドパパ', 'ガーコイル', 'ダディ',
+    'てつじん８ごう', 'キノコやろう', 'ランプキン', 'エクスカリバー', 'ボルシチ',
+    'ローラーキラー', 'たまごキャリー', 'ゲーラス', 'はんぎょじん', 'おーでーん',
+    'コーヒービート', 'バルーンフィンチ', 'モーグリ', 'ハーフドラゴン', 'バッティングマン',
+    'エルフ', 'ニンニクマン', 'ベビーモス', 'ケロベロス', 'やよい',
+    'モザイクマン', 'ファイナルゼリー', 'ドラゴンたろう', 'フリージーボーイ', 'メトロノーム',
+    'メイジュース', 'ライトきょうだい', 'ムンクゴースト', 'ニンフ', 'バリゾーゴン',
+    'コロボックル', 'さんようちゅう', 'ゾンビ', 'あいのししゃ', 'エッグスライム',
+    'おやすみメリー', 'フラフラ', 'コロコロムシ',
+)
+_EGG_CHOICE_PRIORITY_INDEX = {name: index for index, name in enumerate(EGG_CHOICE_PRIORITY)}
+
+
+def egg_choice_priority(name):
+    """The owner-ordered selectable-egg rank for a picker label, else None."""
+    key = egg_monster_key(name)
+    return _EGG_CHOICE_PRIORITY_INDEX.get(key)
+
 
 def egg_monster_key(name):
     """The MONSTER_SKILLS name for an on-screen picker label, else None.
@@ -523,15 +551,18 @@ def egg_choice_scores(names):
 
 
 def strongest_egg_candidate(names):
-    """Pick the strongest selectable monster; unknown names keep the old order.
+    """Pick the owner-prioritized selectable monster, else the strongest fallback.
 
-    Owner 2026-12-11: ranking by HP alone picked powerless summons such as
-    しろまどうし. Rank by egg_monster_strength instead: any fighter beats any
-    powerless monster, then HP x 攻撃力 x best 威力 decides. Ties keep the
-    first row. A single unreadable name must not reorder the picker (the three
-    rows are OCR'd independently), so a candidate with no known stats only
-    wins when every candidate is unknown. Returns the visible label.
+    Owner 2026-12-20's explicit order outranks the computed damage score. Only
+    when none of the visible candidates is in that order do we use the 2026-12-11
+    fallback: any fighter beats any powerless monster, then HP x 攻撃力 x best
+    威力 decides. Unknown rows never reorder the picker. Returns the visible label.
     """
+    prioritized = [(egg_choice_priority(name), index, name)
+                   for index, name in enumerate(names or ())]
+    prioritized = [row for row in prioritized if row[0] is not None]
+    if prioritized:
+        return min(prioritized)[2]
     best, best_strength = None, None
     for name in names or ():
         strength = egg_monster_strength(name)

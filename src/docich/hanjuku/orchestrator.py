@@ -2340,6 +2340,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # The battle-end pickup line is text while the fight record is still open.
     # Scan before any foreground owner or early return can consume the frame.
     battle_flow.note_ippatsu_egg_pickup(screen, mem)
+    battle_flow.note_battle_egg_dialogue(screen, mem)
     _note_battle_transition_frame(mem, screen, frame, phase)
     _trace_command_open_frame(mem, kind, phase)
     if kind != 'yes_no':

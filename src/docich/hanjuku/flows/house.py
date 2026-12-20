@@ -853,10 +853,10 @@ def _observe_status(screen, mem, *, expected=None):
             **info, 'month': mem.get('month'), 'observed_chapter': mem.get('chapter'),
             'observed_tick': mem.get('tick'),
             'observed_run_identity': receipts.run_identity(mem.get('_run_identity'))}
-        if info['uses'] is not None and info.get('egg') != egg_memory.ROTTEN:
+        if info['uses'] is not None:
             mem.setdefault('egg_uses', {})[name] = info['uses']
             mem.setdefault('egg_types', {})[name] = info['egg']
-        elif (info.get('broken') is True or info.get('egg') == egg_memory.ROTTEN
+        elif (info.get('broken') is True
               or (info.get('egg') is None and info.get('uses') is None)):
             # A broken/no-egg row is a newer measurement, not an unknown one.
             # Clear the stale positive count without writing 0: zero remains the
@@ -1044,7 +1044,15 @@ def _next_general(mem):
     from ..os_layer.world import _owned
     from ..strategy.economy import WAGE_SPEND_HOLD
     state = house_state(mem)
-    pending = state.get('pending') or []
+    queued = list(state.get('pending') or [])
+    pending = [name for name in queued
+               if not egg_memory.broken_unrepairable_one_shot(mem, name)]
+    skipped = [name for name in queued if name not in pending]
+    if skipped:
+        _record(mem, 'repair_skipped_unrepairable', general=skipped[0],
+                observed_metric={'generals': skipped},
+                reason='拾得した使い切り卵の破損は修理できないため派遣対象から外す')
+    state['pending'] = pending
     if not pending:
         _phase(state, 'close')
         return
@@ -1206,7 +1214,8 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
         return True, None
     dirty = receipts.recheck_targets(mem)
     pending = [name for name, info in survey['statuses'].items()
-               if info.get('broken') is True and 'egg' not in survey.get('dirty', {}).get(name, [])]
+               if info.get('broken') is True and 'egg' not in survey.get('dirty', {}).get(name, [])
+               and not egg_memory.broken_unrepairable_one_shot(mem, name)]
     missing_incomes = ([c for c in sorted(_owned(mem))
                         if receipts.economics(mem, [STATUS_NAMES.get(c, c)]) is None]
                        if _recruit_shortage(mem) and not mem.get('recruit_payroll_pending') else [])
@@ -1257,7 +1266,8 @@ def _retry_target_current(mem):
             and state.get('chapter') == info.get('observed_chapter') == mem.get('chapter')
             and state.get('roster_month') == info.get('month') == mem.get('month')
             and type(observed) is int and type(now) is int and 0 <= observed <= now
-            and not any(state.get(k) for k in ('purchase', 'purchased', 'returning', 'departure_pending')))
+            and not any(state.get(k) for k in ('purchase', 'purchased', 'returning', 'departure_pending'))
+            and not egg_memory.broken_unrepairable_one_shot(mem, name))
 
 
 def _retry_interrupted_repair(mem):
@@ -2103,7 +2113,8 @@ def _step_once(screen, mem, frame):
         receipts.wage(mem, info)
         state['seen'].append(name)
         if (info['broken'] and info.get('location') == 'castle'
-                and info.get('location_observed') is True and name not in state['pending']):
+                and info.get('location_observed') is True and name not in state['pending']
+                and not egg_memory.broken_unrepairable_one_shot(mem, name)):
             state['pending'].append(name)
         if state.get('from_survey') and name in state['status_targets']:
             state['status_targets'].remove(name)
@@ -2702,6 +2713,8 @@ def _repair_step(screen, mem, frame):
         _tally_open_once(mem, state, 'dispatch', info)
         if info['general'] != name or not info['broken']:
             return _exit(mem, '出撃画面で対象本人の卵割れを確認できないため派遣しない')
+        if egg_memory.broken_unrepairable_one_shot(mem, name):
+            return _exit(mem, '拾得した使い切り卵の破損は修理できないため派遣しない')
         if not _repair_hp_ready(info):
             return _exit(mem, '負傷またはHP未確認の将軍を無装備の卵修理へ派遣せず在城で回復を待つ')
         _phase(state, 'castle_confirm')

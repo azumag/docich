@@ -125,6 +125,29 @@ def observe_entry_return(screen, mem):
     mem.pop('opening_menu_b_sent', None)
 
 
+def _compact_screen_text(screen):
+    """OCR text with layout whitespace removed for fixed-dialogue matching."""
+    return re.sub(r'\s+', '', getattr(screen, 'text', '') or '')
+
+
+def _compact_general_name(value):
+    """General names as the game prints them, ignoring OCR/layout spacing."""
+    return re.sub(r'\s+', '', value or '') if isinstance(value, str) else ''
+
+
+# wiki「卵の変化」: アナウンスがある勝利/退却時の変化先。使用時変化には
+# アナウンスがないため、カラフル/ワンダー等へこの行だけで確定しない。
+ANNOUNCED_EGG_TRANSFORMATION_USES = {
+    # いっぱつエッグ取得には専用の「ひろった!!」行があり、汎用の変化行ではない。
+    'スーパーエッグ': 4,
+    'エラベルエッグ': 4,
+    'ベビーエッグ': 4,
+    'おそなえエッグ': 4,
+    'カボチャエッグ': 4,
+    'かどまつエッグ': 4,
+}
+
+
 def note_ippatsu_egg_pickup(screen, mem):
     """Mark the battle-end one-shot egg pickup without changing battle-time evidence.
 
@@ -137,7 +160,7 @@ def note_ippatsu_egg_pickup(screen, mem):
     cur = mem.get('battle')
     if not isinstance(cur, dict) or cur.get('ippatsu_egg_pickup'):
         return False
-    compact = re.sub(r'\s+', '', screen.text or '')
+    compact = _compact_screen_text(screen)
     if 'なんといっぱつエッグをひろった' not in compact:
         return False
     ally = cur.get('ally')
@@ -151,46 +174,155 @@ def note_ippatsu_egg_pickup(screen, mem):
     return True
 
 
-def _ippatsu_type(mem, general):
-    """The observed or static type when it is the one-shot egg, else None."""
+def note_battle_egg_dialogue(screen, mem):
+    """Record fixed egg dialogue from the wiki dialogue collection.
+
+    These lines are event evidence, not guesses from HP movement or menu shape.
+    Lines that do not name their general are accepted only while a live battle
+    record supplies the sole possible ally. Type/loss changes are still applied
+    after ``battle_result`` so the battle-time receipt keeps the pre-event egg.
+    """
+    cur = mem.get('battle')
+    if not isinstance(cur, dict):
+        return False
+    compact = _compact_screen_text(screen)
+    if not compact:
+        return False
+    found = False
+
+    drop = re.search(r'どうやら(.+?)はタマゴをおとしてしまったようだ', compact)
+    enemy = cur.get('enemy')
+    if (drop and isinstance(enemy, str)
+            and _compact_general_name(drop.group(1)) == _compact_general_name(enemy)):
+        if cur.get('enemy_egg_drop_confirmed') is not True:
+            cur['enemy_egg_drop_expected'] = True
+            cur['enemy_egg_drop_confirmed'] = True
+            cur.pop('egg_drop_watch', None)
+            _record(mem, 'battle_egg_drop_confirmed', **_battle_labels(cur), enemy=enemy,
+                    observed_metric={'confirmation': 'fixed_dialogue',
+                                     'text': compact[-80:]},
+                    reason='固定台詞で敵が卵を落としたことを確認。HP低下だけの推定とは区別する')
+        found = True
+
+    ally = cur.get('ally')
+    if isinstance(ally, str) and ally:
+        target = next((display for display in ANNOUNCED_EGG_TRANSFORMATION_USES
+                       if f'たまごは{display}にへんかした' in compact), None)
+        if target and not cur.get('egg_transformation'):
+            # Announced transformations are victory/retreat events. The wiki's
+            # transformation table gives four uses for every announced ordinary
+            # target; the one-shot egg has its own pickup wording and one use.
+            uses = ANNOUNCED_EGG_TRANSFORMATION_USES[target]
+            cur['egg_transformation'] = {'general': ally, 'egg': target, 'uses': uses,
+                                         'tick': int(mem.get('tick') or 0)}
+            _record(mem, 'egg_transform_seen', **_battle_labels(cur), general=ally,
+                    observed_metric={'egg': target, 'uses': uses,
+                                     'text': compact[-80:]},
+                    reason='固定台詞で卵変化を確認。戦闘中の卵種別と混ぜないため、戦闘終了処理で台帳へ反映する')
+            found = True
+
+        if 'たまごはくさってしまった' in compact and not cur.get('egg_rotten'):
+            cur['egg_rotten'] = {'general': ally, 'tick': int(mem.get('tick') or 0)}
+            _record(mem, 'egg_rotten_seen', **_battle_labels(cur), general=ally,
+                    observed_metric={'text': compact[-80:]},
+                    reason='固定台詞で卵が腐ったことを確認。参照表どおり残4回のゾンビ卵として戦闘終了後に反映する')
+            found = True
+
+    if 'のたまごはわれてしまった' in compact and not cur.get('egg_broken_dialogue'):
+        known = next((name for name in (*reference.GENERAL_STATS.keys(), 'どうし')
+                      if f'{_compact_general_name(name)}のたまごはわれてしまった' in compact), None)
+        if known is not None:
+            cur['egg_broken_dialogue'] = {'general': known, 'tick': int(mem.get('tick') or 0)}
+            _record(mem, 'egg_broken_seen', **_battle_labels(cur), general=known,
+                    observed_metric={'text': compact[-80:]},
+                    reason='固定台詞でカボチャエッグが壊れたことを確認。戦闘終了処理で破損状態へ反映する')
+            found = True
+    return found
+
+
+def _single_use_egg_type(mem, general):
+    """The observed/static type when it is a use-once egg, else None."""
     canonical = 'しゅじんこう' if general == NAME else general
-    egg = egg_memory.egg_type(mem, general)
-    if egg is None and canonical != general:
-        egg = egg_memory.egg_type(mem, canonical)
-    if egg is None and (general in (mem.get('egg_pickup_owners') or ())
-                        or canonical in (mem.get('egg_pickup_owners') or ())):
+    egg = None
+    names = []
+    for name in (general, canonical):
+        if isinstance(name, str) and name and name not in names:
+            names.append(name)
+    measured_absent = False
+    for name in names:
+        rec = egg_memory.record(mem, name)
+        if rec is None:
+            continue
+        if rec.get('egg') is not None:
+            egg = rec.get('egg')
+            break
+        if rec.get('present') is False or rec.get('broken') is True:
+            measured_absent = True
+            break
+    if measured_absent:
+        return None                         # measured なし/こわれている must not fall back to pickup provenance
+    if egg is None:
+        for name in names:
+            egg = (mem.get('egg_types') or {}).get(name)
+            if egg is not None:
+                break
+    owners = mem.get('egg_pickup_owners') or ()
+    if egg is None and any(name in owners for name in names):
         egg = 'いっぱつエッグ'
     if egg is None:
         profile = reference.general_profile(canonical)
         egg = (profile or {}).get('egg_type')
-    return egg if egg in ('いっぱつ', 'いっぱつエッグ') else None
+    kind = reference.normalize_egg_type(egg)
+    return kind if kind in ('いっぱつ', 'キング') else None
+
+
+def _initially_eggless(general):
+    canonical = 'しゅじんこう' if general == NAME else general
+    profile = reference.general_profile(canonical)
+    return (profile or {}).get('egg_type') == '－'
+
+
+def _clear_positive_egg_markers(mem, general):
+    mem['egg_zero_owners'] = [name for name in (mem.get('egg_zero_owners') or []) if name != general]
+    if isinstance(mem.get('egg_recheck'), list):
+        mem['egg_recheck'] = [name for name in mem['egg_recheck'] if name != general]
 
 
 def _apply_ippatsu_egg_use(mem, cur):
-    """Spend a one-shot egg when the ally summon itself was measured.
+    """Settle a use-once egg after its measured summon.
 
-    A menu selection alone is deliberately not a consumption receipt. Seeing
-    the ally's egg monster is: a one-shot egg has only one use, so the next
-    battle must no longer project its pre-use appearance table.
+    The egg-transformation reference states that a one-shot or king egg does
+    not remain as the same egg with zero uses: after use it becomes
+    「こわれている」, or 「なし」 for a general whose initial equipment is no
+    egg. A menu selection alone is still not a receipt; the measured summon is.
     """
     if not isinstance(cur, dict) or cur.get('ally_egg_summoned') is not True:
         return False
     ally = cur.get('ally')
-    if not isinstance(ally, str) or not ally or _ippatsu_type(mem, ally) is None:
+    if not isinstance(ally, str) or not ally:
         return False
-    if egg_memory.current_uses(mem, ally) == 0:
+    used_kind = _single_use_egg_type(mem, ally)
+    if used_kind is None or egg_memory.current_uses(mem, ally) == 0:
         return False
-    mem.setdefault('egg_types', {})[ally] = 'いっぱつエッグ'
-    mem.setdefault('egg_uses', {})[ally] = 0
-    egg_memory.observe(mem, ally, egg='いっぱつエッグ', uses=0,
-                       present=True, source=egg_memory.BATTLE_USE)
-    zero_owners = mem.setdefault('egg_zero_owners', [])
-    if ally not in zero_owners:
-        zero_owners.append(ally)
+    used_egg = reference.EGG_TYPE_RULES[used_kind]['display']
+    eggless = _initially_eggless(ally)
+    resulting_state = 'なし' if eggless else 'こわれている'
+    canonical = 'しゅじんこう' if ally == NAME else ally
+    owners = mem.get('egg_pickup_owners') or ()
+    unrepairable = ally in owners or canonical in owners
+    mem.setdefault('egg_types', {}).pop(ally, None)
+    mem.setdefault('egg_uses', {}).pop(ally, None)
+    _clear_positive_egg_markers(mem, ally)
+    egg_memory.observe(mem, ally, egg=None, uses=None,
+                       present=False, broken=not eggless,
+                       source=egg_memory.BATTLE_USE,
+                       unrepairable=unrepairable)
     _record(mem, 'egg_use_applied', **_battle_labels(cur), general=ally,
-            observed_metric={'egg': 'いっぱつエッグ', 'uses': 0,
+            observed_metric={'previous_egg': used_egg,
+                             'resulting_state': resulting_state,
+                             'unrepairable': unrepairable,
                              'evidence': 'ally_egg_summoned'},
-            reason='味方の卵召喚を実測したため、一発エッグの残回数を0へ更新し次回以降の出現表へ残さない')
+            reason='味方の卵召喚を実測したため、使い切り卵を残0の同種卵ではなく破損またはなしへ更新する')
     return True
 
 
@@ -218,6 +350,87 @@ def _apply_ippatsu_egg_pickup(mem, cur):
             observed_metric={'egg': 'いっぱつエッグ', 'uses': 1,
                              'source': egg_memory.BATTLE_PICKUP},
             reason='戦闘終了文言で確認した拾得卵を次回戦闘の卵種別・残回数として記録')
+    return True
+
+
+def _drop_pickup_owner(mem, general):
+    owners = mem.get('egg_pickup_owners')
+    if isinstance(owners, list) and general in owners:
+        mem['egg_pickup_owners'] = [name for name in owners if name != general]
+
+
+def _apply_egg_transformation(mem, cur):
+    """Apply an announced victory/retreat egg transformation."""
+    if not isinstance(cur, dict):
+        return False
+    change = cur.get('egg_transformation')
+    if not isinstance(change, dict):
+        return False
+    general, egg, uses = change.get('general'), change.get('egg'), change.get('uses')
+    if not isinstance(general, str) or not general or not isinstance(egg, str) or not egg:
+        return False
+    mem.setdefault('egg_types', {})[general] = egg
+    if type(uses) is int:
+        mem.setdefault('egg_uses', {})[general] = uses
+    else:
+        mem.setdefault('egg_uses', {}).pop(general, None)
+    _clear_positive_egg_markers(mem, general)
+    _drop_pickup_owner(mem, general)
+    egg_memory.observe(mem, general, egg=egg, uses=uses if type(uses) is int else None,
+                       present=True, broken=False, source=egg_memory.BATTLE_TRANSFORM)
+    _record(mem, 'egg_transform_applied', **_battle_labels(cur), general=general,
+            observed_metric={'egg': egg, 'uses': uses,
+                             'source': egg_memory.BATTLE_TRANSFORM},
+            reason='固定台詞で確認した卵変化を次回戦闘の卵種別・残回数として記録')
+    return True
+
+
+def _apply_egg_rotten(mem, cur):
+    """Apply the fixed rotten-egg transformation line as the measured usable type."""
+    if not isinstance(cur, dict):
+        return False
+    rotten = cur.get('egg_rotten')
+    if not isinstance(rotten, dict):
+        return False
+    general = rotten.get('general')
+    if not isinstance(general, str) or not general:
+        return False
+    uses = reference.EGG_TYPE_RULES['くさってる']['initial_uses']
+    mem.setdefault('egg_types', {})[general] = egg_memory.ROTTEN
+    mem.setdefault('egg_uses', {})[general] = uses
+    _clear_positive_egg_markers(mem, general)
+    _drop_pickup_owner(mem, general)
+    egg_memory.observe(mem, general, egg=egg_memory.ROTTEN, uses=uses,
+                       present=True, broken=False, source=egg_memory.BATTLE_TRANSFORM)
+    _record(mem, 'egg_rotten_applied', **_battle_labels(cur), general=general,
+            observed_metric={'egg': egg_memory.ROTTEN, 'uses': uses,
+                             'usable': True, 'source': egg_memory.BATTLE_TRANSFORM},
+            reason='固定台詞で腐敗変化を確認したため、参照表どおり残4回のゾンビ卵として記録する')
+    return True
+
+
+def _apply_egg_broken_dialogue(mem, cur):
+    """Apply the named pumpkin-egg breakage line as a broken egg."""
+    if not isinstance(cur, dict):
+        return False
+    broken = cur.get('egg_broken_dialogue')
+    if not isinstance(broken, dict):
+        return False
+    general = broken.get('general')
+    if not isinstance(general, str) or not general:
+        return False
+    mem.setdefault('egg_types', {}).pop(general, None)
+    mem.setdefault('egg_uses', {}).pop(general, None)
+    _clear_positive_egg_markers(mem, general)
+    _drop_pickup_owner(mem, general)
+    eggless = _initially_eggless(general)
+    resulting_state = 'なし' if eggless else 'こわれている'
+    egg_memory.observe(mem, general, egg=None, uses=None,
+                       present=False, broken=not eggless, source=egg_memory.BATTLE_BROKEN)
+    _record(mem, 'egg_broken_applied', **_battle_labels(cur), general=general,
+            observed_metric={'resulting_state': resulting_state,
+                             'source': egg_memory.BATTLE_BROKEN},
+            reason='固定台詞で確認した卵破損を次回戦闘の卵状態として記録')
     return True
 
 
@@ -3383,6 +3596,9 @@ def close_stale_text_battle(mem, screen_kind):
     # A pickup/use measured before the starvation close is still direct
     # evidence. There is no battle_result here, so apply it while closing.
     _apply_ippatsu_egg_use(mem, cur)
+    _apply_egg_transformation(mem, cur)
+    _apply_egg_rotten(mem, cur)
+    _apply_egg_broken_dialogue(mem, cur)
     _apply_ippatsu_egg_pickup(mem, cur)
     return True
 
@@ -3927,6 +4143,9 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     # Egg use/pickup belong to the next battle. Apply them only after every
     # receipt for the battle that produced the evidence has been written.
     _apply_ippatsu_egg_use(mem, cur)
+    _apply_egg_transformation(mem, cur)
+    _apply_egg_rotten(mem, cur)
+    _apply_egg_broken_dialogue(mem, cur)
     _apply_ippatsu_egg_pickup(mem, cur)
     # A battle result may return straight to the map while the post-month
     # status owner is still expecting its pre-battle roster or SELECT menu.

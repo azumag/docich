@@ -2059,7 +2059,7 @@ def _boss_entry_eggs(mem, general):
     rec = egg_memory.record(mem, general)
     if (isinstance(rec, dict)
             and (rec.get('broken') is True or rec.get('present') is False
-                 or rec.get('uses') == 0 or rec.get('egg') == egg_memory.ROTTEN)):
+                 or rec.get('uses') == 0)):
         return None, None
     if general in (mem.get('egg_recheck') or []):
         return None, None

@@ -4078,16 +4078,11 @@ def egg_choice_step(screen: Screen, mem):
                 resulting_event='slot_stop_requested_not_yet_confirmed',
                 reason='スロット卵種またはハズレ表示で回転中と確認し、上下で候補を追わずAで停止を要求。停止結果は次画面で確認')
         return [pad('a')]
-    # owner 2026-11-26: 三択は「強いモンスター」を選ぶ。
-    # owner 2026-12-11: 5能力の合計 (ほぼHP) では しろまどうし などの無力な
-    # 召喚獣を選んでしまう。戦うすべのある召喚獣を先にし、その中は
-    # HP × 攻撃力 × 最良の技の威力×回数 で比べる (攻撃データwiki: ダメージは
-    # 攻撃力×技威力)。無力な召喚獣は全候補が無力なときだけ選ぶ。既知の名前が
-    # 無ければ従来どおり先頭候補（未検証の並べ替えはしない）。
-    # owner 2026-12-11: ランプータンなどのカボチャエッグは戦闘後に選べるエッグへ
-    # 変わることがある。記憶の卵種類が古いカボチャエッグのままでも、スロットと
-    # 証明されない三択はここで選ぶ。
-    from ...hanjuku_reference import egg_choice_scores, strongest_egg_candidate
+    # owner 2026-12-20: 三択は明示された優先順で選ぶ。一覧に無い候補だけ
+    # 2026-12-11の HP×攻撃力×技威力 fallback で比べる。ランプータンなどの
+    # カボチャエッグは戦闘後に選べるエッグへ変わることがあるため、記憶の卵種類が
+    # 古いカボチャエッグのままでも、スロットと証明されない三択はここで選ぶ。
+    from ...hanjuku_reference import egg_choice_priority, egg_choice_scores, strongest_egg_candidate
     choice = strongest_egg_candidate(names) or names[0]
     move = _menu_move_batch(screen, choice, _battle_menu_to(screen, choice))
     if move != 'here':
@@ -4097,9 +4092,10 @@ def egg_choice_step(screen: Screen, mem):
     battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     _record(mem, 'egg_choice_select', **_battle_labels(battle),
             observed_metric={'candidates': names, 'choice': choice,
+                             'priority': egg_choice_priority(choice),
                              'scores': egg_choice_scores(names)},
             resulting_event='summon_selected_not_yet_confirmed',
-            reason='実表示の三候補と騎士カーソルを確認し、無力な召喚獣を避けてHP×攻撃力×技威力が最大の召喚獣を選択')
+            reason='実表示の三候補と騎士カーソルを確認し、オーナー指定の優先順で最上位の召喚獣を選択。一覧外だけ強さスコアで比較')
     return [pad('a')]
 
 
