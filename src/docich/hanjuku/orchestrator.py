@@ -2169,7 +2169,7 @@ IDENTITY_RESET_KEYS = (
     'country_income', 'country_wages', 'recruit_field_scan_attempts',
     'recruit_month_scan_attempts', 'recruit_roster_attempts', 'house_eggs',
     'hero_repair_deferral', 'egg_uses', 'egg_zero_owners', 'egg_types',
-    'egg_memory',
+    'egg_memory', 'egg_pickup_owners',
     'egg_recheck', 'castle_income', 'castle_ownership', 'starter_party',
     'map_registration', 'map_discovery', 'boss_victories', 'obs_cost',
     'generals_lost', 'title_episode',
@@ -2337,6 +2337,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # frame and the read starts only when the map is actually free.
     card_census_flow.wait_step(screen, mem)
     kind=screen.kind
+    # The battle-end pickup line is text while the fight record is still open.
+    # Scan before any foreground owner or early return can consume the frame.
+    battle_flow.note_ippatsu_egg_pickup(screen, mem)
     _note_battle_transition_frame(mem, screen, frame, phase)
     _trace_command_open_frame(mem, kind, phase)
     if kind != 'yes_no':

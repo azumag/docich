@@ -2414,7 +2414,14 @@ def egg_monster_table_for_general(general_name: str, base_level: int | None,
                                     current=(uses == use))
                 for use in range(5, -1, -1)]
     current_row = next((row for row in rows if row['current']), None)
-    candidates = [row['monster'] for row in (current_row or {}).get('candidates', [])
+    candidate_source = current_row
+    if candidate_source is None and uses is None and kind == 'ippatsu_random':
+        # A one-shot egg has only one positive-use row. Even before the live
+        # count is read, that row is the correct conditional appearance table;
+        # ``remaining_uses`` stays None and the result remains explicitly
+        # unknown rather than claiming the egg is unused.
+        candidate_source = next((row for row in rows if row['remaining_uses'] == 1), None)
+    candidates = [row['monster'] for row in (candidate_source or {}).get('candidates', [])
                   if isinstance(row, dict) and isinstance(row.get('monster'), str)]
     result = {'general': general_name if isinstance(general_name, str) else None,
               'profile_general': canonical_general if isinstance(canonical_general, str) else None,

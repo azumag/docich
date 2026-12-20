@@ -106,7 +106,9 @@ def _individual_egg_candidate(screen, mem, sub):
                 # so a measured newer observation (たまごなし included) decides
                 # instead of a stale flat egg_types mirror.
                 or (quantity == '1' and egg_memory.egg_type(mem, actor)
-                    in ('いっぱつエッグ', 'キングエッグ'))):
+                    in ('いっぱつエッグ', 'キングエッグ'))
+                or (quantity == '0'
+                    and egg_memory.acquired_unrepairable_one_shot(mem, actor))):
             continue
         candidates.append((int(quantity), line.y, actor))
     return min(candidates)[2] if candidates else None

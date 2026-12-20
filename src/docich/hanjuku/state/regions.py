@@ -204,6 +204,7 @@ KEY_OWNERSHIP = {
     'egg_recheck': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 卵再確認・ラン同一性リセット管理
     'egg_selection_upper_bounds': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 卵再確認中の選択回数上限
     'egg_memory': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 観測時刻つき卵レコード (v998/#4415)
+    'egg_pickup_owners': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 戦闘終了文言で拾得した一発卵の保有者
     'egg_types': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 観測した卵種類・ラン同一性リセット管理
     'egg_uses': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 観測した卵使用回数・ラン同一性リセット管理
     'egg_zero_owners': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 卵0保有者の観測
