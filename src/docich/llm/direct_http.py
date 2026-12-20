@@ -16,6 +16,7 @@ import re
 import secrets
 import selectors
 import signal
+import socket
 import stat
 import subprocess
 import sys
@@ -23,7 +24,7 @@ import tempfile
 import time
 from types import MappingProxyType
 from typing import Mapping
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Request, build_opener
 
@@ -34,13 +35,44 @@ MAX_DIRECT_TIMEOUT_SEC = 45.0
 WORKER_MODE = "complete"
 API_KEY_ENV = "DOCICH_DIRECT_API_KEY"
 
+DIRECT_FAILURE_REASONS = frozenset({
+    "provider_failed", "rate_limit", "truncated", "timeout", "worker_timeout",
+    "transport_error", "http_400", "http_401", "http_403", "http_404", "http_429",
+    "http_4xx", "http_5xx", "http_other", "invalid_profile", "invalid_request",
+    "invalid_response", "worker_error",
+})
+WORKER_REPORTABLE_REASONS = frozenset({
+    "provider_failed", "timeout", "transport_error", "http_400", "http_401",
+    "http_403", "http_404", "http_429", "http_4xx", "http_5xx", "http_other",
+    "invalid_response",
+})
+
+
+def _http_error_reason(code) -> str:
+    if type(code) is not int:
+        return "http_other"
+    if code in (400, 401, 403, 404, 429):
+        return f"http_{code}"
+    if 400 <= code < 500:
+        return "http_4xx"
+    if 500 <= code < 600:
+        return "http_5xx"
+    return "http_other"
+
 
 class DirectChatError(RuntimeError):
     """Only fixed, non-sensitive error descriptions cross this boundary."""
 
+    def __init__(self, message: str, *, reason: str = "provider_failed") -> None:
+        super().__init__(message)
+        self.reason = reason if reason in DIRECT_FAILURE_REASONS else "provider_failed"
+
 
 class DirectChatRateLimit(DirectChatError):
     """Fixed rate-limit signal; no provider body/headers cross the boundary."""
+
+    def __init__(self, message: str = "LLM rate limited") -> None:
+        super().__init__(message, reason="rate_limit")
 
 
 class DirectChatTruncated(DirectChatError):
@@ -49,6 +81,9 @@ class DirectChatTruncated(DirectChatError):
     Still a failure (a cut-off JSON or script is never a reply); the subclass
     only lets callers record *why* without any provider text.
     """
+
+    def __init__(self, message: str = "LLM reply truncated") -> None:
+        super().__init__(message, reason="truncated")
 
 
 @dataclass(frozen=True)
@@ -79,7 +114,7 @@ STRICT_PROPOSAL_REQUEST_BYTES = 16384
 
 def _limits(name) -> DirectLimits:
     if type(name) is not str or name not in DIRECT_LIMITS:
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     return DIRECT_LIMITS[name]
 
 
@@ -88,7 +123,7 @@ def _max_tokens(value, limits: DirectLimits) -> int:
     if value is None:
         return limits.max_tokens
     if type(value) is not int or not 1 <= value <= limits.max_tokens:
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     return value
 
 
@@ -107,7 +142,7 @@ class DirectChatSettings:
         names = ("base_url", "model", "api_key", "provider", "upstream", "billing_mode")
         values = {name: getattr(profile, name, None) for name in names}
         if any(not isinstance(value, str) for value in values.values()):
-            raise DirectChatError("invalid direct chat profile")
+            raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
         return cls(**values)
 
 
@@ -200,7 +235,8 @@ def read_secret(env: Mapping[str, str], name: str) -> str:
     value = env.get(name, "").strip()
     filename = env.get(name + "_FILE", "").strip()
     if value and filename:
-        raise DirectChatError("secret value and secret file are mutually exclusive")
+        raise DirectChatError("secret value and secret file are mutually exclusive",
+                              reason="invalid_profile")
     if not filename:
         return value
     descriptor = None
@@ -217,7 +253,7 @@ def read_secret(env: Mapping[str, str], name: str) -> str:
             raise ValueError()
         return value
     except (OSError, UnicodeError, ValueError):
-        raise DirectChatError("secret file unavailable or invalid") from None
+        raise DirectChatError("secret file unavailable or invalid", reason="invalid_profile") from None
     finally:
         if descriptor is not None:
             os.close(descriptor)
@@ -225,13 +261,13 @@ def read_secret(env: Mapping[str, str], name: str) -> str:
 
 def clean_reply(value: str) -> str:
     if not isinstance(value, str):
-        raise DirectChatError("invalid model reply")
+        raise DirectChatError("invalid model reply", reason="invalid_response")
     for tag in ("think", "analysis"):
         value = re.sub(rf"<{tag}\b[^>]*>.*?</{tag}\s*>", "", value, flags=re.I | re.S)
         value = re.sub(rf"<{tag}\b[^>]*>.*\Z", "", value, flags=re.I | re.S)
     value = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", value).strip()
     if not value:
-        raise DirectChatError("empty model reply")
+        raise DirectChatError("empty model reply", reason="invalid_response")
     return value if len(value) <= 900 else value[:900] + "…"
 
 
@@ -309,7 +345,7 @@ def sarashina_pin(env: Mapping[str, str]) -> str:
     """
     base = env.get("DOCICH_CHAT_SARASHINA_UPSTREAM", "").strip().rstrip("/")
     if not _pinned_base_ok(base, allow_loopback_http=True):
-        raise DirectChatError("invalid sarashina upstream")
+        raise DirectChatError("invalid sarashina upstream", reason="invalid_profile")
     url = urlsplit(base)
     return f"{url.scheme}://{url.netloc}{url.path}"
 
@@ -318,7 +354,7 @@ def amd_pin(env: Mapping[str, str]) -> str:
     """Startup pin for the operator's AMD endpoint (HTTPS, no loopback exception)."""
     base = env.get("DOCICH_CHAT_AMD_UPSTREAM", "").strip().rstrip("/")
     if not _amd_base_ok(base):
-        raise DirectChatError("invalid amd upstream")
+        raise DirectChatError("invalid amd upstream", reason="invalid_profile")
     url = urlsplit(base)
     return f"{url.scheme}://{url.netloc}{url.path}"
 
@@ -334,22 +370,22 @@ def direct_chat_options(settings) -> dict:
     provider, upstream = settings.provider, settings.upstream
     if provider == "compatible":
         if upstream or settings.billing_mode:
-            raise DirectChatError("invalid direct chat profile")
+            raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
         return {}
     if (provider not in DIRECT_CHAT_PROFILES
             or not isinstance(settings.api_key, str) or not 0 < len(settings.api_key) <= 4096
             or any(not 33 <= ord(c) <= 126 for c in settings.api_key)
             or not isinstance(settings.model, str)):
-        raise DirectChatError("invalid direct chat profile")
+        raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
     if settings.model not in DIRECT_CHAT_MODELS[provider]:
-        raise DirectChatError("unregistered direct chat model")
+        raise DirectChatError("unregistered direct chat model", reason="invalid_profile")
     if not _model_shape_ok(provider, settings.model):
-        raise DirectChatError("invalid direct chat profile")
+        raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
     if provider == "cloudflare":
         if (upstream or settings.billing_mode
                 or not re.fullmatch(r"https://api\.cloudflare\.com/client/v4/accounts/[a-f0-9]{32}/ai/v1", settings.base_url)
                 or not re.fullmatch(r"@cf/[A-Za-z0-9._/-]{1,240}", settings.model)):
-            raise DirectChatError("invalid direct chat profile")
+            raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
         return {"options": {"rejectIfBusy": True}}
     if provider == "sarashina":
         # Single operator-owned endpoint from DOCICH_CHAT_SARASHINA_UPSTREAM.
@@ -357,31 +393,31 @@ def direct_chat_options(settings) -> dict:
         # query, or fragment; no billing mode or upstream routing.
         if (upstream or settings.billing_mode
                 or not _pinned_base_ok(settings.base_url, allow_loopback_http=True)):
-            raise DirectChatError("invalid direct chat profile")
+            raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
         return {}
     if provider == "amd":
         if upstream or settings.billing_mode or not _amd_base_ok(settings.base_url):
-            raise DirectChatError("invalid direct chat profile")
+            raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
         return {}
     if provider == "opencode-go":
         # One fixed endpoint; no routing, upstream pin or billing declaration.
         if upstream or settings.billing_mode or settings.base_url != OPENCODE_GO_BASE_URL:
-            raise DirectChatError("invalid direct chat profile")
+            raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
         return {}
     if (settings.base_url != _GATEWAY_BASE_URLS[provider]
             or (upstream and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,63}", upstream))
             or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}", settings.model)):
-        raise DirectChatError("invalid direct chat profile")
+        raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
     if provider == "openrouter":
         if settings.billing_mode != "credits_only":
-            raise DirectChatError("OpenRouter direct chat requires credits-only billing")
+            raise DirectChatError("OpenRouter direct chat requires credits-only billing", reason="invalid_profile")
         pinned = {"only": [upstream], "order": [upstream]} if upstream else {}
         return {"provider": {**pinned, "allow_fallbacks": False, "require_parameters": True}}
     # Vercel BYOK can fall through to system credentials and spend credits.
     # The operator must declare a credits-only account without configured BYOK.
     # No request option is claimed to enforce or verify that account state.
     if settings.billing_mode != "credits_only":
-        raise DirectChatError("Vercel direct chat requires credits-only billing")
+        raise DirectChatError("Vercel direct chat requires credits-only billing", reason="invalid_profile")
     return {"providerOptions": {"gateway": {"only": [upstream]}}} if upstream else {}
 
 
@@ -408,7 +444,7 @@ def direct_settings_from_env(profile: str, model: str, env: Mapping[str, str]) -
         key_name = "OPENCODE_GO_API_KEY"
         base = OPENCODE_GO_BASE_URL
     else:
-        raise DirectChatError("invalid direct chat profile")
+        raise DirectChatError("invalid direct chat profile", reason="invalid_profile")
     settings = DirectChatSettings(base_url=base, model=model, api_key=read_secret(env, key_name),
                                   provider=profile, upstream=upstream, billing_mode=billing)
     direct_chat_options(settings)  # Fail before worker/key transmission.
@@ -427,28 +463,28 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
     max_tokens = _max_tokens(max_tokens, use)
     if (type(timeout_sec) not in (int, float)
             or not 0 < timeout_sec <= use.max_timeout_sec):
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     # Only the fixed namespace bridge may supply this explicit proxy. The
     # regular conversation API still ignores all ambient proxy settings.
     if proxy_url is not None and (not isinstance(proxy_url, str)
             or not re.fullmatch(r"http://127\.0\.0\.1:[1-9][0-9]{0,4}", proxy_url)
             or int(proxy_url.rsplit(":", 1)[1]) > 65535):
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     if session_id is not None and (not isinstance(session_id, str) or not re.fullmatch(r"[a-f0-9]{32}", session_id)):
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     options = direct_chat_options(s)
     # Research-only transport features never combine with a named paid profile,
     # including the profiles whose request options are empty.
     if s.provider != "compatible" and (proxy_url is not None or strict_proposal or session_id is not None):
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     # Larger generation ceilings exist only for the named, finish-checked profiles.
     if use is not CHAT_LIMITS and s.provider == "compatible":
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     body = json.dumps({"model": s.model, "messages": messages,
                        "stream": False, "max_tokens": max_tokens, **options}, ensure_ascii=False).encode()
     if ((strict_proposal and len(body) > STRICT_PROPOSAL_REQUEST_BYTES)
             or (s.provider != "compatible" and len(body) > use.request_bytes)):
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     headers = {"Content-Type": "application/json"}
     if s.api_key:
         headers["Authorization"] = "Bearer " + s.api_key
@@ -511,16 +547,27 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
                 raise ValueError("invalid chat response")
             return content  # Preserve caller-owned structured reply payloads.
         return clean_reply(message["content"])
-    except DirectChatTruncated:
+    except (DirectChatTruncated, DirectChatError):
         raise
     except HTTPError as exc:
         limited = s.provider != "compatible" and exc.code == 429
+        reason = "rate_limit" if limited else _http_error_reason(exc.code)
         exc.close()
         if limited:
             raise DirectChatRateLimit("LLM rate limited") from None
-        raise DirectChatError("LLM request failed") from None
+        raise DirectChatError("LLM request failed", reason=reason) from None
+    except URLError as exc:
+        timed_out = isinstance(getattr(exc, "reason", None), (TimeoutError, socket.timeout))
+        raise DirectChatError(
+            "LLM request failed", reason="timeout" if timed_out else "transport_error") from None
+    except (TimeoutError, socket.timeout):
+        raise DirectChatError("LLM request failed", reason="timeout") from None
+    except (OSError, http.client.HTTPException):
+        raise DirectChatError("LLM request failed", reason="transport_error") from None
+    except (ValueError, KeyError, TypeError):
+        raise DirectChatError("LLM request failed", reason="invalid_response") from None
     except Exception:
-        raise DirectChatError("LLM request failed") from None
+        raise DirectChatError("LLM request failed", reason="provider_failed") from None
 
 
 def _valid_timeout(value, *, max_timeout: float = MAX_DIRECT_TIMEOUT_SEC) -> bool:
@@ -539,7 +586,7 @@ def _valid_messages(messages) -> bool:
 def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> bytes:
     """Bounded output and deadline; kill the whole group AND reap on every outcome."""
     if not timeout > 0:
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile() as incoming:
         incoming.write(payload)
@@ -554,7 +601,7 @@ def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> 
                 while selector.get_map():
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
-                        raise DirectChatError("LLM request failed")
+                        raise DirectChatError("LLM request failed", reason="worker_timeout")
                     for key, _ in selector.select(min(remaining, .2)):
                         data = os.read(key.fd, min(8192, MAX_WORKER_OUTPUT_BYTES + 1 - len(output)))
                         if not data:
@@ -562,7 +609,7 @@ def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> 
                             continue
                         output.extend(data)
                         if len(output) > MAX_WORKER_OUTPUT_BYTES:
-                            raise DirectChatError("LLM request failed")
+                            raise DirectChatError("LLM request failed", reason="invalid_response")
         finally:
             # Signal the group before any poll()/wait() reaps the leader, so the
             # group id cannot have been reused and no descendant survives.
@@ -577,7 +624,7 @@ def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> 
     # A negative status is the kill above racing a worker that already closed
     # stdout; the caller's strict parse rejects anything incomplete.
     if proc.returncode > 0:
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="worker_error")
     return bytes(output)
 
 
@@ -590,35 +637,50 @@ def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_to
     """
     use = _limits(limits)
     if not _valid_timeout(remaining, max_timeout=use.max_timeout_sec):
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     started = time.monotonic()
     profile = DirectChatSettings.from_profile(settings)
     direct_chat_options(profile)
     max_tokens = _max_tokens(max_tokens, use)
     if (not _valid_messages(messages) or type(raw_reply) is not bool
             or (use is not CHAT_LIMITS and profile.provider == "compatible")):
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     try:
         payload = json.dumps({"base": profile.base_url, "model": profile.model,
                               "messages": messages, "timeout": remaining,
                               "provider": profile.provider, "upstream": profile.upstream,
                               "billing_mode": profile.billing_mode, "raw_reply": raw_reply,
                               "max_tokens": max_tokens, "limits": limits}, ensure_ascii=False).encode()
-        if len(payload) > MAX_WORKER_INPUT_BYTES:
-            raise ValueError("oversized request")
+    except (ValueError, TypeError):
+        raise DirectChatError("LLM request failed", reason="invalid_request") from None
+    if len(payload) > MAX_WORKER_INPUT_BYTES:
+        raise DirectChatError("LLM request failed", reason="invalid_request")
+    try:
         argv = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), WORKER_MODE]
         # No Discord token, memory path, ambient credentials or proxy environment.
         env = {API_KEY_ENV: profile.api_key}
-        value = strict_json(_run_isolated(argv, payload, env,
-                                          remaining - (time.monotonic() - started)))
+        budget = remaining - (time.monotonic() - started)
+        if budget <= 0:
+            raise DirectChatError("LLM request failed", reason="worker_timeout")
+        raw = _run_isolated(argv, payload, env, budget)
+        value = strict_json(raw)
+    except DirectChatError:
+        raise
+    except (ValueError, TypeError):
+        raise DirectChatError("LLM request failed", reason="invalid_response") from None
     except Exception:
-        raise DirectChatError("LLM request failed") from None
-    if value == {"error": "rate_limit"}:
-        raise DirectChatRateLimit("LLM rate limited")
-    if value == {"error": "truncated"}:
-        raise DirectChatTruncated("LLM reply truncated")
+        raise DirectChatError("LLM request failed", reason="worker_error") from None
+    if type(value) is dict and set(value) == {"error"} and type(value.get("error")) is str:
+        token = value["error"]
+        if token == "rate_limit":
+            raise DirectChatRateLimit("LLM rate limited")
+        if token == "truncated":
+            raise DirectChatTruncated("LLM reply truncated")
+        if token in WORKER_REPORTABLE_REASONS:
+            raise DirectChatError("LLM request failed", reason=token)
+        raise DirectChatError("LLM request failed", reason="invalid_response")
     if type(value) is not dict or set(value) != {"reply"} or type(value["reply"]) is not str:
-        raise DirectChatError("LLM request failed")
+        raise DirectChatError("LLM request failed", reason="invalid_response")
     return value["reply"]
 
 
@@ -664,6 +726,10 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
             result = {"error": "rate_limit"}
         except DirectChatTruncated:
             result = {"error": "truncated"}
+        except DirectChatError as exc:
+            if exc.reason not in WORKER_REPORTABLE_REASONS:
+                return 1
+            result = {"error": exc.reason}
         stdout.write(json.dumps(result, ensure_ascii=False, separators=(",", ":")).encode())
         stdout.flush()
         return 0

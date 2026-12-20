@@ -770,3 +770,49 @@ def test_resolve_toml_chain_rejects_bad_references():
     from docich.llm.contracts import LlmError
     with pytest.raises(LlmError):
         parse_agents("@direct_default", {})
+
+
+def test_direct_chat_maps_bounded_failure_reasons_to_details():
+    from docich.llm.direct_http import DirectChatError
+    spec = parse_agents("amd-api:DeepSeek-V4.1-Flash")[0]
+    env = {"AMD_API_KEY": "SYNTHETIC_AMD", "DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1"}
+    cases = [
+        ("timeout", "direct_timeout"),
+        ("worker_timeout", "direct_worker_timeout"),
+        ("transport_error", "direct_transport_error"),
+        ("http_400", "direct_http_400"),
+        ("http_401", "direct_http_401"),
+        ("http_403", "direct_http_403"),
+        ("http_404", "direct_http_404"),
+        ("http_429", "direct_http_429"),
+        ("http_4xx", "direct_http_4xx"),
+        ("http_5xx", "direct_http_5xx"),
+        ("http_other", "direct_http_other"),
+        ("invalid_profile", "direct_invalid_profile"),
+        ("invalid_request", "direct_invalid_request"),
+        ("invalid_response", "direct_invalid_response"),
+        ("worker_error", "direct_worker_error"),
+        ("provider_failed", "direct_chat_failed"),
+    ]
+    for reason, detail in cases:
+        with mock.patch(TRANSPORT, side_effect=DirectChatError("LLM request failed", reason=reason)):
+            result = call_agent(spec, _request(spec), timeout=5, env=env)
+        assert (result.returncode, result.failure_kind, result.detail) == (
+            1, "provider_failed", detail), reason
+
+
+def test_direct_chat_keeps_rate_limit_and_truncated_compatibility():
+    from docich.llm.direct_http import DirectChatError, DirectChatTruncated
+    spec = parse_agents("amd-api:DeepSeek-V4.1-Flash")[0]
+    env = {"AMD_API_KEY": "SYNTHETIC_AMD", "DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1"}
+    with mock.patch(TRANSPORT, side_effect=DirectChatRateLimit("LLM rate limited")):
+        result = call_agent(spec, _request(spec), timeout=5, env=env)
+    assert (result.returncode, result.failure_kind, result.detail) == (79, "rate_limit", "rate_limit")
+    with mock.patch(TRANSPORT, side_effect=DirectChatTruncated("LLM reply truncated")):
+        result = call_agent(spec, _request(spec), timeout=5, env=env)
+    assert (result.returncode, result.failure_kind, result.detail) == (1, "truncated", "truncated")
+    # Unknown reasons are normalized to provider_failed before mapping.
+    with mock.patch(TRANSPORT, side_effect=DirectChatError("LLM request failed", reason="bogus")):
+        result = call_agent(spec, _request(spec), timeout=5, env=env)
+    assert (result.returncode, result.failure_kind, result.detail) == (
+        1, "provider_failed", "direct_chat_failed")

@@ -11,7 +11,7 @@ import time
 from typing import Callable
 
 from .backoff import BackoffStore, failure_backoff_seconds, model_backoff_seconds, safe_key
-from .contracts import AgentSpec, DispatchRequest, DispatchResult, LlmError, ProviderResult
+from .contracts import AgentSpec, DispatchRequest, DispatchResult, LlmError, ProviderResult, VALIDATOR_FAILURE_DETAILS
 from .images import image_capable, validate_images
 from .locks import FileLock, LockTimeout
 from .policy import (
@@ -129,6 +129,29 @@ def _safe_failure_kind(value: object, fallback: str) -> str:
     if isinstance(value, str) and value in KNOWN_FAILURE_KINDS and SAFE_FAILURE_RE.fullmatch(value):
         return value
     return fallback
+
+
+def _validate_output(validator, output: str) -> tuple[bool, str]:
+    """Return (accepted, bounded_detail); detail is empty when accepted."""
+
+    evaluate = getattr(validator, "evaluate", None)
+    if callable(evaluate):
+        try:
+            result = evaluate(output)
+        except Exception:
+            return False, "validator_exception"
+        if (not isinstance(result, tuple) or len(result) != 2
+                or type(result[0]) is not bool or not isinstance(result[1], str)):
+            return False, "validator_exception"
+        valid, reason = result
+        if valid:
+            return True, ""
+        return False, reason if reason in VALIDATOR_FAILURE_DETAILS else "validator_rejected"
+    try:
+        valid = bool(validator(output))
+    except Exception:
+        return False, "validator_exception"
+    return (True, "") if valid else (False, "validator_rejected")
 
 
 def _positive_float(value: object, default: float) -> float:
@@ -296,8 +319,8 @@ class Dispatcher:
         self.legacy_include_all_failed = self.env.get("DOCICH_LLM_LEGACY_ALL_FAILED", "1") != "0"
         self.legacy_include_winner = self.env.get("DOCICH_LLM_LEGACY_WINNER", "1") != "0"
 
-    def _record(self, legacy_agents: tuple[AgentSpec, ...] = (), **kwargs) -> None:
-        record(self.telemetry_dir, **kwargs)
+    def _record(self, legacy_agents: tuple[AgentSpec, ...] = (), detail: str = "", **kwargs) -> None:
+        record(self.telemetry_dir, detail=detail, **kwargs)
         if self.legacy_stats_dir is not None:
             record_legacy(
                 self.legacy_stats_dir,
@@ -466,11 +489,9 @@ class Dispatcher:
 
             valid = returncode == 0 and bool(output)
             validator_failed = False
+            validator_detail = ""
             if valid and request.validator is not None:
-                try:
-                    valid = bool(request.validator(output))
-                except Exception:
-                    valid = False
+                valid, validator_detail = _validate_output(request.validator, output)
                 validator_failed = not valid
             if valid:
                 self.store.clear_failure(spec)
@@ -487,13 +508,20 @@ class Dispatcher:
 
             fallback_kind = "invalid_output" if returncode == 0 else "provider_failed"
             failure_kind = "validator_failed" if validator_failed else _safe_failure_kind(result.failure_kind, fallback_kind)
-            if returncode == 79 or failure_kind == "rate_limit":
+            recorded_returncode = 0 if validator_failed else returncode
+            if validator_failed:
+                failure_detail = validator_detail or "validator_rejected"
+            elif spec.provider in DIRECT_CHAT_PROVIDERS:
+                failure_detail = result.detail if isinstance(result.detail, str) else ""
+            else:
+                failure_detail = ""
+            if not validator_failed and (returncode == 79 or failure_kind == "rate_limit"):
                 saw_rate_limit = True
                 try:
                     self.store.set(spec, model_backoff_seconds(spec, request.label, self.env))
                 except OSError:
                     pass
-            elif returncode != 0:
+            elif not validator_failed and returncode != 0:
                 try:
                     streak = self.store.record_failure(spec)
                     self.store.set(spec, failure_backoff_seconds(self.env, streak))
@@ -503,9 +531,10 @@ class Dispatcher:
                 event="failure",
                 label=request.label,
                 spec=spec,
-                returncode=returncode,
+                returncode=recorded_returncode,
                 failure_kind=failure_kind,
                 latency_ms=latency_ms,
+                detail=failure_detail,
             )
 
         final_kind = "rate_limit" if saw_rate_limit else "failed"

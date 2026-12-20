@@ -46,6 +46,40 @@ class AgentSpec:
 
 Validator = Callable[[str], bool]
 
+KNOWN_FAILURE_DETAILS = frozenset({
+    "direct_timeout",
+    "direct_worker_timeout",
+    "direct_transport_error",
+    "direct_http_400",
+    "direct_http_401",
+    "direct_http_403",
+    "direct_http_404",
+    "direct_http_429",
+    "direct_http_4xx",
+    "direct_http_5xx",
+    "direct_http_other",
+    "direct_invalid_profile",
+    "direct_invalid_request",
+    "direct_invalid_response",
+    "direct_worker_error",
+    "direct_chat_failed",
+    "validator_timeout",
+    "validator_spawn_error",
+    "validator_error",
+    "validator_empty_candidate",
+    "validator_provider_error_text",
+    "validator_japanese_guard_empty",
+    "validator_clean_empty",
+    "validator_invalid_comment_talk",
+    "validator_semantic_quality_rejected",
+    "validator_rejected",
+    "validator_exception",
+})
+
+VALIDATOR_FAILURE_DETAILS = frozenset(
+    detail for detail in KNOWN_FAILURE_DETAILS if detail.startswith("validator_")
+)
+
 
 @dataclass(frozen=True)
 class DispatchRequest:

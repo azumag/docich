@@ -78,6 +78,47 @@ def _validator_argv(command: str) -> list[str]:
     return argv
 
 
+_VALIDATOR_EXIT_REASONS = {
+    10: "validator_empty_candidate",
+    11: "validator_provider_error_text",
+    12: "validator_japanese_guard_empty",
+    13: "validator_clean_empty",
+    14: "validator_invalid_comment_talk",
+    15: "validator_semantic_quality_rejected",
+}
+
+
+class ExternalValidator:
+    """Exception-safe external validator returning a bounded failure detail."""
+
+    def __init__(self, argv: list[str], *, timeout_sec: float) -> None:
+        self.argv = argv
+        self.timeout_sec = float(timeout_sec)
+
+    def evaluate(self, candidate: str) -> tuple[bool, str]:
+        try:
+            completed = subprocess.run(
+                self.argv,
+                input=candidate.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=self.timeout_sec,
+                check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "validator_timeout"
+        except OSError:
+            return False, "validator_spawn_error"
+        except (UnicodeError, ValueError, subprocess.SubprocessError):
+            return False, "validator_error"
+        if completed.returncode == 0:
+            return True, ""
+        return False, _VALIDATOR_EXIT_REASONS.get(completed.returncode, "validator_rejected")
+
+    def __call__(self, candidate: str) -> bool:
+        return self.evaluate(candidate)[0]
+
+
 def make_validator(command: str, *, timeout_sec: float) -> Callable[[str], bool]:
     """Build an exception-safe validator that passes candidate text on stdin.
 
@@ -90,22 +131,7 @@ def make_validator(command: str, *, timeout_sec: float) -> Callable[[str], bool]
     argv = _validator_argv(command)
     if type(timeout_sec) not in (int, float) or not 0 < float(timeout_sec) <= 120:
         raise DirectGenerateError("validator timeout は 0〜120 秒に限ります")
-
-    def validate(candidate: str) -> bool:
-        try:
-            completed = subprocess.run(
-                argv,
-                input=candidate.encode("utf-8"),
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=float(timeout_sec),
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError, UnicodeError, ValueError):
-            return False
-        return completed.returncode == 0
-
-    return validate
+    return ExternalValidator(argv, timeout_sec=float(timeout_sec))
 
 
 def _config_tree_root(config_path: Path) -> Path:

@@ -131,3 +131,84 @@ def test_shell_wrapper_is_executable():
     assert wrapper.is_file()
     assert stat.S_IMODE(wrapper.stat().st_mode) & stat.S_IXUSR
     assert os.access(wrapper, os.X_OK)
+
+
+def test_external_validator_evaluate_reports_bounded_reasons(monkeypatch, tmp_path):
+    from docich.direct_generate_cli import ExternalValidator, _VALIDATOR_EXIT_REASONS
+
+    for code, reason in _VALIDATOR_EXIT_REASONS.items():
+        validator = ExternalValidator(
+            [sys.executable, "-c", f"raise SystemExit({code})"], timeout_sec=5)
+        assert validator.evaluate("candidate") == (False, reason)
+        assert validator("candidate") is False
+
+    ok = ExternalValidator([sys.executable, "-c", "raise SystemExit(0)"], timeout_sec=5)
+    assert ok.evaluate("candidate") == (True, "")
+    assert ok("candidate") is True
+    other = ExternalValidator([sys.executable, "-c", "raise SystemExit(1)"], timeout_sec=5)
+    assert other.evaluate("candidate") == (False, "validator_rejected")
+
+    slow = ExternalValidator(
+        [sys.executable, "-c", "import time; time.sleep(2)"], timeout_sec=0.1)
+    assert slow.evaluate("candidate") == (False, "validator_timeout")
+    missing = ExternalValidator([str(tmp_path / "missing-validator")], timeout_sec=1)
+    assert missing.evaluate("candidate") == (False, "validator_spawn_error")
+
+    def raise_value_error(*args, **kwargs):
+        raise ValueError("PRIVATE")
+    with monkeypatch.context() as patch:
+        patch.setattr("docich.direct_generate_cli.subprocess.run", raise_value_error)
+        broken = ExternalValidator(["validator"], timeout_sec=1)
+        assert broken.evaluate("candidate") == (False, "validator_error")
+
+    made = direct_generate_cli.make_validator(
+        f"{sys.executable} -c 'raise SystemExit(14)'", timeout_sec=5)
+    assert isinstance(made, ExternalValidator)
+    assert made.evaluate("candidate") == (False, "validator_invalid_comment_talk")
+
+
+def test_validator_failure_detail_reaches_native_telemetry_without_candidate_text(
+        monkeypatch, capsys, tmp_path):
+    import json
+    prompt = _prompt(tmp_path)
+    _llm_env(monkeypatch, tmp_path)
+    validator = tmp_path / "validator.py"
+    validator.write_text(
+        "#!/usr/bin/env python3\n"
+        "import sys\n"
+        "text = sys.stdin.read()\n"
+        "raise SystemExit(12 if text.startswith('PRIVATE_BAD') else 0)\n",
+        encoding="utf-8",
+    )
+    validator.chmod(0o755)
+    calls = []
+
+    def provider(spec, request, timeout=None, env=None):
+        calls.append(spec.raw)
+        output = "PRIVATE_BAD candidate" if len(calls) == 1 else "good candidate"
+        return ProviderResult(0, output=output)
+
+    monkeypatch.setattr("docich.llm.dispatch.call_agent", provider)
+    rc = direct_generate_cli.main([
+        "--label", "RADIO:theme",
+        "--prompt-file", str(prompt),
+        "--agents", "@direct_default",
+        "--config", str(LIVE_CONFIG),
+        "--validator-cmd", str(validator),
+    ])
+    captured = capsys.readouterr()
+    assert rc == 0 and captured.out == "good candidate"
+    assert "PRIVATE_BAD" not in captured.err
+
+    rows = [json.loads(line) for path in (tmp_path / "stats").glob("*.jsonl")
+            for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    failure = next(row for row in rows if row["event"] == "failure")
+    assert failure["failure_kind"] == "validator_failed"
+    assert failure["rc"] == 0
+    assert failure["detail"] == "validator_japanese_guard_empty"
+    raw = "".join(path.read_text(encoding="utf-8")
+                  for path in (tmp_path / "stats").glob("*.jsonl"))
+    assert "PRIVATE_BAD" not in raw and "good candidate" not in raw
+    # validator_failed never writes failure backoff/streak.
+    assert not (tmp_path / "backoff").exists()
+    assert not (tmp_path / "streak").exists()
