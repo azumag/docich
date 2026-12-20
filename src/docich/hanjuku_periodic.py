@@ -1800,7 +1800,7 @@ def reflection_ok(text, facts):
     if not isinstance(reflection, dict):
         return True
     chapter = reflection.get('chapter')
-    normalized = re.sub(r'\s+', '', text)
+    normalized = re.sub(r'\s+', '', text).translate(str.maketrans('０１２３４５６７８９', '0123456789'))
     if type(chapter) is int:
         if f'{chapter}章' not in normalized:
             return False
@@ -1809,8 +1809,8 @@ def reflection_ok(text, facts):
     if re.search(r'(?:この)?30分|三十分|定期報告', normalized):
         return False
     return not re.search(
-        r'次は|これから|予定|狙(?:う|います|っていく|っています)|'
-        r'目指(?:す|します|していく|しています)', normalized)
+        r'次は|これから|今後|予定|狙(?:う|います|っていく|っています|おう|いましょう)|'
+        r'目指(?:す|します|していく|しています|そう|しましょう)', normalized)
 
 
 def focus_clear(text, focus, facts, max_names=4):
