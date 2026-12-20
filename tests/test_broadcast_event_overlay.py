@@ -181,7 +181,7 @@ class BroadcastEventOverlayTests(unittest.TestCase):
             )
             self.assertEqual(indicators[0]["speech_kind"], "半熟英雄実況")
             self.assertEqual(indicators[0]["generation_provider"], "Direct HTTP amd-api")
-            self.assertEqual(indicators[0]["generation_model"], "DeepSeek-V4-Flash")
+            self.assertEqual(indicators[0]["generation_model"], "DeepSeek-V4.1-Flash")
 
     def test_corner_labels_cover_common_python_corners(self):
         self.assertEqual(MODULE._corner_label("crypto_paper"), "PAPERコーナー")
