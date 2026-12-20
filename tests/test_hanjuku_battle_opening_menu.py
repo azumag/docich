@@ -418,3 +418,73 @@ def test_opening_b_preempt_is_not_reused_on_later_ticks():
     # Stale tick: must send a fresh B instead of pretending frame 1's B is live.
     assert commands._human_menu_open(cur, 'survival', mem) == [p.pad('b')]
     assert 'opening_menu_b_issued_at' not in cur
+
+
+def test_opening_b_preempt_fires_on_zero_misread_when_fallback_hp_is_critical():
+    # docich#7522: ヘスティア beat マフィン at 5 HP and the エッジ successor
+    # opening frame read ally_hp=0.  The raw zero failed the `ally_hp > 0`
+    # guard, the preempt never fired, and she died in 22 seconds with every
+    # card held.  The opening HP of a battle is never truly 0 (#5983), so the
+    # last measured HP must stand in for the evaluation.
+    from docich.hanjuku.flows import battle as battle_flow
+    from docich.hanjuku.state.regions import world
+
+    mem = {'chapter': 11, 'tick': 100, 'egg_uses': {}, '_records': []}
+    world(mem)['general_hp'] = {'ヘスティア': {'hp': 5, 'max': 100, 'tick': 99}}
+    screen = battle({'battle': {'ally': 'ヘスティア', 'enemy': 'エッジ',
+                                'ally_hp': 0, 'enemy_hp': 99}})
+    assert battle_flow.battle_step(screen, mem) == [p.pad('b')]
+    assert 'opening_menu_b_sent' in mem
+    rec = [r for r in mem['_records'] if r.get('decision') == 'battle_opening_b_preempt'][-1]
+    assert rec['observed_metric']['ally_hp'] == 0
+    assert rec['observed_metric']['ally_hp_evaluated'] == 5
+
+
+def test_opening_b_preempt_stays_silent_on_zero_misread_with_healthy_fallback():
+    from docich.hanjuku.flows import battle as battle_flow
+    from docich.hanjuku.state.regions import world
+
+    mem = {'chapter': 11, 'tick': 100, 'egg_uses': {}, '_records': []}
+    world(mem)['general_hp'] = {'ヘスティア': {'hp': 80, 'max': 100, 'tick': 99}}
+    screen = battle({'battle': {'ally': 'ヘスティア', 'enemy': 'エッジ',
+                                'ally_hp': 0, 'enemy_hp': 99}})
+    assert battle_flow.battle_step(screen, mem) == []
+    assert 'opening_menu_b_sent' not in mem
+
+    # No fallback measurement at all: the zero stays unread, no preempt.
+    unknown_mem = {'chapter': 11, 'tick': 100, 'egg_uses': {}, '_records': []}
+    assert battle_flow.battle_step(screen, unknown_mem) == []
+    assert 'opening_menu_b_sent' not in unknown_mem
+
+
+def test_battle_end_refreshes_general_hp_with_the_closing_measurement():
+    # Without the refresh, general_hp only carries the HP a general *entered*
+    # her last fight with, and the zero-read correction restores a stale
+    # healthy value after a grind (docich#7522).
+    from docich.hanjuku.flows import battle as battle_flow
+    from docich.hanjuku.state.regions import world
+
+    mem = {'chapter': 11, 'tick': 100, '_records': [],
+           'battle': {'ally': 'ヘスティア', 'enemy': 'マフィン',
+                      'ally_hp': 5, 'enemy_hp': 0, 'away': 1,
+                      'side': 'attack', 'castle': 'ジャンセニア'}}
+    world(mem)['general_hp'] = {'ヘスティア': {'hp': 80, 'max': 100, 'tick': 90}}
+    battle_flow.battle_end(mem, 'battle')
+    row = world(mem)['general_hp']['ヘスティア']
+    assert row['hp'] == 5
+    assert row['max'] == 100
+    assert row['tick'] == 100
+
+
+def test_battle_end_does_not_write_zero_hp_into_general_hp():
+    from docich.hanjuku.flows import battle as battle_flow
+    from docich.hanjuku.state.regions import world
+
+    mem = {'chapter': 11, 'tick': 100, '_records': [],
+           'battle': {'ally': 'ヘスティア', 'enemy': 'エッジ',
+                      'ally_hp': 0, 'enemy_hp': 99, 'away': 1,
+                      'side': 'attack', 'castle': 'ジャンセニア',
+                      'ally_hp_positive_seen': True}}
+    world(mem)['general_hp'] = {'ヘスティア': {'hp': 5, 'max': 100, 'tick': 90}}
+    battle_flow.battle_end(mem, 'battle')
+    assert world(mem)['general_hp']['ヘスティア']['hp'] == 5
