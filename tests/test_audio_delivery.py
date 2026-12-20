@@ -21,7 +21,7 @@ root, phase = Path(sys.argv[1]), sys.argv[2]
 source = sys.argv[3] if len(sys.argv) > 3 else "crypto_paper"
 original = os.replace
 def replace(src, dst):
-    publishing = Path(dst).name.startswith("comment_announce_")
+    publishing = Path(dst).name.startswith("comment_announce_") and Path(dst).suffix == ".txt"
     if phase == "before_publish" and publishing:
         os._exit(81)
     result = original(src, dst)

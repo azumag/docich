@@ -199,9 +199,10 @@ def enqueue_speech(g: GlobalConfig, text: str, *, event_id: str = "", corner_own
         speaker = resolve_meriken_speaker(g, root)
     try:
         from .. import webui
+        model_kwargs = {"generation_model": generation_model} if generation_model else {}
         result = webui._enqueue_audio_text(
             root, speech_text, "crypto_paper", speaker=speaker, delivery_key=event_id,
-            generation_model=generation_model,
+            **model_kwargs,
         )
     except Exception as exc:
         raise SorenOutputError("Soren audio queue delivery failed") from exc
