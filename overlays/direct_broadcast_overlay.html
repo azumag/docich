@@ -3711,21 +3711,7 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
   function isSpeechGenerator(item) {
     return String(item?.key || '') === 'say';
   }
-  function generatorBanner(gens) {
-    const speech = gens.find((g) => isSpeechGenerator(g)) || null;
-    if (speech) {
-      return { item: speech, icon: '🔊', label: '読み上げ中', body: '音声を読み上げています…' };
-    }
-    const thinking = gens.filter((g) => !isSpeechGenerator(g));
-    if (!thinking.length) return null;
-    return {
-      item: thinking[0],
-      icon: '🧠',
-      label: 'AI思考中',
-      body: 'AIが応答を生成しています…',
-    };
-  }
-  function renderSpeedrunChips(workActive, workState, bannerActive, banner) {
+  function renderSpeedrunChips(workActive, workState) {
     if (workActive) {
       speedrunView.workChip.textContent = `⚙ ${String(workState.title || '作業中').slice(0, 18)}`;
       speedrunView.workChip.classList.add('active');
@@ -3733,13 +3719,9 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       speedrunView.workChip.textContent = '';
       speedrunView.workChip.classList.remove('active');
     }
-    if (bannerActive) {
-      speedrunView.commentChip.textContent = `${banner?.icon || '🧠'} ${String(banner?.label || 'AI思考中').slice(0, 16)}`;
-      speedrunView.commentChip.classList.add('active');
-    } else {
-      speedrunView.commentChip.textContent = '';
-      speedrunView.commentChip.classList.remove('active');
-    }
+    // 読み上げ/AI思考は下部カードだけに出す。上部レールへ重複表示しない。
+    speedrunView.commentChip.textContent = '';
+    speedrunView.commentChip.classList.remove('active');
   }
   function renderSpeedrunTimer(timer) {
     if (!timer || !speedrunSurfaceVisible()) {
@@ -3748,7 +3730,7 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       speedrunView.stale.textContent = '';
       stopSpeedrunClock();
       setSpeedrunTimerActive(false);
-      renderSpeedrunChips(false, {}, false, null);
+      renderSpeedrunChips(false, {});
       return false;
     }
     setSpeedrunTimerActive(true);
@@ -3774,25 +3756,18 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
     const workState = state?.notifications?.work || {};
     const workActive = Boolean(workState.active);
     const genTop = document.getElementById('gen-top');
-    let bannerActive = false;
-    let banner = null;
-    try {
-      const gens = Array.isArray(state?.notifications?.generators) ? state.notifications.generators : [];
-      banner = generatorBanner(gens);
-      bannerActive = Boolean(banner);
-    } catch { bannerActive = false; banner = null; }
-    // スピードランタイマー > 作業中 > 読み上げ/AI思考 > 4行サマリ。
-    // タイマー中は作業/読み上げ/AI思考を左下の小さなチップへ縮め、タイマーを隠さない。
+    // スピードランタイマー > 作業中 > 4行サマリ。読み上げ/AI思考は下部カードに
+    // 既に出るため、上部バナー・チップ・作業中本文へ重複表示しない。
     if (state?.speedrunTimer && speedrunSurfaceVisible()) {
       summary.style.display = 'none';
       work.classList.remove('active');
       genTop.classList.remove('active');
       renderSpeedrunTimer(state.speedrunTimer);
-      renderSpeedrunChips(workActive, workState, bannerActive, banner);
+      renderSpeedrunChips(workActive, workState);
       return;
     }
     renderSpeedrunTimer(null);
-    // 作業インジケーター領域に読み上げ/AI思考を表示: work優先、次に読み上げ/AI思考、最後にサマリ
+    // 作業インジケーターだけを上部へ出し、通常時は4行サマリへ戻す。
     if (workActive) {
       work.classList.add('active');
       genTop.classList.remove('active');
@@ -3800,20 +3775,6 @@ html[data-hanjuku-summon="1"] .hanjuku-skill-row { font-size: 11px; }
       work.querySelector('.work-title').textContent = workState.title || 'システム作業中';
       work.querySelector('.work-body').textContent = workState.body || '';
       work.querySelector('.work-elapsed').textContent = elapsedLabel(workState.ts);
-      if (bannerActive) {
-        const bodyEl = work.querySelector('.work-body');
-        if (bodyEl && banner) bodyEl.textContent = `${workState.body || ''}  |  ${banner.icon} ${banner.label} ${elapsedLabel(banner.item?.ts)}`.trim();
-      }
-    } else if (bannerActive) {
-      work.classList.remove('active');
-      summary.style.display = 'none';
-      genTop.classList.add('active');
-      const labelEl = genTop.querySelector('.gen-top-label');
-      if (labelEl) labelEl.textContent = `${banner.icon} ${banner.label}`;
-      const bodyEl = genTop.querySelector('.gen-top-body');
-      if (bodyEl) bodyEl.textContent = banner.body;
-      const elapsedEl = genTop.querySelector('.gen-top-elapsed');
-      if (elapsedEl) elapsedEl.textContent = elapsedLabel(banner.item?.ts);
     } else {
       work.classList.remove('active');
       genTop.classList.remove('active');
