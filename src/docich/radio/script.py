@@ -37,6 +37,7 @@ class ScriptResult:
     scope: str = "unknown"
     script: ParsedScript | None = field(default=None, repr=False)
     materials: tuple[VerifiedWebMaterial, ...] = field(default=(), repr=False)
+    agent: str = ""
 
     @property
     def ok(self) -> bool:
@@ -158,4 +159,5 @@ def generate_script(
         return ScriptResult("generation_failed", prepared.scope)
     if clock() >= deadline:
         return ScriptResult("timeout", prepared.scope)
-    return ScriptResult(prepared.status, prepared.scope, script, prepared.materials)
+    return ScriptResult(prepared.status, prepared.scope, script, prepared.materials,
+                        result.last_agent or "")

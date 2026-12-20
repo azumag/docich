@@ -103,11 +103,12 @@ def test_api_only_skips_collection_and_uses_existing_envelope():
     seen = []
     def generator(g, **kwargs):
         seen.append(kwargs)
-        return DispatchResult(0, output=OUTPUT)
+        return DispatchResult(0, output=OUTPUT, last_agent=AGENT)
     result = script.generate_script("架空の散歩のつなぎ話", [], agents=AGENT, env=ENV,
         transport=lambda *a, **kw: decision("api_only"), material_collector=fail_call,
         generator=generator)
     assert result.ok and result.scope == "api_only" and not result.materials
+    assert result.agent == AGENT
     assert result.script.body == BODY and result.script.summary == "架空の散歩です。"
     prompt = seen[0]["prompt_text"]
     assert json.loads(prompt.split("INPUT_JSON:\n", 1)[1])["materials"] == []

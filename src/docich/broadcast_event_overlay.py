@@ -56,6 +56,138 @@ def read_work_indicator(path: Path, now: int | None = None) -> dict[str, Any] | 
     return item
 
 
+DIRECT_PROVIDER_SUFFIX = "-api"
+CONTROL_CHARS = dict.fromkeys(range(32))
+
+CORNER_LABELS = {
+    "hanjuku_commentary": "半熟英雄実況",
+    "hanjuku:commentary": "半熟英雄実況",
+    "hanjuku_terminal": "半熟英雄総括",
+    "jiji-news": "時事ニュース",
+    "doushi:ranking": "同志カード大賞",
+    "comment": "コメント",
+    "comment:reply": "コメント",
+    "soren91": "メリケンAI",
+    "work_indicator": "作業報告",
+    "improve_progress": "改善状況",
+}
+RADIO_CORNER_LABELS = {
+    "theme": "テーマ",
+    "news": "ニュース",
+    "strategy": "戦略",
+    "rollback": "振り返り",
+    "weather": "天気予報",
+    "fortune": "占い",
+    "market": "市場",
+    "dinner": "夕食",
+    "zaitech": "財テク",
+    "fudosan": "不動産",
+    "deals": "特売",
+    "survival": "サバイバル",
+    "rakugo": "落語",
+    "breakfast": "朝食",
+    "lunch": "昼食",
+    "devil_dict": "悪魔の辞典",
+    "ai_knowledge": "AI知識",
+    "soviet_quiz": "ソ連クイズ",
+    "bluegrass": "ブルーグラス",
+    "redefine": "再定義",
+    "soviet_lifehack": "ソ連生活術",
+    "world_dinner": "世界の夕食",
+    "night_snack": "夜食",
+    "finance": "金融",
+    "capitalism": "資本主義",
+    "music_knowledge": "音楽知識",
+    "danger_zone": "危険地帯",
+    "health": "健康",
+    "wiki": "Wiki",
+    "sightseeing": "観光",
+    "whatday": "今日は何の日",
+    "local_japan": "日本各地",
+    "soviet": "ソ連",
+    "jiji": "時事ニュース",
+}
+
+
+def _clean_overlay_text(value: object, limit: int = 64) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.translate(CONTROL_CHARS).split())
+    return text[:limit].strip()
+
+
+def _speech_meta_path(content: str, base_path: Path) -> Path | None:
+    raw = _clean_overlay_text(content, 512)
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        path = base_path / path
+    text = str(path)
+    for suffix in (".playing", ".txt"):
+        if text.endswith(suffix):
+            text = text[:-len(suffix)]
+            break
+    return Path(text + ".meta.json")
+
+
+def _read_speech_meta(content: str, base_path: Path) -> dict[str, object]:
+    path = _speech_meta_path(content, base_path)
+    if path is None:
+        return {}
+    try:
+        if path.stat().st_size > 65536:
+            return {}
+        value = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _corner_label(raw: object) -> str:
+    value = _clean_overlay_text(raw, 80)
+    if not value:
+        return ""
+    for suffix in (":ja-fallback", ":ja-render", ":bilingual"):
+        if value.endswith(suffix):
+            value = value[:-len(suffix)]
+    if value in CORNER_LABELS:
+        return CORNER_LABELS[value]
+    lower = value.lower()
+    if lower.startswith("radio_render:"):
+        value = value.split(":", 1)[1]
+    elif lower.startswith("radio:"):
+        value = value.split(":", 1)[1]
+    elif "comment" in lower:
+        return "コメント"
+    elif "hanjuku" in lower:
+        return "半熟英雄実況"
+    if value in RADIO_CORNER_LABELS:
+        return RADIO_CORNER_LABELS[value]
+    return _clean_overlay_text(value.replace("_", " "), 32)
+
+
+def _generation_label(raw: object) -> str:
+    value = _clean_overlay_text(raw, 96)
+    if not value or value == "unknown":
+        return ""
+    if value == "docich-native":
+        return value
+    provider, _, model = value.partition(":")
+    model_name = model.rsplit("/", 1)[-1] if model else ""
+    if provider.endswith(DIRECT_PROVIDER_SUFFIX):
+        return f"Direct HTTP {model_name or value}"
+    return f"coding agent {value}"
+
+
+def _speech_details(label_hint: str, content: str, base_path: Path) -> list[str]:
+    meta = _read_speech_meta(content, base_path)
+    chain = meta.get("chain") if isinstance(meta.get("chain"), dict) else {}
+    corner = _corner_label(meta.get("corner") or label_hint)
+    model = _generation_label(meta.get("model") or chain.get("final") or chain.get("primary"))
+    return [part for part in (corner, model) if part]
+
+
 def _pid_alive(pid: int) -> bool:
     if pid <= 0:
         return False
@@ -167,6 +299,7 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
         say_ts = 0
         say_owner_pid = 0
         say_label_extra = ""
+        say_content = ""
         say_found = False
         say_phase = ""
         # 0) speaking.json – 実再生中は再生時間が 40s を超えても残す。
@@ -201,31 +334,32 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
         # 1) current_source – 再生ロック取得後の再生待ち/再生中/リトライ待ち
         cs_path = qdir / "current_source"
         try:
-            line = ""
-            if not say_found:
-                line = cs_path.read_text(encoding="utf-8", errors="replace").strip()
+            line = cs_path.read_text(encoding="utf-8", errors="replace").strip()
             if line:
                 parts = line.split("|")
                 owner_raw = parts[0] if len(parts) > 0 else ""
-                say_phase = parts[1] if len(parts) > 1 else ""
+                current_phase = parts[1] if len(parts) > 1 else ""
+                say_content = parts[2] if len(parts) > 2 else ""
                 ts_raw = parts[3] if len(parts) > 3 else ""
                 say_label_extra = parts[4] if len(parts) > 4 else ""
-                if ts_raw.isdigit():
-                    say_ts = int(ts_raw)
-                else:
-                    try:
-                        say_ts = int(cs_path.stat().st_mtime)
-                    except OSError:
-                        say_ts = now
-                owner_str = owner_raw.split(":")[0] if ":" in owner_raw else owner_raw
-                if owner_str.isdigit():
-                    say_owner_pid = int(owner_str)
-                age = now - say_ts
-                if say_phase in ("waiting", "playing", "retry_wait"):
-                    alive = bool(say_owner_pid) and _pid_alive(say_owner_pid)
-                    window = say_alive_stale if alive else say_dead_stale
-                    if 0 <= age <= window:
-                        say_found = True
+                if not say_found:
+                    say_phase = current_phase
+                    if ts_raw.isdigit():
+                        say_ts = int(ts_raw)
+                    else:
+                        try:
+                            say_ts = int(cs_path.stat().st_mtime)
+                        except OSError:
+                            say_ts = now
+                    owner_str = owner_raw.split(":")[0] if ":" in owner_raw else owner_raw
+                    if owner_str.isdigit():
+                        say_owner_pid = int(owner_str)
+                    age = now - say_ts
+                    if say_phase in ("waiting", "playing", "retry_wait"):
+                        alive = bool(say_owner_pid) and _pid_alive(say_owner_pid)
+                        window = say_alive_stale if alive else say_dead_stale
+                        if 0 <= age <= window:
+                            say_found = True
         except OSError:
             pass
         except Exception:
@@ -295,23 +429,9 @@ def read_gen_indicators(now: int) -> list[dict[str, Any]]:
                 pass
         if say_found:
             label = "読み上げ中"
-            hint = say_label_extra.strip() if say_label_extra else ""
-            if hint:
-                hl = hint.lower()
-                if "comment" in hl:
-                    hint = "コメント"
-                elif "radio" in hl:
-                    if ":" in hint:
-                        corner = hint.split(":", 1)[1].strip()
-                        hint = f"ラジオ {corner}" if corner else "ラジオ"
-                    else:
-                        hint = "ラジオ"
-                elif "soren91" in hl:
-                    hint = "soren91"
-                else:
-                    hint = hint[:20]
-                if hint:
-                    label = f"読み上げ中 ({hint})"
+            details = _speech_details(say_label_extra, say_content, base_path)
+            if details:
+                label = f"読み上げ中 ({' / '.join(details)})"
             # owner が死んでいる古い ghost は弾く（上ですでに window で弾いている）
             indicators.append({
                 "key": "say",

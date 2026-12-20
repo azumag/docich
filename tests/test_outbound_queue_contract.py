@@ -139,6 +139,25 @@ class OutboundQueueShellContractTests(unittest.TestCase):
         self.assertEqual(json.loads(sidecar.read_text(encoding="utf-8"))["game"], "hanjuku-hero")
         self.assertTrue(Path(str(target) + ".speaker").exists())
 
+    def test_audio_generation_metadata_is_published_before_text_and_validated(self):
+        result = self.shell(
+            'COMMENT_AUDIO_GENERATION_MODEL="amd-api:DeepSeek-V4-Flash"; '
+            'enqueue_audio_text narration weather'
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        target, = (self.work / "comment queue").glob("*.txt")
+        meta = Path(str(target)[:-4] + ".meta.json")
+        self.assertEqual(
+            json.loads(meta.read_text(encoding="utf-8")),
+            {"model": "amd-api:DeepSeek-V4-Flash", "corner": "weather"},
+        )
+
+        result = self.shell(
+            'COMMENT_AUDIO_GENERATION_MODEL="bad model"; '
+            'enqueue_audio_text invalid-metadata weather'
+        )
+        self.assertNotEqual(result.returncode, 0)
+
     def test_runtime_scoped_audio_dedupe_allows_later_scope_but_repeats_same_scope_once(self):
         fence_json = json.dumps(
             {

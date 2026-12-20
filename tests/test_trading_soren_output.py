@@ -63,6 +63,26 @@ class TestSorenOutputAdapter(unittest.TestCase):
                 with self.assertRaises(soren_output.SorenOutputError):
                     soren_output.send_overlay(g, payload)
 
+    def test_audio_generation_model_is_forwarded_as_queue_metadata_env(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = config.load_global(Path(tmp))
+            with mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(returncode=0, stderr="")
+                soren_output.enqueue_audio_text(
+                    g, "本文", context="weather",
+                    generation_model="amd-api:DeepSeek-V4-Flash",
+                )
+            env = run.call_args.kwargs["env"]
+            self.assertEqual(env["COMMENT_AUDIO_GENERATION_MODEL"], "amd-api:DeepSeek-V4-Flash")
+
+            with mock.patch("subprocess.run") as run:
+                run.return_value = mock.Mock(returncode=0, stderr="")
+                with self.assertRaises(soren_output.SorenOutputError):
+                    soren_output.enqueue_audio_text(
+                        g, "本文", context="weather", generation_model="bad model",
+                    )
+            run.assert_not_called()
+
     def test_speech_reuses_existing_soren_audio_queue_with_event_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = config.load_global(Path(tmp))

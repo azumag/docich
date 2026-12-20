@@ -89,7 +89,7 @@ def _item_max_age(item, max_age):
     return min(max_age, PLAN_MAX_AGE_S) if item.get('evidence_kind') == 'plan' else max_age
 
 
-def deliver_scene(g, game, runtime_dir, snapshot, text):
+def deliver_scene(g, game, runtime_dir, snapshot, text, *, generation_model=''):
     """Deliver generated event commentary through the existing fenced sink.
 
     Legacy template delivery may be disabled independently. The scene worker
@@ -108,6 +108,8 @@ def deliver_scene(g, game, runtime_dir, snapshot, text):
     item = {**{key: snapshot[key] for key in scene.KEYS}, 'seq': request['seq'],
             'key': request['event_key'], 'text': text, 'at': request['at'],
             'evidence_kind': 'observation'}
+    if isinstance(generation_model, str) and generation_model:
+        item['generation_model'] = generation_model
 
     def enqueue(*args, **kwargs):
         # This check is immediately before queue I/O, after the transition
@@ -121,7 +123,8 @@ def deliver_scene(g, game, runtime_dir, snapshot, text):
                     min(cfg['max_age_s'], request['expires_at'] - request['at']))
 
 
-def deliver_periodic(g, game, runtime_dir, identity, text, *, at, max_age, seq=0):
+def deliver_periodic(g, game, runtime_dir, identity, text, *, at, max_age, seq=0,
+                     generation_model=''):
     """Speak one periodic recap through the same fenced audio sink as scenes.
 
     This is a delivery-only entry: the caller has already grounded the text and
@@ -140,6 +143,8 @@ def deliver_periodic(g, game, runtime_dir, identity, text, *, at, max_age, seq=0
     max_age = min(float(max_age), 120.0)
     item = {**identity, 'seq': seq, 'key': f'periodic:{int(at)}', 'text': text,
             'at': at, 'evidence_kind': 'periodic'}
+    if isinstance(generation_model, str) and generation_model:
+        item['generation_model'] = generation_model
     return _deliver(g, runtime_dir, item, settings(game)['speaker'], enqueue_audio_text,
                     max_age, manage_busy=False)
 
@@ -224,8 +229,10 @@ def _deliver(g, runtime_dir: Path, item: dict, speaker: str, enqueue, max_age, *
             status = shared_section(g.state_dir, deliver_active, timeout_s=0)
             if status == 'ready':
                 fence = {**identity, 'expires_at': item['at'] + max_age}
+                generation_kwargs = ({'generation_model': item['generation_model']}
+                                     if item.get('generation_model') else {})
                 enqueue(g, item['text'], context='hanjuku_commentary', speaker=speaker,
-                        runtime_fence=fence)
+                        runtime_fence=fence, **generation_kwargs)
                 status = 'enqueued'
     except FenceLost:
         status = 'skipped:generation_mismatch' if terminal else 'skipped:fence_lost'

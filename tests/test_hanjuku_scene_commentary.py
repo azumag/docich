@@ -172,6 +172,19 @@ def test_failed_generation_is_consumed_once_with_no_fixed_fallback(live):
     assert not any('text' in row or 'prompt' in row for row in rows)
 
 
+def test_scene_generation_agent_reaches_delivery(live):
+    delivered = {}
+    def deliver(*args, **kwargs):
+        delivered.update(kwargs)
+        return 'enqueued'
+    status = consume(
+        live,
+        generate=lambda *a: worker.GenerationOutput(OUTPUT, 'RADIO_AGENTS', 'amd:DeepSeek-V4-Flash'),
+        deliver=deliver)
+    assert status == 'enqueued'
+    assert delivered['generation_model'] == 'amd:DeepSeek-V4-Flash'
+
+
 def test_success_and_delivery_failure_are_separate_stages(live):
     assert consume(live, deliver=lambda *a: 'delivery_failed') == 'delivery_failed'
     state = json.loads((live.runtime / scene.WORKER_FILE).read_text())
