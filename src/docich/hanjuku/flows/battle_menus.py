@@ -830,6 +830,26 @@ def _okunote_last_resort_gate(cur, last_resort, now=None):
     return True
 
 
+def _has_monster_menu_context(screen):
+    """True when a monster skill menu carries readable ally, enemy and skills."""
+    if screen.kind != 'monster_menu':
+        return False
+    rows = getattr(screen, 'menu_rows', None) or ()
+    has_skill = any('もどれ' not in ''.join((getattr(line, 'known', '') or '').split())
+                    for line in rows)
+    if not has_skill:
+        return False
+    panel = {row.side: row for row in (getattr(screen, 'egg_rows', None) or ()) if row.side}
+    ally, enemy = panel.get('ally'), panel.get('enemy')
+    return (
+        ally is not None and enemy is not None
+        and isinstance(ally.name, str) and bool(ally.name)
+        and isinstance(enemy.name, str) and bool(enemy.name)
+        and type(ally.hp) is int and ally.hp > 0
+        and type(enemy.hp) is int and enemy.hp > 0
+    )
+
+
 def orphan_battle_menu_step(screen, mem, *, owner_active=None):
     """Close an unbound parent menu finitely, then require new native context.
 
@@ -878,9 +898,10 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
     parent = screen.kind == 'battle_menu'
     if not parent and flow is None and not restored:
         return None
-    if not parent and screen.kind not in {
+    if not parent and (screen.kind not in {
             'unknown', 'text', 'battle_menu_pending', 'okunote_menu',
-            'monster_menu', 'monster_menu_pending', 'egg_choice_menu', 'egg_battle_menu'}:
+            'monster_menu', 'monster_menu_pending', 'egg_choice_menu', 'egg_battle_menu'}
+            or _has_monster_menu_context(screen)):
         mem.pop('orphan_battle_menu', None)
         mem.pop('resume_battle_menu', None)
         _record(mem, 'battle_menu_reobserved',

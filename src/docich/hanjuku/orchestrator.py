@@ -163,6 +163,12 @@ def _note_input_silence(mem, kind, phase, actions, streak):
         for key in ('house', 'month_sub', 'y_jump', 'resume_egg_ritual', 'launch_probe'):
             if owned_value(mem, key):
                 owners[key] = True
+        orphan = mem.get('orphan_battle_menu')
+        if orphan:
+            owners['orphan_battle_menu'] = (
+                {'attempts': orphan.get('attempts')}
+                if isinstance(orphan, dict) else True
+            )
         for key in ('recall', 'sortie_attempt', 'departure_request'):
             value = flow_state.get(key)
             if value:

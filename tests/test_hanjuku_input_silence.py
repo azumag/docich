@@ -66,11 +66,13 @@ def test_count_survives_across_restart_state():
 def test_owner_snapshot_lists_live_bounded_wait_keys():
     mem = _mem()
     mem['battle'] = {'ally_hp': 10, 'enemy_hp': 5}
+    mem['orphan_battle_menu'] = {'identity': {'runtime_id': 'g1740'}, 'attempts': 2}
     mem['sortie_launch_pending'] = {'kind': 'launch', 'probe': 'abc'}
     for _ in range(60):
         _note_input_silence(mem, 'map', 'field', [], 7)
     metric = _records(mem)[0]['observed_metric']
     assert metric['owners']['battle'] is True
+    assert metric['owners']['orphan_battle_menu'] == {'attempts': 2}
     assert metric['sortie_launch_pending'] == {'kind': 'launch', 'probe': 'abc'}
     assert metric['frozen_streak'] == 7
 
