@@ -98,7 +98,8 @@ class PaperCornerManager:
         self.g, self.clock, self.sleep = g, clock, sleep
         self.overlay, self.speech = overlay, speech
         import tomllib
-        raw = tomllib.loads(g.config_path.read_text()).get('paper_corner', {})
+        config_doc = tomllib.loads(g.config_path.read_text())
+        raw = config_doc.get('paper_corner', {})
         self.enabled = raw.get('enabled', False)
         self.hour = raw.get('start_hour', 22)
         self.tz = ZoneInfo(raw.get('timezone', 'Asia/Tokyo'))
@@ -106,8 +107,8 @@ class PaperCornerManager:
             raise ValueError('invalid paper corner schedule')
         # Optional AI narration/improvement delegation. Empty means fallback-only
         # narration or no improvement job (end of corner).
-        self.script_agents = self._optional_agents(raw, 'script_agents')
-        self.direct_script_agents = self._optional_agents(raw, 'direct_script_agents')
+        self.script_agents = self._optional_agents(config_doc, raw, 'script_agents')
+        self.direct_script_agents = self._optional_agents(config_doc, raw, 'direct_script_agents')
         from .trading.cli import _paper_corner_improve_agents
         self.improve_agents = _paper_corner_improve_agents(g)
         script_timeout = raw.get('script_timeout_s', 180)
@@ -182,13 +183,17 @@ class PaperCornerManager:
             self._announce_stream_game(previous)
 
     @staticmethod
-    def _optional_agents(raw, key: str) -> str:
+    def _optional_agents(doc, raw, key: str) -> str:
         value = raw.get(key, '')
         if value is None:
             return ''
         if not isinstance(value, str):
             raise ValueError(f'invalid paper corner {key}')
-        return value.strip()
+        from .llm.policy import resolve_toml_chain
+        try:
+            return resolve_toml_chain(doc, value)
+        except ValueError:
+            return ''
 
     def save(self, state):
         if state.get('status') == 'active':

@@ -212,16 +212,16 @@ dashboard_port = 8799
 # 開始ナレーションのAI委任先チェーン。非空にすると課金LLM実行の合意とみなす
 # (tick 内で DOCICH_ALLOW_REAL_AI=1 を付与して実実行する)。失敗時は
 # 決定論的フォールバック文面を読み上げるためコーナーは止まらない。
-script_agents = "amd:DeepSeek-V4-Flash,opencode-go:muse-ember-1.1,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
+script_agents = "@direct_default"
 # DOCICH_PAPER_SCRIPT_DIRECT_ENABLED=1 のときだけ使うdirect-only候補。
 # 未設定/0では上の既存script_agentsを維持する。本番flagはこのPRでは変更しない。
-direct_script_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
+direct_script_agents = "@direct_default"
 script_timeout_s = 240
 # 終了後の戦略パラメータ改善の委任先。非空で改善ジョブを切り離し起動する。
-improve_agents = "amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash,opencode-go:muse-ember-1.1,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash"
+improve_agents = "@direct_default"
 # DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1 のときだけ使うdirect-only候補。
 # 未設定/0では従来improve_agentsを維持。本番flagはこのPRでは変更しない。
-improve_direct_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
+improve_direct_agents = "@direct_default"
 
 # メリケン実行adapter。共通catalogでPAPER/各ゲームと同列に選択される。
 # start_hourは共通rotation有効時には選択時刻へ影響しない旧daily互換値。

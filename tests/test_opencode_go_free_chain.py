@@ -117,8 +117,14 @@ def test_live_profile_chains_exclude_free_go_models():
     assert "improve_direct_agents" not in profile["retro_corner"]
     assert "improve_direct_agents" in profile["paper_corner"]
     chains = {
-        "paper_corner.script_agents": profile["paper_corner"]["script_agents"],
-        "paper_corner.improve_agents": profile["paper_corner"]["improve_agents"],
+        "paper_corner.script_agents": resolve_toml_chain(
+            profile, profile["paper_corner"]["script_agents"]),
+        "paper_corner.improve_agents": resolve_toml_chain(
+            profile, profile["paper_corner"]["improve_agents"]),
+        "paper_corner.direct_script_agents": resolve_toml_chain(
+            profile, profile["paper_corner"]["direct_script_agents"]),
+        "paper_corner.improve_direct_agents": resolve_toml_chain(
+            profile, profile["paper_corner"]["improve_direct_agents"]),
         "tsuitate_corner.review_agents": resolve_toml_chain(
             profile, profile["tsuitate_corner"]["review_agents"]),
         "jiji_news_corner.script_agents": resolve_toml_chain(

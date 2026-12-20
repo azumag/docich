@@ -251,6 +251,21 @@ class PaperTests(unittest.TestCase):
         profile.write_text("[paper_corner]\nimprove_agents = ''\n")
         return Runtime(SimpleNamespace(state_dir=self.root / "run", config_path=profile), market, settings)
 
+    def test_market_ai_fallback_resolves_paper_corner_chain_preset(self):
+        r = self.runtime()
+        try:
+            r.settings["ai"]["agents"] = ""
+            chain = "amd-api:DeepSeek-V4-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"
+            r.g.config_path.write_text(
+                '[llm.chains]\n'
+                f'direct_default = "{chain}"\n'
+                '[paper_corner]\nimprove_agents = "@direct_default"\n')
+            self.assertEqual(r._improvement_agents(), chain)
+            r.g.config_path.write_text('[paper_corner]\nimprove_agents = "@missing"\n')
+            self.assertEqual(r._improvement_agents(), "")
+        finally:
+            r.book.close()
+
     def test_market_ai_direct_flag_selects_direct_only_chain(self):
         r = self.runtime()
         try:
