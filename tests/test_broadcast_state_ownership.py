@@ -81,6 +81,9 @@ class BroadcastStateOwnershipTest(unittest.TestCase):
         self.assertIsNotNone(say)
         self.assertEqual(say["label"], "読み上げ中 (コメント)")
         self.assertEqual(say["phase"], "playing")
+        self.assertEqual(say["speech_kind"], "コメント")
+        self.assertEqual(say["generation_provider"], "")
+        self.assertEqual(say["generation_model"], "")
 
 
 class NextCornerNoticeTest(unittest.TestCase):
