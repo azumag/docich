@@ -200,7 +200,9 @@ def _generation_label(raw: object) -> str:
     provider, _, model = value.partition(":")
     model_name = model.rsplit("/", 1)[-1] if model else ""
     if provider.endswith(DIRECT_PROVIDER_SUFFIX):
-        return f"Direct HTTP {model_name or value}"
+        return f"Direct HTTP {provider} {model_name or model or value}"
+    if model:
+        return f"coding agent {provider} {model_name or model}"
     return f"coding agent {value}"
 
 

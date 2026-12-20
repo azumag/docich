@@ -175,7 +175,7 @@ class BroadcastEventOverlayTests(unittest.TestCase):
                 indicators = MODULE.read_gen_indicators(1200)
             self.assertEqual(
                 indicators[0]["label"],
-                "読み上げ中 (半熟英雄実況 / Direct HTTP DeepSeek-V4-Flash)",
+                "読み上げ中 (半熟英雄実況 / Direct HTTP amd-api DeepSeek-V4-Flash)",
             )
 
     def test_corner_labels_cover_common_python_corners(self):
@@ -186,11 +186,11 @@ class BroadcastEventOverlayTests(unittest.TestCase):
     def test_speaking_indicator_marks_cli_agent_generation(self):
         self.assertEqual(
             MODULE._generation_label("opencode-go:deepseek-v4.1-flash"),
-            "coding agent opencode-go:deepseek-v4.1-flash",
+            "coding agent opencode-go deepseek-v4.1-flash",
         )
         self.assertEqual(
             MODULE._generation_label("cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"),
-            "Direct HTTP deepseek-v4.1-flash-1214",
+            "Direct HTTP cloudflare-api deepseek-v4.1-flash-1214",
         )
 
     def test_standalone_cli_renders_without_submodule(self):
