@@ -418,6 +418,19 @@ class ProviderFaultInjectionTests(unittest.TestCase):
                 # A rejected/unavailable snapshot never republishes stale quotes.
                 self.assertEqual(env.snapshot.quotes, ())
 
+    def test_valid_scanner_candidates_are_published_in_the_same_envelope(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            client = ScriptedClient({
+                "/v1/snapshot": snapshot_payload(),
+                "/v1/scanner": {"generation": 1, "candidates": [
+                    {"symbol": "JP.7203", "rank": 1, "score": 1.0, "source_ts": NOW - 1},
+                ]},
+            })
+            provider = make_provider(client, tmp, fetch_scanner=True)
+            env = provider.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            self.assertEqual([candidate.symbol for candidate in env.snapshot.candidates], ["JP.7203"])
+
     def test_scanner_generation_mixing_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             client = ScriptedClient({
@@ -469,6 +482,19 @@ class ProviderFaultInjectionTests(unittest.TestCase):
             # re-publishing the same upstream sequence is rejected as regressed
             provider.poll()
             self.assertEqual(provider.readiness()[1], "sequence_regressed")
+
+    def test_new_generation_does_not_restart_published_sequence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)
+            first = provider.poll()
+            self.assertEqual(first.snapshot.sequence, 1)
+            provider.client = ScriptedClient({
+                "/v1/snapshot": snapshot_payload(generation=2, sequence=1, upstream_sequence=1),
+            })
+            second = provider.poll()
+            self.assertEqual(second.generation, 2)
+            self.assertEqual(second.snapshot.sequence, 2)
+            self.assertEqual(second.snapshot.upstream_sequence, 1)
 
     def test_published_state_rejected_after_host_reboot(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -89,48 +89,68 @@ class Runtime:
 
     def _stock_quote_config(self, *, now: float, begin: float) -> tuple[dict, dict, list]:
         selector_config = self.config.get("selector", {})
-        if not isinstance(selector_config, dict) or not selector_config.get("enabled", False):
-            return self.config, {"enabled": False, "ready": True, "status": "disabled",
-                                 "symbols": self.config.get("symbols", [])}, []
+        selector_enabled = isinstance(selector_config, dict) and selector_config.get("enabled", False)
         held = sorted(self.book.state().get("positions", {}).keys())
-        previous = self._selector_state()
-        candidates = []
-        try:
-            if selector_config.get("feed", "file") != "file":
-                raise FeedUnavailable("dynamic stock selector provider is not configured")
-            policy = active_selector_policy(self.root)
-            candidates = read_file_candidates(selector_config, self.data_root, now, policy)
-            last_replaced = float(previous.get("last_replaced_at", 0) or 0)
-            if not math.isfinite(last_replaced) or last_replaced < 0 or last_replaced > now:
-                last_replaced = 0
-            selection = select_universe(
-                candidates, policy, now=now,
-                current_symbols=previous.get("focused_symbols", []),
-                held_symbols=held,
-                last_replaced_at=last_replaced,
-                session_start=begin,
-            )
-            selection.update(enabled=True, status="ok")
+        if not selector_enabled:
+            selection = {"enabled": False, "ready": True, "status": "disabled",
+                         "symbols": self.config.get("symbols", [])}
+            candidates = []
+        else:
+            previous = self._selector_state()
+            candidates = []
             try:
-                assessment = advance_selector_challenger(
-                    self.root, candidates, now=now, session_start=begin,
+                if selector_config.get("feed", "file") != "file":
+                    raise FeedUnavailable("dynamic stock selector provider is not configured")
+                policy = active_selector_policy(self.root)
+                candidates = read_file_candidates(selector_config, self.data_root, now, policy)
+                last_replaced = float(previous.get("last_replaced_at", 0) or 0)
+                if not math.isfinite(last_replaced) or last_replaced < 0 or last_replaced > now:
+                    last_replaced = 0
+                selection = select_universe(
+                    candidates, policy, now=now,
+                    current_symbols=previous.get("focused_symbols", []),
+                    held_symbols=held,
+                    last_replaced_at=last_replaced,
+                    session_start=begin,
                 )
-                write_json(self.root / "selector-experiment-status.json", {**assessment, "as_of": now})
-            except (OSError, ValueError, RuntimeError, KeyError, TypeError, ArithmeticError) as exc:
-                # Experimental selector evaluation cannot stop the primary selector.
-                write_json(self.root / "selector-experiment-status.json",
-                           {"status": "failed", "error": type(exc).__name__, "as_of": now})
-        except (FeedUnavailable, OSError, ValueError, KeyError, TypeError, ArithmeticError):
-            # Scanner failure must never open new positions, but a held position
-            # remains pinned so its exit quote can still be refreshed.
-            selection = {
-                "enabled": True, "ready": False, "status": "unavailable",
-                "symbols": held, "focused_symbols": [], "held_symbols": held,
-                "ranking": [], "changed": False,
-                "last_replaced_at": previous.get("last_replaced_at", 0),
-                "policy": previous.get("policy", "unavailable"), "as_of": now,
-            }
-        write_json(self.root / "selector-state.json", selection)
+                selection.update(enabled=True, status="ok")
+                try:
+                    assessment = advance_selector_challenger(
+                        self.root, candidates, now=now, session_start=begin,
+                    )
+                    write_json(self.root / "selector-experiment-status.json", {**assessment, "as_of": now})
+                except (OSError, ValueError, RuntimeError, KeyError, TypeError, ArithmeticError) as exc:
+                    # Experimental selector evaluation cannot stop the primary selector.
+                    write_json(self.root / "selector-experiment-status.json",
+                               {"status": "failed", "error": type(exc).__name__, "as_of": now})
+            except (FeedUnavailable, OSError, ValueError, KeyError, TypeError, ArithmeticError):
+                # Scanner failure must never open new positions, but a held position
+                # remains pinned so its exit quote can still be refreshed.
+                selection = {
+                    "enabled": True, "ready": False, "status": "unavailable",
+                    "symbols": held, "focused_symbols": [], "held_symbols": held,
+                    "ranking": [], "changed": False,
+                    "last_replaced_at": previous.get("last_replaced_at", 0),
+                    "policy": previous.get("policy", "unavailable"), "as_of": now,
+                }
+
+        if self.config.get("feed") == "market-bridge":
+            try:
+                # Holdings stay ahead of exploration even when the dynamic
+                # selector is disabled, so exit-only monitoring can continue.
+                selection["symbols"] = list(dict.fromkeys(held + list(selection.get("symbols", []))))
+                from .market_bridge import subscriptions_path, write_desired_subscriptions
+                write_desired_subscriptions(
+                    subscriptions_path(self.data_root, "stocks"), "stocks",
+                    selection.get("symbols", []), updated_at=now)
+            except (OSError, ValueError, KeyError, TypeError, ImportError):
+                # If the desired quote set cannot reach the single publisher,
+                # new entries must stop. Existing envelope quotes may still be
+                # read below, but no missing price is fabricated.
+                selection["ready"] = False
+                selection["status"] = "subscription_write_failed"
+        if selector_enabled:
+            write_json(self.root / "selector-state.json", selection)
         quote_config = dict(self.config)
         quote_config["symbols"] = selection["symbols"]
         return quote_config, selection, candidates
@@ -286,7 +306,11 @@ def main(argv=None) -> int:
             print(json.dumps(runtime.improve(now=time.time()), ensure_ascii=False))
         elif args.command == "corner":
             from .program import MarketCorner
-            print(MarketCorner(runtime).tick())
+            provider = None
+            if runtime.config.get("feed") == "market-bridge":
+                from .market_bridge import reader_for_runtime
+                provider = reader_for_runtime(runtime)
+            print(MarketCorner(runtime, provider=provider).tick())
         elif args.command == "dashboard":
             from .program import serve
             serve(runtime)

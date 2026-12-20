@@ -51,6 +51,22 @@ available.
 This is a deployment limitation, not a current production exposure: all markets
 remain disabled and this change does not install, enable, or restart anything.
 
+## Linux desired subscriptions
+
+The PAPER worker never calls the Windows bridge.  For `feed="market-bridge"`, it
+atomically writes `<state-dir>/market-data/market-stocks-subscriptions.json` (FX symbols remain fixed in the owner-reviewed MT5 configuration):
+
+```json
+{"schema_version":1,"market":"stocks","updated_at":1789516200.0,
+"lease_deadline":1789516215.0,"symbols":["JP.7203"]}
+```
+
+Symbols on this file are wire-canonical (`JP.7203`, `USDJPY`), lease-bounded,
+unique, and capped at 50 (the worker itself writes at most 20 entry symbols).
+The Linux provider is the only component that validates this file and forwards it as `PUT /v1/subscriptions`.  Missing, malformed, stale,
+wrong-market or over-cap input is never forwarded.  Registration remains
+additive-only; this file is a desired quote set, not an unregister/reset request.
+
 ## Gates (unchanged)
 
 - All markets disabled; no `enabled`/selector change, no unit replacement or deploy.

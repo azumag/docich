@@ -105,6 +105,21 @@ def read_quotes(config: dict, market: str, root: Path, now: float) -> list[Quote
                                 str(bid["liquidity"]), str(ask["liquidity"]),
                                 row.get("tradeable") is True and row.get("status", "tradeable") == "tradeable",
                                 "oanda-practice-pricing"))
+    elif source == "market-bridge":
+        # The network-reading provider is a separate single publisher.  This
+        # consumer only validates the latest atomic envelope and converts its
+        # canonical wire symbols at one boundary.
+        try:
+            from .market_bridge import PublishedEnvelopeReader, WIRE_ENVELOPE_NAMES
+        except ImportError:
+            raise FeedUnavailable("market-bridge consumer package unavailable") from None
+        reader = PublishedEnvelopeReader(
+            market, root / config.get("envelope_file", WIRE_ENVELOPE_NAMES[market]))
+        bridge_quotes, reason = reader.paper_quotes(now)
+        if reason != "ok":
+            raise FeedUnavailable(f"market-bridge unavailable ({reason})")
+        wanted = set(symbols)
+        quotes = [quote for quote in bridge_quotes if quote.symbol in wanted]
     elif source == "kabu" and market == "stocks":
         # Run this on the authorised Windows host, or through an explicitly
         # configured HTTPS proxy. Authentication/token acquisition is external.
