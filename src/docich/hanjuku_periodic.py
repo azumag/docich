@@ -1810,19 +1810,10 @@ def reflection_ok(text, facts):
         return False
     if re.search(r'次は|これから|今後|予定|つもりです', normalized):
         return False
-    intent = re.compile(
-        r'狙(?:う|います|っていく|っています|おう|いましょう)|'
-        r'目指(?:す|します|していく|しています|そう|しましょう)')
-    retrospective_quote = ('と考え', 'と思', 'とし', 'と決め', 'という', 'との')
-    retrospective_noun = ('判断', '方針', '作戦', '姿勢', '選択')
-    for match in intent.finditer(normalized):
-        following = normalized[match.end():match.end() + 8]
-        if following.startswith(retrospective_quote):
-            continue
-        if match.group(0) in {'狙う', '目指す'} and following.startswith(retrospective_noun):
-            continue
-        return False
-    return True
+    ending = normalized[-120:]
+    return bool(re.search(
+        r'(でした|ました|だった|と感じます|と思います|と感じました|と思いました|'
+        r'収穫です|成果です|反省です)[。！？!?．.]*$', ending))
 
 
 def focus_clear(text, focus, facts, max_names=4):
