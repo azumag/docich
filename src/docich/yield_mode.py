@@ -89,6 +89,21 @@ PIP_SLOT_BAND_MARGIN = 64
 # 既定は owner 指示（2026-12-20）: 256x144、右レール内に余白を残して右下。
 DEFAULT_PIP_RECT = "256x144@(992,560)"
 
+# PiP サイズの名前付きオプション（owner 指示 2026-12-20）。既存の pip_rect
+# 汎用機構を活かし、設定の pip_rect にプリセット名を書けるようにする。
+# - default: 現行既定 256x144@(992,560)（右レール内に左右32px・下16px余白）
+# - small:   右レール右端寄せ 192x108@(1072,596)。右端・下端の余白は16px。
+#            16:9 でスロット下限（w>=160, h>=100）を満たす最小寸法
+#            （160x90 は h<100 で非対応）。
+# - 320p:    320x180@(960,540)。#1095 前の既定（右レール幅いっぱいの16:9）。
+#            「320p」は高さ320px（568x320）ではなく幅320px の版と解釈する。
+#            高さ320px の16:9 は右レール幅320pxを超え、スロット検証で拒否される。
+PIP_SIZE_PRESETS = {
+    "default": DEFAULT_PIP_RECT,
+    "small": "192x108@(1072,596)",
+    "320p": "320x180@(960,540)",
+}
+
 # yield 対象になりうるのは sorengame が配信面を明け渡すコーナーだけであり、
 # sorengame 自身・soren91 は対象外。allowlist への明記が前提で、ここでは
 # 防御的に sorengame 自身も拒否する（自分自身への yield は意味を持たない）。
@@ -131,7 +146,15 @@ def pip_rect_slot_compatible(rect: tuple[int, int, int, int]) -> bool:
 
 
 def normalize_pip_rect(text) -> str | None:
-    """受理できる pip_rect を正規形 ``WxH@(X,Y)`` で返す。受理不能は None。"""
+    """受理できる pip_rect を正規形 ``WxH@(X,Y)`` で返す。受理不能は None。
+
+    ``default`` / ``small`` / ``320p`` のプリセット名も受理し、実矩形へ解決して
+    からスロット整合を検証する。未知の名前・非対応矩形は None（fail-closed）。
+    """
+    if isinstance(text, str):
+        preset = PIP_SIZE_PRESETS.get(text.strip().lower())
+        if preset is not None:
+            text = preset
     rect = parse_pip_rect(text)
     if rect is None or not pip_rect_slot_compatible(rect):
         return None
@@ -254,7 +277,8 @@ def validate_allowlist(allowlist: Mapping[str, object]) -> list[str]:
         if isinstance(raw, dict) and raw.get("pip_rect") is not None and pip_rect is None:
             problems.append(
                 f"{corner}: pip_rect {raw.get('pip_rect')!r} はスロット非対応"
-                "（右レール内 x=960..1280/w=160..320/h=100..400、上下端の帯のみ。hidden に倒す）")
+                "（プリセット default/small/320p または右レール内"
+                " x=960..1280/w=160..320/h=100..400、上下端の帯のみ。hidden に倒す）")
     return problems
 
 
