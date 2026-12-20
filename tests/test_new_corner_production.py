@@ -1313,10 +1313,12 @@ def test_program_adapter_requires_draft_agents_config(tmp_path):
     with pytest.raises(AdapterError, match="draft agents"):
         adapter.build_session_payload()
     evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
-    assert evidence["status"] == "draft_agents_missing"
-    assert evidence["stage"] == "config"
-    assert evidence["corner"] == CORNER_ID
-    assert evidence["game"] == VIEW_NAME
+    entry = evidence["entries"][VIEW_NAME]
+    assert evidence["schema_version"] == 2
+    assert entry["status"] == "draft_agents_missing"
+    assert entry["stage"] == "config"
+    assert entry["corner"] == CORNER_ID
+    assert entry["game"] == VIEW_NAME
 
 
 def test_program_adapter_scopes_real_ai_consent_to_newcorner_preflight(tmp_path, monkeypatch):
@@ -1369,9 +1371,10 @@ def test_program_adapter_writes_a_payload_the_view_can_reload(tmp_path, monkeypa
     payload = adapter.write_session_payload()
     assert payload["corner"] == CORNER_ID
     evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
-    assert evidence["status"] == "ok"
-    assert evidence["stage"] == "production"
-    assert evidence["generation"] == 1
+    entry = evidence["entries"][VIEW_NAME]
+    assert entry["status"] == "ok"
+    assert entry["stage"] == "production"
+    assert entry["generation"] == 1
     loaded = load_payload(adapter.payload_path)
     assert loaded["ok"] is True and loaded["corner"] == CORNER_ID
     runtime_state = json.loads(adapter.runtime_state_path.read_text(encoding="utf-8"))
@@ -1402,8 +1405,9 @@ def test_program_adapter_fails_closed_when_production_fails(tmp_path, monkeypatc
     with pytest.raises(AdapterError, match="unavailable"):
         adapter.build_session_payload()
     evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
-    assert evidence["status"] == "disabled"
-    assert evidence["stage"] == "production"
+    entry = evidence["entries"][VIEW_NAME]
+    assert entry["status"] == "disabled"
+    assert entry["stage"] == "production"
 
 
 def test_program_adapter_preserves_the_fixed_production_phase_in_prepare_evidence(tmp_path, monkeypatch):
@@ -1418,9 +1422,10 @@ def test_program_adapter_preserves_the_fixed_production_phase_in_prepare_evidenc
     with pytest.raises(AdapterError, match="invalid_output"):
         adapter.build_session_payload()
     evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
-    assert evidence["status"] == "invalid_output"
-    assert evidence["stage"] == "draft"
-    assert evidence["reason"] == "missing_keys"
+    entry = evidence["entries"][VIEW_NAME]
+    assert entry["status"] == "invalid_output"
+    assert entry["stage"] == "draft"
+    assert entry["reason"] == "missing_keys"
 
 
 def test_program_adapter_records_an_unexpected_production_exception(tmp_path, monkeypatch):
@@ -1434,8 +1439,9 @@ def test_program_adapter_records_an_unexpected_production_exception(tmp_path, mo
     with pytest.raises(RuntimeError, match="synthetic production crash"):
         adapter.build_session_payload()
     evidence = json.loads((tmp_path / "run" / PREPARE_STATE_FILENAME).read_text(encoding="utf-8"))
-    assert evidence["status"] == "unknown"
-    assert evidence["stage"] == "production"
+    entry = evidence["entries"][VIEW_NAME]
+    assert entry["status"] == "unknown"
+    assert entry["stage"] == "production"
 
 
 # --- GameSwitch-integrated bounded lifecycle (lawsim/doushi contract) ---------

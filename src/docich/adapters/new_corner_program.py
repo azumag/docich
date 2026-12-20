@@ -160,8 +160,7 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
     def _write_prepare_evidence(self, status: str, stage: str, reason: str = "") -> None:
         # Observability must never change the fail-closed production result.
         try:
-            evidence = {
-                "schema_version": 1,
+            entry = {
                 "corner": self.corner_id,
                 "game": self.spec.game,
                 "generation": self.spec.generation,
@@ -170,8 +169,33 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
                 "recorded_at": time(),
             }
             if reason in INVALID_OUTPUT_REASONS:
-                evidence["reason"] = reason
-            atomic_write_json(self.prepare_state_path, evidence)
+                entry["reason"] = reason
+            # schema_version 2: entries keyed by game.  The file is shared by
+            # every new-corner program adapter (ai-civilization-observer and
+            # research-paper as of 2026-12-20), so a single-slot write let one
+            # corner's successful prepare overwrite another corner's failure
+            # evidence within the same rotation cycle, and the corner health
+            # monitor could never attach the failing stage to its alert
+            # (docich#7401 stayed undiagnosable for 18h).  Game-switch prepare
+            # is serialized, so read-modify-write cannot race in production.
+            entries = {}
+            try:
+                existing = json.loads(self.prepare_state_path.read_text(encoding="utf-8"))
+            except Exception:
+                existing = None
+            if isinstance(existing, dict):
+                if existing.get("schema_version") == 2 and isinstance(existing.get("entries"), dict):
+                    entries = {
+                        key: value for key, value in existing["entries"].items()
+                        if isinstance(key, str) and isinstance(value, dict)
+                    }
+                elif existing.get("schema_version") == 1 and isinstance(existing.get("game"), str):
+                    migrated = {key: existing[key] for key in
+                                ("corner", "game", "generation", "status", "stage", "recorded_at", "reason")
+                                if key in existing}
+                    entries[migrated["game"]] = migrated
+            entries[self.spec.game] = entry
+            atomic_write_json(self.prepare_state_path, {"schema_version": 2, "entries": entries})
         except Exception:
             pass
 

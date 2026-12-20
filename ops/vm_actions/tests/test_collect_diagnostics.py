@@ -1999,6 +1999,65 @@ def test_new_corner_prepare_projection_is_fixed_and_bounded(tmp_path):
     assert entry['generation'] is None and entry['age_sec'] is None
 
 
+def test_new_corner_prepare_v2_entries_are_per_game(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    now=int(time.time())
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':2,
+        'entries':{
+            'ai-civilization-observer-view':{
+                'corner':'ai-civilization-observer','game':'ai-civilization-observer-view',
+                'generation':9,'status':'material_unavailable','stage':'material',
+                'recorded_at':now-60},
+            'research-paper-view':{
+                'corner':'research-paper','game':'research-paper-view',
+                'generation':9,'status':'ok','stage':'production',
+                'recorded_at':now-30},
+        },
+    }),encoding='utf-8')
+
+    entry=module._collect_new_corner_prepare(state_dir,now)
+    assert entry['present'] is True and entry['readable'] is True
+    entries=entry['entries']
+    assert set(entries)=={'ai-civilization-observer-view','research-paper-view'}
+    assert entries['ai-civilization-observer-view']['status']=='material_unavailable'
+    assert entries['ai-civilization-observer-view']['stage']=='material'
+    assert entries['ai-civilization-observer-view']['age_sec']==60
+    assert entries['research-paper-view']['status']=='ok'
+    assert entries['research-paper-view']['age_sec']==30
+
+
+def test_new_corner_prepare_v2_prioritizes_failures_inside_the_bound(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    now=int(time.time())
+    rows={}
+    for index in range(5):
+        rows[f'ok-{index}-view']={
+            'corner':f'ok-{index}','game':f'ok-{index}-view',
+            'generation':1,'status':'ok','stage':'production',
+            'recorded_at':now-index,
+        }
+    rows['failing-view']={
+        'corner':'failing','game':'failing-view',
+        'generation':1,'status':'material_unavailable','stage':'material',
+        'recorded_at':now-99,
+    }
+    (state_dir/'new_corner_prepare.json').write_text(json.dumps({
+        'schema_version':2,'entries':rows,
+    }),encoding='utf-8')
+
+    with mock.patch.object(module,'NEW_CORNER_PREPARE_MAX_ENTRIES',4):
+        entry=module._collect_new_corner_prepare(state_dir,now)
+    entries=entry['entries']
+    assert len(entries)==4
+    assert entries['failing-view']['status']=='material_unavailable'
+    assert entries['failing-view']['stage']=='material'
+
+
 def test_new_corner_prepare_survives_the_corners_hard_ceiling():
     module=load_collector()
     corners={

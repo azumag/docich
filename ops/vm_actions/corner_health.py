@@ -277,24 +277,43 @@ def _bool(value):
     return value if isinstance(value, bool) else None
 
 
+def _prepare_detail_row(item):
+    age = _age(item.get("age_sec"))
+    if age is not None and age > 30 * 86400:
+        age = None
+    reason = item.get("reason")
+    return {
+        "prepare_status": _fixed(item.get("status"), NEW_CORNER_PREPARE_STATUSES),
+        "prepare_stage": _fixed(item.get("stage"), NEW_CORNER_PREPARE_STAGES),
+        "prepare_reason": reason if reason in NEW_CORNER_PREPARE_REASONS else None,
+        "prepare_age_sec": age if age is not None else -1,
+        "prepare_game": _safe_id(item.get("game")),
+    }
+
+
 def _prepare_details(entry):
-    """Fixed new-corner preflight outcome, when the evidence file exists."""
+    """Map of game -> fixed new-corner preflight outcome.
+
+    schema_version 2 of the state file carries one entry per game because the
+    file is shared by every new-corner program adapter.  A single-slot file
+    let one corner's successful prepare overwrite another corner's failure
+    evidence within the same rotation cycle, so the alert could never name
+    the failing stage (docich#7401).
+    """
     if not isinstance(entry, dict) or entry.get("present") is not True:
         return None
     if entry.get("readable") is not True:
-        return {"prepare_status": "unknown", "prepare_stage": "unknown",
-                "prepare_reason": None, "prepare_age_sec": -1, "prepare_game": None}
-    age = _age(entry.get("age_sec"))
-    if age is not None and age > 30 * 86400:
-        age = None
-    reason = entry.get("reason")
-    return {
-        "prepare_status": _fixed(entry.get("status"), NEW_CORNER_PREPARE_STATUSES),
-        "prepare_stage": _fixed(entry.get("stage"), NEW_CORNER_PREPARE_STAGES),
-        "prepare_reason": reason if reason in NEW_CORNER_PREPARE_REASONS else None,
-        "prepare_age_sec": age if age is not None else -1,
-        "prepare_game": _safe_id(entry.get("game")),
-    }
+        return {}
+    entries = entry.get("entries")
+    iterable = entries.values() if isinstance(entries, dict) else [entry]
+    rows = {}
+    for item in iterable:
+        if not isinstance(item, dict):
+            continue
+        detail = _prepare_detail_row(item)
+        if detail["prepare_game"] is not None:
+            rows[detail["prepare_game"]] = detail
+    return rows
 
 
 def _iso_utc(epoch):
@@ -393,8 +412,11 @@ def _snapshot(corners, rotation, audio_priority=None):
         ),
     }
     prepare = _prepare_details(corners.get("new_corner_prepare"))
-    if prepare is not None:
-        result.update(prepare)
+    if prepare:
+        result["prepare_summary"] = ",".join(
+            f"{game}:{detail['prepare_status']}/{detail['prepare_stage']}"
+            for game, detail in sorted(prepare.items())
+        )
     if isinstance(audio_priority, dict):
         mirror = audio_priority.get("mirror")
         framerate = mirror.get("framerate") if isinstance(mirror, dict) else None
@@ -581,13 +603,13 @@ def _abnormal_rows(corners, rotation, now):
         if start_failure_code is not None:
             row["end_reason"] = START_FAILURE_END_REASON
             row["start_failure_code"] = start_failure_code
-            if (name == "new_corner" and prepare is not None
-                    and prepare.get("prepare_game") == row.get("game")):
-                row["prepare_status"] = prepare["prepare_status"]
-                row["prepare_stage"] = prepare["prepare_stage"]
-                if prepare.get("prepare_reason"):
-                    row["prepare_reason"] = prepare["prepare_reason"]
-                row["prepare_age_sec"] = prepare["prepare_age_sec"]
+            prepare_detail = prepare.get(row.get("game")) if prepare else None
+            if name == "new_corner" and prepare_detail is not None:
+                row["prepare_status"] = prepare_detail["prepare_status"]
+                row["prepare_stage"] = prepare_detail["prepare_stage"]
+                if prepare_detail.get("prepare_reason"):
+                    row["prepare_reason"] = prepare_detail["prepare_reason"]
+                row["prepare_age_sec"] = prepare_detail["prepare_age_sec"]
         rows[name] = row
 
     audit = rotation.get("failed_corners")
@@ -1096,14 +1118,8 @@ def run(
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
-        if "prepare_status" in snapshot:
-            line += (
-                f" prepare_status={snapshot['prepare_status']}"
-                f" prepare_stage={snapshot['prepare_stage']}"
-                f" prepare_age_sec={snapshot['prepare_age_sec']}"
-            )
-            if snapshot.get("prepare_reason"):
-                line += f" prepare_reason={snapshot['prepare_reason']}"
+        if "prepare_summary" in snapshot:
+            line += f" prepare={snapshot['prepare_summary']}"
         if "hanjuku_mirror" in snapshot:
             line += (
                 f" hanjuku_mirror={snapshot['hanjuku_mirror']}"

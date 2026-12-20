@@ -6730,32 +6730,62 @@ def _prepare_safe_id(value):
             and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", value) else None)
 
 
-def _collect_new_corner_prepare(state_dir, now):
-    """Fixed preflight outcome only; never prompts, URLs, or model text."""
-    present, readable, data = _load_state_file(Path(state_dir) / NEW_CORNER_PREPARE_STATE_FILE)
-    entry = {"present": present, "readable": readable}
-    if not readable:
-        return entry
-    if data.get("schema_version") != 1:
+def _prepare_entry(data, now):
+    """One fixed preflight outcome; never prompts, URLs, or model text."""
+    if not isinstance(data, dict):
         data = {}
     recorded_at = _finite_number(data.get("recorded_at"))
     age_sec = None
     if recorded_at is not None and 0 < recorded_at <= now + 300:
         age_sec = max(0, min(30 * 86400, int(now - recorded_at)))
     generation = _bounded_int(data.get("generation"))
-    entry.update(
-        status=(data.get("status") if data.get("status") in NEW_CORNER_PREPARE_STATUSES
-                else "unknown"),
-        stage=(data.get("stage") if data.get("stage") in NEW_CORNER_PREPARE_STAGES
-               else "production"),
-        reason=(data.get("reason") if data.get("reason") in NEW_CORNER_PREPARE_REASONS
-                else None),
-        corner=_prepare_safe_id(data.get("corner")),
-        game=_prepare_safe_id(data.get("game")),
-        generation=generation if generation is not None and 0 < generation < 10**9 else None,
-        recorded_at=recorded_at,
-        age_sec=age_sec,
-    )
+    return {
+        "status": (data.get("status") if data.get("status") in NEW_CORNER_PREPARE_STATUSES
+                   else "unknown"),
+        "stage": (data.get("stage") if data.get("stage") in NEW_CORNER_PREPARE_STAGES
+                  else "production"),
+        "reason": (data.get("reason") if data.get("reason") in NEW_CORNER_PREPARE_REASONS
+                   else None),
+        "corner": _prepare_safe_id(data.get("corner")),
+        "game": _prepare_safe_id(data.get("game")),
+        "generation": generation if generation is not None and 0 < generation < 10**9 else None,
+        "recorded_at": recorded_at,
+        "age_sec": age_sec,
+    }
+
+
+# schema_version 2 stores one entry per game because the state file is shared
+# by every new-corner program adapter. Bound the diagnostic envelope against a
+# corrupt file, but keep enough room for the whole registered catalog and put
+# non-ok outcomes first so a success cannot displace failure evidence.
+NEW_CORNER_PREPARE_MAX_ENTRIES = 32
+
+
+def _collect_new_corner_prepare(state_dir, now):
+    """Fixed preflight outcome only; never prompts, URLs, or model text."""
+    present, readable, data = _load_state_file(Path(state_dir) / NEW_CORNER_PREPARE_STATE_FILE)
+    entry = {"present": present, "readable": readable}
+    if not readable:
+        return entry
+    if data.get("schema_version") == 2 and isinstance(data.get("entries"), dict):
+        rows = []
+        for value in data["entries"].values():
+            row = _prepare_entry(value, now)
+            if row["game"] is not None:
+                rows.append(row)
+        rows.sort(key=lambda row: (
+            row["status"] == "ok",
+            -(row["recorded_at"] or 0),
+            row["game"],
+        ))
+        entries = {}
+        for row in rows[:NEW_CORNER_PREPARE_MAX_ENTRIES]:
+            entries[row["game"]] = row
+        entry["entries"] = entries
+        return entry
+    if data.get("schema_version") != 1:
+        data = {}
+    entry.update(_prepare_entry(data, now))
     return entry
 
 
