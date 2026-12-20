@@ -1455,7 +1455,9 @@ def parse_next_narration(text: str, target_key: str | None = None) -> dict:
     if not isinstance(data, Mapping):
         raise CornerScriptError("次の台本のJSONオブジェクトを抽出できません")
     if data.get("done") is True:
-        return {"status": "done"}
+        if target_key is None:
+            return {"status": "done"}
+        raise CornerScriptError("固定枠の次の台本に有効な本文がありません")
     if target_key is not None and data.get("slot") != target_key:
         raise CornerScriptError("次の台本の枠が一致しません")
     body = data.get("text")
