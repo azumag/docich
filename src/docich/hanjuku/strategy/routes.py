@@ -612,6 +612,62 @@ CHAPTER10_BOSS_BLOCKED_SOURCES = frozenset(
     castle for castle in chart.CASTLE_NAMES[10]
     if castle not in CHAPTER10_BOSS_SOURCES and not chart.is_boss_castle(castle)
 )
+
+# Chapter 10 (owner 2026-11-25): the north-west cliffs leave only these
+# measured approaches. ジュアム↔ファルゲ/トルストリア crosses the wall and is
+# not a legal direct march in either direction (owner 2026-12-20).
+CHAPTER10_APPROACH = {
+    'ジュアム': ('ケントルム', 'カロナック'),
+    'ケントルム': ('ファルゲ', 'コッカーニュ'),
+    'カロナック': ('カルカル', 'トルストリア'),
+}
+# Owner-measured impassable pairs. ファルゲ/トルストリア→ジュアム was
+# reported blocked by the obstacle on 2026-12-20; the same terrain blocks the
+# reverse march. アルマムーン→ジュアム is the older 2026-11-25 observation.
+CHAPTER10_TERRAIN_BLOCKED_LEGS = _both(
+    ('ジュアム', 'ファルゲ'),
+    ('ジュアム', 'トルストリア'),
+    ('ジュアム', 'アルマムーン'),
+)
+
+# Castle pairs (both directions) a rear general may walk on the way to a boss
+# source.  These are transfer/gather legs, not a licence to attack across the
+# rest of the map; direct attack permission stays with CHAPTER10_APPROACH.
+CHAPTER10_GATHER_LEGS = (
+    ('ジュアム', 'カロナック'), ('ジュアム', 'ケントルム'),
+    ('ケントルム', 'ファルゲ'), ('ケントルム', 'コッカーニュ'),
+    ('カロナック', 'トルストリア'), ('カロナック', 'カルカル'),
+    ('ファルゲ', 'アルマムーン'),
+    ('コッカーニュ', 'マカリア'),
+    ('マカリア', 'アルマムーン'), ('ピランドリア', 'アルマムーン'),
+    ('ピランドリア', 'トルストリア'), ('カルカル', 'トルストリア'),
+)
+
+
+def _chapter10_attack_allowed(source, target):
+    """The measured attack-source gate for chapter 10's cliff-bound castles.
+
+    The target-side rule is the long-standing planner rule: ジュアム attacks
+    start only at ケントルム/カロナック, ケントルム only at
+    ファルゲ/コッカーニュ, and カロナック only at カルカル/トルストリア.
+    Separately measured wall-crossing pairs stay blocked in both directions;
+    no other castle pair is newly inferred here.
+    """
+    if target in CHAPTER10_APPROACH:
+        return source in CHAPTER10_APPROACH[target]
+    return (source, target) not in CHAPTER10_TERRAIN_BLOCKED_LEGS
+
+
+def _chapter10_transfer_allowed(source, target):
+    """Direct transfer gate for the measured ジュアム wall crossings.
+
+    Other chapter-10 movement legs keep their previous behaviour.  In
+    particular ジュアム→ケントルム is a valid gather/transfer leg even though
+    it is not an attack source for the initial ケントルム capture route.
+    """
+    return (source, target) not in CHAPTER10_TERRAIN_BLOCKED_LEGS
+
+
 BOSS_BLOCKED_SOURCES = {
     1: CHAPTER1_BOSS_BLOCKED_SOURCES,
     # 第2話でグロンからボス城へ直接行けない。
@@ -664,11 +720,13 @@ def legs(chapter):
 
 def legs_constrained(chapter):
     """Whether this chapter castle-to-castle legs are constrained."""
-    return is_road(chapter) or chapter in (1, 4) or chapter in DIRECT_BLOCKED_LEGS
+    return is_road(chapter) or chapter in (1, 4, 10) or chapter in DIRECT_BLOCKED_LEGS
 
 
 def allowed(mem, source, target):
     chapter = mem.get('chapter')
+    if chapter == 10 and not chart.is_boss_castle(target):
+        return _chapter10_attack_allowed(source, target)
     if chapter in DIRECT_BLOCKED_LEGS:
         # owner 2026-11-30: あるまむーん から えど/しまばら/ひめじ は直行できない。
         # owner 2026-12-11: 第12話も アルマムーン から バラタリア/ラグナグ/
@@ -702,6 +760,8 @@ def transfer_allowed(mem, source, target):
     owner 2026-11-27: 攻撃と移動で第1話の扱いを分ける。攻撃・奪還は実測 leg のみ
     （allowed）だが、自城への将軍移動は所有城を経由する relay を許す。
     """
+    if mem.get('chapter') == 10 and not chart.is_boss_castle(target):
+        return _chapter10_transfer_allowed(source, target)
     if mem.get('chapter') in DIRECT_BLOCKED_LEGS:
         # owner 2026-11-30: 直行の移動は禁止するが、しらかわ→えど のような
         # 経由城からのリレーはそのまま許す（各 leg は個別に判定される）。
@@ -777,7 +837,7 @@ def order_allowed(mem, order, source):
             return True
         if chart.is_boss_castle(target):
             return allowed(mem, source, target)
-        if mem.get('chapter') in (1, 4):
+        if mem.get('chapter') in (1, 4, 10):
             if order.get('purpose') == 'move':
                 return transfer_allowed(mem, source, target)
             return allowed(mem, source, target)
@@ -799,7 +859,14 @@ def order_allowed(mem, order, source):
 
 def path(mem, source, target, owned):
     """Intermediate castles must be ours; never march through an enemy town."""
-    graph = legs(mem.get('chapter'))
+    if mem.get('chapter') == 10:
+        # This is a relay graph, not direct attack permission: every
+        # intermediate castle must be owned, and the final attack gate remains
+        # allowed()/order_allowed().  Without it a blocked direct transfer had
+        # no legal ファルゲ→ケントルム→ジュアム relay.
+        graph = set(_both(*CHAPTER10_GATHER_LEGS))
+    else:
+        graph = legs(mem.get('chapter'))
     # Retrace an existing segment only into our own castle; this is a return
     # along the same terrain, never a new diagonal attack on an enemy castle.
     graph |= {(b, a) for a, b in graph if a in owned}
