@@ -1808,9 +1808,12 @@ def reflection_ok(text, facts):
             return False
     if re.search(r'(?:この)?30分|三十分|定期報告', normalized):
         return False
+    if re.search(r'次は|これから|今後|予定', normalized):
+        return False
     return not re.search(
-        r'次は|これから|今後|予定|狙(?:う|います|っていく|っています|おう|いましょう)|'
-        r'目指(?:す|します|していく|しています|そう|しましょう)', normalized)
+        r'(?:狙(?:う|います|っていく|っています|おう|いましょう)|'
+        r'目指(?:す|します|していく|しています|そう|しましょう))'
+        r'(?:[。！？!?．.]|$)', normalized)
 
 
 def focus_clear(text, focus, facts, max_names=4):

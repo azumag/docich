@@ -938,6 +938,9 @@ def test_reflection_validation_rejects_periodic_or_forward_looking_frames():
     assert periodic.reflection_ok('第1章では拠点の確保を狙い、攻め急がずに進んだ判断でした。', facts) is True
     assert periodic.reflection_ok('第１章を１勝０敗で終えました。', facts) is True
     assert periodic.reflection_ok('第1章を終えました。今後は補給線の立て直しを目指しましょう。', facts) is False
+    assert periodic.reflection_ok('第1章を終えました。補給線の立て直しを目指しましょう。', facts) is False
+    assert periodic.reflection_ok('第1章では補給線の立て直しを目指そうと考えた判断でした。', facts) is True
+    assert periodic.reflection_ok('第1章では拠点確保を狙う判断が効きました。', facts) is True
     assert periodic.reflection_ok('この30分は第1章を振り返ります。', facts) is False
     assert periodic.reflection_ok('章の感想だけを述べます。', facts) is False
     assert periodic.reflection_ok('この章の感想だけを述べます。', facts) is False
