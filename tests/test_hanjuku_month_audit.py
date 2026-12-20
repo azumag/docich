@@ -904,6 +904,38 @@ def test_cancel_without_any_launch_is_still_filed(runtime_dir):
     assert audit.load_incidents(runtime_dir)[0]['kind'] == 'sortie_cancelled'
 
 
+def test_cancel_projects_target_castle_loss_timing(runtime_dir):
+    # docich#7530: キャンセル対象城の失陥がキャンセル前に観測されていた場合、
+    # 起票証拠に所有変化と時差が投影され、VM の生ログを追わずに
+    # 「目的地陥落によるゲーム正当キャンセル」かどうかを判別できる。
+    value = state(9, '1-1', 0, launches=0)
+    note(runtime_dir, 950, 'castle_lost_observed', castle='ボス城')
+    note(runtime_dir, 960, 'castle_owned_observed', castle='他城')
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_sortie_record('sortie_cancelled_observed', general='ココット',
+                                  metric={'target': 'ボス城'})],
+                  now=1000)
+    record = audit.load_incidents(runtime_dir)[0]
+    events = record['sortie_event'].get('castle_events')
+    assert len(events) == 1
+    assert events[0]['decision'] == 'castle_lost_observed'
+    assert events[0]['castle'] == 'ボス城'
+    assert events[0]['role'] == 'target'
+    assert events[0]['seconds_before_cancel'] == pytest.approx(50, abs=1)
+    assert '城所有の変化' in audit.render(record)
+
+
+def test_cancel_without_castle_events_has_no_projection(runtime_dir):
+    value = state(9, '1-1', 0, launches=0)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_sortie_record('sortie_cancelled_observed', general='ココット',
+                                  metric={'target': 'ボス城'})],
+                  now=1000)
+    record = audit.load_incidents(runtime_dir)[0]
+    assert 'castle_events' not in record['sortie_event']
+    assert '城所有の変化' not in audit.render(record)
+
+
 def test_stale_unverified_cancel_reconciliation_is_not_filed(runtime_dir):
     world = {'garrison': {'S': ['G']}, 'launched_orders': {}, 'gold': 10,
              'sorties': {'A:1:1': {'status': 'cancelled', 'general': 'ヘスティア',

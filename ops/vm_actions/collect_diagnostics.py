@@ -9864,6 +9864,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2126-opening-b-preempt",
             "hanjuku-chart-v2127-stall-silence-projection",
             "hanjuku-chart-v2128-preempt-zero-read-hp",
+            "hanjuku-chart-v2129-sortie-cancel-castle-timing",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
