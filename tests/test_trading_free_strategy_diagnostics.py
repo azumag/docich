@@ -210,6 +210,53 @@ def test_orphan_reconcile_os_error_does_not_stop_paused_valuation(tmp_path):
         store.close()
 
 
+def test_invalid_cleanup_receipt_is_not_candidate_quarantine_and_repair_recovers(tmp_path):
+    class Runner:
+        def __init__(self):
+            self.repaired = False
+            self.ran = False
+
+        def reconcile_orphan(self):
+            if not self.repaired:
+                raise SandboxError("invalid_cleanup_receipt")
+            return False
+
+        def preflight(self):
+            return {"runtime": "runsc"}
+
+        def run(self, artifact, context):
+            if not self.repaired:
+                raise SandboxError("invalid_cleanup_receipt")
+            self.ran = True
+            return {"schema_version": 1, "target_positions": [], "state": {"ok": True}, "reason": "wait"}
+
+    trading_dir = tmp_path / "trading"
+    identity = _experiment(trading_dir)
+    runner = Runner()
+    first = run_cycle(trading_dir, image=IMAGE, gateway=Gateway(), runner=runner, now_fn=lambda: NOW)
+    assert first["error_codes"] == ["invalid_cleanup_receipt"]
+    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
+    try:
+        exp = store.experiment(identity)
+        assert exp["phase"] == "research"
+        assert exp["last_error"] == "invalid_cleanup_receipt"
+    finally:
+        store.close()
+
+    runner.repaired = True
+    second = run_cycle(trading_dir, image=IMAGE, gateway=Gateway(), runner=runner, now_fn=lambda: NOW)
+    assert runner.ran is True
+    assert second["error_codes"] == []
+    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
+    try:
+        exp = store.experiment(identity)
+        assert exp["phase"] == "paper_validating"
+        assert exp["last_error"] is None
+        assert exp["strategy_state"] == {"ok": True}
+    finally:
+        store.close()
+
+
 def test_failures_cli_is_read_only_and_returns_bounded_details(tmp_path):
     trading_dir = tmp_path / "trading"
     missing = run_args(

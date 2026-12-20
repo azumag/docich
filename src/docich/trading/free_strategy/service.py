@@ -230,8 +230,10 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
                 except StrategyError as exc:
                     code = str(exc)
                     codes.append(code)
-                    quarantine = code.startswith(("invalid_", "nonfinite_", "json_", "duplicate_", "strategy_")) or code in {
-                        "sandbox_timeout", "sandbox_output_limit", "artifact_integrity_failed"}
+                    quarantine = code != "invalid_cleanup_receipt" and (
+                        code.startswith(("invalid_", "nonfinite_", "json_", "duplicate_", "strategy_")) or code in {
+                            "sandbox_timeout", "sandbox_output_limit", "artifact_integrity_failed"}
+                    )
                     store.error(identity, exp["revision"], code, quarantine=quarantine, failure=execution_failure)
                 except Exception:
                     # Neither source nor public-API/provider exception text leaves here.
