@@ -1774,9 +1774,8 @@ _read_advice_context_tail() {
 	fi
 }
 
-_sanitize_comment_prompt_context() {
-	python3 -c "$(
-		cat <<'PY'
+_comment_sanitize_prompt_python_source() {
+	cat <<'PY'
 import re
 import sys
 
@@ -1805,16 +1804,49 @@ def bad(line: str) -> bool:
         return True
     return any(p.search(stripped) for p in compiled)
 
-kept = []
-for raw in sys.stdin.read().splitlines():
-    if bad(raw):
-        continue
-    kept.append(raw.rstrip())
+def clean(raw: str) -> str:
+    kept = []
+    for line in raw.splitlines():
+        if bad(line):
+            continue
+        kept.append(line.rstrip())
 
-text = "\n".join(line for line in kept if line.strip()).strip()
-print(text if text else "（なし）", end="")
+    text = "\n".join(line for line in kept if line.strip()).strip()
+    return text if text else "（なし）"
+
+if "--batch" in sys.argv[1:]:
+    data = sys.stdin.buffer.read().split(b"\0")
+    if data and data[-1] == b"":
+        data.pop()
+    encoding = sys.stdin.encoding or "utf-8"
+    errors = sys.stdin.errors or "strict"
+    outputs = []
+    for item in data:
+        try:
+            outputs.append(clean(item.decode(encoding, errors)))
+        except Exception:
+            outputs.append("")
+    if outputs:
+        sys.stdout.write("\0".join(outputs) + "\0")
+else:
+    sys.stdout.write(clean(sys.stdin.read()))
 PY
-	)"
+}
+
+_sanitize_comment_prompt_context() {
+	python3 -c "$(_comment_sanitize_prompt_python_source)"
+}
+
+_sanitize_comment_prompt_context_batch() {
+	python3 -c "$(_comment_sanitize_prompt_python_source)" --batch
+}
+
+_sanitize_comment_prompt_context_or_none() {
+	if [ -n "${1:-}" ]; then
+		printf '%s' "$1" | _sanitize_comment_prompt_context
+	else
+		printf '%s' "（なし）"
+	fi
 }
 
 # 取り込んだチャット行を「返信対象（第三者コメント）」と「自分自身の投稿」に分離する。
@@ -3849,11 +3881,10 @@ $advice_text"
 	fi
 	local comment_advice_context=""
 	comment_advice_context=$(_read_advice_context_tail "$COMMENT_ADVICE_FILE" 15 | _sanitize_comment_prompt_context)
-	strategy_advice_candidates=$(printf '%s' "${strategy_advice_candidates:-}" | _sanitize_comment_prompt_context)
-	strategy_advice_candidates_main=$(printf '%s' "${strategy_advice_candidates_main:-}" | _sanitize_comment_prompt_context)
-	strategy_advice_candidates_soren91=$(printf '%s' "${strategy_advice_candidates_soren91:-}" | _sanitize_comment_prompt_context)
-	comment_advice_candidates=$(printf '%s' "${comment_advice_candidates:-}" | _sanitize_comment_prompt_context)
-	codex_advice_candidates=$(printf '%s' "${codex_advice_candidates:-}" | _sanitize_comment_prompt_context)
+	strategy_advice_candidates_main=$(_sanitize_comment_prompt_context_or_none "${strategy_advice_candidates_main:-}")
+	strategy_advice_candidates_soren91=$(_sanitize_comment_prompt_context_or_none "${strategy_advice_candidates_soren91:-}")
+	comment_advice_candidates=$(_sanitize_comment_prompt_context_or_none "${comment_advice_candidates:-}")
+	codex_advice_candidates=$(_sanitize_comment_prompt_context_or_none "${codex_advice_candidates:-}")
 
 	# コメント分類器を実行
 	local classification_json=""
@@ -4034,15 +4065,28 @@ else:
 		comment_advice_candidates="${comment_advice_candidates:-（なし）}"
 		codex_advice_candidates="${codex_advice_candidates:-（なし）}"
 		comment_advice_context="${comment_advice_context:-（なし）}"
-		previous_comments_context=$(printf '%s' "${previous_comments_context:-（なし）}" | _sanitize_comment_prompt_context)
-		recent_spoken_comment_context=$(printf '%s' "${recent_spoken_comment_context:-（なし）}" | _sanitize_comment_prompt_context)
-		viewer_memory_context=$(printf '%s' "${viewer_memory_context:-（該当する投稿者別メモなし）}" | _sanitize_comment_prompt_context)
-		comment_followup_hints=$(printf '%s' "${comment_followup_hints:-（なし）}" | _sanitize_comment_prompt_context)
 		celebration_history_context="${celebration_history_context:-（なし）}"
-		comment_thumbnail_ocr_context=$(printf '%s' "${comment_thumbnail_ocr_context:-（なし）}" | _sanitize_comment_prompt_context)
-		game_state_context=$(printf '%s' "${game_state_context:-（取得失敗）}" | _sanitize_comment_prompt_context)
-		comment_ops_context=$(printf '%s' "${comment_ops_context:-（取得失敗）}" | _sanitize_comment_prompt_context)
-		self_chat_context=$(printf '%s' "${self_chat_context:-（なし）}" | _sanitize_comment_prompt_context)
+		{
+			IFS= read -r -d '' previous_comments_context || true
+			IFS= read -r -d '' recent_spoken_comment_context || true
+			IFS= read -r -d '' viewer_memory_context || true
+			IFS= read -r -d '' comment_followup_hints || true
+			IFS= read -r -d '' comment_thumbnail_ocr_context || true
+			IFS= read -r -d '' game_state_context || true
+			IFS= read -r -d '' comment_ops_context || true
+			IFS= read -r -d '' self_chat_context || true
+		} < <(
+			printf '%s\0' \
+				"${previous_comments_context:-（なし）}" \
+				"${recent_spoken_comment_context:-（なし）}" \
+				"${viewer_memory_context:-（該当する投稿者別メモなし）}" \
+				"${comment_followup_hints:-（なし）}" \
+				"${comment_thumbnail_ocr_context:-（なし）}" \
+				"${game_state_context:-（取得失敗）}" \
+				"${comment_ops_context:-（取得失敗）}" \
+				"${self_chat_context:-（なし）}" |
+				_sanitize_comment_prompt_context_batch
+		)
 
 		# Export all template variables (safe: inside subshell)
 		local _prediction_cycle_games="${MIN_GAMES_BEFORE_IMPROVE:-12}"
