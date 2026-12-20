@@ -685,6 +685,10 @@ class TestAudioQueue(unittest.TestCase):
                 webui._enqueue_audio_text(
                     root, "ok", "crypto_paper", delivery_key="fill:event",
                     generation_model="bad model with spaces")
+            with self.assertRaises(ValueError):
+                webui._enqueue_audio_text(
+                    root, "ok", "crypto_paper", delivery_key="fill:event",
+                    generation_model="/bad-prefix")
 
     def test_list_audio_queue(self):
         with tempfile.TemporaryDirectory() as tmp:

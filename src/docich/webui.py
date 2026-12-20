@@ -168,7 +168,7 @@ PROMPT_FNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}\.md$")
 AUDIO_TEXT_LIMIT = 1000
 AUDIO_SOURCE_RE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 AUDIO_SPEAKER_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
-AUDIO_GENERATION_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,128}$")
+AUDIO_GENERATION_MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 AUDIO_QUEUE_PREVIEW_LEN = 120
 
 # --- stream control constants ---------------------------------------------------

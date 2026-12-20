@@ -26,7 +26,7 @@ def clean_generation_model_metadata(value: object) -> str:
     """Return bounded chain-agent metadata for speech sidecars, or empty."""
     if not isinstance(value, str) or len(value) > 128:
         return ""
-    return value if re.fullmatch(r"[A-Za-z0-9._:/-]+", value) else ""
+    return value if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", value) else ""
 
 
 # Every scheduled/manual/operator PAPER corner is hosted by Meriken.
