@@ -131,6 +131,37 @@ def test_prefetch_generates_each_slot_exactly_once(tmp_path, monkeypatch):
                for index in range(1, 10))
 
 
+def test_ai_generation_model_is_durable_and_reaches_speech(tmp_path, monkeypatch):
+    from docich.trading import corner_script
+
+    mgr, _coord = _manager(tmp_path)
+    spoken = []
+
+    def speech(g, text, **kwargs):
+        spoken.append((text, kwargs))
+
+    mgr.speech = speech
+
+    def fake_next(*args, **kwargs):
+        return {"status": "item", "topic": kwargs["target_key"],
+                "text": f"{kwargs['target_key']}本文",
+                "generation_model": "amd-api:DeepSeek-V4-Flash"}
+
+    monkeypatch.setattr(corner_script, "generate_next_narration", fake_next)
+
+    assert mgr._run_locked(_starting_state()) == "completed"
+
+    saved = json.loads(mgr.path.read_text())
+    assert all(saved["reports"][f"script:{index}"]["generation_model"]
+               == "amd-api:DeepSeek-V4-Flash" for index in range(1, 10))
+    script_calls = [kwargs for text, kwargs in spoken if text.endswith("本文")]
+    assert len(script_calls) == 9
+    assert all(kwargs.get("generation_model") == "amd-api:DeepSeek-V4-Flash"
+               for kwargs in script_calls)
+    opening = next(kwargs for text, kwargs in spoken if text.startswith("PAPER・暗号資産コーナーです"))
+    assert "generation_model" not in opening
+
+
 def test_prefetch_starts_after_announce_and_before_the_wait(tmp_path):
     """Pin the loop ordering that makes generation/speech overlap possible."""
     mgr, _coord = _manager(tmp_path)

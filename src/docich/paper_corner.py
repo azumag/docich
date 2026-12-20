@@ -6,6 +6,7 @@ import fcntl
 import json
 import inspect
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -378,7 +379,21 @@ class PaperCornerManager:
             report['overlay'] = True
             self.save(state)
         if not report['speech']:
-            self.speech(self.g, report['text'], event_id=event_id)
+            speech_kwargs = {}
+            generation_model = report.get('generation_model')
+            if isinstance(generation_model, str) and generation_model:
+                try:
+                    parameters = inspect.signature(self.speech).parameters.values()
+                    accepts_model = any(
+                        parameter.name == 'generation_model'
+                        or parameter.kind is inspect.Parameter.VAR_KEYWORD
+                        for parameter in parameters
+                    )
+                except (TypeError, ValueError):
+                    accepts_model = False
+                if accepts_model:
+                    speech_kwargs['generation_model'] = generation_model
+            self.speech(self.g, report['text'], event_id=event_id, **speech_kwargs)
             report['speech'] = True
             self.save(state)
 
@@ -700,9 +715,14 @@ class PaperCornerManager:
                 continue
             status = result.get('status') if isinstance(result, dict) else None
             if status == 'item' and isinstance(result.get('text'), str) and result['text'].strip():
-                return {'text': result['text'].strip(),
+                item = {'text': result['text'].strip(),
                         'topic': str(result.get('topic', '')), 'source': 'ai',
                         'failure': None}
+                generation_model = result.get('generation_model')
+                if (isinstance(generation_model, str) and len(generation_model) <= 128
+                        and re.fullmatch(r"[A-Za-z0-9._:/-]+", generation_model)):
+                    item['generation_model'] = generation_model
+                return item
             last_reason = ('model-done' if status == 'done' else
                            str(result.get('reason') or 'generation-failed')[:120]
                            if isinstance(result, dict) else 'invalid-response')
@@ -722,8 +742,11 @@ class PaperCornerManager:
             state['ai_failure_reason'] = failure
             state['degraded'] = True
             self.save(state)
-        return {'key': f'script:{index}', 'text': item['text'],
-                'topic': item.get('topic', ''), 'source': item.get('source', 'fallback')}
+        result = {'key': f'script:{index}', 'text': item['text'],
+                  'topic': item.get('topic', ''), 'source': item.get('source', 'fallback')}
+        if item.get('generation_model'):
+            result['generation_model'] = item['generation_model']
+        return result
 
     def _start_prefetch(self, state, index, report):
         """Generate one future slot in the background while speech drains.
@@ -1314,6 +1337,8 @@ class PaperCornerManager:
                 report = {'slot': slot, 'text': item['text'],
                           'topic': item.get('topic', ''), 'source': item['source'],
                           'overlay': False, 'speech': False, 'drained': False}
+                if item.get('generation_model'):
+                    report['generation_model'] = item['generation_model']
                 state.setdefault('reports', {})[key] = report
                 self.save(state)
             state['display_mode'] = 'live' if slot == 'live' else 'paper'
