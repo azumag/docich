@@ -13,6 +13,14 @@ from .__main__ import guard
 
 VIEW_MARKETS = {"stock-paper-view": "stocks", "fx-paper-view": "fx"}
 PORTS = {"stocks": 8801, "fx": 8802}
+WARMUP_REASONS = frozenset({"warming_up", "preopen_empty_ranking"})
+STOCK_WARMUP_S = 180
+
+
+class _DependencyUnavailable(RuntimeError):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _normalize_readiness_result(result):
@@ -164,6 +172,41 @@ class MarketCorner:
             return True, "ok"
         return provider_readiness(self.provider, now, state)
 
+    def _mark_skipped(self, state, reason):
+        if "previous_game" not in state:
+            state["previous_game"] = self.current()
+        state.update(status="skipped_unavailable", outcome="skipped_unavailable",
+                     unavailable_reason=reason, heartbeat=self.clock())
+        self.save(state)
+        return "skipped_unavailable"
+
+    def _prestart_availability(self, state, begin, end):
+        """One bounded pre-start check; warming resumes on a later timer tick."""
+        now = self.clock()
+        available, reason = self._availability_check(now, state)
+        if available:
+            ready_at = state.get("warmup_ready_at")
+            if not isinstance(ready_at, (int, float)) or ready_at <= 0 or ready_at > now:
+                ready_at = now
+            state.pop("unavailable_reason", None)
+            state.update(status="waiting", warmup_ready_at=ready_at, heartbeat=now)
+            self.save(state)
+            return "ready", "ok"
+        deadline = min(end, begin + STOCK_WARMUP_S)
+        already_ready = isinstance(state.get("warmup_ready_at"), (int, float)) and state.get("warmup_ready_at", 0) > 0
+        if (not already_ready and self.r.market == "stocks" and reason in WARMUP_REASONS
+                and now < deadline):
+            state.update(status="warming_up", warmup_deadline=deadline,
+                         unavailable_reason=reason, heartbeat=now)
+            self.save(state)
+            return "warming_up", reason
+        return "unavailable", reason
+
+    def _dependency_probe(self, state):
+        available, reason = self._availability_check(self.clock(), state)
+        if not available:
+            raise _DependencyUnavailable(reason)
+
     def tick(self):
         from ...corner_boundary import CornerWaitExpired, program_slot
         with guard(self.g.state_dir / "locks" / f"market-{self.r.market}-corner.lock"):
@@ -171,7 +214,9 @@ class MarketCorner:
             now = self.clock()
             begin, end = report_window(self.r.market, now)
             recovery = state.get("status") in ("starting", "active", "failed", "restoring")
-            if not recovery:
+            pending = (state.get("status") in ("waiting", "warming_up")
+                       and state.get("ends_at") == end)
+            if not recovery and not pending:
                 if not self.r.config.get("enabled", False):
                     return "disabled"
                 if not begin <= now < end or state.get("ends_at") == end:
@@ -182,10 +227,26 @@ class MarketCorner:
                         return "market_closed_or_calendar_missing"
                 state = {"status": "waiting", "requested_at": now, "ends_at": end, "started_at": None}
                 self.save(state)
+                pending = True
             try:
+                if pending:
+                    if self.clock() >= state["ends_at"]:
+                        state["status"] = "expired"
+                        self.save(state)
+                        return "expired"
+                    availability, availability_reason = self._prestart_availability(state, begin, end)
+                    if availability == "warming_up":
+                        return "warming_up"
+                    if availability != "ready":
+                        return self._mark_skipped(state, availability_reason)
+
+                def wait_probe():
+                    self._dependency_probe(state)
+
                 with program_slot(self.g, self.path, requested_at=state.get("requested_at", now),
                                   wait_deadline_ts=max(state["ends_at"], now + 60) if recovery else end,
-                                  wait_boundary=not recovery, sleep=self.sleep, now=self.clock):
+                                  wait_boundary=not recovery, sleep=self.sleep, now=self.clock,
+                                  wait_probe=None if recovery else wait_probe):
                     if recovery and (self.clock() >= state["ends_at"] or state["status"] in ("restoring", "failed")):
                         if self.clock() >= state["ends_at"] and state.get("started_at"):
                             cutoff = state["ends_at"] if self.r.market == "stocks" else state["ends_at"] - 1800
@@ -198,12 +259,7 @@ class MarketCorner:
                     if state["status"] != "active":
                         available, availability_reason = self._availability_check(self.clock(), state)
                         if not available:
-                            state.update(status="skipped_unavailable", outcome="skipped_unavailable",
-                                        unavailable_reason=availability_reason, heartbeat=self.clock())
-                            if "previous_game" not in state:
-                                state["previous_game"] = self.current()
-                            self.save(state)
-                            return "skipped_unavailable"
+                            return self._mark_skipped(state, availability_reason)
                         state.update(status="starting")
                         if "previous_game" not in state:
                             state["previous_game"] = self.current()
@@ -245,6 +301,8 @@ class MarketCorner:
                     report = frozen or self.r.book.report(state["ends_at"])
                     self.announce(state, "result", result_text(report))
                     return self.restore(state)
+            except _DependencyUnavailable as exc:
+                return self._mark_skipped(state, exc.reason)
             except CornerWaitExpired:
                 state.update(status="expired", heartbeat=0)
                 self.save(state)

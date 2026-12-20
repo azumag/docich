@@ -74,9 +74,9 @@ class FakeProviderCornerTests(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def _runtime(self):
-        return SimpleNamespace(market="fx", config={"enabled": True}, g=self.g,
-                               corner_path=self.g_state / "market-fx-corner.json",
+    def _runtime(self, market="fx"):
+        return SimpleNamespace(market=market, config={"enabled": True}, g=self.g,
+                               corner_path=self.g_state / f"market-{market}-corner.json",
                                data_root=self.g_state / "market-data",
                                settings_path=self.root / "market.toml",
                                book=SimpleNamespace(
@@ -84,6 +84,45 @@ class FakeProviderCornerTests(unittest.TestCase):
                                                      "closed_trades": 0, "closed_net_pnl_jpy": 0,
                                                      "last": {"positions": {}}},
                                    snapshot=lambda now: {}))
+
+    def _write_jpx_calendar(self):
+        data_root = self.g_state / "market-data"
+        data_root.mkdir(parents=True, exist_ok=True)
+        (data_root / "jpx-calendar.json").write_text(json.dumps({
+            "valid_from": "2026-09-01", "valid_through": "2026-09-30",
+            "sessions": ["2026-09-16"],
+        }))
+
+    def _stock_corner(self, provider, now_box, *, clock_step=120, on_sleep=None):
+        current = ["sorengame"]
+        calls = []
+
+        def switch(game):
+            calls.append(("switch", game))
+            current[0] = game
+            return SimpleNamespace(status="succeeded")
+
+        def start(game):
+            calls.append(("start", game))
+            current[0] = game
+            return SimpleNamespace(status="succeeded")
+
+        def stop():
+            calls.append(("stop",))
+            current[0] = None
+            return SimpleNamespace(status="succeeded")
+
+        def sleep(seconds):
+            if on_sleep is not None:
+                on_sleep()
+            now_box[0] += max(seconds, clock_step)
+
+        coordinator = SimpleNamespace(switch=switch, start=start, stop=stop)
+        corner = MarketCorner(self._runtime("stocks"), clock=lambda: now_box[0], sleep=sleep,
+                              coordinator=coordinator, overlay=lambda *a, **k: None,
+                              speech=lambda *a, **k: None, provider=provider)
+        corner.current = lambda: current[0]
+        return corner, calls, current
 
     def _corner(self, provider, now):
         coordinator = SimpleNamespace(switch=lambda game: SimpleNamespace(status="succeeded"),
@@ -141,6 +180,92 @@ class FakeProviderCornerTests(unittest.TestCase):
     def test_no_provider_stays_available(self):
         corner = self._corner(None, moment())
         self.assertEqual(corner._availability_check(1.0, {}), (True, "ok"))
+
+
+    def test_stock_warming_waits_without_slot_then_starts_when_ready(self):
+        self._write_jpx_calendar()
+        fake = FakeMarketDataProvider().fail("preopen_empty_ranking")
+        now = [moment("2026-09-16T09:00:10+09:00")]
+        corner, calls, current = self._stock_corner(fake, now)
+
+        self.assertEqual(corner.tick(), "warming_up")
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(state["status"], "warming_up")
+        self.assertEqual(state["unavailable_reason"], "preopen_empty_ranking")
+        begin, _ = report_window("stocks", now[0])
+        self.assertEqual(state["warmup_deadline"], begin + 180)
+        self.assertEqual(calls, [])
+        self.assertEqual(current[0], "sorengame")
+        queue_file = (self.root / "soren" / "tmp" / "state" / "docich_program_queue"
+                      / "market-stocks-corner.json")
+        self.assertFalse(queue_file.exists(), "warming must not occupy the shared program slot")
+
+        fake.recover()
+        now[0] += 60
+        self.assertEqual(corner.tick(), "completed")
+        self.assertIn(("switch", "stock-paper-view"), calls)
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(state["status"], "completed")
+        self.assertEqual(state["outcome"], "completed")
+
+    def test_stock_warming_hard_failure_skips_before_deadline(self):
+        self._write_jpx_calendar()
+        fake = FakeMarketDataProvider().fail("warming_up")
+        now = [moment("2026-09-16T09:00:10+09:00")]
+        corner, calls, current = self._stock_corner(fake, now)
+
+        self.assertEqual(corner.tick(), "warming_up")
+        fake.fail("bridge_unreachable")
+        now[0] += 30
+        self.assertEqual(corner.tick(), "skipped_unavailable")
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(state["unavailable_reason"], "bridge_unreachable")
+        self.assertEqual(calls, [])
+        self.assertEqual(current[0], "sorengame")
+
+    def test_stock_warming_deadline_skips_without_switching(self):
+        self._write_jpx_calendar()
+        fake = FakeMarketDataProvider().fail("preopen_empty_ranking")
+        now = [moment("2026-09-16T09:03:00+09:00")]
+        corner, calls, current = self._stock_corner(fake, now)
+
+        self.assertEqual(corner.tick(), "skipped_unavailable")
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(state["status"], "skipped_unavailable")
+        self.assertEqual(state["unavailable_reason"], "preopen_empty_ranking")
+        self.assertEqual(calls, [])
+        self.assertEqual(current[0], "sorengame")
+        self.assertEqual(corner.tick(), "not_due")
+
+    def test_fx_does_not_treat_preopen_ranking_as_warmup(self):
+        fake = FakeMarketDataProvider().fail("preopen_empty_ranking")
+        now = moment()
+        corner = self._corner(fake, now)
+        corner.current = lambda: None
+        self.assertEqual(corner.tick(), "skipped_unavailable")
+
+    def test_ready_then_rewarming_during_boundary_wait_skips_before_switch(self):
+        self._write_jpx_calendar()
+        fake = FakeMarketDataProvider()
+        now = [moment("2026-09-16T09:00:10+09:00")]
+        queue = self.root / "soren" / "tmp" / ".comment_queue"
+        queue.mkdir(parents=True)
+        (queue / "comment_announce_1_2_3_chat.txt").write_text("x")
+        slept = []
+
+        def on_sleep():
+            slept.append(len(slept) + 1)
+            if len(slept) == 1:
+                fake.fail("preopen_empty_ranking")
+
+        corner, calls, current = self._stock_corner(fake, now, on_sleep=on_sleep)
+        self.assertEqual(corner.tick(), "skipped_unavailable")
+        state = json.loads(corner.path.read_text())
+        self.assertEqual(state["status"], "skipped_unavailable")
+        self.assertEqual(state["unavailable_reason"], "preopen_empty_ranking")
+        self.assertEqual(calls, [])
+        self.assertEqual(current[0], "sorengame")
+        self.assertTrue(slept)
 
 
 if __name__ == "__main__":

@@ -47,7 +47,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                 _egg_denial_lethal_tactics,
                                _egg_race_pressure, _score_pressure,
                                _monster_only_eggless_card_allowed,
-                               _release_interrupted_card_flow,
+                               _release_interrupted_card_flow, _remember_egg_preempted_card,
                                _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
                                _measured_boss_entry_context, _measured_boss_kit,
                                _boss_late_entry_ticks,
@@ -2053,7 +2053,7 @@ def battle_step(screen: Screen, mem):
         # survival/resource probes; open the card row immediately and let the
         # ordinary card-flow bounds retry or settle the open.  The same panel's
         # measured one-hit/single-digit finishes still conserve the card.
-        from .battle_menus import _boss_card_priority_cards
+        from .battle_menus import _boss_card_priority_cards, _egg_preempted_card_resume_candidates
         boss_cards = _boss_card_priority_cards(mem, cur)
         if boss_cards:
             card = boss_cards[0]
@@ -2074,6 +2074,32 @@ def battle_step(screen: Screen, mem):
                                      'cards_left': list(boss_cards[:6]),
                                      'trigger': 'ally_egg_ended'},
                     reason='ボス戦の味方卵段階が終了したため、白兵・救済確認より先に携行切り札を開く',
+                    resulting_event='card_planned')
+            return [pad('b')]
+        resume_cards = _egg_preempted_card_resume_candidates(mem, cur)
+        if resume_cards:
+            card = resume_cards[0]
+            pending = cur.pop('egg_preempted_card', {}) or {}
+            rescue = cur.get('survival')
+            if isinstance(rescue, dict):
+                rescue['egg_pending'] = False
+                rescue['egg_priority'] = False
+            flow = {'card': card, 'stage': 'menu',
+                    'note': pending.get('note') or '卵優先で中断した開幕切り札を卵段階終了後に再開',
+                    'enemy_hp_at_open': b.enemy_hp,
+                    'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
+                    'tactic_id': pending.get('tactic_id') or f"egg-preempt-resume:{cur.get('step')}:{card}"}
+            for key in ('kit_step', 'egg_drop_only', 'egg_capture', 'egg_denial_lethal'):
+                if key in pending:
+                    flow[key] = pending[key]
+            _begin_card_flow(mem, cur, flow, source='egg_preempt_resume')
+            _record(mem, 'battle_card', **_card_actor_labels(cur), card=card, enemy=cur.get('enemy'),
+                    enemy_hp=b.enemy_hp, ally_hp=b.ally_hp,
+                    expected_metric='選択後の実使用告知と敵HP減少',
+                    observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                                     'trigger': 'ally_egg_ended',
+                                     'resumed_after_egg_preempt': True},
+                    reason='卵優先で中断した開幕切り札がまだ残っているため、味方卵段階の終了パネルで同じ札を再開する',
                     resulting_event='card_planned')
             return [pad('b')]
         if _post_egg_egg_recheck_needed(mem, cur):
@@ -2247,6 +2273,7 @@ def battle_step(screen: Screen, mem):
             if card_flow.get('stage') == 'announce':
                 _card_use_unclassified(mem, cur, '危険HPで本人の卵を確認するため、未確認の切り札使用は未分類として保持')
             elif card_flow:
+                _remember_egg_preempted_card(cur, card_flow)
                 _release_interrupted_card_flow(
                     mem, cur, '選択済み・消費未確認のまま本人卵の救済確認へ置き換わったため中断')
             rescue = _survival_state(mem, cur)
