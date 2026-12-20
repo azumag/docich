@@ -976,21 +976,39 @@ def _selected(lines: list[TextLine], hand) -> str | None:
 
 
 HP_PANEL_TINT = 8      # max channel spread of the panel paper/HP ink
-HP_PANEL_BLANK_MIN = 220  # a proven blank cell stays near the light panel paper
+HP_PANEL_BLANK_INK_MARGIN = 32  # ink in a blank cell sits well below the field paper
 
 
-def _hp_blank_cell_has_ink(frame: Frame, x: int) -> bool:
+def _hp_field_paper(frame: Frame, x0: int) -> int:
+    """Estimate the panel paper brightness inside the three-cell HP field.
+
+    Captured frames are not uniformly exposed: the same paper reads anywhere
+    from 189 to 255 across real captures, so an absolute brightness floor
+    misjudges every genuinely blank cell in a darker frame (#7491).  The
+    field is mostly paper even when all three digits are present, so a high
+    percentile of the field brightness tracks the paper of *this* frame.
+    """
+    brightness = sorted(
+        max(frame.pixel(px, y))
+        for y in range(176, 184)
+        for px in range(x0, x0 + 24)
+    )
+    return brightness[int(len(brightness) * 0.9)]
+
+
+def _hp_blank_cell_has_ink(frame: Frame, x: int, paper: int) -> bool:
     """A leading blank must be empty paper, not a partially read digit.
 
     A covered or fragmented glyph can fail OCR while its ink remains in the
     cell.  Those leftovers are achromatic like ordinary HP ink, so the panel
-    tint check above does not reject them.  Once the cell contains dark ink,
-    the blank is unproven: the reader must not silently right-shift the
-    remaining digits into a lower HP.
+    tint check above does not reject them.  Once the cell contains ink sitting
+    well below the field paper, the blank is unproven: the reader must not
+    silently right-shift the remaining digits into a lower HP.
     """
+    floor = paper - HP_PANEL_BLANK_INK_MARGIN
     for y in range(176, 184):
         for px in range(x, x + 8):
-            if max(frame.pixel(px, y)) < HP_PANEL_BLANK_MIN:
+            if max(frame.pixel(px, y)) < floor:
                 return True
     return False
 
@@ -1022,7 +1040,8 @@ def _human_hp(frame: Frame, line: TextLine, x0: int) -> int | None:
     if not re.fullmatch(r' *[0-9]{1,3}', text):
         return None
     leading_blanks = len(text) - len(text.lstrip(' '))
-    if any(_hp_blank_cell_has_ink(frame, x0 + index * 8)
+    paper = _hp_field_paper(frame, x0)
+    if any(_hp_blank_cell_has_ink(frame, x0 + index * 8, paper)
            for index in range(leading_blanks)):
         return None
     return int(text)
