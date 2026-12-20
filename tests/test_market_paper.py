@@ -251,6 +251,21 @@ class PaperTests(unittest.TestCase):
         profile.write_text("[paper_corner]\nimprove_agents = ''\n")
         return Runtime(SimpleNamespace(state_dir=self.root / "run", config_path=profile), market, settings)
 
+
+    def test_policy_proposal_validator_accepts_only_schema_valid_output(self):
+        from docich.trading.markets.lab import valid_policy_proposal_text
+        from docich.trading.markets.core import Policy
+
+        baseline = Policy()
+        valid = {"policy": {
+            "kind": "momentum", "lookback": 12, "entry_bps": 12,
+            "stop_bps": 60, "take_bps": 100, "max_hold_s": 900,
+        }, "reason": "根拠"}
+        self.assertTrue(valid_policy_proposal_text(json.dumps(valid), baseline))
+        self.assertFalse(valid_policy_proposal_text('not json', baseline))
+        invalid = {"policy": dict(valid["policy"], lookback=1), "reason": "根拠"}
+        self.assertFalse(valid_policy_proposal_text(json.dumps(invalid), baseline))
+
     def test_market_ai_fallback_resolves_paper_corner_chain_preset(self):
         r = self.runtime()
         try:

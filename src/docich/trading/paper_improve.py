@@ -541,6 +541,14 @@ def parse_experiment_candidate(text: str) -> StrategyExperiment:
     return spec
 
 
+def valid_experiment_candidate_text(text: str) -> bool:
+    try:
+        parse_experiment_candidate(text)
+    except PaperImproveError:
+        return False
+    return True
+
+
 def _same_experiment(left: StrategyExperiment, right: StrategyExperiment) -> bool:
     return same_experiment(left, right)
 
@@ -765,6 +773,7 @@ def _run_paper_improve(
                 g, label=IMPROVE_LABEL, agents=cleaned_agents,
                 prompt_text=prompt_text, timeout=min(timeout, PAPER_AGENT_TIMEOUT_S),
                 overall_timeout_s=float(timeout + 60),
+                validator=valid_experiment_candidate_text,
             )
 
     publish("running", "generate", 35, "AIに次の戦略実験を設計させています")

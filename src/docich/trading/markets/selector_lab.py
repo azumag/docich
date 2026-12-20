@@ -100,6 +100,20 @@ def _selector_summary(root: Path) -> dict:
     }
 
 
+def valid_selector_proposal_text(text: str, baseline: SelectorPolicy) -> bool:
+    try:
+        if not isinstance(text, str) or len(text) > 10000:
+            return False
+        data = json.loads(text)
+        if (set(data) != {"changes", "reason"} or not isinstance(data["reason"], str)
+                or len(data["reason"]) > 240):
+            return False
+        _bounded_candidate(baseline, data["changes"])
+    except (TypeError, ValueError, KeyError):
+        return False
+    return True
+
+
 def propose_selector(root: Path, g, *, agents: str, report_id: str, report: dict,
                      now: float, generate=None) -> dict:
     """Create one bounded selector challenger for one completed stock report."""
@@ -148,6 +162,7 @@ def propose_selector(root: Path, g, *, agents: str, report_id: str, report: dict
         generate = lambda text: generate_text(
             g, label="IMPROVE:market-stocks-selector", agents=agents,
             prompt_text=text, timeout=120,
+            validator=lambda output: valid_selector_proposal_text(output, baseline),
         )
     try:
         raw = generate(prompt)

@@ -538,6 +538,14 @@ def parse_script(text: str) -> dict:
     return segments
 
 
+def valid_script_candidate(text: str) -> bool:
+    try:
+        parse_script(text)
+    except CornerScriptError:
+        return False
+    return True
+
+
 def merge_script_segments(fallback: Mapping[str, object], parsed: Mapping[str, object]) -> dict:
     """Overlay parsed AI segments on the deterministic fallback.
 
@@ -1231,7 +1239,8 @@ def generate_corner_script(
     try:
         prompt = build_prompt(facts)
         raw = generate_text(
-            g, label=SCRIPT_LABEL, agents=cleaned_agents, prompt_text=prompt, timeout=timeout
+            g, label=SCRIPT_LABEL, agents=cleaned_agents, prompt_text=prompt, timeout=timeout,
+            validator=valid_script_candidate,
         )
         model_data = extract_json_object(raw)
         parsed = parse_script(raw)
@@ -1473,6 +1482,14 @@ def parse_next_narration(text: str, target_key: str | None = None) -> dict:
     return item
 
 
+def valid_next_narration_candidate(text: str, target_key: str | None = None) -> bool:
+    try:
+        parse_next_narration(text, target_key)
+    except CornerScriptError:
+        return False
+    return True
+
+
 def generate_next_narration(
     g: GlobalConfig,
     *,
@@ -1535,6 +1552,7 @@ def generate_next_narration(
         raw = generate_text(
             g, label=NEXT_SCRIPT_LABEL, agents=cleaned_agents, prompt_text=prompt,
             timeout=timeout, env=env,
+            validator=lambda text: valid_next_narration_candidate(text, target_key),
         )
         item = parse_next_narration(raw, target_key)
         if (

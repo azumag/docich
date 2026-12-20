@@ -29,6 +29,21 @@ def active_policy(root: Path) -> Policy:
     return Policy(**json.loads(path.read_text())["policy"]) if path.exists() else Policy()
 
 
+def valid_policy_proposal_text(text: str, baseline: Policy) -> bool:
+    try:
+        if not isinstance(text, str) or len(text) > 10000:
+            return False
+        data = json.loads(text)
+        if (set(data) != {"policy", "reason"} or not isinstance(data["reason"], str)
+                or len(data["reason"]) > 240):
+            return False
+        candidate = Policy(**data["policy"])
+        validate_exit_comparison(baseline, candidate)
+    except (TypeError, ValueError, KeyError):
+        return False
+    return True
+
+
 def propose(book: PaperBook, root: Path, g, *, agents: str, news: list[dict], now: float,
             generate=None) -> dict:
     """Caller holds the separate per-market improvement lock. Model output cannot set risk limits."""
@@ -64,8 +79,11 @@ def propose(book: PaperBook, root: Path, g, *, agents: str, news: list[dict], no
               + json.dumps(facts, ensure_ascii=False))
     if generate is None:
         from ..ai_text import generate_text
-        generate = lambda text: generate_text(g, label=f"IMPROVE:market-{book.market}", agents=agents,
-                                               prompt_text=text, timeout=120)
+        generate = lambda text: generate_text(
+            g, label=f"IMPROVE:market-{book.market}", agents=agents,
+            prompt_text=text, timeout=120,
+            validator=lambda output: valid_policy_proposal_text(output, policy),
+        )
     try:
         raw = generate(prompt)
         if not isinstance(raw, str) or len(raw) > 10000:

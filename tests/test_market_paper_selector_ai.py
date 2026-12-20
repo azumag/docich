@@ -163,3 +163,16 @@ class SelectorAIContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_selector_proposal_validator_accepts_only_schema_valid_output():
+    import json
+    from docich.trading.markets.selector_lab import valid_selector_proposal_text
+    from docich.trading.markets.selector import SelectorPolicy
+
+    baseline = SelectorPolicy()
+    valid = {"changes": {"candidate_count": 21}, "reason": "根拠"}
+    assert valid_selector_proposal_text(json.dumps(valid), baseline) is True
+    assert valid_selector_proposal_text('not json', baseline) is False
+    invalid = {"changes": {"momentum_window_s": 1}, "reason": "根拠"}
+    assert valid_selector_proposal_text(json.dumps(invalid), baseline) is False
