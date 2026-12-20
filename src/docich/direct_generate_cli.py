@@ -85,6 +85,11 @@ _VALIDATOR_EXIT_REASONS = {
     13: "validator_clean_empty",
     14: "validator_invalid_comment_talk",
     15: "validator_semantic_quality_rejected",
+    20: "validator_radio_guard_empty",
+    21: "validator_radio_provider_error_text",
+    22: "validator_radio_parse_failed",
+    23: "validator_radio_body_provider_error_text",
+    24: "validator_radio_invalid_talk",
 }
 
 

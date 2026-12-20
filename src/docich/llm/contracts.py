@@ -72,6 +72,11 @@ KNOWN_FAILURE_DETAILS = frozenset({
     "validator_clean_empty",
     "validator_invalid_comment_talk",
     "validator_semantic_quality_rejected",
+    "validator_radio_guard_empty",
+    "validator_radio_provider_error_text",
+    "validator_radio_parse_failed",
+    "validator_radio_body_provider_error_text",
+    "validator_radio_invalid_talk",
     "validator_rejected",
     "validator_exception",
 })

@@ -453,3 +453,46 @@ printf 'accept_bool=%s\n' "$(call_bool ok)"
         "semantic=15",
         "accept_bool=0",
     ]
+
+
+def test_radio_generation_candidate_exit_codes_are_bounded_details(tmp_path: Path) -> None:
+    body = f"""
+source {shlex.quote(str(ROOT / "scripts/radio/radio_engine.sh"))}
+_ai_guard_model_output() {{ cat; }}
+_contains_provider_error_text() {{ return 1; }}
+_radio_parse_output_to_files() {{ printf '%s' body-text >"$1"; return 0; }}
+_sanitize_onair_text() {{ cat; }}
+_radio_dedup_text() {{ cat; }}
+_is_valid_radio_talk() {{ return 0; }}
+call_candidate() {{
+  local rc=0
+  _radio_is_valid_generation_candidate "$1" >/dev/null || rc=$?
+  printf '%s' "$rc"
+}}
+printf 'accept=%s\n' "$(call_candidate ok)"
+printf 'empty=%s\n' "$(call_candidate '')"
+_ai_guard_model_output() {{ printf ''; }}
+printf 'guard=%s\n' "$(call_candidate x)"
+_ai_guard_model_output() {{ cat; }}
+_contains_provider_error_text() {{ return 0; }}
+printf 'provider=%s\n' "$(call_candidate x)"
+_contains_provider_error_text() {{ [ "$1" = "body-text" ]; }}
+printf 'body_provider=%s\n' "$(call_candidate x)"
+_contains_provider_error_text() {{ return 1; }}
+_radio_parse_output_to_files() {{ return 1; }}
+printf 'parse=%s\n' "$(call_candidate x)"
+_radio_parse_output_to_files() {{ printf '%s' body-text >"$1"; return 0; }}
+_is_valid_radio_talk() {{ return 1; }}
+printf 'talk=%s\n' "$(call_candidate x)"
+"""
+    result = _run_case(tmp_path, "radio_exit_codes", body)
+    _assert_ok(result)
+    assert result.stdout.splitlines() == [
+        "accept=0",
+        "empty=10",
+        "guard=20",
+        "provider=21",
+        "body_provider=23",
+        "parse=22",
+        "talk=24",
+    ]
