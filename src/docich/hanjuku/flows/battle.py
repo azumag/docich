@@ -1350,9 +1350,14 @@ def _planned_battle_cards(mem, cur, enemy):
 
 
 def _carried_cards_left(mem, cur):
-    """Usable carried cards still in hand, shared by the chain/rearm checks."""
-    from .battle_menus import _remaining_carried_cards
-    return list(_remaining_carried_cards(mem, cur) or [])
+    """Usable carried cards still in hand, shared by the chain/rearm checks.
+
+    Boss battles use the owner-approved reopen ledger, which keeps settled
+    use-unconfirmed copies eligible (#7469); other battles keep the
+    conservative consumption ledger.
+    """
+    from .battle_menus import _carried_cards_for_reopen
+    return list(_carried_cards_for_reopen(mem, cur) or [])
 
 
 def _card_chain_needed(mem, cur):

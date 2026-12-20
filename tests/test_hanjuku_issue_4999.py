@@ -122,6 +122,28 @@ def test_unconfirmed_listed_card_gets_bounded_spend_attempts():
     assert cur['card_flow']['stage'] == 'announce'
 
 
+def test_boss_unconfirmed_listed_card_retries_without_retreat_pressure():
+    """owner 2026-12-21 (#7469): ボス戦では未確定札を残り札として再選択する。"""
+    mem = _mem(enemy='ハデス', castle='ボス', enemy_hp=100, start_enemy_hp=500,
+               ally_hp=60, start_ally_hp=80,
+               planned_cards=['ハリケーン'],
+               cards_selected=['ハリケーン'],
+               cards_unclassified=['ハリケーン'],
+               survival={'opens': 1, 'menu_ticks': 1, 'cards_checked': 1,
+                         'cards_attempted': ['ハリケーン'],
+                         'card_counts_at_selection': {'ハリケーン': 1},
+                         'listed_cards': ['ハリケーン']},
+               card_flow={'card': None, 'stage': 'list', 'survival': True,
+                          'list_ticks': 0, 'counts': {'ハリケーン': 1},
+                          'count_readings': 1})
+    cur = mem['battle']
+    assert p.card_list_step(_card_list(['ハリケーン']), mem) == [p.pad('a')]
+    assert cur['cards_spend_retry'] == ['ハリケーン']
+    assert cur['cards_spend_attempts'] == {'ハリケーン': 1}
+    assert cur['cards_selected'] == ['ハリケーン', 'ハリケーン']
+    assert cur['card_flow']['stage'] == 'announce'
+
+
 def test_retreat_row_waits_while_a_retried_card_is_under_the_limit():
     """1回試しただけの札を残して退却しない (owner 決定 2026-11-23, #5101)。"""
     mem = _mem(cards_selected=['フットバース'],
