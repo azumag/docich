@@ -66,5 +66,7 @@ class SharedOverlayReloadTests(unittest.TestCase):
         # Updating the canonical HTML must trigger the same guarded reload,
         # even if nobody manually edits the epoch marker.
         assert 'overlays/direct_broadcast_overlay.html' in block
+        assert 'overlays/direct_broadcast_overlay_state.mjs' in block
+        assert 'overlays/broadcast_pip_presets.json' in block
         assert 'reload_shared_overlay.sh' in block
         assert 'restart_direct_stream_overlay.sh' not in block

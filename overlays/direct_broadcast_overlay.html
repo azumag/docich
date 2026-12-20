@@ -143,6 +143,9 @@ html[data-soren-pip="1"] #feed {
   height: auto !important;
   min-height: 0 !important;
 }
+html[data-soren-pip-slot="bottom-rail"] #bottom-rail {
+  padding-right: var(--soren-pip-rail-right, 8px) !important;
+}
 .feed-panel {
   min-width: 0;
   min-height: 0;
@@ -4163,31 +4166,50 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
   // 1px も変わらない。
   function renderPipSlot() {
     const root = document.documentElement;
-    const rect = state?.yieldPip?.rect;
+    root.style.removeProperty('--soren-pip-spacer');
+    root.style.removeProperty('--soren-pip-rail-right');
+    if (root.dataset.sorenPip) delete root.dataset.sorenPip;
+    if (root.dataset.sorenPipPos) delete root.dataset.sorenPipPos;
+    if (root.dataset.sorenPipSlot) delete root.dataset.sorenPipSlot;
+
+    const pip = state?.yieldPip;
+    const rect = pip?.rect;
     const fresh = Number.isFinite(state?.updatedAt)
       && Math.abs(Math.floor(Date.now() / 1000) - state.updatedAt) <= 10;
-    const active = !!(fresh && rect
-      && Number.isFinite(rect.h) && Number.isFinite(rect.y)
-      && rect.h > 0 && rect.y >= 0);
-    if (active) {
-      // 帯の位置: 右レール内の上段か下段。PiP の周囲には 16px の余白を
-      // 確保し、スロット高は帯の端から 16px 外側まで予約する:
-      //   top:    rect.y + rect.h + gap - padding-top(8)
-      //   bottom: (720 - padding-bottom(7)) - (rect.y - gap)
-      const PIP_SLOT_GAP = 16;
-      const bottom = rect.y + rect.h / 2 >= 360;
-      const spacer = bottom
-        ? Math.max(0, 720 - 7 - (rect.y - PIP_SLOT_GAP))
-        : Math.max(0, rect.y + rect.h + PIP_SLOT_GAP - 8);
-      root.style.setProperty('--soren-pip-spacer', `${spacer}px`);
-      if (root.dataset.sorenPip !== '1') root.dataset.sorenPip = '1';
-      const pos = bottom ? 'bottom' : 'top';
-      if (root.dataset.sorenPipPos !== pos) root.dataset.sorenPipPos = pos;
-    } else {
-      root.style.removeProperty('--soren-pip-spacer');
-      if (root.dataset.sorenPip) delete root.dataset.sorenPip;
-      if (root.dataset.sorenPipPos) delete root.dataset.sorenPipPos;
+    const validRect = !!(rect
+      && Number.isFinite(rect.w) && Number.isFinite(rect.h)
+      && Number.isFinite(rect.x) && Number.isFinite(rect.y)
+      && rect.w > 0 && rect.h > 0 && rect.x >= 0 && rect.y >= 0);
+    if (!fresh || !validRect) return;
+
+    let slot = pip.slot === 'sidebar' || pip.slot === 'bottom-rail' ? pip.slot : null;
+    if (!slot && rect.x >= 960 && rect.x + rect.w <= 1280) {
+      // 旧 payload には slot が無い。当時の state builder は右レール帯内の
+      // 矩形だけを載せていたため、その互換入力は sidebar として扱う。
+      slot = 'sidebar';
     }
+
+    if (slot === 'bottom-rail') {
+      const railRight = 960 - (rect.x - 9);
+      root.style.setProperty('--soren-pip-rail-right', `${railRight}px`);
+      root.dataset.sorenPipSlot = 'bottom-rail';
+      return;
+    }
+
+    if (slot !== 'sidebar') return;
+    // 帯の位置: 右レール内の上段か下段。PiP の周囲には 16px の余白を
+    // 確保し、スロット高は帯の端から 16px 外側まで予約する:
+    //   top:    rect.y + rect.h + gap - padding-top(8)
+    //   bottom: (720 - padding-bottom(7)) - (rect.y - gap)
+    const PIP_SLOT_GAP = 16;
+    const bottom = rect.y + rect.h / 2 >= 360;
+    const spacer = bottom
+      ? Math.max(0, 720 - 7 - (rect.y - PIP_SLOT_GAP))
+      : Math.max(0, rect.y + rect.h + PIP_SLOT_GAP - 8);
+    root.style.setProperty('--soren-pip-spacer', `${spacer}px`);
+    root.dataset.sorenPip = '1';
+    root.dataset.sorenPipPos = bottom ? 'bottom' : 'top';
+    root.dataset.sorenPipSlot = 'sidebar';
   }
   function render() {
     renderPipSlot();

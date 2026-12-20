@@ -34,9 +34,16 @@ from __future__ import annotations
 
 import json
 import os
-import re
 from dataclasses import dataclass, field
 from typing import Mapping
+
+from .broadcast_pip_catalog import (
+    PIP_RECT_PATTERN,
+    parse_pip_rect,
+    pip_rect_slot_kind,
+    preset_rect,
+    preset_rects,
+)
 
 # ADR 0009: soren91 は yield 対象から明示除外（owner 指示で触れない）。
 # allowlist に書かれても拒否する。コーナー id "soren91" に加え、soren91 を
@@ -48,7 +55,7 @@ DEFAULT_PIP_MODE = "hidden"
 
 # 共通オーバーレイ可視系（960x540 ゲーム矩形＋共有レール）の adapter。
 # これ以外（view 系フルスクリーンコーナー）は共通オーバーレイが全面で
-# 覆われるため、右レールの PiP スロットは配信に出ない。meriken は soren91
+# 覆われるため、共通オーバーレイの PiP スロットは配信に出ない。meriken は soren91
 # 自身で HARD_EXCLUDED なのでここには含めない。paper は game="paper-view"
 # の view 描画で矩形系ではないため含めない（live_eligible=false でもある）。
 OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
@@ -62,47 +69,22 @@ OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
 # PiP の配置先が無いため、ここには入れない（allowlist 外 = legacy の
 # fail-closed。show を env で指定しても adapter 判定で hidden に縮退する）。
 # soren91/meriken は ADR 0009 の明示除外で、HARD_EXCLUDED が強制拒否する。
-# 既存の hanjuku-hero 設定（256x144@(992,560) 余白付き）は明示的に維持する。
+# 既存の hanjuku-hero 設定はカタログの default プリセットで明示的に維持する。
 DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
     "text-game": "show",
     "nethack": "show",
-    "hanjuku-hero": {"pip_mode": "show", "pip_rect": "256x144@(992,560)"},  # family: original-only
+    "hanjuku-hero": {"pip_mode": "show", "pip_rect": "default"},  # family: original-only
     "hanjuku-speedrun": "show",
 }
 
-# PiP スロットが対応できる幾何: 右レール（x=960..1280）内に余白を残して
-# 収まる矩形だけを受理する。共通オーバーレイはレールの最上段または最下段に
-# 全幅の帯を空ける方式なので、途中の縦位置やレール外・はみ出しは要素を
-# かき消し得るため受け付けない（fail-closed で hidden へ縮退）。既定は
-# 256x144 を右レール中央・下寄せ（左右 32px・上下 16px の余白）に置く。
-PIP_RECT_PATTERN = re.compile(
-    r"^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$")
-PIP_SLOT_X = 960
-PIP_SLOT_MAX_W = 320
-PIP_SLOT_MIN_W = 160
-PIP_SLOT_MIN_H = 100
-PIP_SLOT_MAX_H = 400
-PIP_SCREEN_H = 720
-PIP_SCREEN_W = 1280
-# 端からこの距離以内の縦位置だけを上段/下段の帯として扱う（余白付きを許容）。
-PIP_SLOT_BAND_MARGIN = 64
-# 既定は owner 指示（2026-12-20）: 256x144、右レール内に余白を残して右下。
-DEFAULT_PIP_RECT = "256x144@(992,560)"
+# PiP スロットが対応できる幾何は overlays/broadcast_pip_presets.json を
+# 正本とする。右レール（sidebar）ではレールの最上段または最下段の帯、
+# bottom-rail では LIVE STATUS 帯の右端を使う。カタログに収まらない矩形は
+# 要素をかき消し得るため受け付けない（fail-closed で hidden へ縮退）。
+PIP_SIZE_PRESETS = preset_rects()
+# 既定は owner 指示（2026-12-20）の catalog ``default`` プリセット。
+DEFAULT_PIP_RECT = preset_rect("default") or ""
 
-# PiP サイズの名前付きオプション（owner 指示 2026-12-20）。既存の pip_rect
-# 汎用機構を活かし、設定の pip_rect にプリセット名を書けるようにする。
-# - default: 現行既定 256x144@(992,560)（右レール内に左右32px・下16px余白）
-# - small:   右レール右端寄せ 192x108@(1072,596)。右端・下端の余白は16px。
-#            16:9 でスロット下限（w>=160, h>=100）を満たす最小寸法
-#            （160x90 は h<100 で非対応）。
-# - 320p:    320x180@(960,540)。#1095 前の既定（右レール幅いっぱいの16:9）。
-#            「320p」は高さ320px（568x320）ではなく幅320px の版と解釈する。
-#            高さ320px の16:9 は右レール幅320pxを超え、スロット検証で拒否される。
-PIP_SIZE_PRESETS = {
-    "default": DEFAULT_PIP_RECT,
-    "small": "192x108@(1072,596)",
-    "320p": "320x180@(960,540)",
-}
 
 # yield 対象になりうるのは sorengame が配信面を明け渡すコーナーだけであり、
 # sorengame 自身・soren91 は対象外。allowlist への明記が前提で、ここでは
@@ -110,49 +92,20 @@ PIP_SIZE_PRESETS = {
 NEVER_YIELDED_FOR = frozenset({"sorengame"}) | HARD_EXCLUDED_CORNERS
 
 
-def parse_pip_rect(text) -> tuple[int, int, int, int] | None:
-    """``WxH@(X,Y)`` 形式を (w, h, x, y) に展開する。形式不正は None。"""
-    if not isinstance(text, str):
-        return None
-    match = PIP_RECT_PATTERN.match(text)
-    if not match:
-        return None
-    w, h, x, y = (int(match.group(i)) for i in range(1, 5))
-    if w < 16 or h < 16 or x < 0 or y < 0:
-        return None
-    return (w, h, x, y)
-
-
 def pip_rect_slot_compatible(rect: tuple[int, int, int, int]) -> bool:
-    """右レール PiP スロットが要素をかき消さずに確保できる幾何かどうか。
-
-    スロット実装は「レールの帯を空けて要素を詰める」方式で、右レール内
-    （x=960..1280）の最上段または最下段の帯だけに対応する。レール外や
-    画面外へはみ出す矩形はレール要素・ゲーム矩形・他コーナーへ重なり得る
-    ため受理しない。中途半端な縦位置も帯を構成できないため拒否する。
-    """
-    w, h, x, y = rect
-    if not (PIP_SLOT_MIN_W <= w <= PIP_SLOT_MAX_W):
-        return False
-    if not PIP_SLOT_MIN_H <= h <= PIP_SLOT_MAX_H:
-        return False
-    if x < PIP_SLOT_X or x + w > PIP_SCREEN_W:
-        return False
-    if y < 0 or y + h > PIP_SCREEN_H:
-        return False
-    top_band = y <= PIP_SLOT_BAND_MARGIN
-    bottom_band = y + h >= PIP_SCREEN_H - PIP_SLOT_BAND_MARGIN
-    return top_band or bottom_band
+    """PiP を要素をかき消さずに配置できるカタログ幾何かどうか。"""
+    return pip_rect_slot_kind(rect) is not None
 
 
 def normalize_pip_rect(text) -> str | None:
     """受理できる pip_rect を正規形 ``WxH@(X,Y)`` で返す。受理不能は None。
 
-    ``default`` / ``small`` / ``320p`` のプリセット名も受理し、実矩形へ解決して
-    からスロット整合を検証する。未知の名前・非対応矩形は None（fail-closed）。
+    カタログのプリセット名（``default`` / ``small`` / ``320p`` /
+    ``live_status``）も受理し、実矩形へ解決してからスロット整合を検証する。
+    未知の名前・非対応矩形は None（fail-closed）。
     """
     if isinstance(text, str):
-        preset = PIP_SIZE_PRESETS.get(text.strip().lower())
+        preset = preset_rect(text)
         if preset is not None:
             text = preset
     rect = parse_pip_rect(text)
@@ -277,8 +230,8 @@ def validate_allowlist(allowlist: Mapping[str, object]) -> list[str]:
         if isinstance(raw, dict) and raw.get("pip_rect") is not None and pip_rect is None:
             problems.append(
                 f"{corner}: pip_rect {raw.get('pip_rect')!r} はスロット非対応"
-                "（プリセット default/small/320p または右レール内"
-                " x=960..1280/w=160..320/h=100..400、上下端の帯のみ。hidden に倒す）")
+                "（overlays/broadcast_pip_presets.json のプリセットまたは"
+                "スロット制約を満たす矩形のみ。hidden に倒す）")
     return problems
 
 
@@ -331,6 +284,10 @@ def decide_corner_yield(corner: str, config: YieldConfig | None = None,
                               " hidden に縮退")
                 else:
                     pip_rect = normalize_pip_rect(DEFAULT_PIP_RECT)
+                    if pip_rect is None:
+                        pip_mode = DEFAULT_PIP_MODE
+                        reason = ("allowlisted; 既定 pip_rect がスロット非対応のため"
+                                  " hidden に縮退")
     return YieldDecision(
         mode="yield",
         corner=corner,
