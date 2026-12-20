@@ -254,6 +254,11 @@ class Runtime:
                 result[key] = json.loads(path.read_text())
             except (OSError, ValueError):
                 result[key] = {}
+        feed = self.config.get("feed", "file")
+        result["feed"] = feed if isinstance(feed, str) else "unknown"
+        configured = self.config.get("symbols", [])
+        result["configured_symbols"] = ([symbol for symbol in configured if isinstance(symbol, str)][:20]
+                                        if isinstance(configured, list) else [])
         row = self.book.db.execute("SELECT body FROM reports ORDER BY rowid DESC LIMIT 1").fetchone()
         result["report"] = json.loads(row[0]) if row else None
         result["chart"] = [json.loads(r[0])["equity_jpy"] for r in reversed(list(self.book.db.execute("SELECT body FROM metrics ORDER BY ts DESC LIMIT 120")))]
