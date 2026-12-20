@@ -435,7 +435,8 @@ def _earlier_waiter_exists(root, key, requested_at):
 
 @contextmanager
 def _program_slot(root, owner_state, wait_deadline_ts, *, sleep=time.sleep, poll_s=5.0,
-                  requested_at=None, queue_status='waiting', wait_boundary=False, now=time.time):
+                  requested_at=None, queue_status='waiting', wait_boundary=False, now=time.time,
+                  wait_probe=None):
     """キュー待ち付き program 占有。順番が来たら所有権を取って yield する。
 
     待ち行列はキー別ファイル (FIFO: 先に待ち始めた他コーナーを追い越さない)。
@@ -452,6 +453,8 @@ def _program_slot(root, owner_state, wait_deadline_ts, *, sleep=time.sleep, poll
     lock_path = root / 'docich_program.lock'
     try:
         while True:
+            if wait_probe is not None:
+                wait_probe()
             with lock_path.open('a') as lock:
                 try:
                     fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -488,7 +491,7 @@ def _program_slot(root, owner_state, wait_deadline_ts, *, sleep=time.sleep, poll
 
 @contextmanager
 def program_slot(g, owner_state, *, requested_at, wait_deadline_ts, wait_boundary=True,
-                 sleep=time.sleep, poll_s=5.0, now=time.time):
+                 sleep=time.sleep, poll_s=5.0, now=time.time, wait_probe=None):
     """境界待ちと program 所有を分離したコーナー枠。
 
     境界待ちの間は program flock を保持しない (他コーナーの発火を塞がない)。
@@ -506,6 +509,8 @@ def program_slot(g, owner_state, *, requested_at, wait_deadline_ts, wait_boundar
                 if now() >= wait_deadline_ts:
                     _queue_write(root, key, status='expired')
                     raise CornerWaitExpired(f'境界待ちが窓期限を過ぎました: {key}')
+                if wait_probe is not None:
+                    wait_probe()
                 sleep(poll_s)
         except CornerWaitExpired:
             raise
@@ -514,7 +519,7 @@ def program_slot(g, owner_state, *, requested_at, wait_deadline_ts, wait_boundar
             raise
     with _program_slot(root, owner_state, wait_deadline_ts, sleep=sleep, poll_s=poll_s,
                        requested_at=requested_at, queue_status='waiting_turn',
-                       wait_boundary=wait_boundary, now=now) as slot_root:
+                       wait_boundary=wait_boundary, now=now, wait_probe=wait_probe) as slot_root:
         yield slot_root
 
 
