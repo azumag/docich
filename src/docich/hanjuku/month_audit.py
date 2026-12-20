@@ -7402,6 +7402,32 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
     departures, launch_events = _departures(rows)
     battle_count = sum(counts.get(name, 0) for name in counts
                        if name.startswith('battle_') or name == 'monster_menu_choice')
+    # The input-silence owner snapshot names which bounded wait owned the
+    # screen while nothing acted.  Without it in the incident body every
+    # corner-stall filing stays undiagnosable from GitHub alone (docich#7479:
+    # three snapshots were recorded before the stop but only the VM log
+    # carried their content).
+    silence = None
+    for row in reversed(rows):
+        if row.get('decision') != 'input_silence_owner_snapshot':
+            continue
+        metric = row.get('observed_metric')
+        metric = metric if isinstance(metric, dict) else {}
+        owners = metric.get('owners')
+        silence = {
+            'screen': _bounded_text(row.get('screen'), 32),
+            'phase': _bounded_text(row.get('phase'), 32),
+            'threshold': _bounded_int(metric.get('threshold'), 0, 10 ** 6),
+            'owners': {
+                str(key)[:32]: (sorted(str(item)[:32] for item in value)[:8]
+                                if isinstance(value, list)
+                                else bool(value))
+                for key, value in list(owners.items())[:12]
+            } if isinstance(owners, dict) else None,
+            'active_plan': _bounded_text(metric.get('active_plan'), 64),
+            'frozen_streak': _bounded_int(metric.get('frozen_streak'), 0, 10 ** 9),
+        }
+        break
     kind = 'corner_stalled'
     signals = [kind, reason]
     for name in _signals(context, counts, None, departures, battle_count):
@@ -7428,6 +7454,7 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
             'runtime_id': _bounded_text(identity.get('runtime_id'), 64),
             'generation': _bounded_int(identity.get('generation'), 0, 10 ** 9),
             'rotation_request_id': _bounded_text(rotation_request_id, 64),
+            'input_silence': silence,
             'terminal_evidence': {
                 'reason': _bounded_text(evidence.get('terminal_reason'), 32),
                 'frame_sha256': _bounded_text(evidence.get('frame_sha256'), 64),
@@ -8063,6 +8090,11 @@ def render(record):
             f"- 章/月: ch{stall.get('chapter')} {stall.get('month')}"
             f" / rotation_request_id {stall.get('rotation_request_id') or 'なし'}",
             f"- terminal evidence: {stall.get('terminal_evidence')}",
+            *([f"- 無入力 owner: screen {silence.get('screen') or '不明'}"
+               f" / phase {silence.get('phase') or '不明'}"
+               f" / owners {silence.get('owners')}"
+               f" / plan {silence.get('active_plan') or 'なし'}"]
+              if (silence := stall.get('input_silence')) else []),
             '',
         ]
     if recall:

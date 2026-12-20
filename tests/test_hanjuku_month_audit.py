@@ -3606,6 +3606,59 @@ def test_corner_stall_is_recorded_and_titled(runtime_dir):
     assert len(stored) == 1
 
 
+def test_corner_stall_projects_input_silence_owner_snapshot(runtime_dir):
+    # docich#7479: three owner snapshots were recorded before the stop but the
+    # incident body carried only their reason text, so the filing could not
+    # name the screen/phase/owner without VM log access.
+    note(runtime_dir, 940, 'input_silence_owner_snapshot', screen='text', phase='event',
+         observed_metric={
+             'silence_observations': 150, 'threshold': 150,
+             'owners': {'battle': False, 'menu_open_grace': False, 'recall': True},
+             'sortie_launch_pending': None, 'frozen_streak': 0,
+             'active_plan': 'A:bbcb646a:M9e9679',
+         })
+    run = {
+        'unchanged_seconds': 300.1,
+        'actions_sent': 40713,
+        'phase': 'event',
+        'bot_version': 'synthetic-v1',
+        'terminal_evidence': {'terminal_reason': 'screen_stalled',
+                              'frame_sha256': 'e' * 64, 'tick': 11},
+    }
+
+    record = audit.record_corner_stall(
+        runtime_dir, reason='screen_stalled', run=run, identity=IDENTITY,
+        now=1000, spawn=False)
+
+    silence = record['corner_stall']['input_silence']
+    assert silence['screen'] == 'text'
+    assert silence['phase'] == 'event'
+    assert silence['owners'] == {'battle': False, 'menu_open_grace': False, 'recall': True}
+    assert silence['active_plan'] == 'A:bbcb646a:M9e9679'
+    body = audit.render(record)
+    assert '無入力 owner' in body
+    assert 'screen text' in body
+    assert 'phase event' in body
+
+
+def test_corner_stall_without_silence_snapshot_has_no_owner_line(runtime_dir):
+    run = {
+        'unchanged_seconds': 300.1,
+        'actions_sent': 5,
+        'phase': 'field',
+        'bot_version': 'synthetic-v1',
+        'terminal_evidence': {'terminal_reason': 'screen_stalled',
+                              'frame_sha256': 'f' * 64, 'tick': 12},
+    }
+
+    record = audit.record_corner_stall(
+        runtime_dir, reason='screen_stalled', run=run, identity=IDENTITY,
+        now=1000, spawn=False)
+
+    assert record['corner_stall']['input_silence'] is None
+    assert '無入力 owner' not in audit.render(record)
+
+
 def test_corner_stall_uses_terminal_policy_float_seconds_and_wide_decision_window(runtime_dir):
     final_state = state(
         2, '5-2', 456,
