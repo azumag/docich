@@ -1808,12 +1808,18 @@ def reflection_ok(text, facts):
             return False
     if re.search(r'(?:この)?30分|三十分|定期報告', normalized):
         return False
-    if re.search(r'次は|これから|今後|予定|つもりです', normalized):
+    if re.search(r'次の章|次章|次は|これから|今後|予定|つもりです', normalized):
         return False
-    ending = normalized[-120:]
-    return bool(re.search(
-        r'(でした|ました|だった|と感じます|と思います|と感じました|と思いました|'
-        r'収穫です|成果です|反省です)[。！？!?．.]*$', ending))
+    intent = re.compile(
+        r'狙(?:う|います|っていく|っています|おう|いましょう)|'
+        r'目指(?:す|します|していく|しています|そう|しましょう)')
+    retrospective = re.compile(
+        r'(?:ました|でした|だった|考えた|思った|決めた|した|った|ていた)'
+        r'(?:$|ので|ため|が|けど|けれど)')
+    for sentence in re.split(r'[。！？!?．.]+', normalized):
+        if intent.search(sentence) and not retrospective.search(sentence):
+            return False
+    return True
 
 
 def focus_clear(text, focus, facts, max_names=4):
