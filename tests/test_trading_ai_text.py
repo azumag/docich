@@ -100,6 +100,15 @@ def test_generate_text_success_returns_stripped_output(monkeypatch):
     assert generate_text(None, label="RADIO:x", agents="a", prompt_text="p") == "hello"
 
 
+def test_generate_text_success_carries_the_winning_agent(monkeypatch):
+    monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "1")
+    _patch_dispatch(monkeypatch, DispatchResult(
+        0, output="hello", last_agent="amd-api:DeepSeek-V4-Flash"))
+    output = generate_text(None, label="RADIO:x", agents="a", prompt_text="p")
+    assert output == "hello"
+    assert output.agent == "amd-api:DeepSeek-V4-Flash"
+
+
 def test_generate_text_explicit_env_carries_gate_without_touching_process_env(monkeypatch):
     import os
     import docich.ai_generate as ai_generate

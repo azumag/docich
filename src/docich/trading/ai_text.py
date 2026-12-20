@@ -20,6 +20,15 @@ from typing import Callable, Mapping
 from ..config import GlobalConfig
 
 
+class GeneratedText(str):
+    """Generated stdout plus the winning chain agent, without changing str use."""
+
+    def __new__(cls, value: str, agent: str = ""):
+        item = super().__new__(cls, value)
+        item.agent = agent if isinstance(agent, str) else ""
+        return item
+
+
 class AiTextError(RuntimeError):
     """User-facing failure when requesting generated text.
 
@@ -207,4 +216,4 @@ def generate_text(
     output = result.output.strip()
     if not output:
         raise AiTextError("AI生成の出力が空でした", kind="empty-output")
-    return output
+    return GeneratedText(output, result.last_agent or "")
