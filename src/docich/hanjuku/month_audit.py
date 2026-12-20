@@ -5169,6 +5169,13 @@ def _boss_held_for_hero_only(rows):
     return hero_only
 
 
+def _boss_pursuit_placed(rows):
+    """Measured field-boss wave placement/contact in the closing month."""
+    return any(row.get('decision') in (
+        'boss_pursuit_on_station', 'boss_pursuit_station_held', 'boss_ambush_contact')
+        for row in rows if isinstance(row, dict))
+
+
 def _ambiguous_boss_departures_unconfirmed(rows, chapter):
     """Boss-targeted picker closes whose departure A may already have landed."""
     from .. import hanjuku_chart as chart
@@ -5340,6 +5347,9 @@ def _signals(context, counts, confirmed, departures, battle_count):
     sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
     if _live_march_wave(context):
         out.append('active_march_wave')
+    if any(counts.get(name) for name in (
+            'boss_pursuit_on_station', 'boss_pursuit_station_held', 'boss_ambush_contact')):
+        out.append('active_boss_wave')
     # Match the world layer's live-march contract: an old arrival/overdue
     # receipt is historical evidence, not a unit that is still on the road.
     if any(
@@ -7061,6 +7071,17 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         confidence = 'medium'
         if 'departure_input_unconfirmed' not in reasons:
             reasons.append('departure_input_unconfirmed')
+    if (boss_month is not None and boss_departures == 0 and confidence == 'high'
+            and _boss_pursuit_placed(rows)):
+        # In the field-boss chapters a wave already placed on the track is the
+        # boss sortie's working end state.  A measured on-station/contact row
+        # proves that the month was spent maintaining that wave, so zero new
+        # boss departures is spacing rather than inaction.  Probe-only or
+        # failed pursuit attempts do not join this boundary: they do not prove
+        # that a wave was actually positioned, so this boundary does not downgrade them.
+        confidence = 'medium'
+        if 'active_boss_wave' not in reasons:
+            reasons.append('active_boss_wave')
     if (boss_month is None and departures == 0 and confirmed == 0
             and confidence == 'high' and _confirmed_singleton_garrison(context)):
         confidence = 'medium'
