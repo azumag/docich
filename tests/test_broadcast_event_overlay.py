@@ -187,6 +187,7 @@ class BroadcastEventOverlayTests(unittest.TestCase):
         self.assertEqual(MODULE._corner_label("crypto_paper"), "PAPERコーナー")
         self.assertEqual(MODULE._corner_label("tsuitate:review"), "AI衝立将棋")
         self.assertEqual(MODULE._corner_label("trpg:scene"), "TRPG")
+        self.assertEqual(MODULE._corner_label("pr_merge_report.0123456789abcdef"), "マージ報告")
 
     def test_speaking_indicator_marks_cli_agent_generation(self):
         self.assertEqual(
