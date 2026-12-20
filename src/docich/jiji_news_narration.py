@@ -14,7 +14,7 @@ from pathlib import Path
 import hashlib
 import time
 
-from .comment_queue import comment_queue_dir
+from .comment_queue import comment_queue_dir, discard_unplayed_item
 from .game_switch import atomic_write_json
 from .jiji_news_briefing import (
     _speech_text_abnormal,
@@ -265,13 +265,8 @@ def cancel_pending(g, *, queue_dir: Path | None = None) -> int:
     except OSError:
         return 0
     for path in candidates:
-        try:
-            path.unlink()
+        if discard_unplayed_item(path):
             removed += 1
-        except FileNotFoundError:
-            continue
-        except OSError:
-            continue
     return removed
 
 

@@ -116,13 +116,27 @@ def test_interruption_cancels_only_unplayed_jiji_news_markers(tmp_path):
 
 def test_cancel_pending_ignores_other_contexts_and_missing_queue(tmp_path):
     g, queue = _g(tmp_path)
-    (queue / "comment_1_jiji-news.txt").write_text("x", encoding="utf-8")
+    queued = queue / "comment_1_jiji-news.txt"
+    queued.write_text("x", encoding="utf-8")
+    for name in (
+        "comment_1_jiji-news.meta.json",
+        "comment_1_jiji-news.runtime_fence.json",
+        "comment_1_jiji-news.dedup_key",
+        "comment_1_jiji-news.mode",
+        "comment_1_jiji-news.speaker",
+        "comment_1_jiji-news.txt.speaker",
+    ):
+        (queue / name).write_text("x", encoding="utf-8")
+    playing = queue / "comment_3_jiji-news.playing"
     (queue / "comment_2_other.txt").write_text("x", encoding="utf-8")
-    (queue / "comment_3_jiji-news.playing").write_text("x", encoding="utf-8")
+    playing.write_text("x", encoding="utf-8")
+    (queue / "comment_3_jiji-news.meta.json").write_text("x", encoding="utf-8")
 
     assert narration.cancel_pending(g) == 1
     assert (queue / "comment_2_other.txt").exists()
-    assert (queue / "comment_3_jiji-news.playing").exists()
+    assert playing.exists()
+    assert (queue / "comment_3_jiji-news.meta.json").exists()
+    assert not list(queue.glob("comment_1_jiji-news*"))
     assert narration.cancel_pending(g, queue_dir=tmp_path / "missing") == 0
 
 
