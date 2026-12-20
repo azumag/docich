@@ -45,23 +45,28 @@ group="$(id -gn "$user")"
 [[ -f "$root/ops/audio_priority/priority.py" ]]
 [[ -f "$root/ops/audio_priority/docich-audio-priority.service" ]]
 
-# --- 1. systemd drop-ins with fixed weights ---
+# --- 1. systemd drop-ins with fixed weights (inline, no parameters) ---
 
-write_dropin() {
-  local unit="$1" weight="$2"
-  local dir="/etc/systemd/system/${unit}.d"
-  install -d -o root -g root -m 0755 "$dir"
-  local tmp
-  tmp="$(mktemp)"
-  printf '[Service]\nCPUWeight=%s\n' "$weight" >"$tmp"
-  install -o root -g root -m 0644 "$tmp" "$dir/cpu-weight.conf"
-  rm -f "$tmp"
-  grep -Fxq "CPUWeight=$weight" "$dir/cpu-weight.conf"
-}
+install -d -o root -g root -m 0755 /etc/systemd/system/soren-runtime.service.d
+tmp="$(mktemp)"
+printf '[Service]\nCPUWeight=20\n' >"$tmp"
+install -o root -g root -m 0644 "$tmp" /etc/systemd/system/soren-runtime.service.d/cpu-weight.conf
+rm -f "$tmp"
+grep -Fxq "CPUWeight=20" /etc/systemd/system/soren-runtime.service.d/cpu-weight.conf
 
-write_dropin "soren-runtime.service" 20
-write_dropin "docich-stream.service" 1000
-write_dropin "user@${uid}.service" 1000
+install -d -o root -g root -m 0755 /etc/systemd/system/docich-stream.service.d
+tmp="$(mktemp)"
+printf '[Service]\nCPUWeight=1000\n' >"$tmp"
+install -o root -g root -m 0644 "$tmp" /etc/systemd/system/docich-stream.service.d/cpu-weight.conf
+rm -f "$tmp"
+grep -Fxq "CPUWeight=1000" /etc/systemd/system/docich-stream.service.d/cpu-weight.conf
+
+install -d -o root -g root -m 0755 "/etc/systemd/system/user@${uid}.service.d"
+tmp="$(mktemp)"
+printf '[Service]\nCPUWeight=1000\n' >"$tmp"
+install -o root -g root -m 0644 "$tmp" "/etc/systemd/system/user@${uid}.service.d/cpu-weight.conf"
+rm -f "$tmp"
+grep -Fxq "CPUWeight=1000" "/etc/systemd/system/user@${uid}.service.d/cpu-weight.conf"
 
 # --- 2. audio_priority keeper (root-owned copy) ---
 

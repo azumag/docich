@@ -28,15 +28,18 @@ class InstallerContractTests(unittest.TestCase):
 
     def test_fixed_weights_match_the_reviewed_design(self):
         # soren-runtime(AIバースト源)は譲る側、encoder/user managerは守る側。
-        self.assertIn('write_dropin "soren-runtime.service" 20', self.text)
-        self.assertIn('write_dropin "docich-stream.service" 1000', self.text)
-        self.assertIn('write_dropin "user@${uid}.service" 1000', self.text)
+        # 関数引数を使わず、パスと weight をインライン固定で書く。
+        self.assertIn('/etc/systemd/system/soren-runtime.service.d/cpu-weight.conf', self.text)
+        self.assertIn('/etc/systemd/system/docich-stream.service.d/cpu-weight.conf', self.text)
+        self.assertIn('/etc/systemd/system/user@${uid}.service.d/cpu-weight.conf', self.text)
+        self.assertIn("printf '[Service]\\nCPUWeight=20\\n'", self.text)
+        self.assertGreaterEqual(self.text.count("printf '[Service]\\nCPUWeight=1000\\n'"), 2)
 
     def test_every_write_is_verified_by_readback(self):
-        self.assertIn('grep -Fxq "CPUWeight=$weight"', self.text)
-        for unit, weight in (('soren-runtime.service', '20'),
-                             ('docich-stream.service', '1000'),
-                             ('user@${uid}.service', '1000')):
+        self.assertIn('grep -Fxq "CPUWeight=20" /etc/systemd/system/soren-runtime.service.d/cpu-weight.conf', self.text)
+        self.assertIn('grep -Fxq "CPUWeight=1000" /etc/systemd/system/docich-stream.service.d/cpu-weight.conf', self.text)
+        self.assertIn('grep -Fxq "CPUWeight=1000" "/etc/systemd/system/user@${uid}.service.d/cpu-weight.conf"', self.text)
+        for unit in ('soren-runtime.service', 'docich-stream.service', 'user@${uid}.service'):
             self.assertIn(f'systemctl show {unit} -p CPUWeight --value', self.text)
         self.assertIn('== "20"', self.text)
         self.assertGreaterEqual(self.text.count('== "1000"'), 2)
