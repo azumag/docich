@@ -1135,6 +1135,13 @@ def _cleanup_orphan_speaker_sidecar(dest: Path, speaker: str) -> None:
         pass
 
 
+def _audio_generation_meta_json(source: str, generation_model: str = "") -> str:
+    payload = {"corner": source}
+    if generation_model:
+        payload = {"model": generation_model, "corner": source}
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":")) + "\n"
+
+
 def _generation_meta_sidecar_path(dest: Path) -> Path:
     text = str(dest)
     if text.endswith(".txt"):
@@ -1211,12 +1218,7 @@ def _enqueue_audio_delivery(
     receipt_key = delivery if source == "crypto_paper" else f"{source}\0{delivery}"
     key = hashlib.sha256(receipt_key.encode("utf-8")).hexdigest()
     marker = receipts / key
-    requested_meta_json = ""
-    if generation_model:
-        requested_meta_json = json.dumps(
-            {"model": generation_model, "corner": source},
-            ensure_ascii=False, separators=(",", ":"),
-        ) + "\n"
+    requested_meta_json = _audio_generation_meta_json(source, generation_model)
     # The lock inode is permanent; the kernel releases it when a process dies.
     with (receipts / ".publish.lock").open("a") as lock:
         lock_flags = fcntl.LOCK_EX if wait_for_lock else fcntl.LOCK_EX | fcntl.LOCK_NB
@@ -1233,6 +1235,11 @@ def _enqueue_audio_delivery(
                         handle.write(content)
                         handle.flush()
                         os.fsync(handle.fileno())
+                with (stage / "meta.json").open("w", encoding="utf-8") as handle:
+                    handle.write(requested_meta_json)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                (stage / "meta.json").chmod(0o644)
                 (stage / "payload").chmod(0o644)
                 os.replace(stage, marker)
             finally:
@@ -1477,12 +1484,7 @@ def _enqueue_audio_text(
             os.fsync(fh.fileno())
         tmp_fd = None
         tmp_path.chmod(0o644)
-        meta_json = ""
-        if model:
-            meta_json = json.dumps(
-                {"model": model, "corner": src},
-                ensure_ascii=False, separators=(",", ":"),
-            ) + "\n"
+        meta_json = _audio_generation_meta_json(src, model)
         # Same ordering contract as the durable path: sidecars first, payload
         # publication second, so an immediate worker claim keeps metadata/voice.
         _stage_generation_meta_sidecar(queue_dir, dest, meta_json)
