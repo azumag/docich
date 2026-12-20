@@ -256,6 +256,7 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     assert direct_http.DIRECT_CHAT_MODELS["amd"] == {
         "DeepSeek-V4-Flash", "DeepSeek-V4.1-Flash"}
     assert "@cf/zai-org/glm-4.7-flash" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
+    assert "meta/muse-ember-1.1" in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
     assert direct_http.DIRECT_CHAT_MODELS["opencode-go"] == {
         "deepseek-v4.1-flash", "deepseek-v4-flash",
         "muse-spark-1.3-contributor", "muse-spark-1.2-contributor", "mimo-v2.6-flash"}
@@ -270,6 +271,8 @@ def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
     ("openrouter", "openrouter/auto:free", False), ("openrouter", ":free", False),
     ("vercel", "vendor/model", True), ("vercel", "vendor/model:free", False),
     ("cloudflare", "@cf/vendor/model", True), ("cloudflare", "cf/vendor/model", False),
+    ("cloudflare", "meta/muse-ember-1.1", True), ("cloudflare", "meta/muse-ember-1.1:free", False),
+    ("cloudflare", "dynamic/route", False),
     ("opencode-go", "deepseek-v4.1-flash", True), ("opencode-go", "deepseek-v4.1-flash:free", False),
     ("opencode-go", "opencode-go/deepseek-v4.1-flash", False),
 ])
@@ -1040,6 +1043,7 @@ def test_other_profiles_send_no_opencode_session(name):
 
 
 CF_DEEPSEEK = "@cf/deepseek-ai/deepseek-v4.1-flash-1214"
+CF_MUSE = "meta/muse-ember-1.1"
 
 
 def test_cloudflare_deepseek_v41_flash_is_registered_and_accepted():
@@ -1053,6 +1057,20 @@ def test_cloudflare_deepseek_v41_flash_is_registered_and_accepted():
     assert direct_http.direct_chat_options(settings) == {"options": {"rejectIfBusy": True}}
     # The neighbouring IDs stay outside the allowlist.
     for near in ("cf/deepseek-ai/deepseek-v4.1-flash", "cf/deepseek-ai/deepseek-v4.1-flash-1215"):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.direct_settings_from_env("cloudflare", near, env)
+
+
+def test_cloudflare_muse_ember_11_is_registered_and_accepted():
+    assert CF_MUSE in direct_http.DIRECT_CHAT_MODELS["cloudflare"]
+    assert direct_http._model_shape_ok("cloudflare", CF_MUSE)
+    env = {"DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID": "0" * 32, "CLOUDFLARE_API_TOKEN": "SYNTHETIC_KEY"}
+    settings = direct_http.direct_settings_from_env("cloudflare", CF_MUSE, env)
+    assert settings.model == CF_MUSE
+    assert settings.base_url == "https://api.cloudflare.com/client/v4/accounts/" + "0" * 32 + "/ai/v1"
+    assert direct_http.direct_chat_options(settings) == {"options": {"rejectIfBusy": True}}
+    # Neighbouring or unprefixed Workers AI IDs stay outside the allowlist.
+    for near in ("meta/muse-ember-1.1-free", "meta/muse-ember-1.0", "cf/meta/muse-ember-1.1"):
         with pytest.raises(direct_http.DirectChatError):
             direct_http.direct_settings_from_env("cloudflare", near, env)
 

@@ -229,7 +229,11 @@ def direct_chain(raw: str, env: Mapping[str, str], *, max_agents: int) -> str:
         if spec.provider not in DIRECT_CHAT_PROVIDERS:
             raise ValueError("invalid_config")
         profile = spec.provider.removesuffix("-api")
-        model = "@" + spec.model if profile == "cloudflare" else spec.model
+        model = (
+            "@" + spec.model
+            if profile == "cloudflare" and spec.model.startswith("cf/")
+            else spec.model
+        )
         if model not in DIRECT_CHAT_MODELS.get(profile, ()):
             raise ValueError("invalid_config")
     return ",".join(spec.raw for spec in specs)

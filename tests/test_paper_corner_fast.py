@@ -45,7 +45,7 @@ def _manager(tmp_path, *, script_agents="", direct_script_agents="", clock=lambd
         "notification_speech_enabled = true\n"
         f'[webui]\nsoren_root = "{tmp_path}/soren"\n'
         '[llm.chains]\n'
-        'direct_default = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"\n'
+        'direct_default = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:meta/muse-ember-1.1"\n'
         "[paper_corner]\nenabled = true\nstart_hour = 22\n" + agents_line + direct_line,
         encoding="utf-8",
     )
@@ -111,7 +111,7 @@ def test_direct_default_preset_is_used_for_script_generation(tmp_path, monkeypat
     monkeypatch.setattr(corner_script, "generate_next_narration", generate)
     item = mgr._generate_narration_text(1, [], "fallback")
 
-    expected = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214"
+    expected = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:meta/muse-ember-1.1"
     assert item["source"] == "ai"
     assert calls[0]["agents"] == expected
     assert calls[0]["env"]["DOCICH_ALLOW_REAL_AI"] == "1"

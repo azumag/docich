@@ -1,4 +1,4 @@
-# モデルチェーン棚卸し（2026-12-14 更新、TOML 整理反映済み）
+# モデルチェーン棚卸し（2026-12-21 更新、Direct HTTP cloudflare 既定反映済み）
 
 AI 呼び出しの整理（#6721 まで）の後、「モデルチェーンの定義はどこにあり、どれが実際に使われるか」を
 リポジトリだけで実測した記録。2026-12-14 に、docich 側の TOML チェーンから longcat / space-bunny を外し、
@@ -232,3 +232,8 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
    ファイルは symlink 不可・通常ファイル・group/other 権限なし・64 KiB 以下に限る。`openrouter-api` /
    `vercel-api` / `sarashina-api` は補わない。本番に `direct-chat.env` と Cloudflare の資格情報が
    あるかは、この変更とは別にオーナーが用意する（2026-12-17 時点ではどちらも VM に無い）。
+9. （2026-12-21）Direct HTTP の既定チェーン（`[llm.chains] direct_default`）の cloudflare 段を
+   `cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214` から
+   `cloudflare-api:meta/muse-ember-1.1` へ変更する。Cloudflare REST API の第三者モデル
+   `meta/muse-ember-1.1` を固定 allowlist に追加し、`cf/...` は従来どおり送信時に
+   `@cf/...` へ投影する。第三者モデルは Cloudflare の Unified Billing で課金される。
