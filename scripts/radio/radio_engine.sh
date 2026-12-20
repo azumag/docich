@@ -1120,20 +1120,22 @@ REPAIR_PROMPT
 # 短い・メタ出力・プロバイダエラーなら失敗として次モデルへ進める。
 _radio_is_valid_generation_candidate() {
 	local raw="$1" guarded parse_dir body body_sanitized body_dedup
-	[ -n "$raw" ] || return 1
+	# 終了コードは direct_generate_cli の bounded detail へ対応する。
+	# 出力本文ではなく固定分類だけを残す。
+	[ -n "$raw" ] || return 10
 	guarded=$(printf '%s' "$raw" | _ai_guard_model_output)
-	[ -n "$guarded" ] || return 1
-	_contains_provider_error_text "$guarded" && return 1
+	[ -n "$guarded" ] || return 20
+	_contains_provider_error_text "$guarded" && return 21
 
 	parse_dir=$(mktemp -d /tmp/eloop_radio_candidate_XXXXXXXX)
 	if ! printf '%s' "$guarded" | _radio_parse_output_to_files \
 		"$parse_dir/body.txt" "$parse_dir/summary.txt" "$parse_dir/selected_news.txt"; then
 		rm -rf "$parse_dir"
-		return 1
+		return 22
 	fi
 	body=$(cat "$parse_dir/body.txt" 2>/dev/null)
 	rm -rf "$parse_dir"
-	_contains_provider_error_text "$body" && return 1
+	_contains_provider_error_text "$body" && return 23
 
 	body_sanitized=$(printf '%s' "$body" | _sanitize_onair_text)
 	body_dedup=$(printf '%s' "$body_sanitized" | _radio_dedup_text)
@@ -1142,7 +1144,8 @@ _radio_is_valid_generation_candidate() {
 	else
 		body="$body_dedup"
 	fi
-	_is_valid_radio_talk "$body"
+	_is_valid_radio_talk "$body" || return 24
+	return 0
 }
 
 _radio_dedup_text() {
