@@ -106,6 +106,40 @@ def test_month_visit_updates_counts_from_the_short_rows():
     assert 'house_country_status_counts_unread' not in {r.get('decision') for r in mem['_records']}
 
 
+def test_country_page1_fingerprint_survives_json_roundtrip():
+    """hanjuku_bot.json serializes state between observations; tuples became
+    lists and made every stable page-1 frame fail equality until abandoned."""
+    import json
+
+    def roundtrip(data):
+        return json.loads(json.dumps(data))
+
+    mem = _month_memory()
+    mem.update(_run_identity=dict(IDENTITY))
+    menu = month_canvas(250, on='メインメニュー', month=7)
+    assert house.step(parse(menu), mem, menu) == [p.pad('a')]
+    mem = roundtrip(mem)
+    main = _main_on('ステータス')
+    assert house.step(parse(main), mem, main) == [p.pad('a')]
+    mem = roundtrip(mem)
+    page = _measured_page1(11, 88)
+    assert house.step(parse(page), mem, page) == []
+    assert 'country_general_count' not in mem
+    mem = roundtrip(mem)
+    assert house.step(parse(page), mem, page) == [p.pad('a')]
+    assert mem['country_general_count']['count'] == 11
+    assert mem['country_soldier_count']['count'] == 88
+    assert 'country_page1_fingerprint' not in _state_flow(mem)['house']
+    assert 'country_page1_waits' not in _state_flow(mem)['house']
+    decisions = {r.get('decision') for r in mem['_records']}
+    assert 'house_country_status_counts_unstable' not in decisions
+
+    # Re-entering page 1 with identical rows still requires a fresh settle pass.
+    mem.pop('country_general_count', None)
+    assert house.step(parse(page), mem, page) == []
+    assert 'country_general_count' not in mem
+
+
 def test_a_partly_drawn_count_is_not_receipted_before_the_page_settles():
     mem = _month_memory()
     mem.update(_run_identity=dict(IDENTITY))

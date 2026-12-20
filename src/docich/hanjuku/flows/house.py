@@ -1894,8 +1894,10 @@ def _step_once(screen, mem, frame):
             # just the receipt rows before trusting them.  A flickering page
             # advances without a numeric receipt rather than waiting forever.
             labels = ('しゅうにゅう', 'そうちんぎん', 'しょうぐん', 'へいし')
-            fingerprint = tuple((line.y, line.text) for line in screen.lines
-                                if any(label in line.text for label in labels))
+            # Store JSON-native lists so the comparison still matches after
+            # hanjuku_bot.json round-trips mem between observations.
+            fingerprint = [[line.y, line.text] for line in screen.lines
+                           if any(label in line.text for label in labels)]
             if state.get('country_page1_fingerprint') != fingerprint:
                 state['country_page1_fingerprint'] = fingerprint
                 waits = int(state.get('country_page1_waits') or 0) + 1
@@ -1908,6 +1910,7 @@ def _step_once(screen, mem, frame):
                         observed_metric={'rows': [line.text[:40] for line in screen.lines][:12]},
                         reason='国ステータス1頁目の人数行が安定しないため、誤った人数を receipt にせず次頁へ進む')
                 return [pad('a')]
+            state.pop('country_page1_fingerprint', None)
             state.pop('country_page1_waits', None)
             from ..os_layer.roster import run_identity
             scope = [mem.get('chapter'), mem.get('month')]
