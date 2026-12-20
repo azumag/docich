@@ -25,7 +25,6 @@ from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
 from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW,
                                OPENING_RESOURCE_MENU_LIMIT,
-                               OPENING_RESOURCE_MENU_MAX_HP_TENTHS,
                                CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
                                ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP,
@@ -236,11 +235,6 @@ def _opening_b_preempt_wanted(mem, b) -> bool:
     if b.ally_hp <= GENERAL_CRITICAL_RETREAT_HP:
         return True
     if b.ally_hp * 10 <= b.enemy_hp * 7:
-        return True
-    ally_name = 'しゅじんこう' if b.ally == NAME else b.ally
-    ally_max = general_max_hp(ally_name)
-    if (type(ally_max) is int and ally_max > 0
-            and b.ally_hp * 10 <= ally_max * OPENING_RESOURCE_MENU_MAX_HP_TENTHS):
         return True
     return False
 
