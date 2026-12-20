@@ -133,7 +133,7 @@ def _validate_presets(catalog: Mapping[str, object]) -> None:
 
 def validate_catalog(raw: object) -> dict:
     """カタログ JSON を検証して返す。不正なら BroadcastPipCatalogError。"""
-    if not isinstance(raw, dict) or raw.get("schema") != 1:
+    if not isinstance(raw, dict) or type(raw.get("schema")) is not int or raw.get("schema") != 1:
         raise BroadcastPipCatalogError("schema is not 1")
     screen = raw.get("screen")
     slots = raw.get("slots")

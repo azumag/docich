@@ -4190,7 +4190,9 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     }
 
     if (slot === 'bottom-rail') {
+      if (rect.x < 640 || rect.x + rect.w > 960 || rect.y < 630 || rect.y + rect.h > 720) return;
       const railRight = 960 - (rect.x - 9);
+      if (railRight <= 0 || railRight > 960) return;
       root.style.setProperty('--soren-pip-rail-right', `${railRight}px`);
       root.dataset.sorenPipSlot = 'bottom-rail';
       return;
