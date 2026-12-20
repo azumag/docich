@@ -408,11 +408,7 @@ except OSError:
     print(base_limit)
     raise SystemExit(0)
 
-lines = []
-for raw in rows[:burst_limit]:
-    line = collapse(raw.split("\t")[-1])
-    if line:
-        lines.append(line)
+lines = [collapse(raw.split("\t")[-1]) for raw in rows[:burst_limit]]
 
 if len(lines) <= base_limit:
     print(base_limit)
