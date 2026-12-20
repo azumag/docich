@@ -208,8 +208,11 @@ function yieldPipState(file, nowSec) {
   if (!PIP_CATALOG) return null;
   const state = readJson(file);
   if (state.active !== true) return null;
-  const expires = Number(state.expires_at);
-  if (Number.isFinite(expires) && nowSec > expires) return null;
+  // #7525: 欠損・非数値・NaN/Infinity は fail-closed で非活性に倒す。
+  // Number() へ通すと欠損（undefined→NaN）や文字列が判定をすり抜け、
+  // 破損した状態ファイルが恒久的に活性扱いされ得た。
+  if (typeof state.expires_at !== 'number' || !Number.isFinite(state.expires_at) || state.expires_at <= 0) return null;
+  if (nowSec > state.expires_at) return null;
   if (state.pip_mode !== 'show') return null;
   const match = typeof state.pip_rect === 'string' ? PIP_RECT_RE.exec(state.pip_rect) : null;
   if (!match) return null;

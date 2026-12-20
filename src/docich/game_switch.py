@@ -4556,7 +4556,7 @@ class GameSwitchCoordinator:
                 )
             boundary_method = getattr(old_adapter, "request_round_boundary", None)
             boundary_required = self._round_boundary_required(old_adapter)
-            yield_skip = self._yield_skip_for_old_active(old_active)
+            yield_skip = self._yield_skip_for_old_active(old_active, target)
             if yield_skip:
                 # ADR 0009 段階4: broadcast yield 活性時は drain を待たず即座に
                 # 配信面を明け渡し、sorengame の停止も行わない（バックグラウンド
@@ -4874,18 +4874,41 @@ class GameSwitchCoordinator:
         return self._probe_alive(adapter, deadline) is False
 
     @staticmethod
-    def _yield_skip_for_old_active(old_active: object) -> bool:
+    def _yield_skip_for_old_active(old_active: object, target: str | None = None) -> bool:
         """ADR 0009 段階4: yield 活性かつ旧 active が sorengame なら drain/停止をスキップ。
 
         既定 OFF（yield ファイル不在）・fail-closed（読めなければ False）。
         broadcast_yield の活性化は corner_rotation の reconcile が行い、
         game_switch はその状態を読むだけで自分では activate しない。
+
+        #7525: スキップは「yield を活性化したコーナーへ切り替える切替」だけに
+        限る。状態ファイルが活性なまま別コーナー（手動割り込み・hard除外の
+        soren91/meriken 等）へ切り替わると、drain/stop をすべて飛ばして
+        sorengame がバックグラウンド残留し、AGENTS.md の資源解放契約に抵触
+        していた。`SOREN_YIELD_MODE_ENABLED` を戻す緊急ロールバックでも
+        スキップが効き続けないよう env フラグもここで確認する。
+
+        コーナー id とゲーム名が一致するコーナー（hanjuku-hero 等）では
+        ``state["corner"] == target`` がそのまま成立する。text-game のように
+        複数サブゲームを持つコーナーでは平面の target が個別ゲーム名になる
+        ため一致せず、スキップは発火しない（通常の drain/stop へ倒れる安全側）。
         """
         if not isinstance(old_active, dict) or old_active.get("game") != "sorengame":
             return False
         try:
-            from .yield_driver import yield_active
-            return yield_active()
+            from .yield_mode import HARD_EXCLUDED_CORNERS, YieldConfig
+            if not YieldConfig.from_env().enabled:
+                return False
+            if isinstance(target, str) and target in HARD_EXCLUDED_CORNERS:
+                return False
+            from .yield_driver import read_yield_state
+            state = read_yield_state()
+            if not state:
+                return False
+            corner = state.get("corner")
+            if not isinstance(corner, str) or not isinstance(target, str) or corner != target:
+                return False
+            return True
         except Exception:
             return False
 

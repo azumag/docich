@@ -182,6 +182,22 @@ class YieldPipStateTest(unittest.TestCase):
         self.yield_file.write_text("{broken", encoding="utf-8")
         self.assertIsNone(self._yield_pip(int(time.time() * 1000)))
 
+    def test_invalid_expires_is_null(self):
+        # #7525: 欠損・非数値は fail-closed で非活性に倒す。破損した状態
+        # ファイルが期限判定をすり抜けて恒久的に活性扱いされることを防ぐ。
+        now = int(time.time())
+        variants = [
+            '{"active": true, "pip_mode": "show", "pip_rect": "320x180@(960,540)"}',
+            '{"active": true, "pip_mode": "show", "pip_rect": "320x180@(960,540)", "expires_at": null}',
+            '{"active": true, "pip_mode": "show", "pip_rect": "320x180@(960,540)", "expires_at": "9999999999"}',
+            '{"active": true, "pip_mode": "show", "pip_rect": "320x180@(960,540)", "expires_at": 0}',
+            '{"active": true, "pip_mode": "show", "pip_rect": "320x180@(960,540)", "expires_at": -100}',
+        ]
+        for text in variants:
+            with self.subTest(text=text[:60]):
+                self.yield_file.write_text(text, encoding="utf-8")
+                self.assertIsNone(self._yield_pip(now * 1000))
+
     def test_height_variants_within_slot_bounds_pass(self):
         now = int(time.time())
         self._write({"active": True, "pip_mode": "show",
