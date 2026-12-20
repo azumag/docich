@@ -1292,7 +1292,7 @@ def test_style_accepts_a_plain_statement_of_the_choice():
 
 
 DIRECT_DEFAULT = ('amd-api:DeepSeek-V4.1-Flash,'
-                  'cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,'
+                  'cloudflare-api:meta/muse-ember-1.1,'
                   'opencode-go-api:deepseek-v4.1-flash')
 CHAIN_DOC = {'llm': {'chains': {'direct_default': DIRECT_DEFAULT}}}
 

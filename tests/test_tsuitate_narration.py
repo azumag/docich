@@ -355,7 +355,7 @@ def test_review_label_is_a_dispatch_legal_identifier():
 
 LIVE_CONFIG = Path(__file__).resolve().parents[1] / "config" / "docich.soren-live.toml"
 LIVE_CHAIN = ("amd-api:DeepSeek-V4.1-Flash,"
-              "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,"
+              "cloudflare-api:meta/muse-ember-1.1,"
               "opencode-go-api:deepseek-v4.1-flash")
 # 3 段すべての設定値。プロセス環境から外し、補完ファイル（#7235）も存在しない
 # 一時パスへ向けるので、テスト機の実ファイルは読まれない。
@@ -381,13 +381,13 @@ def test_live_review_chain_is_the_three_stage_direct_chain():
     specs = parse_agents(agents, {})
     assert [(spec.provider, spec.model) for spec in specs] == [
         ("amd-api", "DeepSeek-V4.1-Flash"),
-        ("cloudflare-api", "cf/deepseek-ai/deepseek-v4.1-flash-1214"),
+        ("cloudflare-api", "meta/muse-ember-1.1"),
         ("opencode-go-api", "deepseek-v4.1-flash"),
     ]
     assert all(spec.provider in DIRECT_CHAT_PROVIDERS for spec in specs)
-    # Cloudflare は送信時に "@" を付けた ID で許可リストと照合される。
+    # Cloudflare は cf/... を "@cf/..." へ投影し、REST API の第三者モデルはそのまま照合する。
     assert specs[0].model in DIRECT_CHAT_MODELS["amd"]
-    assert "@" + specs[1].model in DIRECT_CHAT_MODELS["cloudflare"]
+    assert specs[1].model in DIRECT_CHAT_MODELS["cloudflare"]
     assert specs[2].model in DIRECT_CHAT_MODELS["opencode-go"]
     # 感想戦と区間解説は同じラベルで、どちらも direct API を使える。
     assert tn.CHUNK_LABEL == tn.REVIEW_LABEL
@@ -481,7 +481,7 @@ def test_live_review_falls_back_through_all_three_stages_in_order(live_dispatch)
     assert outcome.generation_model == "opencode-go-api:deepseek-v4.1-flash"
     assert [call[:2] for call in live_dispatch.calls] == [
         ("amd", "DeepSeek-V4.1-Flash"),
-        ("cloudflare", "@cf/deepseek-ai/deepseek-v4.1-flash-1214"),
+        ("cloudflare", "meta/muse-ember-1.1"),
         ("opencode-go", "deepseek-v4.1-flash"),
     ]
 

@@ -60,7 +60,7 @@ games = []            # `docich rotate` が巡回するゲーム名の順序 (�
 # ゲーム別TOMLから参照する共通LLM chain preset。標準起動profileでも
 # `@direct_default` を Direct HTTP 3段へ解決できるようにする。
 [llm.chains]
-direct_default = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,opencode-go-api:deepseek-v4.1-flash"
+direct_default = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:meta/muse-ember-1.1,opencode-go-api:deepseek-v4.1-flash"
 
 # --- メリケンAI テキストベースゲームコーナー ---
 # 通常profileでは無効。本番は config/docich.soren-live.toml で明示的に有効化する。

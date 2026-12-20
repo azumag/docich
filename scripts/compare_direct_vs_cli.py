@@ -44,7 +44,7 @@ DEFAULT_CONFIG = REPO_ROOT / "config" / "docich.soren-live.toml"
 DEFAULT_AGENTS = (
     "amd:DeepSeek-V4.1-Flash",
     "amd-api:DeepSeek-V4.1-Flash",
-    "cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214",
+    "cloudflare-api:meta/muse-ember-1.1",
     "opencode-go-api:deepseek-v4.1-flash",
 )
 DEFAULT_MAX_RECORDS = 8

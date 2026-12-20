@@ -232,9 +232,10 @@ duration_minutes = 30
 timezone = "Asia/Tokyo"
 
 # Direct HTTP 共通プリセット。コーナーで "@名前" と書くとこの値になる（resolve_toml_chain）。
-# amd 主力 → cloudflare → opencode-go（有料・非常用）。cloudflare は "@" なしの cf/... で書く。
+# amd 主力 → cloudflare → opencode-go（有料・非常用）。cloudflare は "@" なしの cf/...（Workers AI）
+# か REST API の第三者モデル author/model（例: meta/muse-ember-1.1）で書く。
 [llm.chains]
-direct_default = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:cf/deepseek-ai/deepseek-v4.1-flash-1214,opencode-go-api:deepseek-v4.1-flash"
+direct_default = "amd-api:DeepSeek-V4.1-Flash,cloudflare-api:meta/muse-ember-1.1,opencode-go-api:deepseek-v4.1-flash"
 
 # ついたて将棋コーナーの読み上げ。audio_enabled は catalog 行、ここは終局後の
 # 感想戦を共通LLMで書くためのagent chain。空なら定型文だけを読む（課金実行なし）。
