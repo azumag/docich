@@ -58,10 +58,10 @@ class YieldPipStateTest(unittest.TestCase):
     def test_valid_show_rect_is_carried(self):
         now = int(time.time())
         self._write({"active": True, "corner": "hanjuku-hero",
-                     "pip_mode": "show", "pip_rect": "320x180@(960,540)",
+                     "pip_mode": "show", "pip_rect": "256x144@(992,560)",
                      "expires_at": now + 300})
         pip = self._yield_pip(now * 1000)
-        self.assertEqual(pip, {"rect": {"w": 320, "h": 180, "x": 960, "y": 540}})
+        self.assertEqual(pip, {"rect": {"w": 256, "h": 144, "x": 992, "y": 560}})
 
     def test_inactive_is_null(self):
         now = int(time.time())
@@ -89,10 +89,10 @@ class YieldPipStateTest(unittest.TestCase):
     def test_slot_incompatible_rects_are_null(self):
         # 要素をかき消し得る幾何は overlay 側でも拒否する（多重防御）。
         now = int(time.time())
-        for rect in ("300x180@(960,540)", "320x180@(968,540)", "320x180@(960,38)",
-                     "320x99@(960,540)", "320x401@(960,0)", "320x180@(0,540)",
-                     "320x180@(960,270)", "400x180@(880,540)",
-                     "garbage", "320x180", "320x180@960"):
+        for rect in ("159x144@(992,560)", "321x144@(960,560)", "256x144@(959,560)",
+                     "256x144@(1030,560)", "256x99@(992,560)", "256x401@(992,0)",
+                     "256x144@(0,560)", "256x144@(992,300)", "256x144@(992,-1)",
+                     "garbage", "256x144", "256x144@992"):
             with self.subTest(rect=rect):
                 self._write({"active": True, "pip_mode": "show", "pip_rect": rect,
                              "expires_at": now + 300})
@@ -165,8 +165,9 @@ class OverlayPipTemplateTest(unittest.TestCase):
         self.assertIn("<= 10", self.html)
 
     def test_slot_height_derives_from_rect(self):
-        # スロット高は rect の下端からレール padding-top を引いた値。
-        self.assertIn("rect.y + rect.h - 8", self.html)
+        # スロット高は rect の帯から 16px 余白を足し、レール padding を引いた値。
+        self.assertIn("rect.y + rect.h + PIP_SLOT_GAP - 8", self.html)
+        self.assertIn("720 - 7 - (rect.y - PIP_SLOT_GAP)", self.html)
 
 
 if __name__ == "__main__":

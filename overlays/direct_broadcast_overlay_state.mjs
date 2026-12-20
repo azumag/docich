@@ -16,12 +16,15 @@ const NEXT_CORNER_MAX_AGE_SEC = 600;
 const NEXT_CORNER_DUE_GRACE_SEC = 900;
 // ADR 0009 段階 3: broadcast yield の PiP スロット。soviet_now#1078/#1081 の
 // 状態ファイルを読み、pip_mode=show かつスロット対応矩形のときだけ payload
-// に載せる。右レールの CSS スロットは「レール最上段を全幅で空ける」方式
-// だけを実装するため、x=960/y=0/w=320 以外の矩形は要素をかき消し得るので
+// に載せる。右レールの CSS スロットは「右レール内の上下端に帯を空ける」方式
+// のため、レール外・はみ出し・途中の縦位置の矩形は要素をかき消し得るので
 // 載せない（fail-closed。overlay 側でも独自に検証する多重防御）。
 const DEFAULT_BROADCAST_YIELD_FILE = '/home/ubuntu/soren/tmp/state/broadcast_yield.json';
 const PIP_RECT_RE = /^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$/;
-const PIP_SLOT = Object.freeze({ x: 960, w: 320, minH: 100, maxH: 400, screenH: 720 });
+const PIP_SLOT = Object.freeze({
+  x: 960, screenW: 1280, minW: 160, maxW: 320,
+  minH: 100, maxH: 400, screenH: 720, bandMargin: 64,
+});
 // The speedrun timer is written by docich's rta hook while the corner runs.
 // Its path mirrors next_corner.json so Soren needs no server change.
 export const DEFAULT_GAME_SWITCH_FILE = `${DEFAULT_DOCICH_ROOT}/run-soren-live/game_switch.json`;
@@ -123,11 +126,15 @@ function yieldPipState(file, nowSec) {
   const h = Number(match[2]);
   const x = Number(match[3]);
   const y = Number(match[4]);
-  // 帯はレール最上段（y=0）か最下段（y+h=720）だけ。中途半端な縦位置や
-  // レール幅に合わない矩形は要素をかき消し得るため載せない。
-  if (x !== PIP_SLOT.x || w !== PIP_SLOT.w
+  // 帯は右レール内の最上段または最下段だけ。レール外・はみ出し・中途半端な
+  // 縦位置は要素をかき消し得るため載せない（余白付きの既定矩形は受理する）。
+  if (w < PIP_SLOT.minW || w > PIP_SLOT.maxW
       || h < PIP_SLOT.minH || h > PIP_SLOT.maxH) return null;
-  if (y !== 0 && y + h !== PIP_SLOT.screenH) return null;
+  if (x < PIP_SLOT.x || x + w > PIP_SLOT.screenW) return null;
+  if (y < 0 || y + h > PIP_SLOT.screenH) return null;
+  const topBand = y <= PIP_SLOT.bandMargin;
+  const bottomBand = y + h >= PIP_SLOT.screenH - PIP_SLOT.bandMargin;
+  if (!topBand && !bottomBand) return null;
   return { rect: { w, h, x, y } };
 }
 

@@ -49,19 +49,24 @@ DEFAULT_PIP_MODE = "hidden"
 # の view 描画で矩形系ではないため含めない（live_eligible=false でもある）。
 OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
 
-# PiP スロットが対応できる唯一の幾何: 右レール（x=960..1280）の最上段を
-# レール全幅で空ける配置だけが、既存要素を1pxも覆わずに CSS で確保できる。
-# x/y/w がずれた矩形は要素をかき消すため受け付けない（fail-closed で hidden
-# へ縮退）。高さ h だけは可変とし、レール縦方向の収まり（720 内）を残す。
+# PiP スロットが対応できる幾何: 右レール（x=960..1280）内に余白を残して
+# 収まる矩形だけを受理する。共通オーバーレイはレールの最上段または最下段に
+# 全幅の帯を空ける方式なので、途中の縦位置やレール外・はみ出しは要素を
+# かき消し得るため受け付けない（fail-closed で hidden へ縮退）。既定は
+# 256x144 を右レール中央・下寄せ（左右 32px・上下 16px の余白）に置く。
 PIP_RECT_PATTERN = re.compile(
     r"^\s*(\d+)\s*x\s*(\d+)\s*@\s*\(?\s*(-?\d+)\s*,\s*(-?\d+)\s*\)?\s*$")
 PIP_SLOT_X = 960
-PIP_SLOT_W = 320
+PIP_SLOT_MAX_W = 320
+PIP_SLOT_MIN_W = 160
 PIP_SLOT_MIN_H = 100
 PIP_SLOT_MAX_H = 400
 PIP_SCREEN_H = 720
-# 既定は owner 確定シーケンス（soviet_now 側 kiosk クランプ対策と整合）の右下。
-DEFAULT_PIP_RECT = "320x180@(960,540)"
+PIP_SCREEN_W = 1280
+# 端からこの距離以内の縦位置だけを上段/下段の帯として扱う（余白付きを許容）。
+PIP_SLOT_BAND_MARGIN = 64
+# 既定は owner 指示（2026-12-20）: 256x144、右レール内に余白を残して右下。
+DEFAULT_PIP_RECT = "256x144@(992,560)"
 
 # yield 対象になりうるのは sorengame が配信面を明け渡すコーナーだけであり、
 # sorengame 自身・soren91 は対象外。allowlist への明記が前提で、ここでは
@@ -85,17 +90,23 @@ def parse_pip_rect(text) -> tuple[int, int, int, int] | None:
 def pip_rect_slot_compatible(rect: tuple[int, int, int, int]) -> bool:
     """右レール PiP スロットが要素をかき消さずに確保できる幾何かどうか。
 
-    スロット実装は「レール全幅の帯を空けて要素を詰める」方式で、レール
-    最上段（y=0）または最下段（y+h=720）の帯だけに対応する。x/w がずれた
-    矩形はレール要素やゲーム矩形に重なり得るため受理しない。中途半端な
-    縦位置（上下どちらにも張り付かない）も帯を構成できないため拒否する。
+    スロット実装は「レールの帯を空けて要素を詰める」方式で、右レール内
+    （x=960..1280）の最上段または最下段の帯だけに対応する。レール外や
+    画面外へはみ出す矩形はレール要素・ゲーム矩形・他コーナーへ重なり得る
+    ため受理しない。中途半端な縦位置も帯を構成できないため拒否する。
     """
     w, h, x, y = rect
-    if x != PIP_SLOT_X or w != PIP_SLOT_W:
+    if not (PIP_SLOT_MIN_W <= w <= PIP_SLOT_MAX_W):
         return False
     if not PIP_SLOT_MIN_H <= h <= PIP_SLOT_MAX_H:
         return False
-    return y == 0 or y + h == PIP_SCREEN_H
+    if x < PIP_SLOT_X or x + w > PIP_SCREEN_W:
+        return False
+    if y < 0 or y + h > PIP_SCREEN_H:
+        return False
+    top_band = y <= PIP_SLOT_BAND_MARGIN
+    bottom_band = y + h >= PIP_SCREEN_H - PIP_SLOT_BAND_MARGIN
+    return top_band or bottom_band
 
 
 def normalize_pip_rect(text) -> str | None:
@@ -215,7 +226,7 @@ def validate_allowlist(allowlist: Mapping[str, object]) -> list[str]:
         if isinstance(raw, dict) and raw.get("pip_rect") is not None and pip_rect is None:
             problems.append(
                 f"{corner}: pip_rect {raw.get('pip_rect')!r} はスロット非対応"
-                "（x=960,y=0,w=320,h=100..400 のみ。hidden に倒す）")
+                "（右レール内 x=960..1280/w=160..320/h=100..400、上下端の帯のみ。hidden に倒す）")
     return problems
 
 
