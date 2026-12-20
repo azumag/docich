@@ -21,9 +21,12 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from docich.yield_mode import (  # noqa: E402
+    DEFAULT_CORNER_ALLOWLIST,
     DEFAULT_PIP_MODE,
+    OVERLAY_VISIBLE_ADAPTERS,
     YieldConfig,
     decide_corner_yield,
+    parse_allowlist_entry,
     validate_allowlist,
 )
 from docich import yield_driver  # noqa: E402
@@ -47,9 +50,120 @@ class TestDefaultOffRegression(unittest.TestCase):
         decision = decide_corner_yield("weather", config)
         self.assertEqual(decision.mode, "legacy")
 
-    def test_env_enabled_but_empty_allowlist_yields_nothing(self):
+    def test_env_enabled_without_allowlist_yields_nothing_for_fullscreen(self):
+        # フルスクリーン系は既定 allowlist 外なので、env 未指定でも legacy。
         config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
         self.assertEqual(decide_corner_yield("weather", config).mode, "legacy")
+
+
+class TestDefaultOverlayAllowlist(unittest.TestCase):
+    """PiP 対象コーナーのコード管理既定 allowlist（owner 指示 2026-12-20）。
+
+    共通オーバーレイ可視系（adapter が game/text_game/nethack）だけを
+    show 対象にし、フルスクリーン系は既定 allowlist に入れない。
+    soren91/meriken は ADR 0009 の明示除外を維持する。
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import tomllib
+        root = Path(__file__).resolve().parent.parent
+        raw = tomllib.loads(
+            (root / "config" / "docich.soren-live.toml").read_text(encoding="utf-8"))
+        cls.rows = raw["corner_rotation"]["corners"]
+
+    def test_default_allowlist_matches_catalog_overlay_visible_corners(self):
+        overlay = {
+            row["id"] for row in self.rows
+            if row["adapter"] in OVERLAY_VISIBLE_ADAPTERS
+        }
+        self.assertEqual(overlay, {"text-game", "nethack", "hanjuku-hero",
+                                   "hanjuku-speedrun"})
+        self.assertEqual(set(DEFAULT_CORNER_ALLOWLIST), overlay)
+
+    def test_fullscreen_and_excluded_corners_not_in_default_allowlist(self):
+        for row in self.rows:
+            if row["adapter"] in OVERLAY_VISIBLE_ADAPTERS:
+                continue
+            with self.subTest(corner=row["id"]):
+                self.assertNotIn(row["id"], DEFAULT_CORNER_ALLOWLIST)
+        for corner in ("soren91", "meriken", "sorengame"):
+            self.assertNotIn(corner, DEFAULT_CORNER_ALLOWLIST)
+
+    def test_default_allowlist_entries_are_valid(self):
+        self.assertEqual(validate_allowlist(DEFAULT_CORNER_ALLOWLIST), [])
+        for corner, value in DEFAULT_CORNER_ALLOWLIST.items():
+            with self.subTest(corner=corner):
+                mode, _ = parse_allowlist_entry(value)
+                self.assertEqual(mode, "show")
+
+    def test_hanjuku_hero_keeps_existing_256x144_padded_rect(self):
+        config = YieldConfig.from_env({
+            "SOREN_YIELD_MODE_ENABLED": "1",
+            "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                "hanjuku-hero": {"pip_mode": "show",
+                                 "pip_rect": "256x144@(992,560)"},
+            }),
+        })
+        decision = decide_corner_yield("hanjuku-hero", config, adapter="game")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "256x144@(992,560)")
+
+    def test_env_enabled_without_allowlist_shows_all_overlay_visible_corners(self):
+        config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
+        for row in self.rows:
+            corner, adapter = row["id"], row["adapter"]
+            with self.subTest(corner=corner):
+                decision = decide_corner_yield(corner, config, adapter=adapter)
+                if adapter in OVERLAY_VISIBLE_ADAPTERS:
+                    self.assertEqual(decision.mode, "yield")
+                    self.assertEqual(decision.pip_mode, "show")
+                    self.assertEqual(decision.pip_rect, "256x144@(992,560)")
+                else:
+                    self.assertEqual(decision.mode, "legacy")
+
+    def test_existing_hanjuku_only_env_keeps_other_overlay_corners_show(self):
+        # 本番 .env は hanjuku-hero のみ明示している。既定 allowlist が
+        # マージされるため、他コーナーもコード既定で show になる。
+        config = YieldConfig.from_env({
+            "SOREN_YIELD_MODE_ENABLED": "1",
+            "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                "hanjuku-hero": {"pip_mode": "show",
+                                 "pip_rect": "256x144@(992,560)"},
+            }),
+        })
+        for corner, adapter in (
+            ("hanjuku-hero", "game"),
+            ("text-game", "text_game"),
+            ("nethack", "nethack"),
+            ("hanjuku-speedrun", "game"),
+        ):
+            with self.subTest(corner=corner):
+                decision = decide_corner_yield(corner, config, adapter=adapter)
+                self.assertEqual(decision.mode, "yield")
+                self.assertEqual(decision.pip_mode, "show")
+                self.assertEqual(decision.pip_rect, "256x144@(992,560)")
+        for corner, adapter in (
+            ("weather", "weather"),
+            ("jiji-news", "jiji_news"),
+            ("meriken", "meriken"),
+            ("soren91", "meriken"),
+        ):
+            with self.subTest(corner=corner):
+                self.assertEqual(
+                    decide_corner_yield(corner, config, adapter=adapter).mode,
+                    "legacy")
+
+    def test_env_override_can_hide_a_default_corner(self):
+        config = YieldConfig.from_env({
+            "SOREN_YIELD_MODE_ENABLED": "1",
+            "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({"text-game": "hidden"}),
+        })
+        decision = decide_corner_yield("text-game", config, adapter="text_game")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "hidden")
+        self.assertIsNone(decision.pip_rect)
 
 
 class TestSoren91HardRejection(unittest.TestCase):

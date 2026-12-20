@@ -49,6 +49,23 @@ DEFAULT_PIP_MODE = "hidden"
 # の view 描画で矩形系ではないため含めない（live_eligible=false でもある）。
 OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
 
+# 共通オーバーレイ可視系コーナーの既定 allowlist（owner 指示 2026-12-20:
+# PiP 対象を矩形系コーナーへ拡大）。env 未設定でもコード管理の既定として
+# 効き、SOREN_YIELD_CORNER_ALLOWLIST の各エントリがコーナー単位で上書きする。
+# フルスクリーン系（adapter が weather/jiji_news/yoso/doushi/puyo/trpg/
+# mystery/lawsim/kenbun/newcorner/research_paper/ai_civ_observer/paper/
+# tsuitate/meriken の view コーナー）は共通オーバーレイが全面で覆われて
+# PiP の配置先が無いため、ここには入れない（allowlist 外 = legacy の
+# fail-closed。show を env で指定しても adapter 判定で hidden に縮退する）。
+# soren91/meriken は ADR 0009 の明示除外で、HARD_EXCLUDED が強制拒否する。
+# 既存の hanjuku-hero 設定（256x144@(992,560) 余白付き）は明示的に維持する。
+DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
+    "text-game": "show",
+    "nethack": "show",
+    "hanjuku-hero": {"pip_mode": "show", "pip_rect": "256x144@(992,560)"},
+    "hanjuku-speedrun": "show",
+}
+
 # PiP スロットが対応できる幾何: 右レール（x=960..1280）内に余白を残して
 # 収まる矩形だけを受理する。共通オーバーレイはレールの最上段または最下段に
 # 全幅の帯を空ける方式なので、途中の縦位置やレール外・はみ出しは要素を
@@ -179,12 +196,19 @@ class YieldConfig:
         - ``SOREN_YIELD_CORNER_ALLOWLIST``: JSON object
           ``{"weather": "hidden", "hanjuku-hero": {"pip_mode": "show",
           "pip_rect": "320x180@(960,0)"}}`` または配列
-          ``["weather", "jiji-news"]``（pip_mode は hidden 既定）
+          ``["weather", "jiji-news"]``（pip_mode は hidden 既定）。
+          未指定コーナーには ``DEFAULT_CORNER_ALLOWLIST`` の既定
+          （共通オーバーレイ可視系コーナーの show）が効き、env の各
+          エントリはコーナー単位で既定を上書きする。壊れた JSON は
+          既定にも倒さず全体を無効化する（fail-closed）。
         """
         env = os.environ if env is None else env
         enabled = str(env.get("SOREN_YIELD_MODE_ENABLED", "") or "").strip() == "1"
         raw = str(env.get("SOREN_YIELD_CORNER_ALLOWLIST", "") or "").strip()
-        allowlist: dict[str, object] = {}
+        allowlist: dict[str, object] = {
+            key: (dict(value) if isinstance(value, dict) else value)
+            for key, value in DEFAULT_CORNER_ALLOWLIST.items()
+        }
         if raw:
             try:
                 parsed = json.loads(raw)
