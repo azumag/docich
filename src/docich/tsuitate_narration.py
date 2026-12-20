@@ -315,7 +315,9 @@ def chunk_commentary(g, agents: str, moves, start: int, end: int, *, generate_fn
     generation_model = ""
     try:
         if generate_fn is not None:
-            text = select_chunk(generate_fn(g, agents, facts), cards)
+            generated = generate_fn(g, agents, facts)
+            text = select_chunk(generated, cards)
+            generation_model = getattr(generated, "agent", "") if text else ""
         else:
             from .ai_generate import run_prompt
 
@@ -348,8 +350,10 @@ def generate(g, agents: str, summary, terminal, *, generate_fn=None) -> tuple[st
     the dispatch it makes.
     """
     if generate_fn is not None:
-        text = sanitize(generate_fn(g, agents, summary, terminal))
-        return _model_tuple((text, "none") if text else (None, "unsafe"))
+        generated = generate_fn(g, agents, summary, terminal)
+        text = sanitize(generated)
+        generation_model = getattr(generated, "agent", "") if text else ""
+        return _model_tuple((text, "none") if text else (None, "unsafe"), generation_model)
     from .ai_generate import run_prompt
 
     env = {**os.environ, "DOCICH_ALLOW_REAL_AI": "1"}
