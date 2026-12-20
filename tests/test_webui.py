@@ -659,6 +659,17 @@ class TestAudioQueue(unittest.TestCase):
             self.assertTrue(side.is_file())
             self.assertEqual(side.read_text(encoding="utf-8"), "46")
 
+    def test_enqueue_generation_model_sidecar_without_delivery_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "tmp/state").mkdir(parents=True)
+            res = webui._enqueue_audio_text(
+                root, "生成metadataテスト", "webui_test",
+                generation_model="amd-api:DeepSeek-V4-Flash")
+            audio = root / "tmp/.comment_queue" / res["filename"]
+            meta = json.loads(Path(str(audio)[:-len(".txt")] + ".meta.json").read_text(encoding="utf-8"))
+            self.assertEqual(meta, {"model": "amd-api:DeepSeek-V4-Flash", "corner": "webui_test"})
+
     def test_enqueue_validation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

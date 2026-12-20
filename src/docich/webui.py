@@ -1477,12 +1477,20 @@ def _enqueue_audio_text(
             os.fsync(fh.fileno())
         tmp_fd = None
         tmp_path.chmod(0o644)
-        # Same ordering contract as the durable path: sidecar first, payload
-        # publication second, so an immediate worker claim keeps the voice.
+        meta_json = ""
+        if model:
+            meta_json = json.dumps(
+                {"model": model, "corner": src},
+                ensure_ascii=False, separators=(",", ":"),
+            ) + "\n"
+        # Same ordering contract as the durable path: sidecars first, payload
+        # publication second, so an immediate worker claim keeps metadata/voice.
+        _stage_generation_meta_sidecar(queue_dir, dest, meta_json)
         _stage_speaker_sidecar(queue_dir, dest, spk)
         try:
             os.replace(str(tmp_path), str(dest))
         except Exception:
+            _cleanup_orphan_generation_meta_sidecar(dest, meta_json)
             _cleanup_orphan_speaker_sidecar(dest, spk)
             raise
         return {"ok": True, "dedup": False, "filename": filename, "path": str(dest)}
