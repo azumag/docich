@@ -4671,16 +4671,15 @@ def test_elabel_choice_is_an_exit_from_unrelated_month_transaction():
 @pytest.mark.parametrize('cursor', [0, 1, 2])
 def test_elabel_choice_matches_actual_ascii_digit_but_preserves_visible_labels(cursor):
     from docich.hanjuku_screen import egg_choice_names
-    # The top row also wins on strength (v1880): ユニコーン 429 x 12 x
-    # (うしろあしキック 9x2) = 92664 > てつじん8ごう 481 x 12 x (コダイミサイル 4x4)
-    # = 92352 > ドラゴンパピー 322 x 11 x 7 (ALL) = 24794. A near tie: a
-    # formula change can flip it.
+    # Owner priority 2026-12-20 puts ドラゴンパピー before てつじん8ごう;
+    # unlisted ユニコーン does not beat either listed row even though the old
+    # damage score made it the top fallback candidate.
     names = ('ユニコーン', 'てつじん8ごう', 'ドラゴンパピー')
     s = parse(egg_choice_frame(names, cursor=cursor))
     assert s.kind == 'egg_choice_menu'
     assert egg_choice_names(s) == list(names)
-    assert policy.egg_choice_step(s, {}) == ([policy.pad('a')] if cursor == 0
-        else [x for i in range(cursor) for x in ([policy.pad('up')] if i == 0 else [{'type':'wait','ms':60},policy.pad('up')])])
+    assert policy.egg_choice_step(s, {}) == ([policy.pad('a')] if cursor == 2
+        else [x for i in range(2 - cursor) for x in ([policy.pad('down')] if i == 0 else [{'type':'wait','ms':60},policy.pad('down')])])
 
 
 def test_elabel_digit_fold_does_not_accept_a_different_monster_number():
