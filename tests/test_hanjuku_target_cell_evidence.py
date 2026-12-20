@@ -50,3 +50,70 @@ def test_a_cell_match_after_a_y_jump_to_the_target_is_confirmed():
         actions = m._unverified_target(screen, mem, order(), read_png(SEA))
     assert actions == [m.pad('a')]
     assert 'target_cell_accepted' in decisions(mem)
+
+
+def test_owned_move_does_not_accept_the_source_castle_roof(monkeypatch):
+    source, target = 'タプロベイン', 'マランマ'
+    step = 'A:test:self-target'
+    target_cell = list(chart.castles(11)[target])
+    mem = {'chapter': 11, 'tick': 100, '_records': [], 'cursor': target_cell,
+           'captured': [source, target]}
+    order = {'step': step, 'source': source, 'target': target, 'purpose': 'move'}
+    screen = Screen([], None, '', kind='map_target', marker=(100, 100))
+    frame = object()
+    monkeypatch.setattr(m, 'castle_roofs', lambda _frame: [
+        {'kind': 'own', 'target': (100, 100), 'clipped': False}])
+    monkeypatch.setattr(m, 'observed_cursor_cell',
+                        lambda *_args: list(chart.castles(11)[source]))
+
+    with chart.map_context(mem):
+        assert m._target_roof_under_marker(screen, mem, frame, order) is False
+        actions = m._unverified_target(screen, mem, order, frame)
+
+    assert actions != [m.pad('a')]
+    assert 'target_cell_accepted' not in decisions(mem)
+    assert 'target_not_under_marker' in decisions(mem)
+
+
+def test_owned_move_accepts_the_target_castle_roof_constellation(monkeypatch):
+    source, target = 'タプロベイン', 'マランマ'
+    step = 'A:test:exact-target'
+    target_cell = list(chart.castles(11)[target])
+    mem = {'chapter': 11, 'tick': 100, '_records': [], 'cursor': target_cell,
+           'captured': [source, target]}
+    order = {'step': step, 'source': source, 'target': target, 'purpose': 'move'}
+    screen = Screen([], None, '', kind='map_target', marker=(100, 100))
+    frame = object()
+    monkeypatch.setattr(m, 'castle_roofs', lambda _frame: [
+        {'kind': 'own', 'target': (100, 100), 'clipped': False}])
+    monkeypatch.setattr(m, 'observed_cursor_cell',
+                        lambda *_args: list(chart.castles(11)[target]))
+
+    with chart.map_context(mem):
+        assert m._target_roof_under_marker(screen, mem, frame, order) is True
+        actions = m._unverified_target(screen, mem, order, frame)
+
+    assert actions == [m.pad('a')]
+    assert 'target_cell_accepted' in decisions(mem)
+
+
+def test_owned_move_without_an_exact_constellation_is_not_confirmed(monkeypatch):
+    source, target = 'タプロベイン', 'マランマ'
+    step = 'A:test:unknown-target-roof'
+    target_cell = list(chart.castles(11)[target])
+    mem = {'chapter': 11, 'tick': 100, '_records': [], 'cursor': target_cell,
+           'captured': [source, target]}
+    order = {'step': step, 'source': source, 'target': target, 'purpose': 'move'}
+    screen = Screen([], None, '', kind='map_target', marker=(100, 100))
+    frame = object()
+    monkeypatch.setattr(m, 'castle_roofs', lambda _frame: [
+        {'kind': 'own', 'target': (100, 100), 'clipped': False}])
+    monkeypatch.setattr(m, 'observed_cursor_cell', lambda *_args: None)
+
+    with chart.map_context(mem):
+        assert m._target_roof_under_marker(screen, mem, frame, order) is False
+        actions = m._unverified_target(screen, mem, order, frame)
+
+    assert actions != [m.pad('a')]
+    assert 'target_cell_accepted' not in decisions(mem)
+    assert 'target_not_under_marker' in decisions(mem)

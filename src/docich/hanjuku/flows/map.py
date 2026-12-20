@@ -34,7 +34,8 @@ from ..os_layer.readers import (STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET,
                                 _roof_under_cursor, season_sites, world_cursor, world_flags,
                                 world_markers)
 from ..os_layer.world import (CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags,
-                              _hero_castle, _note_attack_successor_capture, _owned, update_world)
+                              _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell,
+                              update_world)
 from ..strategy import goals
 from ..strategy.kit import _deploy_cards, _is_boss_order
 from ..strategy.execution import departure_snapshot
@@ -4390,6 +4391,22 @@ def _precise_y_landing(mem, order) -> bool:
     return bool(res and abs(res[0]) <= Y_JUMP_TOL and abs(res[1]) <= Y_JUMP_TOL)
 
 
+TARGET_CONSTELLATION_CELL_PX = 24   # roof-constellation cursor/castle association slack
+
+
+def _target_constellation_match(screen, mem, order, frame):
+    """Whether the current roof constellation independently places the marker
+    on the order's target cell, or None when the constellation cannot tell."""
+    cell = chart.castles(mem.get('chapter') or 0).get(order.get('target'))
+    if not cell or frame is None:
+        return None
+    observed = observed_cursor_cell(screen, mem, frame)
+    if observed is None:
+        return None
+    return bool(abs(observed[0] - cell[0]) <= TARGET_CONSTELLATION_CELL_PX
+                and abs(observed[1] - cell[1]) <= TARGET_CONSTELLATION_CELL_PX)
+
+
 def _target_roof_under_marker(screen, mem, frame, order) -> bool:
     """The marker stands on a castle roof of the expected owner.
 
@@ -4430,11 +4447,21 @@ def _target_roof_under_marker(screen, mem, frame, order) -> bool:
     if not roofs and (mem.get('y_jumped') or {}).get(order['step']) == order['target']:
         return True                           # winter palette: trust the Y jump (g421 18:13)
     want = 'own' if order['target'] in _owned(mem) else 'enemy'
-    return any(r['kind'] == want
-               and not r.get('clipped')
-               and abs(r['target'][0] - s[0]) <= UNDER_CURSOR_PX
-               and abs(r['target'][1] - s[1]) <= UNDER_CURSOR_PX
-               for r in roofs)
+    roof_match = any(r['kind'] == want
+                     and not r.get('clipped')
+                     and abs(r['target'][0] - s[0]) <= UNDER_CURSOR_PX
+                     and abs(r['target'][1] - s[1]) <= UNDER_CURSOR_PX
+                     for r in roofs)
+    if not roof_match:
+        return False
+    if order['target'] in _owned(mem):
+        # Every owned castle carries the same roof colour, so colour alone
+        # cannot distinguish the destination from the sortie source.  Require
+        # the roof constellation to place the marker on this target cell;
+        # otherwise a drifted walk can confirm the source castle and the game
+        # rejects the impossible self-sortie.
+        return _target_constellation_match(screen, mem, order, frame) is True
+    return True
 
 
 CELL_EVIDENCE_ROOF_PX = 24      # a castle roof this close to the marker backs a cell match
@@ -4469,12 +4496,22 @@ def _cell_match_evidence(screen, mem, order, frame) -> bool:
     # drawn apart from the ordinary castle rows (#4551: every アルマムーン→
     # タタール move died on target_not_under_marker while the map/y jump
     # estimate was sound). Its roof is still the landmark the cell match
-    # stands on, so any owner tone beside the marker backs the hub cell.
+    # stands on, so any owner tone beside the marker satisfies the hub's
+    # roof-locality check; exact castle identity still comes from the
+    # constellation below.
     hub_target = bool(gate and order['target'] == gate.get('hub'))
-    return any((r['kind'] == want or hub_target) and not r.get('clipped')
-               and abs(r['target'][0] - s[0]) <= CELL_EVIDENCE_ROOF_PX
-               and abs(r['target'][1] - s[1]) <= CELL_EVIDENCE_ROOF_PX
-               for r in castle_roofs(frame))
+    roof_match = any((r['kind'] == want or hub_target) and not r.get('clipped')
+                     and abs(r['target'][0] - s[0]) <= CELL_EVIDENCE_ROOF_PX
+                     and abs(r['target'][1] - s[1]) <= CELL_EVIDENCE_ROOF_PX
+                     for r in castle_roofs(frame))
+    if not roof_match:
+        return False
+    if order['target'] in _owned(mem):
+        # The same wrong-own-castle guard as the direct roof confirmation:
+        # dead reckoning plus an own-coloured roof is not enough for an owned
+        # destination, because that roof may be the source castle itself.
+        return _target_constellation_match(screen, mem, order, frame) is True
+    return True
 
 
 def _unverified_target(screen, mem, order, frame=None):

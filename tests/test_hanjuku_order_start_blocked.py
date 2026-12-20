@@ -20,6 +20,7 @@ CH = 1
 CASTLES = chart.castles(CH)
 HOME = chart.home_castle(CH)
 NON_BOSS = [c for c in CASTLES if not chart.is_boss_castle(c)]
+TARGET = next(c for c in NON_BOSS if c != HOME)
 STARVE = orders.ORDER_DISPATCH_STARVE_TICKS
 
 
@@ -37,7 +38,7 @@ def ordinary_defender_rule(monkeypatch):
 
 def held_order(step, **overrides):
     order = {'step': step, 'general': 'ゼウス', 'source': HOME,
-             'target': NON_BOSS[0], 'cards': [], 'after': None,
+             'target': TARGET, 'cards': [], 'after': None,
              'purpose': 'move', 'note': 't'}
     order.update(overrides)
     return order

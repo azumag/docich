@@ -43,7 +43,8 @@ from ..strategy.orders import (SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_O
                                _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order,
                                clear_sortie_launch_priority,
                                _continue_transit_sorties, _defense_move_pick, _few_castles,
-                               _finish_order, _garrison_move, _hero_source_alternative, _order,
+                               _finish_order, _garrison_move, _hero_source_alternative, _known_roster,
+                               _order,
                                _site_king_down, drop_retired_step_context,
                                _order_hero_alternatives, _record_source_defender_cancel,
                                _sortie_ordered, hero_attack_sortie_allowed,
@@ -2948,6 +2949,33 @@ def _hold_locked_boss(mem, order):
             {'chapter': mem.get('chapter'), 'captured': sorted(mem.get('captured') or [])})
 
 
+def _settle_self_target_sortie(mem, order):
+    """Close an impossible order whose source and destination are the same.
+
+    A move from a castle to itself needs no input; treating it as pending
+    re-enters the same picker forever.  The next plan rebuilds from the
+    current garrisons, so a general who is not actually there is planned
+    afresh instead of through a self-sortie.
+    """
+    target = order.get('target')
+    general = _sortie_general(order, mem)
+    present = _known_roster(mem, (_world(mem).get('garrison') or {}), target)
+    arrived = bool(general and general in (present or ()))
+    state = 'done' if order.get('purpose') == 'move' and arrived else 'failed'
+    (_plan_region(mem).setdefault('orders', {}))[order['step']] = state
+    _plan_region(mem)['active'] = None
+    forget_picked(mem)
+    _plan_region(mem).setdefault('sortie_general', {}).pop(order['step'], None)
+    _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
+    drop_retired_step_context(mem)
+    _record(mem, 'sortie_self_target_settled', chart_step=order['step'],
+            source=_source(order, mem), target=order.get('target'),
+            observed_metric={'source': _source(order, mem), 'target': order.get('target'),
+                             'purpose': order.get('purpose'), 'state': state},
+            reason='出撃元と出撃先が同じ不能な注文のため、ゲームへ確定せず計画として閉じる')
+    return [pad('b'), pad('b')]
+
+
 def _hold_unrouted_sortie(mem, order):
     from ..strategy import routes
     if order.get('source_probe') or order.get('roster_probe'):
@@ -2956,8 +2984,13 @@ def _hold_unrouted_sortie(mem, order):
         # the list was never read (owner 2026-11-23: normal sortie cancelled
         # with the general present).
         return None
-    if ((_plan_region(mem).get('orders') or {}).get(order['step']) in ('launched', 'launched_unconfirmed')
-            or routes.order_allowed(mem, order, _source(order, mem))):
+    status = (_plan_region(mem).get('orders') or {}).get(order['step'])
+    if status in ('launched', 'launched_unconfirmed'):
+        return None
+    source = _source(order, mem)
+    if source and source == order.get('target'):
+        return _settle_self_target_sortie(mem, order)
+    if routes.order_allowed(mem, order, source):
         return None
     mem.pop('y_jump', None)
     _flow(mem).pop('sortie_attempt', None)
