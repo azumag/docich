@@ -64,12 +64,13 @@ KNOWN_FAILURE_KINDS = frozenset({
 
 # Shared wall-clock budget of one chain that contains a Direct HTTP spec (queues and
 # explicit fallback attempts included).  Long generation lanes (RADIO / CORNER /
-# IMPROVE) get the generation ceiling (direct_http.GENERATION_LIMITS.max_timeout_sec);
-# COMMENT and the rest keep the original 45 s so live replies never wait longer.
+# IMPROVE) get the 240 s generation ceiling (matching RADIO_CODEX_TIMEOUT and
+# direct_http.GENERATION_LIMITS.max_timeout_sec); COMMENT and the rest keep the
+# original 45 s so live replies never wait longer.
 DIRECT_CHAIN_BUDGET_SEC = 45.0
-DIRECT_GENERATION_CHAIN_BUDGET_SEC = 120.0
-# Ceiling of an explicit per-request budget: three stages of the generation ceiling.
-MAX_DIRECT_CHAIN_BUDGET_SEC = 3 * DIRECT_GENERATION_CHAIN_BUDGET_SEC
+DIRECT_GENERATION_CHAIN_BUDGET_SEC = 240.0
+# Ceiling of an explicit per-request budget; keeps the live generation window bounded.
+MAX_DIRECT_CHAIN_BUDGET_SEC = 360.0
 
 
 def _direct_chain_budget(request: DispatchRequest) -> float:
@@ -91,7 +92,8 @@ def _state_dir(g, env: dict[str, str]) -> Path:
 def _store(state_dir: Path, env: dict[str, str]) -> BackoffStore:
     backoff = Path(env.get("AI_BACKOFF_DIR", state_dir / "backoff"))
     streak = Path(env.get("AI_FAIL_STREAK_DIR", state_dir / "failure_streak"))
-    return BackoffStore(backoff, streak)
+    failure = Path(env.get("DOCICH_LLM_FAILURE_BACKOFF_DIR", state_dir / "failure_backoff"))
+    return BackoffStore(backoff, streak, failure)
 
 
 def _queue_path(state_dir: Path, label: str, env: dict[str, str]) -> Path:
@@ -236,7 +238,9 @@ def _request_checks(request: DispatchRequest, env: dict[str, str]) -> None:
             type(budget) not in (int, float) or not math.isfinite(budget)
             or not 0 < budget <= MAX_DIRECT_CHAIN_BUDGET_SEC
             or not request.label.startswith(RADIO_LIKE_PREFIXES)):
-        raise LlmError("direct_chain_budget_sec は RADIO/CORNER/IMPROVE で 0〜360 秒に限ります")
+        raise LlmError(
+            f"direct_chain_budget_sec は RADIO/CORNER/IMPROVE で 0〜{MAX_DIRECT_CHAIN_BUDGET_SEC:.0f} 秒に限ります"
+        )
 
 
 def _improve_job_active(env: dict[str, str]) -> bool:
@@ -360,6 +364,7 @@ class Dispatcher:
         skipped = 0
         attempted = 0
         saw_rate_limit = False
+        skipped_failure_backoff = 0
 
         for spec in request.agents:
             if request.images and not image_capable(spec, self.env):
@@ -375,6 +380,11 @@ class Dispatcher:
             if remaining > 0:
                 skipped += 1
                 saw_rate_limit = True
+                self._record(event="skipped", label=request.label, spec=spec, failure_kind="backoff")
+                continue
+            if self.store.failure_remaining(spec, request.label) > 0:
+                skipped += 1
+                skipped_failure_backoff += 1
                 self._record(event="skipped", label=request.label, spec=spec, failure_kind="backoff")
                 continue
             if request.cancelled is not None and request.cancelled():
@@ -494,7 +504,7 @@ class Dispatcher:
                 valid, validator_detail = _validate_output(request.validator, output)
                 validator_failed = not valid
             if valid:
-                self.store.clear_failure(spec)
+                self.store.clear_failure(spec, request.label)
                 _write_sidecar(last_agent_file, spec.raw)
                 self._record(event="success", label=request.label, spec=spec, latency_ms=latency_ms)
                 return DispatchResult(
@@ -523,8 +533,10 @@ class Dispatcher:
                     pass
             elif not validator_failed and returncode != 0:
                 try:
-                    streak = self.store.record_failure(spec)
-                    self.store.set(spec, failure_backoff_seconds(self.env, streak))
+                    streak = self.store.record_failure(spec, request.label)
+                    self.store.set_failure(
+                        spec, request.label, failure_backoff_seconds(self.env, streak)
+                    )
                 except OSError:
                     pass
             self._record(
@@ -535,6 +547,19 @@ class Dispatcher:
                 failure_kind=failure_kind,
                 latency_ms=latency_ms,
                 detail=failure_detail,
+            )
+
+        if attempted == 0 and skipped_failure_backoff > 0 and not saw_rate_limit:
+            # A scoped generic-failure backoff skip is a healthy circuit
+            # breaker, not a new model-chain outage: mirror the shell policy
+            # and do not project a terminal all_failed event for it.
+            _write_sidecar(failure_kind_file, "failed")
+            return DispatchResult(
+                1,
+                failure_kind="failed",
+                attempted=attempted,
+                skipped=skipped,
+                detail="failure_backoff",
             )
 
         final_kind = "rate_limit" if saw_rate_limit else "failed"

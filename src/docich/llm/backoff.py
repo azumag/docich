@@ -24,6 +24,23 @@ def safe_key(value: str) -> str:
     return _SAFE_KEY_RE.sub("_", str(value))[:160] or "unknown"
 
 
+def failure_backoff_scope(label: str) -> str:
+    """Mirror the shell policy's generic-failure scope separation.
+
+    Explicit rate-limit backoff stays agent-wide.  Generic provider failures
+    (timeouts, transport/CLI failures) are scoped so a long RADIO timeout does
+    not suppress the same provider in COMMENT/CORNER/IMPROVE, and an optional
+    prepass failure does not suppress RADIO main generation.
+    """
+
+    lower = str(label or "").lower()
+    if lower.startswith("radio:") and ":prepass" in lower:
+        return "radio_prepass"
+    if lower.startswith("radio"):
+        return "radio_main"
+    return "default"
+
+
 def _atomic_text(path: Path, value: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=".llm-", dir=str(path.parent), text=True)
@@ -44,10 +61,24 @@ def _atomic_text(path: Path, value: str) -> None:
 class BackoffStore:
     backoff_dir: Path
     failure_streak_dir: Path
+    failure_backoff_dir: Path | None = None
 
     def _path(self, root: Path, agent: AgentSpec | str) -> Path:
         raw = agent.raw if isinstance(agent, AgentSpec) else str(agent)
         return root / safe_key(raw)
+
+    def _failure_root(self) -> Path:
+        return self.failure_backoff_dir or (self.backoff_dir.parent / "failure_backoff")
+
+    def _scoped_failure_path(self, root: Path, agent: AgentSpec | str, label: str) -> Path:
+        raw = agent.raw if isinstance(agent, AgentSpec) else str(agent)
+        return root / safe_key(failure_backoff_scope(label)) / safe_key(raw)
+
+    def _scoped_streak_path(self, agent: AgentSpec | str, label: str) -> Path:
+        raw = agent.raw if isinstance(agent, AgentSpec) else str(agent)
+        return self.failure_streak_dir / (
+            f"generic__{safe_key(failure_backoff_scope(label))}__{safe_key(raw)}"
+        )
 
     def remaining(self, agent: AgentSpec, *, now: int | None = None) -> int:
         path = self._path(self.backoff_dir, agent)
@@ -70,8 +101,36 @@ class BackoffStore:
         current = int(time.time() if now is None else now)
         _atomic_text(self._path(self.backoff_dir, agent), f"{current + seconds}\n")
 
-    def record_failure(self, agent: AgentSpec) -> int:
-        path = self._path(self.failure_streak_dir, agent)
+    def failure_remaining(
+        self, agent: AgentSpec, label: str, *, now: int | None = None
+    ) -> int:
+        path = self._scoped_failure_path(self._failure_root(), agent, label)
+        try:
+            until = int(path.read_text(encoding="utf-8").strip())
+        except (FileNotFoundError, ValueError, OSError):
+            return 0
+        remaining = until - int(time.time() if now is None else now)
+        if remaining <= 0:
+            try:
+                path.unlink()
+            except (FileNotFoundError, OSError):
+                pass
+            return 0
+        return remaining
+
+    def set_failure(
+        self, agent: AgentSpec, label: str, seconds: int, *, now: int | None = None
+    ) -> None:
+        if seconds < 1:
+            return
+        current = int(time.time() if now is None else now)
+        _atomic_text(
+            self._scoped_failure_path(self._failure_root(), agent, label),
+            f"{current + seconds}\n",
+        )
+
+    def record_failure(self, agent: AgentSpec, label: str = "") -> int:
+        path = self._scoped_streak_path(agent, label)
         try:
             previous = int(path.read_text(encoding="utf-8").strip())
         except (FileNotFoundError, ValueError, OSError):
@@ -80,9 +139,9 @@ class BackoffStore:
         _atomic_text(path, f"{current}\n")
         return current
 
-    def clear_failure(self, agent: AgentSpec) -> None:
+    def clear_failure(self, agent: AgentSpec, label: str = "") -> None:
         try:
-            self._path(self.failure_streak_dir, agent).unlink()
+            self._scoped_streak_path(agent, label).unlink()
         except (FileNotFoundError, OSError):
             pass
 
@@ -96,16 +155,16 @@ def model_backoff_seconds(
 ) -> int:
     """Resolve explicit rate-limit backoff using the shell-compatible names."""
 
-    model_keys = {spec.resolved_model}
+    model_keys = {spec.resolved_model.lower()}
     if spec.model:
         # The legacy config historically keys OpenCode quota entries by the
         # model suffix (for example ``muse-spark-...``), while Vercel entries
         # commonly use the resolved ``vercel/...`` form. Accept both so the
         # native dispatcher consumes the same operator policy.
-        model_keys.add(spec.model)
+        model_keys.add(spec.model.lower())
     for item in env.get("AI_BACKOFF_SEC_ITEMS", "").split():
         name, separator, seconds = item.partition(":")
-        if separator and name in model_keys and seconds.isdigit() and int(seconds) > 0:
+        if separator and name.lower() in model_keys and seconds.isdigit() and int(seconds) > 0:
             configured = int(seconds)
             # Zen Muse free is an IP daily bucket reset at UTC midnight, not a
             # rolling 24-hour lockout. Preserve shorter explicit overrides.

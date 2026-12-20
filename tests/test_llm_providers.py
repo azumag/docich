@@ -394,10 +394,16 @@ def test_dispatcher_falls_back_through_the_three_direct_stages_and_records_backo
     assert result.last_agent == "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
     assert (result.attempted, result.skipped) == (3, 0)
 
-    store = BackoffStore(tmp_path / "llm" / "backoff", tmp_path / "llm" / "failure_streak")
+    store = BackoffStore(
+        tmp_path / "llm" / "backoff",
+        tmp_path / "llm" / "failure_streak",
+        tmp_path / "llm" / "failure_backoff",
+    )
     amd, go, cloudflare = parse_agents(DIRECT_CHAIN, {})
     assert store.remaining(amd) > 0         # 429 -> rate-limit backoff
-    assert store.remaining(go) > 0          # failure -> failure backoff
+    assert store.remaining(go) == 0         # generic failure is scoped, not rate-limit global
+    assert store.failure_remaining(go, "CORNER:test") > 0
+    assert store.failure_remaining(go, "RADIO:test") == 0
     assert store.remaining(cloudflare) == 0
 
     # The next call skips the backed-off stages and goes straight to stage 3.
@@ -449,12 +455,12 @@ def test_direct_chat_requests_generation_limits_for_every_lane_and_cc_translatio
 def test_direct_chat_clamps_its_timeout_to_the_generation_ceiling():
     from docich.llm.direct_http import GENERATION_LIMITS
     spec = parse_agents("sarashina-api:sarashina3-nano")[0]
-    for timeout, expected in ((90, 90.0), (120, 120.0), (240, GENERATION_LIMITS.max_timeout_sec)):
+    for timeout, expected in ((90, 90.0), (120, 120.0), (240, 240.0), (300, GENERATION_LIMITS.max_timeout_sec)):
         with mock.patch(TRANSPORT, return_value="ok") as answer:
             result = call_agent(spec, _request(spec), timeout=timeout, env=_sarashina_env())
         assert result.returncode == 0
         assert answer.call_args.args[2] == expected
-    assert GENERATION_LIMITS.max_timeout_sec == 120.0
+    assert GENERATION_LIMITS.max_timeout_sec == 240.0
 
 
 def test_direct_chat_maps_truncation_to_a_fixed_failure_kind():

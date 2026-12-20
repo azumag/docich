@@ -106,7 +106,7 @@ CHAT_LIMITS = DirectLimits(max_tokens=500, request_bytes=32768, response_bytes=M
 # Long corner output (e.g. a 5-7 slide JSON script) does not finish within the
 # chat's 45 s / 4096 tokens, so generation gets its own, larger ceilings.
 GENERATION_LIMITS = DirectLimits(max_tokens=8192, request_bytes=196608, response_bytes=196608,
-                                 max_timeout_sec=120.0)
+                                 max_timeout_sec=240.0)
 DIRECT_LIMITS = MappingProxyType({"chat": CHAT_LIMITS, "generation": GENERATION_LIMITS})
 # The research proposal keeps its own, smaller request cap.
 STRICT_PROPOSAL_REQUEST_BYTES = 16384
