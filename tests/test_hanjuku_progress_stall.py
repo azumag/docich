@@ -1092,6 +1092,59 @@ def test_a_measured_boss_entry_defers_the_incident_inside_its_bounded_window(tmp
     assert incidents[0]['signature'] == 'progress_stalled_30m:ch12'
 
 
+def test_fresh_boss_pursuit_defers_the_incident_while_the_wave_is_active(tmp_path):
+    # docich#7460 / g1740 ch9: the boss wave was genuinely being placed and
+    # re-aimed, but the castle/chapter counters could not move while the boss
+    # was still walking its track.  A fresh pursuit probe is forward-work
+    # evidence even though it is not itself durable progress.
+    mem = _mem(chapter=9)
+    mem['tick'] = 1000
+    mem['boss_wave_generals'] = {'リースリング': {
+        'step': 'A:boss:M1', 'launched': 500, 'pursuit_tick': 990,
+    }}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+    mem['tick'] = 2000
+    mem['boss_wave_generals']['リースリング']['pursuit_tick'] = 1000
+    assert _sample(tmp_path, mem, now=1000.0 + 16 * 120) is not None
+    incidents = audit.load_incidents(tmp_path)
+    assert len(incidents) == 1
+    assert incidents[0]['signature'] == 'progress_stalled_30m:ch9'
+
+
+def test_an_active_boss_pursuit_probe_defers_before_the_first_reaim(tmp_path):
+    # The probe can spend minutes opening the roster before it writes the
+    # entry's pursuit_tick.  While that probe itself is fresh, it is still
+    # the measured forward work the wave is waiting for.
+    mem = _mem(chapter=9)
+    mem['tick'] = 1000
+    mem['boss_wave_generals'] = {'リースリング': {
+        'step': 'A:boss:M1', 'launched': 500,
+    }}
+    mem['flow'] = {'boss_pursuit': {'general': 'リースリング', 'step': 'A:boss:M1'},
+                   'boss_pursuit_start_tick': 990}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_suspended_or_silent_boss_pursuit_does_not_defer_progress(tmp_path):
+    # Repeated roster failures suspend the pursuit precisely because it is not
+    # helping the wave.  A fresh-looking pursuit_tick must not hide that state;
+    # likewise an entry that was never probed is only a stale wave record.
+    mem = _mem(chapter=9)
+    mem['tick'] = 1000
+    mem['boss_wave_generals'] = {'リースリング': {
+        'step': 'A:boss:M1', 'launched': 500, 'pursuit_tick': 990,
+    }}
+    mem['flow'] = {'boss_pursuit_suspended': 1200}
+    fires = [step for step in range(20)
+             if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None]
+    assert fires == [15]
+
+
 def test_an_unmeasured_or_nonboss_entry_does_not_defer_progress(tmp_path):
     mem = _mem(chapter=12)
     mem['tick'] = 1000

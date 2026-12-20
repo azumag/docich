@@ -5976,6 +5976,12 @@ PROGRESS_MOVE_PREP_GRACE_TICKS = PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS
 # chapter. Keep the same preparation-length bound after arrival; a seed/panel
 # that never resolves remains visible to the battle and boss-entry audits.
 PROGRESS_BOSS_ENTRY_GRACE_TICKS = PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS
+# A field boss wave is forward work while its pursuit is being remeasured or
+# re-aimed.  900 ticks (~15 minutes at the measured cadence) covers the
+# pursuit cooldown plus menu contention; a wave whose probe no longer runs
+# becomes visible to this watchdog again instead of hiding behind the mere
+# existence of old boss_wave_generals entries.
+PROGRESS_BOSS_PURSUIT_FRESH_TICKS = 900
 PROGRESS_STALL_RECEIPT = 'hanjuku_resume.json'
 # Same shape as naming.RUNTIME_ID_PATTERN; the audit validates it itself so a
 # receipt cannot name a directory outside the runtimes root.
@@ -6210,6 +6216,50 @@ def _progress_advance(state, mem, chapter):
     return kind
 
 
+def _progress_live_boss_pursuit(mem, now):
+    """Fresh boss-pursuit work that suppresses a progress-stall incident.
+
+    Boss waves can legitimately spend tens of minutes on the field before the
+    moving boss reaches them.  That wait is not automatically idle: the
+    pursuit probes must keep remeasuring and re-aiming the wave.  Count only
+    evidence of that active work.  A stale wave, a suspended pursuit route,
+    or a silent probe still allows the ordinary 30-minute stall incident.
+    """
+    wave = owned_value(mem, 'boss_wave_generals') if isinstance(mem, dict) else None
+    if not isinstance(wave, dict) or not wave or type(now) is not int:
+        return None
+    flow_state = _flow(mem)
+    suspended = flow_state.get('boss_pursuit_suspended')
+    if type(suspended) is int and now < suspended:
+        return None
+    probe = flow_state.get('boss_pursuit')
+    started = flow_state.get('boss_pursuit_start_tick')
+    if (isinstance(probe, dict) and type(started) is int
+            and 0 <= now - started < PROGRESS_BOSS_PURSUIT_FRESH_TICKS):
+        return {'step': probe.get('step'), 'age_ticks': now - started,
+                'limit_ticks': PROGRESS_BOSS_PURSUIT_FRESH_TICKS,
+                'purpose': 'attack', 'evidence': 'boss_pursuit_probe'}
+    newest = None
+    for general, entry in wave.items():
+        if not isinstance(entry, dict):
+            continue
+        tick = entry.get('pursuit_tick')
+        if type(tick) is not int:
+            continue
+        age = now - tick
+        if age < 0 or age >= PROGRESS_BOSS_PURSUIT_FRESH_TICKS:
+            continue
+        if newest is None or tick > newest[0]:
+            newest = (tick, age, general, entry)
+    if newest is None:
+        return None
+    tick, age, general, entry = newest
+    return {'step': entry.get('step'), 'age_ticks': age,
+            'limit_ticks': PROGRESS_BOSS_PURSUIT_FRESH_TICKS,
+            'purpose': 'attack', 'evidence': 'boss_pursuit',
+            'general': general}
+
+
 def _progress_live_attack_sortie(mem, state=None, move_grace=False):
     """Return live forward sortie work suppressing a progress alert.
 
@@ -6230,6 +6280,8 @@ def _progress_live_attack_sortie(mem, state=None, move_grace=False):
     A measured boss entry is the same chain after the march: the fight can
     still produce boss-HP, attack-win, or chapter-end evidence, and its own
     bounded audits watch failures.  Defer only inside a fresh entry window.
+    A field boss wave likewise defers only while its pursuit probe or re-aim
+    receipt is fresh; the wave record alone is not enough.
 
     A transfer into an owned castle is still not progress by itself. Chapter
     charts can nevertheless front-load several bounded transfers that stage
@@ -6249,7 +6301,8 @@ def _progress_live_attack_sortie(mem, state=None, move_grace=False):
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
     boss_entries = (world.get('boss_entry_last')
                     if isinstance(world.get('boss_entry_last'), dict) else {})
-    if not sorties and not launched and not plan and not boss_entries:
+    if (not sorties and not launched and not plan and not boss_entries
+            and not owned_value(mem, 'boss_wave_generals')):
         return None
     try:
         from .os_layer.world import _owned, march_arrival_limit
@@ -6417,6 +6470,10 @@ def _progress_live_attack_sortie(mem, state=None, move_grace=False):
         return {'step': entry.get('step'), 'age_ticks': age,
                 'limit_ticks': PROGRESS_BOSS_ENTRY_GRACE_TICKS,
                 'purpose': 'attack', 'evidence': 'boss_entry'}
+
+    pursuit = _progress_live_boss_pursuit(mem, now)
+    if pursuit is not None:
+        return pursuit
 
     if not move_grace or not isinstance(state, dict):
         return None
