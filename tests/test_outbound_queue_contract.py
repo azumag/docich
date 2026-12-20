@@ -146,7 +146,7 @@ class OutboundQueueShellContractTests(unittest.TestCase):
         meta = Path(str(target)[:-4] + ".meta.json")
         self.assertEqual(
             json.loads(meta.read_text(encoding="utf-8")),
-            {"corner": "jiji-news", "contextLabel": "jiji-news"},
+            {"corner": "jiji-news"},
         )
 
     def test_audio_generation_metadata_is_published_before_text_and_validated(self):
@@ -159,7 +159,7 @@ class OutboundQueueShellContractTests(unittest.TestCase):
         meta = Path(str(target)[:-4] + ".meta.json")
         self.assertEqual(
             json.loads(meta.read_text(encoding="utf-8")),
-            {"model": "amd-api:DeepSeek-V4-Flash", "corner": "weather", "contextLabel": "weather"},
+            {"model": "amd-api:DeepSeek-V4-Flash", "corner": "weather"},
         )
 
         result = self.shell(
