@@ -184,9 +184,13 @@ def with_defaults(ctx: dict) -> dict:
 
     def default(name, value):
         return out.get(name) or value
+    # Shell production has already put these large contexts through the front
+    # sanitization batch before defaults are resolved. Keep the native boundary
+    # at the same post-sanitization stage instead of preserving the old
+    # extracted-block artifact.
     for name in ("comment_batch_context", "strategy_advice_candidates", "comment_advice_candidates",
                  "codex_advice_candidates", "comment_advice_context"):
-        out[name] = default(name, NONE)
+        out[name] = sanitize_context(default(name, NONE))
     for name, value in (("previous_comments_context", NONE), ("recent_spoken_comment_context", NONE),
                         ("viewer_memory_context", "（該当する投稿者別メモなし）"),
                         ("comment_followup_hints", NONE)):

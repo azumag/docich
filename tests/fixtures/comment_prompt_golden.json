@@ -1,7 +1,7 @@
 {
  "provenance": {
   "source": "azumag/soviet_now broadcast/comment.sh prompt stage (see scripts/golden/comment_prompt_golden.py)",
-  "soviet_now_commit": "5e4375203b2eeb979cf4b7a3a3e93697f980e191",
+  "soviet_now_commit": "a2d6eb5ef5f52dfe5c7a2dfa5fe46b5201ca2564",
   "generated_by": "executing the legacy shell functions / verbatim inline python / envsubst; expected = stdout",
   "purpose": "docich.comment.prompt must reproduce these bytes (#829 PR-3a)"
  },
@@ -773,11 +773,11 @@
     "self_chat_context": "値 self_chat_context\nError: drop me\n残す"
    },
    "output": {
-    "comment_batch_context": "値 comment_batch_context\nError: drop me\n残す",
-    "strategy_advice_candidates": "値 strategy_advice_candidates\nError: drop me\n残す",
-    "comment_advice_candidates": "値 comment_advice_candidates\nError: drop me\n残す",
-    "codex_advice_candidates": "値 codex_advice_candidates\nError: drop me\n残す",
-    "comment_advice_context": "値 comment_advice_context\nError: drop me\n残す",
+    "comment_batch_context": "値 comment_batch_context\n残す",
+    "strategy_advice_candidates": "値 strategy_advice_candidates\n残す",
+    "comment_advice_candidates": "値 comment_advice_candidates\n残す",
+    "codex_advice_candidates": "値 codex_advice_candidates\n残す",
+    "comment_advice_context": "値 comment_advice_context\n残す",
     "previous_comments_context": "値 previous_comments_context\n残す",
     "recent_spoken_comment_context": "値 recent_spoken_comment_context\n残す",
     "viewer_memory_context": "値 viewer_memory_context\n残す",
