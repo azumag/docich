@@ -582,16 +582,30 @@ def kana_cell(ch):
 
 
 def _human_menu_open(cur, owner, mem=None):
+    pre_b = None
+    if isinstance(cur, dict):
+        raw_b = cur.pop('opening_menu_b_issued_at', None)
+        pre_tick = cur.pop('opening_menu_b_tick', None)
+        cur_tick = mem.get('tick') if isinstance(mem, dict) else None
+        if (type(raw_b) in (int, float)
+                and 0.0 <= time.monotonic() - float(raw_b) <= 5.0
+                and (pre_tick is None or cur_tick is None or pre_tick == cur_tick)):
+            pre_b = float(raw_b)
     if (not cur.get('egg_battle')
             and all(type(cur.get(k)) is int and cur[k] > 0 for k in ('ally_hp', 'enemy_hp'))):
         cur['command_open_pending'] = {'owner': owner, 'waits': 0,
-                                       'issued_at': time.monotonic(),
+                                       'issued_at': pre_b if pre_b is not None else time.monotonic(),
                                        'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
         if mem is not None:
             _record(mem, 'battle_command_open_requested',
                     ally=cur.get('ally'), enemy=cur.get('enemy'),
-                    observed_metric={'owner': owner},
-                    reason='通常戦闘の救済メニューを開くBを計画。送信・表示成功は未確認')
+                    observed_metric={'owner': owner,
+                                     **({'reused_opening_b': True} if pre_b is not None else {})},
+                    reason=('開幕1フレーム目で先行送信済みのBを引き継ぎ、二重送信せずメニュー表示を待つ'
+                            if pre_b is not None else
+                            '通常戦闘の救済メニューを開くBを計画。送信・表示成功は未確認'))
+        if pre_b is not None:
+            return []
     return [pad('b')]
 
 

@@ -575,7 +575,10 @@ def test_overmatched_critical_opening_uses_the_first_complete_panel_for_the_resc
 def test_ordinary_opening_still_requires_the_second_matching_panel():
     mem = {'chapter': 4, 'egg_uses': {'セミヨン': 4}}
     screen = Screen([], None, '', kind='battle', battle=Battle('カペリーニ', 17, 'セミヨン', 9))
-    assert p.battle_step(screen, mem) == []
-    assert 'battle' not in mem
+    # Frame 1 pre-opens the B menu for low HP without confirming the battle record.
     assert p.battle_step(screen, mem) == [p.pad('b')]
+    assert 'battle' not in mem
+    # Frame 2 confirms the battle record and reuses the pre-sent B (no double toggle).
+    assert p.battle_step(screen, mem) == []
     assert not mem['battle'].get('critical_opening_single_panel')
+    assert mem['battle']['command_open_pending']['owner'] == 'survival'

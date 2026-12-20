@@ -98,7 +98,9 @@ def screen(enemy, enemy_hp, ally, ally_hp):
 def opening(state, enemy, enemy_hp, ally, ally_hp):
     """安定した2回の読みで戦闘記録を作る（本番と同じ経路）。"""
     view = screen(enemy, enemy_hp, ally, ally_hp)
-    assert policy.battle_step(view, state) == []        # 1回目の読みは安定待ち
+    # 1回目の読みは戦闘記録作成を保留（大幅不利/低HP時はメニュー開放Bだけ先行送信）。
+    assert policy.battle_step(view, state) in ([], [policy.pad('b')])
+    assert 'battle' not in state
     policy.battle_step(view, state)
     assert state['battle']['enemy'] == enemy and state['battle']['step'] == _plan_region(state).get('active')
     return view

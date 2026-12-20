@@ -127,6 +127,7 @@ KEY_OWNERSHIP = {
     'balmung_held': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ショップで観測したバルムング在庫ホールド(月単位の購入管理)
     'battle': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 現在戦闘の観測事実
     'battle_seen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 戦闘観測フラグ
+    'opening_menu_b_sent': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 開幕1フレーム目先行B送信証跡
     'boss_seed_handoff': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボスseedから実測2読み手渡しへ一時保留した文脈
     'boss_absent': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス不在観測
     'boss_cancel_cell': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボスキャンセル観測セル

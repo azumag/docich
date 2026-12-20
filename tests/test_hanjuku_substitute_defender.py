@@ -15,8 +15,10 @@ def start(enemy, enemy_hp, ally='ココット', ally_hp=24, step='1-C2'):
     mem = {'chapter': 1, 'attack': {'general': ally, 'castle': None, 'side': 'attack', 'step': step}}
     screen = Screen(lines=[], hand=None, text='', battle=Battle(enemy, enemy_hp, ally, ally_hp),
                     kind='battle')
-    assert policy.battle_step(screen, mem) == []           # battle_seen
-    return mem, policy.battle_step(screen, mem)            # battle_start
+    first = policy.battle_step(screen, mem)                 # battle_seen (may pre-send B)
+    assert 'battle' not in mem
+    second = policy.battle_step(screen, mem)                # battle_start
+    return mem, (first if first else second)
 
 
 def test_a_stronger_substitute_defender_gets_the_steps_opening_cards():

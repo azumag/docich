@@ -341,3 +341,80 @@ def test_healthy_advantaged_general_stays_on_melee():
     actions = p.battle_step(battle(mem), mem)
     assert actions != [p.pad('b')]
     assert 'battle_opening_resource_menu' not in decisions(mem)
+
+
+def test_opening_b_preempt_on_frame1_and_no_double_b_on_frame2():
+    from docich.hanjuku.flows import battle as battle_flow
+
+    mem = {'chapter': 9, 'tick': 100, 'egg_uses': {}, '_records': []}
+    screen = battle({'battle': {'ally': 'デーメーテール', 'enemy': 'ゼウス',
+                                'ally_hp': 20, 'enemy_hp': 85}})
+    # Frame 1: battle record is still deferred (2-frame name gate), yet B fires.
+    assert battle_flow.battle_step(screen, mem) == [p.pad('b')]
+    assert 'battle' not in mem
+    assert mem['battle_seen'] == ['ゼウス', 'デーメーテール']
+    assert 'opening_menu_b_sent' in mem
+    assert 'battle_opening_b_preempt' in decisions(mem)
+
+    # Frame 2: battle_start opens the record and reuses the pre-sent B instead
+    # of toggling the command menu closed with a second B.
+    mem['tick'] = 101
+    actions2 = battle_flow.battle_step(screen, mem)
+    assert actions2 == []
+    assert mem['battle']['ally'] == 'デーメーテール'
+    assert mem['battle']['command_open_pending']['owner'] == 'survival'
+    assert 'opening_menu_b_sent' not in mem
+    assert 'opening_menu_b_issued_at' not in mem['battle']
+    req = [r for r in mem['_records'] if r.get('decision') == 'battle_command_open_requested']
+    assert len(req) == 1
+    assert req[0]['observed_metric'].get('reused_opening_b') is True
+
+
+def test_opening_b_preempt_reuses_b_for_card_flow():
+    from docich.hanjuku.flows import battle as battle_flow
+    from docich.hanjuku.judgment import battle as battle_judgment
+
+    mem = {'chapter': 9, 'tick': 100, '_records': []}
+    screen = battle({'battle': {'ally': 'デーメーテール', 'enemy': 'ゼウス',
+                                'ally_hp': 20, 'enemy_hp': 85}})
+    assert battle_flow.battle_step(screen, mem) == [p.pad('b')]
+    pre_ts = mem['opening_menu_b_sent']['issued_at']
+
+    # Simulate frame 2 passing opening_b_issued_at straight into _begin_card_flow.
+    cur = {'ally': 'デーメーテール', 'enemy': 'ゼウス',
+           'ally_hp': 20, 'enemy_hp': 85,
+           'opening_menu_b_issued_at': pre_ts, 'opening_menu_b_tick': 101}
+    mem['tick'] = 101
+    flow = battle_judgment._begin_card_flow(mem, cur, {'card': 'イッテツーン', 'stage': 'menu'},
+                                            source='chart_tactic')
+    assert flow['opening_b_reused'] is True
+    assert flow['menu_open_issued_at'] == pre_ts
+    assert 'opening_menu_b_issued_at' not in cur
+
+
+def test_opening_b_preempt_skips_duel_and_healthy_advantaged_openings():
+    from docich.hanjuku.flows import battle as battle_flow
+
+    duel_mem = {'chapter': 9, 'tick': 100, '_records': [],
+                'duel_event': {'tick': 98, 'text': 'はたしあい'}}
+    low_screen = battle({'battle': {'ally': 'どうし', 'enemy': 'ポセイドン',
+                                    'ally_hp': 10, 'enemy_hp': 85}})
+    assert battle_flow.battle_step(low_screen, duel_mem) == []
+    assert 'opening_menu_b_sent' not in duel_mem
+
+    healthy_mem = {'chapter': 9, 'tick': 100, '_records': []}
+    strong_screen = battle({'battle': {'ally': 'アテナ', 'enemy': 'ミント',
+                                       'ally_hp': 60, 'enemy_hp': 20}})
+    assert battle_flow.battle_step(strong_screen, healthy_mem) == []
+    assert 'opening_menu_b_sent' not in healthy_mem
+
+
+def test_opening_b_preempt_is_not_reused_on_later_ticks():
+    from docich.hanjuku.os_layer import commands
+
+    cur = {'ally': 'アテナ', 'enemy': 'ミント', 'ally_hp': 20, 'enemy_hp': 85,
+           'opening_menu_b_issued_at': 1.0, 'opening_menu_b_tick': 100}
+    mem = {'tick': 101, '_records': []}
+    # Stale tick: must send a fresh B instead of pretending frame 1's B is live.
+    assert commands._human_menu_open(cur, 'survival', mem) == [p.pad('b')]
+    assert 'opening_menu_b_issued_at' not in cur

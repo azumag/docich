@@ -95,7 +95,7 @@ def test_native_first_panel_rechecks_at_existing_short_cadence():
     screen = parse(read_png(Path(__file__).parent / 'fixtures/hanjuku/g749-quiche-first-battle.png'))
     assert screen.battle.ally_hp == 17
     mem = memory(); mem.pop('battle')
-    assert p.battle_step(screen, mem) == []  # identity still requires two readings
+    assert p.battle_step(screen, mem) == [p.pad('b')]  # identity waits; B pre-opens on HP disadvantage
     assert bot.observation_interval_ms({'screen_kind': 'battle', 'policy': mem}, []) == 250
     assert not mem.get('battle')
     assert bot.observation_interval_ms({'screen_kind': 'map', 'policy': mem}, []) == 1500
