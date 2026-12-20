@@ -646,15 +646,51 @@ _text_is_strategy_meta_failure() {
 	return 1
 }
 
+# printf '%(%s)T' は bash 4.2+ で利用可能。bash 3.2 等で失敗した場合は
+# 変数が unset になり得るため明示的に空へ戻し、date +%s へフォールバックする。
+# 呼び出し元のローカル変数と動的スコープで衝突しないよう固有プレフィックスを使う。
+_say_now_epoch_into() {
+	local __say_epoch_target="${1:-}" __say_epoch_val=""
+	if ! printf -v __say_epoch_val '%(%s)T' -1 2>/dev/null; then
+		__say_epoch_val=""
+	fi
+	case "${__say_epoch_val:-}" in
+	'' | *[!0-9]*)
+		__say_epoch_val=$(date +%s) || return $?
+		;;
+	esac
+	printf -v "$__say_epoch_target" '%s' "$__say_epoch_val"
+}
+
+_say_now_epoch() {
+	local _say_epoch=""
+	_say_now_epoch_into _say_epoch || return $?
+	printf '%s\n' "$_say_epoch"
+}
+
+# 旧 $(cat "$file" 2>/dev/null || true) と同じく、読み出し不能なら空文字列、
+# 読み出せた場合は末尾改行のみをすべて除去して比較する。
+# NOTE: 2>/dev/null を <"$_file" より先に置き、|| true を維持すること（bash 3.2/5.x + set -e 対策）。
+_say_file_content_equals() {
+	local _file="${1:-}" _expected="${2:-}" _line="" _content=""
+	while IFS= read -r _line || [ -n "$_line" ]; do
+		_content="${_content}${_line}"$'\n'
+	done 2>/dev/null <"$_file" || true
+	while [ "${_content%$'\n'}" != "$_content" ]; do
+		_content="${_content%$'\n'}"
+	done
+	[ "$_content" = "$_expected" ]
+}
+
 _is_lock_owner() {
 	[ -d "$LOCK_DIR" ] || return 1
-	[ "$(cat "$LOCK_OWNER_FILE" 2>/dev/null || true)" = "$MY_OWNER" ]
+	_say_file_content_equals "$LOCK_OWNER_FILE" "$MY_OWNER"
 }
 
 _touch_lock_heartbeat() {
 	_is_lock_owner || return 0
 	echo "$MY_OWNER" >"$LOCK_OWNER_FILE" 2>/dev/null || true
-	date +%s >"$LOCK_HEARTBEAT_FILE" 2>/dev/null || true
+	_say_now_epoch >"$LOCK_HEARTBEAT_FILE" 2>/dev/null || true
 }
 
 _set_current_source() {
@@ -672,7 +708,16 @@ _clear_current_source_if_owner() {
 }
 
 _has_pending_comment_queue() {
-	ls tmp/.comment_queue/comment_*.txt >/dev/null 2>&1
+	local _f
+	if shopt -q failglob; then
+		return 0
+	fi
+	for _f in tmp/.comment_queue/comment_*.txt; do
+		if [ -e "$_f" ] || [ -L "$_f" ]; then
+			return 0
+		fi
+	done
+	return 1
 }
 
 # テキストの世代判定用ハッシュ。md5/md5sum が無い環境ではサイズで代用する
@@ -695,9 +740,20 @@ _hash_content_file() {
 # コメントの滞留を検出する。未再生 (.txt) だけでなく、既に取り出されて
 # 合成・再生中の (.playing) も「コメント消化中」として扱う。
 _comment_backlog_pending() {
-	local dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}"
-	ls "$dir"/comment_*.txt >/dev/null 2>&1 && return 0
-	ls "$dir"/comment_*.playing >/dev/null 2>&1 && return 0
+	local dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}" _f
+	if shopt -q failglob; then
+		return 0
+	fi
+	for _f in "$dir"/comment_*.txt; do
+		if [ -e "$_f" ] || [ -L "$_f" ]; then
+			return 0
+		fi
+	done
+	for _f in "$dir"/comment_*.playing; do
+		if [ -e "$_f" ] || [ -L "$_f" ]; then
+			return 0
+		fi
+	done
 	return 1
 }
 
@@ -825,13 +881,13 @@ _release_lock() {
 
 _is_voicevox_synth_lock_owner() {
 	[ -d "$VOICEVOX_SYNTH_LOCK" ] || return 1
-	[ "$(cat "$VOICEVOX_SYNTH_OWNER_FILE" 2>/dev/null || true)" = "$MY_OWNER" ]
+	_say_file_content_equals "$VOICEVOX_SYNTH_OWNER_FILE" "$MY_OWNER"
 }
 
 _touch_voicevox_synth_lock_heartbeat() {
 	_is_voicevox_synth_lock_owner || return 0
 	echo "$MY_OWNER" >"$VOICEVOX_SYNTH_OWNER_FILE" 2>/dev/null || true
-	date +%s >"$VOICEVOX_SYNTH_HEARTBEAT_FILE" 2>/dev/null || true
+	_say_now_epoch >"$VOICEVOX_SYNTH_HEARTBEAT_FILE" 2>/dev/null || true
 }
 
 _release_voicevox_synth_lock() {
@@ -1611,7 +1667,7 @@ _wait_for_player_pid() {
 	PLAYER_WAIT_RC=0
 	PLAYER_WAIT_ELAPSED=0
 	PLAYER_WAIT_TIMED_OUT=0
-	start_ts=$(date +%s)
+	_say_now_epoch_into start_ts
 	if [ "${expected_sec:-0}" -gt 0 ]; then
 		max_wait_sec=$((expected_sec + SAY_TRUNCATE_GRACE_SEC + SAY_HANG_EXTRA_SEC))
 	fi
@@ -1620,7 +1676,7 @@ _wait_for_player_pid() {
 		[ "$touch_synth_lock" -eq 1 ] && _touch_voicevox_synth_lock_heartbeat
 		docich_poll_sleep 1
 		if [ "$max_wait_sec" -gt 0 ]; then
-			now_ts=$(date +%s)
+			_say_now_epoch_into now_ts
 			PLAYER_WAIT_ELAPSED=$((now_ts - start_ts))
 			if [ "$PLAYER_WAIT_ELAPSED" -gt "$max_wait_sec" ]; then
 				PLAYER_WAIT_TIMED_OUT=1
@@ -1635,7 +1691,7 @@ _wait_for_player_pid() {
 	if [ "$PLAYER_WAIT_TIMED_OUT" -eq 1 ]; then
 		PLAYER_WAIT_RC=99
 	fi
-	now_ts=$(date +%s)
+	_say_now_epoch_into now_ts
 	PLAYER_WAIT_ELAPSED=$((now_ts - start_ts))
 	[ "$PLAYER_WAIT_RC" -eq 0 ]
 }
