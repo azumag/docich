@@ -120,6 +120,8 @@ def read_quotes(config: dict, market: str, root: Path, now: float) -> list[Quote
             raise FeedUnavailable(f"market-bridge unavailable ({reason})")
         wanted = set(symbols)
         quotes = [quote for quote in bridge_quotes if quote.symbol in wanted]
+        if len({quote.symbol for quote in quotes}) != len(wanted):
+            raise FeedUnavailable("market-bridge unavailable (missing_symbols)")
     elif source == "kabu" and market == "stocks":
         # Run this on the authorised Windows host, or through an explicitly
         # configured HTTPS proxy. Authentication/token acquisition is external.
