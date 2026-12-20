@@ -312,12 +312,9 @@ def chunk_commentary(g, agents: str, moves, start: int, end: int, *, generate_fn
     if not agents:
         return fallback, "fallback"
     facts = chunk_facts(moves, start, end, cards=cards)
-    generation_model = ""
     try:
         if generate_fn is not None:
-            generated = generate_fn(g, agents, facts)
-            text = select_chunk(generated, cards)
-            generation_model = getattr(generated, "agent", "") if text else ""
+            text = select_chunk(generate_fn(g, agents, facts), cards)
         else:
             from .ai_generate import run_prompt
 
@@ -327,13 +324,9 @@ def chunk_commentary(g, agents: str, moves, start: int, end: int, *, generate_fn
                 timeout=GENERATE_TIMEOUT_S, timeout_sec=float(GENERATE_TIMEOUT_S + 10), env=env,
             )
             text = select_chunk(result.output, cards) if result.returncode == 0 else None
-            generation_model = result.last_agent if text else ""
     except Exception:
         text = None
-        generation_model = ""
-    if text:
-        return _model_tuple((text, "ai"), generation_model)
-    return fallback, "fallback"
+    return (text, "ai") if text else (fallback, "fallback")
 
 
 def _model_failure(failure_kind) -> str:
