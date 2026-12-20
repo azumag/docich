@@ -900,3 +900,43 @@ def test_corrupt_current_prediction_json_does_not_block(tmp_path):
     (state / 'prediction_worker.pid').write_text(str(os.getpid()))
     (state / 'current_prediction.json').write_text('{not json')
     assert boundary_ready(state, 100)
+
+
+def test_program_slot_wait_probe_failure_cancels_waiting_entry(tmp_path):
+    _state_dir(tmp_path)
+    owner = tmp_path / 'market-stocks-corner.json'
+    _owner(owner, 'waiting')
+
+    def probe():
+        raise RuntimeError('synthetic dependency failure')
+
+    with pytest.raises(RuntimeError, match='synthetic dependency failure'):
+        with program_slot(_fake_g(tmp_path), owner, requested_at=time.time() - 10,
+                          wait_deadline_ts=time.time() + 60, sleep=lambda s: None,
+                          poll_s=0, wait_probe=probe):
+            pytest.fail('failed dependency probe must never yield the program slot')
+    assert _queue(tmp_path / 'tmp' / 'state', 'market-stocks-corner')['status'] == 'cancelled'
+
+
+def test_program_slot_wait_probe_runs_during_boundary_wait(tmp_path):
+    state = _state_dir(tmp_path)
+    queue = _audio_queue(tmp_path)
+    queue.mkdir()
+    item = queue / 'comment_announce_1_2_3_chat.txt'
+    item.write_text('x')
+    owner = tmp_path / 'market-stocks-corner.json'
+    _owner(owner, 'waiting')
+    calls = []
+
+    def probe():
+        calls.append(len(calls) + 1)
+
+    def sleep(seconds):
+        item.unlink(missing_ok=True)
+
+    with program_slot(_fake_g(tmp_path), owner, requested_at=time.time() - 10,
+                      wait_deadline_ts=time.time() + 60, sleep=sleep, poll_s=0,
+                      wait_probe=probe):
+        pass
+    assert len(calls) >= 2, 'probe must run while waiting for the boundary and again before the slot'
+    assert _queue(state, 'market-stocks-corner')['status'] == 'done'
