@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -544,14 +545,37 @@ class TestRealTmuxShellFirstSession(unittest.TestCase):
         state = self.tmux.pane_launch_states_checked(self._birth_target())[0]
         return Path(f"/proc/{state.pid}/comm").read_text().strip()
 
+    def _wait_for_leader_comm(self, expected, timeout=5.0):
+        deadline = time.monotonic() + timeout
+        comm = None
+        while time.monotonic() < deadline:
+            comm = self._leader_comm()
+            if comm == expected:
+                return comm
+            time.sleep(0.05)
+        return comm
+
     def test_the_birth_window_survives_the_game_and_is_then_proven_empty(self):
+        # A one-second workload can finish before a heavily loaded runner ever
+        # observes the short-lived "game running" state.  Gate the workload on
+        # a marker instead, so the test itself controls when it exits.
+        release = Path(self.tempdir.name) / "release-workload"
+        workload = [
+            "bash",
+            "-c",
+            f"until test -e {shlex.quote(str(release))}; do sleep 0.05; done",
+        ]
         self.tmux.create_game_session_owned(
-            self.session, ["sleep", "1"], 80, 24, self.ownership
+            self.session, workload, 80, 24, self.ownership
         )
-        self.assertIs(self._wait_for(False), False)  # game (sleep) running
+        self.assertIs(self._wait_for(False), False)  # game workload running
+        release.touch()
         self.assertIs(self._wait_for(True), True)  # game exited, pane parked
         self.assertTrue(self.tmux.session_target_exists(self.session))
-        self.assertEqual(self._leader_comm(), "sleep")
+        # ``pane_runs_only_launch_shell`` becomes true as soon as the workload
+        # descendant is gone; the launch shell can still be in the tiny window
+        # before ``exec sleep`` replaces bash.  Wait for the parked comm too.
+        self.assertEqual(self._wait_for_leader_comm("sleep"), "sleep")
 
     def test_keys_sent_after_the_game_exits_never_reach_a_shell(self):
         # docich#5708: the agent keeps sending keys to the session; with a
