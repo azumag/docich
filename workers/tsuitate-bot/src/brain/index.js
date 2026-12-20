@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v38";
+export const BRAIN_VERSION = "tsuitate-brain-v39";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -65,7 +65,13 @@ const DROP_EVIDENCE_NEIGHBOR_WEIGHT = 1;
 const VACATED_KING_RAY_HIDDEN_TAIL_LIMIT = 3;
 const VACATED_KING_RAY_LATE_ATTEMPT_BUDGET = 2;
 const VACATED_KING_RAY_SCORE_WEIGHT = 0.2;
-const PAST_RAY_FOUL_REPEAT_COUNT = 2;
+// Cross-turn move memory is only ordering evidence, never a legality claim.
+// Outside check a non-king move can self-check only by vacating a ray on the
+// own king, and such pins persist while the hidden attacker holds the line, so
+// even the first past foul is meaningful for one-step jumps and visibly clear
+// paths. v29 gated the same penalty on two fouls over paths with unknown
+// squares; the same-position replay archive favored using the first occurrence
+// for every non-king non-drop move. King moves keep their own escape ordering.
 const PAST_RAY_FOUL_SCORE_PENALTY = 1;
 const PAST_DROP_FOUL_SCORE_PENALTY = 1;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
@@ -818,8 +824,8 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       : FEATURE_NAMES.reduce((sum, name) => sum + values[name] * selectedProfile.weights[name], 0)
         - pathPenalty - DEEP_PATH_PENALTY * Math.max(0, unknownPath - 1)
         - PAST_RAY_FOUL_SCORE_PENALTY * ((observation.inCheck !== true
-          && candidate.role !== "K" && candidate.usi[1] !== "*" && unknownPath >= 1
-          && (pastFoulCounts.get(candidate.usi.replace(/\+$/, "")) ?? 0) >= PAST_RAY_FOUL_REPEAT_COUNT) ? 1 : 0)
+          && candidate.role !== "K" && candidate.usi[1] !== "*"
+          && (pastFoulCounts.get(candidate.usi.replace(/\+$/, "")) ?? 0) >= 1) ? 1 : 0)
         - PAST_DROP_FOUL_SCORE_PENALTY * ((candidate.usi[1] === "*"
           && (pastFoulCounts.get(candidate.usi) ?? 0) >= 1) ? 1 : 0)
         - vacatedPenalty;
