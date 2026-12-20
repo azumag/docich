@@ -260,8 +260,10 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     payload = adapter.write_session_payload()
 
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
-    assert evidence["status"] == "ok"
-    assert evidence["stage"] == "production"
+    entry = evidence["entries"]["ai-civilization-observer-view"]
+    assert evidence["schema_version"] == 2
+    assert entry["status"] == "ok"
+    assert entry["stage"] == "production"
     assert [call["url"].split("?")[0] for call in calls] == [
         f"{BASE_URL}/api/meta",
         f"{BASE_URL}/api/health",
@@ -1502,8 +1504,9 @@ def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, m
     assert not adapter.payload_path.exists()
     assert not pending_path(g.state_dir).exists()
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
-    assert evidence["status"] == "material_unavailable"
-    assert evidence["stage"] == "material"
+    entry = evidence["entries"]["ai-civilization-observer-view"]
+    assert entry["status"] == "material_unavailable"
+    assert entry["stage"] == "material"
 
     disabled = _global(tmp_path / "disabled", enabled=False)
     disabled_adapter = AiCivObserverProgramViewAdapter(disabled, _spec(tmp_path / "disabled"))
@@ -1511,8 +1514,9 @@ def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, m
         disabled_adapter.build_session_payload()
     assert not disabled_adapter.payload_path.exists()
     evidence = json.loads(disabled_adapter.prepare_state_path.read_text(encoding="utf-8"))
-    assert evidence["status"] == "disabled"
-    assert evidence["stage"] == "config"
+    entry = evidence["entries"]["ai-civilization-observer-view"]
+    assert entry["status"] == "disabled"
+    assert entry["stage"] == "config"
 
 def _runtime_identity(*, generation=9, runtime_id="g9-a1b2c3d4", lease_id=None):
     return {

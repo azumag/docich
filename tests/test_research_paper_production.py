@@ -75,6 +75,42 @@ def _fixture_record():
     return record
 
 
+def test_prepare_evidence_preserves_other_corner_entries(tmp_path):
+    """docich#7401: the shared state file must key entries per game so one
+    corner's successful prepare cannot overwrite another corner's failure."""
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    adapter._write_prepare_evidence("ok", "production")
+    ai_civ_spec = _spec(tmp_path, game="ai-civilization-observer-view")
+    ai_civ_adapter = ResearchPaperProgramViewAdapter(adapter.g, ai_civ_spec)
+    ai_civ_adapter._write_prepare_evidence("material_unavailable", "material")
+
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    assert evidence["schema_version"] == 2
+    entries = evidence["entries"]
+    assert entries[VIEW_NAME]["status"] == "ok"
+    assert entries["ai-civilization-observer-view"]["status"] == "material_unavailable"
+    assert entries["ai-civilization-observer-view"]["stage"] == "material"
+
+
+def test_prepare_evidence_migrates_schema_v1_file(tmp_path):
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    adapter.prepare_state_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.prepare_state_path.write_text(json.dumps({
+        "schema_version": 1,
+        "corner": "ai-civilization-observer",
+        "game": "ai-civilization-observer-view",
+        "generation": 3,
+        "status": "material_unavailable",
+        "stage": "material",
+        "recorded_at": 1000,
+    }), encoding="utf-8")
+    adapter._write_prepare_evidence("ok", "production")
+
+    entries = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))["entries"]
+    assert entries["ai-civilization-observer-view"]["status"] == "material_unavailable"
+    assert entries[VIEW_NAME]["status"] == "ok"
+
+
 def test_production_catalog_registers_research_paper_for_auto_rotation():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
@@ -241,6 +277,7 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
     assert loaded["citationUrls"]
     assert loaded["statusEntry"]["totalFrames"] == len(loaded["frames"])
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    evidence = evidence["entries"][VIEW_NAME]
     assert evidence["corner"] == CORNER_ID
     assert evidence["game"] == VIEW_NAME
     assert evidence["status"] == "ok" and evidence["stage"] == "production"
@@ -296,12 +333,14 @@ def test_disabled_or_failed_pipeline_fails_closed_before_switch(tmp_path, monkey
         adapter.build_session_payload()
     assert called == []
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    evidence = evidence["entries"][VIEW_NAME]
     assert evidence["status"] == "disabled" and evidence["stage"] == "config"
 
     adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
     with pytest.raises(AdapterError, match="discovery unavailable"):
         adapter.build_session_payload()
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    evidence = evidence["entries"][VIEW_NAME]
     assert evidence["status"] == "material_unavailable" and evidence["stage"] == "material"
 
 
@@ -334,5 +373,6 @@ def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):
         adapter.write_session_payload()
     assert not adapter.payload_path.exists()
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    evidence = evidence["entries"][VIEW_NAME]
     assert evidence["status"] == "invalid_output" and evidence["stage"] == "draft"
     assert evidence["reason"] == "missing_keys"

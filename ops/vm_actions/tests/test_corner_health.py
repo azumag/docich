@@ -280,10 +280,8 @@ class AssessTests(unittest.TestCase):
         snapshot = assessment["snapshot"]
         self.assertEqual(snapshot["new_corner_end_reason"], "switch-terminal-before-corner-active")
         self.assertEqual(snapshot["new_corner_start_failure_code"], "prepare_failed")
-        self.assertEqual(snapshot["prepare_status"], "material_unavailable")
-        self.assertEqual(snapshot["prepare_stage"], "production")
-        self.assertEqual(snapshot["prepare_reason"], "missing_keys")
-        self.assertEqual(snapshot["prepare_age_sec"], 870)
+        self.assertEqual(snapshot["prepare_summary"],
+                         "geography-world-view:material_unavailable/production")
         self.assertEqual(len(assessment["abnormal"]), 1)
         row = assessment["abnormal"][0]
         self.assertEqual(row["prepare_status"], "material_unavailable")
@@ -316,6 +314,51 @@ class AssessTests(unittest.TestCase):
         )
         row = health.assess(document)["abnormal"][0]
         self.assertNotIn("prepare_status", row)
+
+    def test_v2_entries_attach_per_game_despite_other_corner_success(self):
+        # docich#7401: the shared single-slot file let a successful
+        # research-paper prepare overwrite the ai-civ failure evidence within
+        # one rotation cycle, and the alert could never name the failing stage.
+        document = base_document(
+            states={
+                "new_corner": {
+                    "readable": True,
+                    "status": "interrupted",
+                    "game": "ai-civilization-observer-view",
+                    "completed_at": NOW - 900,
+                    "end_reason": "switch-terminal-before-corner-active",
+                    "start_failure_code": "prepare_failed",
+                },
+                "new_corner_prepare": {
+                    "present": True,
+                    "readable": True,
+                    "entries": {
+                        "ai-civilization-observer-view": {
+                            "status": "material_unavailable",
+                            "stage": "material",
+                            "game": "ai-civilization-observer-view",
+                            "age_sec": 870,
+                        },
+                        "research-paper-view": {
+                            "status": "ok",
+                            "stage": "production",
+                            "game": "research-paper-view",
+                            "age_sec": 30,
+                        },
+                    },
+                },
+            },
+        )
+        assessment = health.assess(document)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["prepare_status"], "material_unavailable")
+        self.assertEqual(row["prepare_stage"], "material")
+        self.assertEqual(row["prepare_age_sec"], 870)
+        self.assertEqual(
+            assessment["snapshot"]["prepare_summary"],
+            "ai-civilization-observer-view:material_unavailable/material,"
+            "research-paper-view:ok/production",
+        )
 
     def test_missing_or_unreadable_rotation_is_unavailable(self):
         for document in (
@@ -1206,10 +1249,9 @@ class RunTests(unittest.TestCase):
             health.EXIT_OK,
         )
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
-        self.assertIn("prepare_status=invalid_output", snapshot)
-        self.assertIn("prepare_stage=draft", snapshot)
-        self.assertIn("prepare_reason=json_parse_error", snapshot)
-        self.assertIn("prepare_age_sec=42", snapshot)
+        # status/stage ride the compact per-game summary; reason/age stay on
+        # the per-row alert fields rendered into the issue body.
+        self.assertIn("prepare=geography-world-view:invalid_output/draft", snapshot)
 
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()
