@@ -98,6 +98,57 @@ def test_an_ordinary_enemy_summon_does_not_use_the_boss_priority():
     assert any(r['decision'] == 'battle_ally_egg_ended' for r in mem['_records'])
 
 
+def test_an_ordinary_enemy_resumes_only_the_card_preempted_by_the_allied_egg():
+    mem = post_egg_mem(enemy='オレガノ', castle='ネペンテ', entry_evidence=None,
+                       planned_cards=['ミックミー', 'ノリウツール'], egg_selected=1,
+                       egg_preempted_card={'card': 'ミックミー',
+                                           'tactic_id': 'd:0:ミックミー',
+                                           'note': '実携行を確認した切り札を開幕に使用'})
+
+    actions = battle_flow.battle_step(panel(mem), mem)
+
+    assert actions == [battle_flow.pad('b')]
+    flow = mem['battle']['card_flow']
+    assert flow['card'] == 'ミックミー'
+    assert flow['stage'] == 'menu'
+    assert flow['tactic_id'] == 'd:0:ミックミー'
+    assert 'egg_preempted_card' not in mem['battle']
+    card_record = next(r for r in mem['_records'] if r['decision'] == 'battle_card')
+    assert card_record['observed_metric']['trigger'] == 'ally_egg_ended'
+    assert card_record['observed_metric']['resumed_after_egg_preempt'] is True
+
+
+def test_a_spent_preempted_card_does_not_resume_or_fall_back_to_another_card(monkeypatch):
+    monkeypatch.setattr(battle_flow, '_egg_drop_tactics', lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(battle_flow, '_egg_denial_lethal_tactics', lambda *_args, **_kwargs: [])
+    monkeypatch.setattr(battle_flow, '_opening_capture_tactics', lambda *_args, **_kwargs: [])
+    mem = post_egg_mem(enemy='オレガノ', castle='ネペンテ', entry_evidence=None,
+                       planned_cards=['ミックミー', 'ノリウツール'], egg_selected=1,
+                       cards_selected=['ミックミー'],
+                       egg_preempted_card={'card': 'ミックミー', 'tactic_id': 'd:0:ミックミー'})
+
+    battle_flow.battle_step(panel(mem), mem)
+
+    assert not isinstance(mem['battle'].get('card_flow'), dict)
+    assert not any(r['decision'] == 'battle_card' for r in mem['_records'])
+
+
+def test_the_white_egg_preempt_keeps_the_interrupted_card_identity():
+    mem = post_egg_mem(enemy='オレガノ', castle='ネペンテ', entry_evidence=None,
+                       planned_cards=['ミックミー'], egg_selected=0,
+                       ally_egg_summoned=False, enemy_summon_observed=False,
+                       egg_summon_seen=False, egg_white_seen=True,
+                       survival={})
+    mem['egg_uses'] = {'ヘパイストス': 1}
+    mem['battle']['card_flow'] = {'card': 'ミックミー', 'stage': 'menu',
+                                  'tactic_id': 'd:0:ミックミー', 'note': '開幕使用'}
+
+    menu_flow.battle_menu_step(command_menu(('たまごをつかう', 'きりふだ', 'たいきゃく')), mem)
+
+    pending = mem['battle'].get('egg_preempted_card')
+    assert pending == {'card': 'ミックミー', 'tactic_id': 'd:0:ミックミー', 'note': '開幕使用'}
+
+
 def test_first_general_panel_after_egg_rechecks_a_possible_remaining_egg():
     mem = post_egg_mem(planned_cards=[], egg_selected=1, egg_white_seen=True)
     mem['egg_uses'] = {'ヘパイストス': 2}
