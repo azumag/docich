@@ -105,17 +105,36 @@ _RADIO_QUEUE_LABEL = 'RADIO:hanjuku-commentary'
 # rules as the legacy generation path. stdout carries only the opaque token.
 _RADIO_QUEUE_ACQUIRE = r'''cd -- "$1" || exit 2
 [ -f ./eloop_lib.sh ] || exit 2
+case "$2" in ''|*[!0-9]*) exit 2 ;; esac
+[ "$2" -ge 1 ] && [ "$2" -le 300 ] || exit 2
 source ./eloop_lib.sh >/dev/null 2>&1 || exit 2
-if [ "${EXPLORE_MODE:-0}" = 1 ] || [ "${STREAMING_ENABLED:-1}" != 1 ] \
-   || [ -f tmp/stop ] || [ -f tmp/state/radio_worker.paused ] \
-   || [ -f tmp/state/audio_worker.paused ]; then
-    exit 3
-fi
+_hanjuku_periodic_radio_disabled() {
+    [ "${EXPLORE_MODE:-0}" = 1 ] || [ "${STREAMING_ENABLED:-1}" != 1 ] \
+       || [ -f tmp/stop ] || [ -f tmp/state/radio_worker.paused ] \
+       || [ -f tmp/state/audio_worker.paused ]
+}
+_hanjuku_periodic_radio_disabled && exit 3
 if [ "${AI_GENERATION_QUEUE_ENABLED:-1}" != "1" ]; then
     exit 0
 fi
+# Keep an operator-configured shorter radio wait, while never letting this
+# 120-second generation budget wait longer than the budget itself.
+queue_cap=$(_ai_generation_queue_max_wait_sec 'RADIO:hanjuku-commentary')
+case "$queue_cap" in ''|*[!0-9]*) queue_cap="$2" ;; esac
+if [ "$queue_cap" -gt 0 ] && [ "$queue_cap" -lt "$2" ]; then
+    queue_wait="$queue_cap"
+else
+    queue_wait="$2"
+fi
+export AI_GENERATION_QUEUE_MAX_WAIT_SEC="$queue_wait"
+export AI_GENERATION_QUEUE_MAX_WAIT_SEC_HARD_CAP=1
 _ai_generation_queue_enter 'RADIO:hanjuku-commentary' || exit $?
-printf '%s\n' "${AI_GENERATION_QUEUE_LAST_TOKEN:-}"
+token="${AI_GENERATION_QUEUE_LAST_TOKEN:-}"
+if _hanjuku_periodic_radio_disabled; then
+    [ -z "$token" ] || _ai_generation_queue_leave "$token" 'RADIO:hanjuku-commentary'
+    exit 3
+fi
+printf '%s\n' "$token"
 '''
 _RADIO_QUEUE_RELEASE = r'''cd -- "$1" || exit 2
 [ -f ./eloop_lib.sh ] || exit 2
@@ -124,21 +143,16 @@ _ai_generation_queue_leave "$2" 'RADIO:hanjuku-commentary'
 '''
 
 
-def _radio_queue_env(timeout):
-    wait = max(1, int(float(timeout)))
-    return {**os.environ,
-            'AI_GENERATION_QUEUE_OWNER_PID': str(os.getpid()),
-            'AI_GENERATION_QUEUE_MAX_WAIT_SEC': str(wait),
-            'AI_GENERATION_QUEUE_MAX_WAIT_SEC_HARD_CAP': '1'}
+def _radio_queue_env():
+    return {**os.environ, 'AI_GENERATION_QUEUE_OWNER_PID': str(os.getpid())}
 
 
-def _run_radio_queue(root, script, timeout, extra=(), queue_wait=None):
+def _run_radio_queue(root, script, timeout, extra=()):
     try:
         return subprocess.run(
             ['bash', '-c', script, 'hanjuku-periodic-radio-queue', str(root), *extra],
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-            timeout=max(2.0, float(timeout)),
-            env=_radio_queue_env(timeout if queue_wait is None else queue_wait))
+            timeout=max(2.0, float(timeout)), env=_radio_queue_env())
     except subprocess.TimeoutExpired:
         raise SceneError('timeout') from None
     except OSError:
@@ -157,7 +171,7 @@ def _acquire_radio_generation_slot(g, timeout):
     budget = max(1.0, min(float(timeout), 120.0))
     # The shell gate can overshoot by one polling interval even with a hard cap.
     completed = _run_radio_queue(root, _RADIO_QUEUE_ACQUIRE, budget + 10.0,
-                                 queue_wait=budget)
+                                 (str(max(1, int(budget))),))
     if completed.returncode == 3:
         raise SceneError('disabled')
     if completed.returncode == 92:

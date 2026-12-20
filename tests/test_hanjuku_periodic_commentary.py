@@ -1194,11 +1194,34 @@ def test_periodic_direct_chain_uses_native_dispatch_contract(monkeypatch, tmp_pa
     assert 'tmp/state/radio_worker.paused' in acquire_cmd[2]
     assert 'tmp/state/audio_worker.paused' in acquire_cmd[2]
     assert acquire_kwargs['env']['AI_GENERATION_QUEUE_OWNER_PID'] == str(os.getpid())
-    assert acquire_kwargs['env']['AI_GENERATION_QUEUE_MAX_WAIT_SEC'] == '120'
-    assert acquire_kwargs['env']['AI_GENERATION_QUEUE_MAX_WAIT_SEC_HARD_CAP'] == '1'
+    assert acquire_cmd[-1] == '120'
+    assert 'AI_GENERATION_QUEUE_MAX_WAIT_SEC' not in acquire_kwargs['env']
+    assert 'AI_GENERATION_QUEUE_MAX_WAIT_SEC="$queue_wait"' in acquire_cmd[2]
     release_cmd, _release_kwargs = queue_calls[1]
     assert '_ai_generation_queue_leave' in release_cmd[2]
     assert release_cmd[-1] == 'queue-token'
+
+
+def test_periodic_radio_queue_preserves_short_wait_and_rechecks_stop(monkeypatch, tmp_path):
+    import docich.trading.soren_output as soren_output
+    root = tmp_path / 'soren'
+    root.mkdir()
+    (root / 'eloop_lib.sh').write_text(
+        '_ai_generation_queue_max_wait_sec() { printf \'7\\n\'; }\n'
+        '_ai_generation_queue_enter() {\n'
+        '  printf \'%s\\n\' "$AI_GENERATION_QUEUE_MAX_WAIT_SEC" > wait.out\n'
+        '  mkdir -p tmp; touch tmp/stop\n'
+        '  AI_GENERATION_QUEUE_LAST_TOKEN=\'fake-token\'; return 0\n'
+        '}\n'
+        '_ai_generation_queue_leave() { printf \'%s|%s\\n\' "$1" "$2" > leave.out; return 0; }\n')
+    monkeypatch.setattr(soren_output, 'resolve_soren_root', lambda g: root)
+
+    with pytest.raises(worker.SceneError) as excinfo:
+        worker._acquire_radio_generation_slot(object(), 30)
+
+    assert excinfo.value.reason == 'disabled'
+    assert (root / 'wait.out').read_text().strip() == '7'
+    assert (root / 'leave.out').read_text().strip() == 'fake-token|RADIO:hanjuku-commentary'
 
 
 @pytest.mark.parametrize('rc,reason', [(3, 'disabled'), (92, 'queue_giveup')])
