@@ -5,7 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
+import shlex
+import shutil
+import subprocess
 import sys
 
 import pytest
@@ -401,3 +405,154 @@ def test_bash_many_preserves_loader_errexit_semantics(tmp_path):
         golden.bash_many(checkout, [{"script": script}])
 
     assert str(batch.value) == str(single.value)
+
+
+# ------------------------------------------------- comment.sh sanitizer / defaults block
+
+COMMENT_SH = ROOT / "scripts/comment/comment.sh"
+BASH = shutil.which("bash") or "/bin/bash"
+_DEFAULTS_START = "\t\t# Pre-resolve defaults for envsubst\n"
+_DEFAULTS_END = "\n\n\t\t# Export all template variables"
+_DEFAULTS_OUTPUT_NAMES = (
+    "comment_batch_context",
+    "strategy_advice_candidates",
+    "comment_advice_candidates",
+    "codex_advice_candidates",
+    "comment_advice_context",
+    "previous_comments_context",
+    "recent_spoken_comment_context",
+    "viewer_memory_context",
+    "comment_followup_hints",
+    "celebration_history_context",
+    "comment_thumbnail_ocr_context",
+    "game_state_context",
+    "comment_ops_context",
+    "self_chat_context",
+)
+
+
+def _run_comment_sh(script, args=()):
+    env = dict(os.environ)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env.setdefault("PYTHONUTF8", "1")
+    return subprocess.run(
+        [BASH, "-c", "source " + shlex.quote(str(COMMENT_SH)) + "\n" + script, "test", *args],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        timeout=60,
+    )
+
+
+def _split_nul(raw: bytes):
+    assert raw.endswith(b"\0"), raw
+    return raw[:-1].split(b"\0")
+
+
+def test_sanitize_batch_matches_single_in_order(tmp_path):
+    values = [
+        "",
+        "   \n\n",
+        "  前後空白+改行  \n",
+        "Error: drop\n✗ read failed\n→ grep\n残す",
+        "日本語の行\nHTTP 429 Too Many Requests\n残す",
+        "タブ\tと行末空白   \n次の行  ",
+        "（なし）",
+        "  \n\nError: x\n盤面A\n",
+    ]
+    input_file = tmp_path / "input.bin"
+    out_single = tmp_path / "single.bin"
+    out_batch = tmp_path / "batch.bin"
+    input_file.write_bytes(b"\0".join(v.encode("utf-8") for v in values) + b"\0")
+    script = r'''
+input_file="$1"
+out_single="$2"
+out_batch="$3"
+_sanitize_comment_prompt_context_batch < "$input_file" > "$out_batch"
+: > "$out_single"
+while IFS= read -r -d '' item; do
+	single=$(printf '%s' "$item" | _sanitize_comment_prompt_context)
+	printf '%s\0' "$single" >> "$out_single"
+done < "$input_file"
+'''
+    proc = _run_comment_sh(script, (str(input_file), str(out_single), str(out_batch)))
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    single = _split_nul(out_single.read_bytes())
+    batch = _split_nul(out_batch.read_bytes())
+    assert len(single) == len(values)
+    assert len(batch) == len(values)
+    assert single == batch
+    assert [p.decode("utf-8") for p in batch] == [prompt.sanitize_context(v) for v in values]
+
+
+def test_shell_defaults_block_matches_golden_defaults():
+    text = COMMENT_SH.read_text(encoding="utf-8")
+    assert text.count(_DEFAULTS_START) == 1
+    assert text.count(_DEFAULTS_END) == 1
+    start = text.index(_DEFAULTS_START)
+    end = text.index(_DEFAULTS_END, start)
+    block = text[start:end]
+    for case in GOLDEN["prompt_defaults"]:
+        lines = ["unset " + " ".join(_DEFAULTS_OUTPUT_NAMES)]
+        for name, value in case["input"].items():
+            lines.append(f"{name}={shlex.quote(value)}")
+        lines.append(block)
+        lines.append(
+            "printf '%s\\0' "
+            + " ".join(f'"${{{name}-}}"' for name in _DEFAULTS_OUTPUT_NAMES)
+        )
+        proc = _run_comment_sh("\n".join(lines) + "\n")
+        assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+        parts = _split_nul(proc.stdout)
+        assert len(parts) == len(_DEFAULTS_OUTPUT_NAMES)
+        got = {
+            name: part.decode("utf-8")
+            for name, part in zip(_DEFAULTS_OUTPUT_NAMES, parts)
+        }
+        assert got == case["output"]
+
+
+def test_sanitize_or_none_short_circuits_empty_without_sanitizer(tmp_path):
+    log = tmp_path / "called.log"
+    input_log = tmp_path / "input.log"
+    script = r'''
+log="$1"
+input_log="$2"
+_sanitize_comment_prompt_context() {
+	printf 'CALLED\n' >> "$log"
+	cat > "$input_log"
+	printf 'STUBBED'
+}
+r_empty=$(_sanitize_comment_prompt_context_or_none "")
+if [ -e "$log" ]; then empty_called=1; else empty_called=0; fi
+r_nonempty=$(_sanitize_comment_prompt_context_or_none "abc")
+printf '%s\0%s\0%s\0' "$r_empty" "$r_nonempty" "$empty_called"
+'''
+    proc = _run_comment_sh(script, (str(log), str(input_log)))
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    parts = [p.decode("utf-8") for p in _split_nul(proc.stdout)]
+    assert parts == ["（なし）", "STUBBED", "0"]
+    assert log.read_text(encoding="utf-8") == "CALLED\n"
+    assert input_log.read_text(encoding="utf-8") == "abc"
+
+    real_values = ["", "   \n\n", "Error: x\n盤面A"]
+    lines = []
+    for i, value in enumerate(real_values):
+        q = shlex.quote(value)
+        lines.append(f"v{i}={q}")
+        lines.append(f'r{i}=$(_sanitize_comment_prompt_context_or_none "$v{i}")')
+        lines.append(f"s{i}=$(printf '%s' \"$v{i}\" | _sanitize_comment_prompt_context)")
+    lines.append(
+        "printf '%s\\0' "
+        + " ".join(f'"${{r{i}}}" "${{s{i}}}"' for i in range(len(real_values)))
+    )
+    proc = _run_comment_sh("\n".join(lines) + "\n")
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", "replace")
+    parts = [p.decode("utf-8") for p in _split_nul(proc.stdout)]
+    assert len(parts) == len(real_values) * 2
+    for i, value in enumerate(real_values):
+        assert parts[2 * i] == parts[2 * i + 1]
+        assert parts[2 * i] == prompt.sanitize_context(value)
+    assert parts[0] == "（なし）"
+    assert parts[2] == "（なし）"
+    assert parts[4] == "盤面A"

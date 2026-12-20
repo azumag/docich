@@ -68,6 +68,15 @@ if speech_quality_argv is not None:
 
     sys.exit(speech_quality_main(speech_quality_argv))
 
+# stdin-only model output guard: keep the hot path used by comment/radio
+# generation from importing the config-heavy CLI. Only the exact argv
+# ``docich ai-guard`` takes this route; --help, --config and invalid flags
+# keep the legacy CLI behavior.
+if sys.argv[1:] == ["ai-guard"]:
+    from .model_output_guard import main as ai_guard_main
+
+    sys.exit(ai_guard_main())
+
 free_strategy_argv = _direct_paper_argv("free-strategy", sys.argv[1:])
 if free_strategy_argv is not None:
     from .trading.free_strategy.cli import main as free_strategy_main

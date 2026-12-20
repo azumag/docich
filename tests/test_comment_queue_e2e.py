@@ -66,6 +66,8 @@ _comment_needs_thumbnail_context(){ return 1; }
 _broadcast_host_mode(){ printf main; }
 _peak_priority_agent_list(){ printf '%s' "$1"; }
 _sanitize_comment_prompt_context(){ cat; }
+_sanitize_comment_prompt_context_batch(){ cat; }
+_sanitize_comment_prompt_context_or_none(){ printf '%s' "${1:-}"; }
 _format_comment_batch_context(){ cat; }
 _comment_guard_japanese_text(){ [ "$(cat phase)" != deliveryfail ] || return 1; printf '%s' "$1"; }
 _clean_comment_talk(){ printf '%s' "$1"; }
