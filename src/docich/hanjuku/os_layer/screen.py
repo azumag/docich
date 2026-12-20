@@ -976,6 +976,23 @@ def _selected(lines: list[TextLine], hand) -> str | None:
 
 
 HP_PANEL_TINT = 8      # max channel spread of the panel paper/HP ink
+HP_PANEL_BLANK_MIN = 220  # a proven blank cell stays near the light panel paper
+
+
+def _hp_blank_cell_has_ink(frame: Frame, x: int) -> bool:
+    """A leading blank must be empty paper, not a partially read digit.
+
+    A covered or fragmented glyph can fail OCR while its ink remains in the
+    cell.  Those leftovers are achromatic like ordinary HP ink, so the panel
+    tint check above does not reject them.  Once the cell contains dark ink,
+    the blank is unproven: the reader must not silently right-shift the
+    remaining digits into a lower HP.
+    """
+    for y in range(176, 184):
+        for px in range(x, x + 8):
+            if max(frame.pixel(px, y)) < HP_PANEL_BLANK_MIN:
+                return True
+    return False
 
 
 def _human_hp(frame: Frame, line: TextLine, x0: int) -> int | None:
@@ -986,6 +1003,8 @@ def _human_hp(frame: Frame, line: TextLine, x0: int) -> int | None:
     words() intentionally skips unknown glyphs, so it is unsafe for this field.
     Both the normal background and HP ink are achromatic; sprite colours or
     unknown cells invalidate the observation instead of inventing lower HP.
+    Leading blanks are accepted only when their cells contain no residual ink:
+    otherwise a damaged ``104`` could be misread as the lethal-looking ``4``.
     """
     if line.y != 176:
         return None
@@ -1000,7 +1019,13 @@ def _human_hp(frame: Frame, line: TextLine, x0: int) -> int | None:
                 return None
     cells = dict(line.cells)
     text = ''.join(cells.get(x, ' ') for x in range(x0, x0 + 24, 8))
-    return int(text) if re.fullmatch(r' *[0-9]{1,3}', text) else None
+    if not re.fullmatch(r' *[0-9]{1,3}', text):
+        return None
+    leading_blanks = len(text) - len(text.lstrip(' '))
+    if any(_hp_blank_cell_has_ink(frame, x0 + index * 8)
+           for index in range(leading_blanks)):
+        return None
+    return int(text)
 
 
 # 通常戦闘パネル下端の卵アイコン。使用可能な卵は種別ごとの色付きで、
