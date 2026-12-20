@@ -122,13 +122,175 @@ test('broadcast pip slot layout contract', { skip: !chromium }, async () => {
     await page.evaluate(() => { window.__testPipRect = { w: 320, h: 180, x: 960, y: 540 }; });
     await page.waitForTimeout(1500);
     const pipBottomAgain = await measure();
-    assert.ok(Math.abs(pipBottomAgain.feed.y + pipBottomAgain.feed.h - 540) <= 1);
+    assert.ok(Math.abs(pipBottomAgain.feed.y + pipBottomAgain.feed.h - 524) <= 1);
 
     // pip 解除で完全復元（残留ゼロ）。
     await page.evaluate(() => { window.__testPip = false; });
     await page.waitForTimeout(1500);
     const after = await measure();
     assert.deepEqual(after, before, 'pip 解除後は既定レイアウトと完全一致');
+  } finally {
+    await browser.close();
+    server.close();
+  }
+});
+
+test('broadcast pip slot compacts the right rail without clipping alerts', { skip: !chromium }, async () => {
+  const html = fs.readFileSync(TEMPLATE, 'utf8');
+  const nowSec = Math.floor(Date.now() / 1000);
+  const hanjukuText = [
+    'SOREN/CORNER: RETRO / hanjuku-hero / 進行中',
+    '半熟英雄 / 最終観測・記録',
+    '第10話 / 所持金 483G',
+    'ゲーム内: 10年1月（最終観測）',
+    '兵力: 100名 / 停滞 0秒',
+    '将軍数: 32人（前月の完全名簿）',
+    '半熟レベル: 14 / 半熟値: 3097',
+    '現在収入: 795G',
+    '総賃金: 113G',
+    '占領記録 6城（累計）',
+    `投影余白: side=left x=0 w=239 until=${nowSec + 20}`,
+    '卵: どうし4回 / アテナ4回 / エストラゴン4回',
+  ].join('\n');
+  const opsText = [
+    '━━━ SOREN OPS ━━━',
+    '  HEALTH',
+    '    ● Loop        STOPPED',
+    '    ● Workers     6/8 DEGRADED  [█████████···]',
+    '    ● Backend     FFMPEG LIVE  fps=20.0 speed=1.0 drop=2',
+    '  AUDIO',
+    '    ♪ Say         PLAYING',
+    '  TWITCH',
+    '    ● Chat        CONNECTED',
+  ].join('\n');
+  const stateBody = (pipOn) => JSON.stringify({
+    version: 1,
+    updatedAt: nowSec,
+    yieldPip: pipOn ? { rect: { w: 256, h: 144, x: 992, y: 560 } } : null,
+    gameGapEnabled: true,
+    feeds: {
+      showStatusG: { text: hanjukuText, updatedAt: nowSec, lineCount: 10 },
+      showStatus: { text: opsText, updatedAt: nowSec, lineCount: 8 },
+      systemMetrics: {},
+    },
+    notifications: {},
+  });
+  const server = http.createServer((req, res) => {
+    if (req.url.startsWith('/__soren_overlay/broadcast/state')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(stateBody(true));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end(html);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const port = server.address().port;
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+    await page.goto(`http://127.0.0.1:${port}/overlay.html`);
+    await page.waitForTimeout(1600);
+    const measure = () => page.evaluate(() => {
+      const rect = (sel) => {
+        const el = document.querySelector(sel);
+        if (!el) return null;
+        const r = el.getBoundingClientRect();
+        return { y: r.y, h: r.height, bottom: r.bottom };
+      };
+      return {
+        pip: document.documentElement.dataset.sorenPip || null,
+        feed: rect('#feed'),
+        panelG: rect('.panel-g'),
+        panelS: rect('.panel-s'),
+        hanjukuCard: rect('.hanjuku-card'),
+        opsDash: rect('#feed-s .ops-dashboard'),
+        opsDashClass: document.querySelector('#feed-s .ops-dashboard')?.className || '',
+        opsAlertsHead: rect('#feed-s .ops-alerts-head'),
+        alerts: [...document.querySelectorAll('#feed-s .ops-alert')].map((el) => {
+          const r = el.getBoundingClientRect();
+          return { y: r.y, h: r.height, bottom: r.bottom, text: el.textContent };
+        }),
+      };
+    });
+    const on = await measure();
+    assert.equal(on.pip, '1');
+    assert.ok(on.hanjukuCard && on.hanjukuCard.h > 0, 'hanjuku card is rendered');
+    assert.ok(on.opsDash && on.alerts.length >= 2, 'ops alerts are rendered');
+    // コンパクト化後も全要素が #feed 内に収まり、ATTENTION の各 alert が
+    // PiP 帯や #feed 下端で見切れない（かき消し・はみ出しゼロ）。
+    assert.ok(on.feed.bottom <= 544 + 1, `feed bottom stays above the PiP band: ${on.feed.bottom}`);
+    assert.ok(on.hanjukuCard.bottom <= on.panelG.bottom + 1, 'hanjuku card fits its panel');
+    assert.ok(on.panelS.bottom <= on.feed.bottom + 1, 'ops panel fits feed');
+    assert.ok(on.opsDash.bottom <= on.panelS.bottom + 1, 'ops dashboard fits its panel');
+    assert.ok(on.opsAlertsHead && on.opsAlertsHead.bottom <= on.opsDash.bottom + 1, 'alerts head visible');
+    for (const alert of on.alerts) {
+      assert.ok(alert.bottom <= on.opsDash.bottom + 1, `alert fits dashboard: ${alert.text}`);
+      assert.ok(alert.bottom <= on.feed.bottom + 1, `alert not clipped by PiP band: ${alert.text}`);
+    }
+    // PiP でも余裕がある間はディスク使用率の sub 行を消さない。
+    const diskSub = await page.evaluate(() => {
+      const dash = document.querySelector('#feed-s .ops-dashboard');
+      const sub = document.querySelector('#feed-s .dash-kpi-sub');
+      return {
+        dashClass: dash?.className || '',
+        display: sub ? getComputedStyle(sub).display : null,
+      };
+    });
+    if (!/\b(?:compact|micro)\b/.test(diskSub.dashClass)) {
+      assert.notEqual(diskSub.display, 'none', 'disk sub remains visible when dashboard fits');
+    }
+    // 白兵戦・召喚戦の既存コンパクト規則を PiP 規則が大きく戻さない
+    // （同じ内容の戦闘カードが PiP 表示で高くならない）。
+    const battleCard = await page.evaluate(() => {
+      const root = document.documentElement;
+      const previousBattle = root.dataset.hanjukuBattle;
+      const previousActive = root.dataset.hanjukuActive;
+      root.dataset.hanjukuBattle = '1';
+      root.dataset.hanjukuActive = '1';
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'position:fixed;left:0;top:0;width:303px;visibility:hidden;';
+      wrap.innerHTML = '<div class="hanjuku-card">'
+        + '<div class="hanjuku-head">半熟英雄</div>'
+        + '<div class="hanjuku-period"><div class="hanjuku-chapter">第10話</div>'
+        + '<div class="hanjuku-month">10年1月</div></div>'
+        + '<div class="hanjuku-status">将軍を選択</div>'
+        + '<div class="hanjuku-kpis"><div class="hanjuku-kpi">'
+        + '<div class="hanjuku-label">兵力</div>'
+        + '<div class="hanjuku-value hanjuku-troops">100名</div></div></div>'
+        + '<div class="hanjuku-details"><div class="hanjuku-group">'
+        + '<div class="hanjuku-group-title">戦況</div>'
+        + '<div class="hanjuku-detail-row"><div class="hanjuku-detail-label">駐留</div>'
+        + '<div class="hanjuku-castles">城</div></div></div>'
+        + '<div class="hanjuku-records"><div class="hanjuku-castles">占領記録 6城</div>'
+        + '<div class="hanjuku-orders">出撃 成立 1 / 失敗 0</div></div></div>'
+        + '<div class="hanjuku-note">メモ</div></div>';
+      document.body.appendChild(wrap);
+      const card = wrap.firstElementChild;
+      const pip = root.dataset.sorenPip;
+      delete root.dataset.sorenPip;
+      const withoutPip = card.getBoundingClientRect().height;
+      root.dataset.sorenPip = pip || '1';
+      const withPip = card.getBoundingClientRect().height;
+      wrap.remove();
+      if (previousBattle === undefined) delete root.dataset.hanjukuBattle;
+      else root.dataset.hanjukuBattle = previousBattle;
+      if (previousActive === undefined) delete root.dataset.hanjukuActive;
+      else root.dataset.hanjukuActive = previousActive;
+      root.dataset.sorenPip = pip || '1';
+      return { withoutPip, withPip };
+    });
+    assert.ok(battleCard.withPip <= battleCard.withoutPip + 0.5,
+      `PiP must not make a battle card taller: ${battleCard.withPip} > ${battleCard.withoutPip}`);
+    // PiP 解除後は既定レイアウトへ戻る（コンパクト規則は data-soren-pip のみ）。
+    await page.route('**/__soren_overlay/broadcast/state', (route) => {
+      route.fulfill({ status: 200, contentType: 'application/json', body: stateBody(false) });
+    });
+    await page.reload();
+    await page.waitForTimeout(1600);
+    const off = await measure();
+    assert.equal(off.pip, null);
+    assert.ok(off.hanjukuCard.bottom <= off.panelG.bottom + 1, 'default hanjuku card layout intact');
   } finally {
     await browser.close();
     server.close();

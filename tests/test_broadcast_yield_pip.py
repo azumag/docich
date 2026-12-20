@@ -169,6 +169,27 @@ class OverlayPipTemplateTest(unittest.TestCase):
         self.assertIn("rect.y + rect.h + PIP_SLOT_GAP - 8", self.html)
         self.assertIn("720 - 7 - (rect.y - PIP_SLOT_GAP)", self.html)
 
+    def test_pip_compact_rules_are_present_and_gated(self):
+        # PiP 表示中だけ右レールをコンパクト化する CSS/JS が data-soren-pip に
+        # ゲートされている（既定 OFF のレイアウトは 1px も変えない）。
+        self.assertIn('html[data-soren-pip="1"] .ops-dashboard,', self.html)
+        self.assertIn('html[data-soren-pip="1"] .hanjuku-card', self.html)
+        self.assertIn("document.documentElement.dataset.sorenPip === '1'", self.html)
+        for marker in (
+            'html[data-soren-pip="1"] #feed { gap: 4px; }',
+            'html[data-soren-pip="1"] #next-corner {',
+            'html[data-soren-pip="1"] #prediction-round {',
+        ):
+            self.assertIn(marker, self.html)
+        # PiP でも空きがある間はディスク使用率 sub を消さない（compact/micro の
+        # 既存規則にだけ委ねる）。
+        self.assertNotIn('html[data-soren-pip="1"] .ops-dashboard .dash-kpi-sub', self.html)
+        # 戦闘カードの既存コンパクト規則を PiP 規則が上書きしない。
+        self.assertIn(
+            'html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-chapter',
+            self.html,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
