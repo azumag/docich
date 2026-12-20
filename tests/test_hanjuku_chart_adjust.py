@@ -1545,3 +1545,27 @@ def test_chart_default_generate_uses_direct_contract(monkeypatch):
     assert seen['timeout_sec'] == 210.0
     assert seen['validator'] is validator
     assert seen['env']['DOCICH_ALLOW_REAL_AI'] == '1'
+
+
+def test_worker_passes_chart_validation_into_the_native_chain(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from docich import ai_generate
+    from docich import hanjuku_chart_worker as worker
+    request = _requested(tmp_path)
+    request['garrison'] = {'ゴーメン': ['ココット', 'アテナ'], 'スペンソニア': [chart.HERO]}
+    (tmp_path / adjust.REQUEST_FILE).write_text(json.dumps(request, ensure_ascii=False), encoding='utf-8')
+    body = adjusted_doc(request['request_id'])
+    seen = {}
+
+    def fake_run_prompt(g, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, output=json.dumps(body, ensure_ascii=False),
+                               last_agent='amd-api:DeepSeek-V4-Flash', failure_kind=None)
+
+    monkeypatch.setattr(ai_generate, 'run_prompt', fake_run_prompt)
+    assert worker.consider(None, Game(), tmp_path, background=False)
+
+    validator = seen['validator']
+    assert validator(json.dumps(body, ensure_ascii=False)) is True
+    assert validator('not json') is False
+    assert adjust.load(tmp_path)['source'] == 'llm:amd-api:DeepSeek-V4-Flash'
