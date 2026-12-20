@@ -219,6 +219,29 @@ def test_non_direct_provider_failure_detail_is_not_recorded(tmp_path):
     assert "detail" not in failure
 
 
+def test_scoped_failure_backoff_skip_does_not_emit_new_all_failed(tmp_path):
+    env = _env(tmp_path)
+    env["DOCICH_LLM_LEGACY_ALL_FAILED"] = "1"
+    spec = _spec("opencode:only")
+    failing = lambda *args: ProviderResult(1, failure_kind="provider_failed")
+
+    first = Dispatcher(env=env, provider_caller=failing).dispatch(
+        DispatchRequest("RADIO:theme", "synthetic", (spec,)))
+    assert first.returncode == 1
+    rows_before = _rows(tmp_path / "ai_stats")
+    assert rows_before
+
+    calls = []
+    skipped = Dispatcher(
+        env=env,
+        provider_caller=lambda *args: calls.append(1) or ProviderResult(0, output="ok"),
+    ).dispatch(DispatchRequest("RADIO:news", "synthetic", (spec,)))
+    assert skipped.returncode == 1
+    assert (skipped.attempted, skipped.skipped, skipped.detail) == (0, 1, "failure_backoff")
+    assert calls == []
+    assert _rows(tmp_path / "ai_stats") == rows_before
+
+
 def test_validator_failure_detail_is_native_only_and_skips_backoff(tmp_path):
     env = _env(tmp_path)
     spec = _spec("opencode:only")

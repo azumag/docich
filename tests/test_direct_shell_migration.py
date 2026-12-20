@@ -176,8 +176,8 @@ run_case
     assert args.count("legacy_all_failed=0\n") == 2
     assert "--label\nRADIO:theme\n" in args
     assert "--agents\n@direct_default\n" in args
-    assert "--timeout\n120\n" in args
-    assert "--budget\n120\n" in args
+    assert "--timeout\n240\n" in args
+    assert "--budget\n240\n" in args
     assert "--validator-cmd\n" in args
     assert legacy_log.read_text(encoding="utf-8").count("legacy") == 2
 

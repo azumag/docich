@@ -408,7 +408,7 @@ def test_radio_direct_api_is_accepted_by_dispatch_guard(tmp_path):
     assert len(calls) == 1
     assert calls[0][:2] == ("cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8", "RADIO:paper-script")
     # RADIO is a long generation lane: the Direct chain budget is the generation ceiling.
-    assert 0 < calls[0][2] <= 120.0
+    assert 0 < calls[0][2] <= 240.0
 
 
 def test_direct_chat_chain_shares_45_second_budget(tmp_path):
@@ -430,7 +430,7 @@ def test_direct_chat_chain_shares_45_second_budget(tmp_path):
 
 
 @pytest.mark.parametrize("label,budget", [
-    ("CORNER:jiji-news-briefing", 120.), ("RADIO:paper-script", 120.), ("IMPROVE:x", 120.),
+    ("CORNER:jiji-news-briefing", 240.), ("RADIO:paper-script", 240.), ("IMPROVE:x", 240.),
     ("COMMENT:direct", 45.),
 ])
 def test_direct_chain_budget_follows_the_lane(tmp_path, label, budget):
@@ -503,6 +503,84 @@ def test_direct_chain_budget_is_bounded_and_generation_only(tmp_path, label, bud
     with pytest.raises(LlmError):
         Dispatcher(env=env, provider_caller=provider).dispatch(request)
     provider.assert_not_called()
+
+
+def test_generic_failure_backoff_is_scoped_by_label_lane(tmp_path):
+    env = {
+        "DOCICH_LLM_STATE_DIR": str(tmp_path / "state"),
+        "AI_BACKOFF_DIR": str(tmp_path / "backoff"),
+        "AI_FAIL_STREAK_DIR": str(tmp_path / "streak"),
+        "DOCICH_LLM_TELEMETRY": "0",
+        "AI_GENERATION_QUEUE_ENABLED": "0",
+        "OPENCODE_RUN_LOCK_ENABLED": "0",
+    }
+    spec = parse_agents("opencode:first", env)[0]
+
+    def failing(*_args):
+        return ProviderResult(1, failure_kind="provider_failed", detail="direct_timeout")
+
+    first = Dispatcher(env=env, provider_caller=failing).dispatch(
+        DispatchRequest("RADIO:theme", "prompt", (spec,)))
+    assert first.returncode == 1
+
+    dispatcher = Dispatcher(env=env, provider_caller=failing)
+    assert dispatcher.store.remaining(spec) == 0
+    assert dispatcher.store.failure_remaining(spec, "RADIO:news") > 0
+    assert dispatcher.store.failure_remaining(spec, "COMMENT:x") == 0
+    assert dispatcher.store.failure_remaining(spec, "RADIO:theme:prepass") == 0
+
+    calls = []
+
+    def ok(spec, request, timeout, provider_env):
+        calls.append(request.label)
+        return ProviderResult(0, output="ok")
+
+    comment = Dispatcher(env=env, provider_caller=ok).dispatch(
+        DispatchRequest("COMMENT:x", "prompt", (spec,)))
+    assert (comment.returncode, comment.output, calls) == (0, "ok", ["COMMENT:x"])
+
+    # RADIO main is still inside its own scoped backoff, while prepass is not.
+    radio = Dispatcher(env=env, provider_caller=ok).dispatch(
+        DispatchRequest("RADIO:news", "prompt", (spec,)))
+    assert (radio.returncode, radio.attempted, radio.skipped, radio.detail) == (
+        1, 0, 1, "failure_backoff")
+    assert calls == ["COMMENT:x"]
+    prepass = Dispatcher(env=env, provider_caller=ok).dispatch(
+        DispatchRequest("RADIO:news:prepass", "prompt", (spec,)))
+    assert (prepass.returncode, prepass.output) == (0, "ok")
+    assert calls == ["COMMENT:x", "RADIO:news:prepass"]
+
+
+def test_rate_limit_backoff_remains_global_across_lanes(tmp_path):
+    env = {
+        "DOCICH_LLM_STATE_DIR": str(tmp_path / "state"),
+        "AI_BACKOFF_DIR": str(tmp_path / "backoff"),
+        "AI_FAIL_STREAK_DIR": str(tmp_path / "streak"),
+        "DOCICH_LLM_TELEMETRY": "0",
+        "AI_GENERATION_QUEUE_ENABLED": "0",
+        "OPENCODE_RUN_LOCK_ENABLED": "0",
+    }
+    spec = parse_agents("opencode:first", env)[0]
+    first = Dispatcher(
+        env=env,
+        provider_caller=lambda *a: ProviderResult(79, failure_kind="rate_limit"),
+    ).dispatch(DispatchRequest("COMMENT:x", "prompt", (spec,)))
+    assert (first.returncode, first.failure_kind) == (1, "rate_limit")
+
+    calls = []
+    radio = Dispatcher(
+        env=env,
+        provider_caller=lambda *a: calls.append(1) or ProviderResult(0, output="ok"),
+    ).dispatch(DispatchRequest("RADIO:theme", "prompt", (spec,)))
+    assert (radio.returncode, radio.failure_kind, radio.attempted, radio.skipped) == (
+        1, "rate_limit", 0, 1)
+    assert calls == []
+
+
+def test_model_backoff_matches_direct_http_amd_model_case_insensitively():
+    env = {"AI_BACKOFF_SEC_ITEMS": "deepseek-v4.1-flash:123"}
+    spec = parse_agents("amd-api:DeepSeek-V4.1-Flash")[0]
+    assert model_backoff_seconds(spec, "RADIO:theme", env) == 123
 
 
 def test_run_prompt_forwards_validator_and_chain_budget():

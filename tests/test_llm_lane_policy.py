@@ -109,6 +109,17 @@ def test_radio_like_default_values_are_pinned():
     assert policy.queue_max_wait("IMPROVE:x", {"AI_GENERATION_QUEUE_MAX_WAIT_SEC": "9"}) == 9
 
 
+def test_failure_backoff_scope_matches_shell_lane_separation():
+    from docich.llm.backoff import failure_backoff_scope
+
+    assert failure_backoff_scope("RADIO:theme:prepass") == "radio_prepass"
+    assert failure_backoff_scope("radio:news:PREPASS") == "radio_prepass"
+    assert failure_backoff_scope("RADIO:theme") == "radio_main"
+    assert failure_backoff_scope("COMMENT") == "default"
+    assert failure_backoff_scope("CORNER:x") == "default"
+    assert failure_backoff_scope("IMPROVE:x") == "default"
+
+
 def test_research_lane_keeps_legacy_defaults():
     spec = AgentSpec("opencode:x", "opencode", "x")
     assert policy.provider_timeout("RESEARCH:x", spec, None, {}) == 300

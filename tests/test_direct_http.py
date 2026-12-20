@@ -762,7 +762,7 @@ def _big_messages(size):
 def test_limits_table_keeps_the_chat_contract_and_fits_the_worker():
     assert direct_http.CHAT_LIMITS == direct_http.DirectLimits(500, 32768, 65536, 45.0)
     assert direct_http.CHAT_LIMITS.max_timeout_sec == direct_http.MAX_DIRECT_TIMEOUT_SEC == 45.0
-    assert direct_http.GENERATION_LIMITS == direct_http.DirectLimits(8192, 196608, 196608, 120.0)
+    assert direct_http.GENERATION_LIMITS == direct_http.DirectLimits(8192, 196608, 196608, 240.0)
     assert direct_http.MAX_RESPONSE_BYTES == direct_http.CHAT_LIMITS.response_bytes
     assert direct_http.STRICT_PROPOSAL_REQUEST_BYTES == 16384
     generation = direct_http.GENERATION_LIMITS
@@ -818,7 +818,7 @@ def test_default_post_and_complete_keep_the_500_token_chat_contract(monkeypatch)
 @pytest.mark.parametrize("limits,timeout,ok", [
     ("chat", 45.0, True), ("chat", 45.5, False), ("chat", 90.0, False),
     ("generation", 45.5, True), ("generation", 90.0, True), ("generation", 120.0, True),
-    ("generation", 120.5, False), ("generation", float("inf"), False),
+    ("generation", 240.0, True), ("generation", 240.5, False), ("generation", float("inf"), False),
 ])
 def test_post_timeout_ceiling_per_use(limits, timeout, ok):
     opener = _opener(_reply())
@@ -836,7 +836,8 @@ def test_post_timeout_ceiling_per_use(limits, timeout, ok):
 
 @pytest.mark.parametrize("limits,timeout,ok", [
     ("chat", 45.0, True), ("chat", 46.0, False),
-    ("generation", 90.0, True), ("generation", 120.0, True), ("generation", 121.0, False),
+    ("generation", 90.0, True), ("generation", 120.0, True), ("generation", 240.0, True),
+    ("generation", 241.0, False),
 ])
 def test_complete_timeout_ceiling_per_use(monkeypatch, limits, timeout, ok):
     seen = []
@@ -853,7 +854,8 @@ def test_complete_timeout_ceiling_per_use(monkeypatch, limits, timeout, ok):
 
 
 @pytest.mark.parametrize("limits,timeout,code", [
-    ("chat", 45, 0), ("chat", 46, 2), ("generation", 90, 0), ("generation", 120, 0), ("generation", 121, 2),
+    ("chat", 45, 0), ("chat", 46, 2), ("generation", 90, 0), ("generation", 120, 0),
+    ("generation", 240, 0), ("generation", 241, 2),
 ])
 def test_worker_timeout_ceiling_follows_the_requested_limits(monkeypatch, limits, timeout, code):
     seen = []
