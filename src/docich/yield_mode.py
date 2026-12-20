@@ -66,7 +66,7 @@ OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
 DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
     "text-game": "show",
     "nethack": "show",
-    "hanjuku-hero": {"pip_mode": "show", "pip_rect": "256x144@(992,560)"},
+    "hanjuku-hero": {"pip_mode": "show", "pip_rect": "256x144@(992,560)"},  # family: original-only
     "hanjuku-speedrun": "show",
 }
 
