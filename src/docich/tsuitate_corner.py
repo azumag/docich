@@ -597,7 +597,9 @@ class TsuitateCornerManager:
         try:
             if self.chunk_text is not None:
                 outcome = self.chunk_text(self.g, moves, start, end)
-                return outcome[0], outcome[1] if len(outcome) > 1 else "fallback"
+                if len(outcome) > 1:
+                    return outcome
+                return outcome[0], "fallback"
             from .tsuitate_narration import chunk_commentary, review_agents
 
             agents = self.review_agents or review_agents(self.g)
@@ -723,11 +725,16 @@ class TsuitateCornerManager:
                              runtime_id=identity.get("runtime_id"),
                              generation=identity.get("generation"))
         commentary = {"ai": 0, "fallback": 0}
+        commentary_models = {}
         keys = []
         for start, end in chunk_ranges(payload["move_count"]):
-            text, kind = self._chunk_line(moves, start, end, bot_color=detail["color"])
+            line = self._chunk_line(moves, start, end, bot_color=detail["color"])
+            text, kind = line[0], line[1] if len(line) > 1 else "fallback"
             keys.append(str(start))
             payload["commentary"][str(start)] = text
+            generation_model = getattr(line, "generation_model", "")
+            if kind == "ai" and generation_model:
+                commentary_models[str(start)] = generation_model
             commentary[kind if kind in commentary else "fallback"] += 1
         # One flow, not the same sentences per stretch (#2737): a stretch
         # drops what an earlier stretch already said and only its own
@@ -774,7 +781,9 @@ class TsuitateCornerManager:
                 interrupted = True
                 break
             write_show(self.g.state_dir, payload, index=chunk["start"])
-            self._speak_chunk(chunk["text"], request_id)
+            self._speak_chunk(
+                chunk["text"], request_id,
+                generation_model=commentary_models.get(str(chunk["start"]), ""))
             for number in range(chunk["start"], chunk["end"] + 1):
                 for foul in fouls_by_number.get(number, []):
                     if over_budget():
@@ -822,7 +831,7 @@ class TsuitateCornerManager:
             "seconds": max(0, int(self.clock() - started)),
         }
 
-    def _speak_chunk(self, text, request_id):
+    def _speak_chunk(self, text, request_id, generation_model=""):
         """Enqueue one commentary line; never raises."""
         if not self.audio_enabled or not isinstance(text, str) or not text:
             return False
@@ -831,9 +840,11 @@ class TsuitateCornerManager:
                 self.speak_chunk(self.g, text, request_id)
                 return True
             from .tsuitate_narration import REVIEW_CONTEXT
-            from .trading.soren_output import enqueue_audio_text
+            from .trading.soren_output import clean_generation_model_metadata, enqueue_audio_text
 
-            enqueue_audio_text(self.g, text, context=REVIEW_CONTEXT, speaker="")
+            model = clean_generation_model_metadata(generation_model)
+            kwargs = {"generation_model": model} if model else {}
+            enqueue_audio_text(self.g, text, context=REVIEW_CONTEXT, speaker="", **kwargs)
             return True
         except Exception:
             return False
@@ -863,17 +874,19 @@ class TsuitateCornerManager:
                 from .tsuitate_narration import review_agents, review_text
 
                 agents = self.review_agents or review_agents(self.g)
-                text, kind, model_failure = review_text(self.g, summary, terminal, agents=agents)
+                outcome = review_text(self.g, summary, terminal, agents=agents)
             else:
                 outcome = self.review_text(self.g, summary, terminal,
                                            agents=self.review_agents)
-                # Injected hooks keep the older two-tuple contract.
-                text, kind = outcome[0], outcome[1]
-                model_failure = outcome[2] if len(outcome) > 2 else "none"
+            # Injected hooks keep the older two-tuple contract.
+            text, kind = outcome[0], outcome[1]
+            model_failure = outcome[2] if len(outcome) > 2 else "none"
+            generation_model = getattr(outcome, "generation_model", "")
         except Exception:
             from .tsuitate_narration import fallback_text
 
             text, kind, model_failure = fallback_text(summary, terminal), "fallback", "exception"
+            generation_model = ""
         if not isinstance(text, str) or not text:
             return
         if kind not in {"ai", "fallback"}:
@@ -899,7 +912,8 @@ class TsuitateCornerManager:
         try:
             if self.announce_review is None:
                 result = announce_review(self.g, text, request_id=request_id, body=body,
-                                         audio_enabled=self.audio_enabled)
+                                         audio_enabled=self.audio_enabled,
+                                         generation_model=generation_model)
             else:
                 result = self.announce_review(self.g, text, request_id=request_id, body=body,
                                               audio_enabled=self.audio_enabled)

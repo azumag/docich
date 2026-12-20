@@ -284,6 +284,23 @@ def test_announce_review_is_skipped_when_speech_is_off(env):
     assert overlay[0]["body"] == "結果の行\n感想戦の本文です。"
 
 
+def test_announce_review_passes_generation_model_to_speech(env):
+    speech = []
+    result = tn.announce_review(
+        env.g, "感想戦の本文です。", request_id="req-model", audio_enabled=True,
+        overlay=lambda *_args: None,
+        speech=lambda g, text, **kwargs: speech.append((text, kwargs)),
+        generation_model="amd-api:DeepSeek-V4-Flash",
+    )
+
+    assert result["speech"]["sent"] == 1
+    assert speech == [("感想戦の本文です。", {
+        "context": tn.REVIEW_CONTEXT,
+        "speaker": "",
+        "generation_model": "amd-api:DeepSeek-V4-Flash",
+    })]
+
+
 def test_announcement_sink_failures_never_raise(env):
     def boom(*_args, **_kwargs):
         raise RuntimeError("queue down")
@@ -457,9 +474,11 @@ def test_live_review_falls_back_through_all_three_stages_in_order(live_dispatch)
 
     live_dispatch.transport.reply = reply
 
-    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL, agents=LIVE_CHAIN)
+    outcome = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL, agents=LIVE_CHAIN)
+    text, kind, failure = outcome
 
     assert (text, kind, failure) == (GOOD_REVIEW, "ai", "none")
+    assert outcome.generation_model == "opencode-go-api:deepseek-v4.1-flash"
     assert [call[:2] for call in live_dispatch.calls] == [
         ("amd", "DeepSeek-V4-Flash"),
         ("cloudflare", "@cf/deepseek-ai/deepseek-v4.1-flash-1214"),
@@ -471,10 +490,12 @@ def test_live_review_uses_the_direct_amd_transport(live_dispatch):
     _configure_amd(live_dispatch.monkeypatch)
     live_dispatch.transport.reply = lambda _settings: GOOD_REVIEW
 
-    text, kind, failure = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
-                                         agents="amd-api:DeepSeek-V4-Flash")
+    outcome = tn.review_text(live_dispatch.g, SUMMARY, TERMINAL,
+                             agents="amd-api:DeepSeek-V4-Flash")
+    text, kind, failure = outcome
 
     assert (text, kind, failure) == (GOOD_REVIEW, "ai", "none")
+    assert outcome.generation_model == "amd-api:DeepSeek-V4-Flash"
     assert live_dispatch.calls == [("amd", "DeepSeek-V4-Flash", "https://amd.example.invalid/v1")]
 
 

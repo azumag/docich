@@ -1681,6 +1681,74 @@ def test_review_show_uses_fixed_display_holds_when_speech_is_off(tmp_path):
     assert clock["now"] - 1000.0 <= show.MAX_SHOW_SECONDS + show.STEP_SECONDS * 10
 
 
+def test_review_show_passes_chunk_selection_model_to_speech(tmp_path, monkeypatch):
+    from docich import tsuitate_narration as narration
+    from docich.trading import soren_output
+
+    class ModelTuple(tuple):
+        def __new__(cls):
+            obj = super().__new__(cls, ("区間の解説です。", "ai"))
+            obj.generation_model = "amd-api:DeepSeek-V4-Flash"
+            return obj
+
+    def fake_chunk(_g, agents, moves, start, end, *, bot_color=None):
+        return ModelTuple()
+
+    spoken = []
+
+    def enqueue(g, text, *, context, speaker, generation_model=""):
+        spoken.append((text, generation_model))
+
+    monkeypatch.setattr(narration, "chunk_commentary", fake_chunk)
+    monkeypatch.setattr(soren_output, "enqueue_audio_text", enqueue)
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=True, clock=lambda: 1000.0,
+        sleep=lambda *_: None, read_kifu=lambda *a, **k: _show_kifu(),
+        wait_boundary=lambda g: "quiet",
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-model")
+
+    assert result["commentary_ai"] == 1
+    assert spoken[0] == ("区間の解説です。", "amd-api:DeepSeek-V4-Flash")
+    assert spoken[-1][1] == ""
+
+
+def test_review_announcement_receives_the_winning_generation_model(tmp_path, monkeypatch):
+    from docich import tsuitate_narration as narration
+
+    class ReviewTuple(tuple):
+        def __new__(cls):
+            obj = super().__new__(cls, ("AIによる感想戦です。次は反則を減らします。", "ai", "none"))
+            obj.generation_model = "amd-api:DeepSeek-V4-Flash"
+            return obj
+
+    published = []
+    monkeypatch.setattr(narration, "review_text", lambda *a, **k: ReviewTuple())
+
+    def announce(g, text, *, request_id, body, audio_enabled, generation_model=""):
+        published.append((text, generation_model))
+        return dict(_COUNTS)
+
+    monkeypatch.setattr(narration, "announce_review", announce)
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_result=_settled_result(), beta_game_id="fixtureGame01",
+                 beta_color="sente", beta_active_since=1000.0)
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), control=lambda *_: _status(), audio_enabled=True,
+        wait_boundary=lambda g: "quiet", run_show=lambda *a, **k: None,
+    )
+    manager._save(state)
+
+    manager._announce_review_once(manager._read_state())
+
+    assert published == [("AIによる感想戦です。次は反則を減らします。", "amd-api:DeepSeek-V4-Flash")]
+
+
 def test_review_show_passes_bot_color_to_chunk_commentary(tmp_path, monkeypatch):
     from docich import tsuitate_narration as narration
 
