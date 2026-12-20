@@ -144,6 +144,34 @@ def test_unconfirmed_selected_card_does_not_chain_when_only_it_remains():
     assert flow._card_chain_needed(mem, mem['battle']) is False
 
 
+def test_boss_unconfirmed_selected_card_is_a_reopen_candidate():
+    # owner 2026-12-21 (#7469): ボス戦では使用未確定でも残り札として再開放する。
+    mem = memory(enemy='ハデス', castle='ボス', planned_cards=['ハリケーン'],
+                 cards_selected=['ハリケーン'],
+                 cards_unclassified=['ハリケーン'])
+    assert menus._carried_cards_for_reopen(mem, mem['battle']) == ['ハリケーン']
+    assert flow._card_chain_needed(mem, mem['battle']) is True
+
+
+def test_boss_unconfirmed_retry_does_not_mint_extra_physical_copies():
+    mem = memory(enemy='ハデス', castle='ボス', planned_cards=['ハリケーン'],
+                 cards_selected=['ハリケーン', 'ハリケーン'],
+                 cards_retry_selected=['ハリケーン'],
+                 cards_unclassified=['ハリケーン', 'ハリケーン'])
+    assert menus._carried_cards_for_reopen(mem, mem['battle']) == ['ハリケーン']
+
+
+def test_boss_reopen_subtracts_only_confirmed_copies():
+    mem = memory(enemy='ハデス', castle='ボス',
+                 planned_cards=['ハリケーン', 'ハリケーン', 'ハリケーン'],
+                 cards_used=['ハリケーン'],
+                 cards_selected=['ハリケーン', 'ハリケーン'],
+                 cards_unclassified=['ハリケーン'])
+    assert menus._carried_cards_for_reopen(mem, mem['battle']) == [
+        'ハリケーン', 'ハリケーン']
+    assert flow._card_chain_needed(mem, mem['battle']) is True
+
+
 def test_legacy_unclassified_without_selection_does_not_unlock_the_chain():
     mem = memory(planned_cards=['フットバース', 'ビッグウェイブ'],
                  cards_unclassified=['フットバース'])
@@ -455,6 +483,15 @@ def test_boss_cards_open_after_the_egg_ends_even_when_the_egg_is_empty():
                          egg_menu_unavailable_seen=True)
     mem['egg_uses'] = {'ヴィーナス': 0}
     assert menus._boss_card_priority_cards(mem, mem['battle']) == ['キャトルミュー']
+
+
+def test_boss_card_priority_includes_the_unconfirmed_copy_after_the_egg_ends():
+    mem = _summon_memory(castle='ボス', ally_egg_summoned=True, ally_egg_lost=True,
+                         planned_cards=['ハリケーン', 'ハリケーン', 'ハリケーン'],
+                         cards_selected=['ハリケーン'],
+                         cards_unclassified=['ハリケーン'])
+    assert menus._boss_card_priority_cards(mem, mem['battle']) == [
+        'ハリケーン', 'ハリケーン', 'ハリケーン']
 
 
 def test_boss_without_an_usable_egg_opens_cards_from_the_start():

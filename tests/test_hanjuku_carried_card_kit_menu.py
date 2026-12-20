@@ -63,6 +63,19 @@ def test_confirmed_empty_kit_skips_the_card_menu():
     assert decisions(mem, 'battle_card_menu_skipped_confirmed_kit')
 
 
+def test_boss_unconfirmed_card_does_not_skip_the_reopen_menu():
+    """owner 2026-12-21 (#7469): ボス戦の使用未確定札は残り札として開き直す。"""
+    mem, step = bound_execution(['ハリケーン'], general='アルテミス')
+    mem['kit_spent'] = {step: ['ハリケーン']}   # 使用未確定でも台帳では控除済み
+    cur = survival_battle(mem, step, ally='アルテミス', enemy='クイーン')
+    cur.update(planned_cards=['ハリケーン'], cards_selected=['ハリケーン'],
+               cards_unclassified=['ハリケーン'])
+    p.battle_menu_step(menu(selected=1), mem)
+    assert (cur.get('card_flow') or {}).get('stage') == 'list'
+    assert cur['survival']['cards_checked'] == 1
+    assert not decisions(mem, 'battle_card_menu_skipped_confirmed_kit')
+
+
 def test_confirmed_kit_without_bound_opens_the_menu():
     """出撃が未確定 (bound 無し) なら携行が読めないので従来通りメニューを開く。"""
     step = 'I:y:2'

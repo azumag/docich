@@ -1555,7 +1555,9 @@ def _survival_menu(screen, mem, cur):
         confirmed_gates = ({c: _card_damage_gate(mem, cur, c, listed_cards=confirmed_kit)
                             for c in confirmed_kit}
                            if confirmed_kit is not None else {})
-        if confirmed_kit is not None and all(
+        boss_reopen_cards = (_carried_cards_for_reopen(mem, cur)
+                             if _boss_battle(cur) else [])
+        if confirmed_kit is not None and not boss_reopen_cards and all(
                 not confirmed_gates[c]['allowed']
                 and not confirmed_gates[c]['needs_live_list']
                 and not _card_refusal_retired(confirmed_gates[c].get('role'), cur)
@@ -1706,21 +1708,33 @@ def _survival_card_list(screen, mem, cur, flow, names):
                               and counts[c] < previous[c]
                               and flow['count_readings'] >= 2))]
     uncertain = [c for c in counts if c in attempted and c not in candidates]
-    # docich#4999 (owner 2026-11-22): while a retreat is pending, a listed
-    # card whose earlier use was never confirmed is most likely still
-    # carried — an unchanged count proves nothing either way. It gets
-    # exactly one more selection (cards_spend_retry) before the retreat
-    # proceeds instead of staying on the audit's remaining list. The same
-    # two-reading settle applies: a flickering list is not a re-pick.
+    # docich#4999 (owner 2026-11-22): a listed card whose earlier use was
+    # never confirmed is most likely still carried — an unchanged count proves
+    # nothing either way. Retreat/critical pressure earns a bounded re-selection
+    # before the retreat proceeds; owner 2026-12-21 (#7469) extends that reopen
+    # to boss battles without requiring retreat pressure. The same two-reading
+    # settle applies: a flickering list is not a re-pick.
     retry = []
+    if uncertain and _boss_battle(cur):
+        # owner 2026-12-21 (#7469): boss soldiers can absorb the hit while the
+        # general-HP receipt stays unchanged, so a listed use-unconfirmed boss
+        # card is reopened even without retreat/critical pressure. The existing
+        # spend-attempt ceiling keeps the duplicate-risk policy finite.
+        attempts = _card_spend_attempts(cur)
+        retry = [c for c in uncertain
+                 if attempts.get(c, 0) < CARD_SPEND_ATTEMPT_LIMIT]
+        if retry:
+            uncertain = [c for c in uncertain if c not in retry]
     if uncertain and (egg_bait.retreat_due(mem, cur) or _hero_retreat_needed(cur)
                       or _critical_survival_needed(cur)):
         attempts = _card_spend_attempts(cur)
         remaining = set(_retreat_remaining_cards(cur))
         if _critical_survival_needed(cur):
             remaining |= set(counts)
-        retry = [c for c in uncertain if c in remaining
-                 and attempts.get(c, 0) < CARD_SPEND_ATTEMPT_LIMIT]
+        for card in uncertain:
+            if (card in remaining and attempts.get(card, 0) < CARD_SPEND_ATTEMPT_LIMIT
+                    and card not in retry):
+                retry.append(card)
         if retry:
             uncertain = [c for c in uncertain if c not in retry]
     rescue['cards_uncertain'] = bool(uncertain)
@@ -2339,33 +2353,8 @@ def _card_usable_in_battle(mem, cur, card):
     return card not in reference.BOSS_ONLY_CARDS or _boss_tactics_allowed(mem, cur)
 
 
-def _remaining_carried_cards(mem, cur):
-    """Carried usable cards remaining after subtracting confirmed/attempted copies."""
-    if cur.get('cards_empty_observed'):
-        return []
-    missing = set(cur.get('cards_missing') or ())
-    used_counts = Counter(c for c in (cur.get('cards_used') or []) if isinstance(c, str))
-    # Selection is an action ledger. A bounded re-selection of the same
-    # unconfirmed copy must not consume a second physical copy from the kit.
-    selected_counts = Counter(_card_selection_copy_entries(cur))
-    unclassified_counts = Counter(c for c in (cur.get('cards_unclassified') or []) if isinstance(c, str))
-
-    def _left_from(source):
-        spent = {
-            c: max(used_counts[c], selected_counts[c], unclassified_counts[c])
-            for c in set(used_counts) | set(selected_counts) | set(unclassified_counts)
-        }
-        remaining = []
-        for card in source:
-            if not isinstance(card, str) or card in missing:
-                continue
-            if spent.get(card, 0) > 0:
-                spent[card] -= 1
-                continue
-            if _card_usable_in_battle(mem, cur, card):
-                remaining.append(card)
-        return remaining
-
+def _carried_card_source(mem, cur):
+    """Carried card copy list before subtracting this battle's use evidence."""
     planned = [c for c in (cur.get('planned_cards') or []) if isinstance(c, str)]
     source = list(planned)
     kit = _confirmed_carried_kit(mem, cur) or []
@@ -2387,7 +2376,54 @@ def _remaining_carried_cards(mem, cur):
         rank = {card: index for index, card in enumerate(reference.CARRY_PRIORITY_CARDS)}
         source = [card for _index, card in sorted(
             enumerate(source), key=lambda item: (rank.get(item[1], len(rank)), item[0]))]
-    return _left_from(source)
+    return source
+
+
+def _carried_cards_left_from(mem, cur, spent_counts):
+    """Carried usable cards left after consuming ``spent_counts`` from the source."""
+    if cur.get('cards_empty_observed'):
+        return []
+    missing = set(cur.get('cards_missing') or ())
+    spent = dict(spent_counts)
+    remaining = []
+    for card in _carried_card_source(mem, cur):
+        if not isinstance(card, str) or card in missing:
+            continue
+        if spent.get(card, 0) > 0:
+            spent[card] -= 1
+            continue
+        if _card_usable_in_battle(mem, cur, card):
+            remaining.append(card)
+    return remaining
+
+
+def _remaining_carried_cards(mem, cur):
+    """Carried usable cards remaining after subtracting confirmed/attempted copies."""
+    used_counts = Counter(c for c in (cur.get('cards_used') or []) if isinstance(c, str))
+    # Selection is an action ledger. A bounded re-selection of the same
+    # unconfirmed copy must not consume a second physical copy from the kit.
+    selected_counts = Counter(_card_selection_copy_entries(cur))
+    unclassified_counts = Counter(c for c in (cur.get('cards_unclassified') or []) if isinstance(c, str))
+    spent = {
+        c: max(used_counts[c], selected_counts[c], unclassified_counts[c])
+        for c in set(used_counts) | set(selected_counts) | set(unclassified_counts)
+    }
+    return _carried_cards_left_from(mem, cur, spent)
+
+
+def _carried_cards_for_reopen(mem, cur):
+    """Cards eligible when reopening the card menu in this battle.
+
+    Owner 2026-12-21 (#7469): in boss battles, use-unconfirmed selected cards
+    stay eligible as remaining cards even though they may already have been
+    consumed.  Confirmed uses still consume their copies; the accepted
+    duplicate risk is bounded by the actual list row and the existing
+    spend/open attempt limits.  Non-boss battles keep the conservative ledger.
+    """
+    if not _boss_battle(cur):
+        return _remaining_carried_cards(mem, cur)
+    used_counts = Counter(c for c in (cur.get('cards_used') or []) if isinstance(c, str))
+    return _carried_cards_left_from(mem, cur, used_counts)
 
 
 def _carried_cards_with_reconcile(mem, cur):
@@ -2397,8 +2433,10 @@ def _carried_cards_with_reconcile(mem, cur):
     during the battle.  A summon-screen interrupted selection is exactly the
     ambiguous copy the reopen must inspect, so surface it ahead of the other
     copies without treating that ambiguity as a fresh extra card permanently.
+    Boss battles additionally keep settled use-unconfirmed copies eligible by
+    owner policy (#7469); non-boss battles keep the conservative ledger.
     """
-    cards_left = _remaining_carried_cards(mem, cur)
+    cards_left = _carried_cards_for_reopen(mem, cur)
     resume = cur.get('summon_card_resume') if isinstance(cur, dict) else None
     card = (resume.get('card') if isinstance(resume, dict)
             and resume.get('selected_interrupted') else None)
@@ -2491,7 +2529,7 @@ def _post_egg_card_priority_pending(mem, cur):
     rescue = cur.get('survival') or {}
     if rescue.get('cards_exhausted'):
         return False
-    return bool(_remaining_carried_cards(mem, cur))
+    return bool(_carried_cards_for_reopen(mem, cur))
 
 
 def _egg_drop_card_priority_pending(mem, cur, *, include_card_flow=False):
@@ -4663,7 +4701,9 @@ def _boss_kit_unknown_probe(screen, mem, battle, *, cards_left, empty_egg,
     if (cards_left or battle.get('planned_cards') or battle.get('card_flow')
             or battle.get('cards_empty_observed')):
         return None, cards_left
-    if _confirmed_carried_kit(mem, battle) is not None:
+    confirmed_kit = _confirmed_carried_kit(mem, battle)
+    if (confirmed_kit is not None
+            and (confirmed_kit or not battle.get('cards_unclassified'))):
         return None, cards_left
     ally = _boss_kit_ally(screen, battle)
     if not ally:
