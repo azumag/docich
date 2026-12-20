@@ -82,6 +82,7 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
         # reason only reaches the (isolated) telemetry.
         cmp.DEFAULT_AGENTS[2]: DispatchResult(returncode=1, output=good[:200], failure_kind="failed"),
         cmp.DEFAULT_AGENTS[3]: DispatchResult(returncode=0, output="了解しました。" + good),
+        cmp.DEFAULT_AGENTS[4]: DispatchResult(returncode=0, output=good, last_agent=cmp.DEFAULT_AGENTS[4]),
     }
     calls = []
 
@@ -119,7 +120,7 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
         sorted(records, key=lambda r: (r["ts_epoch"], r["id"]), reverse=True)[:cmp.DEFAULT_MAX_RECORDS])
 
     rows = {row["agent"]: row for row in report["results"]}
-    ok, invalid, truncated, prose = (rows[agent] for agent in cmp.DEFAULT_AGENTS)
+    ok, invalid, truncated, prose, ember_ok = (rows[agent] for agent in cmp.DEFAULT_AGENTS)
     expected_count = len(json.loads(good)["slides"])
     assert 5 <= expected_count <= jiji.MAX_SLIDES
     assert (ok["json_ok"], ok["slides_valid"], ok["slide_count"], ok["failure_kind"]) == (True, True, expected_count, "")
@@ -131,6 +132,8 @@ def test_execute_aggregates_each_agent_and_stays_isolated(archive, state_dir, mo
     assert (truncated["json_ok"], truncated["slides_valid"], truncated["slide_count"]) == (False, False, 0)
     assert truncated["output_chars"] == 200
     assert (prose["json_ok"], prose["slides_valid"], prose["slide_count"]) == (False, False, 0)
+    assert (ember_ok["json_ok"], ember_ok["slides_valid"], ember_ok["slide_count"]) == (
+        True, True, expected_count)
 
     # Production state is untouched: covered_ids unchanged, nothing new in state_dir.
     assert (state_dir / jiji.COVERED_FILENAME).read_bytes() == covered_before

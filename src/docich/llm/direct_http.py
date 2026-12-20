@@ -178,11 +178,12 @@ _DIRECT_CHAT_MODEL_TABLE = {
         "sarashina3-mini",
     ),
     # Paid OpenCode Go models already used by the repository's CLI chains.
-    # The free Go models stay out by owner decision (2026-12-12 / 12-14), and
-    # muse-ember-1.1 stays out until it is shown to answer /chat/completions.
+    # The free Go models stay out by owner decision (2026-12-12 / 12-14).
+    # muse-ember-1.1 is admitted after a production /chat/completions probe.
     "opencode-go": (
         "deepseek-v4.1-flash",
         "deepseek-v4-flash",
+        "muse-ember-1.1",
         "muse-spark-1.3-contributor",
         "muse-spark-1.2-contributor",
         "mimo-v2.6-flash",

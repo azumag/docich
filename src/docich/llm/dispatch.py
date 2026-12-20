@@ -14,6 +14,7 @@ from .backoff import BackoffStore, failure_backoff_seconds, model_backoff_second
 from .contracts import AgentSpec, DispatchRequest, DispatchResult, LlmError, ProviderResult, VALIDATOR_FAILURE_DETAILS
 from .images import image_capable, validate_images
 from .locks import FileLock, LockTimeout
+from .peak_hours import peak_priority_agents
 from .policy import (
     DIRECT_CHAT_PROVIDERS,
     LABEL_LANES,
@@ -345,6 +346,9 @@ class Dispatcher:
         _request_checks(request, self.env)
         _write_sidecar(last_agent_file, "")
         _write_sidecar(failure_kind_file, "")
+        agents = request.agents
+        if any(spec.provider in DIRECT_CHAT_PROVIDERS for spec in agents):
+            agents = peak_priority_agents(agents, self.env)
         deadline = None
         if overall_timeout_sec is not None:
             budget = _positive_float(overall_timeout_sec, 0.0)
@@ -357,7 +361,7 @@ class Dispatcher:
             deadline = direct_deadline if deadline is None else min(deadline, direct_deadline)
         if not _radio_improve_gate(request, self.env, deadline):
             _write_sidecar(failure_kind_file, "gate_giveup")
-            self._record(event="failure", label=request.label, spec=request.agents[0] if request.agents else None,
+            self._record(event="failure", label=request.label, spec=agents[0] if agents else None,
                        returncode=91, failure_kind="gate_giveup")
             return DispatchResult(91, failure_kind="gate_giveup", detail="gate_giveup")
 
@@ -366,7 +370,7 @@ class Dispatcher:
         saw_rate_limit = False
         skipped_failure_backoff = 0
 
-        for spec in request.agents:
+        for spec in agents:
             if request.images and not image_capable(spec, self.env):
                 skipped += 1
                 self._record(event="skipped", label=request.label,
@@ -565,7 +569,7 @@ class Dispatcher:
         final_kind = "rate_limit" if saw_rate_limit else "failed"
         _write_sidecar(failure_kind_file, final_kind)
         self._record(event="failure", label=request.label, returncode=1, failure_kind=final_kind,
-                     legacy_agents=request.agents)
+                     legacy_agents=agents)
         return DispatchResult(
             1,
             failure_kind=final_kind,

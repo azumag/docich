@@ -134,6 +134,7 @@ def test_production_catalog_registers_ai_civ_observer_for_auto_rotation():
     observer_config = load_ai_civ_observer_config(g)
     assert direct_chain(observer_config["narration_agents"], {}, max_agents=8) == (
         "amd-api:DeepSeek-V4.1-Flash,"
+        "opencode-go-api:muse-ember-1.1,"
         "cloudflare-api:meta/muse-ember-1.1,"
         "opencode-go-api:deepseek-v4.1-flash")
     assert (row.adapter, row.game) == ("ai_civ_observer", VIEW_NAME)
