@@ -13,7 +13,8 @@ from docich.trading.markets.core import (D, JST, Limits, PaperBook, Policy, Quot
 from docich.trading.markets.feeds import FeedUnavailable, jpx_open, read_quotes
 from docich.trading.markets.lab import active_policy, advance_challenger, promotion_assessment, propose, write_json
 from docich.trading.markets.__main__ import Runtime
-from docich.trading.markets.program import MarketCorner, result_text
+from docich.trading.markets.exits import REASONS
+from docich.trading.markets.program import (EXIT_REASON_LABELS, HTML, MarketCorner, close_fill_text, result_text, slot_text)
 
 
 def moment(text="2026-09-16T09:30:00+09:00"):
@@ -175,6 +176,48 @@ class PaperTests(unittest.TestCase):
         self.assertEqual(self.book.db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
         self.assertIn("期間損益", result_text(report))
 
+    def test_result_text_includes_wins_and_close_reasons(self):
+        report = {"title": "中華AIのデイトレ結果", "period_pnl_jpy": "1200", "complete": True,
+                  "closed_trades": 2, "wins": 1, "closed_net_pnl_jpy": "900",
+                  "fills": [{"kind": "close", "reason": "take_profit"},
+                            {"kind": "close", "reason": "session_end"}],
+                  "last": {"positions": {}}}
+        text = result_text(report)
+        self.assertIn("勝ちは1回", text)
+        self.assertIn("利確1件", text)
+        self.assertIn("時間切れ1件", text)
+
+    def test_close_fill_text_explains_reason_and_peak_giveback(self):
+        text = close_fill_text({"symbol": "7203", "reason": "take_profit", "net_pnl_jpy": "500",
+                                "mfe_tracking_from_entry": True, "peak_to_exit_giveback_jpy": "120"})
+        self.assertIn("理由は利確です", text)
+        self.assertIn("取りこぼしは120円", text)
+
+    def test_slot_text_covers_positions_selection_and_data_quality(self):
+        snapshot = {"realized_jpy": "100", "unrealized_jpy": "-20", "stale": False,
+                    "positions": {"7203": {"side": 1, "qty": "100",
+                                           "exit_state": {"requested_reason": "stop_loss"}}}}
+        health = {"status": "ok", "as_of": 100, "market_as_of": 98,
+                  "accepted_quotes": 2, "rejected_quotes": ["9984"]}
+        selector = {"enabled": True, "ready": True, "status": "ok",
+                    "focused_symbols": ["7203", "9984"], "held_symbols": ["7203"]}
+        text = slot_text(snapshot, health, selector, "stocks")
+        self.assertIn("保有は7203の買い100株（損切り待ち）です。", text)
+        self.assertIn("注目銘柄は7203、9984です。うち保有は7203です。", text)
+        self.assertIn("最新価格は約2秒前で、直近の判定は2件受理、1件除外です。", text)
+        stale_worker = dict(health, as_of=70, market_as_of=69)
+        self.assertIn("workerの更新を確認できません", slot_text(snapshot, stale_worker, selector, "stocks", now=100))
+
+    def test_exit_reason_labels_cover_fixed_exit_contract_in_speech_and_dashboard(self):
+        self.assertEqual(set(EXIT_REASON_LABELS), set(REASONS))
+        for reason in REASONS:
+            self.assertIn(reason + ":", HTML)
+
+    def test_market_dashboard_contains_position_selector_and_feed_panels(self):
+        for marker in ('id="positions-panel"', 'id="feed-panel"', 'id="fills-panel"',
+                       'id="selector"', 'renderPositions', 'renderFeed', 'renderSelector'):
+            self.assertIn(marker, HTML)
+
     def test_promotion_never_enables_live(self):
         result = promotion_assessment(self.book, self.policy)
         self.assertFalse(result["live_enabled"])
@@ -251,6 +294,15 @@ class PaperTests(unittest.TestCase):
         profile.write_text("[paper_corner]\nimprove_agents = ''\n")
         return Runtime(SimpleNamespace(state_dir=self.root / "run", config_path=profile), market, settings)
 
+
+    def test_status_exposes_feed_and_configured_symbols_for_dashboard(self):
+        r = self.runtime("fx")
+        try:
+            status = r.status()
+            self.assertEqual(status["feed"], "file")
+            self.assertEqual(status["configured_symbols"], ["USD_JPY", "EUR_JPY"])
+        finally:
+            r.book.close()
 
     def test_policy_proposal_validator_accepts_only_schema_valid_output(self):
         from docich.trading.markets.lab import valid_policy_proposal_text
