@@ -15,7 +15,7 @@ from typing import Callable
 
 from ..exchanges.bitbank_ccxt import BitbankPublicGateway
 from .contract import Artifact, StrategyError, decode, read_source
-from .evaluation import evaluate, public_summary
+from .evaluation import evaluate, failure_details, public_summary
 from .improve import run_improve
 from .service import run_cycle
 from .store import LabStore
@@ -88,6 +88,10 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     resumed = sub.add_parser("resume", help="手動停止したexperimentを再開する")
     resumed.add_argument("experiment")
 
+    failures = sub.add_parser("failures", help="指定experimentの実行失敗forensic証拠を表示する")
+    failures.add_argument("experiment")
+    failures.add_argument("--limit", type=int, default=5)
+
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="docich-free-strategy")
@@ -111,6 +115,9 @@ def run_args(
 
     if action == "improve":
         return run_improve(trading_dir, now_fn=now_fn)
+
+    if action == "failures":
+        return failure_details(lab_path, args.experiment, limit=args.limit)
 
     if action == "cycle":
         return cycle_fn(

@@ -133,11 +133,20 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
         runner_verified = False
         write_health(directory, now=now_fn(), status="running", codes=[])
         try:
+            reconcile_orphan = getattr(runner, "reconcile_orphan", None)
+            if callable(reconcile_orphan):
+                try:
+                    reconcile_orphan()
+                except StrategyError as exc:
+                    codes.append(str(exc))
+                except (OSError, UnicodeError):
+                    codes.append("sandbox_cleanup_unavailable")
             ids = store.observed_ids()
             mirror_ids = set(store.observed_mirror_ids())
             markets = gateway.discover_markets() if ids else {}
             for identity in ids:
                 exp = store.experiment(identity)
+                execution_failure = None
                 try:
                     now = float(now_fn())
                     if now >= exp["end_at"]:
@@ -203,16 +212,29 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
                         if not runner_verified:
                             runner.preflight()
                             runner_verified = True
-                        decision = runner.run(artifact, context)
+                        try:
+                            decision = runner.run(artifact, context)
+                        except StrategyError as exc:
+                            detail = dict(getattr(exc, "diagnostics", {}) or {})
+                            detail.setdefault("schema_version", 1)
+                            detail["error"] = str(exc)
+                            execution_failure = {
+                                "run_id": context["run_id"],
+                                "failed_at": float(now_fn()),
+                                "detail": detail,
+                            }
+                            raise
                         store.accept(identity, exp["revision"], bar=context["data_cutoff"],
                                      accepted_at=now_fn(), run_id=context["run_id"], decision=decision, prices=prices)
                     completed += 1
                 except StrategyError as exc:
                     code = str(exc)
                     codes.append(code)
-                    quarantine = code.startswith(("invalid_", "nonfinite_", "json_", "duplicate_")) or code in {
-                        "sandbox_timeout", "sandbox_output_limit", "strategy_execution_failed", "artifact_integrity_failed"}
-                    store.error(identity, exp["revision"], code, quarantine=quarantine)
+                    quarantine = code != "invalid_cleanup_receipt" and (
+                        code.startswith(("invalid_", "nonfinite_", "json_", "duplicate_", "strategy_")) or code in {
+                            "sandbox_timeout", "sandbox_output_limit", "artifact_integrity_failed"}
+                    )
+                    store.error(identity, exp["revision"], code, quarantine=quarantine, failure=execution_failure)
                 except Exception:
                     # Neither source nor public-API/provider exception text leaves here.
                     codes.append("public_data_unavailable")

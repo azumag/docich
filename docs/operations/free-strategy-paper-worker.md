@@ -175,3 +175,45 @@ sudo rm -f /etc/systemd/system/docich-free-strategy-improve.{service,timer} \
            /etc/systemd/system/docich-free-strategy-dsh.{service,timer}
 sudo systemctl daemon-reload
 ```
+
+## 実行失敗の forensic 診断（2026-12-20）
+
+自由戦略の候補コードは今後も **最初は生のartifact sourceのまま1回だけ**実行します。guest image・ABI・既存artifactの immutable image 参照は変えません。非ゼロ終了だった場合だけ、ホスト側が次を行います。
+
+1. コンテナ削除前に Docker `State` から固定項目（`Status` / `ExitCode` / `OOMKilled`）だけを読む。
+2. 同じ入力を、新しい使い捨てコンテナで1回だけ forensic replay する。replay に使う source は、候補sourceをデータとして埋め込んだ固定の診断ハーネスです。通常成功時には使いません。
+3. raw stderr / raw stdout / Dockerエラー本文 / 例外messageは保存しません。保存するのは終了コード、OOM flag、stderrの形（空・固定protocol・legacy marker・その他）、byte数、固定分類コード、allowlist済みの例外class名、候補source内の行番号（整数）だけです。
+
+診断ハーネスは候補のどの段階で失敗したかを固定コードへ分類します。
+
+| code | 意味 |
+| --- | --- |
+| `strategy_source_compile_failed` | 候補sourceの compile / syntax 段階 |
+| `strategy_source_exec_failed` | module top-level 実行中の例外 |
+| `strategy_missing_decide` | callable な `decide` が無い |
+| `strategy_decide_exception` | `decide(context)` 内の例外 |
+| `strategy_memory_error` | Python `MemoryError` が候補処理中に捕捉された |
+| `strategy_result_unserializable` | NaN・循環参照・非JSON型・不正Unicodeなどで返値をJSON化できない |
+| `strategy_result_output_limit` | 返値JSONがguest stdout上限（64KiB）を超える |
+| `strategy_result_export_failed` | 返値preflight後のguest export / stdout書き出し側で失敗した可能性 |
+| `strategy_exit_called` | 候補が `SystemExit` / `sys.exit` を使った |
+| `strategy_process_exited` | guest markerなしでプロセスが非ゼロ終了（典型例は `os._exit`） |
+| `strategy_stderr_exit` | 構造化されていないstderrを残して非ゼロ終了 |
+| `strategy_memory_limit` | Docker状態がOOM kill / 137を示す |
+| `strategy_execution_not_reproduced` | 生の実行は失敗したが、同一入力のforensic replayは有効なdecisionを返した |
+| `strategy_execution_unclassified` | forensic replayでも原因を一意に絞れなかった |
+
+`sandbox_container_start_failed` はコンテナが `created` のまま開始されなかったインフラ側失敗です。候補コードは実行されていないので quarantine せず、次cycleで再試行します。`sandbox_timeout` でも容器状態が `created` なら同じく開始前のインフラ失敗、`running` なら候補側timeout証拠として区別します。一方、`strategy_*` の失敗は従来どおり fail-closed に quarantine します。`strategy_execution_not_reproduced` でも現行方針ではdecisionを採用せず quarantine します（再現性の有無をalpha評価と混同しないための記録です）。
+
+container cleanupに失敗した場合は従来どおり `sandbox.active` receiptを残します。workerは実行対象candidateが0件でもcycleごとに同じ排他ロックと固定名検証で回収を再試行するため、単独候補がquarantineされた後でも timeout した診断containerを放置しません。receiptを持たないlegacy containerまで自動削除はしません。receiptやlockを読めない場合は `sandbox_cleanup_unavailable` / `sandbox_lock_unavailable` / `invalid_cleanup_receipt` の固定health codeにし、候補実行だけをfail-closedで止めます。これらは候補に原因のない共有host状態なのでquarantineせず、修復後は同じ候補の評価・実行を再開します。Docker不要なpaused候補の時価評価や期限到来時の清算は継続します。
+
+失敗証拠は `free-strategies/lab.sqlite3` の `execution_failures` table に入ります。インフラ失敗が続いてもDBが無制限に増えないよう、experimentごと最新20件・全体最新200件だけを残します。read-only確認は次を使います。
+
+```sh
+bin/docich free-strategy --trading-dir "$DOCICH_FREE_STRATEGY_TRADING_DIR" \
+  failures <experiment_id> --limit 5
+```
+
+出力にはexperimentに対応するartifact digestと、primary（生の実行）・forensic（診断 replay）の固定証拠が含まれます。`forensic.outcome=accepted` なら失敗が同一入力で再現しなかった、`forensic.code` が `strategy_*` なら再現した失敗段階です。`guest_exception` はallowlist済みのbuiltins/標準ライブラリ例外class名、`guest_line` は候補sourceの行番号です。例外message・変数値・marketデータは含みません。過去にこの機構が無かった失敗には行が無く、後から直接原因を確定することはできません。
+
+注意: 診断ハーネスはguest内で候補と同じPythonプロセスに入るため、悪意ある候補はstderr marker・例外class名・行番号を偽造・破壊できます。ただし候補はもともと自分の成功・失敗を制御できるため、この偽造で新しい宿主側権限は増えません。分類は運用上の原因証拠であり、セキュリティ証明ではありません。decision schema検証、非負数量、銘柄allowlist、resource limit、container cleanup は従来どおりホスト側だけが権限を持ちます。

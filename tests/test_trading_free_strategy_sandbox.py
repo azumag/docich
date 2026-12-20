@@ -17,7 +17,7 @@ from docich.trading.free_strategy.contract import (  # noqa: E402
     Artifact, MAX_INPUT, MAX_OUTPUT, MAX_SOURCE, StrategyError, decode, encode,
     read_source, validate_decision,
 )
-from docich.trading.free_strategy.sandbox import DockerSandbox, SandboxError  # noqa: E402
+from docich.trading.free_strategy.sandbox import DockerSandbox, SandboxError, diagnostic_source  # noqa: E402
 
 IMAGE = "sha256:" + "a" * 64
 DECISION = {"schema_version": 1, "target_positions": [], "state": {}, "reason": "待機"}
@@ -47,6 +47,7 @@ class FakeDaemon(DockerSandbox):
         self.create_error = False
         self.remove_error = False
         self.envelopes = []
+        self.container_state = {"ExitCode": 1, "OOMKilled": False, "Status": "exited"}
 
     def _command(self, *args, **kwargs):
         self.calls.append(args)
@@ -60,6 +61,8 @@ class FakeDaemon(DockerSandbox):
             if self.create_error:
                 raise SandboxError("sandbox_control_failed")
             return b"b" * 64
+        if args[:2] == ("container", "inspect"):
+            return encode([{"State": self.container_state}])
         if args[:2] == ("container", "ls"):
             expected = args[args.index("--filter") + 1]
             name = expected.removeprefix("name=^/").removesuffix("$")
@@ -260,6 +263,38 @@ def test_cleanup_failure_rejects_valid_decision_and_retry_reaps_exact_orphan(tmp
     assert not runner.containers
 
 
+def test_reconcile_orphan_reaps_receipt_without_starting_a_candidate(tmp_path):
+    runner = FakeDaemon(tmp_path)
+    orphan = "docich-paper-" + "f" * 32
+    runner.containers.add(orphan)
+    (tmp_path / "sandbox.active").write_text(orphan)
+    assert runner.reconcile_orphan() is True
+    assert not runner.containers
+    assert not (tmp_path / "sandbox.active").exists()
+    assert runner.reconcile_orphan() is False
+    assert not any(call[0] == "create" for call in runner.calls)
+
+
+def test_reconcile_orphan_filesystem_errors_use_fixed_codes(tmp_path, monkeypatch):
+    runner = FakeDaemon(tmp_path)
+    orphan_file = tmp_path / "sandbox.active"
+    orphan_file.write_bytes(b"\xff")
+    with pytest.raises(SandboxError, match="invalid_cleanup_receipt"):
+        runner.reconcile_orphan()
+
+    orphan_file.write_text("docich-paper-" + "f" * 32)
+    original_read_text = Path.read_text
+
+    def unreadable(self, *args, **kwargs):
+        if self == orphan_file:
+            raise PermissionError("receipt unreadable")
+        return original_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", unreadable)
+    with pytest.raises(SandboxError, match="sandbox_cleanup_unavailable"):
+        runner.reconcile_orphan()
+
+
 def test_invalid_cleanup_receipt_and_concurrent_run_cannot_start_container(tmp_path):
     runner = FakeDaemon(tmp_path)
     (tmp_path / "sandbox.active").write_text("unrelated-production-container")
@@ -329,3 +364,103 @@ def test_artifact_accepts_more_than_eight_unique_jpy_symbols_but_keeps_guards():
         artifact(symbols=[])
     with pytest.raises(StrategyError, match="invalid_symbols"):
         artifact(symbols=["BTC/USD"])
+
+
+class SequenceSandbox(FakeDaemon):
+    def __init__(self, state_dir, results):
+        super().__init__(state_dir)
+        self.results = list(results)
+
+    def _attach(self, name, payload):
+        self.calls.append(("attach", name))
+        self.envelopes.append(decode(payload, limit=MAX_INPUT))
+        result = self.results.pop(0)
+        if isinstance(result, BaseException):
+            raise result
+        return result
+
+
+def nonzero_execution(*, shape="legacy", guest=None):
+    return SandboxError("strategy_execution_failed", diagnostics={
+        "container_nonzero": True,
+        "guest_diagnostic": guest,
+        "stderr_shape": shape,
+        "stderr_bytes": 16 if shape == "legacy" else 0,
+        "stdout_bytes": 0,
+    })
+
+
+def test_forensic_replay_preserves_raw_first_run_and_classifies_candidate_stage(tmp_path):
+    candidate = artifact(source="def decide(context): return {}")
+    runner = SequenceSandbox(tmp_path, [
+        nonzero_execution(),
+        nonzero_execution(guest="strategy_decide_exception"),
+    ])
+    with pytest.raises(SandboxError) as error:
+        runner.run(candidate, {"seed": 7})
+    assert str(error.value) == "strategy_decide_exception"
+    assert len(runner.envelopes) == 2
+    assert runner.envelopes[0]["source"] == candidate.payload["source"]
+    assert runner.envelopes[1]["source"] != candidate.payload["source"]
+    assert "docich-strategy-diagnostic" in runner.envelopes[1]["source"]
+    assert candidate.payload["source"] in runner.envelopes[1]["source"]
+    detail = error.value.diagnostics
+    assert detail["classifier"] == "forensic_replay_v1"
+    assert detail["primary"]["code"] == "strategy_execution_failed"
+    assert detail["forensic"]["code"] == "strategy_decide_exception"
+    assert detail["forensic"]["guest_diagnostic"] == "strategy_decide_exception"
+
+
+def test_forensic_success_marks_original_failure_not_reproduced_without_accepting_it(tmp_path):
+    runner = SequenceSandbox(tmp_path, [nonzero_execution(), encode(DECISION)])
+    with pytest.raises(SandboxError, match="strategy_execution_not_reproduced"):
+        runner.run(artifact(), {"seed": 7})
+    assert len(runner.envelopes) == 2
+
+
+def test_host_observed_oom_is_final_without_a_second_container(tmp_path):
+    runner = SequenceSandbox(tmp_path, [nonzero_execution(shape="empty")])
+    runner.container_state = {"ExitCode": 137, "OOMKilled": True, "Status": "exited"}
+    with pytest.raises(SandboxError, match="strategy_memory_limit"):
+        runner.run(artifact(), {"seed": 7})
+    assert len(runner.envelopes) == 1
+
+
+def test_never_started_container_is_infrastructure_error_not_candidate_quarantine(tmp_path):
+    runner = SequenceSandbox(tmp_path, [nonzero_execution(shape="foreign")])
+    runner.container_state = {"ExitCode": 0, "OOMKilled": False, "Status": "created"}
+    with pytest.raises(SandboxError) as error:
+        runner.run(artifact(), {"seed": 7})
+    assert str(error.value) == "sandbox_container_start_failed"
+    assert error.value.diagnostics["container_status"] == "created"
+    assert len(runner.envelopes) == 1
+
+
+def test_timeout_before_container_start_is_infrastructure_error(tmp_path):
+    timeout = SandboxError("sandbox_timeout", diagnostics={"container_timeout": True})
+    runner = SequenceSandbox(tmp_path, [timeout])
+    runner.container_state = {"ExitCode": 0, "OOMKilled": False, "Status": "created"}
+    with pytest.raises(SandboxError) as error:
+        runner.run(artifact(), {"seed": 7})
+    assert str(error.value) == "sandbox_container_start_failed"
+    assert error.value.diagnostics["container_timeout"] is True
+    assert error.value.diagnostics["container_status"] == "created"
+
+
+def test_timeout_with_running_container_remains_candidate_timeout_evidence(tmp_path):
+    timeout = SandboxError("sandbox_timeout", diagnostics={"container_timeout": True})
+    runner = SequenceSandbox(tmp_path, [timeout])
+    runner.container_state = {"ExitCode": 0, "OOMKilled": False, "Status": "running"}
+    with pytest.raises(SandboxError) as error:
+        runner.run(artifact(), {"seed": 7})
+    assert str(error.value) == "sandbox_timeout"
+    assert error.value.diagnostics["container_timeout"] is True
+    assert error.value.diagnostics["container_status"] == "running"
+
+
+def test_diagnostic_harness_is_statically_valid_python_and_keeps_source_as_data(tmp_path):
+    source = "def decide(context): return {'schema_version': 1}"
+    harness = diagnostic_source(source)
+    compile(harness, "<diagnostic-harness>", "exec")
+    assert source in harness
+    assert "strategy_result_output_limit" in harness
