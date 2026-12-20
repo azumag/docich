@@ -2107,6 +2107,20 @@ def _battle_egg_table(mem, general, side):
         egg_memory.record(mem, canonical) if canonical != general else None)
     if isinstance(rec, dict) and rec.get('present') is False:
         observed_type = '－'
+    if side == 'ally':
+        # A live summon is the consumption receipt for a one-shot egg.  The
+        # ledger is settled at battle_end, but the battle overlay needs the
+        # same fact immediately: after the summon it must not keep projecting
+        # the pre-use random table as if the egg were still unused.
+        battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+        battle_ally = battle.get('ally')
+        if (battle.get('ally_egg_summoned') is True
+                and battle_ally in (general, canonical)):
+            egg_for_use = observed_type
+            if egg_for_use is None:
+                egg_for_use = (reference.general_profile(canonical) or {}).get('egg_type')
+            if egg_for_use in ('いっぱつ', 'いっぱつエッグ'):
+                uses = 0
     enemy_uses_observed = None
     if side != 'ally':
         # egg_uses/egg_memory are allied roster ledgers. Enemy use counts are

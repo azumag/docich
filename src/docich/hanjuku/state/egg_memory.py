@@ -25,6 +25,8 @@ STATUS = 'status'
 SORTIE = 'sortie'
 CAMP = 'camp'
 RECOVERY = 'recovery'
+BATTLE_PICKUP = 'battle_pickup'
+BATTLE_USE = 'battle_use'
 
 ROTTEN = 'くさってる'
 _FULL_USES = 4
@@ -209,11 +211,34 @@ def egg_rank(mem, general, status_row=None):
     return 1
 
 
+def acquired_unrepairable_one_shot(mem, general, egg=None):
+    """A one-shot egg acquired in battle rather than owned initially.
+
+    gcgx egg.html: a picked いっぱつエッグ cannot be repaired, while the egg of
+    a general who initially owns one can. ``egg_pickup_owners`` is the durable
+    acquisition receipt: later status rows overwrite the observation source,
+    while static initial ownership alone is not an acquisition receipt. The
+    static initially-eggless bit is only a conservative fallback for old or
+    manual snapshots that predate that receipt.
+    """
+    if egg is None:
+        egg = egg_type(mem, general)
+    if egg not in ('いっぱつ', 'いっぱつエッグ'):
+        return False
+    canonical = 'しゅじんこう' if general == 'どうし' else general
+    owners = mem.get('egg_pickup_owners') or ()
+    if general in owners or canonical in owners:
+        return True
+    initial = GENERAL_EGGS.get(canonical)
+    return bool(initial and initial[0] is False)
+
+
 def depleted_egg_names(mem):
     """Generals whose newest egg reading is a spent, recoverable egg.
 
     A measured no-egg or broken egg is not a recovery debt. One-shot and king
-    eggs recover to one use; ordinary eggs to four.
+    eggs recover to one use; ordinary eggs to four. A picked one-shot is the
+    exception: gcgx says it cannot be repaired.
     """
     types = mem.get('egg_types') or {}
     counts = mem.get('egg_uses') or {}
@@ -230,6 +255,8 @@ def depleted_egg_names(mem):
             uses = current_uses(mem, name, rec)
         else:
             egg, uses = types.get(name), current_uses(mem, name)
+        if acquired_unrepairable_one_shot(mem, name, egg):
+            continue
         full = 1 if egg in _ONE_SHOT else _FULL_USES
         if type(uses) is int and 0 <= uses < full:
             out.add(name)

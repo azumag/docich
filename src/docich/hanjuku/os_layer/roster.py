@@ -328,7 +328,7 @@ def _purge_verified_departure(mem, name):
     for key in ('house_eggs', 'egg_types', 'egg_uses', 'egg_memory'):
         if isinstance(mem.get(key), dict):
             mem[key].pop(name, None)
-    for key in ('egg_recheck', PENDING_JOINS_KEY):
+    for key in ('egg_recheck', 'egg_pickup_owners', PENDING_JOINS_KEY):
         if isinstance(mem.get(key), list):
             mem[key] = [g for g in mem[key] if g != name]
     # general_location_unknown lives in the world region (#3193 W3); a flat
