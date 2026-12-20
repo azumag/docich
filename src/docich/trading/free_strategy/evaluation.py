@@ -4,10 +4,11 @@ from __future__ import annotations
 from decimal import Decimal
 import math
 from pathlib import Path
+import re
 import sqlite3
 
-from .contract import decode, decimal_text, encode
-from .store import LabStore
+from .contract import StrategyError, decode, decimal_text, encode
+from .store import MAX_FAILURE_DETAIL, LabStore
 
 
 def evaluate(store: LabStore, identity: str, *, now: float) -> dict:
@@ -52,6 +53,39 @@ def evaluate(store: LabStore, identity: str, *, now: float) -> dict:
     with store.transaction():
         store.db.execute("INSERT OR REPLACE INTO evaluations VALUES (?,?,?)", (identity, now, encode(report)))
     return report
+
+
+def failure_details(path: Path, experiment: str, *, limit: int = 5) -> dict:
+    """Read bounded forensic receipts without creating or mutating the lab DB."""
+    if type(limit) is not int or not 1 <= limit <= 20:
+        raise StrategyError("invalid_failure_limit")
+    if not isinstance(experiment, str) or not re.fullmatch(r"[0-9a-f]{32}", experiment):
+        raise StrategyError("invalid_experiment")
+    result = {"mode": "PAPER", "experiment": experiment, "failures": []}
+    if not path.is_file():
+        return result
+    try:
+        with sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=.2) as db:
+            db.row_factory = sqlite3.Row
+            artifact = db.execute("SELECT artifact FROM experiments WHERE id=?", (experiment,)).fetchone()
+            if artifact is not None:
+                result["artifact"] = artifact["artifact"]
+            table = db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='execution_failures'"
+            ).fetchone()
+            if table is None:
+                return result
+            rows = db.execute("""SELECT id,revision,failed_at,run_id,code,detail FROM execution_failures
+                WHERE experiment=? ORDER BY failed_at DESC,id DESC LIMIT ?""", (experiment, limit)).fetchall()
+            result["failures"] = [
+                {"id": row["id"], "revision": row["revision"], "failed_at": row["failed_at"],
+                 "run_id": row["run_id"], "code": row["code"],
+                 "detail": decode(row["detail"], limit=MAX_FAILURE_DETAIL)}
+                for row in rows
+            ]
+        return result
+    except (sqlite3.Error, ValueError, KeyError, TypeError):
+        return {**result, "error": "failure_snapshot_unavailable"}
 
 
 def public_summary(path: Path, *, now: float) -> dict:

@@ -13,6 +13,21 @@ import uuid
 from .contract import Artifact, StrategyError, decode, encode, quantity
 
 MAX_OBSERVED_EXPERIMENTS = 4
+MAX_FAILURE_DETAIL = 8192
+MAX_FAILURES_PER_EXPERIMENT = 20
+MAX_FAILURE_ROWS = 200
+
+
+def _failure_detail_payload(detail: object) -> bytes:
+    if isinstance(detail, dict):
+        try:
+            raw = encode(detail)
+            if len(raw) <= MAX_FAILURE_DETAIL:
+                return raw
+        except StrategyError:
+            pass
+    return encode({"schema_version": 1, "detail_unavailable": True})
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS artifacts (digest TEXT PRIMARY KEY, payload BLOB NOT NULL);
@@ -58,6 +73,12 @@ CREATE TABLE IF NOT EXISTS evaluations (
 CREATE TABLE IF NOT EXISTS mirrors (
  experiment TEXT PRIMARY KEY REFERENCES experiments(id), promoted_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS execution_failures (
+ id TEXT PRIMARY KEY, experiment TEXT NOT NULL, revision INTEGER NOT NULL,
+ failed_at REAL NOT NULL, run_id TEXT NOT NULL, code TEXT NOT NULL, detail BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS execution_failures_experiment_time
+ON execution_failures(experiment,failed_at);
 """
 # A LIVE mirror (the promoted artifact kept running so LIVE can follow its weights) is
 # outside the research observation budget: at most one is observed besides the research ones.
@@ -225,13 +246,46 @@ class LabStore:
                 raise StrategyError("experiment_capacity")
             self.db.execute("UPDATE experiments SET phase='paper_validating', revision=revision+1 WHERE id=?", (identity,))
 
-    def error(self, identity: str, revision: int, code: str, *, quarantine: bool = False) -> None:
+    def error(self, identity: str, revision: int, code: str, *, quarantine: bool = False,
+              failure: dict | None = None) -> None:
         with self.transaction():
             exp = self.experiment(identity)
             if exp["revision"] != revision or exp["phase"] not in {"research", "paper_validating"}:
                 return
+            if failure is not None:
+                try:
+                    failed_at = float(failure.get("failed_at"))
+                except (TypeError, ValueError):
+                    failed_at = 0.0
+                if not math.isfinite(failed_at):
+                    failed_at = 0.0
+                run_id = failure.get("run_id", "")
+                if not isinstance(run_id, str) or len(run_id) > 128:
+                    run_id = ""
+                self.db.execute("""INSERT INTO execution_failures
+                    (id,experiment,revision,failed_at,run_id,code,detail) VALUES (?,?,?,?,?,?,?)""",
+                                (uuid.uuid4().hex, identity, revision, failed_at, run_id, code,
+                                 _failure_detail_payload(failure.get("detail"))))
+                self.db.execute("""DELETE FROM execution_failures
+                    WHERE experiment=? AND id NOT IN (
+                    SELECT id FROM execution_failures WHERE experiment=?
+                    ORDER BY failed_at DESC,id DESC LIMIT ?)""",
+                                (identity, identity, MAX_FAILURES_PER_EXPERIMENT))
+                self.db.execute("""DELETE FROM execution_failures
+                    WHERE id NOT IN (
+                    SELECT id FROM execution_failures
+                    ORDER BY failed_at DESC,id DESC LIMIT ?)""", (MAX_FAILURE_ROWS,))
             self.db.execute("UPDATE experiments SET last_error=?, phase=?, pending=?, revision=revision+1 WHERE id=?",
                             (code, "quarantined" if quarantine else exp["phase"], encode({}), identity))
+
+    def execution_failures(self, identity: str, *, limit: int = 10) -> list[dict]:
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise StrategyError("invalid_failure_limit")
+        rows = self.db.execute("""SELECT id,revision,failed_at,run_id,code,detail FROM execution_failures
+            WHERE experiment=? ORDER BY failed_at DESC,id DESC LIMIT ?""", (identity, limit)).fetchall()
+        return [{"id": row["id"], "revision": row["revision"], "failed_at": row["failed_at"],
+                 "run_id": row["run_id"], "code": row["code"],
+                 "detail": decode(row["detail"], limit=MAX_FAILURE_DETAIL)} for row in rows]
 
     def accept(self, identity: str, revision: int, *, bar: float, accepted_at: float,
                run_id: str, decision: dict, prices: dict[str, Decimal]) -> dict:

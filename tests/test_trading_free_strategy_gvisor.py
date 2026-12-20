@@ -189,6 +189,44 @@ def test_real_guest_cannot_bypass_host_decision_validation(runner, source):
         run_source(runner, source)
 
 
+@pytest.mark.parametrize("source,expected", [
+    ('def decide(:\n', "strategy_source_compile_failed"),
+    ('raise RuntimeError("module failure")', "strategy_source_exec_failed"),
+    ('def decide(c):\n    raise RuntimeError("decision failure")', "strategy_decide_exception"),
+    ('x = 1', "strategy_missing_decide"),
+    ('import sys\ndef decide(c):\n    sys.exit(1)', "strategy_exit_called"),
+    ('def decide(c):\n    return {"schema_version":1,"target_positions":[],"state":{"bad":float("nan")},"reason":""}',
+     "strategy_result_unserializable"),
+    ('def decide(c):\n    return {"schema_version":1,"target_positions":[],"state":{"x":"x"*70000},"reason":""}',
+     "strategy_result_output_limit"),
+])
+def test_real_failure_replay_classifies_candidate_stage_without_raw_output(runner, source, expected):
+    with pytest.raises(SandboxError) as error:
+        run_source(runner, source)
+    assert str(error.value) == expected
+    detail = error.value.diagnostics
+    assert detail["classifier"] == "forensic_replay_v1"
+    assert detail["forensic"]["code"] == expected
+    assert detail["forensic"]["guest_diagnostic"] == expected
+    expected_exception = {
+        "strategy_source_compile_failed": "SyntaxError",
+        "strategy_source_exec_failed": "RuntimeError",
+        "strategy_decide_exception": "RuntimeError",
+        "strategy_result_unserializable": "ValueError",
+        "strategy_exit_called": "SystemExit",
+    }.get(expected)
+    assert detail["forensic"]["guest_exception"] == expected_exception
+    expected_line = {
+        "strategy_source_compile_failed": 1,
+        "strategy_source_exec_failed": 1,
+        "strategy_decide_exception": 2,
+        "strategy_exit_called": 3,
+    }.get(expected)
+    assert detail["forensic"]["guest_line"] == expected_line
+    assert "module failure" not in json.dumps(detail)
+    assert "decision failure" not in json.dumps(detail)
+
+
 @pytest.mark.parametrize("descriptor", [1, 2])
 def test_real_guest_stdout_and_stderr_floods_are_stopped_and_cleaned(runner, descriptor):
     source = f"import os\nwhile True:\n    os.write({descriptor}, b'x' * 8192)"
@@ -246,7 +284,7 @@ def decide(context):
     return {"schema_version":1,"target_positions":[],"state":{"limited":limited,"children":len(children)},"reason":"子プロセス上限"}
 ''')
     except SandboxError as error:
-        assert str(error) == "strategy_execution_failed"
+        assert str(error).startswith("strategy_")
         assert runner.inspections[-1]["HostConfig"]["PidsLimit"] == 32
     else:
         assert result["state"]["limited"] is True
@@ -267,7 +305,7 @@ def decide(context):
     try:
         result = run_source(runner, source)
     except SandboxError as error:
-        assert str(error) == "strategy_execution_failed"
+        assert str(error) == "strategy_memory_limit"
         assert any(state.get("OOMKilled") or state.get("ExitCode") == 137 for state in runner.exit_states)
     else:
         assert result["state"]["memory_limited"] is True

@@ -138,6 +138,7 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
             markets = gateway.discover_markets() if ids else {}
             for identity in ids:
                 exp = store.experiment(identity)
+                execution_failure = None
                 try:
                     now = float(now_fn())
                     if now >= exp["end_at"]:
@@ -203,16 +204,27 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
                         if not runner_verified:
                             runner.preflight()
                             runner_verified = True
-                        decision = runner.run(artifact, context)
+                        try:
+                            decision = runner.run(artifact, context)
+                        except StrategyError as exc:
+                            detail = dict(getattr(exc, "diagnostics", {}) or {})
+                            detail.setdefault("schema_version", 1)
+                            detail["error"] = str(exc)
+                            execution_failure = {
+                                "run_id": context["run_id"],
+                                "failed_at": float(now_fn()),
+                                "detail": detail,
+                            }
+                            raise
                         store.accept(identity, exp["revision"], bar=context["data_cutoff"],
                                      accepted_at=now_fn(), run_id=context["run_id"], decision=decision, prices=prices)
                     completed += 1
                 except StrategyError as exc:
                     code = str(exc)
                     codes.append(code)
-                    quarantine = code.startswith(("invalid_", "nonfinite_", "json_", "duplicate_")) or code in {
-                        "sandbox_timeout", "sandbox_output_limit", "strategy_execution_failed", "artifact_integrity_failed"}
-                    store.error(identity, exp["revision"], code, quarantine=quarantine)
+                    quarantine = code.startswith(("invalid_", "nonfinite_", "json_", "duplicate_", "strategy_")) or code in {
+                        "sandbox_timeout", "sandbox_output_limit", "artifact_integrity_failed"}
+                    store.error(identity, exp["revision"], code, quarantine=quarantine, failure=execution_failure)
                 except Exception:
                     # Neither source nor public-API/provider exception text leaves here.
                     codes.append("public_data_unavailable")
