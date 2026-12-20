@@ -228,6 +228,60 @@ test('broadcast pip slot compacts the right rail without clipping alerts', { ski
       assert.ok(alert.bottom <= on.opsDash.bottom + 1, `alert fits dashboard: ${alert.text}`);
       assert.ok(alert.bottom <= on.feed.bottom + 1, `alert not clipped by PiP band: ${alert.text}`);
     }
+    // PiP でも余裕がある間はディスク使用率の sub 行を消さない。
+    const diskSub = await page.evaluate(() => {
+      const dash = document.querySelector('#feed-s .ops-dashboard');
+      const sub = document.querySelector('#feed-s .dash-kpi-sub');
+      return {
+        dashClass: dash?.className || '',
+        display: sub ? getComputedStyle(sub).display : null,
+      };
+    });
+    if (!/\b(?:compact|micro)\b/.test(diskSub.dashClass)) {
+      assert.notEqual(diskSub.display, 'none', 'disk sub remains visible when dashboard fits');
+    }
+    // 白兵戦・召喚戦の既存コンパクト規則を PiP 規則が大きく戻さない
+    // （同じ内容の戦闘カードが PiP 表示で高くならない）。
+    const battleCard = await page.evaluate(() => {
+      const root = document.documentElement;
+      const previousBattle = root.dataset.hanjukuBattle;
+      const previousActive = root.dataset.hanjukuActive;
+      root.dataset.hanjukuBattle = '1';
+      root.dataset.hanjukuActive = '1';
+      const wrap = document.createElement('div');
+      wrap.style.cssText = 'position:fixed;left:0;top:0;width:303px;visibility:hidden;';
+      wrap.innerHTML = '<div class="hanjuku-card">'
+        + '<div class="hanjuku-head">半熟英雄</div>'
+        + '<div class="hanjuku-period"><div class="hanjuku-chapter">第10話</div>'
+        + '<div class="hanjuku-month">10年1月</div></div>'
+        + '<div class="hanjuku-status">将軍を選択</div>'
+        + '<div class="hanjuku-kpis"><div class="hanjuku-kpi">'
+        + '<div class="hanjuku-label">兵力</div>'
+        + '<div class="hanjuku-value hanjuku-troops">100名</div></div></div>'
+        + '<div class="hanjuku-details"><div class="hanjuku-group">'
+        + '<div class="hanjuku-group-title">戦況</div>'
+        + '<div class="hanjuku-detail-row"><div class="hanjuku-detail-label">駐留</div>'
+        + '<div class="hanjuku-castles">城</div></div></div>'
+        + '<div class="hanjuku-records"><div class="hanjuku-castles">占領記録 6城</div>'
+        + '<div class="hanjuku-orders">出撃 成立 1 / 失敗 0</div></div></div>'
+        + '<div class="hanjuku-note">メモ</div></div>';
+      document.body.appendChild(wrap);
+      const card = wrap.firstElementChild;
+      const pip = root.dataset.sorenPip;
+      delete root.dataset.sorenPip;
+      const withoutPip = card.getBoundingClientRect().height;
+      root.dataset.sorenPip = pip || '1';
+      const withPip = card.getBoundingClientRect().height;
+      wrap.remove();
+      if (previousBattle === undefined) delete root.dataset.hanjukuBattle;
+      else root.dataset.hanjukuBattle = previousBattle;
+      if (previousActive === undefined) delete root.dataset.hanjukuActive;
+      else root.dataset.hanjukuActive = previousActive;
+      root.dataset.sorenPip = pip || '1';
+      return { withoutPip, withPip };
+    });
+    assert.ok(battleCard.withPip <= battleCard.withoutPip + 0.5,
+      `PiP must not make a battle card taller: ${battleCard.withPip} > ${battleCard.withoutPip}`);
     // PiP 解除後は既定レイアウトへ戻る（コンパクト規則は data-soren-pip のみ）。
     await page.route('**/__soren_overlay/broadcast/state', (route) => {
       route.fulfill({ status: 200, contentType: 'application/json', body: stateBody(false) });

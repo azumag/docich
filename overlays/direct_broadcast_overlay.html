@@ -1570,7 +1570,6 @@ html[data-soren-pip="1"] .ops-dashboard .dash-kpi-label { font-size: 6px; }
 html[data-soren-pip="1"] .ops-dashboard .dash-kpi-value {
   margin-top: 1px; font-size: 16px; line-height: 1;
 }
-html[data-soren-pip="1"] .ops-dashboard .dash-kpi-sub { display: none; }
 html[data-soren-pip="1"] .ops-dashboard .ops-system-metrics { padding: 2px 5px; gap: 3px; }
 html[data-soren-pip="1"] .ops-dashboard .ops-metric-row { min-height: 13px; }
 html[data-soren-pip="1"] .ops-dashboard .ops-metric-label,
@@ -1585,6 +1584,44 @@ html[data-soren-pip="1"] .ops-dashboard .ops-service-value { font-size: 7px; }
 html[data-soren-pip="1"] .ops-dashboard .ops-alert {
   padding: 3px 6px; font-size: 8px; line-height: 1.2;
 }
+/* 白兵戦・召喚戦の既存コンパクト規則より後段に置く PiP 規則が、戦闘時の
+   フォントや余白を大きく戻さないようにする（カードは PiP 中も戦闘時以上に
+   高くしない）。非戦闘の PiP 規則と同じプロパティをここで必ず上書きする。 */
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-card { padding: 2px 2px 0; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-period { margin-top: 1px; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-chapter { font-size: 17px; line-height: 1.05; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-month { font-size: 9px; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-kpis {
+  gap: 1px 6px; margin-top: 1px; margin-bottom: 0;
+}
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-label { font-size: 8px; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-value,
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-kpi:nth-child(2) .hanjuku-value {
+  font-size: 13px; line-height: 1.1;
+}
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-status {
+  margin-top: 2px; padding: 2px 5px; font-size: 11px; line-height: 1.2;
+}
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-duel {
+  margin-top: 2px; padding: 2px 5px; font-size: 12px; line-height: 1.2;
+}
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-details {
+  gap: 2px; margin-top: 2px; font-size: 13px; line-height: 1.2;
+}
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-group,
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-detail-row,
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-records { padding: 2px 5px; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-group-title,
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-detail-label {
+  margin-bottom: 1px; font-size: 9px;
+}
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-troops { font-size: 14px; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-castles,
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-orders { font-size: 10px; }
+html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-note { font-size: 8px; line-height: 1.25; }
+html[data-soren-pip="1"] .ops-dashboard.compact { padding: 4px 5px; gap: 2px; }
+html[data-soren-pip="1"] .ops-dashboard.micro { padding: 3px 5px; gap: 2px; }
+html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px; line-height: 1; }
 
 </style>
 </head>

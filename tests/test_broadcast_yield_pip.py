@@ -181,6 +181,14 @@ class OverlayPipTemplateTest(unittest.TestCase):
             'html[data-soren-pip="1"] #prediction-round {',
         ):
             self.assertIn(marker, self.html)
+        # PiP でも空きがある間はディスク使用率 sub を消さない（compact/micro の
+        # 既存規則にだけ委ねる）。
+        self.assertNotIn('html[data-soren-pip="1"] .ops-dashboard .dash-kpi-sub', self.html)
+        # 戦闘カードの既存コンパクト規則を PiP 規則が上書きしない。
+        self.assertIn(
+            'html[data-soren-pip="1"][data-hanjuku-battle="1"] .hanjuku-chapter',
+            self.html,
+        )
 
 
 if __name__ == "__main__":
