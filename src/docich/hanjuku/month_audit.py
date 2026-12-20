@@ -52,6 +52,12 @@ LOG_NAME = 'hanjuku_month_audit'
 TITLE_PREFIX = '[半熟英雄] 月内出撃ゼロ'
 AFTER_WINDOW_SECONDS = 300
 BOSS_NO_BATTLE_SECONDS = 600
+# Chapter 9's moving boss can legitimately take most of an hour to come
+# round to a wave already placed on its orbit (the first measured contact
+# after placement was about 46 minutes). Active pursuit work therefore gets
+# a bounded one-hour wait; without that work the ordinary 10-minute alert
+# still applies, and even continuous re-aiming cannot suppress it forever.
+BOSS_MOVING_AMBUSH_WAIT_SECONDS = 3600
 # The measured #5500 entry-to-incident gap was 53s; allow a bounded panel transition.
 BOSS_ENTRY_BATTLE_GRACE_SECONDS = 120
 # An active boss-targeted march is not evidence that the bot has failed to
@@ -1024,6 +1030,8 @@ def _build_boss_incident(runtime, state, after, records, now, current, rows=None
                        and (row.get('enemy') == current.get('boss_name')
                             or row.get('enemy') in boss_enemies))
     signals = ['boss_no_battle']
+    if current.get('moving_boss_ambush_wait_capped'):
+        signals.append('moving_boss_wait_capped')
     if not mem.get('boss_cell'):
         signals.append('boss_cell_missing')
     if not (mem.get('boss_hp_seen') or mem.get('boss_hp_history')):
@@ -1082,6 +1090,7 @@ def _build_boss_incident(runtime, state, after, records, now, current, rows=None
             'max_gap_s': current.get('max_gap_s'),
             'battle_count': 0,
             'battle_starts': battle_starts,
+            'moving_boss_ambush_wait_capped': current.get('moving_boss_ambush_wait_capped') is True,
             'boss_entry': ({
                 'observed_at': float(current.get('entry_observed_at')),
                 'age_s': max(0.0, float(now) - float(current.get('entry_observed_at'))),
@@ -4679,6 +4688,30 @@ def _has_live_boss_attack_sortie(mem, phase):
     return False
 
 
+def _moving_boss_ambush_active(mem):
+    """Chapter-9 wave work whose wait for the moving boss is real.
+
+    A successful re-aim leaves ``orbit_cell`` on the wave entry.  While that
+    entry remains owned by the wave, standing or marching toward the orbit is
+    the correct way to meet the moving boss; it does not need a fresh probe
+    every few minutes to remain valid.  Placement-in-progress is covered by
+    the fresher pursuit helper.  Both forms are safe here only because the
+    deferral has the one-hour cap above: continuous re-aim churn or a stale
+    wave cannot hide a permanent failure beyond that bound.
+    """
+    if not isinstance(mem, dict) or mem.get('chapter') != 9:
+        return False
+    wave = owned_value(mem, 'boss_wave_generals')
+    if isinstance(wave, dict):
+        for entry in wave.values():
+            orbit = entry.get('orbit_cell') if isinstance(entry, dict) else None
+            if (isinstance(orbit, (list, tuple)) and len(orbit) == 2
+                    and all(type(v) is int for v in orbit)):
+                return True
+    tick = mem.get('tick')
+    return type(tick) is int and _progress_live_boss_pursuit(mem, tick) is not None
+
+
 def _track_boss(runtime, state, after, records, now, on_sealed=None):
     mem = after.get('policy') or {}
     phase = _boss_phase(mem)
@@ -4728,8 +4761,16 @@ def _track_boss(runtime, state, after, records, now, on_sealed=None):
         return
     if current.get('battle_at') or current.get('reported'):
         return
-    if float(now) - float(current.get('started_at') or now) < BOSS_NO_BATTLE_SECONDS:
+    elapsed = float(now) - float(current.get('started_at') or now)
+    if elapsed < BOSS_NO_BATTLE_SECONDS:
         return
+    if (elapsed < BOSS_MOVING_AMBUSH_WAIT_SECONDS
+            and _moving_boss_ambush_active(mem)):
+        current['moving_boss_ambush_deferred'] = True
+        return
+    if (current.pop('moving_boss_ambush_deferred', None)
+            and elapsed >= BOSS_MOVING_AMBUSH_WAIT_SECONDS):
+        current['moving_boss_ambush_wait_capped'] = True
     if _has_live_boss_attack_sortie(mem, phase):
         current['live_boss_sortie_deferred'] = True
         return
