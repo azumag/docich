@@ -3122,7 +3122,7 @@ def test_chikujou_month_end_is_reported_once(runtime_dir):
 
 
 def boss_state(chapter=9, month='1-1', tick=0, *, launches=0, world=None,
-               include_home=True):
+               include_home=True, boss_wave=None):
     if world is None:
         world = {'garrison': {'S': ['G', 'H']}, 'sorties': {},
                  'launched_orders': {}, 'gold': 10}
@@ -3134,20 +3134,25 @@ def boss_state(chapter=9, month='1-1', tick=0, *, launches=0, world=None,
     value['policy']['captured'] = normal
     value['policy']['lost'] = []
     value['policy']['month_sorties'] = {'scope': [chapter, month], 'launches': launches}
+    if boss_wave is not None:
+        value['policy']['boss_wave_generals'] = boss_wave
     return value
 
 
 def run_boss_month(runtime, chapter, month, start, count, *, launches=0, boss_at=None,
-                   world=None, include_home=True):
+                   world=None, include_home=True, boss_wave=None, pursuit_at=None):
     last = None
     for index in range(count):
         at = start + index * STEP
         last = boss_state(chapter, month, index, launches=launches, world=world,
-                          include_home=include_home)
+                          include_home=include_home, boss_wave=boss_wave)
         audit.observe(runtime, audit.capture(last), last, [], now=at)
         if boss_at == index:
             note(runtime, at, 'order_launched', chart_step='A:1:M1',
                  purpose='boss', general='G', target='ボス')
+        elif pursuit_at == index:
+            note(runtime, at, 'boss_pursuit_station_held', chart_step='A:1:M1',
+                 general='G')
         else:
             note(runtime, at)
     return last
@@ -3289,6 +3294,37 @@ def test_ambiguous_departure_inputs_are_tracked_per_attempt():
     rows.append({'decision': 'sortie_cancelled_observed', 'chart_step': 'A:1:M1',
                  'observed_metric': {'target': 'ボス', 'purpose': 'boss'}})
     assert audit._ambiguous_boss_departures_unconfirmed(rows, 9) == 0
+
+
+def test_boss_pursuit_probe_rows_are_not_wave_placement_evidence():
+    assert not audit._boss_pursuit_placed([
+        {'decision': 'boss_pursuit_queued'},
+        {'decision': 'boss_pursuit_unverified'},
+        {'decision': 'boss_pursuit_redirected'},
+    ])
+    assert audit._boss_pursuit_placed([
+        {'decision': 'boss_pursuit_station_held'},
+    ])
+
+
+def test_boss_zero_with_a_fresh_pursuit_wave_is_not_auto_filed(runtime_dir):
+    # docich#7458 / g1740 ch9: once the boss leaves the castle, an already
+    # launched wave can spend the month on the track being re-aimed.  Zero new
+    # boss departures is then wave spacing, not proof that the bot failed to
+    # sortie.  Keep the evidence unverified rather than silently ok.
+    wave = {'G': {'step': 'A:1:M1', 'launched': 0, 'pursuit_tick': 98,
+                  'unit_world': [668, 312], 'orbit_cell': [668, 312]}}
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100, boss_wave=wave)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200, boss_wave=wave), 1200)
+    old = run_boss_month(runtime_dir, 9, '1-2', 1200, 100, boss_wave=wave,
+                         pursuit_at=40)
+    boundary(runtime_dir, old, boss_state(9, '1-3', 400, boss_wave=wave), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'boss_month_zero_unverified'
+    assert record['confidence'] == 'medium'
+    assert 'active_boss_wave' in record['confidence_reasons']
+    assert 'active_boss_wave' in record['signals']
+    assert record['auto_file'] is False
 
 
 def test_boss_phase_month_with_a_boss_sortie_is_not_flagged(runtime_dir):
