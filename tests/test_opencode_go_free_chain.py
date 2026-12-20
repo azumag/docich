@@ -133,7 +133,12 @@ def test_live_profile_chains_exclude_free_go_models():
     for name, raw in profile["llm"]["chains"].items():
         chains[f"llm.chains.{name}"] = raw
     game = _load_toml("config/games/hanjuku-hero.toml")
-    chains["hanjuku.chart_adjust.agents"] = game["hanjuku"]["chart_adjust"]["agents"]
+    chains["hanjuku.chart_adjust.agents"] = resolve_toml_chain(
+        profile, game["hanjuku"]["chart_adjust"]["agents"])
+    chains["hanjuku.chart_adjust.direct_agents"] = resolve_toml_chain(
+        profile, game["hanjuku"]["chart_adjust"]["direct_agents"])
+    chains["hanjuku.periodic_commentary.agents"] = resolve_toml_chain(
+        profile, game["hanjuku"]["periodic_commentary"]["agents"])
 
     for name, raw in chains.items():
         raws = [spec.raw for spec in parse_agents(raw)]
