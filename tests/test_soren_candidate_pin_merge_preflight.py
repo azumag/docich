@@ -127,6 +127,7 @@ def test_stale_or_conflicting_open_pr_emits_update():
     open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
     got = preflight.evaluate(FakeOpener(open_prs=[open_pr]))
     assert got["items"][0]["operation"] == "update", got
+    assert got["items"][0]["id"].endswith(f"-to-{UPSTREAM}"), got
 
 
 def test_wrong_actor_does_not_emit():

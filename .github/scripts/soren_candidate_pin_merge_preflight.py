@@ -101,7 +101,12 @@ def allowlisted_upstream_diff(old: str, new: str, opener) -> bool | None:
 
 
 def item(operation: str, number: int | None, head_sha: str, old_pin: str, new_pin: str) -> dict:
-    suffix = f"{number}-{head_sha}" if number is not None else f"create-{new_pin}"
+    if number is None:
+        suffix = f"create-{new_pin}"
+    elif operation == "update":
+        suffix = f"{number}-{head_sha}-to-{new_pin}"
+    else:
+        suffix = f"{number}-{head_sha}"
     return {
         "items": [{
             "id": f"soren-pin-{suffix}",
