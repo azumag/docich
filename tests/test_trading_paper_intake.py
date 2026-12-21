@@ -136,3 +136,17 @@ def test_cli_submits_a_file(tmp_path, capsys):
     path.write_text("{", encoding="utf-8")
     assert intake.main(["--trading-dir", str(target), "submit", str(path)]) == 1
     assert intake.main(["--trading-dir", str(target), "status"]) == 0
+
+
+def test_intake_accepts_an_inclusive_between_condition(tmp_path):
+    _g, target = slot_tests._environment(tmp_path)
+    data = spec()
+    data["experiment"]["entry_rules"][0]["conditions"] = [
+        {"feature": "volatility_bps", "lookback": 12, "op": "between",
+         "threshold": 20, "threshold_upper": 100},
+    ]
+    out = intake.submit(target, data, now=NOW, backtest=fake_backtest())
+    assert out.status == "accepted"
+    condition = load_strategy_experiment(slot_dir(target, "AAA/JPY")).entry_rules[0].conditions[0]
+    assert condition.op == "between"
+    assert str(condition.threshold_upper) == "100"

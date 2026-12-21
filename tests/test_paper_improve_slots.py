@@ -227,6 +227,7 @@ def test_symbol_facts_carry_frequency_and_market_shape(tmp_path):
     assert "entry_signal" not in facts["CCC/JPY"]  # too little history to replay
     prompt = slots.build_slot_prompt(facts, common_experiment=load_strategy_experiment(target))
     assert "決済が少なすぎる戦略" in prompt and '"AAA/JPY"' in prompt and "symbol_experiments" in prompt
+    assert "op=between" in prompt and '"threshold_upper"' in prompt and "両端を含む範囲を1条件" in prompt and "2条件に分けない" in prompt
 
 
 def test_common_trade_activity_counts_only_common_symbols(tmp_path):
@@ -264,6 +265,19 @@ def test_ai_supplied_experiment_id_is_ignored():
     text = json.dumps({"symbol_experiments": {"AAA/JPY": {**_rules(), "experiment_id": "active"}}})
     accepted, _ = slots.parse_symbol_candidates(text, ["AAA/JPY"], now=NOW, taken=set())
     assert accepted["AAA/JPY"].experiment_id == "aaa_270115"
+
+
+def test_symbol_candidate_accepts_a_between_condition():
+    rules = _rules()
+    rules["entry_rules"][0]["conditions"] = [
+        {"feature": "volatility_bps", "lookback": 12, "op": "between",
+         "threshold": 20, "threshold_upper": 100},
+    ]
+    text = json.dumps({"symbol_experiments": {"AAA/JPY": rules}})
+    accepted, rejected = slots.parse_symbol_candidates(text, ["AAA/JPY"], now=NOW, taken=set())
+    assert rejected == {}
+    condition = accepted["AAA/JPY"].entry_rules[0].conditions[0]
+    assert condition.op == "between" and condition.threshold_upper == D("100")
 
 
 def test_missing_time_stop_is_appended_or_rejected_when_full():

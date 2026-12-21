@@ -39,6 +39,8 @@ PYTHONPATH=src .venv-trading/bin/python -m docich.trading.paper_intake \
 
 `experiment` の中身は既存の宣言型戦略（`strategy_lab.experiment_from_mapping`）と同じ。`experiment_id` は書かない（登録口が `xym_YYMMDD` 形式で振る）。未知のキーは拒否する。
 
+condition の `op` は `>=` / `<=` / `>` / `<` / `between`。`between` は両端を含む範囲で、`threshold` を下限、`threshold_upper` を上限として1条件に書く（例: `{"feature":"volatility_bps","lookback":12,"op":"between","threshold":20,"threshold_upper":100}`）。範囲の下限・上限を別々の条件へ分ける必要はない。
+
 ## 登録までの関門（最初に落ちたところで止まる）
 
 | 順 | 関門 | 落ちたときの `reason` |

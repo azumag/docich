@@ -238,12 +238,31 @@ def _duration(minutes: object) -> str:
     return f"{mins}分"
 
 
+def _range_threshold_phrase(feature: str, lower: object, upper: object) -> str:
+    if feature.endswith("_bps") or feature == "pnl_bps":
+        low = _plain_number(_pct_from_bps(lower))
+        high = _plain_number(_pct_from_bps(upper))
+        return f"{low}%〜{high}%の範囲"
+    if feature == "hold_minutes":
+        return f"{_duration(lower)}〜{_duration(upper)}の範囲"
+    if feature == "rsi":
+        return f"RSI{_plain_number(lower)}〜{_plain_number(upper)}の範囲"
+    if feature == "zscore":
+        return f"Zスコア{_plain_number(lower)}〜{_plain_number(upper)}の範囲"
+    return f"{_plain_number(lower)}〜{_plain_number(upper)}の範囲"
+
+
 def _threshold_phrase(item: Mapping[str, object]) -> str:
     feature = str(item.get("feature") or "")
     op = str(item.get("op") or "")
     threshold = item.get("threshold")
     if threshold is None:
         return ""
+    if op == "between":
+        threshold_upper = item.get("threshold_upper")
+        if threshold_upper is None:
+            return ""
+        return _range_threshold_phrase(feature, threshold, threshold_upper)
     op_ja = {">=": "以上", "<=": "以下", ">": "超", "<": "未満"}.get(op, op)
     if feature.endswith("_bps") or feature == "pnl_bps":
         value = _pct_from_bps(threshold)

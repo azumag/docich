@@ -286,6 +286,23 @@ class TestNotificationRendering(unittest.TestCase):
         self.assertEqual(rendered.overlay_event["level"], "warn")
         self.assertIn("板不足", rendered.speech_text)
 
+    def test_between_threshold_is_rendered_as_an_inclusive_range(self):
+        from docich.trading.presentation import _threshold_phrase
+        self.assertEqual(
+            _threshold_phrase({
+                "feature": "volatility_bps", "op": "between",
+                "threshold": "20", "threshold_upper": "100",
+            }),
+            "0.2%〜1%の範囲",
+        )
+        self.assertEqual(
+            _threshold_phrase({
+                "feature": "rsi", "op": "between",
+                "threshold": "20", "threshold_upper": "35",
+            }),
+            "RSI20〜35の範囲",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

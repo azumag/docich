@@ -186,3 +186,5 @@ def test_build_improve_prompt_embeds_only_allowed_keys():
         "max_notional_fraction",
     ):
         assert key in prompt
+    assert "op=between" in prompt and '"threshold_upper"' in prompt
+    assert "両端を含む範囲を1条件" in prompt and "2条件に分けない" in prompt

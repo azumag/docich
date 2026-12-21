@@ -80,6 +80,30 @@ class TestPublicEventJournal(unittest.TestCase):
             with self.assertRaises(PublicEventError):
                 append_public_event(Path(tmp) / "events.jsonl", event)
 
+    def test_between_threshold_upper_is_preserved_in_public_contexts(self):
+        context = {
+            "kind": "lab_entry",
+            "experiment_id": "range-test",
+            "rule_id": "entry-1",
+            "combine": "all",
+            "conditions": [{
+                "feature": "volatility_bps",
+                "observed": "55",
+                "threshold": "20",
+                "threshold_upper": "100",
+                "op": "between",
+                "unit": "bps",
+                "lookback": 12,
+            }],
+        }
+        event = build_fill_event(fill(), reason_context=context)
+        condition = event["reason_context"]["conditions"][0]
+        self.assertEqual(condition["threshold_upper"], "100")
+
+        from docich.trading.status import signal_context_payload
+        status_condition = signal_context_payload(context)["conditions"][0]
+        self.assertEqual(status_condition["threshold_upper"], "100")
+
 
 if __name__ == "__main__":
     unittest.main()

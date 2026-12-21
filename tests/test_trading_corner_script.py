@@ -635,6 +635,13 @@ def test_condition_text_explains_meaning_not_just_the_raw_feature_code():
     ]})
     assert "some_future_feature" in unknown  # unknown features degrade gracefully
 
+    ranged = _condition_text({"conditions": [
+        {"feature": "volatility_bps", "observed": "55", "threshold": "20",
+         "threshold_upper": "100", "op": "between", "lookback": 12},
+    ]})
+    assert "閾値20〜100bpsの範囲" in ranged
+    assert "直近12本基準" in ranged
+
 
 def test_news_segment_has_no_repeated_disclaimer():
     fallback = render_fallback({

@@ -50,7 +50,7 @@ ENTRY_FEATURES = {
     "breakout_bps", "drawdown_bps",
 }
 EXIT_FEATURES = ENTRY_FEATURES | {"pnl_bps", "hold_minutes"}
-OPS = {">=", "<=", ">", "<"}
+OPS = {">=", "<=", ">", "<", "between"}
 COMBINE = {"all", "any"}
 MAX_RULES = 8
 MAX_CONDITIONS = 4
@@ -103,6 +103,7 @@ class Condition:
     op: str
     threshold: Decimal
     lookback: int | None = None
+    threshold_upper: Decimal | None = None
 
     def __post_init__(self):
         feature = str(self.feature).strip()
@@ -113,6 +114,15 @@ class Condition:
         object.__setattr__(self, "op", op)
         threshold = as_decimal(self.threshold, "threshold")
         object.__setattr__(self, "threshold", threshold)
+        if op == "between":
+            if self.threshold_upper is None:
+                raise StrategyLabError("between requires threshold_upper")
+            threshold_upper = as_decimal(self.threshold_upper, "threshold_upper")
+            if threshold > threshold_upper:
+                raise StrategyLabError("between threshold must be <= threshold_upper")
+            object.__setattr__(self, "threshold_upper", threshold_upper)
+        elif self.threshold_upper is not None:
+            raise StrategyLabError("threshold_upper requires op between")
         if self.lookback is not None:
             if type(self.lookback) is not int or not 2 <= self.lookback <= MAX_LOOKBACK:
                 raise StrategyLabError("lookback must be 2..24")
@@ -242,6 +252,7 @@ def _condition_from_mapping(raw: Mapping[str, object], *, exit_rule: bool) -> Co
         op=str(raw.get("op") or ""),
         threshold=raw.get("threshold"),
         lookback=lookback,
+        threshold_upper=raw.get("threshold_upper"),
     )
 
 
@@ -289,6 +300,7 @@ def experiment_to_payload(spec: StrategyExperiment) -> dict[str, object]:
                     "feature": cond.feature,
                     "op": cond.op,
                     "threshold": str(cond.threshold),
+                    **({"threshold_upper": str(cond.threshold_upper)} if cond.threshold_upper is not None else {}),
                     **({"lookback": cond.lookback} if cond.lookback is not None else {}),
                 }
                 for cond in rule.conditions
@@ -413,6 +425,8 @@ def _feature(frame: MarketFrame, feature: str, lookback: int | None, *, pnl_bps=
 
 
 def _condition_met(value: Decimal, cond: Condition) -> bool:
+    if cond.op == "between":
+        return cond.threshold <= value <= cond.threshold_upper
     if cond.op == ">=":
         return value >= cond.threshold
     if cond.op == "<=":
@@ -440,6 +454,7 @@ def _condition_context(cond: Condition, observed: Decimal) -> dict[str, object]:
         "feature": cond.feature,
         "observed": str(observed),
         "threshold": str(cond.threshold),
+        **({"threshold_upper": str(cond.threshold_upper)} if cond.threshold_upper is not None else {}),
         "op": cond.op,
         "unit": unit,
         **({"lookback": cond.lookback} if cond.lookback is not None else {}),
@@ -480,15 +495,20 @@ def _score_context(contexts: Sequence[Mapping[str, object]]) -> Decimal:
             op = item["op"]
             if op in {">=", ">"}:
                 margin = obs - threshold
+                denom = max(abs(threshold), D("1"))
             elif op in {"<=", "<"}:
                 margin = threshold - obs
+                denom = max(abs(threshold), D("1"))
+            elif op == "between":
+                threshold_upper = as_decimal(item["threshold_upper"], "threshold_upper")
+                margin = min(obs - threshold, threshold_upper - obs)
+                denom = max(abs(threshold), abs(threshold_upper), D("1"))
             else:
                 continue
             # An OR rule can retain unmatched conditions in its evidence.
             # Their distance from a threshold must never increase its score.
             if margin < 0 or (margin == 0 and op in {">", "<"}):
                 continue
-            denom = max(abs(threshold), D("1"))
             margins.append(margin / denom)
         except (KeyError, TypeError, ValueError):
             pass
