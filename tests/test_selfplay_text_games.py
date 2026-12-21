@@ -49,6 +49,7 @@ def test_wrapper_caps_matches_and_uses_state_dir_scorelog(tmp_path, game):
     )
     assert result.returncode == 0, result.stderr
     assert "Another game?" in result.stdout
+    assert result.stdout.rstrip().endswith("Another game?")
     scorelog = state_dir / "scores" / f"{game}.jsonl"
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2
@@ -104,4 +105,6 @@ def test_cli_wrappers_expose_match_boundary_prompt():
         "games/cli-wrappers/pokete_docich.sh",
         "games/gnurobots/gnurobots_docich.sh",
     ):
-        assert "docich_wrapper_boundary_pause" in (ROOT / rel).read_text(encoding="utf-8"), rel
+        text = (ROOT / rel).read_text(encoding="utf-8")
+        assert "docich_wrapper_boundary_pause" in text, rel
+        assert "docich_wrapper_clear_boundary" in text, rel

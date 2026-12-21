@@ -66,6 +66,7 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   docich_wrapper_boundary_pause 0
   matches=$((matches + 1))
   [ "$matches" -lt "$MAX_MATCHES" ] || break
+  docich_wrapper_clear_boundary
   sleep 1 &
   sleep_pid=$!
   wait "$sleep_pid" 2>/dev/null || true

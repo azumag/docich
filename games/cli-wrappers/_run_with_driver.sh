@@ -92,11 +92,15 @@ docich_wrapper_boundary_pause() {
   if [ "$pause" -gt 0 ]; then
     sleep "$pause"
   fi
-  # Do not leave the boundary text in the pane for the next match: the CLI
-  # adapter scans the whole pane, so a stale "Another game?" would look like
-  # an immediate boundary during the following match and cut it short.
-  printf '\033[2J\033[H'
   return 0
+}
+
+# Clear a completed match boundary only when another match is about to start.
+# Keeping the final match's boundary visible lets the corner monitor observe
+# the terminal result after the wrapper stops; clearing before the next match
+# prevents the CLI adapter from mistaking a stale prompt for a new boundary.
+docich_wrapper_clear_boundary() {
+  printf '\033[2J\033[H'
 }
 
 docich_wrapper_run_with_driver() {
