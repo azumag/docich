@@ -97,7 +97,7 @@ def test_allowlisted_forward_candidate_update_is_validated(tmp_path):
     assert result["old"] == old and result["new"] == new
     assert result["files"] == ["candidates/x.py", "experiments/x.json"]
     assert result["experiments"] == ["x"]
-    assert "GitHub Actions は VM に接続せず" in body.read_text()
+    assert "自動化は VM に接続せず" in body.read_text()
 
 
 def test_runtime_change_is_blocked_from_candidate_automation(tmp_path):

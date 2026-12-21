@@ -200,7 +200,7 @@ def write_body(result: dict[str, object], path: Path) -> None:
         "## Soren candidate experiment pin",
         "",
         "このPRは protected main の `azumag/soviet_now` にある reviewed 実験登録だけを docich の gitlink pin へ反映します。",
-        "GitHub Actions は VM に接続せず、main へ直接 push せず、このPRを自動マージもしません。",
+        "自動化は VM に接続せず、main へ直接 push せず、CI未完了や形状不正なPRをマージしません。",
         "",
         "### 固定した upstream",
         f"- old: `{result['old']}`",

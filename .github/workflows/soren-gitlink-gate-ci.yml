@@ -9,7 +9,6 @@ on:
       - 'tests/test_soren_candidate_pin.py'
       - '.github/scripts/soren_candidate_pin_merge_preflight.py'
       - 'tests/test_soren_candidate_pin_merge_preflight.py'
-      - '.github/workflows/soren-candidate-pin.yml'
       - '.github/workflows/soren-gitlink-gate-ci.yml'
   push:
     branches: [main]
@@ -20,7 +19,6 @@ on:
       - 'tests/test_soren_candidate_pin.py'
       - '.github/scripts/soren_candidate_pin_merge_preflight.py'
       - 'tests/test_soren_candidate_pin_merge_preflight.py'
-      - '.github/workflows/soren-candidate-pin.yml'
       - '.github/workflows/soren-gitlink-gate-ci.yml'
 
 permissions:

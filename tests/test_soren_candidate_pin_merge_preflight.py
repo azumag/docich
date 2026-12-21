@@ -10,10 +10,10 @@ sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 import soren_candidate_pin_merge_preflight as preflight  # noqa: E402
 
 
-SHA1 = "1" * 40
-SHA2 = "2" * 40
+HEAD_SHA = "2" * 40
 OLD = "a" * 40
 NEW = "b" * 40
+UPSTREAM = "c" * 40
 
 
 class FakeResponse:
@@ -30,38 +30,55 @@ class FakeResponse:
         return json.dumps(self.data).encode()
 
 
+def pin_patch(old=OLD, new=NEW):
+    return f"@@ -1 +1 @@\n-Subproject commit {old}\n+Subproject commit {new}"
+
+
+def base_pr(**overrides):
+    pr = {
+        "number": 123,
+        "title": preflight.TITLE,
+        "draft": False,
+        "user": {"login": preflight.AUTHOR},
+        "state": "open",
+        "merged": False,
+        "mergeable": True,
+        "base": {"ref": "main"},
+        "head": {"ref": preflight.BRANCH, "sha": HEAD_SHA, "repo": {"full_name": preflight.DOCICH_REPO}},
+    }
+    pr.update(overrides)
+    return pr
+
+
 class FakeOpener:
-    def __init__(self, checks=None, files=None, pr_override=None):
-        pr = {
-            "number": 123,
-            "title": preflight.TITLE,
-            "draft": False,
-            "user": {"login": "github-actions[bot]"},
-            "state": "open",
-            "merged": False,
-            "mergeable": True,
-            "base": {"ref": "main"},
-            "head": {"ref": preflight.BRANCH, "sha": SHA2, "repo": {"full_name": preflight.REPO}},
-        }
-        if pr_override:
-            pr.update(pr_override)
-        self.pr = pr
-        self.files = files if files is not None else [{
-            "filename": "games/soviet_now",
-            "status": "modified",
-            "patch": f"@@ -1 +1 @@\n-Subproject commit {OLD}\n+Subproject commit {NEW}",
-        }]
+    def __init__(self, *, open_prs=None, pr=None, files=None, checks=None, compare_files=None,
+                 compare_status="ahead", pin=OLD, upstream=UPSTREAM):
+        self.open_prs = open_prs or []
+        self.pr = pr or base_pr()
+        self.files = files if files is not None else [
+            {"filename": "games/soviet_now", "status": "modified", "patch": pin_patch()}
+        ]
         self.checks = checks if checks is not None else [
             {"status": "completed", "conclusion": "success"},
             {"status": "completed", "conclusion": "skipped"},
         ]
-        self.urls = []
+        self.compare_files = compare_files if compare_files is not None else [
+            {"filename": "candidates/x.py", "status": "added"}
+        ]
+        self.compare_status = compare_status
+        self.pin = pin
+        self.upstream = upstream
 
     def open(self, req, timeout=0):
         url = req.full_url
-        self.urls.append(url)
+        if "/repos/azumag/soviet_now/branches/main" in url:
+            return FakeResponse({"commit": {"sha": self.upstream}})
+        if "/contents/games/soviet_now" in url:
+            return FakeResponse({"sha": self.pin, "type": "submodule"})
+        if "/compare/" in url:
+            return FakeResponse({"status": self.compare_status, "files": self.compare_files})
         if "/pulls?" in url:
-            return FakeResponse([{"number": 123, "head": {"ref": preflight.BRANCH}}])
+            return FakeResponse(self.open_prs)
         if "/pulls/123/files" in url:
             return FakeResponse(self.files)
         if "/pulls/123" in url:
@@ -71,30 +88,48 @@ class FakeOpener:
         raise AssertionError(url)
 
 
-def test_ready_pr_emits_exact_pin_item():
+def test_candidate_only_upstream_diff_emits_create():
     got = preflight.evaluate(FakeOpener())
-    assert "items" in got, got
-    item = got["items"][0]
-    assert item["pr_number"] == 123
-    assert item["head_sha"] == SHA2
-    assert item["old_pin"] == OLD and item["new_pin"] == NEW
+    assert got["items"][0]["operation"] == "create", got
+    assert got["items"][0]["old_pin"] == OLD
+    assert got["items"][0]["new_pin"] == UPSTREAM
 
 
-def test_incomplete_check_does_not_emit():
-    got = preflight.evaluate(FakeOpener(checks=[{"status": "in_progress", "conclusion": None}]))
+def test_runtime_upstream_diff_does_not_emit_create():
+    got = preflight.evaluate(FakeOpener(compare_files=[{"filename": "tools/x.py", "status": "modified"}]))
+    assert got == {"run": False, "reason": "upstream_diff_not_candidate_only"}
+
+
+def test_up_to_date_does_not_emit_create():
+    got = preflight.evaluate(FakeOpener(pin=UPSTREAM))
+    assert got == {"run": False, "reason": "up_to_date"}
+
+
+def test_ready_open_pr_emits_merge():
+    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
+    files = [{"filename": "games/soviet_now", "status": "modified", "patch": pin_patch(new=UPSTREAM)}]
+    got = preflight.evaluate(FakeOpener(open_prs=[open_pr], files=files))
+    assert got["items"][0]["operation"] == "merge", got
+    assert got["items"][0]["head_sha"] == HEAD_SHA
+
+
+def test_incomplete_check_does_not_emit_merge():
+    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
+    files = [{"filename": "games/soviet_now", "status": "modified", "patch": pin_patch(new=UPSTREAM)}]
+    got = preflight.evaluate(FakeOpener(
+        open_prs=[open_pr], files=files,
+        checks=[{"status": "in_progress", "conclusion": None}],
+    ))
     assert got == {"run": False, "reason": "checks_incomplete"}
 
 
-def test_non_gitlink_file_does_not_emit():
-    files = [
-        {"filename": "games/soviet_now", "status": "modified",
-         "patch": f"@@\n-Subproject commit {OLD}\n+Subproject commit {NEW}"},
-        {"filename": "tools/x.py", "status": "modified", "patch": "x"},
-    ]
-    got = preflight.evaluate(FakeOpener(files=files))
-    assert got == {"run": False, "reason": "diff_not_single_gitlink"}
+def test_stale_or_conflicting_open_pr_emits_update():
+    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
+    got = preflight.evaluate(FakeOpener(open_prs=[open_pr]))
+    assert got["items"][0]["operation"] == "update", got
 
 
 def test_wrong_actor_does_not_emit():
-    got = preflight.evaluate(FakeOpener(pr_override={"user": {"login": "octocat"}}))
+    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
+    got = preflight.evaluate(FakeOpener(open_prs=[open_pr], pr=base_pr(user={"login": "octocat"})))
     assert got == {"run": False, "reason": "unexpected_author"}
