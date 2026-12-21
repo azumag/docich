@@ -274,6 +274,25 @@ def test_disappeared_pane_is_not_proof_of_child_cleanup(adapter, status):
     assert not adapter.alive(time.monotonic() + 1, None)
 
 
+def test_disappeared_pane_with_all_presenter_groups_gone_is_dead(adapter, monkeypatch):
+    """A teardown SIGKILL can leave status=ready after every child exited."""
+    adapter.tmux.windows.clear()
+    game_switch.atomic_write_json(adapter._presentation_path(),
+                                  {'status': 'ready', 'groups': [41001, 41002, 41003]})
+    monkeypatch.setattr('docich.adapters.retroarch.os.killpg',
+                        Mock(side_effect=ProcessLookupError))
+    assert not adapter.alive(time.monotonic() + 1, None)
+
+
+def test_disappeared_pane_with_a_live_presenter_group_stays_unknown(adapter, monkeypatch):
+    adapter.tmux.windows.clear()
+    game_switch.atomic_write_json(adapter._presentation_path(),
+                                  {'status': 'ready', 'groups': [41001, 41002]})
+    monkeypatch.setattr('docich.adapters.retroarch.os.killpg', Mock(return_value=None))
+    with pytest.raises(AdapterError, match='shutdown'):
+        adapter.alive(time.monotonic() + 1, None)
+
+
 def test_group_leader_exit_does_not_prove_children_stopped(monkeypatch):
     child = Mock(pid=54321)
     child.poll.return_value = 0
