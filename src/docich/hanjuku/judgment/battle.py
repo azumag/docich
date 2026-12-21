@@ -3914,7 +3914,13 @@ def _hold_melee_egg(mem, cur, labels):
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS):
         return False
-    if _thought_zero_egg_conservation(mem, cur) is not None:
+    thought_zero = _thought_zero_egg_conservation(mem, cur)
+    if (thought_zero is not None
+            and not _fragile_low_max_hp_egg_risk(cur)):
+        # Do not proactively open only for this egg (see _opening_resource_menu),
+        # but once a fragile low-max-HP holder's own survival trigger has opened
+        # the menu, closing it again as "not yet critical" wastes the one rescue
+        # window that trigger was created to use.
         return True
     if _single_digit_eggless_melee_finish(mem, cur) is not None:
         return True

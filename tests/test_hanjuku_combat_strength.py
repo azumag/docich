@@ -341,6 +341,20 @@ def test_thought_zero_enemy_holds_the_egg_until_critical_hp():
     assert critical['survival']['egg_attempted'] is True
 
 
+def test_thought_zero_fragile_low_max_hp_holder_does_not_conserve_again():
+    # docich#7551: ヘスティア(max25)はHP19/敵62で fragile holder 用の生存確認が
+    # メニューを開いたのに、thought-zero 温存が固定HP12まで卵を閉じ出し、
+    # 白い卵行を見たまま敗北した。開くトリガとメニュー内判断を同じ危険帯へ揃える。
+    cur = duel(ally='ヘスティア', enemy='ブラマンジェ', hp=19, enemy_hp=62)
+    mem = {'chapter': 11, 'battle': cur, '_records': []}
+    assert p._critical_survival_needed(cur) is False
+    assert p._fragile_low_max_hp_egg_risk(cur) is True
+    assert p._thought_zero_egg_conservation(mem, cur) is not None
+    assert p._hold_melee_egg(mem, cur, {'たまごをつかう', 'たいきゃく'}) is False
+    assert p.battle_menu_step(menu(('たまごをつかう', 'たいきゃく')), mem) == [p.pad('a')]
+    assert cur['survival']['egg_attempted'] is True
+
+
 def test_thought_zero_hold_does_not_apply_to_player_castle_defense_override():
     cur = duel(ally='カシュー', enemy='シフォン', hp=28, enemy_hp=60)
     cur['side'] = 'defense'
