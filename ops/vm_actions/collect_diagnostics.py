@@ -8013,14 +8013,15 @@ def _collect_retro_scores(state_dir, now):
             "last": [],
             "age_sec": -1,
         }
+        missing_entry = {"present": False, "readable": False}
         path = scores_dir / f"{game}.jsonl"
         try:
             if path.is_symlink() or not path.is_file():
-                result["games"][game] = entry
+                result["games"][game] = dict(missing_entry)
                 continue
             st = path.stat()
         except OSError:
-            result["games"][game] = entry
+            result["games"][game] = dict(missing_entry)
             continue
         entry["present"] = True
         result["present"] = True

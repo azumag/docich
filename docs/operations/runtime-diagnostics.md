@@ -943,6 +943,8 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
 - regular file のみ（symlink は `present=false`）。読むのは末尾 64 KiB（行数上限 2000 は
   極端に短い行への安全弁。実レコードは約 70〜90 バイトのため通常は全行走査）。
   窓を外れた場合は `truncated=true` とし、欠落を不在として扱わない。
+- ログが存在しない・symlink の場合は `{"present": false, "readable": false}` の
+  最小形だけを出し、固定ゲーム集合の全件を省略せず列挙する（診断予算の消費を抑える）。
 - 出すのは `present` / `readable` / `records`（窓内の有効レコード数）/
   `invalid`（解釈できない行数）/ `truncated` / `sources`（`agent` / `live` /
   `wrapper` と、それ以外をまとめた `other` の件数のみ）/

@@ -120,17 +120,7 @@ def test_retro_scores_ignores_missing_and_symlinked_logs(tmp_path):
     assert result["present"] is False
     assert set(result["games"]) == set(collect_diagnostics.RETRO_SCORELOG_GAMES)
     for entry in result["games"].values():
-        assert entry == {
-            "present": False,
-            "readable": False,
-            "records": 0,
-            "invalid": 0,
-            "truncated": False,
-            "sources": {"agent": 0, "live": 0, "wrapper": 0, "other": 0},
-            "max_same_score_run": 0,
-            "last": [],
-            "age_sec": -1,
-        }
+        assert entry == {"present": False, "readable": False}
 
 
 def test_retro_scores_is_wired_into_the_corners_payload(tmp_path):
