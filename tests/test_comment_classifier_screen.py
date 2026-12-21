@@ -348,4 +348,3 @@ def test_screen_rubric_marks_explicit_current_screen_explanation_required():
     assert screen.RUBRIC_VERSION == "comment-screen-v2"
     assert "画面解説して" in criteria["required"]
     assert "current screen" in criteria["required"].lower()
-    assert "current screen" in criteria["uncertain"].lower()

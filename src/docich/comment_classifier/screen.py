@@ -12,24 +12,19 @@ ENABLE_ENV = "COMMENT_SCREEN_CONTEXT_ENABLED"
 CONFIDENCE_ENV = "COMMENT_SCREEN_MIN_CONFIDENCE"
 CRITERIA = {
     "required": (
-        "A concrete reply needs the CURRENT visible layout, object, board position "
-        "or overlay, including an explicit request to explain, describe, or read the "
-        "current screen itself ('画面解説して', '今の画面どうなってる？', "
-        "'画面に何が映ってる？'). One current screenshot can provide relevant evidence. "
-        "Examples: '右上の赤いやつ何？', 'そこに置くと合体できない？', "
-        "'字幕がゲーム画面にかぶっている'."
+        "Reply needs the CURRENT visible screen (layout, object, board, overlay), "
+        "including '画面解説して' or '今の画面は？'. One current screenshot helps. "
+        "Examples: '右上の赤いやつ何？', '字幕がかぶっている'."
     ),
     "not_required": (
-        "Text or general knowledge suffices (greetings, general rules, or a question "
-        "about a named game not tied to the current screen), or a CURRENT still image "
-        "cannot supply the requested evidence (audio volume, a past move, or whether "
-        "video is frozen over time). Examples: "
+        "Text or general knowledge suffices (greetings, general rules), or a "
+        "CURRENT still image cannot supply the requested evidence (audio volume, "
+        "a past move, or whether video is frozen over time). Examples: "
         "'こんにちは', 'このゲームのルールを教えて', '声が小さい'."
     ),
     "uncertain": (
-        "The body alone does not establish whether current visual evidence is needed "
-        "and it does not ask to explain or describe the current screen. Do not invent "
-        "the referent of an ambiguous 'that/it/それ'."
+        "The body alone does not establish whether current visual evidence is "
+        "needed. Do not invent the referent of an ambiguous 'that/it/それ'."
     ),
 }
 
