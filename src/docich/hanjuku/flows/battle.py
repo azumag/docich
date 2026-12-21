@@ -2044,7 +2044,10 @@ def battle_step(screen: Screen, mem):
         preempt_guard.pop('unread_ticks', None)
     _observe_unlocated_zero(mem, cur, b)
     _card_battle_reading(screen, cur, mem)
-    if (allied_egg_ended_now and not cur.get('card_flow') and not cur.get('command_open_pending')
+    terminal_panel = (b.enemy_hp == 0
+                      or (b.ally_hp == 0 and not _ally_zero_unverified(cur)))
+    if (allied_egg_ended_now and not terminal_panel
+            and not cur.get('card_flow') and not cur.get('command_open_pending')
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)
             and _single_digit_eggless_melee_finish(mem, cur) is None):
         # Owner 2026-12-08: the boss egg keeps the general alive first, but the
