@@ -46,6 +46,7 @@ def _failure_diagnostics(now: float, reason: str) -> dict:
         "quote_missing": [],
         "cooldowns": [],
         "feature_rejections": {},
+        "ingest_rejections": {},
         "continuity": {"max_gap_s": 0.0, "state_reset": False, "generation_reset": False},
         "quote_cooldown": {"missing_threshold": 0, "cooldown_s": 0.0},
     }
@@ -424,7 +425,8 @@ class MarketBridgeFeatureBuilder:
                     ask = float(quote.ask)
                     bid_size = float(quote.bid_size)
                     ask_size = float(quote.ask_size)
-                    if not all(math.isfinite(value) for value in (bid, ask, bid_size, ask_size)) or not 0 < bid <= ask:
+                    if (not all(math.isfinite(value) for value in (bid, ask, bid_size, ask_size))
+                            or not 0 < bid <= ask or bid_size < 0 or ask_size < 0):
                         raise ValueError("invalid quote")
                     spread = (ask - bid) / ((ask + bid) / 2.0) * 10000.0
                     if not 0 <= spread <= 1000.0:
@@ -462,10 +464,10 @@ class MarketBridgeFeatureBuilder:
             status, reason = "warming_up", "stale_data"
         elif raw_count and rejections.get("future_timestamp", 0) >= raw_count:
             status, reason = "warming_up", "future_timestamp"
-        elif active_cooldowns:
-            status, reason = "warming_up", "quote_cooldown"
         elif not raw_count:
             status, reason = "warming_up", "no_candidates"
+        elif active_cooldowns:
+            status, reason = "warming_up", "quote_cooldown"
         else:
             status, reason = "warming_up", "insufficient_history"
 

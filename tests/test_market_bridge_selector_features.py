@@ -238,6 +238,10 @@ class FeatureBuilderTests(unittest.TestCase):
             self.assertEqual(candidates, [])
             self.assertEqual(diagnostics["status"], "unavailable")
             self.assertEqual(diagnostics["reason"], "invalid_schema")
+            candidates, diagnostics = builder.build(snapshot, NOW, selector_policy())
+            self.assertEqual(candidates, [])
+            self.assertEqual(diagnostics["status"], "unavailable")
+            self.assertEqual(diagnostics["reason"], "invalid_schema")
 
     def test_continuous_history_builds_bounded_features_with_unknown_execution_state(self):
         with tempfile.TemporaryDirectory() as tmp:
