@@ -14,6 +14,7 @@ yield 状態を activate/deactivate する薄い実行レイヤー。状態フ�
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import math
 import os
@@ -103,6 +104,8 @@ def renew_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
 
 def _extend_active_yield_state(corner: str, ttl_s: int,
                                script: str) -> YieldDriveResult:
+    # docich#7599: 未設定時の既定は read_yield_state() と同じく script 基準ではなく
+    # 本番配置基準の絶対パス。相対指定だけ script の隣へ解決する。
     path = Path(
         os.environ.get(
             "BROADCAST_YIELD_STATE_FILE",
@@ -111,31 +114,54 @@ def _extend_active_yield_state(corner: str, ttl_s: int,
     )
     if not path.is_absolute():
         path = Path(script).resolve().parent / path
+    # read〜replace の間に deactivate/activate が割り込むと、削除済みの yield を
+    # 6時間 TTL で蘇生してしまう。docich 側の経路同士は state 隣の lockfile で
+    # 直列化する（broadcast_yield_control.sh 側の対応は soviet_now 側の残件）。
+    lock_path = path.with_name(path.name + ".lock")
     try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
-        return YieldDriveResult(ok=False, action="renew", detail="state unavailable")
-    if (not isinstance(state, dict)
-            or state.get("active") is not True
-            or state.get("corner") != corner):
-        return YieldDriveResult(ok=False, action="renew", detail="state mismatch")
-    state["expires_at"] = int(time.time()) + ttl_s
-    try:
-        fd, temporary = tempfile.mkstemp(
-            prefix=path.name, dir=str(path.parent),
-        )
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(state, handle, ensure_ascii=False)
-            os.replace(temporary, path)
-        finally:
-            try:
-                os.unlink(temporary)
-            except FileNotFoundError:
-                pass
+        lock_fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
     except OSError:
-        return YieldDriveResult(ok=False, action="renew", detail="state write failed")
-    return YieldDriveResult(ok=True, action="renew", detail="ttl extended")
+        return YieldDriveResult(ok=False, action="renew", detail="state lock unavailable")
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        try:
+            state = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            return YieldDriveResult(ok=False, action="renew", detail="state unavailable")
+        if (not isinstance(state, dict)
+                or state.get("active") is not True
+                or state.get("corner") != corner):
+            return YieldDriveResult(ok=False, action="renew", detail="state mismatch")
+        # read_yield_state() と同じ fail-closed 検証: 既存 expires_at が
+        # 欠損・非数値・非有限・非正・期限切れなら、activate の副作用を飛ばした
+        # 蘇生を拒否する。
+        expires = state.get("expires_at")
+        if (type(expires) not in (int, float) or not math.isfinite(expires)
+                or expires <= 0 or time.time() > expires):
+            return YieldDriveResult(ok=False, action="renew", detail="state expired")
+        state["expires_at"] = int(time.time()) + ttl_s
+        try:
+            fd, temporary = tempfile.mkstemp(
+                prefix=path.name, dir=str(path.parent),
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                    json.dump(state, handle, ensure_ascii=False)
+                os.replace(temporary, path)
+            finally:
+                try:
+                    os.unlink(temporary)
+                except FileNotFoundError:
+                    pass
+        except OSError:
+            return YieldDriveResult(ok=False, action="renew", detail="state write failed")
+        return YieldDriveResult(ok=True, action="renew", detail="ttl extended")
+    finally:
+        try:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        except OSError:
+            pass
+        os.close(lock_fd)
 
 
 def yield_renewal_due(state: dict, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
