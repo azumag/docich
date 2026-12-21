@@ -164,7 +164,15 @@ class Runtime:
         if selector_enabled:
             write_json(self.root / "selector-state.json", selection)
         quote_config = dict(self.config)
-        quote_config["symbols"] = selection["symbols"]
+        quote_symbols = list(selection["symbols"])
+        if (selector_enabled and isinstance(selector_config, dict)
+                and selector_config.get("feed") == "market-bridge"):
+            by_symbol = {candidate.symbol: candidate for candidate in candidates}
+            quote_symbols = [
+                symbol for symbol in quote_symbols
+                if symbol in held or getattr(by_symbol.get(symbol), "tradeable", None) is True
+            ]
+        quote_config["symbols"] = quote_symbols
         return quote_config, selection, candidates
 
     def tick(self, *, clock=time.time) -> dict:

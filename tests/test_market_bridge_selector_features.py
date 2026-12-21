@@ -88,7 +88,8 @@ def make_snapshot(sequence, ts, candidates, *, quotes=(), generation=1, source_e
 
 
 def build_history(builder, policy, *, start=START, end=NOW, start_sequence=1,
-                  skip=(), include_quote=False, tracked=False, generation=1):
+                  skip=(), include_quote=False, tracked=False, generation=1,
+                  turnover_multiplier=1.0):
     sequence = start_sequence - 1
     result = ([], {})
     volume = 0.0
@@ -98,7 +99,7 @@ def build_history(builder, policy, *, start=START, end=NOW, start_sequence=1,
         ts = float(integer_ts)
         step_volume = 100.0 if ts <= start + 30.0 else 300.0
         volume += step_volume
-        turnover += step_volume * 100.0
+        turnover += step_volume * 100.0 * turnover_multiplier
         price = 100.0 + (ts - start) * 0.1
         rows = () if ts in skip else (wire_candidate(ts, price, volume, turnover),)
         quotes = (wire_quote(ts, price),) if include_quote and rows else ()
@@ -386,9 +387,9 @@ class RuntimeIntegrationTests(unittest.TestCase):
             "sessions": ["2026-09-16"],
         })
 
-    def publish_envelope(self, root: Path):
-        raw = wire_candidate(NOW - 1)
-        snapshot = make_snapshot(1, NOW - 1, (raw,))
+    def publish_envelope(self, root: Path, *, sequence=1, raw=None):
+        raw = raw or wire_candidate(NOW - 1)
+        snapshot = make_snapshot(sequence, raw.source_ts, (raw,))
         envelope = Envelope(
             schema_version=1,
             snapshot=snapshot,
@@ -432,6 +433,46 @@ class RuntimeIntegrationTests(unittest.TestCase):
                 self.assertEqual(diagnostics["raw_candidate_count"], 1)
                 self.assertEqual(diagnostics["candidate_count"], 0)
                 self.assertEqual(diagnostics["reason"], "insufficient_history")
+            finally:
+                runtime.book.close()
+
+    def test_unknown_probe_is_subscribed_but_does_not_block_exit_quotes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = ROOT / "config" / "market-paper.toml"
+            text = source.read_text()
+            text = text.replace("[stocks]\nenabled = false", "[stocks]\nenabled = true", 1)
+            text = text.replace('feed = "file" # focused quote provider',
+                                'feed = "market-bridge" # focused quote provider', 1)
+            text = text.replace("[stocks.selector]\n", "[stocks.selector]\nenabled = true\n", 1)
+            text = text.replace(
+                'feed = "file" # deterministic fixture first; Moomoo/IBKR adapters require entitlement proof',
+                'feed = "market-bridge" # deterministic fixture first; Moomoo/IBKR adapters require entitlement proof',
+                1,
+            )
+            settings = root / "market.toml"
+            settings.write_text(text)
+            profile = root / "docich.toml"
+            profile.write_text("[paper_corner]\nimprove_agents = ''\n")
+            g = SimpleNamespace(state_dir=root / "run", config_path=profile)
+            runtime = Runtime(g, "stocks", settings)
+            try:
+                data_root = g.state_dir / "market-data"
+                data_root.mkdir(parents=True, exist_ok=True)
+                self.write_calendar(data_root)
+                builder = MarketBridgeFeatureBuilder(runtime.root)
+                (warmed, _diagnostics), next_sequence = build_history(
+                    builder, selector_policy(), turnover_multiplier=100.0)
+                self.assertEqual(len(warmed), 1)
+                raw = wire_candidate(NOW, 106.0, 2500.0, 25000000.0)
+                self.publish_envelope(data_root, sequence=next_sequence, raw=raw)
+                with patch("docich.trading.markets.market_bridge.linux_host_epoch", return_value="host-1"):
+                    result = runtime.tick(clock=lambda: NOW)
+                self.assertEqual(result["status"], "no_candidates")
+                selection = json.loads((runtime.root / "selector-state.json").read_text())
+                self.assertEqual(selection["symbols"], ["7203"])
+                desired = json.loads((data_root / "market-stocks-subscriptions.json").read_text())
+                self.assertEqual(desired["symbols"], ["JP.7203"])
             finally:
                 runtime.book.close()
 

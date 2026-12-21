@@ -159,7 +159,9 @@ worker/selector
 ```
 
 優先順位は保有銘柄、focused universe、探索対象の順とする。worker が新規 entry に使う symbol は最大20件を維持する。
-保有銘柄は決済監視のため常に探索対象より優先する。
+保有銘柄は決済監視のため常に探索対象より優先する。quote 反映待ちの探索 symbol は subscription desired state には含めるが、
+execution quote の読取対象は保有銘柄と同じ envelope で quote が確認できた symbol に限る。探索 symbol の quote 欠損で、
+利用できる保有銘柄の決済監視まで止めない。
 
 kabu の登録解除は共有端末で副作用を持つため、初期は additive-only を既定とする。
 `/unregister/all` は実装しない。個別 `/unregister` も、Windows inventory で他 kabu client がいないことと、
