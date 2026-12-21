@@ -13,7 +13,7 @@ from ..os_layer.commands import (VISIBLE_LIST_BATCH_MAX, menu_confirm_actions, m
                                  menu_to, move_actions, pad, roster_list_batch)
 from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers, _name_read_cleanly
-from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
+from ..os_layer.screen import BATTLE_FOREGROUND_KINDS, camp_body_target, castle_roofs, own_camps
 from ..os_layer.world import NAME
 from ..state.camp_policy import (BOSS_CAMP_EXEMPT_MONTHS,
                                  CH10_WH_RELAY_EXTRA_MONTHS,
@@ -72,16 +72,6 @@ END_STALL_READS = 3
 # map changes the frame digest on every observation.
 STRAY_MENU_KINDS = frozenset({'castle_menu', 'castle_info', 'general_list'})
 STRAY_MENU_BACKOUTS = 12
-# docich#7587: battle foreground frames, including the pending/draw kinds,
-# belong to the battle menu owners even when the policy has no readable
-# `battle` record. A defense started from an unreadable panel still reaches
-# egg_battle_menu_pending; holding it here returned [] forever and starved
-# egg_battle_menu_pending_step until the corner hit input_stalled.
-BATTLE_FOREGROUND_KINDS = frozenset({
-    'battle', 'battle_menu', 'battle_menu_pending', 'egg_battle_menu',
-    'egg_battle_menu_pending', 'egg_choice_menu', 'monster_menu',
-    'monster_menu_pending', 'okunote_menu', 'attack_started',
-    'defense_started', 'boss_attack_started', 'field_encounter_started'})
 # docich#4642: the monthly scan held the map and its stray-menu backout
 # cancelled sortie menus, so months passed with zero sorties. While the
 # month has no confirmed enemy-bound launch and a charted order can start,

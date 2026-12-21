@@ -16,6 +16,10 @@ the suite cannot see most of those changes. A change gets the Hanjuku suite when
 * no changed file is a seam module: a Hanjuku module that code outside Hanjuku
   imports directly, because that code then runs the changed module.
 
+A comment-only change gets the smaller comment suite when every changed file is in
+``COMMENT_ONLY``.  That suite covers the comment shell/Python/LLM paths and the
+tests that exercise them, without running unrelated game or corner suites.
+
 The normal Hanjuku suite is ``tests/test_hanjuku*.py`` plus tests that import
 ``docich.hanjuku*`` (AST-based, not a substring search). The generated speedrun
 copy is a separate target set: normal Hanjuku-only changes do not collect its
@@ -101,6 +105,43 @@ HANJUKU_ONLY = [
     'ops/vm_actions/tests/test_collect_diagnostics.py',
     'ops/vm_actions/tests/test_hanjuku*.py',
 ]
+COMMENT_ONLY = [
+    'src/docich/comment/**',
+    'scripts/comment/**',
+    'scripts/radio/direct_generate.sh',
+    'tests/test_comment*.py',
+    'tests/test_pr15_comment_migration.py',
+    'tests/test_direct_shell_migration.py',
+    'tests/test_direct_generate_cli.py',
+    'tests/test_model_output_guard.py',
+    'tests/test_viewer_chat_ack_identity.py',
+    'tests/test_broadcast_baseline.py',
+    'tests/test_ai_generate.py',
+    'tests/test_soren_comment_classifier_delegation.py',
+    'tests/test_webui_comment_gen_detail.py',
+    'tests/fixtures/comment*.json',
+    'docs/**',
+]
+COMMENT_TEST_PATTERNS = [
+    'tests/test_comment*.py',
+    'tests/test_pr15_comment_migration.py',
+    'tests/test_direct_shell_migration.py',
+    'tests/test_direct_generate_cli.py',
+    'tests/test_model_output_guard.py',
+    'tests/test_viewer_chat_ack_identity.py',
+    'tests/test_broadcast_baseline.py',
+    'tests/test_ai_generate.py',
+    'tests/test_soren_comment_classifier_delegation.py',
+    'tests/test_webui_comment_gen_detail.py',
+]
+COMMENT_TEST_TEXT_MARKERS = (
+    'docich.comment',
+    'scripts/comment',
+    'comment_runtime_policy',
+    'comment_screen',
+    'comment_semantic_quality',
+    'direct_generate.sh',
+)
 # Paths owned by the generated speedrun copy.  Changing only these selects the
 # much smaller speedrun target set; touching the shared family/manual-cancel
 # modules selects both normal and speedrun tests because both copies use them.
@@ -267,6 +308,11 @@ def choose_plan(changed: list[str], seams: set[str]) -> dict[str, object]:
                 'speedrun': False, 'node': False}
     outside = [path for path in changed if not path_selected(HANJUKU_ONLY, path)]
     if outside:
+        comment_outside = [path for path in changed if not path_selected(COMMENT_ONLY, path)]
+        if not comment_outside:
+            return {'suite': 'comment',
+                    'reason': f'{len(changed)} changed files, all comment-only',
+                    'speedrun': False, 'node': False}
         return {'suite': 'full', 'reason': f'changes outside Hanjuku: {outside[:5]}',
                 'speedrun': False, 'node': True}
     touched = sorted(seams.intersection(changed))
@@ -371,6 +417,25 @@ def hanjuku_targets(root: Path = ROOT, *, include_speedrun: bool = False) -> lis
     return sorted(set(targets))
 
 
+def comment_targets(root: Path = ROOT) -> list[str]:
+    """Pytest files that exercise the comment shell/Python/LLM paths."""
+    targets = []
+    for path in sorted((root / 'tests').glob('test_*.py')):
+        relative = path.relative_to(root).as_posix()
+        if path.name.startswith('test_ci_'):
+            continue
+        if path_selected(COMMENT_TEST_PATTERNS, relative):
+            targets.append(relative)
+            continue
+        try:
+            text = path.read_text(encoding='utf-8', errors='ignore')
+        except OSError:
+            continue
+        if any(marker in text for marker in COMMENT_TEST_TEXT_MARKERS):
+            targets.append(relative)
+    return sorted(set(targets))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest='command', required=True)
@@ -378,14 +443,15 @@ def main(argv: list[str] | None = None) -> int:
     decide_parser.add_argument('--base', default='')
     decide_parser.add_argument('--head', default='')
     targets_parser = commands.add_parser('targets')
-    targets_parser.add_argument('suite', choices=('full', 'hanjuku', 'hanjuku_speedrun'))
+    targets_parser.add_argument('suite', choices=('full', 'hanjuku', 'hanjuku_speedrun', 'comment'))
     targets_parser.add_argument('--include-speedrun', action='store_true')
     args = parser.parse_args(argv)
     if args.command == 'decide':
         plan = decide_plan(args.base, args.head)
         print(f"{plan['suite']} suite: {plan['reason']}", file=sys.stderr)
         job_name = {'full': 'full-suite', 'hanjuku': 'hanjuku-suite',
-                    'hanjuku_speedrun': 'hanjuku-speedrun-suite', 'none': 'test-suite'}[str(plan['suite'])]
+                    'hanjuku_speedrun': 'hanjuku-speedrun-suite', 'comment': 'comment-suite',
+                    'none': 'test-suite'}[str(plan['suite'])]
         print(f"suite={plan['suite']}")
         print(f"job_name={job_name}")
         print(f"speedrun={str(plan['speedrun']).lower()}")
@@ -394,6 +460,8 @@ def main(argv: list[str] | None = None) -> int:
         print('tests/')
     elif args.suite == 'hanjuku_speedrun':
         print('\n'.join(speedrun_targets()))
+    elif args.suite == 'comment':
+        print('\n'.join(comment_targets()))
     else:
         print('\n'.join(hanjuku_targets(include_speedrun=args.include_speedrun)))
     return 0

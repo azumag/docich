@@ -254,7 +254,7 @@ jobs:
           python3 -m pytest -q "${files[@]}" --durations=50 --durations-min=0.1 -n 4 --dist worksteal --junitxml="${{runner.temp}}/junit-${{matrix.shard}}.xml"
       - name: Single-threaded scene-process contracts (serial)
         # Runs on shard 1 only; the file is not part of the sharded collection.
-        if: matrix.shard == 1 && needs.test-scope.outputs.suite != 'hanjuku_speedrun'
+        if: matrix.shard == 1 && (needs.test-scope.outputs.suite == 'full' || needs.test-scope.outputs.suite == 'hanjuku')
         # tests/test_hanjuku_scene_process.py proves the scene owner only runs
         # in a process with exactly one thread (/proc/self/task). Every
         # pytest-xdist worker carries an execnet receiver thread, so this file

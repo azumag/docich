@@ -72,6 +72,17 @@ class Warnings:
         print(f'audio-priority: warning operation={operation} pid={pid} tid={tid} '
               f'errno={code} (same warning limited to once per 60s)', file=sys.stderr, flush=True)
 
+    def report_note(self, operation: str, code: str, pid: int):
+        # OSError を伴わない警告（readback 不一致など）に同じ 60 秒スロットルを適用する。
+        self.errors += 1
+        key = (operation, code)
+        now = time.monotonic()
+        if key in self._last and now - self._last[key] < 60:
+            return
+        self._last[key] = now
+        print(f'audio-priority: warning operation={operation} pid={pid} '
+              f'errno={code} (same warning limited to once per 60s)', file=sys.stderr, flush=True)
+
 
 def _is_encoder_ffmpeg(p: Proc) -> bool:
     # 配信エンコーダ(FLV出力)だけ。PNGキャプチャ等の短命ffmpegは含めない。
@@ -245,9 +256,7 @@ def apply_scope_weight(proc: Proc, uid: int, weight: int, dry_run: bool,
             handle.write(f'{weight}\n')
         readback = int(_read(weight_file).strip())
         if readback != weight:
-            print(f'audio-priority: warning operation=scope-weight-readback pid={proc.pid} '
-                  f'errno=MISMATCH (same warning limited to once per 60s)', file=sys.stderr, flush=True)
-            warnings.errors += 1
+            warnings.report_note('scope-weight-readback', 'MISMATCH', proc.pid)
             return False
     except OSError as exc:
         warnings.report('scope-weight-write', exc, proc.pid)

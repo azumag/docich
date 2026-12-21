@@ -5642,7 +5642,7 @@ def test_boss_entry_panel_unread_files_separate_kind(runtime_dir):
     title = audit._issue_title(record)
     assert 'ボス戦の画面を読めず終了' in title and 'アテナ' in title
     rendered = audit.render(record)
-    assert '敵名・HP・メニュー測定は一度も未読' in rendered
+    assert '敵名・HP・メニュー測定は一度も読めず' in rendered
 
 
 def test_boss_entry_readable_panel_stays_resource_unused(runtime_dir):

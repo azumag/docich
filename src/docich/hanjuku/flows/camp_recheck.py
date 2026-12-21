@@ -11,6 +11,7 @@ from ..state.recall_phases import (CampRecheckStage, RecallStage,
                                    coerce_camp_recheck_stage, coerce_recall_stage,
                                    RecallVerificationStatus)
 from ..state.regions import flow as _flow, journal as _journal, plan as _plan_region, owned_value, sorties as _sorties
+from ..os_layer.screen import BATTLE_FOREGROUND_KINDS
 
 RETRY_TICKS = 30
 ATTEMPT_LIMIT = 3
@@ -963,7 +964,7 @@ def interrupt(screen, mem):
     recall_state = _flow(mem).get('recall')
     state = raw_state or (recall_state if isinstance(recall_state, dict) else {})
     if (state.get('retreat_recheck') or state.get('anonymous_recheck')) and (
-            mem.get('battle') or screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu', 'egg_choice_menu', 'attack_started', 'defense_started', 'boss_attack_started'} or _flow(mem).get('month_sub') or not owns_dialog(screen, mem)):
+            mem.get('battle') or screen.kind in BATTLE_FOREGROUND_KINDS or _flow(mem).get('month_sub') or not owns_dialog(screen, mem)):
         general, tick = state.get('general'), mem.get('tick')
         row = _scope(mem).get(general) if isinstance(general, str) else None
         if (isinstance(row, dict) and type(tick) is int

@@ -76,7 +76,7 @@ def test_the_suite_is_cut_into_twelve_pre_split_shards_that_each_keep_the_whole_
     # The one-thread file is outside the sharded collection, so exactly one shard runs it.
     assert '--exclude tests/test_hanjuku_scene_process.py' in step
     serial = job.split('      - name: Single-threaded scene-process contracts (serial)\n', 1)[1]
-    assert "        if: matrix.shard == 1 && needs.test-scope.outputs.suite != 'hanjuku_speedrun'\n" in serial.split('        run:', 1)[0]
+    assert "        if: matrix.shard == 1 && (needs.test-scope.outputs.suite == 'full' || needs.test-scope.outputs.suite == 'hanjuku')\n" in serial.split('        run:', 1)[0]
     # The shard splitter ships beside the scope script it is loaded from.
     assert (WORKFLOW.parent.parent / 'scripts/ci_shard.py').is_file()
 
@@ -127,6 +127,7 @@ def _gate() -> str:
     ('full', 'success', 'success', 'success', 'success', True),
     ('hanjuku', 'success', 'success', 'success', 'success', True),
     ('hanjuku_speedrun', 'success', 'success', 'success', 'success', True),
+    ('comment', 'success', 'success', 'success', 'success', True),
     ('none', 'success', 'skipped', 'skipped', 'success', True),
     ('full', 'success', 'success', 'failure', 'success', False),
     ('hanjuku', 'success', 'failure', 'success', 'success', False),

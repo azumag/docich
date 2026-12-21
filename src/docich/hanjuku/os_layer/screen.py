@@ -1794,6 +1794,18 @@ _HUD_HEADER = re.compile(r'(?:(\d+)わ *)?(\d+)ねん *(\d+)のつき *[+＋]?(\
 # pending kinds: the static-box accept path (#6575) hands the screen to the
 # normal summon owner, which needs that cursor (#6656: without it every
 # unknown static box ended in battle_egg_attack_unread_cursor_held).
+# docich#7603: canonical battle-foreground kind set shared by the flows.
+# #7587/#7591 showed that pending/draw kinds belong to the battle menu owners
+# even when no readable `battle` record exists; each flow used to carry its own
+# incomplete copy and leaked pending frames into unrelated handlers. Flows with
+# intentional extras (month_menu, shop kinds, ...) compose this set with their
+# own additions instead of duplicating the battle core.
+BATTLE_FOREGROUND_KINDS = frozenset({
+    'battle', 'battle_menu', 'battle_menu_pending', 'egg_battle_menu',
+    'egg_battle_menu_pending', 'egg_choice_menu', 'monster_menu',
+    'monster_menu_pending', 'okunote_menu', 'attack_started',
+    'defense_started', 'boss_attack_started', 'field_encounter_started'})
+
 _KNIGHT_MENU_KINDS = frozenset({'battle_menu', 'battle_menu_pending', 'monster_menu', 'monster_menu_pending',
                               'egg_battle_menu_pending',
                               'egg_battle_menu', 'okunote_menu', 'egg_choice_menu', 'card_select'})

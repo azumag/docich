@@ -144,8 +144,18 @@ def test_audio_migration_files_run_full_suite_even_beside_documentation(relevant
     'scripts/comment/comment_lib.sh',
     'scripts/comment/comment_semantic_quality.py',
 ])
-def test_comment_migration_files_run_full_suite_even_beside_documentation(relevant, seams):
-    assert scope.choose_suite(['docs/a.md', relevant], seams)[0] == 'full'
+def test_comment_migration_files_get_comment_suite_even_beside_documentation(relevant, seams):
+    assert scope.choose_suite(['docs/a.md', relevant], seams)[0] == 'comment'
+
+
+@pytest.mark.parametrize('changed', [
+    ['src/docich/comment/guard.py'],
+    ['src/docich/comment/screen_cli.py', 'scripts/comment/comment.sh'],
+    ['tests/test_comment_guard.py', 'tests/fixtures/comment_guard_golden.json'],
+    ['scripts/radio/direct_generate.sh'],
+])
+def test_comment_only_changes_get_the_comment_suite(changed, seams):
+    assert scope.choose_suite(changed, seams)[0] == 'comment'
 
 
 def test_no_change_list_gets_the_full_suite(seams):
@@ -253,3 +263,13 @@ def test_targets_command_prints_pytest_arguments():
     assert run('hanjuku') == scope.hanjuku_targets()
     assert run('hanjuku', '--include-speedrun') == scope.hanjuku_targets(include_speedrun=True)
     assert run('hanjuku_speedrun') == scope.speedrun_targets()
+    assert run('comment') == scope.comment_targets()
+
+
+def test_comment_suite_covers_comment_paths_without_unrelated_games():
+    targets = scope.comment_targets()
+    assert 'tests/test_comment_guard.py' in targets
+    assert 'tests/test_pr15_comment_migration.py' in targets
+    assert 'tests/test_direct_shell_migration.py' in targets
+    assert 'tests/test_pokete_auto.py' not in targets
+    assert 'tests/test_hanjuku_goals.py' not in targets

@@ -27,6 +27,7 @@ from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, PREPARE_SORTI
                            HOUSE_BOSS_DEFER_PHASES, coerce as _coerce_phase,
                            house_state, set_house_state, clear_house_state,
                            is_status_phase)
+from ..os_layer.screen import BATTLE_FOREGROUND_KINDS
 
 # The heart's centre and the selectable cell differ by half a view pixel
 # (four field pixels). Chapter 2's successful isolated trip used (128, 94).
@@ -1818,19 +1819,15 @@ def _step_once(screen, mem, frame):
         state['roster_invalidated'] = True
         return _exit(mem, '月が変わったため一覧の同一scanを破棄して次の再観測へ戻る')
     receipts.page(mem, roster(screen))
-    owns_observation = (bool(mem.get('battle')) or bool(_flow(mem).get('month_sub')) or screen.kind in {
-        'battle', 'battle_menu', 'egg_battle_menu', 'egg_choice_menu', 'monster_menu',
-        'okunote_menu', 'attack_started', 'defense_started', 'boss_attack_started',
-        'field_encounter_started'})
+    owns_observation = (bool(mem.get('battle')) or bool(_flow(mem).get('month_sub'))
+                        or screen.kind in BATTLE_FOREGROUND_KINDS)
     if not owns_observation:
         state['total'] += 1
     if mem.get('battle') and screen.kind == 'map':
         return []  # battle_end needs two map observations; do not start an unrelated sortie between them
     # Repair must never consume unrelated battle commands or monthly menus.
-    if (mem.get('battle') or screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'egg_choice_menu',
-            'monster_menu', 'okunote_menu', 'attack_started', 'defense_started', 'boss_attack_started',
-            'field_encounter_started',
-            'month_menu', 'shop_quantity', 'shop_quantity_prompt', 'shop_exit_confirm', 'discharge_menu'}
+    if (mem.get('battle') or screen.kind in BATTLE_FOREGROUND_KINDS
+            or screen.kind in {'month_menu', 'shop_quantity', 'shop_quantity_prompt', 'shop_exit_confirm', 'discharge_menu'}
             or _flow(mem).get('month_sub')):
         if phase not in ('travel', 'close', 'repair_recheck'):
             state['interrupted'] = True
