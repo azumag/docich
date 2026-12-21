@@ -159,6 +159,15 @@ def test_sanitize_context_preserves_display_names_ending_in_429():
     assert prompt.sanitize_context("API error: 429") == prompt.NONE
 
 
+def test_429_error_pattern_is_synchronized_with_shell_and_contexts():
+    canonical = next(pattern.pattern for pattern in prompt._ERROR_PATTERNS
+                     if "rate limit" in pattern.pattern)
+    shell = (ROOT / "scripts/comment/comment.sh").read_text(encoding="utf-8")
+    contexts = (ROOT / "src/docich/comment/contexts.py").read_text(encoding="utf-8")
+    assert shell.count(canonical) == 2
+    assert contexts.count(canonical) == 1
+
+
 def test_dominant_category_rejects_malformed_rows_like_the_legacy_exit_1():
     assert prompt.dominant_category(["not-a-dict"]) is None
     assert prompt.dominant_category("[]") is None

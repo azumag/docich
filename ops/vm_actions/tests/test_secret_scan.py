@@ -57,6 +57,13 @@ def test_ignores_allowlisted_samples_placeholders_and_inline_allow() -> None:
     assert secret_scan.scan_text(text) == []
 
 
+def test_strict_scan_ignores_inline_allow_marker() -> None:
+    raw_secret = "ghp_" + "Z" * 36
+    text = f"viewer supplied: {raw_secret}  # secret-scan:allow\n"
+    assert secret_scan.scan_text(text) == []
+    assert any(f.rule == "github-token" for f in secret_scan.scan_text(text, strict=True))
+
+
 def test_cli_json_and_redact_and_missing_file() -> None:
     raw_secret = "ghp_" + ("X9y8Z7w6V5u4" * 3)
     with tempfile.TemporaryDirectory() as td:

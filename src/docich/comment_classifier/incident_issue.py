@@ -67,6 +67,7 @@ _REPO = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 _ASSET_URL = re.compile(r"https://github\.com/user-attachments/assets/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
 _EVIDENCE_FILE = re.compile(r"[a-f0-9]{32}(?:\.(?:jpg|jpeg|png|webp|ops\.txt))\Z")
 _EVIDENCE_TEMP_FILE = re.compile(r"\.[a-f0-9]{32}\.(?:[0-9]+\.(?:jpg|ops)\.tmp|jpg\.[A-Za-z0-9_]{6,16})\Z")
+EVIDENCE_TEMP_GRACE_SECONDS = 300
 _SCREENSHOT_TYPES = {
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
@@ -510,7 +511,8 @@ def cleanup_evidence_dir(directory: str | None, *, now: float | None = None,
                     continue
                 if _EVIDENCE_TEMP_FILE.fullmatch(child.name):
                     try:
-                        child.unlink()
+                        if current - child.stat().st_mtime >= EVIDENCE_TEMP_GRACE_SECONDS:
+                            child.unlink()
                     except OSError:
                         pass
                     continue
@@ -560,7 +562,9 @@ def _existing(runner, repo: str, key: str) -> dict | None:
                     and f"fingerprint={key}" in item["body"]):
                 return item
         if position == len(queries) - 1:
-            return None
+            if failure is None:
+                return None
+            break
     raise GhError("duplicate check failed") from failure
 
 
@@ -570,7 +574,7 @@ def _scan_clean(path: str) -> bool:
     if not scanner.is_file():
         return False
     try:
-        completed = subprocess.run([sys.executable, str(scanner), path],
+        completed = subprocess.run([sys.executable, str(scanner), "--strict", path],
                                    capture_output=True, timeout=GH_TIMEOUT_SECONDS,
                                    check=False)
     except (OSError, subprocess.SubprocessError):
