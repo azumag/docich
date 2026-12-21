@@ -205,6 +205,19 @@ def state_age():
         return 9999
 
 
+def yield_active():
+    try:
+        state = json.loads((ROOT / "tmp/state/broadcast_yield.json").read_text(encoding="utf-8"))
+    except Exception:
+        return False
+    if not isinstance(state, dict) or state.get("active") is not True:
+        return False
+    expires = state.get("expires_at")
+    if isinstance(expires, (int, float)) and time.time() > expires:
+        return False
+    return True
+
+
 def run():
     if not ROOT.is_dir() or not (ROOT / "soviet_local.mjs").is_file():
         raise Refused(10, "production Soren root unavailable")
@@ -293,10 +306,14 @@ def run():
             if state_age() >= 30:
                 continue
             try:
-                tail = log.read_text(encoding="utf-8", errors="replace")[-8000:]
+                tail = log.read_text(encoding="utf-8", errors="replace")[-65536:]
             except OSError:
                 tail = ""
             if re.search(r"Target page, context or browser has been closed|browser has been closed|EADDRINUSE|^Node\.js v", tail, re.M):
+                continue
+            if yield_active() and (
+                "BGM volume set to 0" not in tail or "SE volume set to 0" not in tail
+            ):
                 continue
             new_pid = fresh[0]
             break
