@@ -455,6 +455,24 @@ def test_direct_chain_budget_follows_the_lane(tmp_path, label, budget):
     assert dispatch_module.DIRECT_CHAIN_BUDGET_SEC == direct_http.CHAT_LIMITS.max_timeout_sec
 
 
+def test_comment_explicit_chain_budget_is_honored(tmp_path):
+    # docich#7600: 画面付き COMMENT は frame 有効窓（最大60s）の明示 budget を
+    # 持てる。45s の既定 clamp に潰されないこと。
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0",
+           "DOCICH_LLM_TELEMETRY": "0"}
+    request = DispatchRequest(label="COMMENT:x", prompt="synthetic",
+        agents=parse_agents("openrouter-api:openai/gpt-4.1-nano", env),
+        timeout_sec=300, direct_chain_budget_sec=58.)
+    clock = [100.]
+    budgets = []
+    def provider(spec, request, timeout, provider_env):
+        budgets.append(timeout)
+        return ProviderResult(0, output="ok")
+    with mock.patch.object(dispatch_module.time, "monotonic", side_effect=lambda: clock[0]):
+        result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
+    assert result.returncode == 0 and budgets == [58.]
+
+
 def test_direct_generation_chain_budget_still_yields_to_a_shorter_caller_deadline(tmp_path):
     env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0",
            "DOCICH_LLM_TELEMETRY": "0"}
@@ -490,7 +508,7 @@ def test_explicit_direct_chain_budget_lets_a_validator_failure_fall_back(tmp_pat
 
 
 @pytest.mark.parametrize("label,budget", [
-    ("COMMENT:x", 100.), ("CORNER:x", 0), ("CORNER:x", 361.), ("CORNER:x", float("nan")),
+    ("SYSTEM:x", 100.), ("CORNER:x", 0), ("CORNER:x", 361.), ("CORNER:x", float("nan")),
     ("CORNER:x", True), ("CORNER:x", "300"),
 ])
 def test_direct_chain_budget_is_bounded_and_generation_only(tmp_path, label, budget):
