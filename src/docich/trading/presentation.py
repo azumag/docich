@@ -276,6 +276,14 @@ def _threshold_phrase(item: Mapping[str, object]) -> str:
     return f"{_plain_number(threshold)}{op_ja}"
 
 
+def _stop_loss_threshold_phrase(item: Mapping[str, object]) -> str:
+    if str(item.get("op") or "") == "between" and item.get("threshold_upper") is not None:
+        nearest = abs(_pct_from_bps(item.get("threshold_upper")))
+        farthest = abs(_pct_from_bps(item.get("threshold")))
+        return f"{_plain_number(nearest)}%〜{_plain_number(farthest)}%の範囲"
+    return f"{_plain_number(abs(_pct_from_bps(item.get('threshold'))))}%以上"
+
+
 def _condition_reason(item: Mapping[str, object], *, reason_code: str = "") -> str:
     feature = str(item.get("feature") or "")
     observed = item.get("observed")
@@ -291,15 +299,17 @@ def _condition_reason(item: Mapping[str, object], *, reason_code: str = "") -> s
             if reason_code == "take_profit":
                 return f"{estimate}、利確基準{threshold}"
             if reason_code == "stop_loss":
-                return f"{estimate}、損切り基準{_plain_number(abs(_pct_from_bps(item.get('threshold'))))}%以上"
+                return f"{estimate}、損切り基準{_stop_loss_threshold_phrase(item)}"
             return f"{estimate}、条件{threshold}"
         direction = "上昇" if pct >= 0 else "下落"
         if reason_code == "take_profit":
             return f"平均取得価格から{_plain_number(abs(pct))}%{direction}、利確基準{threshold}"
         if reason_code == "stop_loss":
-            return f"平均取得価格から{_plain_number(abs(pct))}%{direction}、損切り基準{_plain_number(abs(_pct_from_bps(item.get('threshold'))))}%以上"
+            return f"平均取得価格から{_plain_number(abs(pct))}%{direction}、損切り基準{_stop_loss_threshold_phrase(item)}"
         return f"平均取得価格から{_plain_number(abs(pct))}%{direction}、条件{threshold}"
     if feature == "hold_minutes":
+        if str(item.get("op") or "") == "between":
+            return f"保有{_duration(observed)}、基準{threshold}"
         return f"保有{_duration(observed)}、最大保有{_duration(item.get('threshold'))}を超過したこと"
     if feature == "return_bps":
         pct = _pct_from_bps(observed)

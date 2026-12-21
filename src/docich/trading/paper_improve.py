@@ -459,7 +459,7 @@ def build_improve_prompt(facts: Mapping[str, object]) -> str:
         "}}\n"
         "condition は {\"feature\":...,\"lookback\":2〜24,\"op\":\">=|<=|>|<|between\","
         "\"threshold\":数値}。op=between のときだけ \"threshold_upper\":数値 を足し、"
-        "threshold〜threshold_upper の両端を含む範囲を1条件として使えます。上下限のある範囲を >= と <= の2条件に分けないでください。"
+        "threshold〜threshold_upper の両端を含む範囲を1条件として使えます。上下限のある範囲を >= と <= の2条件に分けないでください。pnl_bpsの範囲がゼロをまたぐ条件は使わないでください。利確範囲は下限、損切り範囲は上限が費用基準です。hold_minutesの上限付き範囲は、必ず発火する時間手じまいの代替にしないでください。"
         "entryで使えるfeatureは return_bps, zscore, rsi, "
         "sma_gap_bps, volatility_bps, breakout_bps, drawdown_bps。exitではこれらに加えて "
         "pnl_bps, hold_minutes が使えます。pnl_bps と hold_minutes にlookbackは不要です。\n"

@@ -420,6 +420,59 @@ def test_edge_constraint_requires_a_take_profit():
     assert edge_constraint_violation(spec) == "edge_below_cost:no_take_profit"
 
 
+def test_edge_constraint_accepts_valid_pnl_and_hold_ranges():
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec(
+        {"feature": "pnl_bps", "op": "between", "threshold": 100, "threshold_upper": 150},
+        {"feature": "pnl_bps", "op": "between", "threshold": -150, "threshold_upper": -100},
+        {"feature": "hold_minutes", "op": "between", "threshold": 60, "threshold_upper": 120},
+    )
+    assert edge_constraint_violation(spec) is None
+
+
+@pytest.mark.parametrize("condition, reason", [
+    ({"feature": "pnl_bps", "op": "between", "threshold": 20, "threshold_upper": 60},
+     "edge_below_cost:take_profit"),
+    ({"feature": "pnl_bps", "op": "between", "threshold": -120, "threshold_upper": -50},
+     "edge_below_cost:stop_loss"),
+    ({"feature": "pnl_bps", "op": "between", "threshold": -100, "threshold_upper": 150},
+     "edge_below_cost:pnl_range_crosses_zero"),
+    ({"feature": "hold_minutes", "op": "between", "threshold": 30, "threshold_upper": 120},
+     "edge_below_cost:hold_minutes"),
+])
+def test_edge_constraint_rejects_cost_losing_range_exits(condition, reason):
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec({"feature": "pnl_bps", "op": ">=", "threshold": 150}, condition)
+    assert edge_constraint_violation(spec) == reason
+
+
+def test_edge_constraint_does_not_count_a_stop_range_as_a_take_profit():
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec(
+        {"feature": "pnl_bps", "op": "between", "threshold": -150, "threshold_upper": -100},
+        {"feature": "hold_minutes", "op": "between", "threshold": 60, "threshold_upper": 120},
+    )
+    assert edge_constraint_violation(spec) == "edge_below_cost:no_take_profit"
+
+
+def test_common_candidate_validation_applies_cost_rules_to_range_exits():
+    from docich.trading.paper_improve import PaperImproveError, parse_experiment_candidate
+    payload = experiment_payload("range-exit-valid")
+    payload["exit_rules"][0]["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": 100, "threshold_upper": 150,
+    }
+    text = json.dumps({"strategy_experiment": payload})
+    spec = parse_experiment_candidate(text)
+    assert spec.exit_rules[0].conditions[0].threshold_upper == D("150")
+
+    payload = experiment_payload("range-exit-crossing")
+    payload["exit_rules"][0]["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": -100, "threshold_upper": 150,
+    }
+    with pytest.raises(PaperImproveError, match="pnl_range_crosses_zero"):
+        parse_experiment_candidate(json.dumps({"strategy_experiment": payload}))
+
+
 def test_loading_an_existing_experiment_is_not_constrained():
     # Running experiments and LIVE policies keep loading even with a 60 bps take profit.
     spec = _edge_spec({"feature": "pnl_bps", "op": ">=", "threshold": 60})

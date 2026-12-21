@@ -17,6 +17,7 @@ import time
 from statistics import fmean, pstdev
 from typing import Mapping, Sequence
 
+from .exit_ranges import pnl_bps_between_role
 from .market_data import MarketFrame
 from .models import Opportunity, TradingValidationError, as_decimal
 from .paper import paper_book_execution_price, paper_execution_price
@@ -788,7 +789,20 @@ def edge_constraint_violation(spec: StrategyExperiment) -> str | None:
             elif cond.feature == "pnl_bps" and cond.op in ("<=", "<"):
                 if cond.threshold > -MIN_STOP_LOSS_BPS:
                     return "edge_below_cost:stop_loss"
+            elif cond.feature == "pnl_bps" and cond.op == "between":
+                role = pnl_bps_between_role(cond)
+                if role == "zero_crossing":
+                    return "edge_below_cost:pnl_range_crosses_zero"
+                if role == "take_profit":
+                    take_profits += 1
+                    if cond.threshold < MIN_TAKE_PROFIT_BPS:
+                        return "edge_below_cost:take_profit"
+                elif cond.threshold_upper > -MIN_STOP_LOSS_BPS:
+                    return "edge_below_cost:stop_loss"
             elif cond.feature == "hold_minutes" and cond.op in (">=", ">"):
+                if cond.threshold < MIN_HOLD_MINUTES:
+                    return "edge_below_cost:hold_minutes"
+            elif cond.feature == "hold_minutes" and cond.op == "between":
                 if cond.threshold < MIN_HOLD_MINUTES:
                     return "edge_below_cost:hold_minutes"
     if take_profits == 0:
