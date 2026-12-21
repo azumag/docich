@@ -145,6 +145,12 @@ def test_pre_post_scanner_rejects_a_real_looking_secret(tmp_path):
     assert ii._scan_clean(str(path)) is True
 
 
+def test_pre_post_scanner_does_not_honor_viewer_supplied_allow_marker(tmp_path):
+    path = tmp_path / "body.md"
+    path.write_text("token ghp_" + "A" * 36 + "  # secret-scan:allow", encoding="utf-8")
+    assert ii._scan_clean(str(path)) is False
+
+
 def test_redacted_text_is_bounded_and_cannot_close_the_fence():
     text = "```" + "あ" * (ii.MAX_COMMENT_CHARS * 2)
     body = ii.reports([row(text)], source="twitch", now=1_800_000_000,
@@ -240,6 +246,16 @@ def test_failed_duplicate_check_does_not_create(tmp_path):
     gh = FakeGh(fail="list")
     result = file_rows([row("音が聞こえない")], gh, tmp_path)
     assert result["status"] == "error" and not gh.created
+
+
+def test_search_failure_followed_by_empty_fallback_is_not_a_clean_duplicate_check():
+    def runner(args):
+        if "--search" in args:
+            raise ii.GhError("search failed")
+        return "[]"
+
+    with pytest.raises(ii.GhError):
+        ii._existing(runner, "azumag/docich", "fingerprint")
 
 
 def test_busy_lock_skips_without_waiting(tmp_path):
@@ -433,26 +449,31 @@ def test_one_screenshot_is_uploaded_once_for_multiple_reports_in_a_batch(tmp_pat
 
 
 def test_cleanup_evidence_dir_only_removes_bounded_generated_names(tmp_path):
+    now = 1_800_000_000
     keep = tmp_path / ("a" * 32 + ".jpg")
     old = tmp_path / ("b" * 32 + ".ops.txt")
     other = tmp_path / "important.txt"
     hidden_tmp = tmp_path / ".partial.jpg.tmp"
-    generated_tmp = tmp_path / ("." + "c" * 32 + ".123.jpg.tmp")
-    capture_tmp = tmp_path / ("." + "c" * 32 + ".jpg.abcd1234")
-    for path in (keep, old, other, hidden_tmp, generated_tmp, capture_tmp):
+    stale_generated_tmp = tmp_path / ("." + "c" * 32 + ".123.jpg.tmp")
+    fresh_capture_tmp = tmp_path / ("." + "c" * 32 + ".jpg.abcd1234")
+    for path in (keep, old, other, hidden_tmp, stale_generated_tmp, fresh_capture_tmp):
         path.write_bytes(b"x")
     import os as _os
-    keep_time = 1_800_000_000 - 100
-    old_time = 1_800_000_000 - 90000
+    keep_time = now - 100
+    old_time = now - 90000
+    stale_tmp_time = now - ii.EVIDENCE_TEMP_GRACE_SECONDS - 1
+    fresh_tmp_time = now - ii.EVIDENCE_TEMP_GRACE_SECONDS + 1
     _os.utime(keep, (keep_time, keep_time))
     _os.utime(old, (old_time, old_time))
-    ii.cleanup_evidence_dir(str(tmp_path), now=1_800_000_000, ttl_seconds=86400)
+    _os.utime(stale_generated_tmp, (stale_tmp_time, stale_tmp_time))
+    _os.utime(fresh_capture_tmp, (fresh_tmp_time, fresh_tmp_time))
+    ii.cleanup_evidence_dir(str(tmp_path), now=now, ttl_seconds=86400)
     assert keep.exists()
     assert not old.exists()
     assert other.exists()
     assert hidden_tmp.exists()
-    assert not generated_tmp.exists()
-    assert not capture_tmp.exists()
+    assert not stale_generated_tmp.exists()
+    assert fresh_capture_tmp.exists()
 
 
 # ---------------------------------------------------------------- wiring

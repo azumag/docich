@@ -136,8 +136,12 @@ def _line_index(starts: list[int], offset: int) -> int:
     return bisect.bisect_right(starts, offset) - 1
 
 
-def scan_text(text: str) -> list[Finding]:
-    """本文を走査して Finding を返す（重複スパンは最初のルールだけ採用）。"""
+def scan_text(text: str, *, strict: bool = False) -> list[Finding]:
+    """本文を走査して Finding を返す（重複スパンは最初のルールだけ採用）。
+
+    strict=True ではテスト・文書用の inline allow marker も無効化する。
+    視聴者入力など非信頼テキストの最終防壁では必ず strict を使う。
+    """
     starts = [0]
     for m in re.finditer("\n", text):
         starts.append(m.end())
@@ -158,7 +162,7 @@ def scan_text(text: str) -> list[Finding]:
             line_end = text.find("\n", line_start)
             if line_end == -1:
                 line_end = len(text)
-            if ALLOW_MARKER in text[line_start:line_end]:
+            if not strict and ALLOW_MARKER in text[line_start:line_end]:
                 continue
 
             column = match.start() - line_start + 1
@@ -214,6 +218,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json", action="store_true", help="JSON で結果を出す")
     parser.add_argument("--redact", action="store_true", help="検出部を伏せた本文を stdout へ")
     parser.add_argument("--quiet", action="store_true", help="検出時も詳細を出さない（exit code のみ）")
+    parser.add_argument("--strict", action="store_true", help="secret-scan:allow 行もスキップしない")
     args = parser.parse_args(argv)
 
     try:
@@ -226,7 +231,7 @@ def main(argv: list[str] | None = None) -> int:
     redacted: list[str] = []
 
     for name, text in inputs:
-        findings = scan_text(text)
+        findings = scan_text(text, strict=args.strict)
         all_findings.extend((name, f) for f in findings)
         if args.redact:
             redacted.append(redact_text(text, findings))
