@@ -483,6 +483,28 @@ class ProviderFaultInjectionTests(unittest.TestCase):
             provider.poll()
             self.assertEqual(provider.readiness()[1], "sequence_regressed")
 
+    def test_same_host_provider_restart_resumes_published_cursor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)
+            self.assertEqual(first.poll().snapshot.sequence, 1)
+            client = ScriptedClient({"/v1/snapshot": snapshot_payload(sequence=2, upstream_sequence=2)})
+            restarted = make_provider(client, tmp)
+            env = restarted.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            self.assertEqual(env.snapshot.sequence, 2)
+            self.assertEqual(env.snapshot.upstream_sequence, 2)
+
+    def test_host_reboot_does_not_resume_published_cursor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)
+            self.assertEqual(first.poll().snapshot.sequence, 1)
+            client = ScriptedClient({"/v1/snapshot": snapshot_payload(sequence=2, upstream_sequence=2)})
+            after_reboot = make_provider(client, tmp, host_epoch="other-host")
+            env = after_reboot.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            self.assertEqual(env.snapshot.sequence, 1)
+            self.assertEqual(env.snapshot.upstream_sequence, 2)
+
     def test_new_generation_does_not_restart_published_sequence(self):
         with tempfile.TemporaryDirectory() as tmp:
             provider = make_provider(ScriptedClient({"/v1/snapshot": snapshot_payload()}), tmp)

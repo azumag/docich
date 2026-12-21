@@ -64,6 +64,27 @@ class MarketBridgeProvider:
         self._last_subscription_status = "disabled" if self.subscriptions_path is None else "absent"
         self._last_subscription_count = 0
         self._additive_subscription_symbols: set[str] = set()
+        self._restore_published_cursor()
+
+    def _restore_published_cursor(self) -> None:
+        """Resume the provider sequence after a same-host process restart.
+
+        The already published envelope is the cursor.  A different publisher or
+        Linux boot cannot safely continue the sequence and must bootstrap anew;
+        consumers reject cross-boot envelopes through host_epoch validation.
+        """
+        envelope = load_published(self.path)
+        if envelope is None:
+            return
+        if envelope.publisher != self.publisher or envelope.host_epoch != self.host_epoch:
+            return
+        snapshot = envelope.snapshot
+        if type(snapshot.sequence) is int and snapshot.sequence > 0:
+            self._published_sequence = snapshot.sequence
+        if (snapshot.generation == self.generation
+                and snapshot.source_epoch == self.source_epoch
+                and type(snapshot.upstream_sequence) is int and snapshot.upstream_sequence > 0):
+            self._last_upstream_sequence = snapshot.upstream_sequence
 
     @property
     def alive(self) -> bool:

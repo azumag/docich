@@ -8,7 +8,8 @@ from pathlib import Path
 from .core import decimal, stamp
 from .feeds import FeedUnavailable
 from .lab import write_json
-from .market_bridge import PublishedEnvelopeReader, WIRE_ENVELOPE_NAMES, wire_to_worker_symbol
+from .market_bridge import (PublishedEnvelopeReader, WIRE_ENVELOPE_NAMES,
+                            linux_host_epoch, wire_to_worker_symbol)
 from .selector import Candidate, SelectorPolicy
 
 STATE_NAME = "selector-feature-state.json"
@@ -67,11 +68,13 @@ class MarketBridgeFeatureBuilder:
         self.quote_missing_threshold = quote_missing_threshold
         self.quote_cooldown_s = float(quote_cooldown_s)
 
-    def _empty_state(self, generation: int = 0, source_epoch: str = "") -> dict:
+    def _empty_state(self, generation: int = 0, source_epoch: str = "",
+                     host_epoch: str = "") -> dict:
         return {
             "schema_version": 1,
             "generation": generation,
             "source_epoch": source_epoch,
+            "host_epoch": host_epoch,
             "last_envelope_sequence": 0,
             "samples": {},
             "quote_failures": {},
@@ -91,9 +94,11 @@ class MarketBridgeFeatureBuilder:
             return self._empty_state(), True
         generation = raw.get("generation")
         source_epoch = raw.get("source_epoch")
+        host_epoch = raw.get("host_epoch", "")
         sequence = raw.get("last_envelope_sequence")
         if (type(generation) is not int or generation < 0
                 or not isinstance(source_epoch, str) or len(source_epoch) > 200
+                or not isinstance(host_epoch, str) or len(host_epoch) > 200
                 or type(sequence) is not int or sequence < 0):
             return self._empty_state(), True
 
@@ -145,6 +150,7 @@ class MarketBridgeFeatureBuilder:
             "schema_version": 1,
             "generation": generation,
             "source_epoch": source_epoch,
+            "host_epoch": host_epoch,
             "last_envelope_sequence": sequence,
             "samples": samples,
             "quote_failures": quote_failures,
@@ -194,11 +200,14 @@ class MarketBridgeFeatureBuilder:
         }
         quote_map = self._quote_map(snapshot)
         current_symbols = set()
+        current_order: list[str] = []
         for raw in list(getattr(snapshot, "candidates", ()))[:MAX_SYMBOLS]:
             symbol, sample, raw_reason = self._raw_sample(raw, now, policy)
             if symbol is None:
                 counters["invalid_symbol"] += 1
                 continue
+            if symbol not in current_symbols:
+                current_order.append(symbol)
             current_symbols.add(symbol)
             if sample is None:
                 counters[raw_reason] += 1
@@ -247,6 +256,14 @@ class MarketBridgeFeatureBuilder:
             for symbol in list(mapping):
                 if symbol not in current_symbols and symbol not in state["samples"]:
                     del mapping[symbol]
+        if len(state["samples"]) > MAX_SYMBOLS:
+            rows_by_symbol = state["samples"]
+            preferred = [symbol for symbol in current_order if symbol in rows_by_symbol]
+            preferred_set = set(preferred)
+            remainder = [symbol for symbol in rows_by_symbol if symbol not in preferred_set]
+            remainder.sort(key=lambda symbol: rows_by_symbol[symbol][-1]["ts"], reverse=True)
+            keep = (preferred + remainder)[:MAX_SYMBOLS]
+            state["samples"] = {symbol: rows_by_symbol[symbol] for symbol in keep}
         return counters
 
     def _continuous_window(self, samples: list[dict], end_ts: float, window_s: int):
@@ -368,6 +385,11 @@ class MarketBridgeFeatureBuilder:
             symbol for symbol in tracked_symbols
             if isinstance(symbol, str) and re.fullmatch(r"[0-9A-Z]{4}", symbol)))
         state, state_reset = self._load_state(now)
+        host_epoch = linux_host_epoch()
+        if state.get("host_epoch") != host_epoch:
+            had_hosted_history = bool(state.get("host_epoch") or state["last_envelope_sequence"] or state["samples"])
+            state = self._empty_state(host_epoch=host_epoch)
+            state_reset = state_reset or had_hosted_history
         generation = int(getattr(snapshot, "generation", 0) or 0)
         source_epoch = str(getattr(snapshot, "source_epoch", "") or "")
         sequence = int(getattr(snapshot, "sequence", 0) or 0)
@@ -376,7 +398,7 @@ class MarketBridgeFeatureBuilder:
             generation_reset = bool(state["generation"] or state["source_epoch"])
             last_envelope_sequence = state["last_envelope_sequence"]
             had_identity = bool(state["generation"] or state["source_epoch"])
-            state = self._empty_state(generation, source_epoch)
+            state = self._empty_state(generation, source_epoch, host_epoch)
             state["last_envelope_sequence"] = last_envelope_sequence
             state_reset = state_reset or had_identity
 

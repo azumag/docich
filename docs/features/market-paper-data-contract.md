@@ -115,9 +115,12 @@ feature builder の実装契約:
 
 - 状態は `<state_dir>/market-paper/stocks/selector-feature-state.json` に bounded 保存し、diagnostics は
   `selector-feature-diagnostics.json` に出す。状態ファイルが壊れた場合は履歴を作ったことにせず warmup へ戻る。
-- 同じ `(generation, source_epoch)` の連続した envelope だけを時系列へ使う。generation/epoch が変わったら
-  価格・数量履歴を捨てる。provider-issued envelope sequence が逆行した場合は provider 再起動バグまたは世代混在の
-  可能性があるため、その銘柄だけでなく selector feed 全体を `sequence_regressed` で fail-closed にする。
+- 同じ `(generation, source_epoch, host_epoch)` の連続した envelope だけを時系列へ使う。generation/epoch が変わったら
+  価格・数量履歴を捨てる。Linux host が変わった場合は provider sequence cursor も含めて feature state を破棄し、
+  reboot を跨いだ古い sequence と新しい sequence を比較しない。provider-issued envelope sequence が同じ host で
+  逆行した場合は provider 再起動バグまたは世代混在の可能性があるため、その銘柄だけでなく selector feed 全体を
+  `sequence_regressed` で fail-closed にする。provider は同一 host/publisher の最後の published envelope から
+  sequence cursor を復元し、process restart だけで counter を 0 へ戻さない。
 - 観測不足の間は candidate を作らず、selector warmup として扱う。window 内で 10 秒を超える観測 gap がある場合は
   短時間変化率を計算しない。
 - momentum は window 内の最初の連続観測から最新観測までの価格変化率、bps。volatility は同じ window の
@@ -159,9 +162,12 @@ worker/selector
 ```
 
 優先順位は保有銘柄、focused universe、探索対象の順とする。worker が新規 entry に使う symbol は最大20件を維持する。
-保有銘柄は決済監視のため常に探索対象より優先する。quote 反映待ちの探索 symbol は subscription desired state には含めるが、
-execution quote の読取対象は保有銘柄と同じ envelope で quote が確認できた symbol に限る。探索 symbol の quote 欠損で、
-利用できる保有銘柄の決済監視まで止めない。
+保有銘柄は決済監視のため常に探索対象より優先する。selector improvement の forward measurement では、残っている
+subscription budget に baseline/candidate 両方の focused universe を探索対象として入れ、challenger だけが選ぶ銘柄を
+quote 欠損のまま採否判定へ使わない。quote 反映待ちの探索 symbol は subscription desired state には含めるが、
+execution quote feed も market-bridge の場合、execution quote の読取対象は保有銘柄と同じ envelope で quote が確認できた
+symbol に限る。探索 symbol の quote 欠損で、利用できる保有銘柄の決済監視まで止めない。実行 quote feed が file 等の
+独立した feed の場合は、selector 側 envelope に quote が無いことだけを理由にその feed の銘柄読取を止めない。
 
 kabu の登録解除は共有端末で副作用を持つため、初期は additive-only を既定とする。
 `/unregister/all` は実装しない。個別 `/unregister` も、Windows inventory で他 kabu client がいないことと、

@@ -287,7 +287,14 @@ def advance_selector_challenger(root: Path, candidates: list[Candidate], *, now:
     experiment["observations"] = int(experiment.get("observations", 0) or 0) + 1
     experiment["as_of"] = now
     write_json(experiment_path, experiment)
-    return selector_assessment(root)
+    measurement_symbols = []
+    for arm in experiment["arms"].values():
+        focused = arm.get("focused_symbols", [])
+        if isinstance(focused, list):
+            measurement_symbols.extend(symbol for symbol in focused if isinstance(symbol, str))
+    assessment = selector_assessment(root)
+    assessment["forward_symbols"] = list(dict.fromkeys(measurement_symbols))[:40]
+    return assessment
 
 
 def selector_assessment(root: Path) -> dict:

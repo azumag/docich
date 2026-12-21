@@ -223,7 +223,7 @@ def validate_snapshot(snap: Any, *, expected_market: str, expected_source: str,
         for value in (c.cumulative_volume, c.cumulative_turnover):
             if value is not None and (not _finite(value) or value < 0):
                 return False, "invalid_quote"
-        if c.received_ts and (not _finite(c.received_ts) or c.received_ts < c.source_ts - clock_skew_s):
+        if c.received_ts and (not _finite(c.received_ts) or c.received_ts < 0):
             return False, "invalid_quote"
 
     if snap.status == "unavailable":

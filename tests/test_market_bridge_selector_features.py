@@ -189,6 +189,17 @@ class WireRawCandidateTests(unittest.TestCase):
             self.assertEqual(candidates, [])
             self.assertEqual(diagnostics["reason"], "stale_data")
 
+    def test_future_ranking_timestamp_is_per_candidate_not_wire_wide_fatal(self):
+        candidate = wire_candidate(NOW - 1)
+        future = replace(candidate, source_ts=NOW + 10, received_ts=NOW)
+        snapshot = make_snapshot(1, NOW - 1, (future,))
+        self.assertEqual(validate_snapshot(snapshot, **self.validation_kwargs()), (True, "ok"))
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = MarketBridgeFeatureBuilder(Path(tmp))
+            candidates, diagnostics = builder.build(snapshot, NOW, selector_policy())
+            self.assertEqual(candidates, [])
+            self.assertEqual(diagnostics["reason"], "future_timestamp")
+
     def test_kabu_adapter_carries_raw_ranking_observations(self):
         class Client:
             def token_valid(self, now):
@@ -292,6 +303,27 @@ class FeatureBuilderTests(unittest.TestCase):
             self.assertEqual(len(candidates), 1)
             self.assertEqual(diagnostics["status"], "ok")
 
+    def test_state_cap_prefers_current_ranking_symbols(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            builder = MarketBridgeFeatureBuilder(root)
+            initial_symbols = [f"{index:04d}" for index in range(100)]
+            initial = tuple(
+                replace(wire_candidate(START), symbol=symbol)
+                for symbol in initial_symbols
+            )
+            builder.build(make_snapshot(1, START, initial), START + 1.0, selector_policy())
+            rotated_symbols = initial_symbols[:99] + ["0100"]
+            rotated = tuple(
+                replace(wire_candidate(START + 5.0), symbol=symbol)
+                for symbol in rotated_symbols
+            )
+            builder.build(make_snapshot(2, START + 5.0, rotated), START + 6.0, selector_policy())
+            state = json.loads((root / STATE_NAME).read_text())
+            self.assertEqual(len(state["samples"]), 100)
+            self.assertIn("0100", state["samples"])
+            self.assertNotIn("0099", state["samples"])
+
     def test_observation_gap_prevents_short_window_features(self):
         with tempfile.TemporaryDirectory() as tmp:
             builder = MarketBridgeFeatureBuilder(Path(tmp))
@@ -327,6 +359,20 @@ class FeatureBuilderTests(unittest.TestCase):
             candidates, diagnostics = builder.build(snapshot, ts + 1.0, selector_policy())
             self.assertEqual(candidates, [])
             self.assertTrue(diagnostics["continuity"]["generation_reset"])
+
+    def test_host_change_resets_feature_sequence_cursor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = MarketBridgeFeatureBuilder(Path(tmp))
+            with patch("docich.trading.markets.selector_features.linux_host_epoch", return_value="host-1"):
+                (candidates, _diagnostics), _next = build_history(builder, selector_policy())
+                self.assertEqual(len(candidates), 1)
+            ts = NOW + 5.0
+            raw = wire_candidate(ts, 107.0, 3000.0, 300000.0)
+            with patch("docich.trading.markets.selector_features.linux_host_epoch", return_value="host-2"):
+                candidates, diagnostics = builder.build(make_snapshot(1, ts, (raw,)), ts + 1.0, selector_policy())
+            self.assertEqual(candidates, [])
+            self.assertNotEqual(diagnostics["reason"], "sequence_regressed")
+            self.assertTrue(diagnostics["continuity"]["state_reset"])
 
     def test_lower_published_sequence_is_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -473,6 +519,96 @@ class RuntimeIntegrationTests(unittest.TestCase):
                 self.assertEqual(selection["symbols"], ["7203"])
                 desired = json.loads((data_root / "market-stocks-subscriptions.json").read_text())
                 self.assertEqual(desired["symbols"], ["JP.7203"])
+            finally:
+                runtime.book.close()
+
+    def test_unknown_bridge_probe_does_not_block_independent_file_execution_feed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = ROOT / "config" / "market-paper.toml"
+            text = source.read_text()
+            text = text.replace("[stocks]\nenabled = false", "[stocks]\nenabled = true", 1)
+            text = text.replace("[stocks.selector]\n", "[stocks.selector]\nenabled = true\n", 1)
+            text = text.replace(
+                'feed = "file" # deterministic fixture first; Moomoo/IBKR adapters require entitlement proof',
+                'feed = "market-bridge" # deterministic fixture first; Moomoo/IBKR adapters require entitlement proof',
+                1,
+            )
+            settings = root / "market.toml"
+            settings.write_text(text)
+            profile = root / "docich.toml"
+            profile.write_text("[paper_corner]\nimprove_agents = ''\n")
+            g = SimpleNamespace(state_dir=root / "run", config_path=profile)
+            runtime = Runtime(g, "stocks", settings)
+            try:
+                data_root = g.state_dir / "market-data"
+                data_root.mkdir(parents=True, exist_ok=True)
+                self.write_calendar(data_root)
+                builder = MarketBridgeFeatureBuilder(runtime.root)
+                (warmed, _diagnostics), next_sequence = build_history(
+                    builder, selector_policy(), turnover_multiplier=100.0)
+                self.assertEqual(len(warmed), 1)
+                raw = wire_candidate(NOW, 106.0, 2500.0, 25000000.0)
+                self.publish_envelope(data_root, sequence=next_sequence, raw=raw)
+                write_json(data_root / "market-stocks-quotes.json", {
+                    "market": "stocks",
+                    "realtime": True,
+                    "as_of": NOW,
+                    "quotes": [{
+                        "symbol": "7203", "ts": NOW, "bid": "105.9", "ask": "106.1",
+                        "bid_size": "100", "ask_size": "100", "tradeable": True,
+                        "source": "file-test",
+                    }],
+                })
+                with patch("docich.trading.markets.market_bridge.linux_host_epoch", return_value="host-1"):
+                    result = runtime.tick(clock=lambda: NOW)
+                self.assertEqual(result["status"], "ok")
+                selection = json.loads((runtime.root / "selector-state.json").read_text())
+                self.assertEqual(selection["symbols"], ["7203"])
+            finally:
+                runtime.book.close()
+
+    def test_challenger_forward_symbols_are_included_in_subscription_budget(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = ROOT / "config" / "market-paper.toml"
+            text = source.read_text()
+            text = text.replace("[stocks]\nenabled = false", "[stocks]\nenabled = true", 1)
+            text = text.replace('feed = "file" # focused quote provider',
+                                'feed = "market-bridge" # focused quote provider', 1)
+            text = text.replace("[stocks.selector]\n", "[stocks.selector]\nenabled = true\n", 1)
+            text = text.replace(
+                'feed = "file" # deterministic fixture first; Moomoo/IBKR adapters require entitlement proof',
+                'feed = "market-bridge" # deterministic fixture first; Moomoo/IBKR adapters require entitlement proof',
+                1,
+            )
+            settings = root / "market.toml"
+            settings.write_text(text)
+            profile = root / "docich.toml"
+            profile.write_text("[paper_corner]\nimprove_agents = ''\n")
+            g = SimpleNamespace(state_dir=root / "run", config_path=profile)
+            runtime = Runtime(g, "stocks", settings)
+            try:
+                data_root = g.state_dir / "market-data"
+                data_root.mkdir(parents=True, exist_ok=True)
+                self.write_calendar(data_root)
+                builder = MarketBridgeFeatureBuilder(runtime.root)
+                (warmed, _diagnostics), next_sequence = build_history(
+                    builder, selector_policy(), turnover_multiplier=100.0)
+                self.assertEqual(len(warmed), 1)
+                raw = wire_candidate(NOW, 106.0, 2500.0, 25000000.0)
+                self.publish_envelope(data_root, sequence=next_sequence, raw=raw)
+                assessment = {"status": "collecting", "forward_symbols": ["9984"]}
+                with patch("docich.trading.markets.market_bridge.linux_host_epoch", return_value="host-1"), \
+                        patch("docich.trading.markets.__main__.advance_selector_challenger", return_value=assessment):
+                    result = runtime.tick(clock=lambda: NOW)
+                self.assertEqual(result["status"], "no_candidates")
+                selection = json.loads((runtime.root / "selector-state.json").read_text())
+                self.assertEqual(selection["symbols"], ["7203"])
+                desired = json.loads((data_root / "market-stocks-subscriptions.json").read_text())
+                self.assertEqual(desired["symbols"], ["JP.7203", "JP.9984"])
+                experiment_status = json.loads((runtime.root / "selector-experiment-status.json").read_text())
+                self.assertNotIn("forward_symbols", experiment_status)
             finally:
                 runtime.book.close()
 

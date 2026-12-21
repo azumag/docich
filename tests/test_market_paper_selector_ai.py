@@ -21,12 +21,12 @@ def moment(text="2026-09-16T09:10:00+09:00"):
     return dt.datetime.fromisoformat(text).timestamp()
 
 
-def row(now, symbol="7203", price="1000", momentum="50", spread="5"):
+def row(now, symbol="7203", price="1000", momentum="50", spread="5", turnover="50000000"):
     return Candidate(
         symbol=symbol,
         ts=now,
         price=price,
-        turnover_jpy="50000000",
+        turnover_jpy=turnover,
         momentum_bps=momentum,
         volume_accel="2",
         volatility_bps="30",
@@ -103,6 +103,26 @@ class SelectorAIContractTests(unittest.TestCase):
         _opportunity(arm, {"7203": unknown})
         self.assertEqual(arm["samples"], 0)
         self.assertEqual(arm["opportunity_sum_bps"], "0")
+
+    def test_forward_measurement_reports_both_arm_universes(self):
+        baseline = SelectorPolicy(focused_universe_count=1)
+        proposal = SelectorPolicy(focused_universe_count=1, min_turnover_jpy="75000000")
+        write_json(self.root / "selector-challenger.json", {
+            "id": "b" * 24,
+            "baseline": asdict(baseline),
+            "candidate": asdict(proposal),
+            "created_at": self.now,
+            "report_id": "report-forward",
+            "reason": "fixture",
+            "mode": "paper",
+            "live_enabled": False,
+        })
+        rows = [
+            row(self.now, "7203", "1000", "100"),
+            row(self.now, "9984", "2000", "80", turnover="100000000"),
+        ]
+        result = advance_selector_challenger(self.root, rows, now=self.now, session_start=self.now - 120)
+        self.assertEqual(result["forward_symbols"], ["7203", "9984"])
 
     def _write_ready(self, *, candidate_sum="400", baseline_sum="200", candidate_churn=1,
                      baseline_churn=1):
