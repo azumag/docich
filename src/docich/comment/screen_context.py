@@ -22,8 +22,9 @@ from dataclasses import dataclass, field
 from docich.llm.images import ImageAttachment
 
 MAX_STATE_BYTES = 65536
-MAX_CAPTURE_SECONDS = 0.5
+MAX_CAPTURE_SECONDS = 2.0
 MAX_FRAME_AGE_SECONDS = 5.0
+MAX_REPLY_FRAME_AGE_SECONDS = 60.0
 TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,128}\Z")
 
 
@@ -229,9 +230,11 @@ class ScreenContextProvider:
             raise ValueError("scene_changed")
         return ScreenFrame(image, scene, acquired_at, started)
 
-    def current(self, frame: ScreenFrame) -> bool:
+    def current(self, frame: ScreenFrame, *, max_age: float = MAX_FRAME_AGE_SECONDS) -> bool:
         try:
+            if type(max_age) not in (int, float) or not math.isfinite(max_age) or max_age < 0:
+                return False
             age = self.clock() - frame.capture_started_monotonic
-            return (0 <= age <= MAX_FRAME_AGE_SECONDS and self.reader() == frame.scene)
+            return (0 <= age <= max_age and self.reader() == frame.scene)
         except Exception:
             return False
