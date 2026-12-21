@@ -41,10 +41,13 @@ class YieldDriveResult:
 
 def _run_control(args: list[str], *, script: str, timeout_s: float = 15.0) -> YieldDriveResult:
     action = args[0] if args else "?"
+    env = os.environ.copy()
+    if not env.get("DISPLAY"):
+        env["DISPLAY"] = env.get("DOCICH_DISPLAY") or ":99"
     try:
         proc = subprocess.run(
             ["bash", script, *args],
-            capture_output=True, text=True, timeout=timeout_s,
+            capture_output=True, text=True, timeout=timeout_s, env=env,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
         return YieldDriveResult(ok=False, action=action, detail=f"{type(exc).__name__}")

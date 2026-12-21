@@ -1042,3 +1042,27 @@ class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
         activate.assert_called_once_with("weather", pip_mode="hidden", pip_rect=None)
         renew.assert_not_called()
         deactivate.assert_not_called()
+
+
+class TestYieldDriverDisplayEnv(unittest.TestCase):
+    def test_run_control_defaults_display_to_99_when_unset(self):
+        from docich import yield_driver
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "ctl.sh"
+            script.write_text("#!/usr/bin/env bash\necho \"$DISPLAY\"\n", encoding="utf-8")
+            with unittest.mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("DISPLAY", None)
+                os.environ.pop("DOCICH_DISPLAY", None)
+                res = yield_driver.activate_yield("hanjuku-hero", script=str(script))
+            self.assertTrue(res.ok)
+            self.assertEqual(res.detail, ":99")
+
+    def test_run_control_preserves_existing_display(self):
+        from docich import yield_driver
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "ctl.sh"
+            script.write_text("#!/usr/bin/env bash\necho \"$DISPLAY\"\n", encoding="utf-8")
+            with unittest.mock.patch.dict(os.environ, {"DISPLAY": ":42"}, clear=False):
+                res = yield_driver.activate_yield("hanjuku-hero", script=str(script))
+            self.assertTrue(res.ok)
+            self.assertEqual(res.detail, ":42")
