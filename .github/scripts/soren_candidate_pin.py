@@ -72,12 +72,14 @@ def fetch_forward_history(repo: Path, old: str, new: str) -> None:
         if cp.returncode != 0:
             raise PinError("upstream_fetch_failed")
         first = False
-        if run_rc("git", "cat-file", "-e", f"{old}^{{commit}}", cwd=repo).returncode != 0:
-            continue
         mb = run_rc("git", "merge-base", "--is-ancestor", old, new, cwd=repo)
         if mb.returncode == 0:
             return
-        if run_rc("git", "cat-file", "-e", f"{old}^{{commit}}", cwd=repo).returncode == 0:
+        # shallow clone では境界より外のオブジェクトが偶発的に存在していても
+        # 祖先関係を計算できない。object 存在ではなく、履歴が完全になったかで
+        # 非fast-forwardと浅さ不足を分ける。
+        if not (repo / ".git" / "shallow").exists() and run_rc(
+                "git", "cat-file", "-e", f"{old}^{{commit}}", cwd=repo).returncode == 0:
             raise PinError("non_forward_upstream_main")
     raise PinError("forward_history_too_deep")
 

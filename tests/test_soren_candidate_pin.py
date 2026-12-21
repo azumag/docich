@@ -8,6 +8,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN = ROOT / ".github" / "scripts" / "soren_candidate_pin.py"
+sys.path.insert(0, str(ROOT / ".github" / "scripts"))
+import soren_candidate_pin as pin_mod  # noqa: E402
 
 
 def git(cwd: Path, *args: str) -> str:
@@ -150,3 +152,18 @@ def test_non_forward_upstream_is_refused(tmp_path):
     assert result["action"] == "blocked", result
     assert result["reason"] == "non_forward_upstream_main"
     assert result["new"] == diverged
+
+
+def test_forward_history_deepens_past_initial_shallow_window(tmp_path):
+    upstream = tmp_path / "upstream"
+    init_repo(upstream)
+    old = None
+    for i in range(80):
+        (upstream / "f.txt").write_text(f"{i}\n")
+        sha = commit(upstream, f"c{i}")
+        if i == 5:
+            old = sha
+    new = sha
+    history = tmp_path / "history"
+    pin_mod.init_fetch_repo(history, str(upstream))
+    pin_mod.fetch_forward_history(history, old, new)
