@@ -45,6 +45,9 @@ MAX_TEXT = 160
 
 DEADLINE_Y = 3.38
 FLOOR_Y = -5.0
+# soviet_now GEOMETRY_GRAZE_MARGIN_X と同値。ナイフエッジのかすめ接触を
+# 保守的に評価するための水平マージン（docich#7420）。
+GRAZE_MARGIN_X = 0.30
 DROP_X_MIN = -3.0
 DROP_X_MAX = 3.0
 LOWER_EPS = 0.05
@@ -143,9 +146,18 @@ def _landing_at_x(pieces: list[dict[str, Any]], x: float, radius: float) -> dict
         piece_radius = _radius(piece)
         dx = abs(x - _num(piece.get("x")))
         contact = radius + piece_radius
-        if dx >= contact:
+        if dx < contact:
+            dx_eff = dx
+        elif dx < contact + GRAZE_MARGIN_X:
+            # docich#7420: runtime と同じかすめ接触補正。エッジをかすめる円は
+            # 落下ノイズや転がりでタワー上に停止しうる（bistable）ため、
+            # 保守的にマージン分だけ内側へ転がった静止高を見積もる。
+            # detector が runtime と同じモデルで検証しないと、ナイフエッジ
+            # 局面で「安全な代替」自体が実は安全でない false positive を起票する。
+            dx_eff = dx - GRAZE_MARGIN_X
+        else:
             continue
-        y = _num(piece.get("y")) + math.sqrt(max(contact * contact - dx * dx, 0.0))
+        y = _num(piece.get("y")) + math.sqrt(max(contact * contact - dx_eff * dx_eff, 0.0))
         if y > landing_y:
             landing_y = y
             support_id = piece.get("id")

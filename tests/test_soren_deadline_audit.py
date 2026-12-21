@@ -66,6 +66,24 @@ def test_transition_flags_crossing_only_because_a_safe_floor_alternative_exists(
     assert event['lower_candidate_count'] > 0
 
 
+def test_knife_edge_graze_inflates_landing_estimate():
+    # docich#7420: type13 タワー (x=-2.15, y=2.67, r=1.566) に対し x=0.0 は
+    # 接触判定を +0.026 だけ外れるナイフエッジ。厳密モデルでは不接触だが、
+    # graze 補正でタワー上への転がり停止を保守的に見積もる。
+    tower = piece('tower', 13, -2.15, 2.67, 1.566)
+    strict_contact = 0.558 + 1.566
+    dx = abs(0.0 - (-2.15))
+    assert dx > strict_contact  # ナイフエッジ: 厳密には不接触
+    assert dx < strict_contact + audit.GRAZE_MARGIN_X
+    estimate = audit._landing_at_x([tower], 0.0, 0.558)
+    assert estimate['top_y'] > audit.DEADLINE_Y
+    assert estimate['support_id'] == 'tower'
+    # 十分に離れたレーンは補正の影響を受けない
+    far = audit._landing_at_x([tower], 2.5, 0.558)
+    assert far['top_y'] < audit.DEADLINE_Y
+    assert far['support_id'] is None
+
+
 def test_transition_with_no_safe_alternative_is_appropriate_and_not_an_incident():
     supports = [high_support(x) for x in (-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0)]
     for index, row in enumerate(supports):
