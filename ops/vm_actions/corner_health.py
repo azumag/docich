@@ -352,7 +352,16 @@ def _prepare_summary_part(game, detail):
             f"{detail['prepare_reason'] or '-'}/{age_text}")
 
 
-def _snapshot(corners, rotation, audio_priority=None):
+def _terminal_state_age(entry, now):
+    if entry.get("status") not in {"completed", "failed", "interrupted"}:
+        return -1
+    completed = _epoch(entry.get("completed_at"))
+    if completed is None or completed > now + 300:
+        return -1
+    return min(30 * 86400, max(0, int(now - completed)))
+
+
+def _snapshot(corners, rotation, audio_priority=None, now=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -360,6 +369,8 @@ def _snapshot(corners, rotation, audio_priority=None):
     new_corner = _corner_state_entries(corners, rotation).get("new_corner")
     if not isinstance(new_corner, dict):
         new_corner = {}
+    if now is None:
+        now = time.time()
     trpg = corners.get("trpg_ledger")
     if not isinstance(trpg, dict):
         trpg = {}
@@ -378,6 +389,7 @@ def _snapshot(corners, rotation, audio_priority=None):
         "new_corner_game": _safe_id(new_corner.get("game")) or "none",
         "new_corner_end_reason": _safe_id(new_corner.get("end_reason")) or "none",
         "new_corner_start_failure_code": _safe_id(new_corner.get("start_failure_code")) or "none",
+        "new_corner_end_age_sec": _terminal_state_age(new_corner, now),
         "rotation_status": (
             rotation.get("status")
             if isinstance(rotation.get("status"), str)
@@ -469,7 +481,7 @@ def assess(document, *, now=None):
         "reason": "ok",
         "abnormal": _abnormal_rows(corners, rotation, now),
         "rotation": _rotation_rows(corners, rotation, now),
-        "snapshot": _snapshot(corners, rotation, diagnostics.get("audio_priority")),
+        "snapshot": _snapshot(corners, rotation, diagnostics.get("audio_priority"), now=now),
         "now": now,
     }
 
@@ -1113,6 +1125,7 @@ def run(
             f"new_corner_game={snapshot['new_corner_game']} "
             f"new_corner_end_reason={snapshot['new_corner_end_reason']} "
             f"new_corner_start_failure={snapshot['new_corner_start_failure_code']} "
+            f"new_corner_end_age_sec={snapshot['new_corner_end_age_sec']} "
             f"pending_corner={snapshot['pending_corner']} "
             f"pending_phase={snapshot['pending_phase']} "
             f"pending_age_sec={snapshot['pending_age_sec']} "
