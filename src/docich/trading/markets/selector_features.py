@@ -13,9 +13,9 @@ from .selector import Candidate, SelectorPolicy
 
 STATE_NAME = "selector-feature-state.json"
 DIAGNOSTICS_NAME = "selector-feature-diagnostics.json"
-MAX_STATE_BYTES = 256 * 1024
-MAX_SYMBOLS = 100
-MAX_SAMPLES_PER_SYMBOL = 30
+MAX_STATE_BYTES = 512 * 1024
+MAX_SYMBOLS = 50
+MAX_SAMPLES_PER_SYMBOL = 70
 MAX_SAMPLE_AGE_S = 360.0
 CLOCK_SKEW_S = 2.0
 
@@ -318,7 +318,8 @@ class MarketBridgeFeatureBuilder:
 
     def _diagnostics(self, *, now: float, snapshot, state: dict, status: str, reason: str,
                      candidates: list[Candidate], raw_count: int, incomplete_raw: int,
-                     rejections: dict, state_reset: bool, generation_reset: bool) -> dict:
+                     rejections: dict, ingest_rejections: dict,
+                     state_reset: bool, generation_reset: bool) -> dict:
         missing = [
             {"symbol": symbol, "count": count}
             for symbol, count in sorted(state["quote_failures"].items())[:20]
@@ -346,6 +347,8 @@ class MarketBridgeFeatureBuilder:
             "quote_missing": missing,
             "cooldowns": cooldowns,
             "feature_rejections": {key: rejections[key] for key in sorted(rejections) if rejections[key]},
+            "ingest_rejections": {key: ingest_rejections[key] for key in sorted(ingest_rejections)
+                                  if ingest_rejections[key] and key != "incomplete_raw"},
             "continuity": {
                 "max_gap_s": self.max_gap_s,
                 "state_reset": bool(state_reset),
@@ -381,8 +384,8 @@ class MarketBridgeFeatureBuilder:
             diagnostics = self._diagnostics(
                 now=now, snapshot=snapshot, state=state, status="unavailable",
                 reason="sequence_regressed", candidates=[], raw_count=raw_count,
-                incomplete_raw=0, rejections={}, state_reset=state_reset,
-                generation_reset=generation_reset)
+                incomplete_raw=0, rejections={}, ingest_rejections={},
+                state_reset=state_reset, generation_reset=generation_reset)
             return [], diagnostics
 
         ingest_counters = {"incomplete_raw": 0, "invalid_symbol": 0,
@@ -453,7 +456,7 @@ class MarketBridgeFeatureBuilder:
         active_cooldowns = sum(1 for until in state["cooldowns"].values() if until > now)
         if candidates:
             status, reason = "ok", "ok"
-        elif raw_count and ingest_counters["incomplete_raw"] >= raw_count:
+        elif raw_count and rejections.get("invalid_schema", 0) >= raw_count:
             status, reason = "unavailable", "invalid_schema"
         elif raw_count and rejections.get("stale_data", 0) >= raw_count:
             status, reason = "warming_up", "stale_data"
@@ -469,8 +472,9 @@ class MarketBridgeFeatureBuilder:
         diagnostics = self._diagnostics(
             now=now, snapshot=snapshot, state=state, status=status, reason=reason,
             candidates=candidates, raw_count=raw_count,
-            incomplete_raw=ingest_counters["incomplete_raw"], rejections=rejections,
-            state_reset=state_reset, generation_reset=generation_reset)
+            incomplete_raw=rejections.get("invalid_schema", 0), rejections=rejections,
+            ingest_rejections=ingest_counters, state_reset=state_reset,
+            generation_reset=generation_reset)
         write_json(self.state_path, state)
         return candidates, diagnostics
 

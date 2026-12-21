@@ -255,6 +255,16 @@ class FeatureBuilderTests(unittest.TestCase):
             self.assertEqual(diagnostics["unknown_spread_count"], 1)
             self.assertEqual(diagnostics["unknown_tradeable_count"], 1)
 
+    def test_max_policy_window_fits_inside_bounded_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = MarketBridgeFeatureBuilder(Path(tmp))
+            policy = SelectorPolicy(momentum_window_s=300, volume_window_s=300,
+                                    warmup_s=0, candidate_age_s=15)
+            (candidates, diagnostics), _next = build_history(
+                builder, policy, start=NOW - 300, end=NOW)
+            self.assertEqual(len(candidates), 1)
+            self.assertEqual(diagnostics["status"], "ok")
+
     def test_observation_gap_prevents_short_window_features(self):
         with tempfile.TemporaryDirectory() as tmp:
             builder = MarketBridgeFeatureBuilder(Path(tmp))
