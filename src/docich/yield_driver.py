@@ -18,6 +18,7 @@ import json
 import math
 import os
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -85,10 +86,56 @@ def renew_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
         return YieldDriveResult(ok=False, action="renew", detail="corner empty")
     if int(ttl_s) <= 0:
         return YieldDriveResult(ok=False, action="renew", detail="invalid ttl")
-    return _run_control(
+    control_script = script or DEFAULT_CONTROL_SCRIPT
+    result = _run_control(
         ["renew", corner, str(int(ttl_s))],
-        script=script or DEFAULT_CONTROL_SCRIPT,
+        script=control_script,
     )
+    if result.ok or "Usage:" not in result.detail:
+        return result
+    # Rolling deploy: an older soviet_now control script does not know the
+    # ``renew`` subcommand yet.  Falling back to ``activate`` here would
+    # re-run PiP control (and cancel predictions) every rotation tick, which
+    # looks like the PiP mode restarting.  Extend only the existing active
+    # state's TTL atomically instead, preserving corner/pip fields.
+    return _extend_active_yield_state(corner, int(ttl_s), control_script)
+
+
+def _extend_active_yield_state(corner: str, ttl_s: int,
+                               script: str) -> YieldDriveResult:
+    path = Path(
+        os.environ.get(
+            "BROADCAST_YIELD_STATE_FILE",
+            "/home/ubuntu/soren/tmp/state/broadcast_yield.json",
+        )
+    )
+    if not path.is_absolute():
+        path = Path(script).resolve().parent / path
+    try:
+        state = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return YieldDriveResult(ok=False, action="renew", detail="state unavailable")
+    if (not isinstance(state, dict)
+            or state.get("active") is not True
+            or state.get("corner") != corner):
+        return YieldDriveResult(ok=False, action="renew", detail="state mismatch")
+    state["expires_at"] = int(time.time()) + ttl_s
+    try:
+        fd, temporary = tempfile.mkstemp(
+            prefix=path.name, dir=str(path.parent),
+        )
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(state, handle, ensure_ascii=False)
+            os.replace(temporary, path)
+        finally:
+            try:
+                os.unlink(temporary)
+            except FileNotFoundError:
+                pass
+    except OSError:
+        return YieldDriveResult(ok=False, action="renew", detail="state write failed")
+    return YieldDriveResult(ok=True, action="renew", detail="ttl extended")
 
 
 def yield_renewal_due(state: dict, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
