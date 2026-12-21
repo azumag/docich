@@ -11,7 +11,9 @@ import time
 
 from docich.llm.contracts import DispatchRequest, DispatchResult
 from docich.llm.images import image_capable
-from .screen_context import CaptureConfig, ScreenContextProvider
+from .screen_context import (
+    MAX_CAPTURE_SECONDS, MAX_REPLY_FRAME_AGE_SECONDS,
+    CaptureConfig, ScreenContextProvider)
 
 NOTIFICATIONS = frozenset({"card_gacha", "raid", "subscription", "stream_goal", "bits"})
 
@@ -40,6 +42,7 @@ class ScreenReplyResult:
     image_bytes: int = 0
     capture_ms: float = 0.0
     image_dispatch_requested: bool = False
+    expires_at_monotonic: float | None = field(default=None, repr=False)
 
     def metrics(self):
         return {"screen_status": self.screen_status, "required_count": self.required_count,
@@ -106,7 +109,7 @@ def generate_screen_reply(request: DispatchRequest, rows, *, env, dispatcher=Non
     try:
         provider = (provider_factory() if provider_factory else
                     ScreenContextProvider(CaptureConfig.from_env(env)))
-        frame = provider.take(budget=min(0.5, max(0.0, deadline - clock())))
+        frame = provider.take(budget=min(MAX_CAPTURE_SECONDS, max(0.0, deadline - clock())))
     except Exception:
         return text_only("capture_unavailable", round((clock() - capture_started) * 1000, 3))
     capture_ms = round((clock() - capture_started) * 1000, 3)
@@ -136,12 +139,14 @@ def generate_screen_reply(request: DispatchRequest, rows, *, env, dispatcher=Non
                                  "scene_changed_before_delivery", len(indices), image_bytes=len(frame.image.data),
                                  capture_ms=capture_ms,
                                  image_dispatch_requested=True)
-    # The game-switch identity does not change for ordinary board updates.
-    # Re-check the frame-age contract at delivery so a slow multimodal reply
-    # cannot describe an old board as if it were still current.
-    if not provider.current(frame):
+    # The 5-second freshness gate is for sending the image.  Generation itself
+    # may take longer, so delivery allows a bounded 60-second reply window while
+    # still requiring the same scene identity.
+    if not provider.current(frame, max_age=MAX_REPLY_FRAME_AGE_SECONDS):
         return ScreenReplyResult(DispatchResult(1, failure_kind="screen_frame_stale"),
                                  "stale_before_delivery", len(indices), image_bytes=len(frame.image.data),
                                  capture_ms=capture_ms,
                                  image_dispatch_requested=True)
-    return ScreenReplyResult(result, "attached", len(indices), len(frame.image.data), capture_ms, True)
+    return ScreenReplyResult(
+        result, "attached", len(indices), len(frame.image.data), capture_ms, True,
+        expires_at_monotonic=frame.capture_started_monotonic + MAX_REPLY_FRAME_AGE_SECONDS)

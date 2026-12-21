@@ -163,3 +163,51 @@ def test_screen_route_does_not_fallback_on_stale_or_changed_scene(tmp_path, fail
     assert result.returncode == 1
     assert result.stdout.strip() == ""
     assert not legacy_log.exists()
+
+
+def test_screen_cli_writes_capture_expiry_sidecar(tmp_path, monkeypatch):
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("prompt", encoding="utf-8")
+    expiry_file = tmp_path / "expiry"
+    fake = SimpleNamespace(
+        result=DispatchResult(0, output="ok", last_agent="fixture"),
+        metrics=lambda: {"screen_status": "attached", "required_count": 1,
+                         "prepared_image_bytes": 10, "reply_images_sent": 1,
+                         "image_dispatch_requested": True, "capture_ms": 1.0},
+        expires_at_monotonic=123.5)
+    monkeypatch.setattr(screen_cli, "generate_screen_reply", lambda *a, **k: fake)
+    monkeypatch.setattr(os, "environ", {"DOCICH_ALLOW_REAL_AI": "1"})
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(buffer=io.BytesIO(b"[]")))
+    stdout = open(tmp_path / "stdout.txt", "w", encoding="utf-8")
+    monkeypatch.setattr("sys.stdout", stdout)
+    try:
+        rc = screen_cli.main([
+            "--prompt-file", str(prompt), "--agents", "opencode-go-api:muse-ember-1.1",
+            "--timeout", "20", "--last-agent-file", str(tmp_path / "last"),
+            "--failure-kind-file", str(tmp_path / "fail"),
+            "--screen-expiry-file", str(expiry_file),
+        ])
+    finally:
+        stdout.close()
+    assert rc == 0
+    assert expiry_file.read_text(encoding="utf-8") == "123.500000\n"
+
+
+def test_comment_shell_checks_screen_expiry_after_translation_before_queue():
+    import subprocess
+    shell = f"""
+source {str(ROOT / 'scripts/comment/comment.sh')!r} >/dev/null 2>&1
+_comment_screen_reply_expired 1.0; echo past=$?
+_comment_screen_reply_expired 999999999999.0; echo future=$?
+_comment_screen_reply_expired ''; echo empty=$?
+_comment_screen_reply_expired not-a-number; echo invalid=$?
+"""
+    result = subprocess.run(["bash", "-c", shell], capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert "past=0" in result.stdout and "future=1" in result.stdout
+    assert "empty=1" in result.stdout and "invalid=0" in result.stdout
+    text = (ROOT / "scripts/comment/comment.sh").read_text(encoding="utf-8")
+    translation = text.index('if [ "${english_comment_count:-0}" -gt 0 ]; then')
+    expiry_check = text.index('_comment_screen_reply_expired "$attempt_screen_expiry"')
+    queue_write = text.index('_comment_write_country_named_queue_file "$attempt_talk"')
+    assert translation < expiry_check < queue_write

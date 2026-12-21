@@ -32,11 +32,13 @@ _docich_screen_route() {
 			screen_agents="${DOCICH_COMMENT_SCREEN_AGENTS:-${DOCICH_COMMENT_DIRECT_AGENTS:-@direct_default}}"
 		fi
 		local screen_rc=0
+		local screen_expiry_file="${7}.screen_expiry"
 		printf '%s' "${classification_json:-[]}" | \
 			COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_ALLOW_REAL_AI=1 \
 			COMMENT_SCREEN_CAPTURE_ATTEMPT="$attempt" "$screen_cli" \
 			--prompt-file "$2" --agents "$screen_agents" --timeout "$4" \
-			--last-agent-file "$6" --failure-kind-file "$7" || screen_rc=$?
+			--last-agent-file "$6" --failure-kind-file "$7" \
+			--screen-expiry-file "$screen_expiry_file" || screen_rc=$?
 		if [ "$screen_rc" -eq 0 ]; then
 			return 0
 		fi

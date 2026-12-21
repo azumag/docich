@@ -22,6 +22,7 @@ def main(argv=None):
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--last-agent-file", required=True)
     parser.add_argument("--failure-kind-file", required=True)
+    parser.add_argument("--screen-expiry-file", default="")
     args = parser.parse_args(argv)
     # Explicit generation permission, separate from capture approval and Jev.
     if os.environ.get("DOCICH_ALLOW_REAL_AI") != "1":
@@ -57,6 +58,11 @@ def main(argv=None):
         result = reply.result
         print(json.dumps({"component": "comment_screen", **reply.metrics()},
                          separators=(",", ":")), file=sys.stderr)
+        if args.screen_expiry_file:
+            expiry = getattr(reply, "expires_at_monotonic", None)
+            expiry_text = (f"{expiry:.6f}\n"
+                           if type(expiry) in (int, float) else "")
+            Path(args.screen_expiry_file).write_text(expiry_text, encoding="utf-8")
         # Existing compatibility sidecars; no new raw prompt/image logging.
         Path(args.last_agent_file).write_text(result.last_agent + "\n", encoding="utf-8")
         Path(args.failure_kind_file).write_text(result.failure_kind + "\n", encoding="utf-8")

@@ -15,7 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich.llm import images as llm_images
 from docich.llm.contracts import AgentSpec, DispatchRequest, DispatchResult, ProviderResult
 from docich.llm.images import ImageAttachment, image_capable, user_content, validate_images
-from docich.comment.screen_context import CaptureConfig, ScreenContextProvider, ScreenFrame, bounded_capture, read_scene
+from docich.comment.screen_context import (
+    MAX_CAPTURE_SECONDS, MAX_FRAME_AGE_SECONDS, MAX_REPLY_FRAME_AGE_SECONDS,
+    CaptureConfig, ScreenContextProvider, ScreenFrame, bounded_capture, read_scene)
 from docich.comment.screen_reply import generate_screen_reply, required_indices
 
 
@@ -162,9 +164,21 @@ def test_freshness_and_backwards_clock(tmp_path,image):
     frame=ScreenFrame(image,('n',1,'a',1),100.0,10.0)
     assert provider.current(frame)
     now[0]=15.1; assert not provider.current(frame)
+    assert provider.current(frame, max_age=MAX_REPLY_FRAME_AGE_SECONDS)
+    now[0]=70.1; assert not provider.current(frame, max_age=MAX_REPLY_FRAME_AGE_SECONDS)
     now[0]=9.9; assert not provider.current(frame)
     now[0]=10.1; read.side_effect=ValueError('state inaccessible')
     assert not provider.current(frame)
+
+
+def test_capture_budget_allows_measured_slow_capture(tmp_path, image):
+    cfg = CaptureConfig(':99.0', 320, 180, tmp_path / 'scene.json')
+    read = Mock(side_effect=[('n', 1, 'a', 1), ('n', 1, 'a', 1)])
+    capture = Mock(return_value=bytes(320 * 180 * 3))
+    provider = ScreenContextProvider(cfg, reader=read, capture=capture, clock=lambda: 1.0)
+    assert MAX_CAPTURE_SECONDS >= 1.5
+    frame = provider.take(budget=1.5)
+    assert frame.image.width == 320 and frame.image.height == 180
 
 
 def test_process_timeout_and_large_output_are_bounded():
@@ -247,6 +261,7 @@ def test_required_batch_shares_one_frame_and_only_capable_chain(image):
     assert '静止画1枚に残らない情報です' in sent.prompt
     assert '静止画1枚では確認できません' not in sent.prompt
     assert result.result.images_sent==1 and result.required_count==2
+    assert result.expires_at_monotonic == 10.0 + MAX_REPLY_FRAME_AGE_SECONDS
     assert 'base64' not in json.dumps(result.metrics()) and 'original prompt' not in repr(result)
 
 
@@ -288,6 +303,23 @@ def test_scene_change_after_generation_discards_reply(image):
     result=generate_screen_reply(request(),[row()],env=ENV,dispatcher=d,provider_factory=lambda:p)
     assert not result.result.ok and result.screen_status=='scene_changed_before_delivery'
     assert result.result.output==''
+
+
+def test_slow_generation_delivers_with_reply_age_cap(image):
+    d = RecordingDispatcher()
+    p = factory(image)
+    ages = []
+
+    def current(frame, *, max_age=MAX_FRAME_AGE_SECONDS):
+        ages.append(max_age)
+        return True
+
+    p.current.side_effect = current
+    result = generate_screen_reply(request(), [row()], env=ENV, dispatcher=d,
+                                   provider_factory=lambda: p)
+    assert result.screen_status == 'attached' and result.result.images_sent == 1
+    assert ages == [MAX_FRAME_AGE_SECONDS, MAX_REPLY_FRAME_AGE_SECONDS]
+    assert p.take.call_args.kwargs['budget'] == MAX_CAPTURE_SECONDS
 
 
 def test_outer_retry_does_not_recapture(image):
