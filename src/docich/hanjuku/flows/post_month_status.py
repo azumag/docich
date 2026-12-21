@@ -71,6 +71,16 @@ END_STALL_READS = 3
 # map changes the frame digest on every observation.
 STRAY_MENU_KINDS = frozenset({'castle_menu', 'castle_info', 'general_list'})
 STRAY_MENU_BACKOUTS = 12
+# docich#7587: battle foreground frames, including the pending/draw kinds,
+# belong to the battle menu owners even when the policy has no readable
+# `battle` record. A defense started from an unreadable panel still reaches
+# egg_battle_menu_pending; holding it here returned [] forever and starved
+# egg_battle_menu_pending_step until the corner hit input_stalled.
+BATTLE_FOREGROUND_KINDS = frozenset({
+    'battle', 'battle_menu', 'battle_menu_pending', 'egg_battle_menu',
+    'egg_battle_menu_pending', 'egg_choice_menu', 'monster_menu',
+    'monster_menu_pending', 'okunote_menu', 'attack_started',
+    'defense_started', 'boss_attack_started', 'field_encounter_started'})
 # docich#4642: the monthly scan held the map and its stray-menu backout
 # cancelled sortie menus, so months passed with zero sorties. While the
 # month has no confirmed enemy-bound launch and a charted order can start,
@@ -2194,10 +2204,8 @@ def step(screen, mem, frame, *, boss_dispatch=False):
     menu_nav = (state.get('stage') in (PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU)
                 and screen.kind == 'main_menu')
     if (not menu_nav and (mem.get('battle') or _flow(mem).get('month_sub'))
-            or screen.kind in {'battle', 'battle_menu', 'egg_battle_menu',
-                               'egg_choice_menu', 'monster_menu', 'month_menu',
-                               'attack_started', 'defense_started',
-                               'boss_attack_started', 'field_encounter_started'}):
+            or screen.kind in BATTLE_FOREGROUND_KINDS
+            or screen.kind == 'month_menu'):
         return None
     empty_process_release = (state.get('stage') == PostMonthStage.PROCESS
                              and not state.get('tasks'))
