@@ -67,6 +67,65 @@ def state(manager):
     return json.loads(manager.path.read_text())
 
 
+def test_tick_activates_yield_before_dispatching_allowlisted_corner(setup, tmp_path, monkeypatch):
+    """A newly selected corner must yield before the same tick's game switch.
+
+    The reconcile at the top of tick only sees reservations that existed
+    before selection.  Without a second reconcile before execute(), the switch
+    runs the legacy drain/stop path and sorengame is parked, so the next tick
+    can only write broadcast_yield.json without any PiP window to show.
+    """
+    _, _, _, executor, make = setup
+    state_file = tmp_path / "broadcast_yield.json"
+    script = tmp_path / "control.sh"
+    script.write_text(
+        "#!/bin/bash\n"
+        "exec python3 - \"$@\" <<'PY'\n"
+        "import json, os, sys\n"
+        f"state_file = {str(state_file)!r}\n"
+        "action = sys.argv[1]\n"
+        "if action == 'activate':\n"
+        "    state = {'active': True, 'corner': sys.argv[2], 'expires_at': 9999999999}\n"
+        "    if len(sys.argv) > 5 and sys.argv[4] == 'show' and sys.argv[5]:\n"
+        "        state.update(pip_mode='show', pip_rect=sys.argv[5])\n"
+        "    open(state_file, 'w').write(json.dumps(state))\n"
+        "elif action == 'deactivate':\n"
+        "    try: os.unlink(state_file)\n"
+        "    except FileNotFoundError: pass\n"
+        "PY\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("SOREN_YIELD_MODE_ENABLED", "1")
+    monkeypatch.setenv(
+        "SOREN_YIELD_CORNER_ALLOWLIST",
+        json.dumps({"retro": {"pip_mode": "show", "pip_rect": "default"}}),
+    )
+    monkeypatch.setenv("BROADCAST_YIELD_STATE_FILE", str(state_file))
+    from docich import yield_driver
+
+    monkeypatch.setattr(yield_driver, "DEFAULT_CONTROL_SCRIPT", str(script))
+    observed = {}
+    original_execute = executor.execute
+
+    def execute(adapter, request):
+        observed["state"] = (
+            json.loads(state_file.read_text(encoding="utf-8"))
+            if state_file.exists() else None
+        )
+        return original_execute(adapter, request)
+
+    executor.execute = execute
+    result = make([Corner("retro", "game", "nsnake")]).tick()
+
+    assert result["status"] == "ready", result
+    assert executor.calls and executor.calls[0]["corner"] == "retro"
+    assert observed["state"] is not None, "yield was not active when game_switch ran"
+    assert observed["state"]["corner"] == "retro"
+    assert observed["state"]["pip_mode"] == "show"
+    assert observed["state"]["pip_rect"]
+
+
 def test_flat_live_catalog_and_financial_boundary():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     catalog = load_catalog(g)

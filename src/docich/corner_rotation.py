@@ -3666,6 +3666,12 @@ class CornerRotationManager:
                         return self._wait(state, hold_reason)
                 state.update(status="running", reason=None)
                 self.save(state)
+                # 新規予約はこの tick で選ばれた直後に同じ tick で
+                # game_switch へ渡る。冒頭の reconcile は予約が無い状態を
+                # 見ているため、ここで予約コーナーを反映してから yield を
+                # 活性化する。これを怠ると sorengame が legacy の drain/stop
+                # 経路で停止し、次の tick で yield を張っても PiP は起動しない。
+                self._reconcile_broadcast_yield(state)
                 with self._slot_heartbeat(pending):
                     result = self.executor.execute(adapter, pending)
                 # The slot just proved this process lived through whatever gap
@@ -4195,6 +4201,9 @@ def run_manual(g, manager, games):
             manager.config = replace(manager.config, **overrides)
         state.update(last_seen_at=now, status="running")
         rotation.save(state)
+        # 手動起動も同じ tick で game_switch へ渡るため、予約を保存した直後に
+        # yield を収束させてから実行する（自動予約と同じ順序契約）。
+        rotation._reconcile_broadcast_yield(state)
         selected_adapter = rotation.adapters[chosen.id]
 
         def run_reserved_manual(request):
