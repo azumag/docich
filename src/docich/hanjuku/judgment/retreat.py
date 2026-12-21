@@ -14,6 +14,11 @@ from __future__ import annotations
 
 from ... import hanjuku_chart as chart, hanjuku_reference as reference
 from ..os_layer.world import NAME
+from ..strategy.strong_generals import (
+    RETREAT_HIGH_HP_MIN_COMBAT, RETREAT_HIGH_HP_MIN_MAX_HP,
+    RETREAT_STRONG_MIN_COMBAT, RETREAT_STRONG_MIN_MAX_HP,
+    is_hero_general as _strategy_is_hero_general,
+    strong_statically_egg_bearing_general)
 
 
 def _is_hero_general(ally):
@@ -23,13 +28,7 @@ def _is_hero_general(ally):
     retreat permission is fail-closed because choosing it for the wrong actor
     can lose a general or stall the battle menu.
     """
-    return ally in (NAME, 'しゅじんこう', 'しじんこう')
-
-
-RETREAT_STRONG_MIN_MAX_HP = 60
-RETREAT_STRONG_MIN_COMBAT = 14
-RETREAT_HIGH_HP_MIN_MAX_HP = 80
-RETREAT_HIGH_HP_MIN_COMBAT = 12
+    return _strategy_is_hero_general(ally)
 
 
 def retreat_allowed_general(ally):
@@ -41,17 +40,7 @@ def retreat_allowed_general(ally):
     """
     if _is_hero_general(ally):
         return True
-    if not isinstance(ally, str) or not ally:
-        return False
-    stats = reference.general_strength(ally)
-    if (stats is None or len(stats) < 4
-            or type(stats[0]) is not int or type(stats[1]) is not int
-            or stats[3] == '－'):
-        return False
-    return bool((stats[0] >= RETREAT_STRONG_MIN_MAX_HP
-                 and stats[1] >= RETREAT_STRONG_MIN_COMBAT)
-                or (stats[0] >= RETREAT_HIGH_HP_MIN_MAX_HP
-                    and stats[1] >= RETREAT_HIGH_HP_MIN_COMBAT))
+    return strong_statically_egg_bearing_general(ally, reference.general_strength)
 
 
 def strong_egg_repair_allowed_general(ally):
@@ -61,7 +50,7 @@ def strong_egg_repair_allowed_general(ally):
     generals already protected by the retreat row. The hero is deliberately
     outside this sequence even though ``retreat_allowed_general`` permits him.
     """
-    return not _is_hero_general(ally) and retreat_allowed_general(ally)
+    return strong_statically_egg_bearing_general(ally)
 
 
 STRONG_COMBAT = 10

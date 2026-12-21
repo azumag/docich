@@ -1199,7 +1199,7 @@ def _month_held_reserve(shop):
 
 def _general_repair_targets(mem):
     """Named current castle statuses that the house route can safely recheck."""
-    from ..judgment.retreat import strong_egg_repair_allowed_general
+    from .strong_generals import strong_egg_repair_allowed_general
     from ..os_layer.world import HOUSE_VIEW, _castle_status_after_sortie, _repair_hp_ready
     if mem.get('chapter') not in HOUSE_VIEW:
         return []

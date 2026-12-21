@@ -18,7 +18,7 @@ from ..state.regions import world as _world, sorties as _sorties
 from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer.world import SORTIE_BUSY_TICKS, _owned
-from ..judgment.retreat import strong_egg_repair_allowed_general
+from .strong_generals import strong_egg_repair_allowed_general
 
 
 GOAL_LIMIT = 24            # bounded ledger; the fact stores stay the fallback
