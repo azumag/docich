@@ -86,6 +86,32 @@ SYMPTOMS = (
 )
 SYMPTOM_LABELS = {"audio": "音声", "video": "映像", "comment": "コメント/字幕",
                   "worker": "worker/遅延", "other": "その他"}
+# Concrete repair targets for each symptom hint.  The auto-filed Issue must
+# tell the next operator/agent what to fix, not only that a viewer reported
+# something.  Keep these deterministic and free of untrusted text.
+FIX_TARGETS = {
+    "audio": (
+        "音声経路（返信音声の outbound queue → audio worker → 配信ミキサー）で"
+        "無音・途切れ・音量異常が起きていないか確認し、止まっている箇所を修正する。"
+    ),
+    "video": (
+        "描画・配信映像（ゲームウィンドウ、overlay、配信エンコーダ）のフリーズ・"
+        "真っ黒・カクつきを確認し、該当箇所を修正する。"
+    ),
+    "comment": (
+        "コメント返信・字幕の経路（chat worker の返答生成、outbound queue、"
+        "audio worker への受け渡し、字幕/overlay 表示）を確認し、返信や字幕が"
+        "止まっている箇所を修正する。"
+    ),
+    "worker": (
+        "worker の稼働・キュー滞留・遅延を確認し、詰まっている worker や queue を"
+        "復旧・修正する。"
+    ),
+    "other": (
+        "restricted spool のコメント内容と動作ログを確認して不具合箇所を特定し、"
+        "修正する。"
+    ),
+}
 
 
 class GhError(RuntimeError):
@@ -191,6 +217,14 @@ def _body(*, key: str, symptom_names: tuple[str, ...], source: str, batch: str |
         f"- 診断event: `{event_id or '-'}`",
         "",
         privacy,
+        "",
+        "### 何を直せばいいか",
+        "",
+        *[f"- **{SYMPTOM_LABELS[name]}**: {FIX_TARGETS[name]}"
+          for name in symptom_names],
+        "",
+        "- 検出時点のコメントは restricted spool（診断event）と動作ログで確認し、"
+        "秘密情報や視聴者名をIssueやログへ書かずに修正する。",
         "",
         "調査の手がかり:",
         "- `show_status.sh --once` と同時刻の配信ログ",

@@ -91,6 +91,29 @@ def test_body_never_contains_the_viewer_handle_or_comment_by_default():
     assert "audio" not in built[0].symptom
 
 
+def test_body_states_what_to_fix_for_each_symptom():
+    built = ii.reports([row("画面が固まって返信も出ない")], source="twitch",
+                       now=1_800_000_000)
+    body = built[0].body
+    assert "### 何を直せばいいか" in body
+    for name in built[0].symptoms:
+        assert ii.FIX_TARGETS[name] in body
+    assert "### 何を直せばいいか" in built[0].safe_body
+    assert "viewer_secret" not in built[0].safe_body
+
+
+def test_symptom_guidance_is_present_even_when_optional_text_is_withheld(
+        tmp_path, monkeypatch):
+    monkeypatch.setattr(ii, "_scan_clean", lambda _path: False)
+    gh = FakeGh()
+    file_rows([row("音が聞こえない")], gh, tmp_path,
+              evidence=ii.Evidence(operation_log="captured_at: test"))
+    body = gh.created[0]["body"]
+    assert "### 何を直せばいいか" in body
+    assert ii.FIX_TARGETS["audio"] in body
+    assert "### 動作ログ" not in body
+
+
 def test_redacted_text_mode_is_opt_in_and_masks_secrets():
     secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
     plain = ii.reports([row(f"画面が固まった token={secret}")],
