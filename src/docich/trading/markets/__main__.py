@@ -99,10 +99,22 @@ class Runtime:
             previous = self._selector_state()
             candidates = []
             try:
-                if selector_config.get("feed", "file") != "file":
-                    raise FeedUnavailable("dynamic stock selector provider is not configured")
+                selector_feed = selector_config.get("feed", "file")
                 policy = active_selector_policy(self.root)
-                candidates = read_file_candidates(selector_config, self.data_root, now, policy)
+                if selector_feed == "file":
+                    candidates = read_file_candidates(selector_config, self.data_root, now, policy)
+                elif selector_feed == "market-bridge":
+                    from .selector_features import read_market_bridge_candidates
+                    previous_focused = previous.get("focused_symbols", [])
+                    if not isinstance(previous_focused, list):
+                        previous_focused = []
+                    tracked_symbols = tuple(dict.fromkeys(held + previous_focused))
+                    candidates, _feature_diagnostics = read_market_bridge_candidates(
+                        selector_config, self.data_root, self.root, now, policy,
+                        envelope_file=self.config.get("envelope_file"),
+                        tracked_symbols=tracked_symbols)
+                else:
+                    raise FeedUnavailable("dynamic stock selector provider is not configured")
                 last_replaced = float(previous.get("last_replaced_at", 0) or 0)
                 if not math.isfinite(last_replaced) or last_replaced < 0 or last_replaced > now:
                     last_replaced = 0
@@ -267,6 +279,7 @@ class Runtime:
         for key, filename in (("health", "health.json"), ("news", "news.json"),
                               ("experiment", "experiment-status.json"),
                               ("selector", "selector-state.json"),
+                              ("selector_features", "selector-feature-diagnostics.json"),
                               ("selector_improvement", "selector-improvement-status.json"),
                               ("selector_experiment", "selector-experiment-status.json")):
             path = self.root / filename

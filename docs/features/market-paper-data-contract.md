@@ -92,14 +92,18 @@ kabu ranking は全銘柄の完全なリアルタイムスキャンではない�
 
 ### 5.1 wire が運ぶもの
 
-bridge/provider は ranking の**観測値**を運び、戦略スコアを確定させない。candidate には少なくとも次を含める。
+bridge/provider は ranking の**観測値**を運び、戦略スコアを確定させない。candidate の wire schema は次の形である。
 
-- symbol / rank / source_ts
-- 現在値（観測値）
-- 累積売買高・累積売買代金など、ranking API が返す生の数量
-- 観測時刻と bridge 受信時刻
+- `symbol` / `rank` / `score` / `source_ts`
+- `price`（現在値の観測値）
+- `cumulative_volume` / `cumulative_turnover`（当日累積の売買高・売買代金）
+- `received_ts`（bridge 受信時刻）
 
-rank/score は ranking の順位情報として残してよいが、docich selector の momentum/volume/volatility 特徴量とは混同しない。
+`price` と累積数量は decoder 互換のため wire 上は optional だが、Linux feature builder は欠けている candidate を
+`invalid_schema` として fail-closed にし、0 や前回値で補完しない。負の累積値・非正の price・非正の
+`source_ts` は wire validation で拒否する。ranking 銘柄ごとの古い/未来の `source_ts` は、他銘柄の fresh な観測まで
+無効化しないよう feature builder がその銘柄だけを除外する。rank/score は ranking の順位情報として残してよいが、
+docich selector の momentum/volume/volatility 特徴量とは混同しない。
 
 ### 5.2 特徴量を計算する場所
 
@@ -107,25 +111,40 @@ momentum、volume acceleration、volatility、rolling turnover は Linux worker 
 Windows bridge は生の ranking 観測を返し、Linux worker は連続した envelope からだけ時系列を作る。
 これにより戦略・比較実験・hysteresis を Linux 側へ閉じ込め、Windows の再構成で戦略状態が変わることを避ける。
 
-feature builder の原則:
+feature builder の実装契約:
 
-- 欠損期間をまたいで短時間変化率を計算しない。
-- 観測不足の間は candidate を作らず、selector warmup として扱う。
-- 累積数量は差分から rolling turnover/volume を計算する。当日累積値をそのまま短時間流動性とみなさない。
-- 欠損・未来時刻・逆行した累積値はその銘柄だけ除外し、feed 全体の世代混在は全体を拒否する。
+- 状態は `<state_dir>/market-paper/stocks/selector-feature-state.json` に bounded 保存し、diagnostics は
+  `selector-feature-diagnostics.json` に出す。状態ファイルが壊れた場合は履歴を作ったことにせず warmup へ戻る。
+- 同じ `(generation, source_epoch)` の連続した envelope だけを時系列へ使う。generation/epoch が変わったら
+  価格・数量履歴を捨てる。provider-issued envelope sequence が逆行した場合は provider 再起動バグまたは世代混在の
+  可能性があるため、その銘柄だけでなく selector feed 全体を `sequence_regressed` で fail-closed にする。
+- 観測不足の間は candidate を作らず、selector warmup として扱う。window 内で 10 秒を超える観測 gap がある場合は
+  短時間変化率を計算しない。
+- momentum は window 内の最初の連続観測から最新観測までの価格変化率、bps。volatility は同じ window の
+  high/low range を mid で割った bps とする。欠損期間を補間しない。
+- rolling turnover は `volume_window_s` 内の `cumulative_turnover` 差分、volume acceleration は同じ window を
+  前半/後半へ分けた cumulative volume の秒間増加量の比とする。前半が 0 のときは、後半も 0 なら 1、後半が正なら
+  上限 100 とする決定的な写像であり、観測しない平均出来高を捏造しない。
+- 逆行した累積値・逆行した観測時刻はその銘柄の履歴だけを捨てる。未来時刻・欠損した raw metric は使わない。
 
 ### 5.3 spread/tradeable の tri-state
 
 ranking だけでは bid/ask spread と気配の tradeable 状態が分からない。そこで selector candidate の
 spread/tradeable は `known` / `unknown` を区別する。unknown を 0 spread や tradeable=true へ捏造しない。
 
-- spread が既知なら selector policy の max spread と score penalty に使う。
-- unknown なら selection では不明扱いのまま評価し、実際の新規 entry は必ず個別 quote の spread/tradeable 検証を通るまで行わない。
+- 同じ envelope に個別 quote がある場合は、その bid/ask/size から spread/tradeable を計算し `known` として使う。
+  spread が既知なら selector policy の max spread と score penalty に使う。
+- quote が無い場合は `spread_bps=None` / `tradeable=None` の unknown として扱う。unknown は 0 spread や
+  tradeable=true に捏造せず、max spread filter と spread penalty には使わない。実際の新規 entry は必ず個別 quote の
+  spread/tradeable 検証を通るまで行わない。
 - ranking に現れることは約定可能性の証明にしない。
 - selector が wide spread の銘柄を選んでしまっても、worker の execution quote gate が entry を止める。
 
-この構造にすると unknown spread で無限に悪い銘柄を選び続ける可能性があるため、focused universe の滞留時間・
-quote 取得失敗回数を diagnostics に出し、継続的に quote を取れない銘柄は cooldown 対象にする。
+quote 欠損の cooldown は、まだ subscription 対象になっていない ranking 銘柄を不公平に叩かないよう、前回 tick で
+focused/held だった symbol だけを対象に数える。対象 symbol が envelope quote を 3 回連続で欠いたら 60 秒間は
+selector candidate から外し、欠損回数・active cooldown・残り秒数を `selector-feature-diagnostics.json` に出す。
+quote が回復したら失敗カウンタと cooldown を解除する。selector improvement の forward measurement でも
+unknown spread を 0 cost にせず、その観測は execution cost 未知の sample として採用しない。
 
 ## 6. quote subscription 計画
 
@@ -145,8 +164,10 @@ worker/selector
 kabu の登録解除は共有端末で副作用を持つため、初期は additive-only を既定とする。
 `/unregister/all` は実装しない。個別 `/unregister` も、Windows inventory で他 kabu client がいないことと、
 bridge が自分で登録した銘柄だけを persistent に区別できることが確認されるまで使わない。
-additive-only の間は登録枠の消費を diagnostics に出し、上限に達したら新しい探索銘柄の quote を取らず
-`upstream_unavailable` 系で fail-closed にする。保有銘柄を外さない。
+additive-only の間は登録枠の消費を diagnostics に出す。Linux provider の diagnostics には少なくとも
+desired count、上限、process-local で送信成功した unique symbol 数、additive-only であること、上限到達フラグを含める。
+process-local 情報は provider 再起動で失われるため、永続的な登録台帳ではない。上限に達したら新しい探索銘柄の
+quote を取らず `upstream_unavailable` 系で fail-closed にする。保有銘柄を外さない。
 
 ## 7. kabu 取得方式と token
 

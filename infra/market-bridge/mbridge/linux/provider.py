@@ -63,6 +63,7 @@ class MarketBridgeProvider:
         self._last_subscription_key: tuple[str, ...] | None = None
         self._last_subscription_status = "disabled" if self.subscriptions_path is None else "absent"
         self._last_subscription_count = 0
+        self._additive_subscription_symbols: set[str] = set()
 
     @property
     def alive(self) -> bool:
@@ -123,6 +124,11 @@ class MarketBridgeProvider:
             self._last_subscription_status = "upstream_error"
             return False, "upstream_error"
         self._last_subscription_key = symbols
+        if len(self._additive_subscription_symbols) < self.subscription_max_symbols:
+            for symbol in symbols:
+                if len(self._additive_subscription_symbols) >= self.subscription_max_symbols:
+                    break
+                self._additive_subscription_symbols.add(symbol)
         self._last_subscription_status = "ok"
         return True, "ok"
 
@@ -260,5 +266,10 @@ class MarketBridgeProvider:
             "source": self.expected_source, "publisher": self.publisher,
             "host_epoch": self.host_epoch,
             "subscriptions": {"status": self._last_subscription_status,
-                              "symbol_count": self._last_subscription_count},
+                              "symbol_count": self._last_subscription_count,
+                              "max_symbols": self.subscription_max_symbols,
+                              "additive_only": True,
+                              "process_local": True,
+                              "unique_transmitted_count": len(self._additive_subscription_symbols),
+                              "budget_saturated": len(self._additive_subscription_symbols) >= self.subscription_max_symbols},
         }

@@ -216,7 +216,7 @@ def _opportunity(arm: dict, by_symbol: dict[str, Candidate]) -> None:
     focused = arm.get("focused_symbols") if isinstance(arm.get("focused_symbols"), list) else []
     for symbol in focused:
         current = by_symbol.get(symbol)
-        if current is None or symbol not in previous:
+        if current is None or current.spread_bps is None or symbol not in previous:
             continue
         try:
             old = decimal(previous[symbol])

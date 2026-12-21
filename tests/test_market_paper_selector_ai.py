@@ -9,6 +9,7 @@ from docich.trading.markets.lab import write_json
 from docich.trading.markets.selector import Candidate, SelectorPolicy
 from docich.trading.markets.selector_lab import (
     _bounded_candidate,
+    _opportunity,
     advance_selector_challenger,
     finalize_selector_challenger,
     propose_selector,
@@ -94,6 +95,14 @@ class SelectorAIContractTests(unittest.TestCase):
         experiment = json.loads((self.root / "selector-experiment.json").read_text())
         self.assertGreater(experiment["arms"]["baseline"]["samples"], 0)
         self.assertGreater(experiment["arms"]["candidate"]["samples"], 0)
+
+    def test_unknown_spread_is_not_costed_as_zero_in_forward_measurement(self):
+        arm = {"focused_symbols": ["7203"], "prices": {"7203": "1000"},
+               "samples": 0, "opportunity_sum_bps": "0"}
+        unknown = row(self.now + 5, "7203", "1010", "100", spread=None)
+        _opportunity(arm, {"7203": unknown})
+        self.assertEqual(arm["samples"], 0)
+        self.assertEqual(arm["opportunity_sum_bps"], "0")
 
     def _write_ready(self, *, candidate_sum="400", baseline_sum="200", candidate_churn=1,
                      baseline_churn=1):
