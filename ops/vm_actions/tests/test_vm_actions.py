@@ -433,6 +433,24 @@ class AuthorizeTests(unittest.TestCase):
         for forbidden in ("systemctl", "sudo", "pkill"):
             self.assertNotIn(forbidden, helper)
 
+    def test_recover_soren_yield_is_fixed_production_operation(self):
+        for target, ref, confirm in (("preview", "main", "production"),
+                                     ("production", "feature", "production"),
+                                     ("production", "main", "")):
+            p = self.run_auth(INPUT_OPERATION="recover_soren_yield", INPUT_TARGET=target,
+                              INPUT_REF=ref, INPUT_CONFIRM=confirm)
+            self.assertNotEqual(p.returncode, 0)
+        p = self.run_auth(GITHUB_REPOSITORY_PRIVATE="false",
+                          INPUT_OPERATION="recover_soren_yield", INPUT_TARGET="production",
+                          INPUT_REF="main", INPUT_CONFIRM="production")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        workflow = WF.read_text(encoding="utf-8")
+        step = workflow.split("Unpark sorengame under an active yield corner", 1)[1].split("- name:", 1)[0]
+        self.assertIn("cat control/ops/vm_actions/recover_soren_yield.sh | \\", step)
+        self.assertNotIn("VM_COMMAND", step)
+        helper = (ROOT / "ops/vm_actions/recover_soren_yield.sh").read_text(encoding="utf-8")
+        self.assertIn("exec python3 ops/vm_actions/recover_soren_yield.py", helper)
+
     def test_recover_bgm_mute_is_fixed_production_operation(self):
         for target, ref, confirm in (("preview", "main", "production"),
                                      ("production", "feature", "production"),
