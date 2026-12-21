@@ -13,7 +13,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]
+        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, recover_soren_yield, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]
       target:
         description: VM target
         required: true
@@ -1414,6 +1414,44 @@ jobs:
             esac
             echo "::error::Soren loop pause release refused: $reason (exit $rc)"
             tail -n 5 "$RUNNER_TEMP/release.err" >&2 || true
+            exit 1
+          fi
+
+      - name: Unpark sorengame under an active yield corner
+        if: ${{ steps.auth.outputs.operation == 'recover_soren_yield' }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/recover_soren_yield.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          set +e
+          (ulimit -f 16; cat control/ops/vm_actions/recover_soren_yield.sh | \
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA") \
+            >/dev/null 2>"$RUNNER_TEMP/recover-yield.err"
+          rc=$?
+          set -e
+          if (( rc != 0 )); then
+            case "$rc" in
+              2 | 64) reason="invalid_request" ;;
+              3 | 25) reason="invalid_runtime" ;;
+              80) reason="game_switch_not_ready" ;;
+              81) reason="yield_not_applicable" ;;
+              82) reason="yield_disabled" ;;
+              83) reason="yield_not_allowed" ;;
+              84) reason="yield_activate_failed" ;;
+              85) reason="pause_not_owned" ;;
+              86) reason="lifecycle_not_stopped" ;;
+              87) reason="lifecycle_control_unavailable" ;;
+              88) reason="fresh_start_failed" ;;
+              89) reason="unpark_incomplete" ;;
+              90) reason="unexpected_failure" ;;
+              *) reason="transport_failure" ;;
+            esac
+            echo "::error::Soren yield recovery refused: $reason (exit $rc)"
             exit 1
           fi
 

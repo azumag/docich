@@ -17,7 +17,7 @@ OPS={'deploy','exec','configure_jev','disable_jev','configure_jev_route_direct',
      'disable_jev_route','status','bootstrap','diagnostics','probe_projection_blob_state','cpu_profile','audio_gap_measure','reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable',
      'restart_chat_kick_workers','restart_webui',
      'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
-     'release_soren_loop_pause','browser_profile_reclaim','restart_hanjuku_agent','restart_soren_bridge',
+     'release_soren_loop_pause','recover_soren_yield','browser_profile_reclaim','restart_hanjuku_agent','restart_soren_bridge',
      'probe_image_model','configure_comment_screen','disable_comment_screen'}
 TARGETS={'preview','production'}
 REF_RE=re.compile(r'[A-Za-z0-9][A-Za-z0-9_./-]{0,199}\Z')
@@ -104,6 +104,8 @@ def main():
             fail('recover_bgm_mute requires production/main')
         if op=='release_soren_loop_pause' and (target!='production' or ref!='main'):
             fail('release_soren_loop_pause requires production/main')
+        if op=='recover_soren_yield' and (target!='production' or ref!='main'):
+            fail('recover_soren_yield requires production/main')
         if op=='restart_hanjuku_agent' and (target!='production' or ref!='main'):
             fail('restart_hanjuku_agent requires production/main')
         if op=='restart_soren_bridge' and (target!='production' or ref!='main'):
@@ -127,7 +129,7 @@ def main():
                                             'reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable','restart_webui',
                                             'restart_chat_kick_workers',
                                             'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
-                                            'release_soren_loop_pause','restart_hanjuku_agent','restart_soren_bridge','probe_projection_blob_state',
+                                            'release_soren_loop_pause','recover_soren_yield','restart_hanjuku_agent','restart_soren_bridge','probe_projection_blob_state',
                                             'probe_image_model','configure_comment_screen','disable_comment_screen'} and confirm!='production':
             fail('production confirmation required')
         # diagnostics, cpu_profile and audio_gap_measure are bounded read-only
