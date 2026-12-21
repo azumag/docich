@@ -3551,8 +3551,17 @@ def target_step(screen: Screen, mem, frame):
         attempt.pop('battle_interrupt_tick', None)
         if not freshly_placed:
             forget_target_placement(mem, order['step'])
+            # docich#7562: 係争地では戦闘割り込みのたびに振り出しへ戻り、勝ち越していても
+            # 出撃が完遂しない livelock になりうる。回数上限の設計根拠を作るため、
+            # step ごとの累計を記録に載せる。観測のみで挙動は変えない。
+            rejump_counts = mem.get('sortie_target_rejump_counts')
+            if not isinstance(rejump_counts, dict):
+                rejump_counts = mem['sortie_target_rejump_counts'] = {}
+            rejump_count = int(rejump_counts.get(order['step']) or 0) + 1
+            rejump_counts[order['step']] = rejump_count
             _record(mem, 'sortie_target_rejump', chart_step=order['step'],
                     target=order['target'], screen=screen.kind,
+                    observed_metric={'rejump_count': rejump_count},
                     reason='戦闘割り込みで出撃先マーカーが復元されたため、割り込み前の到達記録を捨ててYジャンプをやり直す')
     locked = _hold_locked_boss(mem, order)
     if locked is not None:

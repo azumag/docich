@@ -105,3 +105,26 @@ def test_a_battle_after_the_jump_was_confirmed_still_redoes_it():
     with patch.object(p, '_align_on_roof', return_value='on'), \
             patch.object(p, '_target_roof_under_marker', return_value=True):
         assert p.target_step(target_map(), mem, None) == [p.pad('y')]
+
+
+def test_the_rejump_count_accumulates_per_step():
+    """docich#7562: 係争地の livelock 設計根拠を作るため回数が記録へ載る。"""
+    mem = memory(); confirm(mem)
+
+    def interrupted_round(confirmed_tick):
+        placement(mem, confirmed_tick)
+        mem['y_jump_return'] = 'target'
+        mem['y_jumps'] = {f'{STEP}:target': 4}
+        mem['y_jump_last'] = {'step': STEP, 'mode': 'target', 'moves': 3,
+                              'why': 'view_closed', 'tick': confirmed_tick - 1}
+        battle_interrupts(mem)
+        p.observe_sortie_transition(target_map(), mem, 'defense_started')
+        with patch.object(p, '_align_on_roof', return_value='on'), \
+                patch.object(p, '_target_roof_under_marker', return_value=True):
+            return p.target_step(target_map(), mem, None)
+
+    assert interrupted_round(15) == [p.pad('y')]
+    records = [r for r in mem['_records'] if r['decision'] == 'sortie_target_rejump']
+    assert records[-1]['observed_metric']['rejump_count'] == 1
+    assert mem['sortie_target_rejump_counts'][STEP] == 1
+
