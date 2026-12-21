@@ -24,6 +24,7 @@ from docich.trading.strategy_lab import (  # noqa: E402
     StrategyExperiment,
     evaluate_experiment,
     experiment_from_mapping,
+    experiment_to_payload,
     load_evaluation_history,
     load_strategy_experiment,
     persist_evaluation,
@@ -419,7 +420,126 @@ def test_edge_constraint_requires_a_take_profit():
     assert edge_constraint_violation(spec) == "edge_below_cost:no_take_profit"
 
 
+def test_edge_constraint_accepts_valid_pnl_and_hold_ranges():
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec(
+        {"feature": "pnl_bps", "op": "between", "threshold": 100, "threshold_upper": 150},
+        {"feature": "pnl_bps", "op": "between", "threshold": -150, "threshold_upper": -100},
+        {"feature": "hold_minutes", "op": "between", "threshold": 60, "threshold_upper": 120},
+    )
+    assert edge_constraint_violation(spec) is None
+
+
+@pytest.mark.parametrize("condition, reason", [
+    ({"feature": "pnl_bps", "op": "between", "threshold": 20, "threshold_upper": 60},
+     "edge_below_cost:take_profit"),
+    ({"feature": "pnl_bps", "op": "between", "threshold": -120, "threshold_upper": -50},
+     "edge_below_cost:stop_loss"),
+    ({"feature": "pnl_bps", "op": "between", "threshold": -100, "threshold_upper": 150},
+     "edge_below_cost:pnl_range_crosses_zero"),
+    ({"feature": "hold_minutes", "op": "between", "threshold": 30, "threshold_upper": 120},
+     "edge_below_cost:hold_minutes"),
+])
+def test_edge_constraint_rejects_cost_losing_range_exits(condition, reason):
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec({"feature": "pnl_bps", "op": ">=", "threshold": 150}, condition)
+    assert edge_constraint_violation(spec) == reason
+
+
+def test_edge_constraint_does_not_count_a_stop_range_as_a_take_profit():
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec(
+        {"feature": "pnl_bps", "op": "between", "threshold": -150, "threshold_upper": -100},
+        {"feature": "hold_minutes", "op": "between", "threshold": 60, "threshold_upper": 120},
+    )
+    assert edge_constraint_violation(spec) == "edge_below_cost:no_take_profit"
+
+
+def test_common_candidate_validation_applies_cost_rules_to_range_exits():
+    from docich.trading.paper_improve import PaperImproveError, parse_experiment_candidate
+    payload = experiment_payload("range-exit-valid")
+    payload["exit_rules"][0]["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": 100, "threshold_upper": 150,
+    }
+    text = json.dumps({"strategy_experiment": payload})
+    spec = parse_experiment_candidate(text)
+    assert spec.exit_rules[0].conditions[0].threshold_upper == D("150")
+
+    payload = experiment_payload("range-exit-crossing")
+    payload["exit_rules"][0]["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": -100, "threshold_upper": 150,
+    }
+    with pytest.raises(PaperImproveError, match="pnl_range_crosses_zero"):
+        parse_experiment_candidate(json.dumps({"strategy_experiment": payload}))
+
+
 def test_loading_an_existing_experiment_is_not_constrained():
     # Running experiments and LIVE policies keep loading even with a 60 bps take profit.
     spec = _edge_spec({"feature": "pnl_bps", "op": ">=", "threshold": 60})
     assert spec.experiment_id == "edge_v1"
+
+
+def test_between_ranges_count_as_single_conditions_and_roundtrip():
+    payload = experiment_payload("range-shape")
+    payload["entry_rules"][0]["conditions"] = [
+        {"feature": "sma_gap_bps", "lookback": 12, "op": "<=", "threshold": -10},
+        {"feature": "return_bps", "lookback": 3, "op": "between", "threshold": 40,
+         "threshold_upper": 60},
+        {"feature": "volatility_bps", "lookback": 12, "op": "between", "threshold": 20,
+         "threshold_upper": 100},
+    ]
+    spec = experiment_from_mapping(payload)
+    entry_conditions = spec.entry_rules[0].conditions
+    assert len(entry_conditions) == 3
+    assert entry_conditions[1].threshold_upper == D("60")
+    assert entry_conditions[2].threshold_upper == D("100")
+
+    serialized_spec = experiment_to_payload(spec)
+    serialized = serialized_spec["entry_rules"][0]["conditions"]
+    assert serialized[1]["threshold"] == "40"
+    assert serialized[1]["threshold_upper"] == "60"
+    reloaded = experiment_from_mapping(serialized_spec)
+    assert reloaded.entry_rules[0].conditions == entry_conditions
+
+
+def test_between_entry_condition_is_inclusive_at_both_endpoints():
+    from docich.trading.strategy_lab import scan_experiment_entries
+    payload = experiment_payload("range-entry")
+    payload["entry_rules"][0]["conditions"] = [
+        {"feature": "return_bps", "lookback": 3, "op": "between", "threshold": 40,
+         "threshold_upper": 60},
+    ]
+    spec = experiment_from_mapping(payload)
+    for close, expected in [(100.3, 0), (100.4, 1), (100.5, 1), (100.6, 1), (100.7, 0)]:
+        frames = {"BTC/JPY": frame("BTC/JPY", [100, 100, 100, 100, close])}
+        result = scan_experiment_entries(frames, spec, now=NOW)
+        assert len(result.opportunities) == expected
+
+    scores = {}
+    for close in (100.4, 100.5, 100.6):
+        frames = {"BTC/JPY": frame("BTC/JPY", [100, 100, 100, 100, close])}
+        scores[close] = scan_experiment_entries(frames, spec, now=NOW).opportunities[0].score
+    assert scores[100.5] > scores[100.4] == scores[100.6] > D("0")
+
+    frames = {"BTC/JPY": frame("BTC/JPY", [100, 100, 100, 100, 100.5])}
+    result = scan_experiment_entries(frames, spec, now=NOW)
+    context = result.reason_contexts[result.opportunities[0].opportunity_id]
+    condition = context["conditions"][0]
+    assert condition["op"] == "between"
+    assert condition["threshold"] == "40"
+    assert condition["threshold_upper"] == "60"
+
+
+@pytest.mark.parametrize("condition", [
+    {"feature": "return_bps", "lookback": 3, "op": "between", "threshold": 40},
+    {"feature": "return_bps", "lookback": 3, "op": "between", "threshold": 60,
+     "threshold_upper": 40},
+    {"feature": "return_bps", "lookback": 3, "op": ">=", "threshold": 40,
+     "threshold_upper": 60},
+])
+def test_between_condition_validation_is_strict(condition):
+    from docich.trading.strategy_lab import StrategyLabError
+    payload = experiment_payload("range-invalid")
+    payload["entry_rules"][0]["conditions"] = [condition]
+    with pytest.raises(StrategyLabError, match="threshold"):
+        experiment_from_mapping(payload)

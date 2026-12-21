@@ -72,7 +72,7 @@ _SIGNAL_CONTEXT_KEYS = (
     "kind", "experiment_id", "rule_id", "combine",
     "average_price", "last_price", "pnl_bps", "hold_minutes",
 )
-_SIGNAL_CONDITION_KEYS = ("feature", "observed", "threshold", "op", "unit", "lookback")
+_SIGNAL_CONDITION_KEYS = ("feature", "observed", "threshold", "threshold_upper", "op", "unit", "lookback")
 
 
 def signal_context_payload(value: object) -> dict[str, object] | None:
