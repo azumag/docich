@@ -3539,6 +3539,19 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     if (look) text += ` k${look[1]}/${look[2]}`;
     return text;
   }
+  /* ops-summary-pure:begin */
+  // 上部レールは現在の配信状態だけを見せる。show_status には完了済みの
+  // 診断結果が HISTORICAL として残るが、それは証拠であって現在の故障では
+  // ない。特に古い AVSync FAILED が残ると、配信が正常でも視聴者から見て
+  // 現在の映像障害に見えるため、補助行の候補からは必ず除外する。
+  function currentOpsSummaryLine(lines, pattern) {
+    const rows = Array.isArray(lines) ? lines : [];
+    return rows.find((line) => {
+      const text = String(line);
+      return pattern.test(text) && !/HISTORICAL/i.test(text);
+    });
+  }
+  /* ops-summary-pure:end */
   function selectedSummaryLines() {
     const stats = String(state?.feeds?.showStatusG?.text || '').split('\n');
     const ops = String(state?.feeds?.showStatus?.text || '').split('\n');
@@ -3557,7 +3570,7 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     }
     if (selected.length < 4) {
       for (const pattern of [/Backend/, /Game|Queued/, /LastDrop/, /AVSync/]) {
-        const line = ops.find((candidate) => pattern.test(candidate));
+        const line = currentOpsSummaryLine(ops, pattern);
         if (line && !selected.includes(line)) selected.push(line);
         if (selected.length >= 4) break;
       }
