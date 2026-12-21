@@ -198,12 +198,20 @@ def propose_selector(root: Path, g, *, agents: str, report_id: str, report: dict
     return result
 
 
+# A coverage failure means a selected symbol never became measurable, not that
+# its measured performance was poor. Keep collecting only for a bounded calendar
+# extension; after that the challenger is rejected rather than pending forever.
+FORWARD_COVERAGE_REJECT_AFTER_S = 7 * 24 * 60 * 60
+FORWARD_COVERAGE_SYMBOL_LIMIT = 200
+
+
 def _new_arm() -> dict:
     return {
         "focused_symbols": [],
         "last_replaced_at": 0,
         "prices": {},
         "samples": 0,
+        "sample_counts": {},
         "opportunity_sum_bps": "0",
         "churn": 0,
     }
@@ -214,6 +222,7 @@ def _opportunity(arm: dict, by_symbol: dict[str, Candidate]) -> None:
     samples = int(arm.get("samples", 0) or 0)
     previous = arm.get("prices") if isinstance(arm.get("prices"), dict) else {}
     focused = arm.get("focused_symbols") if isinstance(arm.get("focused_symbols"), list) else []
+    sample_counts = arm.get("sample_counts") if isinstance(arm.get("sample_counts"), dict) else {}
     for symbol in focused:
         current = by_symbol.get(symbol)
         if current is None or current.spread_bps is None or symbol not in previous:
@@ -229,10 +238,30 @@ def _opportunity(arm: dict, by_symbol: dict[str, Candidate]) -> None:
             # realized PnL remain StrategyPolicy's responsibility.
             total += movement - decimal(current.spread_bps)
             samples += 1
+            sample_counts[symbol] = int(sample_counts.get(symbol, 0) or 0) + 1
         except (ValueError, ArithmeticError):
             continue
+    if len(sample_counts) > FORWARD_COVERAGE_SYMBOL_LIMIT:
+        sample_counts = {symbol: sample_counts[symbol] for symbol in focused if symbol in sample_counts}
     arm["samples"] = samples
+    arm["sample_counts"] = sample_counts
     arm["opportunity_sum_bps"] = str(total)
+
+
+def _forward_coverage(arm: dict) -> dict:
+    focused = arm.get("focused_symbols") if isinstance(arm.get("focused_symbols"), list) else []
+    raw_counts = arm.get("sample_counts") if isinstance(arm.get("sample_counts"), dict) else {}
+    counts = {}
+    missing = []
+    for symbol in dict.fromkeys(s for s in focused[:20] if isinstance(s, str)):
+        try:
+            count = int(raw_counts.get(symbol, 0) or 0)
+        except (TypeError, ValueError):
+            count = 0
+        counts[symbol] = max(0, count)
+        if counts[symbol] < 1:
+            missing.append(symbol)
+    return {"complete": not missing, "missing_symbols": missing, "sample_counts": counts}
 
 
 def advance_selector_challenger(root: Path, candidates: list[Candidate], *, now: float,
@@ -319,6 +348,19 @@ def selector_assessment(root: Path) -> dict:
     cand_avg = average(candidate)
     base_churn = D(int(baseline.get("churn", 0) or 0)) / observations
     cand_churn = D(int(candidate.get("churn", 0) or 0)) / observations
+    coverage = {"baseline": _forward_coverage(baseline), "candidate": _forward_coverage(candidate)}
+    coverage_pending = not (coverage["baseline"]["complete"] and coverage["candidate"]["complete"])
+
+    def timestamp(value) -> float:
+        try:
+            return stamp(value)
+        except (TypeError, ValueError, ArithmeticError):
+            return 0.0
+
+    created_at = timestamp(experiment.get("created_at"))
+    as_of = timestamp(experiment.get("as_of"))
+    coverage_expired = (coverage_pending and created_at > 0 and as_of > created_at
+                        and as_of - created_at >= FORWARD_COVERAGE_REJECT_AFTER_S)
     result = {
         "status": "collecting",
         "id": marker.get("id"),
@@ -327,8 +369,12 @@ def selector_assessment(root: Path) -> dict:
         "samples": {"baseline": baseline_samples, "candidate": candidate_samples},
         "avg_opportunity_bps": {"baseline": str(base_avg), "candidate": str(cand_avg)},
         "churn_rate": {"baseline": str(base_churn), "candidate": str(cand_churn)},
+        "coverage": coverage,
     }
-    if ready:
+    if coverage_expired:
+        result["status"] = "rejected"
+        result["rejection_reason"] = "forward_measurement_coverage_timeout"
+    elif ready and not coverage_pending:
         passes = cand_avg >= base_avg + D(1) and cand_churn <= base_churn + D("0.05")
         result["status"] = "qualified" if passes else "rejected"
     return result

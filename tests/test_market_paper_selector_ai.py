@@ -8,6 +8,7 @@ from pathlib import Path
 from docich.trading.markets.lab import write_json
 from docich.trading.markets.selector import Candidate, SelectorPolicy
 from docich.trading.markets.selector_lab import (
+    FORWARD_COVERAGE_REJECT_AFTER_S,
     _bounded_candidate,
     _opportunity,
     advance_selector_challenger,
@@ -95,13 +96,16 @@ class SelectorAIContractTests(unittest.TestCase):
         experiment = json.loads((self.root / "selector-experiment.json").read_text())
         self.assertGreater(experiment["arms"]["baseline"]["samples"], 0)
         self.assertGreater(experiment["arms"]["candidate"]["samples"], 0)
+        self.assertEqual(experiment["arms"]["baseline"]["sample_counts"], {"7203": 1, "9984": 1})
+        self.assertEqual(experiment["arms"]["candidate"]["sample_counts"], {"7203": 1, "9984": 1})
 
     def test_unknown_spread_is_not_costed_as_zero_in_forward_measurement(self):
         arm = {"focused_symbols": ["7203"], "prices": {"7203": "1000"},
-               "samples": 0, "opportunity_sum_bps": "0"}
+               "samples": 0, "sample_counts": {}, "opportunity_sum_bps": "0"}
         unknown = row(self.now + 5, "7203", "1010", "100", spread=None)
         _opportunity(arm, {"7203": unknown})
         self.assertEqual(arm["samples"], 0)
+        self.assertEqual(arm["sample_counts"], {})
         self.assertEqual(arm["opportunity_sum_bps"], "0")
 
     def test_forward_measurement_reports_both_arm_universes(self):
@@ -152,6 +156,56 @@ class SelectorAIContractTests(unittest.TestCase):
         write_json(self.root / "selector-challenger.json", marker)
         write_json(self.root / "selector-experiment.json", experiment)
         return candidate_policy
+
+    def test_ready_verdict_waits_while_a_focused_symbol_is_unmeasured(self):
+        self._write_ready(candidate_sum="400", baseline_sum="200")
+        path = self.root / "selector-experiment.json"
+        experiment = json.loads(path.read_text())
+        experiment["created_at"] = self.now
+        experiment["as_of"] = self.now + 2 * 24 * 60 * 60
+        experiment["arms"]["baseline"]["focused_symbols"] = ["7203"]
+        experiment["arms"]["baseline"]["sample_counts"] = {"7203": 100}
+        experiment["arms"]["candidate"]["focused_symbols"] = ["9984"]
+        experiment["arms"]["candidate"]["sample_counts"] = {"7203": 100}
+        write_json(path, experiment)
+
+        assessment = selector_assessment(self.root)
+
+        self.assertEqual(assessment["status"], "collecting")
+        self.assertTrue(assessment["coverage"]["baseline"]["complete"])
+        self.assertFalse(assessment["coverage"]["candidate"]["complete"])
+        self.assertEqual(assessment["coverage"]["candidate"]["missing_symbols"], ["9984"])
+
+    def test_ready_verdict_can_qualify_once_both_arm_universes_are_measured(self):
+        self._write_ready(candidate_sum="400", baseline_sum="200")
+        path = self.root / "selector-experiment.json"
+        experiment = json.loads(path.read_text())
+        experiment["arms"]["baseline"]["focused_symbols"] = ["7203"]
+        experiment["arms"]["baseline"]["sample_counts"] = {"7203": 100}
+        experiment["arms"]["candidate"]["focused_symbols"] = ["9984"]
+        experiment["arms"]["candidate"]["sample_counts"] = {"9984": 100}
+        write_json(path, experiment)
+
+        assessment = selector_assessment(self.root)
+
+        self.assertEqual(assessment["status"], "qualified")
+
+    def test_unmeasurable_forward_coverage_is_rejected_after_bounded_extension(self):
+        self._write_ready(candidate_sum="400", baseline_sum="200")
+        path = self.root / "selector-experiment.json"
+        experiment = json.loads(path.read_text())
+        experiment["created_at"] = self.now
+        experiment["as_of"] = self.now + FORWARD_COVERAGE_REJECT_AFTER_S
+        experiment["arms"]["baseline"]["focused_symbols"] = ["7203"]
+        experiment["arms"]["baseline"]["sample_counts"] = {"7203": 100}
+        experiment["arms"]["candidate"]["focused_symbols"] = ["9984"]
+        experiment["arms"]["candidate"]["sample_counts"] = {"7203": 100}
+        write_json(path, experiment)
+
+        assessment = selector_assessment(self.root)
+
+        self.assertEqual(assessment["status"], "rejected")
+        self.assertEqual(assessment["rejection_reason"], "forward_measurement_coverage_timeout")
 
     def test_qualified_selector_waits_for_flat_then_adopts(self):
         candidate_policy = self._write_ready()
