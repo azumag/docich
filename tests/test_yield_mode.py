@@ -861,6 +861,57 @@ class TestRenewYieldDriver(unittest.TestCase):
                 self.assertEqual(result.action, "renew")
         self.assertFalse(os.path.exists(args_file))
 
+    def test_renew_extends_state_when_control_script_lacks_renew(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state_file = Path(tmp.name) / "broadcast_yield.json"
+        state_file.write_text(json.dumps({
+            "active": True,
+            "corner": "hanjuku-hero",
+            "since": 100,
+            "expires_at": int(time.time()) + 1800,
+            "pip_mode": "show",
+            "pip_rect": "144x81@(808,635)",
+        }), encoding="utf-8")
+        script = Path(tmp.name) / "control.sh"
+        script.write_text(
+            "#!/bin/bash\n"
+            "echo 'Usage: broadcast_yield_control.sh activate ...' >&2\n"
+            "exit 2\n", encoding="utf-8")
+        os.chmod(script, 0o755)
+        before = int(time.time())
+        with unittest.mock.patch.dict(
+                os.environ, {"BROADCAST_YIELD_STATE_FILE": str(state_file)}):
+            result = yield_driver.renew_yield(
+                "hanjuku-hero", ttl_s=600, script=str(script))
+        self.assertTrue(result.ok, result.detail)
+        self.assertEqual(result.detail, "ttl extended")
+        state = json.loads(state_file.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(state["expires_at"], before + 600)
+        self.assertEqual(state["corner"], "hanjuku-hero")
+        self.assertEqual(state["pip_mode"], "show")
+        self.assertEqual(state["pip_rect"], "144x81@(808,635)")
+        self.assertEqual(state["since"], 100)
+
+    def test_renew_does_not_create_or_extend_mismatched_state(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        state_file = Path(tmp.name) / "broadcast_yield.json"
+        state_file.write_text(json.dumps({
+            "active": True, "corner": "weather", "expires_at": 123,
+        }), encoding="utf-8")
+        script = Path(tmp.name) / "control.sh"
+        script.write_text(
+            "#!/bin/bash\necho 'Usage: unknown' >&2\nexit 2\n", encoding="utf-8")
+        os.chmod(script, 0o755)
+        with unittest.mock.patch.dict(
+                os.environ, {"BROADCAST_YIELD_STATE_FILE": str(state_file)}):
+            result = yield_driver.renew_yield(
+                "hanjuku-hero", ttl_s=600, script=str(script))
+        self.assertFalse(result.ok)
+        self.assertEqual(json.loads(state_file.read_text(encoding="utf-8")),
+                         {"active": True, "corner": "weather", "expires_at": 123})
+
 
 class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
     """予約が無い tick では canonical game_switch から現行コーナーを引く。"""
