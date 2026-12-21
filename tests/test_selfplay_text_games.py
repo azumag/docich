@@ -48,6 +48,7 @@ def test_wrapper_caps_matches_and_uses_state_dir_scorelog(tmp_path, game):
         env=env, capture_output=True, text=True, timeout=30,
     )
     assert result.returncode == 0, result.stderr
+    assert "Another game?" in result.stdout
     scorelog = state_dir / "scores" / f"{game}.jsonl"
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2
@@ -84,4 +85,19 @@ def test_live_config_registers_selfplay_game(game):
     assert loaded.raw["retro_corner"]["unattended"] is True
     assert loaded.raw["retro_corner"]["requires"] == ["python3"]
     assert loaded.raw["cli"]["command"] == f"/bin/sh games/cli-wrappers/selfplay_docich.sh {game}"
+    assert loaded.lifecycle.require_round_boundary is True
     assert RetroCornerManager._required_executables(loaded) == ["python3"]
+
+
+def test_cli_wrappers_expose_match_boundary_prompt():
+    for rel in (
+        "games/cli-wrappers/selfplay_docich.sh",
+        "games/cli-wrappers/astra_docich.sh",
+        "games/cli-wrappers/astroterm_docich.sh",
+        "games/cli-wrappers/chess_tui_docich.sh",
+        "games/cli-wrappers/awkaster_docich.sh",
+        "games/cli-wrappers/wumpus_docich.sh",
+        "games/cli-wrappers/pokete_docich.sh",
+        "games/gnurobots/gnurobots_docich.sh",
+    ):
+        assert "docich_wrapper_boundary_pause" in (ROOT / rel).read_text(encoding="utf-8"), rel

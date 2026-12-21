@@ -4,7 +4,7 @@ title = "Minesweeper"
 adapter = "cli"
 
 [lifecycle]
-require_round_boundary = false
+require_round_boundary = true
 
 [cli]
 command = "/bin/sh games/cli-wrappers/selfplay_docich.sh minesweeper"

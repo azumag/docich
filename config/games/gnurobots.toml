@@ -4,11 +4,10 @@ title = "GNU Robots"
 adapter = "cli"
 
 # ゲームプロセスは試合ごとに終了し、tracked wrapper
-# (games/gnurobots/gnurobots_docich.sh) が pane を維持する。docich CLI adapter
-# には wrapper 型ゲームの丸境界フックがまだ無いため、切替は従来の
-# immediate-quiesce 経路を使う (試合は数十秒で終わる)。
+# (games/gnurobots/gnurobots_docich.sh) が pane を維持する。試合結果保存後に
+# "Another game?" 境界を表示するので、切替は試合完了を待ってから停止する。
 [lifecycle]
-require_round_boundary = false
+require_round_boundary = true
 
 [cli]
 # docich の systemd unit は repo root を WorkingDirectory にしている。

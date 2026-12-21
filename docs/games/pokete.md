@@ -28,6 +28,7 @@ x install pokete
 （決定）のキーを外部から送信します。1シーン既定15秒、`DOCICH_TARGET_MATCHES`
 （既定3）シーン上映し、ゲーム自身が保存した `pokete.json` の所持金・捕獲数・
 経験値・プレイ時間からスコアを算出して `<state_dir>/scores/pokete.jsonl` へ記録します。
+ゲーム切替時は1シーン完走とスコア保存後の `Another game?` 境界を待ってから停止します。
 
 ## 手動確認
 

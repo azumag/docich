@@ -2,8 +2,10 @@
 import json
 import os
 from pathlib import Path
+import pty
 import subprocess
 
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 DRIVER = ROOT / "games" / "pokete_auto.py"
@@ -40,8 +42,40 @@ def test_pokete_config_uses_real_package_and_external_driver():
     text = (ROOT / "config" / "games" / "pokete.toml").read_text(encoding="utf-8")
     assert 'command = "/bin/sh games/cli-wrappers/pokete_docich.sh"' in text
     assert 'requires = ["pokete"]' in text
+    assert "require_round_boundary = true" in text
     assert "self_play = true" in text
     assert (ROOT / "games" / "pokete_auto.py").is_file()
+
+
+def test_pokete_driver_sets_pty_size_for_child(tmp_path):
+    try:
+        master, slave = pty.openpty()
+        os.close(master)
+        os.close(slave)
+    except OSError:
+        pytest.skip("pty unavailable")
+    fake = tmp_path / "pokete"
+    size_file = tmp_path / "size.txt"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import os, pathlib\n"
+        "size = os.get_terminal_size()\n"
+        "pathlib.Path(os.environ['FAKE_POKETE_SIZE']).write_text(\n"
+        "    f'{size.columns}x{size.lines}')\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o700)
+    env = {**os.environ, "FAKE_POKETE_SIZE": str(size_file)}
+    result = subprocess.run(
+        [
+            "python3", str(DRIVER), "--bin", str(fake),
+            "--save-dir", str(tmp_path / "save"),
+            "--scene-seconds", "1", "--startup-delay", "0.05", "--reset",
+        ],
+        env=env, capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert size_file.read_text(encoding="utf-8") == "80x24"
 
 
 def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
@@ -88,6 +122,7 @@ def test_pokete_wrapper_runs_two_scenes(tmp_path):
         ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
+    assert "Another game?" in result.stdout
     rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
     assert len(rows) == 2
     assert all(row["game"] == "pokete" for row in rows)

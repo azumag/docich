@@ -8,12 +8,15 @@ and records a score derived from the game's own save file.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import pty
 import select
+import struct
 import subprocess
 import sys
+import termios
 import time
 from pathlib import Path
 
@@ -117,9 +120,23 @@ def main() -> int:
     if args.reset or not save_path.exists():
         seed_save(save_path)
     command = [args.bin, "--save_dir", str(save_dir), "--no_audio", "--no_mods"]
+    try:
+        parent_size = os.get_terminal_size()
+        cols, rows = parent_size.columns, parent_size.lines
+    except OSError:
+        cols, rows = 80, 24
+    if cols < 70 or rows < 20:
+        cols, rows = 80, 24
     master = None
     try:
         master, slave = pty.openpty()
+        try:
+            fcntl.ioctl(
+                slave, termios.TIOCSWINSZ,
+                struct.pack("HHHH", rows, cols, 0, 0),
+            )
+        except OSError:
+            pass
         use_pty = True
         stdin = stdout = stderr = slave
     except OSError:
@@ -132,7 +149,12 @@ def main() -> int:
         stderr=stderr,
         close_fds=True,
         bufsize=0,
-        env={**os.environ, "TERM": "xterm-256color"},
+        env={
+            **os.environ,
+            "TERM": "xterm-256color",
+            "COLUMNS": str(cols),
+            "LINES": str(rows),
+        },
     )
     if use_pty:
         os.close(slave)

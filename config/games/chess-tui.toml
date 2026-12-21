@@ -4,7 +4,7 @@ title = "Chess TUI"
 adapter = "cli"
 
 [lifecycle]
-require_round_boundary = false
+require_round_boundary = true
 
 [cli]
 command = "/bin/sh games/cli-wrappers/chess_tui_docich.sh"

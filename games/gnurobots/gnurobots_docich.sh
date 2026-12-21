@@ -39,6 +39,7 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   exec 9<&-
   wait "$game_pid" 2>/dev/null || true
   game_pid=0
+  docich_wrapper_boundary_pause
   matches=$((matches + 1))
   [ "$matches" -lt "$MAX_MATCHES" ] || break
   sleep "$RESTART_DELAY" &

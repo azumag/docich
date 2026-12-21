@@ -63,6 +63,7 @@ while [ "$matches" -lt "$MAX_MATCHES" ]; do
   _docich_wrapper_stop_tree "$game_pid"
   game_pid=0
   record_scene
+  docich_wrapper_boundary_pause 0
   matches=$((matches + 1))
   [ "$matches" -lt "$MAX_MATCHES" ] || break
   sleep 1 &

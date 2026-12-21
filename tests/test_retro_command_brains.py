@@ -118,6 +118,12 @@ def test_live_rolling_games():
     assert astra.raw["corner"]["self_play"] is True
     assert astra.raw["cli"]["command"] == "/bin/sh games/cli-wrappers/astra_docich.sh"
     assert astra.raw["retro_corner"]["requires"] == ["python3"]
+    for name in (
+        "twenty48", "minesweeper", "sokoban", "connect4",
+        "astroterm", "chess-tui", "pokete", "wumpus", "awkaster",
+        "astra", "gnurobots",
+    ):
+        assert load_game(g, name).lifecycle.require_round_boundary is True, name
 
 
 def test_live_nethack_is_a_save_safe_bounded_candidate():

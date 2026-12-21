@@ -26,6 +26,7 @@ BEGIN {
   reloadTimeLeft = 0;
   moveSpeed = 0.8
   rotSpeed = 0.4
+  autoRot = rotSpeed
   reloadTime = 10
   score = 0
   health = 100
@@ -350,7 +351,8 @@ function compareSprites(i1, v1, i2, v2){
   return (v2["dist"] - v1["dist"])
 }
 
-function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i) {
+function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle) {
+  autoRot = rotSpeed
   if (moves == 0 && inPosition())
     return UWIN_KEY
   if (reloadTimeLeft == 0) {
@@ -374,12 +376,17 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i) {
   }
   cross = dirX*dy - dirY*dx
   dot = dirX*dx + dirY*dy
-  if (dot < 0 && cross > -0.1 && cross < 0.1)
+  angle = atan2(cross, dot)
+  if (dot < 0 && angle > -0.1 && angle < 0.1)
     return ROTL_KEY
-  if (cross > 0.25)
+  if (angle > 0.08) {
+    autoRot = angle < rotSpeed ? angle : rotSpeed
     return ROTL_KEY
-  if (cross < -0.25)
+  }
+  if (angle < -0.08) {
+    autoRot = -angle < rotSpeed ? -angle : rotSpeed
     return ROTR_KEY
+  }
   nx = posX + dirX * moveSpeed
   ny = posY + dirY * moveSpeed
   if (worldMap(nx, posY) > 0 || worldMap(posX, ny) > 0) {
@@ -604,6 +611,8 @@ function main()
         input == toupper(ROTL_KEY) ||
         input == toupper(ROTR_KEY)){
       rot = rotSpeed
+      if (ENVIRON["AWKASTER_AUTO"] == "1" && autoRot > 0)
+        rot = autoRot
       if(input == toupper(ROTL_KEY) || input == toupper(ROTR_KEY))
         rot = rot*2
       if (input == ROTR_KEY || input == toupper(ROTR_KEY))
