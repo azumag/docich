@@ -202,6 +202,12 @@ def main() -> int:
                     stream.close()
             except OSError:
                 pass
+        # docich#7612: EOF/HUP で子プロセスが終了処理（セーブ書き込み等）を
+        # 終える猶予を与えてから terminate する。即 terminate だとキー処理中に
+        # 落とされ、最後の入力分のセーブが欠ける競合があった。
+        eof_grace = time.monotonic() + 2.0
+        while proc.poll() is None and time.monotonic() < eof_grace:
+            time.sleep(0.05)
         if proc.poll() is None:
             proc.terminate()
             try:

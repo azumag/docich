@@ -27,7 +27,11 @@ while True:
     data = json.loads(path.read_text(encoding="utf-8"))
     data["money"] = int(data.get("money", 0)) + 2
     data["time"] = int(data.get("time", 0)) + 1
-    path.write_text(json.dumps(data), encoding="utf-8")
+    # atomic update: the driver can read the save at any moment, including
+    # mid-write, so never leave a partial JSON document in place.
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
 '''
 
 
