@@ -118,6 +118,35 @@ def test_an_ordinary_enemy_resumes_only_the_card_preempted_by_the_allied_egg():
     assert card_record['observed_metric']['resumed_after_egg_preempt'] is True
 
 
+def test_terminal_general_panel_after_egg_does_not_resume_the_preempted_card():
+    # docich#7554: エピィは卵段階の終了パネルで既に ally HP0 だった。
+    # 終了パネルで新しい切り札フローを開いてもメニューへ届かず、後続の
+    # unknown/text frame までカード開放待ちが残るだけなので、開かない。
+    mem = post_egg_mem(enemy='グリッシーニ', castle='ネペンテ', entry_evidence=None,
+                       planned_cards=['ノリウツール', 'ミックミー'], egg_selected=1,
+                       ally_hp=0,
+                       egg_preempted_card={'card': 'ノリウツール',
+                                           'tactic_id': 'd:0:ノリウツール',
+                                           'note': '実携行を確認した切り札を開幕に使用'})
+
+    actions = battle_flow.battle_step(panel(mem), mem)
+
+    assert actions == []
+    assert 'card_flow' not in mem['battle']
+    assert not any(r['decision'] == 'battle_card' for r in mem['_records'])
+    assert any(r['decision'] == 'battle_ally_egg_ended' for r in mem['_records'])
+
+
+def test_terminal_enemy_panel_after_egg_does_not_open_the_boss_card():
+    mem = post_egg_mem(enemy_hp=0)
+
+    actions = battle_flow.battle_step(panel(mem), mem)
+
+    assert actions == []
+    assert 'card_flow' not in mem['battle']
+    assert not any(r['decision'] == 'battle_card' for r in mem['_records'])
+
+
 def test_a_spent_preempted_card_does_not_resume_or_fall_back_to_another_card(monkeypatch):
     monkeypatch.setattr(battle_flow, '_egg_drop_tactics', lambda *_args, **_kwargs: [])
     monkeypatch.setattr(battle_flow, '_egg_denial_lethal_tactics', lambda *_args, **_kwargs: [])
