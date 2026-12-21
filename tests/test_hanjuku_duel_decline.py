@@ -1191,14 +1191,32 @@ def test_note_duel_event_clears_on_decline_farewell():
 
 @pytest.mark.parametrize('kind', ['month_menu', 'map', 'map_target', 'world_map'])
 def test_note_duel_event_clears_on_non_duel_month_map_kinds(kind):
+    hand = (16, 40) if kind == 'month_menu' else None
     mem = _mem_with_live_duel_event()
-    policy.note_duel_event(Screen([], None, '2ねん11のつき59Gしょうにん', kind=kind), mem)
+    policy.note_duel_event(Screen([], hand, '2ねん11のつき59Gしょうにん', kind=kind), mem)
     assert 'duel_event' not in mem
     assert 'duel_guard' not in mem
 
     mem = _mem_with_live_duel_event()
-    policy.note_duel_event(Screen([], None, 'ごあいてねがえぬか?', kind=kind), mem)
+    policy.note_duel_event(Screen([], hand, 'ごあいてねがえぬか?', kind=kind), mem)
     assert 'duel_event' in mem
+
+
+def test_note_duel_event_keeps_opponent_on_handless_month_menu_page_transition():
+    mem = _mem_with_live_duel_event()
+    mem['duel_event']['opponent'] = 'ラビオリ'
+    policy.note_duel_event(Screen([], None, '2ねん11のつき59Gしょうにん', kind='month_menu'), mem)
+    assert mem['duel_event']['opponent'] == 'ラビオリ'
+
+
+def test_duel_confirmation_screen_accepts_month_menu_without_exclamation():
+    lines = [
+        _line(160, 24, 'ごあいてねがえぬか?'),
+        _line(184, 184, 'うむッ'),
+        _line(200, 184, 'いかんッ'),
+    ]
+    screen = Screen(lines, (168, 184), 'ごあいてねがえぬか?\nうむッ\nいかんッ', kind='month_menu')
+    assert policy._is_duel_confirmation_screen(screen) is True
 
 
 def test_note_duel_event_month_menu_betrayal_text_is_not_dropped():

@@ -2901,6 +2901,7 @@ def note_duel_event(screen, mem):
         mem.pop('duel_guard', None)
         return
     if (screen.kind in DUEL_EVENT_CLEAN_KINDS
+            and (screen.kind != 'month_menu' or getattr(screen, 'hand', None) is not None)
             and not any(tok in flat for tok in DUEL_EVENT_TOKENS)):
         mem.pop('duel_event', None)
         mem.pop('duel_guard', None)

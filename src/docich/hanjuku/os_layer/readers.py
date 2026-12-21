@@ -1503,11 +1503,17 @@ def _is_duel_confirmation_screen(screen) -> bool:
         return True
     if screen.kind != 'month_menu':
         return False
-    positions = month_confirmation_positions(screen)
-    return (len(positions) == 2
-            and all(x >= DUEL_CHOICE_MIN_X
-                    and DUEL_CHOICE_BAND_Y[0] <= y <= DUEL_CHOICE_BAND_Y[1]
-                    for x, y in positions))
+    has_yes = False
+    has_no = False
+    for x, y, word in _options(screen):
+        if x < DUEL_CHOICE_MIN_X or not (DUEL_CHOICE_BAND_Y[0] <= y <= DUEL_CHOICE_BAND_Y[1]):
+            continue
+        flat_word = ''.join((word or '').split())
+        if 'うむッ' in flat_word:
+            has_yes = True
+        if 'いかんッ' in flat_word:
+            has_no = True
+    return has_yes and has_no
 
 
 def _is_event_merchant_prompt(text: str) -> bool:
