@@ -171,6 +171,13 @@ def _validate_quote(q: Any, *, market: str, now: float, max_source_age_s: float,
     return None
 
 
+def validate_quote(q: Any, *, market: str, now: float, max_source_age_s: float,
+                   clock_skew_s: float) -> str | None:
+    """Return the fixed rejection reason for one quote, or None when valid."""
+    return _validate_quote(q, market=market, now=now,
+                           max_source_age_s=max_source_age_s, clock_skew_s=clock_skew_s)
+
+
 def validate_snapshot(snap: Any, *, expected_market: str, expected_source: str,
                       source_epoch: str, generation: int, now: float,
                       max_source_age_s: float = 15.0, clock_skew_s: float = 2.0,

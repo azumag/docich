@@ -309,13 +309,13 @@ class FeatureBuilderTests(unittest.TestCase):
             builder = MarketBridgeFeatureBuilder(root)
             initial_symbols = [f"{index:04d}" for index in range(100)]
             initial = tuple(
-                replace(wire_candidate(START), symbol=symbol)
+                replace(wire_candidate(START), symbol=f"JP.{symbol}")
                 for symbol in initial_symbols
             )
             builder.build(make_snapshot(1, START, initial), START + 1.0, selector_policy())
             rotated_symbols = initial_symbols[:99] + ["0100"]
             rotated = tuple(
-                replace(wire_candidate(START + 5.0), symbol=symbol)
+                replace(wire_candidate(START + 5.0), symbol=f"JP.{symbol}")
                 for symbol in rotated_symbols
             )
             builder.build(make_snapshot(2, START + 5.0, rotated), START + 6.0, selector_policy())
@@ -598,15 +598,18 @@ class RuntimeIntegrationTests(unittest.TestCase):
                 self.assertEqual(len(warmed), 1)
                 raw = wire_candidate(NOW, 106.0, 2500.0, 25000000.0)
                 self.publish_envelope(data_root, sequence=next_sequence, raw=raw)
-                assessment = {"status": "collecting", "forward_symbols": ["9984"]}
+                assessment = {"status": "collecting",
+                              "forward_symbols": ["9984"] + [f"{9000 + index:04d}" for index in range(24)]}
                 with patch("docich.trading.markets.market_bridge.linux_host_epoch", return_value="host-1"), \
                         patch("docich.trading.markets.__main__.advance_selector_challenger", return_value=assessment):
                     result = runtime.tick(clock=lambda: NOW)
                 self.assertEqual(result["status"], "no_candidates")
                 selection = json.loads((runtime.root / "selector-state.json").read_text())
                 self.assertEqual(selection["symbols"], ["7203"])
+                self.assertTrue(selection["ready"])
                 desired = json.loads((data_root / "market-stocks-subscriptions.json").read_text())
-                self.assertEqual(desired["symbols"], ["JP.7203", "JP.9984"])
+                self.assertEqual(len(desired["symbols"]), 20)
+                self.assertEqual(desired["symbols"][:2], ["JP.7203", "JP.9984"])
                 experiment_status = json.loads((runtime.root / "selector-experiment-status.json").read_text())
                 self.assertNotIn("forward_symbols", experiment_status)
             finally:

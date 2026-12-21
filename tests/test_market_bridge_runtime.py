@@ -382,6 +382,21 @@ class ProviderFaultInjectionTests(unittest.TestCase):
                 source_epoch="kabu-win-01", generation=1, host_epoch="host-1", now=NOW)
             self.assertEqual((ok, reason), (True, "ok"))
 
+    def test_stale_measurement_quote_is_dropped_without_discarding_fresh_quotes(self):
+        fresh = {"symbol": "JP.7203", "bid": 100.0, "ask": 100.1,
+                 "bid_size": 10.0, "ask_size": 10.0,
+                 "source_ts": NOW - 1, "received_ts": NOW, "sequence": 1}
+        stale = {"symbol": "JP.9984", "bid": 200.0, "ask": 200.1,
+                 "bid_size": 10.0, "ask_size": 10.0,
+                 "source_ts": NOW - 16, "received_ts": NOW, "sequence": 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            provider = make_provider(
+                ScriptedClient({"/v1/snapshot": snapshot_payload(quotes=[fresh, stale])}), tmp)
+            env = provider.poll()
+            self.assertEqual(env.snapshot.status, "ready")
+            self.assertEqual([quote.symbol for quote in env.snapshot.quotes], ["JP.7203"])
+            self.assertEqual(provider.diagnostics()["dropped_quote_count"], 1)
+
     def test_faults_are_fail_closed(self):
         cases = [
             ("stale", snapshot_payload(source_ts=NOW - 60,

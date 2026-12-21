@@ -47,6 +47,11 @@ publish 済み envelope の consumer 側検証は少なくとも次を行う。
 6. worker が売買に使うのは `status="ready"` の envelope だけにする。`warming_up` は接続障害ではないが取引可能状態ではない。
 7. ファイルが無い、壊れている、期限切れ、market/source が違う場合は `provider_unavailable` 系の固定 reason で fail-closed にする。
 
+provider は publish 前に quote を1件ずつ検査し、stale/future/crossed/malformed な quote は欠損として落とし、
+有効な quote だけを envelope に残す。これにより探索専用銘柄の古い気配が、新鮮な保有銘柄の気配まで消すことを防ぐ。
+必須銘柄の quote が落ちた場合は worker 側で missing として fail-closed し、落ちた件数は provider diagnostics に出す。
+consumer は publish 済み envelope 内の quote がすべて個別検証を通っていることを変わらず確認する。
+
 consumer は `source_epoch` を外部設定値として固定しない。epoch/generation の採用は publisher の責務であり、
 consumer は publisher が検証済みの envelope を読む。これは envelope の検証を省略する意味ではなく、
 Windows 再接続ごとの運用値を corner/worker の設定へ散らさないための境界である。
@@ -164,7 +169,8 @@ worker/selector
 優先順位は保有銘柄、focused universe、探索対象の順とする。worker が新規 entry に使う symbol は最大20件を維持する。
 保有銘柄は決済監視のため常に探索対象より優先する。selector improvement の forward measurement では、残っている
 subscription budget に baseline/candidate 両方の focused universe を探索対象として入れ、challenger だけが選ぶ銘柄を
-quote 欠損のまま採否判定へ使わない。quote 反映待ちの探索 symbol は subscription desired state には含めるが、
+quote 欠損のまま採否判定へ使わない。探索対象は重複除去後の残り枠だけに切り詰め、20件を超えたことで保有銘柄と
+focused universe を含む desired state 全体の更新を拒否しない。quote 反映待ちの探索 symbol は subscription desired state には含めるが、
 execution quote feed も market-bridge の場合、execution quote の読取対象は保有銘柄と同じ envelope で quote が確認できた
 symbol に限る。探索 symbol の quote 欠損で、利用できる保有銘柄の決済監視まで止めない。実行 quote feed が file 等の
 独立した feed の場合は、selector 側 envelope に quote が無いことだけを理由にその feed の銘柄読取を止めない。

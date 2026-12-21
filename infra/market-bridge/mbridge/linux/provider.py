@@ -12,7 +12,7 @@ from typing import Any
 
 from ..common.contract import (EXPECTED_SOURCE, Envelope, Snapshot,
                                decode_snapshot, is_tradeable, safe_reason,
-                               validate_envelope, validate_snapshot)
+                               validate_envelope, validate_quote, validate_snapshot)
 from dataclasses import replace
 from ..common.publish import load_published, publish_atomic
 from ..common.subscriptions import validate_desired_subscriptions
@@ -64,6 +64,7 @@ class MarketBridgeProvider:
         self._last_subscription_status = "disabled" if self.subscriptions_path is None else "absent"
         self._last_subscription_count = 0
         self._additive_subscription_symbols: set[str] = set()
+        self._last_dropped_quote_count = 0
         self._restore_published_cursor()
 
     def _restore_published_cursor(self) -> None:
@@ -161,8 +162,10 @@ class MarketBridgeProvider:
         ok = False
         reason = "provider_unavailable"
         snap: Snapshot | None = None
+        self._last_dropped_quote_count = 0
         try:
             snap = decode_snapshot(self.client.get("/v1/snapshot"))
+            snap, self._last_dropped_quote_count = self._drop_invalid_quotes(snap, now)
             if snap.generation > self.generation:
                 # A new bridge instance starts a new generation; regressing to
                 # an older one is rejected below as generation_conflict.
@@ -205,6 +208,29 @@ class MarketBridgeProvider:
             self._last_reason = reason or "provider_unavailable"
         self._last_envelope = published
         return published
+
+    def _drop_invalid_quotes(self, snap: Snapshot, now: float) -> tuple[Snapshot, int]:
+        """Drop individually invalid quotes while preserving valid executions.
+
+        A measurement-only symbol must not make fresh held-position quotes
+        disappear.  Required execution symbols remain fail-closed downstream:
+        if their quote was dropped, the worker treats it as missing rather than
+        trading on stale or malformed data.
+        """
+        valid = []
+        dropped = 0
+        for quote in snap.quotes:
+            reason = validate_quote(
+                quote, market=snap.market, now=now,
+                max_source_age_s=self.max_source_age_s, clock_skew_s=2.0)
+            if reason is None:
+                valid.append(quote)
+            else:
+                dropped += 1
+        if not dropped or not valid:
+            return snap, dropped
+        return replace(snap, quotes=tuple(valid),
+                       source_ts=max(quote.source_ts for quote in valid)), dropped
 
     def _validate_scanner(self, snap: Snapshot, now: float) -> tuple[bool, str, tuple]:
         try:
@@ -286,6 +312,7 @@ class MarketBridgeProvider:
             "reason": reason, "generation": self.generation,
             "source": self.expected_source, "publisher": self.publisher,
             "host_epoch": self.host_epoch,
+            "dropped_quote_count": self._last_dropped_quote_count,
             "subscriptions": {"status": self._last_subscription_status,
                               "symbol_count": self._last_subscription_count,
                               "max_symbols": self.subscription_max_symbols,

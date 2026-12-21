@@ -156,7 +156,7 @@ class Runtime:
                 # selector is disabled, so exit-only monitoring can continue.
                 selection["symbols"] = list(dict.fromkeys(held + list(selection.get("symbols", []))))
                 subscription_symbols = list(dict.fromkeys(
-                    list(selection.get("symbols", [])) + list(forward_symbols)))
+                    list(selection.get("symbols", [])) + list(forward_symbols)))[:20]
                 from .market_bridge import subscriptions_path, write_desired_subscriptions
                 write_desired_subscriptions(
                     subscriptions_path(self.data_root, "stocks"), "stocks",
