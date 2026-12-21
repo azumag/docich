@@ -27,6 +27,7 @@ _docich_direct_validator_wrapper() {
 	{
 		printf '%s\n' '#!/usr/bin/env bash'
 		for var in _COMMENT_DOCICH_ROOT _RADIO_DIRECT_DOCICH_ROOT ELOOP_LIB_DIR SOREN_ROOT DOCICH_BIN TMP_STATE_DIR TMP_DEBUG_DIR \
+			comment_batch_file \
 			COMMENT_SEMANTIC_QUALITY_ENABLED COMMENT_MIN_JP_RATIO RADIO_FACT_CHECK_MIN_CHARS RADIO_FRAMING_LEAD_MAX; do
 			if [ "${!var+x}" = "x" ]; then
 				printf 'export %s=%q\n' "$var" "${!var}"

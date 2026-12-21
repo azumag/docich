@@ -980,6 +980,53 @@ if declare -F _docich_screen_base_ai_generate_list >/dev/null; then printf 'scre
     assert "screen_base=yes" in res.stdout
 
 
+def test_comment_candidate_validator_repairs_known_viewer_honorifics(tmp_path: Path) -> None:
+    docich = make_fake_docich(tmp_path)
+    radio_engine = tmp_path / "radio_engine.sh"
+    radio_engine.write_text("_is_valid_comment_talk() { return 0; }\n", encoding="utf-8")
+    batch = tmp_path / "batch.txt"
+    batch.write_text("ボブ: こんにちは\n", encoding="utf-8")
+    script = """
+source "$1"
+source "$2"
+source "$3"
+_contains_provider_error_text() { return 1; }
+_comment_guard_japanese_text() { printf '%s' "$1"; }
+_clean_comment_talk() { printf '%s' "$1"; }
+_sanitize_onair_text() { cat; }
+_comment_semantic_quality_accepts() { return 0; }
+comment_batch_file="$4"
+rc=0
+_comment_generation_candidate_exit_code "ボブさん、こんにちは。今日はいい天気ですね。" || rc=$?
+printf 'with_batch=%s\n' "$rc"
+rc=0
+_comment_generation_candidate_exit_code "同志ボブ、こんにちは。今日はいい天気ですね。
+
+===COMMENT_ADVICE===
+ボブ: 改善点を記録。
+===COMMENT_ADVICE===" || rc=$?
+printf 'with_auxiliary_blocks=%s\n' "$rc"
+comment_batch_file=""
+rc=0
+_comment_generation_candidate_exit_code "ボブさん、こんにちは。今日はいい天気ですね。" || rc=$?
+printf 'without_batch=%s\n' "$rc"
+"""
+    res = run_bash(
+        script,
+        radio_engine,
+        docich / "scripts" / "comment" / "comment.sh",
+        docich / "scripts" / "comment" / "comment_runtime_policy.sh",
+        batch,
+        cwd=tmp_path,
+        env=clean_env(PR15_OUTBOUND_LOG=str(tmp_path / "outbound.log"), PATH="/usr/bin:/bin"),
+        timeout=20,
+    )
+    assert res.returncode == 0, res.stderr
+    assert "with_batch=0" in res.stdout
+    assert "with_auxiliary_blocks=0" in res.stdout
+    assert "without_batch=14" in res.stdout
+
+
 def test_runtime_policy_capture_does_not_capture_own_wrapper(tmp_path: Path) -> None:
     docich = make_fake_docich(tmp_path)
     script = """

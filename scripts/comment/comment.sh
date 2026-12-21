@@ -3584,8 +3584,28 @@ _comment_semantic_quality_accepts() {
 
 # Detailed candidate classification for the Direct HTTP validator bridge:
 # 0 = accepted, 10..15 = fixed rejection reasons. No candidate text is emitted.
+_comment_strip_auxiliary_blocks() {
+	python3 -c "$(
+		cat <<'PY'
+import re
+import sys
+
+marker = re.compile(r"^\s*===[A-Z_]+===\s*$")
+kept = []
+skip = False
+for raw in sys.stdin.read().splitlines():
+    if marker.match(raw):
+        skip = not skip
+        continue
+    if not skip:
+        kept.append(raw)
+sys.stdout.write("\n".join(kept).strip())
+PY
+	)"
+}
+
 _comment_generation_candidate_exit_code() {
-	local raw="$1" prompt_file="${2:-${AI_VALIDATOR_PROMPT_FILE:-}}" cleaned guarded
+	local raw="$1" prompt_file="${2:-${AI_VALIDATOR_PROMPT_FILE:-}}" cleaned guarded validation_text
 	[ -n "$raw" ] || return 10
 	_contains_provider_error_text "$raw" && return 11
 	guarded=$(_comment_guard_japanese_text "$raw")
@@ -3593,8 +3613,18 @@ _comment_generation_candidate_exit_code() {
 	cleaned=$(_clean_comment_talk "$guarded" 1)
 	cleaned=$(printf '%s' "$cleaned" | _sanitize_onair_text)
 	[ -n "$cleaned" ] || return 13
-	_is_valid_comment_talk "$cleaned" || return 14
-	_comment_semantic_quality_accepts "$cleaned" "$prompt_file" || return 15
+	# Known viewer honorifics are repaired deterministically later in the
+	# generation path; apply the same repair before candidate validation so a
+	# reply like "○○さん、..." is not rejected before it can be repaired.
+	if declare -F _comment_runtime_policy_repair_viewer_addresses >/dev/null 2>&1; then
+		local repaired=""
+		repaired=$(printf '%s' "$cleaned" | _comment_runtime_policy_repair_viewer_addresses "${comment_batch_file:-}" 2>/dev/null) || repaired=""
+		[ -n "$repaired" ] && cleaned="$repaired"
+	fi
+	validation_text=$(printf '%s' "$cleaned" | _comment_strip_auxiliary_blocks 2>/dev/null || printf '%s' "$cleaned")
+	[ -n "$validation_text" ] || return 13
+	_is_valid_comment_talk "$validation_text" || return 14
+	_comment_semantic_quality_accepts "$validation_text" "$prompt_file" || return 15
 	return 0
 }
 
@@ -4778,6 +4808,12 @@ RETRYCOMMENT
 				log "[COMMENT] 画面付き返信の有効期限超過のため再生成 (attempt ${attempt}/${comment_retry_max})"
 				[ -n "$comment_speech_meta_file" ] && rm -f "$comment_speech_meta_file"
 				comment_speech_meta_file=""
+				# COMMENT_RESPONSE_RETRY_MAX defaults to 1.  The expired-screen
+				# path still needs one text-only regeneration attempt so a slow
+				# capture reply is not dropped forever.
+				if [ "$attempt" -ge "$comment_retry_max" ]; then
+					comment_retry_max=$((attempt + 1))
+				fi
 				attempt=$((attempt + 1))
 				continue
 			fi

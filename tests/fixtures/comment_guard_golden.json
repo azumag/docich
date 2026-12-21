@@ -243,7 +243,7 @@
    "_clean_comment_talk_1": "Let me think.\n\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n\n===SING===\n{\"notes\": []}",
    "_contains_provider_error_text": "1",
    "_is_valid_comment_talk": "1",
-   "_comment_is_valid_generation_candidate": "1"
+   "_comment_is_valid_generation_candidate": "0"
   },
   {
    "input": "English only paragraph.\n\nAnother English paragraph.",
