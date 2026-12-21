@@ -850,6 +850,25 @@ def _release_interrupted_card_flow(mem, cur, reason):
         cur['card_flow'] = None
 
 
+def _remember_egg_preempted_card(cur, flow):
+    """Keep the tactical identity of a card flow interrupted for the ally egg.
+
+    A pre-selection release intentionally leaves no consumption ledger entry,
+    so without this small receipt the post-egg melee panel cannot tell that the
+    opening card was already committed before the egg took priority.  HP
+    baselines are deliberately not copied: a resumed open must measure its own
+    effect from the new menu open.
+    """
+    if not isinstance(cur, dict) or not isinstance(flow, dict):
+        return
+    card = flow.get('card')
+    if not isinstance(card, str) or not card:
+        return
+    keys = ('card', 'tactic_id', 'note', 'kit_step', 'egg_drop_only',
+            'egg_capture', 'egg_denial_lethal')
+    cur['egg_preempted_card'] = {key: flow[key] for key in keys if key in flow}
+
+
 def reset_battle_controls(mem):
     mem['egg_battle'] = False
     mem.pop('battle_menu_pending_ticks', None)

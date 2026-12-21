@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import json
+import math
+import re
 import time
+from collections import Counter
 from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -13,6 +16,14 @@ from .__main__ import guard
 
 VIEW_MARKETS = {"stock-paper-view": "stocks", "fx-paper-view": "fx"}
 PORTS = {"stocks": 8801, "fx": 8802}
+WARMUP_REASONS = frozenset({"warming_up", "preopen_empty_ranking"})
+STOCK_WARMUP_S = 180
+
+
+class _DependencyUnavailable(RuntimeError):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _normalize_readiness_result(result):
@@ -56,14 +67,221 @@ def make_market_view_adapter(g, spec, *, settings_path=None):
     return MarketViewAdapter()
 
 
+EXIT_REASON_LABELS = {
+    "session_end": "時間切れ",
+    "risk_stop": "損失限度",
+    "stop_loss": "損切り",
+    "trailing_stop": "トレーリングストップ",
+    "take_profit": "利確",
+    "max_hold": "保有時間の上限",
+    "signal_reverse": "逆方向シグナル",
+}
+FEED_STATUS_LABELS = {
+    "ok": "価格入力は健全です",
+    "market_closed": "市場は閉場です",
+    "price_feed_unavailable": "価格入力を確認できません",
+    "selector_unavailable": "銘柄選定入力を確認できません",
+    "no_candidates": "選定候補がありません",
+    "no_tradeable_quotes": "取引可能な気配がありません",
+}
+SYMBOL_RE = re.compile(r"[A-Z0-9_]{3,20}\Z")
+
+
+def _finite_float(value):
+    if isinstance(value, bool):
+        return None
+    try:
+        result = float(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return result if math.isfinite(result) else None
+
+
+def _signed_yen(value, *, missing="集計待ち"):
+    number = _finite_float(value)
+    return missing if number is None else f"{number:+,.0f}円"
+
+
+def _quantity(value):
+    number = _finite_float(value)
+    if number is None:
+        return "数量不明"
+    if number == int(number):
+        return f"{int(number):,}"
+    return f"{number:,.2f}"
+
+
+def _safe_symbols(values, *, limit=3):
+    if not isinstance(values, (list, tuple)):
+        return []
+    result = []
+    for value in values:
+        if isinstance(value, str) and SYMBOL_RE.fullmatch(value) and value not in result:
+            result.append(value)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def exit_reason_label(reason) -> str:
+    return EXIT_REASON_LABELS.get(reason, "不明な条件")
+
+
+def positions_brief(positions, market: str) -> str:
+    """One truthful, bounded speech summary of open PAPER positions."""
+    if not isinstance(positions, dict) or not positions:
+        return "保有はありません"
+    unit = "株" if market == "stocks" else "通貨"
+    parts = []
+    for symbol in sorted(positions)[:3]:
+        pos = positions.get(symbol)
+        if not isinstance(pos, dict):
+            continue
+        side = {1: "買い", -1: "売り"}.get(pos.get("side"), "方向不明")
+        item = f"{symbol}の{side}{_quantity(pos.get('qty'))}{unit}"
+        requested = (pos.get("exit_state") or {}).get("requested_reason")
+        if requested:
+            item += f"（{exit_reason_label(requested)}待ち）"
+        parts.append(item)
+    if not parts:
+        return f"保有は{len(positions)}件です"
+    more = f"ほか{len(positions) - 3}件、" if len(positions) > 3 else ""
+    return "保有は" + more + "、".join(parts) + "です"
+
+
+def selector_brief(selector, market: str) -> str:
+    if market != "stocks":
+        return ""
+    if not isinstance(selector, dict) or not selector:
+        return "銘柄選定の状態は未確認です"
+    if selector.get("enabled") is not True:
+        symbols = _safe_symbols(selector.get("symbols", []))
+        if symbols:
+            return "固定銘柄は" + "、".join(symbols) + "です"
+        return "銘柄は固定リストです"
+    status = selector.get("status")
+    if status == "unknown":
+        return "銘柄選定の状態は未確認です"
+    if status in ("unavailable", "subscription_write_failed"):
+        return "銘柄選定の更新を確認できないため、新規選択は止めています"
+    focused = _safe_symbols(selector.get("focused_symbols") or selector.get("symbols", []))
+    held = _safe_symbols(selector.get("held_symbols", []))
+    if not focused:
+        return "銘柄選定は準備中です" if selector.get("ready") is not True else "注目銘柄はありません"
+    text = "注目銘柄は" + "、".join(focused) + "です"
+    if held:
+        text += "。うち保有は" + "、".join(held) + "です"
+    return text
+
+
+def data_quality_brief(snapshot, health, *, now=None) -> str:
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    if not isinstance(health, dict) or not health:
+        return "workerの価格入力状態は未確認です"
+    as_of = _finite_float(health.get("as_of"))
+    current = _finite_float(now)
+    if current is not None and as_of is not None and current >= as_of and current - as_of > 20:
+        return "workerの更新を確認できません"
+    if snapshot.get("stale"):
+        return "価格更新を確認できないため、新しい売買は見送っています"
+    if snapshot.get("risk_stopped") or health.get("risk_stopped"):
+        return "日次損失限度に達したため、新しい売買は停止しています"
+    if snapshot.get("pending_liquidation") or health.get("pending_liquidation"):
+        return "未決済ポジションの決済待ちです"
+    status = health.get("status")
+    if status != "ok":
+        return FEED_STATUS_LABELS.get(status, "価格入力の状態を確認できません")
+    details = []
+    market_as_of = _finite_float(health.get("market_as_of"))
+    if as_of is not None and market_as_of is not None and market_as_of > 0:
+        details.append(f"最新価格は約{max(0, int(as_of - market_as_of))}秒前")
+    accepted = health.get("accepted_quotes")
+    if isinstance(accepted, int) and not isinstance(accepted, bool) and accepted >= 0:
+        details.append(f"直近の判定は{accepted}件受理")
+    rejected = health.get("rejected_quotes")
+    if isinstance(rejected, list) and rejected:
+        details.append(f"{len(rejected)}件除外")
+    if len(details) == 1:
+        return details[0] + "です"
+    if details:
+        return details[0] + "で、" + "、".join(details[1:]) + "です"
+    return "価格入力は健全です"
+
+
+def _sentence(text: str) -> str:
+    return text if text.endswith("。") else text + "。"
+
+
+def slot_text(snapshot, health, selector, market: str, *, now=None) -> str:
+    """Deterministic periodic narration grounded in worker/ledger facts."""
+    if not isinstance(snapshot, dict):
+        snapshot = {}
+    sentences = [
+        f"確定分は{_signed_yen(snapshot.get('realized_jpy'))}、含み損益は{_signed_yen(snapshot.get('unrealized_jpy'))}です",
+        positions_brief(snapshot.get("positions", {}), market),
+    ]
+    selection = selector_brief(selector, market)
+    if selection:
+        sentences.append(selection)
+    sentences.append(data_quality_brief(snapshot, health, now=now))
+    return "".join(_sentence(sentence) for sentence in sentences)
+
+
+def close_fill_text(fill) -> str:
+    symbol = fill.get("symbol") if isinstance(fill, dict) else None
+    symbol = symbol if isinstance(symbol, str) else "不明な銘柄"
+    reason = exit_reason_label(fill.get("reason") if isinstance(fill, dict) else None)
+    text = f"{symbol}を決済しました。理由は{reason}です。費用込み損益は{_signed_yen(fill.get('net_pnl_jpy') if isinstance(fill, dict) else None)}です。"
+    if isinstance(fill, dict) and fill.get("mfe_tracking_from_entry") is True:
+        giveback = _finite_float(fill.get("peak_to_exit_giveback_jpy"))
+        if giveback is not None and giveback >= 1:
+            text += f"費用込みのピークからの取りこぼしは{giveback:,.0f}円です。"
+    return text
+
+
+def opening_text(market: str, config) -> str:
+    feed = config.get("feed", "file") if isinstance(config, dict) else "file"
+    source = {
+        "file": "承認済みの価格ファイル",
+        "market-bridge": "Windows市場データbridge",
+        "oanda": "OANDA practice pricing",
+        "kabu": "kabuステーション",
+    }.get(feed, "承認済みの価格入力")
+    return (TITLES[market] + "です。実資金を使わず、" + source +
+            "を使うBOTの判断、選択銘柄、決済理由、損益を見ていきます。")
+
+
+def read_json_object(path) -> dict:
+    try:
+        raw = json.loads(path.read_text())
+    except (OSError, ValueError, TypeError):
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
 def result_text(report: dict) -> str:
     total = report.get("period_pnl_jpy")
-    pnl = f'{float(total):+,.0f}円' if total is not None else "集計待ち"
+    pnl = _signed_yen(total)
     incomplete = "集計対象のデータが不足しているため暫定値です。" if not report.get("complete") else ""
     remaining = len((report.get("last") or {}).get("positions", {}))
     tail = (f"未決済は{remaining}件です。" if remaining else "")
-    return (f'{report["title"]}の結果です。期間損益は{pnl}、決済は{report["closed_trades"]}回、'
-            f'決済取引の費用控除後損益は{float(report["closed_net_pnl_jpy"]):+,.0f}円です。{tail}{incomplete}')
+    closed = report.get("closed_trades", 0)
+    closed = closed if isinstance(closed, int) and not isinstance(closed, bool) and closed >= 0 else 0
+    if closed:
+        wins = report.get("wins", 0)
+        wins = wins if isinstance(wins, int) and not isinstance(wins, bool) and 0 <= wins <= closed else 0
+        reasons = Counter()
+        for fill in report.get("fills") or []:
+            if isinstance(fill, dict) and fill.get("kind") == "close":
+                reasons[exit_reason_label(fill.get("reason"))] += 1
+        common = "、".join(f"{label}{count}件" for label, count in sorted(reasons.items(), key=lambda item: (-item[1], item[0]))[:2])
+        reason_text = f"主な決済理由は{common}です。" if common else ""
+        close_text = (f"決済は{closed}回で、勝ちは{wins}回です。決済取引の費用控除後損益は"
+                      f"{_signed_yen(report.get('closed_net_pnl_jpy'))}です。{reason_text}")
+    else:
+        close_text = "決済はありませんでした。"
+    return f'{report["title"]}の結果です。期間損益は{pnl}です。{close_text}{tail}{incomplete}'
 
 
 class MarketCorner:
@@ -164,6 +382,53 @@ class MarketCorner:
             return True, "ok"
         return provider_readiness(self.provider, now, state)
 
+    def _market_inputs(self):
+        """Read worker-published health/selector facts; missing files stay unknown."""
+        root = getattr(self.r, "root", None)
+        health = read_json_object(root / "health.json") if root is not None else {}
+        selector = read_json_object(root / "selector-state.json") if root is not None else {}
+        if self.r.market == "stocks" and not selector:
+            selector_config = self.r.config.get("selector", {})
+            enabled = isinstance(selector_config, dict) and selector_config.get("enabled", False)
+            selector = {"enabled": enabled is True, "status": "unknown",
+                        "symbols": self.r.config.get("symbols", [])}
+        return health, selector
+
+    def _mark_skipped(self, state, reason):
+        if "previous_game" not in state:
+            state["previous_game"] = self.current()
+        state.update(status="skipped_unavailable", outcome="skipped_unavailable",
+                     unavailable_reason=reason, heartbeat=self.clock())
+        self.save(state)
+        return "skipped_unavailable"
+
+    def _prestart_availability(self, state, begin, end):
+        """One bounded pre-start check; warming resumes on a later timer tick."""
+        now = self.clock()
+        available, reason = self._availability_check(now, state)
+        if available:
+            ready_at = state.get("warmup_ready_at")
+            if not isinstance(ready_at, (int, float)) or ready_at <= 0 or ready_at > now:
+                ready_at = now
+            state.pop("unavailable_reason", None)
+            state.update(status="waiting", warmup_ready_at=ready_at, heartbeat=now)
+            self.save(state)
+            return "ready", "ok"
+        deadline = min(end, begin + STOCK_WARMUP_S)
+        already_ready = isinstance(state.get("warmup_ready_at"), (int, float)) and state.get("warmup_ready_at", 0) > 0
+        if (not already_ready and self.r.market == "stocks" and reason in WARMUP_REASONS
+                and now < deadline):
+            state.update(status="warming_up", warmup_deadline=deadline,
+                         unavailable_reason=reason, heartbeat=now)
+            self.save(state)
+            return "warming_up", reason
+        return "unavailable", reason
+
+    def _dependency_probe(self, state):
+        available, reason = self._availability_check(self.clock(), state)
+        if not available:
+            raise _DependencyUnavailable(reason)
+
     def tick(self):
         from ...corner_boundary import CornerWaitExpired, program_slot
         with guard(self.g.state_dir / "locks" / f"market-{self.r.market}-corner.lock"):
@@ -171,7 +436,9 @@ class MarketCorner:
             now = self.clock()
             begin, end = report_window(self.r.market, now)
             recovery = state.get("status") in ("starting", "active", "failed", "restoring")
-            if not recovery:
+            pending = (state.get("status") in ("waiting", "warming_up")
+                       and state.get("ends_at") == end)
+            if not recovery and not pending:
                 if not self.r.config.get("enabled", False):
                     return "disabled"
                 if not begin <= now < end or state.get("ends_at") == end:
@@ -182,10 +449,26 @@ class MarketCorner:
                         return "market_closed_or_calendar_missing"
                 state = {"status": "waiting", "requested_at": now, "ends_at": end, "started_at": None}
                 self.save(state)
+                pending = True
             try:
+                if pending:
+                    if self.clock() >= state["ends_at"]:
+                        state["status"] = "expired"
+                        self.save(state)
+                        return "expired"
+                    availability, availability_reason = self._prestart_availability(state, begin, end)
+                    if availability == "warming_up":
+                        return "warming_up"
+                    if availability != "ready":
+                        return self._mark_skipped(state, availability_reason)
+
+                def wait_probe():
+                    self._dependency_probe(state)
+
                 with program_slot(self.g, self.path, requested_at=state.get("requested_at", now),
                                   wait_deadline_ts=max(state["ends_at"], now + 60) if recovery else end,
-                                  wait_boundary=not recovery, sleep=self.sleep, now=self.clock):
+                                  wait_boundary=not recovery, sleep=self.sleep, now=self.clock,
+                                  wait_probe=None if recovery else wait_probe):
                     if recovery and (self.clock() >= state["ends_at"] or state["status"] in ("restoring", "failed")):
                         if self.clock() >= state["ends_at"] and state.get("started_at"):
                             cutoff = state["ends_at"] if self.r.market == "stocks" else state["ends_at"] - 1800
@@ -198,12 +481,7 @@ class MarketCorner:
                     if state["status"] != "active":
                         available, availability_reason = self._availability_check(self.clock(), state)
                         if not available:
-                            state.update(status="skipped_unavailable", outcome="skipped_unavailable",
-                                        unavailable_reason=availability_reason, heartbeat=self.clock())
-                            if "previous_game" not in state:
-                                state["previous_game"] = self.current()
-                            self.save(state)
-                            return "skipped_unavailable"
+                            return self._mark_skipped(state, availability_reason)
                         state.update(status="starting")
                         if "previous_game" not in state:
                             state["previous_game"] = self.current()
@@ -214,7 +492,7 @@ class MarketCorner:
                             raise RuntimeError("market view is not canonical")
                         state.update(status="active", started_at=self.clock(), heartbeat=self.clock())
                         self.save(state)
-                        self.announce(state, "opening", TITLES[self.r.market] + "です。実資金を使わず、相場とBOTの判断、損益を見ていきます。")
+                        self.announce(state, "opening", opening_text(self.r.market, self.r.config))
                     frozen = self.r.book.report(begin) if self.r.market == "fx" else None
                     while self.clock() < state["ends_at"]:
                         available, availability_reason = self._availability_check(self.clock(), state)
@@ -228,23 +506,23 @@ class MarketCorner:
                         state["heartbeat"] = self.clock()
                         self.save(state)
                         slot = int((self.clock() - state["started_at"]) // 120)
-                        snapshot = self.r.book.snapshot(now=self.clock())
+                        observed_at = self.clock()
+                        snapshot = self.r.book.snapshot(now=observed_at)
+                        health, selector = self._market_inputs()
                         if frozen:
-                            text = result_text(frozen)
-                        elif snapshot.get("stale"):
-                            text = "価格データの更新を確認できないため、新しい売買は見送っています。"
+                            text = result_text(frozen) + _sentence(data_quality_brief(snapshot, health, now=observed_at))
                         else:
-                            text = (f'確定分は{float(snapshot.get("realized_jpy", 0)):+,.0f}円、'
-                                    f'含み損益は{float(snapshot.get("unrealized_jpy", 0)):+,.0f}円です。')
+                            text = slot_text(snapshot, health, selector, self.r.market, now=observed_at)
                         self.announce(state, f"slot-{slot}", text)
                         for fill in snapshot.get("recent_fills", []):
                             if fill["kind"] == "close" and fill["ts"] >= state["started_at"]:
-                                self.announce(state, f'close-{fill["ts"]}-{fill["symbol"]}',
-                                              f'{fill["symbol"]}を決済しました。費用込み損益は{float(fill["net_pnl_jpy"]):+,.0f}円です。')
+                                self.announce(state, f'close-{fill["ts"]}-{fill["symbol"]}', close_fill_text(fill))
                         self.sleep(min(5, max(0, state["ends_at"] - self.clock())))
                     report = frozen or self.r.book.report(state["ends_at"])
                     self.announce(state, "result", result_text(report))
                     return self.restore(state)
+            except _DependencyUnavailable as exc:
+                return self._mark_skipped(state, exc.reason)
             except CornerWaitExpired:
                 state.update(status="expired", heartbeat=0)
                 self.save(state)
@@ -257,26 +535,206 @@ class MarketCorner:
                 raise
 
 
-HTML = '''<!doctype html><html lang="ja" translate="no"><meta charset="utf-8"><meta name="google" content="notranslate"><title>docich market</title>
-<style>body{margin:18px;background:#102132;color:#edf2f7;font:20px sans-serif}h1{font-size:30px;margin:8px 0}
-small{color:#9fb4c8}#metrics{white-space:pre-wrap;font-size:23px}canvas{width:900px;height:140px}#fills{font-size:17px;white-space:pre-wrap}</style>
-<h1 id="title">取引データ確認中</h1><small>実資金を使わないシミュレーション / 費用・スリッページ込み</small>
-<p id="metrics"></p><canvas id="chart" width="900" height="140"></canvas><div id="fills"></div>
+HTML = '''<!doctype html>
+<html lang="ja" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="google" content="notranslate">
+<title>docich market</title>
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;width:960px;height:540px;overflow:hidden;padding:10px;background:#0b1724;color:#edf4f8;font:14px/1.35 "Hiragino Sans","Yu Gothic","Noto Sans CJK JP",sans-serif}
+header{height:48px;display:flex;align-items:flex-start;justify-content:space-between;border-bottom:1px solid #29465c}
+h1{font-size:24px;line-height:30px;margin:0}.sub{font-size:11px;color:#9eb4c4}
+.badges{display:flex;gap:6px}.badge{border:1px solid #47677d;border-radius:4px;padding:3px 7px;font-size:12px;background:#13283a}
+.badge.ok{color:#67dfb2;border-color:#2f8066}.badge.warn,.warn{color:#ffd166}.badge.warn{border-color:#9b7732}
+main{display:grid;grid-template-columns:590px 1fr;gap:10px;height:468px;padding-top:8px}
+.left,aside{display:flex;flex-direction:column;gap:8px;min-height:0}
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.card{background:#13283a;border:1px solid #29465c;border-radius:5px;padding:5px 7px;min-height:52px}
+.k{font-size:10px;color:#9eb4c4}.v{font-size:18px;font-weight:700;margin-top:2px}.pos{color:#67dfb2}.neg{color:#ff7d92}.muted{color:#9eb4c4}.tiny{font-size:10px;color:#9eb4c4}
+canvas{width:590px;height:138px;background:#08111c;border:1px solid #29465c;border-radius:5px}
+.panel{background:#101f2e;border:1px solid #29465c;border-radius:5px;padding:7px;min-height:0;overflow:hidden}
+.panel h2{font-size:12px;color:#9eb4c4;margin:0 0 5px;font-weight:600;letter-spacing:.04em}
+#positions-panel{flex:1}#feed-panel{height:200px}#fills-panel{flex:1}
+.line,.posrow,.fillrow{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #20394d;padding:4px 0;font-size:12px}
+.line:first-child,.posrow:first-child,.fillrow:first-child{border-top:0}.sym{font-weight:700}.empty{color:#9eb4c4;padding:8px 0}
+</style>
+</head>
+<body>
+<header>
+  <div><h1 id="title">取引データ確認中</h1><div class="sub">実資金を使わないシミュレーション / 費用・スリッページ込み / read-only市場データ</div></div>
+  <div class="badges"><span class="badge">PAPER</span><span class="badge warn" id="data-badge">確認中</span></div>
+</header>
+<main>
+  <section class="left">
+    <div class="cards">
+      <div class="card"><div class="k">確定損益</div><div class="v" id="realized">-</div></div>
+      <div class="card"><div class="k">含み損益</div><div class="v" id="unrealized">-</div></div>
+      <div class="card"><div class="k">保有</div><div class="v" id="positions-count">-</div></div>
+      <div class="card"><div class="k">直近発表</div><div class="v" id="report-pnl">-</div><div class="tiny" id="report-note">集計待ち</div></div>
+    </div>
+    <canvas id="chart" width="590" height="138"></canvas>
+    <div class="panel" id="positions-panel"><h2>保有ポジション / 出口条件</h2><div id="positions"><div class="empty">確認中</div></div></div>
+  </section>
+  <aside>
+    <div class="panel" id="feed-panel"><h2>データ入力 / 銘柄選定</h2><div id="feed"></div><div id="selector"></div></div>
+    <div class="panel" id="fills-panel"><h2>直近の約定と理由</h2><div id="fills"><div class="empty">確認中</div></div></div>
+  </aside>
+</main>
 <script>
-async function refresh(){try{
- const r=await fetch('/api/trading/dashboard',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
- document.getElementById('title').textContent=d.title;
- const fmt=v=>v==null?'確認待ち':Number(v).toLocaleString('ja-JP',{maximumFractionDigits:0})+'円';
- const report=d.report;
- document.getElementById('metrics').textContent=(d.stale?'価格更新を確認できません。売買停止中。\\n':'')+
- '確定分 '+fmt(d.realized_jpy)+' / 含み '+fmt(d.unrealized_jpy)+' / 保有 '+Object.keys(d.positions||{}).length+'件'+
- (report?'\\n直近発表の期間損益 '+fmt(report.period_pnl_jpy)+(report.complete?'':'（暫定）'):'');
- document.getElementById('fills').textContent=(d.recent_fills||[]).slice(0,5).map(f=>f.symbol+' '+(f.kind==='close'?'決済 '+fmt(f.net_pnl_jpy):'新規')+' / '+f.qty).join('\\n');
- const c=document.getElementById('chart').getContext('2d'),xs=(d.chart||[]).map(Number);c.clearRect(0,0,900,140);
- if(xs.length>1){const lo=Math.min(...xs),hi=Math.max(...xs);c.strokeStyle='#61d4b3';c.lineWidth=2;c.beginPath();xs.forEach((v,i)=>{const x=i*900/(xs.length-1),y=125-(v-lo)/(hi-lo||1)*110;i?c.lineTo(x,y):c.moveTo(x,y)});c.stroke();}
-}catch(e){document.getElementById('metrics').textContent='データを確認できません。';}}
+(() => {
+"use strict";
+const el=(id)=>document.getElementById(id);
+const esc=(value)=>String(value ?? "").replace(/[&<>"']/g,(ch)=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+const finite=(value)=>{const n=Number(value);return Number.isFinite(n)?n:null};
+const yen=(value,signed=true)=>{
+  const n=finite(value);if(n===null)return "確認待ち";
+  const body=Math.abs(n).toLocaleString("ja-JP",{maximumFractionDigits:0});
+  return (signed?(n>0?"+":n<0?"-":""):"")+body+"円";
+};
+const price=(value)=>{
+  const n=finite(value);if(n===null)return "-";
+  return n.toLocaleString("ja-JP",{maximumFractionDigits:3});
+};
+const qty=(value)=>{
+  const n=finite(value);if(n===null)return "数量不明";
+  return n.toLocaleString("ja-JP",{maximumFractionDigits:2});
+};
+const reasonLabel=(reason)=>({
+  session_end:"時間切れ",risk_stop:"損失限度",stop_loss:"損切り",trailing_stop:"トレーリングストップ",
+  take_profit:"利確",max_hold:"保有時間上限",signal_reverse:"逆方向シグナル"
+}[reason]||"条件不明");
+const statusLabel=(status)=>({
+  ok:"健全",stale:"更新停滞",market_closed:"閉場",price_feed_unavailable:"価格入力不可",
+  selector_unavailable:"selector入力不可",no_candidates:"候補なし",no_tradeable_quotes:"取引可能気配なし",
+  unavailable:"利用不可",disabled:"固定リスト",unknown:"確認中"
+}[status]||"確認中");
+const feedLabel=(feed)=>({
+  file:"承認済みファイル", "market-bridge":"Windows bridge", oanda:"OANDA practice", kabu:"kabu"
+}[feed]||"入力源未確認");
+const line=(label,value,cls="muted")=>'<div class="line"><span>'+esc(label)+'</span><span class="'+cls+'">'+esc(value)+'</span></div>';
+const listText=(values,limit)=>{
+  if(!Array.isArray(values))return "";
+  return values.filter((value)=>typeof value==="string").slice(0,limit).join(" / ");
+};
+function renderPositions(positions,market){
+  const entries=Object.entries(positions||{});
+  if(!entries.length){el("positions").innerHTML='<div class="empty">保有なし</div>';return}
+  const unit=market==="stocks"?"株":"通貨";
+  el("positions").innerHTML=entries.slice(0,5).map(([symbol,raw])=>{
+    const pos=raw||{};
+    const side=Number(pos.side)===1?"買い":Number(pos.side)===-1?"売り":"方向不明";
+    const exit=pos.exit_state||{};
+    const requested=exit.requested_reason;
+    const cls=requested?"warn":"muted";
+    const stop=finite(exit.stop_price)!==null?'stop '+price(exit.stop_price):'監視中';
+    return '<div class="posrow"><span class="sym">'+esc(symbol)+' '+esc(side)+' '+esc(qty(pos.qty))+unit+'</span>'+
+      '<span>'+esc(price(pos.entry))+' → '+esc(price(pos.mark))+'</span>'+
+      '<span class="'+cls+'">'+esc(requested?reasonLabel(requested)+"待ち":stop)+'</span></div>';
+  }).join("")+(entries.length>5?'<div class="line"><span class="muted">ほか</span><span>'+(entries.length-5)+'件</span></div>':"");
+}
+function renderFeed(d){
+  const health=d.health||{};
+  const asOf=finite(health.as_of ?? d.as_of),marketAsOf=finite(health.market_as_of ?? d.market_as_of);
+  const heartbeatAge=asOf!==null?Math.max(0,Date.now()/1000-asOf):null;
+  const workerStale=heartbeatAge!==null&&heartbeatAge>20;
+  const workerStatus=workerStale?"stale":(health.status||(d.stale?"stale":"unknown"));
+  const lines=[line("feed",feedLabel(d.feed)),line("worker",statusLabel(workerStatus),workerStatus==="ok"&&!d.stale?"ok":"warn")];
+  const age=(asOf!==null&&marketAsOf!==null&&marketAsOf>0)?Math.max(0,asOf-marketAsOf):null;
+  lines.push(line("最新価格",age===null?"確認待ち":"約"+Math.round(age)+"秒前",age!==null&&age<=20?"ok":"warn"));
+  lines.push(line("entry",health.allow_entries===true?"許可":health.allow_entries===false?"停止":"未確認",health.allow_entries===true?"ok":"warn"));
+  const accepted=Number.isInteger(health.accepted_quotes)?health.accepted_quotes:null;
+  const rejected=Array.isArray(health.rejected_quotes)?health.rejected_quotes.length:0;
+  lines.push(line("quote",accepted===null?"確認待ち":"受理"+accepted+" / 除外"+rejected,rejected?"warn":"muted"));
+  if(health.risk_stopped||d.risk_stopped)lines.push(line("risk","日次損失限度で停止","warn"));
+  if(health.pending_liquidation||d.pending_liquidation)lines.push(line("exit","決済待ちあり","warn"));
+  el("feed").innerHTML=lines.join("");
+  const bad=d.stale||workerStale||workerStatus!=="ok";
+  el("data-badge").textContent=bad?"データ要確認":"データ入力中";
+  el("data-badge").className="badge "+(bad?"warn":"ok");
+}
+function renderSelector(d){
+  const health=d.health||{};
+  if(d.market!=="stocks"){
+    const fixed=listText(d.configured_symbols,4);
+    el("selector").innerHTML=line("銘柄",fixed?"固定 "+fixed:"固定リスト");
+    return;
+  }
+  const raw=(d.selector&&Object.keys(d.selector).length)?d.selector:(health.selector||{});
+  if(raw.enabled!==true){
+    const fixed=listText(raw.symbols,4)||listText(d.configured_symbols,4);
+    el("selector").innerHTML=line("selector","固定リスト")+line("銘柄",fixed||"確認待ち");
+    return;
+  }
+  const focused=listText(raw.focused_symbols||raw.symbols,4);
+  const held=listText(raw.held_symbols,3);
+  const lines=[line("selector",statusLabel(raw.status||"unknown"),raw.status==="ok"?"ok":"warn"),
+    line("注目",focused||(raw.ready===false?"準備中":"候補なし"),focused?"ok":"muted")];
+  if(held)lines.push(line("保有pin",held,"muted"));
+  el("selector").innerHTML=lines.join("");
+}
+function renderFills(fills){
+  const rows=(Array.isArray(fills)?fills:[]).slice(0,7);
+  if(!rows.length){el("fills").innerHTML='<div class="empty">約定なし</div>';return}
+  el("fills").innerHTML=rows.map((fill)=>{
+    const row=fill||{};
+    const close=row.kind==="close";
+    const side=Number(row.side)===1?"買い":Number(row.side)===-1?"売り":"";
+    const main=close?"決済 "+yen(row.net_pnl_jpy):"新規 "+side+" "+qty(row.qty);
+    const n=finite(row.net_pnl_jpy);
+    const cls=close?(n===null?"muted":n<0?"neg":"pos"):"muted";
+    const detail=close?reasonLabel(row.reason):price(row.price);
+    return '<div class="fillrow"><span><b>'+esc(row.symbol||"不明")+'</b> '+esc(main)+'</span><span class="'+cls+'">'+esc(detail)+'</span></div>';
+  }).join("");
+}
+function drawChart(values){
+  const canvas=el("chart"),ctx=canvas.getContext("2d");
+  const xs=(Array.isArray(values)?values:[]).map(Number).filter(Number.isFinite);
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  if(xs.length<2)return;
+  const lo=Math.min(...xs),hi=Math.max(...xs),span=(hi-lo)||1;
+  if(lo<0&&hi>0){
+    const zero=canvas.height-10-((0-lo)/span)*(canvas.height-22);
+    ctx.strokeStyle="#365066";ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(0,zero);ctx.lineTo(canvas.width,zero);ctx.stroke();
+  }
+  ctx.strokeStyle="#61d4b3";ctx.lineWidth=2;ctx.beginPath();
+  xs.forEach((value,index)=>{
+    const x=6+index*(canvas.width-12)/(xs.length-1);
+    const y=canvas.height-10-((value-lo)/span)*(canvas.height-22);
+    if(index)ctx.lineTo(x,y);else ctx.moveTo(x,y);
+  });
+  ctx.stroke();
+}
+async function refresh(){
+  try{
+    const response=await fetch('/api/trading/dashboard',{cache:'no-store'});
+    if(!response.ok)throw Error("dashboard unavailable");
+    const d=await response.json();
+    el("title").textContent=d.title||"取引データ確認中";
+    el("realized").textContent=yen(d.realized_jpy);
+    el("realized").className="v "+((finite(d.realized_jpy)||0)<0?"neg":"pos");
+    el("unrealized").textContent=yen(d.unrealized_jpy);
+    el("unrealized").className="v "+((finite(d.unrealized_jpy)||0)<0?"neg":"pos");
+    el("positions-count").textContent=Object.keys(d.positions||{}).length+"件";
+    const report=d.report;
+    el("report-pnl").textContent=report?yen(report.period_pnl_jpy):"発表待ち";
+    el("report-note").textContent=report?(report.complete?"確定":"暫定"):"集計待ち";
+    renderPositions(d.positions,d.market);
+    renderFeed(d);
+    renderSelector(d);
+    renderFills(d.recent_fills);
+    drawChart(d.chart);
+  }catch(error){
+    el("feed").innerHTML='<div class="line"><span>dashboard</span><span class="warn">データを確認できません</span></div>';
+    el("data-badge").textContent="データ未確認";el("data-badge").className="badge warn";
+  }
+}
 refresh();setInterval(refresh,3000);
-</script></html>'''
+})();
+</script>
+</body>
+</html>'''
 
 
 def serve(runtime):

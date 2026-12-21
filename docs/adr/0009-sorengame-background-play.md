@@ -20,7 +20,7 @@ soviet_now 側の調査で、sorengame はバックグラウンドプレイに�
 1. **状態取得・操作は描画解像度と画面占有に依存しない。** 盤面状態は JS bridge 経由でゲーム内部オブジェクトから読み、投下入力は `__sorenCommand` へ lane 単位（-3〜+3）の論理コマンドとして渡す（`soviet_local.mjs` / `lib/jev_guarded_drop.mjs`）。ピクセル座標を使うのはラウンド開始時の中央クリックだけで、こちらは canvas 表示 rect 相対で既にスケール対応済み。画像解析・盤面キャリブレーションは存在しない（owner 確認済み。なお soren91 は別系統で画像解析を持ち、本 ADR の対象外）。
 2. **描画バッファ縮小の機構はあるが、静的かつ FG/BG 共通である。** `SOREN_GAME_INTERNAL_SIZE`（160x90〜1920x1080 の 16:9）で Unity の内部描画バッファを変えられるが、`set_game_internal_size.sh` は下限 576x324 のラダーで、適用には **runtime の再起動を伴い**、フォアグラウンド/バックグラウンドを問わず常時同じ解像度になる静的設定である。readiness 失敗時ロールバックつき。配信出力は 1280x720 のまま維持される。
 3. **入力競合がない。** 操作は CDP のタブ単位で完結し、X11 のフォーカスや座標入力を奪わない。コーナーが配信面を使っている間もブラウザタブ内でゲームは動かせる。
-4. **ゲーム音声は bot 側で生成・制御される。** BGM/効果音は `external_game_audio.mjs` が固定 PulseAudio ストリーム identity で再生するもので、ゲームプロセス自体の音声ではない。抑制は bot 側でゲートできる（責務境界は §5.2）。
+4. **ゲーム音声は bot 側と Unity 内蔵の2系統がある。** BGM/効果音の一部は `external_game_audio.mjs` が固定 PulseAudio ストリーム identity で再生するが、ゲーム本体の Unity WebGL も `Audio Manager` の BGM/SE を Chrome WebAudio 経由で配信 sink へ出している（2026-12-21 実測・修正）。どちらも bot 側でゲートする必要がある（責務境界は §5.2）。
 
 ## 3. 現行構造でプレイが止まる理由
 
@@ -57,7 +57,7 @@ soviet_now 側の調査で、sorengame はバックグラウンドプレイに�
 バックグラウンド中の抑制は、責務の所有者ごとに実装場所を分ける。
 
 - **docich 側の責務**（共通配信基盤）: ラジオ、コメント読み上げ、共通 BGM（`docich-bgm.service`）、`runtime_audio_fence`。これらはコーナー運用と一体の配信体験であり、docich がコーナー編成に従って制御する責務は現行どおりであり、本 ADR で境界は動かさない。
-- **soviet_now 側の責務**（ゲーム固有）: `external_game_audio.mjs` が再生するゲーム固有 BGM/効果音と、soviet_now 発の実況 TTS 投入元。バックグラウンド中はこれらを bot 側で停止・抑制する。固定ストリーム identity により対象を限定できる。
+- **soviet_now 側の責務**（ゲーム固有）: `external_game_audio.mjs` が再生するゲーム固有 BGM/効果音、Unity 本体の内蔵 BGM/SE、soviet_now 発の実況 TTS 投入元。バックグラウンド中はこれらを bot 側で停止・抑制する。外部音声は固定ストリーム identity、Unity 内蔵音声は `soviet_local.mjs` が yield 状態を見て `Audio Manager` の BGM/SE 音量を 0 にし、解除後に前景設定へ復帰させる。
 - **音声以外の配信副作用も同時に抑制する。** バックグラウンド中に誤発火し得るもの:
   - Twitch 予想（`twitch_predictions.sh` / `lib/prediction_round.py`、`current_prediction.json`）: 見えない試合に対する視聴者の賭けは成立しない。バックグラウンド中は新規予想ラウンドを開かず、進行中があればキャンセル/返金扱いの既存経路を使う。`current_prediction.json` の配信投影も抑止する。
   - `overlay_notify.sh`・ステータスオーバーレイ生成系（`generate_status_overlay.sh` 等）: コーナーの overlay 領域への書込み・通知を抑制する。ミニペイン（§5.4）はこの抑制の例外として専用経路で行う。

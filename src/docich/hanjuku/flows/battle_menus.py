@@ -35,7 +35,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active,
                                _read_kit_menu_open_retry_step, _read_kit_menu_open_transition_active,
                                _card_use_unclassified, _command_open_wait, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
-                               _release_interrupted_card_flow, _measured_boss_kit,
+                               _release_interrupted_card_flow, _measured_boss_kit, _remember_egg_preempted_card,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
                                _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt,
@@ -1276,7 +1276,9 @@ def _hero_retreat_menu(screen, mem, cur):
     if (_single_digit_eggless_melee_finish(mem, cur) is None
             and _egg_before_retreat(mem, cur, menu=True)
             and ('たまごをつかう' in labels or _white_egg_available(screen))):
-        if (cur.get('card_flow') or {}).get('stage') == 'announce':
+        interrupted_card = cur.get('card_flow') or {}
+        _remember_egg_preempted_card(cur, interrupted_card)
+        if interrupted_card.get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '本人の未試行の卵を優先し、切り札の使用告知は未確認として保持')
         else:
             cur['card_flow'] = None
@@ -2532,6 +2534,23 @@ def _post_egg_card_priority_pending(mem, cur):
     return bool(_carried_cards_for_reopen(mem, cur))
 
 
+def _egg_preempted_card_resume_candidates(mem, cur):
+    """The still-carried card whose own opening flow yielded to the allied egg.
+
+    This is deliberately narrower than the boss post-egg priority: ordinary
+    battles do not invent a new card use merely because an egg ended.  They
+    resume only the card already committed before the egg preempted that flow,
+    and the normal remaining-copy ledger still vetoes consumed/missing copies.
+    """
+    if not isinstance(cur, dict) or not cur.get('ally_egg_lost') or not _card_usable_here(cur):
+        return []
+    pending = cur.get('egg_preempted_card')
+    card = pending.get('card') if isinstance(pending, dict) else None
+    if not isinstance(card, str) or not card:
+        return []
+    return [card] if card in _carried_cards_for_reopen(mem, cur) else []
+
+
 def _egg_drop_card_priority_pending(mem, cur, *, include_card_flow=False):
     """A remaining carried card that can drop this enemy's not-yet-used egg.
 
@@ -2808,6 +2827,7 @@ def battle_menu_step(screen: Screen, mem):
                 and not rescue.get('egg_wait_timed_out')
                 and not _egg_attempt_spent(rescue, cur.get('ally_hp'))):
             card = flow.get('card')
+            _remember_egg_preempted_card(cur, flow)
             _release_interrupted_card_flow(
                 mem, cur, '危険HPで白文字の卵行を確認したため、切り札の続行をやめ卵を優先する')
             rescue['egg_priority'] = True

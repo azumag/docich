@@ -394,8 +394,9 @@ test("capture evidence recaptures at a fresh square before the advancing score p
   const fresh = observation(pieces, { knownEnemies: [{ square: "5e", age: 0 }] });
   assert.equal(chooseMove(fresh, options).usi, "5d5e");
   assert.equal(chooseMove(observation(pieces, { knownEnemies: [{ square: "5e", age: 2 }] }), options).usi, "5d5e");
-  // 古い証拠は打ちの遮断だけに使い、手順の選好には使わない。
-  assert.equal(chooseMove(observation(pieces, { knownEnemies: [{ square: "5e", age: 3 }] }), options).usi, "5d5c");
+  // v40ではage3/4の古い証拠も、通常選択がすでに玉以外の移動だった場合だけ
+  // 同じ移動の中で捕獲側へ前へ回す。打ちの選択をこの証拠で抑えない。
+  assert.equal(chooseMove(observation(pieces, { knownEnemies: [{ square: "5e", age: 3 }] }), options).usi, "5d5e");
   // v11: 王手中は、幾何応手になる新鮮な証拠マスへの移動を玉の脱出より先に試す。
   // そこが実際の王手駒なら捕獲で王手が解ける（打駒は捕獲できないので含めない）。
   // 証拠が無い場合・古い場合は順序を変えず、玉の幾何を満たす手のまま。

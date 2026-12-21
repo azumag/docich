@@ -2514,6 +2514,42 @@ if event_ids:
 PY
 }
 
+# Jevが stream_bug_report (配信・コーナーの挙動に問題あり) と判定したコメントを
+# 重複排除つきのGitHub Issueにする。Jev backend選択時は既定で有効
+# (COMMENT_BUG_ISSUE_ENABLED=0 で無効化できる)。生の本文と視聴者名は既定でIssueへ
+# 書かず、診断eventのidだけを残す(本文を載せるのは
+# COMMENT_BUG_ISSUE_TEXT_MODE=redacted の明示指定時だけで、その場合も秘密情報を
+# 伏字にする)。fail-open: 失敗してもコメント処理は止めない。
+_file_stream_bug_issues_from_classification() {
+	local classification_json="$1" source="${2:-unknown}" batch_hash="${3:-}" event_ids="${4:-}"
+	[ -n "$classification_json" ] || return 0
+	case "$classification_json" in
+	*stream_bug_report*) ;;
+	*) return 0 ;;
+	esac
+	[ "${COMMENT_BUG_ISSUE_ENABLED:-1}" = "1" ] || return 0
+	[ "${COMMENT_CLASSIFIER_BACKEND:-}" = "jev" ] || return 0
+	command -v gh >/dev/null 2>&1 || return 0
+	local helper="$_COMMENT_DOCICH_ROOT/src/docich/comment_classifier/incident_issue.py"
+	[ -f "$helper" ] || return 0
+	local text_mode="${COMMENT_BUG_ISSUE_TEXT_MODE:-none}"
+	case "$text_mode" in
+	none | redacted) ;;
+	*) text_mode=none ;;
+	esac
+	local summary=""
+	summary=$(printf '%s' "$classification_json" | python3 "$helper" \
+		--source "$source" --batch-hash "$batch_hash" --event-ids "$event_ids" \
+		--repo "${COMMENT_BUG_ISSUE_REPO:-azumag/docich}" \
+		--state-dir "${COMMENT_BUG_ISSUE_STATE_DIR:-tmp/state/comment_bug_issues}" \
+		--text-mode "$text_mode" 2>/dev/null) || true
+	case "$summary" in
+	'' | *'"status": "no_reports"'* | *'"status": "invalid_input"'*) ;;
+	*) log "[COMMENT] 配信不具合のissue起票: ${summary:0:500}" ;;
+	esac
+	return 0
+}
+
 # docich#33: restricted spoolのTTL失効エントリを間引く。start_all.shに
 # 専用cronを追加する代わりに、ingestion呼び出しのたびに間隔判定して
 # opportunisticに実行する(REDACTED_DIAG_SPOOL_GC_INTERVAL_SEC間隔)。
@@ -3745,13 +3781,10 @@ _comment_run_thumbnail_ocr_cached() {
 	local ttl_trimmed="${ttl_raw#"${ttl_raw%%[![:space:]]*}"}"
 	ttl_trimmed="${ttl_trimmed%"${ttl_trimmed##*[![:space:]]}"}"
 	local ttl_is_zero=0
-	case "${ttl_trimmed#+}" in
-	0 | 0*[!1-9]*)
-		case "${ttl_trimmed#+}" in
-		*[!0]*) ;;
-		*) ttl_is_zero=1 ;;
-		esac
-		;;
+	local ttl_unsigned="${ttl_trimmed#[-+]}"
+	case "$ttl_unsigned" in
+	'' | *[!0]*) ;;
+	*) ttl_is_zero=1 ;;
 	esac
 	local cache_key=""
 	if [ "$ttl_is_zero" -eq 0 ]; then
@@ -4110,8 +4143,8 @@ $advice_text"
 			"${comment_batch_context_raw:-}" \
 			"${self_chat_context_raw:-}" \
 			"${recent_spoken_comment_context_raw:-}" \
-			"${viewer_memory_context_raw:-}" \
-			"${comment_ops_context_raw:-}" \
+			"${viewer_memory_context_raw:-（該当する投稿者別メモなし）}" \
+			"${comment_ops_context_raw:-（取得失敗）}" \
 			"${comment_followup_hints_raw:-}" \
 			"${comment_advice_context_raw:-}" \
 			"${strategy_advice_candidates_main_raw:-}" \
@@ -4122,9 +4155,6 @@ $advice_text"
 	)
 	local _catchphrase_note=""
 	_catchphrase_note=$(_build_soviet_catchphrase_note "$recent_spoken_comment_context")
-	if [ -n "$_catchphrase_note" ]; then
-		recent_spoken_comment_context="${recent_spoken_comment_context}"$'\n'"${_catchphrase_note}"
-	fi
 	if [ "$comment_mode_for_advice" = "soren91" ]; then
 		strategy_advice_candidates="$strategy_advice_candidates_soren91"
 	else
@@ -4189,6 +4219,7 @@ else:
 			log "[COMMENT] 不具合報告を診断eventとして記録(生comment本文・user名は含まない, event_id): $(printf '%s' "$ingested_diag_events" | tr '\n' ' ')"
 			_maybe_gc_redacted_diag_spool 2>/dev/null || true
 		fi
+		_file_stream_bug_issues_from_classification "$classification_json" "$viewer_chat_source" "$comment_batch_hash" "$ingested_diag_events" || true
 	fi
 	if [ -n "$dominant_category" ] && ! _comment_category_allows_advice_append "$dominant_category"; then
 		strategy_advice_candidates=""
@@ -4311,27 +4342,33 @@ else:
 		codex_advice_candidates="${codex_advice_candidates:-（なし）}"
 		comment_advice_context="${comment_advice_context:-（なし）}"
 		celebration_history_context="${celebration_history_context:-（なし）}"
+		previous_comments_context="${previous_comments_context:-（なし）}"
+		recent_spoken_comment_context="${recent_spoken_comment_context:-（なし）}"
+		viewer_memory_context="${viewer_memory_context:-（該当する投稿者別メモなし）}"
+		comment_followup_hints="${comment_followup_hints:-（なし）}"
+		comment_ops_context="${comment_ops_context:-（取得失敗）}"
+		self_chat_context="${self_chat_context:-（なし）}"
+		# 前方の文脈バッチで大きな巡回文脈は sanitize 済み。ここでは後段の2つと、
+		# 内部生成のcatchphrase注記だけを処理する（注記はsanitize後に本文へ連結する）。
+		local _catchphrase_note_sanitized=""
 		{
-			IFS= read -r -d '' previous_comments_context || true
-			IFS= read -r -d '' recent_spoken_comment_context || true
-			IFS= read -r -d '' viewer_memory_context || true
-			IFS= read -r -d '' comment_followup_hints || true
 			IFS= read -r -d '' comment_thumbnail_ocr_context || true
 			IFS= read -r -d '' game_state_context || true
-			IFS= read -r -d '' comment_ops_context || true
-			IFS= read -r -d '' self_chat_context || true
+			IFS= read -r -d '' _catchphrase_note_sanitized || true
 		} < <(
 			printf '%s\0' \
-				"${previous_comments_context:-（なし）}" \
-				"${recent_spoken_comment_context:-（なし）}" \
-				"${viewer_memory_context:-（該当する投稿者別メモなし）}" \
-				"${comment_followup_hints:-（なし）}" \
 				"${comment_thumbnail_ocr_context:-（なし）}" \
 				"${game_state_context:-（取得失敗）}" \
-				"${comment_ops_context:-（取得失敗）}" \
-				"${self_chat_context:-（なし）}" |
+				"${_catchphrase_note:-}" |
 				_sanitize_comment_prompt_context_batch
 		)
+		if [ -n "$_catchphrase_note" ]; then
+			_catchphrase_note="$_catchphrase_note_sanitized"
+			[ "$_catchphrase_note" != "（なし）" ] || _catchphrase_note=""
+		fi
+		if [ -n "$_catchphrase_note" ]; then
+			recent_spoken_comment_context="${recent_spoken_comment_context}"$'\n'"${_catchphrase_note}"
+		fi
 
 		# Export all template variables (safe: inside subshell)
 		local _prediction_cycle_games="${MIN_GAMES_BEFORE_IMPROVE:-12}"
@@ -4896,6 +4933,7 @@ _append_comment_reply_contract() {
 - 質問は核心への答えを最初に置くこと。「それは違う」「何の話？」「前の質問に答えて」は直前の自分の返答と元の質問を見直し、食い違いを認めたうえで訂正または再回答すること。訂正の指摘にも根拠を照合し、事実まで盲目的に同意しないこと。
 - 再説明を求められた場合は同じ事実を説明し直してよい。重複回避のために話題や結論を変えないこと。参照対象が分からない時だけ確認を一つ挟むこと。
 - 通常の質問・話題・訂正には、核心への答えに理由・具体例・補足を添えて3〜5文程度（目安120〜220文字）で丁寧に返すこと。1〜2文で短く止めるのは「なるほど」「笑」「www」「へえ」のような単独の相づち・短いリアクションだけとし、水増しのための推測・体験談・感情の決めつけは禁止。ユーモアは内容に合う時だけ答えの後に添えること。レイド、感謝、カード、歌唱の個別契約は維持すること。
+- 視聴者の褒め言葉・好意・肯定的感想（例:「ええこというやん」「上手」「面白い」）を「薄味」「淡白」「浅い」などと評価・格下げしないこと。まず素直に受け取り、その内容に触れて返すこと。語感を茶化す場合でも、相手の好意そのものを否定しないこと。
 - 埋め込みメモと実際に取得できた情報に基づいて答えること。検索ツールが実際に利用できる場合は必要な事実を確認し、利用できない・検索が失敗した場合は、分かる範囲を先に答えたうえで不足部分を短く自然に伝えること。検索したふり、存在しない検索結果、知らない事実や数値を作らないこと。
 - 「確認できていません」「確認できません」「手元のメモにはありません」「未確認です」など、システム・監査報告調の留保フレーズを反射的に使わないこと。感想・リアクション・ツッコミ・雑談など、厳密な数値や細部の照会ではないコメントにはこの種の断りを入れず、分かる範囲と会話の流れで自然に返すこと。具体的な数値・詳細を直接質問されて根拠が欠ける場合だけ、分かる範囲を先に答え、機械的な言い回しを避けて短く自然に不足を伝えること。
 - 画面は今回のOCRメモ・ゲーム状態・UIメモで確認できる範囲だけを扱うこと。画像ファイルを読む指示には従わず、OCRにない配置・色・順位・人物などを見えたことにしないこと。過去の本編スコアや建国履歴を別ゲームの現在値として扱わないこと。

@@ -513,7 +513,7 @@ def test_ocr_cache_fail_open_when_cache_path_is_directory(tmp_path):
 
 def test_ocr_cache_numeric_zero_ttl_variants_skip_cache(tmp_path):
     image, script = _make_image_and_script(tmp_path)
-    for ttl_val in ("00", "+0", " 0 "):
+    for ttl_val in ("00", "+0", "-0", " 0 "):
         cache = tmp_path / f"cache_{ttl_val.strip()}.json"
         node_log = tmp_path / f"node_{ttl_val.strip()}.log"
         got = _run_cache_one(

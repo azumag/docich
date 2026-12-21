@@ -61,6 +61,8 @@ practice価格を入力し、約定はdocich内のローカル台帳にのみ生
 "tradeable":true,"source":"approved-feed","currency":"JPY"}]}
 ```
 
+`feed="market-bridge"` はWindows kabu/MT5 bridge のconsumer契約である。worker/cornerはbridgeへ直接接続せず、単一publisherがatomic publishした `<state_dir>/market-data/market-{stocks,fx}-envelope.json` だけを検証する。株はwire `JP.7203`をworker `7203`へ、FXはJPY建てだけ `USDJPY`を`USD_JPY`へ変換し、非JPY crossは読み捨てる。workerは必要なquote symbolを `<state_dir>/market-data/market-stocks-subscriptions.json` へwire symbolで書き、Linux providerだけが検証して `PUT /v1/subscriptions` へ forwardingする。いずれもread-only consumerであり、unregister/reset/order経路は作らない。selectorの時系列feature builderはこのconsumer結線ではまだ有効化せず、raw rankingからmomentum/volume/volatility/spread tri-stateを作る別契約が必要である。
+
 株カレンダーは `<state_dir>/market-data/jpx-calendar.json` に有効範囲と**実際の開場日のみ**を列挙する。
 カレンダー未設定・範囲外・休場日は売買しない。自動取得や祝日を推測するフォールバックは設けない。
 
@@ -81,8 +83,16 @@ practice価格を入力し、約定はdocich内のローカル台帳にのみ生
 既存のcrypto worker、既存timer、本番profile、VM gatewayの権限は変更しない。
 `market-paper.env`のAI許可は `DOCICH_ALLOW_REAL_AI=1` を明示する場合のみ。秘密値はEnvironmentFileで管理する。
 
-ダッシュボードはloopback:8801（株）、8802（FX）。損益・保有・直近約定・資産推移を表示し、
-古いデータを最新として見せない。結果の発話は費用込み損益を必ず含み、「大儲け」は番組名であって成績を偽らない。
+ダッシュボードはloopback:8801（株）、8802（FX）。損益・資産推移に加え、保有銘柄の方向・数量・entry/mark・
+exit stop価格または決済待ち理由、selectorの注目/保有pin、feed/worker状態、entry許可、受理/除外quote数、
+直近約定の決済理由を表示する。APIと画面はread-onlyで、古いデータを最新として見せない。
+
+番組実況はAIを使わず、workerがpublishした `health.json` / `selector-state.json` とPAPER台帳だけを根拠にする
+deterministicな文を使う。定期実況は損益だけでなく、保有銘柄、選択銘柄、価格入力の鮮度・受理/除外、
+risk停止・決済待ちを説明する。決済実況は固定理由（利確、損切り、trailing stop、時間切れ等）と、
+費用込みピークからの取りこぼしを記録がある場合だけ伝える。結果発話は費用込み損益、勝ち数、
+主な決済理由を含み、「大儲け」は番組名であって成績を偽らない。入力ファイルが欠ける場合は
+状態不明と言い、数字や選択理由を捏造しない。
 
 ## AI改善と昇格候補
 

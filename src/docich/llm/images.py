@@ -12,10 +12,16 @@ from dataclasses import dataclass, field
 MAX_IMAGE_BYTES = 1024 * 1024
 MAX_IMAGE_EDGE = 1280
 MAX_IMAGE_PIXELS = MAX_IMAGE_EDGE * MAX_IMAGE_EDGE
-# No provider adapter currently delivers images, so every screen request takes
-# the text-only path. Add a name here only together with an adapter that sends
-# the bytes and reports images_sent.
-IMAGE_PROVIDERS = frozenset()
+# The Direct HTTP adapters send the OpenAI-compatible text+image_url content
+# list and report images_sent only after a successful response.  A model is
+# still never treated as image-capable until DOCICH_LLM_IMAGE_AGENTS declares
+# the exact provider:model pair.  Keep this set equal to
+# policy.DIRECT_CHAT_PROVIDERS (pinned by tests; imported lazily to avoid the
+# contracts -> images -> policy -> contracts cycle).
+IMAGE_PROVIDERS = frozenset({
+    "amd-api", "openrouter-api", "vercel-api", "cloudflare-api", "sarashina-api",
+    "opencode-go-api",
+})
 
 
 @dataclass(frozen=True)

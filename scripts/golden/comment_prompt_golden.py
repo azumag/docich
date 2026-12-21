@@ -332,10 +332,30 @@ def generate(sn, commit, out_path):
                      "celebration_history_context", "comment_thumbnail_ocr_context", "game_state_context",
                      "comment_ops_context", "self_chat_context"]
     defaults = []
+    # In production the front-context batch has already sanitized these names
+    # before the extracted defaults block runs. Model that boundary here instead
+    # of treating the block as if it still received every context raw.
+    first_batch_names = ["comment_batch_context", "strategy_advice_candidates",
+                         "comment_advice_candidates", "codex_advice_candidates",
+                         "comment_advice_context", "previous_comments_context",
+                         "recent_spoken_comment_context", "viewer_memory_context",
+                         "comment_followup_hints", "comment_ops_context", "self_chat_context"]
+    first_batch_values = {name: f'"${{{name}:-}}"' for name in first_batch_names}
+    first_batch_values["viewer_memory_context"] = '"${viewer_memory_context:-（該当する投稿者別メモなし）}"'
+    first_batch_values["comment_ops_context"] = '"${comment_ops_context:-（取得失敗）}"'
+    front_batch = (
+        "{\n"
+        + "".join(f"\tIFS= read -r -d '' {name} || true\n" for name in first_batch_names)
+        + "} < <(\n"
+        + "\tprintf '%s\\0' \\\n"
+        + " \\\n".join("\t\t" + first_batch_values[name] for name in first_batch_names)
+        + " |\n"
+        + "\t\t_sanitize_comment_prompt_context_batch\n)\n"
+    )
     for case in ({}, {name: f"値 {name}\nError: drop me\n残す" for name in default_names}):
         dump = ('python3 -c \'import json,os,sys;print(json.dumps({n: os.environ.get(n) for n in sys.argv[1:]}))\' '
                 + " ".join(default_names))
-        script = defaults_src + "\nexport " + " ".join(default_names) + "\n" + dump
+        script = front_batch + defaults_src + "\nexport " + " ".join(default_names) + "\n" + dump
         out = bash(script, sn, env={k: v for k, v in case.items()})
         defaults.append({"input": case, "output": json.loads(out)})
 

@@ -22,7 +22,7 @@ def _step_block(text: str) -> str:
 class BrowserProfileReclaimWiringTests(unittest.TestCase):
     def test_operation_is_exposed_and_gated(self):
         text = WORKFLOW.read_text(encoding="utf-8")
-        self.assertIn("browser_profile_reclaim, restart_hanjuku_agent]", text)
+        self.assertIn("browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]", text)
         self.assertIn(
             "steps.auth.outputs.operation == 'browser_profile_reclaim'", text
         )
