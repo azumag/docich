@@ -4565,6 +4565,8 @@ COMMENT_SCREEN_CANONICAL_SCENE = "/home/ubuntu/docich/run-soren-live/game_switch
 COMMENT_SCREEN_MODEL_RE = re.compile(r"[A-Za-z0-9._:/-]{1,120}\Z")
 COMMENT_SCREEN_REASON_RE = re.compile(r"[a-z_]{1,40}\Z")
 COMMENT_SCREEN_STATE_MAX = 16384
+COMMENT_SCREEN_LOG_TAIL_BYTES = 262144
+COMMENT_SCREEN_RECENT_MAX = 5
 
 
 def _comment_screen_state(path):
@@ -4598,6 +4600,65 @@ def _comment_screen_model(value):
 
 def _comment_screen_reason(value):
     return value if isinstance(value, str) and COMMENT_SCREEN_REASON_RE.fullmatch(value) else "other"
+
+
+def _collect_comment_screen_recent(soren):
+    """Project fixed fields from recent screen_cli metric lines only.
+
+    The log can contain unrelated provider/error text, so every line is parsed
+    as JSON and only the exact fixed component fields are copied; raw lines,
+    prompts, image bytes and paths never leave this function.
+    """
+    path = Path(soren) / "logs" / "ai_stderr.log"
+    try:
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return {"present": False, "readable": False, "entries": []}
+    except OSError:
+        return {"present": True, "readable": False, "entries": []}
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return {"present": True, "readable": False, "entries": []}
+        start = max(0, info.st_size - COMMENT_SCREEN_LOG_TAIL_BYTES)
+        os.lseek(fd, start, os.SEEK_SET)
+        raw = os.read(fd, COMMENT_SCREEN_LOG_TAIL_BYTES + 1)
+    except OSError:
+        return {"present": True, "readable": False, "entries": []}
+    finally:
+        os.close(fd)
+    if len(raw) > COMMENT_SCREEN_LOG_TAIL_BYTES:
+        raw = raw[-COMMENT_SCREEN_LOG_TAIL_BYTES:]
+    entries = []
+    for line in raw.decode("utf-8", "replace").splitlines():
+        if '"component":"comment_screen"' not in line and '"component": "comment_screen"' not in line:
+            continue
+        try:
+            item = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(item, dict) or item.get("component") != "comment_screen":
+            continue
+        status = item.get("screen_status")
+        if not isinstance(status, str) or COMMENT_SCREEN_REASON_RE.fullmatch(status) is None:
+            status = "other"
+        required = item.get("required_count")
+        prepared = item.get("prepared_image_bytes")
+        sent = item.get("reply_images_sent")
+        capture = item.get("capture_ms")
+        entries.append({
+            "screen_status": status,
+            "required_count": required if type(required) is int and 0 <= required <= 512 else None,
+            "prepared_image_bytes": (prepared if type(prepared) is int
+                                     and 0 <= prepared <= 2 * 1024 * 1024 else None),
+            "reply_images_sent": sent if type(sent) is int and 0 <= sent <= 1 else None,
+            "image_dispatch_requested": (item.get("image_dispatch_requested")
+                                         if type(item.get("image_dispatch_requested")) is bool else None),
+            "capture_ms": (round(capture, 3) if type(capture) in (int, float)
+                           and math.isfinite(capture) and 0 <= capture <= 10000 else None),
+        })
+    return {"present": True, "readable": True,
+            "entries": entries[-COMMENT_SCREEN_RECENT_MAX:]}
 
 
 def _collect_comment_screen(workers, soren):
@@ -4645,6 +4706,7 @@ def _collect_comment_screen(workers, soren):
                 "image_agents": models,
             }
     state_dir = Path(soren) / "tmp" / "state"
+    result["recent"] = _collect_comment_screen_recent(soren)
     probe = _comment_screen_state(state_dir / "comment_screen_probe.json")
     if probe is None:
         result["probe"] = {"present": False, "readable": False}

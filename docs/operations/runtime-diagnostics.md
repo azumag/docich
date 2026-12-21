@@ -704,8 +704,12 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   加えて `tmp/state/comment_screen_probe.json` と
   `tmp/state/comment_screen_configure.json`（どちらもmode 0600、symlink不可、
   16KiB上限）から、probeのPillow/ffmpeg/scene/モデル結果と、設定操作の
-  status/reason/PID/バックアップ有無だけを読む。画像本体・base64・プロンプト・
-  本文・パス・資格情報・生例外は一切出さない。
+  status/reason/PID/バックアップ有無だけを読む。さらに `logs/ai_stderr.log` の
+  末尾256KiBから `"component":"comment_screen"` のJSON行だけを選び、
+  `screen_status` / `required_count` / `prepared_image_bytes` /
+  `reply_images_sent` / `image_dispatch_requested` / `capture_ms` の固定fieldを
+  直近5件まで `comment_screen.recent` として投影する。画像本体・base64・
+  プロンプト・本文・パス・資格情報・生例外・ログ全文は一切出さない。
 - AI: `tmp/state/ai_stats/YYYYMMDD.jsonl`（当日＋前日按分、直近 900s）。
   `attempt` / `ok` は件数のみ。`recent_events` は fail/winner/all_failed/
   queue_giveup/giveup 系のみ直近 20 件。error は 200 字に丸め・redact。

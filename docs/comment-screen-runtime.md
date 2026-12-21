@@ -79,6 +79,7 @@ Direct HTTP の画像付きリクエストは通常のテキスト上限を維�
 - `configure_comment_screen / production / ref=main / confirm=production / image_agent=<モデル>`: 許可済みモデルだけを受け付け、Jev設定（実効ルートの認証）・プロバイダ設定・Pillow/X11/scene preflight 後に `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。`.env` の読み取りはシェルと同じ引用符・行末コメント解釈で行う。実効 Direct チェーンへ選択モデルを追加した `DOCICH_COMMENT_SCREEN_AGENTS` を書くため、`opencode-go-api:muse-ember-1.1` と `openrouter-api:openai/gpt-4.1-nano` のどちらでも画面返信の対応集合が空にならない。結果は `/home/ubuntu/soren/tmp/state/comment_screen_configure.json` に固定fieldだけ記録する。
 - `disable_comment_screen / production / ref=main / confirm=production`: `COMMENT_SCREEN_CONTEXT_ENABLED=0` と `COMMENT_SCREEN_CAPTURE_APPROVED=0` を書き、chat_worker を再起動する。
 - read-only diagnostics の `comment_screen` section が、chat_worker の固定env投影、probe結果、configure結果を表示する。画像本体・本文・パス・資格情報は出さない。
+- 同じ `comment_screen` section の `recent` が、`logs/ai_stderr.log` の `"component":"comment_screen"` JSON行から直近5件の固定metrics（`screen_status` / `required_count` / `prepared_image_bytes` / `reply_images_sent` / `image_dispatch_requested` / `capture_ms`）だけを投影する。ログ全文や生テキストは出さない。
 
 ## 受入前に残る確認
 
