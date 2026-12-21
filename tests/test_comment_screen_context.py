@@ -261,6 +261,7 @@ def test_required_batch_shares_one_frame_and_only_capable_chain(image):
     assert '静止画1枚に残らない情報です' in sent.prompt
     assert '静止画1枚では確認できません' not in sent.prompt
     assert result.result.images_sent==1 and result.required_count==2
+    assert result.expires_at_monotonic == 10.0 + MAX_REPLY_FRAME_AGE_SECONDS
     assert 'base64' not in json.dumps(result.metrics()) and 'original prompt' not in repr(result)
 
 

@@ -42,6 +42,7 @@ class ScreenReplyResult:
     image_bytes: int = 0
     capture_ms: float = 0.0
     image_dispatch_requested: bool = False
+    expires_at_monotonic: float | None = field(default=None, repr=False)
 
     def metrics(self):
         return {"screen_status": self.screen_status, "required_count": self.required_count,
@@ -146,4 +147,6 @@ def generate_screen_reply(request: DispatchRequest, rows, *, env, dispatcher=Non
                                  "stale_before_delivery", len(indices), image_bytes=len(frame.image.data),
                                  capture_ms=capture_ms,
                                  image_dispatch_requested=True)
-    return ScreenReplyResult(result, "attached", len(indices), len(frame.image.data), capture_ms, True)
+    return ScreenReplyResult(
+        result, "attached", len(indices), len(frame.image.data), capture_ms, True,
+        expires_at_monotonic=frame.capture_started_monotonic + MAX_REPLY_FRAME_AGE_SECONDS)

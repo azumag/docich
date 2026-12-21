@@ -501,6 +501,24 @@ raise SystemExit(1)
 PY
 }
 
+# 画面付き返信の撮影開始基準の有効期限（monotonic秒）を過ぎたか。
+_comment_screen_reply_expired() {
+	local expiry="${1:-}"
+	[ -n "$expiry" ] || return 1
+	python3 - "$expiry" <<'PY'
+import math
+import sys
+import time
+try:
+    expiry = float(sys.argv[1])
+except (ValueError, TypeError):
+    raise SystemExit(0)
+if not math.isfinite(expiry):
+    raise SystemExit(0)
+raise SystemExit(0 if time.monotonic() > expiry else 1)
+PY
+}
+
 _is_improve_running() {
 	if command -v _wildcard_parallel_active >/dev/null 2>&1 && _wildcard_parallel_active; then
 		return 0
@@ -4507,17 +4525,20 @@ RETRYCOMMENT
 				fi
 			fi
 
-			local attempt_talk="" attempt_model="" attempt_rc=1
+			local attempt_talk="" attempt_model="" attempt_rc=1 attempt_screen_expiry=""
 			local comment_last_agent_file comment_failure_kind_file attempt_failure_kind
 			comment_last_agent_file=$(mktemp /tmp/eloop_comment_last_agent_XXXXXXXX)
 			comment_failure_kind_file=$(mktemp /tmp/eloop_comment_failure_kind_XXXXXXXX)
+			local comment_screen_expiry_file="${comment_failure_kind_file}.screen_expiry"
 			attempt_talk=$(_comment_generate_attempt_text "$prompt_for_attempt" "$comment_agent_list" \
 				"${COMMENT_CODEX_TIMEOUT:-90}" "$comment_last_agent_file" "$comment_failure_kind_file")
 			attempt_rc=$?
 			attempt_model=$(cat "$comment_last_agent_file" 2>/dev/null)
 			attempt_failure_kind=$(cat "$comment_failure_kind_file" 2>/dev/null)
-			rm -f "$comment_last_agent_file"
-			rm -f "$comment_failure_kind_file"
+			if [ -f "$comment_screen_expiry_file" ]; then
+				attempt_screen_expiry=$(head -n 1 -- "$comment_screen_expiry_file" 2>/dev/null || true)
+			fi
+			rm -f "$comment_last_agent_file" "$comment_failure_kind_file" "$comment_screen_expiry_file"
 			if [ "$attempt_failure_kind" = "rate_limit" ]; then
 				generation_rate_limited=true
 			fi
@@ -4662,6 +4683,14 @@ RETRYCOMMENT
 					log "[COMMENT] 日本語返信の段落境界を確定できない → 日本語返信のみ継続"
 				fi
 				rm -f "$translation_prompt_file"
+			fi
+
+			if [ -n "$attempt_screen_expiry" ] && _comment_screen_reply_expired "$attempt_screen_expiry"; then
+				log "[COMMENT] 画面付き返信の有効期限超過のため再生成 (attempt ${attempt}/${comment_retry_max})"
+				[ -n "$comment_speech_meta_file" ] && rm -f "$comment_speech_meta_file"
+				comment_speech_meta_file=""
+				attempt=$((attempt + 1))
+				continue
 			fi
 
 			# 歌声合成はコメントキュー投入後に実行（順序保証のため移動）
