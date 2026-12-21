@@ -2223,6 +2223,20 @@ def egg_battle_menu_pending_step(screen, mem):
     _summon_scene(mem)
     scope = _egg_battle_pending_scope(screen, mem)
     accepted = mem.get('egg_battle_menu_pending_accepted')
+    # docich#7587: 戦闘記録の無い pending 箱は orphan の継続 kind セットに
+    # pending が含まれないため誰の所有にもならず input_stalled まで無入力になりうる。
+    # 戦闘記録の欠如は終了後のゾンビとは限らず、パネル未読の防衛戦では最初から
+    # 立たないこともある（g1742 はこちら）。ここでは疎な記録だけを残し挙動は変えない。
+    if not mem.get('battle'):
+        orphan_frames = int(mem.get('egg_battle_orphan_pending_frames') or 0) + 1
+        mem['egg_battle_orphan_pending_frames'] = orphan_frames
+        if orphan_frames == 1 or (orphan_frames & (orphan_frames - 1)) == 0:
+            _record(mem, 'egg_battle_menu_orphaned_pending',
+                    observed_metric={'frames': orphan_frames,
+                                     'accepted': isinstance(accepted, dict)},
+                    reason='戦闘記録のない卵戦 pending 箱が残っている。終了後のゾンビか、パネル未読の防衛戦で記録が立たない形状かを次の証拠で分けるため記録する')
+    else:
+        mem.pop('egg_battle_orphan_pending_frames', None)
     if isinstance(accepted, dict) and accepted.get('scope') == scope:
         return _settled_egg_battle_menu_step(screen, mem)
     ticks = mem['egg_battle_menu_pending_ticks'] = mem.get('egg_battle_menu_pending_ticks', 0) + 1

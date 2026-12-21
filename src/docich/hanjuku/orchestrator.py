@@ -2709,6 +2709,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if kind != 'egg_battle_menu_pending':
         mem.pop('egg_battle_menu_pending_ticks', None)
         mem.pop('egg_battle_menu_pending_accepted', None)
+        mem.pop('egg_battle_orphan_pending_frames', None)
     if (mem.get('monster_unchosen') and kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
             and (kind != 'text' or screen.text)):
         # The turn moved on (a message, the enemy's menu, the battle field).

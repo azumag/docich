@@ -20,6 +20,7 @@ These tests pin the generic layers rather than another status word:
 Frames marked "synthetic" are edits of the live g1613 frame, not live captures.
 """
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -313,3 +314,35 @@ def test_backstop_bound_restarts_on_the_next_turn(shape_predicates_off, monkeypa
         assert outs[-1] == '-'
         out, state = orchestrator.decide(other, state)   # the turn plays out
         assert 'egg_attack_lone_row_a' not in state['policy']['battle']
+
+
+def _pending_screen():
+    return SimpleNamespace(menu_rows=(), lines=(), menu_cursor=None,
+                           egg_rows=(), kind='egg_battle_menu_pending', text='')
+
+
+def test_orphaned_pending_box_is_recorded_sparsely():
+    # docich#7587: 戦闘記録のない pending 箱はどの owner にもならない。
+    # 観測のみで挙動は変えない。記録は 1,2,4,8... フレーム目に限る。
+    mem = {}
+    screen = _pending_screen()
+    battle_menus.egg_battle_menu_pending_step(screen, mem)
+    records = [r['decision'] for r in mem.get('_records', [])]
+    assert 'egg_battle_menu_orphaned_pending' in records
+    first = [r for r in mem['_records'] if r['decision'] == 'egg_battle_menu_orphaned_pending'][0]
+    assert first['observed_metric']['frames'] == 1
+    mem['_records'] = []
+    battle_menus.egg_battle_menu_pending_step(screen, mem)
+    assert any(r['observed_metric'].get('frames') == 2
+               for r in mem.get('_records', []) if r['decision'] == 'egg_battle_menu_orphaned_pending')
+    mem['_records'] = []
+    battle_menus.egg_battle_menu_pending_step(screen, mem)
+    assert not [r for r in mem.get('_records', []) if r['decision'] == 'egg_battle_menu_orphaned_pending']
+
+
+def test_pending_box_with_a_live_battle_is_not_orphaned():
+    mem = {'battle': {'ally': 'デュオニソス', 'enemy': 'キャンディー', 'step': 'x'}}
+    battle_menus.egg_battle_menu_pending_step(_pending_screen(), mem)
+    assert not [r for r in mem.get('_records', [])
+                if r['decision'] == 'egg_battle_menu_orphaned_pending']
+    assert 'egg_battle_orphan_pending_frames' not in mem
