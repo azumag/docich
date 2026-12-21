@@ -176,6 +176,7 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_retreat_with_resources': 900,
     'battle_card_at_hp1': 900,
     'boss_entry_eggs_unused': 900,
+    'boss_entry_panel_unread': 900,
     'blind_a_streak': 900,
     # owner 2026-11-29 (#5884): 30分無進捗は同じ章で1時間に1件まで
     'progress_stall': 3600,
@@ -258,6 +259,7 @@ SIGNAL_LABELS = {
     'boss_entry_eggs_unused': 'ボス戦で資源を使わず終了',
     'boss_entry_eggs_unused_with_egg': 'ボス戦で卵を使わず終了',
     'boss_entry_eggs_unused_with_card': 'ボス戦で切り札を使わず終了',
+    'boss_entry_panel_unread': 'ボス戦の画面を読めず終了',
     'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
@@ -339,6 +341,7 @@ PRIMARY_LABELS = {
     'boss_entry_eggs_unused': 'ボス戦で資源を使わず終了',
     'boss_entry_eggs_unused_with_egg': 'ボス戦で卵を使わず終了',
     'boss_entry_eggs_unused_with_card': 'ボス戦で切り札を使わず終了',
+    'boss_entry_panel_unread': 'ボス戦の画面を読めず終了',
     'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
@@ -375,6 +378,7 @@ PRIMARY_SIGNALS = (
     ('battle_retreat_with_resources', ('battle_retreat_with_resources',)),
     ('battle_loss_with_resources', ('battle_loss_with_resources',)),
     ('boss_entry_eggs_unused', ('boss_entry_eggs_unused',)),
+    ('boss_entry_panel_unread', ('boss_entry_panel_unread',)),
     ('blind_a_streak', ('blind_a_streak',)),
     ('sortie_failed', ('sortie_failed',)),
     ('sortie_cancelled', ('sortie_cancelled',)),
@@ -2052,10 +2056,12 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
                                          fingerprint_signals)
     record['auto_file'] = True
     kind = event['kind']
-    if kind in ('boss_entry_eggs_unused', 'blind_a_streak', 'battle_loss_with_resources'):
+    if kind in ('boss_entry_eggs_unused', 'boss_entry_panel_unread',
+                'blind_a_streak', 'battle_loss_with_resources'):
         # owner 2026-11-29 (#5898): a loss that left an egg behind needs the
         # frames of the last minutes, or the next round cannot tell whether the
-        # egg menu was shown at all.
+        # egg menu was shown at all.  docich#7584: パネル未読シグネチャは読めなかった
+        # 画面の証拠が主題なので同じ枠数を確保する。
         since = event.get('entered_at')
         if since is None and kind == 'battle_loss_with_resources':
             at = event.get('at')
@@ -2063,7 +2069,8 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
         diag = _preserve_diag_frames(
             runtime, record['incident_id'],
             since=since, newest=True, now=now,
-            limit=DIAG_PRESERVE_FRAMES if kind == 'boss_entry_eggs_unused' else 30)
+            limit=(DIAG_PRESERVE_FRAMES
+                   if kind in ('boss_entry_eggs_unused', 'boss_entry_panel_unread') else 30))
         record['evidence']['diag_frames'] = diag
     return _shrink(record)
 
@@ -2179,8 +2186,15 @@ def _boss_entry_event(entry, now):
         return None
     cards = list(entry.get('confirmed_cards') or []) if 'card' in resources else []
     labels = {'egg': '卵', 'card': '切り札'}
+    # docich#7584 (2026-12-21): 窓内で戦闘の決定行はあるのに敵名が一度も
+    # 読めなかった場合、資源未使用は温存判断のミスではなくパネル未読が上位
+    # 原因なので、資源未使用とは別シグネチャで起票する。戦闘行がゼロの場合は
+    # 従来どおり（戦闘へ進めなかった側の問題として資源未使用に残す）。
+    panel_unread = (int(entry.get('battle_rows') or 0) > 0
+                    and type(entry.get('panel_read_at')) not in (int, float))
+    kind = 'boss_entry_panel_unread' if panel_unread else 'boss_entry_eggs_unused'
     return {
-        'kind': 'boss_entry_eggs_unused',
+        'kind': kind,
         'outcome': 'ended_unobserved',
         'decision': 'attack_observed',
         'resources': resources,
@@ -2200,8 +2214,14 @@ def _boss_entry_event(entry, now):
         'retreat_selected': False,
         'entered_at': entry['at'],
         'observed_seconds': round(_boss_entry_active_seconds(entry, now), 1),
-        'reason': ('ボス城へ突入した将軍について、' + 'と'.join(labels.get(name, name) for name in resources) +
-                   'の使用決定が記録されないまま観測窓が終わった。敗北・HP0は観測していない'),
+        'battle_rows': int(entry.get('battle_rows') or 0),
+        'panel_read': type(entry.get('panel_read_at')) in (int, float),
+        'reason': (('ボス城へ突入した将軍について、戦闘の決定行はあるのに敵名・HP・メニュー測定が一度も読めず、'
+                    + 'と'.join(labels.get(name, name) for name in resources) +
+                    'の使用決定も記録されないまま観測窓が終わった。パネル未読が上位原因とみられる')
+                   if panel_unread else
+                   ('ボス城へ突入した将軍について、' + 'と'.join(labels.get(name, name) for name in resources) +
+                    'の使用決定が記録されないまま観測窓が終わった。敗北・HP0は観測していない')),
         'at': entry['at'],
     }
 
@@ -2462,6 +2482,30 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             continue
         decision = record.get('decision')
         at = record.get('at') if type(record.get('at')) in (int, float) else float(now)
+        # docich#7584: 窓内の戦闘行を数え、敵名が読めたかを記録する。資源未使用と
+        # パネル未読を分ける材料で、起票判定自体は変えない。将軍/step の evidence が
+        # 矛盾しない行だけを数える（_boss_entry_decision_matches 既存の判定を再利用）。
+        if decision in ('battle_start', 'battle_result', 'battle_egg_plan', 'egg_battle'):
+            enemy = _boss_combat_enemy(record)
+            # HP・卵メニューの測定値があればパネルは可読だったとみなす。敵名だけを
+            # 見ると卵戦の終了行（敵名を持たないが enemy_hp / 召喚・メニュー測定は
+            # ある）を未読と誤る。逆にこれらが全て無い行だけが並ぶ窓は、パネル自体を
+            # 読めていない上位原因のシグネチャ（docich#7584）。
+            metric = record.get('observed_metric')
+            metric = metric if isinstance(metric, dict) else {}
+            hp_read = any(type(metric.get(key)) in (int, float)
+                          and not isinstance(metric.get(key), bool)
+                          for key in ('ally_hp', 'enemy_hp'))
+            menu_read = any(metric.get(key) for key in (
+                'egg_summon_seen', 'egg_menu_unavailable_seen', 'egg_selected',
+                'cards_used', 'cards_selected', 'cards_left_unused'))
+            panel_evidence = bool(enemy) or hp_read or menu_read
+            for entry in active:
+                if (float(entry.get('at') or 0) <= float(at)
+                        and _boss_entry_decision_matches(entry, record)):
+                    entry['battle_rows'] = int(entry.get('battle_rows') or 0) + 1
+                    if panel_evidence and type(entry.get('panel_read_at')) not in (int, float):
+                        entry['panel_read_at'] = float(at)
         if decision == 'attack_observed':
             metric = record.get('observed_metric')
             metric = metric if isinstance(metric, dict) else {}
@@ -8409,6 +8453,19 @@ def render(record):
             _diag_frames_line(record),
             '',
         ]
+    elif battle and kind == 'boss_entry_panel_unread':
+        resource_names = _boss_entry_resource_names(battle.get('resources'))
+        body += [
+            '### ボス戦の画面を読めず終了',
+            '',
+            f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+            f" ({battle.get('egg_source') or '不明'})",
+            f"- 戦闘の決定行 {battle.get('battle_rows')}件で敵名・HP・メニュー測定は一度も未読"
+            f" / {resource_names}の使用決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
+            f"- 資源温存の判断ミスではなくパネル未読が上位原因（diag frame を確認）",
+            _diag_frames_line(record),
+            '',
+        ]
     elif battle and kind == 'blind_a_streak':
         body += [
             '### 読めない画面でAを連打',
@@ -8720,6 +8777,11 @@ def render_comment(record):
         lines.insert(5, f"- ボス突入: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
                         f" ({battle.get('egg_source')}) / {resource_names}の使用決定なし"
                         f" {battle.get('observed_seconds')}秒 / 勝敗は未観測")
+    elif record.get('kind') == 'boss_entry_panel_unread':
+        resource_names = _boss_entry_resource_names(battle.get('resources'))
+        lines.insert(5, f"- ボス突入: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+                        f" ({battle.get('egg_source')}) / 戦闘行 {battle.get('battle_rows')}件で敵名・HP・メニュー測定も未読"
+                        f" / {resource_names}の使用決定なし {battle.get('observed_seconds')}秒 / 勝敗は未観測")
     elif record.get('kind') in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         lines.insert(5, f"- 戦闘: {battle.get('outcome')} / 資源 {battle.get('resources')}"
                         f" / {battle.get('general') or '不明'}")
@@ -8825,6 +8887,10 @@ def _issue_title(record):
         who = battle.get('general') or battle.get('step') or '不明'
         resource_names = _boss_entry_resource_names(battle.get('resources'))
         return f"[半熟英雄] ボス戦で{resource_names}を使わず終了: ch{record.get('chapter')} {who}"[:100]
+    if kind == 'boss_entry_panel_unread':
+        battle = record.get('battle_event') or {}
+        who = battle.get('general') or battle.get('step') or '不明'
+        return f"[半熟英雄] ボス戦の画面を読めず終了: ch{record.get('chapter')} {who}"[:100]
     if kind in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         battle = record.get('battle_event') or {}
         resources = battle.get('resources') or []

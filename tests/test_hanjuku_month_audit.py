@@ -5614,3 +5614,80 @@ def test_progress_stall_incident_is_not_auto_filed_during_hero_home_guard_wait(r
         runtime_dir, mem, after, (11, 0, None), 1800.0, 2000.0)
     assert record['auto_file'] is True
     assert record['hero_guard']['waiting'] is False
+
+
+def _boss_battle_row(decision, *, enemy=None, general='アテナ', step='A:1:boss', at=1030.0):
+    return {'decision': decision, 'general': general, 'chart_step': step, 'at': at,
+            'enemy': enemy, 'observed_metric': {}, 'reason': 'battle'}
+
+
+def test_boss_entry_panel_unread_files_separate_kind(runtime_dir):
+    # docich#7584: 戦闘の決定行はあるのに敵名が一度も読めない窓は、資源温存の
+    # 判断ミスではなくパネル未読として別シグネチャで起票する。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    rows = [_boss_entry('アテナ'),
+            _boss_battle_row('battle_start', enemy=None, at=1010.0),
+            _boss_battle_row('battle_result', enemy=None, at=1050.0)]
+    audit.observe(runtime_dir, audit.capture(value), value, rows, now=1051)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1051 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    kinds = [r['kind'] for r in audit.load_incidents(runtime_dir)]
+    assert kinds == ['boss_entry_panel_unread']
+    record = audit.load_incidents(runtime_dir)[0]
+    event = record['battle_event']
+    assert event['battle_rows'] == 2
+    assert event['panel_read'] is False
+    assert 'パネル未読' in event['reason']
+    title = audit._issue_title(record)
+    assert 'ボス戦の画面を読めず終了' in title and 'アテナ' in title
+    rendered = audit.render(record)
+    assert '敵名・HP・メニュー測定は一度も未読' in rendered
+
+
+def test_boss_entry_readable_panel_stays_resource_unused(runtime_dir):
+    # 敵名が一度でも読めた窓は従来どおり資源未使用として起票する。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    rows = [_boss_entry('アテナ'),
+            _boss_battle_row('battle_start', enemy='ボス', at=1010.0),
+            _boss_battle_row('battle_result', enemy=None, at=1050.0)]
+    audit.observe(runtime_dir, audit.capture(value), value, rows, now=1051)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1051 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    event = records[0]['battle_event']
+    assert event['battle_rows'] == 2
+    assert event['panel_read'] is True
+    assert not [r for r in audit.load_incidents(runtime_dir)
+                if r.get('kind') == 'boss_entry_panel_unread']
+
+
+def test_boss_entry_without_battle_rows_stays_resource_unused(runtime_dir):
+    # 戦闘行がゼロの窓（戦闘へ進めなかった側の問題）は従来シグネチャのまま。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 30)
+    kinds = [r['kind'] for r in audit.load_incidents(runtime_dir)]
+    assert kinds == ['boss_entry_eggs_unused']
+    event = audit.load_incidents(runtime_dir)[0]['battle_event']
+    assert event['battle_rows'] == 0
+    assert event['panel_read'] is False
+
+
+def test_boss_entry_battle_rows_of_other_general_do_not_count(runtime_dir):
+    # 別将軍の戦闘行はこの窓のパネル证据にしない。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    rows = [_boss_entry('アテナ'),
+            _boss_battle_row('battle_start', enemy=None, general='ブカティーニ', at=1010.0)]
+    audit.observe(runtime_dir, audit.capture(value), value, rows, now=1051)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1051 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    kinds = [r['kind'] for r in audit.load_incidents(runtime_dir)]
+    assert kinds == ['boss_entry_eggs_unused']
+    assert audit.load_incidents(runtime_dir)[0]['battle_event']['battle_rows'] == 0
