@@ -1267,6 +1267,7 @@ def _abandon_stuck_step(screen, mem, order):
 
 
 ORDER_START_BACKOFF = 12      # observations (~18 s) before the same order restarts
+SORTIE_REJUMP_ABANDON = 3     # 戦闘割り込み rejump の月内上限（docich#7562 livelock 抑止）
 
 
 def _order_start_due(mem, step):
@@ -3563,6 +3564,21 @@ def target_step(screen: Screen, mem, frame):
                     target=order['target'], screen=screen.kind,
                     observed_metric={'rejump_count': rejump_count},
                     reason='戦闘割り込みで出撃先マーカーが復元されたため、割り込み前の到達記録を捨ててYジャンプをやり直す')
+            if rejump_count >= SORTIE_REJUMP_ABANDON:
+                # docich#7562: 係争地では防衛戦が出撃先選択を繰り返し中断し、そのたびに
+                # 振り出しへ戻る。ch12 13-9→13-10 では勝ち越しながら34分間進捗が止まり、
+                # 他の pending 計画に一切着手できなかった。上限で今月の注文を諦め、
+                # note_failed_local_step の再発行抑止で当月は組み直させず、
+                # プランナに残りの pending step を選ばせる。
+                note_failed_local_step(mem, order['step'])
+                _plan_region(mem).setdefault('orders', {})[order['step']] = 'failed'
+                _plan_region(mem)['active'] = None
+                _flow(mem).pop('sortie_attempt', None)
+                _record(mem, 'sortie_rejump_abandoned', chart_step=order['step'],
+                        target=order['target'], screen=screen.kind,
+                        observed_metric={'rejump_count': rejump_count},
+                        reason='戦闘割り込みによるYジャンプのやり直しが上限に達したため、今月のこの注文を諦めて別の計画へ進む')
+                return [pad('b')]
     locked = _hold_locked_boss(mem, order)
     if locked is not None:
         return locked
