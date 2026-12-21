@@ -2497,6 +2497,42 @@ if event_ids:
 PY
 }
 
+# Jevが stream_bug_report (配信・コーナーの挙動に問題あり) と判定したコメントを
+# 重複排除つきのGitHub Issueにする。Jev backend選択時は既定で有効
+# (COMMENT_BUG_ISSUE_ENABLED=0 で無効化できる)。生の本文と視聴者名は既定でIssueへ
+# 書かず、診断eventのidだけを残す(本文を載せるのは
+# COMMENT_BUG_ISSUE_TEXT_MODE=redacted の明示指定時だけで、その場合も秘密情報を
+# 伏字にする)。fail-open: 失敗してもコメント処理は止めない。
+_file_stream_bug_issues_from_classification() {
+	local classification_json="$1" source="${2:-unknown}" batch_hash="${3:-}" event_ids="${4:-}"
+	[ -n "$classification_json" ] || return 0
+	case "$classification_json" in
+	*stream_bug_report*) ;;
+	*) return 0 ;;
+	esac
+	[ "${COMMENT_BUG_ISSUE_ENABLED:-1}" = "1" ] || return 0
+	[ "${COMMENT_CLASSIFIER_BACKEND:-}" = "jev" ] || return 0
+	command -v gh >/dev/null 2>&1 || return 0
+	local helper="$_COMMENT_DOCICH_ROOT/src/docich/comment_classifier/incident_issue.py"
+	[ -f "$helper" ] || return 0
+	local text_mode="${COMMENT_BUG_ISSUE_TEXT_MODE:-none}"
+	case "$text_mode" in
+	none | redacted) ;;
+	*) text_mode=none ;;
+	esac
+	local summary=""
+	summary=$(printf '%s' "$classification_json" | python3 "$helper" \
+		--source "$source" --batch-hash "$batch_hash" --event-ids "$event_ids" \
+		--repo "${COMMENT_BUG_ISSUE_REPO:-azumag/docich}" \
+		--state-dir "${COMMENT_BUG_ISSUE_STATE_DIR:-tmp/state/comment_bug_issues}" \
+		--text-mode "$text_mode" 2>/dev/null) || true
+	case "$summary" in
+	'' | *'"status": "no_reports"'* | *'"status": "invalid_input"'*) ;;
+	*) log "[COMMENT] 配信不具合のissue起票: ${summary:0:500}" ;;
+	esac
+	return 0
+}
+
 # docich#33: restricted spoolのTTL失効エントリを間引く。start_all.shに
 # 専用cronを追加する代わりに、ingestion呼び出しのたびに間隔判定して
 # opportunisticに実行する(REDACTED_DIAG_SPOOL_GC_INTERVAL_SEC間隔)。
@@ -4166,6 +4202,7 @@ else:
 			log "[COMMENT] 不具合報告を診断eventとして記録(生comment本文・user名は含まない, event_id): $(printf '%s' "$ingested_diag_events" | tr '\n' ' ')"
 			_maybe_gc_redacted_diag_spool 2>/dev/null || true
 		fi
+		_file_stream_bug_issues_from_classification "$classification_json" "$viewer_chat_source" "$comment_batch_hash" "$ingested_diag_events" || true
 	fi
 	if [ -n "$dominant_category" ] && ! _comment_category_allows_advice_append "$dominant_category"; then
 		strategy_advice_candidates=""
