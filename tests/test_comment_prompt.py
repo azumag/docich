@@ -65,6 +65,35 @@ def test_chitchat_template_uses_ui_memo_for_targetless_surprise_reactions():
     assert "do not force a game topic" in text
 
 
+def test_reply_contract_forbids_downgrading_viewer_praise():
+    contract = prompt.asset("comment_reply_contract.md")
+    assert "視聴者の褒め言葉・好意・肯定的感想" in contract
+    assert "「薄味」「淡白」「浅い」などと評価・格下げしない" in contract
+    assert "相手の好意そのものを否定しない" in contract
+
+
+def test_chitchat_template_exempts_praise_from_playful_teasing():
+    text = prompt.asset("comment_response_chitchat.md")
+    assert "compliment, praise, or positive reaction" in text
+    assert "never call it 「薄味」「淡白」「浅い」" in text
+    assert "do not apply to praise" in text
+    assert "playful turn when natural for non-praise" in text
+
+
+def test_chitchat_prompt_includes_praise_guard(tmp_path):
+    ctx = dict(GOLDEN["contexts"]["main"])
+    built = prompt.build_prompt(
+        "chitchat",
+        ctx,
+        comments_block="もと子ちゃん: ええこというやん",
+        classifications='[{"index":1,"user":"もと子ちゃん","comment":"ええこというやん","category":"chitchat"}]',
+        gacha_list_file=tmp_path / "gacha.txt",
+    )
+    rendered = prompt.with_reply_contract(built)
+    assert "視聴者の褒め言葉・好意・肯定的感想" in rendered
+    assert "do not apply to praise" in rendered
+
+
 def test_mechanical_uncertainty_disclaimers_are_explicitly_suppressed():
     template = prompt.asset("comment_template.md")
     assert "「確認できていません」「確認できません」「手元のメモにはありません」「未確認です」" in template
