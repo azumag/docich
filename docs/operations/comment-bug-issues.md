@@ -40,6 +40,7 @@ COMMENT_BUG_ISSUE_ENABLED=0
 
 - fingerprint、症状候補（音声・映像・コメント/字幕・worker/遅延・その他）、
   検出時刻、取得元、batch hash、診断 event id
+- 症状候補ごとの「何を直せばいいか」（修正対象の経路と確認・復旧の指針）
 - 受信時点に近い配信サムネイル（取得できた場合）。画像は GitHub の
   user-attachments へ upload され、Issue 本文へ埋め込まれる
 - 受信時点の固定形式の動作要約（現在のゲーム・切替状態・作業中バナー・
