@@ -17,7 +17,7 @@ OPS={'deploy','exec','configure_jev','disable_jev','configure_jev_route_direct',
      'disable_jev_route','status','bootstrap','diagnostics','probe_projection_blob_state','cpu_profile','audio_gap_measure','reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable',
      'restart_chat_kick_workers','restart_webui',
      'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
-     'release_soren_loop_pause','browser_profile_reclaim','restart_hanjuku_agent'}
+     'release_soren_loop_pause','browser_profile_reclaim','restart_hanjuku_agent','restart_soren_bridge'}
 TARGETS={'preview','production'}
 REF_RE=re.compile(r'[A-Za-z0-9][A-Za-z0-9_./-]{0,199}\Z')
 SHA_RE=re.compile(r'[0-9a-f]{40}\Z')
@@ -98,6 +98,8 @@ def main():
             fail('release_soren_loop_pause requires production/main')
         if op=='restart_hanjuku_agent' and (target!='production' or ref!='main'):
             fail('restart_hanjuku_agent requires production/main')
+        if op=='restart_soren_bridge' and (target!='production' or ref!='main'):
+            fail('restart_soren_bridge requires production/main')
         # browser_profile_reclaim is wired for phase 1 only (read-only
         # dry-run plan); like diagnostics it needs owner gating but no
         # separate production confirmation.
@@ -117,7 +119,7 @@ def main():
                                             'reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable','restart_webui',
                                             'restart_chat_kick_workers',
                                             'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
-                                            'release_soren_loop_pause','restart_hanjuku_agent','probe_projection_blob_state'} and confirm!='production':
+                                            'release_soren_loop_pause','restart_hanjuku_agent','restart_soren_bridge','probe_projection_blob_state'} and confirm!='production':
             fail('production confirmation required')
         # diagnostics, cpu_profile and audio_gap_measure are bounded read-only
         # operations, so they

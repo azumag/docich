@@ -410,6 +410,29 @@ class AuthorizeTests(unittest.TestCase):
         self.assertIn("cat control/ops/vm_actions/recover_soren_game.sh | ssh", step)
         self.assertNotIn("VM_COMMAND", step)
 
+    def test_restart_soren_bridge_is_fixed_production_operation(self):
+        for target, ref, confirm in (("preview", "main", "production"),
+                                     ("production", "feature", "production"),
+                                     ("production", "main", "")):
+            p = self.run_auth(INPUT_OPERATION="restart_soren_bridge", INPUT_TARGET=target,
+                              INPUT_REF=ref, INPUT_CONFIRM=confirm)
+            self.assertNotEqual(p.returncode, 0)
+        p = self.run_auth(GITHUB_REPOSITORY_PRIVATE="false",
+                          INPUT_OPERATION="restart_soren_bridge", INPUT_TARGET="production",
+                          INPUT_REF="main", INPUT_CONFIRM="production")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        workflow = WF.read_text(encoding="utf-8")
+        step = workflow.split("Restart main Soren game bridge after owner confirmation", 1)[1].split("- name:", 1)[0]
+        self.assertIn("cat control/ops/vm_actions/restart_soren_bridge.sh | ssh", step)
+        self.assertNotIn("VM_COMMAND", step)
+        self.assertNotIn("github.event_name == 'push'", step)
+        helper = (ROOT / "ops/vm_actions/restart_soren_bridge.sh").read_text(encoding="utf-8")
+        self.assertIn('root="/home/ubuntu/soren"', helper)
+        self.assertIn("soviet_local.mjs", helper)
+        self.assertIn("soren_bridge", helper)
+        for forbidden in ("systemctl", "sudo", "pkill"):
+            self.assertNotIn(forbidden, helper)
+
     def test_recover_bgm_mute_is_fixed_production_operation(self):
         for target, ref, confirm in (("preview", "main", "production"),
                                      ("production", "feature", "production"),

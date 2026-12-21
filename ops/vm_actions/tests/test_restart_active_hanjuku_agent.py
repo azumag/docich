@@ -237,7 +237,7 @@ class HanjukuAgentRestartWiringTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[3]
                     / ".github" / "workflows" / "vm-operations.yml").read_text(encoding="utf-8")
         authorize = (Path(__file__).resolve().parents[1] / "authorize.py").read_text(encoding="utf-8")
-        self.assertIn("restart_hanjuku_agent]", workflow)
+        self.assertIn("restart_hanjuku_agent, restart_soren_bridge]", workflow)
         self.assertIn("'restart_hanjuku_agent'", authorize)
         self.assertIn("steps.auth.outputs.operation == 'restart_hanjuku_agent'", workflow)
 
