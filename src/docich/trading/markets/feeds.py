@@ -118,10 +118,12 @@ def read_quotes(config: dict, market: str, root: Path, now: float) -> list[Quote
         bridge_quotes, reason = reader.paper_quotes(now)
         if reason != "ok":
             raise FeedUnavailable(f"market-bridge unavailable ({reason})")
+        # docich#7602: 1銘柄の欠損で tick 全体の quote を破棄すると、健全な
+        # 保有銘柄の exit まで阻害される。有効な quote はそのまま返し、欠損
+        # 銘柄は process 側で quote 不在＝ fail-closed（その銘柄は何もしない）
+        # 扱いにする。missing の記録は呼び出し側が health.json へ載せる。
         wanted = set(symbols)
         quotes = [quote for quote in bridge_quotes if quote.symbol in wanted]
-        if len({quote.symbol for quote in quotes}) != len(wanted):
-            raise FeedUnavailable("market-bridge unavailable (missing_symbols)")
     elif source == "kabu" and market == "stocks":
         # Run this on the authorised Windows host, or through an explicitly
         # configured HTTPS proxy. Authentication/token acquisition is external.

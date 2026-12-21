@@ -415,8 +415,10 @@ class MarketCorner:
             self.save(state)
             return "ready", "ok"
         deadline = min(end, begin + STOCK_WARMUP_S)
-        already_ready = isinstance(state.get("warmup_ready_at"), (int, float)) and state.get("warmup_ready_at", 0) > 0
-        if (not already_ready and self.r.market == "stocks" and reason in WARMUP_REASONS
+        # docich#7602: 一度 ready を見ても deadline 前の一時的な warmup 逆戻りで
+        # skip しない（寄り付き直後のランキングはフラップしうる）。warmup_ready_at
+        # は telemetry 用途に留め、猶予の恒久解除には使わない。
+        if (self.r.market == "stocks" and reason in WARMUP_REASONS
                 and now < deadline):
             state.update(status="warming_up", warmup_deadline=deadline,
                          unavailable_reason=reason, heartbeat=now)
@@ -425,8 +427,16 @@ class MarketCorner:
         return "unavailable", reason
 
     def _dependency_probe(self, state):
-        available, reason = self._availability_check(self.clock(), state)
+        # docich#7602: slot 待機中の probe でも prestart と同じ warmup 猶予を使う。
+        # 寄り付き直後の一時的な warming_up / preopen_empty_ranking で待機を
+        # 打ち切らない。
+        now = self.clock()
+        available, reason = self._availability_check(now, state)
         if not available:
+            begin, end = report_window(self.r.market, now)
+            deadline = min(end, begin + STOCK_WARMUP_S)
+            if (self.r.market == "stocks" and reason in WARMUP_REASONS and now < deadline):
+                return
             raise _DependencyUnavailable(reason)
 
     def tick(self):
@@ -479,8 +489,12 @@ class MarketCorner:
                         self.save(state)
                         return "expired"
                     if state["status"] != "active":
-                        available, availability_reason = self._availability_check(self.clock(), state)
-                        if not available:
+                        # docich#7602: slot 取得直後のチェックでも同じ warmup 判定を
+                        # 使い、窓内の一時逆戻りは skip せず warming_up で再試行する。
+                        availability, availability_reason = self._prestart_availability(state, begin, end)
+                        if availability == "warming_up":
+                            return "warming_up"
+                        if availability != "ready":
                             return self._mark_skipped(state, availability_reason)
                         state.update(status="starting")
                         if "previous_game" not in state:

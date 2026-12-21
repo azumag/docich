@@ -77,6 +77,7 @@ class PublishedEnvelopeReader:
         self.host_epoch = host_epoch
         self.max_source_age_s = max_source_age_s
         self.max_lease_age_s = max_lease_age_s
+        self.last_publisher = ""
 
     def _host_epoch(self) -> str:
         return self.host_epoch or linux_host_epoch()
@@ -112,6 +113,10 @@ class PublishedEnvelopeReader:
             return None, "invalid_quote"
         if snap.status != "ready":
             return None, snap.reason
+        # docich#7602: selector の feature builder は publisher 変化で sequence を
+        # リセットする必要があるが、publisher は envelope レベルのみに存在する。
+        # 検証済み envelope の publisher を参照用に公開する（読み直しを避ける）。
+        self.last_publisher = envelope.publisher
         return snap, "ok"
 
     def readiness(self, now=None, state=None):
