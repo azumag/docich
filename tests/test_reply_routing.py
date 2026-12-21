@@ -252,6 +252,27 @@ def test_comment_evidence_question_is_combined_with_category_and_projects_body_o
                                  "jev-1.13.0", evidence_enabled=True)
 
 
+def test_six_short_comments_with_screen_and_routing_enabled_stay_ready(tmp_path):
+    source = tmp_path / "comments.txt"
+    comments = ["こんにちは", "こんばんは", "おつかれさま", "すごい", "ありがとう", "今日も応援してます"]
+    source.write_text("".join(f"viewer{i}: {text}\n" for i, text in enumerate(comments, 1)),
+                      encoding="utf-8")
+    env = {**_comment_env(tmp_path / "state"), "COMMENT_SCREEN_CONTEXT_ENABLED": "1"}
+    calls = []
+    result = comment_route.classify_file(
+        source, env=env,
+        transport=_comment_transport({text: "api_only" for text in comments}, calls=calls),
+        researcher=lambda *a, **k: pytest.fail("api_only batch reached research"))
+    assert result["routing"]["status"] == "ready", result
+    assert result["routing"]["scope"] == "api_only"
+    assert len(calls) == 1
+    request = calls[0]
+    assert set(request["questions"]) == {
+        f"{prefix}{index}" for index in range(1, 7) for prefix in ("c", "s", "e")}
+    assert len(strict_dumps(request).encode()) <= comment_jev.MAX_REQUEST_BYTES
+    assert [row["screen_need"] for row in result["rows"]] == ["required"] * 6
+
+
 def test_stream_batch_routes_notification_and_question_separately(tmp_path):
     source = tmp_path / "comments.txt"
     source.write_text("Nightbot: SSR出た！\nviewer: SSR出た！このガチャの確率どうなってる？\n", encoding="utf-8")

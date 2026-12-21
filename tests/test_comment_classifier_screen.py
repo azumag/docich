@@ -341,3 +341,10 @@ def test_screen_threshold_is_configurable_without_changing_category_threshold(tm
     out, _, _ = run(rows(), tmp_path, config=config, confidence={"c1": 0.8, "s1": 0.6})
     assert out[0]["category"] == "chitchat"
     assert out[0]["screen_need"] == "required"
+
+
+def test_screen_rubric_marks_explicit_current_screen_explanation_required():
+    criteria = screen.question(1)["criteria"]
+    assert screen.RUBRIC_VERSION == "comment-screen-v2"
+    assert "画面解説して" in criteria["required"]
+    assert "current screen" in criteria["required"].lower()

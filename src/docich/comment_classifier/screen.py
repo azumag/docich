@@ -7,15 +7,14 @@ from __future__ import annotations
 
 from docich.semantic_decision.validator import number
 
-RUBRIC_VERSION = "comment-screen-v1"
+RUBRIC_VERSION = "comment-screen-v2"
 ENABLE_ENV = "COMMENT_SCREEN_CONTEXT_ENABLED"
 CONFIDENCE_ENV = "COMMENT_SCREEN_MIN_CONFIDENCE"
 CRITERIA = {
     "required": (
-        "A concrete reply needs the CURRENT visible layout, object, board position "
-        "or overlay. One current screenshot can provide relevant evidence. "
-        "Examples: '右上の赤いやつ何？', 'そこに置くと合体できない？', "
-        "'字幕がゲーム画面にかぶっている'."
+        "Reply needs the CURRENT visible screen (layout, object, board, overlay), "
+        "including '画面解説して' or '今の画面は？'. One current screenshot helps. "
+        "Examples: '右上の赤いやつ何？', '字幕がかぶっている'."
     ),
     "not_required": (
         "Text or general knowledge suffices (greetings, general rules), or a "
