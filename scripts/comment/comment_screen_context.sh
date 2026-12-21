@@ -26,11 +26,15 @@ _docich_screen_route() {
 		return $?
 	fi
 	local screen_cli="${DOCICH_COMMENT_SCREEN_CLI:-$_COMMENT_DOCICH_ROOT/bin/docich-comment-screen}"
-	if [ -x "$screen_cli" ] && [ "${DOCICH_ALLOW_REAL_AI:-0}" = "1" ]; then
+	if [ -x "$screen_cli" ]; then
+		local screen_agents="$3"
+		if [ "${DOCICH_COMMENT_DIRECT_HTTP:-1}" = "1" ]; then
+			screen_agents="${DOCICH_COMMENT_SCREEN_AGENTS:-${DOCICH_COMMENT_DIRECT_AGENTS:-@direct_default}}"
+		fi
 		printf '%s' "${classification_json:-[]}" | \
 			COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_ALLOW_REAL_AI=1 \
 			COMMENT_SCREEN_CAPTURE_ATTEMPT="$attempt" "$screen_cli" \
-			--prompt-file "$2" --agents "$3" --timeout "$4" \
+			--prompt-file "$2" --agents "$screen_agents" --timeout "$4" \
 			--last-agent-file "$6" --failure-kind-file "$7"
 		# Preserve native rc (including 79/91/92) and sidecars; the caller keeps
 		# its existing validation/retry/translation/delivery/ack contract.

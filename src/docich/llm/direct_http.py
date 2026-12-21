@@ -31,6 +31,13 @@ from urllib.request import HTTPRedirectHandler, HTTPSHandler, ProxyHandler, Requ
 MAX_RESPONSE_BYTES = 65536  # The "chat" response cap (Discord imports this name).
 MAX_WORKER_INPUT_BYTES = 262144
 MAX_WORKER_OUTPUT_BYTES = 262144
+MAX_IMAGE_BYTES = 1024 * 1024
+_IMAGE_DATA_URL_PREFIX = "data:image/jpeg;base64,"
+MAX_IMAGE_DATA_URL_CHARS = len(_IMAGE_DATA_URL_PREFIX) + 4 * ((MAX_IMAGE_BYTES + 2) // 3)
+MAX_IMAGE_REQUEST_BYTES = 2 * 1024 * 1024
+MAX_IMAGE_WORKER_INPUT_BYTES = MAX_IMAGE_REQUEST_BYTES + 65536
+_IMAGE_DATA_URL_RE = re.compile(
+    r"data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}\Z")
 MAX_DIRECT_TIMEOUT_SEC = 45.0
 WORKER_MODE = "complete"
 API_KEY_ENV = "DOCICH_DIRECT_API_KEY"
@@ -494,8 +501,13 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
         raise DirectChatError("LLM request failed", reason="invalid_request")
     body = json.dumps({"model": s.model, "messages": messages,
                        "stream": False, "max_tokens": max_tokens, **options}, ensure_ascii=False).encode()
+    has_images = _messages_have_images(messages)
+    if has_images and (s.provider == "compatible" or proxy_url is not None
+                       or strict_proposal or session_id is not None):
+        raise DirectChatError("LLM request failed", reason="invalid_request")
+    request_limit = MAX_IMAGE_REQUEST_BYTES if has_images else use.request_bytes
     if ((strict_proposal and len(body) > STRICT_PROPOSAL_REQUEST_BYTES)
-            or (s.provider != "compatible" and len(body) > use.request_bytes)):
+            or (s.provider != "compatible" and len(body) > request_limit)):
         raise DirectChatError("LLM request failed", reason="invalid_request")
     headers = {"Content-Type": "application/json"}
     if s.api_key:
@@ -590,11 +602,44 @@ def _valid_timeout(value, *, max_timeout: float = MAX_DIRECT_TIMEOUT_SEC) -> boo
 
 
 def _valid_messages(messages) -> bool:
-    """Plain text chat turns only: no tool, name or multimodal fields."""
+    """Plain text turns, or one bounded user text+JPEG data-URL turn.
+
+    Tool, name and provider-specific fields stay forbidden.  The only
+    multimodal shape accepted is the exact one built by ``user_content``:
+    a single user message with one text part followed by one JPEG data-URL
+    part.  The text-only contract is unchanged.
+    """
     return (type(messages) is list and bool(messages)
             and all(type(m) is dict and set(m) == {"role", "content"}
                     and m["role"] in ("system", "user", "assistant")
-                    and type(m["content"]) is str for m in messages))
+                    and _valid_message_content(m["role"], m["content"])
+                    for m in messages))
+
+
+def _valid_message_content(role, content) -> bool:
+    if type(content) is str:
+        return True
+    if role != "user" or type(content) is not list or len(content) != 2:
+        return False
+    text, image = content
+    if (type(text) is not dict or set(text) != {"type", "text"}
+            or text.get("type") != "text" or type(text.get("text")) is not str):
+        return False
+    if (type(image) is not dict or set(image) != {"type", "image_url"}
+            or image.get("type") != "image_url"):
+        return False
+    attachment = image.get("image_url")
+    if type(attachment) is not dict or set(attachment) != {"url"}:
+        return False
+    url = attachment.get("url")
+    return (type(url) is str and len(url) <= MAX_IMAGE_DATA_URL_CHARS
+            and _IMAGE_DATA_URL_RE.fullmatch(url) is not None)
+
+
+def _messages_have_images(messages) -> bool:
+    return (type(messages) is list and any(
+        type(message) is dict and type(message.get("content")) is list
+        for message in messages))
 
 
 def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> bytes:
@@ -659,6 +704,10 @@ def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_to
     if (not _valid_messages(messages) or type(raw_reply) is not bool
             or (use is not CHAT_LIMITS and profile.provider == "compatible")):
         raise DirectChatError("LLM request failed", reason="invalid_request")
+    has_images = _messages_have_images(messages)
+    if has_images and (profile.provider == "compatible"
+                       or profile.provider not in DIRECT_CHAT_PROFILES):
+        raise DirectChatError("LLM request failed", reason="invalid_request")
     try:
         payload = json.dumps({"base": profile.base_url, "model": profile.model,
                               "messages": messages, "timeout": remaining,
@@ -667,7 +716,8 @@ def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_to
                               "max_tokens": max_tokens, "limits": limits}, ensure_ascii=False).encode()
     except (ValueError, TypeError):
         raise DirectChatError("LLM request failed", reason="invalid_request") from None
-    if len(payload) > MAX_WORKER_INPUT_BYTES:
+    payload_limit = MAX_IMAGE_WORKER_INPUT_BYTES if has_images else MAX_WORKER_INPUT_BYTES
+    if len(payload) > payload_limit:
         raise DirectChatError("LLM request failed", reason="invalid_request")
     try:
         argv = [sys.executable, "-I", "-B", str(Path(__file__).resolve()), WORKER_MODE]
@@ -710,8 +760,8 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
     try:
         if list(argv) != [WORKER_MODE]:
             return 2
-        raw = stdin.read(MAX_WORKER_INPUT_BYTES + 1)
-        if len(raw) > MAX_WORKER_INPUT_BYTES:
+        raw = stdin.read(MAX_IMAGE_WORKER_INPUT_BYTES + 1)
+        if len(raw) > MAX_IMAGE_WORKER_INPUT_BYTES:
             return 2
         payload = strict_json(raw)
         if type(payload) is dict and set(payload) == _LEGACY_REQUEST_FIELDS:
@@ -722,6 +772,9 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
                 or not _valid_timeout(payload["timeout"],
                                       max_timeout=DIRECT_LIMITS[payload["limits"]].max_timeout_sec)
                 or not _valid_messages(payload["messages"])
+                or len(raw) > (MAX_IMAGE_WORKER_INPUT_BYTES
+                               if _messages_have_images(payload["messages"])
+                               else MAX_WORKER_INPUT_BYTES)
                 or API_KEY_ENV not in environ):
             return 2
         settings = DirectChatSettings.from_profile(DirectChatSettings(

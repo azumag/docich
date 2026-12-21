@@ -204,8 +204,9 @@ def test_adapter_rejects_local_upstream(raw):
         parse_upstream(raw)
 
 
-def test_screen_reply_falls_back_to_text_with_no_image_provider():
-    assert images.IMAGE_PROVIDERS == frozenset()
+def test_screen_reply_falls_back_to_text_without_declared_image_model():
+    assert images.IMAGE_PROVIDERS == policy.DIRECT_CHAT_PROVIDERS
+    assert direct_http.MAX_IMAGE_BYTES == images.MAX_IMAGE_BYTES
     agent = AgentSpec("openrouter-api:openai/gpt-4.1-nano", "openrouter-api", "openai/gpt-4.1-nano")
     request = DispatchRequest("COMMENT", "original prompt", (agent,))
     dispatcher = mock.Mock()
@@ -215,7 +216,7 @@ def test_screen_reply_falls_back_to_text_with_no_image_provider():
              "screen_confidence": .9, "category": "general_question"}]
     reply = generate_screen_reply(
         request, rows, dispatcher=dispatcher, provider_factory=capture,
-        env={"COMMENT_SCREEN_CONTEXT_ENABLED": "1", "DOCICH_LLM_IMAGE_AGENTS": agent.raw})
+        env={"COMMENT_SCREEN_CONTEXT_ENABLED": "1"})
     assert reply.screen_status == "no_image_model" and reply.result.output == "text reply"
     sent = dispatcher.dispatch.call_args.args[0]
     assert not sent.images and sent.agents == (agent,)
@@ -223,6 +224,92 @@ def test_screen_reply_falls_back_to_text_with_no_image_provider():
     assert "システム事情の弁解は口にしないこと" in sent.prompt
     assert "【画面参照状態】今回は画面を確認できていません" not in sent.prompt
     capture.assert_not_called()
+
+
+def _image_messages(base64_chars=16):
+    return [{"role": "user", "content": [
+        {"type": "text", "text": "synthetic screen prompt"},
+        {"type": "image_url", "image_url": {
+            "url": "data:image/jpeg;base64," + "A" * base64_chars}},
+    ]}]
+
+
+def test_image_request_loopback_posts_text_and_jpeg_data_url(serve):
+    image = images.ImageAttachment.from_rgb(bytes([255, 0, 0]) * 4, 2, 2)
+    messages = [{"role": "user", "content": images.user_content("screen", (image,))}]
+    base, calls = serve(body=REPLY)
+    assert direct_http.complete_chat_once(
+        profile("sarashina", base_url=base), messages, 20,
+        raw_reply=True, limits="generation") == "loopback reply"
+    sent = json.loads(calls[0][2])
+    content = sent["messages"][0]["content"]
+    assert [part["type"] for part in content] == ["text", "image_url"]
+    assert content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+def test_image_request_uses_bounded_image_limits_and_worker_cap(monkeypatch):
+    messages = _image_messages(300000)
+    seen = []
+    monkeypatch.setattr(
+        direct_http, "_run_isolated",
+        lambda argv, payload, env, timeout: seen.append(json.loads(payload)) or b'{"reply":"ok"}')
+    assert direct_http.complete_chat_once(
+        profile("sarashina"), messages, 10, limits="generation") == "ok"
+    assert len(seen[0]["messages"][0]["content"][1]["image_url"]["url"]) > direct_http.MAX_WORKER_INPUT_BYTES
+    posted = []
+    monkeypatch.setattr(direct_http, "post_chat_completion",
+                        lambda settings, msgs, **kwargs: posted.append(msgs) or "worker reply")
+    raw = _payload(messages=messages, provider="sarashina", model="sarashina3-nano",
+                   limits="generation", raw_reply=True)
+    assert len(raw) > direct_http.MAX_WORKER_INPUT_BYTES
+    status, out = _worker(raw)
+    assert (status, json.loads(out)) == (0, {"reply": "worker reply"})
+    assert posted[0] == messages
+
+
+def test_text_request_keeps_the_original_worker_cap(monkeypatch):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: pytest.fail("spawn"))
+    big = [{"role": "user", "content": "x" * (direct_http.MAX_WORKER_INPUT_BYTES + 1)}]
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile("sarashina"), big, 10, limits="generation")
+    assert caught.value.reason == "invalid_request"
+
+
+@pytest.mark.parametrize("content", [
+    [{"type": "text", "text": "only text"}],
+    [{"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,AAAA"}}],
+    [{"type": "text", "text": "a"}, {"type": "image_url", "image_url": {
+        "url": "data:image/png;base64,AAAA"}}],
+    [{"type": "text", "text": "a"}, {"type": "image_url", "image_url": {
+        "url": "data:image/jpeg;base64,AAAA"}},
+     {"type": "text", "text": "b"}],
+    [{"type": "text", "text": "a"}, {"type": "image_url", "image_url": {
+        "url": "data:image/jpeg;base64," + "A" * (direct_http.MAX_IMAGE_DATA_URL_CHARS + 1)}}],
+    [{"type": "text", "text": "a", "extra": 1}, {"type": "image_url", "image_url": {
+        "url": "data:image/jpeg;base64,AAAA"}}],
+])
+def test_invalid_image_message_shapes_are_rejected(content):
+    assert not direct_http._valid_messages([{"role": "user", "content": content}])
+    assert not direct_http._valid_messages([{"role": "system", "content": content}])
+
+
+def test_valid_image_message_shape_is_accepted():
+    assert direct_http._valid_messages(_image_messages())
+
+
+def test_image_requests_reject_compatible_and_research_modes():
+    messages = _image_messages()
+    with mock.patch.object(direct_http, "build_opener") as opener:
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(profile("compatible"), messages, limits="generation")
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(profile("amd"), messages, strict_proposal=True)
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(profile("amd"), messages,
+                                             proxy_url="http://127.0.0.1:3456")
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(profile("amd"), messages, session_id="a" * 32)
+    opener.assert_not_called()
 
 
 # --- profile policy matrix -----------------------------------------------------
@@ -1000,6 +1087,23 @@ def test_call_agent_generation_over_loopback_accepts_long_prompt_and_reply(serve
     sent = json.loads(calls[0][2])
     assert sent["max_tokens"] == direct_http.GENERATION_LIMITS.max_tokens
     assert len(calls[0][2]) > 32768
+
+
+def test_call_agent_image_over_loopback_sends_image_and_reports_images_sent(serve):
+    image = images.ImageAttachment.from_rgb(bytes([0, 255, 0]) * 4, 2, 2)
+    base, calls = serve(body=_reply("screen reply", tokens=4))
+    spec = AgentSpec("sarashina-api:sarashina3-nano", "sarashina-api", "sarashina3-nano")
+    env = {"SARASHINA_RELAY_TOKEN": "SYNTHETIC_KEY",
+           "DOCICH_CHAT_SARASHINA_UPSTREAM": base,
+           "DOCICH_LLM_IMAGE_AGENTS": spec.raw}
+    request = DispatchRequest("COMMENT", "screen prompt", (spec,), images=(image,),
+                              image_guard=lambda: True)
+    result = call_agent(spec, request, timeout=20, env=env)
+    assert (result.returncode, result.output, result.images_sent) == (0, "screen reply", 1)
+    sent = json.loads(calls[0][2])
+    content = sent["messages"][0]["content"]
+    assert [part["type"] for part in content] == ["text", "image_url"]
+    assert content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
 
 def test_call_agent_generation_truncation_is_classified(serve):

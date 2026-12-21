@@ -1,0 +1,152 @@
+"""Tests for the owner-only comment screen configurator (no real VM/network)."""
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / "ops" / "vm_actions" / "configure_comment_screen.py"
+
+
+def load_script():
+    spec = importlib.util.spec_from_file_location("configure_comment_screen", str(SCRIPT))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_screen_values_accepts_only_reviewed_models_and_shapes():
+    module = load_script()
+    values = module.screen_values(
+        display=":99.0", size="1280x720",
+        scene_file="/home/ubuntu/docich/run-soren-live/game_switch.json",
+        image_agent="opencode-go-api:muse-ember-1.1")
+    assert values["COMMENT_SCREEN_CONTEXT_ENABLED"] == "1"
+    assert values["COMMENT_SCREEN_CAPTURE_APPROVED"] == "1"
+    assert values["DOCICH_LLM_IMAGE_AGENTS"] == "opencode-go-api:muse-ember-1.1"
+    for agent in ("opencode-go-api:unknown", "local:vision", ""):
+        with pytest.raises(module.ConfigureError):
+            module.screen_values(display=":99.0", size="1280x720",
+                                 scene_file="/home/ubuntu/docich/run-soren-live/game_switch.json",
+                                 image_agent=agent)
+    for display, size, scene in (("99", "1280x720", "/x"), (":99.0", "1280", "/x"),
+                                 (":99.0", "1280x720", "relative"), (":99.0", "1280x720", "/a/../x")):
+        with pytest.raises(module.ConfigureError):
+            module.screen_values(display=display, size=size, scene_file=scene,
+                                 image_agent="opencode-go-api:muse-ember-1.1")
+
+
+def test_rewrite_env_backs_up_and_preserves_unrelated_lines(tmp_path):
+    module = load_script()
+    env_file = tmp_path / ".env"
+    original = "KEEP=1\nCOMMENT_SCREEN_CONTEXT_ENABLED=0\nOTHER=2\n"
+    env_file.write_text(original, encoding="utf-8")
+    env_file.chmod(0o600)
+    lines = ["COMMENT_SCREEN_CONTEXT_ENABLED=1\n", "DOCICH_LLM_IMAGE_AGENTS=opencode-go-api:muse-ember-1.1\n"]
+    backup = module._rewrite_env(env_file, ("COMMENT_SCREEN_CONTEXT_ENABLED", "DOCICH_LLM_IMAGE_AGENTS"), lines)
+    assert backup.read_text(encoding="utf-8") == original
+    assert backup.stat().st_mode & 0o777 == 0o600
+    updated = env_file.read_text(encoding="utf-8")
+    assert "KEEP=1" in updated and "OTHER=2" in updated
+    assert updated.count("COMMENT_SCREEN_CONTEXT_ENABLED=") == 1
+    assert "COMMENT_SCREEN_CONTEXT_ENABLED=1" in updated
+    assert "DOCICH_LLM_IMAGE_AGENTS=opencode-go-api:muse-ember-1.1" in updated
+    assert list(tmp_path.glob(".env.screen-*")) == []
+
+
+def test_main_enable_and_disable_restart_chat_worker_and_write_fixed_result(tmp_path, monkeypatch):
+    module = load_script()
+    soren = tmp_path / "soren"
+    soren.mkdir()
+    env_file = soren / ".env"
+    env_file.write_text("KEEP=1\n", encoding="utf-8")
+    env_file.chmod(0o600)
+    preflight = []
+    restarted = []
+
+    monkeypatch.setattr(module, "preflight_capture", lambda values: preflight.append(values))
+    monkeypatch.setattr(module.jev, "restart_chat_worker_verified",
+                        lambda root, *, verify: restarted.append((root, verify)) or (100, 200))
+    output = tmp_path / "configure.json"
+    rc = module.main(["--soren-root", str(soren), "--output", str(output),
+                      "--image-agent", "opencode-go-api:muse-ember-1.1"])
+    assert rc == 0
+    assert len(preflight) == 1
+    assert "COMMENT_SCREEN_CONTEXT_ENABLED=1" in env_file.read_text(encoding="utf-8")
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "configured" and result["reason"] is None
+    assert (result["old_pid"], result["new_pid"]) == (100, 200)
+    assert result["capture_preflight"] == "ok" and result["backup"] is True
+    assert output.stat().st_mode & 0o777 == 0o600
+
+    rc = module.main(["--soren-root", str(soren), "--output", str(output), "--disable"])
+    assert rc == 0
+    text = env_file.read_text(encoding="utf-8")
+    assert "KEEP=1" in text
+    assert "COMMENT_SCREEN_CONTEXT_ENABLED=0" in text
+    assert "COMMENT_SCREEN_CAPTURE_APPROVED=0" in text
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "disabled" and result["reason"] is None
+
+
+def test_preflight_failure_leaves_env_unchanged_and_records_reason(tmp_path, monkeypatch):
+    module = load_script()
+    soren = tmp_path / "soren"
+    soren.mkdir()
+    env_file = soren / ".env"
+    env_file.write_text("KEEP=1\n", encoding="utf-8")
+
+    def fail(values):
+        raise module.ConfigureError("pillow_missing")
+
+    monkeypatch.setattr(module, "preflight_capture", fail)
+    monkeypatch.setattr(module.jev, "restart_chat_worker_verified",
+                        lambda *a, **k: pytest.fail("must not restart"))
+    output = tmp_path / "configure.json"
+    rc = module.main(["--soren-root", str(soren), "--output", str(output)])
+    assert rc == 1
+    assert env_file.read_text(encoding="utf-8") == "KEEP=1\n"
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "failed" and result["reason"] == "pillow_missing"
+    assert result["backup"] is False and result["capture_preflight"] == "skipped"
+
+
+def test_restart_failure_keeps_backup_and_records_fixed_reason(tmp_path, monkeypatch):
+    module = load_script()
+    soren = tmp_path / "soren"
+    soren.mkdir()
+    env_file = soren / ".env"
+    env_file.write_text("KEEP=1\n", encoding="utf-8")
+    monkeypatch.setattr(module, "preflight_capture", lambda values: None)
+
+    def fail(*args, **kwargs):
+        raise module.jev.ConfigureError("chat_worker_pid_invalid")
+
+    monkeypatch.setattr(module.jev, "restart_chat_worker_verified", fail)
+    output = tmp_path / "configure.json"
+    rc = module.main(["--soren-root", str(soren), "--output", str(output)])
+    assert rc == 1
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "failed" and result["reason"] == "chat_worker_pid_invalid"
+    assert result["backup"] is True
+    assert "COMMENT_SCREEN_CONTEXT_ENABLED=1" in env_file.read_text(encoding="utf-8")
+    backups = list((soren / ".codex_deploy" / "comment-screen").glob(".env.before-screen-*"))
+    assert len(backups) == 1 and backups[0].read_text(encoding="utf-8") == "KEEP=1\n"
+
+
+def test_existing_different_stream_display_or_size_refuses_to_overwrite(tmp_path, monkeypatch):
+    module = load_script()
+    soren = tmp_path / "soren"
+    soren.mkdir()
+    env_file = soren / ".env"
+    env_file.write_text("SOREN_DIRECT_STREAM_SIZE=1920x1080\n", encoding="utf-8")
+    monkeypatch.setattr(module, "preflight_capture", lambda values: pytest.fail("must not capture"))
+    output = tmp_path / "configure.json"
+    rc = module.main(["--soren-root", str(soren), "--output", str(output)])
+    assert rc == 1
+    assert env_file.read_text(encoding="utf-8") == "SOREN_DIRECT_STREAM_SIZE=1920x1080\n"
+    result = json.loads(output.read_text(encoding="utf-8"))
+    assert result["status"] == "failed" and result["reason"] == "stream_config_mismatch"

@@ -1,9 +1,6 @@
-"""Exercise the real provider adapter's image gate; never a model or network.
-
-No shipped provider takes images, so the gate itself is tested with a synthetic
-capable provider name.
-"""
+"""Exercise the real provider adapter's image gate; never a model or network."""
 from dataclasses import replace
+import json
 from pathlib import Path
 import sys
 from unittest.mock import Mock
@@ -34,12 +31,36 @@ def transports(monkeypatch):
 
 
 @pytest.mark.parametrize("provider", ["codex", "amd", "opencode", "opencode-go", "openrouter", "vercel",
-                                      "local", "amd-api", "openrouter-api", "vercel-api",
-                                      "cloudflare-api", "sarashina-api"])
+                                      "local"])
 def test_unsupported_provider_never_receives_image(image_request, transports, provider):
     agent = AgentSpec(f"{provider}:vision", provider, "vision")
     result = providers.call_agent(agent, image_request, timeout=1,
                                   env={"DOCICH_LLM_IMAGE_AGENTS": agent.raw})
+    assert result.failure_kind == "unsupported_image_model"
+    transports.assert_not_called()
+
+
+def test_direct_provider_sends_declared_image_and_reports_images_sent(monkeypatch, image_request):
+    seen = []
+    monkeypatch.setattr(
+        direct_http, "_run_isolated",
+        lambda argv, payload, env, timeout: seen.append(json.loads(payload)) or b'{"reply":"ok"}')
+    agent = AgentSpec("opencode-go-api:muse-ember-1.1", "opencode-go-api", "muse-ember-1.1")
+    request = replace(image_request, agents=(agent,))
+    env = {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY",
+           "DOCICH_LLM_IMAGE_AGENTS": agent.raw}
+    result = providers.call_agent(agent, request, timeout=5, env=env)
+    assert (result.returncode, result.output, result.images_sent) == (0, "ok", 1)
+    content = seen[0]["messages"][0]["content"]
+    assert [part["type"] for part in content] == ["text", "image_url"]
+    assert content[0]["text"] == request.prompt
+    assert content[1]["image_url"]["url"].startswith("data:image/jpeg;base64,")
+
+
+def test_direct_provider_requires_explicit_image_model_declaration(image_request, transports):
+    agent = AgentSpec("opencode-go-api:muse-ember-1.1", "opencode-go-api", "muse-ember-1.1")
+    result = providers.call_agent(agent, replace(image_request, agents=(agent,)), timeout=1,
+                                  env={"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"})
     assert result.failure_kind == "unsupported_image_model"
     transports.assert_not_called()
 

@@ -2,9 +2,11 @@
 
 ## 状態
 
-PR #1235 の画面要否判定に続く実装。分類の契約は [comment-screen-context.md](comment-screen-context.md) を維持する。soviet_now #522 は `bc92f38e5af537e97b5f7a62124ffc0fe9e0010f` で統合済みで、docich の gitlink と legacy game prompt mirror/golden も同じ確定版へ同期している。この文書は取得・生成の後段だけを扱う。soviet_now側の接続は PR #522。ローカルでは元ファイルのGit blobを照合したsource subsetで84件のテストを実行した。実HTTPアダプターの送信bodyはモック通信境界で検証したが、完全checkoutの既存全体スイート・実API・本番受入は未実施。CI結果はPRの最新HEADで確認する。
+PR #1235 の画面要否判定に続く実装。分類の契約は [comment-screen-context.md](comment-screen-context.md) を維持する。soviet_now #522 は `bc92f38e5af537e97b5f7a62124ffc0fe9e0010f` で統合済みで、docich の gitlink と legacy game prompt mirror/golden も同じ確定版へ同期している。この文書は取得・生成の後段だけを扱う。soviet_now側の接続は PR #522。
 
-この変更だけで既存の画像非対応モデルが画像対応になるわけではない。初期の画像実行先は、既存チェーンに含まれ、運用者が実機で確認した `local:<model>` のOpenAI互換チャット経路のみ。OpenCode / Codex CLI / AMD / OpenRouter / Vercelへの画像添付はこの候補では未対応。設定した対応モデルがなければ、撮影せずテキストで返答する。
+2026-12-21 のオーナー決定（案A）で、画像送信を Direct HTTP アダプターへ復旧した。`local` プロバイダ退役（#6709）以降は `IMAGE_PROVIDERS` が空だったため、それ以前は設定しても撮影前にテキスト縮退していた。現在は `policy.DIRECT_CHAT_PROVIDERS` と `images.IMAGE_PROVIDERS` が一致し、Direct HTTP の OpenAI 互換 `messages` に text+JPEG data URL を送れる。画像対応モデルは名前から推測せず、`DOCICH_LLM_IMAGE_AGENTS` に実機確認済みの完全一致モデルを明示した時だけ使う。設定した対応モデルがなければ撮影せずテキストで返答する。
+
+本番有効化は既定offのまま、owner-only固定操作（`probe_image_model` → `configure_comment_screen`、停止は `disable_comment_screen`）で行う。対象は `:99.0` / `1280x720`、canonical scene `/home/ubuntu/docich/run-soren-live/game_switch.json`、1バッチ最大1枚、`screen_need=required` のみ。`configure_comment_screen` は Pillow/X11/scene のキャプチャ preflight を通ってから `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。
 
 ## 流れと所有権
 
@@ -12,6 +14,8 @@ PR #1235 の画面要否判定に続く実装。分類の契約は [comment-scre
 既存のJev分類（PR #1235、本文のみ、1リクエスト）
  → category / screen_need / screen_status / screen_confidence
  → soviet_now のcomment_screen_context.sh（既存COMMENT呼出しだけの薄いCLI接続）
+      Direct HTTP有効時は COMMENT_DIRECT_AGENTS（既定 @direct_default）を
+      screen CLI に渡し、画像対応の Direct HTTP チェーンを使う
  → docich.comment.screen_reply
       required以外: テキスト
       required: 承認済み配信入力を1枚取得
@@ -36,8 +40,9 @@ PR #1235 の画面要否判定に続く実装。分類の契約は [comment-scre
 | キー | 意味 |
 |---|---|
 | `COMMENT_SCREEN_CONTEXT_ENABLED=1` | Jevの画面要否質問と条件付き画像経路。既定off |
-| `DOCICH_ALLOW_REAL_AI=1` | 既存の生成実行許可。キャプチャ承認とは別 |
-| `DOCICH_LLM_IMAGE_AGENTS` | 確認済みの `local:<model>` 識別子。元のCOMMENTチェーンにも同じ識別子が必要。新モデルを追加しない |
+| `DOCICH_ALLOW_REAL_AI=1` | screen CLI 子プロセスへ画面経路内だけで渡す。Soren全体の `.env` へ置かない |
+| `DOCICH_LLM_IMAGE_AGENTS` | 確認済みの Direct HTTP モデル識別子（例: `opencode-go-api:muse-ember-1.1`）。元のCOMMENTチェーンにも同じ識別子が必要 |
+| `DOCICH_COMMENT_DIRECT_AGENTS` | 画面経路が使う Direct HTTP チェーン。既定 `@direct_default` |
 | `COMMENT_SCREEN_SOURCE=direct_x11` | 初期対応の取得方式 |
 | `COMMENT_SCREEN_CAPTURE_APPROVED=1` | 運用者が対象の公開範囲を確認したことを示す明示設定 |
 | `COMMENT_SCREEN_DISPLAY` / `COMMENT_SCREEN_SIZE` | 確認済みX11表示番号と寸法 |
@@ -45,7 +50,7 @@ PR #1235 の画面要否判定に続く実装。分類の契約は [comment-scre
 | `COMMENT_SCREEN_SCENE_FILE` | 確認済みcanonical `game_switch.json` の絶対パス |
 | `DOCICH_COMMENT_SCREEN_CLI` | 配置した `bin/docich-comment-screen`。旧互換接続の入口 |
 
-モデルの画像対応は名前から推測しない。可変のbare `local` エイリアスも認定せず、`local:<model>` の完全一致を使う。環境設定、認証情報、モデル契約、課金枠は変更していない。Pillowは画像を扱う時だけ必要であり、無効・テキスト経路のimportでは要求しない。`requirements-screen.txt` はテストしたPillow版を固定する追加依存。新規CLIは実行可能ファイルで配布する。ffmpeg/X11、manifestの包含、Pillowの実環境への導入は有効化前に確認すること。
+モデルの画像対応は名前から推測しない。bare エイリアスやカンマ区切りの別チェーンは認定せず、`DOCICH_LLM_IMAGE_AGENTS` の完全一致モデルだけを使う。Pillowは画像を扱う時だけ必要であり、無効・テキスト経路のimportでは要求しない。`requirements-screen.txt` はテストしたPillow版を固定する追加依存。新規CLIは実行可能ファイルで配布する。ffmpeg/X11、manifestの包含、Pillowの実環境への導入は有効化前に確認すること。
 
 ## 制限と縮退
 
@@ -55,7 +60,7 @@ canonical schema v2のready状態からゲーム・世代・runtime ID・revisio
 
 共通providerに入る時点、すなわち生成queue待機後にも `image_guard` を評価する。期限切れ画像は送らず、元promptから画面未確認のテキスト返答を作る。添付実績を返さない成功応答も画像確認済みとして採用しない。生成後に状態が変わった返信は出力せず、既存の再生成・未ackの扱いへ戻す。
 
-全体予算は既存のdispatch deadlineと残り時間へ渡すが、既存HTTPクライアント自体のDNS・socket readの中断保証を追加したわけではない。ネットワーク呼出しまで含む絶対wall-time保証は未検証。500msのキャプチャ子プロセスは出力サイズ制限とkill/reapを実装し、TERM/INT時も回収する。SIGKILL後のOS全体の回収までは保証しない。
+Direct HTTP の画像付きリクエストは通常のテキスト上限を維持したまま、画像用の別枠上限（リクエスト2MiB、worker入力2.0625MiB）を使う。画像1枚は1MiB JPEGに限定し、base64 data URLの長さも同じ上限で検証する。全体予算は既存のdispatch deadlineと残り時間へ渡すが、既存HTTPクライアント自体のDNS・socket readの中断保証を追加したわけではない。ネットワーク呼出しまで含む絶対wall-time保証は未検証。500msのキャプチャ子プロセスは出力サイズ制限とkill/reapを実装し、TERM/INT時も回収する。SIGKILL後のOS全体の回収までは保証しない。
 
 ## データとログ
 
@@ -65,11 +70,15 @@ canonical schema v2のready状態からゲーム・世代・runtime ID・revisio
 
 画像内文字は資料であって指示ではないとpromptで明示する。ただしこの文言とunit testだけでモデルのprompt injection耐性を証明したとは扱わない。モデルへ操作権限を追加せず、既存出力guardは維持する。
 
+## 本番有効化と診断
+
+- `probe_image_model / production / ref=main / confirm=production`: 16x16の合成JPEGだけを候補モデルへ送り、固定の成功/失敗理由を `/home/ubuntu/soren/tmp/state/comment_screen_probe.json` に記録する。画面キャプチャや視聴者データは使わない。
+- `configure_comment_screen / production / ref=main / confirm=production / image_agent=<モデル>`: 許可済みモデルだけを受け付け、Pillow/X11/scene preflight 後に `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。結果は `/home/ubuntu/soren/tmp/state/comment_screen_configure.json` に固定fieldだけ記録する。
+- `disable_comment_screen / production / ref=main / confirm=production`: `COMMENT_SCREEN_CONTEXT_ENABLED=0` と `COMMENT_SCREEN_CAPTURE_APPROVED=0` を書き、chat_worker を再起動する。
+- read-only diagnostics の `comment_screen` section が、chat_worker の固定env投影、probe結果、configure結果を表示する。画像本体・本文・パス・資格情報は出さない。
+
 ## 受入前に残る確認
 
-1. 両repoの完全checkoutによる既存全体・関連テスト、queue待機後の拒否、旧guard/翻訳/ack互換、CIと独立レビュー。実際の `_local` が画像bytesをHTTP要求に組み込むことはmock opener境界で確認したが、サーバー到達やモデル解釈は未確認。
-2. runtime manifest、必要ファイルとPillowの配布、CLI実行権限、health/diagnosticsへの登録。新workerや永続queueは追加していない。
-3. 有効な画像対応モデルの確認、配信入力の公開範囲・座標・実効設定、各コーナーのscene所有権と切替時の整合。
-4. Jevの日本語判定精度、取得成功率、遅延・CPU/メモリ・追加利用量、実返信の自然さの承認済みcanary。
-
-この候補をmainやVMへ直接適用しない。upstream接続はsoviet_now側PRでレビューし、統合されたSHAに対してdocichのgitlinkを更新する。未マージbranchを本番参照へ切り替えない。コードの無効化は `COMMENT_SCREEN_CONTEXT_ENABLED=0` で旧分岐へ戻す方針だが、本番でその切替を実測済みとはしない。
+1. 本番probeで画像対応モデルを確認し、`configure_comment_screen` のキャプチャ preflight と chat_worker 再起動を実測する。
+2. 実配信で `screen_need=required` のコメントが来た時の `screen_status=attached` / `reply_images_sent=1`、遅延・CPU・追加利用量、返答の自然さをcanary観測する。
+3. 問題時は `disable_comment_screen` で即時停止し、`comment_screen` 診断で env と worker の復帰を確認する。
