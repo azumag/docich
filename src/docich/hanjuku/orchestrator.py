@@ -2778,7 +2778,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                           and (trade_guard_pending
                                or readers._is_general_trade_prompt(screen.text)
                                or readers._is_goninja_prompt(screen.text)
-                               or readers._is_duel_prompt(screen.text)))
+                               or readers._is_duel_confirmation_screen(screen)))
     month_dialog = ((sub.get('kind') == 'recruit' and not readers.month_menu_ready(screen))
                     or (bool(sub) and bool(month_confirmation_positions(screen))))
     from .flows import camp_recheck as hanjuku_camp_recheck

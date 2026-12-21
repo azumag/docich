@@ -24,8 +24,8 @@ from ..os_layer.commands import (FAST_FORWARD_HOLD_A_FRAMES, MENU_NAV_BATCH_MAX,
                                 MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
                                 guarded_menu_to, hold_a, menu_confirm_actions,
                                 menu_confirm_batch, menu_to, pad, PAD_TAP_HOLD_MS)
-from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _is_duel_prompt,
-                                _month_dialog_body,
+from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current,
+                                _is_duel_confirmation_screen, _month_dialog_body,
                                 _month_dialog_unread, _month_menu_quiet, _options, egg_recovery_foreground,
                                 month_menu_ready)
 from ..os_layer.world import NAME, _owned
@@ -753,8 +753,7 @@ def _month_overbudget_exit(screen: Screen, mem):
 
 
 def month_step(screen: Screen, mem):
-    if (screen.has('うむッ') and screen.has('いかんッ')
-            and _is_duel_prompt(screen.text)):
+    if _is_duel_confirmation_screen(screen):
         interrupt_month_payment(mem)
         from . import prompts as _prompts
         return _prompts.yes_no_step(screen, mem)
@@ -3165,8 +3164,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     sub = _flow(mem).get('month_sub')
     if not isinstance(sub, dict):
         return None                  # abandoned for this month (MONTH_SUB_ABANDON_BACKS)
-    if ((screen.kind == 'yes_no' or (screen.has('うむッ') and screen.has('いかんッ')))
-            and _is_duel_prompt(screen.text)):
+    if _is_duel_confirmation_screen(screen):
         interrupt_month_payment(mem)
         return None
     if boss_dispatch:

@@ -787,13 +787,18 @@ def test_forced_answer_clears_duel_event_but_forced_move_keeps_it():
     ('yes_no', 'ごあいてねがえぬか?\nうむッ!\nいかんッ!'),
     ('yes_no', 'ごあいてねがえぬか?\nうむッ\nいかんッ'),          # no '!'
     ('month_menu', 'ごあいてねがえぬか?\nうむッ!\nいかんッ!'),
-    ('month_menu', 'ぶげいしゃの はたしあい\nうむッ\nいかんッ'),
+    ('month_menu', 'ぶげいしゃの はたしあい\nうむッ!\nいかんッ!'),
 ])
 def test_month_sub_step_yields_duel_prompt(boss_dispatch, kind, text):
     mem = monthly_memory()
     _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
                                'key': '2-11', 'left_menu': True}
-    screen = Screen([], None, text, kind=kind)
+    lines = []
+    if kind == 'month_menu':
+        lines = [_line(167, 24, text.split('\n')[0]),
+                 _line(183, 184, 'うむッ!'),
+                 _line(199, 184, 'いかんッ!')]
+    screen = Screen(lines, None, text, kind=kind)
     assert policy.month_sub_step(screen, mem, boss_dispatch=boss_dispatch) is None
     sub = _flow(mem)['month_sub']
     assert sub['presses'] == 0
@@ -894,6 +899,10 @@ def test_duel_guard_holds_text_then_moves_down_before_confirming():
                for r in mem['_records'])
     assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('down')]
     assert mem['_records'][-1]['decision'] == 'duel_guard_forced_move'
+    for expected_count in range(1, prompts_flow.DUEL_GUARD_POST_MOVE_SETTLE + 1):
+        assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+        assert mem['duel_guard']['post_move_observations'] == expected_count
+    assert any(r['decision'] == 'duel_guard_post_move_settle' for r in mem['_records'])
     assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
     assert mem['_records'][-1]['decision'] == 'duel_guard_forced_answer'
     # duel_event stays armed until an explicit decline or battle end.
@@ -973,3 +982,325 @@ def test_decide_blocks_blind_a_on_chapter9_duel_text():
                and (r.get('observed_metric') or {}).get('duel_guard')
                for r in state['_records'])
     assert state['policy']['duel_guard']['held'] is True
+
+
+# ------------------------------------------------------ post-move settle regressions
+
+def _seed_duel_mem(chapter=9, text='わたしとはたしあいをして', **updates):
+    mem = {'chapter': chapter, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    screen = _duel_text_screen(text)
+    policy.note_duel_event(screen, mem)
+    mem.update(updates)
+    return mem, screen
+
+
+def _drive_guard_to_first_down(screen, mem):
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+        assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('down')]
+    assert mem['_records'][-1]['decision'] == 'duel_guard_forced_move'
+
+
+def test_duel_guard_post_move_settle_delays_forced_answer():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem, screen = _seed_duel_mem()
+    _drive_guard_to_first_down(screen, mem)
+    for expected in range(1, prompts_flow.DUEL_GUARD_POST_MOVE_SETTLE + 1):
+        assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+        assert mem['duel_guard']['held'] is True
+        assert mem['duel_guard']['post_move_observations'] == expected
+    settle_records = [r for r in mem['_records'] if r['decision'] == 'duel_guard_post_move_settle']
+    assert len(settle_records) == 1
+    assert settle_records[0]['observed_metric']['post_move_observations'] == 1
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'duel_guard_forced_answer'
+
+
+def test_duel_guard_page_change_during_post_move_settle_resets_state():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem, screen = _seed_duel_mem()
+    _drive_guard_to_first_down(screen, mem)
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    page3 = _duel_text_screen('いって ごあいて ねがえぬか?')
+    assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == []
+    guard = mem['duel_guard']
+    assert guard['key'] == (page3.text or '')[-40:]
+    assert guard['moved'] is False
+    assert guard['forced'] == 0
+    assert guard['post_move_observations'] == 0
+    assert not any(r['decision'] == 'duel_guard_forced_answer' for r in mem['_records'])
+
+
+def test_duel_guard_page3_yes_no_is_declined_by_yes_no_step():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem, screen = _seed_duel_mem()
+    _drive_guard_to_first_down(screen, mem)
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    page3 = yes_no_screen('いって ごあいて ねがえぬか?', header={'gold': 100})
+    assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') is None
+    assert 'duel_guard' not in mem
+    actions = policy.yes_no_step(page3, mem)
+    assert actions == move_confirm('down')
+    records = [r for r in mem['_records'] if r.get('strategy_variant') == 'decline_duel_chapter7']
+    assert len(records) == 1
+    assert records[0]['choice'] == 'いかんッ!'
+    assert 'duel_event' not in mem
+
+
+def test_duel_guard_degraded_text_page3_moves_down_then_settles_then_confirms():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem, page2 = _seed_duel_mem()
+    _drive_guard_to_first_down(page2, mem)
+    page3 = _duel_text_screen('いって ごあいて ねがえぬか?')
+    for _ in range(prompts_flow.DUEL_GUARD_SETTLE):
+        assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == []
+    assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == [policy.pad('down')]
+    answers_before = sum(r['decision'] == 'duel_guard_forced_answer' for r in mem['_records'])
+    for _ in range(prompts_flow.DUEL_GUARD_POST_MOVE_SETTLE):
+        assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == []
+    assert prompts_flow.duel_guard_step(page3, mem, phase='dialogue') == [policy.pad('a')]
+    answers_after = sum(r['decision'] == 'duel_guard_forced_answer' for r in mem['_records'])
+    assert answers_after == answers_before + 1
+
+
+def test_duel_guard_choice_band_ignores_left_aligned_prose_wrap():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    prose = 'そなたが かてば はいかに くわわろう。'
+    lines = [_line(167, 24, 'わたしとはたしあいをして'), _line(183, 24, prose)]
+    screen = Screen(lines, None, 'わたしとはたしあいをして\n' + prose, kind='text')
+    assert prompts_flow._duel_choice_band(screen) is False
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    policy.note_duel_event(screen, mem)
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    assert mem['duel_guard']['choice_suspect'] is False
+    for _ in range(prompts_flow.DUEL_GUARD_SETTLE - 1):
+        assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('down')]
+
+    right = Screen([_line(183, 184, 'はいかに')], None, 'はいかに', kind='text')
+    assert prompts_flow._duel_choice_band(right) is True
+    choices = Screen([_line(183, 184, 'うむッ!'), _line(199, 184, 'いかんッ!')],
+                     None, 'うむッ!\nいかんッ!', kind='text')
+    assert prompts_flow._duel_choice_band(choices) is True
+
+
+# ------------------------------------------------------ early-chapter guard basis
+
+def _early_chapter_mem_and_screen(condition):
+    if condition == 'funded':
+        mem = {'chapter': 6, 'tick': 100, '_run_identity': IDENT, '_records': [], 'gold': 600}
+        screen = _duel_text_screen('わたしとはたしあいをして')
+    elif condition == 'army':
+        mem = counted_mem(20, chapter=6, scope_chapter=6)
+        mem.update(tick=100, _run_identity=IDENT, _records=[])
+        screen = _duel_text_screen('わたしとはたしあいをして')
+    elif condition == 'strong':
+        mem = {'chapter': 6, 'tick': 100, '_run_identity': IDENT, '_records': [], 'gold': 100}
+        screen = _duel_text_screen('せっしゃ ポセイドン ぶげいしゃです',
+                                   opponent_line='せっしゃ ポセイドン')
+    else:
+        raise AssertionError(condition)
+    policy.note_duel_event(screen, mem)
+    return mem, screen
+
+
+@pytest.mark.parametrize('condition,expected_variant', [
+    ('funded', 'decline_duel_funded'),
+    ('army', 'decline_duel_army'),
+    ('strong', 'decline_duel_strong_opponent'),
+])
+def test_early_chapter_duel_guard_activates_only_with_decline_condition(condition, expected_variant):
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem, screen = _early_chapter_mem_and_screen(condition)
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    assert 'duel_guard' in mem
+    held = [r for r in mem['_records'] if r['decision'] == 'situation_held']
+    assert held[-1]['observed_metric']['strategy_variant'] == expected_variant
+
+    mem = {'chapter': 6, 'tick': 100, '_run_identity': IDENT, '_records': [], 'gold': 100}
+    screen = _duel_text_screen('わたしとはたしあいをして')
+    policy.note_duel_event(screen, mem)
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') is None
+    assert 'duel_guard' not in mem
+
+    mem = {'chapter': 6, 'tick': 100, '_run_identity': IDENT, '_records': [], 'gold': 600}
+    screen = _duel_text_screen('うらぎりものだ!')
+    policy.note_duel_event(screen, mem)
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') is None
+    assert 'duel_guard' not in mem
+
+
+@pytest.mark.parametrize('condition,expected_variant', [
+    ('funded', 'decline_duel_funded'),
+    ('army', 'decline_duel_army'),
+    ('strong', 'decline_duel_strong_opponent'),
+])
+def test_early_chapter_degraded_choice_decline_uses_actual_variant(condition, expected_variant):
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem, _ = _early_chapter_mem_and_screen(condition)
+    lines = [_line(167, 24, 'いってごあいて'), _line(199, 184, 'いかんッ!')]
+    screen = Screen(lines, (162, 195, 182, 208), 'いってごあいていかんッ!', kind='text')
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
+    assert mem['_records'][-1]['strategy_variant'] == expected_variant
+    assert mem['_records'][-1]['strategy_variant'] != 'decline_duel_chapter7'
+    assert 'duel_event' not in mem
+
+
+def test_early_chapter_forced_actions_log_the_actual_variant():
+    from docich.hanjuku.flows import prompts as prompts_flow
+
+    mem, screen = _early_chapter_mem_and_screen('funded')
+    _drive_guard_to_first_down(screen, mem)
+    move = mem['_records'][-1]
+    assert move['observed_metric']['strategy_variant'] == 'decline_duel_funded'
+    assert '500G' in move['reason']
+    for _ in range(prompts_flow.DUEL_GUARD_POST_MOVE_SETTLE):
+        assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == []
+    settle = [r for r in mem['_records'] if r['decision'] == 'duel_guard_post_move_settle'][-1]
+    assert settle['observed_metric']['strategy_variant'] == 'decline_duel_funded'
+    assert '500G' in settle['reason']
+    assert prompts_flow.duel_guard_step(screen, mem, phase='dialogue') == [policy.pad('a')]
+    answer = mem['_records'][-1]
+    assert answer['observed_metric']['strategy_variant'] == 'decline_duel_funded'
+    assert '500G' in answer['reason']
+
+
+# ------------------------------------------------------ duel_event cleanup
+
+def _mem_with_live_duel_event():
+    mem, _ = _seed_duel_mem()
+    mem['duel_guard'] = {'held': True, 'key': 'x'}
+    return mem
+
+
+def test_note_duel_event_clears_on_decline_farewell():
+    mem = _mem_with_live_duel_event()
+    policy.note_duel_event(_duel_text_screen('しつれいつかまつる'), mem)
+    assert 'duel_event' not in mem
+    assert 'duel_guard' not in mem
+
+
+@pytest.mark.parametrize('kind', ['month_menu', 'map', 'map_target', 'world_map'])
+def test_note_duel_event_clears_on_non_duel_month_map_kinds(kind):
+    mem = _mem_with_live_duel_event()
+    policy.note_duel_event(Screen([], None, '2ねん11のつき59Gしょうにん', kind=kind), mem)
+    assert 'duel_event' not in mem
+    assert 'duel_guard' not in mem
+
+    mem = _mem_with_live_duel_event()
+    policy.note_duel_event(Screen([], None, 'ごあいてねがえぬか?', kind=kind), mem)
+    assert 'duel_event' in mem
+
+
+def test_note_duel_event_month_menu_betrayal_text_is_not_dropped():
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': [],
+           'duel_guard': {'held': True}}
+    policy.note_duel_event(Screen([], None, 'うらぎりものだ!', kind='month_menu'), mem)
+    assert mem['duel_event'].get('betrayal') is True
+    assert 'duel_guard' in mem
+
+
+@pytest.mark.parametrize('kind', ['text', 'unknown', 'battle'])
+def test_note_duel_event_keeps_event_on_text_unknown_and_battle(kind):
+    mem = _mem_with_live_duel_event()
+    policy.note_duel_event(Screen([], None, '2ねん11のつき59Gしょうにん', kind=kind), mem)
+    assert 'duel_event' in mem
+    assert 'duel_guard' in mem
+
+
+def test_stale_duel_event_does_not_decline_monthly_confirmation_after_cleanup():
+    def fresh_mem():
+        mem, _ = _seed_duel_mem(chapter=12)
+        mem['gold'] = 600
+        return mem
+
+    control = fresh_mem()
+    screen = yes_no_screen('しょうぐんをぼしゅうしますか?', header={'gold': 600})
+    policy.yes_no_step(screen, control)
+    assert any(r.get('strategy_variant') == 'decline_duel_chapter7' for r in control['_records'])
+
+    cleaned = fresh_mem()
+    policy.note_duel_event(_duel_text_screen('しつれいつかまつる'), cleaned)
+    policy.yes_no_step(screen, cleaned)
+    assert cleaned['_records'][-1]['strategy_variant'] == 'unclassified_prompt'
+    assert cleaned['_records'][-1]['choice'] == 'うむッ!'
+    assert not any(r.get('strategy_variant', '').startswith('decline_duel') for r in cleaned['_records'])
+
+
+# ------------------------------------------------------ measured foreground handoff
+
+def test_month_sub_step_duel_yield_requires_measured_foreground():
+    mem = monthly_memory()
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
+                               'key': '2-11', 'left_menu': True}
+    text = 'ごあいてねがえぬか?\nうむッ!\nいかんッ!'
+    policy.month_sub_step(Screen([], None, text, kind='month_menu'), mem)
+    assert not (_flow(mem).get('month_sub') or {}).get('payment_interrupted')
+
+    lines = [_line(167, 24, 'ごあいてねがえぬか?'),
+             _line(183, 184, 'うむッ!'), _line(199, 184, 'いかんッ!')]
+    mem = monthly_memory()
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
+                               'key': '2-11', 'left_menu': True}
+    assert policy.month_sub_step(Screen(lines, None, text, kind='month_menu'), mem) is None
+    assert _flow(mem)['month_sub'].get('payment_interrupted') is True
+
+
+@pytest.mark.parametrize('lines', [
+    [_line(167, 24, 'ごあいてねがえぬか?'), _line(183, 24, 'うむッ!'), _line(199, 24, 'いかんッ!')],
+    [_line(167, 24, 'ごあいてねがえぬか?')],
+])
+def test_month_step_does_not_delegate_left_or_incomplete_duel_text(lines):
+    text = '\n'.join(line.text for line in lines)
+    screen = Screen(lines, None, text, kind='month_menu')
+    mem = monthly_memory()
+    mem['shop'] = {'key': '2-11', 'soldier_receipt': {'status': 'pending'}}
+    policy.month_step(screen, mem)
+    assert not any(r.get('strategy_variant', '').startswith('decline_duel')
+                   for r in mem.get('_records', []))
+
+
+# ------------------------------------------------------ stale duel/trade protection
+
+def test_stale_duel_event_does_not_hijack_trade_guard_yes_no():
+    mem, _ = _seed_duel_mem(chapter=9)
+    mem['gold'] = 600
+    mem['trade_guard'] = {'tick': 100, 'chosen': False, 'named': 'ゼウス'}
+    lines = [_line(183, 184, 'うむッ!'), _line(199, 184, 'いかんッ!')]
+    screen = Screen(lines, (162, 177, 182, 189), 'うむッ!\nいかんッ!', kind='yes_no')
+    assert policy.yes_no_step(screen, mem) == move_confirm('down')
+    assert mem['_records'][-1]['strategy_variant'] == 'decline_general_trade'
+    assert not any(r.get('strategy_variant', '').startswith('decline_duel') for r in mem['_records'])
+
+
+def test_stale_duel_event_does_not_hijack_general_trade_prompt():
+    mem, _ = _seed_duel_mem(chapter=9)
+    mem['gold'] = 600
+    prompt = 'そちらのゼウスしょうぐんとわがぐんのイキのいいのとではどーだ?'
+    screen = yes_no_screen(prompt, header={'gold': 600})
+    assert policy.yes_no_step(screen, mem) == move_confirm('down')
+    assert mem['_records'][-1]['strategy_variant'] == 'decline_general_trade'
+    assert not any(r.get('strategy_variant', '').startswith('decline_duel') for r in mem['_records'])
+
+
+def test_betrayal_duel_event_survives_text_frame_and_binds_battle():
+    mem = {'chapter': 9, 'tick': 100, '_run_identity': IDENT, '_records': []}
+    policy.note_duel_event(_duel_text_screen('うらぎりものだ!'), mem)
+    assert mem['duel_event'].get('betrayal') is True
+    policy.note_duel_event(Screen([], None, '戦闘への遷移', kind='text'), mem)
+    assert 'duel_event' in mem
+    battle = Screen(lines=[], hand=None, text='', kind='battle',
+                    battle=Battle('キッシュ', 40, 'どうし', 90))
+    for _ in range(3):
+        mem['tick'] = int(mem.get('tick') or 0) + 1
+        policy.battle_step(battle, mem)
+    assert mem['battle'].get('event_duel') is True
