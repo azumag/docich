@@ -697,6 +697,15 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   `DIAGNOSTICS_FILES`（gateway.py）にこの projection とそのroute解決先
   （`src/docich/semantic_decision/{diagnostics,routes}.py`）も追加し、
   drift検証の対象に含めている。
+- comment_screen: 登録済み `chat_worker` の固定9キー（`COMMENT_SCREEN_*` /
+  `SOREN_DIRECT_STREAM_DISPLAY` / `SOREN_DIRECT_STREAM_SIZE` /
+  `DOCICH_LLM_IMAGE_AGENTS`）だけから、画面参照の有効化・取得元・キャプチャ承認・
+  表示/寸法一致・canonical scene一致・画像対応モデル宣言を固定boolean/enumで投影する。
+  加えて `tmp/state/comment_screen_probe.json` と
+  `tmp/state/comment_screen_configure.json`（どちらもmode 0600、symlink不可、
+  16KiB上限）から、probeのPillow/ffmpeg/scene/モデル結果と、設定操作の
+  status/reason/PID/バックアップ有無だけを読む。画像本体・base64・プロンプト・
+  本文・パス・資格情報・生例外は一切出さない。
 - AI: `tmp/state/ai_stats/YYYYMMDD.jsonl`（当日＋前日按分、直近 900s）。
   `attempt` / `ok` は件数のみ。`recent_events` は fail/winner/all_failed/
   queue_giveup/giveup 系のみ直近 20 件。error は 200 字に丸め・redact。

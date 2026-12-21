@@ -13,7 +13,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge]
+        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]
       target:
         description: VM target
         required: true
@@ -57,6 +57,12 @@ on:
         default: fx
         type: choice
         options: [stocks, fx]
+      image_agent:
+        description: Verified image-capable comment model for configure_comment_screen
+        required: false
+        default: opencode-go-api:muse-ember-1.1
+        type: choice
+        options: [opencode-go-api:muse-ember-1.1, openrouter-api:openai/gpt-4.1-nano]
       confirm:
         description: Type production for production exec/configure/disable/bootstrap
         required: false
@@ -108,6 +114,7 @@ jobs:
           INPUT_TARGET: ${{ inputs.target }}
           INPUT_REF: ${{ inputs.ref }}
           INPUT_CONFIRM: ${{ inputs.confirm }}
+          INPUT_IMAGE_AGENT: ${{ inputs.image_agent }}
         run: python3 control/ops/vm_actions/authorize.py >/dev/null
 
       - name: Checkout requested code without submodules
@@ -1306,6 +1313,53 @@ jobs:
           # 10-12 chat_worker / 20-22 kick_worker.
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           cat control/ops/vm_actions/restart_chat_kick_workers.sh | ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Probe image-capable comment model
+        if: ${{ steps.auth.outputs.operation == 'probe_image_model' }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/probe_image_model.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/probe_image_model.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Configure conditional comment screen context
+        if: ${{ steps.auth.outputs.operation == 'configure_comment_screen' }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          IMAGE_AGENT: ${{ inputs.image_agent }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/configure_comment_screen.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          {
+            printf 'COMMENT_SCREEN_IMAGE_AGENT=%q\n' "$IMAGE_AGENT"
+            cat control/ops/vm_actions/configure_comment_screen.sh
+          } | ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Disable conditional comment screen context
+        if: ${{ steps.auth.outputs.operation == 'disable_comment_screen' }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/configure_comment_screen.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          {
+            printf 'COMMENT_SCREEN_ACTION=disable\n'
+            cat control/ops/vm_actions/configure_comment_screen.sh
+          } | ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Recover a stale non-founding Soren match
         if: ${{ steps.auth.outputs.operation == 'recover_soren_game' }}

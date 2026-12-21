@@ -13,7 +13,7 @@ import tempfile
 import time
 
 from .contracts import AgentSpec, DispatchRequest, ProviderResult
-from .images import image_capable, validate_images
+from .images import image_capable, user_content, validate_images
 from .policy import DIRECT_CHAT_PROVIDERS, direct_label_allowed
 
 
@@ -364,9 +364,10 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
         # Builds and validates the profile; fails before worker/key transmission.
         settings = _direct_http.direct_settings_from_env(
             spec.provider.removesuffix("-api"), spec.model or "", _direct_env(spec, env))
+        content = user_content(request.prompt, request.images)
         # Lane generation uses the "generation" ceilings, not the Discord chat ones.
         output = _direct_http.complete_chat_once(
-            settings, [{"role": "user", "content": request.prompt}],
+            settings, [{"role": "user", "content": content}],
             min(float(timeout), _direct_http.GENERATION_LIMITS.max_timeout_sec), raw_reply=True,
             limits="generation")
     except _direct_http.DirectChatRateLimit:
@@ -388,7 +389,7 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
         return ProviderResult(1, failure_kind="empty_output", detail="empty_output")
     # A valid reply may discuss HTTP 429/auth errors; only transport signals
     # classify provider failure. Never infer quota from generated prose.
-    return ProviderResult(0, output=output)
+    return ProviderResult(0, output=output, images_sent=len(request.images))
 
 
 def call_agent(

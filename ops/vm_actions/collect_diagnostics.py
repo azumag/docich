@@ -4550,6 +4550,153 @@ def _collect_semantic_decision(workers):
             **_describe_semantic_decision(env)}
 
 
+COMMENT_SCREEN_ENV_ALLOWLIST = (
+    "COMMENT_SCREEN_CONTEXT_ENABLED",
+    "COMMENT_SCREEN_SOURCE",
+    "COMMENT_SCREEN_CAPTURE_APPROVED",
+    "COMMENT_SCREEN_DISPLAY",
+    "COMMENT_SCREEN_SIZE",
+    "SOREN_DIRECT_STREAM_DISPLAY",
+    "SOREN_DIRECT_STREAM_SIZE",
+    "COMMENT_SCREEN_SCENE_FILE",
+    "DOCICH_LLM_IMAGE_AGENTS",
+)
+COMMENT_SCREEN_CANONICAL_SCENE = "/home/ubuntu/docich/run-soren-live/game_switch.json"
+COMMENT_SCREEN_MODEL_RE = re.compile(r"[A-Za-z0-9._:/-]{1,120}\Z")
+COMMENT_SCREEN_REASON_RE = re.compile(r"[a-z_]{1,40}\Z")
+COMMENT_SCREEN_STATE_MAX = 16384
+
+
+def _comment_screen_state(path):
+    """Read one fixed-shape private state file without following symlinks."""
+    try:
+        fd = os.open(str(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > COMMENT_SCREEN_STATE_MAX:
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read(COMMENT_SCREEN_STATE_MAX + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(raw) > COMMENT_SCREEN_STATE_MAX:
+        return None
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _comment_screen_model(value):
+    return value if isinstance(value, str) and COMMENT_SCREEN_MODEL_RE.fullmatch(value) else None
+
+
+def _comment_screen_reason(value):
+    return value if isinstance(value, str) and COMMENT_SCREEN_REASON_RE.fullmatch(value) else "other"
+
+
+def _collect_comment_screen(workers, soren):
+    """Project the live chat_worker's fixed screen config plus probe/configure state.
+
+    Only fixed booleans, bounded non-secret enum/model strings and pids leave
+    this section; never a path, prompt, image, credential or raw exception.
+    """
+    detail = workers.get("details", {}).get("chat_worker") or {}
+    pid = detail.get("pid")
+    result = {"present": False, "readable": False}
+    if pid and detail.get("alive"):
+        env = _read_allowlisted_environ(pid, COMMENT_SCREEN_ENV_ALLOWLIST)
+        if env is None:
+            result = {"present": True, "readable": False}
+        else:
+            display = env.get("COMMENT_SCREEN_DISPLAY") or None
+            size = env.get("COMMENT_SCREEN_SIZE") or None
+            if isinstance(display, str) and not re.fullmatch(r":[0-9]{1,5}(?:\.[0-9]{1,2})?", display):
+                display = "invalid"
+            if isinstance(size, str) and not re.fullmatch(r"[0-9]{3,4}x[0-9]{3,4}", size):
+                size = "invalid"
+            source = env.get("COMMENT_SCREEN_SOURCE") or None
+            if source not in (None, "direct_x11"):
+                source = "other"
+            models = env.get("DOCICH_LLM_IMAGE_AGENTS") or None
+            if isinstance(models, str) and len(models) > 240:
+                models = models[:240]
+            if isinstance(models, str) and not all(
+                    COMMENT_SCREEN_MODEL_RE.fullmatch(item) for item in models.split(",")):
+                models = None
+            result = {
+                "present": True,
+                "readable": True,
+                "enabled": env.get("COMMENT_SCREEN_CONTEXT_ENABLED") == "1",
+                "source": source,
+                "capture_approved": env.get("COMMENT_SCREEN_CAPTURE_APPROVED") == "1",
+                "display": display,
+                "size": size,
+                "stream_config_match": bool(
+                    display and size
+                    and display == env.get("SOREN_DIRECT_STREAM_DISPLAY")
+                    and size == env.get("SOREN_DIRECT_STREAM_SIZE")),
+                "scene_file_canonical": env.get("COMMENT_SCREEN_SCENE_FILE") == COMMENT_SCREEN_CANONICAL_SCENE,
+                "image_agents": models,
+            }
+    state_dir = Path(soren) / "tmp" / "state"
+    probe = _comment_screen_state(state_dir / "comment_screen_probe.json")
+    if probe is None:
+        result["probe"] = {"present": False, "readable": False}
+    else:
+        models = []
+        for item in (probe.get("models") if isinstance(probe.get("models"), list) else [])[:4]:
+            if not isinstance(item, dict):
+                continue
+            model = _comment_screen_model(item.get("model"))
+            if model is None:
+                continue
+            status = item.get("status") if item.get("status") in {"ok", "failed"} else "failed"
+            models.append({
+                "model": model,
+                "status": status,
+                "failure_kind": (None if status == "ok"
+                                 else _comment_screen_reason(item.get("failure_kind"))),
+            })
+        result["probe"] = {
+            "present": True,
+            "readable": True,
+            "pillow": probe.get("pillow") is True,
+            "ffmpeg": probe.get("ffmpeg") is True,
+            "scene_ready": probe.get("scene_ready") is True,
+            "models": models,
+        }
+    configured = _comment_screen_state(state_dir / "comment_screen_configure.json")
+    if configured is None:
+        result["configure"] = {"present": False, "readable": False}
+    else:
+        status = configured.get("status")
+        if status not in {"configured", "disabled", "failed"}:
+            status = "failed"
+        old_pid = configured.get("old_pid")
+        new_pid = configured.get("new_pid")
+        result["configure"] = {
+            "present": True,
+            "readable": True,
+            "status": status,
+            "reason": None if status != "failed" else _comment_screen_reason(configured.get("reason")),
+            "image_agent": _comment_screen_model(configured.get("image_agent")),
+            "pillow": configured.get("pillow") is True,
+            "capture_preflight": (configured.get("capture_preflight")
+                                  if configured.get("capture_preflight") in {"ok", "skipped"}
+                                  else _comment_screen_reason(configured.get("capture_preflight"))),
+            "old_pid": old_pid if type(old_pid) is int and old_pid > 1 else None,
+            "new_pid": new_pid if type(new_pid) is int and new_pid > 1 else None,
+            "backup": configured.get("backup") is True,
+        }
+    return result
+
+
 def _parse_lock_owner(owner_path):
     """Parsequeue owner file. Never returns the owner token, only liveness facts."""
     raw = _read_text_capped(owner_path, 1024)
@@ -21482,6 +21629,7 @@ def main(argv):
         "lifecycle_pause": lifecycle_pause,
         "supervisor_identity": _collect_supervisor_identity(soren, meta.get("soren_gitlink_sha")),
         "semantic_decision": _collect_semantic_decision(workers),
+        "comment_screen": _collect_comment_screen(workers, soren),
         "queues": {**queues, "queue_giveups_15m": ai["queue_giveups"]},
         "ai": {
             **ai,
