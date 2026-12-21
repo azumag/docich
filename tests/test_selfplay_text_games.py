@@ -90,6 +90,10 @@ def test_live_config_registers_selfplay_game(game):
 
 
 def test_cli_wrappers_expose_match_boundary_prompt():
+    helper = (ROOT / "games" / "cli-wrappers" / "_run_with_driver.sh").read_text(
+        encoding="utf-8"
+    )
+    assert "\\033[2J\\033[H" in helper
     for rel in (
         "games/cli-wrappers/selfplay_docich.sh",
         "games/cli-wrappers/astra_docich.sh",

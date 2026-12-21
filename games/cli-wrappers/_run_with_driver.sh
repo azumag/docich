@@ -92,6 +92,10 @@ docich_wrapper_boundary_pause() {
   if [ "$pause" -gt 0 ]; then
     sleep "$pause"
   fi
+  # Do not leave the boundary text in the pane for the next match: the CLI
+  # adapter scans the whole pane, so a stale "Another game?" would look like
+  # an immediate boundary during the following match and cut it short.
+  printf '\033[2J\033[H'
   return 0
 }
 
