@@ -794,6 +794,9 @@ class TestProductionProfile(unittest.TestCase):
             live_cfg.games,
             [
                 "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+                "robots", "gnurobots",
+                "twenty48", "minesweeper", "sokoban", "connect4", "astroterm", "chess-tui",
+                "pokete", "wumpus", "awkaster", "astra",
                 "hanjuku-hero",
             ],
         )
@@ -809,6 +812,44 @@ class TestRetroCornerSelection(unittest.TestCase):
         expected = games[day.toordinal() % len(games)]
         self.assertEqual(select_game(games, day), expected)
         self.assertEqual(select_game(games, day), expected)
+
+
+class TestTargetMatches(unittest.TestCase):
+    def test_target_reached_accepts_iso_scorelog_timestamps(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            g = config.load_global(root)
+            g = replace(g, state_dir=root / "run")
+            (g.state_dir / "scores").mkdir(parents=True)
+            (g.state_dir / "scores" / "robots.jsonl").write_text(
+                "\n".join([
+                    json.dumps({
+                        "ts": "2026-09-10T19:00:10+09:00",
+                        "game": "robots",
+                        "score": 10,
+                        "source": "agent",
+                    }),
+                    json.dumps({
+                        "ts": "2026-09-10T19:01:10+09:00",
+                        "game": "robots",
+                        "score": 20,
+                        "source": "agent",
+                    }),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            mgr = RetroCornerManager(g, config=load_retro_corner_config(g))
+            state = {
+                "game": "robots",
+                "started_at": "2026-09-10T19:00:00+09:00",
+                "target_matches": 2,
+            }
+            self.assertTrue(mgr._target_reached(state))
+            state["target_matches"] = 3
+            self.assertFalse(mgr._target_reached(state))
 
 
 class TestRetroCornerRotation(RetroCornerTestBase):

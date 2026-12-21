@@ -1,0 +1,30 @@
+[game]
+name = "twenty48"
+title = "2048"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = true
+
+[cli]
+command = "/bin/sh games/cli-wrappers/selfplay_docich.sh twenty48"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+[corner]
+self_play = true
+intro = "2048はタイルを合体させて2048を目指すスライドパズルです。自動プレイで盤面を評価しながら大きなタイルを作ります。"
+
+[retro_corner]
+unattended = true
+requires = ["python3"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[2048]"

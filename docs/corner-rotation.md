@@ -3,7 +3,8 @@
 ## 構造とcatalog
 
 `config/docich.soren-live.toml` の `[corner_rotation].corners` がproduction登録の正本。
-CLI/端末ゲーム5本（NInvaders・nsnake・Bastet・Moon Buggy・pacman4console）は
+CLI/端末ゲーム17本（NInvaders・nsnake・Bastet・Moon Buggy・pacman4console・Robots・GNU Robots・
+2048・Minesweeper・倉庫番・Connect Four・astroterm・chess-tui・Pokete・Wumpus・awkaster・Astra 3D）は
 `adapter="text_game"` の1つの親枠 `text-game` に登録し、枠の実行時に実行可能な
 サブゲーム1本を `request_id` から決定論的に抽選する。PAPER・メリケン・NetHack・
 半熟英雄は独立した項目のままである。視聴者向け名称は「テキストベースゲームコーナー」。

@@ -27,17 +27,40 @@ BRAIN_GAMES = ("ninvaders", "nsnake", *GAMES)
 def test_live_rolling_games():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     cfg = load_retro_corner_config(g)
-    assert cfg.games == ["ninvaders", "nsnake", *GAMES, "hanjuku-hero"]
+    assert cfg.games == [
+        "ninvaders", "nsnake", *GAMES, "robots", "gnurobots",
+        "twenty48", "minesweeper", "sokoban", "connect4", "astroterm",
+        "chess-tui", "pokete",
+        "wumpus",
+        "awkaster",
+        "astra",
+        "hanjuku-hero",
+    ]
     assert cfg.daily_each_game and cfg.randomize_start  # mode="daily" へ戻すとき用に残す
     assert cfg.target_matches == 3
     # 24時間を登録ゲーム数で割った間隔。毎時の確率抽選ではない。
     assert cfg.mode == "rotation"
     assert cfg.rotation_period_hours == 24.0
-    assert cfg.rotation_period_hours * 3600 / len(cfg.games) == 24 * 3600 / 6
+    assert cfg.rotation_period_hours * 3600 / len(cfg.games) == 24 * 3600 / 18
     assert cfg.rotation_wait_minutes == 10
-    for name in [*BRAIN_GAMES, "nethack"]:
+    for name in [
+        *BRAIN_GAMES, "nethack", "robots", "gnurobots",
+        "twenty48", "minesweeper", "sokoban", "connect4", "astroterm",
+        "chess-tui", "pokete",
+        "wumpus",
+        "awkaster",
+        "astra",
+    ]:
         required = RetroCornerManager._required_executables(load_game(g, name))
-        assert required and all(path.startswith("/usr/games/") for path in required), name
+        assert required, name
+        if name not in {
+            "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4", "astroterm",
+            "chess-tui", "pokete",
+            "wumpus",
+            "awkaster",
+            "astra",
+        }:
+            assert all(path.startswith("/usr/games/") for path in required), name
     for game in BRAIN_GAMES:
         loaded = load_game(g, game)
         if game == "ninvaders":
@@ -50,6 +73,57 @@ def test_live_rolling_games():
     assert cli_command_list(load_game(g, "ninvaders")) == [
         "/bin/sh", "games/cli-wrappers/ninvaders_docich.sh", "policy",
     ]
+    robots = load_game(g, "robots")
+    assert robots.agent.enabled and robots.agent.brain == "resolver"
+    assert robots.raw["corner"]["self_play"] is True
+    assert robots.raw["retro_corner"]["requires"] == ["/usr/games/robots"]
+    gnurobots = load_game(g, "gnurobots")
+    assert not gnurobots.agent.enabled
+    assert gnurobots.raw["corner"]["self_play"] is True
+    assert gnurobots.raw["cli"]["command"] == "/bin/sh games/gnurobots/gnurobots_docich.sh"
+    assert gnurobots.raw["retro_corner"]["requires"] == ["/usr/local/bin/gnurobots"]
+    for name in ("twenty48", "minesweeper", "sokoban", "connect4"):
+        loaded = load_game(g, name)
+        assert not loaded.agent.enabled
+        assert loaded.raw["corner"]["self_play"] is True
+        assert loaded.raw["cli"]["command"] == f"/bin/sh games/cli-wrappers/selfplay_docich.sh {name}"
+        assert loaded.raw["retro_corner"]["requires"] == ["python3"]
+    astroterm = load_game(g, "astroterm")
+    assert not astroterm.agent.enabled
+    assert astroterm.raw["corner"]["self_play"] is True
+    assert astroterm.raw["cli"]["command"] == "/bin/sh games/cli-wrappers/astroterm_docich.sh"
+    assert astroterm.raw["retro_corner"]["requires"] == ["astroterm"]
+    chess = load_game(g, "chess-tui")
+    assert not chess.agent.enabled
+    assert chess.raw["corner"]["self_play"] is True
+    assert chess.raw["cli"]["command"] == "/bin/sh games/cli-wrappers/chess_tui_docich.sh"
+    assert chess.raw["retro_corner"]["requires"] == ["chess-tui"]
+    pokete = load_game(g, "pokete")
+    assert not pokete.agent.enabled
+    assert pokete.raw["corner"]["self_play"] is True
+    assert pokete.raw["cli"]["command"] == "/bin/sh games/cli-wrappers/pokete_docich.sh"
+    assert pokete.raw["retro_corner"]["requires"] == ["pokete"]
+    wumpus = load_game(g, "wumpus")
+    assert not wumpus.agent.enabled
+    assert wumpus.raw["corner"]["self_play"] is True
+    assert wumpus.raw["cli"]["command"] == "/bin/sh games/cli-wrappers/wumpus_docich.sh"
+    assert wumpus.raw["retro_corner"]["requires"] == ["wumpus"]
+    awkaster = load_game(g, "awkaster")
+    assert not awkaster.agent.enabled
+    assert awkaster.raw["corner"]["self_play"] is True
+    assert awkaster.raw["cli"]["command"] == "/bin/sh games/cli-wrappers/awkaster_docich.sh"
+    assert awkaster.raw["retro_corner"]["requires"] == ["gawk"]
+    astra = load_game(g, "astra")
+    assert not astra.agent.enabled
+    assert astra.raw["corner"]["self_play"] is True
+    assert astra.raw["cli"]["command"] == "/bin/sh games/cli-wrappers/astra_docich.sh"
+    assert astra.raw["retro_corner"]["requires"] == ["python3"]
+    for name in (
+        "twenty48", "minesweeper", "sokoban", "connect4",
+        "astroterm", "chess-tui", "pokete", "wumpus", "awkaster",
+        "astra", "gnurobots",
+    ):
+        assert load_game(g, name).lifecycle.require_round_boundary is True, name
 
 
 def test_live_nethack_is_a_save_safe_bounded_candidate():

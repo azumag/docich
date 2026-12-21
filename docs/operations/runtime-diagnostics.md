@@ -935,8 +935,10 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
 
 `diagnostics.corners.retro_scores` は、配信のスコア統計パネルの元になる
 `<state_dir>/scores/<game>.jsonl`（1試合終了につき1レコード）の**末尾だけ**を
-固定ゲーム集合（`gnurobots` / `ninvaders` / `nsnake` / `bastet` / `moon-buggy` /
-`pacman4console`）について投影する。試合終了画面が残ったまま wrapper が
+固定ゲーム集合（`gnurobots` / `robots` / `ninvaders` / `nsnake` / `bastet` / `moon-buggy` /
+`pacman4console` / `twenty48` / `minesweeper` / `sokoban` / `connect4` / `astroterm` /
+`chess-tui` / `pokete` / `wumpus` / `awkaster` / `astra`）について投影する。
+試合終了画面が残ったまま wrapper が
 在プレイと誤認し続けると、同じ確定スコアが poll ごとに追記される。この回帰を
 正規の read-only 経路で照合できるようにするのが目的で、public リポジトリでは
 `exec` が使えないため、この投影が唯一の観測点になる。
@@ -945,6 +947,8 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
 - regular file のみ（symlink は `present=false`）。読むのは末尾 64 KiB（行数上限 2000 は
   極端に短い行への安全弁。実レコードは約 70〜90 バイトのため通常は全行走査）。
   窓を外れた場合は `truncated=true` とし、欠落を不在として扱わない。
+- ログが存在しない・symlink の場合は `{"present": false, "readable": false}` の
+  最小形だけを出し、固定ゲーム集合の全件を省略せず列挙する（診断予算の消費を抑える）。
 - 出すのは `present` / `readable` / `records`（窓内の有効レコード数）/
   `invalid`（解釈できない行数）/ `truncated` / `sources`（`agent` / `live` /
   `wrapper` と、それ以外をまとめた `other` の件数のみ）/

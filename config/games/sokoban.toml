@@ -1,0 +1,30 @@
+[game]
+name = "sokoban"
+title = "Sokoban"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = true
+
+[cli]
+command = "/bin/sh games/cli-wrappers/selfplay_docich.sh sokoban"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+[corner]
+self_play = true
+intro = "倉庫番（Sokoban）は箱をゴールへ押し込むパズルです。自動プレイで解法を探索し、最短手順で箱を運びます。"
+
+[retro_corner]
+unattended = true
+requires = ["python3"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[Sokoban]"

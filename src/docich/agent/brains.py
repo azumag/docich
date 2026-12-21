@@ -677,6 +677,8 @@ class ResolverBrain:
         self.strategy_file = strategy_path(g.state_dir, game.name)
         self._strategy: dict = {}
         self._strategy_mtime: int | None = -1
+        self._restart_recorded = False
+        self._restart_suppressed = False
 
     def _load_strategy(self) -> dict:
         try:
@@ -706,6 +708,9 @@ class ResolverBrain:
         from ..resolver import robots
 
         is_restart = self.game.name == "robots" and robots.game_over(text)
+        if not is_restart:
+            self._restart_recorded = False
+            self._restart_suppressed = False
         if keys and keys[0] == "y" and is_restart and self._draining():
             # The game-over prompt belongs to the round-boundary waiter while
             # the canonical phase is draining: answering it here would consume
@@ -714,9 +719,18 @@ class ResolverBrain:
             # Mid-match play continues normally; only the restart is held.
             return []
         if keys and keys[0] == "y" and is_restart:
-            # The restart key is the one moment the final match score is
-            # visible in the pane; record it for the score-history panel.
-            self._record_match_score(text)
+            if not self._restart_recorded:
+                # The restart key is the one moment the final match score is
+                # visible in the pane; record it once for the score-history
+                # panel.
+                self._restart_recorded = True
+                self._record_match_score(text)
+                self._restart_suppressed = self._match_limit_reached()
+            if self._restart_suppressed:
+                # Keep the end-of-match prompt on screen so the coordinator's
+                # round-boundary waiter can ack it without starting an extra
+                # match beyond the corner's target.
+                return []
         return [Action(type="text", text=key) for key in keys]
 
     def _draining(self) -> bool:
@@ -741,14 +755,66 @@ class ResolverBrain:
         try:
             if self.game.name != "robots":
                 return
-            from .resolver import scorelog
-            from .resolver.robots import score_from_text
+            from ..resolver import scorelog
+            from ..resolver.robots import score_from_text
 
             score = score_from_text(text)
             if isinstance(score, int):
                 scorelog.record(self.g.state_dir, self.game.name, score, source="agent")
         except Exception:
             pass
+
+    def _match_limit_reached(self) -> bool:
+        """Whether the active corner already has its configured Robots matches.
+
+        The agent runs in its own process, so the corner's persisted target
+        and scorelog are the source of truth rather than an in-memory counter
+        that would reset on agent repair. Outside a corner (no active retro
+        state for Robots) there is no limit and the game keeps restarting.
+        """
+        try:
+            from pathlib import Path
+
+            from ..resolver import scorelog
+
+            for name in ("retro_corner.json", "retro_corner_manual.json"):
+                try:
+                    data = json.loads(
+                        (Path(self.g.state_dir) / name).read_text(encoding="utf-8")
+                    )
+                except (OSError, ValueError):
+                    continue
+                if not isinstance(data, dict) or data.get("game") != self.game.name:
+                    continue
+                if data.get("status") not in {"active", "starting", "restoring"}:
+                    continue
+                target = data.get("target_matches")
+                if type(target) is not int or not 1 <= target <= 100:
+                    continue
+                started = scorelog.parse_timestamp(data.get("started_at"))
+                if started is None:
+                    return False
+                try:
+                    lines = scorelog.scores_path(
+                        self.g.state_dir, self.game.name
+                    ).read_text(encoding="utf-8").splitlines()
+                except OSError:
+                    return False
+                count = 0
+                for line in lines:
+                    try:
+                        entry = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(entry, dict) or entry.get("game") != self.game.name:
+                        continue
+                    ts = scorelog.parse_timestamp(entry.get("ts"))
+                    if ts is not None and ts >= started:
+                        count += 1
+                return count >= target
+        except Exception:
+            return False
+        return False
 
 
 def build_brain(g: GlobalConfig, game: GameConfig):

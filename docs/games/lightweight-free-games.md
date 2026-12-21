@@ -42,10 +42,29 @@ bin/docich stop
 
 ## タイトル別の注意点
 
-### CLI/TUI ゲーム（`nsnake` / `ninvaders` / `pacman4console` / `moon-buggy` / `bastet`）
+### CLI/TUI ゲーム（`nsnake` / `ninvaders` / `pacman4console` / `moon-buggy` / `bastet` / `robots` / `gnurobots` / `twenty48` / `minesweeper` / `sokoban` / `connect4` / `astroterm` / `chess-tui` / `pokete` / `wumpus` / `awkaster` / `astra`）
 
 - 5 タイトルは `games/cli-wrappers/*_docich.sh` と `brains/<game>/brain.py` を組み合わせ、
   低遅延ローカル bot による無人自走とスコア記録（scorelog）を行います。
+- `robots` は resolver brain が盤面を解析して自動プレイし、scorelog に記録します。
+  `gnurobots` は `games/gnurobots/gnurobots_docich.sh` が試合を回し、同梱の Scheme
+  スクリプトが自動プレイとスコア記録を行います。どちらも production の `text-game` 親枠に登録されています。
+  `gnurobots` は apt パッケージではなく、`games/gnurobots/README-docich.md` の手順で
+  ビルド・配置した `/usr/local/bin/gnurobots` がある環境だけが抽選候補になります。
+- `twenty48` / `minesweeper` / `sokoban` / `connect4` はリポジトリ内のPythonで完結する
+  自動プレイゲームです。詳細は [`self-contained-text-games.md`](./self-contained-text-games.md) を参照してください。
+- `astroterm` はターミナル製プラネタリウムで、高速アニメーションを自動上映します。
+  導入方法と動作は [`astroterm.md`](./astroterm.md) を参照してください。
+- `chess-tui` はターミナル製チェスTUIで、同梱PGNのオートプレイを上映します。
+  導入方法と動作は [`chess-tui.md`](./chess-tui.md) を参照してください。
+- `pokete` は実パッケージを外部オートプレイヤーが操作します。
+  詳細は [`pokete.md`](./pokete.md) を参照してください。
+- `wumpus` は古典Hunt the Wumpusの実バイナリを内蔵オートプレイヤーで操作します。
+  詳細は [`wumpus.md`](./wumpus.md) を参照してください。
+- `awkaster` はAWK製レイキャスターFPSを自動操作で上映します。
+  詳細は [`awkaster.md`](./awkaster.md) を参照してください。
+- `astra` はPure Python製のASCII 3D都市探索を自動シティツアーで上映します。
+  詳細は [`astra.md`](./astra.md) を参照してください。
 - `ninvaders` は `src/docich/ninvaders/` に `play -> evaluate -> improve -> verify -> promote/rollback`
   の自己改善ループ（sandbox / arena / store）を持ちます。
 - `pacman4console` は最小 `29x32` の pane を要求するため、`config/games/pacman4console.toml` で

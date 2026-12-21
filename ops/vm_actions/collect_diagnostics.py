@@ -7022,8 +7022,10 @@ ROTATION_CORNER_FILES = (
 # file. Keep this separate from the legacy improvement evidence set above.
 ROTATION_MANUAL_OWNER_FILES = (*ROTATION_CORNER_FILES, "new_corner")
 ROTATION_MANUAL_CORNERS = (
-    "gnurobots", "ninvaders", "nsnake", "bastet", "moon-buggy",
-    "pacman4console", "nethack", "hanjuku-hero", "soren91",
+    "gnurobots", "robots", "ninvaders", "nsnake", "bastet", "moon-buggy",
+    "pacman4console", "twenty48", "minesweeper", "sokoban", "connect4",
+    "astroterm", "chess-tui", "nethack", "hanjuku-hero", "soren91",
+    "pokete", "wumpus", "awkaster", "astra",
     "text-game", "paper", "meriken", "geography-world",
 )
 # Automatic reservation ownership includes the weather manager. The separate
@@ -7034,8 +7036,10 @@ ROTATION_PENDING_OWNER_FILES = (
     "doushi_corner", "mystery_corner", "lawsim_corner", "new_corner",
 )
 ROTATION_IMPROVE_GAMES = (
-    "gnurobots", "ninvaders", "nsnake", "bastet", "moon-buggy",
-    "pacman4console", "nethack", "hanjuku-hero", "soren91",
+    "gnurobots", "robots", "ninvaders", "nsnake", "bastet", "moon-buggy",
+    "pacman4console", "twenty48", "minesweeper", "sokoban", "connect4",
+    "astroterm", "chess-tui", "nethack", "hanjuku-hero", "soren91",
+    "pokete", "wumpus", "awkaster", "astra",
 )
 ROTATION_STATUSES = frozenset({
     "idle", "waiting", "starting", "active", "restoring", "preparing",
@@ -8016,7 +8020,9 @@ def _collect_ab(soren, now):
 # Fixed game set whose match-end records back the broadcast score-stats panel.
 # Paths are always derived from this tuple, never from state input (#2392).
 RETRO_SCORELOG_GAMES = (
-    "gnurobots", "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+    "gnurobots", "robots", "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+    "twenty48", "minesweeper", "sokoban", "connect4",
+    "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
 )
 RETRO_SCORELOG_TAIL_BYTES = 64 * 1024
 # Safety cap for pathological (very short) lines; the byte bound is the real
@@ -8069,14 +8075,15 @@ def _collect_retro_scores(state_dir, now):
             "last": [],
             "age_sec": -1,
         }
+        missing_entry = {"present": False, "readable": False}
         path = scores_dir / f"{game}.jsonl"
         try:
             if path.is_symlink() or not path.is_file():
-                result["games"][game] = entry
+                result["games"][game] = dict(missing_entry)
                 continue
             st = path.stat()
         except OSError:
-            result["games"][game] = entry
+            result["games"][game] = dict(missing_entry)
             continue
         entry["present"] = True
         result["present"] = True
@@ -18387,7 +18394,10 @@ class _NethackEvidenceReader:
 # Keep this mapping fixed: never turn a state-provided corner/path into a read.
 PROGRAM_ADMISSION_OWNERS = {
     **{name: 'retro_corner' for name in (
-        'ninvaders', 'nsnake', 'bastet', 'moon-buggy', 'pacman4console', 'hanjuku-hero', 'text-game')},
+        'ninvaders', 'nsnake', 'bastet', 'moon-buggy', 'pacman4console', 'robots',
+        'gnurobots', 'twenty48', 'minesweeper', 'sokoban', 'connect4',
+        'astroterm', 'chess-tui', 'pokete', 'wumpus', 'awkaster', 'astra',
+        'hanjuku-hero', 'text-game')},
     'nethack': 'nethack_corner', 'paper': 'paper_corner', 'meriken': 'soren91_corner',
     'tsuitate': 'tsuitate_corner', 'weather': 'weather_corner',
     'yosou-oh': 'yoso_corner', 'doushi-card': 'doushi_corner',

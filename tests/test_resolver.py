@@ -249,6 +249,59 @@ class ResolverBrainTest(unittest.TestCase):
         state_file.write_text(json.dumps({"phase": "ready"}), encoding="utf-8")
         self.assertEqual([a.text for a in brain.decide(Obs())], ["y"])
 
+    def test_brain_records_score_and_holds_prompt_at_corner_match_limit(self):
+        import datetime as dt
+        import json
+
+        brain = brains.build_brain(self.g, self.game)
+        state_dir = Path(self.g.state_dir)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        started = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=1)).isoformat()
+        (state_dir / "retro_corner.json").write_text(json.dumps({
+            "status": "active",
+            "game": "robots",
+            "target_matches": 1,
+            "started_at": started,
+        }), encoding="utf-8")
+
+        class Obs:
+            adapter = "cli"
+            text = _pane(["      @      "], extra="Another game? (y or n)")
+
+        # The only configured match has ended: record it once, keep the
+        # prompt for the round-boundary waiter, and do not start another.
+        self.assertEqual(brain.decide(Obs()), [])
+        self.assertEqual(brain.decide(Obs()), [])
+        log = state_dir / "scores" / "robots.jsonl"
+        rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["game"], "robots")
+        self.assertEqual(rows[0]["score"], 0)
+        self.assertEqual(rows[0]["source"], "agent")
+
+    def test_brain_keeps_restarting_before_corner_match_limit(self):
+        import datetime as dt
+        import json
+
+        brain = brains.build_brain(self.g, self.game)
+        state_dir = Path(self.g.state_dir)
+        state_dir.mkdir(parents=True, exist_ok=True)
+        started = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(seconds=1)).isoformat()
+        (state_dir / "retro_corner.json").write_text(json.dumps({
+            "status": "active",
+            "game": "robots",
+            "target_matches": 2,
+            "started_at": started,
+        }), encoding="utf-8")
+
+        class Obs:
+            adapter = "cli"
+            text = _pane(["      @      "], extra="Another game? (y or n)")
+
+        self.assertEqual([a.text for a in brain.decide(Obs())], ["y"])
+        log = state_dir / "scores" / "robots.jsonl"
+        self.assertEqual(len(log.read_text(encoding="utf-8").splitlines()), 1)
+
     def test_brain_reads_strategy_file_and_hot_reloads(self):
         brain = brains.build_brain(self.g, self.game)
         s_file = strategy_path(self.g.state_dir, "robots")

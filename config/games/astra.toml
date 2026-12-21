@@ -1,0 +1,31 @@
+[game]
+name = "astra"
+title = "Astra 3D"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = true
+
+[cli]
+command = "/bin/sh games/cli-wrappers/astra_docich.sh"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+# Pure Python製のASCII 3D都市探索。--demo の自律シティツアーを上映する。
+[corner]
+self_play = true
+intro = "Astra 3Dはターミナルで動くASCIIの3D都市探索ゲームです。自動シティツアーで街並み・車・天候・昼夜の移り変わりを映します。"
+
+[retro_corner]
+unattended = true
+requires = ["python3"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[Astra3D]"

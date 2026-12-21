@@ -1,0 +1,30 @@
+[game]
+name = "connect4"
+title = "Connect Four"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = true
+
+[cli]
+command = "/bin/sh games/cli-wrappers/selfplay_docich.sh connect4"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+[corner]
+self_play = true
+intro = "コネクトフォーは7列6段の盤に石を落とし、縦横斜めに4つ並べる対戦ゲームです。自動プレイで先読みしながら打ち合います。"
+
+[retro_corner]
+unattended = true
+requires = ["python3"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[ConnectFour]"

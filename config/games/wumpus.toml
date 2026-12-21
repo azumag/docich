@@ -1,0 +1,31 @@
+[game]
+name = "wumpus"
+title = "Hunt the Wumpus"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = true
+
+[cli]
+command = "/bin/sh games/cli-wrappers/wumpus_docich.sh"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+# 古典Hunt the Wumpus。実バイナリを内蔵オートプレイヤーが操作する。
+[corner]
+self_play = true
+intro = "Hunt the Wumpusは1973年の古典テキストアドベンチャーです。臭い・風・コウモリの手がかりを頼りに洞窟を探索し、矢でWumpusを倒します。"
+
+[retro_corner]
+unattended = true
+requires = ["wumpus"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[Wumpus]"

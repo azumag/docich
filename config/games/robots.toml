@@ -24,6 +24,17 @@ enabled = true         # 2026-09-05: resolver脳へ切替（決定論プレイ�
 brain = "resolver"
 interval_ms = 800
 
+# テキストベースゲームコーナーでは resolver が無人で完走し、設定試合数で
+# 最終試合の終了プロンプトを残して試合境界をコーディネータへ渡す。
+[corner]
+self_play = true
+intro = "Robotsはロボットの追跡をかわすターン制パズルです。自動プレイでロボット同士を衝突させながら生き残りを目指します。"
+
+[retro_corner]
+unattended = true
+# rolling/lottery mode で「遊べる」= この実行ファイルが実在すること。
+requires = ["/usr/games/robots"]
+
 # Twitch 配信カテゴリー・タイトル連動 (soviet_now update_stream_game.sh が読む)。
 # BSD Robots に完全一致の IGDB 項目は無く、最も近い Robots (11585) で代替 (照合済み)。
 [twitch]

@@ -1,0 +1,32 @@
+[game]
+name = "astroterm"
+title = "astroterm"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = true
+
+[cli]
+command = "/bin/sh games/cli-wrappers/astroterm_docich.sh"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+# ターミナル製のプラネタリウム。自動プレイ枠では高速アニメーションで
+# 東京・シンガポール・シドニーなど各地の星空を順に映す。
+[corner]
+self_play = true
+intro = "astrotermはターミナルに星空を描くプラネタリウムです。星・惑星・星座の動きを高速アニメーションで映します。"
+
+[retro_corner]
+unattended = true
+requires = ["astroterm"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[astroterm]"

@@ -34,9 +34,9 @@ bin/docich stop
 `run/resolver/robots_strategy.json`（live profileでは `run-soren-live/resolver/...`）を
 hot reloadでき、改善loopが戦略パラメータを更新してもagent再起動は不要です。
 
-Robotsは現在、長時間の無人運転を前提にしたCLIゲームの基準実装です。初期の
-retro corner実装はRobotsだけを対象にしていましたが、現行の `text-game` 親枠には
-登録されていません。
+Robotsは長時間の無人運転を前提にしたCLIゲームの基準実装です。初期のretro corner実装は
+Robotsだけを対象にしていました。現在は `text-game` 親枠に登録され、resolverが設定試合数
+（既定3試合）を消化すると最終試合の終了プロンプトを残して試合境界をコーディネータへ渡します。
 
 ## Soren本番画面への切替
 
@@ -56,8 +56,10 @@ viewportにRobotsを載せます。終了時にdocich側をstopすると、背�
 
 productionでは[全corner共通rotation](../corner-rotation.md)が各corner
 （テキストベースゲーム・PAPER・メリケン・NetHack・半熟英雄など）を24時間rollingで回します。
-現在の `text-game` 親枠は NInvaders・nsnake・Bastet・Moon Buggy・pacman4console の5本で、
-Robotsは登録されていません。Robots専用の固定時刻はなく、`[retro_corner].start_hour`は
+現在の `text-game` 親枠は NInvaders・nsnake・Bastet・Moon Buggy・pacman4console・
+Robots・GNU Robots・2048・Minesweeper・倉庫番・Connect Four・astroterm・chess-tui・
+Pokete・Wumpus・awkaster・Astra 3D の17本です。
+Robots専用の固定時刻はなく、`[retro_corner].start_hour`は
 共通rotation有効時には選択時刻へ影響しません。
 
 ```bash

@@ -38,6 +38,16 @@ def test_slice_filters_game_window_and_corrupt_lines(tmp_path):
     assert slice_corner_matches(tmp_path / 'missing.jsonl', 'gnurobots', 0, 999) == []
 
 
+def test_slice_accepts_iso_timestamps_from_resolver_agent(tmp_path):
+    log = tmp_path / 'robots.jsonl'
+    log.write_text('\n'.join([
+        '{"ts":"2026-09-10T19:00:00+09:00","game":"robots","score":10,"source":"agent"}',
+        '{"ts":"2026-09-10T19:01:00+09:00","game":"robots","score":20,"source":"agent"}',
+    ]) + '\n', encoding='utf-8')
+    got = slice_corner_matches(log, 'robots', 1789034400.0, 1789034460.0)
+    assert [m['score'] for m in got] == [10, 20]
+
+
 def test_summarize(tmp_path):
     assert summarize_matches([]) == {'n': 0, 'mean': 0.0, 'best': 0}
     assert summarize_matches([{'score': 10}, {'score': 30}]) == {'n': 2, 'mean': 20.0, 'best': 30}

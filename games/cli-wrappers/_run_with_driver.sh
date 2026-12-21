@@ -67,6 +67,42 @@ _docich_wrapper_stop_tree() {
   wait "$1" 2>/dev/null || true
 }
 
+# Natural one-match boundary for CLI round-boundary switching.
+# The CLI adapter observes the pane for "Another game?" before it stops the
+# runtime; the current match's scorelog record is already durable by the time
+# callers invoke this.  Keep the prompt visible briefly in a tmux pane so the
+# 0.5s boundary poll can observe it; non-tmux test runs do not need to wait.
+docich_wrapper_boundary_pause() {
+  if [ -n "${1:-}" ]; then
+    printf '\nAnother game?\nScore: %s\n' "$1"
+  else
+    printf '\nAnother game?\n'
+  fi
+  pause="${DOCICH_ROUND_BOUNDARY_PAUSE:-}"
+  if [ -z "$pause" ]; then
+    if [ -n "${TMUX_PANE:-}" ]; then
+      pause=2
+    else
+      pause=0
+    fi
+  fi
+  case "$pause" in
+    ''|*[!0-9]*) pause=0 ;;
+  esac
+  if [ "$pause" -gt 0 ]; then
+    sleep "$pause"
+  fi
+  return 0
+}
+
+# Clear a completed match boundary only when another match is about to start.
+# Keeping the final match's boundary visible lets the corner monitor observe
+# the terminal result after the wrapper stops; clearing before the next match
+# prevents the CLI adapter from mistaking a stale prompt for a new boundary.
+docich_wrapper_clear_boundary() {
+  printf '\033[2J\033[H'
+}
+
 docich_wrapper_run_with_driver() {
   driver_pid="$1"
   shift

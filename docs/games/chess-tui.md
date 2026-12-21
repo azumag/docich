@@ -1,0 +1,44 @@
+# chess-tui
+
+`chess-tui` はRust製のターミナルチェスTUIです（GPL-3.0）。ローカル対戦、
+UCIエンジン（Stockfish等）、Lichessに対応し、PGNビューアのオートプレイ機能を持ちます。
+
+## インストール
+
+Ubuntu 24.04の標準aptリポジトリには含まれていないため、環境に合わせて導入します。
+docichは自動インストールしません。
+
+- x-cmd: `x install chess-tui` または `x env use chess-tui`
+  （<https://www.x-cmd.com/ja/install/chess-tui>）
+- Cargo: `cargo install chess-tui`
+- 公式リリースの `.deb` / バイナリ
+- Homebrew: `brew install thomas-mauran/tap/chess-tui`
+
+`config/games/chess-tui.toml` の `[retro_corner].requires = ["chess-tui"]` を満たす
+環境だけが抽選候補になります。`CHESS_TUI_BIN` でPATH外の実体を指定する場合は
+`requires` にもその絶対パスを設定してください。
+
+## 自動プレイ（PGNオートプレイ）
+
+`games/cli-wrappers/chess_tui_docich.sh` が同梱のPGNミニチュアを
+`chess-tui --pgn <file> --no-sound --skin ASCII` で開き、PGNビューアの
+`Space`（オートプレイ切替）と `+`（速度上げ）をtmuxペインへ送信します。
+`CHESS_TUI_SCENE_SECONDS`（既定15秒）ごとに次の対局へ切り替え、
+`DOCICH_TARGET_MATCHES`（既定3）シーン上映します。
+
+同梱PGN:
+
+- `games/chess-tui/pgn/fools_mate.pgn`
+- `games/chess-tui/pgn/scholars_mate.pgn`
+- `games/chess-tui/pgn/legals_mate.pgn`
+
+各シーン終了時に `<state_dir>/scores/chess-tui.jsonl` へ記録を1行追記します
+（名局再生のためスコアは0固定）。StockfishやLichess接続は使いません。
+
+## 手動確認
+
+```bash
+chess-tui --pgn games/chess-tui/pgn/fools_mate.pgn --no-sound --skin ASCII
+```
+
+PGNビューアで `Space` を押すとオートプレイが始まり、`+` / `-` で速度を変更できます。

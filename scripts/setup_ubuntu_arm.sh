@@ -81,6 +81,7 @@ APT_PACKAGES=(
   moon-buggy         # CLI ゲーム Moon Buggy (issue #15)
   bastet             # CLI ゲーム Tetris 系 (issue #15)
   freedroid          # SDL/X11 ゲーム Freedroid Classic (issue #15, GPL-2+)
+  gawk               # awkaster（AWK製レイキャスター）の実行に必要
 )
 
 echo "==> apt-get update (パッケージ索引の更新のみ。インストール済みパッケージは変更しない)"

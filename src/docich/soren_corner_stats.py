@@ -28,7 +28,11 @@ from .hanjuku.state.regions import peek_owned_value
 
 
 DEFAULT_DOCICH_STATE_DIR = Path("/home/ubuntu/docich/run-soren-live")
-CONSOLE_GAMES = frozenset({"ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"})
+CONSOLE_GAMES = frozenset({
+    "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+    "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
+    "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
+})
 ACTIVE_STATUSES = frozenset(
     {"preparing", "starting", "active", "restoring", "recovery_required"}
 )
