@@ -31,6 +31,11 @@ ROOT = Path(sys.argv[1]).resolve()
 SERVE_PORT = 8080
 CDP_PORT = 9222
 LOCK = ROOT / "tmp/state/.runtime_recovery.lock"
+STAGE = [0]
+
+
+def stage(number):
+    STAGE[0] = number
 
 
 class Refused(Exception):
@@ -45,7 +50,7 @@ def read_env():
     path = ROOT / ".env"
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return
     values = {}
     for line in lines:
@@ -83,7 +88,11 @@ def cwd_of(pid):
 
 def bridge_pids():
     pids = []
-    for entry in Path("/proc").iterdir():
+    try:
+        entries = list(Path("/proc").iterdir())
+    except OSError:
+        return pids
+    for entry in entries:
         if not entry.name.isdigit():
             continue
         pid = int(entry.name)
@@ -138,14 +147,27 @@ def acquire_lease():
             age = 9999
         if age < 120:
             raise Refused(12, "recovery lease busy")
-        shutil.rmtree(LOCK, ignore_errors=True)
+        try:
+            if LOCK.is_dir():
+                shutil.rmtree(LOCK, ignore_errors=True)
+            else:
+                LOCK.unlink()
+        except OSError:
+            raise Refused(12, "recovery lease unavailable")
         try:
             LOCK.mkdir()
         except OSError:
             raise Refused(12, "recovery lease busy")
     except OSError:
         raise Refused(12, "recovery lease unavailable")
-    (LOCK / "owner").write_text("restart_soren_bridge %d %d\n" % (os.getpid(), int(time.time())), encoding="utf-8")
+    try:
+        (LOCK / "owner").write_text(
+            "restart_soren_bridge %d %d\n" % (os.getpid(), int(time.time())),
+            encoding="utf-8",
+        )
+    except OSError:
+        release_lease()
+        raise Refused(12, "recovery lease unavailable")
 
 
 def release_lease():
@@ -219,41 +241,59 @@ def yield_active():
 
 
 def run():
+    stage(1)
     if not ROOT.is_dir() or not (ROOT / "soviet_local.mjs").is_file():
         raise Refused(10, "production Soren root unavailable")
+    stage(2)
     read_env()
+    stage(3)
     if bridge_parked():
         raise Refused(11, "game lifecycle bridge is parked")
+    stage(4)
     old_pids = bridge_pids()
-    if not old_pids:
-        raise Refused(10, "main Soren bridge not found")
+    stage(5)
     acquire_lease()
     try:
+        stage(6)
         profile_raw = ""
         try:
             for line in (ROOT / ".env").read_text(encoding="utf-8").splitlines():
                 match = re.match(r"^SOREN_LOCAL_USER_DATA_DIR=(.*)$", line)
                 if match:
                     profile_raw = match.group(1).strip().strip("\"'")
-        except OSError:
+        except (OSError, UnicodeDecodeError):
             pass
         if not profile_raw:
             profile_raw = "tmp/soviet_local_chromium_profile"
         profile = Path(profile_raw)
         if not profile.is_absolute():
             profile = ROOT / profile
+        stage(7)
         for pid in old_pids:
             try:
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
-        subprocess.run(["tmux", "kill-session", "-t", "soren_bridge"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        stage(8)
+        tmux_bin = shutil.which("tmux") or ""
+        if tmux_bin:
+            try:
+                subprocess.run(
+                    [tmux_bin, "kill-session", "-t", "soren_bridge"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    check=False, timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        stage(9)
         kill_profile_chromium(profile)
+        stage(10)
         clean_profile(profile)
+        stage(11)
         deadline = time.time() + 15
         while time.time() < deadline and (port_pids(SERVE_PORT) or port_pids(CDP_PORT)):
             time.sleep(0.5)
+        stage(12)
         for port in (SERVE_PORT, CDP_PORT):
             holders = port_pids(port)
             if not holders:
@@ -280,17 +320,50 @@ def run():
             raise Refused(13, "port held by foreign process")
         if port_pids(SERVE_PORT) or port_pids(CDP_PORT):
             raise Refused(13, "bridge ports still held")
+        stage(13)
         log = ROOT / "tmp/soviet_local.log"
         if log.is_file() and log.stat().st_size > 0:
             backup = ROOT / "tmp/debug/soviet_local.log.pre-restart-%d" % int(time.time())
-            backup.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(log, backup)
+            try:
+                backup.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(log, backup)
+            except OSError:
+                pass
         cmd = (
             "cd %s && set -a && . ./.env && set +a && "
-            "exec node soviet_local.mjs > %s 2>&1"
-            % (shlex_quote(str(ROOT)), shlex_quote(str(log)))
+            "exec %s soviet_local.mjs > %s 2>&1"
+            % (
+                shlex_quote(str(ROOT)),
+                shlex_quote(shutil.which("node") or "/usr/bin/node"),
+                shlex_quote(str(log)),
+            )
         )
-        subprocess.run(["tmux", "new-session", "-d", "-s", "soren_bridge", cmd], check=True)
+        stage(14)
+        launched = False
+        if tmux_bin:
+            try:
+                result = subprocess.run(
+                    [tmux_bin, "new-session", "-d", "-s", "soren_bridge", cmd],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    check=False, timeout=15,
+                )
+                launched = result.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                launched = False
+        if not launched:
+            try:
+                subprocess.Popen(
+                    ["/bin/bash", "-c", cmd],
+                    cwd=str(ROOT), stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    start_new_session=True,
+                )
+                launched = True
+            except OSError:
+                launched = False
+        if not launched:
+            raise Refused(15, "bridge launch failed")
+        stage(15)
         verify_deadline = time.time() + 150
         new_pid = None
         while time.time() < verify_deadline:
@@ -335,4 +408,11 @@ if __name__ == "__main__":
     except Refused as exc:
         print("restart_soren_bridge: %s" % exc.reason, file=sys.stderr)
         raise SystemExit(exc.code)
+    except Exception as exc:
+        print(
+            "restart_soren_bridge: unexpected failure at stage %d (%s)"
+            % (STAGE[0], type(exc).__name__),
+            file=sys.stderr,
+        )
+        raise SystemExit(30 + STAGE[0])
 PY
