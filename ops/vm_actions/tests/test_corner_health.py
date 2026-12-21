@@ -155,6 +155,7 @@ class AssessTests(unittest.TestCase):
             "new_corner_game": "geography-world-view",
             "new_corner_end_reason": "none",
             "new_corner_start_failure_code": "none",
+            "new_corner_end_age_sec": -1,
             "rotation_status": "running",
             "queued_manual": "absent",
             "manual_pending": "absent",
@@ -242,6 +243,7 @@ class AssessTests(unittest.TestCase):
                 "readable": True,
                 "status": "interrupted",
                 "game": "geography-world-view",
+                "completed_at": NOW - 900,
             },
         }
         document["diagnostics"]["corners"] = {
@@ -253,6 +255,31 @@ class AssessTests(unittest.TestCase):
         snapshot = health.assess(document)["snapshot"]
         self.assertEqual(snapshot["new_corner_status"], "interrupted")
         self.assertEqual(snapshot["new_corner_game"], "geography-world-view")
+        self.assertEqual(snapshot["new_corner_end_age_sec"], 900)
+
+    def test_snapshot_new_corner_end_age_is_bounded_and_terminal_only(self):
+        for status, completed_at, expected in (
+            ("interrupted", NOW - 900, 900),
+            ("interrupted", "1970-01-24T03:18:20+00:00", 900),
+            ("completed", NOW - 60, 60),
+            ("failed", NOW - (30 * 86400) - 100, 30 * 86400),
+            ("interrupted", NOW + 301, -1),
+            ("interrupted", None, -1),
+            ("active", NOW - 900, -1),
+        ):
+            with self.subTest(status=status, completed_at=completed_at):
+                state = {
+                    "readable": True,
+                    "status": status,
+                    "game": "geography-world-view",
+                }
+                if completed_at is not None:
+                    state["completed_at"] = completed_at
+                document = base_document(states={"new_corner": state})
+                self.assertEqual(
+                    health.assess(document)["snapshot"]["new_corner_end_age_sec"],
+                    expected,
+                )
 
     def test_snapshot_and_start_failure_project_prepare_evidence(self):
         document = base_document(
@@ -280,6 +307,7 @@ class AssessTests(unittest.TestCase):
         snapshot = assessment["snapshot"]
         self.assertEqual(snapshot["new_corner_end_reason"], "switch-terminal-before-corner-active")
         self.assertEqual(snapshot["new_corner_start_failure_code"], "prepare_failed")
+        self.assertEqual(snapshot["new_corner_end_age_sec"], 900)
         self.assertEqual(snapshot["prepare_summary"],
                          "geography-world-view:material_unavailable/production/missing_keys/870s")
         self.assertEqual(len(assessment["abnormal"]), 1)
