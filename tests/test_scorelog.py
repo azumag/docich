@@ -19,5 +19,23 @@ class StrategyKeyTest(unittest.TestCase):
         self.assertNotEqual(scorelog.strategy_key(base), scorelog.strategy_key(changed))
 
 
+class TimestampTest(unittest.TestCase):
+    def test_accepts_numeric_and_iso_timestamps(self):
+        self.assertEqual(scorelog.parse_timestamp(100), 100.0)
+        self.assertEqual(scorelog.parse_timestamp("200"), 200.0)
+        self.assertEqual(
+            scorelog.parse_timestamp("2026-09-10T19:00:00+09:00"),
+            1789034400.0,
+        )
+        self.assertEqual(
+            scorelog.parse_timestamp("2026-09-10T10:00:00Z"),
+            1789034400.0,
+        )
+
+    def test_rejects_invalid_and_non_finite_timestamps(self):
+        for bad in (None, True, "", "nan", "inf", "not-a-date", [], {}):
+            self.assertIsNone(scorelog.parse_timestamp(bad), bad)
+
+
 if __name__ == "__main__":
     unittest.main()

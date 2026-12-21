@@ -1,0 +1,106 @@
+"""External driver for the original pokete package."""
+import json
+import os
+from pathlib import Path
+import subprocess
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DRIVER = ROOT / "games" / "pokete_auto.py"
+WRAPPER = ROOT / "games" / "cli-wrappers" / "pokete_docich.sh"
+FAKE = r'''#!/usr/bin/env python3
+import json, os, pathlib, sys, time
+save_dir = pathlib.Path(sys.argv[sys.argv.index("--save_dir") + 1])
+log = pathlib.Path(os.environ["FAKE_POKETE_LOG"])
+log.parent.mkdir(parents=True, exist_ok=True)
+with log.open("a", encoding="utf-8") as f:
+    f.write("ARGS " + " ".join(sys.argv[1:]) + "\n")
+while True:
+    ch = sys.stdin.read(1)
+    if not ch:
+        break
+    with log.open("a", encoding="utf-8") as f:
+        f.write(ch + "\n")
+    path = save_dir / "pokete.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["money"] = int(data.get("money", 0)) + 2
+    data["time"] = int(data.get("time", 0)) + 1
+    path.write_text(json.dumps(data), encoding="utf-8")
+'''
+
+
+def _write_fake(tmp_path):
+    fake = tmp_path / "pokete"
+    fake.write_text(FAKE, encoding="utf-8")
+    fake.chmod(0o700)
+    return fake
+
+
+def test_pokete_config_uses_real_package_and_external_driver():
+    text = (ROOT / "config" / "games" / "pokete.toml").read_text(encoding="utf-8")
+    assert 'command = "/bin/sh games/cli-wrappers/pokete_docich.sh"' in text
+    assert 'requires = ["pokete"]' in text
+    assert "self_play = true" in text
+    assert (ROOT / "games" / "pokete_auto.py").is_file()
+
+
+def test_pokete_driver_sends_keys_and_reads_save(tmp_path):
+    fake = _write_fake(tmp_path)
+    log = tmp_path / "log"
+    save_dir = tmp_path / "save"
+    scorelog = tmp_path / "scores" / "pokete.jsonl"
+    env = {**os.environ, "FAKE_POKETE_LOG": str(log)}
+    result = subprocess.run(
+        [
+            "python3", str(DRIVER), "--bin", str(fake),
+            "--save-dir", str(save_dir), "--scorelog", str(scorelog),
+            "--scene-seconds", "0.5", "--key-interval", "0.05",
+            "--startup-delay", "0.05", "--reset",
+        ],
+        env=env, capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, result.stderr
+    lines = log.read_text(encoding="utf-8").splitlines()
+    assert lines[0].startswith("ARGS ")
+    assert "--save_dir" in lines[0] and "--no_audio" in lines[0]
+    sent = [line for line in lines[1:] if line in {"y", "w", "a", "s", "d"}]
+    assert sent, lines
+    rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["game"] == "pokete"
+    assert rows[0]["score"] > 0
+
+
+def test_pokete_wrapper_runs_two_scenes(tmp_path):
+    fake = _write_fake(tmp_path)
+    log = tmp_path / "log"
+    scorelog = tmp_path / "run" / "scores" / "pokete.jsonl"
+    env = {
+        **os.environ,
+        "FAKE_POKETE_LOG": str(log),
+        "POKETE_BIN": str(fake),
+        "POKETE_MAX_MATCHES": "2",
+        "POKETE_SCENE_SECONDS": "1",
+        "POKETE_SCORELOG": str(scorelog),
+        "POKETE_SAVE_DIR": str(tmp_path / "save"),
+    }
+    result = subprocess.run(
+        ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, result.stderr
+    rows = [json.loads(line) for line in scorelog.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) == 2
+    assert all(row["game"] == "pokete" for row in rows)
+
+
+def test_pokete_wrapper_rejects_invalid_scene_seconds(tmp_path):
+    env = {
+        **os.environ,
+        "POKETE_BIN": "/bin/true",
+        "POKETE_SCENE_SECONDS": "0",
+        "POKETE_SCORELOG": str(tmp_path / "scores.jsonl"),
+    }
+    result = subprocess.run(
+        ["/bin/sh", str(WRAPPER)], env=env, capture_output=True, text=True, timeout=5,
+    )
+    assert result.returncode == 2

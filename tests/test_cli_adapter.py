@@ -114,6 +114,224 @@ class TestPrepare(CliAdapterTestBase):
             else:
                 self.assertIn(f"{name}={values[name]}", assignments)
 
+    def test_gnurobots_launch_passes_only_whitelisted_target_values(self):
+        game = config.GameConfig(
+            name="gnurobots",
+            title="GNU Robots",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "gnurobots.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "GNUROBOTS_MAX_MATCHES": "2",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/gnurobots/gnurobots_docich.sh"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertIn("GNUROBOTS_MAX_MATCHES=2", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
+    def test_selfplay_launch_passes_state_dir_and_target_matches(self):
+        game = config.GameConfig(
+            name="twenty48",
+            title="2048",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "twenty48.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/cli-wrappers/selfplay_docich.sh", "twenty48"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
+    def test_astroterm_launch_passes_allowlisted_runtime_values(self):
+        game = config.GameConfig(
+            name="astroterm",
+            title="astroterm",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "astroterm.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "ASTROTERM_BIN": "/opt/bin/astroterm",
+            "ASTROTERM_SCENE_SECONDS": "20",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/cli-wrappers/astroterm_docich.sh"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertIn("ASTROTERM_BIN=/opt/bin/astroterm", assignments)
+        self.assertIn("ASTROTERM_SCENE_SECONDS=20", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
+    def test_chess_tui_launch_passes_allowlisted_runtime_values(self):
+        game = config.GameConfig(
+            name="chess-tui",
+            title="Chess TUI",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "chess-tui.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "CHESS_TUI_BIN": "/opt/bin/chess-tui",
+            "CHESS_TUI_SCENE_SECONDS": "20",
+            "CHESS_TUI_PGN_DIR": "/opt/pgn",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/cli-wrappers/chess_tui_docich.sh"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertIn("CHESS_TUI_BIN=/opt/bin/chess-tui", assignments)
+        self.assertIn("CHESS_TUI_SCENE_SECONDS=20", assignments)
+        self.assertIn("CHESS_TUI_PGN_DIR=/opt/pgn", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
+    def test_wumpus_launch_passes_allowlisted_runtime_values(self):
+        game = config.GameConfig(
+            name="wumpus",
+            title="Hunt the Wumpus",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "wumpus.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "WUMPUS_BIN": "/opt/bin/wumpus",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/cli-wrappers/wumpus_docich.sh"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertIn("WUMPUS_BIN=/opt/bin/wumpus", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
+    def test_awkaster_launch_passes_allowlisted_runtime_values(self):
+        game = config.GameConfig(
+            name="awkaster",
+            title="awkaster",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "awkaster.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "GAWK_BIN": "/opt/bin/gawk",
+            "AWKASTER_AWK": "/opt/awkaster.awk",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/cli-wrappers/awkaster_docich.sh"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertIn("GAWK_BIN=/opt/bin/gawk", assignments)
+        self.assertIn("AWKASTER_AWK=/opt/awkaster.awk", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
+    def test_astra_launch_passes_allowlisted_runtime_values(self):
+        game = config.GameConfig(
+            name="astra",
+            title="Astra 3D",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "astra.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "ASTRA_MAIN": "/opt/astra/main.py",
+            "ASTRA_SCENE_SECONDS": "20",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/cli-wrappers/astra_docich.sh"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertIn("ASTRA_MAIN=/opt/astra/main.py", assignments)
+        self.assertIn("ASTRA_SCENE_SECONDS=20", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
+    def test_pokete_launch_passes_allowlisted_runtime_values(self):
+        game = config.GameConfig(
+            name="pokete",
+            title="Pokete",
+            adapter="cli",
+            raw={},
+            path=self.repo_root / "config" / "games" / "pokete.toml",
+        )
+        values = {
+            "DOCICH_TARGET_MATCHES": "2",
+            "POKETE_BIN": "/opt/bin/pokete",
+            "POKETE_SCENE_SECONDS": "15",
+            "DOCICH_UNLISTED_SECRET": "must-not-pass",
+        }
+        with mock.patch.dict("os.environ", values), mock.patch(
+            "docich.adapters.cli_game.procs.which", return_value="/usr/bin/env"
+        ):
+            command = cli_game._game_launch_command(
+                self.g, game, ["/bin/sh", "games/cli-wrappers/pokete_docich.sh"]
+            )
+
+        assignments = set(command[1:])
+        self.assertIn(f"DOCICH_STATE_DIR={Path(self.g.state_dir).resolve()}", assignments)
+        self.assertIn("DOCICH_TARGET_MATCHES=2", assignments)
+        self.assertIn("POKETE_BIN=/opt/bin/pokete", assignments)
+        self.assertIn("POKETE_SCENE_SECONDS=15", assignments)
+        self.assertNotIn("DOCICH_UNLISTED_SECRET=must-not-pass", assignments)
+
     def test_which_resolves_command_head_to_absolute_path(self):
         tmux = FakeTmux()
         ctx = self._make_ctx(cli_raw={"command": "nethack"}, tmux=tmux)

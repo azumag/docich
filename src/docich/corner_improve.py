@@ -309,6 +309,8 @@ def _safe_detail(value: BaseException | str) -> str:
 
 def slice_corner_matches(log_path, game: str, start_ts: float, end_ts: float) -> list[dict]:
     """Match entries of one corner window from a scorelog jsonl file."""
+    from .resolver.scorelog import parse_timestamp
+
     matches: list[dict] = []
     try:
         lines = Path(log_path).read_text(encoding="utf-8").splitlines()
@@ -322,7 +324,9 @@ def slice_corner_matches(log_path, game: str, start_ts: float, end_ts: float) ->
         if not isinstance(entry, dict) or entry.get("game") != game:
             continue
         try:
-            ts = float(entry.get("ts", 0) or 0)
+            ts = parse_timestamp(entry.get("ts"))
+            if ts is None:
+                continue
             score = int(entry.get("score"))
         except (TypeError, ValueError):
             continue

@@ -15,7 +15,11 @@ sys.path.insert(0, str(ROOT / "src"))
 from docich.config import load_game, load_global
 from docich.retro_corner import RetroCornerError, RetroCornerManager, load_retro_corner_config
 
-EXISTING = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"]
+EXISTING = [
+    "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+    "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
+    "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
+]
 
 
 @pytest.fixture
@@ -48,7 +52,7 @@ def test_live_registration_is_enabled_but_keeps_vm_prerequisites_separate(manage
         "audio_latency_ms": 289,
         "audio_volume_percent": 75,
     }
-    assert manager._rotation_interval_seconds() == 86400 / 6
+    assert manager._rotation_interval_seconds() == 86400 / 18
 
 
 def test_vm_only_rom_gate_keeps_local_checkout_out_of_candidates(manager, monkeypatch):

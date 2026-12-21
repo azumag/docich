@@ -376,7 +376,11 @@ def test_paper_rotation_replays_same_request_and_remains_non_live(tmp_path, monk
     assert len(calls) == 2
 
 
-TEXT_GAMES = ("ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console")
+TEXT_GAMES = (
+    "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+    "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
+    "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
+)
 
 
 def _text_game_adapter(tmp_path, monkeypatch, *, playable=TEXT_GAMES):
@@ -385,7 +389,7 @@ def _text_game_adapter(tmp_path, monkeypatch, *, playable=TEXT_GAMES):
     path = tmp_path / "config.toml"
     path.write_text(
         '[paths]\nstate_dir="run"\n'
-        '[retro_corner]\ngames=["ninvaders","nsnake","bastet","moon-buggy","pacman4console"]\n'
+        '[retro_corner]\ngames=["ninvaders","nsnake","bastet","moon-buggy","pacman4console","robots","gnurobots","twenty48","minesweeper","sokoban","connect4","astroterm","chess-tui","pokete","wumpus","awkaster","astra"]\n'
     )
     corner = Corner(
         "text-game", "text_game", "text-game",
@@ -437,7 +441,7 @@ def test_text_game_manual_pin_keeps_individual_manual_runner_compatible(tmp_path
     adapter = _text_game_adapter(tmp_path, monkeypatch)
     assert adapter._select_game("manual-request", pinned="nsnake") == "nsnake"
     with pytest.raises(CornerExecutionError):
-        adapter._select_game("manual-request", pinned="robots")
+        adapter._select_game("manual-request", pinned="nethack")
 
 
 def test_text_game_nsnake_target_is_scoped_to_runtime(tmp_path, monkeypatch):
@@ -453,6 +457,20 @@ def test_text_game_nsnake_target_is_scoped_to_runtime(tmp_path, monkeypatch):
     assert adapter.manager.config == original
     assert "DOCICH_TARGET_MATCHES" not in os.environ
     assert "NSNAKE_MAX_MATCHES" not in os.environ
+
+
+def test_text_game_gnurobots_target_is_scoped_to_runtime(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    monkeypatch.setattr(adapter, "_select_game", lambda _request_id, pinned=None: "gnurobots")
+    for name in ("DOCICH_TARGET_MATCHES", "GNUROBOTS_MAX_MATCHES"):
+        monkeypatch.delenv(name, raising=False)
+    original = adapter.manager.config
+    with adapter.runtime_environment({"request_id": "target-request"}):
+        assert os.environ["DOCICH_TARGET_MATCHES"] == "3"
+        assert os.environ["GNUROBOTS_MAX_MATCHES"] == "3"
+    assert adapter.manager.config == original
+    assert "DOCICH_TARGET_MATCHES" not in os.environ
+    assert "GNUROBOTS_MAX_MATCHES" not in os.environ
 
 
 def test_text_game_moon_buggy_abba_environment_is_preserved(tmp_path, monkeypatch):
@@ -540,7 +558,7 @@ def test_text_game_observations_are_limited_to_owned_subgames(tmp_path, monkeypa
     adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
     adapter.state_path.write_text(json.dumps({"status": "completed", "game": "nsnake"}))
     manual = adapter.state_path.with_name("retro_corner_manual.json")
-    manual.write_text(json.dumps({"status": "completed", "game": "robots"}))
+    manual.write_text(json.dumps({"status": "completed", "game": "nethack"}))
 
     states = list(adapter.observations())
 

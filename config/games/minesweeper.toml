@@ -1,0 +1,30 @@
+[game]
+name = "minesweeper"
+title = "Minesweeper"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = false
+
+[cli]
+command = "/bin/sh games/cli-wrappers/selfplay_docich.sh minesweeper"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+[corner]
+self_play = true
+intro = "マインスイーパーは数字のヒントから地雷を推理して安全なマスを開くパズルです。自動プレイで論理的に安全なマスを開き、地雷を旗で立てます。"
+
+[retro_corner]
+unattended = true
+requires = ["python3"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[Minesweeper]"

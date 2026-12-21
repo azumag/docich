@@ -64,6 +64,7 @@ TARGET_MATCH_ENV = {
     "bastet": "BASTET_MAX_MATCHES",
     "moon-buggy": "MOONBUGGY_MAX_MATCHES",
     "pacman4console": "PACMAN_MAX_MATCHES",
+    "gnurobots": "GNUROBOTS_MAX_MATCHES",
 }
 
 

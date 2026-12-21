@@ -1,0 +1,31 @@
+[game]
+name = "chess-tui"
+title = "Chess TUI"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = false
+
+[cli]
+command = "/bin/sh games/cli-wrappers/chess_tui_docich.sh"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+# Rust製チェスTUI。同梱のPGNミニチュアをPGNビューアのオートプレイで上映する。
+[corner]
+self_play = true
+intro = "chess-tuiはターミナルで遊べるチェスTUIです。同梱の名局ミニチュアをオートプレイで再生します。"
+
+[retro_corner]
+unattended = true
+requires = ["chess-tui"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[ChessTUI]"

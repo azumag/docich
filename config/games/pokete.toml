@@ -1,0 +1,31 @@
+[game]
+name = "pokete"
+title = "Pokete"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = false
+
+[cli]
+command = "/bin/sh games/cli-wrappers/pokete_docich.sh"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+# 元のpoketeパッケージを外部オートプレイヤーがPTY経由で操作する。
+[corner]
+self_play = true
+intro = "Poketeはターミナルで動くモンスター育成RPGです。外部オートプレイヤーが操作し、草むらでの遭遇やバトルを進めます。"
+
+[retro_corner]
+unattended = true
+requires = ["pokete"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[Pokete]"

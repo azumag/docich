@@ -88,7 +88,11 @@ def test_flat_live_catalog_and_financial_boundary():
     assert not any(c.id == "retro" for c in catalog)
     text_game = next(c for c in catalog if c.id == "text-game")
     assert text_game.adapter == "text_game" and text_game.game == "text-game"
-    assert text_game.games == ("ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console")
+    assert text_game.games == (
+        "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+        "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
+        "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
+    )
     assert text_game.target_matches_by_game == {"nsnake": 1}
     assert text_game.duration_class == "short"
     assert next(c for c in catalog if c.id == "weather").duration_class == "short"

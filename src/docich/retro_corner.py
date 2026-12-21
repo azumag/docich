@@ -2759,15 +2759,16 @@ class RetroCornerManager:
 
     def _target_reached(self, state: dict) -> bool:
         """設定試合数の検知: scorelogの当該コーナー開始以降の件数で判定する。"""
+        from .resolver.scorelog import parse_timestamp
+
         target = state.get("target_matches")
         if type(target) is not int or not 1 <= target <= 100:
             return False
         game = state.get("game")
         if not isinstance(game, str) or not game:
             return False
-        try:
-            start_ts = dt.datetime.fromisoformat(str(state.get("started_at"))).timestamp()
-        except (ValueError, TypeError, OverflowError, OSError):
+        start_ts = parse_timestamp(state.get("started_at"))
+        if start_ts is None:
             return False
         log_path = Path(self.g.state_dir) / "scores" / f"{game}.jsonl"
         try:
@@ -2782,9 +2783,8 @@ class RetroCornerManager:
                 continue
             if not isinstance(entry, dict) or entry.get("game") != game:
                 continue
-            try:
-                ts = float(entry.get("ts", 0) or 0)
-            except (TypeError, ValueError):
+            ts = parse_timestamp(entry.get("ts"))
+            if ts is None:
                 continue
             if ts >= start_ts:
                 count += 1

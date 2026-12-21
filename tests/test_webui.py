@@ -1875,7 +1875,7 @@ class TestHttpHandlers(unittest.TestCase):
             'enabled = true\n'
             'schedule_mode = "queue"\n'
             'corners = [{id = "text-game", adapter = "text_game", game = "text-game", '
-            'games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"], '
+            'games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console", "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4", "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra"], '
             'target_matches_by_game = { nsnake = 1 }}]\n',
             encoding="utf-8",
         )
@@ -2961,7 +2961,11 @@ class TestHttpHandlers(unittest.TestCase):
     def test_post_corners_start_queues_text_game_parent_and_projects_subgames(self):
         self._write_text_game_catalog_config()
         self._write_rotation_state(status="ready", pending=None)
-        playable = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"]
+        playable = [
+            "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+            "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
+            "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
+        ]
         with mock.patch("docich.retro_corner.RetroCornerManager._playable_games",
                         return_value=playable), \
                 mock.patch("docich.webui.subprocess.Popen") as popen:

@@ -1,0 +1,31 @@
+[game]
+name = "awkaster"
+title = "awkaster"
+adapter = "cli"
+
+[lifecycle]
+require_round_boundary = false
+
+[cli]
+command = "/bin/sh games/cli-wrappers/awkaster_docich.sh"
+cols = 80
+rows = 24
+font = "monospace"
+font_size = 18
+
+[agent]
+enabled = false
+
+# AWK製レイキャスター（Wolfenstein 3D風）。vendoredソースを自動操作で上映する。
+[corner]
+self_play = true
+intro = "awkasterはAWKで書かれたレイキャスターFPSです。自動操作でダンジョンを探索し、モンスターを撃ちながらエレベーターを目指します。"
+
+[retro_corner]
+unattended = true
+requires = ["gawk"]
+
+[twitch]
+category_id = "1469308723"
+category_name = "Software and Game Development"
+title_prefix = "[awkaster]"

@@ -77,7 +77,11 @@ def cli_command_list(game) -> list[str]:
 
 def _game_launch_command(g, game, command: list[str]) -> list[str]:
     """Pass fixed runtime paths through tmux to CLI wrappers that need them."""
-    if game.name not in {"ninvaders", "moon-buggy", "bastet", "nsnake", "pacman4console"}:
+    if game.name not in {
+        "ninvaders", "moon-buggy", "bastet", "nsnake", "pacman4console", "gnurobots",
+        "twenty48", "minesweeper", "sokoban", "connect4", "astroterm", "chess-tui",
+        "pokete", "wumpus", "awkaster", "astra",
+    }:
         return command
     env_bin = procs.which("env")
     if not env_bin:
@@ -85,16 +89,26 @@ def _game_launch_command(g, game, command: list[str]) -> list[str]:
             raise AdapterError("NInvaders の状態パスを渡す env コマンドが見つかりません")
         raise AdapterError("Moon Buggyの状態パスを渡す env コマンドが見つかりません")
     values = {"DOCICH_STATE_DIR": str(Path(g.state_dir).resolve())}
-    if game.name == "moon-buggy":
-        for name in (
-            "DOCICH_TARGET_MATCHES",
-            "MOONBUGGY_MAX_MATCHES",
-            "DOCICH_MOON_BUGGY_AB_STATE",
-            "DOCICH_MOON_BUGGY_AB_ACTIVE",
+    extra_env = {
+        "moon-buggy": (
+            "DOCICH_TARGET_MATCHES", "MOONBUGGY_MAX_MATCHES",
+            "DOCICH_MOON_BUGGY_AB_STATE", "DOCICH_MOON_BUGGY_AB_ACTIVE",
             "DOCICH_MOON_BUGGY_AB_REQUEST",
-        ):
-            if name in os.environ:
-                values[name] = os.environ[name]
+        ),
+        "gnurobots": ("DOCICH_TARGET_MATCHES", "GNUROBOTS_MAX_MATCHES"),
+        "astroterm": ("DOCICH_TARGET_MATCHES", "ASTROTERM_BIN", "ASTROTERM_SCENE_SECONDS"),
+        "chess-tui": (
+            "DOCICH_TARGET_MATCHES", "CHESS_TUI_BIN",
+            "CHESS_TUI_SCENE_SECONDS", "CHESS_TUI_PGN_DIR",
+        ),
+        "wumpus": ("DOCICH_TARGET_MATCHES", "WUMPUS_BIN"),
+        "awkaster": ("DOCICH_TARGET_MATCHES", "GAWK_BIN", "AWKASTER_AWK"),
+        "astra": ("DOCICH_TARGET_MATCHES", "ASTRA_MAIN", "ASTRA_SCENE_SECONDS"),
+        "pokete": ("DOCICH_TARGET_MATCHES", "POKETE_BIN", "POKETE_SCENE_SECONDS"),
+    }
+    for name in extra_env.get(game.name, ("DOCICH_TARGET_MATCHES",)):
+        if name in os.environ:
+            values[name] = os.environ[name]
     from ..record_clips import enabled
     if enabled(g) and not os.environ.get("DOCICH_MOON_BUGGY_AB_STATE"):
         import uuid

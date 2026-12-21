@@ -18,8 +18,10 @@ section show_status.sh embeds in the broadcast sidebar.
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import json
+import math
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -46,6 +48,31 @@ def scores_path(state_dir, game: str) -> Path:
 
 def _now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def parse_timestamp(value: object) -> float | None:
+    """Parse a scorelog ``ts`` as epoch seconds (numeric or ISO-8601)."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+        return number if math.isfinite(number) else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    text = value.strip()
+    try:
+        number = float(text)
+    except ValueError:
+        number = None
+    if number is not None and math.isfinite(number):
+        return number
+    try:
+        parsed = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    return parsed.timestamp()
 
 
 def record(state_dir, game: str, score: int, *, source: str = "live", extra: dict | None = None) -> dict:

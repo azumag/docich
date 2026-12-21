@@ -17,6 +17,9 @@ class TestRobotsConfig(unittest.TestCase):
         # Timeout contract: resolver matches outlast the 600s request
         # default, so the game extends only the boundary wait.
         self.assertEqual(game.lifecycle.boundary_timeout_s, 7200.0)
+        self.assertTrue(game.raw["corner"]["self_play"])
+        self.assertTrue(game.raw["retro_corner"]["unattended"])
+        self.assertEqual(game.raw["retro_corner"]["requires"], ["/usr/games/robots"])
 
     def test_boundary_timeout_accepts_plain_numbers(self):
         self.assertEqual(

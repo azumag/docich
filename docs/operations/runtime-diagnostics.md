@@ -922,8 +922,10 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
 
 `diagnostics.corners.retro_scores` は、配信のスコア統計パネルの元になる
 `<state_dir>/scores/<game>.jsonl`（1試合終了につき1レコード）の**末尾だけ**を
-固定ゲーム集合（`gnurobots` / `ninvaders` / `nsnake` / `bastet` / `moon-buggy` /
-`pacman4console`）について投影する。試合終了画面が残ったまま wrapper が
+固定ゲーム集合（`gnurobots` / `robots` / `ninvaders` / `nsnake` / `bastet` / `moon-buggy` /
+`pacman4console` / `twenty48` / `minesweeper` / `sokoban` / `connect4` / `astroterm` /
+`chess-tui` / `pokete` / `wumpus` / `awkaster` / `astra`）について投影する。
+試合終了画面が残ったまま wrapper が
 在プレイと誤認し続けると、同じ確定スコアが poll ごとに追記される。この回帰を
 正規の read-only 経路で照合できるようにするのが目的で、public リポジトリでは
 `exec` が使えないため、この投影が唯一の観測点になる。

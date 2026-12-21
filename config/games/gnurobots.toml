@@ -3,14 +3,16 @@ name = "gnurobots"
 title = "GNU Robots"
 adapter = "cli"
 
-# ゲームプロセスは試合ごとに終了し、wrapper (/usr/local/bin/gnurobots_docich)
-# が pane を維持する。docich CLI adapter には wrapper 型ゲームの丸境界フックが
-# まだ無いため、切替は従来の immediate-quiesce 経路を使う (試合は数十秒で終わる)。
+# ゲームプロセスは試合ごとに終了し、tracked wrapper
+# (games/gnurobots/gnurobots_docich.sh) が pane を維持する。docich CLI adapter
+# には wrapper 型ゲームの丸境界フックがまだ無いため、切替は従来の
+# immediate-quiesce 経路を使う (試合は数十秒で終わる)。
 [lifecycle]
 require_round_boundary = false
 
 [cli]
-command = "/usr/local/bin/gnurobots_docich"
+# docich の systemd unit は repo root を WorkingDirectory にしている。
+command = "/bin/sh games/gnurobots/gnurobots_docich.sh"
 cols = 80
 rows = 24
 font = "monospace"
@@ -23,6 +25,11 @@ enabled = false  # ゲームが resolver script で自走するため per-move a
 [corner]
 self_play = true
 intro = "GNU Robotsは敵ロボットから逃げながら自機を操る古典プログラミングゲームです。改善済み戦略が自動プレイし、ロボットを岩や残骸にぶつけて消していきます。"
+
+[retro_corner]
+unattended = true
+# rolling/lottery mode で「遊べる」= この実行ファイルが実在すること。
+requires = ["/usr/local/bin/gnurobots"]
 
 # Twitch 配信カテゴリー・タイトル連動 (soviet_now update_stream_game.sh が読む)。
 # IGDB に GNU Robots 項目は無い (2026-09-06 照合済み)。ボットプログラミング実況として

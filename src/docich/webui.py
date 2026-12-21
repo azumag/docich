@@ -1972,8 +1972,11 @@ _CORNER_QUEUED_MANUAL_LABELS = {
     "kenbun": ("kenbun", "見聞コーナー"),
 }
 _MANUAL_RESERVATION_CORNERS = frozenset({
-    "gnurobots", "text-game", "ninvaders", "nsnake", "bastet", "moon-buggy",
-    "pacman4console", "nethack", ORIGINAL, SPEEDRUN, "soren91", "paper",
+    "gnurobots", "robots", "text-game", "ninvaders", "nsnake", "bastet", "moon-buggy",
+    "pacman4console", "twenty48", "minesweeper", "sokoban", "connect4",
+    "astroterm", "chess-tui", "nethack", ORIGINAL, SPEEDRUN,
+    "pokete", "wumpus", "awkaster", "astra",
+    "soren91", "paper",
     "meriken", "tsuitate",
     "yosou-oh",
     "doushi-card",

@@ -280,12 +280,12 @@ class DocichCornerStatsTest(unittest.TestCase):
         self.assertNotIn("Score Distribution", rendered)
 
     def test_retro_filters_other_games_and_bad_rows_but_keeps_long_history(self):
-        self._state("retro_corner.json", game="robots", started_at=200)
-        log = self.root / "scores/robots.jsonl"
+        self._state("retro_corner.json", game="freedroid", started_at=200)
+        log = self.root / "scores/freedroid.jsonl"
         log.parent.mkdir()
-        rows = [{"game": "robots", "score": i, "ts": i} for i in range(250)]
+        rows = [{"game": "freedroid", "score": i, "ts": i} for i in range(250)]
         rows += [{"game": "other", "score": 999999, "ts": 300},
-                 {"game": "robots", "score": True}, {"game": "robots", "score": "NaN"}]
+                 {"game": "freedroid", "score": True}, {"game": "freedroid", "score": "NaN"}]
         log.write_text("\n".join(json.dumps(row) for row in rows) + "\n{partial")
         corner = load_active_corner(self.root)
         self.assertEqual(len(corner["scores"]), 250)
@@ -1474,7 +1474,11 @@ class ConsoleProgressTest(unittest.TestCase):
         return load_active_corner(self.root, now=200)
 
     def test_session_excludes_previous_future_and_other_game_results(self):
-        for game in ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"]:
+        for game in [
+            "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+            "robots", "gnurobots", "twenty48", "minesweeper", "sokoban", "connect4",
+            "astroterm", "chess-tui", "pokete", "wumpus", "awkaster", "astra",
+        ]:
             with self.subTest(game=game):
                 c = self.console(game=game)
                 p = c["console"]
@@ -1571,7 +1575,7 @@ class ConsoleProgressTest(unittest.TestCase):
         self.assertNotIn("private", "\n".join(sd.render_docich_corner_stats(c)))
         c = self.console(end_reason=["arbitrary"], last_error_code="sentinel-secret")
         self.assertIsNone(c["console"]["reason"])
-        c = self.console(game="robots")
+        c = self.console(game="nethack")
         self.assertNotIn("console", c)
 
     def test_every_reason_keeps_live_score_unobserved_in_the_fitted_feed(self):
