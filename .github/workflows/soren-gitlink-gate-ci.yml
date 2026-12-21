@@ -5,12 +5,22 @@ on:
     paths:
       - '.github/scripts/soren_gitlink_gate.py'
       - 'tests/test_soren_gitlink_gate.py'
+      - '.github/scripts/soren_candidate_pin.py'
+      - 'tests/test_soren_candidate_pin.py'
+      - '.github/scripts/soren_candidate_pin_merge_preflight.py'
+      - 'tests/test_soren_candidate_pin_merge_preflight.py'
+      - '.github/workflows/soren-candidate-pin.yml'
       - '.github/workflows/soren-gitlink-gate-ci.yml'
   push:
     branches: [main]
     paths:
       - '.github/scripts/soren_gitlink_gate.py'
       - 'tests/test_soren_gitlink_gate.py'
+      - '.github/scripts/soren_candidate_pin.py'
+      - 'tests/test_soren_candidate_pin.py'
+      - '.github/scripts/soren_candidate_pin_merge_preflight.py'
+      - 'tests/test_soren_candidate_pin_merge_preflight.py'
+      - '.github/workflows/soren-candidate-pin.yml'
       - '.github/workflows/soren-gitlink-gate-ci.yml'
 
 permissions:
@@ -31,4 +41,4 @@ jobs:
       - name: Install test dependencies
         run: python3 -m pip install -r requirements-test.txt
       - name: Run gitlink gate contracts
-        run: python3 -m pytest -q tests/test_soren_gitlink_gate.py
+        run: python3 -m pytest -q tests/test_soren_gitlink_gate.py tests/test_soren_candidate_pin.py tests/test_soren_candidate_pin_merge_preflight.py
