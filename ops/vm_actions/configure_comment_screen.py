@@ -186,7 +186,8 @@ def _jev_configured(env_values: dict[str, str]) -> bool:
     raw_route = env_values.get("DOCICH_JEV_ROUTE") or "direct"
     try:
         from docich.semantic_decision import transport
-        from docich.semantic_decision.routes import parse_route_chain, resolve_route
+        from docich.semantic_decision.routes import (
+            parse_route_chain, resolve_endpoint, resolve_route)
         chain = parse_route_chain(raw_route)
     except Exception:
         return False
@@ -194,13 +195,15 @@ def _jev_configured(env_values: dict[str, str]) -> bool:
         try:
             profile = resolve_route(name)
         except Exception:
-            continue
+            return False
         if not transport._valid_key(env_values.get(profile.credential_env, "")):
+            # The classifier returns missing_key and fails over to the next route.
             continue
-        if profile.account_env is not None:
-            account = env_values.get(profile.account_env, "")
-            if not isinstance(account, str) or re.fullmatch(r"[0-9a-f]{32}", account) is None:
-                continue
+        try:
+            resolve_endpoint(profile, env_values)
+        except (ValueError, TypeError):
+            # invalid_config is not a failover status: the classifier stops here.
+            return False
         return True
     return False
 

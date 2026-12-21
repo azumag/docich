@@ -6,7 +6,7 @@ PR #1235 の画面要否判定に続く実装。分類の契約は [comment-scre
 
 2026-12-21 のオーナー決定（案A）で、画像送信を Direct HTTP アダプターへ復旧した。`local` プロバイダ退役（#6709）以降は `IMAGE_PROVIDERS` が空だったため、それ以前は設定しても撮影前にテキスト縮退していた。現在は `policy.DIRECT_CHAT_PROVIDERS` と `images.IMAGE_PROVIDERS` が一致し、Direct HTTP の OpenAI 互換 `messages` に text+JPEG data URL を送れる。画像対応モデルは名前から推測せず、`DOCICH_LLM_IMAGE_AGENTS` に実機確認済みの完全一致モデルを明示した時だけ使う。設定した対応モデルがなければ撮影せずテキストで返答する。
 
-本番有効化は既定offのまま、owner-only固定操作（`probe_image_model` → `configure_comment_screen`、停止は `disable_comment_screen`）で行う。対象は `:99.0` / `1280x720`、canonical scene `/home/ubuntu/docich/run-soren-live/game_switch.json`、1バッチ最大1枚、`screen_need=required` のみ。`configure_comment_screen` は Jev設定済み（`COMMENT_CLASSIFIER_BACKEND=jev` かつ `DOCICH_JEV_ROUTE` の実効チェーン内のいずれかのルートに、分類器と同じキー検証で有効な認証があること）・選択モデルのプロバイダ認証設定・Pillow/X11/scene のキャプチャ preflight をすべて確認してから `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。Jev未設定なら `jev_not_configured`、プロバイダ未設定なら `image_provider_not_configured` で停止する。`probe_image_model` は5種類の合成数字JPEGから毎回3問を無作為に選び、全問を指定形式（数字1文字）で正答した場合だけ `ok` とする。
+本番有効化は既定offのまま、owner-only固定操作（`probe_image_model` → `configure_comment_screen`、停止は `disable_comment_screen`）で行う。対象は `:99.0` / `1280x720`、canonical scene `/home/ubuntu/docich/run-soren-live/game_switch.json`、1バッチ最大1枚、`screen_need=required` のみ。`configure_comment_screen` は Jev設定済み（`COMMENT_CLASSIFIER_BACKEND=jev` かつ `DOCICH_JEV_ROUTE` の実効チェーンを分類器と同じ順で検証し、`missing_key` だけ次ルートへ進み、キーがあるルートの `resolve_endpoint` が `invalid_config` ならそこで拒否）・選択モデルのプロバイダ認証設定・Pillow/X11/scene のキャプチャ preflight をすべて確認してから `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。Jev未設定なら `jev_not_configured`、プロバイダ未設定なら `image_provider_not_configured` で停止する。`probe_image_model` は5種類の合成数字JPEGから毎回3問を無作為に選び、全問を指定形式（数字1文字）で正答した場合だけ `ok` とする。
 
 ## 流れと所有権
 

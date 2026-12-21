@@ -328,3 +328,21 @@ def test_dotenv_quotes_and_trailing_comments_are_parsed_like_shell(tmp_path, mon
     assert rc == 0 and result["status"] == "configured"
     text = env_file.read_text(encoding="utf-8")
     assert "DOCICH_COMMENT_SCREEN_AGENTS=amd-api:DeepSeek-V4.1-Flash,opencode-go-api:muse-ember-1.1,openrouter-api:openai/gpt-4.1-nano" in text
+
+
+def test_jev_route_validation_stops_on_invalid_config_instead_of_using_fallback(tmp_path, monkeypatch):
+    common = "OPENCODE_GO_API_KEY=SYNTHETIC_KEY\nCOMMENT_CLASSIFIER_BACKEND=jev\n"
+    # Clef has a valid token but no valid account ID: classifier stops at
+    # invalid_config and never reaches the valid Vercel fallback.
+    rc, _, result = _enable_with_env(
+        tmp_path / "clef-bad-account", monkeypatch,
+        common + "DOCICH_JEV_ROUTE=clef,vercel\n"
+        "DOCICH_JEV_CLOUDFLARE_API_TOKEN=SYNTHETIC_CLEF_TOKEN\n"
+        "DOCICH_JEV_VERCEL_API_KEY=SYNTHETIC_VERCEL\n")
+    assert rc == 1 and result["reason"] == "jev_not_configured"
+    # Missing Clef token is missing_key, which the classifier fails over from.
+    rc, _, result = _enable_with_env(
+        tmp_path / "clef-missing-key", monkeypatch,
+        common + "DOCICH_JEV_ROUTE=clef,vercel\n"
+        "DOCICH_JEV_VERCEL_API_KEY=SYNTHETIC_VERCEL\n")
+    assert rc == 0 and result["status"] == "configured"
