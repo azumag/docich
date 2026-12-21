@@ -1486,11 +1486,34 @@ def _is_goninja_prompt(text: str) -> bool:
 
 
 DUEL_PROMPT_TOKENS = ('ごあいて', 'はたしあい', 'ぶげいしゃ', 'いっきうち')
+DUEL_CHOICE_MIN_X = 144
+DUEL_CHOICE_BAND_Y = (176, 208)
 
 
 def _is_duel_prompt(text: str) -> bool:
     flat = ''.join((text or '').split())
     return any(tok in flat for tok in DUEL_PROMPT_TOKENS)
+
+
+def _is_duel_confirmation_screen(screen) -> bool:
+    """Measured foreground duel yes/no, not a background text remnant."""
+    if not _is_duel_prompt(getattr(screen, 'text', '') or ''):
+        return False
+    if screen.kind == 'yes_no':
+        return True
+    if screen.kind != 'month_menu':
+        return False
+    has_yes = False
+    has_no = False
+    for x, y, word in _options(screen):
+        if x < DUEL_CHOICE_MIN_X or not (DUEL_CHOICE_BAND_Y[0] <= y <= DUEL_CHOICE_BAND_Y[1]):
+            continue
+        flat_word = ''.join((word or '').split())
+        if 'うむッ' in flat_word:
+            has_yes = True
+        if 'いかんッ' in flat_word:
+            has_no = True
+    return has_yes and has_no
 
 
 def _is_event_merchant_prompt(text: str) -> bool:

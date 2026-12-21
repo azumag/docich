@@ -2890,8 +2890,22 @@ def _power_mash(mem, cur, *, taps=POWER_TAPS, frames=3, wait_ms=50):
             for action in (pad('a', frames), {'type': 'wait', 'ms': wait_ms})]
 
 
+DUEL_DECLINE_FAREWELL = 'しつれいつかまつる'
+DUEL_EVENT_CLEAN_KINDS = frozenset({'month_menu', 'map', 'map_target', 'world_map'})
+
+
 def note_duel_event(screen, mem):
     flat = ''.join((screen.text or '').split())
+    if DUEL_DECLINE_FAREWELL in flat:
+        mem.pop('duel_event', None)
+        mem.pop('duel_guard', None)
+        return
+    if (screen.kind in DUEL_EVENT_CLEAN_KINDS
+            and (screen.kind != 'month_menu' or getattr(screen, 'hand', None) is not None)
+            and not any(tok in flat for tok in DUEL_EVENT_TOKENS)):
+        mem.pop('duel_event', None)
+        mem.pop('duel_guard', None)
+        return
     if not (flat and any(tok in flat for tok in DUEL_EVENT_TOKENS)):
         return
     raw_tick = mem.get('tick')
