@@ -17,7 +17,8 @@ from docich.llm.contracts import AgentSpec, DispatchRequest, DispatchResult, Pro
 from docich.llm.images import ImageAttachment, image_capable, user_content, validate_images
 from docich.comment.screen_context import (
     MAX_CAPTURE_SECONDS, MAX_FRAME_AGE_SECONDS, MAX_REPLY_FRAME_AGE_SECONDS,
-    CaptureConfig, ScreenContextProvider, ScreenFrame, bounded_capture, read_scene)
+    CaptureConfig, ScreenContextProvider, ScreenFrame, bounded_capture,
+    capture_evidence_file, read_scene)
 from docich.comment.screen_reply import generate_screen_reply, required_indices
 
 
@@ -396,3 +397,40 @@ def test_empty_image_contract_does_not_import_pillow(monkeypatch):
     monkeypatch.setattr(builtins, '__import__', reject_pillow)
     validate_images(())
     assert user_content('unchanged', ()) == 'unchanged'
+
+
+def test_capture_evidence_file_writes_bounded_jpeg_atomically(tmp_path, image):
+    provider = factory(image)
+    output = tmp_path / 'evidence' / ('a' * 32 + '.jpg')
+    result = capture_evidence_file(output, {}, provider_factory=lambda: provider)
+    assert result['status'] == 'captured'
+    assert result['source'] == 'program_x11_preencode'
+    assert output.read_bytes() == image.data
+    assert oct(output.stat().st_mode & 0o777) == '0o600'
+    assert not list((tmp_path / 'evidence').glob('*.tmp'))
+
+
+@pytest.mark.parametrize('name', ['capture.png', 'capture'])
+def test_capture_evidence_file_rejects_non_jpeg_output(tmp_path, image, name):
+    provider = factory(image)
+    with pytest.raises(ValueError, match='invalid_output'):
+        capture_evidence_file(tmp_path / name, {}, provider_factory=lambda: provider)
+    assert not (tmp_path / name).exists()
+
+
+def test_capture_evidence_file_leaves_no_file_when_frame_is_stale(tmp_path, image):
+    provider = factory(image)
+    provider.current.return_value = False
+    output = tmp_path / 'evidence.jpg'
+    with pytest.raises(ValueError, match='stale_frame'):
+        capture_evidence_file(output, {}, provider_factory=lambda: provider)
+    assert not output.exists()
+
+
+def test_capture_evidence_file_does_not_replace_existing_evidence(tmp_path, image):
+    provider = factory(image)
+    output = tmp_path / 'evidence.jpg'
+    output.write_bytes(b'original')
+    with pytest.raises(ValueError, match='evidence_exists'):
+        capture_evidence_file(output, {}, provider_factory=lambda: provider)
+    assert output.read_bytes() == b'original'

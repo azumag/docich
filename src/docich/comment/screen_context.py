@@ -6,6 +6,7 @@ No game adapter is imported and no renderer/encoder is started or restarted.
 """
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -15,6 +16,7 @@ import selectors
 import signal
 import stat
 import subprocess
+import tempfile
 import time
 import threading
 from dataclasses import dataclass, field
@@ -238,3 +240,61 @@ class ScreenContextProvider:
             return (0 <= age <= max_age and self.reader() == frame.scene)
         except Exception:
             return False
+
+
+def capture_evidence_file(output, env=None, *, provider_factory=None) -> dict:
+    """Capture the approved pre-encode X11 surface as one JPEG evidence file.
+
+    The same explicit configuration and scene checks as the reply path apply.
+    No desktop fallback is attempted here; callers decide whether a public stream
+    thumbnail is an acceptable degraded substitute.
+    """
+    env = os.environ if env is None else env
+    target = Path(output) if isinstance(output, (str, os.PathLike)) else None
+    if target is None or target.suffix.lower() not in {".jpg", ".jpeg"}:
+        raise ValueError("invalid_output")
+    provider = (provider_factory() if provider_factory is not None
+                else ScreenContextProvider(CaptureConfig.from_env(env)))
+    frame = provider.take()
+    if not provider.current(frame):
+        raise ValueError("stale_frame")
+    target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(frame.image.data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o600)
+        try:
+            # Evidence is immutable: a retry must not replace the frame closest
+            # to the original comment. Hard-linking is atomic and fails if the
+            # final name already exists, unlike os.replace.
+            os.link(temporary, target)
+        except FileExistsError:
+            raise ValueError("evidence_exists") from None
+        finally:
+            os.unlink(temporary)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+    return {"status": "captured", "captured_at": round(frame.captured_at, 3),
+            "width": frame.image.width, "height": frame.image.height,
+            "source": frame.source_kind}
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description="Capture one approved screen frame for incident evidence.")
+    parser.add_argument("--output", required=True)
+    args = parser.parse_args(argv)
+    try:
+        result = capture_evidence_file(args.output)
+    except Exception:
+        print(json.dumps({"status": "unavailable"}, sort_keys=True))
+        return 1
+    print(json.dumps(result, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
