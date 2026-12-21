@@ -31,7 +31,7 @@ def main(argv=None):
         from docich.llm.policy import MAX_PROMPT_BYTES, parse_agents
         from docich.direct_generate_cli import (
             DirectGenerateError, _default_config_path, resolve_agents)
-        from docich.comment.guard import is_valid_generation_candidate
+        from docich.comment import guard
         from docich.semantic_decision.validator import strict_json
         for filename in (args.last_agent_file, args.failure_kind_file):
             Path(filename).write_text("", encoding="utf-8")
@@ -44,6 +44,26 @@ def main(argv=None):
         if len(raw_rows) > 1024 * 1024:
             return 2
         rows = strict_json(raw_rows)
+        viewer_names = guard.viewer_names_from_rows(rows)
+
+        class CommentCandidateValidator:
+            """Accept the same repaired candidate the shell path would queue."""
+
+            def evaluate(self, output):
+                if guard.is_valid_generation_candidate(output, os.environ):
+                    return True, ""
+                try:
+                    guarded = guard.guard_japanese_text(output, os.environ)
+                    cleaned = guard.clean_comment_talk(guarded, True) if guarded else ""
+                    cleaned = guard.sanitize_onair_text(cleaned) if cleaned else ""
+                    repaired = guard.repair_viewer_addresses(cleaned, viewer_names)
+                    body = guard.strip_auxiliary_blocks(repaired)
+                    if body and guard.is_valid_comment_talk(body):
+                        return True, ""
+                except Exception:
+                    pass
+                return False, "validator_invalid_comment_talk"
+
         raw_agents = args.agents
         if raw_agents.startswith("@"):
             config_path = Path(os.environ.get(
@@ -53,7 +73,8 @@ def main(argv=None):
             except DirectGenerateError:
                 return 2
         request = DispatchRequest("COMMENT", prompt, parse_agents(raw_agents, os.environ),
-                                  timeout_sec=args.timeout, validator=is_valid_generation_candidate)
+                                  timeout_sec=args.timeout,
+                                  validator=CommentCandidateValidator())
         reply = generate_screen_reply(request, rows, env=os.environ, overall_timeout_sec=args.timeout)
         result = reply.result
         print(json.dumps({"component": "comment_screen", **reply.metrics()},

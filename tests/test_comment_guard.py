@@ -62,6 +62,38 @@ def test_min_jp_ratio_is_still_tunable():
     assert guard.strip_nonjapanese_head(text, {}) == "同志ボブ、こんにちは。"
 
 
+def test_viewer_address_repair_matches_the_shell_policy():
+    rows = [
+        {"index": 1, "user": "太郎", "comment": "こんにちは"},
+        {"index": 2, "user": "azumagbanjo", "comment": "花子が【レア】赤い星を獲得しました"},
+    ]
+    names = guard.viewer_names_from_rows(rows)
+    assert "太郎" in names and "花子" in names
+    text = "太郎さん、こんにちは。\n\n花子様、おめでとうございます。\n\n未知さん、変わりません。"
+    repaired = guard.repair_viewer_addresses(text, names)
+    assert repaired == (
+        "同志太郎、こんにちは。\n\n同志花子、おめでとうございます。\n\n未知さん、変わりません。")
+    assert guard.is_valid_comment_talk(
+        "同志太郎、こんにちは。\n\n同志花子、おめでとうございます。")
+    assert not guard.is_valid_comment_talk("未知さん、こんにちは。")
+
+
+def test_auxiliary_blocks_are_ignored_for_candidate_validation():
+    raw = (
+        "同志あずまぐ、承知しました。改善課題として記録しておきます。\n\n"
+        "===COMMENT_ADVICE===\n"
+        "あずまぐ: コメント返しのクオリティを上げて issue 化してほしいとの依頼。\n"
+        "===COMMENT_ADVICE===\n\n"
+        "===CODEX_ADVICE===\n"
+        "あずまぐ・syukuya3: 停止中・復旧時の状態共有を画面上で行う。\n"
+        "===CODEX_ADVICE==="
+    )
+    body = guard.strip_auxiliary_blocks(raw)
+    assert body == "同志あずまぐ、承知しました。改善課題として記録しておきます。"
+    assert guard.is_valid_comment_talk(body)
+    assert not guard.is_valid_comment_talk(raw)
+
+
 def test_literal_escape_sequences_normalize_to_real_line_breaks():
     """リテラルの \\n / \\r\\n / \\\\n / \\t が実改行・空白へ正規化される。"""
     assert sanitize_onair_text("こんにちは\\nよろしくお願いします。") == \

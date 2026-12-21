@@ -268,6 +268,122 @@ def has_plain_honorific_address(text: str) -> bool:
     return False
 
 
+_CARD_RECIPIENT_RE = re.compile(
+    r"(?:^|\s)(.{1,64}?)\s*が\s*(?:【[^】]{1,80}】|\[[^\]]{1,80}\]|(?:[0-9]+\s*連ガチャで))"
+    r".{0,320}?を獲得しました"
+)
+_HONORIFICS = ("さん", "様", "くん", "ちゃん")
+_ADDRESS_PUNCTUATION = ("、", ",", "：", ":")
+
+
+def viewer_names_from_rows(rows) -> tuple[str, ...]:
+    """Known viewer names from classified rows, mirroring the shell batch scan.
+
+    Card-gacha notices are posted by a bot; the recipient before
+    ``が【...】...を獲得しました`` is the viewer who should be addressed.
+    """
+    names: set[str] = set()
+    if type(rows) is not list:
+        return ()
+
+    def add(value):
+        if not isinstance(value, str):
+            return
+        value = value.strip()
+        if value.startswith("@"):
+            value = value[1:].strip()
+        if not value or len(value) > 64:
+            return
+        if any(ch in value for ch in "\r\n\t"):
+            return
+        names.add(value)
+
+    for row in rows:
+        if type(row) is not dict:
+            continue
+        add(row.get("user"))
+        body = row.get("comment")
+        if not isinstance(body, str):
+            continue
+        for match in _CARD_RECIPIENT_RE.finditer(body):
+            candidate = match.group(1).strip()
+            if candidate and not any(ch in candidate for ch in "、。！？!?：:【】"):
+                add(candidate)
+    return tuple(sorted(names, key=len, reverse=True))
+
+
+def repair_viewer_addresses(text: str, names) -> str:
+    """Rewrite paragraph-leading known-viewer honorifics to ``同志<name>``.
+
+    Mirrors ``_comment_runtime_policy_repair_viewer_addresses`` so the
+    screen-aware Python validator does not reject candidates that the shell
+    production path repairs before its final validation.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    ordered = []
+    for name in names or ():
+        if isinstance(name, str):
+            name = name.strip()
+            if name and len(name) <= 64 and not any(ch in name for ch in "\r\n\t"):
+                ordered.append(name.lstrip("@"))
+    ordered = sorted(set(ordered), key=len, reverse=True)
+    if not ordered:
+        return text
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    parts = re.split(r"(\n\s*\n+)", normalized)
+    for i, para in enumerate(parts):
+        if not para or re.fullmatch(r"\n\s*\n+", para):
+            continue
+        leading = para[: len(para) - len(para.lstrip())]
+        body = para[len(leading):]
+        if not body or body.startswith(("同志", "みなさん", "皆さん")):
+            continue
+        repaired = None
+        for name in ordered:
+            for mention in (name, "@" + name):
+                candidates = (mention,) + tuple(mention + suffix for suffix in _HONORIFICS)
+                for candidate in candidates:
+                    if not body.startswith(candidate):
+                        continue
+                    tail = body[len(candidate):]
+                    if tail.startswith(_ADDRESS_PUNCTUATION):
+                        repaired = "同志" + name + tail
+                        break
+                if repaired is not None:
+                    break
+            if repaired is not None:
+                break
+        if repaired is not None:
+            parts[i] = leading + repaired
+    return "".join(parts)
+
+
+_AUXILIARY_MARKER_RE = re.compile(r"^\s*===[A-Z_]+===\s*$")
+
+
+def strip_auxiliary_blocks(text: str) -> str:
+    """Drop ``===NAME===`` auxiliary blocks from a candidate before validation.
+
+    Models append ``===ADVICE===`` / ``===COMMENT_ADVICE===`` /
+    ``===CODEX_ADVICE===`` / ``===SING===`` / ``===SOVIET_THEME===`` blocks
+    after the spoken reply.  The shell extracts them after candidate
+    validation; validating the raw text would make the final marker line fail
+    the terminal-punctuation / comma-pause speech-quality checks.
+    """
+    if not isinstance(text, str) or not text:
+        return text
+    kept = []
+    skip = False
+    for raw in text.splitlines():
+        if _AUXILIARY_MARKER_RE.match(raw):
+            skip = not skip
+            continue
+        if not skip:
+            kept.append(raw)
+    return "\n".join(kept).strip()
+
+
 def is_valid_comment_talk(talk: str) -> bool:
     """Effective validator: base -> docich speech-quality (comment) -> honorific policy."""
     if not _base_is_valid_comment_talk(talk):

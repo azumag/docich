@@ -193,6 +193,47 @@ def test_screen_cli_writes_capture_expiry_sidecar(tmp_path, monkeypatch):
     assert expiry_file.read_text(encoding="utf-8") == "123.500000\n"
 
 
+def test_screen_cli_validator_repairs_known_viewer_honorifics(tmp_path, monkeypatch):
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("prompt", encoding="utf-8")
+    seen = {}
+
+    def fake_generate(request, rows, *, env, overall_timeout_sec):
+        seen["validator"] = request.validator
+        return SimpleNamespace(
+            result=DispatchResult(0, output="ok", last_agent="fixture"),
+            metrics=lambda: {"screen_status": "not_requested", "required_count": 0,
+                             "prepared_image_bytes": 0, "reply_images_sent": 0,
+                             "image_dispatch_requested": False, "capture_ms": 0.0})
+
+    monkeypatch.setattr(screen_cli, "generate_screen_reply", fake_generate)
+    monkeypatch.setattr(os, "environ", {"DOCICH_ALLOW_REAL_AI": "1"})
+    rows = [{"index": 1, "user": "ボブ", "comment": "こんにちは",
+             "category": "chitchat", "screen_need": "not_required"}]
+    monkeypatch.setattr("sys.stdin", SimpleNamespace(
+        buffer=io.BytesIO(json.dumps(rows).encode())))
+    stdout = open(tmp_path / "stdout.txt", "w", encoding="utf-8")
+    monkeypatch.setattr("sys.stdout", stdout)
+    try:
+        rc = screen_cli.main([
+            "--prompt-file", str(prompt), "--agents", "opencode-go-api:muse-ember-1.1",
+            "--timeout", "20", "--last-agent-file", str(tmp_path / "last"),
+            "--failure-kind-file", str(tmp_path / "fail"),
+        ])
+    finally:
+        stdout.close()
+    assert rc == 0
+    validator = seen["validator"]
+    assert validator.evaluate("ボブさん、こんにちは。今日はいい天気ですね。") == (True, "")
+    assert validator.evaluate(
+        "同志ボブ、こんにちは。今日はいい天気ですね。\n\n"
+        "===COMMENT_ADVICE===\n"
+        "ボブ: コメント返しの改善点を記録。\n"
+        "===COMMENT_ADVICE==="
+    ) == (True, "")
+    assert validator.evaluate("未知さん、こんにちは。今日はいい天気ですね。")[0] is False
+
+
 def test_comment_shell_checks_screen_expiry_after_translation_before_queue():
     import subprocess
     shell = f"""
