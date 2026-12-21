@@ -35,6 +35,7 @@ DEFAULT_DISPLAY = ":99.0"
 DEFAULT_SIZE = "1280x720"
 DEFAULT_SCENE_FILE = "/home/ubuntu/docich/run-soren-live/game_switch.json"
 DEFAULT_SOREN_ROOT = "/home/ubuntu/soren"
+DEFAULT_DOCICH_ROOT = "/home/ubuntu/docich"
 DEFAULT_OUTPUT = "/home/ubuntu/soren/tmp/state/comment_screen_configure.json"
 ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 ENABLE_MANAGED_KEYS = (
@@ -47,10 +48,12 @@ ENABLE_MANAGED_KEYS = (
     "SOREN_DIRECT_STREAM_SIZE",
     "COMMENT_SCREEN_SCENE_FILE",
     "DOCICH_LLM_IMAGE_AGENTS",
+    "DOCICH_COMMENT_SCREEN_AGENTS",
 )
 DISABLE_MANAGED_KEYS = (
     "COMMENT_SCREEN_CONTEXT_ENABLED",
     "COMMENT_SCREEN_CAPTURE_APPROVED",
+    "DOCICH_COMMENT_SCREEN_AGENTS",
 )
 
 
@@ -198,6 +201,46 @@ def screen_values(*, display: str, size: str, scene_file: str, image_agent: str)
     }
 
 
+def _resolve_screen_chain(base_raw: str, config_path: Path, image_agent: str) -> str:
+    """Resolve the effective direct chain and append the image model if absent."""
+    try:
+        from docich.direct_generate_cli import DirectGenerateError, resolve_agents
+        from docich.llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        try:
+            base_chain = resolve_agents(base_raw, config_path)
+        except (DirectGenerateError, OSError, ValueError) as exc:
+            raise ConfigureError("direct_chain_unavailable") from exc
+        try:
+            base_specs = parse_agents(base_chain, {})
+            image_specs = parse_agents(image_agent, {})
+        except Exception as exc:
+            raise ConfigureError("direct_chain_invalid") from exc
+        if (len(image_specs) != 1
+                or any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in base_specs)
+                or image_specs[0].provider not in DIRECT_CHAT_PROVIDERS):
+            raise ConfigureError("direct_chain_invalid")
+        ordered = [spec.raw for spec in base_specs]
+        if image_agent not in ordered:
+            ordered.append(image_agent)
+        return ",".join(ordered)
+    except ConfigureError:
+        raise
+    except Exception as exc:
+        raise ConfigureError("direct_chain_unavailable") from exc
+
+
+def _provider_configured(provider: str, env_values: dict[str, str]) -> bool:
+    if provider == "opencode-go-api":
+        return bool(env_values.get("OPENCODE_GO_API_KEY")
+                    or env_values.get("OPENCODE_GO_API_KEY_FILE"))
+    if provider == "openrouter-api":
+        return bool(
+            (env_values.get("OPENROUTER_API_KEY")
+             or env_values.get("OPENROUTER_API_KEY_FILE"))
+            and env_values.get("DOCICH_CHAT_OPENROUTER_BILLING_MODE") == "credits_only")
+    return False
+
+
 def preflight_capture(values: dict[str, str]) -> None:
     try:
         import PIL.Image  # noqa: F401
@@ -262,6 +305,7 @@ def _write_result(path: Path, result: dict) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--soren-root", type=Path, default=Path(DEFAULT_SOREN_ROOT))
+    parser.add_argument("--docich-root", type=Path, default=Path(DEFAULT_DOCICH_ROOT))
     parser.add_argument("--image-agent", default="opencode-go-api:muse-ember-1.1")
     parser.add_argument("--display", default=DEFAULT_DISPLAY)
     parser.add_argument("--size", default=DEFAULT_SIZE)
@@ -297,11 +341,30 @@ def main(argv=None) -> int:
                 display=args.display, size=args.size,
                 scene_file=args.scene_file, image_agent=args.image_agent)
             result["image_agent"] = args.image_agent
-            existing_stream = _env_values(
+            existing = _env_values(
                 args.soren_root / ".env",
-                ("SOREN_DIRECT_STREAM_DISPLAY", "SOREN_DIRECT_STREAM_SIZE"))
+                ("COMMENT_CLASSIFIER_BACKEND", "TYPESAFE_API_KEY", "TYPESAFE_API_KEY_FILE",
+                 "DOCICH_COMMENT_DIRECT_AGENTS", "SOREN_DIRECT_STREAM_DISPLAY",
+                 "SOREN_DIRECT_STREAM_SIZE", "OPENCODE_GO_API_KEY",
+                 "OPENCODE_GO_API_KEY_FILE", "OPENROUTER_API_KEY",
+                 "OPENROUTER_API_KEY_FILE", "DOCICH_CHAT_OPENROUTER_BILLING_MODE"))
+            if (existing.get("COMMENT_CLASSIFIER_BACKEND") != "jev"
+                    or not (existing.get("TYPESAFE_API_KEY")
+                            or existing.get("TYPESAFE_API_KEY_FILE"))):
+                raise ConfigureError("jev_not_configured")
+            base_raw = existing.get("DOCICH_COMMENT_DIRECT_AGENTS") or "@direct_default"
+            config_path = args.docich_root / "config" / "docich.soren-live.toml"
+            values["DOCICH_COMMENT_SCREEN_AGENTS"] = _resolve_screen_chain(
+                base_raw, config_path, args.image_agent)
+            from docich.llm.policy import parse_agents
+            try:
+                image_spec = parse_agents(args.image_agent, {})[0]
+            except Exception as exc:
+                raise ConfigureError("invalid_image_agent") from exc
+            if not _provider_configured(image_spec.provider, existing):
+                raise ConfigureError("image_provider_not_configured")
             for key in ("SOREN_DIRECT_STREAM_DISPLAY", "SOREN_DIRECT_STREAM_SIZE"):
-                current = existing_stream.get(key, "")
+                current = existing.get(key, "")
                 if current and current != values[key]:
                     raise ConfigureError("stream_config_mismatch")
             try:

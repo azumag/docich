@@ -6,7 +6,7 @@ PR #1235 の画面要否判定に続く実装。分類の契約は [comment-scre
 
 2026-12-21 のオーナー決定（案A）で、画像送信を Direct HTTP アダプターへ復旧した。`local` プロバイダ退役（#6709）以降は `IMAGE_PROVIDERS` が空だったため、それ以前は設定しても撮影前にテキスト縮退していた。現在は `policy.DIRECT_CHAT_PROVIDERS` と `images.IMAGE_PROVIDERS` が一致し、Direct HTTP の OpenAI 互換 `messages` に text+JPEG data URL を送れる。画像対応モデルは名前から推測せず、`DOCICH_LLM_IMAGE_AGENTS` に実機確認済みの完全一致モデルを明示した時だけ使う。設定した対応モデルがなければ撮影せずテキストで返答する。
 
-本番有効化は既定offのまま、owner-only固定操作（`probe_image_model` → `configure_comment_screen`、停止は `disable_comment_screen`）で行う。対象は `:99.0` / `1280x720`、canonical scene `/home/ubuntu/docich/run-soren-live/game_switch.json`、1バッチ最大1枚、`screen_need=required` のみ。`configure_comment_screen` は Pillow/X11/scene のキャプチャ preflight を通ってから `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。
+本番有効化は既定offのまま、owner-only固定操作（`probe_image_model` → `configure_comment_screen`、停止は `disable_comment_screen`）で行う。対象は `:99.0` / `1280x720`、canonical scene `/home/ubuntu/docich/run-soren-live/game_switch.json`、1バッチ最大1枚、`screen_need=required` のみ。`configure_comment_screen` は Jev設定済み（`COMMENT_CLASSIFIER_BACKEND=jev` とキー）・選択モデルのプロバイダ認証設定・Pillow/X11/scene のキャプチャ preflight をすべて確認してから `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。Jev未設定なら `jev_not_configured`、プロバイダ未設定なら `image_provider_not_configured` で停止する。`probe_image_model` は画像からしか読めない合成数字課題（黒い7のJPEG）に正しく答えられた場合だけ `ok` とする。
 
 ## 流れと所有権
 
@@ -15,7 +15,9 @@ PR #1235 の画面要否判定に続く実装。分類の契約は [comment-scre
  → category / screen_need / screen_status / screen_confidence
  → soviet_now のcomment_screen_context.sh（既存COMMENT呼出しだけの薄いCLI接続）
       Direct HTTP有効時は COMMENT_DIRECT_AGENTS（既定 @direct_default）を
-      screen CLI に渡し、画像対応の Direct HTTP チェーンを使う
+      screen CLI に渡し、画像対応の Direct HTTP チェーンを使う。
+      設定時は DOCICH_COMMENT_SCREEN_AGENTS が選択画像モデルを末尾に追加した
+      実効チェーンを持つ（通常のテキスト用チェーンは保持）。
  → docich.comment.screen_reply
       required以外: テキスト
       required: 承認済み配信入力を1枚取得
@@ -43,6 +45,7 @@ PR #1235 の画面要否判定に続く実装。分類の契約は [comment-scre
 | `DOCICH_ALLOW_REAL_AI=1` | screen CLI 子プロセスへ画面経路内だけで渡す。Soren全体の `.env` へ置かない |
 | `DOCICH_LLM_IMAGE_AGENTS` | 確認済みの Direct HTTP モデル識別子（例: `opencode-go-api:muse-ember-1.1`）。元のCOMMENTチェーンにも同じ識別子が必要 |
 | `DOCICH_COMMENT_DIRECT_AGENTS` | 画面経路が使う Direct HTTP チェーン。既定 `@direct_default` |
+| `DOCICH_COMMENT_SCREEN_AGENTS` | `configure_comment_screen` が実効 Direct チェーンへ選択画像モデルを追加して書く画面専用チェーン。テキスト用の元チェーンを先頭に保持する |
 | `COMMENT_SCREEN_SOURCE=direct_x11` | 初期対応の取得方式 |
 | `COMMENT_SCREEN_CAPTURE_APPROVED=1` | 運用者が対象の公開範囲を確認したことを示す明示設定 |
 | `COMMENT_SCREEN_DISPLAY` / `COMMENT_SCREEN_SIZE` | 確認済みX11表示番号と寸法 |
@@ -60,7 +63,7 @@ canonical schema v2のready状態からゲーム・世代・runtime ID・revisio
 
 共通providerに入る時点、すなわち生成queue待機後にも `image_guard` を評価する。期限切れ画像は送らず、元promptから画面未確認のテキスト返答を作る。添付実績を返さない成功応答も画像確認済みとして採用しない。生成後に状態が変わった返信は出力せず、既存の再生成・未ackの扱いへ戻す。
 
-Direct HTTP の画像付きリクエストは通常のテキスト上限を維持したまま、画像用の別枠上限（リクエスト2MiB、worker入力2.0625MiB）を使う。画像1枚は1MiB JPEGに限定し、base64 data URLの長さも同じ上限で検証する。全体予算は既存のdispatch deadlineと残り時間へ渡すが、既存HTTPクライアント自体のDNS・socket readの中断保証を追加したわけではない。ネットワーク呼出しまで含む絶対wall-time保証は未検証。500msのキャプチャ子プロセスは出力サイズ制限とkill/reapを実装し、TERM/INT時も回収する。SIGKILL後のOS全体の回収までは保証しない。
+Direct HTTP の画像付きリクエストは通常のテキスト上限を維持したまま、画像用の別枠上限（リクエスト2MiB、worker入力2.0625MiB）を使う。画像1枚は1MiB JPEGに限定し、base64 data URLの長さも同じ上限で検証する。画像付きリクエストは子プロセスへ stdin パイプで渡し、ディスク上の一時ファイルを使わない（テキストのみの既存経路は従来どおり）。画面モードで Direct HTTP が通常失敗した場合は `DOCICH_COMMENT_DIRECT_FALLBACK_CLI`（既定1）と `_docich_direct_fallback_allowed_rc` を尊重し、91/92/124/130 等のフォールバック禁止コードを除いて、画面未確認の注記を付けた元の CLI 経路へ縮退する。全体予算は既存のdispatch deadlineと残り時間へ渡すが、既存HTTPクライアント自体のDNS・socket readの中断保証を追加したわけではない。ネットワーク呼出しまで含む絶対wall-time保証は未検証。500msのキャプチャ子プロセスは出力サイズ制限とkill/reapを実装し、TERM/INT時も回収する。SIGKILL後のOS全体の回収までは保証しない。
 
 ## データとログ
 
@@ -72,8 +75,8 @@ Direct HTTP の画像付きリクエストは通常のテキスト上限を維�
 
 ## 本番有効化と診断
 
-- `probe_image_model / production / ref=main / confirm=production`: 16x16の合成JPEGだけを候補モデルへ送り、固定の成功/失敗理由を `/home/ubuntu/soren/tmp/state/comment_screen_probe.json` に記録する。画面キャプチャや視聴者データは使わない。
-- `configure_comment_screen / production / ref=main / confirm=production / image_agent=<モデル>`: 許可済みモデルだけを受け付け、Pillow/X11/scene preflight 後に `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。結果は `/home/ubuntu/soren/tmp/state/comment_screen_configure.json` に固定fieldだけ記録する。
+- `probe_image_model / production / ref=main / confirm=production`: 黒い数字7の合成JPEGだけを候補モデルへ送り、画像内容に一致する回答が返った場合だけ成功とする。固定の成功/失敗理由を `/home/ubuntu/soren/tmp/state/comment_screen_probe.json` に記録する。画面キャプチャや視聴者データは使わない。OpenRouter候補に限り、固定プローブのプロセス内だけで `~/soren/.env` から許可済みキー（キー・上流・`credits_only`）を読み、一般のゲートウェイ環境や課金既定は広げない。
+- `configure_comment_screen / production / ref=main / confirm=production / image_agent=<モデル>`: 許可済みモデルだけを受け付け、Jev設定・プロバイダ設定・Pillow/X11/scene preflight 後に `.env` をバックアップ付きで更新し、chat_worker を再起動して実効envを検証する。実効 Direct チェーンへ選択モデルを追加した `DOCICH_COMMENT_SCREEN_AGENTS` を書くため、`opencode-go-api:muse-ember-1.1` と `openrouter-api:openai/gpt-4.1-nano` のどちらでも画面返信の対応集合が空にならない。結果は `/home/ubuntu/soren/tmp/state/comment_screen_configure.json` に固定fieldだけ記録する。
 - `disable_comment_screen / production / ref=main / confirm=production`: `COMMENT_SCREEN_CONTEXT_ENABLED=0` と `COMMENT_SCREEN_CAPTURE_APPROVED=0` を書き、chat_worker を再起動する。
 - read-only diagnostics の `comment_screen` section が、chat_worker の固定env投影、probe結果、configure結果を表示する。画像本体・本文・パス・資格情報は出さない。
 

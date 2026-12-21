@@ -642,19 +642,60 @@ def _messages_have_images(messages) -> bool:
         for message in messages))
 
 
-def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> bytes:
-    """Bounded output and deadline; kill the whole group AND reap on every outcome."""
+def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float,
+                  *, use_pipe: bool = False) -> bytes:
+    """Bounded output and deadline; kill the whole group AND reap on every outcome.
+
+    Image requests use an in-memory stdin pipe so the JPEG never touches a
+    filesystem temporary file.  Text-only requests keep the established
+    TemporaryFile path, which is small and already reviewed.
+    """
     if not timeout > 0:
         raise DirectChatError("LLM request failed", reason="invalid_request")
     deadline = time.monotonic() + timeout
-    with tempfile.TemporaryFile() as incoming:
+    incoming = None
+    if use_pipe:
+        stdin_arg = subprocess.PIPE
+    else:
+        incoming = tempfile.TemporaryFile()
         incoming.write(payload)
         incoming.seek(0)
-        proc = subprocess.Popen(argv, stdin=incoming, stdout=subprocess.PIPE,
+        stdin_arg = incoming
+    proc = None
+    try:
+        proc = subprocess.Popen(argv, stdin=stdin_arg, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=env, cwd="/",
                                 start_new_session=True, close_fds=True)
         output = bytearray()
         try:
+            if use_pipe:
+                fd = proc.stdin.fileno()
+                os.set_blocking(fd, False)
+                view = memoryview(payload)
+                offset = 0
+                with selectors.DefaultSelector() as selector:
+                    selector.register(proc.stdin, selectors.EVENT_WRITE)
+                    while offset < len(view):
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise DirectChatError("LLM request failed", reason="worker_timeout")
+                        if not selector.select(min(remaining, .2)):
+                            if proc.poll() is not None:
+                                break
+                            continue
+                        try:
+                            written = os.write(fd, view[offset:offset + 65536])
+                        except BlockingIOError:
+                            continue
+                        except BrokenPipeError:
+                            break
+                        if written <= 0:
+                            break
+                        offset += written
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
             with selectors.DefaultSelector() as selector:
                 selector.register(proc.stdout, selectors.EVENT_READ)
                 while selector.get_map():
@@ -672,14 +713,26 @@ def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float) -> 
         finally:
             # Signal the group before any poll()/wait() reaps the leader, so the
             # group id cannot have been reused and no descendant survives.
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except (ProcessLookupError, PermissionError):
-                pass
-            try:
-                proc.wait(timeout=5)
-            finally:
-                proc.stdout.close()
+            if proc is not None:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                try:
+                    proc.wait(timeout=5)
+                finally:
+                    if proc.stdin is not None:
+                        try:
+                            proc.stdin.close()
+                        except OSError:
+                            pass
+                    if proc.stdout is not None:
+                        proc.stdout.close()
+    finally:
+        if incoming is not None:
+            incoming.close()
+    if proc is None:
+        raise DirectChatError("LLM request failed", reason="worker_error")
     # A negative status is the kill above racing a worker that already closed
     # stdout; the caller's strict parse rejects anything incomplete.
     if proc.returncode > 0:
@@ -726,7 +779,10 @@ def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_to
         budget = remaining - (time.monotonic() - started)
         if budget <= 0:
             raise DirectChatError("LLM request failed", reason="worker_timeout")
-        raw = _run_isolated(argv, payload, env, budget)
+        if has_images:
+            raw = _run_isolated(argv, payload, env, budget, use_pipe=True)
+        else:
+            raw = _run_isolated(argv, payload, env, budget)
         value = strict_json(raw)
     except DirectChatError:
         raise

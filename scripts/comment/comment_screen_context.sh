@@ -31,14 +31,30 @@ _docich_screen_route() {
 		if [ "${DOCICH_COMMENT_DIRECT_HTTP:-1}" = "1" ]; then
 			screen_agents="${DOCICH_COMMENT_SCREEN_AGENTS:-${DOCICH_COMMENT_DIRECT_AGENTS:-@direct_default}}"
 		fi
+		local screen_rc=0
 		printf '%s' "${classification_json:-[]}" | \
 			COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_ALLOW_REAL_AI=1 \
 			COMMENT_SCREEN_CAPTURE_ATTEMPT="$attempt" "$screen_cli" \
 			--prompt-file "$2" --agents "$screen_agents" --timeout "$4" \
-			--last-agent-file "$6" --failure-kind-file "$7"
-		# Preserve native rc (including 79/91/92) and sidecars; the caller keeps
-		# its existing validation/retry/translation/delivery/ack contract.
-		return $?
+			--last-agent-file "$6" --failure-kind-file "$7" || screen_rc=$?
+		if [ "$screen_rc" -eq 0 ]; then
+			return 0
+		fi
+		local fallback_allowed=1
+		if declare -F _docich_direct_fallback_allowed_rc >/dev/null 2>&1; then
+			if ! _docich_direct_fallback_allowed_rc "$screen_rc"; then
+				fallback_allowed=0
+			fi
+		else
+			case "$screen_rc" in
+			91 | 92 | 124 | 130) fallback_allowed=0 ;;
+			esac
+		fi
+		if [ "${DOCICH_COMMENT_DIRECT_FALLBACK_CLI:-1}" = "1" ] && [ "$fallback_allowed" = "1" ]; then
+			_docich_screen_text_fallback "$@"
+			return $?
+		fi
+		return "$screen_rc"
 	fi
 	_docich_screen_text_fallback "$@"
 }

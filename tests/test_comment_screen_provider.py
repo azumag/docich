@@ -44,7 +44,7 @@ def test_direct_provider_sends_declared_image_and_reports_images_sent(monkeypatc
     seen = []
     monkeypatch.setattr(
         direct_http, "_run_isolated",
-        lambda argv, payload, env, timeout: seen.append(json.loads(payload)) or b'{"reply":"ok"}')
+        lambda argv, payload, env, timeout, **kwargs: seen.append(json.loads(payload)) or b'{"reply":"ok"}')
     agent = AgentSpec("opencode-go-api:muse-ember-1.1", "opencode-go-api", "muse-ember-1.1")
     request = replace(image_request, agents=(agent,))
     env = {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY",

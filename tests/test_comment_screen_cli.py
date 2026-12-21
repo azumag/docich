@@ -9,6 +9,8 @@ import subprocess
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
+
 from docich.comment import screen_cli
 from docich.llm.contracts import DispatchResult
 
@@ -94,3 +96,52 @@ COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_COMMENT_DIRECT_HTTP=1 \\
     values = dict(line.split("=", 1) for line in log.read_text(encoding="utf-8").splitlines())
     assert values["agents"] == "@direct_default"
     assert values["real"] == "1"
+
+
+def _run_screen_route_fallback(tmp_path, screen_rc, fallback="1"):
+    fake = tmp_path / "screen-fail"
+    fake.write_text("#!/usr/bin/env bash\nexit " + str(screen_rc) + "\n", encoding="utf-8")
+    fake.chmod(0o755)
+    prompt = tmp_path / "prompt.txt"
+    prompt.write_text("prompt", encoding="utf-8")
+    legacy_log = tmp_path / "legacy.log"
+    script = f"""
+ai_generate_list() {{
+  printf 'legacy-called\\n' >> {str(legacy_log)!r}
+  cat "$2" >> {str(legacy_log)!r}
+  printf 'legacy reply\\n'
+}}
+source {str(ROOT / 'scripts/comment/comment_screen_context.sh')!r}
+classification_json='[]'
+attempt=1
+COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_COMMENT_DIRECT_HTTP=1 \\
+  DOCICH_COMMENT_DIRECT_AGENTS='@direct_default' DOCICH_COMMENT_SCREEN_CLI={str(fake)!r} \\
+  DOCICH_COMMENT_DIRECT_FALLBACK_CLI={fallback!r} \\
+  _docich_screen_route COMMENT {str(prompt)!r} legacy-agents 5 _comment_is_valid_generation_candidate {str(tmp_path / 'last')!r} {str(tmp_path / 'fail')!r}
+"""
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=20)
+    return result, legacy_log
+
+
+def test_screen_route_falls_back_to_unconfirmed_legacy_cli_on_allowed_failure(tmp_path):
+    result, legacy_log = _run_screen_route_fallback(tmp_path, 1, fallback="1")
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "legacy reply"
+    log = legacy_log.read_text(encoding="utf-8")
+    assert "legacy-called" in log
+    assert "添付画像なし" in log
+
+
+@pytest.mark.parametrize("screen_rc", [91, 92, 124, 130])
+def test_screen_route_does_not_fall_back_on_forbidden_exit_codes(tmp_path, screen_rc):
+    result, legacy_log = _run_screen_route_fallback(tmp_path, screen_rc, fallback="1")
+    assert result.returncode == screen_rc
+    assert result.stdout.strip() == ""
+    assert not legacy_log.exists()
+
+
+def test_screen_route_respects_disabled_legacy_fallback(tmp_path):
+    result, legacy_log = _run_screen_route_fallback(tmp_path, 1, fallback="0")
+    assert result.returncode == 1
+    assert result.stdout.strip() == ""
+    assert not legacy_log.exists()

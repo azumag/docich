@@ -252,10 +252,12 @@ def test_image_request_uses_bounded_image_limits_and_worker_cap(monkeypatch):
     seen = []
     monkeypatch.setattr(
         direct_http, "_run_isolated",
-        lambda argv, payload, env, timeout: seen.append(json.loads(payload)) or b'{"reply":"ok"}')
+        lambda argv, payload, env, timeout, **kwargs: seen.append(
+            (json.loads(payload), kwargs)) or b'{"reply":"ok"}')
     assert direct_http.complete_chat_once(
         profile("sarashina"), messages, 10, limits="generation") == "ok"
-    assert len(seen[0]["messages"][0]["content"][1]["image_url"]["url"]) > direct_http.MAX_WORKER_INPUT_BYTES
+    assert len(seen[0][0]["messages"][0]["content"][1]["image_url"]["url"]) > direct_http.MAX_WORKER_INPUT_BYTES
+    assert seen[0][1] == {"use_pipe": True}
     posted = []
     monkeypatch.setattr(direct_http, "post_chat_completion",
                         lambda settings, msgs, **kwargs: posted.append(msgs) or "worker reply")
@@ -273,6 +275,33 @@ def test_text_request_keeps_the_original_worker_cap(monkeypatch):
     with pytest.raises(direct_http.DirectChatError) as caught:
         direct_http.complete_chat_once(profile("sarashina"), big, 10, limits="generation")
     assert caught.value.reason == "invalid_request"
+
+
+def test_image_request_never_writes_a_temporary_file(monkeypatch, serve):
+    image = images.ImageAttachment.from_rgb(bytes([0, 0, 255]) * 4, 2, 2)
+    messages = [{"role": "user", "content": images.user_content("screen", (image,))}]
+    base, calls = serve(body=REPLY)
+    monkeypatch.setattr(direct_http.tempfile, "TemporaryFile",
+                        lambda *a, **k: pytest.fail("image request used a temp file"))
+    assert direct_http.complete_chat_once(
+        profile("sarashina", base_url=base), messages, 20,
+        raw_reply=True, limits="generation") == "loopback reply"
+    assert len(calls) == 1
+
+
+def test_text_request_still_uses_the_reviewed_temp_file_path(monkeypatch, serve):
+    base, calls = serve(body=REPLY)
+    created = []
+    original = direct_http.tempfile.TemporaryFile
+
+    def tracking(*args, **kwargs):
+        created.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(direct_http.tempfile, "TemporaryFile", tracking)
+    assert direct_http.complete_chat_once(
+        profile("sarashina", base_url=base), MESSAGES, 20) == "loopback reply"
+    assert created == [True] and len(calls) == 1
 
 
 @pytest.mark.parametrize("content", [
