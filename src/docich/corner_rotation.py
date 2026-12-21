@@ -3209,23 +3209,73 @@ class CornerRotationManager:
                     if spec.id == corner:
                         adapter = spec.adapter
                         break
+            else:
+                g = getattr(self, "g", None)
+                state_dir = getattr(g, "state_dir", None)
+                if state_dir:
+                    try:
+                        from .game_switch import GameSwitchStore
+                        store = GameSwitchStore(Path(state_dir))
+                        with store.lock(exclusive=False):
+                            canonical, _migrated = store.canonical.load()
+                    except Exception:
+                        return
+                    phase = canonical.get("phase")
+                    if phase == "idle":
+                        corner = None
+                    elif phase == "ready":
+                        active = canonical.get("active")
+                        active_game = active.get("game") if isinstance(active, dict) else None
+                        if (not isinstance(active_game, str) or not active_game
+                                or active_game == "sorengame"):
+                            corner = None
+                        else:
+                            matches = []
+                            for spec in (getattr(self, "catalog", None) or ()):
+                                spec_adapter = getattr(spec, "adapter", None)
+                                if spec_adapter in {"text_game", "kenbun"}:
+                                    matched = active_game in (getattr(spec, "games", None) or ())
+                                else:
+                                    matched = getattr(spec, "game", None) == active_game
+                                if matched:
+                                    matches.append(spec)
+                            if len(matches) > 1:
+                                return
+                            if len(matches) == 1:
+                                corner = matches[0].id
+                                adapter = matches[0].adapter
+                    else:
+                        return
             decision = decide_corner_yield(corner or "", config, adapter=adapter)
             from . import yield_driver
+            current = yield_driver.read_yield_state()
             if decision.yields:
                 # 既に活性でもコーナーまたは pip 指定が変わったなら張り直す
                 # （activate は冪等に上書きする）。pip_mode=show のコーナーへ
                 # 切り替わったのに hidden のまま残る事故を防ぐ。
-                current = yield_driver.read_yield_state()
                 wants_rect = decision.pip_rect if decision.pip_mode == "show" else None
-                if (current.get("corner") != decision.corner
-                        or (current.get("pip_rect") if current.get("pip_mode") == "show" else None) != wants_rect):
+                current_rect = current.get("pip_rect") if current.get("pip_mode") == "show" else None
+                target_changed = (
+                    (not current)
+                    or current.get("corner") != decision.corner
+                    or current_rect != wants_rect
+                )
+                if target_changed:
                     yield_driver.activate_yield(
                         decision.corner,
                         pip_mode=decision.pip_mode,
                         pip_rect=decision.pip_rect,
                     )
+                elif yield_driver.yield_renewal_due(current):
+                    res = yield_driver.renew_yield(decision.corner)
+                    if not res.ok:
+                        yield_driver.activate_yield(
+                            decision.corner,
+                            pip_mode=decision.pip_mode,
+                            pip_rect=decision.pip_rect,
+                        )
             else:
-                if yield_driver.yield_active():
+                if current:
                     yield_driver.deactivate_yield()
         except Exception:
             return

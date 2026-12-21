@@ -8,16 +8,35 @@ set -euo pipefail
 # No caller-supplied command is accepted; --root exists only for repo tests.
 
 root="/home/ubuntu/soren"
-if [[ "${1:-}" == "--root" ]]; then
-    [[ $# -eq 2 ]] || { echo "invalid arguments" >&2; exit 2; }
-    root="$2"
-    shift 2
-fi
-[[ $# -eq 0 ]] || { echo "no arguments accepted" >&2; exit 2; }
+state_dir=""
+preflight_only=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --root)
+            [[ $# -ge 2 ]] || { echo "invalid arguments" >&2; exit 2; }
+            root="$2"
+            shift 2
+            ;;
+        --state-dir)
+            [[ $# -ge 2 ]] || { echo "invalid arguments" >&2; exit 2; }
+            state_dir="$2"
+            shift 2
+            ;;
+        --preflight-only)
+            preflight_only=1
+            shift
+            ;;
+        *)
+            echo "no arguments accepted" >&2
+            exit 2
+            ;;
+    esac
+done
 
-exec python3 - "$root" <<'PY'
+exec python3 - "$root" "$state_dir" "$preflight_only" <<'PY'
 import glob
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -28,6 +47,12 @@ import sys
 import time
 
 ROOT = Path(sys.argv[1]).resolve()
+STATE_DIR = Path(
+    sys.argv[2]
+    or os.environ.get("DOCICH_STATE_DIR")
+    or "/home/ubuntu/docich/run-soren-live"
+).resolve()
+PREFLIGHT_ONLY = sys.argv[3] == "1"
 SERVE_PORT = 8080
 CDP_PORT = 9222
 LOCK = ROOT / "tmp/state/.runtime_recovery.lock"
@@ -235,16 +260,50 @@ def state_age():
         return 9999
 
 
-def yield_active():
+def read_yield_state():
     try:
         state = json.loads((ROOT / "tmp/state/broadcast_yield.json").read_text(encoding="utf-8"))
     except Exception:
-        return False
+        return {}
     if not isinstance(state, dict) or state.get("active") is not True:
-        return False
+        return {}
     expires = state.get("expires_at")
-    if isinstance(expires, (int, float)) and time.time() > expires:
+    if type(expires) not in (int, float) or not math.isfinite(expires) or expires <= 0:
+        return {}
+    if time.time() > expires:
+        return {}
+    return state
+
+
+def yield_active():
+    return bool(read_yield_state())
+
+
+def preflight_yield_guard():
+    try:
+        switch = json.loads((STATE_DIR / "game_switch.json").read_text(encoding="utf-8"))
+    except Exception:
+        raise Refused(20, "game_switch canonical state unavailable")
+    if not isinstance(switch, dict):
+        raise Refused(20, "game_switch canonical state is not an object")
+    if switch.get("phase") != "ready":
+        raise Refused(20, "game_switch canonical state is not ready")
+    active = switch.get("active")
+    active_game = active.get("game") if isinstance(active, dict) else None
+    if not isinstance(active_game, str) or not active_game:
+        raise Refused(20, "game_switch active game unavailable")
+    if active_game == "sorengame":
+        if read_yield_state():
+            raise Refused(19, "stale active broadcast_yield while sorengame is active")
         return False
+    yield_state = read_yield_state()
+    if (not yield_state or not isinstance(yield_state.get("corner"), str)
+            or not yield_state.get("corner")):
+        raise Refused(
+            19,
+            "broadcast_yield missing or expired while non-sorengame corner is active; "
+            "restore yield before restarting bridge",
+        )
     return True
 
 
@@ -258,6 +317,9 @@ def run():
     if bridge_parked():
         raise Refused(11, "game lifecycle bridge is parked")
     stage(4)
+    expected_yield = preflight_yield_guard()
+    if PREFLIGHT_ONLY:
+        return 0
     old_pids = bridge_pids()
     stage(5)
     acquire_lease()
@@ -402,9 +464,11 @@ def run():
                 tail = ""
             if re.search(r"Target page, context or browser has been closed|browser has been closed|EADDRINUSE|^Node\.js v", tail, re.M):
                 continue
-            if yield_active() and (
+            if expected_yield and (
                 "BGM volume set to 0" not in tail or "SE volume set to 0" not in tail
             ):
+                continue
+            if expected_yield and not read_yield_state():
                 continue
             new_pid = fresh[0]
             break
