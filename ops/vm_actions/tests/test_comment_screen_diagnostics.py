@@ -76,6 +76,7 @@ def test_comment_screen_absent_or_dead_worker_reports_unreadable():
     module = load_collector()
     assert module._collect_comment_screen({"details": {}}, "/tmp/unused") == {
         "present": False, "readable": False,
+        "recent": {"present": False, "readable": False, "entries": []},
         "probe": {"present": False, "readable": False},
         "configure": {"present": False, "readable": False},
     }
@@ -132,3 +133,53 @@ def test_comment_screen_sanitizes_invalid_env_and_state_values(tmp_path):
     assert result["configure"]["old_pid"] is None and result["configure"]["new_pid"] is None
     assert result["configure"]["backup"] is False
     assert "PRIVATE_REASON_TEXT" not in json.dumps(result)
+
+
+def test_comment_screen_recent_metrics_projects_only_fixed_fields(tmp_path):
+    module = load_collector()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    lines = [
+        "provider error: SECRET_PROVIDER_TEXT",
+        "not json at all",
+        json.dumps({"component": "other", "screen_status": "attached"}),
+        json.dumps({"component": "comment_screen", "screen_status": "attached",
+                    "required_count": 1, "prepared_image_bytes": 12345,
+                    "reply_images_sent": 1, "image_dispatch_requested": True,
+                    "capture_ms": 12.3456, "raw": "DO-NOT-PUBLISH"}),
+    ]
+    for index in range(6):
+        lines.append(json.dumps({
+            "component": "comment_screen",
+            "screen_status": "not_requested" if index < 5 else "stale_before_delivery",
+            "required_count": index, "prepared_image_bytes": index * 100,
+            "reply_images_sent": 0, "image_dispatch_requested": False,
+            "capture_ms": 1.5, "prompt": "DO-NOT-PUBLISH",
+        }))
+    (logs / "ai_stderr.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    result = module._collect_comment_screen_recent(tmp_path)
+    assert result["present"] is True and result["readable"] is True
+    assert len(result["entries"]) == 5
+    assert result["entries"][-1] == {
+        "screen_status": "stale_before_delivery",
+        "required_count": 5,
+        "prepared_image_bytes": 500,
+        "reply_images_sent": 0,
+        "image_dispatch_requested": False,
+        "capture_ms": 1.5,
+    }
+    rendered = json.dumps(result)
+    assert "DO-NOT-PUBLISH" not in rendered
+    assert "SECRET_PROVIDER_TEXT" not in rendered
+
+
+def test_comment_screen_recent_metrics_rejects_symlink_log(tmp_path):
+    module = load_collector()
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    real = tmp_path / "real.log"
+    real.write_text(json.dumps({"component": "comment_screen", "screen_status": "attached"}) + "\n",
+                    encoding="utf-8")
+    (logs / "ai_stderr.log").symlink_to(real)
+    result = module._collect_comment_screen_recent(tmp_path)
+    assert result == {"present": True, "readable": False, "entries": []}
