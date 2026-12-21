@@ -29,6 +29,7 @@ DEFAULT_CONTROL_SCRIPT = os.environ.get(
     "/home/ubuntu/soren/broadcast_yield_control.sh",
 )
 DEFAULT_ACTIVATE_TTL_S = 6 * 3600
+RENEW_LEAD_S = 3600
 
 
 @dataclass(frozen=True)
@@ -72,6 +73,38 @@ def activate_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
 def deactivate_yield(*, script: str | None = None) -> YieldDriveResult:
     """yield 状態を解除する。既に無くても成功扱い（冪等）。"""
     return _run_control(["deactivate"], script=script or DEFAULT_CONTROL_SCRIPT)
+
+
+def renew_yield(corner: str, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
+                script: str | None = None) -> YieldDriveResult:
+    """active yield の TTL だけを更新する。corner/TTL が不正なら呼ばない。"""
+    if not isinstance(corner, str) or not corner:
+        return YieldDriveResult(ok=False, action="renew", detail="corner empty")
+    if int(ttl_s) <= 0:
+        return YieldDriveResult(ok=False, action="renew", detail="invalid ttl")
+    return _run_control(
+        ["renew", corner, str(int(ttl_s))],
+        script=script or DEFAULT_CONTROL_SCRIPT,
+    )
+
+
+def yield_renewal_due(state: dict, *, ttl_s: int = DEFAULT_ACTIVATE_TTL_S,
+                      now: float | None = None) -> bool:
+    """active yield が renewal 窓へ入ったかを返す。
+
+    lead は ``RENEW_LEAD_S`` と TTL の半分の小さい方に固定する。状態へ記録
+    された ``since`` から実測 TTL を逆算すると、過去の短い activate が残
+    した state を長い既定 TTL で更新し続ける経路でも renewal 窓がずれる
+    ため、ここでは呼び出し側の TTL だけを使う。
+    """
+    if not isinstance(state, dict):
+        return False
+    expires = state.get("expires_at")
+    if type(expires) not in (int, float) or not math.isfinite(expires) or expires <= 0:
+        return False
+    now_ts = time.time() if now is None else float(now)
+    lead = min(RENEW_LEAD_S, max(0.0, float(ttl_s)) / 2.0)
+    return (expires - now_ts) <= lead
 
 
 def read_yield_state(*, state_file: str | None = None) -> dict:

@@ -17,6 +17,7 @@ import tempfile
 import time
 import textwrap
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
@@ -799,3 +800,245 @@ class TestRotationReconcilePip(unittest.TestCase):
         env = self._enabled_env({"weather": "hidden"})
         # 例外なく黙って返ること（tick を止めない）
         self._reconcile({"pending": {"corner": "weather"}}, env)
+
+
+class TestYieldRenewalDue(unittest.TestCase):
+    def test_default_lead_boundary(self):
+        now = 1_000_000.0
+        self.assertFalse(yield_driver.yield_renewal_due(
+            {"expires_at": now + yield_driver.RENEW_LEAD_S + 1}, now=now))
+        self.assertTrue(yield_driver.yield_renewal_due(
+            {"expires_at": now + yield_driver.RENEW_LEAD_S}, now=now))
+        self.assertTrue(yield_driver.yield_renewal_due(
+            {"expires_at": now + yield_driver.RENEW_LEAD_S - 1}, now=now))
+
+    def test_short_ttl_uses_half_ttl_lead(self):
+        now = 1_000_000.0
+        self.assertFalse(yield_driver.yield_renewal_due(
+            {"expires_at": now + 901}, ttl_s=1800, now=now))
+        self.assertTrue(yield_driver.yield_renewal_due(
+            {"expires_at": now + 900}, ttl_s=1800, now=now))
+
+    def test_invalid_expires_at_is_not_due(self):
+        now = 1_000_000.0
+        for expires in (None, "999999", True, False, float("nan"),
+                        float("inf"), 0, -1):
+            with self.subTest(expires=expires):
+                self.assertFalse(yield_driver.yield_renewal_due(
+                    {"expires_at": expires}, now=now))
+        self.assertFalse(yield_driver.yield_renewal_due(None, now=now))
+        self.assertFalse(yield_driver.yield_renewal_due({}, now=now))
+
+
+class TestRenewYieldDriver(unittest.TestCase):
+    def _script_recording_args(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        args_file = os.path.join(tmp.name, "args.txt")
+        script = os.path.join(tmp.name, "control.sh")
+        Path(script).write_text(
+            "#!/bin/bash\n"
+            f"printf '%s\\n' \"$@\" > '{args_file}'\n"
+            "exit 0\n", encoding="utf-8")
+        os.chmod(script, 0o755)
+        return script, args_file
+
+    def test_renew_invokes_control_contract(self):
+        script, args_file = self._script_recording_args()
+        result = yield_driver.renew_yield("hanjuku-hero", ttl_s=21600, script=script)
+        self.assertTrue(result.ok, result.detail)
+        self.assertEqual(
+            Path(args_file).read_text(encoding="utf-8").splitlines(),
+            ["renew", "hanjuku-hero", "21600"],
+        )
+
+    def test_renew_rejects_empty_corner_and_invalid_ttl_without_invoking(self):
+        script, args_file = self._script_recording_args()
+        for kwargs in ({"corner": ""}, {"corner": "weather", "ttl_s": 0}):
+            with self.subTest(kwargs=kwargs):
+                result = yield_driver.renew_yield(script=script, **kwargs)
+                self.assertFalse(result.ok)
+                self.assertEqual(result.action, "renew")
+        self.assertFalse(os.path.exists(args_file))
+
+
+class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
+    """予約が無い tick では canonical game_switch から現行コーナーを引く。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.state_dir = Path(self.tmp.name) / "docich-state"
+        self.state_dir.mkdir()
+        self.config = YieldConfig(enabled=True, allowlist={
+            "hanjuku-hero": "show",
+            "weather": "hidden",
+        })
+
+    def _runtime(self, game):
+        from docich.naming import runtime_names
+        names = runtime_names(1)
+        return {
+            "game": game,
+            "adapter": "game",
+            "generation": 1,
+            "runtime_id": "g1-abcdef",
+            "lease_id": None,
+            "game_window": names.game_window,
+            "agent_window": names.agent_window,
+            "adapter_session": names.adapter_session,
+            "started_at": "2026-12-21T00:00:00Z",
+        }
+
+    def _write_canonical(self, phase="ready", game="hanjuku-hero"):
+        import uuid
+        from docich.game_switch import GameSwitchStore
+        store = GameSwitchStore(self.state_dir)
+        state = store.initialize()
+        if phase != "idle":
+            state["phase"] = phase
+            state["active"] = self._runtime(game)
+            state["next_generation"] = 2
+            if phase not in {"ready", "failed", "recovery_required"}:
+                state["operation"] = "stop"
+                state["request_id"] = str(uuid.uuid4())
+            store.canonical.save(state, increment_revision=False)
+        return store
+
+    def _catalog(self):
+        from types import SimpleNamespace
+        return [
+            SimpleNamespace(id="hanjuku-hero", adapter="game",
+                            game="hanjuku-hero", games=()),
+            SimpleNamespace(id="weather", adapter="weather",
+                            game="weather-game", games=()),
+        ]
+
+    def _fake_manager(self, catalog=None):
+        from types import SimpleNamespace
+        return SimpleNamespace(
+            g=SimpleNamespace(state_dir=str(self.state_dir)),
+            catalog=self._catalog() if catalog is None else catalog,
+        )
+
+    def _reconcile(self, *, current, catalog=None, state=None):
+        from docich.corner_rotation import CornerRotationManager
+        with unittest.mock.patch.object(YieldConfig, "from_env", return_value=self.config), \
+                unittest.mock.patch.object(yield_driver, "read_yield_state", return_value=current), \
+                unittest.mock.patch.object(yield_driver, "activate_yield") as activate, \
+                unittest.mock.patch.object(yield_driver, "renew_yield") as renew, \
+                unittest.mock.patch.object(yield_driver, "deactivate_yield") as deactivate:
+            CornerRotationManager._reconcile_broadcast_yield(
+                self._fake_manager(catalog=catalog), state or {})
+        return activate, renew, deactivate
+
+    def _current_hanjuku(self, *, expires_at):
+        return {
+            "active": True,
+            "corner": "hanjuku-hero",
+            "pip_mode": "show",
+            "pip_rect": "256x144@(992,560)",
+            "expires_at": expires_at,
+        }
+
+    def test_ready_hanjuku_without_reservation_activates_yield(self):
+        self._write_canonical(game="hanjuku-hero")
+        activate, renew, deactivate = self._reconcile(current={})
+        activate.assert_called_once_with(
+            "hanjuku-hero", pip_mode="show", pip_rect="256x144@(992,560)")
+        renew.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_ready_hanjuku_with_ttl_margin_does_not_activate_or_renew(self):
+        self._write_canonical(game="hanjuku-hero")
+        activate, renew, deactivate = self._reconcile(
+            current=self._current_hanjuku(expires_at=time.time() + 7200))
+        activate.assert_not_called()
+        renew.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_ready_hanjuku_inside_renewal_window_renews_without_activate(self):
+        self._write_canonical(game="hanjuku-hero")
+        with unittest.mock.patch.object(
+                yield_driver, "renew_yield",
+                return_value=yield_driver.YieldDriveResult(ok=True, action="renew")) as renew:
+            with unittest.mock.patch.object(YieldConfig, "from_env", return_value=self.config), \
+                    unittest.mock.patch.object(
+                        yield_driver, "read_yield_state",
+                        return_value=self._current_hanjuku(expires_at=time.time() + 1800)), \
+                    unittest.mock.patch.object(yield_driver, "activate_yield") as activate, \
+                    unittest.mock.patch.object(yield_driver, "deactivate_yield") as deactivate:
+                from docich.corner_rotation import CornerRotationManager
+                CornerRotationManager._reconcile_broadcast_yield(self._fake_manager(), {})
+        renew.assert_called_once_with("hanjuku-hero")
+        activate.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_ready_hanjuku_failed_renewal_falls_back_to_activate(self):
+        self._write_canonical(game="hanjuku-hero")
+        with unittest.mock.patch.object(
+                yield_driver, "renew_yield",
+                return_value=yield_driver.YieldDriveResult(
+                    ok=False, action="renew", detail="failed")) as renew:
+            with unittest.mock.patch.object(YieldConfig, "from_env", return_value=self.config), \
+                    unittest.mock.patch.object(
+                        yield_driver, "read_yield_state",
+                        return_value=self._current_hanjuku(expires_at=time.time() + 1800)), \
+                    unittest.mock.patch.object(yield_driver, "activate_yield") as activate, \
+                    unittest.mock.patch.object(yield_driver, "deactivate_yield") as deactivate:
+                from docich.corner_rotation import CornerRotationManager
+                CornerRotationManager._reconcile_broadcast_yield(self._fake_manager(), {})
+        renew.assert_called_once_with("hanjuku-hero")
+        activate.assert_called_once_with(
+            "hanjuku-hero", pip_mode="show", pip_rect="256x144@(992,560)")
+        deactivate.assert_not_called()
+
+    def test_transition_phase_keeps_current_state_unchanged(self):
+        self._write_canonical(phase="draining", game="hanjuku-hero")
+        activate, renew, deactivate = self._reconcile(
+            current=self._current_hanjuku(expires_at=time.time() + 100))
+        activate.assert_not_called()
+        renew.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_busy_game_switch_lock_keeps_current_state_unchanged(self):
+        store = self._write_canonical(game="hanjuku-hero")
+        with store.lock(exclusive=True):
+            activate, renew, deactivate = self._reconcile(
+                current=self._current_hanjuku(expires_at=time.time() + 100))
+        activate.assert_not_called()
+        renew.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_ambiguous_catalog_match_keeps_current_state_unchanged(self):
+        from types import SimpleNamespace
+        self._write_canonical(game="hanjuku-hero")
+        catalog = [
+            SimpleNamespace(id="hanjuku-hero", adapter="game",
+                            game="hanjuku-hero", games=()),
+            SimpleNamespace(id="duplicate", adapter="game",
+                            game="hanjuku-hero", games=()),
+        ]
+        activate, renew, deactivate = self._reconcile(
+            current=self._current_hanjuku(expires_at=time.time() + 100),
+            catalog=catalog,
+        )
+        activate.assert_not_called()
+        renew.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_ready_sorengame_deactivates_lingering_yield(self):
+        self._write_canonical(game="sorengame")
+        activate, renew, deactivate = self._reconcile(
+            current=self._current_hanjuku(expires_at=time.time() + 7200))
+        activate.assert_not_called()
+        renew.assert_not_called()
+        deactivate.assert_called_once_with()
+
+    def test_reservation_wins_over_canonical_active_game(self):
+        self._write_canonical(game="hanjuku-hero")
+        activate, renew, deactivate = self._reconcile(
+            current={}, state={"pending": {"corner": "weather"}})
+        activate.assert_called_once_with("weather", pip_mode="hidden", pip_rect=None)
+        renew.assert_not_called()
+        deactivate.assert_not_called()
