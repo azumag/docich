@@ -8460,7 +8460,7 @@ def render(record):
             '',
             f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
             f" ({battle.get('egg_source') or '不明'})",
-            f"- 戦闘の決定行 {battle.get('battle_rows')}件で敵名・HP・メニュー測定は一度も未読"
+            f"- 戦闘の決定行 {battle.get('battle_rows')}件で敵名・HP・メニュー測定は一度も読めず"
             f" / {resource_names}の使用決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
             f"- 資源温存の判断ミスではなくパネル未読が上位原因（diag frame を確認）",
             _diag_frames_line(record),

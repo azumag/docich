@@ -10,7 +10,7 @@ from ..state.regions import world as _world, flow as _flow, journal as _journal,
 import re
 import time
 
-from ..os_layer.screen import Screen, month_confirmation_positions
+from ..os_layer.screen import BATTLE_FOREGROUND_KINDS, Screen, month_confirmation_positions
 from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust, hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
@@ -3095,9 +3095,7 @@ def resume_sortie_step(screen: Screen, mem):
         mem.pop('resume_sortie_cancel', None)
         mem['world_map_due'] = True
         return None
-    if screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'egg_choice_menu',
-                       'monster_menu', 'okunote_menu', 'attack_started', 'defense_started',
-                       'field_encounter_started', 'month_menu'}:
+    if screen.kind in BATTLE_FOREGROUND_KINDS or screen.kind == 'month_menu':
         return None
     from ..os_layer.screen import resume_sortie_panel
     pending['readings'] = min(12, int(pending.get('readings') or 0) + 1)
