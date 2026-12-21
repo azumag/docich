@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v40";
+export const BRAIN_VERSION = "tsuitate-brain-v41";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -62,12 +62,16 @@ const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
 const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
 const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
 const FINAL_LOW_RISK_FALLBACK_LIMIT = 20;
-const DROP_HOME_RANK_WEIGHT = 0.20;
+const DROP_HOME_RANK_WEIGHT = 0.30;
 const DROP_EVIDENCE_NEIGHBOR_AGE_LIMIT = 2;
 const DROP_EVIDENCE_NEIGHBOR_WEIGHT = 1;
 const VACATED_KING_RAY_HIDDEN_TAIL_LIMIT = 3;
 const VACATED_KING_RAY_LATE_ATTEMPT_BUDGET = 2;
 const VACATED_KING_RAY_SCORE_WEIGHT = 0.2;
+// Capture evidence also marks the nearest visible endpoint of a ray that a
+// moving piece may uncover. Fresh evidence is more likely still to be there,
+// but every tier is only ordering evidence; the server decides legality.
+const VACATED_KING_RAY_EVIDENCE_SCORE_WEIGHT = 0.5;
 // Cross-turn move memory is only ordering evidence, never a legality claim.
 // Outside check a non-king move can self-check only by vacating a ray on the
 // own king, and such pins persist while the hidden attacker holds the line, so
@@ -580,6 +584,59 @@ function vacatedKingRayExposure(observation, from, to) {
   return hiddenTail;
 }
 
+/**
+ * Age-weighted evidence endpoint that a non-king move may expose on a king
+ * ray. The evidence square is known to hold (or recently have held) an enemy,
+ * but not its role. Stock upper bounds therefore only decide whether any ray
+ * piece with the required line can still exist; they never claim that the
+ * endpoint attacks the king. A nearer own or evidence square already closes
+ * the line, and a destination staying on the same ray does not expose it.
+ */
+function vacatedKingRayEvidenceRisk(observation, from, to) {
+  const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+  if (!kingPiece) return 0;
+  const dx = file(from) - file(kingPiece.square);
+  const dy = rank(from) - rank(kingPiece.square);
+  if (!(dx === 0 || dy === 0 || Math.abs(dx) === Math.abs(dy))) return 0;
+  const distance = Math.max(Math.abs(dx), Math.abs(dy));
+  if (distance === 0) return 0;
+  const sx = Math.sign(dx);
+  const sy = Math.sign(dy);
+  const tdx = file(to) - file(kingPiece.square);
+  const tdy = rank(to) - rank(kingPiece.square);
+  const sameRay = (sx === 0 ? tdx === 0 : tdx !== 0 && Math.sign(tdx) === sx)
+    && (sy === 0 ? tdy === 0 : tdy !== 0 && Math.sign(tdy) === sy)
+    && (sx === 0 || sy === 0 || Math.abs(tdx) === Math.abs(tdy));
+  if (sameRay) return 0;
+  const own = new Set(observation.pieces.map((piece) => piece.square));
+  const evidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
+  for (let step = 1; step < distance; step += 1) {
+    const x = file(kingPiece.square) + sx * step;
+    const y = rank(kingPiece.square) + sy * step;
+    const key = square(x, y);
+    if (own.has(key) || evidenceAge.has(key)) return 0;
+  }
+  for (let step = distance + 1; step <= 9; step += 1) {
+    const x = file(kingPiece.square) + sx * step;
+    const y = rank(kingPiece.square) + sy * step;
+    if (!inBounds(x, y)) break;
+    const key = square(x, y);
+    if (own.has(key)) break;
+    const age = evidenceAge.get(key);
+    if (age === undefined) continue;
+    const bounds = opponentRoleUpperBounds(observation);
+    const orthogonal = sx === 0 || sy === 0;
+    const enemyForward = observation.color === "b" ? 1 : -1;
+    const forwardToKing = (rank(kingPiece.square) - rank(key)) * enemyForward > 0;
+    const stockPossible = orthogonal
+      ? bounds.R > 0 || (bounds.L > 0 && forwardToKing)
+      : bounds.B > 0;
+    if (!stockPossible) return 0;
+    return age === 0 ? 4 : age === 1 ? 3 : age <= 4 ? 2 : 1;
+  }
+  return 0;
+}
+
 function validRecentMoves(raw) {
   return Array.isArray(raw) ? raw.slice(-64).filter((move) => typeof move === "string" && USI_MOVE.test(move)) : [];
 }
@@ -823,6 +880,9 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
       ? vacatedKingRayExposure(observation, candidate.usi.slice(0, 2), candidate.usi.slice(2, 4)) : 0;
     const lateVacatedRay = Number.isInteger(observation.attemptBudget)
       && observation.attemptBudget <= VACATED_KING_RAY_LATE_ATTEMPT_BUDGET;
+    const vacatedEvidenceRisk = !legacy && observation.inCheck === true
+      && candidate.role !== "K" && candidate.usi[1] !== "*"
+      ? vacatedKingRayEvidenceRisk(observation, candidate.usi.slice(0, 2), candidate.usi.slice(2, 4)) : 0;
     const vacatedPenalty = !legacy && observation.inCheck !== true
       && vacated >= VACATED_KING_RAY_HIDDEN_TAIL_LIMIT
       ? vacated * (lateVacatedRay ? 1 : VACATED_KING_RAY_SCORE_WEIGHT) : 0;
@@ -834,7 +894,8 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
           && (pastFoulCounts.get(candidate.usi.replace(/\+$/, "")) ?? 0) >= 1) ? 1 : 0)
         - PAST_DROP_FOUL_SCORE_PENALTY * ((candidate.usi[1] === "*"
           && (pastFoulCounts.get(candidate.usi) ?? 0) >= 1) ? 1 : 0)
-        - vacatedPenalty;
+        - vacatedPenalty
+        - VACATED_KING_RAY_EVIDENCE_SCORE_WEIGHT * vacatedEvidenceRisk;
     const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses) : { fraction: null, uncovered: null };
     const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
       ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
