@@ -3038,6 +3038,52 @@ def test_the_scan_owns_menu_frames_while_walking_them():
     assert not O._post_month_menu_owns({})
 
 
+def test_battle_pending_menus_are_yielded_without_a_battle_record():
+    # docich#7587: a defense started from an unreadable panel has no
+    # ``battle`` record, and egg_battle_menu_pending stayed held here as []
+    # forever, starving the pending-menu owner until input_stalled.
+    mem = memory(chapter=12, month='15-1', tick=100,
+                 month_sorties={'scope': [12, '15-1'], 'launches': 1})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='open_menu')
+    assert 'battle' not in mem
+    for kind in ('battle_menu_pending', 'egg_battle_menu_pending',
+                 'monster_menu_pending', 'okunote_menu'):
+        steps_before = state.get('steps', 0)
+        reads_before = state.get('phase_reads', 0)
+        assert post.step(Screen([], None, '', kind=kind), mem, None) is None
+        assert state.get('steps', 0) == steps_before
+        assert state.get('phase_reads', 0) == reads_before
+
+
+def test_egg_battle_pending_menu_is_promoted_while_monthly_scan_is_open():
+    # docich#7587 g1742 ch12: the monthly scan stayed in open_menu while the
+    # summon battle's command box was a static partial frame. The scan must
+    # release the pending kind so the draw cap can settle and act on it.
+    from pathlib import Path
+    from docich import hanjuku_bot
+    from docich.hanjuku.flows import battle_menus
+    from docich.hanjuku.os_layer.pixels import read_png
+
+    fixture = (Path(__file__).resolve().parents[1] / 'tests' / 'fixtures'
+               / 'hanjuku' / 'g1075-dionysus-command-pan.png')
+    frame = read_png(fixture).resized()
+    mem = memory(chapter=12, month='15-1', tick=100, gold=738,
+                 month_sorties={'scope': [12, '15-1'], 'launches': 1})
+    post.arm(mem)
+    _flow(mem)['post_month_status'].update(stage='open_menu')
+    state = {'policy': mem}
+    actions = []
+    decisions = []
+    for _ in range(battle_menus.EGG_BATTLE_MENU_PENDING_MAX + 2):
+        actions, state = hanjuku_bot.decide(frame, state)
+        decisions += [row['decision'] for row in state.get('_records', [])]
+    assert 'egg_battle_menu_drawing' in decisions
+    assert 'egg_battle_menu_incomplete' in decisions
+    assert actions
+
+
 def test_the_menu_stage_keeps_its_frame_while_month_sub_is_active():
     # docich#4658: month_sub used to take the menu the scan had opened, so
     # open_menu never reached roster in the live runs.
