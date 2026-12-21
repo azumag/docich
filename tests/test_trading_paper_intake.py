@@ -136,3 +136,56 @@ def test_cli_submits_a_file(tmp_path, capsys):
     path.write_text("{", encoding="utf-8")
     assert intake.main(["--trading-dir", str(target), "submit", str(path)]) == 1
     assert intake.main(["--trading-dir", str(target), "status"]) == 0
+
+
+def test_intake_accepts_an_inclusive_between_condition(tmp_path):
+    _g, target = slot_tests._environment(tmp_path)
+    data = spec()
+    data["experiment"]["entry_rules"][0]["conditions"] = [
+        {"feature": "volatility_bps", "lookback": 12, "op": "between",
+         "threshold": 20, "threshold_upper": 100},
+    ]
+    out = intake.submit(target, data, now=NOW, backtest=fake_backtest())
+    assert out.status == "accepted"
+    condition = load_strategy_experiment(slot_dir(target, "AAA/JPY")).entry_rules[0].conditions[0]
+    assert condition.op == "between"
+    assert str(condition.threshold_upper) == "100"
+
+
+@pytest.mark.parametrize("lower, upper, reason", [
+    (20, 60, "edge_below_cost:take_profit"),
+    (-120, -50, "edge_below_cost:stop_loss"),
+    (-100, 150, "edge_below_cost:pnl_range_crosses_zero"),
+])
+def test_intake_rejects_cost_losing_between_exit_ranges(tmp_path, lower, upper, reason):
+    _g, target = slot_tests._environment(tmp_path)
+    data = spec()
+    if lower >= 0:
+        target_rule = data["experiment"]["exit_rules"][1]
+    elif upper <= 0:
+        target_rule = data["experiment"]["exit_rules"][0]
+    else:
+        target_rule = data["experiment"]["exit_rules"][1]
+    target_rule["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": lower, "threshold_upper": upper,
+    }
+    calls = []
+    out = intake.submit(target, data, now=NOW, backtest=fake_backtest(calls=calls))
+    assert (out.status, out.reason) == ("rejected", reason)
+    assert calls == []
+
+
+def test_intake_accepts_valid_between_profit_and_stop_ranges(tmp_path):
+    _g, target = slot_tests._environment(tmp_path)
+    data = spec()
+    data["experiment"]["exit_rules"][0]["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": -150, "threshold_upper": -100,
+    }
+    data["experiment"]["exit_rules"][1]["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": 100, "threshold_upper": 150,
+    }
+    out = intake.submit(target, data, now=NOW, backtest=fake_backtest())
+    assert out.status == "accepted"
+    exits = load_strategy_experiment(slot_dir(target, "AAA/JPY")).exit_rules
+    assert any(cond.op == "between" and cond.threshold_upper is not None
+               for rule in exits for cond in rule.conditions)

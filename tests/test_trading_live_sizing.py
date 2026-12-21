@@ -1871,6 +1871,23 @@ def tp_spec(experiment_id: str, take_profit: str | None):
         exit_rules=tuple(rules), max_pair_correlation=D("0.85"))
 
 
+def range_tp_spec(experiment_id: str, lower: str, upper: str, extra_take_profit: str | None = None):
+    rules = [
+        Rule("exit-1", "all", (Condition("hold_minutes", ">=", D("100000")),), D("0.10")),
+        Rule("tp-range", "all", (
+            Condition("pnl_bps", "between", D(lower), threshold_upper=D(upper)),
+        ), D("0.10")),
+    ]
+    if extra_take_profit is not None:
+        rules.append(Rule(
+            "tp-high", "all", (Condition("pnl_bps", ">=", D(extra_take_profit)),), D("0.10")
+        ))
+    return StrategyExperiment(
+        experiment_id=experiment_id, name="n", thesis="t",
+        entry_rules=(Rule("entry-1", "all", (Condition("return_bps", ">=", D("100"), 3),), D("0.30")),),
+        exit_rules=tuple(rules), max_pair_correlation=D("0.85"))
+
+
 MAKER = SizingSettings(buy_execution="maker")
 
 
@@ -1930,6 +1947,17 @@ def test_the_cost_check_refuses_a_taker_buy_whose_spread_eats_the_take_profit():
     # The check is off unless asked for (the free strategy mirror keeps the old sizing).
     off = size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": wide}, {}, funds(), now=NOW)
     assert len(off.buys) == 1
+
+
+def test_the_cost_check_uses_the_lower_end_of_a_range_take_profit():
+    from docich.trading.live.sizing import take_profit_bps
+    ps = policy_set_for((range_tp_spec("exp-range", "100", "150", "250"), "OAS/JPY"))
+    assert take_profit_bps(ps.policies["OAS/JPY"]) == D("100")
+    entry = opportunity("OAS/JPY", "buy")
+    wide = market(last_close="100", bids=(("99.6", "1"),), asks=(("100.4", "100"),))
+    result = size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": wide}, {}, funds(),
+                         now=NOW, settings=SizingSettings(edge_filter=True))
+    assert result.buys == () and codes(result) == ["edge_below_cost"]
 
 
 def test_without_a_take_profit_the_cost_check_uses_the_fixed_cap():

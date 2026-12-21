@@ -832,13 +832,24 @@ def _condition_text(signal: object) -> str:
             continue
         gloss = _FEATURE_GLOSS.get(feature, {"label": feature, "unit": "", "high": "", "low": ""})
         unit = gloss["unit"]
-        op_word = _OP_WORDS.get(op, op)
-        interp = gloss["high"] if op in (">=", ">") else gloss["low"]
         look = f"、直近{lookback}本基準" if isinstance(lookback, int) else ""
+        if op == "between":
+            threshold_upper = item.get("threshold_upper")
+            if threshold_upper in (None, ""):
+                continue
+            threshold_text = (
+                f"{_fmt_num(threshold) or threshold}〜{_fmt_num(threshold_upper) or threshold_upper}{unit}"
+            )
+            op_word = "の範囲"
+            interp = ""
+        else:
+            threshold_text = f"{_fmt_num(threshold) or threshold}{unit}"
+            op_word = _OP_WORDS.get(op, op)
+            interp = gloss["high"] if op in (">=", ">") else gloss["low"]
         meaning = f"（{interp}{look}）" if interp else f"（{look.lstrip('、')}）" if look else ""
         parts.append(
             f"{gloss['label']}が{_fmt_num(observed) or observed}{unit}で"
-            f"閾値{_fmt_num(threshold) or threshold}{unit}{op_word}{meaning}"
+            f"閾値{threshold_text}{op_word}{meaning}"
         )
     return "、".join(parts)
 

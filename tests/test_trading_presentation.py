@@ -286,6 +286,56 @@ class TestNotificationRendering(unittest.TestCase):
         self.assertEqual(rendered.overlay_event["level"], "warn")
         self.assertIn("板不足", rendered.speech_text)
 
+    def test_between_threshold_is_rendered_as_an_inclusive_range(self):
+        from docich.trading.presentation import _threshold_phrase
+        self.assertEqual(
+            _threshold_phrase({
+                "feature": "volatility_bps", "op": "between",
+                "threshold": "20", "threshold_upper": "100",
+            }),
+            "0.2%〜1%の範囲",
+        )
+        self.assertEqual(
+            _threshold_phrase({
+                "feature": "rsi", "op": "between",
+                "threshold": "20", "threshold_upper": "35",
+            }),
+            "RSI20〜35の範囲",
+        )
+
+    def test_between_hold_range_fill_keeps_both_bounds_in_output(self):
+        event = fill_event()
+        event.update(side="sell", reason_code="paper_lab_exit", realized_pnl_reference="10")
+        event["reason_context"] = {
+            "combine": "all",
+            "conditions": [{
+                "feature": "hold_minutes", "op": "between", "observed": "75",
+                "threshold": "60", "threshold_upper": "90",
+            }],
+        }
+        rendered = render_notification(event, mode="compact", status=safe_status())
+        expected = "保有1時間15分、基準1時間〜1時間30分の範囲"
+        self.assertIn(expected, rendered.overlay_event["body"])
+        self.assertIn(expected, rendered.speech_text)
+        self.assertNotIn("最大保有1時間を超過", rendered.overlay_event["body"])
+        self.assertNotIn("最大保有1時間を超過", rendered.speech_text)
+
+    def test_between_stop_loss_fill_uses_loss_magnitude_range(self):
+        event = fill_event()
+        event.update(side="sell", reason_code="stop_loss", realized_pnl_reference="-10")
+        event["reason_context"] = {
+            "combine": "all",
+            "conditions": [{
+                "feature": "pnl_bps", "op": "between", "observed": "-120",
+                "threshold": "-150", "threshold_upper": "-100",
+            }],
+        }
+        rendered = render_notification(event, mode="compact", status=safe_status())
+        expected = "平均取得価格から1.2%下落、損切り基準1%〜1.5%の範囲"
+        self.assertIn(expected, rendered.overlay_event["body"])
+        self.assertIn(expected, rendered.speech_text)
+        self.assertNotIn("損切り基準1.5%以上", rendered.overlay_event["body"])
+
 
 if __name__ == "__main__":
     unittest.main()

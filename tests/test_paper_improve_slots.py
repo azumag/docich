@@ -227,6 +227,7 @@ def test_symbol_facts_carry_frequency_and_market_shape(tmp_path):
     assert "entry_signal" not in facts["CCC/JPY"]  # too little history to replay
     prompt = slots.build_slot_prompt(facts, common_experiment=load_strategy_experiment(target))
     assert "決済が少なすぎる戦略" in prompt and '"AAA/JPY"' in prompt and "symbol_experiments" in prompt
+    assert "op=between" in prompt and '"threshold_upper"' in prompt and "両端を含む範囲を1条件" in prompt and "2条件に分けない" in prompt
 
 
 def test_common_trade_activity_counts_only_common_symbols(tmp_path):
@@ -266,6 +267,19 @@ def test_ai_supplied_experiment_id_is_ignored():
     assert accepted["AAA/JPY"].experiment_id == "aaa_270115"
 
 
+def test_symbol_candidate_accepts_a_between_condition():
+    rules = _rules()
+    rules["entry_rules"][0]["conditions"] = [
+        {"feature": "volatility_bps", "lookback": 12, "op": "between",
+         "threshold": 20, "threshold_upper": 100},
+    ]
+    text = json.dumps({"symbol_experiments": {"AAA/JPY": rules}})
+    accepted, rejected = slots.parse_symbol_candidates(text, ["AAA/JPY"], now=NOW, taken=set())
+    assert rejected == {}
+    condition = accepted["AAA/JPY"].entry_rules[0].conditions[0]
+    assert condition.op == "between" and condition.threshold_upper == D("100")
+
+
 def test_missing_time_stop_is_appended_or_rejected_when_full():
     text = json.dumps({"symbol_experiments": {"AAA/JPY": _rules(time_stop=False)}})
     accepted, rejected = slots.parse_symbol_candidates(text, ["AAA/JPY"], now=NOW, taken=set())
@@ -274,6 +288,18 @@ def test_missing_time_stop_is_appended_or_rejected_when_full():
     assert last["rule_id"] == "exit-timecap"
     assert last["conditions"][0]["feature"] == "hold_minutes"
     assert D(str(last["conditions"][0]["threshold"])) == D(slots.DEFAULT_TIME_STOP_MINUTES)
+    ranged = _rules(time_stop=False)
+    ranged["exit_rules"].append({
+        "rule_id": "exit-range-time", "combine": "all",
+        "conditions": [{"feature": "hold_minutes", "op": "between", "threshold": 60,
+                        "threshold_upper": 90}],
+    })
+    accepted, rejected = slots.parse_symbol_candidates(
+        json.dumps({"symbol_experiments": {"AAA/JPY": ranged}}), ["AAA/JPY"], now=NOW, taken=set())
+    assert rejected == {}
+    ranged_payload = experiment_to_payload(accepted["AAA/JPY"])
+    assert ranged_payload["exit_rules"][-1]["rule_id"] == "exit-timecap"
+
     full = _rules(time_stop=False)
     full["exit_rules"] = [{**full["exit_rules"][0], "rule_id": f"exit-{i}"} for i in range(8)]
     accepted, rejected = slots.parse_symbol_candidates(
@@ -515,3 +541,11 @@ def test_a_candidate_aiming_below_the_trading_cost_is_rejected():
         ["AAA/JPY", "BBB/JPY"], now=NOW, taken=set())
     assert rejected == {"AAA/JPY": "edge_below_cost:take_profit"}
     assert list(accepted) == ["BBB/JPY"]
+
+    ranged = _rules()
+    ranged["exit_rules"][1]["conditions"][0] = {
+        "feature": "pnl_bps", "op": "between", "threshold": 20, "threshold_upper": 60,
+    }
+    accepted, rejected = slots.parse_symbol_candidates(
+        json.dumps({"symbol_experiments": {"AAA/JPY": ranged}}), ["AAA/JPY"], now=NOW, taken=set())
+    assert accepted == {} and rejected == {"AAA/JPY": "edge_below_cost:take_profit"}

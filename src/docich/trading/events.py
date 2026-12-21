@@ -32,7 +32,7 @@ _CONTEXT_KEYS = {
     "kind", "experiment_id", "rule_id", "combine", "conditions",
     "average_price", "last_price", "pnl_bps", "hold_minutes",
 }
-_CONDITION_KEYS = {"feature", "observed", "threshold", "op", "unit", "lookback"}
+_CONDITION_KEYS = {"feature", "observed", "threshold", "threshold_upper", "op", "unit", "lookback"}
 
 
 def _text(value: Decimal | None) -> str | None:
@@ -63,7 +63,7 @@ def _validate_reason_context(value: object) -> dict[str, object] | None:
             if not isinstance(item, Mapping) or set(item) - _CONDITION_KEYS:
                 raise PublicEventError("reason_context condition is invalid")
             row: dict[str, object] = {}
-            for key in ("feature", "observed", "threshold", "op", "unit"):
+            for key in ("feature", "observed", "threshold", "threshold_upper", "op", "unit"):
                 if key in item:
                     text = str(item.get(key) or "").replace("\n", " ").strip()[:80]
                     if text:

@@ -91,6 +91,7 @@ class Runtime:
         selector_config = self.config.get("selector", {})
         selector_enabled = isinstance(selector_config, dict) and selector_config.get("enabled", False)
         held = sorted(self.book.state().get("positions", {}).keys())
+        forward_symbols = []
         if not selector_enabled:
             selection = {"enabled": False, "ready": True, "status": "disabled",
                          "symbols": self.config.get("symbols", [])}
@@ -99,10 +100,22 @@ class Runtime:
             previous = self._selector_state()
             candidates = []
             try:
-                if selector_config.get("feed", "file") != "file":
-                    raise FeedUnavailable("dynamic stock selector provider is not configured")
+                selector_feed = selector_config.get("feed", "file")
                 policy = active_selector_policy(self.root)
-                candidates = read_file_candidates(selector_config, self.data_root, now, policy)
+                if selector_feed == "file":
+                    candidates = read_file_candidates(selector_config, self.data_root, now, policy)
+                elif selector_feed == "market-bridge":
+                    from .selector_features import read_market_bridge_candidates
+                    previous_focused = previous.get("focused_symbols", [])
+                    if not isinstance(previous_focused, list):
+                        previous_focused = []
+                    tracked_symbols = tuple(dict.fromkeys(held + previous_focused))
+                    candidates, _feature_diagnostics = read_market_bridge_candidates(
+                        selector_config, self.data_root, self.root, now, policy,
+                        envelope_file=self.config.get("envelope_file"),
+                        tracked_symbols=tracked_symbols)
+                else:
+                    raise FeedUnavailable("dynamic stock selector provider is not configured")
                 last_replaced = float(previous.get("last_replaced_at", 0) or 0)
                 if not math.isfinite(last_replaced) or last_replaced < 0 or last_replaced > now:
                     last_replaced = 0
@@ -118,6 +131,9 @@ class Runtime:
                     assessment = advance_selector_challenger(
                         self.root, candidates, now=now, session_start=begin,
                     )
+                    forward_symbols = assessment.pop("forward_symbols", [])
+                    if not isinstance(forward_symbols, list):
+                        forward_symbols = []
                     write_json(self.root / "selector-experiment-status.json", {**assessment, "as_of": now})
                 except (OSError, ValueError, RuntimeError, KeyError, TypeError, ArithmeticError) as exc:
                     # Experimental selector evaluation cannot stop the primary selector.
@@ -139,10 +155,12 @@ class Runtime:
                 # Holdings stay ahead of exploration even when the dynamic
                 # selector is disabled, so exit-only monitoring can continue.
                 selection["symbols"] = list(dict.fromkeys(held + list(selection.get("symbols", []))))
+                subscription_symbols = list(dict.fromkeys(
+                    list(selection.get("symbols", [])) + list(forward_symbols)))[:20]
                 from .market_bridge import subscriptions_path, write_desired_subscriptions
                 write_desired_subscriptions(
                     subscriptions_path(self.data_root, "stocks"), "stocks",
-                    selection.get("symbols", []), updated_at=now)
+                    subscription_symbols, updated_at=now)
             except (OSError, ValueError, KeyError, TypeError, ImportError):
                 # If the desired quote set cannot reach the single publisher,
                 # new entries must stop. Existing envelope quotes may still be
@@ -152,7 +170,16 @@ class Runtime:
         if selector_enabled:
             write_json(self.root / "selector-state.json", selection)
         quote_config = dict(self.config)
-        quote_config["symbols"] = selection["symbols"]
+        quote_symbols = list(selection["symbols"])
+        if (selector_enabled and self.config.get("feed") == "market-bridge"
+                and isinstance(selector_config, dict)
+                and selector_config.get("feed") == "market-bridge"):
+            by_symbol = {candidate.symbol: candidate for candidate in candidates}
+            quote_symbols = [
+                symbol for symbol in quote_symbols
+                if symbol in held or getattr(by_symbol.get(symbol), "tradeable", None) is True
+            ]
+        quote_config["symbols"] = quote_symbols
         return quote_config, selection, candidates
 
     def tick(self, *, clock=time.time) -> dict:
@@ -267,6 +294,7 @@ class Runtime:
         for key, filename in (("health", "health.json"), ("news", "news.json"),
                               ("experiment", "experiment-status.json"),
                               ("selector", "selector-state.json"),
+                              ("selector_features", "selector-feature-diagnostics.json"),
                               ("selector_improvement", "selector-improvement-status.json"),
                               ("selector_experiment", "selector-experiment-status.json")):
             path = self.root / filename

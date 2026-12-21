@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, AbstractSet, Mapping
 
+from ..exit_ranges import conservative_take_profit_bps
 from ..models import SkipDecision
 from .exchange import MarketRules, OrderBook, dec, dec_text
 from .ledger import IntentRequest
@@ -301,16 +302,18 @@ def _attempts(sell_attempts: Mapping[str, int] | None, opportunity_id: str) -> i
 
 
 def take_profit_bps(policy) -> Decimal | None:
-    """The smallest ``pnl_bps >= T`` (or ``>``) exit threshold of the policy, or None.
+    """The smallest conservative take-profit threshold of the policy, or None.
 
-    A policy without a declarative experiment (the free strategy's sizing policy) or without
-    any take-profit condition gives None.
+    A range take-profit contributes its inclusive lower end.  A policy without a declarative
+    experiment (the free strategy's sizing policy) or without any take-profit condition gives None.
     """
     experiment = getattr(policy, "experiment", None)
-    targets = [cond.threshold
-               for rule in getattr(experiment, "exit_rules", ()) or ()
-               for cond in rule.conditions
-               if cond.feature == "pnl_bps" and cond.op in (">=", ">")]
+    targets = []
+    for rule in getattr(experiment, "exit_rules", ()) or ():
+        for cond in rule.conditions:
+            target = conservative_take_profit_bps(cond)
+            if target is not None:
+                targets.append(target)
     return min(targets) if targets else None
 
 

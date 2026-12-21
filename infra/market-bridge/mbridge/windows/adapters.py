@@ -7,6 +7,7 @@ scanned by the no-order-path regression test.
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import sys
 import time
@@ -21,6 +22,7 @@ from ..common.timeutil import Caller, DeadlineExceeded
 
 JST = ZoneInfo("Asia/Tokyo")
 MAX_KABU_REGISTRATIONS = 50
+MAX_SCANNER_CANDIDATES = 100
 
 
 @dataclass(frozen=True)
@@ -33,6 +35,17 @@ class AdapterReading:
     sequence: int
     quotes: tuple[Quote, ...] = ()
     candidates: tuple[Candidate, ...] = ()
+
+
+def _optional_metric(row: dict, names: tuple[str, ...]) -> float | None:
+    for name in names:
+        if name not in row or row[name] is None:
+            continue
+        value = float(row[name])
+        if not math.isfinite(value):
+            raise ValueError("invalid_ranking_metric")
+        return value
+    return None
 
 
 def plan_registrations(held: tuple[str, ...], focused: tuple[str, ...],
@@ -141,11 +154,29 @@ class KabuAdapter:
                                 ask_size=float(item.get("ask_size", 0.0)),
                                 source_ts=source_ts, received_ts=received,
                                 sequence=self._sequence))
-        candidates = tuple(
-            Candidate(symbol=str(r.get("symbol", "")), rank=int(r.get("rank", i + 1)),
-                      score=float(r.get("score", 0.0)), source_ts=float(r.get("source_ts", 0.0)))
-            for i, r in enumerate(rows[:self.max_registrations])
-            if symbol_ok(r.get("symbol"), "stocks"))
+        candidates: list[Candidate] = []
+        for i, row in enumerate(rows[:MAX_SCANNER_CANDIDATES]):
+            if not isinstance(row, dict) or not symbol_ok(row.get("symbol"), "stocks"):
+                continue
+            try:
+                source_ts = float(row.get("source_ts", 0.0))
+                price = _optional_metric(row, ("price", "current_price", "CurrentPrice"))
+                volume = _optional_metric(row, ("cumulative_volume", "volume", "Volume", "TradingVolume"))
+                turnover = _optional_metric(row, ("cumulative_turnover", "turnover", "Turnover", "TradingValue"))
+                if not math.isfinite(source_ts) or source_ts <= 0:
+                    raise ValueError("invalid_candidate_timestamp")
+                if price is not None and price <= 0:
+                    raise ValueError("invalid_candidate_price")
+                if (volume is not None and volume < 0) or (turnover is not None and turnover < 0):
+                    raise ValueError("invalid_candidate_cumulative")
+                candidates.append(Candidate(
+                    symbol=str(row.get("symbol", "")), rank=int(row.get("rank", i + 1)),
+                    score=float(row.get("score", 0.0)), source_ts=source_ts,
+                    price=price, cumulative_volume=volume, cumulative_turnover=turnover,
+                    received_ts=received))
+            except (TypeError, ValueError, OverflowError):
+                continue
+        candidates = tuple(candidates)
         return AdapterReading(status="ready", reason="ok",
                               market_state="preopen" if preopen else "open",
                               source_ts=newest, received_ts=received,
