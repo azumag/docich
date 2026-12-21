@@ -1,4 +1,4 @@
-"""Bounded, screen-driven broken-egg repair for every friendly general.
+"""Bounded, screen-driven broken-egg repair for eligible strong generals.
 
 No ROM, emulator I/O, clocks or provider calls. The caller supplies the same
 parsed native frame as the ordinary policy and persists ``mem['house']``.
@@ -17,11 +17,13 @@ from ..os_layer import roster as receipts
 from ..os_layer.world import HOUSE_VIEW, _castle_status_after_sortie, _repair_hp_ready
 from ..strategy import goals
 from ..strategy.orders import active_sortie_launch_priority
+from ..judgment.retreat import strong_egg_repair_allowed_general
 from ..state import egg_memory
 from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..state.regions import (world as _world, flow as _flow, journal as _journal, owned_value,
                               sorties as _sorties, plan as _plan_region)
-from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, HOUSE_IDLE_PHASES,
+from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, PREPARE_SORTIE_PHASES, FIELD_HOUSE_PHASES,
+                           RETURN_PHASES, HOUSE_IDLE_PHASES,
                            HOUSE_BOSS_DEFER_PHASES, coerce as _coerce_phase,
                            house_state, set_house_state, clear_house_state,
                            is_status_phase)
@@ -1045,13 +1047,27 @@ def _next_general(mem):
     from ..strategy.economy import WAGE_SPEND_HOLD
     state = house_state(mem)
     queued = list(state.get('pending') or [])
-    pending = [name for name in queued
-               if not egg_memory.broken_unrepairable_one_shot(mem, name)]
-    skipped = [name for name in queued if name not in pending]
+    if goals.EGG_REPAIR_DISABLED:
+        if queued:
+            _record(mem, 'repair_skipped_disabled',
+                    observed_metric={'generals': queued},
+                    reason='卵修理シーケンスが停止中のため派遣対象から外す')
+        state['pending'] = []
+        _phase(state, 'close')
+        return
+    repairable = [name for name in queued
+                  if not egg_memory.broken_unrepairable_one_shot(mem, name)]
+    skipped = [name for name in queued if name not in repairable]
     if skipped:
         _record(mem, 'repair_skipped_unrepairable', general=skipped[0],
                 observed_metric={'generals': skipped},
                 reason='拾得した使い切り卵の破損は修理できないため派遣対象から外す')
+    pending = [name for name in repairable if strong_egg_repair_allowed_general(name)]
+    ineligible = [name for name in repairable if name not in pending]
+    if ineligible:
+        _record(mem, 'repair_skipped_ineligible', general=ineligible[0],
+                observed_metric={'generals': ineligible},
+                reason='退却許可級の強い卵持ち将軍ではないため卵修理へ派遣しない')
     state['pending'] = pending
     if not pending:
         _phase(state, 'close')
@@ -1215,6 +1231,8 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
     dirty = receipts.recheck_targets(mem)
     pending = [name for name, info in survey['statuses'].items()
                if info.get('broken') is True and 'egg' not in survey.get('dirty', {}).get(name, [])
+               and not goals.EGG_REPAIR_DISABLED
+               and strong_egg_repair_allowed_general(name)
                and not egg_memory.broken_unrepairable_one_shot(mem, name)]
     missing_incomes = ([c for c in sorted(_owned(mem))
                         if receipts.economics(mem, [STATUS_NAMES.get(c, c)]) is None]
@@ -1266,6 +1284,7 @@ def _retry_target_current(mem):
             and state.get('chapter') == info.get('observed_chapter') == mem.get('chapter')
             and state.get('roster_month') == info.get('month') == mem.get('month')
             and type(observed) is int and type(now) is int and 0 <= observed <= now
+            and not goals.EGG_REPAIR_DISABLED and strong_egg_repair_allowed_general(name)
             and not any(state.get(k) for k in ('purchase', 'purchased', 'returning', 'departure_pending'))
             and not egg_memory.broken_unrepairable_one_shot(mem, name))
 
@@ -2114,6 +2133,8 @@ def _step_once(screen, mem, frame):
         state['seen'].append(name)
         if (info['broken'] and info.get('location') == 'castle'
                 and info.get('location_observed') is True and name not in state['pending']
+                and not goals.EGG_REPAIR_DISABLED
+                and strong_egg_repair_allowed_general(name)
                 and not egg_memory.broken_unrepairable_one_shot(mem, name)):
             state['pending'].append(name)
         if state.get('from_survey') and name in state['status_targets']:
@@ -2541,6 +2562,12 @@ def _repair_step(screen, mem, frame):
     from ..strategy.orders import _garrison_move
     state = house_state(mem)
     phase, name = state['phase'], state['general']
+    repair_actor_phases = PREPARE_SORTIE_PHASES | FIELD_HOUSE_PHASES | RETURN_PHASES
+    if goals.EGG_REPAIR_DISABLED and phase in repair_actor_phases:
+        return _exit(mem, '卵修理シーケンスが停止中のため中断する')
+    if (phase in repair_actor_phases and isinstance(name, str)
+            and not strong_egg_repair_allowed_general(name)):
+        return _exit(mem, '退却許可級の強い卵持ち将軍ではないため卵修理を中断する')
     if (phase in ('castle_kit', 'castle_confirm', 'house_confirm')
             and state.get('sole_defender')):
         from ..os_layer.world import NAME as _HNAME

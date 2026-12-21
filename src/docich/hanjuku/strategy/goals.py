@@ -18,6 +18,7 @@ from ..state.regions import world as _world, sorties as _sorties
 from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer.world import SORTIE_BUSY_TICKS, _owned
+from ..judgment.retreat import strong_egg_repair_allowed_general
 
 
 GOAL_LIMIT = 24            # bounded ledger; the fact stores stay the fallback
@@ -29,7 +30,7 @@ MAP_IDLE_WINDOW = 2        # observations a "nothing to sortie" reading stays cu
 # The fact store that keeps each kind's intent alive, and the flow that owns it:
 #   repair      house_eggs[name].broken            -> flows/house.py session
 
-EGG_REPAIR_DISABLED = True            # 2026-11-21: 「アタシの家」修復出撃が進行を阻害するため一時停止
+EGG_REPAIR_DISABLED = False           # 2026-12-22: 退却許可級の強い卵持ち将軍だけへ限定再開（主人公は除く）
 #   egg_recover economy._egg_recovery_targets      -> flows/month.py sub
 #   recruit     economy._recruit_shortage          -> flows/month.py sub
 #   retake      mem['lost']                        -> replan interim candidates
@@ -92,7 +93,8 @@ def _wanted(mem):
     departed = _departed(mem, chapter)
     for name, info in (mem.get('house_eggs') or {}).items():
         if (not EGG_REPAIR_DISABLED and isinstance(info, dict)
-                and info.get('broken') is True and name not in departed):
+                and info.get('broken') is True and name not in departed
+                and strong_egg_repair_allowed_general(name)):
             wanted[('repair', name, None)] = {'kind': 'repair', 'actor': name}
     from .economy import _egg_recovery_targets, _recruit_shortage
     targets = _egg_recovery_targets(mem)
@@ -281,7 +283,8 @@ def repair_due(mem):
     """A deferred broken-egg repair is waiting for idle map time."""
     if EGG_REPAIR_DISABLED:
         return False
-    return any(g.get('kind') == 'repair' and _repair_goal_due(mem, g)
+    return any(g.get('kind') == 'repair' and strong_egg_repair_allowed_general(g.get('actor'))
+               and _repair_goal_due(mem, g)
                for g in _goals(mem))
 
 

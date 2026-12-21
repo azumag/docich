@@ -54,6 +54,16 @@ def retreat_allowed_general(ally):
                     and stats[1] >= RETREAT_HIGH_HP_MIN_COMBAT))
 
 
+def strong_egg_repair_allowed_general(ally):
+    """Whether the broken-egg house sequence may dispatch this general.
+
+    Owner 2026-12-22: repair is limited to the strong statically egg-bearing
+    generals already protected by the retreat row. The hero is deliberately
+    outside this sequence even though ``retreat_allowed_general`` permits him.
+    """
+    return not _is_hero_general(ally) and retreat_allowed_general(ally)
+
+
 STRONG_COMBAT = 10
 STRONG_MAX_HP = 75
 WEAK_COMBAT = 6

@@ -10084,6 +10084,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2130-fragile-thought-zero-egg",
             "hanjuku-chart-v2131-post-egg-terminal-guard",
             "hanjuku-chart-v2132-monthly-scan-battle-pending-yield",
+            "hanjuku-chart-v2133-strong-general-egg-repair",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

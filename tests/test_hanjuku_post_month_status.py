@@ -3182,6 +3182,13 @@ def test_repair_tasks_are_skipped_while_temporarily_disabled(monkeypatch):
     assert post._tasks(statuses, ['ゼウス'], road=True) == []
 
 
+def test_repair_tasks_are_limited_to_strong_nonhero_egg_bearing_generals():
+    names = ['ゼウス', 'どうし', 'シフォン', 'ポセイドン']
+    statuses = {name: {'location': 'castle', 'broken': True, 'castle': 'アルマムーン'}
+                for name in names}
+    assert post._tasks(statuses, names) == [{'kind': 'repair', 'name': 'ゼウス'}]
+    assert post._tasks(statuses, names, road=True) == [{'kind': 'repair', 'name': 'ゼウス'}]
+
 
 def test_month_end_defers_a_named_recall_task_until_the_next_roster_scan(monkeypatch):
     mem = memory(month_start_tick=0, month_durations=[300], tick=150)

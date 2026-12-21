@@ -46,6 +46,18 @@ def test_refresh_queues_each_observed_need_once():
     assert len(records(m, 'goal_queued')) == 4
 
 
+def test_repair_goal_is_limited_to_strong_nonhero_egg_bearing_generals():
+    m = mem(house_eggs={'ゼウス': {'broken': True},
+                        'どうし': {'broken': True},
+                        'シフォン': {'broken': True},
+                        'ポセイドン': {'broken': True}})
+    goals.refresh(m)
+    assert goals._find(m, 'repair', actor='ゼウス') is not None
+    assert goals._find(m, 'repair', actor='どうし') is None
+    assert goals._find(m, 'repair', actor='シフォン') is None
+    assert goals._find(m, 'repair', actor='ポセイドン') is None
+
+
 def test_lost_castle_outside_the_chapter_map_is_not_a_goal():
     m = mem(lost=['スペランザ'])            # a chapter-2 castle while chapter is 1
     goals.refresh(m)
@@ -105,7 +117,8 @@ def test_note_attempt_is_a_noop_when_the_want_is_gone():
     assert m['_records'] == []
 
 
-def test_the_ledger_is_bounded_and_reports_overflow():
+def test_the_ledger_is_bounded_and_reports_overflow(monkeypatch):
+    monkeypatch.setattr(goals, 'strong_egg_repair_allowed_general', lambda _name: True)
     m = mem(house_eggs={f'将軍{i}': {'broken': True} for i in range(GOAL_LIMIT + 6)})
     goals.refresh(m)
     assert len(goals.pending(m)) == GOAL_LIMIT
@@ -176,17 +189,17 @@ def test_exhausted_field_budget_still_blocks_without_a_goal():
 
 def test_repair_goal_sleeps_after_attempt_limit_until_location_changes():
     """Unreachable repair targets sleep instead of burning every idle frame."""
-    m = mem(house_eggs={'ソーピニヨン': {'broken': True, 'location': 'castle', 'month': '38-3'}},
+    m = mem(house_eggs={'アポロン': {'broken': True, 'location': 'castle', 'month': '38-3'}},
             garrison={'アルマムーン': ['どうし']})
     goals.refresh(m)
     for _ in range(goals.REPAIR_SLEEP_ATTEMPTS):
-        goals.note_attempt(m, 'repair', 'interrupted', actor='ソーピニヨン')
+        goals.note_attempt(m, 'repair', 'interrupted', actor='アポロン')
     assert goals.repair_due(m) is False
-    goal = goals._find(m, 'repair', actor='ソーピニヨン')
+    goal = goals._find(m, 'repair', actor='アポロン')
     assert goal['sleep_signature'] == ['castle', '38-3', False, None]
     assert len(records(m, 'repair_goal_sleeping')) == 1
     assert goals.repair_due(m) is False
-    _world(m)['garrison']['アルマムーン'].append('ソーピニヨン')
+    _world(m)['garrison']['アルマムーン'].append('アポロン')
     assert goals.repair_due(m) is True
     assert goal['attempts'] == 0
     assert 'sleep_signature' not in goal
@@ -207,12 +220,12 @@ def test_sleeping_repair_goal_wakes_when_the_purse_crosses_a_bracket():
 
 def test_sleeping_repair_goal_does_not_block_a_due_one():
     """One unreachable actor sleeps while a reachable repair stays due."""
-    m = mem(house_eggs={'ソーピニヨン': {'broken': True, 'location': 'castle', 'month': '38-3'},
-                        'ブカティーニ': {'broken': True, 'location': 'castle', 'month': '38-3'}},
-            garrison={'アルマムーン': ['どうし', 'ブカティーニ']})
+    m = mem(house_eggs={'アポロン': {'broken': True, 'location': 'castle', 'month': '38-3'},
+                        'ゼウス': {'broken': True, 'location': 'castle', 'month': '38-3'}},
+            garrison={'アルマムーン': ['どうし', 'ゼウス']})
     goals.refresh(m)
     for _ in range(goals.REPAIR_SLEEP_ATTEMPTS):
-        goals.note_attempt(m, 'repair', 'interrupted', actor='ソーピニヨン')
+        goals.note_attempt(m, 'repair', 'interrupted', actor='アポロン')
     assert goals.repair_due(m) is True
 
 
