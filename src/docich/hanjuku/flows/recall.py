@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from ..os_layer import roster as roster_receipts
 from ..os_layer.pixels import Frame
-from ..os_layer.screen import Screen, camp_body_target, castle_roofs, own_camps
+from ..os_layer.screen import BATTLE_FOREGROUND_KINDS, Screen, camp_body_target, castle_roofs, own_camps
 from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer.commands import fort_list_batch, menu_confirm_actions, menu_to, pad
@@ -509,9 +509,7 @@ def note_battle_interruption(screen, mem):
                 track['first'] = list(pos)
             track['last'] = list(pos)
         state['dest_track'] = track
-    if screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu',
-                       'egg_choice_menu', 'attack_started', 'defense_started',
-                       'boss_attack_started'} or mem.get('battle'):
+    if screen.kind in BATTLE_FOREGROUND_KINDS or mem.get('battle'):
         _mark_recall_interrupted(mem)
         _mark_recall_battle(mem)
 
@@ -1560,8 +1558,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         mem.pop('recall_orbit_aim', None)
     if not state:
         camp_arrival_check(mem)
-    if screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu',
-                       'egg_choice_menu', 'attack_started', 'defense_started', 'boss_attack_started'}:
+    if screen.kind in BATTLE_FOREGROUND_KINDS:
         _mark_recall_interrupted(mem)
         _mark_recall_battle(mem)
         held = _recall_hold_or_abort(mem, state, screen)

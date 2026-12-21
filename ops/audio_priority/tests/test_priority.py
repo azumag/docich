@@ -204,6 +204,27 @@ class ScopeWeightTests(unittest.TestCase):
             self.assertEqual(weight.read_text().strip(), '1000')
             self.assertEqual(warnings.errors, 0)
 
+    def test_readback_mismatch_warning_is_throttled_to_once_per_60s(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self._fake_tree(temp, '100')
+            stderr = io.StringIO()
+            warnings = prio.Warnings()
+            with mock.patch.object(prio, 'CGROUP_V2_ROOT', temp), \
+                    mock.patch.object(prio, 'proc_cgroup_v2', return_value=self.SCOPE), \
+                    mock.patch.object(prio.os, 'stat', return_value=SimpleNamespace(st_uid=UID)), \
+                    mock.patch.object(prio, '_read', return_value='100\n'), \
+                    contextlib.redirect_stderr(stderr):
+                # readback が常に古い値を返す（書き込みが効かない）状況を模す。
+                # 5秒ループの2週分を連続で呼んでも警告は1回だけ。
+                self.assertFalse(prio.apply_scope_weight(self._proc(), UID, 1000, False, warnings))
+                self.assertFalse(prio.apply_scope_weight(self._proc(), UID, 1000, False, warnings))
+                self.assertFalse(prio.apply_scope_weight(self._proc(), UID, 1000, False, warnings))
+            output = stderr.getvalue()
+            self.assertEqual(output.count('scope-weight-readback'), 1, output)
+            self.assertIn('MISMATCH', output)
+            # errors カウンタはスロットル有無に関わらず検知回数を数える（既存 semantic）
+            self.assertEqual(warnings.errors, 3)
+
     def test_never_lowers_an_already_higher_weight(self):
         with tempfile.TemporaryDirectory() as temp:
             weight = self._fake_tree(temp, '2000')
