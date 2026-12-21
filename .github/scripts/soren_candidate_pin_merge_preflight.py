@@ -1,35 +1,34 @@
 #!/usr/bin/env python3
-"""Preflight poll for the narrowly scoped Soren pin automation.
+"""Git-only preflight poll for the narrowly scoped Soren pin automation.
 
-Runs in Devin Automation's isolated preflight VM. It emits an item only when a
-session has useful work: create/update the fixed machine pin PR, or merge that
-PR after every check is green. The script is read-only and uses no credentials;
-the Devin session must independently revalidate everything before writing.
+Runs in Devin Automation's isolated preflight VM. It deliberately uses the
+public Git transport rather than the unauthenticated REST API: shared egress
+IPs can be rate-limited even for a small hourly poll. This script is read-only
+and does not decide mergeability. The Devin session must independently
+revalidate the PR shape, checks, review state, upstream diff and pin before
+writing or merging.
 """
 from __future__ import annotations
 
 import json
 import os
 import re
+import subprocess
 import sys
-import urllib.error
-import urllib.parse
-import urllib.request
+import tempfile
 
 
 DOCICH_REPO = "azumag/docich"
 SOREN_REPO = "azumag/soviet_now"
 BRANCH = "automation/soren-candidate-pin"
-TITLE = "chore(soren): pin candidate experiments"
-AUTHOR = "devin-ai-integration[bot]"
-API = "https://api.github.com"
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 CANDIDATE_RE = re.compile(r"^candidates/[A-Za-z0-9][A-Za-z0-9._-]*\.py$")
 EXPERIMENT_RE = re.compile(r"^experiments/[A-Za-z0-9][A-Za-z0-9._-]*\.json$")
-PIN_PATCH_RE = re.compile(
-    r"^-Subproject commit (?P<old>[0-9a-f]{40})\n\+Subproject commit (?P<new>[0-9a-f]{40})$",
-    re.MULTILINE,
-)
+PIN_TREE_RE = re.compile(r"^160000 commit ([0-9a-f]{40})\tgames/soviet_now$")
+
+
+def git_url(repo: str) -> str:
+    return f"https://github.com/{repo}.git"
 
 
 def write_output(obj: dict) -> None:
@@ -41,166 +40,113 @@ def skip(reason: str) -> dict:
     return {"run": False, "reason": reason}
 
 
-def request_json(path: str, opener=urllib.request.build_opener()):
-    req = urllib.request.Request(
-        API + path,
-        headers={
-            "Accept": "application/vnd.github+json",
-            "User-Agent": "docich-soren-pin-preflight",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
+def run_git(args: list[str], cwd: str | None = None, timeout: int = 20) -> str:
+    env = dict(os.environ)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
     )
-    with opener.open(req, timeout=10) as res:
-        return json.loads(res.read().decode())
+    if proc.returncode != 0:
+        raise RuntimeError("git_command_failed")
+    return proc.stdout
 
 
-def paginated(path: str, key: str | None = None, opener=urllib.request.build_opener()) -> list[dict]:
-    out: list[dict] = []
-    for page in (1, 2):
-        sep = "&" if "?" in path else "?"
-        data = request_json(f"{path}{sep}per_page=100&page={page}", opener)
-        rows = data.get(key, []) if key else data
-        if not isinstance(rows, list):
-            raise RuntimeError("unexpected_github_response")
-        out.extend(rows)
-        if len(rows) < 100:
-            return out
-    raise RuntimeError("too_many_github_rows")
-
-
-def sha(value) -> str:
+def sha(value: object) -> str:
     return value if isinstance(value, str) and SHA_RE.fullmatch(value) else ""
 
 
-def upstream_main_sha(opener) -> str:
-    data = request_json(f"/repos/{SOREN_REPO}/branches/main", opener)
-    return sha((data.get("commit") or {}).get("sha"))
+def remote_sha(repo: str, ref: str, git=run_git) -> str:
+    out = git(["ls-remote", git_url(repo), ref], timeout=15)
+    if not out.strip():
+        return ""
+    first = out.splitlines()[0].split()
+    return sha(first[0]) if first else ""
 
 
-def docich_pin_sha(opener) -> str:
-    data = request_json(f"/repos/{DOCICH_REPO}/contents/games/soviet_now?ref=main", opener)
-    return sha(data.get("sha"))
+def init_repo(path: str, repo: str, git) -> None:
+    git(["init", "-q"], cwd=path)
+    git(["remote", "add", "origin", git_url(repo)], cwd=path)
 
 
-def allowlisted_upstream_diff(old: str, new: str, opener) -> bool | None:
-    """True for candidate-only ahead diff, False for ineligible, None on ambiguity."""
-    path = f"/repos/{SOREN_REPO}/compare/{old}...{new}"
-    data = request_json(path, opener)
-    if data.get("status") != "ahead":
-        return False
-    files = data.get("files")
-    if not isinstance(files, list) or not files or len(files) >= 300:
+def docich_pin_sha(git=run_git) -> str:
+    with tempfile.TemporaryDirectory() as tmp:
+        init_repo(tmp, DOCICH_REPO, git)
+        git([
+            "fetch", "-q", "--filter=blob:none", "--no-tags", "--depth=1",
+            "origin", "refs/heads/main",
+        ], cwd=tmp, timeout=30)
+        out = git(["ls-tree", "FETCH_HEAD", "games/soviet_now"], cwd=tmp)
+    match = PIN_TREE_RE.fullmatch(out.strip())
+    return match.group(1) if match else ""
+
+
+def candidate_only_upstream_diff(old: str, new: str, git=run_git) -> bool | None:
+    """Conservative path filter; exact file modes and contents are validated in-session."""
+    with tempfile.TemporaryDirectory() as tmp:
+        init_repo(tmp, SOREN_REPO, git)
+        git([
+            "fetch", "-q", "--filter=blob:none", "--no-tags", "--depth=1",
+            "origin", old, new,
+        ], cwd=tmp, timeout=30)
+        out = git(["diff", "--name-status", old, new], cwd=tmp)
+    lines = [line for line in out.splitlines() if line.strip()]
+    if not lines or len(lines) >= 300:
         return None
-    for row in files:
-        filename = row.get("filename") or ""
-        if row.get("status") not in {"added", "modified", "removed"}:
+    for line in lines:
+        parts = line.split("\t")
+        if len(parts) != 2 or parts[0] not in {"A", "M", "D"}:
             return False
-        if not (CANDIDATE_RE.fullmatch(filename) or EXPERIMENT_RE.fullmatch(filename)):
+        path = parts[1]
+        if not (CANDIDATE_RE.fullmatch(path) or EXPERIMENT_RE.fullmatch(path)):
             return False
     return True
 
 
-def item(operation: str, number: int | None, head_sha: str, old_pin: str, new_pin: str) -> dict:
-    if number is None:
-        suffix = f"create-{new_pin}"
-    elif operation == "update":
-        suffix = f"{number}-{head_sha}-to-{new_pin}"
-    else:
-        suffix = f"{number}-{head_sha}"
+def item(operation: str, old_pin: str, new_pin: str, branch_sha: str) -> dict:
     return {
         "items": [{
-            "id": f"soren-pin-{suffix}",
+            "id": f"soren-pin-{operation}-{old_pin}-{new_pin}-{branch_sha or 'none'}",
             "version": 1,
             "operation": operation,
-            "pr_number": number,
-            "head_sha": head_sha,
             "old_pin": old_pin,
             "new_pin": new_pin,
+            "branch_sha": branch_sha,
         }]
     }
 
 
-def validate_pr_shape(pr: dict) -> str | None:
-    head = pr.get("head") or {}
-    base = pr.get("base") or {}
-    if pr.get("title") != TITLE:
-        return "unexpected_title"
-    if pr.get("draft") is not False:
-        return "draft"
-    if (pr.get("user") or {}).get("login") != AUTHOR:
-        return "unexpected_author"
-    if base.get("ref") != "main" or head.get("ref") != BRANCH:
-        return "unexpected_refs"
-    if (head.get("repo") or {}).get("full_name") != DOCICH_REPO:
-        return "fork_or_cross_repo_head"
-    if not sha(head.get("sha")):
-        return "invalid_head_sha"
-    if pr.get("merged") or pr.get("state") != "open":
-        return "not_open"
-    return None
-
-
-def evaluate_pr(pr0: dict, upstream_sha: str, opener) -> dict:
-    number = pr0["number"]
-    pr = request_json(f"/repos/{DOCICH_REPO}/pulls/{number}", opener)
-    invalid = validate_pr_shape(pr)
-    if invalid:
-        return skip(invalid)
-    files = paginated(f"/repos/{DOCICH_REPO}/pulls/{number}/files", opener=opener)
-    if len(files) != 1 or files[0].get("filename") != "games/soviet_now" or files[0].get("status") != "modified":
-        return skip("diff_not_single_gitlink")
-    match = PIN_PATCH_RE.search(files[0].get("patch") or "")
-    if not match:
-        return skip("gitlink_patch_missing")
-    old_pin, pr_target = match.group("old"), match.group("new")
-    head_sha = pr["head"]["sha"]
-
-    if pr_target != upstream_sha or pr.get("mergeable") is False:
-        return item("update", number, head_sha, old_pin, upstream_sha)
-    if pr.get("mergeable") is not True:
-        return skip("mergeability_unknown")
-
-    check_rows = paginated(f"/repos/{DOCICH_REPO}/commits/{head_sha}/check-runs", key="check_runs", opener=opener)
-    if not check_rows:
-        return skip("no_checks")
-    for check in check_rows:
-        if check.get("status") != "completed":
-            return skip("checks_incomplete")
-        if check.get("conclusion") not in {"success", "neutral", "skipped"}:
-            return skip("checks_not_green")
-    return item("merge", number, head_sha, old_pin, pr_target)
-
-
-def evaluate_create_or_none(upstream_sha: str, opener) -> dict:
-    old_pin = docich_pin_sha(opener)
+def evaluate(git=run_git) -> dict:
+    upstream_sha = remote_sha(SOREN_REPO, "refs/heads/main", git)
+    if not upstream_sha:
+        return skip("upstream_main_missing")
+    old_pin = docich_pin_sha(git)
     if not old_pin:
         return skip("docich_pin_missing")
     if old_pin == upstream_sha:
         return skip("up_to_date")
-    allowed = allowlisted_upstream_diff(old_pin, upstream_sha, opener)
+
+    branch_sha = remote_sha(DOCICH_REPO, f"refs/heads/{BRANCH}", git)
+    if branch_sha:
+        # The branch may need a green merge, an update to the newer upstream
+        # target, or cleanup. Only a full Devin session can distinguish those.
+        return item("inspect", old_pin, upstream_sha, branch_sha)
+
+    allowed = candidate_only_upstream_diff(old_pin, upstream_sha, git)
     if allowed is not True:
         return skip("upstream_diff_not_candidate_only" if allowed is False else "upstream_diff_ambiguous")
-    return item("create", None, "", old_pin, upstream_sha)
-
-
-def evaluate(opener=urllib.request.build_opener()) -> dict:
-    upstream_sha = upstream_main_sha(opener)
-    if not upstream_sha:
-        return skip("upstream_main_missing")
-    head = urllib.parse.quote(f"azumag:{BRANCH}", safe="")
-    rows = paginated(f"/repos/{DOCICH_REPO}/pulls?state=open&head={head}", opener=opener)
-    exact = [pr for pr in rows if pr.get("head", {}).get("ref") == BRANCH]
-    if len(exact) > 1:
-        return skip("pin_pr_not_unique")
-    if exact:
-        return evaluate_pr(exact[0], upstream_sha, opener)
-    return evaluate_create_or_none(upstream_sha, opener)
+    return item("create", old_pin, upstream_sha, "")
 
 
 def main() -> int:
     try:
         result = evaluate()
-    except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError, RuntimeError, KeyError):
+    except (OSError, RuntimeError, subprocess.TimeoutExpired, json.JSONDecodeError):
         result = skip("preflight_read_failed")
     if result.get("items"):
         try:

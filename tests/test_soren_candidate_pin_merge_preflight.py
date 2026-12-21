@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sys
 
@@ -10,127 +9,73 @@ sys.path.insert(0, str(ROOT / ".github" / "scripts"))
 import soren_candidate_pin_merge_preflight as preflight  # noqa: E402
 
 
-HEAD_SHA = "2" * 40
 OLD = "a" * 40
 NEW = "b" * 40
-UPSTREAM = "c" * 40
+BRANCH_SHA = "c" * 40
 
 
-class FakeResponse:
-    def __init__(self, data):
-        self.data = data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *args):
-        return False
-
-    def read(self):
-        return json.dumps(self.data).encode()
-
-
-def pin_patch(old=OLD, new=NEW):
-    return f"@@ -1 +1 @@\n-Subproject commit {old}\n+Subproject commit {new}"
-
-
-def base_pr(**overrides):
-    pr = {
-        "number": 123,
-        "title": preflight.TITLE,
-        "draft": False,
-        "user": {"login": preflight.AUTHOR},
-        "state": "open",
-        "merged": False,
-        "mergeable": True,
-        "base": {"ref": "main"},
-        "head": {"ref": preflight.BRANCH, "sha": HEAD_SHA, "repo": {"full_name": preflight.DOCICH_REPO}},
-    }
-    pr.update(overrides)
-    return pr
-
-
-class FakeOpener:
-    def __init__(self, *, open_prs=None, pr=None, files=None, checks=None, compare_files=None,
-                 compare_status="ahead", pin=OLD, upstream=UPSTREAM):
-        self.open_prs = open_prs or []
-        self.pr = pr or base_pr()
-        self.files = files if files is not None else [
-            {"filename": "games/soviet_now", "status": "modified", "patch": pin_patch()}
-        ]
-        self.checks = checks if checks is not None else [
-            {"status": "completed", "conclusion": "success"},
-            {"status": "completed", "conclusion": "skipped"},
-        ]
-        self.compare_files = compare_files if compare_files is not None else [
-            {"filename": "candidates/x.py", "status": "added"}
-        ]
-        self.compare_status = compare_status
+class FakeGit:
+    def __init__(self, *, pin=OLD, upstream=NEW, branch="", diff="A\tcandidates/x.py\n"):
         self.pin = pin
         self.upstream = upstream
+        self.branch = branch
+        self.diff = diff
+        self.commands = []
 
-    def open(self, req, timeout=0):
-        url = req.full_url
-        if "/repos/azumag/soviet_now/branches/main" in url:
-            return FakeResponse({"commit": {"sha": self.upstream}})
-        if "/contents/games/soviet_now" in url:
-            return FakeResponse({"sha": self.pin, "type": "submodule"})
-        if "/compare/" in url:
-            return FakeResponse({"status": self.compare_status, "files": self.compare_files})
-        if "/pulls?" in url:
-            return FakeResponse(self.open_prs)
-        if "/pulls/123/files" in url:
-            return FakeResponse(self.files)
-        if "/pulls/123" in url:
-            return FakeResponse(self.pr)
-        if "/check-runs" in url:
-            return FakeResponse({"check_runs": self.checks})
-        raise AssertionError(url)
+    def __call__(self, args, cwd=None, timeout=0):
+        self.commands.append((args, cwd, timeout))
+        if args[:1] == ["ls-remote"]:
+            url, ref = args[1], args[2]
+            if url.endswith("soviet_now.git"):
+                return f"{self.upstream}\t{ref}\n" if self.upstream else ""
+            return f"{self.branch}\t{ref}\n" if self.branch else ""
+        if args[0] in {"init", "remote", "fetch"}:
+            return ""
+        if args[:1] == ["ls-tree"]:
+            return f"160000 commit {self.pin}\tgames/soviet_now\n"
+        if args[:1] == ["diff"]:
+            return self.diff
+        raise AssertionError(args)
 
 
 def test_candidate_only_upstream_diff_emits_create():
-    got = preflight.evaluate(FakeOpener())
+    got = preflight.evaluate(FakeGit())
     assert got["items"][0]["operation"] == "create", got
     assert got["items"][0]["old_pin"] == OLD
-    assert got["items"][0]["new_pin"] == UPSTREAM
+    assert got["items"][0]["new_pin"] == NEW
 
 
 def test_runtime_upstream_diff_does_not_emit_create():
-    got = preflight.evaluate(FakeOpener(compare_files=[{"filename": "tools/x.py", "status": "modified"}]))
+    got = preflight.evaluate(FakeGit(diff="M\ttools/x.py\n"))
     assert got == {"run": False, "reason": "upstream_diff_not_candidate_only"}
 
 
-def test_up_to_date_does_not_emit_create():
-    got = preflight.evaluate(FakeOpener(pin=UPSTREAM))
+def test_rename_or_ambiguous_diff_does_not_emit_create():
+    got = preflight.evaluate(FakeGit(diff="R100\tcandidates/a.py\tcandidates/b.py\n"))
+    assert got == {"run": False, "reason": "upstream_diff_not_candidate_only"}
+
+
+def test_up_to_date_does_not_emit_even_if_branch_exists():
+    got = preflight.evaluate(FakeGit(pin=NEW, branch=BRANCH_SHA))
     assert got == {"run": False, "reason": "up_to_date"}
 
 
-def test_ready_open_pr_emits_merge():
-    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
-    files = [{"filename": "games/soviet_now", "status": "modified", "patch": pin_patch(new=UPSTREAM)}]
-    got = preflight.evaluate(FakeOpener(open_prs=[open_pr], files=files))
-    assert got["items"][0]["operation"] == "merge", got
-    assert got["items"][0]["head_sha"] == HEAD_SHA
+def test_existing_branch_emits_inspect_without_diff_fetch():
+    fake = FakeGit(branch=BRANCH_SHA, diff="M\ttools/x.py\n")
+    got = preflight.evaluate(fake)
+    assert got["items"][0]["operation"] == "inspect", got
+    assert got["items"][0]["branch_sha"] == BRANCH_SHA
+    assert not any(call[0][:1] == ["diff"] for call in fake.commands)
 
 
-def test_incomplete_check_does_not_emit_merge():
-    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
-    files = [{"filename": "games/soviet_now", "status": "modified", "patch": pin_patch(new=UPSTREAM)}]
-    got = preflight.evaluate(FakeOpener(
-        open_prs=[open_pr], files=files,
-        checks=[{"status": "in_progress", "conclusion": None}],
-    ))
-    assert got == {"run": False, "reason": "checks_incomplete"}
+def test_target_specific_item_id_retries_after_upstream_change():
+    first = preflight.evaluate(FakeGit())["items"][0]["id"]
+    second = preflight.evaluate(FakeGit(upstream="d" * 40))["items"][0]["id"]
+    assert first != second
 
 
-def test_stale_or_conflicting_open_pr_emits_update():
-    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
-    got = preflight.evaluate(FakeOpener(open_prs=[open_pr]))
-    assert got["items"][0]["operation"] == "update", got
-    assert got["items"][0]["id"].endswith(f"-to-{UPSTREAM}"), got
-
-
-def test_wrong_actor_does_not_emit():
-    open_pr = {"number": 123, "head": {"ref": preflight.BRANCH}}
-    got = preflight.evaluate(FakeOpener(open_prs=[open_pr], pr=base_pr(user={"login": "octocat"})))
-    assert got == {"run": False, "reason": "unexpected_author"}
+def test_missing_pin_fails_closed():
+    fake = FakeGit()
+    fake.pin = "not-a-sha"
+    got = preflight.evaluate(fake)
+    assert got == {"run": False, "reason": "docich_pin_missing"}

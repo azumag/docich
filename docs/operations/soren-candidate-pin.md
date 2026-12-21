@@ -26,13 +26,12 @@ scanner は upstream の実装を使うが、candidate Python を実行しない
 
 ## merge 境界
 
-`.github/scripts/soren_candidate_pin_merge_preflight.py` は read-only poll で、次のどれかがあるときだけ Automation session を起こす。
+`.github/scripts/soren_candidate_pin_merge_preflight.py` は read-only poll である。共有 egress IP の unauthenticated REST rate limit に依存しないよう Git transport だけを使い、upstream/pin/固定branchの有無と shallow diff path を見る。次のどちらかがあるときだけ Automation session を起こす。
 
-- candidate-only upstream diff があり、pin PR を作る必要がある
-- 既存 pin PR が stale または conflict で、作り直す必要がある
-- 既存 pin PR が期待どおりの author/title/base/head/gitlink-only shape で、exact head の全 check が success/neutral/skipped に完了している
+- upstream diff path が shallow には candidate/experiment only で、pin PR作成が必要そうである
+- pin が upstream より古い間に固定branchが存在し、merge/update/cleanup のいずれかが必要そうである
 
-merge する session は preflight の結果を信用せず、branch、title、`devin-ai-integration[bot]` author、non-draft、base `main`、diff が gitlink 1件だけ、upstream diff allowlist、CI成功、reviewer の blocking状態なしを再検証する。条件を1つでも満たさなければ merge しない。merge actor は `devin-ai-integration[bot]` なので、既存 `vm-operations` の owner/Devin 境界を広げる必要はない。
+preflight は mergeability、PR shape、CI、review state を判定しない。session は preflight の結果を信用せず、branch、title、`devin-ai-integration[bot]` author、non-draft、base `main`、diff が gitlink 1件だけ、upstream diff allowlist、file mode、CI成功、reviewer の blocking状態なしを再検証する。条件を1つでも満たさなければ merge しない。merge actor は `devin-ai-integration[bot]` なので、既存 `vm-operations` の owner/Devin 境界を広げる必要はない。
 
 `github-actions[bot]` の merge を deploy trusted actor へ追加しない。GitHub Actions 側 auto-merge も使わない。
 
