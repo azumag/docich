@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import sys
 import tempfile
@@ -38,6 +39,7 @@ DEFAULT_SOREN_ROOT = "/home/ubuntu/soren"
 DEFAULT_DOCICH_ROOT = "/home/ubuntu/docich"
 DEFAULT_OUTPUT = "/home/ubuntu/soren/tmp/state/comment_screen_configure.json"
 ASSIGNMENT = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
+DOTENV_MAX_BYTES = 1024 * 1024
 ENABLE_MANAGED_KEYS = (
     "COMMENT_SCREEN_CONTEXT_ENABLED",
     "COMMENT_SCREEN_SOURCE",
@@ -148,20 +150,59 @@ def _rewrite_env(env_file: Path, managed_keys, managed_lines: list[str]) -> Path
 
 def _env_values(env_file: Path, keys) -> dict[str, str]:
     try:
-        text = env_file.read_text(encoding="utf-8")
-    except OSError:
+        info = env_file.lstat()
+    except FileNotFoundError:
         return {}
+    except OSError as exc:
+        raise ConfigureError("env_unreadable") from exc
+    if not stat.S_ISREG(info.st_mode):
+        raise ConfigureError("env_not_regular")
+    if info.st_size > DOTENV_MAX_BYTES:
+        raise ConfigureError("env_unreadable")
+    try:
+        text = env_file.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise ConfigureError("env_unreadable") from exc
     wanted = set(keys)
     found = {}
     for line in text.splitlines():
         match = ASSIGNMENT.match(line)
         if not match or match.group(1) not in wanted:
             continue
-        value = line.split("=", 1)[1].strip()
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-            value = value[1:-1]
-        found[match.group(1)] = value
+        try:
+            parts = shlex.split(line[match.end():], comments=True)
+        except ValueError as exc:
+            raise ConfigureError("env_unreadable") from exc
+        if len(parts) > 1:
+            raise ConfigureError("env_unreadable")
+        found[match.group(1)] = parts[0] if parts else ""
     return found
+
+
+def _jev_configured(env_values: dict[str, str]) -> bool:
+    """Check the selected Jev route chain with the classifier's own key rule."""
+    if env_values.get("COMMENT_CLASSIFIER_BACKEND") != "jev":
+        return False
+    raw_route = env_values.get("DOCICH_JEV_ROUTE") or "direct"
+    try:
+        from docich.semantic_decision import transport
+        from docich.semantic_decision.routes import parse_route_chain, resolve_route
+        chain = parse_route_chain(raw_route)
+    except Exception:
+        return False
+    for name in chain:
+        try:
+            profile = resolve_route(name)
+        except Exception:
+            continue
+        if not transport._valid_key(env_values.get(profile.credential_env, "")):
+            continue
+        if profile.account_env is not None:
+            account = env_values.get(profile.account_env, "")
+            if not isinstance(account, str) or re.fullmatch(r"[0-9a-f]{32}", account) is None:
+                continue
+        return True
+    return False
 
 
 def screen_values(*, display: str, size: str, scene_file: str, image_agent: str) -> dict[str, str]:
@@ -343,14 +384,14 @@ def main(argv=None) -> int:
             result["image_agent"] = args.image_agent
             existing = _env_values(
                 args.soren_root / ".env",
-                ("COMMENT_CLASSIFIER_BACKEND", "TYPESAFE_API_KEY", "TYPESAFE_API_KEY_FILE",
+                ("COMMENT_CLASSIFIER_BACKEND", "DOCICH_JEV_ROUTE",
+                 "TYPESAFE_API_KEY", "DOCICH_JEV_VERCEL_API_KEY",
+                 "DOCICH_JEV_CLOUDFLARE_ACCOUNT_ID", "DOCICH_JEV_CLOUDFLARE_API_TOKEN",
                  "DOCICH_COMMENT_DIRECT_AGENTS", "SOREN_DIRECT_STREAM_DISPLAY",
                  "SOREN_DIRECT_STREAM_SIZE", "OPENCODE_GO_API_KEY",
                  "OPENCODE_GO_API_KEY_FILE", "OPENROUTER_API_KEY",
                  "OPENROUTER_API_KEY_FILE", "DOCICH_CHAT_OPENROUTER_BILLING_MODE"))
-            if (existing.get("COMMENT_CLASSIFIER_BACKEND") != "jev"
-                    or not (existing.get("TYPESAFE_API_KEY")
-                            or existing.get("TYPESAFE_API_KEY_FILE"))):
+            if not _jev_configured(existing):
                 raise ConfigureError("jev_not_configured")
             base_raw = existing.get("DOCICH_COMMENT_DIRECT_AGENTS") or "@direct_default"
             config_path = args.docich_root / "config" / "docich.soren-live.toml"

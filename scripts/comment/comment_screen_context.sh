@@ -41,6 +41,13 @@ _docich_screen_route() {
 			return 0
 		fi
 		local fallback_allowed=1
+		local failure_kind=""
+		if [ -n "${7:-}" ] && [ -f "$7" ]; then
+			failure_kind=$(head -n 1 -- "$7" 2>/dev/null || true)
+		fi
+		case "$failure_kind" in
+		screen_scene_changed | screen_frame_stale) fallback_allowed=0 ;;
+		esac
 		if declare -F _docich_direct_fallback_allowed_rc >/dev/null 2>&1; then
 			if ! _docich_direct_fallback_allowed_rc "$screen_rc"; then
 				fallback_allowed=0

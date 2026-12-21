@@ -98,9 +98,18 @@ COMMENT_SCREEN_CONTEXT_ENABLED=1 DOCICH_COMMENT_DIRECT_HTTP=1 \\
     assert values["real"] == "1"
 
 
-def _run_screen_route_fallback(tmp_path, screen_rc, fallback="1"):
+def _run_screen_route_fallback(tmp_path, screen_rc, fallback="1", failure_kind=""):
     fake = tmp_path / "screen-fail"
-    fake.write_text("#!/usr/bin/env bash\nexit " + str(screen_rc) + "\n", encoding="utf-8")
+    fake.write_text(
+        "#!/usr/bin/env bash\n"
+        "failure_kind_file=''\n"
+        "while [ $# -gt 0 ]; do\n"
+        "  if [ \"$1\" = '--failure-kind-file' ]; then failure_kind_file=\"$2\"; shift 2; continue; fi\n"
+        "  shift\n"
+        "done\n"
+        + (f"if [ -n \"$failure_kind_file\" ]; then printf '%s\\n' {failure_kind!r} > \"$failure_kind_file\"; fi\n" if failure_kind else "")
+        + "exit " + str(screen_rc) + "\n",
+        encoding="utf-8")
     fake.chmod(0o755)
     prompt = tmp_path / "prompt.txt"
     prompt.write_text("prompt", encoding="utf-8")
@@ -142,6 +151,15 @@ def test_screen_route_does_not_fall_back_on_forbidden_exit_codes(tmp_path, scree
 
 def test_screen_route_respects_disabled_legacy_fallback(tmp_path):
     result, legacy_log = _run_screen_route_fallback(tmp_path, 1, fallback="0")
+    assert result.returncode == 1
+    assert result.stdout.strip() == ""
+    assert not legacy_log.exists()
+
+
+@pytest.mark.parametrize("failure_kind", ["screen_scene_changed", "screen_frame_stale"])
+def test_screen_route_does_not_fallback_on_stale_or_changed_scene(tmp_path, failure_kind):
+    result, legacy_log = _run_screen_route_fallback(
+        tmp_path, 1, fallback="1", failure_kind=failure_kind)
     assert result.returncode == 1
     assert result.stdout.strip() == ""
     assert not legacy_log.exists()

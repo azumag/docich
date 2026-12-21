@@ -98,7 +98,7 @@ def test_rewrite_env_backs_up_and_preserves_unrelated_lines(tmp_path):
 def test_main_enable_and_disable_restart_chat_worker_and_write_fixed_result(tmp_path, monkeypatch):
     module = load_script()
     soren = tmp_path / "soren"
-    soren.mkdir()
+    soren.mkdir(parents=True)
     env_file = soren / ".env"
     env_file.write_text(base_env(), encoding="utf-8")
     env_file.chmod(0o600)
@@ -249,3 +249,82 @@ def test_existing_different_stream_display_or_size_refuses_to_overwrite(tmp_path
     assert env_file.read_text(encoding="utf-8") == base_env() + "SOREN_DIRECT_STREAM_SIZE=1920x1080\n"
     result = json.loads(output.read_text(encoding="utf-8"))
     assert result["status"] == "failed" and result["reason"] == "stream_config_mismatch"
+
+
+def _enable_with_env(tmp_path, monkeypatch, env_text, *, image_agent="opencode-go-api:muse-ember-1.1"):
+    module = load_script()
+    soren = tmp_path / "soren"
+    soren.mkdir(parents=True)
+    env_file = soren / ".env"
+    env_file.write_text(env_text, encoding="utf-8")
+    env_file.chmod(0o600)
+    docich = make_docich_root(tmp_path)
+    monkeypatch.setattr(module, "preflight_capture", lambda values: None)
+    monkeypatch.setattr(module.jev, "restart_chat_worker_verified",
+                        lambda root, *, verify: (1, 2))
+    output = tmp_path / "configure.json"
+    rc = module.main(["--soren-root", str(soren), "--docich-root", str(docich),
+                      "--output", str(output), "--image-agent", image_agent])
+    return rc, env_file, json.loads(output.read_text(encoding="utf-8"))
+
+
+def test_jev_route_auth_validation_matches_selected_classifier_route(tmp_path, monkeypatch):
+    common = "OPENCODE_GO_API_KEY=SYNTHETIC_KEY\n"
+    # Vercel-only classifier does not need the unused TypeSafe key.
+    rc, _, result = _enable_with_env(
+        tmp_path / "vercel", monkeypatch,
+        common + "COMMENT_CLASSIFIER_BACKEND=jev\n"
+        "DOCICH_JEV_ROUTE=vercel\nDOCICH_JEV_VERCEL_API_KEY=SYNTHETIC_VERCEL\n")
+    assert rc == 0 and result["status"] == "configured"
+    # Direct classifier reads TYPESAFE_API_KEY directly; _FILE is not read by it.
+    rc, env_file, result = _enable_with_env(
+        tmp_path / "direct-file", monkeypatch,
+        common + "COMMENT_CLASSIFIER_BACKEND=jev\n"
+        "TYPESAFE_API_KEY_FILE=/tmp/synthetic-key-file\n")
+    assert rc == 1 and result["reason"] == "jev_not_configured"
+    assert "COMMENT_SCREEN_CONTEXT_ENABLED" not in env_file.read_text(encoding="utf-8")
+    # An ordered chain is usable when at least one selected route has a valid key.
+    rc, _, result = _enable_with_env(
+        tmp_path / "chain", monkeypatch,
+        common + "COMMENT_CLASSIFIER_BACKEND=jev\n"
+        "DOCICH_JEV_ROUTE=direct,vercel\nDOCICH_JEV_VERCEL_API_KEY=SYNTHETIC_VERCEL\n")
+    assert rc == 0 and result["status"] == "configured"
+    # Clef requires both the reviewed account shape and token.
+    rc, _, result = _enable_with_env(
+        tmp_path / "clef-ok", monkeypatch,
+        common + "COMMENT_CLASSIFIER_BACKEND=jev\n"
+        "DOCICH_JEV_ROUTE=clef\n"
+        "DOCICH_JEV_CLOUDFLARE_ACCOUNT_ID=0123456789abcdef0123456789abcdef\n"
+        "DOCICH_JEV_CLOUDFLARE_API_TOKEN=SYNTHETIC_CLEF_TOKEN\n")
+    assert rc == 0 and result["status"] == "configured"
+    rc, _, result = _enable_with_env(
+        tmp_path / "clef-missing-account", monkeypatch,
+        common + "COMMENT_CLASSIFIER_BACKEND=jev\n"
+        "DOCICH_JEV_ROUTE=clef\n"
+        "DOCICH_JEV_CLOUDFLARE_API_TOKEN=SYNTHETIC_CLEF_TOKEN\n")
+    assert rc == 1 and result["reason"] == "jev_not_configured"
+
+
+def test_dotenv_quotes_and_trailing_comments_are_parsed_like_shell(tmp_path, monkeypatch):
+    env_text = (
+        "KEEP=1\n"
+        "COMMENT_CLASSIFIER_BACKEND=jev # active classifier\n"
+        "TYPESAFE_API_KEY='SYNTHETIC_KEY' # active key\n"
+        "OPENCODE_GO_API_KEY=\"SYNTHETIC_OPENCODE\" # active model key\n"
+        "DOCICH_COMMENT_DIRECT_AGENTS=\"@direct_default\" # active preset\n"
+        "DOCICH_CHAT_OPENROUTER_BILLING_MODE=credits_only # billing mode\n"
+    )
+    rc, env_file, result = _enable_with_env(
+        tmp_path, monkeypatch, env_text, image_agent="openrouter-api:openai/gpt-4.1-nano")
+    # OpenRouter still needs its key; this proves the quoted chain and comments
+    # were parsed without failing on direct_chain_invalid.
+    assert rc == 1 and result["reason"] == "image_provider_not_configured"
+    assert "DOCICH_COMMENT_SCREEN_AGENTS" not in env_file.read_text(encoding="utf-8")
+
+    env_text += "OPENROUTER_API_KEY='SYNTHETIC_OPENROUTER' # active openrouter key\n"
+    rc, env_file, result = _enable_with_env(
+        tmp_path / "ok", monkeypatch, env_text,
+        image_agent="openrouter-api:openai/gpt-4.1-nano")
+    assert rc == 0 and result["status"] == "configured"
+    text = env_file.read_text(encoding="utf-8")
+    assert "DOCICH_COMMENT_SCREEN_AGENTS=amd-api:DeepSeek-V4.1-Flash,opencode-go-api:muse-ember-1.1,openrouter-api:openai/gpt-4.1-nano" in text

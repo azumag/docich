@@ -1,9 +1,10 @@
 """Tests for the owner-only synthetic image model probe (no real network)."""
 from __future__ import annotations
 
+import base64
 import importlib.util
+import io
 import json
-import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -17,46 +18,72 @@ def load_probe():
     return module
 
 
-def test_tiny_jpeg_fixture_is_accepted_by_direct_http_validator():
+def challenge(module, digit):
+    for item_digit, image in module.CHALLENGE_IMAGES:
+        if item_digit == digit:
+            return (item_digit, image)
+    raise AssertionError(digit)
+
+
+def test_challenge_fixtures_are_valid_digit_jpegs_and_selection_is_random():
     module = load_probe()
     from docich.llm import direct_http
-    import base64
-    raw = base64.b64decode(module.TINY_JPEG_BASE64)
-    assert raw[:2] == b"\xff\xd8" and raw[-2:] == b"\xff\xd9"
-    messages = [{"role": "user", "content": [
-        {"type": "text", "text": module.PROBE_PROMPT},
-        {"type": "image_url", "image_url": {
-            "url": "data:image/jpeg;base64," + module.TINY_JPEG_BASE64}},
-    ]}]
-    assert direct_http._valid_messages(messages)
+    from PIL import Image
+    assert [digit for digit, _ in module.CHALLENGE_IMAGES] == ["1", "2", "4", "7", "9"]
+    for digit, image in module.CHALLENGE_IMAGES:
+        raw = base64.b64decode(image)
+        assert raw[:2] == b"\xff\xd8" and raw[-2:] == b"\xff\xd9"
+        decoded = Image.open(io.BytesIO(raw))
+        decoded.load()
+        assert decoded.size == (64, 64)
+        messages = [{"role": "user", "content": [
+            {"type": "text", "text": module.PROBE_PROMPT},
+            {"type": "image_url", "image_url": {
+                "url": "data:image/jpeg;base64," + image}},
+        ]}]
+        assert direct_http._valid_messages(messages)
+    selected = module._select_challenges()
+    assert len(selected) == module.PROBE_CHALLENGES
+    assert len({digit for digit, _ in selected}) == module.PROBE_CHALLENGES
+    assert all(item in module.CHALLENGE_IMAGES for item in selected)
 
 
-def test_probe_model_sends_one_synthetic_image_and_returns_fixed_fields(monkeypatch):
+def test_probe_model_requires_every_selected_challenge_in_exact_format(monkeypatch):
     module = load_probe()
+    selected = [challenge(module, d) for d in ("1", "2", "4")]
+    answers = iter(["1", "2", "4"])
     seen = []
     monkeypatch.setattr(
         module.direct_http, "complete_chat_once",
-        lambda settings, messages, timeout, **kwargs: seen.append((settings, messages, kwargs)) or "7")
+        lambda settings, messages, timeout, **kwargs: seen.append((settings, messages, kwargs)) or next(answers))
     env = {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"}
-    result = module.probe_model("opencode-go-api:muse-ember-1.1", env)
+    result = module.probe_model("opencode-go-api:muse-ember-1.1", env, challenges=selected)
     assert result == {"model": "opencode-go-api:muse-ember-1.1", "status": "ok",
                       "failure_kind": None}
+    assert len(seen) == 3
     assert seen[0][0].model == "muse-ember-1.1"
     content = seen[0][1][0]["content"]
     assert [part["type"] for part in content] == ["text", "image_url"]
     assert seen[0][2] == {"raw_reply": True, "limits": "generation"}
-    assert seen[0][1][0]["content"][0]["text"] == module.PROBE_PROMPT
 
 
-def test_probe_model_rejects_image_ignoring_or_refusing_answers(monkeypatch):
+def test_probe_model_rejects_guessing_wrong_or_explained_answers(monkeypatch):
     module = load_probe()
-    for answer in ("I cannot see the image.", "I do not process images.", "The digit is 3.", ""):
+    selected = [challenge(module, d) for d in ("1", "2", "4")]
+    for outputs, failure in (
+        (["7", "7", "7"], "image_challenge_failed"),
+        (["My guess is 1", "2", "4"], "image_challenge_failed"),
+        (["The digit is 1", "2", "4"], "image_challenge_failed"),
+        (["1", "", "4"], "empty_output"),
+        (["1", "I cannot see the image.", "4"], "image_challenge_failed"),
+    ):
+        answers = iter(outputs)
         monkeypatch.setattr(module.direct_http, "complete_chat_once",
-                            lambda *a, _answer=answer, **k: _answer)
+                            lambda *a, _answers=answers, **k: next(_answers))
         result = module.probe_model("opencode-go-api:muse-ember-1.1",
-                                    {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"})
-        assert result["status"] == "failed"
-        assert result["failure_kind"] == ("empty_output" if not answer else "image_challenge_failed")
+                                    {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"},
+                                    challenges=selected)
+        assert result["status"] == "failed" and result["failure_kind"] == failure, outputs
 
 
 def test_probe_model_loads_only_openrouter_probe_settings_from_owner_env(tmp_path, monkeypatch):
@@ -74,7 +101,8 @@ def test_probe_model_loads_only_openrouter_probe_settings_from_owner_env(tmp_pat
         module.direct_http, "complete_chat_once",
         lambda settings, messages, timeout, **kwargs: seen.append(settings) or "7")
     restricted = {"HOME": str(home), "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
-    result = module.probe_model("openrouter-api:openai/gpt-4.1-nano", restricted)
+    result = module.probe_model("openrouter-api:openai/gpt-4.1-nano", restricted,
+                                challenges=[challenge(module, "7")])
     assert result == {"model": "openrouter-api:openai/gpt-4.1-nano", "status": "ok",
                       "failure_kind": None}
     assert seen[0].api_key == "SYNTHETIC_OPENROUTER_KEY"
@@ -90,7 +118,8 @@ def test_probe_model_maps_transport_failure_to_fixed_reason(monkeypatch):
 
     monkeypatch.setattr(module.direct_http, "complete_chat_once", fail)
     result = module.probe_model("opencode-go-api:muse-ember-1.1",
-                                {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"})
+                                {"OPENCODE_GO_API_KEY": "SYNTHETIC_KEY"},
+                                challenges=[challenge(module, "7")])
     assert result == {"model": "opencode-go-api:muse-ember-1.1", "status": "failed",
                       "failure_kind": "http_400"}
     assert "PRIVATE_PROVIDER_TEXT" not in json.dumps(result)
