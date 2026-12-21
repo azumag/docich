@@ -92,12 +92,15 @@ def bridge_pids():
         entries = list(Path("/proc").iterdir())
     except OSError:
         return pids
+    serve_holders = set(port_pids(SERVE_PORT))
     for entry in entries:
         if not entry.name.isdigit():
             continue
         pid = int(entry.name)
         command = cmdline(pid)
-        if "soviet_local.mjs" in command and "node" in command and cwd_of(pid) == str(ROOT):
+        if "soviet_local.mjs" not in command or "node" not in command:
+            continue
+        if cwd_of(pid) == str(ROOT) or pid in serve_holders:
             pids.append(pid)
     return sorted(pids)
 
@@ -175,7 +178,11 @@ def release_lease():
 
 
 def kill_profile_chromium(profile):
-    needles = {str(profile), os.path.realpath(str(profile))}
+    needles = {
+        str(profile),
+        os.path.realpath(str(profile)),
+        "soviet_local_chromium_profile",
+    }
     def targets():
         out = []
         for entry in Path("/proc").iterdir():
@@ -201,6 +208,7 @@ def kill_profile_chromium(profile):
             os.kill(pid, signal.SIGKILL)
         except OSError:
             pass
+    return targets()
 
 
 def clean_profile(profile):
@@ -274,6 +282,11 @@ def run():
                 os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
+        if old_pids:
+            time.sleep(1)
+            survivors = [pid for pid in old_pids if (Path("/proc") / str(pid)).exists()]
+            if survivors:
+                raise Refused(18, "main Soren bridge kill incomplete")
         stage(8)
         tmux_bin = shutil.which("tmux") or ""
         if tmux_bin:
@@ -286,7 +299,9 @@ def run():
             except (OSError, subprocess.TimeoutExpired):
                 pass
         stage(9)
-        kill_profile_chromium(profile)
+        remaining_chrome = kill_profile_chromium(profile)
+        if remaining_chrome:
+            raise Refused(17, "bridge chromium cleanup incomplete")
         stage(10)
         clean_profile(profile)
         stage(11)
@@ -322,23 +337,26 @@ def run():
             raise Refused(13, "bridge ports still held")
         stage(13)
         log = ROOT / "tmp/soviet_local.log"
-        if log.is_file() and log.stat().st_size > 0:
-            backup = ROOT / "tmp/debug/soviet_local.log.pre-restart-%d" % int(time.time())
-            try:
+        try:
+            if log.is_file() and log.stat().st_size > 0:
+                backup = ROOT / "tmp/debug/soviet_local.log.pre-restart-%d" % int(time.time())
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(log, backup)
-            except OSError:
-                pass
-        cmd = (
-            "cd %s && set -a && . ./.env && set +a && "
-            "exec %s soviet_local.mjs > %s 2>&1"
-            % (
-                shlex_quote(str(ROOT)),
-                shlex_quote(shutil.which("node") or "/usr/bin/node"),
-                shlex_quote(str(log)),
-            )
-        )
+        except Exception:
+            pass
         stage(14)
+        try:
+            cmd = (
+                "cd %s && set -a && . ./.env && set +a && "
+                "exec %s soviet_local.mjs > %s 2>&1"
+                % (
+                    shlex_quote(str(ROOT)),
+                    shlex_quote(shutil.which("node") or "/usr/bin/node"),
+                    shlex_quote(str(log)),
+                )
+            )
+        except Exception:
+            raise Refused(16, "bridge command build failed")
         launched = False
         if tmux_bin:
             try:
