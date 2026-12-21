@@ -227,6 +227,28 @@ class WireRawCandidateTests(unittest.TestCase):
         self.assertEqual((aliased.price, aliased.cumulative_volume, aliased.cumulative_turnover),
                          (200.0, 2000.0, 400000.0))
 
+    def test_scanner_candidate_cap_is_independent_of_registration_budget(self):
+        class Client:
+            def token_valid(self, now):
+                return True
+
+            def ranking(self, now):
+                return [
+                    {"symbol": f"JP.{1000 + index}", "rank": index + 1, "score": 1.0,
+                     "source_ts": NOW - 1, "price": 100.0, "cumulative_volume": 100.0,
+                     "cumulative_turnover": 10000.0}
+                    for index in range(60)
+                ]
+
+            def quote(self, symbol, now):
+                return {"bid": 100.0, "ask": 100.1, "bid_size": 10.0,
+                        "ask_size": 10.0, "source_ts": NOW - 1}
+
+        adapter = KabuAdapter(Client(), held_symbols=("JP.1000",), clock=lambda: NOW)
+        reading = adapter.read(NOW)
+        self.assertEqual(len(reading.quotes), 50)
+        self.assertEqual(len(reading.candidates), 60)
+
 
 class FeatureBuilderTests(unittest.TestCase):
     def test_incomplete_raw_metrics_fail_closed_without_fabrication(self):

@@ -13,8 +13,8 @@ from .selector import Candidate, SelectorPolicy
 
 STATE_NAME = "selector-feature-state.json"
 DIAGNOSTICS_NAME = "selector-feature-diagnostics.json"
-MAX_STATE_BYTES = 512 * 1024
-MAX_SYMBOLS = 50
+MAX_STATE_BYTES = 1024 * 1024
+MAX_SYMBOLS = 100
 MAX_SAMPLES_PER_SYMBOL = 70
 MAX_SAMPLE_AGE_S = 360.0
 CLOCK_SKEW_S = 2.0

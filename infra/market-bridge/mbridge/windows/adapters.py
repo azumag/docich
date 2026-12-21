@@ -22,6 +22,7 @@ from ..common.timeutil import Caller, DeadlineExceeded
 
 JST = ZoneInfo("Asia/Tokyo")
 MAX_KABU_REGISTRATIONS = 50
+MAX_SCANNER_CANDIDATES = 100
 
 
 @dataclass(frozen=True)
@@ -154,7 +155,7 @@ class KabuAdapter:
                                 source_ts=source_ts, received_ts=received,
                                 sequence=self._sequence))
         candidates: list[Candidate] = []
-        for i, row in enumerate(rows[:self.max_registrations]):
+        for i, row in enumerate(rows[:MAX_SCANNER_CANDIDATES]):
             if not isinstance(row, dict) or not symbol_ok(row.get("symbol"), "stocks"):
                 continue
             try:
