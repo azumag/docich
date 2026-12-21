@@ -524,6 +524,51 @@ class PaperTests(unittest.TestCase):
         corner._speech_calls = speech_calls
         return corner
 
+    def test_dependency_probe_respects_warmup_window(self):
+        # docich#7602: wait_probe が warmup 窓内の一時的 warming_up で待機を
+        # 打ち切らない。deadline 後は従来どおり raise する。
+        import datetime
+        from types import SimpleNamespace as NS
+        from docich.trading.markets.program import MarketCorner as ProgramCorner, _DependencyUnavailable
+        JST = datetime.timezone(datetime.timedelta(hours=9))
+        inside = datetime.datetime(2026, 12, 21, 9, 0, 5, tzinfo=JST).timestamp()
+        after = datetime.datetime(2026, 12, 21, 9, 5, 0, tzinfo=JST).timestamp()
+        corner = object.__new__(ProgramCorner)
+        corner.r = NS(market="stocks")
+        corner._availability_check = lambda now, state=None: (False, "warming_up")
+        corner.clock = lambda: inside
+        corner._dependency_probe({})  # 窓内: raise しない
+        corner.clock = lambda: after
+        with self.assertRaises(_DependencyUnavailable):
+            corner._dependency_probe({})
+
+    def test_prestart_ready_then_flap_returns_to_warming_up_within_window(self):
+        # docich#7602: 一度 ready を見ても deadline 前の逆戻りで skip しない。
+        import datetime
+        from types import SimpleNamespace as NS
+        from docich.trading.markets.program import MarketCorner as ProgramCorner
+        from docich.trading.markets.core import report_window
+        JST = datetime.timezone(datetime.timedelta(hours=9))
+        now = datetime.datetime(2026, 12, 21, 9, 0, 30, tzinfo=JST).timestamp()
+        begin, end = report_window("stocks", now)
+        corner = object.__new__(ProgramCorner)
+        corner.r = NS(market="stocks")
+        corner.clock = lambda: now
+        corner.path = self.root / "warmup-corner.json"
+        saved = []
+        corner.save = lambda state: saved.append(dict(state))
+        # ready を一度記録済みの state で warming_up へ逆戻り
+        corner._availability_check = lambda n, state=None: (False, "preopen_empty_ranking")
+        state = {"status": "waiting", "warmup_ready_at": now - 20, "ends_at": end}
+        status, reason = corner._prestart_availability(state, begin, end)
+        self.assertEqual(status, "warming_up")
+        self.assertEqual(reason, "preopen_empty_ranking")
+        # deadline 後は unavailable になる
+        later = begin + 200
+        corner.clock = lambda: later
+        status2, _ = corner._prestart_availability(dict(state), begin, end)
+        self.assertEqual(status2, "unavailable")
+
     def test_prestart_unavailable_skips_through_real_tick(self):
         self._now = moment("2026-09-16T03:10:00+09:00")
         begin, end = report_window("fx", self._now)

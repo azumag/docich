@@ -69,12 +69,13 @@ class MarketBridgeFeatureBuilder:
         self.quote_cooldown_s = float(quote_cooldown_s)
 
     def _empty_state(self, generation: int = 0, source_epoch: str = "",
-                     host_epoch: str = "") -> dict:
+                     host_epoch: str = "", publisher: str = "") -> dict:
         return {
             "schema_version": 1,
             "generation": generation,
             "source_epoch": source_epoch,
             "host_epoch": host_epoch,
+            "publisher": publisher,
             "last_envelope_sequence": 0,
             "samples": {},
             "quote_failures": {},
@@ -146,6 +147,10 @@ class MarketBridgeFeatureBuilder:
                     and 0 < float(until) <= now + 3600.0):
                 cooldowns[str(symbol)] = float(until)
 
+        publisher = raw.get("publisher", "")
+        if not isinstance(publisher, str) or len(publisher) > 200:
+            publisher = ""
+
         return {
             "schema_version": 1,
             "generation": generation,
@@ -155,6 +160,7 @@ class MarketBridgeFeatureBuilder:
             "samples": samples,
             "quote_failures": quote_failures,
             "cooldowns": cooldowns,
+            "publisher": publisher,
         }, False
 
     def _quote_map(self, snapshot) -> dict:
@@ -379,7 +385,7 @@ class MarketBridgeFeatureBuilder:
         }
 
     def build(self, snapshot, now: float, policy: SelectorPolicy,
-              tracked_symbols: tuple[str, ...] = ()) -> tuple[list[Candidate], dict]:
+              tracked_symbols: tuple[str, ...] = (), publisher: str = "") -> tuple[list[Candidate], dict]:
         now = stamp(now)
         tracked_symbols = tuple(dict.fromkeys(
             symbol for symbol in tracked_symbols
@@ -393,12 +399,23 @@ class MarketBridgeFeatureBuilder:
         generation = int(getattr(snapshot, "generation", 0) or 0)
         source_epoch = str(getattr(snapshot, "source_epoch", "") or "")
         sequence = int(getattr(snapshot, "sequence", 0) or 0)
+        # docich#7602: provider は publisher 変化で sequence を 1 から再開する。
+        # publisher を追跡せず sequence だけ引き継ぐと、再開した sequence=1 が
+        # 旧 sequence へ追いつくまで全 envelope が sequence_regressed で拒否され
+        # 新規 entry が止まる。publisher 変化時はフルリセットする。
+        if publisher and state.get("publisher") and state["publisher"] != publisher:
+            state = self._empty_state(generation, source_epoch, host_epoch, publisher)
+            state_reset = True
+        else:
+            state["publisher"] = publisher or state.get("publisher", "")
         generation_reset = False
         if state["generation"] != generation or state["source_epoch"] != source_epoch:
             generation_reset = bool(state["generation"] or state["source_epoch"])
             last_envelope_sequence = state["last_envelope_sequence"]
             had_identity = bool(state["generation"] or state["source_epoch"])
-            state = self._empty_state(generation, source_epoch, host_epoch)
+            state = self._empty_state(generation, source_epoch, host_epoch, publisher or state.get("publisher", ""))
+            # generation / source_epoch の変化では provider の sequence は
+            # 連続する（publisher 変化でのみ 1 へ戻る）ため引き継ぐ。
             state["last_envelope_sequence"] = last_envelope_sequence
             state_reset = state_reset or had_identity
 
@@ -516,7 +533,8 @@ def read_market_bridge_candidates(config: dict, data_root: Path, worker_root: Pa
         write_json(diagnostics_path, _failure_diagnostics(now, reason))
         raise FeedUnavailable(f"market-bridge selector unavailable ({reason})")
     builder = MarketBridgeFeatureBuilder(worker_root)
-    candidates, diagnostics = builder.build(snapshot, now, policy, tracked_symbols)
+    candidates, diagnostics = builder.build(snapshot, now, policy, tracked_symbols,
+                                            publisher=getattr(reader, "last_publisher", ""))
     write_json(diagnostics_path, diagnostics)
     if diagnostics["status"] == "unavailable":
         raise FeedUnavailable(f"market-bridge selector unavailable ({diagnostics['reason']})")

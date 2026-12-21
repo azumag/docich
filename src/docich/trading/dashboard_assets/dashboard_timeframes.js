@@ -257,7 +257,8 @@
     for (const c of signal.conditions.slice(0, 2)) {
       if (!c) continue;
       const look = Number.isFinite(Number(c.lookback)) ? ` ${c.lookback}本` : "";
-      parts.push(`${c.feature} ${c.observed}${c.unit || ""} ${c.op || ""} ${c.threshold}${c.unit || ""}${look}`);
+      const range = c.op === "between" && c.threshold_upper != null ? `${c.threshold}〜${c.threshold_upper}` : `${c.threshold}`;
+      parts.push(`${c.feature} ${c.observed}${c.unit || ""} ${c.op || ""} ${range}${c.unit || ""}${look}`);
     }
     return parts.join(" / ");
   }

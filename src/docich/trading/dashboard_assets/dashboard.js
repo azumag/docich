@@ -244,7 +244,8 @@ function signalText(signal, compact) {
     if (!c) return "";
     const feature = compact ? (names[c.feature] || c.feature) : c.feature;
     const look = !compact && Number.isFinite(Number(c.lookback)) ? ` ${c.lookback}本` : "";
-    return `${feature} ${c.observed}${c.unit || ""} ${c.op || ""} ${c.threshold}${c.unit || ""}${look}`;
+    const range = c.op === "between" && c.threshold_upper != null ? `${c.threshold}〜${c.threshold_upper}` : `${c.threshold}`;
+    return `${feature} ${c.observed}${c.unit || ""} ${c.op || ""} ${range}${c.unit || ""}${look}`;
   }).filter(Boolean).join(compact ? " " : " / ");
 }
 

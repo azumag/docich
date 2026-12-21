@@ -341,6 +341,55 @@ def test_live_interval_cursor_limits_realized_pnl_and_prior_comparison_is_live(w
     assert comparison["delta"]["unrealized_pnl_jpy"] == "130"
 
 
+def test_signal_text_shows_between_upper_threshold():
+    # docich#7602: between 条件の上限 threshold_upper がダッシュボード両面で
+    # 表示されることを実際の JS 実行で確認する。
+    import subprocess
+    root = Path(__file__).resolve().parents[1] / "src/docich/trading/dashboard_assets"
+    probe = """
+const fs = require('fs');
+function extract(file) {
+  const src = fs.readFileSync(file, 'utf-8');
+  const start = src.indexOf('function signalText');
+  if (start < 0) throw new Error('signalText not found in ' + file);
+  let depth = 0, end = start;
+  const open = src.indexOf('{', start);
+  for (let i = open; i < src.length; i++) {
+    if (src[i] === '{') depth++;
+    if (src[i] === '}') depth--;
+    if (depth === 0) { end = i + 1; break; }
+  }
+  return src.slice(start, end);
+}
+const fnSource = extract(process.env.DASHBOARD_ASSET);
+eval(fnSource);
+const cond = { feature: 'pnl_bps', observed: 45, op: 'between', threshold: 20,
+               threshold_upper: 100, unit: 'bps', lookback: 3 };
+const text = signalText({ conditions: [cond] });
+if (!text.includes('20〜100')) {
+  throw new Error('upper threshold missing: ' + text);
+}
+if (!text.includes('between')) {
+  throw new Error('op missing: ' + text);
+}
+console.log('ok');
+"""
+    import glob, os, shutil
+    node = shutil.which("node")
+    if not node:
+        candidates = sorted(glob.glob(os.path.expanduser("~/.nvm/versions/node/*/bin/node")))
+        node = candidates[-1] if candidates else None
+    if not node:
+        pytest.skip("node runtime unavailable")
+    for asset in ("dashboard.js", "dashboard_timeframes.js"):
+        result = subprocess.run(
+            [node, "-e", probe],
+            env={"PATH": os.environ.get("PATH", ""),
+                 "DASHBOARD_ASSET": str(root / asset)},
+            capture_output=True, text=True, timeout=20)
+        assert result.returncode == 0, f"{asset}: {result.stderr.strip()}"
+        assert "ok" in result.stdout
+
 def test_live_dashboard_assets_expose_mode_theme_and_labels():
     root = Path(__file__).resolve().parents[1] / "src/docich/trading/dashboard_assets"
     html = (root / "index.html").read_text(encoding="utf-8")

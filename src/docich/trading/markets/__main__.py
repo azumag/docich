@@ -247,6 +247,13 @@ class Runtime:
             if now >= cutoff and (self.market == "fx" or lease.get("ends_at") == cutoff):
                 self.book.report(cutoff)
             result.update(status=reason, market=self.market, mode="paper", allow_entries=allow_entries)
+            # docich#7602: 欠損銘柄を観測可能にする。quote のある銘柄の exit は
+            # 阻害せず、欠損銘柄の保有分は quote 不在＝ fail-closed 据え置き。
+            wanted_symbols = {q for q in (quote_config.get("symbols") or []) if isinstance(q, str)}
+            got_symbols = {q.symbol for q in quotes}
+            missing_symbols = sorted(wanted_symbols - got_symbols)
+            if missing_symbols:
+                result["missing_symbols"] = missing_symbols
             if self.market == "stocks":
                 result["selector"] = {
                     "enabled": bool(selector.get("enabled")),

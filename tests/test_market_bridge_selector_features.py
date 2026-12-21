@@ -89,7 +89,7 @@ def make_snapshot(sequence, ts, candidates, *, quotes=(), generation=1, source_e
 
 def build_history(builder, policy, *, start=START, end=NOW, start_sequence=1,
                   skip=(), include_quote=False, tracked=False, generation=1,
-                  turnover_multiplier=1.0):
+                  turnover_multiplier=1.0, publisher=""):
     sequence = start_sequence - 1
     result = ([], {})
     volume = 0.0
@@ -110,6 +110,7 @@ def build_history(builder, policy, *, start=START, end=NOW, start_sequence=1,
             ts + 1.0,
             policy,
             ("7203",) if tracked else (),
+            publisher=publisher,
         )
     return result, sequence + 1
 
@@ -373,6 +374,38 @@ class FeatureBuilderTests(unittest.TestCase):
             self.assertEqual(candidates, [])
             self.assertNotEqual(diagnostics["reason"], "sequence_regressed")
             self.assertTrue(diagnostics["continuity"]["state_reset"])
+
+    def test_publisher_change_resets_sequence_without_lockout(self):
+        # docich#7602: publisher 交替は writer の全交替を意味し sequence は 1 に
+        # 戻りうる。publisher を追跡せず sequence だけ引き継ぐと sequence_regressed
+        # でロックアウトするため、publisher 変化時はフルリセットする。
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = MarketBridgeFeatureBuilder(Path(tmp))
+            with patch("docich.trading.markets.selector_features.linux_host_epoch", return_value="host-1"):
+                (candidates, _diagnostics), _next = build_history(
+                    builder, selector_policy(), publisher="stocks-test-v1")
+                self.assertEqual(len(candidates), 1)
+                ts = NOW + 5.0
+                raw = wire_candidate(ts, 107.0, 3000.0, 300000.0)
+                # publisher 変更後に sequence=1（低位）へ戻っても lockout しない
+                candidates, diagnostics = builder.build(
+                    make_snapshot(1, ts, (raw,)), ts + 1.0, selector_policy(),
+                    publisher="stocks-test-v2")
+                self.assertNotEqual(diagnostics.get("reason"), "sequence_regressed")
+                self.assertTrue(diagnostics["continuity"]["state_reset"])
+                # 同一 publisher での低位 sequence は従来どおり fail-closed
+                ts2 = ts + 10.0
+                raw2 = wire_candidate(ts2, 108.0, 3100.0, 310000.0)
+                builder.build(
+                    make_snapshot(5, ts2, (raw2,)), ts2 + 1.0, selector_policy(),
+                    publisher="stocks-test-v2")
+                ts3 = ts2 + 10.0
+                raw3 = wire_candidate(ts3, 109.0, 3200.0, 320000.0)
+                candidates, diagnostics = builder.build(
+                    make_snapshot(2, ts3, (raw3,)), ts3 + 1.0, selector_policy(),
+                    publisher="stocks-test-v2")
+                self.assertEqual(candidates, [])
+                self.assertEqual(diagnostics["reason"], "sequence_regressed")
 
     def test_lower_published_sequence_is_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:

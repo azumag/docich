@@ -120,7 +120,10 @@ class PublishedEnvelopeReaderTests(unittest.TestCase):
             self.assertEqual([q.symbol for q in quotes], ["7203"])
             self.assertEqual(quotes[0].bid, "100.0")
 
-    def test_market_bridge_quote_feed_fails_closed_when_a_required_symbol_is_missing(self):
+    def test_market_bridge_quote_feed_keeps_valid_quotes_when_a_symbol_is_missing(self):
+        # docich#7602: 1銘柄の欠損で tick 全体を破棄すると健全な保有銘柄の exit が
+        # 阻害される。有効 quote は返し、欠損銘柄は process 側で quote 不在の
+        # fail-closed 据え置きにする。
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             write_calendar(root)
@@ -128,8 +131,19 @@ class PublishedEnvelopeReaderTests(unittest.TestCase):
             config = {"feed": "market-bridge", "symbols": ["7203", "9984"],
                       "calendar_file": "jpx-calendar.json"}
             with patch("docich.trading.markets.market_bridge.linux_host_epoch", return_value="host-1"):
-                with self.assertRaises(FeedUnavailable):
-                    read_quotes(config, "stocks", root, NOW)
+                quotes = read_quotes(config, "stocks", root, NOW)
+            self.assertEqual([q.symbol for q in quotes], ["7203"])
+
+    def test_market_bridge_quote_feed_returns_empty_when_all_symbols_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_calendar(root)
+            publish_envelope(root, quotes=(stock_quote("JP.7203"),))
+            config = {"feed": "market-bridge", "symbols": ["9984"],
+                      "calendar_file": "jpx-calendar.json"}
+            with patch("docich.trading.markets.market_bridge.linux_host_epoch", return_value="host-1"):
+                quotes = read_quotes(config, "stocks", root, NOW)
+            self.assertEqual(quotes, [])
 
     def test_market_bridge_quote_feed_fails_closed_when_unready(self):
         with tempfile.TemporaryDirectory() as tmp:
