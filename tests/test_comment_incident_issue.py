@@ -257,6 +257,181 @@ def test_corrupt_state_is_treated_as_empty(tmp_path):
     assert len(result["filed"]) == 1
 
 
+# ---------------------------------------------------------------- evidence
+
+
+def test_operation_log_is_included_bounded_and_fence_safe(tmp_path):
+    gh = FakeGh()
+    operations = "captured_at: test\n[operations]\n```" + "あ" * (ii.MAX_OPERATION_CHARS * 2)
+    result = file_rows([row("音が聞こえない")], gh, tmp_path,
+                       evidence=ii.Evidence(operation_log=operations))
+    assert len(result["filed"]) == 1
+    body = gh.created[0]["body"]
+    assert "### 動作ログ（検出時点の固定要約）" in body
+    assert "captured_at: test\n[operations]" in body
+    assert "```\n\n" not in body
+    assert body.count("```") == 2
+    assert "あ" * (ii.MAX_OPERATION_CHARS + 1) not in body
+
+
+def test_operation_log_is_withheld_when_pre_post_scan_is_not_clean(tmp_path, monkeypatch):
+    monkeypatch.setattr(ii, "_scan_clean", lambda _path: False)
+    gh = FakeGh()
+    file_rows([row("音が聞こえない")], gh, tmp_path,
+              evidence=ii.Evidence(operation_log="captured_at: test"))
+    body = gh.created[0]["body"]
+    assert "### 動作ログ" not in body
+    assert f"fingerprint={ii.fingerprint('音が聞こえない')}" in body
+
+
+def test_operation_log_never_carries_a_real_looking_token(tmp_path):
+    secret = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+    gh = FakeGh()
+    file_rows([row("音が聞こえない")], gh, tmp_path,
+              evidence=ii.Evidence(operation_log=f"captured_at: test token={secret}"))
+    assert secret not in gh.created[0]["body"]
+
+
+def test_screenshot_upload_success_is_embedded_and_reported(tmp_path):
+    gh = FakeGh()
+    uploads = []
+    asset = "https://github.com/user-attachments/assets/123e4567-e89b-42d3-a456-426614174000"
+
+    def upload(runner, repo, path):
+        uploads.append((repo, path))
+        return asset
+
+    evidence = ii.Evidence(screenshot_path="evidence.jpg", operation_log=None)
+    result = file_rows([row("画面が固まった")], gh, tmp_path,
+                       evidence=evidence, uploader=upload)
+    assert uploads == [("azumag/docich", "evidence.jpg")]
+    assert result["filed"][0]["screenshot"] is True
+    body = gh.created[0]["body"]
+    assert "### 検出時点の画面証拠" in body
+    assert asset in body
+
+
+def test_screenshot_upload_failure_does_not_block_issue_creation(tmp_path):
+    gh = FakeGh()
+    evidence = ii.Evidence(screenshot_path="missing.jpg", operation_log=None)
+    result = file_rows([row("画面が固まった")], gh, tmp_path,
+                       evidence=evidence, uploader=lambda *_args: None)
+    assert len(result["filed"]) == 1
+    assert result["filed"][0]["screenshot"] is False
+    assert "検出時点の画面証拠" not in gh.created[0]["body"]
+
+
+def test_read_screenshot_requires_real_image_magic(tmp_path):
+    image = tmp_path / "shot.jpg"
+    image.write_bytes(b"\xff\xd8\xff" + b"0" * 32)
+    assert ii._read_screenshot(str(image)) == ("shot.jpg", "image/jpeg", image.read_bytes())
+    image.write_text("not an image", encoding="utf-8")
+    assert ii._read_screenshot(str(image)) is None
+    png = tmp_path / "shot.png"
+    png.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+    assert ii._read_screenshot(str(png)) is not None
+    symlink = tmp_path / "linked.jpg"
+    symlink.symlink_to(png)
+    assert ii._read_screenshot(str(symlink)) is None
+
+
+def test_asset_post_rejects_non_github_upload_target():
+    with pytest.raises(ii.GhError):
+        ii._post_user_asset("https://example.com/user-attachments/assets", "image/jpeg", b"x", "token")
+
+
+def test_upload_user_asset_uses_bounded_endpoint_and_never_returns_token(tmp_path):
+    image = tmp_path / "shot.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+    calls = []
+    posts = []
+
+    def runner(args):
+        calls.append(list(args))
+        if args[:1] == ["api"]:
+            return "1327276249\n"
+        if args[:2] == ["auth", "token"]:
+            return "secret-token\n"
+        raise AssertionError(args)
+
+    def post(url, content_type, data, token):
+        posts.append((url, content_type, data, token))
+        return b'{"url":"https://github.com/user-attachments/assets/123e4567-e89b-42d3-a456-426614174000"}'
+
+    url = ii.upload_user_asset(runner, "azumag/docich", str(image), post=post)
+    assert url == "https://github.com/user-attachments/assets/123e4567-e89b-42d3-a456-426614174000"
+    assert ["api", "repos/azumag/docich", "--jq", ".id"] in calls
+    assert ["auth", "token"] in calls
+    assert posts[0][1] == "image/png"
+    assert posts[0][2] == image.read_bytes()
+    assert posts[0][3] == "secret-token"
+    assert "secret-token" not in posts[0][0]
+    assert "repository_id=1327276249" in posts[0][0]
+
+
+def test_upload_user_asset_fail_closed_for_bad_repo_token_or_response(tmp_path):
+    image = tmp_path / "shot.png"
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + b"0" * 32)
+
+    def runner(args):
+        if args[:1] == ["api"]:
+            return "1327276249\n"
+        if args[:2] == ["auth", "token"]:
+            return "secret-token\n"
+        raise AssertionError(args)
+
+    assert ii.upload_user_asset(runner, "../docich", str(image), post=lambda *_: b"{}") is None
+    assert ii.upload_user_asset(runner, "example/custom", str(image), post=lambda *_: b"{}") is None
+    assert ii.upload_user_asset(runner, "azumag/docich", str(image), post=lambda *_: b"{}") is None
+
+    def whitespace_token_runner(args):
+        if args[:1] == ["api"]:
+            return "1327276249\n"
+        return "bad token\n"
+
+    assert ii.upload_user_asset(whitespace_token_runner, "azumag/docich", str(image), post=lambda *_: b"{}") is None
+
+
+def test_one_screenshot_is_uploaded_once_for_multiple_reports_in_a_batch(tmp_path):
+    gh = FakeGh()
+    uploads = []
+    asset = "https://github.com/user-attachments/assets/123e4567-e89b-42d3-a456-426614174000"
+
+    def upload(runner, repo, path):
+        uploads.append(path)
+        return asset
+
+    evidence = ii.Evidence(screenshot_path="evidence.jpg", operation_log=None)
+    result = file_rows([row("音が聞こえない"), row("画面が固まった")], gh, tmp_path,
+                       evidence=evidence, uploader=upload)
+    assert len(result["filed"]) == 2
+    assert uploads == ["evidence.jpg"]
+    assert all(asset in created["body"] for created in gh.created)
+
+
+def test_cleanup_evidence_dir_only_removes_bounded_generated_names(tmp_path):
+    keep = tmp_path / ("a" * 32 + ".jpg")
+    old = tmp_path / ("b" * 32 + ".ops.txt")
+    other = tmp_path / "important.txt"
+    hidden_tmp = tmp_path / ".partial.jpg.tmp"
+    generated_tmp = tmp_path / ("." + "c" * 32 + ".123.jpg.tmp")
+    capture_tmp = tmp_path / ("." + "c" * 32 + ".jpg.abcd1234")
+    for path in (keep, old, other, hidden_tmp, generated_tmp, capture_tmp):
+        path.write_bytes(b"x")
+    import os as _os
+    keep_time = 1_800_000_000 - 100
+    old_time = 1_800_000_000 - 90000
+    _os.utime(keep, (keep_time, keep_time))
+    _os.utime(old, (old_time, old_time))
+    ii.cleanup_evidence_dir(str(tmp_path), now=1_800_000_000, ttl_seconds=86400)
+    assert keep.exists()
+    assert not old.exists()
+    assert other.exists()
+    assert hidden_tmp.exists()
+    assert not generated_tmp.exists()
+    assert not capture_tmp.exists()
+
+
 # ---------------------------------------------------------------- wiring
 
 
@@ -269,3 +444,10 @@ def test_comment_path_files_after_diag_ingestion_and_is_enabled_by_default():
     assert "COMMENT_BUG_ISSUE_ENABLED:-1" in text
     assert 'COMMENT_CLASSIFIER_BACKEND:-}" = "jev"' in text
     assert "COMMENT_BUG_ISSUE_TEXT_MODE:-none" in text
+    assert "--screenshot-file" in text
+    assert "--operations-file" in text
+    assert "comment_bug_issue_evidence" in text
+    assert "comment_collect_issue_evidence" in text
+    assert "docich.comment.screen_context" in text
+    assert "screenshot_source:" in text
+    assert "cleanup_evidence_dir" in text

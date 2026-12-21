@@ -2555,12 +2555,19 @@ _file_stream_bug_issues_from_classification() {
 	none | redacted) ;;
 	*) text_mode=none ;;
 	esac
+	local evidence_dir="${COMMENT_BUG_ISSUE_EVIDENCE_DIR:-${TMP_STATE_DIR:-tmp/state}/comment_bug_issue_evidence}"
+	local screenshot_file="" operations_file=""
+	if [ -n "$batch_hash" ]; then
+		[ -f "$evidence_dir/${batch_hash}.jpg" ] && screenshot_file="$evidence_dir/${batch_hash}.jpg"
+		[ -f "$evidence_dir/${batch_hash}.ops.txt" ] && operations_file="$evidence_dir/${batch_hash}.ops.txt"
+	fi
 	local summary=""
 	summary=$(printf '%s' "$classification_json" | python3 "$helper" \
 		--source "$source" --batch-hash "$batch_hash" --event-ids "$event_ids" \
 		--repo "${COMMENT_BUG_ISSUE_REPO:-azumag/docich}" \
 		--state-dir "${COMMENT_BUG_ISSUE_STATE_DIR:-tmp/state/comment_bug_issues}" \
-		--text-mode "$text_mode" 2>/dev/null) || true
+		--text-mode "$text_mode" --screenshot-file "$screenshot_file" \
+		--operations-file "$operations_file" --evidence-dir "$evidence_dir" 2>/dev/null) || true
 	case "$summary" in
 	'' | *'"status": "no_reports"'* | *'"status": "invalid_input"'*) ;;
 	*) log "[COMMENT] 配信不具合のissue起票: ${summary:0:500}" ;;
@@ -3903,18 +3910,71 @@ generate_comment_response() {
 
 	# コメントが画面や現在状態を参照している時だけサムネイルOCRを使う。
 	# 通常雑談で毎回OCRすると、返信開始前に数十秒詰まることがある。
+	# Issue 起票時に受信時点の証拠を添えられるよう、Twitch では分類結果を待たず
+	# 画面証拠を短期保持する。OCRは従来条件のままなので、
+	# 通常雑談で新たにOCRが走ることはない。
+	local comment_batch_hash=""
+	comment_batch_hash=$(_comment_hash_text "$twitch_comments" 2>/dev/null || echo "")
 	local comment_screenshot="tmp/.comment_queue/comment_screenshot.jpg"
 	local comment_thumbnail_ocr_context="（通常コメントのためサムネイルOCR省略）"
-	if [ "$viewer_chat_source" = "twitch" ] && _comment_needs_thumbnail_context "$twitch_comments" && curl -sf -o "$comment_screenshot" -m 5 "https://static-cdn.jtvnw.net/previews-ttv/live_user_azumagbanjo-1280x720.jpg" 2>/dev/null; then
+	local comment_needs_thumbnail_ocr=0 comment_collect_issue_evidence=0
+	if _comment_needs_thumbnail_context "$twitch_comments"; then
+		comment_needs_thumbnail_ocr=1
+	fi
+	if [ "$viewer_chat_source" = "twitch" ] && [ "${COMMENT_BUG_ISSUE_ENABLED:-1}" = "1" ] &&
+		[ "${COMMENT_CLASSIFIER_BACKEND:-}" = "jev" ] && command -v gh >/dev/null 2>&1; then
+		comment_collect_issue_evidence=1
+	fi
+	local comment_issue_evidence_dir="${COMMENT_BUG_ISSUE_EVIDENCE_DIR:-${TMP_STATE_DIR:-tmp/state}/comment_bug_issue_evidence}"
+	local comment_issue_screenshot_source="" comment_issue_ocr_image="" comment_issue_evidence_file=""
+	if [ -n "$comment_batch_hash" ]; then
+		comment_issue_evidence_file="$comment_issue_evidence_dir/${comment_batch_hash}.jpg"
+	fi
+	if [ "$comment_collect_issue_evidence" = "1" ] && [ -n "$comment_issue_evidence_file" ] &&
+		[ -s "$comment_issue_evidence_file" ]; then
+		# 再試行では最初の受信時点の証拠を上書きしない。
+		comment_issue_screenshot_source="existing_batch_evidence"
+		comment_issue_ocr_image="$comment_issue_evidence_file"
+	elif [ "$comment_collect_issue_evidence" = "1" ] && [ -n "$comment_issue_evidence_file" ]; then
+		mkdir -p "$comment_issue_evidence_dir" 2>/dev/null && chmod 700 "$comment_issue_evidence_dir" 2>/dev/null || true
+		# 明示承認済みならエンコード前X11画面をその場で1枚撮る。利用できない
+		# 環境では後段の公開配信サムネイルを縮退証拠にする。
+		if PYTHONPATH="${_COMMENT_DOCICH_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}" \
+			python3 -m docich.comment.screen_context --output "$comment_issue_evidence_file" \
+			>/dev/null 2>&1; then
+			comment_issue_screenshot_source="program_x11_preencode"
+			comment_issue_ocr_image="$comment_issue_evidence_file"
+		fi
+	fi
+	if [ -z "$comment_issue_ocr_image" ] && [ "$viewer_chat_source" = "twitch" ] &&
+		{ [ "$comment_needs_thumbnail_ocr" = "1" ] || [ "$comment_collect_issue_evidence" = "1" ]; } &&
+		curl -sf -o "$comment_screenshot" -m 5 "https://static-cdn.jtvnw.net/previews-ttv/live_user_azumagbanjo-1280x720.jpg" 2>/dev/null; then
 		log "[COMMENT] 配信サムネイル取得: $comment_screenshot"
-		local comment_ocr_script="$ELOOP_LIB_DIR/soren91/result_screen_ocr.mjs"
-		if [ -f "$comment_ocr_script" ]; then
-			local comment_thumbnail_ocr_cache_file="${COMMENT_THUMBNAIL_OCR_CACHE_FILE:-${TMP_STATE_DIR:-tmp/state}/comment_thumbnail_ocr_cache.json}"
-			_comment_run_thumbnail_ocr_cached "$comment_screenshot" "$comment_ocr_script" "$comment_thumbnail_ocr_cache_file" || true
-			comment_thumbnail_ocr_context="${_COMMENT_THUMBNAIL_OCR_CONTEXT:-}"
+		comment_issue_ocr_image="$comment_screenshot"
+		if [ "$comment_collect_issue_evidence" = "1" ] && [ -n "$comment_issue_evidence_file" ] &&
+			[ ! -s "$comment_issue_evidence_file" ]; then
+			local comment_issue_screenshot_tmp="$comment_issue_evidence_dir/.${comment_batch_hash}.$$.jpg.tmp"
+			if cp "$comment_screenshot" "$comment_issue_screenshot_tmp" 2>/dev/null; then
+				chmod 600 "$comment_issue_screenshot_tmp" 2>/dev/null || true
+				if mv "$comment_issue_screenshot_tmp" "$comment_issue_evidence_file" 2>/dev/null; then
+					comment_issue_screenshot_source="twitch_thumbnail"
+				else
+					rm -f "$comment_issue_screenshot_tmp" 2>/dev/null || true
+				fi
+			else
+				rm -f "$comment_issue_screenshot_tmp" 2>/dev/null || true
+			fi
 		fi
 	else
 		rm -f "$comment_screenshot"
+	fi
+	if [ "$comment_needs_thumbnail_ocr" = "1" ] && [ -n "$comment_issue_ocr_image" ]; then
+		local comment_ocr_script="$ELOOP_LIB_DIR/soren91/result_screen_ocr.mjs"
+		if [ -f "$comment_ocr_script" ]; then
+			local comment_thumbnail_ocr_cache_file="${COMMENT_THUMBNAIL_OCR_CACHE_FILE:-${TMP_STATE_DIR:-tmp/state}/comment_thumbnail_ocr_cache.json}"
+			_comment_run_thumbnail_ocr_cached "$comment_issue_ocr_image" "$comment_ocr_script" "$comment_thumbnail_ocr_cache_file" || true
+			comment_thumbnail_ocr_context="${_COMMENT_THUMBNAIL_OCR_CONTEXT:-}"
+		fi
 	fi
 	rm -f "$comment_screenshot" 2>/dev/null || true
 
@@ -3935,8 +3995,6 @@ generate_comment_response() {
 			>/dev/null 2>&1 || true
 	fi
 
-	local comment_batch_hash=""
-	comment_batch_hash=$(_comment_hash_text "$twitch_comments" 2>/dev/null || echo "")
 	if _is_recent_comment_batch_processed "$comment_batch_hash"; then
 		log "[COMMENT] 同一コメントバッチを直近で処理済みのためスキップ (batch=$comment_batch_hash)"
 		"$viewer_chat_script" ack-batch "$comment_batch_file"
@@ -4083,6 +4141,37 @@ generate_comment_response() {
 	viewer_memory_context_raw=$(_build_comment_viewer_memory_context "$comment_prompt_batch_file" "$viewer_chat_source" "$_spoken_ctx_mode")
 	local comment_ops_context_raw=""
 	comment_ops_context_raw=$(_build_comment_ops_context "$_spoken_ctx_mode" "$_game_profile_json")
+	if [ "$comment_collect_issue_evidence" = "1" ] && [ -n "$comment_batch_hash" ] &&
+		[ ! -s "$comment_issue_evidence_dir/${comment_batch_hash}.ops.txt" ]; then
+		mkdir -p "$comment_issue_evidence_dir" 2>/dev/null && chmod 700 "$comment_issue_evidence_dir" 2>/dev/null || true
+		local comment_issue_ops_tmp="$comment_issue_evidence_dir/.${comment_batch_hash}.$$.ops.tmp"
+		{
+			printf 'captured_at: %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ' 2>/dev/null || printf '%s' unknown)"
+			printf 'source: %s\n' "$viewer_chat_source"
+			printf 'batch: %s\n' "$comment_batch_hash"
+			printf 'screenshot_source: %s\n' "${comment_issue_screenshot_source:--}"
+			printf '\n[operations]\n'
+			printf '%s\n' "$comment_ops_context_raw"
+			local comment_issue_profile_game="" comment_issue_game_state=""
+			comment_issue_profile_game=$(_comment_profile_field "$_game_profile_json" game 2>/dev/null || true)
+			case "$comment_issue_profile_game" in
+			hanjuku-hero | hanjuku-speedrun)
+				comment_issue_game_state=$(_comment_profile_field "$_game_profile_json" game_state 2>/dev/null || true)
+				;;
+			esac
+			if [ -n "$comment_issue_game_state" ]; then
+				printf '\n[game_state]\n'
+				printf '%s\n' "$comment_issue_game_state"
+			fi
+		} >"$comment_issue_ops_tmp" 2>/dev/null && chmod 600 "$comment_issue_ops_tmp" 2>/dev/null &&
+			mv "$comment_issue_ops_tmp" "$comment_issue_evidence_dir/${comment_batch_hash}.ops.txt" 2>/dev/null ||
+			rm -f "$comment_issue_ops_tmp" 2>/dev/null || true
+	fi
+	if [ "$comment_collect_issue_evidence" = "1" ]; then
+		PYTHONPATH="${_COMMENT_DOCICH_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}" \
+			python3 -c 'import sys; from docich.comment_classifier.incident_issue import cleanup_evidence_dir; cleanup_evidence_dir(sys.argv[1])' \
+			"$comment_issue_evidence_dir" >/dev/null 2>&1 || true
+	fi
 	local comment_followup_hints_raw=""
 	comment_followup_hints_raw=$(_build_comment_followup_hints "$comment_prompt_batch_file" "$_spoken_ctx_mode")
 	local comment_mode_for_advice=""
