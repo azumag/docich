@@ -210,7 +210,9 @@ class SubscriptionContractTests(unittest.TestCase):
             self.assertEqual(provider.sync_subscriptions(), (True, "ok"))
             self.assertEqual(client.puts, [("/v1/subscriptions", {"symbols": ["JP.7203"]})])
             self.assertEqual(provider.diagnostics()["subscriptions"],
-                             {"status": "ok", "symbol_count": 1})
+                             {"status": "ok", "symbol_count": 1, "max_symbols": 50,
+                              "additive_only": True, "process_local": True,
+                              "unique_transmitted_count": 1, "budget_saturated": False})
 
     def test_provider_does_not_transmit_empty_additive_only_plan(self):
         class Client:

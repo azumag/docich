@@ -61,7 +61,7 @@ practice価格を入力し、約定はdocich内のローカル台帳にのみ生
 "tradeable":true,"source":"approved-feed","currency":"JPY"}]}
 ```
 
-`feed="market-bridge"` はWindows kabu/MT5 bridge のconsumer契約である。worker/cornerはbridgeへ直接接続せず、単一publisherがatomic publishした `<state_dir>/market-data/market-{stocks,fx}-envelope.json` だけを検証する。株はwire `JP.7203`をworker `7203`へ、FXはJPY建てだけ `USDJPY`を`USD_JPY`へ変換し、非JPY crossは読み捨てる。workerは必要なquote symbolを `<state_dir>/market-data/market-stocks-subscriptions.json` へwire symbolで書き、Linux providerだけが検証して `PUT /v1/subscriptions` へ forwardingする。いずれもread-only consumerであり、unregister/reset/order経路は作らない。selectorの時系列feature builderはこのconsumer結線ではまだ有効化せず、raw rankingからmomentum/volume/volatility/spread tri-stateを作る別契約が必要である。
+`feed="market-bridge"` はWindows kabu/MT5 bridge のconsumer契約である。worker/cornerはbridgeへ直接接続せず、単一publisherがatomic publishした `<state_dir>/market-data/market-{stocks,fx}-envelope.json` だけを検証する。株はwire `JP.7203`をworker `7203`へ、FXはJPY建てだけ `USDJPY`を`USD_JPY`へ変換し、非JPY crossは読み捨てる。workerは必要なquote symbolを `<state_dir>/market-data/market-stocks-subscriptions.json` へwire symbolで書き、Linux providerだけが検証して `PUT /v1/subscriptions` へ forwardingする。いずれもread-only consumerであり、unregister/reset/order経路は作らない。selectorの時系列feature builderはraw rankingの`price`・累積数量からmomentum/volume/volatility/rolling turnoverを計算し、quoteが無い銘柄のspread/tradeableはunknownのまま扱う。`stocks.selector.enabled`は既定のまま無効であり、この契約は本番selectorを有効化しない。
 
 株カレンダーは `<state_dir>/market-data/jpx-calendar.json` に有効範囲と**実際の開場日のみ**を列挙する。
 カレンダー未設定・範囲外・休場日は売買しない。自動取得や祝日を推測するフォールバックは設けない。

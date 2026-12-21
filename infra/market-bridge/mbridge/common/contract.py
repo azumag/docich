@@ -101,6 +101,10 @@ class Candidate:
     rank: int
     score: float = 0.0
     source_ts: float = 0.0
+    price: float | None = None
+    cumulative_volume: float | None = None
+    cumulative_turnover: float | None = None
+    received_ts: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -167,6 +171,13 @@ def _validate_quote(q: Any, *, market: str, now: float, max_source_age_s: float,
     return None
 
 
+def validate_quote(q: Any, *, market: str, now: float, max_source_age_s: float,
+                   clock_skew_s: float) -> str | None:
+    """Return the fixed rejection reason for one quote, or None when valid."""
+    return _validate_quote(q, market=market, now=now,
+                           max_source_age_s=max_source_age_s, clock_skew_s=clock_skew_s)
+
+
 def validate_snapshot(snap: Any, *, expected_market: str, expected_source: str,
                       source_epoch: str, generation: int, now: float,
                       max_source_age_s: float = 15.0, clock_skew_s: float = 2.0,
@@ -211,6 +222,15 @@ def validate_snapshot(snap: Any, *, expected_market: str, expected_source: str,
         if not isinstance(c, Candidate) or not symbol_ok(c.symbol, snap.market):
             return False, "wrong_symbol"
         if not _positive_int(c.rank) or not _finite(c.score):
+            return False, "invalid_quote"
+        if not _finite(c.source_ts) or c.source_ts <= 0:
+            return False, "invalid_quote"
+        if c.price is not None and (not _finite(c.price) or c.price <= 0):
+            return False, "invalid_quote"
+        for value in (c.cumulative_volume, c.cumulative_turnover):
+            if value is not None and (not _finite(value) or value < 0):
+                return False, "invalid_quote"
+        if c.received_ts and (not _finite(c.received_ts) or c.received_ts < 0):
             return False, "invalid_quote"
 
     if snap.status == "unavailable":
@@ -289,14 +309,26 @@ def decode_quote(data: Any) -> Quote:
 
 
 def encode_candidate(c: Candidate) -> dict:
-    return {"symbol": c.symbol, "rank": c.rank, "score": c.score, "source_ts": c.source_ts}
+    body = {"symbol": c.symbol, "rank": c.rank, "score": c.score, "source_ts": c.source_ts}
+    if c.price is not None:
+        body["price"] = c.price
+    if c.cumulative_volume is not None:
+        body["cumulative_volume"] = c.cumulative_volume
+    if c.cumulative_turnover is not None:
+        body["cumulative_turnover"] = c.cumulative_turnover
+    if c.received_ts:
+        body["received_ts"] = c.received_ts
+    return body
 
 
 def decode_candidate(data: Any) -> Candidate:
     if not isinstance(data, dict) or "symbol" not in data:
         raise ValueError("invalid_schema")
     return Candidate(symbol=data.get("symbol"), rank=data.get("rank", 0),
-                     score=data.get("score", 0.0), source_ts=data.get("source_ts", 0.0))
+                     score=data.get("score", 0.0), source_ts=data.get("source_ts", 0.0),
+                     price=data.get("price"), cumulative_volume=data.get("cumulative_volume"),
+                     cumulative_turnover=data.get("cumulative_turnover"),
+                     received_ts=data.get("received_ts", 0.0))
 
 
 def encode_snapshot(snap: Snapshot) -> dict:

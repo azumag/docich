@@ -73,8 +73,8 @@ class Candidate:
     momentum_bps: str
     volume_accel: str
     volatility_bps: str
-    spread_bps: str
-    tradeable: bool
+    spread_bps: str | None
+    tradeable: bool | None
 
     def validate_feed(self, now: float, max_age_s: int) -> None:
         """Validate provider data without applying the active selector's filters.
@@ -88,15 +88,15 @@ class Candidate:
         age = stamp(now) - stamp(self.ts)
         if type(max_age_s) is not int or max_age_s < 1 or not 0 <= age <= max_age_s:
             raise ValueError("stale/future candidate")
-        if self.tradeable is not True:
+        if self.tradeable is not True and self.tradeable is not None:
             raise ValueError("candidate not tradeable")
         if decimal(self.price) <= 0 or decimal(self.turnover_jpy) < 0:
             raise ValueError("invalid candidate liquidity")
-        spread = decimal(self.spread_bps)
+        spread = decimal(self.spread_bps) if self.spread_bps is not None else None
         volume_accel = decimal(self.volume_accel)
         volatility = decimal(self.volatility_bps)
         momentum = decimal(self.momentum_bps)
-        if not 0 <= spread <= D("1000"):
+        if spread is not None and not 0 <= spread <= D("1000"):
             raise ValueError("candidate spread out of feed bounds")
         if not 0 <= volume_accel <= D("100") or not 0 <= volatility <= D("5000"):
             raise ValueError("invalid candidate metrics")
@@ -107,7 +107,8 @@ class Candidate:
         self.validate_feed(now, policy.candidate_age_s)
         if decimal(self.turnover_jpy) < decimal(policy.min_turnover_jpy):
             raise ValueError("candidate below liquidity floor")
-        if decimal(self.spread_bps) > decimal(policy.max_spread_bps_for_selection):
+        if (self.spread_bps is not None
+                and decimal(self.spread_bps) > decimal(policy.max_spread_bps_for_selection)):
             raise ValueError("candidate spread too wide")
 
 
@@ -125,12 +126,14 @@ def candidate_score(candidate: Candidate, policy: SelectorPolicy) -> Decimal:
     candidate.validate(candidate.ts, policy)
     turnover_ratio = min(D("10"), decimal(candidate.turnover_jpy) / decimal(policy.min_turnover_jpy))
     volume_bonus = max(D(0), decimal(candidate.volume_accel) - 1) * 100
+    spread_penalty = (decimal(candidate.spread_bps) * decimal(policy.spread_penalty)
+                      if candidate.spread_bps is not None else D(0))
     return (
         abs(decimal(candidate.momentum_bps)) * decimal(policy.momentum_weight)
         + volume_bonus * decimal(policy.volume_accel_weight)
         + turnover_ratio * 10 * decimal(policy.turnover_weight)
         + decimal(candidate.volatility_bps) * decimal(policy.volatility_weight)
-        - decimal(candidate.spread_bps) * decimal(policy.spread_penalty)
+        - spread_penalty
     )
 
 
