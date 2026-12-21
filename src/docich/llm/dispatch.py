@@ -75,9 +75,9 @@ MAX_DIRECT_CHAIN_BUDGET_SEC = 360.0
 
 
 def _direct_chain_budget(request: DispatchRequest) -> float:
+    if request.direct_chain_budget_sec is not None:
+        return float(request.direct_chain_budget_sec)
     if request.label.startswith(RADIO_LIKE_PREFIXES):
-        if request.direct_chain_budget_sec is not None:
-            return float(request.direct_chain_budget_sec)
         return DIRECT_GENERATION_CHAIN_BUDGET_SEC
     return DIRECT_CHAIN_BUDGET_SEC
 
@@ -238,9 +238,10 @@ def _request_checks(request: DispatchRequest, env: dict[str, str]) -> None:
     if budget is not None and (
             type(budget) not in (int, float) or not math.isfinite(budget)
             or not 0 < budget <= MAX_DIRECT_CHAIN_BUDGET_SEC
-            or not request.label.startswith(RADIO_LIKE_PREFIXES)):
+            or not (request.label.startswith(RADIO_LIKE_PREFIXES)
+                    or request.label.startswith('COMMENT'))):
         raise LlmError(
-            f"direct_chain_budget_sec は RADIO/CORNER/IMPROVE で 0〜{MAX_DIRECT_CHAIN_BUDGET_SEC:.0f} 秒に限ります"
+            f"direct_chain_budget_sec は RADIO/CORNER/IMPROVE/COMMENT で 0〜{MAX_DIRECT_CHAIN_BUDGET_SEC:.0f} 秒に限ります"
         )
 
 

@@ -299,6 +299,32 @@ def test_failed_or_silently_dropped_image_gets_truthful_text_fallback(image,imag
     assert d.budgets[1]<=d.budgets[0]
 
 
+@pytest.mark.parametrize('rc', [91, 92, 124, 130])
+def test_timeout_or_giveup_image_dispatch_is_not_retried_as_text(image, rc):
+    # docich#7600: rc=124/91/92/130 の中断で text_only を再実行すると
+    # LLM を2回課金したうえスクリーンショットは落ちる。1回で終わること。
+    d = RecordingDispatcher([DispatchResult(rc, failure_kind='timeout'),
+                             DispatchResult(0, output='text reply')])
+    p = factory(image)
+    result = generate_screen_reply(request(), [row()], env=ENV, dispatcher=d,
+                                   provider_factory=lambda: p)
+    assert len(d.requests) == 1
+    assert result.screen_status == 'image_dispatch_incomplete'
+    assert result.result.returncode == rc
+
+
+def test_image_dispatch_carries_frame_window_as_explicit_chain_budget(image):
+    # docich#7600: 45s の既定 clamp は 60s の frame 有効窓より短い。
+    # frame_window = capture_started(10) + 60 - now(20) = 50s が明示 budget になる。
+    d = RecordingDispatcher()
+    p = factory(image)
+    generate_screen_reply(request(), [row()], env=ENV, dispatcher=d,
+                          provider_factory=lambda: p, clock=lambda: 20.0)
+    sent = d.requests[0]
+    assert sent.direct_chain_budget_sec == 50.0
+    assert sent.direct_chain_budget_sec > 45.0
+
+
 def test_scene_change_after_generation_discards_reply(image):
     d=RecordingDispatcher(); p=factory(image); p.reader.return_value=('n',2,'b',2)
     result=generate_screen_reply(request(),[row()],env=ENV,dispatcher=d,provider_factory=lambda:p)

@@ -3173,7 +3173,7 @@ class CornerRotationManager:
         except (GameSwitchBusyError, OSError, ValueError, KeyError, TypeError):
             return False
 
-    def _reconcile_broadcast_yield(self, state):
+    def _reconcile_broadcast_yield(self, state, *, mutations_allowed=True):
         """ADR 0009 段階 4: allowlist 対象コーナー占有中は broadcast yield を活性化する。
 
         観測ベースの reconcile（状態機械に介入しない）:
@@ -3261,21 +3261,27 @@ class CornerRotationManager:
                     or current_rect != wants_rect
                 )
                 if target_changed:
-                    yield_driver.activate_yield(
-                        decision.corner,
-                        pip_mode=decision.pip_mode,
-                        pip_rect=decision.pip_rect,
-                    )
+                    # docich#7599: ロック未取得の already-running 経路（state={}）では
+                    # pending が見えず corner=None に倒れるため、activate/deactivate を
+                    # 呼ぶとロック保持中の正当な切替と競合する。read-only 経路では
+                    # ロック保持者に譲り、activate/deactivate は行わない。
+                    if mutations_allowed:
+                        yield_driver.activate_yield(
+                            decision.corner,
+                            pip_mode=decision.pip_mode,
+                            pip_rect=decision.pip_rect,
+                        )
                 elif yield_driver.yield_renewal_due(current):
                     res = yield_driver.renew_yield(decision.corner)
-                    if not res.ok:
+                    # renew 失敗時の activate 復帰もロック保持経路に限る。
+                    if not res.ok and mutations_allowed:
                         yield_driver.activate_yield(
                             decision.corner,
                             pip_mode=decision.pip_mode,
                             pip_rect=decision.pip_rect,
                         )
             else:
-                if current:
+                if current and mutations_allowed:
                     yield_driver.deactivate_yield()
         except Exception:
             return
@@ -3326,7 +3332,7 @@ class CornerRotationManager:
                 # 他の tick / 子プロセスが corner-rotation.lock を保持中でも、
                 # game_switch.json の canonical state から yield の TTL 延長・
                 # 自己復旧だけは best-effort で継続する。
-                self._reconcile_broadcast_yield({})
+                self._reconcile_broadcast_yield({}, mutations_allowed=False)
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)
@@ -3811,7 +3817,7 @@ class CornerRotationManager:
                 # 他の tick / 子プロセスが corner-rotation.lock を保持中でも、
                 # game_switch.json の canonical state から yield の TTL 延長・
                 # 自己復旧だけは best-effort で継続する。
-                self._reconcile_broadcast_yield({})
+                self._reconcile_broadcast_yield({}, mutations_allowed=False)
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)

@@ -1044,6 +1044,50 @@ class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
             "hanjuku-hero", pip_mode="show", pip_rect="256x144@(992,560)")
         deactivate.assert_not_called()
 
+    def test_readonly_reconcile_never_activates_or_deactivates(self):
+        # docich#7599: ロック未取得の already-running 経路（state={}）では
+        # pending が見えないため corner=None に倒れ、activate/deactivate が
+        # ロック保持中の切替と競合していた。mutations_allowed=False では
+        # deactivate/activate を一切呼ばない。
+        from docich.corner_rotation import CornerRotationManager
+        self._write_canonical(game="sorengame")
+        with unittest.mock.patch.object(YieldConfig, "from_env", return_value=self.config),                 unittest.mock.patch.object(
+                    yield_driver, "read_yield_state",
+                    return_value=self._current_hanjuku(expires_at=time.time() + 7200)),                 unittest.mock.patch.object(yield_driver, "activate_yield") as activate,                 unittest.mock.patch.object(yield_driver, "renew_yield") as renew,                 unittest.mock.patch.object(yield_driver, "deactivate_yield") as deactivate:
+            CornerRotationManager._reconcile_broadcast_yield(
+                self._fake_manager(), {}, mutations_allowed=False)
+        activate.assert_not_called()
+        renew.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_readonly_reconcile_still_renews_but_never_falls_back_to_activate(self):
+        from docich.corner_rotation import CornerRotationManager
+        self._write_canonical(game="hanjuku-hero")
+        with unittest.mock.patch.object(
+                yield_driver, "renew_yield",
+                return_value=yield_driver.YieldDriveResult(
+                    ok=False, action="renew", detail="failed")) as renew:
+            with unittest.mock.patch.object(YieldConfig, "from_env", return_value=self.config),                     unittest.mock.patch.object(
+                        yield_driver, "read_yield_state",
+                        return_value=self._current_hanjuku(expires_at=time.time() + 1800)),                     unittest.mock.patch.object(yield_driver, "activate_yield") as activate,                     unittest.mock.patch.object(yield_driver, "deactivate_yield") as deactivate:
+                CornerRotationManager._reconcile_broadcast_yield(
+                    self._fake_manager(), {}, mutations_allowed=False)
+        renew.assert_called_once_with("hanjuku-hero")
+        activate.assert_not_called()
+        deactivate.assert_not_called()
+
+    def test_readonly_reconcile_does_not_activate_a_fresh_yield(self):
+        from docich.corner_rotation import CornerRotationManager
+        self._write_canonical(game="hanjuku-hero")
+        activate, renew, deactivate = self._reconcile(current={})
+        # 通常経路では activate される（対照）
+        activate.assert_called_once()
+        with unittest.mock.patch.object(YieldConfig, "from_env", return_value=self.config),                 unittest.mock.patch.object(yield_driver, "read_yield_state", return_value={}),                 unittest.mock.patch.object(yield_driver, "activate_yield") as act2,                 unittest.mock.patch.object(yield_driver, "deactivate_yield") as deact2:
+            CornerRotationManager._reconcile_broadcast_yield(
+                self._fake_manager(), {}, mutations_allowed=False)
+        act2.assert_not_called()
+        deact2.assert_not_called()
+
     def test_transition_phase_keeps_current_state_unchanged(self):
         self._write_canonical(phase="draining", game="hanjuku-hero")
         activate, renew, deactivate = self._reconcile(
