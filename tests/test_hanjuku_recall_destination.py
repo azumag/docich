@@ -519,3 +519,35 @@ def test_last_measured_camp_world_selects_the_nearest_owned_castle():
     _world(mem)['garrison'] = {'アルマムーン': [p.NAME]}
     _flow(mem)['camp_last_world'] = list(p.chart.castles(1)['ゴーメン'])
     assert p._recall_goal(mem) == 'ゴーメン'
+
+
+def test_dest_walk_samples_positions_and_abort_reports_them():
+    # docich#7582: dest 徒歩で上限に達した帰還が、カーソル不動か迷走かを
+    # 帳簿だけで判別できるよう、標本数・変化回数・首尾位置を abort metric に載せる。
+    # 標本化は全フレーム observer (note_battle_interruption) が担う。
+    from docich.hanjuku.flows import recall as recall_flow
+    mem = memory(list(p.chart.castles(1)['キカンドン']))
+    mem['recall']['stage'] = 'dest'
+    recall_flow.note_battle_interruption(Screen([], None, '', kind='map_target', marker=(100, 90)), mem)
+    recall_flow.note_battle_interruption(Screen([], None, '', kind='map_target', marker=(100, 90)), mem)
+    recall_flow.note_battle_interruption(Screen([], None, '', kind='map_target', marker=(108, 90)), mem)
+    track = _flow(mem)['recall'].get('dest_track')
+    assert track and track['samples'] == 3
+    assert track['changes'] == 1
+    assert track['first'] == [100, 90]
+    assert track['last'] == [108, 90]
+
+
+def test_abort_metric_carries_the_dest_track():
+    from docich.hanjuku.flows import recall as recall_flow
+    mem = {'_records': [], 'tick': 100}
+    state = {'stage': 'dest', 'steps': 91, 'target': [133, 117], 'goal': 'ヘリオポリス',
+             'general': 'シャルドネ',
+             'dest_track': {'samples': 40, 'changes': 0, 'first': [100, 90], 'last': [100, 90]}}
+    screen = Screen([], None, '', kind='world_map')
+    recall_flow._abort_camp_recall(mem, state, screen, 'test')
+    rec = [r for r in mem['_records'] if r['decision'] == 'camp_recall_aborted'][0]
+    metric = rec['observed_metric']
+    assert metric['dest_samples'] == 40
+    assert metric['dest_changes'] == 0
+    assert metric['dest_first'] == [100, 90]

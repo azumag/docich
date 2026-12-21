@@ -491,6 +491,24 @@ def note_battle_interruption(screen, mem):
     receives the ``battle_return`` marker. The router calls this observer on
     every frame; it records state only and never claims input.
     """
+    # docich#7582: dest 徒歩が上限に達した帰還で target_cell が未解決のままだと、
+    # カーソルが動かなかったのか迷走したのかを帳簿だけでは判別できない。全フレームに
+    # 呼ばれるこの observer でマーカー位置を標本化し、abort 時の metric に載せる。
+    # 観測のみで入力計画には使わない。
+    state = _flow(mem).get('recall')
+    if isinstance(state, dict) and state.get('stage') == 'dest':
+        pos = list(screen.marker) if screen.marker else None
+        track = state.get('dest_track')
+        if not isinstance(track, dict):
+            track = {'samples': 0, 'changes': 0, 'first': None, 'last': None}
+        track['samples'] = int(track.get('samples') or 0) + 1
+        if pos:
+            if track.get('last') and pos != track['last']:
+                track['changes'] = int(track.get('changes') or 0) + 1
+            if not track.get('first'):
+                track['first'] = list(pos)
+            track['last'] = list(pos)
+        state['dest_track'] = track
     if screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu',
                        'egg_choice_menu', 'attack_started', 'defense_started',
                        'boss_attack_started'} or mem.get('battle'):
@@ -2840,6 +2858,14 @@ def _abort_camp_recall(mem, state, screen, reason):
         general = state.get('general')
         if isinstance(general, str):
             metric['general'] = general[:48]
+        track = state.get('dest_track')
+        if isinstance(track, dict):
+            metric['dest_samples'] = int(track.get('samples') or 0)
+            metric['dest_changes'] = int(track.get('changes') or 0)
+            if track.get('first'):
+                metric['dest_first'] = list(track['first'])
+            if track.get('last'):
+                metric['dest_last'] = list(track['last'])
     if stage in FORT_STAGES:
         metric['fort'] = True
         camp = state.get('target')
