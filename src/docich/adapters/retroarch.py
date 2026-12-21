@@ -737,15 +737,45 @@ class RetroArchCoordinatorAdapter:
         if not self.tmux.window_target_exists(target):
             if self._contained():
                 record = read_record(self._presentation_path())
-                if (record or self._cfg_path().exists()) and record.get("status") != "stopped":
+                if ((record or self._cfg_path().exists())
+                        and record.get("status") != "stopped"
+                        and not self._presentation_groups_stopped(record)):
                     raise AdapterError("RetroArch child shutdown is not confirmed")
             return False
         self._verify_window_ownership(target, "game")
         states = self.tmux.pane_states_checked(target)
         if self._contained() and any(pane.dead for pane in states):
-            if read_record(self._presentation_path()).get("status") != "stopped":
+            record = read_record(self._presentation_path())
+            if (record.get("status") != "stopped"
+                    and not self._presentation_groups_stopped(record)):
                 raise AdapterError("RetroArch child shutdown is not confirmed")
         return not any(pane.dead for pane in states)
+
+    @staticmethod
+    def _presentation_groups_stopped(record: dict) -> bool:
+        """Whether every child process group recorded by the presenter is gone.
+
+        The presenter publishes ``stopped`` from its own ``finally`` block.
+        A tmux teardown can escalate to SIGKILL while that block is still
+        reaping children, leaving ``status='ready'`` with a valid groups list
+        behind even though every child is gone.  Treat that stale record as
+        proof only when all recorded groups are actually absent; an empty or
+        malformed record stays unknown (fail closed).
+        """
+        groups = record.get("groups")
+        if (not isinstance(groups, list) or not groups or len(groups) > 16):
+            return False
+        for pid in groups:
+            if type(pid) is not int or pid < 2:
+                return False
+            try:
+                os.killpg(pid, 0)
+            except ProcessLookupError:
+                continue
+            except OSError:
+                return False
+            return False
+        return True
 
     def agent_alive(self, deadline: float, cancel) -> bool:
         """Liveness of the agent window only; the game window is not consulted."""
