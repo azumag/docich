@@ -402,4 +402,5 @@ def is_valid_generation_candidate(raw: str, env=None) -> bool:
         return False
     cleaned = _subst(clean_comment_talk(guarded, True))
     cleaned = _subst(sanitize_onair_text(_stdin(cleaned)))
-    return bool(cleaned) and is_valid_comment_talk(cleaned)
+    body = strip_auxiliary_blocks(cleaned)
+    return bool(body) and is_valid_comment_talk(body)

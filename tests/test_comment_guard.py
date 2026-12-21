@@ -92,6 +92,7 @@ def test_auxiliary_blocks_are_ignored_for_candidate_validation():
     assert body == "同志あずまぐ、承知しました。改善課題として記録しておきます。"
     assert guard.is_valid_comment_talk(body)
     assert not guard.is_valid_comment_talk(raw)
+    assert guard.is_valid_generation_candidate(raw)
 
 
 def test_literal_escape_sequences_normalize_to_real_line_breaks():
