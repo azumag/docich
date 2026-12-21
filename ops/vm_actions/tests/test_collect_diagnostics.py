@@ -3608,7 +3608,13 @@ class CollectorContractTests(CollectorFixture):
         self.assertNotIn("AKIAIOSFODNN7EXAMPLE", proc.stdout)
         self.assertNotIn("abc.def.ghi", proc.stdout)
         data = json.loads(proc.stdout)
-        preview = next(e for e in data["ai"]["recent_events"] if e["event"] == "fail")["error_preview"]
+        self.assertIn("recent_events", data["ai"])
+        # The fixed-size diagnostics envelope may legitimately omit recent_events
+        # on even a minimal modern runtime. Inspect the pre-budget AI projection
+        # so this redaction contract does not depend on the envelope pressure.
+        module = load_collector()
+        ai = module._collect_ai(self.soren, self.now)
+        preview = next(e for e in ai["recent_events"] if e["event"] == "fail")["error_preview"]
         self.assertIn("[REDACTED]", preview)
 
     def test_huge_telemetry_stays_bounded(self):

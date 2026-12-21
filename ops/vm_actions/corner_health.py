@@ -345,6 +345,13 @@ def _unavailable(reason):
     }
 
 
+def _prepare_summary_part(game, detail):
+    age = detail["prepare_age_sec"]
+    age_text = f"{age}s" if age >= 0 else "-"
+    return (f"{game}:{detail['prepare_status']}/{detail['prepare_stage']}/"
+            f"{detail['prepare_reason'] or '-'}/{age_text}")
+
+
 def _snapshot(corners, rotation, audio_priority=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
@@ -414,7 +421,7 @@ def _snapshot(corners, rotation, audio_priority=None):
     prepare = _prepare_details(corners.get("new_corner_prepare"))
     if prepare:
         result["prepare_summary"] = ",".join(
-            f"{game}:{detail['prepare_status']}/{detail['prepare_stage']}"
+            _prepare_summary_part(game, detail)
             for game, detail in sorted(prepare.items())
         )
     if isinstance(audio_priority, dict):
