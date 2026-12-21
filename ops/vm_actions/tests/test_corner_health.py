@@ -281,7 +281,7 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["new_corner_end_reason"], "switch-terminal-before-corner-active")
         self.assertEqual(snapshot["new_corner_start_failure_code"], "prepare_failed")
         self.assertEqual(snapshot["prepare_summary"],
-                         "geography-world-view:material_unavailable/production")
+                         "geography-world-view:material_unavailable/production/missing_keys/870s")
         self.assertEqual(len(assessment["abnormal"]), 1)
         row = assessment["abnormal"][0]
         self.assertEqual(row["prepare_status"], "material_unavailable")
@@ -356,8 +356,28 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(row["prepare_age_sec"], 870)
         self.assertEqual(
             assessment["snapshot"]["prepare_summary"],
-            "ai-civilization-observer-view:material_unavailable/material,"
-            "research-paper-view:ok/production",
+            "ai-civilization-observer-view:material_unavailable/material/-/870s,"
+            "research-paper-view:ok/production/-/30s",
+        )
+
+    def test_prepare_summary_redacts_unknown_reason_and_missing_age(self):
+        document = base_document(states={
+            "new_corner_prepare": {
+                "present": True,
+                "readable": True,
+                "status": "invalid_output",
+                "stage": "draft",
+                "reason": "DO-NOT-PUBLISH",
+                "game": "geography-world-view",
+            },
+        })
+        self.assertEqual(
+            health.assess(document)["snapshot"]["prepare_summary"],
+            "geography-world-view:invalid_output/draft/-/-",
+        )
+        self.assertNotIn(
+            "DO-NOT-PUBLISH",
+            health.assess(document)["snapshot"]["prepare_summary"],
         )
 
     def test_missing_or_unreadable_rotation_is_unavailable(self):
@@ -1249,9 +1269,10 @@ class RunTests(unittest.TestCase):
             health.EXIT_OK,
         )
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
-        # status/stage ride the compact per-game summary; reason/age stay on
-        # the per-row alert fields rendered into the issue body.
-        self.assertIn("prepare=geography-world-view:invalid_output/draft", snapshot)
+        self.assertIn(
+            "prepare=geography-world-view:invalid_output/draft/json_parse_error/42s",
+            snapshot,
+        )
 
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()
