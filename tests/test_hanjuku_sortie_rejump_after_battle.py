@@ -128,3 +128,26 @@ def test_the_rejump_count_accumulates_per_step():
     assert records[-1]['observed_metric']['rejump_count'] == 1
     assert mem['sortie_target_rejump_counts'][STEP] == 1
 
+
+
+def test_the_third_rejump_abandons_the_order_for_the_month():
+    """docich#7562: 係争地の livelock を断つため上限で今月の注文を諦める。"""
+    mem = memory(); confirm(mem); placement(mem, 15)
+    mem['y_jump_return'] = 'target'
+    mem['y_jumps'] = {f'{STEP}:target': 4}
+    mem['y_jump_last'] = {'step': STEP, 'mode': 'target', 'moves': 3,
+                          'why': 'view_closed', 'tick': 14}
+    mem['sortie_target_rejump_counts'] = {STEP: 2}
+    battle_interrupts(mem)
+    p.observe_sortie_transition(target_map(), mem, 'defense_started')
+    with patch.object(p, '_align_on_roof', return_value='on'), \
+            patch.object(p, '_target_roof_under_marker', return_value=True):
+        actions = p.target_step(target_map(), mem, None)
+    assert actions == [p.pad('b')]
+    assert _plan_orders(mem) == 'failed'
+    assert 'sortie_attempt' not in _flow(mem) or not _flow(mem).get('sortie_attempt', {}).get('battle_interrupt')
+    decisions = [r['decision'] for r in mem['_records']]
+    assert 'sortie_rejump_abandoned' in decisions
+    abandoned = [r for r in mem['_records'] if r['decision'] == 'sortie_rejump_abandoned'][-1]
+    assert abandoned['observed_metric']['rejump_count'] == 3
+    assert mem['failed_local_step'][STEP.rsplit(':', 1)[-1]]
