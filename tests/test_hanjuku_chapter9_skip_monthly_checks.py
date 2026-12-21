@@ -9,7 +9,7 @@ from docich.hanjuku.flows import post_month_status as post
 
 ROAD = chart.corridor(9)
 STATUSES = {
-    'ジェラート': {'location': 'castle', 'castle': 'オシロガ', 'broken': True},
+    'ゼウス': {'location': 'castle', 'castle': 'オシロガ', 'broken': True},
     'ライム': {'location': 'castle'},
     'シュゼット': {'location': 'camp', 'marker': {'castle_candidate': 'サヌト'}},
 }
@@ -20,11 +20,11 @@ def _mem(chapter, owned):
 
 
 def test_the_road_keeps_only_repairs(monkeypatch):
-    # Egg repair is disabled in the live local run; this test keeps the road
-    # ordering contract by enabling the repair task explicitly.
+    # Keep the road ordering contract explicit even though repair is now
+    # conditionally enabled for strong egg-bearing generals.
     monkeypatch.setattr(post, 'EGG_REPAIR_DISABLED', False)
     assert post._tasks(STATUSES, list(STATUSES), road=True) == [
-        {'kind': 'repair', 'name': 'ジェラート'}]
+        {'kind': 'repair', 'name': 'ゼウス'}]
 
 
 def test_chapter_nine_before_the_boss_phase_skips_the_checks():

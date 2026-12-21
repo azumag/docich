@@ -76,6 +76,7 @@ def _memory():
 def test_repair_confirmation_presses_umu_on_the_occluded_panel():
     mem = _memory()
     with patch.object(house, '_defer_unsafe_house_route', return_value=False), \
+            patch.object(house, 'strong_egg_repair_allowed_general', lambda _name: True), \
             patch.object(house, '_sole_defender_repair_due', return_value=True):
         actions = house._repair_step(_screen(), mem, None)
     assert actions == [p.pad('a')]

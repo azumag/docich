@@ -25,6 +25,7 @@ from ..state.regions import (flow as _flow, world as _world,
                              plan as _plan_region, sorties as _sorties)
 from . import house, recall as recall_flow, map_registration
 from ..strategy.goals import EGG_REPAIR_DISABLED
+from ..judgment.retreat import strong_egg_repair_allowed_general
 from copy import deepcopy
 
 MAX_STEPS = 900
@@ -260,7 +261,7 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
         info = statuses[name]
         if road:
             if (info.get('location') == 'castle' and info.get('broken')
-                    and not EGG_REPAIR_DISABLED):
+                    and not EGG_REPAIR_DISABLED and strong_egg_repair_allowed_general(name)):
                 queue.append({'kind': 'repair', 'name': name})
             continue
         if info.get('location') == 'camp' and camp_stays:
@@ -329,7 +330,8 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
             # repeat the same failure every month (2026-11-07 g1139 ポワソン).
             if not info.get('castle') and not info.get('castle_pending'):
                 queue.append({'kind': 'locate', 'name': name})
-            if info.get('broken') and not EGG_REPAIR_DISABLED:
+            if (info.get('broken') and not EGG_REPAIR_DISABLED
+                    and strong_egg_repair_allowed_general(name)):
                 queue.append({'kind': 'repair', 'name': name})
     # Owner 2026-11-11 (間違った座標にむかったしょうぐんがずっと崖でキャンプしてる):
     # a camped general is an army out of play, and a camp recall is short. In
@@ -2893,7 +2895,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             recall = recall_flow.camp_recall_step(screen, mem, frame)
             return recall if recall is not None else []
         if job['kind'] == 'repair':
-            if EGG_REPAIR_DISABLED:
+            if EGG_REPAIR_DISABLED or not strong_egg_repair_allowed_general(name):
                 _task_complete(mem, state, result='repair_disabled')
                 return []
             if _flow(mem).get('house'):

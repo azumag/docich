@@ -7,7 +7,8 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku.judgment import retreat as retreat_rules
-from docich.hanjuku.judgment.retreat import retreat_allowed_general
+from docich.hanjuku.judgment.retreat import (retreat_allowed_general,
+                                             strong_egg_repair_allowed_general)
 from test_hanjuku_survival import memory, menu
 
 
@@ -52,6 +53,20 @@ def test_generals_missing_the_egg_or_numeric_conditions_may_not_retreat(name):
 @pytest.mark.parametrize('name', [None, '', '未知の将軍'])
 def test_unread_or_unknown_generals_fail_closed(name):
     assert retreat_allowed_general(name) is False
+
+
+@pytest.mark.parametrize('name', ['アポロン', 'カイン', 'フリオニール', 'アクアビット', 'ゼウス', 'ヴィーナス'])
+def test_strong_egg_bearing_generals_may_use_house_repair(name):
+    assert strong_egg_repair_allowed_general(name) is True
+
+
+@pytest.mark.parametrize('name', [
+    'どうし', 'しゅじんこう', 'しじんこう',  # the owner excluded the hero
+    'ポセイドン',                         # strong but statically eggless
+    'アテナ', 'シフォン', 'シェーブル',      # egg-bearing but below the strong bands
+])
+def test_hero_and_other_generals_may_not_use_house_repair(name):
+    assert strong_egg_repair_allowed_general(name) is False
 
 
 def test_malformed_strength_rows_fail_closed(monkeypatch):

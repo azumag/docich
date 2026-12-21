@@ -499,24 +499,24 @@ def test_old_house_state_cannot_consume_a_new_game_name_screen():
 
 @pytest.mark.parametrize('hp', [0, 18, 84])
 def test_injured_broken_egg_general_returns_instead_of_unarmed_repair_trip(hp):
-    mem = memory('field_read', general='どうし')
-    assert feed(mem, status('どうし', main=False, castle=False, hp=hp)) == [p.pad('b')]
+    mem = memory('field_read', general='ゼウス')
+    assert feed(mem, status('ゼウス', main=False, castle=False, hp=hp)) == [p.pad('b')]
     assert _state_flow(mem)['house']['returning'] is True
     assert _state_flow(mem)['house']['phase'] == 'unit_move'
     assert any(r['decision'] == 'house_recall_needed' for r in mem['_records'])
 
 
 def test_injured_castle_general_is_not_dispatched_to_repair():
-    mem = memory('castle_kit', general='どうし')
-    screen = parse(status('どうし', main=False, hp=18))
+    mem = memory('castle_kit', general='ゼウス')
+    screen = parse(status('ゼウス', main=False, hp=18))
     screen.kind = 'card_select'
     assert house.step(screen, mem, None) == []
     assert _state_flow(mem)['house']['phase'] == 'close'
 
 
 def test_unknown_hp_does_not_authorize_a_repair_trip():
-    mem = memory('field_read', general='どうし')
-    screen = parse(status('どうし', main=False, castle=False))
+    mem = memory('field_read', general='ゼウス')
+    screen = parse(status('ゼウス', main=False, castle=False))
     screen.lines = [r for r in screen.lines if r.y != 47]
     assert house.step(screen, mem, None) == [p.pad('b')]
     assert _state_flow(mem)['house']['returning'] is True
@@ -531,12 +531,12 @@ def test_low_funds_still_open_free_general_status_scan(gold):
     assert _state_flow(mem)['house']['phase'] == 'roster'
 
 
-def test_low_funds_record_broken_hero_and_defer_paid_dispatch():
+def test_broken_hero_is_recorded_but_not_queued_for_house_repair():
     mem = memory('status', selected='どうし', general='どうし')
     mem['gold'] = 0
     assert feed(mem, status('どうし', gold=0, hp=90, max_hp=90)) == [p.pad('b')]
     assert p._hero_egg_broken(mem)
-    assert _state_flow(mem)['house']['pending'] == ['どうし']
+    assert _state_flow(mem)['house']['pending'] == []
     house._next_general(mem)
     assert _state_flow(mem)['house']['phase'] == 'close'
     assert not any(r['decision']=='house_dispatch_requested' for r in mem['_records'])
@@ -587,6 +587,23 @@ def test_acquired_one_shot_broken_shell_is_not_queued_for_repair():
     assert egg_memory.broken_unrepairable_one_shot(mem, 'ゼウス') is False
 
 
+@pytest.mark.parametrize('name', ['どうし', 'シフォン', 'ポセイドン'])
+def test_hero_or_ineligible_general_is_not_dispatched_to_house_repair(name):
+    mem = memory('leave_roster', pending=[name])
+    mem['gold'] = 250
+    mem['_records'] = []
+    house._next_general(mem)
+    assert _state_flow(mem)['house']['phase'] == 'close'
+    assert any(r['decision'] == 'house_repair_skipped_ineligible' for r in mem.get('_records', []))
+    assert not any(r['decision'] == 'house_dispatch_requested' for r in mem.get('_records', []))
+
+
+def test_in_progress_ineligible_repair_is_cancelled_fail_closed():
+    mem = memory('travel', general='シフォン')
+    assert house.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert _state_flow(mem)['house']['phase'] == 'close'
+
+
 @pytest.mark.parametrize('gold,item', [(49, None), (50, 'ピアス'), (60, 'ピアス'), (79, 'ピアス')])
 def test_repair_gift_arrival_uses_the_real_price_without_wages(gold, item):
     mem = memory('travel')
@@ -632,30 +649,30 @@ def test_marching_general_dispatch_defers_until_arrival():
 
 
 def test_fresh_named_castle_status_allows_recheck_despite_old_marching_hint():
-    mem = memory('leave_roster', pending=['どうし'])
-    _world(mem)['sorties'] = {'old': {'general': 'どうし', 'target': 'キカンドン',
+    mem = memory('leave_roster', pending=['ゼウス'])
+    _world(mem)['sorties'] = {'old': {'general': 'ゼウス', 'target': 'キカンドン',
                               'status': 'en_route', 'tick': 100}}
     original = dict(_world(mem)['sorties']['old'])
-    house._observe_status(parse(status('どうし', castle=True, hp=90, max_hp=90)), mem)
+    house._observe_status(parse(status('ゼウス', castle=True, hp=85, max_hp=85)), mem)
     mem['tick'] += 25
     house._next_general(mem)
     assert _state_flow(mem)['house']['phase'] == 'find_castle'
-    assert _state_flow(mem)['house']['general'] == 'どうし'
+    assert _state_flow(mem)['house']['general'] == 'ゼウス'
     assert _world(mem)['sorties']['old'] == original  # no inferred destination/arrival
     assert not any(r['decision'] == 'house_dispatch_requested' for r in mem['_records'])
 
 
 @pytest.mark.parametrize('changes', [
-    {'location': 'field'}, {'general': 'ゼウス'}, {'month': 'old'},
+    {'location': 'field'}, {'general': 'ヴィーナス'}, {'month': 'old'},
     {'observed_chapter': 2}, {'observed_chapter': True},
     {'observed_tick': None}, {'observed_tick': True},
     {'observed_tick': 501}, {'observed_tick': 99}, {'observed_tick': 100},
 ])
 def test_uncertain_or_old_castle_status_cannot_override_marching(changes):
-    mem = memory('leave_roster', pending=['どうし'])
-    _world(mem)['sorties'] = {'old': {'general': 'どうし', 'status': 'en_route', 'tick': 100}}
-    house._observe_status(parse(status('どうし')), mem)
-    mem['house_eggs']['どうし'].update(changes)
+    mem = memory('leave_roster', pending=['ゼウス'])
+    _world(mem)['sorties'] = {'old': {'general': 'ゼウス', 'status': 'en_route', 'tick': 100}}
+    house._observe_status(parse(status('ゼウス')), mem)
+    mem['house_eggs']['ゼウス'].update(changes)
     house._next_general(mem)
     assert _state_flow(mem)['house']['phase'] == 'close'
     assert any(r['decision'] == 'house_general_deferred' for r in mem['_records'])
@@ -663,24 +680,24 @@ def test_uncertain_or_old_castle_status_cannot_override_marching(changes):
 
 def test_newer_departure_or_expired_observation_still_blocks_repair():
     for expired in (False, True):
-        mem = memory('leave_roster', pending=['どうし'])
-        _world(mem)['sorties'] = {'old': {'general': 'どうし', 'status': 'en_route', 'tick': 100}}
-        house._observe_status(parse(status('どうし')), mem)
+        mem = memory('leave_roster', pending=['ゼウス'])
+        _world(mem)['sorties'] = {'old': {'general': 'ゼウス', 'status': 'en_route', 'tick': 100}}
+        house._observe_status(parse(status('ゼウス')), mem)
         if expired:
             mem['tick'] += 401
         else:
-            _world(mem)['sorties']['new'] = {'general': 'どうし', 'status': 'launched_unconfirmed', 'tick': 501}
+            _world(mem)['sorties']['new'] = {'general': 'ゼウス', 'status': 'launched_unconfirmed', 'tick': 501}
             mem['tick'] = 502
         house._next_general(mem)
         assert _state_flow(mem)['house']['phase'] == 'close'
 
 
 def test_fresh_castle_recheck_does_not_allow_a_sole_defender_to_leave():
-    mem = memory('castle_pick', general='どうし', source='アルマムーン')
-    mem['house_eggs'] = {'どうし': {'general': 'どうし', 'location': 'castle',
+    mem = memory('castle_pick', general='ゼウス', source='アルマムーン')
+    mem['house_eggs'] = {'ゼウス': {'general': 'ゼウス', 'location': 'castle',
                                    'observed_tick': 499, 'observed_chapter': 1, 'month': '2-6'}}
     screen = Screen([], None, '', kind='general_list')
-    with patch.object(p, '_present_generals', return_value=['どうし']), \
+    with patch.object(p, '_present_generals', return_value=['ゼウス']), \
             patch.object(p, '_owned', return_value={'アルマムーン'}):
         actions = house.step(screen, mem, Canvas().frame())
     assert actions == []

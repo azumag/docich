@@ -13,13 +13,13 @@ def memory(phase='castle_view'):
     return {
         'chapter': 2, 'month': '3-5', 'gold': 196, 'tick': 1700,
         'captured': ['スペランザ', 'アウスパジア'],
-        'garrison': {'スペランザ': ['ココット'], 'アウスパジア': ['ゼウス']},
-        'house_eggs': {'ココット': {
-            'general': 'ココット', 'broken': True, 'location': 'castle',
-            'location_observed': True, 'hp': 24, 'max_hp': 24,
+        'garrison': {'スペランザ': ['アポロン'], 'アウスパジア': ['ゼウス']},
+        'house_eggs': {'アポロン': {
+            'general': 'アポロン', 'broken': True, 'location': 'castle',
+            'location_observed': True, 'hp': 74, 'max_hp': 74,
             'month': '3-5', 'observed_chapter': 2, 'observed_tick': 1631}},
         'house': {'phase': phase, 'chapter': 2, 'roster_month': '3-5',
-                  'month_scan': False, 'general': 'ココット', 'source': 'スペランザ',
+                  'month_scan': False, 'general': 'アポロン', 'source': 'スペランザ',
                   'pending': [], 'castles': ['アウスパジア'],
                   'purchase': None, 'purchased': False, 'returning': False,
                   'age': 2, 'total': 69},
@@ -41,7 +41,7 @@ def test_defense_rechecks_uncommitted_named_repair_without_another_roster_walk(p
     assert _state_flow(mem)['house']['interruption_retries'] == 1
     assert step(mem, 'map') == []
     assert _state_flow(mem)['house']['phase'] == 'find_castle'
-    assert _state_flow(mem)['house']['general'] == 'ココット'
+    assert _state_flow(mem)['house']['general'] == 'アポロン'
     assert _state_flow(mem)['house']['source'] is None
     assert _state_flow(mem)['house']['castles'][0] == 'スペランザ'
     assert _state_flow(mem)['house']['total'] == 71
@@ -53,7 +53,7 @@ def test_recheck_uses_changed_castle_ownership_and_placement_after_defense():
     step(mem, 'defense_started')
     mem['lost'] = ['スペランザ']
     mem['captured'].remove('スペランザ')
-    _world(mem)['garrison'] = {'アウスパジア': ['ココット', 'ゼウス']}
+    _world(mem)['garrison'] = {'アウスパジア': ['アポロン', 'ゼウス']}
     step(mem, 'map')
     step(mem, 'map')
     assert _state_flow(mem)['house']['castles'] == ['アウスパジア', 'アルマムーン']
@@ -91,11 +91,11 @@ def test_invalidated_target_cannot_restart_a_trip(change):
     if change == 'month': mem['month'] = '3-6'
     elif change == 'chapter': mem['chapter'] = 3
     elif change == 'missing_status': mem['house_eggs'] = {}
-    elif change == 'field': mem['house_eggs']['ココット']['location'] = 'field'
-    elif change == 'wrong_name': mem['house_eggs']['ココット']['general'] = 'ゼウス'
+    elif change == 'field': mem['house_eggs']['アポロン']['location'] = 'field'
+    elif change == 'wrong_name': mem['house_eggs']['アポロン']['general'] = 'ゼウス'
     elif change == 'paid': _state_flow(mem)['house']['purchased'] = True
-    elif change == 'wounded': mem['house_eggs']['ココット']['hp'] = 23
-    elif change == 'future_status': mem['house_eggs']['ココット']['observed_tick'] = 1701
+    elif change == 'wounded': mem['house_eggs']['アポロン']['hp'] = 73
+    elif change == 'future_status': mem['house_eggs']['アポロン']['observed_tick'] = 1701
     step(mem, 'map')
     assert _state_flow(mem).get('house', {}).get('phase') != 'repair_recheck'
 
@@ -152,7 +152,7 @@ def test_recheck_wait_is_bounded_even_when_no_map_returns():
 def test_new_marching_evidence_is_rechecked_before_restarting_the_castle_route():
     mem = memory()
     step(mem, 'defense_started')
-    mem['sorties'] = {'A': {'general': 'ココット', 'status': 'en_route',
+    mem['sorties'] = {'A': {'general': 'アポロン', 'status': 'en_route',
                            'target': 'アウスパジア', 'tick': 1650}}
     step(mem, 'map')
     step(mem, 'map')
@@ -164,12 +164,12 @@ def test_restarted_route_still_protects_the_last_castles_sole_defender():
     mem = memory()
     step(mem, 'defense_started')
     mem['captured'] = []
-    _world(mem)['garrison'] = {'アルマムーン': ['ココット']}
+    _world(mem)['garrison'] = {'アルマムーン': ['アポロン']}
     step(mem, 'map')
     step(mem, 'map')
     assert _state_flow(mem)['house']['castles'] == ['アルマムーン']
     _state_flow(mem)['house'].update(phase='castle_verify', source='アルマムーン')
-    house.step(castle_status('アルマムーン', ['ココット']), mem, None)
+    house.step(castle_status('アルマムーン', ['アポロン']), mem, None)
     assert _state_flow(mem)['house']['phase'] == 'close'
 
 
@@ -181,7 +181,7 @@ def test_restarted_route_checks_new_hp_before_confirming_dispatch():
     step(mem, 'map')
     step(mem, 'map')
     _state_flow(mem)['house'].update(phase='castle_kit', source='スペランザ')
-    frame = status('ココット', main=False, hp=23, max_hp=24)
+    frame = status('アポロン', main=False, hp=73, max_hp=74)
     screen = parse(frame)
     screen.kind = 'card_select'
     assert house.step(screen, mem, frame) == []

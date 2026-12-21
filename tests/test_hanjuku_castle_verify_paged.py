@@ -59,7 +59,7 @@ def test_five_residents_four_visible_names_is_not_a_read_failure():
 
 
 def test_target_on_a_later_page_still_opens_the_sortie_list():
-    mem = memory(general='ソーピニヨン')
+    mem = memory(general='アポロン')
     actions = house._repair_step(castle_status('カストーラ', PAGE, 5), mem, None)
     assert actions == [p.pad('b')]
     assert _state_flow(mem)['house']['phase'] == 'castle_sortie'
@@ -67,7 +67,7 @@ def test_target_on_a_later_page_still_opens_the_sortie_list():
 
 
 def test_small_castle_incomplete_read_still_refuses():
-    mem = memory(general='ソーピニヨン')
+    mem = memory(general='アポロン')
     house._repair_step(castle_status('カストーラ', PAGE[:2], 3), mem, None)
     assert _state_flow(mem)['house']['phase'] == 'close'
 
@@ -80,23 +80,23 @@ def test_complete_small_panel_unchanged():
 
 
 def test_absent_on_a_complete_small_panel_moves_to_the_next_castle():
-    mem = memory(general='ソーピニヨン')
+    mem = memory(general='アポロン')
     house._repair_step(castle_status('カストーラ', ['ゼウス', 'ココット'], 2), mem, None)
     assert _state_flow(mem)['house']['phase'] == 'find_castle'
 
 
 def test_pick_scans_a_full_page_for_an_off_page_target():
-    mem = memory(phase='castle_pick', general='ソーピニヨン', pick_scan=None)
+    mem = memory(phase='castle_pick', general='アポロン', pick_scan=None)
     # First page lacks the target: walk the list instead of giving up.
     assert house._repair_step(generals(PAGE), mem, None) == [p.pad('down')]
     assert _state_flow(mem)['house']['phase'] == 'castle_pick'
     # Scrolled page brings the target into view; it is selected normally.
-    assert house._repair_step(generals(PAGE[1:] + ['ソーピニヨン'], cursor=3), mem, None) == [p.pad('a')]
+    assert house._repair_step(generals(PAGE[1:] + ['アポロン'], cursor=3), mem, None) == [p.pad('a')]
     assert _state_flow(mem)['house']['phase'] == 'castle_kit'
 
 
 def test_pick_wrap_ends_the_search_and_moves_to_the_next_castle():
-    mem = memory(phase='castle_pick', general='ソーピニヨン', pick_scan=None)
+    mem = memory(phase='castle_pick', general='アポロン', pick_scan=None)
     assert house._repair_step(generals(PAGE), mem, None) == [p.pad('down')]
     # Five residents in a four-row page: the last row scrolls into view.
     assert house._repair_step(generals(PAGE[1:] + ['ラズベリー'], cursor=3), mem, None) == [p.pad('down')]
@@ -106,16 +106,16 @@ def test_pick_wrap_ends_the_search_and_moves_to_the_next_castle():
 
 
 def test_a_short_complete_list_moves_to_the_next_castle_immediately():
-    mem = memory(phase='castle_pick', general='ソーピニヨン', pick_scan=None)
+    mem = memory(phase='castle_pick', general='アポロン', pick_scan=None)
     assert house._repair_step(generals(['ゼウス']), mem, None) == [p.pad('b')]
     assert _state_flow(mem)['house']['phase'] == 'find_castle'
 
 
 def test_a_general_found_on_a_later_page_is_not_a_sole_defender():
-    mem = memory(phase='castle_pick', general='ソーピニヨン', pick_scan=None)
+    mem = memory(phase='castle_pick', general='アポロン', pick_scan=None)
     house._repair_step(generals(PAGE), mem, None)
     # The last resident page can show the target alone: one visible row is a
     # page remainder, not a one-man garrison, once earlier pages were walked.
-    actions = house._repair_step(generals(['ソーピニヨン']), mem, None)
+    actions = house._repair_step(generals(['アポロン']), mem, None)
     assert actions == [p.pad('a')]
     assert not _state_flow(mem)['house'].get('sole_defender')
