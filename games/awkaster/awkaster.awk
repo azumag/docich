@@ -30,7 +30,8 @@ BEGIN {
   reloadTime = 10
   score = 0
   health = 100
-  moves = 121
+  moves = 300
+  avoidTurn = 0
 
   #key bindings
   EXIT_KEY = "q"
@@ -124,6 +125,7 @@ BEGIN {
   for (i=0; i < 25; i++)
     spawnMonster()
 
+  build_path()
 
   #ENTERING MAIN LOOP
   main()
@@ -188,6 +190,64 @@ function worldMap(y, x) {
   if (tile == ".")
     return 0
   return tile
+}
+
+function build_path(   qh, qt, cx, cy, nx, ny, dir, dx, dy, i, j, tmp, tx, ty) {
+  qh = 1
+  qt = 0
+  qx[++qt] = int(posX)
+  qy[qt] = int(posY)
+  seen[int(posX), int(posY)] = 1
+  targetX = -1
+  targetY = -1
+  while (qh <= qt) {
+    cx = qx[qh]
+    cy = qy[qh]
+    qh++
+    if (cx >= 20 && cx <= 22 && cy >= 13 && cy <= 17) {
+      targetX = cx
+      targetY = cy
+      break
+    }
+    for (dir = 0; dir < 4; dir++) {
+      if (dir == 0) { dx = 1; dy = 0 }
+      else if (dir == 1) { dx = -1; dy = 0 }
+      else if (dir == 2) { dx = 0; dy = 1 }
+      else { dx = 0; dy = -1 }
+      nx = cx + dx
+      ny = cy + dy
+      if (nx < 0 || nx >= mapWidth || ny < 0 || ny >= mapHeight)
+        continue
+      if (seen[nx, ny])
+        continue
+      if (worldMap(nx, ny) != 0)
+        continue
+      seen[nx, ny] = 1
+      prevX[nx, ny] = cx
+      prevY[nx, ny] = cy
+      qx[++qt] = nx
+      qy[qt] = ny
+    }
+  }
+  pathLen = 0
+  if (targetX < 0)
+    return
+  cx = targetX
+  cy = targetY
+  while (cx != int(posX) || cy != int(posY)) {
+    pathX[++pathLen] = cx
+    pathY[pathLen] = cy
+    tx = prevX[cx, cy]
+    ty = prevY[cx, cy]
+    cx = tx
+    cy = ty
+  }
+  for (i = 1; i <= int(pathLen / 2); i++) {
+    j = pathLen - i + 1
+    tmp = pathX[i]; pathX[i] = pathX[j]; pathX[j] = tmp
+    tmp = pathY[i]; pathY[i] = pathY[j]; pathY[j] = tmp
+  }
+  pathIdx = 1
 }
 
 function abs(x) {
@@ -351,7 +411,7 @@ function compareSprites(i1, v1, i2, v2){
   return (v2["dist"] - v1["dist"])
 }
 
-function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle) {
+function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle, wx, wy) {
   autoRot = rotSpeed
   if (moves == 0 && inPosition())
     return UWIN_KEY
@@ -366,10 +426,32 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle) {
       }
     }
   }
-  dx = 20.5 - posX
-  dy = 15.0 - posY
+  if (avoidTurn != 0) {
+    nx = posX + dirX * moveSpeed
+    ny = posY + dirY * moveSpeed
+    if (worldMap(nx, posY) == 0 && worldMap(posX, ny) == 0) {
+      avoidTurn = 0
+    } else if (avoidTurn > 0) {
+      return ROTL_KEY
+    } else {
+      return ROTR_KEY
+    }
+  }
+  if (pathIdx <= pathLen) {
+    wx = pathX[pathIdx] + 0.5
+    wy = pathY[pathIdx] + 0.5
+    if (distPP(posX, posY, wx, wy) < 0.45)
+      pathIdx++
+  }
+  if (pathIdx <= pathLen) {
+    dx = pathX[pathIdx] + 0.5 - posX
+    dy = pathY[pathIdx] + 0.5 - posY
+  } else {
+    dx = 20.5 - posX
+    dy = 15.0 - posY
+  }
   dist = sqrt(dx*dx + dy*dy)
-  if (dist < 1.5) {
+  if (pathIdx > pathLen && inPosition()) {
     if (reloadTimeLeft == 0)
       return FIRE_KEY
     return ROTL_KEY
@@ -390,7 +472,8 @@ function autoplay_key(   dx, dy, dist, cross, dot, nx, ny, i, angle) {
   nx = posX + dirX * moveSpeed
   ny = posY + dirY * moveSpeed
   if (worldMap(nx, posY) > 0 || worldMap(posX, ny) > 0) {
-    if (cross >= 0)
+    avoidTurn = (cross >= 0 ? 1 : -1)
+    if (avoidTurn > 0)
       return ROTL_KEY
     return ROTR_KEY
   }

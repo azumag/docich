@@ -66,8 +66,9 @@ def test_awkaster_wrapper_rejects_invalid_match_limit(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("gawk") is None, reason="gawk not installed")
-def test_awkaster_real_gawk_autoplay_reaches_win(tmp_path):
+def test_awkaster_real_gawk_autoplay_finishes_and_records_score(tmp_path):
     scorelog = tmp_path / "scores" / "awkaster.jsonl"
+    scorelog.parent.mkdir(parents=True)
     env = {
         **os.environ,
         "AWKASTER_AUTO": "1",

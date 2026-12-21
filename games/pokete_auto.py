@@ -18,6 +18,7 @@ import subprocess
 import sys
 import termios
 import time
+import tty
 from pathlib import Path
 
 KEYS = [
@@ -135,6 +136,7 @@ def main() -> int:
                 slave, termios.TIOCSWINSZ,
                 struct.pack("HHHH", rows, cols, 0, 0),
             )
+            tty.setraw(slave)
         except OSError:
             pass
         use_pty = True

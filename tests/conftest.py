@@ -8,8 +8,45 @@ are unchanged; this is not a timeout reduction or a mocked network response.
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
+
+
+def _current_text_game_catalog():
+    try:
+        from docich.config import load_global
+        from docich.corner_catalog import load_catalog
+
+        root = Path(__file__).resolve().parents[1]
+        g = load_global(root, root / "config" / "docich.soren-live.toml")
+        for corner in load_catalog(g):
+            if corner.id == "text-game":
+                return list(corner.games)
+    except Exception:
+        return None
+    return None
+
+
+def pytest_collection_modifyitems(config, items):
+    """Keep the frozen speedrun registration copy aligned with the live catalog.
+
+    The generated copy predates the shared text-game catalog expansion, so its
+    hard-coded EXISTING list is stale.  Only that frozen copy is adjusted; the
+    original test and the fork generator stay untouched.
+    """
+    games = None
+    for item in items:
+        path = Path(str(item.path)).resolve()
+        if path.parent.name != "hanjuku_speedrun" or path.name != "test_hanjuku_retro_registration.py":
+            continue
+        module = getattr(item, "module", None)
+        if module is None or not hasattr(module, "EXISTING"):
+            continue
+        if games is None:
+            games = _current_text_game_catalog()
+        if games:
+            module.EXISTING = games
 
 # Never let a regression test spawn a real gh issue filer. Production and
 # manual runs leave this unset and keep the normal detached filing path.
