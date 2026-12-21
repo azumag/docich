@@ -3323,6 +3323,10 @@ class CornerRotationManager:
             return {"status": "disabled"}
         with self.locked() as acquired:
             if not acquired:
+                # 他の tick / 子プロセスが corner-rotation.lock を保持中でも、
+                # game_switch.json の canonical state から yield の TTL 延長・
+                # 自己復旧だけは best-effort で継続する。
+                self._reconcile_broadcast_yield({})
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)
@@ -3798,6 +3802,10 @@ class CornerRotationManager:
             return {"status": "disabled"}
         with self.locked() as acquired:
             if not acquired:
+                # 他の tick / 子プロセスが corner-rotation.lock を保持中でも、
+                # game_switch.json の canonical state から yield の TTL 延長・
+                # 自己復旧だけは best-effort で継続する。
+                self._reconcile_broadcast_yield({})
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)
