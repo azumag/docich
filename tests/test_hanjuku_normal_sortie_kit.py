@@ -66,6 +66,13 @@ def test_one_favard_beats_two_mickmee():
     assert kit.select_normal_sortie_cards(mem, _order()) == ['ファバード', 'ノリウツール']
 
 
+def test_the_stock_fallback_also_takes_favard_before_plentiful_mickmee():
+    mem = _mem({'ファバード': 1, 'ミックミー': 98, 'クースカン': 50})
+    assert replan._stock_cards(mem, ['イッテツーン'])[0] == 'ファバード'
+    order = _order(stock_wanted_cards=['イッテツーン'])
+    assert kit._restock_empty_kit(order, mem, [])[0] == 'ファバード'
+
+
 def test_gurumie_copies_can_fill_by_priority():
     mem = _mem({'グルミー': 2})
     assert kit.select_normal_sortie_cards(mem, _order()) == ['グルミー', 'グルミー']

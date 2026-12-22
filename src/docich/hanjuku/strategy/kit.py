@@ -75,6 +75,15 @@ def strong_card_kit_cards(value):
     return []
 
 
+def _fallback_card_key(mem, row):
+    """One-shot cards the boss kit does not need, then the best stocked."""
+    from .boss_cards import boss_kit
+    name, count = row
+    kit = boss_kit(mem)
+    spare = count - int(((kit[1] if kit else {}) or {}).get(name) or 0)
+    return (not (name in NORMAL_SORTIE_CAPTURE_CARDS and spare > 0), -count)
+
+
 def _restock_empty_kit(order, mem, cards, *, rare_kit=None):
     """Refresh a pre-launch empty kit whose planned cards were out of stock.
 
@@ -111,7 +120,7 @@ def _restock_empty_kit(order, mem, cards, *, rare_kit=None):
                          and isinstance(name, str) and name not in reference.BOSS_ONLY_CARDS
                          and name not in reference.AUTO_CARRY_EXCLUDED_CARDS
                          and reference.card_carry_allowed(name, general)),
-                        key=lambda row: -row[1])
+                        key=lambda row: _fallback_card_key(mem, row))
         refreshed = [name for name, _ in ranked[:2]]
     if refreshed:
         logged = mem.setdefault('cards_restocked_log', {})
