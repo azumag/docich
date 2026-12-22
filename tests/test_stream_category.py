@@ -490,8 +490,26 @@ class TestSpawnMechanics(StreamCategoryTestBase):
             self.assertEqual(
                 stream_category_runner.main([str(lock), "--", *command]), 0
             )
-        run.assert_called_once_with(command, check=False)
+        run.assert_called_once_with(
+            command, check=False, env=stream_category_runner.updater_env())
         self.assertTrue(lock.is_file())
+
+    def test_the_corner_owner_update_passes_the_broadcast_yield_gate(self) -> None:
+        # 2026-12-22 11:07: the yield of the hanjuku corner itself silenced
+        # its own title update, and the stream kept the previous game's title.
+        state = self.root / "broadcast_yield.json"
+        state.write_text('{"active": true}', encoding="utf-8")
+        seen = self.root / "seen.txt"
+        script = self.root / "updater.sh"
+        script.write_text(
+            "#!/bin/bash\n"
+            'if [ -f "${BROADCAST_YIELD_STATE_FILE:-$1}" ]; then exit 0; fi\n'
+            'echo updated >"$2"\n', encoding="utf-8")
+        lock = self.root / "run" / "logs" / "stream-category.lock"
+        self.assertEqual(stream_category_runner.main(
+            [str(lock), "--", "/bin/bash", str(script), str(state), str(seen)]), 0)
+        self.assertEqual(seen.read_text(encoding="utf-8"), "updated\n")
+        self.assertNotIn("BROADCAST_YIELD_STATE_FILE", os.environ)
 
     def test_category_runner_does_not_interleave_updates(self) -> None:
         lock = self.root / "run" / "logs" / "stream-category.lock"
