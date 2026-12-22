@@ -81,7 +81,8 @@ corners = [
   { id = "nethack", adapter = "nethack", duration_class = "long", game = "nethack" },
   # ROM本体は著作権物のためGit追跡外。自己吸い出しROMはVMにのみ配置し、
   # ROM/core/実行環境が揃ったVMでだけ適格性検査を通過して抽選される。
-  { id = "hanjuku-hero", adapter = "game", duration_class = "long", game = "hanjuku-hero" },
+  # 2026-12-23 オーナー決定: 第12話クリア後は保存版とし、手動でだけ開始する。
+  { id = "hanjuku-hero", adapter = "game", duration_class = "long", game = "hanjuku-hero", manual_only = true },
   # スピードラン。当面手動のみ（docs/features/hanjuku-speedrun-corner.md §7 Phase 1）。
   { id = "hanjuku-speedrun", adapter = "game", duration_class = "long", game = "hanjuku-speedrun", manual_only = true },
   { id = "paper", adapter = "paper", game = "paper-view", live_eligible = false },
