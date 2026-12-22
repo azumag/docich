@@ -216,7 +216,8 @@ def _valid_camp(mem, state):
             and proof['chapter'] == episode['chapter'] and proof['episode'] == episode['serial']
             and proof['episode_tick'] == episode['started_tick']
             and proof['target'] == state.get('target')
-            and 0 <= mem['tick'] - proof['observed_tick'] <= RECALL_LIMIT)
+            and proof['observed_tick'] <= mem['tick']
+            and _proof_age(mem, state, proof['observed_tick']) <= RECALL_LIMIT)
 
 
 def _observe_camp(screen, mem, frame, state, origin):
@@ -267,7 +268,7 @@ def _valid_status(mem, state):
             and proof.get('camp_frame_sha256') == camp['frame_sha256']
             and type(proof.get('camp_observed_tick')) is int and proof['camp_observed_tick'] == camp['observed_tick']
             and type(proof.get('tick')) is int and camp['observed_tick'] <= proof['tick'] <= mem['tick']
-            and mem['tick'] - proof['tick'] <= RECALL_LIMIT)
+            and _proof_age(mem, state, proof['tick']) <= RECALL_LIMIT)
 
 
 def _valid_scope(mem, *, include_paused_wave=False):
@@ -1002,6 +1003,36 @@ def _status_close_step(screen, mem, state):
     return []
 
 
+def _battle_covers_picker(screen, mem, state):
+    """A fight over the いどう picker hides it; the game puts it back afterwards.
+
+    g1754 2026-12-22 20:46, 20:58, 22:33: each named return was dropped the
+    moment a fight cut in. At 20:59:07 the picker was there again, and with no
+    owner it went to an unrelated sortie. Keep the return, unless the fight is
+    that general's own: his tent, and with it the picker, may be gone.
+    """
+    from ..os_layer.world import NAME
+    from .recall import RECALL_HOLD_TICK_LIMIT
+    battle, tick = mem.get('battle'), mem.get('tick')
+    if (not _new_owner(state) or state.get('stage') != RecallStage.DEST
+            or _flow(mem).get('month_sub') or type(tick) is not int
+            or not (battle or screen.kind in BATTLE_FOREGROUND_KINDS)):
+        return False
+    heroes = (NAME, 'しゅじんこう')
+    ally, general = (battle.get('ally') if isinstance(battle, dict) else None), state.get('general')
+    if ally and (ally == general or (ally in heroes and general in heroes)):
+        return False
+    if state.get('covered_tick') != tick:
+        # The fight does not age the proof of who stands in this tent.
+        state.update(covered_tick=tick, covered_ticks=int(state.get('covered_ticks') or 0) + 1,
+                     battle_return=True)      # a plain field afterwards is a lost いどう
+    return state['covered_ticks'] <= RECALL_HOLD_TICK_LIMIT
+
+
+def _proof_age(mem, state, tick):
+    return max(0, mem['tick'] - tick - int(state.get('covered_ticks') or 0))
+
+
 def interrupt(screen, mem):
     """Invalidate named UI proof before another foreground can consume input."""
     if screen.kind == 'name_entry':
@@ -1025,6 +1056,8 @@ def interrupt(screen, mem):
         return True
     recall_state = _flow(mem).get('recall')
     state = raw_state or (recall_state if isinstance(recall_state, dict) else {})
+    if _battle_covers_picker(screen, mem, state):
+        return False
     if (state.get('retreat_recheck') or state.get('anonymous_recheck')) and (
             mem.get('battle') or screen.kind in BATTLE_FOREGROUND_KINDS or _flow(mem).get('month_sub') or not owns_dialog(screen, mem)):
         general, tick = state.get('general'), mem.get('tick')
@@ -1149,6 +1182,11 @@ def _release_stale_request(mem, actor, row, request):
 def step(screen, mem, frame, existing):
     if interrupt(screen, mem):
         return [] if mem.get('battle') and screen.kind == 'map' else None
+    if (screen.kind != 'world_map'
+            and _battle_covers_picker(screen, mem, _flow(mem).get('recall'))):
+        # Combat owns its screens. The record outlives the fight by one frame:
+        # hold that frame, or the sortie code cancels the restored picker.
+        return [] if screen.kind in ('map', 'map_target') else None
     # An in-progress probe keeps its own yield rules. Otherwise the existing flow decides first.
     in_probe = mem.get('camp_hp_probe') is not None
     if in_probe:
@@ -1382,6 +1420,9 @@ def _step_flow(screen, mem, frame, existing):
         return [pad('b')] if is_camp_menu(screen) or screen.kind in ('world_map', 'map_target') else []
     if (screen.kind == 'unknown'
             and state['stage'] not in {RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
+        from .recall import view_closing
+        if view_closing(mem, state):
+            return []       # our own Y is fading the whole map out
         return _wait(mem, state, '未知前景では帰還menuを選択しない')
     # #4881: 帰還は「きかん」(Rピッカー)ではなく「いどう」→ map_target →
     # 自軍城屋根またはYジャンプ(RECALL)で確定するため、dest の map_target を

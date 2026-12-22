@@ -557,6 +557,38 @@ def _mark_recall_battle(mem):
         state['battle_return'] = True
 
 
+# Y on the view a fight interrupted returns to the picker (20:59:04-20:59:07).
+VIEW_CLOSE_LIMIT = 2
+VIEW_CLOSE_WAIT_TICKS = 3
+
+
+def close_interrupted_view(mem, state):
+    """Leave the whole map a fight interrupted; ``None`` once that has failed."""
+    if state.get('stage') != RecallStage.DEST:
+        return None
+    now = int(mem.get('tick') or 0)
+    if view_closing(mem, state):
+        return []           # still fading: a second Y would open the view again
+    if mem.get('battle'):
+        # The record outlives the fight by one frame, and a misread combat
+        # frame must not receive the Y. Bounded: an unfinished record stays.
+        state['view_holds'] = int(state.get('view_holds') or 0) + 1
+        if state['view_holds'] <= VIEW_CLOSE_WAIT_TICKS:
+            return []
+    closes = int(state.get('view_closes') or 0)
+    if closes >= VIEW_CLOSE_LIMIT:
+        return None
+    state.update(view_closes=closes + 1, view_close_tick=now)
+    if (mem.get('y_jump') or {}).get('step') == 'RECALL':
+        mem.pop('y_jump', None)
+    return [pad('y')]
+
+
+def view_closing(mem, state):
+    sent = state.get('view_close_tick')
+    return type(sent) is int and 0 <= int(mem.get('tick') or 0) - sent <= VIEW_CLOSE_WAIT_TICKS
+
+
 def _recall_move_mode_lost(mem, state, screen):
     """Combat killed the いどう move mode; restart the recall from scratch.
 
@@ -1271,7 +1303,7 @@ def _y_route_budget_exhausted(mem):
 # Routes that aim somewhere other than the nearest own castle, or whose marker
 # left the camp before the first Y view opened.
 VIEW_CAMP_EXCLUDED = ('hero', 'boss', 'boss_move', 'gather', 'relay',
-                      'move_visible', 'cliff_detour')
+                      'move_visible', 'cliff_detour', 'picker_resumed')
 VIEW_CAMP_WORLD_MAX = 1100   # world px: a reading beyond any chapter map is a misread
 
 
@@ -1602,7 +1634,11 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         held = _recall_hold_or_abort(mem, state, screen)
         if held is not None:
             return held
-        return [] if screen.kind == 'map' else None  # first result frame is not a finished battle
+        # The first result frame is not a finished battle. The picker the game
+        # restores is ours: unheld, the sortie code cancels it with B
+        # (g1754 2026-12-22 22:25:49, 22:27:17).
+        return ([] if screen.kind == 'map' or (screen.kind == 'map_target' and isinstance(state, dict)
+                                               and state.get('stage') == RecallStage.DEST) else None)
     if state is None:
         if screen.kind != 'map' or frame is None:
             return None
@@ -1931,6 +1967,14 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 (mem.get('y_jumped_res') or {}).pop('RECALL', None)
                 state.pop('picker_confirmed', None)
                 state.pop('picker_from_menu', None)
+                state.pop('view_close_tick', None)
+                state.pop('view_closes', None)
+                state.pop('view_holds', None)
+                state['picker_resumed'] = True      # its marker no longer stands on the camp
+                _record(mem, 'camp_recall_picker_resumed', chart_step=None, general=state.get('general'),
+                        observed_metric={'goal': state.get('goal'),
+                                         'camp': list(state.get('target') or ())},
+                        reason='戦闘後に帰還先の選択画面が戻ったため、閉じずに帰還先の指定をやり直す')
             elif screen.kind in ('map_target', 'world_map'):
                 # A whole map after combat is indistinguishable from the
                 # view a dead いどう mode would leave, and a picker screen

@@ -1300,7 +1300,8 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
                  # top row or confirm the marker on the 砦 itself, which
                  # cancels the sortie.
                  or (kind == 'unknown'
-                     and (recall.get('fort') or recall_flow.in_fort_route(recall)))))
+                     and (recall.get('fort') or recall_flow.in_fort_route(recall)
+                          or recall_flow.view_closing(mem, recall)))))
 
 
 def _recall_after_scene(mem, recall, kind, phase):
