@@ -861,11 +861,17 @@ def run_worker_cycle(
             # a liquid one.  Exits are never filtered.  The spread part of
             # entry_block stays at fill time because it needs the book; fetching
             # books for every candidate here would multiply public API calls.
-            illiquid_codes: list[SkipReason] = []
+            entry_filter_codes: list[SkipReason] = []
             liquid_entries: list[Opportunity] = []
             for opportunity in entries:
-                if active_bar_fraction(frames.get(opportunity.symbol)) < MIN_ACTIVE_BAR_FRACTION:
-                    illiquid_codes.append(
+                if opportunity.symbol in cost_basis:
+                    entry_filter_codes.append(
+                        SkipReason("position_open", symbol=opportunity.symbol, side="buy"))
+                elif opportunity.symbol in resting_by_symbol:
+                    entry_filter_codes.append(
+                        SkipReason("resting_order_exists", symbol=opportunity.symbol, side="buy"))
+                elif active_bar_fraction(frames.get(opportunity.symbol)) < MIN_ACTIVE_BAR_FRACTION:
+                    entry_filter_codes.append(
                         SkipReason("illiquid", symbol=opportunity.symbol, side="buy"))
                 else:
                     liquid_entries.append(opportunity)
@@ -1045,7 +1051,7 @@ def run_worker_cycle(
         rejected_codes = [item.reason_code for item in selection.rejected]
         skipped_codes = rejected_codes + [item.reason_code for item in allocation.skipped]
         skipped_codes.extend(fill_skip_codes)
-        skipped_codes.extend(illiquid_codes)
+        skipped_codes.extend(entry_filter_codes)
         if not experiment_step.entries_allowed:
             skipped_codes.append("experiment_" + experiment_step.reason_code)
         # Two distinct success notions (documented, not a contradiction):

@@ -208,11 +208,10 @@ def test_a_recorded_opportunity_is_not_placed_twice_in_the_same_bar(g):
     result = _cycle(g, now=NOW + 60, bid="103.7", ask="103.8", index=2)
     assert result.new_fill_count >= 1
     assert _rows(g)[0][2:] == ("filled", "ask_through")
-    # The same bar's buy decision reaches placement again after the fill; the
-    # recorded opportunity must not be re-placed or counted as maker_placed.
+    # The now-open position must not produce another placement.
     status = json.loads(
         (g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
-    assert "already_ordered" in status["skipped_reason_codes"]
+    assert "position_open" in status["skipped_reason_codes"]
     assert status["worker_summary"]["maker_placed"] == 0
     _cycle(g, now=NOW + 120, index=3)
     assert [row[2] for row in _rows(g)] == ["filled"]
