@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from docich import hanjuku_reference as reference
+from docich.hanjuku.os_layer import boss_form
 from docich.hanjuku.os_layer.world import NAME
 from docich.hanjuku.state import egg_memory
 from docich.hanjuku.strategy import final_boss, orders
@@ -22,7 +23,7 @@ def memory(form=None):
         'バトウラ': {'hp': 60, 'egg': 'カラフル', 'uses': 3},
         'ブカティーニ': {'hp': 50, 'egg': 'カラフル', 'uses': 3, 'broken': True}}}}
     if form:
-        final_boss.observe(panel(form, 900), mem)
+        final_boss.note(mem, boss_form.read(panel(form, 900)))
     return mem
 
 
@@ -80,15 +81,15 @@ def test_other_sorties_are_unchanged_by_the_stage():
 def test_the_form_only_moves_forward_and_ignores_summons():
     mem = memory('クーモン')
     mem['boss_no_damage'] = ['タピオカ']
-    final_boss.observe(panel('アマゾン', 324), mem)
+    final_boss.note(mem, boss_form.read(panel('アマゾン', 324)))
     assert mem['final_boss_form']['form'] == 'クーモン'
-    final_boss.observe(message('ボスモンスター\u3000サナギボイルド\u3000しゅつげん!'), mem)
+    final_boss.note(mem, boss_form.read(message('ボスモンスター\u3000サナギボイルド\u3000しゅつげん!')))
     assert mem['final_boss_form']['form'] == 'サナギボイルド'
     assert 'boss_no_damage' not in mem
-    final_boss.observe(message('ボスモンスター ボイルド しゅつげん!'), mem)
-    final_boss.observe(panel('ボイルド', 1455), mem)
+    final_boss.note(mem, boss_form.read(message('ボスモンスター ボイルド しゅつげん!')))
+    final_boss.note(mem, boss_form.read(panel('ボイルド', 1455)))
     assert mem['final_boss_form'] == {'form': 'ボイルド', 'hp': 1455, 'tick': 100}
-    final_boss.observe(panel('スーモン', 469), mem)
+    final_boss.note(mem, boss_form.read(panel('スーモン', 469)))
     assert mem['final_boss_form']['form'] == 'ボイルド'
     assert final_boss.egg_first(mem)
     seen = [r['enemy'] for r in mem['_records'] if r['decision'] == 'final_boss_form_seen']
@@ -97,9 +98,9 @@ def test_the_form_only_moves_forward_and_ignores_summons():
 
 def test_only_the_final_chapter_and_the_enemy_side_count():
     mem = {'chapter': 11, '_records': []}
-    final_boss.observe(panel('ボイルド', 900), mem)
+    final_boss.note(mem, boss_form.read(panel('ボイルド', 900)))
     assert 'final_boss_form' not in mem
     mem = {'chapter': 12, '_records': []}
-    final_boss.observe(panel('ボイルド', 900, side='ally'), mem)
-    final_boss.observe(message('ボイルド「な……なぜだああッ!?'), mem)
+    final_boss.note(mem, boss_form.read(panel('ボイルド', 900, side='ally')))
+    final_boss.note(mem, boss_form.read(message('ボイルド「な……なぜだああッ!?')))
     assert 'final_boss_form' not in mem and not final_boss.egg_first(mem)

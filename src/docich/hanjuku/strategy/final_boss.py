@@ -7,8 +7,6 @@
 """
 from __future__ import annotations
 
-import re
-
 from ... import hanjuku_reference as reference
 from ..decision_log import _record
 
@@ -18,26 +16,11 @@ FINAL_CHAPTER = 12
 FORM_ORDER = {'クーモン': 0, 'スーモン': 1, 'サナギボイルド': 2,
               'ボイルド': 3, 'シリアスボイルド': 3, 'ハイパーボイルド': 3}
 EGG_FIRST_FROM = FORM_ORDER['サナギボイルド']
-_APPEARED = re.compile('ボスモンスター('
-                       + '|'.join(sorted(FORM_ORDER, key=len, reverse=True))
-                       + ')しゅつげん')
 
 
-def _seen_form(screen):
-    """(form, hp or None) printed on this screen, or None."""
-    for row in getattr(screen, 'egg_rows', None) or ():
-        if row.side == 'enemy' and row.name in FORM_ORDER:
-            return row.name, row.hp
-    match = _APPEARED.search(re.sub(r'\s', '', getattr(screen, 'text', None) or ''))
-    return (match.group(1), None) if match else None
-
-
-def observe(screen, mem):
-    """Remember the latest form met in the boss castle; it only moves forward."""
-    if mem.get('chapter') != FINAL_CHAPTER:
-        return
-    seen = _seen_form(screen)
-    if seen is None:
+def note(mem, seen):
+    """Remember the latest form met (``os_layer.boss_form``); it only moves forward."""
+    if mem.get('chapter') != FINAL_CHAPTER or seen is None:
         return
     form, hp = seen
     old = mem.get('final_boss_form')
