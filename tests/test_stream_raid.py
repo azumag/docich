@@ -463,6 +463,48 @@ def test_4xx_rejection_moves_to_next_candidate(tmp_path):
     assert len(chats) == 1 and len(audios) == 1
 
 
+def test_followers_are_tried_when_every_live_raider_refuses(tmp_path):
+    root, state_dir = _root(tmp_path)
+    _write_received(root, [_received_event("200", "e1")])
+    fake = FakeTwitch(
+        own_stream=_own_stream(),
+        streams={"200": _stream("200"), "300": _stream("300")},
+        followers_pages=[[_follower("200"), _follower("300")]],
+        raid_statuses={"200": 400, "300": 200},
+    )
+    _chats, _audios, chat, audio = _collector()
+    result = _run(root, state_dir, fake, enqueue_chat_fn=chat, enqueue_audio_text_fn=audio)
+    assert result["status"] == "raided"
+    assert fake.raid_targets == ["200", "300"]
+    state = json.loads((state_dir / "state.json").read_text(encoding="utf-8"))
+    assert state["consumed"] == {}
+
+
+def test_noon_restart_merged_into_the_same_session_is_raided_again_next_day(tmp_path):
+    root, state_dir = _root(tmp_path)
+    fake = FakeTwitch(
+        own_stream=_own_stream(started_at=JST_NOON - 3600),
+        streams={"300": _stream("300")},
+        followers_pages=[[_follower("300")]],
+    )
+    _chats, _audios, chat, audio = _collector()
+    for noon in (JST_NOON, JST_NOON + raid.DAY_SEC):
+        result = _run(root, state_dir, fake, now=noon - 300,
+                      enqueue_chat_fn=chat, enqueue_audio_text_fn=audio)
+        assert result["status"] == "raided"
+    assert fake.raid_targets == ["300", "300"]
+
+
+def test_no_live_candidate_is_retried_within_the_window(tmp_path):
+    root, state_dir = _root(tmp_path)
+    fake = FakeTwitch(own_stream=_own_stream(), followers_pages=[[_follower("300")]])
+    _chats, _audios, chat, audio = _collector()
+    kwargs = {"enqueue_chat_fn": chat, "enqueue_audio_text_fn": audio}
+    assert _run(root, state_dir, fake, **kwargs)["status"] == "no_candidate"
+    fake.streams["300"] = _stream("300")
+    assert _run(root, state_dir, fake, now=IN_WINDOW_NOW + 60, **kwargs)["status"] == "raided"
+
+
 def test_429_aborts_the_tick_without_trying_another_candidate(tmp_path):
     root, state_dir = _root(tmp_path)
     fake = FakeTwitch(

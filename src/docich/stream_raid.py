@@ -392,7 +392,7 @@ def load_state(path: str | Path) -> dict:
             raise StateInvalid("state_invalid")
         consumed[user_id] = count
     events = data.get("events", {})
-    if not isinstance(events, dict):
+    if not isinstance(events, dict) or not all(isinstance(e, dict) for e in events.values()):
         raise StateInvalid("state_invalid")
     history = data.get("history", [])
     if not isinstance(history, list):
@@ -746,6 +746,11 @@ def _append_history(state: dict, record: dict) -> None:
         history = []
     history.append(_history_entry(record))
     state["history"] = history[-MAX_HISTORY:]
+    # Session ids never repeat, so only the latest events can still matter.
+    recent = sorted(
+        state["events"].items(), key=lambda item: item[1].get("updated_at") or 0
+    )
+    state["events"] = dict(recent[-MAX_HISTORY:])
 
 
 def _finish_failure(
@@ -945,6 +950,9 @@ def _run_tick_locked(
     planned = plan["planned"]
     reason = plan["reason"]
     event_key = f"{stream_id}:{reason}"
+    if reason == "noon_audit":
+        # A restart Twitch merged into the same session is retried the next day.
+        event_key += f":{planned}"
 
     if not in_window(planned, now):
         return {
@@ -988,133 +996,95 @@ def _run_tick_locked(
     meta = _received_meta(rows)
     priority_ids = sorted(user_id for user_id, count in credits.items() if count > 0)
 
-    candidates: list[dict] = []
-    if priority_ids:
+    # Raiders first. Followers are only looked up when no raider is live or
+    # every live raider refused the raid.
+    chosen: dict | None = None
+    attempts = 0
+    for source in ("priority", "followers"):
         try:
-            live_rows = _fetch_live_streams(http, token, client_id, priority_ids)
-        except TransportError:
+            if source == "priority":
+                user_ids = priority_ids
+            else:
+                user_ids = [
+                    row["user_id"]
+                    for row in _fetch_followers(http, token, client_id, broadcaster)
+                    if row["user_id"] not in priority_ids
+                ]
+            live_rows = _fetch_live_streams(http, token, client_id, user_ids)
+        except TransportError as exc:
             return _finish_failure(
-                state, state_path, event_key, stream_id, reason,
-                "streams_unavailable", now,
+                state, state_path, event_key, stream_id, reason, str(exc), now
             )
-        seen: set[str] = set()
+        by_id: dict[str, dict] = {}
         for row in live_rows:
             candidate = _stream_candidate(
-                row, priority=True, source="priority", meta=meta
+                row, priority=source == "priority", source=source, meta=meta
             )
-            if candidate is None:
-                continue
-            if candidate["user_id"] == broadcaster or candidate["user_id"] in seen:
-                continue
-            seen.add(candidate["user_id"])
-            candidates.append(candidate)
-        if candidates:
-            rng.shuffle(candidates)
+            if candidate is not None and candidate["user_id"] != broadcaster:
+                by_id.setdefault(candidate["user_id"], candidate)
+        candidates = list(by_id.values())
+        rng.shuffle(candidates)
+        for candidate in candidates[:MAX_CANDIDATES - attempts]:
+            attempts += 1
+            target = {
+                "user_id": candidate["user_id"],
+                "login": candidate["login"],
+                "display_name": candidate["display_name"],
+                "game_name": candidate["game_name"],
+                "title": candidate["title"],
+            }
+            starting = _base_event(event_key, stream_id, reason, now)
+            starting["status"] = "starting"
+            starting["target"] = target
+            starting["priority"] = bool(credits.get(candidate["user_id"], 0) > 0)
+            starting["source"] = candidate["source"]
+            state["events"][event_key] = starting
+            state["status"] = "starting"
+            state["updated_at"] = now
+            _atomic_write_json(state_path, state)
 
-    if not candidates:
-        try:
-            followers = _fetch_followers(http, token, client_id, broadcaster)
-        except TransportError:
-            return _finish_failure(
-                state, state_path, event_key, stream_id, reason,
-                "followers_unavailable", now,
-            )
-        priority_set = set(priority_ids)
-        follower_ids: list[str] = []
-        seen_followers: set[str] = set()
-        for row in followers:
-            user_id = row["user_id"]
-            if user_id == broadcaster or user_id in priority_set:
-                continue
-            if user_id in seen_followers:
-                continue
-            seen_followers.add(user_id)
-            follower_ids.append(user_id)
-        follower_rows: list[dict] = []
-        if follower_ids:
+            raid_url = RAIDS_URL + "?" + urllib.parse.urlencode({
+                "from_broadcaster_id": broadcaster,
+                "to_broadcaster_id": candidate["user_id"],
+            })
             try:
-                follower_rows = _fetch_live_streams(
-                    http, token, client_id, follower_ids
+                raid_status, _raid_body = _call(
+                    http, "POST", raid_url, headers=_helix_headers(token, client_id)
                 )
             except TransportError:
-                return _finish_failure(
-                    state, state_path, event_key, stream_id, reason,
-                    "streams_unavailable", now,
-                )
-        seen_live: set[str] = set()
-        for row in follower_rows:
-            candidate = _stream_candidate(
-                row, priority=False, source="followers", meta=meta
-            )
-            if candidate is None:
+                return _finish_unknown(state, state_path, event_key, starting, now)
+            if raid_status == 200:
+                chosen = candidate
+                break
+            if raid_status in (401, 429):
+                starting["status"] = f"aborted_{raid_status}"
+                starting["updated_at"] = now
+                state["events"][event_key] = starting
+                state["status"] = starting["status"]
+                state["updated_at"] = now
+                _append_history(state, starting)
+                _atomic_write_json(state_path, state)
+                return {
+                    "status": starting["status"],
+                    "event_key": event_key,
+                    "target": target,
+                }
+            if 400 <= raid_status < 500:
+                starting["status"] = "rejected"
+                starting["updated_at"] = now
+                state["events"][event_key] = starting
+                state["status"] = "rejected"
+                state["updated_at"] = now
+                _atomic_write_json(state_path, state)
                 continue
-            if candidate["user_id"] == broadcaster or candidate["user_id"] in seen_live:
-                continue
-            seen_live.add(candidate["user_id"])
-            candidates.append(candidate)
-        if candidates:
-            rng.shuffle(candidates)
-
-    if not candidates:
-        return _finish_failure(
-            state, state_path, event_key, stream_id, reason,
-            "no_candidate", now,
-        )
-
-    chosen: dict | None = None
-    for candidate in candidates[:MAX_CANDIDATES]:
-        target = {
-            "user_id": candidate["user_id"],
-            "login": candidate["login"],
-            "display_name": candidate["display_name"],
-            "game_name": candidate["game_name"],
-            "title": candidate["title"],
-        }
-        starting = _base_event(event_key, stream_id, reason, now)
-        starting["status"] = "starting"
-        starting["target"] = target
-        starting["priority"] = bool(credits.get(candidate["user_id"], 0) > 0)
-        starting["source"] = candidate["source"]
-        state["events"][event_key] = starting
-        state["status"] = "starting"
-        state["updated_at"] = now
-        _atomic_write_json(state_path, state)
-
-        raid_url = RAIDS_URL + "?" + urllib.parse.urlencode({
-            "from_broadcaster_id": broadcaster,
-            "to_broadcaster_id": candidate["user_id"],
-        })
-        try:
-            raid_status, _raid_body = _call(
-                http, "POST", raid_url, headers=_helix_headers(token, client_id)
-            )
-        except TransportError:
             return _finish_unknown(state, state_path, event_key, starting, now)
-        if raid_status == 200:
-            chosen = candidate
+        if chosen is not None:
             break
-        if raid_status in (401, 429):
-            starting["status"] = f"aborted_{raid_status}"
-            starting["updated_at"] = now
-            state["events"][event_key] = starting
-            state["status"] = starting["status"]
-            state["updated_at"] = now
-            _append_history(state, starting)
-            _atomic_write_json(state_path, state)
-            return {
-                "status": starting["status"],
-                "event_key": event_key,
-                "target": target,
-            }
-        if 400 <= raid_status < 500:
-            starting["status"] = "rejected"
-            starting["updated_at"] = now
-            state["events"][event_key] = starting
-            state["status"] = "rejected"
-            state["updated_at"] = now
-            _atomic_write_json(state_path, state)
-            continue
-        return _finish_unknown(state, state_path, event_key, starting, now)
+
+    if chosen is None and not attempts:
+        return _finish_failure(
+            state, state_path, event_key, stream_id, reason, "no_candidate", now
+        )
 
     if chosen is None:
         last = state["events"].get(event_key)

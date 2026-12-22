@@ -20,13 +20,13 @@ Twitch の 48 時間強制切断、または日次 JST 12:00 の位相監査
      開始時刻の JST 正午からの循環差の絶対値が `STREAM_NOON_AUDIT_TOLERANCE_SEC`
      （既定 600）を超え、次の正午が 48h 切断より前なら正午を選ぶ。
   4. `planned-600 <= now < planned-120` の窓の内側だけで動く。外側ではフォロワー取得等を呼ばない。
-  5. イベントキーは `<stream_id>:<reason>`。`raided` / `unknown` / `starting` が保存済みなら
+  5. イベントキーは `<stream_id>:twitch_48h` または `<stream_id>:noon_audit:<予定時刻>`。`raided` / `unknown` / `starting` が保存済みなら
      何もしない。それ以外の失敗は窓が閉じるまで次の tick で再試行する。
   6. OAuth トークンを validate し、`channel:manage:raids` / `moderator:read:followers` が
      欠けていれば `scope_missing` でレイドしない。
   7. 候補は、まずクレジット（受信レイドの一意 ID 数 − 消費数）が 1 以上の人から配信中の人を
-     ランダム順に探す。いなければフォロワー一覧を cursor で最大 100 ページ取得し、
-     配信中のフォロワーをランダム順にする。自分と重複は除く。優先者で候補が立ったら
+     ランダム順に探す。いない、または全員に拒否されたときはフォロワー一覧を cursor で最大 100 ページ取得し、
+     配信中のフォロワーをランダム順にする。自分と重複は除く。優先者で成立したら
      フォロワー取得はしない。
   8. `POST /helix/raids` の送信前に状態へ `starting` を原子的保存する。200 で成功、
      401/429 はその tick を中止、その他の 4xx は次の候補へ（最大 10 候補）、
@@ -41,7 +41,7 @@ Twitch の 48 時間強制切断、または日次 JST 12:00 の位相監査
 ## 受信レイドの記録
 
 Twitch IRC の `msg-id=raid` イベントを次のコマンドで追記する（先頭 `@` なしの
-IRCv3 タグ文字列を標準入力から 1 件）:
+IRCv3 タグ文字列を標準入力から 1 件）。通常は `twitch_chat_daemon.sh`（soviet_now）が呼ぶ:
 
 ```sh
 printf '%s' 'msg-id=raid;id=...;user-id=123;login=someone;display-name=Someone;msg-param-viewerCount=5;tmi-sent-ts=...' \
