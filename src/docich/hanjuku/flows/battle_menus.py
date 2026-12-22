@@ -46,6 +46,8 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
+                               OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
+                               okunote_place_possible,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
                                _thought_zero_egg_conservation,
                                _command_open_dying_egg, _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
@@ -825,8 +827,12 @@ def _okunote_last_resort_gate(cur, last_resort, now=None):
     if (type(previous) is int and type(enemy) is int and enemy >= previous
             and type(now) is int and type(since) is int
             and now - since >= LAST_RESORT_STALL_TICKS):
-        cur['okunote_last_resort_failed'] = True
-        return False
+        # A protected general resists to the end (owner 2026-12-22), finitely.
+        cur['okunote_last_resort_idle'] = int(cur.get('okunote_last_resort_idle') or 0) + 1
+        if (not okunote_last_stand(cur)
+                or cur['okunote_last_resort_idle'] >= OKUNOTE_LAST_STAND_DRAWS):
+            cur['okunote_last_resort_failed'] = True
+            return False
     cur['okunote_last_resort_enemy_hp'] = enemy
     cur['okunote_last_resort_tick'] = now
     return True
@@ -6066,7 +6072,7 @@ def egg_battle_step(screen: Screen, mem):
         # died to ローラーキラー by もうこうげき with おくのて never tried).
         # The latch lets the summon preempt see the egg is gone once the
         # command menu replaces this panel.
-        if (isinstance(mem.get('battle'), dict) and battle.get('side') == 'defense'
+        if (isinstance(mem.get('battle'), dict) and okunote_place_possible(mem, battle)
                 and len(enemy_rows) == 1 and not cards_left
                 and (empty_egg or 'たまごをつかう' not in screen.text)):
             battle['summon_egg_unavailable'] = True

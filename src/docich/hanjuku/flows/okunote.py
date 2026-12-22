@@ -207,7 +207,9 @@ def _note_summon_draw_progress(mem, cur, summon):
         return
     streak = int(cur.get('okunote_summon_no_progress_draws') or 0) + 1
     cur['okunote_summon_no_progress_draws'] = streak
-    if streak >= OKUNOTE_SUMMON_STALL_DRAWS and not cur.get('okunote_summon_stalled'):
+    from ..judgment.battle import OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand
+    limit = OKUNOTE_LAST_STAND_DRAWS if okunote_last_stand(cur) else OKUNOTE_SUMMON_STALL_DRAWS
+    if streak >= limit and not cur.get('okunote_summon_stalled'):
         cur['okunote_summon_stalled'] = True
         from ..decision_log import _record
         _record(mem, 'battle_okunote_summon_stalled', general=cur.get('ally'),

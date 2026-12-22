@@ -114,3 +114,33 @@ def test_a_departure_forgets_the_station_even_if_its_row_is_dropped():
     _commit_departure(mem, order, {'general': 'クミン'}, {'general': 'クミン', 'source': CASTLE, 'purpose': 'move'})
     world(mem)['sorties'].clear()
     assert _battle_context(mem, 'クミン')['side'] is None
+
+
+def status(**row):
+    """No remembered win, but his status page said he is in the castle."""
+    mem = memory()
+    mem.pop('battle')
+    mem['general_statuses'] = {'scope': [12, None], 'dirty': {}, 'statuses': {
+        'クミン': {'castle': CASTLE, 'location': 'castle', 'location_observed': True,
+                   'tick': 900, **row}}}
+    return mem
+
+
+def test_a_status_page_in_an_own_castle_is_a_defence():
+    context = _battle_context(status(), 'クミン')
+    assert (context['side'], context['castle']) == ('defense', CASTLE)
+
+
+@pytest.mark.parametrize('row', [
+    {'location': 'camp'}, {'location_observed': False}, {'castle': 'ブラックランド'}, {'tick': -900}])
+def test_a_status_page_that_proves_nothing_leaves_the_place_unread(row):
+    assert _battle_context(status(**row), 'クミン')['side'] is None
+
+
+def test_a_departure_after_the_status_page_leaves_the_place_unread():
+    mem = status()
+    world(mem)['sorties'] = {'A:x': {'general': 'クミン', 'tick': 950, 'state': 'done'}}
+    assert _battle_context(mem, 'クミン')['side'] is None
+    mem = status()
+    mem['general_statuses']['dirty'] = {'クミン': ['location']}
+    assert _battle_context(mem, 'クミン')['side'] is None

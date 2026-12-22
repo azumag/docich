@@ -30,3 +30,14 @@ def test_a_last_resort_after_damage_is_allowed():
 
 def test_no_last_resort_passes_through():
     assert battle_menus._okunote_last_resort_gate({}, False) is False
+
+
+def test_a_protected_general_keeps_the_last_resort_longer():
+    """Owner 2026-12-22: 退却が許されている将軍は奥の手で最後まで抵抗する。"""
+    cur = {'enemy_hp': 27, 'ally': 'ラ ターシュ'}
+    limit = battle_menus.LAST_RESORT_STALL_TICKS
+    assert battle_menus._okunote_last_resort_gate(cur, True, 100) is True
+    draws = battle_menus.OKUNOTE_LAST_STAND_DRAWS
+    got = [battle_menus._okunote_last_resort_gate(cur, True, 100 + limit * n)
+           for n in range(1, draws + 1)]
+    assert got == [True] * (draws - 1) + [False]
