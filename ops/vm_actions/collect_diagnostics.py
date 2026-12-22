@@ -1131,6 +1131,153 @@ SYS_TMP_RUNTIME_SCRATCH_FILE_RE = re.compile(
     r"|news_spam_prompt)_[A-Za-z0-9]{8}"
     r"|eloop_comment_speech_[A-Za-z0-9]{8}\.json)\Z")
 
+# Fixed structural buckets for root-level entries still classified as
+# ``other_*``. They deliberately describe only charset/length/extension
+# families, never a prefix or filename, so an unknown generator can be
+# narrowed without weakening the identity-free diagnostics contract.
+SYS_TMP_ROOT_OTHER_DIR_FEATURES = (
+    "hidden",
+    "uuid_like",
+    "hex_32",
+    "hex_16",
+    "decimal",
+    "alnum_6_8",
+    "alnum_9_16",
+    "alnum_17_plus",
+    "kebab_alnum_tail",
+    "snake_alnum_tail",
+    "dotted_alnum_tail",
+    "separated_simple",
+    "simple_name",
+    "other",
+)
+SYS_TMP_ROOT_OTHER_FILE_FEATURES = (
+    "hidden",
+    "no_extension",
+    "json_like",
+    "log_like",
+    "media",
+    "text_like",
+    "archive",
+    "script",
+    "other_extension",
+)
+_SYS_TMP_UUID_LIKE_RE = re.compile(
+    r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+    r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
+_SYS_TMP_HEX32_RE = re.compile(r"[0-9A-Fa-f]{32}\Z")
+_SYS_TMP_HEX16_RE = re.compile(r"[0-9A-Fa-f]{16}\Z")
+_SYS_TMP_DECIMAL_RE = re.compile(r"[0-9]+\Z")
+_SYS_TMP_KEBAB_ALNUM_TAIL_RE = re.compile(
+    r"[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)*-[A-Za-z0-9_]{6,10}\Z")
+_SYS_TMP_SNAKE_ALNUM_TAIL_RE = re.compile(
+    r"[a-z][a-z0-9]*(?:_[a-z][a-z0-9]*)*_[A-Za-z0-9]{6,10}\Z")
+_SYS_TMP_DOTTED_ALNUM_TAIL_RE = re.compile(
+    r"[a-z][a-z0-9]*(?:\.[a-z0-9]+)*\.[A-Za-z0-9]{6,10}\Z")
+_SYS_TMP_ALNUM_RE = re.compile(r"[A-Za-z0-9]+\Z")
+_SYS_TMP_SIMPLE_SEPARATOR_RE = re.compile(r"[A-Za-z0-9._-]+\Z")
+
+
+def _sys_tmp_root_other_dir_feature(name):
+    if name.startswith("."):
+        return "hidden"
+    if _SYS_TMP_UUID_LIKE_RE.fullmatch(name):
+        return "uuid_like"
+    if _SYS_TMP_HEX32_RE.fullmatch(name):
+        return "hex_32"
+    if _SYS_TMP_HEX16_RE.fullmatch(name):
+        return "hex_16"
+    if _SYS_TMP_DECIMAL_RE.fullmatch(name):
+        return "decimal"
+    if _SYS_TMP_KEBAB_ALNUM_TAIL_RE.fullmatch(name):
+        return "kebab_alnum_tail"
+    if _SYS_TMP_SNAKE_ALNUM_TAIL_RE.fullmatch(name):
+        return "snake_alnum_tail"
+    if _SYS_TMP_DOTTED_ALNUM_TAIL_RE.fullmatch(name):
+        return "dotted_alnum_tail"
+    if _SYS_TMP_ALNUM_RE.fullmatch(name):
+        length = len(name)
+        if 6 <= length <= 8:
+            return "alnum_6_8"
+        if 9 <= length <= 16:
+            return "alnum_9_16"
+        if length >= 17:
+            return "alnum_17_plus"
+        return "simple_name"
+    if _SYS_TMP_SIMPLE_SEPARATOR_RE.fullmatch(name):
+        return "separated_simple"
+    return "other"
+
+
+def _sys_tmp_root_other_file_feature(name):
+    if name.startswith("."):
+        return "hidden"
+    if "." not in name:
+        return "no_extension"
+    ext = name.rsplit(".", 1)[-1].lower()
+    if ext in {"json", "jsonl", "ndjson"}:
+        return "json_like"
+    if ext in {"log", "out", "err", "trace"}:
+        return "log_like"
+    if ext in {"png", "jpg", "jpeg", "gif", "webp", "mp3", "wav", "mp4", "webm", "mov", "m4a"}:
+        return "media"
+    if ext in {"txt", "md", "csv", "tsv", "xml", "html"}:
+        return "text_like"
+    if ext in {"zip", "gz", "tgz", "xz", "zst", "bz2", "7z"}:
+        return "archive"
+    if ext in {"sh", "py", "js", "ts"}:
+        return "script"
+    return "other_extension"
+
+
+def _scan_sys_tmp_root_census(path):
+    """Classify every root child before the recursive byte scan can cap out.
+
+    Only fixed shape/feature names and counts are retained. No byte total is
+    reported here: a root directory's own inode size is not a useful measure
+    of its tree, and recursive byte accounting remains in ``fixed_shapes``.
+    """
+    result = {"scan_complete": True,
+              "total_count": 0,
+              "shapes": {},
+              "other_dir_features": {},
+              "other_file_features": {}}
+    try:
+        entries = os.scandir(path)
+    except FileNotFoundError:
+        return result
+    except OSError:
+        result["scan_complete"] = False
+        return result
+    try:
+        with entries:
+            for entry in entries:
+                if result["total_count"] >= STORAGE_MAX_ENTRIES:
+                    result["scan_complete"] = False
+                    break
+                try:
+                    st = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    result["scan_complete"] = False
+                    continue
+                shape, _has_git, shape_complete = _sys_tmp_shape(entry, st)
+                result["scan_complete"] = bool(result["scan_complete"] and shape_complete)
+                result["total_count"] += 1
+                result["shapes"][shape] = result["shapes"].get(shape, 0) + 1
+                if shape == "other_dir":
+                    feature = _sys_tmp_root_other_dir_feature(entry.name)
+                    features = result["other_dir_features"]
+                    features[feature] = features.get(feature, 0) + 1
+                elif shape == "other_file":
+                    feature = _sys_tmp_root_other_file_feature(entry.name)
+                    features = result["other_file_features"]
+                    features[feature] = features.get(feature, 0) + 1
+    except OSError:
+        result["scan_complete"] = False
+    return result
+
 
 def _sys_tmp_shape(entry, st):
     """Fixed shape of one top-level /tmp entry; the name never leaves the scan."""
@@ -1210,6 +1357,7 @@ def _scan_sys_tmp_usage_and_top_level(path, *, max_entries=STORAGE_MAX_ENTRIES):
               "other": {"count": 0, "allocated_bytes": 0},
               "fixed_shapes": {name: {"count": 0, "allocated_bytes": 0}
                                for name in SYS_TMP_FIXED_SHAPES},
+              "root_census": _scan_sys_tmp_root_census(path),
               "scan_complete": True}
     shapes_complete = True
 

@@ -132,6 +132,34 @@ SYS_TMP_FIXED_SHAPES = frozenset({
 })
 SYS_TMP_SHAPE_RANK_LIMIT = 5
 SYS_TMP_OTHER_SHAPE_RANK_LIMIT = 3
+SYS_TMP_ROOT_OTHER_DIR_FEATURES = frozenset({
+    "hidden",
+    "uuid_like",
+    "hex_32",
+    "hex_16",
+    "decimal",
+    "alnum_6_8",
+    "alnum_9_16",
+    "alnum_17_plus",
+    "kebab_alnum_tail",
+    "snake_alnum_tail",
+    "dotted_alnum_tail",
+    "separated_simple",
+    "simple_name",
+    "other",
+})
+SYS_TMP_ROOT_OTHER_FILE_FEATURES = frozenset({
+    "hidden",
+    "no_extension",
+    "json_like",
+    "log_like",
+    "media",
+    "text_like",
+    "archive",
+    "script",
+    "other_extension",
+})
+SYS_TMP_ROOT_FEATURE_RANK_LIMIT = 3
 SYS_TMP_RECLAIM_PRE_FAMILIES = frozenset({
     "devin_overflow",
     "evaluation_artifact",
@@ -154,6 +182,12 @@ STRATEGY_ARCHIVE_FORMATS = ("plain", "compressed")
 
 def _uint(mapping, key):
     value = mapping.get(key) if isinstance(mapping, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 0
+    return value
+
+
+def _uint_value(value):
     if isinstance(value, bool) or not isinstance(value, int) or value < 0:
         return 0
     return value
@@ -297,6 +331,38 @@ def render(data):
                     f"sys_tmp_other_shape{other_rank}_count={_uint(row, 'count')}")
             parts.append(f"sys_tmp_other_shape_ranked={len(rest_rows)}")
             parts.append(f"sys_tmp_other_shape_omitted={omitted}")
+
+    root_census = top_level.get("root_census") if isinstance(top_level, dict) else None
+    if isinstance(root_census, dict):
+        complete = root_census.get("scan_complete") is True
+        incomplete = incomplete or not complete
+        parts.append(f"sys_tmp_root_complete={int(complete)}")
+        parts.append(f"sys_tmp_root_count={_uint(root_census, 'total_count')}")
+        root_shapes = root_census.get("shapes")
+        root_shapes = root_shapes if isinstance(root_shapes, dict) else {}
+        parts.append(
+            f"sys_tmp_root_other_dir_count={_uint_value(root_shapes.get('other_dir'))}")
+        parts.append(
+            f"sys_tmp_root_other_file_count={_uint_value(root_shapes.get('other_file'))}")
+        for kind, fixed_features in (
+                ("dir", SYS_TMP_ROOT_OTHER_DIR_FEATURES),
+                ("file", SYS_TMP_ROOT_OTHER_FILE_FEATURES)):
+            features = root_census.get(f"other_{kind}_features")
+            features = features if isinstance(features, dict) else {}
+            ranked = sorted(
+                ((name, _uint_value(count)) for name, count in features.items()
+                 if name in fixed_features and _uint_value(count)),
+                key=lambda item: (item[1], item[0]),
+                reverse=True,
+            )
+            rank = 0
+            for name, count in ranked[:SYS_TMP_ROOT_FEATURE_RANK_LIMIT]:
+                rank += 1
+                parts.append(f"sys_tmp_root_other_{kind}_feature{rank}={name}")
+                parts.append(f"sys_tmp_root_other_{kind}_feature{rank}_count={count}")
+            parts.append(f"sys_tmp_root_other_{kind}_feature_ranked={rank}")
+            parts.append(
+                f"sys_tmp_root_other_{kind}_feature_omitted={max(0, len(ranked) - rank)}")
 
     precandidates = breakdown.get("sys_tmp_reclaim_precandidates")
     if isinstance(precandidates, dict):
