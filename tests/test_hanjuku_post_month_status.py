@@ -3308,3 +3308,41 @@ def test_battle_resume_keeps_task_work_even_when_starved():
     post.resume_after_battle(mem, {'ally': 'ゼウス'})
     assert 'post_month_status' in _flow(mem)
     assert not [r for r in mem['_records'] if r['decision'] == 'post_month_boss_scan_resume_dropped']
+
+
+def test_post_month_releases_a_foreign_yes_no_prompt():
+    """docich#7661: the Sugiyama concert invite sat 101 zero-input observations
+    in wait_repair because every stage only answers its owned kinds and the
+    prompt never reached yes_no_step."""
+    invite = 'すずやまこうじろう たたかいのあいま おんがくで ひとを いやしてみませんか?うむッ!いかんッ!'
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'wait_repair'
+    _flow(mem)['house'] = {'phase': 'castle_verify', 'chapter': 1, 'general': 'ゼウス',
+                           'source': 'アルマムーン', 'age': 0, 'total': 0,
+                           'seen': [], 'pending': [], 'castles': []}
+    screen = Screen([], None, invite, kind='yes_no')
+    assert post.step(screen, mem, None) is None
+    # The stage survives; the scan resumes once the event is dismissed.
+    assert state['stage'] == 'wait_repair'
+    assert any(r['decision'] == 'post_month_yes_no_ceded' for r in mem['_records'])
+
+    # Holding the same prompt is not re-recorded on every observation.
+    before = len(mem['_records'])
+    assert post.step(screen, mem, None) is None
+    assert sum(1 for r in mem['_records'][before:] if r['decision'] == 'post_month_yes_no_ceded') == 0
+
+
+def test_post_month_yes_no_release_clears_when_the_event_ends():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['stage'] = 'await_map'
+    screen = Screen([], None, 'なにかのえらぶできごとうむッ!いかんッ!', kind='yes_no')
+    assert post.step(screen, mem, None) is None
+    assert state.get('yes_no_ceded')
+    # The next non-yes/no frame clears the dedupe key so a repeated identical
+    # prompt later in the same month is still recorded once more.
+    post.step(Screen([], None, '', kind='map'), mem, None)
+    assert 'yes_no_ceded' not in state

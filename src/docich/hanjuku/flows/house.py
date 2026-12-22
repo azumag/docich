@@ -1634,6 +1634,23 @@ def _step_once(screen, mem, frame):
         _record(mem, 'aborted', reason='既存の緊急帰還を優先し、卵修理の移動を中断')
         _finish(mem)
         return None
+    if state and screen.kind == 'yes_no':
+        # docich#7661: no phase of the scan or repair transaction produces a
+        # yes/no prompt itself — the owned kinds are menus, rosters, status
+        # panels, sortie_confirm and the gift list. A yes/no here is a foreign
+        # monthly event; the phase machine only answers its own kinds and used
+        # to hold the prompt with zero input forever. Release it to yes_no_step
+        # (the owner of those decisions); the phase state survives and resumes
+        # once the event is dismissed.
+        key = (screen.text or '')[-40:]
+        if state.get('yes_no_ceded') != key:
+            state['yes_no_ceded'] = key
+            _record(mem, 'yes_no_ceded', screen=screen.kind,
+                    observed_metric={'phase': state.get('phase')},
+                    reason='家・修理の取引に無関係な選択イベントが前面に出たため、回答は yes_no の担当へ委ねる')
+        return None
+    if state:
+        state.pop('yes_no_ceded', None)
     if state is None:
         tick = int(mem.get('tick') or 0)
         scope = [mem.get('chapter'), mem.get('month')]
