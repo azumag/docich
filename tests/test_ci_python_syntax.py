@@ -39,6 +39,9 @@ def test_the_job_does_not_depend_on_the_selected_suite():
     job = WORKFLOW.read_text().split('  python-syntax:\n', 1)[1].split('\n  workflow-lint:\n', 1)[0]
     assert '    if:' not in job
     assert '    needs:' not in job
+    # The checks compileall cannot make live in the same job.
+    assert 'pipx run ruff==' in job
+    assert "git ls-files -z 'ops/*.sh' 'scripts/*.sh' 'lib/*.sh' | xargs -0 -r shellcheck" in job
 
 
 def _compile(tmp_path: Path, targets: list[str], broken: str | None = None) -> subprocess.CompletedProcess:

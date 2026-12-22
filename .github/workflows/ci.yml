@@ -51,7 +51,10 @@ jobs:
       - name: Reject shell errors bash -n cannot see
         # Error severity only (e.g. ``local`` outside a function). SC2148 is
         # excluded because sourced libraries have no shebang.
-        run: git ls-files -z 'ops/*.sh' 'scripts/*.sh' 'lib/*.sh' | xargs -0 shellcheck -s bash -S error -e SC2148
+        run: |
+          git ls-files -z 'ops/*.sh' 'scripts/*.sh' 'lib/*.sh' | xargs -0 -r shellcheck -s bash -S error -e SC2148
+          # Launchers have no suffix; let each shebang choose the dialect.
+          git grep -lzE '^#!.*[/ ](ba)?sh( |$)' -- bin | xargs -0 -r shellcheck -S error
 
   workflow-lint:
     # #5997 merged a vm-operations.yml whose `if:` expression had one paren
