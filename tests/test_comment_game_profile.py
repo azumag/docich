@@ -300,7 +300,7 @@ def test_hanjuku_profile_keeps_a_fresh_game_over_terminal_state(tmp_path, field)
 
 
 @pytest.mark.parametrize(("reason", "needle"), [
-    ("game_clear", "クリアエンディング（めでたし）"),
+    ("game_clear", "クリアエンディングに到達"),
     ("screen_stalled", "画面停滞"),
     ("input_stalled", "入力停滞"),
 ])

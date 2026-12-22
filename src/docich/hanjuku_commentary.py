@@ -568,7 +568,7 @@ def recap_body(runtime_dir, run_state) -> str:
     if terminal_reason == 'game_clear':
         # Owner 2026-12-15: a clear is celebrated, never framed as a loss
         # with a "next time" plan.  This body is the end-of-corner chat line.
-        return clear_chat_body(runtime_dir)
+        return clear_chat_body(runtime_dir, run_state)
 
     records = list(_decisions(runtime_dir))
     if not records:
@@ -904,11 +904,18 @@ def _clear_facts(runtime_dir):
     }
 
 
-def clear_chat_body(runtime_dir) -> str:
+def _ending_text_read(run_state) -> bool:
+    """False only when the clear was proven by the boss win, not by the text."""
+    evidence = run_state.get('clear_ending_evidence') if isinstance(run_state, dict) else None
+    return not (isinstance(evidence, dict) and evidence.get('source') == 'final_boss_win')
+
+
+def clear_chat_body(runtime_dir, run_state=None) -> str:
     """The clear ending's short chat line (the voice gets the long reflection)."""
     facts = _clear_facts(runtime_dir)
     reach = f'第{facts["chapter"]}話まで' if facts['chapter'] else '最後まで'
-    text = f'半熟英雄、{reach}勝ち抜き、「めでたし　めでたし」のクリアエンディングに到達しました！'
+    seen = '「めでたし　めでたし」のクリアエンディングに到達' if _ending_text_read(run_state) else 'ゲームクリアを達成'
+    text = f'半熟英雄、{reach}勝ち抜き、{seen}しました！'
     if facts['hero'] and facts['month']:
         year, month = facts['month']
         text += f'主人公「{facts["hero"]}」の遠征は、ゲームの暦で{year}年{month}月まで続きました。'
@@ -931,7 +938,9 @@ def clear_reflection_body(runtime_dir, run_state=None) -> str:
 
     # (sentence, drop priority): 0 is never dropped; a higher number is
     # dropped first when the reflection would exceed the audio limit.
-    parts = [('やりました！ついに、ついに画面に「めでたし　めでたし」の文字が現れました！', 0)]
+    parts = [('やりました！ついに、ついに画面に「めでたし　めでたし」の文字が現れました！'
+              if _ending_text_read(run_state) else
+              'やりました！ついに、ついに最後のボスを打ち倒しました！', 0)]
     if chapter:
         parts.append((f'半熟英雄、第{chapter}話まですべての戦いを勝ち抜き、'
                       '見事クリアエンディングに到達です！', 0))

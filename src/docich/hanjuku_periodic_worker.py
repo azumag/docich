@@ -86,6 +86,9 @@ def current(g, game, runtime, request, *, now=None):
         raise periodic.PeriodicError('fence_lost')
     if not request['at'] <= now < request['expires_at']:
         raise periodic.PeriodicError('stale')
+    # Written during the boss phase, spoken over the ending: never.
+    if periodic.finale(runtime, run, now) is not None:
+        raise periodic.PeriodicError('stale')
     return run
 
 

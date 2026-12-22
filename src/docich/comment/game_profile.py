@@ -28,7 +28,7 @@ import sys
 import time
 from pathlib import Path
 
-from .. import hanjuku_family
+from .. import hanjuku_family, hanjuku_finale
 from . import hanjuku_glossary, paper_corner_profile, tsuitate_corner_profile
 
 SCHEMA = 1
@@ -69,8 +69,9 @@ HANJUKU_RULES_EN = (
     "【Current Game Rules (半熟英雄)】\n"
     "Hanjuku Hero is a Super Famicom realtime simulation RPG with monthly command phases, "
     "organized into 12 chapters. Send generals out to capture enemy castles and aim to defeat "
-    "each chapter's boss. In battle, generals use normal attacks, eggs to summon egg monsters, "
-    "and trump cards. During the monthly phase, spend funds on internal affairs such as "
+    "each chapter's boss. Chapter 12 is the last: its boss changes form (クーモン, スーモン, "
+    "ボイルド), and defeating it for good plays the clear ending, which is the game clear. "
+    "In battle, generals use normal attacks, eggs to summon egg monsters, and trump cards. During the monthly phase, spend funds on internal affairs such as "
     "reinforcements, purchases, and castle construction. Never explain it with the Soviet game's "
     "rules (countries, merging, score). Do not invent current screen details, unconfirmed wins "
     "or losses, or detailed mechanics missing from this memo; answer naturally within confirmed "
@@ -81,6 +82,7 @@ HANJUKU_RULES_JA = (
     "\t【現在のゲームの基本ルール（半熟英雄）】\n"
     "\t- SFC版のリアルタイム＋月次コマンド制シミュレーションRPGで、全12話構成\n"
     "\t- 将軍を出撃させて敵城を制圧し、各話のボス撃破を目指す\n"
+    "\t- 最終話は第12話。ボスはクーモン→スーモン→ボイルドと形を変え、倒し切るとクリアエンディングが流れて全話クリア（ゲームクリア）\n"
     "\t- 戦闘では通常攻撃のほか、たまご（エッグ）によるエッグモンスター召喚や切り札を使って戦う\n"
     "\t- 毎月の月次フェーズでは資金を使った補充・購入・築城などの内政を行う\n"
     "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測で作らず、確認できる事実の範囲で自然に答えること。聞かれていないのに「確認できていません」と前置きしないこと"
@@ -460,6 +462,8 @@ def speedrun_state(state_dir: Path | None, now: float | None = None) -> str:
 
 
 HANJUKU_STALE_SEC = 30
+#: A clear stays the news until the corner hands over.
+HANJUKU_CLEARED_SEC = 600
 HANJUKU_EVENT_WINDOW_SEC = 90
 HANJUKU_DECISIONS_MAX_BYTES = 5 * 1024 * 1024
 HANJUKU_DECISIONS_TAIL_BYTES = 128 * 1024
@@ -622,13 +626,30 @@ def _hanjuku_measured_facts(policy: dict, bot: dict) -> tuple[list[str], bool]:
     return facts, core_fact
 
 
+def _hanjuku_finale_fact(found: dict) -> str:
+    """What a reply must know once the final boss is down (hanjuku_finale)."""
+    form = _hanjuku_safe_text(found.get("form"), 16)
+    if found["stage"] == "cleared":
+        return ("最終話（第12話）のボスを倒し、クリアエンディングに到達。全話クリア（ゲームクリア）でこの挑戦は終わった。"
+                "まだ攻略中・ボス戦中とは言わず、クリアを喜び、祝福や感想に応じること。")
+    if found["stage"] == "ending":
+        return ("いまはクリアエンディングの最中。最終話（第12話）のボスはもう倒し終え、全話クリア（ゲームクリア）。"
+                "まだボス戦中・これからボスとは言わず、クリアを喜び、祝福や感想に応じること。")
+    if found.get("won"):
+        return (f"最終話（第12話）のボス「{form}」に勝った直後で、いまは戦闘画面でも地図画面でもない。"
+                "ボスは形を変えて続くことがあり、このままクリアエンディングへ進むこともある。"
+                "まだボス戦中とも、クリア確定とも言い切らず、勝ったことを喜ぶこと。"
+                "視聴者がエンディングやクリアを祝っているときは否定せず一緒に喜ぶこと。")
+    return (f"最終話（第12話）のボス「{form}」との戦いのあと、しばらく戦闘画面でも地図画面でもない。"
+            "勝敗とエンディングかどうかは未確認なので、まだボス戦中とも勝ったとも言い切らないこと。"
+            "視聴者がエンディングやクリアを祝っているときは否定せず一緒に喜ぶこと。")
+
+
 def _hanjuku_terminal_fact(run: dict) -> str:
     reason = run.get("terminal_reason")
     candidate = bool(run.get("terminal_candidate"))
     if reason == "game_over" or (not reason and candidate):
         return "直前にゲームオーバー（タイトル画面へ復帰）。"
-    if reason == "game_clear":
-        return "直前にクリアエンディング（めでたし）へ到達。"
     if reason == "screen_stalled":
         return "直前に画面停滞を検出して今回の挑戦が終了。"
     if reason == "input_stalled":
@@ -822,29 +843,38 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
                 or any(type(trace.get(key)) is not type(active.get(key))
                        or trace.get(key) != active.get(key) for key in keys)):
             return empty
-        terminal_fact = _hanjuku_terminal_fact(run)
-        if run.get("playing") is not True and not terminal_fact:
-            return empty
         now_sec = time.time() if now is None else now
+        policy = bot.get("policy")
+        policy = policy if isinstance(policy, dict) else {}
+        finale = hanjuku_finale.stage(runtime_dir, run, policy.get("chapter"), now_sec)
+        # The run state alone proves these two; the bot may be idle by then.
+        ended = finale is not None and finale["stage"] in {"ending", "cleared"}
+        terminal_fact = "" if finale else _hanjuku_terminal_fact(run)
+        if run.get("playing") is not True and not terminal_fact and not ended:
+            return empty
         observed = run.get("observed_at")
+        limit = (HANJUKU_CLEARED_SEC if finale and finale["stage"] == "cleared"
+                 else HANJUKU_STALE_SEC)
         if (type(observed) not in (int, float) or isinstance(observed, bool)
-                or not math.isfinite(observed) or not 0 <= now_sec - observed <= HANJUKU_STALE_SEC):
+                or not math.isfinite(observed) or not 0 <= now_sec - observed <= limit):
             return empty
         try:
             bot_mtime = os.lstat(bot_path).st_mtime
         except OSError:
             return empty
-        if not 0 <= now_sec - bot_mtime <= HANJUKU_STALE_SEC:
+        if not ended and not 0 <= now_sec - bot_mtime <= HANJUKU_STALE_SEC:
             return empty
         latest = _read_json_bounded(switch_path, 256 * 1024)
         if (not isinstance(latest, dict) or latest.get("phase") != "ready"
                 or latest.get("active") != active):
             return empty
 
-        policy = bot.get("policy")
-        policy = policy if isinstance(policy, dict) else {}
-        facts, core_fact = _hanjuku_measured_facts(policy, bot)
-        event_facts = _hanjuku_recent_event_facts(runtime_dir, active, now_sec)
+        if finale:
+            # Chapter, HP and "last battle" would read as the boss phase.
+            facts, core_fact, event_facts = [_hanjuku_finale_fact(finale)], True, []
+        else:
+            facts, core_fact = _hanjuku_measured_facts(policy, bot)
+            event_facts = _hanjuku_recent_event_facts(runtime_dir, active, now_sec)
         if event_facts is None:
             return empty
         facts = [terminal_fact, *event_facts, *facts] if terminal_fact else [*event_facts, *facts]
@@ -853,7 +883,7 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
         if not facts or not core_fact:
             return empty
         glossary_memo = _safe_hanjuku_glossary(
-            comments_text, state_names=hanjuku_glossary.state_panel_names(policy))
+            comments_text, state_names=() if finale else hanjuku_glossary.state_panel_names(policy))
         if glossary_memo:
             facts.append(glossary_memo)
 
