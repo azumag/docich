@@ -2388,9 +2388,14 @@ def _expire_spent_sorties(mem):
                 and measured):
             # Retain the previously established observed-end behavior; a
             # timeout alone must never manufacture a source resident.
-            if not isinstance(garrison.get(source), list):
+            # A recruit leaves the staging castle's list unread; rebuilt from this
+            # one name it would read as a castle the hero has left (g1754
+            # 2026-12-22 17:05). The next order reads everyone there.
+            staging = chart.boss_staging(mem.get('chapter') or 0)
+            if (not isinstance(garrison.get(source), list)
+                    and not (staging and staging['castle'] == source)):
                 garrison[source] = []
-            if general not in garrison[source]:
+            if isinstance(garrison.get(source), list) and general not in garrison[source]:
                 garrison[source].append(general)
             # #4415: this is bookkeeping, not a fresh roster read. Without
             # dropping the page timestamp a write-back after a general was
