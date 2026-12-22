@@ -3007,8 +3007,10 @@ def _boss_camp_within_exemption(mem, general, row):
 def _build_camp_abandon_incident(runtime, state, after, stay, now):
     mem = after.get('policy') or {}
     context = _context(after)
-    rows = _read_decisions(runtime, max(0.0, float(now) - 120), now,
-                           state.get('identity'))
+    rows_wide = _read_decisions(runtime, max(0.0, float(now) - 1800), now,
+                                state.get('identity'))
+    rows = [row for row in rows_wide
+            if type(row.get('at')) in (int, float) and row['at'] >= float(now) - 120]
     counts = _decision_counts(rows)
     departures, launch_events = _departures(rows)
     month_sorties = (context or {}).get('month_sorties') or {}
@@ -3031,6 +3033,20 @@ def _build_camp_abandon_incident(runtime, state, after, stay, now):
                  'observations': 0, 'max_gap_s': 0.0, 'started_clean': True}
     identity = state.get('identity') or {}
     row = stay.get('row') or {}
+    recall_names = ('retreat_recheck_unconfirmed', 'retreat_recheck_invalidated',
+                    'retreat_recheck_pending', 'camp_status_recall_pending',
+                    'recall_arrival_status_started', 'recall_in_castle_observed')
+    recall_rows = [r for r in rows_wide
+                   if r.get('decision') in recall_names
+                   and r.get('general') in (None, stay.get('general'))]
+    recall_attempts = [
+        {'decision': r.get('decision'),
+         'general': r.get('general'),
+         'at': r.get('at'),
+         'reason': _bounded_text(r.get('reason'), 96),
+         'resulting_event': _bounded_text(r.get('resulting_event'), 64)}
+        for r in recall_rows[-5:]
+    ]
     record = {
         'schema': SCHEMA,
         'event': 'camp_abandoned',
@@ -3064,6 +3080,7 @@ def _build_camp_abandon_incident(runtime, state, after, stay, now):
             'order_start': counts.get('order_start', 0),
             'order_launched': counts.get('order_launched', 0),
         },
+        'recall_attempts': recall_attempts,
         'plan': copy.deepcopy((context or {}).get('plan') or {}),
         'world': copy.deepcopy((context or {}).get('world') or {}),
         'flow': copy.deepcopy((context or {}).get('flow') or {}),
@@ -8446,8 +8463,18 @@ def render(record):
             f" / 壊れ: {bool(stay.get('broken'))} / 状態: {stay.get('status_text') or '不明'}",
             f"- 城候補: {stay.get('castle_candidate') or '不明'}"
             f" / 最終観測tick: {stay.get('last_tick')}",
-            '',
         ]
+        recall_attempts = record.get('recall_attempts')
+        if isinstance(recall_attempts, list) and recall_attempts:
+            body.append('- 帰還の試行（直近30分）:')
+            for attempt in recall_attempts[:5]:
+                if isinstance(attempt, dict):
+                    body.append(f"  - {attempt.get('decision') or '不明'}"
+                                f" [{attempt.get('resulting_event') or '-'}]"
+                                f": {attempt.get('reason') or '理由なし'}")
+        else:
+            body.append('- 帰還の試行（直近30分）: 記録なし——キューインすら起きていないか月またぎで窓外')
+        body.append('')
     if sortie_cards:
         carried_observed = sortie_cards.get('carried_observed') is True
         body += [

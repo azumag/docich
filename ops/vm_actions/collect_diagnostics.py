@@ -10186,6 +10186,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2172-cursor-one-hold",
             "hanjuku-chart-v2169-ch9-no-egg-repair",
             "hanjuku-chart-v2171-protect-exclusions",
+            "hanjuku-chart-v2174-camp-recall-evidence",
             "hanjuku-chart-v2159-dark-eggman-melee",
             "hanjuku-chart-v2167-audit-previous-month",
             "hanjuku-chart-v2108-source-probe-negative",

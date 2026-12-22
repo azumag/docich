@@ -2348,6 +2348,40 @@ def test_camp_abandon_is_recorded_and_titled(runtime_dir):
     assert len(seen) == 1
 
 
+def test_camp_abandon_carries_the_recall_attempt_evidence(runtime_dir):
+    value = _camp_state('1-1', 1000, 1100, first_tick=850)
+    note(runtime_dir, 1095, 'retreat_recheck_unconfirmed', general='カシュー',
+         reason='一覧の走査が遮られたため入力せず退避', resulting_event='needs_observation')
+    note(runtime_dir, 1098, 'camp_status_recall_pending', general='カシュー',
+         reason='本人ステータスの在営を確認',
+         resulting_event='camp_observed_position_unconfirmed')
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1100)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    attempts = record['recall_attempts']
+    assert [a['decision'] for a in attempts] == [
+        'retreat_recheck_unconfirmed', 'camp_status_recall_pending']
+    rendered = audit.render(record)
+    assert '帰還の試行' in rendered
+    assert 'retreat_recheck_unconfirmed' in rendered
+    assert '一覧の走査が遮られた' in rendered
+
+
+def test_camp_recall_evidence_excludes_other_generals_and_old_rows(runtime_dir):
+    value = _camp_state('1-1', 3000, 4000, first_tick=850)
+    note(runtime_dir, 3950, 'retreat_recheck_unconfirmed', general='ナストリーニ',
+         reason='別将軍の失敗理由', resulting_event='needs_observation')
+    note(runtime_dir, 100, 'camp_status_recall_pending', general='カシュー',
+         reason='30分窓より古い試行', resulting_event='camp_observed_position_unconfirmed')
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=4000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    assert record['recall_attempts'] == []
+    assert '記録なし' in audit.render(record)
+
+
 def test_camp_must_stay_three_consecutive_months(runtime_dir):
     first = _camp_state('1-1', 1000, 1100, first_tick=1000)
     audit.observe(runtime_dir, audit.capture(first), first, [], now=1100)
