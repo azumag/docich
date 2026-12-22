@@ -16,7 +16,7 @@ from dataclasses import asdict, replace as _replace
 
 from ..judgment.battle import _general_egg_rescue_recheck, note_general_station, note_station_left
 from . import egg_bait
-from ..os_layer.screen import Screen, _card_picker_rows, panel_name_reads_as
+from ..os_layer.screen import Battle, Screen, _card_picker_rows, panel_name_reads_as
 from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_experience as experience
 from ... import hanjuku_reference as reference
@@ -1818,6 +1818,45 @@ def adopt_opening_panel(screen, mem):
             enemy=b.enemy, ally=b.ally, castle=cur.get('castle'), side=cur.get('side'),
             observed_metric={'age': age, 'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
             reason='開幕直後の敵召喚で2枚目の戦闘パネルが出ないため、最初に読めたパネルから戦闘記録を開く')
+    return cur
+
+
+OPENING_MENU_TICKS = 5
+
+
+def adopt_opening_menu(screen, mem):
+    """Judge a fight whose command box opened before its second panel.
+
+    The B sent over the first panel opens the box, and the box hides the
+    second reading a battle record waits for. The box then had no owner and was
+    closed again (g1754 2026-12-22: eight of eighteen openings lost 3-6 s this
+    way, each at low HP). Run the ordinary opening judgment on the panel that
+    was read, so the open box belongs to the flow that asked for it.
+    """
+    sent, panel = mem.get('opening_menu_b_sent'), mem.get('battle_opening_panel')
+    if (mem.get('battle') or not isinstance(sent, dict) or not isinstance(panel, dict)
+            or getattr(screen, 'kind', None) not in ('battle_menu', 'battle_menu_pending')):
+        return None
+    reading = [panel.get('enemy'), panel.get('ally')]
+    if (sent.get('reading') != reading or mem.get('battle_seen') != reading
+            or not 0 <= int(mem.get('tick') or 0) - int(panel.get('tick') or 0)
+            <= OPENING_MENU_TICKS):
+        return None
+    if any(general_max_hp('しゅじんこう' if name == NAME else name) is None for name in reading):
+        return None         # a name garbled by the fade must not open a record
+    if type(panel.get('enemy_hp')) is not int or panel['enemy_hp'] <= 0:
+        return None
+    b = Battle(panel['enemy'], panel['enemy_hp'], panel['ally'], panel['ally_hp'])
+    army = panel.get('army')         # the box may cover a side of the field
+    battle_step(_replace(screen, kind='battle', battle=b,
+                         field_soldiers=tuple(army) if army else None), mem)
+    cur = mem.get('battle')
+    if not isinstance(cur, dict):
+        return None
+    cur['opening_panel_adopted'] = True
+    _record(mem, 'battle_opening_menu_adopted', **_battle_labels(cur),
+            observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
+            reason='先行Bでメニューが先に開いたため、最初に読めたパネルで開幕の判断を行い、閉じずに使う')
     return cur
 
 
