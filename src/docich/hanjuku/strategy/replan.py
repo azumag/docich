@@ -28,7 +28,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _boss_companion_unfit, _sortie_key, _sortie_ordered,
                                _spawned_boss_open,
                                drop_retired_step_context,
-                               _distance, _hero_egg_broken, _hero_station, _holds_egg,
+                               _distance, _enemy_distance, _hero_egg_broken, _hero_station, _holds_egg,
                                _hero_source_alternative, _orders, _plan_pending, _ready, _reserved_targets,
                                _reserved_target_counts, _sortie_reserved_target,
                                RETAKE_WAVE_CONCURRENT_LIMIT,
@@ -1345,6 +1345,63 @@ def _ch12_home_hub_gather(mem, owned, busy, heading=()):
     return moves, set(roster)
 
 
+# Owner 2026-12-22: 「問題はボス出撃ではなく、他の城をすぐ取り返されること。
+# 取り返しに時間がかかること」. While the boss is open every hub spare was booked
+# for a boss wave, so the captured castles stood on one general each (g1754: 22
+# at ヘリオポリス, one in each of the other four) and fell to one lost defence.
+THIN_GARRISON_WANT = 2       # defenders a captured castle should hold
+THIN_GARRISON_LIMIT = 2      # reinforcements per plan
+THIN_GARRISON_SPARES = 4     # the hub keeps at least this many for its sorties
+
+
+def _thin_garrison_moves(mem, owned, busy, heading=()):
+    """第11・12話のボス攻略中、守備1名の城へハブから2人目を先に送る移動。
+
+    完全に読めた名簿だけを根拠にし、行軍中・到着未確認の城は対象にしない。
+    送るのは主人公が居るハブの余剰からで、残留数と出撃用の余剰を残す。
+    卵持ちを優先する（敵の開幕召喚に、卵なしの守備将軍は打つ手がない）。
+    """
+    chapter = mem.get('chapter') or 0
+    hub = chart.hero_hub(chapter)
+    if chapter not in routes.HERO_GUARD_CHAPTERS or not hub or hub not in owned:
+        return []
+    if _hero_station(mem, owned) != hub or routes.hero_hub_sequence_in_progress(mem):
+        return []
+    garrison = _world(mem).get('garrison') or {}
+    home = chart.home_castle(chapter)
+    thin = []
+    for castle in owned:
+        names = garrison.get(castle)
+        if (castle in (hub, home) or chart.is_boss_castle(castle)
+                or not isinstance(names, list) or not names
+                or len({n for n in names if isinstance(n, str)}) >= THIN_GARRISON_WANT
+                or castle in heading or routes.unread_dispatches(mem, castle)
+                or not routes.allowed(mem, hub, castle)
+                or not routes.transfer_allowed(mem, hub, castle)):
+            continue
+        # A leg that failed this month must not use up another castle's slot.
+        if _filter_failed_move_legs(mem, [{'source': hub, 'target': castle}]):
+            thin.append(castle)
+    if not thin:
+        return []
+    away = set(busy) | set(_world(mem).get('general_location_unknown') or ())
+    present = [g for g in dict.fromkeys(routes.sender_roster(mem, hub) or ())
+               if isinstance(g, str) and g not in away]
+    room = len(present) - routes.source_keep(mem, hub) - THIN_GARRISON_SPARES
+    spares = sorted((g for g in present if g != NAME),
+                    key=lambda g: _defense_score(mem, g), reverse=True)
+    # A lost castle behind one of ours can only be retaken from that castle, and
+    # one defender may not leave it (``_interim_source``): staff those first.
+    gates = {_march_blocker(chapter, hub, c, owned) for c in mem.get('lost') or ()
+             if c in chart.castles(chapter) and c not in owned}
+    thin.sort(key=lambda c: (c not in gates, _enemy_distance(mem, c), c))
+    return [{'general': general, 'source': hub, 'target': castle, 'cards': [],
+              'after': None, 'purpose': 'move', 'thin_garrison': True,
+              'note': f'暫定: 守備1名の{castle}が一戦で落ちないよう、'
+                      f'{_general_label(general)}を{hub}から送る'}
+             for general, castle in zip(spares[:max(0, min(room, THIN_GARRISON_LIMIT))], thin)]
+
+
 def _ch12_unreachable_empty(mem, owned, heading, home, hub):
     """第12話: ハブから直接送れず、本城からは送れる、空の自城（ワフェルダ）。
 
@@ -2463,6 +2520,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     hero_sequence_reserved = _hero_sequence_attack_reservation(mem, owned, busy)
     planned_busy = (set(hub_reserved) | {o['general'] for o in home_relay}
                     | hero_sequence_reserved)
+    # Booked before the boss waves take every spare the hub has.
+    thin_moves = (_thin_garrison_moves(mem, owned, busy | planned_busy, heading)
+                  if boss_open else [])
+    planned_busy |= {o['general'] for o in thin_moves}
     planned_probe_sources = set()
     # Sources the stale-roster reread below picked: their order is a
     # read-only roster probe, so the deploy flow reads the list and backs out
@@ -3479,6 +3540,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # first direction only.
     pairs = set()
     unique_moves = []
+    thin_targets = {o['target'] for o in thin_moves}
+    moves = [m for m in moves if m.get('target') not in thin_targets]
     # owner 2026-11-27: この月に「移動元に残す将軍がいない」で失敗した leg は
     # 再計画しない（毎回新しい step 名で同じ失敗を繰り返していた）。
     moves = _filter_failed_move_legs(mem, moves)
@@ -3555,11 +3618,28 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                               and id(o) not in front_ids]
     # 第11・12話では波状攻撃を駐留回しより前に置く（16件上限の切り詰めで波が先に
     # 落ちると出撃増にならない。切り詰め側でも第11・12話の攻撃・奪還を保護する）。
+    # Owner 2026-12-22: 奪われた城の奪還はボス波より先に、1城1件ずつ出す。以前は
+    # 先頭の1件だけが先で、残りは最大15件のボス波の後ろだった (g1742: 奪われた
+    # 5城のうち奪還が出たのは2城)。発進に失敗し続ける城は従来どおり後ろに残す。
+    urgent_retakes = []
+    if chapter in routes.HERO_GUARD_CHAPTERS and boss_open:
+        stalled = {c for c, steps in _failed_retakes(mem).items()
+                   if len(steps) >= RETAKE_STALL_FAILS}
+        seen = {o.get('target') for o in front}
+        for order in known_retakes:
+            target = order.get('target')
+            if target in seen or target in stalled:
+                continue
+            seen.add(target)
+            urgent_retakes.append(order)
+        urgent_ids = {id(o) for o in urgent_retakes}
+        tail = [o for o in tail if id(o) not in urgent_ids]
     wave_block = ((*wave_orders, *stage_more, *rotation) if chapter in (11, 12)
                   else (*stage_more, *rotation, *wave_orders))
     # 第12話のハブ集結（本城→ハブ）は奪還・ボス波・中継より先に並べる
     # （オーナー 2026-12-15: 集結を優先し、各城への分散はその後ハブから）。
-    for order in (*due_orders, *hub_gather, *home_relay, *front, *staffing, *waves, *boss_wave_orders,
+    for order in (*due_orders, *hub_gather, *home_relay, *front, *urgent_retakes, *thin_moves,
+                  *staffing, *waves, *boss_wave_orders,
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):
@@ -4987,6 +5067,7 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             # The promoted hub reinforcement keeps its flag so a later replan
             # does not mint a second promoted move while this one is queued.
             **({'hub_first': True} if order.get('hub_first') is True else {}),
+            **({'thin_garrison': True} if order.get('thin_garrison') is True else {}),
             # The chapter-9 boss gather's trusted hero move has to reach deploy
             # as such; otherwise the generic picker refuses the named hero and
             # the same move is reissued without ever starting the boss wave.
@@ -5006,11 +5087,27 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     orders = accepted
     trimmed = []
     if len(orders) > chart_adjust.MAX_ORDERS:
+        # The first retake of each lost castle and the thin-garrison moves
+        # outrank the boss waves: they stand before them in the plan, and a
+        # cut that dropped them would leave only boss orders again.
+        # A retake that keeps failing to launch stays behind them, as planned.
+        vital_ids = set()
+        vital_targets = {c for c, steps in _failed_retakes(mem).items()
+                         if len(steps) >= RETAKE_STALL_FAILS}
+        for o in orders if mem.get('chapter') in routes.HERO_GUARD_CHAPTERS else ():
+            if o.get('thin_garrison') is True:
+                vital_ids.add(id(o))
+            elif (o.get('purpose') == 'retake' and o.get('source_probe') is not True
+                    and o.get('target') not in vital_targets):
+                vital_targets.add(o.get('target'))
+                vital_ids.add(id(o))
+
         def _protected(o):
             # 第11・12話の通常攻撃・奪還も保護する（16件超過時に波状攻撃が先に落ちて
             # 「押し出し・出撃増」と逆になるため。2026-12-14 / 2026-12-21）。
             return (chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
                     or o.get('hero_escort_move') is True
+                    or id(o) in vital_ids
                     or (mem.get('chapter') in (11, 12) and o.get('purpose') in ('attack', 'retake')))
         protected = [o for o in orders if _protected(o)]
         rest = [o for o in orders if not _protected(o)]
@@ -5022,11 +5119,12 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             # 保護15件で1件・16件で4件という崖があった。レビュー必須5）。
             reserve = min(4, len(rest))
             if len(protected) > chart_adjust.MAX_ORDERS - reserve:
-                hard = [o for o in protected
-                        if chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
-                        or o.get('hero_escort_move') is True]
-                soft = [o for o in protected
-                        if not (chart.is_boss_castle(o.get('target'))
+                hard = [o for o in protected if id(o) in vital_ids]
+                hard += [o for o in protected if id(o) not in vital_ids and (
+                        chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
+                        or o.get('hero_escort_move') is True)]
+                soft = [o for o in protected if id(o) not in vital_ids
+                        and not (chart.is_boss_castle(o.get('target'))
                                 or o.get('hero_hub_move') is True
                                 or o.get('hero_escort_move') is True)]
                 soft_room = max(0, chart_adjust.MAX_ORDERS - reserve - len(hard))
