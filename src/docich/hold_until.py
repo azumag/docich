@@ -12,14 +12,16 @@ import time
 
 LOOK_AFTER_S = 3.0        # the shortest measured turn took about 4.5 s
 LOOK_EVERY_S = 0.1        # plus about 0.3 s for the capture itself
-MAX_HOLD_S = 9.0          # other observers wait 15 s for the input gate
+MAX_HOLD_S = 9.0          # other users of the input gate wait INPUT_WAIT_S
+LOOK_TIMEOUT_S = 2.0      # a stuck capture must not keep the button down
+INPUT_WAIT_S = 15.0       # longer than the longest hold plus one stuck capture
 LOOKS = 4
 CURSOR_WIDTH, CURSOR_HEIGHT = 32, 24
 TOLERANCE = 24
 
 
 def _changed_box(a, b, width):
-    """The bounding (width, height) of the pixels that differ, or None."""
+    """The bounding (width, height, left, top) of the differing pixels, or None."""
     if a == b:
         return None
     left, right, top, bottom = width, -1, None, 0
@@ -32,7 +34,7 @@ def _changed_box(a, b, width):
         if xs:
             left, right = min(left, xs[0]), max(right, xs[-1])
             top, bottom = y if top is None else top, y
-    return None if top is None else (right - left + 1, bottom - top + 1)
+    return None if top is None else (right - left + 1, bottom - top + 1, left, top)
 
 
 def cursor_blinks(frames, width):
@@ -53,8 +55,8 @@ def hold_until_command(xkit, keys, look, fallback_ms, *, clock=time.monotonic, s
     and leaves the ordinary fixed hold. The keys are always released.
     """
     start = clock()
-    xkit.keydown(keys)
     try:
+        xkit.keydown(keys)
         sleep(LOOK_AFTER_S)
         frames = []
         while clock() - start < MAX_HOLD_S:

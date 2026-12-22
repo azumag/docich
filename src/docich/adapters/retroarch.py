@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .. import procs
 from ..actions import Action
-from ..hold_until import hold_until_command
+from ..hold_until import INPUT_WAIT_S, LOOK_TIMEOUT_S, hold_until_command
 from ..hanjuku_family import ORIGINAL, hotload, is_hanjuku, module
 from ..game_switch import (DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec,
                            RoundBoundaryUnsupportedError, atomic_write_json)
@@ -457,7 +457,7 @@ class RetroArchAdapter(Adapter):
         family_game = (self.ctx.game.name
                        if is_hanjuku(self.ctx.game.name) else ORIGINAL)
         hotload_module = hotload(family_game)
-        with (input_gate(runtime_dir, time.monotonic() + 5) if runtime_dir else nullcontext()):
+        with (input_gate(runtime_dir, time.monotonic() + INPUT_WAIT_S) if runtime_dir else nullcontext()):
             if runtime_dir:
                 self._honor_autosave(runtime_dir)
                 require_input_open(runtime_dir)
@@ -478,7 +478,8 @@ class RetroArchAdapter(Adapter):
         family_game = (self.ctx.game.name if is_hanjuku(self.ctx.game.name) else ORIGINAL)
         shot = self.ctx.xkit.screenshot(
             self._runtime_dir() / 'screenshots' / 'hold.png', native["width"], native["height"],
-            window_id=native["window"], low_latency=True)
+            window_id=native["window"], low_latency=True,
+            timeout=LOOK_TIMEOUT_S)
         frame = module(family_game, 'hanjuku_pixels').read_png(Path(shot)).resized()
         return frame.rgb, frame.width
 

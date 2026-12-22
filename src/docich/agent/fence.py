@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from ..hold_until import INPUT_WAIT_S
+
 
 class FenceLost(SystemExit):
     """Terminal exit for an agent worker whose fence no longer matches.
@@ -98,7 +100,7 @@ def read_canonical(state_dir: Path) -> Mapping[str, object]:
     return state
 
 
-def shared_section(state_dir: Path, fn, *, timeout_s: float = 5.0):
+def shared_section(state_dir: Path, fn, *, timeout_s: float = INPUT_WAIT_S):
     """Run ``fn`` under a short shared game-switch lock (design v2 §6).
 
     The coordinator holds the exclusive lock across transitions, so a short

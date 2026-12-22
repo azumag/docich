@@ -2245,10 +2245,11 @@ def test_monster_menu_uses_the_first_skill_on_our_turn():
     independent = state['policy']['battle']['independent']
     assert independent['kind'] == 'monster_menu' and independent['action'] == 'skill1'
     assert independent['key'].startswith('monster_menu|1|クイーン|ゼウス|1-A3|')
-    # Same menu: the choice is held instead of being re-decided.
+    # The hold ran until the next command box, so this menu is a new turn.
+    assert actions[-1]['until'] == 'command'
     actions, state = decide(frame, state)
     assert actions[0]['buttons'] == ['a']
-    assert not [r for r in state['_records'] if r['decision'] == 'monster_menu_choice']
+    assert [r for r in state['_records'] if r['decision'] == 'monster_menu_choice']
 
 
 def test_monster_menu_keeps_useful_attack_despite_half_hp_or_less():

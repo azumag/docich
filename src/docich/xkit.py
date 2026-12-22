@@ -33,7 +33,7 @@ class XKit:
         return self.display_ready()
 
     def screenshot(self, out_path: Path, width: int, height: int, *, window_id: str | None = None,
-                   low_latency: bool = False) -> Path:
+                   low_latency: bool = False, timeout: float | None = None) -> Path:
         out_path = Path(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp_name = tempfile.mkstemp(
@@ -63,6 +63,7 @@ class XKit:
                 ],
                 env_extra=self._env(),
                 check=True,
+                timeout=timeout,
             )
             os.replace(tmp_path, out_path)
         finally:
