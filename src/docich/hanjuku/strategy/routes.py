@@ -1191,10 +1191,8 @@ def staging_arm(mem):
     if book['phase'] == 'abandoned':
         # Abandoning stops a hero who cannot get there. Once he is seen standing
         # in the staging castle there is nothing left to give up.
-        from ..os_layer.world import NAME
-        roster = (_world(mem).get('garrison') or {}).get(spec['castle'])
-        sighted = _hero_sighted(mem, spec['castle'])
-        if ((sighted is None and not (isinstance(roster, list) and NAME in roster))
+        sighted = _hero_sighted(mem, spec['castle'], whole=True)
+        if (sighted is None
                 or _hero_elsewhere(mem, book, spec['castle'])):
             return 'abandoned'
         book.update(phase='ready', since=now, started=now, reverts=0)
@@ -1227,7 +1225,7 @@ def _hero_status_tick(mem, castle):
     from ..os_layer.roster import run_identity
     from ..os_layer.world import NAME
     from ..state.regions import flow
-    newest = None
+    newest, unsettled = None, False
     for book in (mem.get('general_statuses'), flow(mem).get('post_month_status')):
         rows = book.get('statuses') if isinstance(book, dict) else None
         row = rows.get(NAME) if isinstance(rows, dict) else None
@@ -1237,30 +1235,38 @@ def _hero_status_tick(mem, castle):
                 or scope[0] != mem.get('chapter')
                 or book.get('identity') != run_identity(mem.get('_run_identity'))):
             continue
-        if NAME in (book.get('dirty') or ()):
-            return None
-        if newest is None or row['tick'] > newest['tick']:
-            newest = row
-    if (newest is None or newest.get('location') != 'castle'
+        dirty = book.get('dirty') or ()
+        # Only one of the two books says which fields a battle unsettled.
+        fields = dirty.get(NAME) if isinstance(dirty, dict) else (
+            ('location',) if NAME in dirty else ())
+        moved = 'location' in (fields or ())
+        # The newer reading decides; at the same tick the unsettled one does.
+        if newest is None or (row['tick'], moved) > (newest['tick'], unsettled):
+            newest, unsettled = row, moved
+    if (newest is None or unsettled or newest.get('location') != 'castle'
             or newest.get('castle') != castle or newest.get('castle_pending')
             or newest.get('castle_evidence') == 'previous_named_roster'):
         return None
     return newest['tick']
 
 
-def _hero_sighted(mem, castle):
+def _hero_sighted(mem, castle, whole=False):
     """Tick of the newest sighting of the hero in ``castle``, else None.
 
     A list page is a lower bound of the residents, so naming him is proof he
     stood there, and so is his own status panel. The sighting holds until he is
-    ordered out or a newer whole read omits him.
+    ordered out or a newer whole read omits him. ``whole`` also accepts the
+    castle's complete list, held to the same contradictions as any page.
     """
     from ..os_layer.world import NAME, _en_route
     world = _world(mem)
     page = (world.get('garrison_partial_tick') or {}).get(castle)
     if NAME not in ((world.get('garrison_partial') or {}).get(castle) or ()):
         page = None
-    tick = max((t for t in (page, _hero_status_tick(mem, castle)) if type(t) is int),
+    listed = None
+    if whole and NAME in ((world.get('garrison') or {}).get(castle) or ()):
+        listed = (world.get('garrison_tick') or {}).get(castle)
+    tick = max((t for t in (page, listed, _hero_status_tick(mem, castle)) if type(t) is int),
                default=None)
     if (tick is None or NAME in _en_route(mem)[0]
             or NAME in (world.get('general_location_unknown') or ())):
