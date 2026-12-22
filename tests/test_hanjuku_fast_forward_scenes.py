@@ -12,7 +12,8 @@ from docich.hanjuku.flows import battle_menus, egg_recovery, month
 from docich.hanjuku.os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES,
                                               FAST_FORWARD_HOLD_A_FRAMES,
                                               SUMMON_TURN_HOLD_A_FRAMES,
-                                              SUMMON_TURN_HOLD_DELAY_MS, hold_a, pad)
+                                              SUMMON_TURN_HOLD_DELAY_MS,
+                                              SUMMON_TURN_HOLD_TICKS, hold_a, pad)
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import Screen, egg_chant_line, parse
@@ -132,13 +133,23 @@ def test_only_an_attack_row_of_the_egg_battle_box_is_followed_by_a_turn_hold(row
     assert got == (held(choice) if follows else choice)
 
 
-@pytest.mark.parametrize('chosen,follows', [
-    ('skill1', True), ('skill2', True), ('retreat', False), (None, False)])
-def test_only_a_skill_of_our_monster_is_followed_by_a_turn_hold(chosen, follows):
-    choice, menu = [pad('a')], Screen([], None, '', kind='monster_menu')
-    got = battle_menus.summon_turn_hold(
-        menu, {'monster_menu_choice': chosen}, 'monster_menu', choice)
-    assert got == (held(choice) if follows else choice)
+def test_the_hold_counts_its_own_time_and_forgets_the_predicted_row():
+    mem = {'tick': 10, '_summon_turn_hold': True, 'monster_menu_cursor': 40}
+    menu, choice = Screen([], None, '', kind='monster_menu'), [pad('a')]
+    assert battle_menus.summon_turn_hold(menu, mem, 'monster_menu', choice) == held(choice)
+    # MONSTER_STALL_SAME_TURN_TICKS / LAMPKIN_SEND_WINDOW: the next box, seen on
+    # the second observation after this one, is not this box drawn again.
+    assert mem == {'tick': 10 + SUMMON_TURN_HOLD_TICKS}
+    # The mark belongs to one observation only.
+    assert battle_menus.summon_turn_hold(menu, mem, 'monster_menu', choice) is choice
+
+
+@pytest.mark.parametrize('key', [
+    'enemy_general_menu', 'enemy_general_menu_pending', 'enemy_status_menu'])
+def test_the_enemys_own_box_gets_no_turn_hold(key):
+    choice = [pad('a')]
+    assert battle_menus.summon_turn_hold(
+        attack_box(0), {key: {'waits': 9}}, 'egg_battle_menu', choice) is choice
 
 
 @pytest.mark.parametrize('kind,actions', [
@@ -146,4 +157,4 @@ def test_only_a_skill_of_our_monster_is_followed_by_a_turn_hold(chosen, follows)
     ('egg_battle_menu_pending', [pad('a')]), ('battle_menu', [pad('a')]), ('text', [pad('a')])])
 def test_other_inputs_and_screens_get_no_turn_hold(kind, actions):
     assert battle_menus.summon_turn_hold(
-        attack_box(0, kind), {'monster_menu_choice': 'skill1'}, kind, actions) is actions
+        attack_box(0, kind), {'_summon_turn_hold': True}, kind, actions) is actions

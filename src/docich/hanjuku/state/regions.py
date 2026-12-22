@@ -365,6 +365,7 @@ KEY_OWNERSHIP = {
     # --- FLOW: 手順セッション状態 ---
     '_map_registration_hold': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # decide冒頭で毎回popされる一時ホールド
     '_map_cursor_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の屋根補正証拠。decide冒頭で破棄し末尾で取り出す
+    '_summon_turn_hold': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 自軍召喚獣の技を確定した観測の印。decide末尾で消費する
     '_align_observation': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の屋根合わせ診断値。decide冒頭で破棄
     '_nav_hold_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の方向ホールド証拠。decide冒頭で破棄し末尾で取り出す
     '_menu_navigation_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 実測Rピッカーの現観測だけに束縛する周期用証拠

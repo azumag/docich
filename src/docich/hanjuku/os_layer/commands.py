@@ -40,6 +40,7 @@ PAGE_TURN_HOLD_A_FRAMES = 30
 # shortest measured turn (about 240 frames), so a page of every turn is still read.
 SUMMON_TURN_HOLD_A_FRAMES = 180
 SUMMON_TURN_HOLD_DELAY_MS = 500
+SUMMON_TURN_HOLD_TICKS = 3          # observations its 3.5 s would have held
 BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
 

@@ -63,7 +63,8 @@ from ..judgment.balloon import balloon_assessment, balloon_command_selected
 from ..judgment.akematsu import akematsu_assessment, akematsu_command_selected
 from ..judgment.omedetori import omedetori_assessment, omedetori_command_selected
 from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, FAST_FORWARD_HOLD_A_FRAMES,
-                                 SUMMON_TURN_HOLD_A_FRAMES, SUMMON_TURN_HOLD_DELAY_MS, _battle_menu_to,
+                                 SUMMON_TURN_HOLD_A_FRAMES, SUMMON_TURN_HOLD_DELAY_MS, SUMMON_TURN_HOLD_TICKS,
+                                 _battle_menu_to,
                                  a_advance_actions, hold_a, menu_to, pad)
 from ..os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _current, _fold_skill, _options
 from ..os_layer.world import NAME
@@ -2218,12 +2219,18 @@ def summon_turn_hold(screen, mem, kind, actions):
     three looks each. A press started 0.5 s after the choice meets the attack's
     first page, far from any box: eight replayed turns averaged 634 frames
     against 739, and none lost its next choice.
+
+    ``mem['tick']`` counts observations, and several rules tell a redrawn box
+    from the next turn by three or four of them, so the hold's own time is added.
     """
+    chosen = mem.pop('_summon_turn_hold', None)
     if not a_advance_actions(actions):
         return actions
     if kind == 'monster_menu':
-        attack = mem.get('monster_menu_choice') in ('skill1', 'skill2')
-    elif kind == 'egg_battle_menu':
+        attack = chosen is True
+    elif kind == 'egg_battle_menu' and not any(
+            isinstance(mem.get(key), dict) for key in (
+                'enemy_general_menu', 'enemy_general_menu_pending', 'enemy_status_menu')):
         cur = _current(screen)
         rows = ([cur[2]] if cur else
                 [w for _, y, w in _options(screen) if y == screen.menu_cursor and w])
@@ -2232,6 +2239,10 @@ def summon_turn_hold(screen, mem, kind, actions):
         return actions
     if not attack:
         return actions
+    # The next box opens on its top row; a turn whose pages were all skipped
+    # must not start from the row predicted for this one.
+    mem.pop('monster_menu_cursor', None)
+    mem['tick'] = int(mem.get('tick') or 0) + SUMMON_TURN_HOLD_TICKS
     return [*actions, {'type': 'wait', 'ms': SUMMON_TURN_HOLD_DELAY_MS},
             hold_a(SUMMON_TURN_HOLD_A_FRAMES)]
 
@@ -7293,4 +7304,7 @@ def monster_menu_step(screen: Screen, mem):
     if action in _monster_status_repeat_slots(owner, ally, enemy, lampkin_skills):
         _note_monster_status_tried(mem, cur_battle, ally, enemy, action,
                                    lampkin_skills[1] if action == 'skill2' else lampkin_skills[0])
+    if owner == 'ally' and action != 'retreat' and not (special_cycle or lampkin_cycle):
+        # The move-counting monsters keep their page-by-page turns.
+        mem['_summon_turn_hold'] = True
     return [pad('a')]

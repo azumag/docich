@@ -21,6 +21,7 @@ returning [] forever.
 from __future__ import annotations
 
 import json
+from itertools import takewhile
 from pathlib import Path
 
 from docich.hanjuku_bot import decide
@@ -104,7 +105,9 @@ def observe(name, state, records):
     next_state = {key: value for key, value in updated.items()
                   if key not in ('_records', '_experience')}
     next_state['policy'] = json.loads(json.dumps(next_state['policy']))
-    return [list(a.get('buttons') or []) for a in actions if isinstance(a, dict)], next_state
+    # The long hold after an attack choice belongs to test_hanjuku_fast_forward_scenes.
+    presses = takewhile(lambda a: a.get('type') == 'pad', actions)
+    return [list(a.get('buttons') or []) for a in presses], next_state
 
 
 def test_bottom_page_is_scrolled_up_not_closed_with_b():
