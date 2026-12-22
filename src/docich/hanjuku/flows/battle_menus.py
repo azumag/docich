@@ -837,8 +837,26 @@ def _has_monster_menu_context(screen):
     rows = getattr(screen, 'menu_rows', None) or ()
     has_skill = any('もどれ' not in ''.join((getattr(line, 'known', '') or '').split())
                     for line in rows)
-    if not has_skill:
+    return has_skill and _has_readable_summon_panel(screen)
+
+
+def _has_egg_battle_menu_context(screen):
+    """True when a summon command box shows both sides and an attack row.
+
+    A fade never carries all of this.  Holding the live box as one starved
+    ``egg_battle_step`` for three minutes (g1754 2026-12-22 14:09, ビシソワーズ
+    27 / とうめいにんげん 44) after an opening B left an orphan claim behind.
+    Whose turn the box belongs to stays the decision of ``egg_battle_step``.
+    """
+    if screen.kind != 'egg_battle_menu':
         return False
+    words = {word for line in getattr(screen, 'menu_rows', None) or ()
+             for _, word in line.spans()}
+    return bool(words & {'こうげき', 'もうこうげき'}) and _has_readable_summon_panel(screen)
+
+
+def _has_readable_summon_panel(screen):
+    """Both sides of the summon panel name a fighter with HP above zero."""
     panel = {row.side: row for row in (getattr(screen, 'egg_rows', None) or ()) if row.side}
     ally, enemy = panel.get('ally'), panel.get('enemy')
     return (
@@ -913,7 +931,8 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
     if not parent and (screen.kind not in {
             'unknown', 'text', 'battle_menu_pending', 'okunote_menu',
             'monster_menu', 'monster_menu_pending', 'egg_choice_menu', 'egg_battle_menu'}
-            or _has_monster_menu_context(screen)):
+            or _has_monster_menu_context(screen)
+            or _has_egg_battle_menu_context(screen)):
         mem.pop('orphan_battle_menu', None)
         mem.pop('resume_battle_menu', None)
         _record(mem, 'battle_menu_reobserved',
