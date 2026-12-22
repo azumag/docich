@@ -51,10 +51,7 @@ def observe(screen, mem):
             old.update(hp=hp, tick=tick)
         return
     mem['final_boss_form'] = {'form': form, 'hp': hp, 'tick': tick}
-    if (FORM_ORDER[form] >= EGG_FIRST_FROM
-            and (before is None or FORM_ORDER.get(before, 0) < EGG_FIRST_FROM)):
-        # "Dealt nothing" was measured against an earlier form.
-        mem.pop('boss_no_damage', None)
+    mem.pop('boss_no_damage', None)         # measured against an earlier form
     _record(mem, 'final_boss_form_seen', enemy=form,
             observed_metric={'form': form, 'hp': hp, 'before': before,
                              'egg_first': egg_first(mem)},

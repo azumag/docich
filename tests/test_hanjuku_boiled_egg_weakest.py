@@ -8,15 +8,11 @@ import pytest
 
 from docich import hanjuku_reference as reference
 from docich.hanjuku.os_layer.world import NAME
+from docich.hanjuku.state import egg_memory
 from docich.hanjuku.strategy import final_boss, orders
 
 BOSS = {'step': '12-B1', 'general': NAME, 'target': 'ボス', 'purpose': 'attack'}
 NAMES = [NAME, 'キャラウェイ', 'タピオカ', 'バトウラ', 'ブカティーニ']
-
-
-def strength(name):
-    hp, combat = reference.general_strength(name)[:2]
-    return hp * combat
 
 
 def memory(form=None):
@@ -51,9 +47,8 @@ def test_earlier_forms_keep_the_plain_weak_first_order(form):
 @pytest.mark.parametrize('form', ['サナギボイルド', 'ボイルド'])
 def test_boiled_gets_usable_eggs_first_and_weakest_among_them(form):
     ordered = orders._order_hero_alternatives(BOSS, memory(form), NAMES)
-    eggs = sorted(['タピオカ', 'バトウラ'], key=strength)
     current = {'タピオカ': 40, 'バトウラ': 60}
-    eggs = sorted(eggs, key=lambda g: current[g] * reference.general_strength(g)[1])
+    eggs = sorted(current, key=lambda g: current[g] * reference.general_strength(g)[1])
     assert ordered[:2] == eggs
     assert set(ordered[2:]) == {'キャラウェイ', 'ブカティーニ'}
     assert NAME not in ordered
@@ -67,6 +62,13 @@ def test_the_hero_alone_is_never_offered_against_boiled():
 def test_a_general_at_zero_hp_is_not_an_egg_user():
     mem = memory('ボイルド')
     mem['general_statuses']['statuses']['タピオカ']['hp'] = 0
+    assert keys(mem, NAMES[1:])[0] == 'バトウラ'
+
+
+def test_an_egg_broken_in_battle_outranks_the_older_status_row():
+    mem = memory('ボイルド')
+    egg_memory.observe(mem, 'タピオカ', present=False, broken=True,
+                       source=egg_memory.BATTLE_BROKEN)
     assert keys(mem, NAMES[1:])[0] == 'バトウラ'
 
 

@@ -63,12 +63,10 @@ CLEAR_STALL_EVIDENCE = 'stall_after_clear_ending'
 # staff roll the game never shows its title. It holds 「めでたし めでたし」 for
 # about 200 s and then starts chapter 12 over at its party picker, so neither
 # the title nor the stall proof ever came and the bot replayed the chapter.
-# Play screens coming back this long after the accepted ending read are the
-# clear. Any real play in between voids it: a stray read never ends a run.
-CLEAR_RESTART_EVIDENCE = 'play_restarted_after_clear_ending'
-CLEAR_RESTART_SECONDS = 120
+# The printed month going back below the month of the accepted ending read is
+# the restart: nothing else in a run makes the calendar run backwards there.
+CLEAR_RESTART_EVIDENCE = 'chapter_restarted_after_clear_ending'
 CLEAR_RESTART_STREAK = 3
-CLEAR_RESTART_PHASES = frozenset({'shop', 'month_menu', 'field_menu', 'battle'})
 CLEAR_FRAME = 'clear-ending.png'
 _BOT_RECORD_LIMIT = 8 * 1024 * 1024
 # A released game_over cannot re-latch for this long (the title stays up while
@@ -237,15 +235,12 @@ def terminal(runtime_dir: Path, identity: dict):
     kind=reason
     loop_evidence=state.get('terminal_evidence') == hanjuku_repetition.EVIDENCE
     if reason=='game_clear' and state.get('terminal_evidence') == CLEAR_RESTART_EVIDENCE:
-        read=state.get('clear_ending_evidence')
-        read_at=read.get('at') if isinstance(read,dict) else None
+        streak=state.get('clear_restart_streak')
         if not (valid and state.get('clear_ending_seen') is True
+                and isinstance(state.get('clear_ending_evidence'),dict)
                 and state.get('gameplay_seen') is True
-                and state.get('phase') in CLEAR_RESTART_PHASES
-                and state.get('clear_restart_streak',0)>=CLEAR_RESTART_STREAK
-                and state.get('clear_restart_void') is not True
-                and type(read_at) in (int,float) and math.isfinite(read_at)
-                and state.get('observed_at',0)-read_at>=CLEAR_RESTART_SECONDS):
+                and state.get('phase')=='shop'
+                and type(streak) is int and streak>=CLEAR_RESTART_STREAK):
             raise AdapterError('invalid Hanjuku terminal evidence')
         return state
     if reason=='game_clear' and state.get('terminal_evidence') == CLEAR_STALL_EVIDENCE:
@@ -326,6 +321,31 @@ def _bot_chapter(runtime_dir: Path):
     policy = record.get('policy')
     chapter = policy.get('chapter') if isinstance(policy, dict) else None
     return chapter if type(chapter) is int else None
+
+
+def _bot_month(runtime_dir: Path):
+    """The bot's current 'year-month', or None; read with ``_bot_chapter``."""
+    try:
+        policy = read_record(runtime_dir / 'hanjuku_bot.json', limit=_BOT_RECORD_LIMIT).get('policy')
+    except AdapterError:
+        return None
+    month = policy.get('month') if isinstance(policy, dict) else None
+    return month if _month_number(month) is not None else None
+
+
+def _month_number(text):
+    year, _, month = text.partition('-') if isinstance(text, str) else ('', '', '')
+    return int(year) * 12 + int(month) if year.isdecimal() and month.isdecimal() else None
+
+
+def _header_month(frame: Frame):
+    """The month printed on this screen as a comparable number, or None."""
+    try:
+        from .hanjuku_screen import parse as _parse
+        header = _parse(frame).header
+        return header['year'] * 12 + header['month'] if header else None
+    except Exception:
+        return None
 
 
 def _keep_clear_frame(runtime_dir: Path, frame: Frame):
@@ -409,7 +429,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
                     'frame_sha256': digest, 'text': _ending_text[:80]}
             if played and chapter == CLEAR_ENDING_CHAPTER:
                 clear_ending = True
-                clear_evidence = {**seen, 'frame': _keep_clear_frame(runtime_dir, frame)}
+                clear_evidence = {**seen, 'month': _bot_month(runtime_dir), 'frame': _keep_clear_frame(runtime_dir, frame)}
             else:
                 # The new-game opening line (or any other non-final read) is
                 # kept for diagnosis only; it must never arm the clear.
@@ -443,21 +463,18 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
             and math.isfinite(cleared_at) and 0 <= wall - cleared_at < GAME_OVER_CLEAR_GRACE_S):
         reason = None
         candidate = False
-    # ``field`` is left out of both sides: ending fades misread as it.
-    clear_restart, restart_streak = False, 0
-    restart_void = clear_ending and old.get('clear_restart_void') is True
-    if clear_ending and played and playing and phase in CLEAR_RESTART_PHASES:
-        raw = old.get('clear_restart_streak')
-        restart_streak = min((raw if type(raw) is int and raw >= 0 else 0) + 1,
-                             CLEAR_RESTART_STREAK)
-        if restart_streak >= CLEAR_RESTART_STREAK and not restart_void and not reason:
-            read_at = (clear_evidence or {}).get('at')
-            clear_restart = (type(read_at) in (int, float) and math.isfinite(read_at)
-                             and wall - read_at >= CLEAR_RESTART_SECONDS)
-            if clear_restart:
-                reason = 'game_clear'
-            else:
-                restart_void = True
+    restart_streak = 0
+    if clear_ending and played and playing and phase == 'shop':
+        ended, shown = _month_number((clear_evidence or {}).get('month')), None
+        if ended is not None:
+            shown = _header_month(frame)
+        if shown is not None and shown < ended:
+            raw = old.get('clear_restart_streak')
+            restart_streak = min((raw if consecutive and type(raw) is int and raw >= 0 else 0) + 1,
+                                 CLEAR_RESTART_STREAK)
+    clear_restart = not reason and restart_streak >= CLEAR_RESTART_STREAK
+    if clear_restart:
+        reason = 'game_clear'
     if not reason and duration>=STALL_SECONDS:
         reason='screen_stalled'
     # #1369: observations kept arriving while no input was sent (an animated
@@ -596,7 +613,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
            'name_entered':named,'gameplay_seen':played,'clear_ending_seen':clear_ending,
            'clear_ending_evidence':clear_evidence,'clear_text_ignored':clear_ignored,
            'clear_stall_reason':clear_stall,'clear_recorded':recorded,
-           'clear_restart_streak':restart_streak,'clear_restart_void':restart_void,
+           'clear_restart_streak':restart_streak,
            'title_text':_title_text,
            'checkpoint_started':restored,'checkpoint_start_request':checkpoint_bound,
            'terminal_candidate':candidate,'title_since':title_since,'title_count':title_count,

@@ -93,7 +93,11 @@ def _sortie_key(mem, name, *, weakest_first=False, index=0):
     if weakest_first and final_boss.egg_first(mem):
         # Owner 2026-12-23: ボイルドには卵を使える将軍を弱い順に送る。Without
         # one left, the ordinary weak-first order follows.
-        return (0 if usable_egg and hp != 0 else 1, *key)
+        # An egg broken or spent in battle is written to egg_memory only, so an
+        # older status row must not put that general at the front.
+        usable = (usable_egg and hp != 0
+                  and egg_memory.egg_rank(mem, name, row if isinstance(row, dict) else None) != 2)
+        return (0 if usable else 1, *key)
     return key
 
 
