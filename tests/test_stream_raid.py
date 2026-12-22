@@ -481,6 +481,27 @@ def test_followers_are_tried_when_every_live_raider_refuses(tmp_path):
 
 
 def test_many_refusing_raiders_do_not_use_up_the_follower_attempts(tmp_path):
+    # Within the Helix rate ceiling, refusing raiders must not exhaust the
+    # follower's chance: the priority loop falling through is what the
+    # followers loop is for.
+    root, state_dir = _root(tmp_path)
+    raiders = [str(200 + index) for index in range(3)]
+    _write_received(root, [_received_event(user_id, f"e{user_id}") for user_id in raiders])
+    fake = FakeTwitch(
+        own_stream=_own_stream(),
+        streams={user_id: _stream(user_id) for user_id in [*raiders, "300"]},
+        followers_pages=[[_follower("300")]],
+        raid_statuses={**dict.fromkeys(raiders, 400), "300": 200},
+    )
+    _chats, _audios, chat, audio = _collector()
+    result = _run(root, state_dir, fake, enqueue_chat_fn=chat, enqueue_audio_text_fn=audio)
+    assert result["target"]["user_id"] == "300"
+
+
+def test_mass_refusal_stops_at_the_helix_rate_ceiling_before_the_follower(tmp_path):
+    # Twitch allows 10 raid POSTs per 10 minutes. More refusing raiders than
+    # the ceiling must stop the attempt loop entirely — pushing on to the
+    # follower would spend POSTs Twitch is guaranteed to 429 (#7712).
     root, state_dir = _root(tmp_path)
     raiders = [str(200 + index) for index in range(raid.MAX_CANDIDATES + 1)]
     _write_received(root, [_received_event(user_id, f"e{user_id}") for user_id in raiders])
@@ -492,7 +513,34 @@ def test_many_refusing_raiders_do_not_use_up_the_follower_attempts(tmp_path):
     )
     _chats, _audios, chat, audio = _collector()
     result = _run(root, state_dir, fake, enqueue_chat_fn=chat, enqueue_audio_text_fn=audio)
-    assert result["target"]["user_id"] == "300"
+    assert result.get("target") is None or result.get("status") not in ("starting", "raided")
+    assert len(fake.raid_targets) == raid.RAID_POST_LIMIT
+
+
+def test_raid_rate_ledger_persists_across_loads(tmp_path):
+    root, state_dir = _root(tmp_path)
+    state = raid.default_state()
+    state["raid_posts"] = [100.0, 200.0]
+    raid._atomic_write_json(state_dir / "state.json", state)
+    assert raid.load_state(state_dir / "state.json")["raid_posts"] == [100.0, 200.0]
+
+
+def test_a_conflict_aborts_the_whole_attempt_instead_of_burning_candidates(tmp_path):
+    root, state_dir = _root(tmp_path)
+    raiders = [str(200 + index) for index in range(3)]
+    _write_received(root, [_received_event(user_id, f"e{user_id}") for user_id in raiders])
+    fake = FakeTwitch(
+        own_stream=_own_stream(),
+        streams={user_id: _stream(user_id) for user_id in raiders},
+        raid_statuses={raiders[0]: 409, raiders[1]: 200, raiders[2]: 200},
+    )
+    _chats, _audios, chat, audio = _collector()
+    result = _run(root, state_dir, fake, enqueue_chat_fn=chat, enqueue_audio_text_fn=audio)
+    assert result["status"] == "aborted_conflict"
+    # Already raiding another channel: the next candidates cannot succeed either.
+    assert len(fake.raid_targets) == 1
+    # A terminal abort is not retried by the next tick for the same event.
+    assert "aborted_conflict" in raid.TERMINAL_STATUSES
 
 
 def test_leftover_starting_event_is_never_resent(tmp_path):
