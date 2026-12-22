@@ -61,8 +61,32 @@ _MONSTER_INSTANT_DEATH = frozenset(_fold_skill(s)
 INSTANT_DEATH_CANDIDATE_SCORE = 0.5
 
 
+# A status-locked summon is offered only this row in place of its techniques.
+_STATUS_LOCKED_ROW = _fold_skill('じっとがまん')
+# Our command box is drawn in the right half (rows at x=176), the enemy's in
+# the left half (x=40). Same split as battle_menus.HUMAN_COMMAND_SCROLL_X_MIN.
+_OWN_MENU_X_MIN = 168
+
+
+def _menu_column_owner(skill_lines) -> str | None:
+    """The side whose command box holds the rows, from their position."""
+    xs = [spans[0][0] for spans in
+          (line.spans() for line in skill_lines if hasattr(line, 'spans')) if spans]
+    if not xs:
+        return None
+    if min(xs) >= _OWN_MENU_X_MIN:
+        return 'ally'
+    return 'enemy' if max(xs) < _OWN_MENU_X_MIN else None
+
+
 def _monster_owner(skill_lines, ally, enemy) -> str | None:
-    """Which side the visible skill rows belong to, or None when ambiguous."""
+    """Which side the visible skill rows belong to, or None when ambiguous.
+
+    Two copies of one summon share their techniques, and a status-locked
+    summon shows じっとがまん instead of them; the box position settles both.
+    Live 2026-12-22 23:59 なると対なると: with no owner every rule for our own
+    menu was off, so うずまき was sent again and again after it had landed.
+    """
     shown = {_fold_skill(''.join(line.known.split())) for line in skill_lines}
     ally_set = _MONSTER_SKILLS.get(
         _MONSTER_DISPLAY_ALIASES.get(ally.name, ally.name)) if ally else None
@@ -74,6 +98,8 @@ def _monster_owner(skill_lines, ally, enemy) -> str | None:
         return 'ally'
     if hit_enemy and not hit_ally:
         return 'enemy'
+    if hit_ally or shown == {_STATUS_LOCKED_ROW}:
+        return _menu_column_owner(skill_lines)
     return None
 
 

@@ -88,3 +88,28 @@ def test_unread_cursor_after_owner_change_waits_for_new_measurement():
     s.egg_rows=[replace(r,name='ユニコーン') if r.side=='ally' else r for r in s.egg_rows]
     assert monster_menu_step(s,m)==[]
     assert m['monster_menu_cursor_recheck'] is True
+
+
+def mirror(name):
+    return parse(read_png(ROOT / f'g1754-naruto-mirror-{name}.png').resized())
+
+
+def test_naruto_against_naruto_attacks_instead_of_repeating_the_swirl():
+    # Live 2026-12-22 23:59-00:01: both panels say なると, the owner read None
+    # and うずまき was sent every turn, also while the enemy was already dizzy.
+    s = mirror('own')
+    assert [(r.name, r.hp) for r in s.egg_rows] == [('なると', 120), ('なると', 310)]
+    m = memory()
+    m['battle']['enemy_hp'] = 72
+    monster_menu_step(s, m)
+    assert m['monster_menu_choice'] == 'skill1'
+    row = [r for r in m['_records'] if r['decision'] == 'monster_menu_choice'][-1]
+    assert row['observed_metric']['owner'] == 'ally'
+    assert row['observed_metric']['damage_first'] is True
+
+
+@pytest.mark.parametrize('name', ['enemy', 'enemy-dizzy'])
+def test_the_left_box_of_a_mirror_match_is_the_enemys_and_waits(name):
+    m = memory()
+    assert monster_menu_step(mirror(name), m) == []
+    assert not m.get('monster_menu_choice')
