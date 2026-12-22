@@ -58,7 +58,7 @@ const state = {
 };
 
 test("v39 probes the pinned jump again when no past foul is recorded", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v41");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v42");
   const choice = chooseMove(state, { profile, seed: "fixture:pin-memory", pastFoulMoves: [] });
   assert.equal(choice.usi, "5a6c");
 });
