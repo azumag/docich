@@ -74,3 +74,16 @@ def test_an_ordinary_enemy_still_meets_the_egg_after_an_empty_kit(monkeypatch):
     monkeypatch.setattr(battle_menus, '_confirmed_carried_kit', lambda mem, cur: [])
     cur, mem = fight('attack', enemy='サフラン')
     assert p.battle_menu_step(menu(('たまごをつかう', 'きりふだ', 'たいきゃく')), mem) == [p.pad('a')]
+
+
+@pytest.mark.parametrize('exhausted', [True, False])
+def test_an_attacker_with_a_spent_kit_does_not_reopen_the_menu(exhausted):
+    cur, mem = fight('attack')
+    cur.update(resource_menu_observed=True, survival={
+        'cards_exhausted': exhausted, 'cards_checked': 0, 'opens': 1, 'pending_opens': 0,
+        'menu_ticks': 0, 'exhausted': False, 'egg_attempted': False})
+    panel = Screen([], None, '', kind='battle',
+                   battle=Battle('シフォン', 62, 'チコリ', 18), field_soldiers=(None, None))
+    p.battle_step(panel, mem)
+    asked = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_requested']
+    assert bool(asked) is not exhausted

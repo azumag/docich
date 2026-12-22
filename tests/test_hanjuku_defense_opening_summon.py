@@ -145,9 +145,22 @@ def test_a_chant_right_after_the_only_panel_starts_a_summon_scene():
         mem['tick'] += 1
         assert pace(page, mem) == []
     # The panel's age counts from the chant, so his own box can still adopt it.
-    mem['tick'] += 32
+    mem['tick'] += 36       # 44 after the panel, 39 after the chant
     egg_battle_step(summon_menu(), mem)
     assert mem['battle']['ally'] == 'ロックフォール'
+
+
+def test_the_monster_line_counts_but_cannot_extend_the_panel_forever():
+    mem = memory()
+    battle_step(panel(), mem)
+    line = Screen([], None, 'エッグモンスターが あらわれた', kind='text')
+    first = mem['tick']
+    while mem['tick'] - first < battle_menus.RECORDLESS_CHANT_TOTAL_TICKS + 20:
+        mem['tick'] += 5
+        pace(line, mem)
+    assert mem['summon_scene'] is True
+    assert (mem['battle_opening_panel']['tick'] - first
+            <= battle_menus.RECORDLESS_CHANT_TOTAL_TICKS)
 
 
 @pytest.mark.parametrize('age', [None, battle_menus.RECORDLESS_CHANT_TICKS + 1])

@@ -2805,9 +2805,11 @@ def battle_step(screen: Screen, mem):
             return _human_menu_open(cur, 'survival', mem)  # one final live inspection
         conserving = (rescue.get('conserving_melee') is True
                       and _hold_melee_egg(mem, cur, set(rescue.get('conserved_labels') or ())))
-        if cur.get('side') == 'defense' and _copycat_egg_hold(mem, cur) is not None:
+        if ((cur.get('side') == 'defense' or rescue.get('cards_exhausted'))
+                and _copycat_egg_hold(mem, cur) is not None):
             # A defence offers no card row and no おくのて while the egg is
-            # usable, so the menu holds nothing this fight may choose yet.
+            # usable, and an attacker's kit is spent: the menu holds nothing
+            # this fight may choose yet.
             conserving = True
         if not conserving and _conserved_army_recheck(mem, cur):
             _record(mem, 'battle_conserved_army_recheck', **_battle_labels(cur),

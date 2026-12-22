@@ -2146,6 +2146,7 @@ SUMMON_ATTACK_LINES = ('のこうげき!', 'もういっちょ', 'はつめい�
 
 # The chant follows the opening panel within a few looks (21:12:40 -> 21:12:46).
 RECORDLESS_CHANT_TICKS = 10
+RECORDLESS_CHANT_TOTAL_TICKS = 30       # never carries one panel into a later fight
 
 
 def _recordless_enemy_summon(screen, mem):
@@ -2162,10 +2163,12 @@ def _recordless_enemy_summon(screen, mem):
         return False
     if not (egg_chant_line(screen) or 'エッグモンスター' in screen.text.replace(' ', '')):
         return False
-    tick = int(mem.get('tick') or 0)
-    if not 0 <= tick - int(panel.get('tick') or 0) <= RECORDLESS_CHANT_TICKS:
+    tick, noted = int(mem.get('tick') or 0), int(panel.get('tick') or 0)
+    if (not 0 <= tick - noted <= RECORDLESS_CHANT_TICKS
+            or tick - int(panel.setdefault('first_tick', noted)) > RECORDLESS_CHANT_TOTAL_TICKS):
         return False
     panel['tick'] = tick        # still that fight: its command box may adopt the panel
+    mem.pop('opening_menu_b_sent', None)        # the summon took the turn; no box answers that B
     if not mem.get('summon_scene'):
         _record(mem, 'summon_scene_without_record', enemy=panel.get('enemy'), ally=panel.get('ally'),
                 observed_metric={'enemy_hp': panel.get('enemy_hp'), 'ally_hp': panel.get('ally_hp')},
