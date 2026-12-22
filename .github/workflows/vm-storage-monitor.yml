@@ -5,6 +5,11 @@ on:
     - cron: '17 * * * *'
     - cron: '47 * * * *'
   workflow_dispatch:
+  workflow_run:
+    # A successful production deploy is exactly when storage-retention changes
+    # need a fresh measurement; do not wait for the delayed scheduler queue.
+    workflows: ["VM operations"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -27,7 +32,15 @@ jobs:
     if: >-
       ${{ github.ref == 'refs/heads/main' && github.ref_protected == true &&
           (github.event_name == 'schedule' ||
-           (github.actor_id == 9018513 && github.triggering_actor == 'azumag')) }}
+           (github.event_name == 'workflow_dispatch' &&
+            github.actor_id == 9018513 && github.triggering_actor == 'azumag') ||
+           (github.event_name == 'workflow_run' &&
+            github.event.workflow_run.conclusion == 'success' &&
+            github.event.workflow_run.event == 'push' &&
+            github.event.workflow_run.head_branch == 'main' &&
+            github.event.workflow_run.head_repository.full_name == github.repository &&
+            (github.event.workflow_run.actor.id == 9018513 ||
+             github.event.workflow_run.actor.id == 158243242))) }}
     environment: vm-operations
     runs-on: ubuntu-24.04
     timeout-minutes: 10
