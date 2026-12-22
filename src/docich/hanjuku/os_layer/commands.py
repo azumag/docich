@@ -31,6 +31,11 @@ MERCHANT_LIST_RELEASE_MS = 50
 # on top of the hold, so 800 ms kept A down for less than half of the scene
 # (g1754 2026-12-22 15:51-15:52, one press per 1.7 s).
 FAST_FORWARD_HOLD_A_FRAMES = 90
+# Holding A speeds up an animation (recruit dance 534 -> 304 frames), but a
+# worded page only turns on a new press. The recruit scene replayed from a g1754
+# save (2026-12-22) with 54/60/75 frames between holds: 1948/2044/2284 frames
+# when pages were held 90 frames, 1798/1654/1684 when held 30.
+PAGE_TURN_HOLD_A_FRAMES = 30
 BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
 

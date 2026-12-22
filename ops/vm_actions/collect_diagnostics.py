@@ -10108,6 +10108,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2154-hold-contested-castles",
             "hanjuku-chart-v2155-yes-no-cede",
             "hanjuku-chart-v2156-unbought-census-state",
+            "hanjuku-chart-v2157-recruit-page-turns",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

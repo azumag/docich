@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from docich.hanjuku.flows import battle_menus, egg_recovery
+from docich.hanjuku.flows import battle_menus, egg_recovery, month
 from docich.hanjuku.os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES,
                                               FAST_FORWARD_HOLD_A_FRAMES, hold_a, pad)
 from docich.hanjuku.os_layer.phase import classify
@@ -99,3 +99,11 @@ def test_the_human_panel_after_a_recordless_summon_fight_is_not_a_summon_scene()
         Screen([], None, '', kind='battle'), mem, 'battle', 'battle', [], 'panel')
     assert 'summon_scene' not in mem
     assert not mem['battle'].get('summon_scene')
+
+
+@pytest.mark.parametrize('text,worded', [
+    ('8ねん 5のつき 182G', False), ('8ねん 5のつき', False), ('', False),
+    ('8ねん 5のつき 182G「わたしのなは', True), ('それではこうこくを', True),
+])
+def test_only_a_page_with_words_is_turned_instead_of_held(text, worded):
+    assert month._worded_page(Screen([], None, text, kind='text')) is worded

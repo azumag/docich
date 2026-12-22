@@ -20,7 +20,8 @@ from .egg_recovery import MONTH_SUB_EXIT_KINDS, _egg_recovery_step, _individual_
 from .shop import quantity_step
 from ..judgment.battle import _egg_quantities_unknown, _own_egg_empty
 from ..state import egg_memory
-from ..os_layer.commands import (FAST_FORWARD_HOLD_A_FRAMES, MENU_NAV_BATCH_MAX,
+from ..os_layer.commands import (FAST_FORWARD_HOLD_A_FRAMES, PAGE_TURN_HOLD_A_FRAMES,
+                                MENU_NAV_BATCH_MAX,
                                 MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
                                 guarded_menu_to, hold_a, menu_confirm_actions,
                                 menu_confirm_batch, menu_to, pad, PAD_TAP_HOLD_MS)
@@ -3008,6 +3009,12 @@ def _recruit_payment_evidence(screen, sub):
     return _month_key(header) == sub.get('key')
 
 
+def _worded_page(screen):
+    """The message box holds words, not just the date and gold of the header."""
+    body = re.sub(r'\s', '', screen.text or '')
+    return bool(re.sub(r'\d*ねん\d*のつき\d*G?', '', body))
+
+
 def _paid_recruit_dance_frame(screen, sub):
     """A non-interactive red-curtain dance frame after the measured 50G payment."""
     return (_recruit_payment_evidence(screen, sub)
@@ -3498,5 +3505,6 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         and not screen.has('かいこに') and screen.kind not in RECRUIT_SHOP_KINDS
         and (kind == 'text' or _paid_recruit_dance_frame(screen, sub)))
     if paid_recruit_advance:
-        return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
+        return [hold_a(PAGE_TURN_HOLD_A_FRAMES if _worded_page(screen)
+                       else FAST_FORWARD_HOLD_A_FRAMES)]
     return actions if actions is not None else [pad('a')]
