@@ -1311,8 +1311,12 @@ def _step_flow(screen, mem, frame, existing):
     if screen.kind == 'text' and state['stage'] not in {CampRecheckStage.RECHECK_READ, CampRecheckStage.RECHECK_ROSTER_READ} and not (
             is_camp_menu(screen) or is_fort_menu(screen) or 'Aボタンでステータスひょうじ' in screen.text):
         gap = state['text_gap'] = int(state.get('text_gap') or 0) + 1
-        if state['stage'] in {RecallStage.MENU, RecallStage.DEST} and gap < TEXT_GAP_LIMIT:
-            return []            # the camp menu is fading; a real message outlasts this
+        from . import house
+        if (state['stage'] in {RecallStage.MENU, RecallStage.DEST} and gap < TEXT_GAP_LIMIT
+                and house.general_status(screen) is None):
+            # The camp menu is fading. A real message outlasts this, and a
+            # readable status panel is a different screen, not a fade.
+            return []
         _defer(mem, state, '別のtext表示で本人UIを失ったため通常の表示処理へ戻す')
         return None
     state.pop('text_gap', None)
