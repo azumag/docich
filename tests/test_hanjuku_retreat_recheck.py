@@ -351,6 +351,20 @@ def test_a_named_return_restarts_when_only_the_field_comes_back():
     assert _flow(mem)['retreat_rechecks']['ゼウス']['status'] == 'needs_observation'
 
 
+def test_a_named_return_waits_out_the_fade_of_its_own_y(monkeypatch):
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
+    mem = memory(); named_menu(mem)
+    _fight(mem, 'アニス')
+    mem.pop('battle'); mem['tick'] += 1
+    assert p.camp_recall_step(Screen([], None, '', kind='world_map'), mem, FRAME) == [p.pad('y')]
+    for _ in range(recall_flow.VIEW_CLOSE_WAIT_TICKS):
+        mem['tick'] += 1
+        assert p.camp_recall_step(Screen([], None, '', kind='unknown'), mem, FRAME) == []
+    mem['tick'] += 1
+    assert p.camp_recall_step(PICKER, mem, FRAME) == [p.pad('y')]
+    assert any(r['decision'] == 'camp_recall_picker_resumed' for r in mem['_records'])
+
+
 def test_a_named_return_is_not_held_for_an_endless_fight(monkeypatch):
     monkeypatch.setattr(recall_flow, 'RECALL_HOLD_TICK_LIMIT', 5)
     mem = memory(); named_menu(mem)
@@ -462,9 +476,27 @@ def test_two_roofs_keep_the_same_failed_camp_backoff_when_map_animates(monkeypat
     assert not (_recall_owner(mem) or None)
 
 
-def test_foreground_preemption_invalidates_status_before_other_policy_input(monkeypatch):
+def test_a_fight_over_the_picker_keeps_the_return_but_not_the_input(monkeypatch):
+    """Combat still gets its own input; the kept return never steers a field."""
     from docich import hanjuku_screen
     mem = memory(); named_menu(mem)
+    monkeypatch.setattr(hanjuku_screen, 'parse', lambda *_a, **_k: Screen([], None, '', kind='battle'))
+    monkeypatch.setattr(p, 'defender_egg_pending_step', lambda *_a: [p.pad('b')])
+    actions, updated = decide(FRAME, {'policy': mem}, run_identity=ID)
+    assert actions == [p.pad('b')]
+    policy = updated['policy']
+    assert policy['flow']['recall']['stage'] == 'dest' and policy['flow']['recall']['battle_return']
+    policy['tick'] += 1
+    assert p.camp_recall_step(MAP, policy, FRAME) == []
+    assert not _recall_owner(policy)
+    assert policy['flow']['retreat_rechecks']['ゼウス']['status'] == 'needs_observation'
+
+
+def test_foreground_preemption_invalidates_status_before_other_policy_input(monkeypatch):
+    from docich import hanjuku_screen
+    mem = memory(); focus(mem)
+    p.camp_recall_step(parse(status('ゼウス', main=False, hp=6)), mem, FRAME)
+    assert _recall_owner(mem)['stage'] != 'dest'
     monkeypatch.setattr(hanjuku_screen, 'parse', lambda *_a, **_k: Screen([], None, '', kind='battle'))
     monkeypatch.setattr(p, 'defender_egg_pending_step', lambda *_a: [p.pad('b')])
     actions, updated = decide(FRAME, {'policy': mem}, run_identity=ID)

@@ -1011,13 +1011,16 @@ def _battle_covers_picker(screen, mem, state):
     owner it went to an unrelated sortie. Keep the return, unless the fight is
     that general's own: his tent, and with it the picker, may be gone.
     """
+    from ..os_layer.world import NAME
     from .recall import RECALL_HOLD_TICK_LIMIT
     battle, tick = mem.get('battle'), mem.get('tick')
     if (not _new_owner(state) or state.get('stage') != RecallStage.DEST
             or _flow(mem).get('month_sub') or type(tick) is not int
             or not (battle or screen.kind in BATTLE_FOREGROUND_KINDS)):
         return False
-    if isinstance(battle, dict) and battle.get('ally') == state.get('general'):
+    heroes = (NAME, 'しゅじんこう')
+    ally, general = (battle.get('ally') if isinstance(battle, dict) else None), state.get('general')
+    if ally and (ally == general or (ally in heroes and general in heroes)):
         return False
     if state.get('covered_tick') != tick:
         # The fight does not age the proof of who stands in this tent.
@@ -1027,7 +1030,7 @@ def _battle_covers_picker(screen, mem, state):
 
 
 def _proof_age(mem, state, tick):
-    return mem['tick'] - tick - int(state.get('covered_ticks') or 0)
+    return max(0, mem['tick'] - tick - int(state.get('covered_ticks') or 0))
 
 
 def interrupt(screen, mem):
@@ -1417,6 +1420,9 @@ def _step_flow(screen, mem, frame, existing):
         return [pad('b')] if is_camp_menu(screen) or screen.kind in ('world_map', 'map_target') else []
     if (screen.kind == 'unknown'
             and state['stage'] not in {RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
+        from .recall import view_closing
+        if view_closing(mem, state):
+            return []       # our own Y is fading the whole map out
         return _wait(mem, state, '未知前景では帰還menuを選択しない')
     # #4881: 帰還は「きかん」(Rピッカー)ではなく「いどう」→ map_target →
     # 自軍城屋根またはYジャンプ(RECALL)で確定するため、dest の map_target を

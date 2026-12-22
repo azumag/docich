@@ -195,6 +195,17 @@ def test_the_picker_under_an_interrupted_view_resumes_the_recall(monkeypatch):
     assert any(r['decision'] == 'camp_recall_picker_resumed' for r in mem['_records'])
 
 
+def test_a_view_is_not_closed_while_the_battle_record_stands():
+    from docich.hanjuku.os_layer.commands import pad
+    mem = _view_after_battle()
+    mem['battle'] = {'ally': 'アニス', 'enemy': 'ミント'}
+    for _ in range(recall_flow.VIEW_CLOSE_WAIT_TICKS):
+        assert map_flow.world_map_step(VIEW, mem, None) == []
+        mem['tick'] += 1
+    # An unfinished record never ends under the view: the hold is bounded.
+    assert map_flow.world_map_step(VIEW, mem, None) == [pad('y')]
+
+
 def test_the_field_under_an_interrupted_view_is_still_mode_loss():
     mem = _view_after_battle()
     map_flow.world_map_step(VIEW, mem, None)

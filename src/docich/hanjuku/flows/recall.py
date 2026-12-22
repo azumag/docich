@@ -566,9 +566,15 @@ def close_interrupted_view(mem, state):
     """Leave the whole map a fight interrupted; ``None`` once that has failed."""
     if state.get('stage') != RecallStage.DEST:
         return None
-    now, sent = int(mem.get('tick') or 0), state.get('view_close_tick')
-    if type(sent) is int and 0 <= now - sent < VIEW_CLOSE_WAIT_TICKS:
+    now = int(mem.get('tick') or 0)
+    if view_closing(mem, state):
         return []           # still fading: a second Y would open the view again
+    if mem.get('battle'):
+        # The record outlives the fight by one frame, and a misread combat
+        # frame must not receive the Y. Bounded: an unfinished record stays.
+        state['view_holds'] = int(state.get('view_holds') or 0) + 1
+        if state['view_holds'] <= VIEW_CLOSE_WAIT_TICKS:
+            return []
     closes = int(state.get('view_closes') or 0)
     if closes >= VIEW_CLOSE_LIMIT:
         return None
@@ -1963,6 +1969,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 state.pop('picker_from_menu', None)
                 state.pop('view_close_tick', None)
                 state.pop('view_closes', None)
+                state.pop('view_holds', None)
                 state['picker_resumed'] = True      # its marker no longer stands on the camp
                 _record(mem, 'camp_recall_picker_resumed', chart_step=None, general=state.get('general'),
                         observed_metric={'goal': state.get('goal'),
