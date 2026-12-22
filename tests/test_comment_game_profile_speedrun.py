@@ -374,7 +374,9 @@ def test_original_hanjuku_profile_contract_is_stable(tmp_path):
         "【Current Game Rules (半熟英雄)】\n"
         "Hanjuku Hero is a Super Famicom realtime simulation RPG with monthly command phases, "
         "organized into 12 chapters. Send generals out to capture enemy castles and aim to defeat "
-        "each chapter's boss. In battle, generals use normal attacks, eggs to summon egg monsters, "
+        "each chapter's boss. Chapter 12 is the last: its boss changes form (クーモン, スーモン, "
+        "ボイルド), and defeating it for good plays the clear ending, which is the game clear. "
+        "In battle, generals use normal attacks, eggs to summon egg monsters, "
         "and trump cards. During the monthly phase, spend funds on internal affairs such as "
         "reinforcements, purchases, and castle construction. Never explain it with the Soviet game's "
         "rules (countries, merging, score). Do not invent current screen details, unconfirmed wins "
@@ -385,6 +387,7 @@ def test_original_hanjuku_profile_contract_is_stable(tmp_path):
         "\t【現在のゲームの基本ルール（半熟英雄）】\n"
         "\t- SFC版のリアルタイム＋月次コマンド制シミュレーションRPGで、全12話構成\n"
         "\t- 将軍を出撃させて敵城を制圧し、各話のボス撃破を目指す\n"
+        "\t- 最終話は第12話。ボスはクーモン→スーモン→ボイルドと形を変え、倒し切るとクリアエンディングが流れて全話クリア（ゲームクリア）\n"
         "\t- 戦闘では通常攻撃のほか、たまご（エッグ）によるエッグモンスター召喚や切り札を使って戦う\n"
         "\t- 毎月の月次フェーズでは資金を使った補充・購入・築城などの内政を行う\n"
         "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測で作らず、確認できる事実の範囲で自然に答えること。聞かれていないのに「確認できていません」と前置きしないこと")

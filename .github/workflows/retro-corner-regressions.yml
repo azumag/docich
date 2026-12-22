@@ -341,6 +341,7 @@ jobs:
             --root-path 'src/docich/hanjuku_manual_cancel.py' \
             --root-path 'src/docich/hanjuku_manual_evidence.py' \
             --root-path 'src/docich/hanjuku_narration.py' \
+            --root-path 'src/docich/hanjuku_finale.py' \
             --root-path 'src/docich/hanjuku_periodic.py' \
             --root-path 'src/docich/hanjuku_periodic_worker.py' \
             --root-path 'src/docich/hanjuku_pixels.py' \
