@@ -63,7 +63,7 @@ CHAT_SOURCE = "stream-raid"
 AUDIO_CONTEXT = "stream-raid"
 
 TERMINAL_STATUSES = frozenset({"raided", "unknown", "starting"})
-FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 _LOGIN_RE = re.compile(r"[a-z0-9_]{1,25}")
 _USER_ID_RE = re.compile(r"[0-9]+")
@@ -806,8 +806,8 @@ def _env_value(env: dict[str, str], key: str, default: str = "") -> str:
 
 
 def _raid_enabled(env: dict[str, str]) -> bool:
-    value = _env_value(env, "STREAM_RAID_ENABLED", "1").lower()
-    return value not in FALSE_VALUES
+    # Off until the owner turns it on explicitly; anything unclear stays off.
+    return _env_value(env, "STREAM_RAID_ENABLED").lower() in TRUE_VALUES
 
 
 def _noon_audit_enabled(env: dict[str, str], soren_root: Path) -> bool:

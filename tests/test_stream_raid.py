@@ -651,7 +651,12 @@ def test_outside_window_does_not_fetch_followers_or_validate(tmp_path):
 def test_disabled_and_paused_do_nothing(tmp_path):
     root, state_dir = _root(tmp_path)
     fake = FakeTwitch(own_stream=_own_stream())
-    assert _run(root, state_dir, fake, env=_env(STREAM_RAID_ENABLED="0"))["status"] == "disabled"
+    unset = _env()
+    del unset["STREAM_RAID_ENABLED"]
+    assert _run(root, state_dir, fake, env=unset)["status"] == "disabled"
+    for value in ("0", "", "false", "off", "maybe"):
+        env = _env(STREAM_RAID_ENABLED=value)
+        assert _run(root, state_dir, fake, env=env)["status"] == "disabled"
     assert fake.calls == []
     marker = root / "tmp" / "state" / "docich_stream.paused"
     marker.write_text("{}", encoding="utf-8")

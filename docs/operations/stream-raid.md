@@ -12,8 +12,8 @@ Twitch の 48 時間強制切断、または日次 JST 12:00 の位相監査
 - `docich-stream-raid.timer`（user unit、毎分）が
   `bin/docich-stream-raid tick --config config/docich.soren-live.toml` を実行する。
 - `src/docich/stream_raid.py` は次を注入可能に持つ（HTTP・時計・乱数・出力関数）。
-  1. `flock` で多重起動を防ぎ、`.env` の `STREAM_RAID_ENABLED`（既定 1、0/false/no/off
-     で無効）と停止マーカー `tmp/state/docich_stream.paused` を確認する。
+  1. `flock` で多重起動を防ぎ、`.env` の `STREAM_RAID_ENABLED`（既定は無効、
+     1/true/yes/on のときだけ有効）と停止マーカー `tmp/state/docich_stream.paused` を確認する。
   2. `GET /helix/streams?user_id=<broadcaster>` で配信中のセッション ID と開始時刻を取る。
   3. 貼り直し時刻を計算する。48 時間切断は開始 + 48h。監査が有効
      （`STREAM_NOON_AUDIT_ENABLED=1` かつ `tmp/state/stream_noon_audit.paused` が無い）で、
@@ -69,13 +69,19 @@ journalctl --user -u docich-stream-raid.service -n 20 --no-pager
 
 `status` は保存済み状態に、受信記録と `consumed` から計算した `credits` を足して表示する。
 
+## 有効化
+
+既定は無効。本番 Soren の `.env` に `STREAM_RAID_ENABLED=1` を書くまでレイドも告知もしない
+（受信レイドの記録だけは常に行う）。timer は毎分 `.env` を読み直すので再起動は不要。
+下の再認可も必要。
+
 ## 停止方法
 
 - 恒久的に止める: `systemctl --user disable --now docich-stream-raid.timer`
 - 一時停止（配信停止と同じ扱い）: `tmp/state/docich_stream.paused` を置く
 - 正午監査だけ無効化: `.env` の `STREAM_NOON_AUDIT_ENABLED=0`（`1` 以外は無効）または
   `tmp/state/stream_noon_audit.paused` を置く
-- 全体無効: `.env` の `STREAM_RAID_ENABLED=0`
+- 全体無効（既定）: `.env` の `STREAM_RAID_ENABLED` を消すか `0` にする
 
 ## 再認可手順
 
