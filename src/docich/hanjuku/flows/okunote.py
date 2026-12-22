@@ -207,8 +207,11 @@ def _note_summon_draw_progress(mem, cur, summon):
         return
     streak = int(cur.get('okunote_summon_no_progress_draws') or 0) + 1
     cur['okunote_summon_no_progress_draws'] = streak
-    from ..judgment.battle import OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand
-    limit = OKUNOTE_LAST_STAND_DRAWS if okunote_last_stand(cur) else OKUNOTE_SUMMON_STALL_DRAWS
+    from ..judgment.battle import (OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
+                                   okunote_summon_reachable)
+    limit = (OKUNOTE_LAST_STAND_DRAWS
+             if okunote_last_stand(cur) or okunote_summon_reachable(after)
+             else OKUNOTE_SUMMON_STALL_DRAWS)
     if streak >= limit and not cur.get('okunote_summon_stalled'):
         cur['okunote_summon_stalled'] = True
         from ..decision_log import _record
@@ -218,6 +221,25 @@ def _note_summon_draw_progress(mem, cur, summon):
                                  'no_progress_draws': streak,
                                  'draws': int(cur.get('okunote_draws') or 0)},
                 reason='敵召喚獣のHPが低下しないまま抽選が続くため、この戦闘の奥の手引き直しを止めて白兵へ戻す')
+
+
+def _note_summon_draw(mem, cur):
+    """Count every finished draw against a summon, whatever it did.
+
+    The idle streak above restarts on any HP drop, so a weak hit now and then
+    kept a hopeless fight drawing 17-25 times.
+    """
+    from ..judgment.battle import OKUNOTE_SUMMON_DRAW_LIMIT, okunote_summon_draws_spent
+    cur['okunote_summon_draws'] = int(cur.get('okunote_summon_draws') or 0) + 1
+    if okunote_summon_draws_spent(cur) and not cur.get('okunote_summon_limit_recorded'):
+        cur['okunote_summon_limit_recorded'] = True
+        from ..decision_log import _record
+        _record(mem, 'battle_okunote_summon_draw_limit', general=cur.get('ally'),
+                enemy=cur.get('enemy'),
+                observed_metric={'draws': cur['okunote_summon_draws'],
+                                 'limit': OKUNOTE_SUMMON_DRAW_LIMIT,
+                                 'summon_enemy_hp': cur.get('summon_enemy_hp')},
+                reason='保護対象でない将軍が召喚獣へ奥の手を上限回数まで使ったため、引き直しをやめて通常攻撃へ戻す')
 
 
 def combat_return(screen, mem, cur, *, summon=None):
@@ -239,6 +261,8 @@ def combat_return(screen, mem, cur, *, summon=None):
         cur['okunote_draws'] = int(cur.get('okunote_draws') or 0) + 1
         if cur.get('okunote_summon_preempt'):
             _note_summon_draw_progress(mem, cur, summon)
+    if summon or cur.get('okunote_summon_preempt'):
+        _note_summon_draw(mem, cur)
     for key in ('okunote_attempt', 'okunote_flow', 'okunote_egg_preempt',
                 'okunote_summon_preempt',
                 'okunote_last_resort_selected', 'okunote_last_resort_recorded',

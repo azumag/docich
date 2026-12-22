@@ -1,6 +1,8 @@
 """Issue #6628: an attack landing on a castle already ours must not loop."""
 from types import SimpleNamespace
 
+import pytest
+
 from docich.hanjuku.flows import map as m
 from docich.hanjuku.os_layer.world import CAPTURE_READ_DELAY
 from docich.hanjuku.state.regions import plan as _plan_region, flow as _flow
@@ -174,3 +176,56 @@ def test_a_retake_beside_an_enemy_roof_is_not_a_mismatch(monkeypatch):
     assert not m._own_only_roof_near_marker(picker(), mem, FRAME, RETAKE, 24)
     roofs.pop()
     assert m._own_only_roof_near_marker(picker(), mem, FRAME, RETAKE, 24)
+
+
+# g1754 2026-12-22 23:12: a fight cut in while エピィ was aiming at the lost
+# アファニア and a comrade took it back meanwhile. The order was thrown away, the
+# picker stayed open through the next fights and the castle fell again.
+def _landed(monkeypatch, order=RETAKE, *, roof=(100, 100), aligned='on', near_goal=True):
+    install_target_doubles(monkeypatch, near_goal=near_goal)
+    seen = []
+    monkeypatch.setattr(m, '_order', lambda mem: dict(order))
+    monkeypatch.setattr(m, '_align_on_roof', lambda s, mem, f, kinds, key: seen.append(kinds) or aligned)
+    monkeypatch.setattr(m, 'castle_roofs', lambda _f: [{'kind': 'own', 'target': roof, 'clipped': False}])
+    monkeypatch.setattr(m, 'departure_snapshot', lambda *_a: {})
+    monkeypatch.setattr(m, '_deploy_context', lambda *_a, **_k: {'general': 'ゼウス'})
+    mem = memory()
+    mem['y_jumped'] = {STEP: TARGET}
+    mem['y_jumped_res'] = {STEP: (-0.5, 1.0)}
+    return mem, seen
+
+
+@pytest.mark.parametrize('order', [ORDER, RETAKE])
+def test_a_castle_that_became_ours_under_the_marker_is_reinforced(monkeypatch, order):
+    mem, seen = _landed(monkeypatch, order)
+
+    actions = m.target_step(picker(), mem, FRAME)
+
+    assert m.pad('a') in actions and m.pad('b') not in actions
+    assert seen == [('own',)]
+    assert _flow(mem)['departure_request']['target'] == TARGET
+    assert _plan_region(mem)['orders'][STEP] == 'pending'
+    assert mem['world_map_due'] is True
+    assert 'sortie_target_reinforced' in decisions(mem)
+    assert 'target_owner_mismatch' not in decisions(mem)
+
+
+def test_the_marker_is_walked_onto_the_roof_before_reinforcing(monkeypatch):
+    mem, _ = _landed(monkeypatch, roof=(112, 100), aligned=[m.pad('right')])
+    assert m.target_step(picker(), mem, FRAME) == [m.pad('right')]
+    assert 'departure_request' not in _flow(mem)
+
+
+def test_an_estimated_arrival_beside_the_roof_is_not_confirmed(monkeypatch):
+    mem, _ = _landed(monkeypatch, roof=(118, 100), aligned=None, near_goal=False)
+    monkeypatch.setattr(m, 'nav_step', lambda *_a, **_k: 'arrived')
+    monkeypatch.setattr(m, '_target_roof_under_marker', lambda *_: False)
+    assert m.pad('a') not in m.target_step(picker(), mem, FRAME)
+    assert 'departure_request' not in _flow(mem)
+
+
+def test_a_coarse_landing_never_reinforces_a_neighbour(monkeypatch):
+    mem, _ = _landed(monkeypatch, aligned=None)
+    mem['y_jumped_res'] = {STEP: (9, 0)}
+    assert m.target_step(picker(), mem, FRAME) == [m.pad('b')]
+    assert 'target_owner_mismatch' in decisions(mem)

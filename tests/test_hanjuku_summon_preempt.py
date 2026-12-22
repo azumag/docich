@@ -435,6 +435,52 @@ def test_summon_hp_progress_resets_the_stall_streak():
     assert not cur.get('okunote_summon_stalled')
 
 
+def _draw_with_falling_summon(mem, start, drop, draws):
+    """Finish ``draws`` lotteries, the summon losing ``drop`` HP on each."""
+    s = summon_egg_screen(mem)
+    first = [r for r in s.egg_rows if r.side == 'enemy'][0]
+
+    def at(hp):
+        row = type(first)(name=first.name, hp=hp, side=first.side, y=first.y)
+        s.egg_rows = tuple(row if r.side == 'enemy' else r for r in s.egg_rows)
+    at(start)
+    actions = p.egg_battle_step(s, mem)
+    for n in range(1, draws + 1):
+        assert actions == [p.pad('a')], n
+        assert p.okunote_step(candidate_menu(), mem) == [p.pad('a')]
+        at(start - drop * n)
+        actions = p.egg_battle_step(s, mem)
+    return actions
+
+
+def test_an_ordinary_general_gives_up_after_three_draws_even_if_hp_falls():
+    """Owner 2026-12-22: 保護将軍以外は3回くらいで諦める。"""
+    mem = summon_defense_memory()
+    assert _draw_with_falling_summon(mem, 900, 20, 3) != [p.pad('a')]
+    cur = mem['battle']
+    assert cur['okunote_summon_draws'] == 3 and not cur.get('okunote_summon_stalled')
+    assert sum(r['decision'] == 'battle_okunote_summon_draw_limit' for r in mem['_records']) == 1
+    cur['summon_enemy_hp'] = 180      # our attacks brought it within reach
+    assert p._defender_summon_preempt(mem, cur)['due']
+
+
+def test_a_summon_within_reach_is_drawn_against_without_the_limit():
+    mem = summon_defense_memory()
+    assert _draw_with_falling_summon(mem, 200, 10, 8) == [p.pad('a')]
+
+
+def test_an_idle_summon_within_reach_still_ends_finitely():
+    mem = summon_defense_memory()
+    assert _draw_with_falling_summon(mem, 150, 0, 12) != [p.pad('a')]
+    assert mem['battle']['okunote_summon_stalled'] is True
+
+
+def test_a_protected_general_keeps_drawing_past_three():
+    mem = summon_defense_memory()
+    mem['battle']['ally'] = 'ゼウス'
+    assert _draw_with_falling_summon(mem, 900, 20, 8) == [p.pad('a')]
+
+
 def test_scrolled_egg_box_classifies_as_egg_battle_menu():
     # 灰色のたまごをつかう行が OCR に残らず、箱が下へスクロールした表示。
     from pathlib import Path

@@ -3553,6 +3553,20 @@ def _target_owner_mismatch_response(screen, mem, order, frame, radius):
     return [pad('b')]
 
 
+def _reinforces_own_castle(screen, mem, frame, order) -> bool:
+    """The castle this march was sent to take is ours now: go in all the same.
+
+    g1754 2026-12-22 23:12: a fight cut in while エピィ was aiming at the lost
+    アファニア, a comrade took it back meanwhile, and the whole order was thrown
+    away. The game kept the picker open through the next fights, nobody owned
+    it, and the castle fell again behind it at 23:19. A march that had left a
+    moment earlier would have become the garrison. Only a precise Y landing
+    says that this roof is the target and not a neighbour.
+    """
+    return bool(screen.marker and _precise_y_landing(mem, order)
+                and _own_only_roof_near_marker(screen, mem, frame, order, ALIGN_RADIUS))
+
+
 def _align_metric(mem, order):
     """The last roof alignment's observation plus the Y jump it followed."""
     step = order['step']
@@ -3676,11 +3690,12 @@ def target_step(screen: Screen, mem, frame):
     if routed is not None:
         return routed
     result = None
+    reinforce = _reinforces_own_castle(screen, mem, frame, order)
     if screen.marker and _near_goal(mem, order, order['target'], 'target'):
         if chart.is_boss_castle(order['target']):
             aligned = 'on'                        # the tower has no own/enemy roof
         else:
-            kinds = ('own',) if order['target'] in _owned(mem) else ('enemy',)
+            kinds = ('own',) if reinforce or order['target'] in _owned(mem) else ('enemy',)
             aligned = _align_on_roof(screen, mem, frame, kinds, f"{order['step']}:target")
         if aligned == 'on':
             mem.pop('near_goal', None)
@@ -3730,14 +3745,16 @@ def target_step(screen: Screen, mem, frame):
             # cancelled and retried within its bounds instead of idling.
             mem.pop('nav_search', None)
             return _unverified_target(screen, mem, order, frame)
-    if result == 'arrived' and not _target_roof_under_marker(screen, mem, frame, order):
+    if (result == 'arrived'
+            and not (reinforce and _own_only_roof_near_marker(screen, mem, frame, order, UNDER_CURSOR_PX))
+            and not _target_roof_under_marker(screen, mem, frame, order)):
         aligned = None
         if screen.marker and not chart.is_boss_castle(order['target']):
             # g1067 09:49-10:19: dead reckoning stopped the marker 10 px right
             # of Grin's roof, and the up/down nudges never corrected x; every
             # retake was cancelled twice. A roof of the expected owner beside
             # the marker is the castle the estimate meant: walk onto it.
-            kinds = ('own',) if order['target'] in _owned(mem) else ('enemy',)
+            kinds = ('own',) if reinforce or order['target'] in _owned(mem) else ('enemy',)
             aligned = _align_on_roof(screen, mem, frame, kinds, f"{order['step']}:target")
             if aligned and aligned != 'on':
                 mem['near_goal'] = {'step': order['step'], 'goal': order['target'], 'mode': 'target'}
@@ -3755,6 +3772,14 @@ def target_step(screen: Screen, mem, frame):
         snapshot = departure_snapshot(order, mem, context['general'], _source(order, mem))
         if snapshot is None:
             return []
+        if reinforce:
+            mem['world_map_due'] = True
+            _record(mem, 'sortie_target_reinforced', chart_step=order['step'],
+                    target=order['target'], screen=screen.kind,
+                    observed_metric={'marker': list(_cursor(screen) or ()),
+                                     'purpose': order.get('purpose'),
+                                     'residual': (mem.get('y_jumped_res') or {}).get(order['step'])},
+                    reason='出撃先の選択中に目標の城が自軍になったため、出撃を捨てずそのまま守備へ加える')
         if (chart.BOSS_CELL_PROBES.get(mem.get('chapter') or 0)
                 and chart.is_boss_castle(order['target']) and _cell_pair(goal)):
             # This is the absolute cell whose target picker the departure A

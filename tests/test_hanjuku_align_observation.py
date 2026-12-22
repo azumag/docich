@@ -191,8 +191,8 @@ def test_coarse_landing_fails_and_carries_the_diagnosis(monkeypatch):
     assert record(mem, 'align_trusted_landing') is None
 
 
-def test_a_whole_own_castle_nearby_still_takes_the_owner_mismatch_path(monkeypatch):
-    mem = memory()
+def test_a_coarse_landing_by_a_whole_own_castle_takes_the_owner_mismatch_path(monkeypatch):
+    mem = memory(residual=(8, 0))
     install_target_doubles(monkeypatch)
     see(monkeypatch, roof('own', (104, 100)))
 
