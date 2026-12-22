@@ -3153,7 +3153,8 @@ def test_camp_recall_scrolls_the_camera_for_a_tent_clipped_at_the_top():
     mem = {'chapter': 1, '_records': []}
     screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(100, 100))
     actions = policy.camp_recall_step(screen, mem, frame)
-    assert len(actions) == 1 and actions[0]['buttons'] == ['left', 'up']
+    # The shared diagonal, then the longer way up past the top edge.
+    assert [action['buttons'] for action in actions] == [['left', 'up'], ['up']]
     assert _flow(mem)['recall']['stage'] == 'to_camp'
 
 
