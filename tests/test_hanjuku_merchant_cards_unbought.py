@@ -136,3 +136,30 @@ def test_a_merchant_local_close_still_leaves_the_month_end_record_pending():
     assert month_flow._month_close_pending(shop(closed=True)) is False
 
 
+
+
+def test_the_alarm_carries_the_census_state_for_recurrence_triage():
+    """docich#7663: an inferred-full row means the census never overwrote it;
+    the alarm must name the reservation/abort/disable state that explains why."""
+    row = shop(listed={'ファバード': 96})
+    memory = mem(row, stock={'ファバード': 99})
+    memory['card_stock_inferred_full'] = {'ファバード': True}
+    memory['card_ledger_v'] = 3
+    month_flow._note_merchant_cards_unbought(memory, row, {'gold': 1200})
+    hit = records(memory)[0]
+    census = hit['observed_metric']['census']
+    assert census['inferred_full'] == ['ファバード']
+    assert census['due'] is False and census['disabled'] is False and census['active'] is False
+    assert census['due_reason'] is None and census['abort'] is None
+
+    # A pending reservation shows its age and reason.
+    from docich.hanjuku.state.regions import flow as _flow
+    memory2 = mem(shop(listed={'ファバード': 96}), stock={'ファバード': 99})
+    memory2['card_stock_inferred_full'] = {'ファバード': True}
+    memory2['tick'] = 900
+    _flow(memory2)['card_census_due'] = {'reason': 'holding_limit_refusal', 'month': '1-4', 'tick': 600}
+    month_flow._note_merchant_cards_unbought(memory2, memory2['shop'], {'gold': 1200})
+    census2 = records(memory2)[0]['observed_metric']['census']
+    assert census2['due'] is True
+    assert census2['due_reason'] == 'holding_limit_refusal'
+    assert census2['due_age_ticks'] == 300

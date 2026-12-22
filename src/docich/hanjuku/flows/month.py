@@ -697,6 +697,27 @@ def _note_merchant_cards_unbought(mem, shop, header):
         if not affordable:
             return
     shop['merchant_cards_unbought_recorded'] = True
+    # docich#7663: when the alarm fires on an inferred-full row, the discriminating
+    # fact is why the inference survived — the census reservation's age/reason,
+    # an abort/disable, or a completed read that re-inferred nothing. Record the
+    # census state with the alarm so the next recurrence names its own cause.
+    from ..strategy import card_census as _census_booking
+    census_due = _census_booking.due(mem)
+    census_state = {
+        'due': bool(census_due),
+        'due_reason': (census_due or {}).get('reason'),
+        'due_month': (census_due or {}).get('month'),
+        'due_tick': (census_due or {}).get('tick'),
+        'due_age_ticks': ((int(mem.get('tick') or 0) - int(census_due.get('tick') or 0))
+                          if isinstance(census_due, dict) and type(census_due.get('tick')) is int
+                          else None),
+        'disabled': bool(_flow(mem).get('card_census_disabled')),
+        'abort': (_flow(mem).get('card_census_abort') or {}).get('reason')
+                 if isinstance(_flow(mem).get('card_census_abort'), dict) else None,
+        'active': bool(_flow(mem).get('card_census')),
+        'inferred_full': sorted(mem.get('card_stock_inferred_full') or {}),
+        'ledger_v': mem.get('card_ledger_v'),
+    }
     _record(mem, 'merchant_cards_unbought', month=shop.get('key'),
             deviation_reason=shop.get('bargain_skip_reason') or 'no_card_purchase',
             observed_metric={
@@ -713,6 +734,7 @@ def _note_merchant_cards_unbought(mem, shop, header):
                 'merchant_done': shop.get('merchant_done'),
                 'planned': [list(row) for row in (shop.get('items') or [])[:4]],
                 'bought': [list(row) for row in (shop.get('bought') or [])[:4]],
+                'census': census_state,
             },
             reason='所持金が十分で販売切り札が満タンと証明できないのに、月の切り札購入が0件だったため記録する')
 
