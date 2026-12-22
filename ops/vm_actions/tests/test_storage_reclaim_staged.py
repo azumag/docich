@@ -430,13 +430,16 @@ class StagedTests(unittest.TestCase):
         applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
-        for original in (in_dir, in_variant, loose, tsuitate_eval, devin_eval, dsh_ab,
+        for deleted in (tsuitate_eval, tsuitate_records):
+            self.assertFalse(deleted.exists(), applied.stdout + applied.stderr)
+            self.assertFalse(Path(str(deleted) + '.gz').exists(), deleted)
+        for original in (in_dir, in_variant, loose, devin_eval, dsh_ab,
                          eval_final, day_old_eval, evidence, runtime_json, ops_log):
             self.assertFalse(original.exists(), applied.stdout + applied.stderr)
             compressed = Path(str(original) + '.gz')
             self.assertTrue(compressed.exists())
             self.assertEqual(gzip.decompress(compressed.read_bytes()), payload)
-        for kept in (devin_export, recent, recent_evidence, tsuitate_records, generator, png):
+        for kept in (devin_export, recent, recent_evidence, generator, png):
             self.assertTrue(kept.exists(), kept)
             self.assertFalse(Path(str(kept) + '.gz').exists(), kept)
         self.assertTrue(eval_dir.exists())

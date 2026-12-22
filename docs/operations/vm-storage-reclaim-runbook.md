@@ -191,3 +191,9 @@ staged helper は production gateway の `bash -e` 入力でも stage 単位の�
 `docich-agent-state-retention.timer` の固定 wrapper は、T3/Devin state retention に続いて `ops/vm_actions/sys_tmp_artifact_reclaim.py` も実行します。対象 shape・ownership・idle window・argv/cwd/fd 参照検査は `sys_tmp_test_artifacts` stage と同じ companion scanner が正本で、helper は scanner の scan-ready 出力を固定 shape へ再検証してからだけ削除または gzip 圧縮します。scanner 不在、scan 上限超過、参照検査不能、contract 外 path が1件でも出力された場合は fail-closed でその回の mutation を行いません。
 
 自動化側の追加上限は1回500件、gzip入力256MiBです。圧縮は `gzip -1` で CPU burst を抑え、上限を超えた分は次回以降へ送ります。削除は symlink を辿らず、overflow parent root、`worktree-rescue-*`、固定 shape に合わない分析ファイル・汎用 venv・`pytest-of-*` は従来どおり対象外です。どちらの helper が失敗してももう一方は独立実行し、wrapper は最後に nonzero を返します。raw output と candidate path は VM private log だけに留め、JSON summary には固定 section・件数・byte だけを出します。
+
+### ついたて将棋の検証データ（`/tmp/tsuitate*`）
+
+`/tmp` 直下の名前が `tsuitate` で始まるファイル・フォルダは、**中身を含めて3日間更新が無ければ毎時の回収で削除**します（オーナー決定 2026-12-23）。圧縮せずに消し、元には戻せません。残したい結果は PR・Issue・リポジトリなど `/tmp` の外へ保存してください。
+
+次のものは残します: 3日以内に更新された entry を含むフォルダ、実行中プロセスが開いている・引数に持つもの、`.git` を持つ作業フォルダ、symlink、hardlink のあるファイル、他ユーザー所有、1フォルダ1万 entry 超。`tsuitate-exp` など継続利用する評価フォルダの大きな出力は、従来どおり1日で gzip 圧縮します。

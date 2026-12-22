@@ -40,13 +40,16 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             'vmops_watch.log': ('agent_log_file', 'compress'),
             'devin-overflows-abc/child': ('devin_overflow', 'delete'),
             'tsuitate-exp/foo.json': ('evaluation_artifact', 'compress'),
+            'tsuitate-v41-sweep2': ('tsuitate_work', 'delete'),
+            'tsuitate-eval-exp1.json.gz': ('tsuitate_work', 'delete'),
+            'tsuitate-eval-exp1.json': ('tsuitate_work', 'delete'),
         }
         for rel, expected in cases.items():
             with self.subTest(rel=rel):
                 self.assertEqual(scanner.classify_candidate(root, root / rel), expected)
                 self.assertTrue(scanner._valid_candidate(root, root / rel))
 
-        for rel in ('plain-workdir', 'devin-overflows-abc/child/grand', '../outside'):
+        for rel in ('plain-workdir', 'my-tsuitate-notes', 'tsuitate-other/foo.json', 'devin-overflows-abc/child/grand', '../outside'):
             with self.subTest(rel=rel, invalid=True):
                 self.assertIsNone(scanner.classify_candidate(root, root / rel))
 
@@ -288,6 +291,75 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(result.stdout.splitlines(), [os.path.realpath(idle)])
 
 
+    def test_scan_selects_only_tsuitate_work_idle_for_three_days(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            old_dir = root / 'tsuitate-v41-sweep2'
+            old_file = root / 'tsuitate-v41-notes.md'
+            old_eval_dir = root / 'tsuitate-exp'
+            recent = root / 'tsuitate-v43-sweep1'
+            touched_inside = root / 'tsuitate-candidates'
+            checkout = root / 'tsuitate-worktree'
+            hardlinked = root / 'tsuitate-linked.json'
+            unrelated = root / 'my-tsuitate-notes'
+            for directory in (old_dir, old_eval_dir, recent, touched_inside, checkout, unrelated):
+                directory.mkdir()
+                (directory / 'result.json').write_bytes(b'x' * 70000)
+            (checkout / '.git').write_text('gitdir: elsewhere')
+            old_file.write_text('x')
+            hardlinked.write_text('x')
+            os.link(hardlinked, root / 'other-link')
+            (root / 'tsuitate-link').symlink_to(unrelated, target_is_directory=True)
+            for path in root.rglob('*'):
+                if not path.is_symlink():
+                    age(path, 4)
+            for path in (recent / 'result.json', recent):
+                age(path, 2)
+            age(touched_inside / 'result.json', 2)
+
+            result = self.run_scanner('--sys-tmp', root)
+
+            self.assertEqual(result.returncode, 0, result.stderr)
+            # The whole idle directory supersedes compressing its contents.
+            self.assertEqual(set(result.stdout.splitlines()), {
+                os.path.realpath(path) for path in (old_dir, old_file, old_eval_dir)})
+
+    def test_oversized_tsuitate_tree_is_kept_without_stopping_the_scan(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            large = root / 'tsuitate-large'
+            other = root / 'vmops-gw-old'
+            for directory in (large, other):
+                directory.mkdir()
+            for index in range(5):
+                (large / str(index)).write_text('x')
+                age(large / str(index), 4)
+            for directory in (large, other):
+                age(directory, 4)
+            limit = scanner.MAX_ENTRIES_PER_CANDIDATE
+            self.addCleanup(setattr, scanner, 'MAX_ENTRIES_PER_CANDIDATE', limit)
+            scanner.MAX_ENTRIES_PER_CANDIDATE = 3
+            self.assertEqual(scanner.scan(root), [os.path.realpath(other)])
+
+    @unittest.skipUnless(os.path.isdir('/proc'), 'scan-ready mode requires Linux procfs')
+    def test_scan_ready_keeps_tsuitate_directory_in_use(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            used = root / 'tsuitate-used'
+            idle = root / 'tsuitate-idle'
+            for directory in (used, idle):
+                directory.mkdir()
+                (directory / 'data.json').write_text('x')
+                age(directory / 'data.json', 4)
+                age(directory, 4)
+            with open(used / 'data.json', encoding='utf-8'):
+                result = subprocess.run(
+                    ['sudo', '-n', sys.executable, str(SCANNER), '--sys-tmp', str(root),
+                     '--scan-ready', '--owner-uid', str(os.geteuid())],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [os.path.realpath(idle)])
+
     def test_scan_outputs_idle_compressible_text_artifacts_only(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -345,7 +417,7 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 os.path.realpath(tsuitate_ab), os.path.realpath(replaylab),
                 os.path.realpath(devin_eval), os.path.realpath(dsh_ab),
                 os.path.realpath(eval_final), os.path.realpath(day_old_eval),
-                os.path.realpath(evidence),
+                os.path.realpath(evidence), os.path.realpath(tsuitate_records),
                 os.path.realpath(runtime_json), os.path.realpath(ops_log),
                 os.path.realpath(in_dir), os.path.realpath(in_dated)})
 

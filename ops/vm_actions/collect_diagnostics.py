@@ -1608,6 +1608,7 @@ SYS_TMP_RECLAIM_PRE_FAMILIES = (
     "runtime_evidence_file",
     "agent_log_file",
     "runtime_scratch_dir",
+    "tsuitate_work",
 )
 
 
