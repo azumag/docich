@@ -473,6 +473,74 @@ class StorageBreakdownTests(unittest.TestCase):
                          "eloop_radio_prompt_a1B2c3D4", "news_spam_prompt_Abc123XY"):
             self.assertNotIn(identity, encoded)
 
+    def test_sys_tmp_root_census_uses_fixed_features_without_identity(self):
+        sys_tmp = self.base / "tmp"
+        for name in (
+            "123e4567-e89b-42d3-a456-426614174000",
+            "a" * 32,
+            "abcdef",
+            "abcdefghi",
+            "docich-research-ab12cd34",
+            "foo_bar_Abc123",
+            "org.chromium.Ab12cd",
+            ".hiddendir",
+        ):
+            self.write(sys_tmp / name / "payload.bin", 128)
+        for name in (
+            "plainnotes", "event.json", "worker.out", "screen.png",
+            "notes.txt", "pack.gz", "run.sh", "odd.weird", ".hiddenfile",
+        ):
+            self.write(sys_tmp / name, 128)
+
+        result = self.collect()
+        census = result["sys_tmp_top_level"]["root_census"]
+
+        self.assertTrue(census["scan_complete"])
+        self.assertEqual(census["total_count"], 17)
+        self.assertEqual(census["shapes"]["other_dir"], 8)
+        self.assertEqual(census["shapes"]["other_file"], 9)
+        self.assertEqual(census["other_dir_features"], {
+            "uuid_like": 1,
+            "hex_32": 1,
+            "alnum_6_8": 1,
+            "alnum_9_16": 1,
+            "kebab_alnum_tail": 1,
+            "snake_alnum_tail": 1,
+            "dotted_alnum_tail": 1,
+            "hidden": 1,
+        })
+        self.assertEqual(census["other_file_features"], {
+            "no_extension": 1,
+            "json_like": 1,
+            "log_like": 1,
+            "media": 1,
+            "text_like": 1,
+            "archive": 1,
+            "script": 1,
+            "other_extension": 1,
+            "hidden": 1,
+        })
+        encoded = json.dumps(result)
+        for identity in ("docich-research-ab12cd34", "org.chromium.Ab12cd",
+                         "plainnotes", "worker.out", "odd.weird"):
+            self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_root_census_stays_complete_when_recursive_scan_caps(self):
+        sys_tmp = self.base / "tmp"
+        self.write(sys_tmp / "unknown-deep" / "child" / "payload.bin", 4096)
+        self.write(sys_tmp / "other-unknown" / "payload.bin", 4096)
+        self.write(sys_tmp / "loose.out", 4096)
+
+        usage, top = collector._scan_sys_tmp_usage_and_top_level(sys_tmp, max_entries=2)
+        census = top["root_census"]
+
+        self.assertFalse(usage["scan_complete"])
+        self.assertFalse(top["scan_complete"])
+        self.assertTrue(census["scan_complete"])
+        self.assertEqual(census["total_count"], 3)
+        self.assertEqual(census["shapes"]["other_dir"], 2)
+        self.assertEqual(census["shapes"]["other_file"], 1)
+
     def test_sys_tmp_shape_scan_uses_the_same_entry_bound_as_the_total(self):
         sys_tmp = self.base / "tmp"
         sys_tmp.mkdir()
@@ -1294,6 +1362,10 @@ class StorageSummaryTests(unittest.TestCase):
     def test_sys_tmp_shape_vocabulary_matches_between_collector_and_summarizer(self):
         self.assertEqual(frozenset(collector.SYS_TMP_FIXED_SHAPES),
                          summary.SYS_TMP_FIXED_SHAPES)
+        self.assertEqual(frozenset(collector.SYS_TMP_ROOT_OTHER_DIR_FEATURES),
+                         summary.SYS_TMP_ROOT_OTHER_DIR_FEATURES)
+        self.assertEqual(frozenset(collector.SYS_TMP_ROOT_OTHER_FILE_FEATURES),
+                         summary.SYS_TMP_ROOT_OTHER_FILE_FEATURES)
 
     def test_sys_tmp_compacted_shape_breakdown_is_bounded(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
@@ -1384,6 +1456,60 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_other_shape_ranked=3", context)
         self.assertIn("sys_tmp_other_shape_omitted=1", context)
         self.assertNotIn("sys_tmp_other_shape4=", context)
+
+    def test_sys_tmp_root_census_renders_fixed_bounded_features(self):
+        breakdown = self._complete_v2_breakdown()
+        breakdown["sys_tmp_top_level"] = {
+            "scan_complete": True,
+            "root_census": {
+                "scan_complete": True,
+                "total_count": 20,
+                "shapes": {"other_dir": 7, "other_file": 9, "runtime_scratch_dir": 2},
+                "other_dir_features": {
+                    "kebab_alnum_tail": 4,
+                    "hidden": 2,
+                    "alnum_9_16": 1,
+                    "not-a-fixed-feature": 99,
+                },
+                "other_file_features": {
+                    "log_like": 5,
+                    "json_like": 3,
+                    "no_extension": 1,
+                    "negative-invalid": -1,
+                },
+            },
+        }
+
+        available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertEqual(available, 1)
+        self.assertEqual(incomplete, 0)
+        self.assertIn("sys_tmp_root_complete=1", context)
+        self.assertIn("sys_tmp_root_count=20", context)
+        self.assertIn("sys_tmp_root_other_dir_count=7", context)
+        self.assertIn("sys_tmp_root_other_file_count=9", context)
+        self.assertIn("sys_tmp_root_other_dir_feature1=kebab_alnum_tail", context)
+        self.assertIn("sys_tmp_root_other_dir_feature1_count=4", context)
+        self.assertIn("sys_tmp_root_other_dir_feature2=hidden", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_ranked=3", context)
+        self.assertIn("sys_tmp_root_other_dir_feature_omitted=0", context)
+        self.assertIn("sys_tmp_root_other_file_feature1=log_like", context)
+        self.assertIn("sys_tmp_root_other_file_feature1_count=5", context)
+        self.assertIn("sys_tmp_root_other_file_feature_ranked=3", context)
+        self.assertNotIn("not-a-fixed-feature", context)
+        self.assertNotIn("negative-invalid", context)
+
+    def test_sys_tmp_root_census_incomplete_flags_storage_incomplete(self):
+        breakdown = self._complete_v2_breakdown()
+        breakdown["sys_tmp_top_level"] = {
+            "scan_complete": True,
+            "root_census": {"scan_complete": False, "total_count": 0},
+        }
+
+        _available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+
+        self.assertEqual(incomplete, 1)
+        self.assertIn("sys_tmp_root_complete=0", context)
 
     def test_sys_tmp_reclaim_precandidates_render_bounded_family_context(self):
         breakdown = self._complete_v2_breakdown()
