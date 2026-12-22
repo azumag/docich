@@ -4031,6 +4031,7 @@ def test_game_over_is_recorded_once(runtime_dir):
 
 
 def test_game_over_files_a_github_issue(runtime_dir):
+    from docich.corner_issue_setting import issue_title_for
     terminal = {'terminal_reason': 'game_over', 'frame_sha256': 'e' * 64,
                 'observed_at': 1000.0, 'observations': 10}
     audit.record_game_over(
@@ -4041,7 +4042,7 @@ def test_game_over_files_a_github_issue(runtime_dir):
     assert result['status'] == 'created'
     create = [call for call in gh.calls if call[:2] == ['issue', 'create']][0]
     title = create[create.index('--title') + 1]
-    assert title.startswith('[半熟英雄] ゲームオーバー:')
+    assert title.startswith(issue_title_for('hanjuku-hero', '[半熟英雄] ゲームオーバー:'))
     assert '--label' in create and 'auto-generated' in create
 
 

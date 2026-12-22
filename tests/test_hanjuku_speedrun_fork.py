@@ -1075,21 +1075,13 @@ def test_committed_copy_matches_its_recorded_source():
     assert result.returncode == 0, result.stdout + result.stderr
 
 
-def test_dying_egg_priority_patch_is_a_speedrun_source_patch():
-    source = ("            and (_critical_survival_needed(cur) or _ally_burst_danger(cur, hp)\n"
-              "                 or not cur.get('planned_cards'))\n")
-    patched = tool._apply_source_patches('src/docich/hanjuku/judgment/battle.py', source)
-    assert "_dying_with_egg(mem, cur)" in patched
-    assert "_ally_burst_danger(cur, hp)" in patched
-    assert "not cur.get('planned_cards')" in patched
-    assert tool.REQUIRED_SOURCE_PATCH_MARKERS[
-        'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py'] in patched
-
-
-
-def test_missing_card_egg_rescue_patch_is_a_speedrun_source_patch():
-    source = "            cur['card_flow'] = None\n            return [pad('b'), pad('b')]\n"
-    patched = tool._apply_source_patches('src/docich/hanjuku/flows/battle_menus.py', source)
-    assert 'battle_card_missing_egg_rescue' in patched
-    assert tool.REQUIRED_SOURCE_PATCH_MARKERS[
-        'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py'] in patched
+def test_the_copy_keeps_the_original_strategy():
+    """Owner 2026-12-23: the speedrun plays exactly the strategy of the clear."""
+    root = Path(__file__).resolve().parents[1]
+    packages = [root / 'src/docich/hanjuku' / layer
+                for layer in ('strategy', 'judgment', 'flows', 'os_layer')]
+    sources = [path for package in packages for path in package.rglob('*.py')]
+    assert len(sources) > 50
+    patched = {str(path.relative_to(root)) for path in sources} & set(tool.SOURCE_PATCHES)
+    assert patched == set()
+    assert 'src/docich/hanjuku_chart.py' not in tool.SOURCE_PATCHES
