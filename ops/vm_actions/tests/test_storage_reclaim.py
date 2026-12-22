@@ -775,7 +775,7 @@ class ControlPlaneWiringTests(unittest.TestCase):
         # Fail-closed cwd scan: retry other-uid cwds via sudo; an existing but
         # unresolvable live cwd is a scan failure, never refs=0. Zombie processes
         # have no cwd reference and are ignored instead of failing the scan.
-        self.assertIn("sudo -n readlink -f", text)
+        self.assertIn('sudo -n readlink "$cwd"', text)
         self.assertIn('[[ "$scan_state" == Z* ]] && continue', text)
         self.assertIn('return 1', text)
         # The live streaming encoder must never join the reclaim allowlist.
