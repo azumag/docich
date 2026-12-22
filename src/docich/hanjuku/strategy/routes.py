@@ -1202,6 +1202,33 @@ def _staging_abandon(mem, book, reason, **observed):
     return 'abandoned'
 
 
+def _hero_left_staging(mem, book, stage, roster):
+    """Evidence that the hero is no longer in the staging castle, else None.
+
+    A list that was read and does not name him is evidence. A list that is
+    merely unread is not: every month a recruit joins the hero's castle, so
+    ``flows/month`` drops that castle's list to have it read again. Counting
+    the gap as an absence sent the staging back to ``gathering`` after each
+    recruiting month, which discarded every planned boss wave, and the fourth
+    time abandoned the staging for the rest of the chapter (g1754 2026-12-22
+    15-10, g1742 14-12). While unread, only a positive sighting elsewhere counts.
+    """
+    from ..os_layer.world import NAME, _en_route
+    if isinstance(roster, list):
+        return None if NAME in roster else 'roster'
+    if NAME in _en_route(mem)[0]:
+        return 'marching'
+    for castle, names in (_world(mem).get('garrison') or {}).items():
+        if castle != stage and isinstance(names, list) and NAME in names:
+            return 'other_roster'
+    post = mem.get('hero_post')
+    if (isinstance(post, dict) and post.get('castle') not in (None, stage)
+            and type(post.get('tick')) is int
+            and post['tick'] > int(book.get('since') or 0)):
+        return 'status_post'
+    return None
+
+
 def staging_update(mem):
     """Advance gathering -> ready, revert, or abandon; returns the phase."""
     chapter = mem.get('chapter') or 0
@@ -1223,8 +1250,11 @@ def staging_update(mem):
         _staging_note(mem, 'boss_staging_ready',
                       '拠点の将軍一覧に主人公を確認したため、拠点からボス出撃を始める（追従の将軍は拠点へ集め続ける）',
                       castle=stage, roster=list(roster)[:10])
-    elif not ready and book['phase'] == 'ready':
+    elif book['phase'] == 'ready' and (left := _hero_left_staging(mem, book, stage, roster)):
         book['reverts'] = int(book.get('reverts') or 0) + 1
+        _staging_note(mem, 'boss_staging_reverted',
+                      '主人公が拠点を離れた証拠があるため、ボス出撃を止めて集結へ戻す',
+                      castle=stage, evidence=left, reverts=book['reverts'])
         if book['reverts'] > STAGING_MAX_REVERTS:
             return _staging_abandon(mem, book, '拠点の将軍一覧に主人公が繰り返し確認できない',
                                     reverts=book['reverts'])

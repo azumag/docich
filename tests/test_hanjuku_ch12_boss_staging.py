@@ -283,3 +283,74 @@ def test_a_booked_arrival_beats_a_stale_status_post_and_readies_the_staging():
     candidates = plan(mem)
     assert routes.staging_phase(mem) == 'ready'
     assert [c for c in candidates.values() if c.get('general') == HERO] == []
+
+
+def ready_memory():
+    mem = memory(**{HOME: ['A', 'B', 'C'], STAGE: [HERO, 'ペコリーノ', 'E', 'F']})
+    _world(mem).setdefault('garrison_tick', {})[STAGE] = 950
+    mem['hero_post'] = {'castle': STAGE, 'tick': 950}
+    assert boss_attacks(mem)
+    assert routes.staging_phase(mem) == 'ready'
+    return mem
+
+
+def test_a_recruiting_month_that_unreads_the_staging_roster_keeps_the_boss_waves():
+    # g1754 2026-12-22 15-10: the recruit joined the hero's castle, so
+    # flows/month dropped its list; the staging fell back to gathering and all
+    # eight planned boss waves disappeared from the next plan.
+    mem = ready_memory()
+    for month in range(routes.STAGING_MAX_REVERTS + 2):
+        roster = _world(mem)['garrison'].pop(STAGE)
+        mem['tick'] += 200
+        attacks = boss_attacks(mem)
+        assert routes.staging_phase(mem) == 'ready', month
+        assert attacks and {a['source'] for a in attacks} == {STAGE}
+        # the unread castle is opened once to read who can go
+        assert attacks[0].get('source_probe') is True
+        _world(mem)['garrison'][STAGE] = roster
+        mem['tick'] += 200
+        assert routes.staging_update(mem) == 'ready'
+    assert mem['boss_staging']['reverts'] == 0
+    assert 'boss_staging_abandoned' not in decisions(mem)
+
+
+def test_a_named_boss_wave_stays_ready_while_the_staging_roster_is_unread():
+    mem = ready_memory()
+    _world(mem)['garrison'].pop(STAGE)
+    mem['tick'] += 200
+    routes.staging_update(mem)
+    order = {'step': 'X', 'general': 'E', 'source': STAGE, 'target': 'ボス', 'purpose': 'attack'}
+    assert routes.staging_blocks(mem, order, STAGE) is False
+    assert routes.staging_blocks(mem, order, HOME) is True
+
+
+def test_evidence_that_the_hero_left_still_reverts_the_staging():
+    def left(change):
+        mem = ready_memory()
+        mem['tick'] += 200
+        change(mem)
+        phase = routes.staging_update(mem)
+        note = mem['_records'][-1]
+        assert note['decision'] == 'boss_staging_reverted'
+        return phase, note['observed_metric']['evidence'], mem['boss_staging']['reverts']
+
+    def absent(mem):
+        _world(mem)['garrison'][STAGE] = ['ペコリーノ', 'E']
+
+    def elsewhere(mem):
+        _world(mem)['garrison'].pop(STAGE)
+        _world(mem)['garrison'][HOME] = [HERO, 'A']
+
+    def marching(mem):
+        _world(mem)['garrison'].pop(STAGE)
+        _world(mem)['sorties'] = {'M': {'general': HERO, 'source': STAGE, 'target': HOME,
+                                        'status': 'en_route', 'tick': mem['tick'] - 10}}
+
+    def posted(mem):
+        _world(mem)['garrison'].pop(STAGE)
+        mem['hero_post'] = {'castle': HOME, 'tick': mem['tick']}
+
+    assert left(absent) == ('gathering', 'roster', 1)
+    assert left(elsewhere) == ('gathering', 'other_roster', 1)
+    assert left(marching) == ('gathering', 'marching', 1)
+    assert left(posted) == ('gathering', 'status_post', 1)
