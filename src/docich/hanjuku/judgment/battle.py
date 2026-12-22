@@ -88,7 +88,7 @@ def _stationed_defense(mem, general):
                 for sortie in (row if isinstance(row, list) else (row,))]
         for sortie in rows:
             if (isinstance(sortie, dict) and sortie.get('general') == general
-                    and (type(sortie.get('tick')) is not int or sortie['tick'] > row['tick'])):
+                    and (type(sortie.get('tick')) is not int or sortie['tick'] >= row['tick'])):
                 return None         # he left after that win
     return castle
 

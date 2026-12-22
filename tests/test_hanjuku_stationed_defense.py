@@ -7,7 +7,8 @@ g1754-c1b5d282: マフィン(14:04:26)・ビシソワーズ(14:19:39)・クミ�
 import pytest
 
 from docich import hanjuku_policy as policy
-from docich.hanjuku.flows.battle_menus import _safer_rescue_available
+from docich.hanjuku.flows.battle_menus import _note_egg_row_missing, _safer_rescue_available
+from docich.hanjuku.flows.map import _commit_departure
 from docich.hanjuku.judgment.battle import _battle_context, _defender_summon_preempt
 from docich.hanjuku.state.regions import KEY_OWNERSHIP, world
 from docich.hanjuku_screen import Battle, Screen
@@ -83,11 +84,33 @@ def test_no_station_is_invented(change):
     assert _battle_context(mem, ally)['side'] is None
 
 
-def test_a_grey_egg_row_is_not_a_safer_rescue():
-    mem = {'chapter': 12, 'egg_uses': {'ビシソワーズ': 4}}
-    cur = {'ally': 'ビシソワーズ', 'egg_plan': {'ally_profile': {'has_egg': True}, 'cards': []}}
+def egg_battle():
+    return ({'chapter': 12, 'egg_uses': {'ビシソワーズ': 4}},
+            {'ally': 'ビシソワーズ', 'egg_plan': {'ally_profile': {'has_egg': True}, 'cards': []}})
+
+
+def test_a_missing_egg_row_needs_two_reads_before_the_lottery():
+    mem, cur = egg_battle()
+    menu = Screen(lines=[], hand=None, text='きりふだ たいきゃく', kind='battle_menu')
     assert _safer_rescue_available(mem, cur) is True
-    cur['egg_menu_unavailable_seen'] = True
+    _note_egg_row_missing(menu, cur)
+    assert _safer_rescue_available(mem, cur) is True         # maybe one dropped label
+    _note_egg_row_missing(menu, cur)
     assert _safer_rescue_available(mem, cur) is False
-    cur['egg_white_seen'] = True
-    assert _safer_rescue_available(mem, cur) is True
+
+
+def test_a_measured_grey_box_is_enough_at_once():
+    mem, cur = egg_battle()
+    menu = Screen(lines=[], hand=None, text='', kind='battle_menu')
+    menu.disabled_item_box = True
+    _note_egg_row_missing(menu, cur)
+    assert _safer_rescue_available(mem, cur) is False
+
+
+def test_a_departure_forgets_the_station_even_if_its_row_is_dropped():
+    mem = won()
+    mem['tick'] += 100
+    order = {'step': 'A:x', 'target': 'アファニア', 'general': 'クミン', 'source': CASTLE}
+    _commit_departure(mem, order, {'general': 'クミン'}, {'general': 'クミン', 'source': CASTLE, 'purpose': 'move'})
+    world(mem)['sorties'].clear()
+    assert _battle_context(mem, 'クミン')['side'] is None
