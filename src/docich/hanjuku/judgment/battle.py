@@ -51,8 +51,53 @@ def _measured_boss_entry_context(mem, general):
     return dict(entry)
 
 
+#: A won assault can still have another defender behind it; only a later fight
+#: at the captured castle is a defence. Ticks are about one second.
+STATION_CAPTURE_SETTLE_TICKS = 60
+STATION_MAX_TICKS = 1200
+
+
+def note_general_station(mem, general, castle, *, captured):
+    """Remember where a general won: he stays there until his next sortie."""
+    if isinstance(general, str) and general and isinstance(castle, str) and castle:
+        mem.setdefault('general_station', {})[general] = {
+            'castle': castle, 'tick': int(mem.get('tick') or 0), 'captured': bool(captured)}
+
+
+def _stationed_defense(mem, general):
+    """The own castle this general is defending, from his last win, or None.
+
+    The 「せめこまれました」 line is easily missed: a second attacker follows
+    the first within a second, or the line passes while a map jump is on
+    screen. Without a side the defender never opens おくのて. g1754 2026-12-22:
+    マフィン 14:04:26, ビシソワーズ 14:19:39 and クミン 14:29:17 each fought
+    again at the castle they had just won, unclassified, and died.
+    """
+    row = (mem.get('general_station') or {}).get(general)
+    if not isinstance(row, dict) or type(row.get('tick')) is not int:
+        return None
+    age = int(mem.get('tick') or 0) - row['tick']
+    if not (STATION_CAPTURE_SETTLE_TICKS if row.get('captured') else 0) <= age <= STATION_MAX_TICKS:
+        return None
+    castle = row.get('castle')
+    if castle not in (mem.get('captured') or []) or chart.is_boss_castle(castle):
+        return None
+    for pool in (_world(mem).get('sorties'), _world(mem).get('retired_sorties')):
+        # A sortie row, or the list of attempts retired under one step.
+        rows = [sortie for row in (pool.values() if isinstance(pool, dict) else ())
+                for sortie in (row if isinstance(row, list) else (row,))]
+        for sortie in rows:
+            if (isinstance(sortie, dict) and sortie.get('general') == general
+                    and (type(sortie.get('tick')) is not int or sortie['tick'] >= row['tick'])):
+                return None         # he left after that win
+    return castle
+
+
 def _battle_context(mem, ally):
-    """Only a matching attack message establishes a battle location and side."""
+    """A matching attack message establishes a battle location and side.
+
+    Without one, only a defender still standing where he last won is placed.
+    """
     attack = _plan_region(mem).get('attack') or {}
     captured = set(mem.get('captured', []))
     boss_entry = _measured_boss_entry_context(mem, ally)
@@ -95,6 +140,10 @@ def _battle_context(mem, ally):
         if info.get('general') == ally and castle not in captured:
             return {'castle': None, 'side': None, 'step': info.get('step'),
                     'context': 'unclassified_location'}
+    castle = _stationed_defense(mem, ally)
+    if castle:
+        return {'castle': castle, 'side': 'defense', 'step': None,
+                'context': 'stationed_defense'}
     return {'castle': None, 'side': None, 'step': None, 'context': 'unclassified'}
 
 

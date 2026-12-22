@@ -2727,9 +2727,11 @@ def battle_menu_step(screen: Screen, mem):
     if isinstance(cur, dict):
         if _white_egg_available(screen):
             cur['egg_menu_unavailable_seen'] = False
+            cur.pop('egg_row_missing_reads', None)
         elif _normal_menu_proves_egg_unavailable(
                 screen, _labels, _scroll_evidence, _stale_battle_actor(screen, cur)):
             cur['egg_menu_unavailable_seen'] = True
+            _note_egg_row_missing(screen, cur)
             # This is a newer measurement than any earlier white-row latch:
             # after the egg row becomes unavailable, that older row no longer
             # proves a remaining usable egg (#6271).
@@ -3209,6 +3211,19 @@ def _okunote_only_box_step(screen, mem, cur):
     return [pad('down')]
 
 
+#: One read may simply drop the egg label; a grey row stays missing.
+EGG_ROW_MISSING_READS = 2
+
+
+def _note_egg_row_missing(screen, cur):
+    """Count menu reads without a white egg row; a white row clears the count."""
+    measured = (getattr(screen, 'disabled_item_box', False)
+                or getattr(screen, 'hidden_battle_commands', False))
+    cur['egg_row_missing_reads'] = (
+        EGG_ROW_MISSING_READS if measured
+        else min(EGG_ROW_MISSING_READS, int(cur.get('egg_row_missing_reads') or 0) + 1))
+
+
 def _safer_rescue_available(mem, cur):
     """A measured egg or carried card the battle could still spend.
 
@@ -3220,7 +3235,10 @@ def _safer_rescue_available(mem, cur):
     """
     plan = cur.get('egg_plan') if isinstance(cur.get('egg_plan'), dict) else {}
     profile = plan.get('ally_profile') if isinstance(plan.get('ally_profile'), dict) else {}
-    if profile.get('has_egg') is True and not _own_egg_empty(mem, cur):
+    # The menu's own grey row outranks the plan and the ledger: a self-destructed
+    # egg stays unusable while the ledger still says four uses (g1754 14:12).
+    if (profile.get('has_egg') is True and not _own_egg_empty(mem, cur)
+            and int(cur.get('egg_row_missing_reads') or 0) < EGG_ROW_MISSING_READS):
         return True
     return any(isinstance(row, dict) and row.get('usable') is True
                for row in (plan.get('cards') or ()))
@@ -5409,6 +5427,7 @@ def egg_battle_step(screen: Screen, mem):
                 and not getattr(screen, 'disabled_item_box', False)):
             battle['egg_white_seen'] = True
             battle['egg_menu_unavailable_seen'] = False
+            battle.pop('egg_row_missing_reads', None)
         if melee_only:
             battle['egg_melee_only'] = True
     if not mem.get('egg_battle'):
@@ -5540,6 +5559,7 @@ def egg_battle_step(screen: Screen, mem):
         # attack fallback still checks the observed command cursor.
         if isinstance(battle, dict):
             battle['egg_menu_unavailable_seen'] = True
+            _note_egg_row_missing(screen, battle)
             battle['egg_white_seen'] = False
         if not mem.get('egg_battle_row_dead'):
             mem['egg_battle_row_dead'] = True

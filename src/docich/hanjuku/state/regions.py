@@ -209,6 +209,7 @@ KEY_OWNERSHIP = {
     'egg_types': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 観測した卵種類・ラン同一性リセット管理
     'egg_uses': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 観測した卵使用回数・ラン同一性リセット管理
     'egg_zero_owners': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 卵0保有者の観測
+    'general_station': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 将軍が最後に勝って留まっている自城 (v2143)
     'garrison_empty_streak': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 守備空の連続観測
     'general_statuses': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 観測した将軍ステータス・ラン同一性リセット管理
     'goal_anchor_lock': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 目標アンカーロック観測

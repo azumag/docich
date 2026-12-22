@@ -14,7 +14,7 @@ import time
 from collections import Counter
 from dataclasses import asdict, replace as _replace
 
-from ..judgment.battle import _general_egg_rescue_recheck
+from ..judgment.battle import _general_egg_rescue_recheck, note_general_station
 from . import egg_bait
 from ..os_layer.screen import Screen, _card_picker_rows, panel_name_reads_as
 from ..os_layer.font import UNKNOWN
@@ -4050,6 +4050,10 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         resulting = f'attack_continues:{castle}'
     elif defense_retained:
         resulting = f'defense_retained:{castle}'
+    if outcome == 'win' and (cur.get('side') == 'defense' or resulting == f'captured:{castle}'):
+        note_general_station(mem, cur.get('ally'), castle, captured=cur.get('side') != 'defense')
+    elif outcome != 'win':
+        (mem.get('general_station') or {}).pop(cur.get('ally'), None)
     predecessor_egg = cur.get('predecessor_egg_evidence')
     predecessor_egg = predecessor_egg if isinstance(predecessor_egg, dict) else {}
     # owner 2026-11-26: ボス戦で携行切り札を使わずに終わった戦闘は issue にする
