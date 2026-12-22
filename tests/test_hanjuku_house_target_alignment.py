@@ -19,8 +19,8 @@ def setup(route, monkeypatch):
     cells.update(source=(1000, 1000), crossing=(1160, 1000))
     make_crossing_friendly(mem)
     _state_flow(mem)['house']['phase'] = 'house_confirm'
-    # One recorded miss selects the charted entry, which these tests exercise.
-    mem['house_entry_miss'] = {'1': 1}
+    # Two unconfirmed own-cell trips select the charted entry these tests exercise.
+    mem['house_entry_failures'] = {'1:-4,-4': 2}
     roofs = [{'kind': 'own', 'target': (60, 60), 'clipped': False},
              {'kind': 'own', 'target': (220, 60), 'clipped': False}]
     monkeypatch.setattr(world, 'castle_roofs', lambda _: roofs)
@@ -122,7 +122,7 @@ def test_chapter5_own_cell_does_not_fall_back_to_known_wrong_charted_cell(route,
 
 def test_failed_same_entry_twice_does_not_dispatch_third_time(route, monkeypatch):
     mem, _ = setup(route, monkeypatch)
-    mem['house_entry_failures'] = {'1:12,-8': 2}
+    mem['house_entry_failures']['1:12,-8'] = 2
     assert house._repair_step(marker(), mem, FRAME) == []
     assert _state_flow(mem)['house']['phase'] == 'close'
     assert not _state_flow(mem)['house'].get('departure_pending')
@@ -136,7 +136,7 @@ def test_failed_entry_count_survives_json_and_stops_same_candidate(route, monkey
     mem['sorties'] = {'HOUSE_OUT:1': {
         'general': 'ゼウス', 'purpose': 'house', 'status': 'en_route'}}
     house._finish(mem)
-    assert mem['house_entry_failures'] == {'1:12,-8': 1}
+    assert mem['house_entry_failures'] == {'1:-4,-4': 2, '1:12,-8': 1}
     assert _sorties(mem)['HOUSE_OUT:1']['status'] == 'closed'
     mem = json.loads(json.dumps(mem))
     assert house._entry_failures(mem, (12, -8)) == 1
@@ -186,8 +186,8 @@ def test_unreadable_marker_records_house_entry_failed(route, monkeypatch):
     assert failed[0]['observed_metric']['code'] == 'position_unread'
     assert failed[0]['observed_metric']['retries'] == 1
     mem = json.loads(json.dumps(mem))
-    # The next attempt may select the alternative (own) entry cell.
-    assert house._entry_delta(mem) == house.HOUSE_OWN_CELL_DELTA
+    # Nothing was dispatched, so the aim does not change.
+    assert house._entry_delta(mem) == house.HOUSE_ROOF_DELTA
 
 
 def test_alignment_limit_records_house_entry_failed(route, monkeypatch):
@@ -233,18 +233,18 @@ def test_gift_list_marks_arrival_before_purchase_or_return(route, monkeypatch):
         'entry': [12, -8], 'basis': 'house_roof_delta'})
     mem['sorties'] = {'HOUSE_OUT:1': {
         'general': 'ゼウス', 'purpose': 'house', 'status': 'en_route'}}
-    mem['house_entry_failures'] = {'1:12,-8': 1}
+    mem['house_entry_failures'] = {'1:-4,-4': 2, '1:12,-8': 1}
     monkeypatch.setattr(house, 'gift_prices', lambda _: dict(house.GIFTS))
     monkeypatch.setattr(orders, '_garrison_move', lambda *args, **kwargs: None)
     screen = SimpleNamespace(kind='text', text='', header={'gold': 250})
     assert house._repair_step(screen, mem, FRAME) == []
     assert _state_flow(mem)['house']['phase'] == 'buy'
     assert _sorties(mem)['HOUSE_OUT:1']['status'] == 'arrived_house'
-    assert mem['house_entry_failures'] == {}
+    assert mem['house_entry_failures'] == {'1:-4,-4': 2}
     _state_flow(mem)['house']['phase'] = 'close'
     house._finish(mem)
-    assert mem.get('house_entry_failures') == {}
-    assert mem.get('house_entry_miss') == {'1': 1}
+    assert mem.get('house_entry_failures') == {'1:-4,-4': 2}
+    assert mem.get('house_entry_miss') is None
 
 
 def test_door_cell_adjustment_uses_diagonal_when_both_axes_are_off(route, monkeypatch):
@@ -263,7 +263,7 @@ def own_cell(route, monkeypatch, castles=((60, 60),)):
     """A hut whose roof cannot be read while the marker covers it."""
     from docich.hanjuku.os_layer import screen as screen_mod
     mem, _ = setup(route, monkeypatch)
-    mem.pop('house_entry_miss')
+    mem.pop('house_entry_failures')
     view = {'marker': (153, 130), 'hut': HUT, 'castles': list(castles)}
 
     def huts(frame, roofs=None):
@@ -335,5 +335,36 @@ def test_a_house_that_is_never_read_is_not_dispatched_to(route, monkeypatch):
         if _state_flow(mem)['house']['phase'] == 'close':
             break
     assert _state_flow(mem)['house']['phase'] == 'close'
-    assert commands.pad('a') not in sent and len(sent) <= 3
+    assert commands.pad('a') not in sent and len(sent) == house.HOUSE_ANCHOR_CLEAR_MOVES
     assert mem['house_entry_failed'] == {'1': 1} or mem['house_entry_failed'] == {1: 1}
+
+
+@pytest.mark.parametrize('castles', [(), ((60, 60),)])
+def test_a_scroll_without_a_castle_in_view_is_noticed_by_the_marker(route, monkeypatch, castles):
+    mem, view, play = own_cell(route, monkeypatch, castles=castles)
+    play(mem)
+    assert play(mem) != []
+    # The camera swallowed the move: the marker did not reach (138, 130).
+    view.update(marker=(150, 130), hut=(154, 137), castles=[])
+    assert play(mem) == [] and commands.pad('a') not in play(mem)
+    assert _state_flow(mem)['house']['phase'] == 'house_confirm'
+    for _ in range(12):
+        mem = json.loads(json.dumps(mem))
+        if play(mem) == [commands.pad('a')]:
+            break
+    assert _state_flow(mem)['house']['phase'] == 'travel'
+    assert all(-12 <= view['marker'][a] - (154, 137)[a] <= 0 for a in (0, 1))
+
+
+def test_two_disagreeing_reads_do_not_settle_the_house(route, monkeypatch):
+    mem, view, play = own_cell(route, monkeypatch)
+    assert play(mem) == []
+    view.update(marker=(163, 130), hut=(147, 137))      # still scrolling
+    assert play(mem) == []
+    assert _state_flow(mem)['house']['house_anchor']['settled'] is False
+
+
+def test_a_verified_chapter_keeps_trying_the_house_cell():
+    mem = {'chapter': 12, 'house_entry_failures': {'12:-4,-4': 2}}
+    assert house._entry_delta(mem) == house.HOUSE_OWN_CELL_DELTA
+    assert 12 in house.HOUSE_ENTRY_VERIFIED

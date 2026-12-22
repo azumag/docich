@@ -30,47 +30,23 @@ def test_every_chapter_starts_with_the_house_own_cell():
     assert house._entry_delta(mem(12, {'12': 1})) == house.HOUSE_OWN_CELL_DELTA
 
 
-def test_measured_chapters_alternate_to_the_charted_cell_after_a_miss():
-    # The persisted ledger keys chapters as JSON strings.
-    assert house._entry_delta(mem(4, {'4': 1})) == house.HOUSE_ROOF_DELTA
-    assert house._entry_delta(mem(4, {'4': 2})) == house.HOUSE_OWN_CELL_DELTA
-
-
-def test_int_keyed_in_memory_misses_flip_the_same_way():
-    assert house._entry_delta(mem(4, {4: 1})) == house.HOUSE_ROOF_DELTA
-    assert house._entry_delta(mem(4, {4: 2})) == house.HOUSE_OWN_CELL_DELTA
-
-
-def test_failed_fine_adjustment_alternates_the_entry_cell():
-    # docich#4737: a failed post-Y fine adjustment counts toward the same
-    # parity as an unconfirmed arrival, so the next attempt can select the
-    # alternative (charted) cell — the per-chapter extension of
-    # HOUSE_ENTRY_ONLY_OWN_CELL.
+def test_the_charted_cell_is_tried_after_two_unconfirmed_own_cell_trips():
     value = mem(4)
-    value['house_entry_failed'] = {4: 1}
+    value['house_entry_failures'] = {'4:-4,-4': 1}
+    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
+    value['house_entry_failures'] = {'4:-4,-4': 2}
     assert house._entry_delta(value) == house.HOUSE_ROOF_DELTA
-    value = mem(4)
-    value['house_entry_failed'] = {'4': 2}
-    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
 
 
-def test_miss_and_fine_adjustment_failure_counts_combine_for_parity():
-    value = mem(4, {'4': 1})
-    value['house_entry_failed'] = {4: 1}
-    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
+@pytest.mark.parametrize('ledger', ['house_entry_miss', 'house_entry_failed'])
+def test_unread_roofs_and_misses_of_the_old_aim_do_not_change_the_cell(ledger):
+    for count in (1, 2, 3):
+        assert house._entry_delta({'chapter': 4, ledger: {'4': count}}) == house.HOUSE_OWN_CELL_DELTA
 
 
 def test_chapter5_keeps_the_own_cell_after_failed_adjustments():
     value = mem(5)
     value['house_entry_failed'] = {5: 3}
-    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
-
-
-@pytest.mark.parametrize('misses', [True, '1', 1.0, None])
-def test_non_integer_miss_counts_do_not_flip_the_current_cell(misses):
-    value = mem(4)
-    if misses is not None:
-        value['house_entry_miss'] = {'4': misses}
     assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
 
 
