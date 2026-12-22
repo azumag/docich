@@ -433,6 +433,9 @@ def watch_loop(*, trading_dir: Path, corner_path: Path | None = None,
         corner_path = Path(trading_dir).parent / "paper_corner.json"
     else:
         corner_path = Path(corner_path)
+    # Valid JSON that is not an object (e.g. ``null``) raises nothing, so the
+    # fallback has to be set before the read rather than in the except branch.
+    ends_at = None
     try:
         corner = json.loads(corner_path.read_text(encoding="utf-8"))
         if isinstance(corner, dict):

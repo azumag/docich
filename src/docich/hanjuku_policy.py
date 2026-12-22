@@ -120,7 +120,7 @@ _flow_camp_recheck.step = _camp_recheck_step_with_stale_rearm
 # roster since that receipt. Force one bounded re-read of the home list so a
 # stale retry cannot be abandoned solely because of old roster evidence.
 BOSS_ROSTER_REPROBE_TICKS = 100
-_next_order_without_boss_roster_reprobe = next_order
+_next_order_without_boss_roster_reprobe = next_order  # noqa: F821 - re-exported by _compat.install
 
 
 def _reprobe_stalled_season_boss_roster(mem) -> bool:

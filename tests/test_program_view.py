@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -326,6 +327,26 @@ class TestDashboardWindowResolution(unittest.TestCase):
 
 
 class TestWatchLoopFraming(unittest.TestCase):
+    def test_a_corner_file_that_is_not_an_object_renders_without_a_deadline(self):
+        # ``null`` is valid JSON and raises nothing, so ``ends_at`` used to stay
+        # unassigned and the first frame died with UnboundLocalError.
+        from docich.trading import dashboard
+
+        class Stop(Exception):
+            pass
+
+        for content in ("null", "[]", "{}", "not json"):
+            with self.subTest(content=content), tempfile.TemporaryDirectory() as tmp:
+                corner = Path(tmp) / "paper_corner.json"
+                corner.write_text(content, encoding="utf-8")
+                with mock.patch.object(dashboard, "load_snapshot", return_value=({}, {})), \
+                        mock.patch.object(dashboard, "render_dashboard", return_value="frame") as render, \
+                        mock.patch.object(dashboard.time, "sleep", side_effect=Stop):
+                    with self.assertRaises(Stop):
+                        dashboard.watch_loop(trading_dir=Path(tmp), corner_path=corner,
+                                             now_fn=lambda: 1000.0)
+                self.assertIsNone(render.call_args.kwargs["remaining_s"])
+
     def test_frame_has_no_trailing_newline_scroll(self):
         # The watch loop must not emit a trailing newline: the frame fills
         # exactly ROWS rows, and one more newline scrolls the header (with

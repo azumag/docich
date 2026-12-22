@@ -118,6 +118,18 @@ def test_a_change_no_test_can_see_runs_no_tests(changed, seams):
     assert scope.choose_suite(changed, seams)[0] == 'none'
 
 
+@pytest.mark.parametrize('changed', [
+    ['config/docich.toml'],
+    ['config/market-paper.toml'],
+    ['bin/docich'],
+    ['scripts/systemd/docich-webui.service'],
+    ['scripts/hanjuku_scene_generate.sh'],
+    ['tools/rotation_airtime.py'],
+])
+def test_a_shipped_file_the_tests_read_gets_the_full_suite(changed, seams):
+    assert scope.choose_suite(changed, seams)[0] == 'full'
+
+
 @pytest.mark.parametrize('relevant', [
     'src/docich/cli.py', 'tests/test_cli.py', 'conftest.py', 'requirements-test.txt', '.node-version',
     'brains/bastet/bot.py', 'config/games/bastet.toml',

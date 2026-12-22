@@ -26,11 +26,22 @@ def _command() -> list[str]:
 
 def test_the_compile_list_names_ops_beside_src_and_tests():
     tokens = _command()
-    assert tokens == ['python3', '-m', 'compileall', '-q', 'src', 'tests', 'ops']
+    assert tokens == ['python3', '-m', 'compileall', '-q', 'src', 'tests', 'ops',
+                      'scripts', 'tools', 'brains', 'bench', '.github/scripts']
     # compileall fails on a missing directory, so a typo here can only break the
     # job, never silently drop a tree; assert the layout anyway.
     for target in tokens[4:]:
         assert (ROOT / target).is_dir(), target
+
+
+def test_the_job_does_not_depend_on_the_selected_suite():
+    # An ops-only pull request selects suite=none; the job must still run.
+    job = WORKFLOW.read_text().split('  python-syntax:\n', 1)[1].split('\n  workflow-lint:\n', 1)[0]
+    assert '    if:' not in job
+    assert '    needs:' not in job
+    # The checks compileall cannot make live in the same job.
+    assert 'pipx run ruff==' in job
+    assert "git ls-files -z 'ops/*.sh' 'scripts/*.sh' 'lib/*.sh' | xargs -0 -r shellcheck" in job
 
 
 def _compile(tmp_path: Path, targets: list[str], broken: str | None = None) -> subprocess.CompletedProcess:

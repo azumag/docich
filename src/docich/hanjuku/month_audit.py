@@ -3440,18 +3440,11 @@ def _chikujou_terminal_diagnostic(rows, month):
             'seen': names('seen', 16),
             'missing': names('missing', 8),
             'unseen': names('unseen', 8),
-            'selected': _bounded_text(metric.get('selected'), 48),
-            'direction': _bounded_text(metric.get('direction'), 16),
-            'mode': _bounded_text(metric.get('mode'), 16),
             'scrolls': metric.get('scrolls') if type(metric.get('scrolls')) is int else None,
             'stalled': metric.get('stalled') if type(metric.get('stalled')) is int else None,
             'castle': _bounded_text(metric.get('castle'), 48),
             'text': _bounded_text(metric.get('text'), 120),
             'stage': _bounded_text(metric.get('stage'), 32),
-            'seen': [_bounded_text(item, 48) for item in (metric.get('seen') or [])
-                     if isinstance(item, str)][:16],
-            'missing': [_bounded_text(item, 48) for item in (metric.get('missing') or [])
-                        if isinstance(item, str)][:8],
             'selected': _bounded_text(metric.get('selected'), 48),
             'direction': _bounded_text(metric.get('direction'), 8),
             'mode': _bounded_text(metric.get('mode'), 12),
