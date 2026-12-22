@@ -10089,6 +10089,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2135-egg-positive-release-log",
             "hanjuku-chart-v2136-readable-egg-choice-releases-orphan",
             "hanjuku-chart-v2137-survival-unavailable-gate-log",
+            "hanjuku-chart-v2138-staging-keeps-unread-roster",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

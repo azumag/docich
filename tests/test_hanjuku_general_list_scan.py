@@ -657,3 +657,32 @@ def test_partial_short_ocr_during_scan_does_not_settle_probe():
     walk(mem, [general_list(ROSTER[:2], 0)])
     assert 'アルマムーン' in mem['roster_read_due']
     assert '1-A3' in _flow(mem)['launch_probe']
+
+
+@pytest.mark.parametrize('names', [['どうし', 'ココット', 'レモン'], ['ココット']])
+def test_a_staging_boss_probe_keeps_the_hub_floor_on_the_list_it_reads(names):
+    """Chapter 12: the hub list is unread after a recruiting month, so the wave
+    is planned as a probe; the list it opens must still leave the floor."""
+    from docich import hanjuku_chart as chart
+    hub = 'ヘリオポリス'
+    mem = memory()
+    mem['chapter'] = 12
+    mem['captured'] = [c for c in chart.castles(12) if not chart.is_boss_castle(c)]
+    mem['boss_spawned'] = 12
+    mem['boss_staging'] = {'chapter': 12, 'phase': 'ready', 'since': 400, 'started': 400,
+                           'reverts': 0}
+    if 'どうし' in names:
+        mem['hero_post'] = {'castle': hub, 'tick': 450}
+    probe_order = {'step': 'A:12345678:Mprobe', 'general': '—', 'source': hub,
+                   'target': 'ボス', 'cards': [], 'after': None, 'purpose': 'attack',
+                   'note': 'probe', 'source_probe': True}
+    _plan_region(mem)['chart_plan'] = {'orders': [probe_order]}
+    _plan_region(mem)['active'] = probe_order['step']
+    _plan_region(mem)['orders'] = {probe_order['step']: 'pending'}
+    mem['garrison'] = {}
+
+    (actions,) = walk(mem, [general_list(names, 0)])
+
+    assert actions == [policy.pad('b'), policy.pad('b')]
+    assert _plan_region(mem)['orders'][probe_order['step']] == 'done'
+    assert any(r['decision'] == 'source_probe_no_sendable_actor' for r in mem['_records'])
