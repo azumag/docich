@@ -1974,7 +1974,9 @@ def _macro_claims_match(text, facts):
                 continue
             other = next((item for item in any_subject.finditer(sentence, match.end())
                           if not re.fullmatch(subjects[key], item.group())), None)
-            yield (re.split(r'[、,]', before)[-1][-6:]
+            # "増えた資金" describes the index; "減ったのに資金は" does not.
+            attributive = re.search(r'(?:増え|減っ|伸び)た$', before)
+            yield ((attributive.group() if attributive else '')
                    + sentence[match.start():other.start() if other else len(sentence)])
 
     moved = r'増え|増や|減っ|減り|減ら|伸び|横ばい|変わらない'
