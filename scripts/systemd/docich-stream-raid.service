@@ -1,0 +1,12 @@
+[Unit]
+Description=Raid a live Twitch follower shortly before restarting the stream
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__DOCICH_ROOT__
+ExecStart=__DOCICH_ROOT__/bin/docich-stream-raid tick --config __DOCICH_ROOT__/config/docich.soren-live.toml
+TimeoutStartSec=100
+UMask=0077
+Nice=10

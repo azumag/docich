@@ -164,7 +164,7 @@ def _authorize(tmp_path, env_path):
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
     assert query["response_type"] == ["code"]
     assert query["redirect_uri"] == ["http://localhost"]
-    assert set(query["scope"][0].split()) == set(oauth.REQUIRED_SCOPES)
+    assert set(query["scope"][0].split()) == set(oauth.REQUIRED_SCOPES + oauth.OPTIONAL_SCOPES)
     assert stat.S_IMODE(state_path.stat().st_mode) == 0o600
     return state_path, query["state"][0]
 
@@ -240,3 +240,29 @@ def test_units_and_deploy_wiring():
     assert wrapper.stat().st_mode & 0o111
     # Refresh well inside the ~4h access-token lifetime and the timer period.
     assert oauth.REFRESH_MARGIN_SEC >= 2 * 15 * 60
+
+
+def test_optional_scopes_are_requested_but_never_required():
+    assert oauth.OPTIONAL_SCOPES == ("channel:manage:raids", "moderator:read:followers")
+    assert not set(oauth.OPTIONAL_SCOPES) & set(oauth.REQUIRED_SCOPES)
+
+
+def test_missing_optional_scopes_still_refresh_and_are_reported(tmp_path):
+    path = _env(tmp_path, CONFIGURED)
+    facts = _facts(expires_in=10_000)
+    fake = FakeTwitch(tokens={"oldaccess": facts})
+    validated = oauth.validate("oldaccess", BROADCASTER, http=fake)
+    assert validated["valid"] is True
+    assert validated["missing_optional_scopes"] == sorted(oauth.OPTIONAL_SCOPES)
+
+    result = oauth.refresh(path, http=FakeTwitch(tokens={"oldaccess": facts}), now=NOW)
+    assert (result["status"], result["action"]) == ("ok", "no_change")
+    assert result["missing_optional_scopes"] == sorted(oauth.OPTIONAL_SCOPES)
+
+    refreshed = oauth.refresh(
+        path,
+        http=FakeTwitch(tokens={"oldaccess": _facts(expires_in=600), "newaccess": _facts()}),
+        now=NOW,
+    )
+    assert (refreshed["status"], refreshed["action"]) == ("ok", "refreshed")
+    assert refreshed["missing_optional_scopes"] == sorted(oauth.OPTIONAL_SCOPES)

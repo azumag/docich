@@ -25,6 +25,8 @@ tmux 常駐 (architecture.md §2) を主に systemd --user ユニットで包む
 | `docich-shared-overlay-memory-guard.timer` | 有効化の15分後から10分ごとに上のguardを実行する |
 | `docich-soren-deadline-audit.service` | Soren deadline monitor JSONLを1回走査し、安全代替がある誤配置だけを既存audit filerへ渡すoneshot。ゲーム・配信は操作しない |
 | `docich-soren-deadline-audit.timer` | 5分ごとにfail-open scanを実行し、同一イベントはstateで冪等化する |
+| `docich-stream-raid.service` | 配信貼り直しの10〜2分前に、フォロワーの配信中のチャンネルへTwitchレイドしチャット・音声で告知するoneshot |
+| `docich-stream-raid.timer` | 毎分レイド窓を判定するtimer（AccuracySec=5s） |
 | `docich-webui.service` | `docich webui` を常駐させる simple ユニット (Tailscale serve で公開する場合のみ利用) |
 
 `docich-free-strategy-worker.service` だけはDocker socketを使うためsystem scopeのunitです。
