@@ -164,6 +164,30 @@ def test_the_defense_garrison_can_resolve_a_first_covered_ally_name():
             readthrough['match_source']) == ('ally', 'モン', 'レモン', 'garrison')
 
 
+def test_the_attack_garrison_can_resolve_a_first_covered_enemy_name():
+    # ラ ターシュ's sprite-covered panel is exactly the g1639 shape: attacking
+    # ファンゴル, the defender name hidden behind flying soldiers. The target
+    # castle's garrison is the battle-context roster for the enemy side.
+    mem = {'chapter': 12, 'tick': 100,
+           'plan': {'attack': {'general': 'キッシュ', 'side': 'attack', 'castle': CASTLE}},
+           'world': {'garrison': {CASTLE: ['ハバティー', 'ラ ターシュ']}}}
+    assert policy.battle_step(screen(COVERED[0]), mem) == [policy.pad('b')]
+    assert mem['battle_seen'] is not None and mem['battle_seen'][0] == 'ラ ターシュ'
+    assert 'battle' not in mem
+    [readthrough] = decisions(mem.get('_records') or [], 'battle_occlusion_readthrough')
+    assert (readthrough['side'], readthrough['adopted_name'],
+            readthrough['match_source']) == ('enemy', 'ラ ターシュ', 'garrison')
+
+
+def test_the_attack_garrison_does_not_resolve_a_covered_enemy_name_outside_the_roster():
+    mem = {'chapter': 12, 'tick': 100,
+           'plan': {'attack': {'general': 'キッシュ', 'side': 'attack', 'castle': CASTLE}},
+           'world': {'garrison': {CASTLE: ['ハバティー', 'カイン']}}}
+    assert policy.battle_step(screen(COVERED[0]), mem) == []
+    assert mem['battle_seen'] is None and 'battle' not in mem
+    assert decisions(mem.get('_records') or [], 'battle_occlusion_readthrough') == []
+
+
 def test_ambiguous_context_candidates_stay_unresolved():
     mem = {'chapter': 12, 'tick': 100,
            'plan': {'attack': {'general': None, 'side': 'defense', 'castle': CASTLE}},

@@ -1659,13 +1659,23 @@ def _occlusion_candidates(mem, side):
     for reading in pending:
         if isinstance(reading, list) and len(reading) == 2 and isinstance(reading[index], str):
             names.setdefault(reading[index], 'pending')
-    if side != 'ally':
-        return cur.get(side), names
-
     entry = _plan_region(mem).get('attack')
     entry = entry if isinstance(entry, dict) else {}
     battle_side = cur.get('side') or entry.get('side')
     castle = cur.get('castle') or entry.get('castle')
+    if side == 'enemy':
+        # In an attack the panel's enemy is the target castle's own garrison:
+        # a sprite-covered defender name resolves against the same roster the
+        # ally side already uses on defense. Symmetric with the ally branch —
+        # the g1639 ラ ターシュ occlusion sat exactly here.
+        if battle_side == 'attack' and isinstance(castle, str) and castle:
+            members = (_world(mem).get('garrison') or {}).get(castle)
+            if isinstance(members, list):
+                for name in members:
+                    if isinstance(name, str) and name:
+                        names.setdefault(name, 'garrison')
+        return cur.get(side), names
+
     if battle_side == 'attack':
         general = entry.get('general')
         if isinstance(general, str) and general:
