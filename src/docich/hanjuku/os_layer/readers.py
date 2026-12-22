@@ -754,15 +754,31 @@ def _blue_g_box_cursor(frame):
     blinking blue lake icon (~9 px) and pennant strips are far smaller, so a
     size+density floor keeps them out (g1190: only the ~98-px G box qualifies).
     """
-    best_box = None
-    for x0 in range(40, 220 - 12):
-        for y0 in range(40, 200 - 12):
-            inside = [(x, y) for x in range(x0, x0 + 12) for y in range(y0, y0 + 12)
-                      if _is_blue_pixel(frame.pixel(x, y))]
-            if len(inside) >= 40 and (best_box is None or len(inside) > len(best_box)):
-                best_box = inside
-    if not best_box:
+    # Reading every 12x12 window pixel by pixel cost 3.5 million pixel reads
+    # per frame (0.5 s on a desktop, about 2 s on the live host): the cursor
+    # visibly rested after every whole-map move (owner 2026-12-22). Read each
+    # pixel once and slide the per-column counts; the first densest window in
+    # the same x-then-y order still wins.
+    blue = [[_is_blue_pixel(frame.pixel(x, y)) for y in range(40, 199)]
+            for x in range(40, 219)]
+    runs = []                   # runs[i][j]: blue pixels in column i, rows j..j+11
+    for column in blue:
+        count = sum(column[:12])
+        run = [count]
+        for j in range(12, len(column)):
+            count += column[j] - column[j - 12]
+            run.append(count)
+        runs.append(run)
+    best, corner = 39, None
+    for i in range(len(runs) - 11):
+        for j, count in enumerate(map(sum, zip(*runs[i:i + 12]))):
+            if count > best:
+                best, corner = count, (i, j)
+    if corner is None:
         return None
+    i, j = corner
+    best_box = [(40 + x, 40 + y) for x in range(i, i + 12) for y in range(j, j + 12)
+                if blue[x][y]]
     xs = [x for x, _ in best_box]; ys = [y for _, y in best_box]
     if max(xs) - min(xs) >= 8 and max(ys) - min(ys) >= 8:
         return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
