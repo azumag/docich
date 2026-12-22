@@ -69,7 +69,7 @@ def test_a_box_that_left_without_our_choice_counts_skill_one():
 
 def test_a_box_that_settles_is_our_own_turn_and_is_mikan_once():
     st, decisions, buttons = run(state(), *dialogue(), SLIDING, SETTLED, *dialogue())
-    assert buttons[len(dialogue()) + 1] == ['a']               # ミカンをおす on the settled box
+    assert buttons[len(dialogue()) + 1] == ['a', 'a']               # ミカンをおす on the settled box
     assert 'monster_turn_unchosen' not in decisions
     assert st['policy']['battle']['omedetori_cycle']['mikan_submitted'] is True
     assert turns(st) is None                                    # omedetori is not a stall count
@@ -86,7 +86,7 @@ def test_mikan_then_warm_on_the_next_settled_box_with_no_stall_count():
     # A stray box slides in between; the next settled box must already try あたためる.
     st, decisions, buttons = run(state(), *dialogue(), SETTLED, *dialogue(),
                                  SLIDING, SETTLED)
-    assert buttons[len(dialogue())] == ['a']                    # ミカンをおす
+    assert buttons[len(dialogue())] == ['a', 'a']                    # ミカンをおす
     assert buttons[-1] == ['down']                              # toward あたためる
     assert 'monster_skill_stall' not in decisions
     assert st['policy']['battle']['omedetori_cycle']['mikan_submitted'] is True
