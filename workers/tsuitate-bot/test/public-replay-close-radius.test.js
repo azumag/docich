@@ -42,7 +42,7 @@ const state = {
 };
 
 test("v35 does not give a two-square speculative response close-response priority", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v42");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v43");
   const choice = chooseMove(state, { profile, seed: "public-radius-fixture" });
   assert.equal(choice.usi, "5i4i");
   assert.notEqual(choice.usi, "5e5g");

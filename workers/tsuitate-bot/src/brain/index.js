@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v42";
+export const BRAIN_VERSION = "tsuitate-brain-v43";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -61,6 +61,7 @@ const CHECK_STALE_EVIDENCE_AGE_LIMIT = 4;
 const CHECK_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT = 5;
 const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
 const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
+const FINAL_VACATED_EVIDENCE_COVERAGE_THRESHOLD = 0.55;
 const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
 const FINAL_LOW_RISK_FALLBACK_LIMIT = 20;
 const DROP_HOME_RANK_WEIGHT = 0.30;
@@ -901,7 +902,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses) : { fraction: null, uncovered: null };
     const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
       ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
-    return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0, coverage };
+    return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0, coverage, vacatedEvidenceRisk };
   });
   // A drop needs its destination to be empty, while a path-safe non-king move
   // to the same unknown square can capture a hidden occupant. Defer only that
@@ -1032,7 +1033,8 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   if (observation.inCheck === true && observation.attemptBudget === 1
       && selected.role !== "K" && selected.usi[1] !== "*" && selected.priority > 0 && selected.priority < 100
       && selected.coverage.fraction !== null
-      && selected.coverage.fraction < FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD) {
+      && selected.coverage.fraction < (selected.vacatedEvidenceRisk > 0
+        ? FINAL_VACATED_EVIDENCE_COVERAGE_THRESHOLD : FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD)) {
     const fallbackPool = scored.filter((candidate) => candidate.priority >= 0 && candidate.priority < 100
       && candidate.role === "K");
     if (fallbackPool.length) {
