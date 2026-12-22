@@ -1,0 +1,95 @@
+"""守備戦の開幕で敵が召喚すると、戦闘パネルは1枚しか見えない。
+
+g1742 2026-12-21 23:28-23:47 (第12話) は、2枚一致待ちのまま戦闘記録が
+開かず、守備側だと分からないので毎ターン「こうげき」だけで4城を失った。
+"""
+from docich.hanjuku.flows.battle import adopt_opening_panel, battle_end, battle_step
+from docich.hanjuku.flows.battle_menus import egg_battle_step
+from docich.hanjuku.flows.prompts import observe_events
+from docich.hanjuku.os_layer.font import TextLine
+from docich.hanjuku.os_layer.screen import Battle, EggRow, Screen
+
+
+def memory():
+    return {'chapter': 12, 'tick': 100, '_records': [], 'egg_uses': {'ロックフォール': 0},
+            'captured': ['バラタリア'],
+            'plan': {'attack': {'general': None, 'castle': 'バラタリア',
+                                'side': 'defense', 'step': None}}}
+
+
+def panel(ally_hp=32, enemy_hp=27, ally='ロックフォール'):
+    return Screen([], None, '', kind='battle',
+                  battle=Battle('リゾット', enemy_hp, ally, ally_hp))
+
+
+def summon_menu(ally='ロックフォール', ally_hp=32, labels=('こうげき', 'もうこうげき')):
+    rows = [TextLine(176 + 16 * i, tuple((176 + 8 * j, ch) for j, ch in enumerate(word)))
+            for i, word in enumerate(labels)]
+    screen = Screen(rows, None, ''.join(labels), kind='egg_battle_menu')
+    screen.menu_rows = rows
+    screen.menu_cursor = 176
+    screen.egg_rows = [EggRow(ally, ally_hp, 'ally', 176),
+                       EggRow('テュポーン', 500, 'enemy', 200)]
+    return screen
+
+
+def decisions(mem):
+    return [r.get('decision') for r in mem['_records']]
+
+
+def opened():
+    mem = memory()
+    assert battle_step(panel(), mem) == []
+    assert not mem.get('battle')
+    mem['tick'] += 13
+    return mem
+
+
+def test_summon_menu_opens_the_record_from_the_single_panel():
+    mem = opened()
+    actions = egg_battle_step(summon_menu(), mem)
+    cur = mem['battle']
+    assert (cur['ally'], cur['enemy']) == ('ロックフォール', 'リゾット')
+    assert (cur['side'], cur['castle']) == ('defense', 'バラタリア')
+    assert cur['ally_hp'] == 32 and cur['ally_hp_positive_seen'] is True
+    assert 'battle_opening_panel_adopted' in decisions(mem)
+    assert 'battle_opening_panel' not in mem
+    # 卵なしの守備将軍は「こうげき」を確定せず、おくのての行を探す。
+    assert 'battle_egg_general_attack' not in decisions(mem)
+    assert actions and all(a.get('buttons') != ['a'] for a in actions)
+
+
+def test_a_lost_defense_is_booked_when_the_battle_ends():
+    mem = opened()
+    egg_battle_step(summon_menu(), mem)
+    mem['battle']['ally_hp'] = 0
+    battle_end(mem, 'map')
+    assert 'バラタリア' in mem['lost']
+    assert 'バラタリア' not in mem['captured']
+
+
+def test_another_general_on_the_summon_panel_refuses_the_old_reading():
+    mem = opened()
+    assert adopt_opening_panel(summon_menu(ally='ドリアン'), mem) is None
+    assert not mem.get('battle')
+
+
+def test_an_old_panel_is_not_adopted():
+    mem = opened()
+    mem['tick'] += 100
+    assert adopt_opening_panel(summon_menu(), mem) is None
+    assert not mem.get('battle')
+
+
+def test_returning_to_the_map_drops_the_panel():
+    mem = opened()
+    observe_events(Screen([], None, '', kind='map'), mem)
+    assert 'battle_opening_panel' not in mem
+
+
+def test_two_matching_panels_still_open_the_ordinary_record():
+    mem = opened()
+    battle_step(panel(), mem)
+    assert mem['battle']['ally'] == 'ロックフォール'
+    assert 'opening_panel_adopted' not in mem['battle']
+    assert 'battle_opening_panel' not in mem

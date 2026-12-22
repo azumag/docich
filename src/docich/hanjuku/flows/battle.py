@@ -1744,6 +1744,225 @@ def _read_through_occlusion(mem, b):
     return _replace(b, enemy=names['enemy'], ally=names['ally']), False
 
 
+OPENING_PANEL_TICKS = 40
+
+
+def _note_opening_panel(mem, b, screen):
+    """Hold the first complete panel until its battle record exists.
+
+    The record waits for a second identical reading. An enemy that spends its
+    egg on the first turn never shows one: the summon dialogue replaces the
+    panel for the rest of the fight (g1742 2026-12-21 23:28-23:47, chapter 12:
+    four castles defended with no battle record and lost).
+    """
+    army = screen.field_soldiers
+    mem['battle_opening_panel'] = {
+        'enemy': b.enemy, 'ally': b.ally, 'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+        'army': list(army) if isinstance(army, (tuple, list)) else None,
+        'tick': int(mem.get('tick') or 0)}
+
+
+def adopt_opening_panel(screen, mem):
+    """Open the record of a fight whose only panel preceded the enemy summon.
+
+    Called from the summon command menu while no record exists. Without one
+    the menu knows neither side nor general, so the defender attacks the
+    monster until he dies: no おくのて, no egg judgment, and the lost castle is
+    noticed only by a later full-map survey.
+    """
+    panel = mem.get('battle_opening_panel')
+    if mem.get('battle') or not isinstance(panel, dict):
+        return None
+    mem.pop('battle_opening_panel', None)
+    age = int(mem.get('tick') or 0) - int(panel.get('tick') or 0)
+    if not 0 <= age <= OPENING_PANEL_TICKS:
+        return None
+    rows = getattr(screen, 'egg_rows', None) or ()
+    for side in ('ally', 'enemy'):
+        # A general still named on the panel must be the one we saw open the
+        # fight; a summoned monster in his place proves nothing either way.
+        names = {r.name for r in rows if r.side == side and general_max_hp(
+            'しゅじんこう' if r.name == NAME else r.name) is not None}
+        if names and names != {panel['ally' if side == 'ally' else 'enemy']}:
+            return None
+    from ..os_layer.screen import Battle
+    b = Battle(panel['enemy'], panel['enemy_hp'], panel['ally'], panel['ally_hp'])
+    cur = _open_battle_record(mem, b, panel.get('army'))
+    cur['opening_panel_adopted'] = True
+    cur['enemy_hp'] = b.enemy_hp
+    if b.ally_hp > 0:
+        cur['ally_hp'] = b.ally_hp
+        cur['ally_hp_positive_seen'] = True
+    _record(mem, 'battle_opening_panel_adopted', **_battle_labels(cur),
+            enemy=b.enemy, ally=b.ally, castle=cur.get('castle'), side=cur.get('side'),
+            observed_metric={'age': age, 'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
+            reason='開幕直後の敵召喚で2枚目の戦闘パネルが出ないため、最初に読めたパネルから戦闘記録を開く')
+    return cur
+
+
+def _open_battle_record(mem, b, field_soldiers, *, identity=None, candidate=None,
+                        critical_opening=False, seed_handoff=None):
+    """Create ``mem['battle']`` from one accepted opening panel."""
+    from ..os_layer.roster import run_identity
+    mem.pop('battle_opening_panel', None)
+    mem['battle_seen'] = None
+    opening_b = mem.pop('opening_menu_b_sent', None)
+    previous_candidate = mem.pop('melee_opening_candidate', None)
+    # The panel's opponent is a chapter fact: a general whose debut
+    # chapter is later than ours proves the game advanced (g454: ピオーネ/
+    # ヘラ after the chapter 1 boss). This resets the chapter state, so it
+    # runs before the new battle record is built.
+    observe_chapter_general(mem, b.enemy)
+    context = _battle_context(mem, b.ally)
+    # A battle always opens above zero HP, so a panel reading of 0 is a
+    # failed read, not a wounded general (docich#5983: カシュー read ally_hp=0
+    # at battle_start against the chapter-8 boss, which silently disabled
+    # every survival path -- those all require hp > 0 -- and the general
+    # died with an unused egg). Keep the last measured HP and mark the
+    # reading unread instead of trusting the zero.
+    ally_hp, ally_hp_unread = _battle_start_ally_hp(mem, b.ally, b.ally_hp)
+    cur = mem['battle'] = {'enemy': b.enemy, 'ally': b.ally, 'start_enemy_hp': b.enemy_hp,
+                           'start_ally_hp': ally_hp, 'cards_used': [], 'plan': None,
+                           'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
+                           'card_consumption_complete': True, 'card_evidence_version': 1,
+                           **context}
+    if critical_opening:
+        cur['critical_opening_single_panel'] = True
+    if (isinstance(opening_b, dict)
+            and type(opening_b.get('issued_at')) in (int, float)
+            and 0.0 <= time.monotonic() - float(opening_b['issued_at']) <= 5.0):
+        cur['opening_menu_b_issued_at'] = float(opening_b['issued_at'])
+        cur['opening_menu_b_tick'] = int(mem.get('tick') or 0)
+    pending_readthrough = mem.pop('battle_occlusion_readthrough_pending', None)
+    if (isinstance(pending_readthrough, dict)
+            and pending_readthrough.get('pair') == [b.enemy, b.ally]):
+        cur['occlusion_readthrough_logged'] = True
+    if ally_hp_unread:
+        cur['ally_hp_unread'] = True
+    # docich#6220: a defender-successor handoff already measured this
+    # ally above 0 in the fight it just closed; consume that receipt once.
+    if mem.pop('battle_ally_hp_verified', None) == b.ally:
+        cur['ally_hp_positive_seen'] = True
+    successor_egg = mem.pop('attack_successor_egg_evidence', None)
+    if (isinstance(successor_egg, dict)
+            and successor_egg.get('ally') == b.ally
+            and successor_egg.get('enemy') == b.enemy
+            and successor_egg.get('castle') == cur.get('castle')):
+        # docich#6757: keep predecessor evidence separate from the live
+        # battle controls. It is terminal-receipt evidence for the same
+        # continuous attack, not proof that this defender's menu was opened.
+        cur['predecessor_egg_evidence'] = dict(successor_egg.get('evidence') or {})
+    successor_cards_empty = mem.pop('attack_successor_cards_empty', None)
+    if (isinstance(successor_cards_empty, dict)
+            and successor_cards_empty.get('ally') == b.ally
+            and successor_cards_empty.get('enemy') == b.enemy
+            and successor_cards_empty.get('castle') == cur.get('castle')):
+        cur['cards_empty_observed'] = True
+    if seed_handoff is not None:
+        cur['panel'] = 'boss_entry_measured'
+        cur['precombat'] = False
+        cur['summon_scene'] = True
+        cur['enemy_expected'] = seed_handoff.get('enemy_expected')
+        cur['seed_panel'] = seed_handoff.get('panel')
+        # U5: a seed resolved through the hold (U1) carries the step the
+        # standard context could not see; inherit it before binding.
+        if cur.get('step') is None and seed_handoff.get('step'):
+            cur['step'] = seed_handoff['step']
+        if seed_handoff.get('kit_source'):
+            cur['kit_source'] = seed_handoff['kit_source']
+    if (identity is not None
+            and (critical_opening
+                 or (isinstance(previous_candidate, list)
+                     and len(previous_candidate) == 3
+                     and run_identity(previous_candidate[0]) == identity
+                     and previous_candidate == candidate))):
+        # Captured only at the battle opening. A hotloaded old battle
+        # cannot invent an earlier healthy opening from current HP.
+        cur['melee_opening_scope'] = [identity, b.ally, b.enemy, b.ally_hp, b.enemy_hp]
+        army = field_soldiers
+        if (isinstance(army, (tuple, list)) and len(army) == 2
+                and all(type(n) is int and 0 <= n <= 6 for n in army)):
+            cur['melee_opening_army'] = list(army)
+    if b.ally == NAME and type(b.ally_hp) is int:
+        # The hero's full strength, remembered across battles: a hero who
+        # starts a fight already weak never looks "far down" against his
+        # own start HP (g436 23:17: 14 HP after a road battle, then died).
+        mem['hero_max_hp'] = max(int(mem.get('hero_max_hp') or 0), b.ally_hp)
+        cur['ref_ally_hp'] = mem['hero_max_hp']
+    _bind_battle_strategy(mem, cur)
+    if cur.get('step') and cur.get('context') == 'unclassified_location':
+        from .map import confirm_sortie_launch_from_field
+        confirm_sortie_launch_from_field(mem, general=b.ally, step=cur.get('step'),
+                                         evidence='battle_start', enemy=b.enemy)
+    if cur.get('step') and not (_plan_region(mem).get('attack') or {}).get('step'):
+        # The order id stayed unknown (ambiguous entry): only the marching
+        # sortie's kit is bound, and the record says so.
+        _record(mem, 'battle_step_resolved', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
+                castle=cur.get('castle'), side=cur.get('side'),
+                observed_metric={'sortie_step': cur['step']},
+                reason='出撃注文を特定できない突入のため、同じ将軍の進軍中出撃の携行札だけを結び付け')
+    _bind_substitute_defender(mem, cur, b)
+    _bind_event_duel(mem, cur)
+    planned = [] if cur.get('event_duel') is True else _planned_battle_cards(mem, cur, b.enemy)
+    cur['planned_cards'] = list(planned)
+    if (seed_handoff is not None and not planned
+            and seed_handoff.get('planned_cards')):
+        # U5: the recalculated plan came up empty, but the seed measured
+        # the carried kit at entry; keep the seed's cards for this fight.
+        planned = list(seed_handoff['planned_cards'])
+        cur['planned_cards'] = list(planned)
+    if isinstance(b.ally, str) and type(b.ally_hp) is int:
+        # The HP this general brought into the fight is the only measured
+        # strength the plan can see: g1163 2026-11-12 16:4x attacked オオキク
+        # with 18/22/27-HP generals against a 50-68-HP defender fourteen
+        # times and lost every one. Keeping the reading lets the attack
+        # pick a healthy general instead of the highest maximum.
+        name = 'しゅじんこう' if b.ally == NAME else b.ally
+        known = _world(mem).setdefault('general_hp', {})
+        row = known.get(b.ally) if isinstance(known.get(b.ally), dict) else {}
+        maximum = row.get('max') or general_max_hp(name) or b.ally_hp
+        known[b.ally] = {'hp': int(b.ally_hp), 'max': int(maximum),
+                         'tick': int(mem.get('tick') or 0)}
+    # 開戦時の兵士数も記録する (docich#4048)。フィールド計測が未読の
+    # 側は None のまま残し、誤読を戦闘判断へ流さない。
+    army = field_soldiers
+    if not isinstance(army, (tuple, list)) or len(army) != 2:
+        army = (None, None)
+    _record(mem, 'battle_start', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
+            expected_metric=cur['strategy_expected'],
+            observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                             'ally_hp_unread': ally_hp_unread,
+                             'critical_opening_single_panel': bool(cur.get('critical_opening_single_panel')),
+                             'ally_soldiers': army[0], 'enemy_soldiers': army[1]},
+            planned_cards=planned, context=cur.get('context', 'message'),
+            enemy_hp=b.enemy_hp, ally_hp=b.ally_hp, castle=cur['castle'],
+            ally_soldiers=army[0], enemy_soldiers=army[1],
+            reason='戦闘パネルの将軍名とHPを確認')
+    _note_boss_panel_hp(mem, b)
+    _mark_defense_seen(mem, cur)
+    _tally(mem, 'battles_started')
+    if seed_handoff is not None:
+        _record(mem, 'boss_battle_seed_handoff', **_battle_labels(cur),
+                enemy=b.enemy, ally=b.ally, castle=cur.get('castle'), side=cur.get('side'),
+                observed_metric={'seed_panel': seed_handoff.get('panel'),
+                                 'panel': cur.get('panel'),
+                                 'enemy_expected': seed_handoff.get('enemy_expected'),
+                                 'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
+                reason='ボス突入の戦闘前記録を完全パネルの実測戦闘記録へ明示的に移行')
+    # 将軍 (最大HP) と携行切り札 (卵落・ID合計) の組み合わせで、この戦闘の
+    # 「卵を使わせない／落とさせる」方針を先に決めて記録する。思考0の敵は
+    # 自発的には卵を使わないが、卵落としは成立するため、保有が分かる敵では
+    # 方針を残す (卵の有無自体は battle_melee の egg_risk_flags が毎回残す)。
+    egg_plan = _egg_plan(mem, cur)
+    if egg_plan['has_egg'] is True:
+        _record(mem, 'battle_egg_plan', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
+                expected_metric='携行ID47以下による開幕卵の抑止と、卵落札での卵の落下',
+                observed_metric={key: value for key, value in egg_plan.items()
+                                 if key not in ('enemy_egg_table', 'ally_egg_table')},
+                reason='将軍の最大HPと携行切り札の卵落・ID合計から卵ディニアル方針を決定')
+    return cur
+
+
 def battle_step(screen: Screen, mem):
     b = screen.battle
     unreadable = (b is None or not b.enemy or not b.ally or UNKNOWN in b.enemy or UNKNOWN in b.ally
@@ -1848,6 +2067,8 @@ def battle_step(screen: Screen, mem):
             if not critical_opening:
                 mem['battle_seen'] = reading
                 mem['melee_opening_candidate'] = candidate
+                if not seeded_opening:
+                    _note_opening_panel(mem, b, screen)
                 if (not seeded_opening and not mem.get('opening_menu_b_sent')
                         and _opening_b_preempt_wanted(mem, b)):
                     mem['opening_menu_b_sent'] = {
@@ -1863,161 +2084,9 @@ def battle_step(screen: Screen, mem):
                             reason='開幕1フレーム目の2回一致待ちを保ちつつ、低HP・不利局面のためメニュー開放Bを先行送信する')
                     return [pad('b')]
                 return []
-        mem['battle_seen'] = None
-        opening_b = mem.pop('opening_menu_b_sent', None)
-        previous_candidate = mem.pop('melee_opening_candidate', None)
-        # The panel's opponent is a chapter fact: a general whose debut
-        # chapter is later than ours proves the game advanced (g454: ピオーネ/
-        # ヘラ after the chapter 1 boss). This resets the chapter state, so it
-        # runs before the new battle record is built.
-        observe_chapter_general(mem, b.enemy)
-        context = _battle_context(mem, b.ally)
-        # A battle always opens above zero HP, so a panel reading of 0 is a
-        # failed read, not a wounded general (docich#5983: カシュー read ally_hp=0
-        # at battle_start against the chapter-8 boss, which silently disabled
-        # every survival path -- those all require hp > 0 -- and the general
-        # died with an unused egg). Keep the last measured HP and mark the
-        # reading unread instead of trusting the zero.
-        ally_hp, ally_hp_unread = _battle_start_ally_hp(mem, b.ally, b.ally_hp)
-        cur = mem['battle'] = {'enemy': b.enemy, 'ally': b.ally, 'start_enemy_hp': b.enemy_hp,
-                               'start_ally_hp': ally_hp, 'cards_used': [], 'plan': None,
-                               'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
-                               'card_consumption_complete': True, 'card_evidence_version': 1,
-                               **context}
-        if critical_opening:
-            cur['critical_opening_single_panel'] = True
-        if (isinstance(opening_b, dict)
-                and type(opening_b.get('issued_at')) in (int, float)
-                and 0.0 <= time.monotonic() - float(opening_b['issued_at']) <= 5.0):
-            cur['opening_menu_b_issued_at'] = float(opening_b['issued_at'])
-            cur['opening_menu_b_tick'] = int(mem.get('tick') or 0)
-        pending_readthrough = mem.pop('battle_occlusion_readthrough_pending', None)
-        if (isinstance(pending_readthrough, dict)
-                and pending_readthrough.get('pair') == [b.enemy, b.ally]):
-            cur['occlusion_readthrough_logged'] = True
-        if ally_hp_unread:
-            cur['ally_hp_unread'] = True
-        # docich#6220: a defender-successor handoff already measured this
-        # ally above 0 in the fight it just closed; consume that receipt once.
-        if mem.pop('battle_ally_hp_verified', None) == b.ally:
-            cur['ally_hp_positive_seen'] = True
-        successor_egg = mem.pop('attack_successor_egg_evidence', None)
-        if (isinstance(successor_egg, dict)
-                and successor_egg.get('ally') == b.ally
-                and successor_egg.get('enemy') == b.enemy
-                and successor_egg.get('castle') == cur.get('castle')):
-            # docich#6757: keep predecessor evidence separate from the live
-            # battle controls. It is terminal-receipt evidence for the same
-            # continuous attack, not proof that this defender's menu was opened.
-            cur['predecessor_egg_evidence'] = dict(successor_egg.get('evidence') or {})
-        successor_cards_empty = mem.pop('attack_successor_cards_empty', None)
-        if (isinstance(successor_cards_empty, dict)
-                and successor_cards_empty.get('ally') == b.ally
-                and successor_cards_empty.get('enemy') == b.enemy
-                and successor_cards_empty.get('castle') == cur.get('castle')):
-            cur['cards_empty_observed'] = True
-        if seed_handoff is not None:
-            cur['panel'] = 'boss_entry_measured'
-            cur['precombat'] = False
-            cur['summon_scene'] = True
-            cur['enemy_expected'] = seed_handoff.get('enemy_expected')
-            cur['seed_panel'] = seed_handoff.get('panel')
-            # U5: a seed resolved through the hold (U1) carries the step the
-            # standard context could not see; inherit it before binding.
-            if cur.get('step') is None and seed_handoff.get('step'):
-                cur['step'] = seed_handoff['step']
-            if seed_handoff.get('kit_source'):
-                cur['kit_source'] = seed_handoff['kit_source']
-        if (identity is not None
-                and (critical_opening
-                     or (isinstance(previous_candidate, list)
-                         and len(previous_candidate) == 3
-                         and run_identity(previous_candidate[0]) == identity
-                         and previous_candidate == candidate))):
-            # Captured only at the battle opening. A hotloaded old battle
-            # cannot invent an earlier healthy opening from current HP.
-            cur['melee_opening_scope'] = [identity, b.ally, b.enemy, b.ally_hp, b.enemy_hp]
-            army = screen.field_soldiers
-            if (isinstance(army, (tuple, list)) and len(army) == 2
-                    and all(type(n) is int and 0 <= n <= 6 for n in army)):
-                cur['melee_opening_army'] = list(army)
-        if b.ally == NAME and type(b.ally_hp) is int:
-            # The hero's full strength, remembered across battles: a hero who
-            # starts a fight already weak never looks "far down" against his
-            # own start HP (g436 23:17: 14 HP after a road battle, then died).
-            mem['hero_max_hp'] = max(int(mem.get('hero_max_hp') or 0), b.ally_hp)
-            cur['ref_ally_hp'] = mem['hero_max_hp']
-        _bind_battle_strategy(mem, cur)
-        if cur.get('step') and cur.get('context') == 'unclassified_location':
-            from .map import confirm_sortie_launch_from_field
-            confirm_sortie_launch_from_field(mem, general=b.ally, step=cur.get('step'),
-                                             evidence='battle_start', enemy=b.enemy)
-        if cur.get('step') and not (_plan_region(mem).get('attack') or {}).get('step'):
-            # The order id stayed unknown (ambiguous entry): only the marching
-            # sortie's kit is bound, and the record says so.
-            _record(mem, 'battle_step_resolved', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
-                    castle=cur.get('castle'), side=cur.get('side'),
-                    observed_metric={'sortie_step': cur['step']},
-                    reason='出撃注文を特定できない突入のため、同じ将軍の進軍中出撃の携行札だけを結び付け')
-        _bind_substitute_defender(mem, cur, b)
-        _bind_event_duel(mem, cur)
-        planned = [] if cur.get('event_duel') is True else _planned_battle_cards(mem, cur, b.enemy)
-        cur['planned_cards'] = list(planned)
-        if (seed_handoff is not None and not planned
-                and seed_handoff.get('planned_cards')):
-            # U5: the recalculated plan came up empty, but the seed measured
-            # the carried kit at entry; keep the seed's cards for this fight.
-            planned = list(seed_handoff['planned_cards'])
-            cur['planned_cards'] = list(planned)
-        if isinstance(b.ally, str) and type(b.ally_hp) is int:
-            # The HP this general brought into the fight is the only measured
-            # strength the plan can see: g1163 2026-11-12 16:4x attacked オオキク
-            # with 18/22/27-HP generals against a 50-68-HP defender fourteen
-            # times and lost every one. Keeping the reading lets the attack
-            # pick a healthy general instead of the highest maximum.
-            name = 'しゅじんこう' if b.ally == NAME else b.ally
-            known = _world(mem).setdefault('general_hp', {})
-            row = known.get(b.ally) if isinstance(known.get(b.ally), dict) else {}
-            maximum = row.get('max') or general_max_hp(name) or b.ally_hp
-            known[b.ally] = {'hp': int(b.ally_hp), 'max': int(maximum),
-                             'tick': int(mem.get('tick') or 0)}
-        # 開戦時の兵士数も記録する (docich#4048)。フィールド計測が未読の
-        # 側は None のまま残し、誤読を戦闘判断へ流さない。
-        army = screen.field_soldiers
-        if not isinstance(army, (tuple, list)) or len(army) != 2:
-            army = (None, None)
-        _record(mem, 'battle_start', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
-                expected_metric=cur['strategy_expected'],
-                observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
-                                 'ally_hp_unread': ally_hp_unread,
-                                 'critical_opening_single_panel': bool(cur.get('critical_opening_single_panel')),
-                                 'ally_soldiers': army[0], 'enemy_soldiers': army[1]},
-                planned_cards=planned, context=cur.get('context', 'message'),
-                enemy_hp=b.enemy_hp, ally_hp=b.ally_hp, castle=cur['castle'],
-                ally_soldiers=army[0], enemy_soldiers=army[1],
-                reason='戦闘パネルの将軍名とHPを確認')
-        _note_boss_panel_hp(mem, b)
-        _mark_defense_seen(mem, cur)
-        _tally(mem, 'battles_started')
-        if seed_handoff is not None:
-            _record(mem, 'boss_battle_seed_handoff', **_battle_labels(cur),
-                    enemy=b.enemy, ally=b.ally, castle=cur.get('castle'), side=cur.get('side'),
-                    observed_metric={'seed_panel': seed_handoff.get('panel'),
-                                     'panel': cur.get('panel'),
-                                     'enemy_expected': seed_handoff.get('enemy_expected'),
-                                     'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
-                    reason='ボス突入の戦闘前記録を完全パネルの実測戦闘記録へ明示的に移行')
-        # 将軍 (最大HP) と携行切り札 (卵落・ID合計) の組み合わせで、この戦闘の
-        # 「卵を使わせない／落とさせる」方針を先に決めて記録する。思考0の敵は
-        # 自発的には卵を使わないが、卵落としは成立するため、保有が分かる敵では
-        # 方針を残す (卵の有無自体は battle_melee の egg_risk_flags が毎回残す)。
-        egg_plan = _egg_plan(mem, cur)
-        if egg_plan['has_egg'] is True:
-            _record(mem, 'battle_egg_plan', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
-                    expected_metric='携行ID47以下による開幕卵の抑止と、卵落札での卵の落下',
-                    observed_metric={key: value for key, value in egg_plan.items()
-                                     if key not in ('enemy_egg_table', 'ally_egg_table')},
-                    reason='将軍の最大HPと携行切り札の卵落・ID合計から卵ディニアル方針を決定')
+        cur = _open_battle_record(
+            mem, b, screen.field_soldiers, identity=identity, candidate=candidate,
+            critical_opening=critical_opening, seed_handoff=seed_handoff)
     if (b.enemy, b.ally) != (cur['enemy'], cur['ally']):
         return []            # faded/partial panel: keep the last clear reading
     cur['away'] = 0
@@ -4765,6 +4834,7 @@ def message_step(screen: Screen, mem):
                 deviation_reason=(None if step or not ours
                                   else 'ambiguous_sortie' if match == 'ambiguous' else 'unplanned_attack'),
                 reason='のりこんだ表示')
+        mem.pop('battle_opening_panel', None)
         _plan_region(mem)['attack'] = {'general': general, 'castle': castle, 'side': side, 'step': step}
         return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     m = DEFENSE.search(text)
@@ -4780,6 +4850,7 @@ def message_step(screen: Screen, mem):
             # lost again while the attack on ナッテ held only one defender).
             mem.setdefault('defense_seen', {})[castle] = int(mem.get('tick') or 0)
             mem['world_map_due'] = True      # the castle may have fallen without a battle
+        mem.pop('battle_opening_panel', None)     # a new fight: its own panel is still to come
         _plan_region(mem)['attack'] = {'general': None, 'castle': castle, 'side': 'defense', 'step': None}
         return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
     return None

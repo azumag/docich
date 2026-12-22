@@ -1,0 +1,107 @@
+"""第12話: ボス攻略中も、奪われた城の奪還と守備1名の城への増援を先に出す。
+
+オーナー 2026-12-22: 「問題はボス出撃ではなく、他の城をすぐ取り返されること。
+取り返しに時間がかかること」。g1742 では奪還1件の後ろに最大15件のボス波が並び、
+g1754 ではハブに22名、他の4城は1名ずつだった。
+"""
+import pytest
+
+from docich import hanjuku_chart as chart
+from docich import hanjuku_chart_adjust as chart_adjust
+from docich.hanjuku.strategy import replan
+
+HOME = chart.home_castle(12)
+HUB = chart.hero_hub(12)
+HERO = chart.HERO
+NORMAL = [c for c in chart.castles(12) if not chart.is_boss_castle(c)]
+LOST = ['ブラックランド', 'アファニア', 'ユーフォニア']
+
+
+@pytest.fixture(autouse=True)
+def _mechanical_plan(monkeypatch):
+    monkeypatch.delenv('DOCICH_HANJUKU_SPEEDRUN_CHART', raising=False)
+
+
+def state(hub=20, lost=(), **kw):
+    owned = [c for c in NORMAL if c not in lost]
+    garrison = {c: [f'守り{c}'] for c in owned}
+    garrison[HUB] = [HERO] + [f'h{i}' for i in range(hub)]
+    mem = {'chapter': 12, 'month': '50-8', 'tick': 1000, 'captured': owned,
+           'lost': list(lost), 'orders': {}, 'garrison': garrison,
+           'world': {'sorties': {}, 'garrison': garrison, 'launched_orders': {}},
+           'launched_orders': {}, '_records': [], 'house_eggs': {},
+           'general_location_unknown': [], 'general_statuses': {'statuses': {}},
+           'hero_post': {'castle': HUB, 'tick': 900},
+           # 一度ボス城が開いたあとの落城でもボス波は続く (#6698)。
+           'boss_spawned': 12}
+    mem.update(kw)
+    return mem
+
+
+def plan(mem):
+    return list(replan.interim_candidates(mem).values())
+
+
+def is_boss(order):
+    return chart.is_boss_castle(order.get('target'))
+
+
+def test_single_defender_castles_are_reinforced_before_the_boss_waves():
+    orders = plan(state())
+    thin = [i for i, o in enumerate(orders) if o.get('thin_garrison') is True]
+    boss = [i for i, o in enumerate(orders) if is_boss(o)]
+    assert len(thin) == replan.THIN_GARRISON_LIMIT, orders
+    assert boss and max(thin) < min(boss), orders
+    assert all(orders[i]['source'] == HUB and orders[i]['purpose'] == 'move' for i in thin)
+    names = [o['general'] for o in orders if o['general'] != replan.MOVE_ANY_GENERAL]
+    assert len(names) == len(set(names)), orders
+
+
+def test_a_small_hub_keeps_its_generals():
+    mem = state(hub=replan.THIN_GARRISON_SPARES)
+    assert not any(o.get('thin_garrison') for o in plan(mem))
+
+
+def test_a_castle_with_two_defenders_or_a_marching_transfer_is_left_alone():
+    mem = state()
+    for castle in NORMAL:
+        if castle not in (HUB, HOME):
+            mem['world']['garrison'][castle] = [f'守り{castle}', f'副{castle}']
+    assert replan._thin_garrison_moves(mem, replan._owned(mem), set()) == []
+    mem = state()
+    first = replan._thin_garrison_moves(mem, replan._owned(mem), set())[0]['target']
+    again = replan._thin_garrison_moves(mem, replan._owned(mem), set(), {first})
+    assert first not in {o['target'] for o in again}
+
+
+def test_every_lost_castle_gets_a_retake_before_the_boss_waves(monkeypatch):
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    orders = plan(state(lost=LOST))
+    boss = [i for i, o in enumerate(orders) if is_boss(o)]
+    first = {}
+    for index, order in enumerate(orders):
+        if order.get('purpose') == 'retake':
+            first.setdefault(order['target'], index)
+    assert set(first) == set(LOST), orders
+    assert boss and max(first.values()) < min(boss), orders
+
+
+def test_a_retake_that_keeps_failing_stays_behind_the_boss(monkeypatch):
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    monkeypatch.setattr(replan, '_failed_retakes',
+                        lambda mem, record=False: {LOST[1]: ['a', 'b', 'c']})
+    orders = plan(state(lost=LOST))
+    boss = min(i for i, o in enumerate(orders) if is_boss(o))
+    stalled = [i for i, o in enumerate(orders)
+               if o.get('purpose') == 'retake' and o['target'] == LOST[1]]
+    assert all(i > boss or i == 0 for i in stalled), orders
+
+
+def test_the_plan_cut_keeps_retakes_and_reinforcements(monkeypatch):
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    mem = state(hub=30, lost=LOST)
+    replan._mechanical_chart(mem, {}, 'a' * 16, 'd')
+    orders = mem['plan']['chart_plan']['orders']
+    assert len(orders) <= chart_adjust.MAX_ORDERS
+    assert {o['target'] for o in orders if o.get('purpose') == 'retake'} >= set(LOST), orders
+    assert any(is_boss(o) for o in orders), orders
