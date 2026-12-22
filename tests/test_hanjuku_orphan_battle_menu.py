@@ -301,6 +301,14 @@ def test_a_garbled_opening_name_does_not_open_a_record():
 
 def test_only_a_single_b_is_held_open():
     from docich.hanjuku.os_layer.commands import hold_a, hold_battle_open, pad
-    assert hold_battle_open([pad('b')]) == [pad('b', 60)]
+    from docich.hanjuku_screen import Battle
+    from docich.hanjuku_font import TextLine
+    panel = Screen([], None, '', kind='battle', battle=Battle('カミュ', 73, 'エダム', 4))
+    assert hold_battle_open([pad('b')], panel) == [pad('b', 60)]
     for other in ([], None, [hold_a()], [pad('b'), pad('a')]):
-        assert hold_battle_open(other) == other
+        assert hold_battle_open(other, panel) == other
+    # A card list over the panel: this B closes the list.
+    row = TextLine(176, tuple((176 + 8 * i, ch) for i, ch in enumerate('クースカン')))
+    listed = Screen([], None, '', kind='battle', battle=panel.battle, menu_rows=[row])
+    assert hold_battle_open([pad('b')], listed) == [pad('b')]
+    assert hold_battle_open([pad('b')], Screen([], None, '', kind='battle')) == [pad('b')]

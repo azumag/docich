@@ -61,13 +61,15 @@ def hold_a(frames=FAST_FORWARD_HOLD_A_FRAMES):
     return pad('a', frames)
 
 
-def hold_battle_open(actions):
+def hold_battle_open(actions, screen):
     """The same single B as ``actions``, held until the command box can open.
 
-    Only for a frame that shows the plain battle panel: there B has no box to
-    close, so a longer press cannot cancel anything.
+    Only for a readable panel without a card list: there B has no box to close.
+    A list drawn over the panel keeps kind ``battle``, and its B closes the list.
     """
-    if (isinstance(actions, list) and len(actions) == 1
+    from .screen import _card_picker_rows
+    if (screen.battle is not None and not _card_picker_rows(screen)
+            and isinstance(actions, list) and len(actions) == 1
             and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
             and actions[0].get('buttons') == ['b']):
         return [pad('b', BATTLE_OPEN_HOLD_B_FRAMES)]

@@ -1847,7 +1847,9 @@ def adopt_opening_menu(screen, mem):
     if type(panel.get('enemy_hp')) is not int or panel['enemy_hp'] <= 0:
         return None
     b = Battle(panel['enemy'], panel['enemy_hp'], panel['ally'], panel['ally_hp'])
-    battle_step(_replace(screen, kind='battle', battle=b), mem)
+    army = panel.get('army')         # the box may cover a side of the field
+    battle_step(_replace(screen, kind='battle', battle=b,
+                         field_soldiers=tuple(army) if army else None), mem)
     cur = mem.get('battle')
     if not isinstance(cur, dict):
         return None
