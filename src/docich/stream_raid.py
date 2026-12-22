@@ -62,7 +62,19 @@ MANDATORY_PHRASE = "配信を張り直すためレイド致します"
 CHAT_SOURCE = "stream-raid"
 AUDIO_CONTEXT = "stream-raid"
 
-TERMINAL_STATUSES = frozenset({"raided", "unknown", "starting"})
+TERMINAL_STATUSES = frozenset({
+    "raided", "unknown", "starting",
+    # Rate-limit/conflict aborts are terminal for the event: retrying the same
+    # raid opportunity on the next tick just hammers the Helix limit the abort
+    # was protecting (#7712). The next stream end opens a fresh event.
+    "aborted_401", "aborted_429", "aborted_conflict",
+})
+# Twitch Helix POST /helix/raids allows 10 calls per 10 minutes per broadcaster.
+# The persistent ledger keeps a margin below the hard limit and is shared by
+# every candidate loop in one tick, so a single tick can never burst past it.
+RAID_POST_WINDOW_SEC = 600
+RAID_POST_LIMIT = 9
+MAX_RATE_LEDGER = 20
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 _LOGIN_RE = re.compile(r"[a-z0-9_]{1,25}")
@@ -364,6 +376,7 @@ def default_state() -> dict:
         "consumed": {},
         "events": {},
         "history": [],
+        "raid_posts": [],
     }
 
 
@@ -400,6 +413,14 @@ def load_state(path: str | Path) -> dict:
     updated = data.get("updated_at")
     if isinstance(updated, bool) or not isinstance(updated, (int, float)):
         updated = None
+    raid_posts_raw = data.get("raid_posts", [])
+    if not isinstance(raid_posts_raw, list) or len(raid_posts_raw) > MAX_RATE_LEDGER:
+        raise StateInvalid("state_invalid")
+    raid_posts: list[float] = []
+    for stamp in raid_posts_raw:
+        if isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or stamp < 0:
+            raise StateInvalid("state_invalid")
+        raid_posts.append(float(stamp))
     status = data.get("status")
     return {
         "version": 1,
@@ -408,6 +429,7 @@ def load_state(path: str | Path) -> dict:
         "consumed": consumed,
         "events": events,
         "history": history[-MAX_HISTORY:],
+        "raid_posts": raid_posts,
     }
 
 
@@ -1025,6 +1047,12 @@ def _run_tick_locked(
         candidates = list(by_id.values())
         rng.shuffle(candidates)
         for candidate in candidates[:MAX_CANDIDATES]:
+            ledger = [ts for ts in state.get("raid_posts", []) if isinstance(ts, (int, float)) and now - ts < RAID_POST_WINDOW_SEC]
+            state["raid_posts"] = ledger[-MAX_RATE_LEDGER:]
+            if len(ledger) >= RAID_POST_LIMIT:
+                # At the Helix rate ceiling: stop spending candidates this tick.
+                # The event stays non-terminal so a later tick may finish it.
+                break
             attempts += 1
             target = {
                 "user_id": candidate["user_id"],
@@ -1047,6 +1075,8 @@ def _run_tick_locked(
                 "from_broadcaster_id": broadcaster,
                 "to_broadcaster_id": candidate["user_id"],
             })
+            state.setdefault("raid_posts", []).append(now)
+            _atomic_write_json(state_path, state)
             try:
                 raid_status, _raid_body = _call(
                     http, "POST", raid_url, headers=_helix_headers(token, client_id)
@@ -1056,8 +1086,11 @@ def _run_tick_locked(
             if raid_status == 200:
                 chosen = candidate
                 break
-            if raid_status in (401, 429):
-                starting["status"] = f"aborted_{raid_status}"
+            if raid_status in (401, 429) or raid_status == 409:
+                # 409 Conflict means this broadcaster is already raiding another
+                # channel: trying the next candidate cannot succeed either, so
+                # the whole attempt stops here instead of burning the rate budget.
+                starting["status"] = "aborted_conflict" if raid_status == 409 else f"aborted_{raid_status}"
                 starting["updated_at"] = now
                 state["events"][event_key] = starting
                 state["status"] = starting["status"]
