@@ -116,3 +116,47 @@ def test_the_walk_publishes_a_partial_ledger_on_a_headcount_mismatch():
     ledger = mem['general_statuses']
     assert ledger['complete'] is False and ledger['partial'] is True
     assert ledger['unlisted'] == ['カイン']
+
+
+def _walk(mem, state, names):
+    state.update(names=list(names), dirty=[], top_confirmed=True, stage='roster')
+    assert post._complete_scan(mem, state) is True
+
+
+def test_a_repair_tried_before_the_walk_is_not_tried_again_after_it():
+    mem = next_month()
+    post.arm(mem)
+    state = flow(mem)['post_month_status']
+    state['job'] = next(j for j in state['tasks'] if j['kind'] == 'repair')
+    tried = state['job']['name']
+    post._task_complete(mem, state, result='house_flow_finished')
+    _walk(mem, state, state['statuses'])
+    repairs = [j['name'] for j in state['tasks'] if j['kind'] == 'repair']
+    assert repairs == [name for name in STRONG if name != tried]
+
+
+def test_a_general_who_fell_during_the_walk_is_measured_next_month():
+    mem = next_month()
+    post.arm(mem)
+    state = flow(mem)['post_month_status']
+    roster.defeated(mem, 'ゼウス')
+    _walk(mem, state, state['statuses'])
+    assert mem['general_statuses']['partial'] is True
+    assert set(mem['general_statuses']['dirty']) == {'ゼウス'}
+
+
+def test_an_unproven_roster_never_drops_an_unknown_location():
+    mem = next_month()
+    mem['world']['general_location_unknown'] = ['カイン']
+    post.arm(mem)
+    assert mem['world']['general_location_unknown'] == ['カイン']
+
+
+def test_the_other_phases_finish_the_early_recalls_before_any_sortie(monkeypatch):
+    mem = next_month(phase='gathering')
+    post.arm(mem)
+    state = flow(mem)['post_month_status']
+    assert all(j['kind'] != 'repair' for j in state['tasks'])
+    state['job'] = {'kind': 'recall', 'name': 'アクアビット'}
+    post._task_complete(mem, state, result='recall_arrival_observed')
+    assert 'sortie_turn_launches' not in state

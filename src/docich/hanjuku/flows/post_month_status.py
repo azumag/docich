@@ -1919,9 +1919,20 @@ def _complete_scan(mem, state):
                             road=_road_skips_checks(mem),
                             boss_unlocked=_boss_unlocked(mem),
                             chapter=mem.get('chapter'), mem=mem)
+    # One repair attempt a month: an attempt that ended before the walk leaves
+    # his cached row broken, and would only repeat the same trip.
+    tried = state.get('pre_scan_repaired') or ()
+    state['tasks'] = [job for job in state['tasks']
+                      if job['kind'] != 'repair' or job['name'] not in tried]
+    # A partial ledger is read again next month. A general who fell during this
+    # walk must be measured first; a proven roster settles that question itself.
+    fallen = ((receipts._persistent_status(mem, partial=True) or {}).get('suspected_departures')
+              if state.get('count_mismatch') else None) or ()
     mem['general_statuses'] = {
         'scope': list(state['scope']), 'identity': state['identity'],
-        'statuses': state['statuses'], 'dirty': {}, 'pending_joins': [],
+        'statuses': state['statuses'],
+        'dirty': {name: ['egg', 'hp', 'location'] for name in fallen
+                  if name in state['statuses']}, 'pending_joins': [],
         'suspected_departures': [], 'complete': bool(state['complete']),
         'partial': bool(state.get('count_mismatch')),
         'unlisted': ([name for name in state['statuses'] if name not in state['names']]
@@ -2014,6 +2025,8 @@ def _sortie_turn_open(mem, state):
 
 def _task_complete(mem, state, *, result):
     job = state.get('job') or {}
+    if job.get('kind') == 'repair' and job.get('pre_scan') and job.get('name'):
+        state.setdefault('pre_scan_repaired', []).append(job['name'])
     if job.get('kind') == 'locate' and result != 'castle_verified':
         name = job.get('name')
         if name and name not in _world(mem).setdefault('general_location_unknown', []):
