@@ -150,10 +150,11 @@ def test_unread_second_skill_does_not_activate_a_named_rule():
     assert m['monster_menu_choice'] == 'skill1'
 
 
-def test_ambiguous_two_unicorns_do_not_activate_the_owned_rule():
+def test_two_unicorns_follow_the_owned_rule_when_our_right_hand_box_is_open():
+    # The names cannot tell the sides apart; the box position can (v2182).
     s = native(); s.egg_rows = [replace(r, name='ユニコーン') for r in s.egg_rows]
     m = memory(); monster_menu_step(s, m)
-    assert m['monster_menu_choice'] == 'skill1'
+    assert m['monster_menu_choice'] == 'skill2'
 
 
 def test_combatant_reset_discards_owned_menu_scope():

@@ -10532,6 +10532,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2179-recall-survives-fight",
             "hanjuku-chart-v2180-reinforce-and-okunote-limit",
             "hanjuku-chart-v2181-fast-map-cursor-read",
+            "hanjuku-chart-v2182-mirror-summon-menu",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
