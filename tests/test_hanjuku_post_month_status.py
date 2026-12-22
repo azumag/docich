@@ -1408,6 +1408,7 @@ def test_recall_task_starts_the_named_return_on_the_selected_camp(monkeypatch):
     assert post.step(screen, mem, object()) == [pad('a')]
     assert _flow(mem)['recall']['general'] == 'ヴィーナス'
     assert _flow(mem)['recall']['fort_actor'] == 'ヴィーナス'
+    assert _flow(mem)['recall']['tent_seen'] is True
     assert _flow(mem)['recall']['stage'] == 'to_camp'
     assert state['stage'] == 'wait_recall'
 
@@ -3348,14 +3349,14 @@ def test_post_month_yes_no_release_clears_when_the_event_ends():
     assert 'yes_no_ceded' not in state
 
 
-def _recall_on_castle(mem, *, camp_kind=None):
+def _recall_on_castle(mem, *, tent_seen=False):
     state = _wait_recall_state(mem, name='ゼウス')
     state['statuses'] = {'ゼウス': {'location': 'camp'}, 'ヴィーナス': {'location': 'castle'}}
     state['dirty'] = ['ゼウス']
     _flow(mem)['recall'] = {
         'stage': 'menu', 'target': [140, 120], 'last_seen': [140, 120], 'steps': 1,
         'general': 'ゼウス', 'fort_actor': 'ゼウス', 'task_recall': True,
-        'camp_kind': camp_kind}
+        'tent_seen': tent_seen}
     return state
 
 
@@ -3371,6 +3372,8 @@ def test_recall_that_opens_a_castle_reads_its_name_instead_of_retrying():
     assert post.step(_castle_menu(), mem, None) == []
     assert 'recall' not in _flow(mem)
     assert state['stage'] == 'locate_info'
+    assert not mem.get('uncertain')
+    assert not any(r['decision'] == 'retreat_recheck_unconfirmed' for r in mem['_records'])
     with patch.object(post, 'menu_to', return_value='here'):
         assert post.step(_castle_menu(), mem, None) == [pad('a')]
     assert post.step(native_castle_panel(residents=('ゼウス',)), mem, None) == [pad('b')]
@@ -3385,7 +3388,7 @@ def test_recall_that_opens_a_castle_reads_its_name_instead_of_retrying():
 
 def test_recall_next_to_a_castle_does_not_place_the_camper_in_it():
     mem = memory(month='2-12')
-    state = _recall_on_castle(mem, camp_kind='tent')
+    state = _recall_on_castle(mem, tent_seen=True)
     assert post.step(_castle_menu(), mem, None) == [pad('b')]   # the tent gets its retry
     assert _flow(mem)['recall']['stage'] == 'to_camp'
     _flow(mem)['recall']['stage'] = 'menu'
@@ -3394,3 +3397,18 @@ def test_recall_next_to_a_castle_does_not_place_the_camper_in_it():
     assert state['stage'] == 'process' and state['tasks'] == []
     assert state['statuses']['ゼウス']['location'] == 'camp'
     assert 'ゼウス' not in _world(mem).get('garrison', {}).get('アルマムーン', [])
+
+
+def test_a_fully_read_castle_without_him_never_houses_the_camper():
+    # The cursor can hide his tent, so "no tent in view" alone is not proof.
+    mem = memory(month='2-12')
+    state = _recall_on_castle(mem)
+    assert post.step(_castle_menu(), mem, None) == []
+    assert post.step(native_castle_panel(residents=('ヴィーナス',)), mem, None) == [pad('b')]
+    assert state['statuses']['ゼウス']['location'] == 'camp'
+    # one resident is still unread here: the named SELECT stands
+    mem = memory(month='2-12')
+    state = _recall_on_castle(mem)
+    assert post.step(_castle_menu(), mem, None) == []
+    assert post.step(native_castle_panel(residents=('ヴィーナス',), total=2), mem, None) == [pad('b')]
+    assert state['statuses']['ゼウス']['location'] == 'castle'
