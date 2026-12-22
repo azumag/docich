@@ -89,3 +89,13 @@ def test_a_summon_fight_without_a_battle_record_stays_a_summon_scene(box):
     field = Screen([], None, '', kind='map')
     battle_menus.summon_dialogue_pace(field, mem, 'field', 'map', [], 'map')
     assert 'summon_scene' not in mem
+
+
+def test_the_human_panel_after_a_recordless_summon_fight_is_not_a_summon_scene():
+    mem = {}
+    battle_menus._summon_scene(mem)
+    mem['battle'] = {'ally': 'ショコラ', 'enemy': 'サムソー'}     # opened by this panel
+    battle_menus.summon_dialogue_pace(
+        Screen([], None, '', kind='battle'), mem, 'battle', 'battle', [], 'panel')
+    assert 'summon_scene' not in mem
+    assert not mem['battle'].get('summon_scene')

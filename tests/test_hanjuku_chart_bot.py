@@ -861,7 +861,7 @@ def test_summoned_monster_turn_menu_is_answered_instead_of_stalling():
     for _ in range(battle_menus.SUMMON_DIALOGUE_LOOKS):
         actions, state = decide(m.frame(), state)
         sent.append(actions)
-    assert sent[0] == []
+    assert not any(sent[:-1])       # no generic 100 ms tap in between
     assert sent[-1] == [battle_menus.hold_a(battle_menus.BATTLE_TEXT_HOLD_A_FRAMES)]
 
 
