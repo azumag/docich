@@ -1643,8 +1643,21 @@ def _survival_menu(screen, mem, cur):
         return [pad('b')]
     else:
         rescue['exhausted'] = True
+        # docich#7553: 台帳正数の卵が救済手段に数えられず敗北した窓で、どの
+        # ゲート条件が落ちたか（行が読めない/灰色/使用済み扱い/帳簿空/resummon
+        # ブロック）を次回再発だけで切り分けられるよう判定入力を残す。
         _record(mem, 'battle_survival_unavailable', **_battle_labels(cur),
-                observed_metric={'labels': sorted(labels), 'melee_balance': _melee_balance(cur)},
+                observed_metric={'labels': sorted(labels), 'melee_balance': _melee_balance(cur),
+                                 'egg_row_in_labels': 'たまごをつかう' in labels,
+                                 'grey_egg_row': bool(grey_egg_row),
+                                 'white_egg': bool(white_egg),
+                                 'egg_spent': bool(egg_spent),
+                                 'own_egg_empty': bool(_own_egg_empty(mem, cur)),
+                                 'resummon_block': resummon_block or None,
+                                 'egg_ready': bool(egg_ready),
+                                 'card_row_in_labels': 'きりふだ' in labels,
+                                 'cards_exhausted': bool(rescue.get('cards_exhausted')),
+                                 'cards_checked': rescue.get('cards_checked')},
                 reason='読み取れる未試行の救済手段がないため白兵へ戻る')
         return [pad('b')]
     move = _battle_menu_move(screen, mem, label)
