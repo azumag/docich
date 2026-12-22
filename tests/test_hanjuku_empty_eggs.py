@@ -113,3 +113,24 @@ def test_egg_recheck_never_guesses_that_the_last_use_was_consumed():
     policy._egg_recheck(mem)
     assert mem['egg_uses'] == before
     assert mem['egg_recheck'] == ['ココット']
+
+
+def picker_menu(labels=('エクスカリバー', 'アマゾン', 'ハデデス'), cursor=176):
+    rows = [TextLine(y, ((176, label),)) for y, label in zip((176, 192, 208), labels)]
+    return Screen(rows, None, ''.join(labels), kind='egg_choice_menu',
+                  menu_rows=rows, menu_cursor=cursor)
+
+
+def test_positive_release_records_which_stores_were_stale():
+    mem = memory(0)
+    mem['egg_zero_owners'] = ['ココット']
+    mem['egg_types'] = {'ココット': 'キングエッグ'}
+    result = policy.egg_choice_step(picker_menu(), mem)
+    assert result != [policy.pad('b')]
+    releases = [r for r in mem.get('_records', [])
+                if isinstance(r, dict) and r.get('decision') == 'egg_choice_positive_release']
+    assert len(releases) == 1
+    stale = releases[0]['observed_metric']['stale_evidence']
+    assert 'zero_owner' in stale
+    assert 'egg_uses_zero' in stale
+    assert releases[0]['observed_metric']['general'] == 'ココット'
