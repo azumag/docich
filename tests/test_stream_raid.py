@@ -276,7 +276,7 @@ def test_window_boundaries(offset, expected):
 
 def test_record_parses_unescapes_and_writes_private_file(tmp_path):
     raw = (
-        r"msg-id=raid;id=evt\;1;user-id=12345;login=alice_1;"
+        r"msg-id=raid;id=evt\:1;user-id=12345;login=alice_1;"
         r"display-name=Alice\sSmith\:X\\Y;msg-param-viewerCount=7;"
         r"tmi-sent-ts=1700000000123"
     )
