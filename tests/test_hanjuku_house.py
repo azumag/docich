@@ -472,6 +472,37 @@ def test_emergency_recall_cancels_repair_instead_of_resuming_old_route():
     assert 'house' not in mem and _flow(mem)['recall']['hero']
 
 
+def travelling(recall):
+    mem = memory('travel')
+    name = _flow(mem)['house']['general']
+    _world(mem).setdefault('sorties', {})['HOUSE_OUT:1'] = {
+        'general': name, 'source': None, 'target': None, 'status': 'en_route', 'purpose': 'house', 'tick': 1}
+    _flow(mem)['house']['target_observation'] = {'entry': [-4, -4]}
+    _flow(mem)['recall'] = {**recall, **({'general': name} if recall.get('general') == 'self' else {})}
+    return mem, name
+
+
+def test_another_generals_recall_does_not_drop_a_house_trip():
+    # 2026-12-22 18:30: チコリ's monthly recall ended アクアビット's trip as a miss
+    mem, name = travelling({'stage': 'to_camp', 'general': 'チコリ'})
+    assert house.step(Screen([], None, '', kind='map'), mem, None) is None
+    assert _flow(mem)['house']['phase'] == 'travel' and _flow(mem)['recall']
+    assert not mem.get('house_entry_failures') and not mem.get('house_entry_miss')
+    arrival = Screen([], None, f'{name}しょうぐんがあたしのいえをたずねてきた', kind='text')
+    assert house.step(arrival, mem, None) == [p.pad('a')]
+    assert 'recall' not in _flow(mem) and _flow(mem)['house']['phase'] == 'travel'
+
+
+@pytest.mark.parametrize('recall,misses', [
+    ({'stage': 'hero_focus', 'hero': True}, None),
+    ({'stage': 'to_camp', 'general': 'self'}, 1)])      # it camped beside the house
+def test_only_the_travellers_own_camp_counts_as_a_missed_cell(recall, misses):
+    mem, _ = travelling(recall)
+    assert house.step(Screen([], None, '', kind='map'), mem, None) is None
+    assert 'house' not in _flow(mem)
+    assert next(iter((mem.get('house_entry_miss') or {}).values()), None) == misses
+
+
 def test_nonhero_uses_selected_roster_jump_then_requires_named_unit_status():
     mem = memory('find_field')
     assert house.step(Screen([], None, '', kind='map'), mem, None) == [p.pad('x')]
