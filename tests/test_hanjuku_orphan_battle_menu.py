@@ -190,3 +190,55 @@ def test_readable_slot_egg_choice_releases_orphan_owner():
     assert mem['_records'][-1]['observed_metric'] == {'screen': 'egg_choice_menu'}
     actions = egg_choice_step(menu, mem)
     assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
+
+
+def _held_egg_battle_policy():
+    # g1754 ch12 2026-12-22 14:09: one opening panel was seen, the B sent over
+    # it opened the gray parent, and the enemy summoned before a second panel.
+    return {'chapter': 12, 'tick': 8740, 'month': '12-1', 'name': {'done': True},
+            'orphan_battle_menu': {'identity': IDENTITY, 'attempts': 1},
+            'battle_opening_panel': {'enemy': 'カシュー', 'ally': 'ビシソワーズ',
+                                     'enemy_hp': 39, 'ally_hp': 27, 'army': None,
+                                     'tick': 8735}}
+
+
+def test_readable_egg_battle_menu_releases_orphan_owner_and_opens_the_battle():
+    frame = read_png(ROOT / 'g1754-orphan-egg-battle-menu.png').resized()
+    assert parse(frame).kind == 'egg_battle_menu'
+    actions, result = decide(frame, {'policy': _held_egg_battle_policy()},
+                             run_identity=IDENTITY)
+    decisions = [record.get('decision') for record in result['_records']]
+    assert 'battle_menu_reobserved' in decisions
+    assert 'battle_opening_panel_adopted' in decisions
+    assert 'orphan_battle_menu' not in result['policy']
+    assert result['policy']['battle']['ally'] == 'ビシソワーズ'
+    assert result['policy']['battle']['enemy'] == 'カシュー'
+    assert actions
+
+
+def test_readable_egg_battle_menu_gets_input_without_an_opening_panel():
+    frame = read_png(ROOT / 'g1754-orphan-egg-battle-menu.png').resized()
+    policy = _held_egg_battle_policy()
+    del policy['battle_opening_panel']
+    state, inputs = {'policy': policy}, []
+    for _ in range(3):
+        actions, state = decide(frame, json.loads(json.dumps(state)), run_identity=IDENTITY)
+        inputs += actions
+    assert inputs
+
+
+@pytest.mark.parametrize('change', [
+    {'menu_rows': []},
+    {'egg_rows': []},
+    {'egg_rows': [SimpleNamespace(side='enemy', name='とうめいにんげん', hp=44)]},
+    {'egg_rows': [SimpleNamespace(side='ally', name='ビシソワーズ', hp=0),
+                  SimpleNamespace(side='enemy', name='とうめいにんげん', hp=44)]},
+])
+def test_partial_egg_battle_menu_keeps_orphan_owner(change):
+    menu = parse(read_png(ROOT / 'g1754-orphan-egg-battle-menu.png').resized())
+    for key, value in change.items():
+        setattr(menu, key, value)
+    mem = {'_run_identity': IDENTITY, '_records': [],
+           'orphan_battle_menu': {'identity': IDENTITY, 'attempts': 1}}
+    assert orphan_battle_menu_step(menu, mem) == []
+    assert mem['orphan_battle_menu']['attempts'] == 1
