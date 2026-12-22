@@ -239,10 +239,15 @@ def _remember_complete(mem, receipt):
     mem.pop(PENDING_JOINS_KEY, None)  # this list already contains the joins
 
 
-def _persistent_status(mem):
-    """Verified per-general readings survive month boundaries, never game changes."""
+def _persistent_status(mem, partial=False):
+    """Verified per-general readings survive month boundaries, never game changes.
+
+    ``partial`` also accepts a finished walk whose length disagreed with the
+    national headcount: its readings are valid, its membership is not proven.
+    """
     row = mem.get('general_statuses')
-    if (not isinstance(row, dict) or row.get('complete') is not True
+    if (not isinstance(row, dict)
+            or not (row.get('complete') is True or partial and row.get('partial') is True)
             or row.get('identity') != run_identity(mem.get('_run_identity'))
             or not isinstance(row.get('scope'), list) or len(row['scope']) != 2
             or row['scope'][0] != mem.get('chapter')
@@ -253,7 +258,7 @@ def _persistent_status(mem):
 
 
 def _dirty_persistent(mem, names=None, fields=('hp', 'location', 'egg')):
-    cache = _persistent_status(mem)
+    cache = _persistent_status(mem, partial=True)
     if cache is None:
         return
     chosen = list(cache['statuses']) if names is None else names
@@ -275,7 +280,7 @@ def record_join(mem, name):
     """
     record = mem.get(LAST_COMPLETE_KEY)
     if isinstance(name, str) and 1 <= len(name) <= 32:
-        cache = _persistent_status(mem)
+        cache = _persistent_status(mem, partial=True)
         if cache is not None and name not in cache['statuses']:
             joins = cache.setdefault('pending_joins', [])
             if name not in joins:
@@ -315,7 +320,7 @@ def record_departure(mem, name):
 
 def _purge_verified_departure(mem, name):
     """A confirmed absent roster member must not remain actionable anywhere."""
-    cache = _persistent_status(mem)
+    cache = _persistent_status(mem, partial=True)
     if cache is not None:
         cache['statuses'].pop(name, None)
         cache.setdefault('dirty', {}).pop(name, None)
@@ -362,7 +367,7 @@ def defeated(mem, name):
     for the name. Without a complete survey there is nothing worth keeping.
     """
     dirty_status(mem, [name])
-    cache = _persistent_status(mem)
+    cache = _persistent_status(mem, partial=True)
     if cache is not None and name in cache['statuses']:
         lost = cache.setdefault('suspected_departures', [])
         if name not in lost:
@@ -695,7 +700,7 @@ def dirty_status(mem, names=None, fields=('hp', 'location', 'egg')):
 
 def _update_persistent_observation(mem, info):
     """Merge direct HP/egg evidence without claiming an unobserved castle."""
-    cache = _persistent_status(mem)
+    cache = _persistent_status(mem, partial=True)
     name = info.get('general')
     if cache is None or name not in cache['statuses']:
         return

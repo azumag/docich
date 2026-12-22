@@ -27,6 +27,7 @@ from . import house, recall as recall_flow, map_registration
 from ..strategy.goals import EGG_REPAIR_DISABLED
 from ..judgment.retreat import strong_egg_repair_allowed_general
 from copy import deepcopy
+from itertools import zip_longest
 
 MAX_STEPS = 900
 BOSS_WAVE_SCAN_STEPS = 60   # boss waves in flight: do not let the scan own the field past this
@@ -92,7 +93,9 @@ SORTIE_FLOOR_IDLE_YIELDS = 3
 # back to the repairs well before the monthly cap.
 SORTIE_TURN_YIELDS = 16
 # Task results that really used the map. A task dropped before any input opens
-# no turn: the next repair starts at once.
+# no turn: the next repair starts at once. A recall put back by a battle counts:
+# it held the map until then. Battle retries have no limit of their own, so what
+# bounds their turns is the monthly SORTIE_FLOOR_YIELDS.
 SORTIE_TURN_RESULTS = frozenset({
     'recall_arrival_unconfirmed', 'recall_arrival_observed', 'recall_dispatch_unconfirmed',
     'recall_retries_exhausted', 'recall_finished_or_deferred', 'recall_interrupted_requeued',
@@ -358,8 +361,20 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
     # camper left waiting (ヘラ HP 20→10→2 in g1075) can be met and killed.
     first = [job for job in queue if job['kind'] in ('recall', 'boss_move')]
     first.sort(key=_hp_rank)              # stable: keeps queue order on ties
-    return first + [job for job in queue
-                    if job['kind'] not in ('recall', 'boss_move')]
+    rest = [job for job in queue if job['kind'] not in ('recall', 'boss_move')]
+    if not _boss_staged(mem):
+        return first + rest
+    # g1754 2026-12-22 16:40-16:52: battles kept cutting three recalls until the
+    # month ended, so no strong general's egg repair ever started. A recall still
+    # opens the list; repairs and recalls then take turns.
+    repairs = [job for job in rest if job['kind'] == 'repair']
+    turns = [job for pair in zip_longest(first, repairs) for job in pair if job]
+    return turns + [job for job in rest if job['kind'] != 'repair']
+
+
+def _boss_staged(mem):
+    from ..strategy import routes
+    return isinstance(mem, dict) and routes.staging_phase(mem) == 'ready'
 
 
 def _camp_row_stale(row, mem):
@@ -374,7 +389,7 @@ def _camp_row_stale(row, mem):
             and 0 <= now - observed >= CAMP_ROW_STALE_TICKS)
 
 
-def _pre_scan_recalls(tasks, statuses, mem):
+def _pre_scan_tasks(tasks, statuses, mem, stale=()):
     urgent = []
     # docich#7493: boss_only_phase is not chapter-9-only. In ch10 the full
     # 32-general roster scan plus boss battles can consume the short month, so
@@ -395,6 +410,13 @@ def _pre_scan_recalls(tasks, statuses, mem):
             # whole short month (#7281-7286). A recall that is queued only
             # after that walk may defer at the month boundary forever, so a
             # non-wave camper selected by ``_tasks`` runs before the rescan.
+            urgent.append({**job, 'pre_scan': True})
+        elif (job.get('kind') == 'repair' and _boss_staged(mem)
+                and isinstance(row, dict) and name not in stale
+                and row.get('location') == 'castle' and row.get('castle')
+                and not row.get('castle_pending')):
+            # The repair the last month did not reach. Its own flow verifies the
+            # castle and the resident before any dispatch.
             urgent.append({**job, 'pre_scan': True})
     return urgent
 
@@ -586,9 +608,14 @@ def arm(mem):
         return
     _flow(mem).pop('post_month_status', None)  # discard an obsolete previous-month owner
     identity = receipts.run_identity(mem.get('_run_identity'))
-    cache = receipts._persistent_status(mem)
-    statuses = deepcopy(cache['statuses']) if cache is not None else {}
-    stale = set((cache or {}).get('dirty') or {})
+    # A walk that read every listed name but disagreed with the headcount proves
+    # no membership, yet its readings stay valid: reuse them and walk again.
+    cache = receipts._persistent_status(mem, partial=True)
+    verified = receipts._persistent_status(mem) is not None
+    unlisted = set((cache or {}).get('unlisted') or ())
+    statuses = ({name: deepcopy(row) for name, row in cache['statuses'].items()
+                 if name not in unlisted} if cache is not None else {})
+    stale = set((cache or {}).get('dirty') or {}) - unlisted
     # A moving general can reach a castle, camp or battle without an explicit
     # status callback. Stationary castle residents need no periodic re-open.
     # Chapter carry-over waiters are a known queue, not unknown movement: their
@@ -636,7 +663,7 @@ def arm(mem):
     unknown = [name for name in (world.get('general_location_unknown') or ())
                if isinstance(name, str) and name]
     members = set(statuses) | set(pending)
-    if cache is not None and unknown:
+    if verified and unknown:
         # A verified roster is the membership proof: a name it does not hold
         # cannot be an employed general whose whereabouts are unknown.
         dropped = [name for name in unknown if name not in members]
@@ -684,7 +711,7 @@ def arm(mem):
         # manifest.
         _fallback_carry(stale, mem, carry)
         mem['carry_fallback_scope'] = list(scope)
-    scan = cache is None or bool(stale or pending or count_mismatch)
+    scan = not verified or bool(stale or pending or count_mismatch)
     # A castle recorded while its ownership was stale is now usable the moment
     # the Y map shows our flag; do not wait for another roster SELECT.
     promoted = _promote_pending(mem, statuses)
@@ -700,7 +727,7 @@ def arm(mem):
     tasks = _tasks(statuses, list(statuses), mem.get('boss_camp_exempt'),
                    camp_stays=_camp_stays(mem), road=_road_skips_checks(mem),
                    boss_unlocked=boss_unlocked, chapter=mem.get('chapter'), mem=mem)
-    pre_scan_recalls = (_pre_scan_recalls(tasks, statuses, mem)
+    pre_scan_tasks = (_pre_scan_tasks(tasks, statuses, mem, stale)
                         if scan and not manifest_due else [])
     if not scan and not manifest_due and not tasks:
         # Common case: zero input and zero roster navigation this month.
@@ -716,15 +743,15 @@ def arm(mem):
     _flow(mem)['post_month_status'] = {
         'scope': scope, 'identity': identity,
         'stage': (PostMonthStage.MANIFEST if manifest_due
-                  else PostMonthStage.PROCESS if pre_scan_recalls
+                  else PostMonthStage.PROCESS if pre_scan_tasks
                   else PostMonthStage.AWAIT_MAP if scan else PostMonthStage.PROCESS),
         'statuses': statuses,
         'dirty': sorted(stale), 'names': [] if (scan or manifest_due) else list(statuses),
         # A fresh walk starts with nothing skipped; after a manifest the scan
         # clears both ledgers through _reset_for_scan.
         'skipped': [], 'walked': [],
-        'tasks': pre_scan_recalls if pre_scan_recalls else ([] if scan else tasks),
-        'scan_after_tasks': bool(pre_scan_recalls),
+        'tasks': pre_scan_tasks if pre_scan_tasks else ([] if scan else tasks),
+        'scan_after_tasks': bool(pre_scan_tasks),
         'manifest': ({'castle': hero_castle, 'name': NAME,
                       'scope': list(scope), 'waiting': carry,
                       'initial_seed': isinstance(initial_seed_castle, str),
@@ -741,7 +768,7 @@ def arm(mem):
                           'promoted': promoted,
                           'carry': carry, 'manifest': bool(manifest_due),
                           'initial_carry_seed': isinstance(initial_seed_castle, str),
-                          'pre_scan_recalls': [job.get('name') for job in pre_scan_recalls],
+                          'pre_scan_tasks': [job.get('name') for job in pre_scan_tasks],
                           'count_mismatch': count_mismatch},
          reason=('章またぎ待ちは主人公の城の在籍名簿で確認し、変更があり得る将軍だけ個別ステータスを再取得する'
                  if scan else
@@ -986,7 +1013,7 @@ def _fallback_carry(stale, mem, carry):
 
 def _clear_dirty_field(mem, state, name, field):
     """A manifest proves location; never re-open only for that field."""
-    cache = receipts._persistent_status(mem)
+    cache = receipts._persistent_status(mem, partial=True)
     fields = set((cache or {}).get('dirty', {}).get(name) or ())
     fields.discard(field)
     if cache is not None:
@@ -1026,7 +1053,7 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
                 initial_residents.append(NAME)
     resident_names = list(dict.fromkeys([*listed, *initial_residents]))
     ignored = [name for name in raw if name not in resident_names]
-    cache = receipts._persistent_status(mem)
+    cache = receipts._persistent_status(mem, partial=True)
     world = _world(mem)
     garrison = world.setdefault('garrison', {})
     if isinstance(castle, str):
@@ -1133,11 +1160,14 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
             'dirty': deepcopy((cache or {}).get('dirty') or {}),
             'pending_joins': list((cache or {}).get('pending_joins') or []),
             'suspected_departures': list((cache or {}).get('suspected_departures') or []),
-            'complete': True, 'tick': now}
+            # A partial ledger stays partial: this list proves one castle only.
+            'complete': (cache or {}).get('partial') is not True,
+            'partial': (cache or {}).get('partial') is True,
+            'unlisted': list((cache or {}).get('unlisted') or []), 'tick': now}
 
 
 def _merge_persistent_dirty(mem, state):
-    cache = receipts._persistent_status(mem)
+    cache = receipts._persistent_status(mem, partial=True)
     state['dirty'] = sorted(set(state.get('dirty') or ())
                             | set((cache or {}).get('dirty') or ()))
 
@@ -1645,7 +1675,7 @@ def _note_pending_castle(mem, name, castle, *, evidence):
     row = ((_flow(mem).get('post_month_status') or {}).get('statuses') or {}).get(name)
     if isinstance(row, dict):
         row.update(castle=castle, castle_evidence=evidence, castle_pending=True)
-    cached = ((receipts._persistent_status(mem) or {}).get('statuses') or {}).get(name)
+    cached = ((receipts._persistent_status(mem, partial=True) or {}).get('statuses') or {}).get(name)
     if isinstance(cached, dict):
         # The full-scan snapshot was written before this locate task ran.
         cached.update(castle=castle, castle_evidence=evidence, castle_pending=True)
@@ -1662,7 +1692,7 @@ def _promote_pending(mem, statuses):
         return 0
     from ..os_layer.world import _owned
     owned = _owned(mem)
-    cache = receipts._persistent_status(mem)
+    cache = receipts._persistent_status(mem, partial=True)
     promoted = 0
     for name in list(pending):
         record = pending.get(name)
@@ -1893,6 +1923,9 @@ def _complete_scan(mem, state):
         'scope': list(state['scope']), 'identity': state['identity'],
         'statuses': state['statuses'], 'dirty': {}, 'pending_joins': [],
         'suspected_departures': [], 'complete': bool(state['complete']),
+        'partial': bool(state.get('count_mismatch')),
+        'unlisted': ([name for name in state['statuses'] if name not in state['names']]
+                     if state.get('count_mismatch') else []),
         'tick': int(mem.get('tick') or 0)}
     queue = state['tasks']
     # Commit the same full-survey contract that the existing planner, payroll
@@ -1962,8 +1995,7 @@ def _grant_sortie_turn(mem, state):
     """
     from ..strategy import routes
     from . import map as map_flow
-    # The roster walk that follows the early recalls finds the broken eggs first.
-    if routes.staging_phase(mem) != 'ready' or state.get('scan_after_tasks'):
+    if routes.staging_phase(mem) != 'ready':
         return
     state['sortie_turn_yields'] = 0
     state['sortie_turn_launches'] = int(map_flow._month_sorties(mem).get('launches') or 0)
@@ -2373,7 +2405,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                                           'waves': len(mem.get('boss_wave_generals') or {})},
                          reason='ボス波が飛んでいる間は月次確認を延期し、マップをボス追撃へ明け渡す')
                 return None
-            if (not state.get('scan_after_tasks')
+            if ((not state.get('scan_after_tasks') or _boss_staged(mem))
                     and _sortie_turn_open(mem, state)
                     and int(state.get('floor_yields') or 0) < SORTIE_FLOOR_YIELDS
                     and _orders.next_order(mem) is not None):
@@ -2807,7 +2839,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                 _stage(state, 'await_map')
                 _log(mem, 'post_month_scan_resumed_after_recall',
                      observed_metric={'reopen': list(state.get('dirty') or ())},
-                     reason='先行的な野営帰還タスクを終えたため、最新の再確認対象を残りの月次確認へ引き継ぐ')
+                     reason='先行的な野営帰還・修理タスクを終えたため、最新の再確認対象を残りの月次確認へ引き継ぐ')
                 return []
             _finish(mem, state)
             return []

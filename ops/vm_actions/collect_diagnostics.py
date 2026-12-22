@@ -10102,6 +10102,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2147-boss-wave-after-retake",
             "hanjuku-chart-v2148-summon-scene-without-battle",
             "hanjuku-chart-v2149-sortie-between-monthly-tasks",
+            "hanjuku-chart-v2150-month-status-kept",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
