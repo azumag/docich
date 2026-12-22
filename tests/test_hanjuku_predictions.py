@@ -141,7 +141,8 @@ def test_the_proven_ending_not_the_first_boss_form_clears_twelve(env):
     progress.record(env.runtime, ID, policy, [{'decision': 'battle_result', 'outcome': 'win',
                     'enemy': 'クーモン', 'resulting_event': 'chapter_12_boss_defeated'}], DIGEST)
     assert progress.completed_count(env.runtime, ID) == 11
-    progress.record_clear(env.runtime, ID, DIGEST)
+    from docich import hanjuku_finale
+    hanjuku_finale.record_clear(env.runtime, ID, DIGEST)
     assert progress.completed_count(env.runtime, ID) == 12
 
 

@@ -516,7 +516,8 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
                 COMMENTARY_VERSION, summarize_clear_reflection, summarize_recap)
             if reason == 'game_clear':
                 key, text = summarize_clear_reflection(
-                    runtime_dir, {**old, 'terminal_reason': reason})
+                    runtime_dir, {**old, 'terminal_reason': reason,
+                                  'clear_ending_evidence': clear_evidence})
                 decision, why = 'game_clear_reflection', 'クリアの感想'
             else:
                 key, text = summarize_recap(runtime_dir, {**old, 'terminal_reason': reason})
@@ -530,10 +531,14 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
                     'reason': why, 'terminal_recap': True, **identity})
         except Exception:
             pass
-    if clear_ending and old.get('clear_ending_seen') is not True:
+    # Retried until written. A stall after the boss win is the weakest proof, so
+    # it ends the run as a clear but never writes the lasting record.
+    recorded = old.get('clear_recorded') is True
+    if clear_ending and not recorded and not (
+            clear_stall and (clear_evidence or {}).get('source') == 'final_boss_win'):
         try:
-            from .hanjuku_progress import record_clear
-            record_clear(runtime_dir, identity, digest)
+            hanjuku_finale.record_clear(runtime_dir, identity, digest)
+            recorded = True
         except Exception:
             pass        # the record is a by-product; the run state is the proof
     state={**identity,'schema':1,'bot_version':_bot_version(),**play,
@@ -553,7 +558,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
            'repetition_evidence':loop_proof,
            'name_entered':named,'gameplay_seen':played,'clear_ending_seen':clear_ending,
            'clear_ending_evidence':clear_evidence,'clear_text_ignored':clear_ignored,
-           'clear_stall_reason':clear_stall,
+           'clear_stall_reason':clear_stall,'clear_recorded':recorded,
            'title_text':_title_text,
            'checkpoint_started':restored,'checkpoint_start_request':checkpoint_bound,
            'terminal_candidate':candidate,'title_since':title_since,'title_count':title_count,

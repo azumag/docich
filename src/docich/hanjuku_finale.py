@@ -130,3 +130,20 @@ def stage(runtime_dir, run, chapter, now):
     if run.get('clear_ending_seen') is True:
         return {'stage': 'ending', 'form': None, 'won': True, 'at': run.get('observed_at')}
     return after_boss(runtime_dir, run, chapter, now)
+
+
+def record_clear(runtime, identity, digest):
+    """Write the durable twelfth clear; raises so the caller can retry.
+
+    Lives here, not in hanjuku_progress: a long-lived observer may still hold an
+    older hanjuku_progress without it.
+    """
+    from . import hanjuku_progress as progress
+    from .game_switch import atomic_write_json
+
+    identity = progress.checked_identity(identity)
+    old = progress.read(Path(runtime), identity)
+    if old.get('cleared') != progress.MAX_CHAPTER:
+        atomic_write_json(Path(runtime) / progress.FILE, {
+            'schema': 1, **identity, 'cleared': progress.MAX_CHAPTER,
+            'ambiguous': old.get('ambiguous', False), 'frame_sha256': digest})

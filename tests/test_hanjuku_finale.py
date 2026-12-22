@@ -103,7 +103,22 @@ def test_a_title_return_after_the_boss_win_is_a_clear_without_the_ending_text(tm
     assert progress.read(tmp_path, ID)['cleared'] == 12
     # The words must not claim a screen nobody read.
     assert 'めでたし　めでたし' not in hanjuku_commentary.clear_chat_body(tmp_path, state)
-    assert '文字が現れました' not in hanjuku_commentary.clear_reflection_body(tmp_path, state)
+    rows = (tmp_path / 'hanjuku_commentary.jsonl').read_text(encoding='utf-8').splitlines()
+    spoken = [row['text'] for row in map(json.loads, rows)
+              if row.get('decision') == 'game_clear_reflection']
+    assert len(spoken) == 1
+    assert '文字が現れました' not in spoken[0] and '四文字' not in spoken[0]
+
+
+def test_a_failed_clear_record_is_retried(tmp_path):
+    _prime(tmp_path, clear_ending_seen=True, clear_ending_evidence={'at': 990.0})
+    with mock.patch.object(hanjuku_run, 'classify', return_value='event'):
+        with mock.patch.object(finale, 'record_clear', side_effect=OSError):
+            state = hanjuku_run.observe(tmp_path, ID, _frame(2), now=1001.0, wall=1001.0)
+        assert state['clear_recorded'] is False
+        state = hanjuku_run.observe(tmp_path, ID, _frame(3), now=1002.0, wall=1002.0)
+    assert state['clear_recorded'] is True
+    assert progress.read(tmp_path, ID)['cleared'] == 12
 
 
 @pytest.mark.parametrize(('row', 'play_at'), [
@@ -132,6 +147,7 @@ def test_a_stall_is_a_clear_only_after_the_last_form(tmp_path, enemy, reason):
     with mock.patch.object(hanjuku_run, 'classify', return_value='event'):
         state = hanjuku_run.observe(tmp_path, ID, _frame(2), now=1001.0, wall=1001.0)
     assert state['terminal_reason'] == reason
+    assert not (tmp_path / progress.FILE).exists()      # too weak for the lasting record
 
 
 def _profile(root, run, *rows, bot_age=0.0, now=2000.0):

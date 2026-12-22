@@ -948,7 +948,8 @@ def clear_reflection_body(runtime_dir, run_state=None) -> str:
         parts.append(('半熟英雄、最後の戦いまで勝ち抜き、見事クリアエンディングに到達です！', 0))
     parts.append(('司令部一同、そして最後まで見届けてくださった視聴者の皆さん、'
                   '本当に、本当におめでとうございます！', 0))
-    parts.append(('エンディングの一文字一文字を、司令部は万感の思いで見つめておりました。', 6))
+    if _ending_text_read(run_state):
+        parts.append(('エンディングの一文字一文字を、司令部は万感の思いで見つめておりました。', 6))
     if hero and months:
         year, month = max(months)
         parts.append((f'主人公「{hero}」の遠征は、ゲームの暦で{year}年{month}月にまで及びました。', 3))
@@ -991,8 +992,9 @@ def clear_reflection_body(runtime_dir, run_state=None) -> str:
     if army:
         parts.append((f'エンディングを迎えた今、わが軍は{"、".join(army)}。'
                       '五カ年計画も顔負けの、見事な達成です。', 4))
-    parts.append(('長い遠征の果てに見る「めでたし」の四文字は、'
-                  'どんな勲章よりも誇らしく輝いて見えます。', 1))
+    parts.append((('長い遠征の果てに見る「めでたし」の四文字は、' if _ending_text_read(run_state)
+                   else '長い遠征の果てにつかんだこの勝利は、')
+                  + 'どんな勲章よりも誇らしく輝いて見えます。', 1))
     parts.append(('同志諸君、これは一人の英雄だけの勝利ではありません。'
                   '前線で戦い続けた将軍たち、卵から飛び出した怪物たち、'
                   'そして画面の向こうから見守ってくださった皆さん、'

@@ -2,7 +2,7 @@
 
 A visible chapter N proves N-1 clears, not N. Route steps, years, months and
 an unconfirmed boss HP reading are never progress. Chapter 13 does not exist,
-so the twelfth clear comes from the proven ending (``record_clear``): the final
+so the twelfth clear comes from the proven ending (``hanjuku_finale.record_clear``): the final
 boss changes form after its first defeat, and that win is not the clear.
 """
 from __future__ import annotations
@@ -85,20 +85,6 @@ def record(runtime: Path, identity: dict, policy: dict, records: list, digest: s
     atomic_write_json(runtime / FILE, {
         'schema': 1, **identity, 'cleared': cleared,
         'ambiguous': ambiguous, 'frame_sha256': digest,
-    })
-
-
-def record_clear(runtime: Path, identity: dict, digest: str):
-    """All chapters cleared; called once when the run's ending is proven."""
-    identity = checked_identity(identity)
-    if not isinstance(digest, str) or not re.fullmatch('[0-9a-f]{64}', digest):
-        raise ValueError('invalid progress frame')
-    old = read(runtime, identity)
-    if old.get('cleared') == MAX_CHAPTER:
-        return
-    atomic_write_json(runtime / FILE, {
-        'schema': 1, **identity, 'cleared': MAX_CHAPTER,
-        'ambiguous': old.get('ambiguous', False), 'frame_sha256': digest,
     })
 
 
