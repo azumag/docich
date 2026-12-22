@@ -27,7 +27,10 @@ MERCHANT_LIST_BATCH_MAX = 3
 MERCHANT_LIST_PAD_FRAMES = 6
 MERCHANT_LIST_PAD_HOLD_MS = max(16, round(MERCHANT_LIST_PAD_FRAMES * 1000 / FPS))
 MERCHANT_LIST_RELEASE_MS = 50
-FAST_FORWARD_HOLD_A_FRAMES = 48   # 800 ms: bounded prayer/dance fast-forward
+# 1500 ms: bounded prayer/dance fast-forward. One observation costs about 0.9 s
+# on top of the hold, so 800 ms kept A down for less than half of the scene
+# (g1754 2026-12-22 15:51-15:52, one press per 1.7 s).
+FAST_FORWARD_HOLD_A_FRAMES = 90
 BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
 

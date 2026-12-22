@@ -12,7 +12,7 @@ from ..judgment.battle import _own_egg_empty
 from ..os_layer.commands import (FAST_FORWARD_HOLD_A_FRAMES, egg_recovery_list_batch,
                                  hold_a, menu_to, pad)
 from ..os_layer.readers import _current, _options, month_menu_ready
-from ..os_layer.screen import egg_ritual_recitation_panel
+from ..os_layer.screen import egg_chant_line, egg_ritual_recitation_panel
 from ..os_layer.world import NAME
 from ..state import egg_memory
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, WAGE_SPEND_HOLD,
@@ -117,6 +117,20 @@ def _individual_egg_candidate(screen, mem, sub):
 def _valid_ritual_header(header):
     return (all(type((header or {}).get(k)) is int for k in ('year', 'month', 'gold'))
             and header['year'] >= 1 and 1 <= header['month'] <= 12 and header['gold'] >= 0)
+
+
+# The audience in front of the stage reads as one unknown glyph every 24 px on
+# each row below y 159. It is only there while no message box covers it.
+RITUAL_AUDIENCE_COLUMNS = frozenset(range(8, 256, 24))
+
+
+def _ritual_dance_without_box(screen):
+    """The paid ritual's dance: red curtain, monthly header, audience, no box."""
+    rows = [line.cells for line in screen.lines if line.y >= 135 and line.cells]
+    return (screen.kind == 'text' and screen.red_curtain_scene and screen.hand is None
+            and _valid_ritual_header(screen.header) and len(rows) >= 3
+            and all(all(ord(ch) == 0xfffd for _, ch in cells)
+                    and {x for x, _ in cells} == RITUAL_AUDIENCE_COLUMNS for cells in rows))
 
 
 def _ritual_animation_fast_forward(screen):
@@ -404,6 +418,12 @@ def _egg_recovery_step(screen, mem, sub):
         return []  # returned-list question with an unread hand: do not buy again
     if (sub.get('stage') == MonthSubStage.RECOVERING and valid_header
             and (screen.priest_ritual_dialogue or egg_ritual_recitation_panel(screen))):
+        return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
+    if (sub.get('stage') == MonthSubStage.RECOVERING
+            and (egg_chant_line(screen) or _ritual_dance_without_box(screen))):
+        # Five priests dance during a full recovery, so the single-priest
+        # sprite probe above misses the scene: g1754 2026-12-22 15:50:52-15:51:05
+        # tapped A 67 ms for all of it.
         return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     return [pad('a')]  # bounded introduction/paid ritual dialogue
 
