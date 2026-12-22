@@ -87,6 +87,16 @@ SORTIE_FLOOR_YIELDS = 48
 # sortie attempt, launch probe or deploy hold on the flow, the scan takes the
 # map back so its recall/repair tasks can unblock the source.
 SORTIE_FLOOR_IDLE_YIELDS = 3
+# One sortie turn between two monthly tasks (chapter 12 boss staging). A launch
+# that is never counted (a transfer, an unconfirmed departure) must hand the map
+# back to the repairs well before the monthly cap.
+SORTIE_TURN_YIELDS = 16
+# Task results that really used the map. A task dropped before any input opens
+# no turn: the next repair starts at once.
+SORTIE_TURN_RESULTS = frozenset({
+    'recall_arrival_unconfirmed', 'recall_arrival_observed', 'recall_dispatch_unconfirmed',
+    'recall_retries_exhausted', 'recall_finished_or_deferred', 'recall_interrupted_requeued',
+    'house_flow_finished', 'castle_verified'})
 MARCH = frozenset({'いまこちらにむかっています', 'しんぐんちゅうです',
                    'いどうしています'})
 # Chapter carry-over queue: after a chapter change only three generals per
@@ -1943,6 +1953,33 @@ def _finish(mem, state):
                  '月次の個別確認と状態別の処理を終えて通常攻略の計画へ制御を返す'))
 
 
+def _grant_sortie_turn(mem, state):
+    """第12話のボス攻略中は、将軍別の処理1件ごとに出撃1件へマップを譲る。
+
+    g1754 2026-12-22 16:38-16:52: 当月の出撃が1件出た後は譲らないため、8件の帰還・
+    修理が防衛戦の合間のマップを全て使い、奪還もボス波も16:35から始まらなかった。
+    譲るのは次の1件が出るまでで、合計は従来の月内上限 (SORTIE_FLOOR_YIELDS) に入る。
+    """
+    from ..strategy import routes
+    from . import map as map_flow
+    # The roster walk that follows the early recalls finds the broken eggs first.
+    if routes.staging_phase(mem) != 'ready' or state.get('scan_after_tasks'):
+        return
+    state['sortie_turn_yields'] = 0
+    state['sortie_turn_launches'] = int(map_flow._month_sorties(mem).get('launches') or 0)
+    state.pop('floor_idle_yields', None)
+    state.pop('floor_idle_logged', None)
+
+
+def _sortie_turn_open(mem, state):
+    """True while the month, or the last finished task, still owes a sortie."""
+    from . import map as map_flow
+    launches = int(map_flow._month_sorties(mem).get('launches') or 0)
+    granted = state.get('sortie_turn_launches')
+    return launches == 0 or (type(granted) is int and launches <= granted
+                             and int(state.get('sortie_turn_yields') or 0) < SORTIE_TURN_YIELDS)
+
+
 def _task_complete(mem, state, *, result):
     job = state.get('job') or {}
     if job.get('kind') == 'locate' and result != 'castle_verified':
@@ -1954,6 +1991,8 @@ def _task_complete(mem, state, *, result):
          general=job.get('name'), resulting_event=result,
          observed_metric={'task': job.get('kind')},
          reason='将軍別の処理を終了し次の将軍の処理へ進む')
+    if result in SORTIE_TURN_RESULTS:
+        _grant_sortie_turn(mem, state)
     state.pop('job', None)
     state['steps'] = 0
     _stage(state, 'process')
@@ -2335,7 +2374,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                          reason='ボス波が飛んでいる間は月次確認を延期し、マップをボス追撃へ明け渡す')
                 return None
             if (not state.get('scan_after_tasks')
-                    and not (map_flow._month_sorties(mem).get('launches') or 0)
+                    and _sortie_turn_open(mem, state)
                     and int(state.get('floor_yields') or 0) < SORTIE_FLOOR_YIELDS
                     and _orders.next_order(mem) is not None):
                 # docich#5000: count only the yields that give the planner a
@@ -2363,6 +2402,15 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                         _log(mem, 'post_month_sortie_floor',
                              observed_metric={'stage': state['stage'], 'month': mem.get('month')},
                              reason='当月に成立した出撃がまだ無く開始可能な指示があるため、月次確認を延期してマップを出撃計画へ明け渡す')
+                    if type(state.get('sortie_turn_launches')) is int:
+                        state['sortie_turn_yields'] = int(state.get('sortie_turn_yields') or 0) + 1
+                        if state['sortie_turn_yields'] == 1:
+                            _log(mem, 'post_month_sortie_turn',
+                                 observed_metric={'stage': state['stage'], 'month': mem.get('month'),
+                                                  'launches': state['sortie_turn_launches'],
+                                                  'floor_yields': state['floor_yields'],
+                                                  'tasks': len(state.get('tasks') or ())},
+                                 reason='将軍別の処理を1件終えたため、次の処理の前に出撃1件へマップを譲る')
                     _orders.arm_sortie_floor_dispatch(mem)
                     return None
     # The monthly workflow owns this map.  A lost cursor is a temporary
