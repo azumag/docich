@@ -2884,7 +2884,9 @@ def test_paid_recovery_ritual_has_bounded_longer_wait_without_inferring_stock():
                         'full_selected':True,'quoted_cost':100,'stage':'recovering'},
            'egg_uses':{'どうし':1,'ココット':3}}
     c=Canvas((0,0,0)); c.text(24,183,'ほんだららった')
-    assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad('a')]
+    # v2145: the chant is fast-forwarded in the paid ritual as in battle.
+    assert policy.month_sub_step(parse(c.frame()), mem) == [
+        hold_a(FAST_FORWARD_HOLD_A_FRAMES)]
     assert mem['egg_uses'] == {'どうし':1,'ココット':3}
     _flow(mem)['month_sub']['presses']=policy.EGG_RITUAL_LIMIT
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad('b')]
