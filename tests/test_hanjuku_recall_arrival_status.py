@@ -169,16 +169,33 @@ def test_sent_actor_does_not_block_another_actors_unsent_recheck(monkeypatch):
     assert _flow(mem)['retreat_rechecks'][ACTOR]['attempts'] == 1
 
 
-def test_anonymous_view_cannot_restore_a_sent_actors_return_budget():
+def read_occupant(mem):
     from test_hanjuku_chart_bot import camp_menu
-    mem = memory(); row = _flow(mem)['retreat_rechecks'][ACTOR]
-    row.update(attempts=1, arrival_reads=3)
     assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('a')]
     assert not _recall_owner(mem).get('retreat_recheck')
     assert p.camp_recall_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
     assert p.camp_recall_step(parse(status(ACTOR, main=False, hp=16)), mem, FRAME) == [p.pad('b')]
+
+
+def test_anonymous_view_cannot_restore_a_sent_actors_return_budget():
+    mem = memory(); row = _flow(mem)['retreat_rechecks'][ACTOR]
+    row.update(attempts=1, arrival_reads=3)
+    mem['tick'] = _flow(mem)['recall_verification']['requested_tick'] + c.ARRIVAL_RETRY_TICKS - 1
+    read_occupant(mem)
     assert not (_recall_owner(mem) or None)
     assert row['attempts'] == 1 and row['arrival_reads'] == 3
+
+
+def test_a_general_still_in_his_tent_long_after_the_send_is_recalled_again():
+    # g1754 2026-12-22 20:07: refused as already sent and left out for 36 minutes.
+    mem = memory(); row = _flow(mem)['retreat_rechecks'][ACTOR]
+    row.update(attempts=3, arrival_reads=3)
+    mem['tick'] = _flow(mem)['recall_verification']['requested_tick'] + c.ARRIVAL_RETRY_TICKS
+    read_occupant(mem)
+    assert _recall_owner(mem)['general'] == ACTOR and _recall_owner(mem)['retreat_recheck'] is True
+    assert c._arrival_request(mem, ACTOR, _flow(mem)['retreat_rechecks'][ACTOR]) is None
+    assert _flow(mem)['retreat_rechecks'][ACTOR]['attempts'] == 1
+    assert 'camp_recall_resend' in [r['decision'] for r in mem['_records']]
 
 
 def test_same_observed_camp_stays_suppressed_after_sent_arrival_budget_is_spent():

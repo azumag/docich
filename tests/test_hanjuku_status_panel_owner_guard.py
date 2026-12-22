@@ -648,3 +648,28 @@ def test_skipped_general_is_not_a_complete_membership_proof():
     recorded = [record['decision'] for record in mem['_records']]
     assert 'post_month_status_skipped' in recorded
     assert 'post_month_general_departed' not in recorded
+
+
+@pytest.mark.parametrize('name', [PANEL, CASTLE_PANEL])
+def test_dispatcher_lets_the_arrival_check_read_the_real_status_panel(name):
+    """g1754 2026-12-22 19:17-20:57: the orphan B closed all six arrival checks
+    on the frame that opened them, so no sent return was ever confirmed."""
+    chapter, _month = observed_scope(name)
+    tick = policy(name).get('tick', 100)
+    row = {'identity': dict(IDENTITY), 'chapter': chapter, 'tick': 0, 'attempts': 0,
+           'retry_after': 0, 'status': 'arrival_unconfirmed'}
+    check = {'stage': 'recheck_roster_read', 'steps': 0, 'reads': 0, 'general': 'ヴィーナス',
+             'arrival_check_only': True, 'retreat_recheck': True, 'identity': dict(IDENTITY),
+             'chapter': chapter, 'recheck_tick': 0,
+             'camp_episode': {'identity': dict(IDENTITY), 'chapter': chapter, 'serial': 1, 'started_tick': 0}}
+    state = policy(name, tick=tick, retreat_rechecks={'ヴィーナス': row}, camp_recheck=check,
+                   retreat_camp_episode=dict(check['camp_episode']))
+    actions, result = observe(state, name)
+    assert actions == [pad('b')]
+    assert 'battle_status_screen_return' not in decisions(result)
+    done = decisions(result)
+    if name == CASTLE_PANEL:
+        assert 'recall_in_castle_observed' in done
+        assert 'ヴィーナス' not in (_flow(result['policy']).get('retreat_rechecks') or {})
+    else:
+        assert 'retreat_recheck_unconfirmed' in done

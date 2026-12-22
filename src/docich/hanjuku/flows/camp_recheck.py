@@ -194,7 +194,8 @@ def _camp_shape(proof):
             and type(proof.get('episode')) is int and proof['episode'] > 0
             and type(proof.get('episode_tick')) is int and type(proof.get('observed_tick')) is int
             and 0 <= proof['episode_tick'] <= proof['observed_tick']
-            and proof.get('origin') in ('named_focus', 'anonymous_map_open', 'named_focus_occluded')
+            and proof.get('origin') in ('named_focus', 'anonymous_map_open', 'named_focus_occluded',
+                                         'anonymous_occluded')
             and isinstance(proof.get('target'), list) and len(proof['target']) == 2
             and all(type(value) is int for value in proof['target'])
             and isinstance(proof.get('frame_sha256'), str) and len(proof['frame_sha256']) == 64
@@ -233,6 +234,20 @@ def _observe_camp(screen, mem, frame, state, origin):
     return {'schema': 1, 'identity': episode['identity'], 'chapter': episode['chapter'],
             'episode': episode['serial'], 'episode_tick': episode['started_tick'],
             'observed_tick': mem['tick'], 'origin': origin, 'target': list(under[0]['target']),
+            'frame_sha256': frame.digest(), 'roofs': roofs if len(roofs) >= 2 else []}
+
+
+def _occluded_receipt(mem, frame, state, origin):
+    """Bind the camp menu an occluded A opened to this episode's target."""
+    from ..os_layer.pixels import Frame
+    from ..os_layer.readers import castle_roofs
+    target = state.get('target')
+    if not target or not isinstance(frame, Frame):
+        return None
+    roofs, episode = sorted([r['kind'], *r['target']] for r in castle_roofs(frame)), state['camp_episode']
+    return {'schema': 1, 'identity': episode['identity'], 'chapter': episode['chapter'],
+            'episode': episode['serial'], 'episode_tick': episode['started_tick'],
+            'observed_tick': mem['tick'], 'origin': origin, 'target': list(target),
             'frame_sha256': frame.digest(), 'roofs': roofs if len(roofs) >= 2 else []}
 
 
@@ -673,6 +688,16 @@ def _named_step(screen, mem, frame, state):
         # 15:21:03 opened the 砦 with the cursor covering it, and the receipt
         # could not be bound on that frame.
         return _hand_over_to_fort(screen, mem, state, frame, enter_fort)
+    if (stage == CampRecheckStage.RECHECK_STATUS and state.get('anonymous_recheck')
+            and state.get('occluded_enter') and state.get('camp_observation') is None
+            and _valid_episode(mem, state)):
+        # The cursor covered the tent, so the frame that pressed A had no tent
+        # to bind. The menu that A opened is the evidence; the field status
+        # still names the occupant (g1754 2026-12-22 19:20, 20:48: every
+        # occluded opening was closed again and the general stayed out).
+        if not is_camp_menu(screen):
+            return _wait(mem, state, '遮蔽した野営のメニューを確認できない')
+        state['camp_observation'] = _occluded_receipt(mem, frame, state, 'anonymous_occluded')
     if stage in {CampRecheckStage.RECHECK_STATUS, CampRecheckStage.RECHECK_READ} and not _valid_camp(mem, state):
         _defer(mem, state, '同run・同UI episodeの現在tent receiptを確認できず数量や帰還を更新しない')
         return [pad('b')] if screen.kind in ('text', 'world_map', 'map_target') else []
@@ -740,6 +765,10 @@ def _named_step(screen, mem, frame, state):
                     observed_metric=observation, resulting_event='in_castle_destination_unconfirmed',
                     reason='本人の実ステータスで城内を確認。指定城到着や帰還成立とは断定せず再指示を終了')
             return [pad('b')]
+        if info.get('camp_observed') is True:
+            row = _scope(mem).get(actor)
+            if row is not None:
+                _release_stale_request(mem, actor, row, _arrival_request(mem, actor, row))
         _defer(mem, state, '本人の城内を確認できず帰還成立とはしない。帰還Aは再送せず後で再観測',
                status=RecallVerificationStatus.ARRIVAL_UNCONFIRMED)
         return [pad('b')]
@@ -769,13 +798,7 @@ def _named_step(screen, mem, frame, state):
             if not spot or not isinstance(frame, Frame) or episode is None:
                 _defer(mem, state, '遮蔽野営の位置・frame・episodeを束縛できず選択しない')
                 return []
-            roofs = sorted([r['kind'], *r['target']] for r in castle_roofs(frame))
-            state['camp_observation'] = {
-                'schema': 1, 'identity': episode['identity'], 'chapter': episode['chapter'],
-                'episode': episode['serial'], 'episode_tick': episode['started_tick'],
-                'observed_tick': mem['tick'], 'origin': 'named_focus_occluded',
-                'target': list(spot), 'frame_sha256': frame.digest(),
-                'roofs': roofs if len(roofs) >= 2 else []}
+            state['camp_observation'] = _occluded_receipt(mem, frame, state, 'named_focus_occluded')
             if not _valid_camp(mem, state):
                 _defer(mem, state, '遮蔽野営のreceiptを同episodeで束縛できず選択しない')
                 return []
@@ -863,7 +886,11 @@ def _named_step(screen, mem, frame, state):
             actor = state['general'] = info['general']
             row = _scope(mem).get(actor)
             if row is not None:
-                sent = _arrival_request(mem, actor, row) is not None
+                request = _arrival_request(mem, actor, row)
+                if (info.get('location') != 'castle' and house.location_row(screen) not in house.MARCH_LOCATIONS
+                        and _release_stale_request(mem, actor, row, request)):
+                    request = None
+                sent = request is not None
                 # ``retry_after`` paces searching for the tent; this read just
                 # found it, under the cursor. Refusing here pushed the retry out
                 # on every pass (g1097 07:28, グレナデン reopened 30 times).
@@ -1089,6 +1116,24 @@ def _arrival_request(mem, actor, row):
         return None
     return {k: proof[k] for k in ('identity', 'chapter', 'general', 'input_sent',
                                  'status', 'requested_tick', 'request_trace')}
+
+
+def _release_stale_request(mem, actor, row, request):
+    """Allow a new return for a general seen camping long after the last one.
+
+    A marching general reads しんぐんちゅうです; standing in a tent this long
+    after the send means the return never took effect or stopped on the way
+    (g1754 2026-12-22 20:07: refused as already sent, out until 20:43).
+    """
+    from ..decision_log import _record
+    if request is None or mem['tick'] - request['requested_tick'] < ARRIVAL_RETRY_TICKS:
+        return False
+    row.update(arrival_request=None, arrival_reads=0, attempts=0)
+    _record(mem, 'camp_recall_resend', chart_step=None, general=actor,
+            observed_metric={'requested_tick': request['requested_tick'],
+                             'age': mem['tick'] - request['requested_tick']},
+            reason='帰還を送ってから時間がたっても本人が野営にいると実ステータスで確認したため、帰還を出し直せるようにする')
+    return True
 
 
 def step(screen, mem, frame, existing):
