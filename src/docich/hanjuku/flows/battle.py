@@ -1777,7 +1777,11 @@ def adopt_opening_panel(screen, mem):
     age = int(mem.get('tick') or 0) - int(panel.get('tick') or 0)
     if not 0 <= age <= OPENING_PANEL_TICKS:
         return None
+    if type(panel.get('enemy_hp')) is not int or panel['enemy_hp'] <= 0:
+        return None         # a fight opens above zero HP; a misread 0 would book a win
     rows = getattr(screen, 'egg_rows', None) or ()
+    if not rows:
+        return None         # nothing on this menu can contradict the old panel
     for side in ('ally', 'enemy'):
         # A general still named on the panel must be the one we saw open the
         # fight; a summoned monster in his place proves nothing either way.
@@ -3759,6 +3763,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         _card_use_unclassified(mem, cur, '実使用告知がないまま戦闘が終了',
                                selected_interrupted=selected_interrupted)
     mem['battle_seen'] = None
+    mem.pop('battle_opening_panel', None)
     mem.pop('battle', None)
     if not attack_continues:
         _forget_boss_entry(mem, cur.get('ally'))

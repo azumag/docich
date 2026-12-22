@@ -105,3 +105,16 @@ def test_the_plan_cut_keeps_retakes_and_reinforcements(monkeypatch):
     assert len(orders) <= chart_adjust.MAX_ORDERS
     assert {o['target'] for o in orders if o.get('purpose') == 'retake'} >= set(LOST), orders
     assert any(is_boss(o) for o in orders), orders
+    assert any('守備1名' in (o.get('note') or '') for o in orders), orders
+
+
+def test_the_plan_cut_does_not_promote_a_failing_retake(monkeypatch):
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    monkeypatch.setattr(replan, '_failed_retakes',
+                        lambda mem, record=False: {LOST[1]: ['a', 'b', 'c']})
+    mem = state(hub=30, lost=LOST)
+    replan._mechanical_chart(mem, {}, 'a' * 16, 'd')
+    orders = mem['plan']['chart_plan']['orders']
+    boss = min(i for i, o in enumerate(orders) if is_boss(o))
+    assert all(i > boss or i == 0 for i, o in enumerate(orders)
+               if o.get('purpose') == 'retake' and o['target'] == LOST[1]), orders

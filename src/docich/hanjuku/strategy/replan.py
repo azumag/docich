@@ -1379,7 +1379,9 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
                 or not routes.allowed(mem, hub, castle)
                 or not routes.transfer_allowed(mem, hub, castle)):
             continue
-        thin.append(castle)
+        # A leg that failed this month must not use up another castle's slot.
+        if _filter_failed_move_legs(mem, [{'source': hub, 'target': castle}]):
+            thin.append(castle)
     if not thin:
         return []
     away = set(busy) | set(_world(mem).get('general_location_unknown') or ())
@@ -1389,12 +1391,11 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
     spares = sorted((g for g in present if g != NAME),
                     key=lambda g: _defense_score(mem, g), reverse=True)
     thin.sort(key=lambda c: (_enemy_distance(mem, c), c))
-    moves = [{'general': general, 'source': hub, 'target': castle, 'cards': [],
+    return [{'general': general, 'source': hub, 'target': castle, 'cards': [],
               'after': None, 'purpose': 'move', 'thin_garrison': True,
               'note': f'暫定: 守備1名の{castle}が一戦で落ちないよう、'
                       f'{_general_label(general)}を{hub}から送る'}
              for general, castle in zip(spares[:max(0, min(room, THIN_GARRISON_LIMIT))], thin)]
-    return _filter_failed_move_legs(mem, moves)
 
 
 def _ch12_unreachable_empty(mem, owned, heading, home, hub):
@@ -5085,11 +5086,15 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
         # The first retake of each lost castle and the thin-garrison moves
         # outrank the boss waves: they stand before them in the plan, and a
         # cut that dropped them would leave only boss orders again.
-        vital_ids, vital_targets = set(), set()
+        # A retake that keeps failing to launch stays behind them, as planned.
+        vital_ids = set()
+        vital_targets = {c for c, steps in _failed_retakes(mem).items()
+                         if len(steps) >= RETAKE_STALL_FAILS}
         for o in orders if mem.get('chapter') in routes.HERO_GUARD_CHAPTERS else ():
             if o.get('thin_garrison') is True:
                 vital_ids.add(id(o))
-            elif o.get('purpose') == 'retake' and o.get('target') not in vital_targets:
+            elif (o.get('purpose') == 'retake' and o.get('source_probe') is not True
+                    and o.get('target') not in vital_targets):
                 vital_targets.add(o.get('target'))
                 vital_ids.add(id(o))
 

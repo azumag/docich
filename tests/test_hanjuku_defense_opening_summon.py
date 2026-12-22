@@ -63,9 +63,18 @@ def test_a_lost_defense_is_booked_when_the_battle_ends():
     mem = opened()
     egg_battle_step(summon_menu(), mem)
     mem['battle']['ally_hp'] = 0
+    battle_end(mem, 'map')          # 1枚目は暗転かもしれないため確定しない
     battle_end(mem, 'map')
     assert 'バラタリア' in mem['lost']
     assert 'バラタリア' not in mem['captured']
+
+
+def test_a_zero_enemy_hp_reading_is_not_adopted():
+    mem = memory()
+    battle_step(panel(enemy_hp=0), mem)
+    mem['tick'] += 13
+    assert adopt_opening_panel(summon_menu(), mem) is None
+    assert not mem.get('battle')
 
 
 def test_another_general_on_the_summon_panel_refuses_the_old_reading():
