@@ -997,6 +997,10 @@ SYS_TMP_FIXED_SHAPES = (
     "runtime_evidence_dir",
     "agent_workspace_dir",
     "runtime_scratch_dir",
+    "generic_temp_dir",
+    "runtime_audio_file",
+    "runtime_scratch_file",
+    "generic_temp_file",
     "other_dir",
     "other_file",
     "symlink",
@@ -1089,6 +1093,43 @@ SYS_TMP_RUNTIME_EVIDENCE_DIR_RE = re.compile(
 SYS_TMP_AGENT_WORKSPACE_DIR_RE = re.compile(
     r"(?:docich-exp-code|soviet-audit-check|(?:docich-)?issue-round-[A-Za-z0-9_.=-]+|"
     r"dsh-(?:spill|subprocess)-[A-Za-z0-9_.=-]+)\Z")
+# stdlib tempfile uses ``tmp`` plus eight lowercase/digit/underscore chars;
+# GNU mktemp uses ``tmp.`` plus ten alphanumeric chars for its default file
+# and directory forms. This is only an observability family: matching names
+# are not automatically reclaimable because the creator cannot be attributed
+# from the name alone.
+SYS_TMP_GENERIC_TEMP_NAME_RE = re.compile(
+    r"(?:tmp[a-z0-9_]{8}|tmp\.[A-Za-z0-9]{10})\Z")
+SYS_TMP_RUNTIME_AUDIO_FILE_RE = re.compile(
+    r"(?:(?:voicevox|coeiroink)(?:_[0-9]+|_test)\.wav"
+    r"|sing_wav_[0-9]+_[0-9]+\.wav"
+    r"|gtts_chunk_[0-9]+_[0-9]+\.mp3"
+    r"|gtts_concat_[0-9]+\.txt"
+    r"|google_tts_[0-9]+_[0-9]+\.mp3"
+    r"|tts\.mp3)\Z")
+# Fixed mktemp file shapes emitted by reviewed radio/comment helpers. The
+# files may contain generated prompts, so only their aggregate fixed family
+# is reported; neither names nor contents leave the host.
+SYS_TMP_RUNTIME_SCRATCH_FILE_RE = re.compile(
+    r"(?:(?:docich_direct_validator"
+    r"|eloop_radio_(?:qc|rewrite|raw|briefing|native_request|native_result|"
+    r"native_body|native_summary|native_agent|native_talk|talk|saved|"
+    r"prepass_prompt|prepass_last|prepass_enhanced|last_agent|"
+    r"mixed_repair_meta|prompt)"
+    r"|eloop_comment_(?:raw|batch_history|lines|translation_source|ack|batch|"
+    r"identity_batch|identity_meta|reply_batch|reply_meta|self_batch|self_meta|"
+    r"prompt_batch|prompt|prompt_retry|last_agent|failure_kind|"
+    r"translation_prompt|translation_agent|classification|japanese|translation|"
+    r"viewer_memory_reply)"
+    r"|eloop_claude_(?:comment_)?stderr"
+    r"|eloop_ollama_(?:comment_)?stderr"
+    r"|eloop_news_blocks"
+    r"|eloop_jiji_(?:blocks|research_raw|research_prompt|grounding)"
+    r"|eloop_celebration_agent"
+    r"|eloop_russia_celebration"
+    r"|eloop_celebration"
+    r"|news_spam_prompt)_[A-Za-z0-9]{8}"
+    r"|eloop_comment_speech_[A-Za-z0-9]{8}\.json)\Z")
 
 
 def _sys_tmp_shape(entry, st):
@@ -1127,6 +1168,8 @@ def _sys_tmp_shape(entry, st):
             shape = "agent_workspace_dir"
         elif SYS_TMP_RUNTIME_SCRATCH_DIR_RE.fullmatch(name):
             shape = "runtime_scratch_dir"
+        elif SYS_TMP_GENERIC_TEMP_NAME_RE.fullmatch(name):
+            shape = "generic_temp_dir"
         else:
             shape = "git_worktree" if has_git else "other_dir"
         return shape, has_git, complete
@@ -1144,6 +1187,12 @@ def _sys_tmp_shape(entry, st):
         return "visual_eval_evidence", False, True
     if SYS_TMP_RUNTIME_EVIDENCE_FILE_RE.fullmatch(name):
         return "runtime_evidence_file", False, True
+    if SYS_TMP_RUNTIME_AUDIO_FILE_RE.fullmatch(name):
+        return "runtime_audio_file", False, True
+    if SYS_TMP_RUNTIME_SCRATCH_FILE_RE.fullmatch(name):
+        return "runtime_scratch_file", False, True
+    if SYS_TMP_GENERIC_TEMP_NAME_RE.fullmatch(name):
+        return "generic_temp_file", False, True
     return "other_file", False, True
 
 

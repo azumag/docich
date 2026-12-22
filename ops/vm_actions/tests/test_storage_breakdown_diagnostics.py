@@ -438,6 +438,41 @@ class StorageBreakdownTests(unittest.TestCase):
                          "tsuitate-candidates", "pr6416-junit"):
             self.assertNotIn(identity, encoded)
 
+    def test_sys_tmp_generic_temp_and_runtime_file_shapes_are_fixed_and_identity_free(self):
+        sys_tmp = self.base / "tmp"
+        self.write(sys_tmp / "tmpabc12345/data.bin", 1024)
+        self.write(sys_tmp / "tmp.Ab12cd34Ef/data.bin", 1024)
+        self.write(sys_tmp / "tmpABC12345/data.bin", 1024)
+        self.write(sys_tmp / "tmpabcdefgh", 1024)
+        self.write(sys_tmp / "voicevox_12345.wav", 1024)
+        self.write(sys_tmp / "coeiroink_test.wav", 1024)
+        self.write(sys_tmp / "gtts_chunk_123_4.mp3", 1024)
+        self.write(sys_tmp / "gtts_concat_123.txt", 1024)
+        self.write(sys_tmp / "google_tts_123_1700000000.mp3", 1024)
+        self.write(sys_tmp / "sing_wav_1700000000_123.wav", 1024)
+        self.write(sys_tmp / "tts.mp3", 1024)
+        self.write(sys_tmp / "eloop_radio_prompt_a1B2c3D4", 1024)
+        self.write(sys_tmp / "eloop_comment_prompt_batch_a1B2c3D4", 1024)
+        self.write(sys_tmp / "eloop_comment_speech_a1B2c3D4.json", 1024)
+        self.write(sys_tmp / "news_spam_prompt_Abc123XY", 1024)
+        self.write(sys_tmp / "docich_direct_validator_Abc123XY", 1024)
+        self.write(sys_tmp / "eloop_radio_prompt_secret", 1024)
+
+        result = self.collect()
+        shapes = result["sys_tmp_top_level"]["fixed_shapes"]
+
+        self.assertTrue(result["sys_tmp_top_level"]["scan_complete"])
+        self.assertEqual(shapes["generic_temp_dir"]["count"], 4)
+        self.assertEqual(shapes["other_dir"]["count"], 2)
+        self.assertEqual(shapes["generic_temp_file"]["count"], 1)
+        self.assertEqual(shapes["runtime_audio_file"]["count"], 7)
+        self.assertEqual(shapes["runtime_scratch_file"]["count"], 5)
+        self.assertEqual(shapes["other_file"]["count"], 1)
+        encoded = json.dumps(result)
+        for identity in ("tmpabc12345", "tmp.Ab12cd34Ef", "voicevox_12345.wav",
+                         "eloop_radio_prompt_a1B2c3D4", "news_spam_prompt_Abc123XY"):
+            self.assertNotIn(identity, encoded)
+
     def test_sys_tmp_shape_scan_uses_the_same_entry_bound_as_the_total(self):
         sys_tmp = self.base / "tmp"
         sys_tmp.mkdir()
