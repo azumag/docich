@@ -1024,7 +1024,7 @@ def _run_tick_locked(
                 by_id.setdefault(candidate["user_id"], candidate)
         candidates = list(by_id.values())
         rng.shuffle(candidates)
-        for candidate in candidates[:MAX_CANDIDATES - attempts]:
+        for candidate in candidates[:MAX_CANDIDATES]:
             attempts += 1
             target = {
                 "user_id": candidate["user_id"],

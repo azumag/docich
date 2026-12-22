@@ -480,6 +480,35 @@ def test_followers_are_tried_when_every_live_raider_refuses(tmp_path):
     assert state["consumed"] == {}
 
 
+def test_many_refusing_raiders_do_not_use_up_the_follower_attempts(tmp_path):
+    root, state_dir = _root(tmp_path)
+    raiders = [str(200 + index) for index in range(raid.MAX_CANDIDATES + 1)]
+    _write_received(root, [_received_event(user_id, f"e{user_id}") for user_id in raiders])
+    fake = FakeTwitch(
+        own_stream=_own_stream(),
+        streams={user_id: _stream(user_id) for user_id in [*raiders, "300"]},
+        followers_pages=[[_follower("300")]],
+        raid_statuses={**dict.fromkeys(raiders, 400), "300": 200},
+    )
+    _chats, _audios, chat, audio = _collector()
+    result = _run(root, state_dir, fake, enqueue_chat_fn=chat, enqueue_audio_text_fn=audio)
+    assert result["target"]["user_id"] == "300"
+
+
+def test_leftover_starting_event_is_never_resent(tmp_path):
+    root, state_dir = _root(tmp_path)
+    state = raid.default_state()
+    state["events"]["stream-1:twitch_48h"] = {"status": "starting", "updated_at": 1}
+    raid._atomic_write_json(state_dir / "state.json", state)
+    fake = FakeTwitch(
+        own_stream=_own_stream(),
+        streams={"300": _stream("300")},
+        followers_pages=[[_follower("300")]],
+    )
+    assert _run(root, state_dir, fake)["status"] == "already_handled"
+    assert fake.raid_targets == []
+
+
 def test_noon_restart_merged_into_the_same_session_is_raided_again_next_day(tmp_path):
     root, state_dir = _root(tmp_path)
     fake = FakeTwitch(
@@ -652,7 +681,8 @@ def test_noon_audit_pause_file_and_flag_select_cut(tmp_path):
     assert raid._noon_audit_enabled(_env(), root) is False
     paused.unlink()
     assert raid._noon_audit_enabled(_env(), root) is True
-    _run(root, state_dir, fake, now=now)
+    result = _run(root, state_dir, fake, now=now)
+    assert (result["status"], result["reason"]) == ("outside_window", "noon_audit")
 
 
 def test_state_invalid_stops_without_resetting_consumed(tmp_path, monkeypatch):
