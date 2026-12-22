@@ -58,6 +58,14 @@ def test_repair_goal_is_limited_to_strong_nonhero_egg_bearing_generals():
     assert goals._find(m, 'repair', actor='ポセイドン') is None
 
 
+def test_chapter9_broken_egg_is_not_a_repair_goal():
+    """Owner 2026-12-22: chapter 9's obstructed house route is ignored."""
+    m = mem(chapter=9, house_eggs={'ゼウス': {'broken': True}})
+    goals.refresh(m)
+    assert goals._find(m, 'repair', actor='ゼウス') is None
+    assert not goals.repair_due(m)
+
+
 def test_lost_castle_outside_the_chapter_map_is_not_a_goal():
     m = mem(lost=['スペランザ'])            # a chapter-2 castle while chapter is 1
     goals.refresh(m)

@@ -3188,7 +3188,26 @@ def test_repair_tasks_are_limited_to_strong_nonhero_egg_bearing_generals():
     statuses = {name: {'location': 'castle', 'broken': True, 'castle': 'アルマムーン'}
                 for name in names}
     assert post._tasks(statuses, names) == [{'kind': 'repair', 'name': 'ゼウス'}]
-    assert post._tasks(statuses, names, road=True) == [{'kind': 'repair', 'name': 'ゼウス'}]
+    assert post._tasks(statuses, names, road=True) == []
+
+
+def test_chapter9_repair_tasks_are_not_queued():
+    statuses = {'ゼウス': {'location': 'castle', 'broken': True, 'castle': 'アルマムーン'}}
+    assert post._tasks(statuses, ['ゼウス'], chapter=9) == []
+    assert post._tasks(statuses, ['ゼウス'], road=True, chapter=9) == []
+
+
+def test_chapter9_live_repair_task_closes_as_disabled():
+    mem = memory(chapter=9)
+    state = {'scope': [9, '2-6'], 'identity': receipts.run_identity(mem.get('_run_identity')),
+             'stage': 'task_jump', 'job': {'kind': 'repair', 'name': 'ゼウス'},
+             'phase_reads': 0, 'tasks': [], 'steps': 0,
+             'statuses': {'ゼウス': {'location': 'castle', 'broken': True, 'castle': 'アルマムーン'}}}
+    _flow(mem)['post_month_status'] = state
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['stage'] == post.PostMonthStage.PROCESS
+    assert state.get('job') is None
+    assert mem['_records'][-1]['resulting_event'] == 'repair_disabled'
 
 
 def test_month_end_defers_a_named_recall_task_until_the_next_roster_scan(monkeypatch):

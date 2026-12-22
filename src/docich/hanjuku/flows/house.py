@@ -16,6 +16,7 @@ from ..os_layer import roster as receipts
 # World facts shared with the economy strategy live in the OS layer.
 from ..os_layer.world import HOUSE_VIEW, _castle_status_after_sortie, _repair_hp_ready
 from ..strategy import goals
+from ..strategy.strong_generals import egg_repair_chapter_allowed
 from ..strategy.orders import active_sortie_launch_priority
 from ..judgment.retreat import strong_egg_repair_allowed_general
 from ..state import egg_memory
@@ -1142,11 +1143,12 @@ def _next_general(mem):
     from ..strategy.economy import WAGE_SPEND_HOLD
     state = house_state(mem)
     queued = list(state.get('pending') or [])
-    if goals.EGG_REPAIR_DISABLED:
+    if goals.EGG_REPAIR_DISABLED or not egg_repair_chapter_allowed(mem.get('chapter')):
         if queued:
-            _record(mem, 'repair_skipped_disabled',
-                    observed_metric={'generals': queued},
-                    reason='卵修理シーケンスが停止中のため派遣対象から外す')
+            _record(mem, 'repair_skipped_disabled' if goals.EGG_REPAIR_DISABLED else 'repair_skipped_chapter',
+                    observed_metric={'generals': queued, 'chapter': mem.get('chapter')},
+                    reason=('卵修理シーケンスが停止中のため派遣対象から外す' if goals.EGG_REPAIR_DISABLED else
+                            '第9章では家への経路が障害物まみれで時間がかかるため卵修理へ派遣しない'))
         state['pending'] = []
         _phase(state, 'close')
         return
@@ -1327,6 +1329,7 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
     pending = [name for name, info in survey['statuses'].items()
                if info.get('broken') is True and 'egg' not in survey.get('dirty', {}).get(name, [])
                and not goals.EGG_REPAIR_DISABLED
+               and egg_repair_chapter_allowed(mem.get('chapter'))
                and strong_egg_repair_allowed_general(name)
                and not egg_memory.broken_unrepairable_one_shot(mem, name)]
     missing_incomes = ([c for c in sorted(_owned(mem))
@@ -1379,7 +1382,8 @@ def _retry_target_current(mem):
             and state.get('chapter') == info.get('observed_chapter') == mem.get('chapter')
             and state.get('roster_month') == info.get('month') == mem.get('month')
             and type(observed) is int and type(now) is int and 0 <= observed <= now
-            and not goals.EGG_REPAIR_DISABLED and strong_egg_repair_allowed_general(name)
+            and not goals.EGG_REPAIR_DISABLED and egg_repair_chapter_allowed(mem.get('chapter'))
+            and strong_egg_repair_allowed_general(name)
             and not any(state.get(k) for k in ('purchase', 'purchased', 'returning', 'departure_pending'))
             and not egg_memory.broken_unrepairable_one_shot(mem, name))
 
@@ -2254,6 +2258,7 @@ def _step_once(screen, mem, frame):
         if (info['broken'] and info.get('location') == 'castle'
                 and info.get('location_observed') is True and name not in state['pending']
                 and not goals.EGG_REPAIR_DISABLED
+                and egg_repair_chapter_allowed(mem.get('chapter'))
                 and strong_egg_repair_allowed_general(name)
                 and not egg_memory.broken_unrepairable_one_shot(mem, name)):
             state['pending'].append(name)
@@ -2685,6 +2690,8 @@ def _repair_step(screen, mem, frame):
     repair_actor_phases = PREPARE_SORTIE_PHASES | FIELD_HOUSE_PHASES | RETURN_PHASES
     if goals.EGG_REPAIR_DISABLED and phase in repair_actor_phases:
         return _exit(mem, '卵修理シーケンスが停止中のため中断する')
+    if not egg_repair_chapter_allowed(mem.get('chapter')) and phase in repair_actor_phases:
+        return _exit(mem, '第9章では家への経路が障害物まみれで時間がかかるため卵修理を中断する')
     if (phase in repair_actor_phases and isinstance(name, str)
             and not strong_egg_repair_allowed_general(name)):
         return _exit(mem, '退却許可級の強い卵持ち将軍ではないため卵修理を中断する')

@@ -3,6 +3,7 @@
 Owner 2026-11-11: 月次の位置チェックも必要がないので省略できる。キャンプになった
 将軍は仕方ないのでこの章は放置。ただし、ボスフェーズになったときは、規定の動き、
 ボスを追いかけるためにチェックが必要.
+2026-12-22 owner follow-up: 家への経路が障害物まみれで時間がかかるため、卵修理も第9章では行わない。
 """
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import post_month_status as post
@@ -19,12 +20,11 @@ def _mem(chapter, owned):
     return {'chapter': chapter, 'captured': list(owned), '_records': []}
 
 
-def test_the_road_keeps_only_repairs(monkeypatch):
-    # Keep the road ordering contract explicit even though repair is now
-    # conditionally enabled for strong egg-bearing generals.
+def test_the_road_skips_house_repairs_too(monkeypatch):
+    # Owner 2026-12-22: the obstructed chapter-9 house route is ignored, so the
+    # pre-boss road no longer keeps even the formerly exempt repair task.
     monkeypatch.setattr(post, 'EGG_REPAIR_DISABLED', False)
-    assert post._tasks(STATUSES, list(STATUSES), road=True) == [
-        {'kind': 'repair', 'name': 'ゼウス'}]
+    assert post._tasks(STATUSES, list(STATUSES), road=True) == []
 
 
 def test_chapter_nine_before_the_boss_phase_skips_the_checks():

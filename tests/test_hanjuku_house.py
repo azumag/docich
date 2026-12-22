@@ -587,6 +587,45 @@ def test_broken_hero_is_recorded_but_not_queued_for_house_repair():
     assert not any(r['decision']=='house_dispatch_requested' for r in mem['_records'])
 
 
+def test_chapter9_broken_strong_egg_is_not_queued_for_house_repair():
+    from docich import hanjuku_chart as chart
+    mem = memory('status', selected='ゼウス', general='ゼウス')
+    mem['chapter'] = 9
+    mem['house']['chapter'] = 9
+    mem['captured'] = list(chart.corridor(9)[1:])  # boss phase: not the mechanical-march skip
+    assert feed(mem, status('ゼウス', hp=85, max_hp=85)) == [p.pad('b')]
+    assert _state_flow(mem)['house']['pending'] == []
+
+
+def test_in_progress_chapter9_repair_is_cancelled_fail_closed():
+    from docich import hanjuku_chart as chart
+    mem = memory('travel', general='ゼウス')
+    mem['chapter'] = 9
+    mem['house']['chapter'] = 9
+    mem['captured'] = list(chart.corridor(9)[1:])  # boss phase: not the mechanical-march skip
+    assert house.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert _state_flow(mem)['house']['phase'] == 'close'
+
+
+def test_chapter9_reused_survey_does_not_reopen_for_repair(monkeypatch):
+    from docich.hanjuku.strategy import economy
+    monkeypatch.setattr(economy, '_recruit_shortage', lambda _mem: None)
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'runtime', 'generation': 1, 'lease_id': 'lease'}
+    mem = {'chapter': 9, 'month': '2-6', 'tick': 100, 'gold': 250, '_records': [],
+           '_run_identity': identity}
+    receipt = {'complete': False, 'names': ['ゼウス'], 'identity': identity,
+               'chapter': 9, 'month': '2-6', 'tick': 90}
+    row = {'general': 'ゼウス', 'broken': True, 'location': 'castle',
+           'location_observed': True, 'month': '2-6', 'observed_chapter': 9,
+           'observed_tick': 95, 'hp': 85, 'max_hp': 85}
+    mem['roster_status_walk'] = {'schema': 1, 'identity': identity, 'scope': [9, '2-6'],
+                                 'receipt': receipt, 'statuses': {'ゼウス': row}, 'dirty': {}}
+    reused, actions = house._resume_completed_survey(
+        Screen([], None, '', kind='map'), mem, None, [9, '2-6'], 0, 0)
+    assert (reused, actions) == (True, None)
+    assert 'house' not in _flow(mem)
+
+
 def test_roster_open_retry_is_bounded_and_only_on_known_map():
     mem = memory('open_roster'); screen = Screen([], None, '', kind='map')
     actions = [house.step(screen, mem, Canvas().frame()) for _ in range(24)]

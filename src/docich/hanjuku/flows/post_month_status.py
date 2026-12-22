@@ -25,6 +25,7 @@ from ..state.regions import (flow as _flow, world as _world,
                              plan as _plan_region, sorties as _sorties)
 from . import house, recall as recall_flow, map_registration
 from ..strategy.goals import EGG_REPAIR_DISABLED
+from ..strategy.strong_generals import egg_repair_chapter_allowed
 from ..judgment.retreat import strong_egg_repair_allowed_general
 from copy import deepcopy
 from itertools import zip_longest
@@ -267,15 +268,12 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
     """``camp_stays``: in a moving-boss chapter only a live boss-wave camper
     stays in the field; other camps are recalled to a nearby own castle (not
     the home capital) so castle-to-castle moves can gather them. ``road``:
-    chapter 9 before the boss phase keeps only repairs."""
+    chapter 9 before the boss phase skips locates, recalls and house repairs."""
     months = boss_camp_months or {}
     queue = []
     for name in names:
         info = statuses[name]
         if road:
-            if (info.get('location') == 'castle' and info.get('broken')
-                    and not EGG_REPAIR_DISABLED and strong_egg_repair_allowed_general(name)):
-                queue.append({'kind': 'repair', 'name': name})
             continue
         if info.get('location') == 'camp' and camp_stays:
             if _boss_wave_camp_stays(name, info, mem):
@@ -344,6 +342,7 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
             if not info.get('castle') and not info.get('castle_pending'):
                 queue.append({'kind': 'locate', 'name': name})
             if (info.get('broken') and not EGG_REPAIR_DISABLED
+                    and egg_repair_chapter_allowed(chapter)
                     and strong_egg_repair_allowed_general(name)):
                 queue.append({'kind': 'repair', 'name': name})
     # Owner 2026-11-11 (間違った座標にむかったしょうぐんがずっと崖でキャンプしてる):
@@ -3101,7 +3100,8 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             recall = recall_flow.camp_recall_step(screen, mem, frame)
             return recall if recall is not None else []
         if job['kind'] == 'repair':
-            if EGG_REPAIR_DISABLED or not strong_egg_repair_allowed_general(name):
+            if (EGG_REPAIR_DISABLED or not egg_repair_chapter_allowed(mem.get('chapter'))
+                    or not strong_egg_repair_allowed_general(name)):
                 _task_complete(mem, state, result='repair_disabled')
                 return []
             if _flow(mem).get('house'):
