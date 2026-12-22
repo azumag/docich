@@ -1131,6 +1131,21 @@ def test_occluded_tent_under_focus_cursor_gets_one_bounded_probe(monkeypatch):
     assert state.get('stage') == 'recheck_status'
 
 
+def test_an_occluded_anonymous_opening_still_reads_the_occupant(monkeypatch):
+    """g1754 2026-12-22 19:20, 20:48: the cursor covered the tent it had reached,
+    so no receipt was bound and the opened menu was closed at once."""
+    monkeypatch.setattr(camp_recheck, 'CAMP_HP_PROBE_ENABLED', False)
+    mem = memory(); _flow(mem)['retreat_rechecks']['ゼウス'].update(attempts=1, retry_after=mem['tick'] + 30)
+    monkeypatch.setattr(p, 'own_camps', lambda _frame: [])
+    _flow(mem)['recall'] = {'stage': 'to_camp', 'steps': 0, 'target': [90, 90], 'last_seen': [90, 90]}
+    assert p.camp_recall_step(Screen([], None, '', kind='map', cursor=(90, 90)), mem, FRAME) == [p.pad('a')]
+    assert _recall_owner(mem)['occluded_enter'] is True
+    assert p.camp_recall_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
+    assert _recall_owner(mem)['camp_observation']['origin'] == 'anonymous_occluded'
+    assert p.camp_recall_step(parse(status('ゼウス', main=False, hp=6)), mem, FRAME) == [p.pad('b')]
+    assert _recall_owner(mem)['named_status']['general'] == 'ゼウス'
+
+
 def test_occluded_probe_on_a_non_camp_cell_defers_finitely(monkeypatch):
     from docich.hanjuku.os_layer import readers
     mem = memory()

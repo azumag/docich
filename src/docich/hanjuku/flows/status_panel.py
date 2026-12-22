@@ -28,9 +28,15 @@ from __future__ import annotations
 
 from ..state.recall_phases import CampRecheckStage
 
-# camp_recheck.py reads the named status card in these two stages
+# camp_recheck.py reads the named status card in these stages
 # (flow['camp_recheck'].stage; ``_owner_shape`` also validates the camp identity).
-CAMP_RECHECK_STATUS_STAGES = frozenset({CampRecheckStage.RECHECK_READ, CampRecheckStage.RECHECK_CLOSE})
+# The roster read is the arrival check after a sent return: without it the
+# orphan B closed every one of those cards on the frame that opened it, no
+# return was ever confirmed and the next camp was refused as "already sent"
+# (g1754 2026-12-22 19:17-20:57, 6 of 6).
+CAMP_RECHECK_STATUS_STAGES = frozenset({
+    CampRecheckStage.RECHECK_ROSTER_READ, CampRecheckStage.RECHECK_READ,
+    CampRecheckStage.RECHECK_CLOSE})
 from ..state.regions import flow as _flow
 
 
