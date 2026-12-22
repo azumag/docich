@@ -213,6 +213,19 @@ def test_program_adapter_is_selected_before_generic_newcorner_adapter(tmp_path):
     assert len(set(PORTS.values())) == len(PORTS)
 
 
+def test_pipeline_env_preserves_shared_search_backend_boundary(monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    monkeypatch.delenv("DOCICH_REPLY_WEB_SEARCH_BACKEND", raising=False)
+    env = program._pipeline_env()
+    assert env["DOCICH_REPLY_WEB_SEARCH_ENABLED"] == "1"
+    assert "DOCICH_REPLY_WEB_SEARCH_BACKEND" not in env
+
+    monkeypatch.setenv("DOCICH_REPLY_WEB_SEARCH_BACKEND", "cloudflare")
+    env = program._pipeline_env()
+    assert env["DOCICH_REPLY_WEB_SEARCH_BACKEND"] == "cloudflare"
+
+
 def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypatch):
     import docich.adapters.research_paper_program as program
 
