@@ -100,9 +100,12 @@ def test_a_task_dropped_without_input_opens_no_turn(result):
     assert state['job']['name'] == 'フリオニール'
 
 
-def test_the_early_recalls_do_not_delay_the_roster_walk():
-    _, state = after_a_task(scan_after_tasks=True)
-    assert 'sortie_turn_launches' not in state
+def test_the_early_tasks_before_the_roster_walk_give_the_same_turn():
+    mem, state = after_a_task(scan_after_tasks=True)
+    assert yields(mem, state)
+    mem['month_sorties']['launches'] = 2
+    assert not yields(mem, state)
+    assert state['job']['name'] == 'フリオニール'
 
 
 @pytest.mark.parametrize('kind', ['castle_menu', 'general_list', 'card_select',
