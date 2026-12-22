@@ -21,7 +21,8 @@ from .game_switch import GameSwitchStore, atomic_write_json, validate_request_id
 from .hanjuku_manual_cancel import (
     CancelRefused, DIGEST, _existing_lock, _object, _released_runtime, _ProbeTmux,
 )
-from .hanjuku_resume import REQUEST_FILE, RECEIPT_FILE, START_POLICY, core_digest
+from .hanjuku_resume import (REQUEST_FILE, RECEIPT_FILE, START_POLICY, core_digest,
+                             is_rolled_back_unconsumed_candidate)
 from .naming import runtime_directory, runtime_id_generation, runtime_names
 from .retroarch_boundary import (BOUNDARY_FILE, MANUAL_SAVE_FILE, checkpoint_digest,
                                  runtime_game as _runtime_game)
@@ -63,7 +64,10 @@ def _no_newer_hanjuku_progress(base, store, generation):
         if states.is_symlink():
             return False
         relevant = relevant or any(states.glob('hanjuku-hero.state*'))
-        if relevant and runtime_id_generation(runtime.name) > generation:
+        runtime_generation = runtime_id_generation(runtime.name)
+        if relevant and runtime_generation > generation:
+            if is_rolled_back_unconsumed_candidate(base, runtime, runtime_generation):
+                continue
             return False
     return True
 

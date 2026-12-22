@@ -17,7 +17,7 @@ import zlib
 
 from .adapters.base import AdapterError
 from .game_switch import atomic_write_json
-from .naming import runtime_id_generation
+from .naming import runtime_directory, runtime_id_generation
 from .hanjuku.strategy import card_census as _card_census
 from .retroarch_boundary import (BOUNDARY_FILE, MANUAL_SAVE_FILE, checkpoint_digest,
                                 identity, matches, read_record, runtime_game as _runtime_game)
@@ -130,6 +130,9 @@ def _latest_boundary(g, game, *, explicit_resume=False, _before_generation=None,
         except ValueError as exc:
             raise AdapterError('invalid Hanjuku runtime identity') from exc
         choices[runtime] = generation
+    choices = {runtime: generation for runtime, generation in choices.items()
+               if not is_rolled_back_unconsumed_candidate(
+                   Path(g.state_dir), runtime, generation)}
     if _before_generation is not None:
         choices = {runtime: generation for runtime, generation in choices.items()
                    if generation < _before_generation}
@@ -207,6 +210,50 @@ def _latest_boundary(g, game, *, explicit_resume=False, _before_generation=None,
         core_digest(selected)
         return dict(mode='fresh', source_boundary=record)
     return dict(mode='resume', source_boundary=record, selected=selected)
+
+
+def is_rolled_back_unconsumed_candidate(state_dir, runtime, generation):
+    """Whether ``runtime`` is the stopped candidate of a rolled-back start.
+
+    ``transition_rollback_claim`` writes ``rolled-back-unconsumed`` only after
+    the candidate runtime's stop is confirmed. Its directory keeps the claimed
+    receipt and staged checkpoint as private evidence, but it never ran
+    gameplay. It must not be mistaken for newer progress by boundary selection
+    or recovery, or a failed resume would permanently shadow the last verified
+    checkpoint.
+    """
+    runtime = Path(runtime)
+    try:
+        from .hanjuku_run import RUN_FILE
+        if (runtime / RUN_FILE).exists() or (runtime / RUN_FILE).is_symlink():
+            return False
+        if read_record(runtime / BOUNDARY_FILE):
+            return False
+        receipt = read_record(runtime / RECEIPT_FILE)
+        if receipt.get('status') == ROLLED_BACK_UNCONSUMED:
+            return (receipt.get('game') == GAME
+                    and receipt.get('runtime_id') == runtime.name
+                    and type(receipt.get('generation')) is int
+                    and receipt.get('generation') == generation
+                    and isinstance(receipt.get('lease_id'), str)
+                    and isinstance(receipt.get('request_id'), str))
+        if receipt.get('status') != 'claimed':
+            return False
+        request = read_record(Path(state_dir) / 'hanjuku-resume' / REQUEST_FILE)
+        if (request.get('status') != ROLLED_BACK_UNCONSUMED
+                or request.get('game') != GAME
+                or request.get('runtime_id') != runtime.name
+                or type(request.get('generation')) is not int
+                or request.get('generation') != generation
+                or not isinstance(request.get('request_id'), str)
+                or not isinstance(request.get('lease_id'), str)):
+            return False
+        if any(receipt.get(k) != request.get(k)
+               for k in ('game', 'runtime_id', 'generation', 'lease_id', 'request_id')):
+            return False
+    except AdapterError:
+        return False
+    return True
 
 
 def prepare_start(g, queued):
@@ -602,6 +649,19 @@ def transition_rollback_claim(g, *, runtime_stopped: bool = False) -> str | None
             return 'claimed'
         updated = dict(prior, status=ROLLED_BACK_UNCONSUMED)
         atomic_write_json(root / REQUEST_FILE, updated)
+        runtime_id = prior.get('runtime_id')
+        if isinstance(runtime_id, str):
+            try:
+                runtime = runtime_directory(Path(g.state_dir), runtime_id)
+                receipt = read_record(runtime / RECEIPT_FILE)
+                if (receipt.get('status') == 'claimed'
+                        and all(receipt.get(k) == prior.get(k)
+                                for k in ('game', 'runtime_id', 'generation',
+                                          'lease_id', 'request_id'))):
+                    atomic_write_json(runtime / RECEIPT_FILE,
+                                      dict(receipt, status=ROLLED_BACK_UNCONSUMED))
+            except (AdapterError, OSError, ValueError, TypeError):
+                pass
         return ROLLED_BACK_UNCONSUMED
 
 
@@ -825,12 +885,16 @@ def restore(adapter, deadline, cancel):
             gift_without_chapter = True
         elif _castle_dialogue(screen):
             dialogue_without_chapter = True
-        elif observed is None and screen.kind in {'map', 'map_target', 'castle_menu', 'general_list'}:
+        elif observed is None and screen.kind in {
+                'map', 'map_target', 'castle_menu', 'general_list', 'egg_choice_menu'}:
             # g1091/g1093: a stall checkpoint restores to an open order or map
             # menu (e.g. しゅつげき/ステータス general_list with no header
             # chapter). These kinds are already proven in-game foregrounds by
             # the parser, so waiting for a chapter-bearing frame can only
             # expire the restore deadline on an already-loaded state.
+            # g1749: the battle egg-choice menu (three summon candidates, no
+            # HUD chapter) is the same proven foreground; waiting 120 polls
+            # burned the 60s restore budget and rolled back the resume.
             menu_without_chapter = True
         elif observed is None and inherited is not None and screen.kind == 'text' and screen.text:
             # g1071 11:30: the stall checkpoint showed a headerless field
