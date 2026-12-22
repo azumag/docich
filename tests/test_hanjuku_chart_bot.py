@@ -16,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_chart as chart
 from docich import hanjuku_commentary, hanjuku_narration, hanjuku_policy as policy
 from docich import pulse_volume
+from docich.hanjuku.flows import battle_menus
 from docich.hanjuku.flows import shop as shop_flow
 from docich.hanjuku_bot import classify, decide
 from docich.hanjuku_font import UNKNOWN, read_lines
@@ -854,8 +855,14 @@ def test_summoned_monster_turn_menu_is_answered_instead_of_stalling():
     assert actions[0]['buttons'] == ['a']
     m = Canvas((20, 120, 20))
     m.text(40, 183, '59ポイントのダメージ!!')
-    actions, state = decide(m.frame(), state)
-    assert actions[0]['buttons'] == ['a']
+    # v2148: the box proves a summon fight even without a battle record, so its
+    # last page is paced; one that stays still gets its A instead of stalling.
+    sent = []
+    for _ in range(battle_menus.SUMMON_DIALOGUE_LOOKS):
+        actions, state = decide(m.frame(), state)
+        sent.append(actions)
+    assert sent[0] == []
+    assert sent[-1] == [battle_menus.hold_a(battle_menus.BATTLE_TEXT_HOLD_A_FRAMES)]
 
 
 @pytest.mark.parametrize(
