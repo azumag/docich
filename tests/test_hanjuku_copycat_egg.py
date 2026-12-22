@@ -57,3 +57,20 @@ def test_a_defence_does_not_open_a_menu_it_would_only_close(side, enemy, opens):
     p.battle_step(panel, mem)
     asked = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_requested']
     assert bool(asked) is opens
+
+
+def test_a_kit_with_no_usable_card_does_not_fall_through_to_the_egg(monkeypatch):
+    # The kit is judged empty only after the conserving check has passed.
+    from docich.hanjuku.flows import battle_menus
+    monkeypatch.setattr(battle_menus, '_confirmed_carried_kit', lambda mem, cur: [])
+    cur, mem = fight('attack')
+    assert p.battle_menu_step(menu(('たまごをつかう', 'きりふだ', 'たいきゃく')), mem) == [p.pad('b')]
+    assert cur['survival']['cards_exhausted'] is True
+    assert cur['survival']['egg_attempted'] is False
+
+
+def test_an_ordinary_enemy_still_meets_the_egg_after_an_empty_kit(monkeypatch):
+    from docich.hanjuku.flows import battle_menus
+    monkeypatch.setattr(battle_menus, '_confirmed_carried_kit', lambda mem, cur: [])
+    cur, mem = fight('attack', enemy='サフラン')
+    assert p.battle_menu_step(menu(('たまごをつかう', 'きりふだ', 'たいきゃく')), mem) == [p.pad('a')]

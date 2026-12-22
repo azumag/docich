@@ -1658,6 +1658,15 @@ def _survival_menu(screen, mem, cur):
             and (('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
                   and rescue['cards_checked'] < card_check_limit) or final_read)):
         label = 'きりふだ'
+    elif egg_ready and copycat:
+        # The carried kit was only just proven unusable above, after the
+        # conserving check at the top still counted it as a card to look at.
+        rescue.update(conserving_melee=True, conserved_labels=sorted(labels), exhausted=False)
+        _record(mem, 'battle_egg_conserve', **_battle_labels(cur),
+                observed_metric={'labels': sorted(labels), 'melee_balance': _melee_balance(cur),
+                                 'conservation': _copycat_egg_hold(mem, cur)},
+                reason='使える切り札が無く、敵のまねっこエッグに召喚獣を写させないため卵を温存して白兵へ戻る')
+        return [pad('b')]
     elif egg_ready:
         label = 'たまごをつかう'
     elif (('たまごをつかう' in labels or grey_egg_row) and critical
