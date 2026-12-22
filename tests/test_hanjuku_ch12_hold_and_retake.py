@@ -100,10 +100,14 @@ def test_only_a_wave_inside_its_march_window_counts(row, marching):
 
 
 def test_a_wave_the_plan_would_drop_is_not_the_one_promoted(monkeypatch):
-    names = [o['general'] for o in plan(ready()) if is_boss(o)]
+    def fronts_held():
+        mem = ready()
+        full(mem)
+        return mem
+    names = [o['general'] for o in plan(fronts_held()) if is_boss(o)]
     monkeypatch.setattr(replan.unreadable_card_block, 'order_blocked',
                         lambda mem, o: o.get('general') == names[0])
-    orders = plan(ready())
+    orders = plan(fronts_held())
     assert is_boss(orders[0]) and orders[0]['general'] == names[1], orders
 
 

@@ -1263,7 +1263,7 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
             keep = _hero_move_source_keep(mem, donor)
             if NAME in live:
                 keep = max(keep, 2)
-            if chapter == 12:
+            if chapter == 12 and routes.staging_phase(mem) == 'ready':
                 keep = max(keep, _garrison_want(mem, donor))   # do not undo its reinforcement
             spares = [g for g in live if g != NAME and not _boss_companion_unfit(mem, g)]
             spares = _sortie_ordered(mem, spares, weakest_first=True)
