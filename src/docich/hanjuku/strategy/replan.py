@@ -1397,9 +1397,26 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
     thin.sort(key=lambda c: (c not in gates, _enemy_distance(mem, c), c))
     return [{'general': general, 'source': hub, 'target': castle, 'cards': [],
               'after': None, 'purpose': 'move', 'thin_garrison': True,
+              **({'retake_gate': True} if castle in gates else {}),
               'note': f'暫定: 守備1名の{castle}が一戦で落ちないよう、'
                       f'{_general_label(general)}を{hub}から送る'}
              for general, castle in zip(spares[:max(0, min(room, THIN_GARRISON_LIMIT))], thin)]
+
+
+def _boss_wave_marching(mem):
+    """True while a recently launched boss sortie is still recorded on the road.
+
+    This only takes turns between boss waves and the other work, so the window
+    is the short ``SORTIE_BUSY_TICKS`` (about ten minutes), not the distance
+    limit of up to 2400 ticks: a lost or camped wave must not hold the next one
+    back for an hour. A record without a tick is no evidence of a march.
+    """
+    now = int(mem.get('tick') or 0)
+    return any(isinstance(s, dict) and s.get('status') in ('en_route', 'launched_unconfirmed')
+               and chart.is_boss_castle(s.get('target') or s.get('planned_target'))
+               and type(s.get('tick')) is int
+               and 0 <= now - s['tick'] < SORTIE_BUSY_TICKS
+               for s in (_world(mem).get('sorties') or {}).values())
 
 
 def _ch12_unreachable_empty(mem, owned, heading, home, hub):
@@ -3649,8 +3666,45 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                   else (*stage_more, *rotation, *wave_orders))
     # 第12話のハブ集結（本城→ハブ）は奪還・ボス波・中継より先に並べる
     # （オーナー 2026-12-15: 集結を優先し、各城への分散はその後ハブから）。
-    for order in (*due_orders, *hub_gather, *home_relay, *front, *urgent_retakes, *thin_moves,
-                  *staffing, *waves, *boss_wave_orders,
+    # 敵の攻撃が続く第12話では、発進できるのは数分に1件だけである。g1754
+    # 2026-12-22 15:34-16:19 は発進7件が奪還と一覧の確認で尽き、守備補充の後ろに
+    # 並んだ11件のボス波が1件も出なかった。拠点が整っている間は、奪還の直後に
+    # ボス波を1件だけ上げ、読むだけの確認は後ろへ回す。
+    # ボスへ行軍中の将軍が居る間は元の順（確認・守備補充が先）に戻すので、両者は
+    # 交互に出て、確認が期限切れまで置き去りにならない。
+    # 奪還の通り道を開ける補充（retake_gate）は常に先に出す。
+    boss_queue = [*waves, *boss_wave_orders]
+    lead_due, late_due, lead_wave = due_orders, [], []
+    lead_thin, late_thin, late_retakes = thin_moves, [], []
+    if (routes.staging_phase(mem) == 'ready' and not _boss_wave_marching(mem)
+            and not _army_below_floor(mem)):
+        # 下のループと同じ条件で、実際に計画へ載る最初の1件を選ぶ。
+        wave = next((o for o in boss_queue if o.get('source_probe') is not True
+                     and not routes.source_unlisted(mem, o.get('source'))
+                     and routes.order_allowed(mem, o, o['source'])
+                     and not unreadable_card_block.order_blocked(mem, o)
+                     and chart_adjust.startable(o, situation) is None), None)
+        if wave is not None:
+            lead_wave = [wave]
+            boss_queue = [o for o in boss_queue if o is not wave]
+            lead_due, late_due = [], due_orders
+            lead_thin = [o for o in thin_moves if o.get('retake_gate') is True]
+            late_thin = [o for o in thin_moves if o.get('retake_gate') is not True]
+            # 既に奪還が向かっている城への追加の奪還はボス波の後でよい（同日 16:19-16:28、
+            # ファンゴルへ3人続けて出し、その間ボス波は出なかった）。
+            marching = {s.get('target') or s.get('planned_target')
+                        for s in (_world(mem).get('sorties') or {}).values()
+                        if isinstance(s, dict) and s.get('purpose') == 'retake'
+                        and s.get('status') in ('en_route', 'launched_unconfirmed')
+                        and type(s.get('tick')) is int
+                        and 0 <= int(mem.get('tick') or 0) - s['tick'] < SORTIE_BUSY_TICKS}
+            late_retakes = [o for o in (*front, *urgent_retakes)
+                            if o.get('purpose') == 'retake' and o.get('target') in marching]
+            late_ids = {id(o) for o in late_retakes}
+            front = [o for o in front if id(o) not in late_ids]
+            urgent_retakes = [o for o in urgent_retakes if id(o) not in late_ids]
+    for order in (*lead_due, *hub_gather, *home_relay, *front, *urgent_retakes, *lead_thin,
+                  *lead_wave, *late_retakes, *late_due, *late_thin, *staffing, *boss_queue,
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):

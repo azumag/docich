@@ -46,8 +46,104 @@ def is_boss(order):
     return chart.is_boss_castle(order.get('target'))
 
 
-def test_single_defender_castles_are_reinforced_before_the_boss_waves():
-    orders = plan(state())
+def marching_wave():
+    return {'w1': {'general': '先発', 'source': HUB, 'target': 'ボス',
+                   'status': 'en_route', 'tick': 990, 'step': 'w1'}}
+
+
+def ready(**kw):
+    mem = state(boss_staging={'chapter': 12, 'phase': 'ready', 'since': 0, 'started': 0,
+                              'reverts': 0, 'hero_at': HUB}, **kw)
+    assert replan.routes.staging_phase(mem) == 'ready'
+    return mem
+
+
+def test_one_boss_wave_leads_the_reinforcements_when_none_is_marching():
+    # g1754 2026-12-22: 45分に発進7件。補充と確認の後ろのボス波は1件も出なかった。
+    mem = ready(roster_read_due={'アファニア': 900})
+    orders = plan(mem)
+    boss = [i for i, o in enumerate(orders)
+            if is_boss(o) and o.get('source_probe') is not True]
+    thin = [i for i, o in enumerate(orders) if o.get('thin_garrison') is True]
+    due = [i for i, o in enumerate(orders) if '到着確認' in o.get('note', '')]
+    assert len(boss) >= 2 and thin and due, orders
+    assert boss[0] < due[0] < min(thin) < boss[1], orders
+
+
+def test_reads_and_reinforcements_go_first_again_while_a_wave_marches():
+    mem = ready(roster_read_due={'アファニア': 900})
+    mem['world']['sorties'] = marching_wave()
+    orders = plan(mem)
+    due = next(i for i, o in enumerate(orders) if '到着確認' in o.get('note', ''))
+    assert due < min(i for i, o in enumerate(orders)
+                     if is_boss(o) and o.get('source_probe') is not True), orders
+
+
+@pytest.mark.parametrize('row,marching', [
+    ({}, True),
+    ({'status': 'launched_unconfirmed', 'target': None, 'planned_target': 'ボス'}, True),
+    ({'tick': None}, False),
+    ({'tick': 9000}, False),
+    ({'tick': 1000 - replan.SORTIE_BUSY_TICKS}, False),
+    ({'status': 'arrived'}, False),
+    ({'target': 'アファニア'}, False)])
+def test_only_a_wave_inside_its_march_window_counts(row, marching):
+    mem = ready()
+    mem['world']['sorties'] = {'w1': {**marching_wave()['w1'], **row}}
+    assert replan._boss_wave_marching(mem) is marching
+
+
+def test_a_wave_the_plan_would_drop_is_not_the_one_promoted(monkeypatch):
+    names = [o['general'] for o in plan(ready()) if is_boss(o)]
+    monkeypatch.setattr(replan.unreadable_card_block, 'order_blocked',
+                        lambda mem, o: o.get('general') == names[0])
+    orders = plan(ready())
+    assert is_boss(orders[0]) and orders[0]['general'] == names[1], orders
+
+
+def test_an_army_under_the_floor_keeps_the_old_order(monkeypatch):
+    monkeypatch.setattr(replan, '_army_below_floor', lambda mem: True)
+    orders = plan(ready(roster_read_due={'アファニア': 900}))
+    assert '到着確認' in orders[0]['note'], orders
+
+
+def test_retakes_still_lead_the_boss_wave(monkeypatch):
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    orders = plan(ready(lost=LOST))
+    first_boss = min(i for i, o in enumerate(orders) if is_boss(o))
+    assert {o['target'] for o in orders[:first_boss]
+            if o.get('purpose') == 'retake'} == set(LOST), orders
+
+
+@pytest.mark.parametrize('row', [
+    {'status': 'en_route', 'target': LOST[0]},
+    {'status': 'launched_unconfirmed', 'target': None, 'planned_target': LOST[0]}])
+def test_a_second_retake_of_the_same_castle_waits_for_the_boss_wave(monkeypatch, row):
+    # g1754 2026-12-22 16:19-16:28: ファンゴルの奪還に3人が続けて出た。
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    mem = ready(lost=LOST)
+    mem['world']['sorties'] = {'r1': {'general': '先発', 'source': HUB, 'tick': 950,
+                                      'purpose': 'retake', 'step': 'r1', **row}}
+    orders = plan(mem)
+    first_boss = min(i for i, o in enumerate(orders) if is_boss(o))
+    assert {o['target'] for o in orders[:first_boss]
+            if o.get('purpose') == 'retake'} == {LOST[1]}, orders
+
+
+def test_a_reinforcement_that_opens_a_retake_leads_the_boss_wave(monkeypatch):
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    mem = ready(lost=['ユーフォニア'])
+    blocker = replan._march_blocker(12, HUB, 'ユーフォニア', replan._owned(mem))
+    orders = plan(mem)
+    first_boss = min(i for i, o in enumerate(orders) if is_boss(o))
+    thin = [i for i, o in enumerate(orders) if o.get('thin_garrison') is True]
+    assert orders[thin[0]]['target'] == blocker and thin[0] < first_boss, orders
+
+
+def test_single_defender_castles_are_reinforced_while_a_boss_wave_marches():
+    mem = ready()
+    mem['world']['sorties'] = marching_wave()
+    orders = plan(mem)
     thin = [i for i, o in enumerate(orders) if o.get('thin_garrison') is True]
     boss = [i for i, o in enumerate(orders) if is_boss(o)]
     assert len(thin) == replan.THIN_GARRISON_LIMIT, orders
