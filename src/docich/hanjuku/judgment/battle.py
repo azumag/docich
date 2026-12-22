@@ -5168,6 +5168,10 @@ def _defender_summon_preempt(mem, cur):
     # falling.  Owner 2026-11-03 unlimited redraws are otherwise preserved.
     if cur.get('okunote_summon_stalled'):
         return None
+    # The latch outlives the summon. Back in a melee we lead, just clash on; a
+    # summon panel sets card_summon_observed again and reopens this route.
+    if _melee_ahead_eggless(cur):
+        return None
     # Owner 2026-12-15: 攻撃側ではおくのてを選べない（ゲーム仕様）。自分の卵が
     # 空でも攻撃側でメニューを開くと、無い行を探して入力を空振りするだけ。
     if (type(chapter) is not int or chapter not in range(1, 13)
@@ -5204,6 +5208,30 @@ def _defender_summon_preempt(mem, cur):
             'reason': 'enemy_summon_present', 'due': True}
 
 
+def _melee_ahead_eggless(cur):
+    """We lead the plain melee and the enemy has no egg left to turn it.
+
+    Owner 2026-12-22 (フリオニール 33/67 vs ランプータン 27, combat 15 vs 4, its
+    egg already spent): such a fight is won by clashing on, and おくのて only
+    adds self-damage. Unread soldiers count as none for us and six for them.
+    """
+    if not (cur.get('enemy_summon_observed')
+            or enemy_egg_triggers(cur.get('enemy'), player_castle_defense=False).has_egg is False):
+        return False
+    hp, enemy = cur.get('ally_hp'), cur.get('enemy_hp')
+    balance = _melee_balance(cur)
+    ours, theirs = balance['ally_combat'], balance['enemy_combat']
+    if (any(type(v) is not int or v <= 0 for v in (hp, enemy, ours, theirs))
+            or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
+            or cur.get('egg_battle') or cur.get('card_summon_observed')
+            or cur.get('enemy') in chart.BOSSES.values()
+            or hp <= GENERAL_CRITICAL_RETREAT_HP or hp <= enemy or ours <= theirs):
+        return False
+    if balance['soldiers_current']:
+        return balance['ally_melee_score'] > balance['enemy_melee_score']
+    return hp * ours > (enemy + 60) * theirs
+
+
 def _defender_last_resort(mem, cur):
     """A losing non-hero human defender may take the irreversible last chance.
 
@@ -5219,6 +5247,7 @@ def _defender_last_resort(mem, cur):
             or cur.get('okunote_last_resort_selected')
             or (cur.get('okunote_egg_preempt') or {}).get('selected')
             or _one_hit_lethal(cur) or _hp1_resource_hold(cur)
+            or _melee_ahead_eggless(cur)
             or not cur.get('okunote_only_observed')):
         return False
     hp, enemy, start, enemy_start = (cur.get(k) for k in

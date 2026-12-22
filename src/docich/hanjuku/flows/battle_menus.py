@@ -44,7 +44,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _egg_lethal_card, _egg_lethal_flow, _kit_has_no_dropper,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
-                               _healthy_melee_margin_evidence, _melee_continuation_evidence,
+                               _healthy_melee_margin_evidence, _melee_ahead_eggless, _melee_continuation_evidence,
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
                                OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
@@ -3670,6 +3670,7 @@ def okunote_step(screen, mem):
             ally_full = general_max_hp(cur.get('ally')) if cur.get('ally') else None
             enemy_full = general_max_hp(cur.get('enemy')) if cur.get('enemy') else None
             conserve = (melee_winning is not None
+                        or _melee_ahead_eggless(cur)
                         or _hold_melee_egg(mem, cur, visible)
                         or cur.get('card_soldiers_current') is not True
                         or cur.get('card_hp_unread') or cur.get('card_context_unclassified'))
