@@ -140,7 +140,7 @@ def test_real_paid_receipt_finishes_even_below_the_unpaid_floor(gold):
     # The recorded 50G payment is from this same monthly transaction.
     state = json.loads(json.dumps(state))
     actions, state = decide(intro(gold), state)
-    expected = [p.hold_a(p.FAST_FORWARD_HOLD_A_FRAMES)] if gold is None else [p.pad('a')]
+    expected = [p.hold_a(p.PAGE_TURN_HOLD_A_FRAMES)] if gold is None else [p.pad('a')]
     assert actions == expected
     assert not _flow(state['policy'])['month_sub'].get('aborted')
     assert state['policy']['shop']['recruit'] == 'opened'

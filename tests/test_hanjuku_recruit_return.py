@@ -146,7 +146,7 @@ def test_real_quiet_return_settles_receipt_before_pending_merchant_navigation():
 def test_fade_then_readable_paid_candidate_still_advances():
     m = memory(False); _flow(m)['month_sub']['gold_before'] = 158
     assert month_sub_step(parse(native(1885)), m) == []
-    assert month_sub_step(paid_recruit_screen(gold=108), m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert month_sub_step(paid_recruit_screen(gold=108), m) == [policy.hold_a(policy.PAGE_TURN_HOLD_A_FRAMES)]
     assert _flow(m)['month_sub']['recruit_paid_gold'] == 108
 
 
@@ -154,7 +154,7 @@ def test_old_paid_intro_abort_recovery_is_preserved_outside_foreign_shop():
     m = memory(False); _flow(m)['month_sub'].update(gold_before=158, aborted=True)
     c = Canvas(); c.text(16, 15, '1ねん7のつき108G')
     c.text(16, 175, 'おめにかかれてこうえいです')
-    assert month_sub_step(parse(c.frame()), m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert month_sub_step(parse(c.frame()), m) == [policy.hold_a(policy.PAGE_TURN_HOLD_A_FRAMES)]
     assert _flow(m)['month_sub']['paid_receipt_recovered']
 
 
@@ -171,7 +171,7 @@ def test_repeated_blank_logs_only_first_and_bound_and_readable_intro_recovers():
         m = json.loads(json.dumps(m))
         assert month_sub_step(s, m) == []
     assert len([r for r in m['_records'] if r['decision'] == 'recruit_return_guard']) == 2
-    assert month_sub_step(paid_recruit_screen(gold=182), m) == [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert month_sub_step(paid_recruit_screen(gold=182), m) == [policy.hold_a(policy.PAGE_TURN_HOLD_A_FRAMES)]
 
 
 def test_bright_month_background_without_restored_cursor_also_waits():
