@@ -902,6 +902,16 @@ html[data-hanjuku-active="1"] .feed-panel.panel-s { flex: 1 1 0; }
   line-height: 16px;
   letter-spacing: .05em;
 }
+.ops-clock {
+  margin-left: auto;
+  flex: 0 0 auto;
+  color: #d7ecf5;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .dash-pill {
   margin-left: auto;
   flex: 0 0 auto;
@@ -1567,6 +1577,7 @@ html[data-soren-pip="1"] .game-dashboard .game-title-row { min-height: 18px; }
 html[data-soren-pip="1"] .ops-dashboard .ops-title-row .game-title {
   font-size: 11px; line-height: 14px;
 }
+html[data-soren-pip="1"] .ops-dashboard .ops-clock { font-size: 10px; line-height: 14px; }
 html[data-soren-pip="1"] .ops-dashboard .dash-pill { padding: 2px 5px; font-size: 7px; }
 html[data-soren-pip="1"] .ops-dashboard .dash-kpi { padding: 4px 6px; }
 html[data-soren-pip="1"] .ops-dashboard .dash-kpi-label { font-size: 6px; }
@@ -2277,6 +2288,7 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     const sections = sectionLines(text);
     const titleRow = dashNode('ops-title-row');
     titleRow.appendChild(dashNode('game-title', 'SYSTEM HEALTH'));
+    titleRow.appendChild(dashNode('ops-clock', jstClock(Date.now())));
     const overall = workers?.[3] || (/DOWN|FAILED|INVALID/.test(text) ? 'ALERT' : 'LIVE');
     titleRow.appendChild(dashNode(`dash-pill ${opsTone(overall)}`, overall));
     root.appendChild(titleRow);
@@ -3460,6 +3472,9 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
     }
     updateOpsSystemMetrics(feedS, state?.feeds?.systemMetrics);
     updateOpsDisk(feedS, state?.feeds?.systemMetrics);
+    // The dashboard is rebuilt only when its feed changes; the clock ticks here.
+    const opsClock = feedS.querySelector('.ops-clock');
+    if (opsClock) opsClock.textContent = jstClock(Date.now());
     if (improveActive) {
       const iKey = `${i?.updatedAt || 0}:${(i?.logLines || []).join('\n')}`;
       if (iKey !== lastFeedIKey) {
@@ -3550,6 +3565,10 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
       const text = String(line);
       return pattern.test(text) && !/HISTORICAL/i.test(text);
     });
+  }
+  // JST has no daylight saving, so a fixed offset is right on any host timezone.
+  function jstClock(ms) {
+    return `${new Date(ms + 9 * 3600 * 1000).toISOString().slice(11, 19)} JST`;
   }
   /* ops-summary-pure:end */
   function selectedSummaryLines() {
