@@ -242,6 +242,13 @@ worker / queue / model / provider / fallback / runtime component を変更した
 - 待ちを避けるために `DOCICH_TEST_FOREGROUND=1` を使わない。これは利用者が手元で意図して急ぐときだけに使う。
 - フルスイートの `timeout` は、実行時間（約4〜6分）に待ち時間を足して設定する。
 
+### 半熟英雄（通常プレイ）のクリア後の保存版（2026-12-23 オーナー決定）
+
+- 第12話をクリアしたら、通常プレイの戦略改善を止めて保存版にする。`config/hanjuku_freeze.json` の `frozen` が `true` の間は、戦略コード（対象は `tools/hanjuku_freeze.py`）を変更する PR を作らない。CI（`tests/test_hanjuku_freeze.py`）でも失敗する。再開はオーナーの指示を受けて `tools/hanjuku_freeze.py unfreeze` で行う。
+- 固定中は、半熟の戦略・敗因に関する Issue を自動でも手動でも新しく作らない。自動発行の入/切は VM で `python3 -m docich.corner_issue_setting --state-dir run-soren-live issues on|off|status`（再起動不要。クリアを記録したとき、未設定なら自動で「切」になる）。
+- スピードラン（`hanjuku-speedrun`）は対象外で、改善と Issue の発行を続ける。設定は `--game hanjuku-speedrun` で別に持つ（既定は「入」）。
+- 配信の停止・画面の凍結の復旧は対象外で、§12 に従う。
+
 ## 14. 検証系 worktree の作成先（#2735）
 
 - 検証系 worktree は本番 VM の soren root（`storage_reclaim.sh` の `$root` = `/home/ubuntu/soren`）配下の `$root/tmp/verify/<issue>-<slug>/` に作る。ローカル checkout の root と混同しない。

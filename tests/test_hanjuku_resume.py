@@ -123,6 +123,23 @@ def test_prepare_preserves_latest_and_never_copies_final_bot(setup):
     assert receipt==read_record(sealed.parent/resume.REQUEST_FILE)
 
 
+def test_a_speedrun_after_a_stall_starts_from_the_beginning(setup, monkeypatch):
+    # The generated copy runs this same code under its own corner name; the
+    # earlier runs' saves are not even looked at (owner 2026-12-23).
+    monkeypatch.setattr(resume, '_latest_boundary', mock.Mock(
+        side_effect=AssertionError('earlier runs must not be read')))
+    queued = {'corner': 'hanjuku-speedrun', 'request_id': str(uuid.uuid4()),
+              'selected_at': 1000000.0, 'source': 'automatic'}
+    resume.prepare(setup.g, setup.game, queued)
+    with resume._lock(setup.g) as root:
+        request = read_record(root / resume.REQUEST_FILE)
+        assert (request['start_mode'], request['source_boundary']) == ('fresh', None)
+        assert not list(root.glob('*.state'))
+        (root / resume.REQUEST_FILE).unlink()
+    with pytest.raises(AdapterError, match='no remaining checkpoint'):
+        resume.prepare(setup.g, setup.game, {**queued, 'resume_latest': True})
+
+
 def test_prepare_filters_thumbnails_backups_empty_and_symlinks(setup):
     s=setup
     for name,data in [('hanjuku-hero.state.png',b'picture'),('hanjuku-hero.state.bak',b'backup'),('hanjuku-hero.state9',b'')]:

@@ -39,6 +39,15 @@ def is_original(game) -> bool:
     return name_of(game) == ORIGINAL
 
 
+def resumes_saves(game) -> bool:
+    """Whether a start may continue from an earlier run's save.
+
+    A speedrun attempt that stalled is over: the next one always starts from
+    the beginning (owner 2026-12-23).
+    """
+    return name_of(game) != SPEEDRUN
+
+
 def module(game, name: str):
     """Import ``name`` from the package that owns ``game``.
 
