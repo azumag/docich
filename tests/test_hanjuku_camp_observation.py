@@ -214,3 +214,22 @@ def test_a_cliff_adjacent_marker_moves_perpendicular_before_confirming():
     screen2 = Screen([], None, '', kind='map_target', marker=(152, 112))
     actions2 = p.camp_recall_step(screen2, mem, frame)
     assert actions2 == [p.pad('a')]
+
+
+@pytest.mark.parametrize('observed', [(460, 500), None])
+def test_landing_on_the_tent_opens_it_after_a_long_walk(monkeypatch, observed):
+    # The origin of the first look is 100 px old when the cursor covers the tent.
+    from docich.hanjuku.os_layer import world
+    from docich.hanjuku_pixels import Frame
+    camps = [{'target': (160, 100)}]
+    monkeypatch.setattr(p, 'own_camps', lambda _frame: camps)
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: observed)
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    mem = {'chapter': 1, 'tick': 100,
+           'recall': {'stage': 'to_camp', 'steps': 0, 'target': [160, 100],
+                      'origin': [360, 500], 'camp_world': [460, 500]}}
+    here = lambda x: Screen([], None, '', kind='map', cursor=(x, 100))
+    assert p.camp_recall_step(here(60), mem, frame) == [p.pad('right', 66)]
+    camps.clear()
+    assert p.camp_recall_step(here(160), mem, frame) == [p.pad('a')]
+    assert _flow(mem)['recall']['target'] == [160, 100]

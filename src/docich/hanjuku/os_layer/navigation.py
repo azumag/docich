@@ -309,8 +309,9 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
             axis_moves.append((None, 0))
     (x_btn, fx), (y_btn, fy) = axis_moves
     motion = _axis_motion_px
-    if all(low <= at + d <= high for at, d, (low, high) in zip(s, (dx, dy), SCREEN_BOX)):
+    if screen.kind == 'map' and all(low <= at + d <= high for at, d, (low, high) in zip(s, (dx, dy), SCREEN_BOX)):
         # The goal is on this screen: no scroll to estimate, go in one press.
+        # The sortie marker of ``map_target`` has another speed.
         fx, fy = screen_hold_plan(abs(dx) if fx else 0, abs(dy) if fy else 0)
         motion = _planned_motion_px
     expected = [signs[0] * motion(fx, fy), signs[1] * motion(fy, fx)]
@@ -1168,11 +1169,13 @@ def _y_jump_step(mem, frame):
     jump['last_delta'] = [dx, dy]
     issued_frames = [0, 0]
     axis_moves = []
-    planned = screen_hold_plan(*(0 if done else _jump_px(d)
-                                 for done, d in zip(axis_done, (dx, dy))))
+    # The gain shortens the distance, not the frames: cutting only the shared
+    # diagonal would move slow frames of the other axis into its fast part.
+    planned = screen_hold_plan(*(0 if done else max(1, round(_jump_px(d) * scale))
+                                 for done, d, scale in zip(axis_done, (dx, dy), scales)))
     for i, (d, neg, pos) in enumerate(((dx, 'left', 'right'), (dy, 'up', 'down'))):
         if not axis_done[i]:
-            frames = max(1, round(planned[i] * scales[i]))
+            frames = planned[i]
             issued_frames[i] = frames
             axis_moves.append((pos if d > 0 else neg, frames))
         else:

@@ -2052,7 +2052,14 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             cursor = _cursor(screen)
             # A fresh camera-bound origin corrects the tent's screen cell after
             # a shift; it never licenses opening from an unconfirmed position.
-            if (state.get('camp_world') and state.get('origin') and cursor):
+            # The origin is the cursor's own cell, so one read before the walk
+            # says nothing here: it moved the target by the walked distance
+            # just as the cursor covered the tent it had reached.
+            fresh = {}
+            if state.get('camp_world') and state.get('origin') and cursor:
+                _observe_recall_origin(screen, mem, frame, fresh)
+            if fresh.get('origin'):
+                state.update(fresh)
                 cell, origin = state['camp_world'], state['origin']
                 state['target'] = [cell[0] - origin[0] + cursor[0], cell[1] - origin[1] + cursor[1]]
             target = state.get('target')
@@ -2266,6 +2273,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                     and state.get('target') != body):
                 state['target'] = list(body)
                 state['last_seen'] = list(body)
+                state.pop('occluded_enter', None)      # another cell, its own try
                 body_retry = True
             state.pop('menu_map_waits', None)
             if reopens > MENU_REOPEN_LIMIT:
@@ -2300,6 +2308,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                         # body centre is the other selectable cell.
                         state['target'] = list(body)
                         state['last_seen'] = list(body)
+                        state.pop('occluded_enter', None)
                         _record(mem, 'camp_enter_body_retry',
                                 observed_metric={'camp': list(body), 'reopens': reopens},
                                 reason='野営の旗セルで2回メニューが開かないため、テント本体の中心セルへ合わせ直す')
