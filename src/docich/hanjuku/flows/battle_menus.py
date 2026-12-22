@@ -50,7 +50,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
                                okunote_place_possible,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
-                               _thought_zero_egg_conservation,
+                               _copycat_egg_hold, _thought_zero_egg_conservation,
                                _command_open_dying_egg, _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
@@ -1523,9 +1523,11 @@ def _survival_menu(screen, mem, cur):
         _arm_egg_resummon_last_resort(mem, cur, resummon_block)
     single_digit_finish = (_single_digit_eggless_melee_finish(mem, cur)
                            if 'たまごをつかう' in labels else None)
+    copycat = _copycat_egg_hold(mem, cur) is not None
     conserving = ('たまごをつかう' in labels and _hold_melee_egg(mem, cur, labels)
                   and ('きりふだ' not in labels or rescue.get('cards_exhausted')
-                       or rescue['cards_checked'] >= 3))
+                       or rescue['cards_checked'] >= 3
+                       or copycat and cur.get('cards_empty_observed')))
     if single_digit_finish is not None or conserving:
         thought_zero = _thought_zero_egg_conservation(mem, cur)
         if single_digit_finish is not None:
@@ -1545,6 +1547,8 @@ def _survival_menu(screen, mem, cur):
                    if single_digit_finish is not None else {}),
                 reason=('敵HPが一桁で敵卵なし・HP差が十分なため卵を温存して白兵へ戻る'
                         if single_digit_finish is not None else
+                        '敵のまねっこエッグはこちらの召喚獣を写すため、召喚させずに白兵で押す'
+                        if copycat else
                         '敵将軍の思考パターン0には自発的な卵使用がないため、瀕死になるまで卵を温存して白兵へ戻る'
                         if thought_zero is not None else
                         '実HP・戦闘力と観測兵数または未読兵数の不利側境界で白兵優位のため卵を温存して戻る'))
@@ -1643,7 +1647,7 @@ def _survival_menu(screen, mem, cur):
     egg_drop_cards = ('きりふだ' in labels
                       and _egg_drop_card_priority_pending(mem, cur))
     egg_first = ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority'))
-                 and egg_ready and not safe_card and not post_egg_cards and not egg_drop_cards)
+                 and egg_ready and not copycat and not safe_card and not post_egg_cards and not egg_drop_cards)
     lethal_look = 'きりふだ' in labels and _lethal_card_look_due(mem, cur, rescue)
     if lethal_look:
         label = 'きりふだ'
