@@ -67,6 +67,20 @@ def _roster_probe_already_fresh(mem, order):
     return routes.roster_fresh(mem, _source(order, mem))
 
 
+def _staging_probe_floor(mem, order, present, unavailable):
+    """The residents a boss probe must leave, when sending would break it.
+
+    The staging castle's list was unread when the wave was planned, so the
+    planner could not apply ``routes.source_keep``. The list just read decides.
+    """
+    if (order.get('source_probe') is not True or not _is_boss_order(order, mem)
+            or chart.boss_staging(mem.get('chapter') or 0) is None):
+        return None
+    from ..strategy import routes
+    keep = routes.source_keep(mem, _source(order, mem))
+    return keep if len(set(present or ()) - set(unavailable)) <= keep else None
+
+
 def _finish_fresh_roster_probe(mem, order, actions):
     source = _source(order, mem)
     from ..strategy import routes
@@ -3699,6 +3713,16 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                                'scan_completed': scan_completed},
                               source=source,
                               reason='出撃元一覧に送れる余剰がないため、読取結果だけを確定して指示を終える')
+                return [pad('b'), pad('b')]
+            floor = _staging_probe_floor(mem, order, present, unavailable)
+            if floor is not None:
+                source = _source(order, mem)
+                mem.setdefault('arrival_probe_tick', {})[source] = int(mem.get('tick') or 0)
+                (mem.get('roster_read_due') or {}).pop(source, None)
+                _finish_order(mem, 'done', terminal_decision='source_probe_no_sendable_actor',
+                              observed_metric={'generals': list(present or ())[:12], 'keep': floor},
+                              source=source,
+                              reason='拠点の実一覧では残留人数を割るため、ボスへ送らず読取結果だけを確定する')
                 return [pad('b'), pad('b')]
             fallback_hero = False
             if _is_boss_order(order, mem) and not candidates:
