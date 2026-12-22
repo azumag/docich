@@ -128,6 +128,12 @@ def _number_matches(text, match, facts):
 
 def _castle_results_match(text, facts, *, allow_unnamed=False):
     castles = {fact['castle'] for fact in facts if 'castle' in fact}
+    if allow_unnamed:
+        # A castle the snapshot knows only by ownership is still a named castle:
+        # without it "ファンゴルは奪還" would borrow the previous one's evidence.
+        castles |= {name for fact in facts for key in ('castles', 'captured')
+                    if isinstance(fact.get(key), list)
+                    for name in fact[key] if isinstance(name, str) and name}
     for match in re.finditer(r'占領|奪取|奪還|制圧|奪われ|失っ|失い|陥落|落城', text):
         kind = ('castle_lost_observed' if re.match(r'奪われ|失|陥落|落城', match.group())
                 else 'castle_owned_observed')
@@ -151,9 +157,15 @@ def _castle_results_match(text, facts, *, allow_unnamed=False):
                                  for fact in matching if fact.get('castle')):
                 continue
             earlier = _mentions(text[:match.start()], castles) if allow_unnamed else []
-            if earlier and any(fact.get('castle') == earlier[-1][2] for fact in matching):
+            between = text[earlier[-1][1]:match.start()] if earlier else ''
+            refers_back = (not re.search(r'ほか|他の|別の|残りの', between)
+                           and (not re.search(r'[。！？]', between)
+                                or re.search(r'(?:この|その|同じ)城|同城', between)))
+            if earlier and refers_back and any(
+                    fact.get('castle') == earlier[-1][2] for fact in matching):
                 continue
-            if allow_unnamed and len(matching) == 1 and re.search(r'城|拠点', before):
+            if (allow_unnamed and len(matching) == 1 and re.search(r'城|拠点', before)
+                    and not re.search(r'ほか|他の|別の|残りの', before)):
                 continue
             return False
         if not any(fact['kind'] == kind and fact.get('castle') == names[-1][2] for fact in facts):

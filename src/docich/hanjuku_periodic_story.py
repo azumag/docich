@@ -15,12 +15,22 @@ FINAL_CHAPTER = 12
 #: A road defeat this close to the loss of the castle the general was holding
 #: is the fight that lost it (the panel does not always name the castle).
 FALL_LINK_S = 240
-#: An observed win at the gate and the ownership flip belong together.
-CAPTURE_LINK_S = 600
 CLOSE_CALL_HP = 10
 MAX_THREADS = 2
 MAX_THREAD_BEATS = 7
-MAX_BATTLES = 24
+MAX_BATTLES = 40
+
+
+def boss_names(chapter):
+    """Every form of the chapter's boss; the chart lists only the first."""
+    from . import hanjuku_chart as chart, hanjuku_reference as reference
+
+    names = {chart.BOSSES.get(chapter)} - {None}
+    if chapter == 6:
+        names.add('ハードロボ')
+    if chapter == FINAL_CHAPTER:
+        names |= reference.FINAL_BOSS_FORMS
+    return names
 
 
 def _at(row):
@@ -35,10 +45,9 @@ def beats(rows, chapter, names, *, owned=()):
     """
     from . import hanjuku_chart as chart
 
-    boss = chart.BOSSES.get(chapter)
+    bosses = boss_names(chapter)
     rows = sorted((row for row in rows if row.get('chapter') in (None, chapter)), key=_at)
     found = []
-    holder = {}        # castle -> general last seen defending or taking it
     for row in rows:
         kind, castle = row.get('decision'), names(row.get('castle'))
         ally, enemy = names(row.get('ally')), names(row.get('enemy'))
@@ -48,21 +57,22 @@ def beats(rows, chapter, names, *, owned=()):
                   if type(value := row.get(key, metric.get(key))) is int}
             beat = {'at': row['at'], 'ally': ally, 'enemy': enemy, **hp}
             win = row['outcome'] == 'win'
-            if enemy == boss or (castle and chart.is_boss_castle(castle)):
+            if enemy in bosses or (castle and chart.is_boss_castle(castle)):
                 found.append({**beat, 'kind': 'boss_win' if win else 'boss_loss', 'castle': castle})
             elif castle and row.get('side') == 'attack':
                 found.append({**beat, 'kind': 'assault_win' if win else 'assault_loss',
                               'castle': castle})
-                if win:
-                    holder[castle] = ally
             elif castle:
                 found.append({**beat, 'kind': 'held' if win else 'held_loss', 'castle': castle})
-                holder[castle] = ally
             else:
                 found.append({**beat, 'kind': 'road_win' if win else 'road_loss', 'castle': None})
         elif kind == 'castle_lost_observed' and castle:
-            found.append({'at': row['at'], 'kind': 'fell', 'castle': castle,
-                          'enemy': names(metric.get('enemy'))})
+            beat = {'at': row['at'], 'kind': 'fell', 'castle': castle,
+                    'enemy': names(metric.get('enemy')),
+                    'proven': metric.get('cause') == 'defense_loss'}
+            if names(metric.get('ally')):
+                beat['ally'] = names(metric['ally'])
+            found.append(beat)
         elif kind == 'castle_owned_observed' and castle:
             found.append({'at': row['at'], 'kind': 'owned', 'castle': castle})
         elif kind == 'boss_battle_seeded':
@@ -101,7 +111,9 @@ def _link_falls(found, *, holder_log):
                 match = other['castle'] == beat['castle']
             else:
                 match = bool(holders) and holders[-1] == other['ally']
-            if match:
+            # The defence that named this castle beats a nearby road defeat.
+            if match and not (best is not None and found[best]['kind'] == 'held_loss'
+                              and other['kind'] == 'road_loss'):
                 best = index
         if best is not None:
             used.add(best)
@@ -117,7 +129,7 @@ def _drop_misread_falls(found, owned):
     """A castle reported lost and then ours again without an assault never fell."""
     drop = set()
     for index, beat in enumerate(found):
-        if beat['kind'] != 'fell' or beat.get('ally'):
+        if beat['kind'] != 'fell' or beat.get('ally') or beat.get('proven'):
             continue
         for later in range(index + 1, len(found)):
             other = found[later]
@@ -150,9 +162,8 @@ def _settle_captures(found, owned):
         elif beat['kind'] == 'owned':
             previous = next((other for other in reversed(result)
                              if other.get('castle') == castle), None)
-            if (previous and previous['kind'] in {'taken', 'retaken'}
-                    and beat['at'] - previous['at'] <= CAPTURE_LINK_S):
-                continue
+            if previous and previous['kind'] in {'taken', 'retaken'}:
+                continue        # the same ownership, read again
             beat = {**beat, 'kind': 'retaken' if castle in fallen else 'taken'}
         result.append(beat)
     return result
@@ -169,6 +180,7 @@ def _streaks(found):
                 and previous['kind'] == 'held' and previous['ally'] == beat['ally']):
             previous['times'] += 1
             previous['enemy'] = beat['enemy']
+            previous.pop('ally_hp', None)
             if type(beat.get('ally_hp')) is int:
                 previous['ally_hp'] = beat['ally_hp']
             previous['at'] = beat['at']
@@ -247,7 +259,7 @@ def plan_lines(policy, chapter, names):
         if book.get('phase') == 'gathering':
             lines.append(f'いまは主人公と主力を{castle}に集めている段階で、ボスへの出撃はその後')
         elif book.get('phase') == 'ready':
-            lines.append(f'主人公と主力は{castle}に集まっていて、そこからボスの城へ将軍を順に送る作戦')
+            lines.append(f'主人公は{castle}に入り、主力もそこへ集めながら、ボスの城へ将軍を順に送る作戦')
             lines.append(f'主力を{castle}に集めているぶん、ほかの城は少人数で守っている')
     return lines
 

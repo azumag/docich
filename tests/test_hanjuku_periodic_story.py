@@ -156,5 +156,34 @@ def test_natural_references_to_a_known_castle_are_accepted(war):
         assert periodic.valid_text(text, facts), text
     for text in ('一度失ったヘリオポリスを、マフィンが奪還しました。',
                  'アファニアが陥落しました。ファンゴルは奪還にも成功しています。',
+                 'アファニアが陥落しました。実はほかの城も陥落しました。',
+                 'アファニアが陥落しました。別の城も奪還しました。',
                  'おかざき城がまた増えました。'):
         assert not periodic.valid_text(text, facts), text
+
+
+def test_a_macro_direction_is_checked_across_a_comma():
+    facts = [{'kind': 'macro', 'castle_trend': 'lost', 'owned_castles_delta': -1,
+              'gold_delta': 50, 'generals_delta': 1}]
+    for text in ('占領城は、一気に増えました。', '軍資金は、減っています。', '将軍数は、減っています。'):
+        assert not periodic._macro_claims_match(text, facts), text
+    for text in ('城の数は減り、資金は増えました。', 'ほかの城は少人数で守り、負担が増えました。'):
+        assert periodic._macro_claims_match(text, facts), text
+
+
+def test_a_late_ownership_read_does_not_count_the_capture_twice():
+    rows = [battle(100, 'win', 'アポロン', 'エシャロット', 'ファンゴル', 'attack'),
+            battle(200, 'win', 'アポロン', 'マラスキーノ', 'ファンゴル', 'attack'),
+            owned(1500, 'ファンゴル')]
+    assert build(rows, ours=('ファンゴル',), theirs=())['_counts']['captures'] == ['ファンゴル']
+
+
+def test_a_recorded_defence_loss_survives_a_stale_ownership():
+    rows = [lost(400, 'アファニア', cause='defense_loss', ally='リディア', enemy='カシス')]
+    story = build(rows)                     # ownership still says ours
+    assert story['headline'] == 'リディアがカシスに敗れ、アファニアが陥落'
+
+
+def test_every_form_of_the_final_boss_is_a_boss_fight():
+    story = build([battle(100, 'win', 'アテナ', 'スーモン', ally_hp=40)])
+    assert story['headline'] == 'ボス戦でアテナがスーモンに勝った'

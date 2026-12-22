@@ -1249,8 +1249,10 @@ def _castle_owners(policy, chapter):
     rows = {castle: row.get('owner') for castle, row in ownership.items()
             if _name(castle) and isinstance(row, dict)
             and row.get('chapter') in (None, chapter)}
-    if not rows:
-        return _clean_names(policy.get('captured'), 64), []
+    cells = chart.castles(chapter)
+    for castle in _clean_names(policy.get('captured'), 64):
+        if castle in cells:
+            rows.setdefault(castle, 'own')
     home = chart.home_castle(chapter)
     if _name(home) and not policy.get('home_lost'):
         rows.setdefault(home, 'own')
@@ -1897,6 +1899,7 @@ def reflection_ok(text, facts):
         return True
     chapter = reflection.get('chapter')
     normalized = re.sub(r'\s+', '', text).translate(str.maketrans('０１２３４５６７８９', '0123456789'))
+    normalized = re.sub(r'([0-9]+)話', r'\1章', normalized)
     if type(chapter) is int:
         if f'{chapter}章' not in normalized:
             return False
@@ -1953,37 +1956,46 @@ def _macro_claims_match(text, facts):
             return False
         return True
 
-    # A clause, not a sentence: "ほかの城は少人数で守り、資金は増えました" says
-    # nothing about the number of castles.
-    for sentence in re.split(r'(?<=[。！？、])', text):
-        if not sentence:
-            continue
-        if re.search(r'(?:占領城|城の数|城)(?:は|が)', sentence):
-            if re.search(r'停滞|足踏み|動きがない|変わらない', sentence):
+    # Each index is checked on its own words: "城の数は減り、資金は増えました"
+    # must not lend one index the other's direction.
+    subjects = {
+        'castles': r'(?:占領城|城の数|城)(?:は|が)',
+        'gold': r'所持金|軍資金|資金',
+        'generals': r'将軍(?:は|が)|将軍数',
+        'cards': r'切り札|きりふだ|在庫'}
+    any_subject = re.compile('|'.join(subjects.values()))
+
+    def claims(sentence, key):
+        for match in re.finditer(subjects[key], sentence):
+            before = sentence[:match.start()]
+            # Not our castle count: a castle still to be retaken, or the others.
+            if key == 'castles' and re.search(
+                    r'(?:ほかの|他の|残りの|後ろの|敵の|べき|失った|落とされた)$', before):
+                continue
+            other = next((item for item in any_subject.finditer(sentence, match.end())
+                          if not re.fullmatch(subjects[key], item.group())), None)
+            yield (re.split(r'[、,]', before)[-1][-6:]
+                   + sentence[match.start():other.start() if other else len(sentence)])
+
+    moved = r'増え|増や|減っ|減り|減ら|伸び|横ばい|変わらない'
+    for sentence in re.split(r'(?<=[。！？])', text):
+        for claim in claims(sentence, 'castles'):
+            delta = macro.get('owned_castles_delta')
+            delta = delta if type(delta) is int else 0
+            if re.search(r'停滞|足踏み|動きがない|変わらない', claim):
                 if macro.get('castle_trend') != 'stalled':
                     return False
-            elif re.search(r'増え|増や|拡大|広が', sentence):
-                if macro.get('castle_trend') != 'gained' and not (
-                        type(macro.get('owned_castles_delta')) is int
-                        and macro['owned_castles_delta'] > 0):
+            elif re.search(r'増え|増や|拡大|広が', claim):
+                if macro.get('castle_trend') != 'gained' and delta <= 0:
                     return False
-            elif re.search(r'減っ|減り|後退', sentence):
-                if macro.get('castle_trend') != 'lost' and not (
-                        type(macro.get('owned_castles_delta')) is int
-                        and macro['owned_castles_delta'] < 0):
+            elif re.search(r'減っ|減り|後退', claim):
+                if macro.get('castle_trend') != 'lost' and delta >= 0:
                     return False
-        if re.search(r'所持金|軍資金|資金', sentence) and re.search(
-                r'増え|増や|減っ|減り|減ら|伸び|横ばい|変わらない', sentence):
-            if not delta_ok('gold_delta', sentence, ('gold_delta',)):
-                return False
-        if re.search(r'将軍(?:は|が)|将軍数', sentence) and re.search(
-                r'増え|増や|減っ|減り|減ら|横ばい|変わらない', sentence):
-            if not delta_ok('generals_delta', sentence, ('generals_delta',)):
-                return False
-        if re.search(r'切り札|きりふだ|在庫', sentence) and re.search(
-                r'増え|増や|減っ|減り|減ら|横ばい|変わらない', sentence):
-            if not delta_ok('cards_delta', sentence, ('cards_delta',)):
-                return False
+        for key, delta_key in (('gold', 'gold_delta'), ('generals', 'generals_delta'),
+                               ('cards', 'cards_delta')):
+            for claim in claims(sentence, key):
+                if re.search(moved, claim) and not delta_ok(delta_key, claim, (delta_key,)):
+                    return False
     return True
 
 
