@@ -702,9 +702,14 @@ def world_map_step(screen, mem, frame):
             and recall.get('stage') in MOVE_MODE_STAGES):
         # docich#5452: a whole map after combat cannot be told apart from the
         # view a dead いどう mode would leave — an A there opens the castle
-        # menu instead of confirming the destination. Drop the recall's own
-        # jump and restart the return from the camp.
-        from .recall import _recall_move_mode_lost
+        # menu instead of confirming the destination. Close it with Y: a live
+        # いどう shows its picker again, and only the plain field restarts the
+        # return from the camp. Other stages drop their jump and restart.
+        from .recall import _recall_move_mode_lost, close_interrupted_view
+        if not mem.get('y_jump') or mem['y_jump'].get('step') == 'RECALL':
+            closing = close_interrupted_view(mem, recall)
+            if closing is not None:
+                return closing
         own_jump = (mem.get('y_jump') or {}).get('step') == 'RECALL'
         if own_jump:
             mem.pop('y_jump', None)

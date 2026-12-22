@@ -309,6 +309,55 @@ def named_menu(mem):
         assert p.camp_recall_step(camp_menu(0), mem, FRAME) == [p.pad('a')]
 
 
+FIGHT = Screen([], None, '', kind='battle')
+PICKER = Screen([], None, '', kind='map_target', marker=(26, 66))
+
+
+def _fight(mem, ally, ticks=3):
+    mem['battle'] = {'ally': ally, 'enemy': 'タピオカ'}
+    for _ in range(ticks):
+        mem['tick'] += 1
+        p.camp_recall_step(FIGHT, mem, FRAME)
+
+
+def test_a_named_return_survives_another_generals_fight(monkeypatch):
+    """g1754 2026-12-22 20:46, 20:58, 22:33: dropped at the first battle frame.
+    The fight must not age the proof of who stands in the tent either."""
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
+    mem = memory(); named_menu(mem)
+    _fight(mem, 'アニス', ticks=recall_flow.RECALL_LIMIT * 2)
+    assert _recall_owner(mem)['stage'] == 'dest'
+    mem['tick'] += 1
+    assert p.camp_recall_step(PICKER, mem, FRAME) == []    # the record outlives the fight
+    mem.pop('battle'); mem['tick'] += 1
+    assert p.camp_recall_step(PICKER, mem, FRAME) == [p.pad('y')]
+    assert _recall_owner(mem)['stage'] == 'dest'
+    assert any(r['decision'] == 'camp_recall_picker_resumed' for r in mem['_records'])
+
+
+def test_a_named_return_ends_when_the_general_himself_fights():
+    mem = memory(); named_menu(mem)
+    _fight(mem, 'ゼウス', ticks=1)
+    assert not (_recall_owner(mem) or None)
+    assert _flow(mem)['retreat_rechecks']['ゼウス']['status'] == 'needs_observation'
+
+
+def test_a_named_return_restarts_when_only_the_field_comes_back():
+    mem = memory(); named_menu(mem)
+    _fight(mem, 'アニス')
+    mem.pop('battle'); mem['tick'] += 1
+    p.camp_recall_step(MAP, mem, FRAME)
+    assert not (_recall_owner(mem) or None)
+    assert _flow(mem)['retreat_rechecks']['ゼウス']['status'] == 'needs_observation'
+
+
+def test_a_named_return_is_not_held_for_an_endless_fight(monkeypatch):
+    monkeypatch.setattr(recall_flow, 'RECALL_HOLD_TICK_LIMIT', 5)
+    mem = memory(); named_menu(mem)
+    _fight(mem, 'アニス', ticks=6)
+    assert not (_recall_owner(mem) or None)
+
+
 @pytest.mark.parametrize('owner,button', [('own', 'a'), ('enemy', 'right'), (None, 'right')])
 def test_real_owned_destination_remains_required_after_named_status(monkeypatch, owner, button):
     mem = memory(); named_menu(mem)

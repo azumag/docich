@@ -152,20 +152,84 @@ def test_the_confirm_a_holds_on_a_non_picker_screen():
     assert not any(r['decision'] == 'camp_recall_requested' for r in mem['_records'])
 
 
-def test_a_world_map_after_battle_is_mode_loss():
-    """world_map_step owns world_map screens; the same post-battle guard must
-    fire there too so the view's A never opens castle_menu."""
+def _view_after_battle():
     mem = memory(stage='dest', goal='キカンドン')
     recall_flow.camp_recall_step(BATTLE, mem, None)
     mem['y_jump'] = {'step': 'RECALL', 'goal': 'キカンドン'}
-    screen = Screen([], None, '', kind='world_map')
+    return mem
+
+
+VIEW = Screen([], None, '', kind='world_map')
+PICKER = Screen([], None, '', kind='map_target', marker=(90, 80))
+
+
+def test_a_world_map_after_battle_is_closed_with_y_and_never_confirmed():
+    """The view's A opens castle_menu; Y returns to whatever is underneath.
+    Closing is bounded, and a view that stays open is still mode loss."""
     from docich.hanjuku.os_layer.commands import pad
-    assert map_flow.world_map_step(screen, mem, None) == [pad('b')]
+    mem = _view_after_battle()
+    presses = []
+    for _ in range(12):
+        presses += map_flow.world_map_step(VIEW, mem, None)
+        if not _flow(mem).get('recall'):
+            break
+        mem['tick'] += 1
+    assert presses == [pad('y')] * recall_flow.VIEW_CLOSE_LIMIT + [pad('b')]
     assert 'y_jump' not in mem
     assert not _flow(mem).get('recall')
     assert any(r['decision'] == 'camp_recall_interrupted'
                and r['resulting_event'] == 'move_mode_lost'
                for r in mem['_records'])
+
+
+def test_the_picker_under_an_interrupted_view_resumes_the_recall(monkeypatch):
+    from docich.hanjuku.os_layer.commands import pad
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
+    mem = _view_after_battle()
+    assert map_flow.world_map_step(VIEW, mem, None) == [pad('y')]
+    mem['tick'] += 1
+    assert recall_flow.view_closing(mem, _flow(mem)['recall'])
+    assert recall_flow.camp_recall_step(PICKER, mem, None) == [pad('y')]
+    state = _flow(mem)['recall']
+    assert state['picker_resumed'] and 'view_closes' not in state
+    assert any(r['decision'] == 'camp_recall_picker_resumed' for r in mem['_records'])
+
+
+def test_the_field_under_an_interrupted_view_is_still_mode_loss():
+    mem = _view_after_battle()
+    map_flow.world_map_step(VIEW, mem, None)
+    mem['tick'] += 1
+    assert recall_flow.camp_recall_step(MAP, mem, None) == []
+    assert not _flow(mem).get('recall')
+
+
+def test_a_view_of_another_move_mode_stage_is_not_closed_with_y():
+    from docich.hanjuku.os_layer.commands import pad
+    mem = _view_after_battle()
+    _flow(mem)['recall']['stage'] = 'y_route'
+    assert map_flow.world_map_step(VIEW, mem, None) == [pad('b')]
+    assert not _flow(mem).get('recall')
+
+
+def test_the_picker_is_held_while_the_battle_record_outlives_the_fight(monkeypatch):
+    """g1754 2026-12-22 22:25:49: the restored picker showed one frame before
+    the battle record ended; unowned, the sortie code closed it with B."""
+    from docich.hanjuku.os_layer.commands import pad
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda *_a, **_k: [])
+    mem = memory(stage='dest', goal='キカンドン')
+    mem['battle'] = {'ally': 'アニス', 'enemy': 'ミント'}
+    recall_flow.camp_recall_step(BATTLE, mem, None)
+    mem['tick'] += 1
+    assert recall_flow.camp_recall_step(PICKER, mem, None) == []
+    assert _flow(mem)['recall']['stage'] == 'dest'
+    mem.pop('battle')
+    mem['tick'] += 1
+    assert recall_flow.camp_recall_step(PICKER, mem, None) == [pad('y')]
+    assert _flow(mem)['recall']['picker_resumed'] is True
+
+
+def test_a_resumed_picker_does_not_rebind_the_camp_to_its_marker():
+    assert 'picker_resumed' in recall_flow.VIEW_CAMP_EXCLUDED
 
 
 def _dispatch_state(**extra):
