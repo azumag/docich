@@ -421,6 +421,7 @@ KEY_OWNERSHIP = {
     'carry_manifest_scope': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # carry明細スコープ
     'carry_tracking': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # carry追跡の手順状態
     'castle_jump': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城ジャンプナビゲーション状態
+    'castle_jump_recall_step': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 野営帰還へ一度譲った出撃step(v2140)
     'castle_jump_skip': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スキップ
     'castle_unlisted_sources': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 一覧走査で不在と実測した出撃元
     'castle_jump_y': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上 Y 経路退避

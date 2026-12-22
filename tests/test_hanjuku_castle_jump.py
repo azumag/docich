@@ -875,7 +875,14 @@ def test_a_visible_camp_takes_the_castle_jump_field_frame(monkeypatch):
                         lambda s, m, f: [M.pad('select')])
     frame = Frame(256, 224, b'\x00' * 256 * 224 * 3)
     assert M.castle_jump_step(screen, mem, frame) == [M.pad('select')]
-    assert 'castle_jump' in mem
+    # v2140: the recall moves the cursor, so the trip ends instead of
+    # answering the recall's own menus.
+    assert 'castle_jump' not in mem
+    assert mem['_records'][-1]['decision'] == 'castle_jump_yielded_to_recall'
+    # The same order yields once; its next landing opens the castle menu.
+    mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'confirm',
+                          'age': 0, 'total': 0, 'tick': 0}
+    assert M.castle_jump_step(screen, mem, frame) == [M.pad('a')]
 
 
 def test_a_visible_camp_under_the_skip_is_recorded(monkeypatch):

@@ -56,6 +56,17 @@ def active_owner_state(mem):
     return state if isinstance(state, dict) else {}
 
 
+def owns_recheck_ui(mem):
+    """Is a named/anonymous recheck walking its own menus right now?
+
+    Its stages are not the recall stages the router already protects, so a
+    live castle jump used to answer the opened camp menu with [] until the
+    status-panel close pressed B (g1754 2026-12-22 12:24:26).
+    """
+    stage = (camp_state(mem) or {}).get('stage')
+    return isinstance(stage, str) and stage.startswith('recheck_')
+
+
 def _pop_owner_state(mem, state):
     store = _flow(mem)
     if store.get('camp_recheck') is state:
