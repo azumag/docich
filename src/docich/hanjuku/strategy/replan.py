@@ -3819,6 +3819,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             late_ids = {id(o) for o in late_retakes}
             front = [o for o in front if id(o) not in late_ids]
             urgent_retakes = [o for o in urgent_retakes if id(o) not in late_ids]
+    rotated = {}
     for order in (*lead_due, *hub_gather, *home_relay, *front, *urgent_retakes, *lead_thin,
                   *lead_wave, *late_retakes, *late_due, *late_thin, *staffing, *boss_queue,
                   *staging_follower_moves,
@@ -3828,6 +3829,14 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 and order.get('source_probe') is not True
                 and order.get('roster_probe') is not True):
             continue        # a self-target order can never move anyone and the game rejects it
+        if (chapter == 12 and order.get('garrison_rotate') is True
+                and order.get('source') not in (chart.hero_hub(12), chart.home_castle(12))):
+            # Evening out the castles must not thin one below its own target.
+            source = order['source']
+            here = len(set((_world(mem).get('garrison') or {}).get(source) or ()))
+            if here - rotated.get(source, 0) <= _garrison_want(mem, source):
+                continue
+            rotated[source] = rotated.get(source, 0) + 1
         if order.get('purpose') == 'move':
             leg = (order.get('source'), order.get('target'))
             if (leg[1], leg[0]) in pairs:

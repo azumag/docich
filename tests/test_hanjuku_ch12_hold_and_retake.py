@@ -60,7 +60,10 @@ def ready(**kw):
 
 def test_one_boss_wave_leads_the_reinforcements_when_none_is_marching():
     # g1754 2026-12-22: 45分に発進7件。補充と確認の後ろのボス波は1件も出なかった。
-    mem = ready(roster_read_due={'アファニア': 900})
+    mem = ready(roster_read_due={'ブラックランド': 900})
+    # アファニア・ファンゴルの3人目までは例外でボス波より先（別のテスト）。
+    for castle in replan.CH12_FRONT_CASTLES:
+        mem['world']['garrison'][castle] = [f'{castle}{i}' for i in range(3)]
     # アファニア・ファンゴルの3人目までは例外でボス波より先（別のテスト）。
     for castle in replan.CH12_FRONT_CASTLES:
         mem['world']['garrison'][castle] = [f'{castle}{i}' for i in range(3)]
@@ -369,3 +372,12 @@ def test_the_boss_wave_gets_its_turn_after_three_other_launches():
     boss = min(i for i, o in enumerate(orders)
                if is_boss(o) and o.get('source_probe') is not True)
     assert min(i for i, o in enumerate(orders) if o.get('contested') is True) < boss, orders
+
+
+def test_evening_out_never_thins_a_front_castle_below_three():
+    mem = ready()
+    for castle in replan.CH12_FRONT_CASTLES:
+        mem['world']['garrison'][castle] = [f'{castle}{i}' for i in range(3)]
+    orders = plan(mem)
+    assert not [o for o in orders if o.get('garrison_rotate') is True
+                and o['source'] in replan.CH12_FRONT_CASTLES], orders
