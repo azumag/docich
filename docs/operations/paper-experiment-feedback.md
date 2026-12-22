@@ -87,6 +87,7 @@
 - **売却コストを含む exit 判断:** [`paper.py`](../../src/docich/trading/paper.py) の共通約定価格計算を使い、売却時の手数料・スリッページ控除後価格を購入原価と比較する。既定は片道 12 bps の手数料と 5 bps のスリッページ。購入原価には買い側コストが既に含まれるため、重複控除しない。新しい理由表示の単位は `net_pnl_bps`。
 - **OR 条件の採点:** [`strategy_lab.py`](../../src/docich/trading/strategy_lab.py) は成立した条件の方向付き余裕をスコアへ使う。不成立条件の大きな乖離を絶対値で加点しない。
 - **観測不足の修正:** 最大 lookback は 24 期間のまま、worker は 25 本の終値を取得する。24 期間のリターン・RSI 等に必要な先頭の終値を確保する変更で、lookback を 25 へ拡張するものではない。
+- **単一建玉の再現:** worker は既にその銘柄の建玉を保有している間、または同じ銘柄のメイカー買いが待機している間は新規の買いを `position_open` / `resting_order_exists` で止める。5分足バックテストの「銘柄ごとに1つの独立した単一建玉レーン」と同じ母集団で実験するためであり、売却は常に止めない。
 
 [`strategy_metrics.py`](../../src/docich/trading/strategy_metrics.py) の評価は schema 2。SQLite の単一スナップショットから全履歴を平均原価方式で再構成し、他戦略の売買も在庫・原価の更新へ反映する。評価対象は現行実験の開始後に、その実験の exit 判断で売却した約定（`accounting_scope=experiment_exit_decisions`）。損益を今回の実験が買った分 `self_entry_realized_pnl_jpy` と、前期間・他戦略由来の分 `carry_in_realized_pnl_jpy` に比例配分し、両者の合計を `realized_pnl_jpy` とする。
 

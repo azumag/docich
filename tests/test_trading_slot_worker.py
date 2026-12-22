@@ -242,6 +242,25 @@ def test_slot_can_buy_where_the_common_rules_would_not(tmp_path):
     assert _control(target)["experiment_id"] == "active"
 
 
+def test_slot_entry_does_not_pyramid_an_open_position(tmp_path):
+    g, target = _environment(tmp_path)
+    _slot(target, "NEW/JPY", active=_spec("new-v1", entry_bps=10))
+    mild = [100] * 24 + [100.5]
+    prices = {"BTC/JPY": FLAT, "NEW/JPY": mild}
+
+    _cycle(g, prices)
+    first_fills, positions = _new_fills(target)
+    assert first_fills == [("buy", "NEW/JPY", "lab:new-v1:entry")]
+    assert positions["NEW/JPY"] > 0
+
+    result = _cycle(g, prices, now=NOW + 60, index=2)
+    fills, positions_after = _new_fills(target)
+    assert result.new_fill_count == 0
+    assert fills == first_fills and positions_after == positions
+    status = json.loads((target / "status.json").read_text(encoding="utf-8"))
+    assert "position_open" in status["skipped_reason_codes"]
+
+
 def test_slot_exit_rules_own_the_symbol_holdings(tmp_path):
     g, target = _environment(tmp_path)
     for symbol in ("BTC/JPY", "ETH/JPY"):
