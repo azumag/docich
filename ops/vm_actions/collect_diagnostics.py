@@ -10100,6 +10100,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2145-fast-forward-after-okunote",
             "hanjuku-chart-v2146-strong-egg-repair-runs",
             "hanjuku-chart-v2147-boss-wave-after-retake",
+            "hanjuku-chart-v2148-summon-scene-without-battle",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

@@ -3286,6 +3286,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                      or mem.get('bijin_gift_hold') is True
                      or (mem.get('trade_guard') or {}).get('held') is True
                      or bool(mem.get('battle'))
+                     or bool(mem.get('summon_scene'))   # a summon fight without a record
                      or _boss_window_blind_a_guard(mem)
                      or menu_open_grace_active(mem))
     # A stale battle record must not block a plain narration line: the
