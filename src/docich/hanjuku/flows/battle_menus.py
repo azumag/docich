@@ -3220,7 +3220,11 @@ def _safer_rescue_available(mem, cur):
     """
     plan = cur.get('egg_plan') if isinstance(cur.get('egg_plan'), dict) else {}
     profile = plan.get('ally_profile') if isinstance(plan.get('ally_profile'), dict) else {}
-    if profile.get('has_egg') is True and not _own_egg_empty(mem, cur):
+    # The menu's own grey row outranks the plan and the ledger: a self-destructed
+    # egg stays unusable while the ledger still says four uses (g1754 14:12).
+    if (profile.get('has_egg') is True and not _own_egg_empty(mem, cur)
+            and not (cur.get('egg_menu_unavailable_seen') is True
+                     and cur.get('egg_white_seen') is not True)):
         return True
     return any(isinstance(row, dict) and row.get('usable') is True
                for row in (plan.get('cards') or ()))
