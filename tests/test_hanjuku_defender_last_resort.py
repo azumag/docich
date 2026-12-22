@@ -161,3 +161,20 @@ def test_a_melee_we_lead_after_the_enemy_egg_is_spent_never_draws_okunote(soldie
 def test_other_defenses_keep_the_last_resort(changes):
     mem = spent_egg_melee(**changes)
     assert p.okunote_step(menu(), mem) == [p.pad('a')]
+
+
+def test_a_menu_b_does_not_close_falls_back_to_the_old_route():
+    mem = spent_egg_melee()
+    actions = [p.okunote_step(menu(), mem) for _ in range(12)]
+    assert actions[0] == [p.pad('b')]
+    assert [p.pad('a')] in actions
+    # back in melee the ordinary B/A play goes on; one stuck box is recorded once
+    assert sum(r['decision'] == 'battle_okunote_ahead_menu_stuck' for r in mem['_records']) == 1
+
+
+def test_a_summon_drawn_behind_the_menu_is_not_a_plain_melee():
+    from docich.hanjuku.judgment.battle import _melee_ahead_eggless
+    cur = spent_egg_melee()['battle']
+    assert _melee_ahead_eggless(cur)
+    cur['menu_shows_summon'] = True
+    assert not _melee_ahead_eggless(cur)

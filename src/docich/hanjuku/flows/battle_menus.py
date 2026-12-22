@@ -3435,6 +3435,9 @@ def _okunote_risk_protected(mem, cur, hp, ally_full, enemy_full):
         or cur.get('enemy_hp') > cur['start_enemy_hp'] or hp > cur['start_ally_hp'])
 
 
+OKUNOTE_AHEAD_CLOSES = 6    # B presses on one rescue menu while we lead the melee
+
+
 def okunote_step(screen, mem):
     cur = mem.get('battle')
     if not cur:
@@ -3448,6 +3451,7 @@ def okunote_step(screen, mem):
     if screen.kind == 'battle_menu':
         hp = cur.get('ally_hp')
         summon = None
+        cur['menu_shows_summon'] = bool(screen.egg_rows)
         if screen.egg_rows or cur.get('egg_battle') or mem.get('egg_battle'):
             summon = okunote.summon_reading(screen, mem, cur)
             summon_panel = okunote.summon_monster_panel(screen, cur) if summon is None else None
@@ -3669,8 +3673,18 @@ def okunote_step(screen, mem):
             visible = {w for _, _, w in _options(screen)}
             ally_full = general_max_hp(cur.get('ally')) if cur.get('ally') else None
             enemy_full = general_max_hp(cur.get('enemy')) if cur.get('enemy') else None
+            ahead = _melee_ahead_eggless(cur)
+            if ahead:
+                # B does not close every box (g1097: only おくのて alive).
+                flow['ahead_closes'] = int(flow.get('ahead_closes') or 0) + 1
+                if flow['ahead_closes'] > OKUNOTE_AHEAD_CLOSES:
+                    cur['ahead_menu_stuck'] = True
+                    _record(mem, 'battle_okunote_ahead_menu_stuck', **_battle_labels(cur),
+                            observed_metric={'closes': flow['ahead_closes'] - 1},
+                            reason='白兵で勝っているが救済メニューがBで閉じないため、入力を止めず従来の奥の手判定へ戻す')
+                    return [pad('b')]
             conserve = (melee_winning is not None
-                        or _melee_ahead_eggless(cur)
+                        or ahead
                         or _hold_melee_egg(mem, cur, visible)
                         or cur.get('card_soldiers_current') is not True
                         or cur.get('card_hp_unread') or cur.get('card_context_unclassified'))

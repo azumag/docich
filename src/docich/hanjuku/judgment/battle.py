@@ -5214,7 +5214,11 @@ def _melee_ahead_eggless(cur):
     Owner 2026-12-22 (フリオニール 33/67 vs ランプータン 27, combat 15 vs 4, its
     egg already spent): such a fight is won by clashing on, and おくのて only
     adds self-damage. Unread soldiers count as none for us and six for them.
+    A summon drawn behind the open menu, and a menu that B does not close, keep
+    the old route.
     """
+    if cur.get('menu_shows_summon') or cur.get('ahead_menu_stuck'):
+        return False
     if not (cur.get('enemy_summon_observed')
             or enemy_egg_triggers(cur.get('enemy'), player_castle_defense=False).has_egg is False):
         return False

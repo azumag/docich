@@ -899,6 +899,7 @@ def _card_battle_reading(screen, cur, mem=None):
     cur['card_context_unclassified'] = False
     cur['card_combatants_changed'] = False
     cur['card_summon_observed'] = False
+    cur['menu_shows_summon'] = False
     cur['egg_battle'] = False
     if mem is not None:
         mem['egg_battle'] = False
