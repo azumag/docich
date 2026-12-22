@@ -1755,6 +1755,35 @@ def _partial_monster_menu(frame, screen):
                for labels in boxes) and bool(screen.egg_rows or _egg_rows(frame))
 
 
+def _egg_choice_row(line):
+    """The candidate drawn alone at x=176 on this row, or None."""
+    from ...hanjuku_reference import egg_monster_key
+    spans = line.spans()
+    if not spans or spans[0][0] != 176:
+        return None
+    # あ た し ♥ is drawn with gaps, so its row reads as several words.
+    word = spans[0][1] if len(spans) == 1 else ''.join(w for _, w in spans)
+    if word.replace(' ', '').rstrip('♥☆') == 'あたし':
+        return 'あ た し ♥'
+    if len(spans) != 1 or (word != 'ハズレ' and egg_monster_key(word) is None):
+        return None
+    return word
+
+
+def egg_choice_rising(screen):
+    """The candidate box still sliding up from the bottom edge.
+
+    g1754 2026-12-22 18:30:39: アレス at y=200 and シカルドラゴン at 216, the third
+    row below the picture. It read as plain text, whose A took the top row.
+    """
+    rows = [line for line in screen.menu_rows if line.spans()]
+    ys = [line.y for line in rows]
+    return (0 < len(rows) <= 3 and ys[0] > 176
+            and ys == [ys[0] + 16 * i for i in range(len(ys))]
+            and (len(rows) == 3 or ys[-1] + 16 > 216)
+            and all(_egg_choice_row(line) for line in rows))
+
+
 def egg_choice_names(screen):
     """Complete Elabel candidates or slot reels, not skills or HP panels.
 
@@ -1769,16 +1798,9 @@ def egg_choice_names(screen):
     waits at this menu. The exact x176/y176/192/208 triple is still required;
     background panels do not make those rows a skill menu.
     """
-    from ...hanjuku_reference import egg_monster_key
-    rows = {line.y: line.spans() for line in screen.menu_rows}
-    choices = []
-    for y in (176, 192, 208):
-        spans = rows.get(y, [])
-        if (len(spans) != 1 or spans[0][0] != 176
-                or (spans[0][1] != 'ハズレ' and egg_monster_key(spans[0][1]) is None)):
-            return []
-        choices.append(spans[0][1])
-    return choices
+    rows = {line.y: line for line in screen.menu_rows}
+    choices = [_egg_choice_row(rows[y]) if y in rows else None for y in (176, 192, 208)]
+    return choices if all(choices) else []
 
 
 def month_confirmation_positions(screen):
@@ -2268,7 +2290,7 @@ def classify_text(s: Screen) -> str:
             word in OKUNOTE_CHOICES for line in s.menu_rows for _,word in line.spans()) and not any(
             'もどれ' in r.known.replace(' ', '') for r in s.menu_rows):
         return 'okunote_menu'
-    if egg_choice_names(s):
+    if egg_choice_names(s) or egg_choice_rising(s):
         return 'egg_choice_menu'
     if (s.egg_rows and any(r.spans() == [(176, 'もうこうげき')] for r in s.menu_rows)
             and any(r.spans() == [(176, 'おくのて')] for r in s.menu_rows)):

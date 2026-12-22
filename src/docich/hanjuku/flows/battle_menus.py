@@ -44,7 +44,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _egg_lethal_card, _egg_lethal_flow, _kit_has_no_dropper,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
-                               _healthy_melee_margin_evidence, _melee_continuation_evidence,
+                               _healthy_melee_margin_evidence, _melee_ahead_eggless, _melee_continuation_evidence,
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
                                OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
@@ -932,8 +932,8 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
         # A complete reel/picker is a live egg-selection menu, not a fade.
         # Holding it here starved egg_choice_step and left a slot reel
         # spinning forever (g1747 2026-12-22, orphan attempts=2).
-        from ..os_layer.screen import egg_choice_names
-        if egg_choice_names(screen):
+        from ..os_layer.screen import egg_choice_names, egg_choice_rising
+        if egg_choice_names(screen) or egg_choice_rising(screen):
             mem.pop('orphan_battle_menu', None)
             mem.pop('resume_battle_menu', None)
             _record(mem, 'battle_menu_reobserved',
@@ -3435,6 +3435,9 @@ def _okunote_risk_protected(mem, cur, hp, ally_full, enemy_full):
         or cur.get('enemy_hp') > cur['start_enemy_hp'] or hp > cur['start_ally_hp'])
 
 
+OKUNOTE_AHEAD_CLOSES = 6    # B presses on one rescue menu while we lead the melee
+
+
 def okunote_step(screen, mem):
     cur = mem.get('battle')
     if not cur:
@@ -3448,6 +3451,7 @@ def okunote_step(screen, mem):
     if screen.kind == 'battle_menu':
         hp = cur.get('ally_hp')
         summon = None
+        cur['menu_shows_summon'] = bool(screen.egg_rows)
         if screen.egg_rows or cur.get('egg_battle') or mem.get('egg_battle'):
             summon = okunote.summon_reading(screen, mem, cur)
             summon_panel = okunote.summon_monster_panel(screen, cur) if summon is None else None
@@ -3669,7 +3673,18 @@ def okunote_step(screen, mem):
             visible = {w for _, _, w in _options(screen)}
             ally_full = general_max_hp(cur.get('ally')) if cur.get('ally') else None
             enemy_full = general_max_hp(cur.get('enemy')) if cur.get('enemy') else None
+            ahead = _melee_ahead_eggless(cur)
+            if ahead:
+                # B does not close every box (g1097: only おくのて alive).
+                flow['ahead_closes'] = int(flow.get('ahead_closes') or 0) + 1
+                if flow['ahead_closes'] > OKUNOTE_AHEAD_CLOSES:
+                    cur['ahead_menu_stuck'] = True
+                    _record(mem, 'battle_okunote_ahead_menu_stuck', **_battle_labels(cur),
+                            observed_metric={'closes': flow['ahead_closes'] - 1},
+                            reason='白兵で勝っているが救済メニューがBで閉じないため、入力を止めず従来の奥の手判定へ戻す')
+                    return [pad('b')]
             conserve = (melee_winning is not None
+                        or ahead
                         or _hold_melee_egg(mem, cur, visible)
                         or cur.get('card_soldiers_current') is not True
                         or cur.get('card_hp_unread') or cur.get('card_context_unclassified'))
@@ -4404,11 +4419,23 @@ def _clear_stale_egg_empty(mem, actor):
             reason='卵選択画面の実候補が帳簿の zero/broken と矛盾したため stale 証拠を解除した')
 
 
+EGG_CHOICE_RISING_LOOKS = 6   # the box settles within a look or two
+
+
 def egg_choice_step(screen: Screen, mem):
     """Stop a proven slot reel, or navigate a stationary Elabel picker."""
-    from ..os_layer.screen import egg_choice_names
+    from ..os_layer.screen import egg_choice_names, egg_choice_rising
     names = egg_choice_names(screen)
     battle = mem.get('battle')
+    if not names and egg_choice_rising(screen):
+        # An A here takes the top row. A reel keeps its own bookkeeping.
+        flow = mem.setdefault('egg_choice', {'mode': 'rising'})
+        flow['rising'] = int(flow.get('rising') or 0) + 1
+        if flow['rising'] == 1:
+            _record(mem, 'egg_choice_rising', observed_metric={
+                'rows': [line.y for line in screen.menu_rows if line.spans()]},
+                reason='卵の候補欄がせり上がる途中のため、先頭を確定しないよう出そろうまで入力しない')
+        return [] if flow['rising'] <= EGG_CHOICE_RISING_LOOKS else [pad('a')]
     if not names:
         return [pad('b')] if _screen_egg_empty(screen, mem, battle) else []
     stale_empty = _screen_egg_empty(screen, mem, battle)
@@ -4463,6 +4490,10 @@ def egg_choice_step(screen: Screen, mem):
     from ...hanjuku_reference import egg_choice_priority, egg_choice_scores, strongest_egg_candidate
     choice = strongest_egg_candidate(names) or names[0]
     move = _menu_move_batch(screen, choice, _battle_menu_to(screen, choice))
+    if move is None:
+        # A label drawn with gaps is no menu word: go by its row.
+        step = names.index(choice) - (screen.menu_cursor - 176) // 16
+        move = 'here' if step == 0 else pad('down' if step > 0 else 'up')
     if move != 'here':
         return _emit_moves(move)
     flow['selected'] += 1

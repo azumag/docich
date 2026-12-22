@@ -233,3 +233,43 @@ def test_the_picker_records_the_measured_battle_step_not_the_next_active_order()
     assert policy.egg_choice_step(screen, mem) == [policy.pad('a')]
     select = next(r for r in mem['_records'] if r['decision'] == 'egg_choice_select')
     assert select['chart_step'] == 'A:5f77e647:Ma78a82'
+
+
+def rising_frame(names, top):
+    from test_hanjuku_chart_bot import Canvas
+    c = Canvas()
+    for i, name in enumerate(names):
+        if top + 16 * i <= 216:
+            c.text(176, top + 16 * i, name)
+    return c.frame()
+
+
+@pytest.mark.parametrize('names,top', [
+    (('アレス', 'シカルドラゴン', 'ハデス'), 200),    # g1754 2026-12-22 18:30:39
+    (('アレス', 'シカルドラゴン', 'ハデス'), 184), (('アレス', 'シカルドラゴン', 'ハデス'), 216)])
+def test_the_rising_box_never_takes_its_top_row(names, top):
+    from docich.hanjuku_bot import decide
+    state = {'policy': {'chapter': 12, 'battle': {
+        'ally': 'フリオニール', 'enemy': 'ローズマリー', 'ally_hp': 67, 'enemy_hp': 98}}}
+    actions, state = decide(rising_frame(names, top), state)
+    assert state['screen_kind'] == 'egg_choice_menu' and actions == []
+    actions, state = decide(egg_choice_frame(names, cursor=0), state)
+    assert actions[0]['buttons'] == ['down']           # ハデス leads the owner's order
+
+
+def test_a_box_that_never_settles_is_not_held_forever():
+    screen, mem = parse(rising_frame(('アレス', 'シカルドラゴン'), 200)), {}
+    looks = [policy.egg_choice_step(screen, mem) for _ in range(7)]
+    assert looks == [[]] * 6 + [[policy.pad('a')]]
+
+
+def test_a_name_drawn_with_gaps_does_not_hide_the_picker():
+    from types import SimpleNamespace
+    from docich.hanjuku_font import TextLine
+
+    def line(y, cells):
+        return TextLine(y, tuple(cells))
+    rows = [line(176, [(176 + 8 * i, ch) for i, ch in enumerate('ゾンビ')]),
+            line(192, [(176 + 16 * i, ch) for i, ch in enumerate('あたし♥')]),
+            line(208, [(176 + 8 * i, ch) for i, ch in enumerate('ニンフ')])]
+    assert egg_choice_names(SimpleNamespace(menu_rows=rows)) == ['ゾンビ', 'あ た し ♥', 'ニンフ']

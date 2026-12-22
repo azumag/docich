@@ -2152,12 +2152,13 @@ def _stock_cards(mem, wanted, *, general=None):
         reserved = kit[1] if kit else {}
     else:
         reserved = {}
+    from .kit import _fallback_card_key
     ranked = sorted(((n, q) for n, q in stock.items()
                      if type(q) is int and q > int(reserved.get(n) or 0)
                      and isinstance(n, str) and n not in reference.BOSS_ONLY_CARDS
                      and n not in reference.AUTO_CARRY_EXCLUDED_CARDS
                      and reference.card_carry_allowed(n, general)),
-                    key=lambda row: -row[1])
+                    key=lambda row: _fallback_card_key(mem, row))
     return [n for n, _ in ranked[:2]]
    # same opener as a lost melee's retry
 

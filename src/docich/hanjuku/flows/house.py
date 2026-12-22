@@ -668,7 +668,34 @@ def _exit(mem, reason, *, limit=None, diagnostic_code="other"):
     return []
 
 
-def _finish(mem):
+def _house_visitor(screen):
+    """The general named by the house-visit line, or None."""
+    found = re.search(r'([^\ufffd\s]+)しょうぐんがあたし.*いえを', screen.text or '', re.S)
+    return found[1] if found else None
+
+
+def _recalled_general(mem):
+    recall = _flow(mem).get('recall') or {}
+    return recall.get('general') or recall.get('fort_actor')
+
+
+def travels_beside_recall(mem):
+    """Whether another general's recall may run while ours walks to the house.
+
+    2026-12-22 18:30 アクアビット left at 18:26:52 and the month's recall of
+    チコリ dropped the trip, counting it as a miss of the house cell.
+    """
+    state, recall = house_state(mem), _flow(mem).get('recall')
+    camper = _recalled_general(mem)
+    return (isinstance(state, dict) and isinstance(recall, dict)
+            and state.get('phase') == 'travel' and not state.get('departure_pending')
+            and not recall.get('hero')
+            # An unnamed camp may be the traveller's own.
+            and camper is not None and camper != state.get('general'))
+
+
+def _finish(mem, *, missed=True):
+    """End the transaction; ``missed=False`` when it says nothing of the cell."""
     state = house_state(mem) or {}
     # A trip that ends without a seen arrival leaves its bookkeeping sortie
     # looking like a marching army. target=None then matches every castle in
@@ -681,7 +708,10 @@ def _finish(mem):
     for key in stale:
         transition_sortie_status(_world(mem).setdefault('sorties', {})[key], SortieStatus.CLOSED,
                              reason='house_finish_without_arrival', strict=True)
-    if stale:
+    if stale and not missed:
+        _record(mem, 'sortie_closed', observed_metric={'sorties': stale},
+                reason='別の手順が優先されて卵修理を終えたため、家のセルの失敗には数えない')
+    elif stale:
         # The registered entry cell can sit on a neighbouring impassable
         # tile in some chapters (g1097 ch5: the general stopped beside the
         # tree next to the house). Repeated misses of the
@@ -1636,9 +1666,21 @@ def _step_once(screen, mem, frame):
         _finish(mem)
         return None  # let the caller initialize the new game immediately
     if state and _flow(mem).get('recall'):
-        _record(mem, 'aborted', reason='既存の緊急帰還を優先し、卵修理の移動を中断')
-        _finish(mem)
-        return None
+        if travels_beside_recall(mem):
+            if gift_prices(screen) is None and _house_visitor(screen) != state.get('general'):
+                return None
+            # The arrival is on screen: the game left the recall's menus. The
+            # camp is found again once the repair is over, at no cost to the
+            # monthly task's retries. This look's own call answers the arrival.
+            from .recall import yield_to_house_arrival
+            yield_to_house_arrival(mem)
+            _record(mem, 'recall_yielded', reason='派遣した将軍が家へ着いたため、別の将軍の帰還操作より到着の応対を先にする')
+            return None
+        else:
+            _record(mem, 'aborted', reason='既存の緊急帰還を優先し、卵修理の移動を中断')
+            # A recall of the traveller itself means it camped off the house.
+            _finish(mem, missed=_recalled_general(mem) == state.get('general'))
+            return None
     if state and screen.kind == 'yes_no':
         # docich#7661: no phase of the scan or repair transaction produces a
         # yes/no prompt itself — the owned kinds are menus, rosters, status
@@ -1802,7 +1844,7 @@ def _step_once(screen, mem, frame):
                                           if monthly else '実一覧で将軍の卵状態を確認'))
         return ([pad('a')] if move == 'here' else [move] if move else []) if monthly else [pad('x')]
     if state.get('chapter') != mem.get('chapter'):
-        _finish(mem)
+        _finish(mem, missed=False)
         return None
     if (not state.get('month_scan') and _corridor_march(mem)
             and state.get('phase') not in ('close', 'leave_roster')):
@@ -2954,8 +2996,8 @@ def _repair_step(screen, mem, frame):
         # over the field map (parse keeps kind 'map' while the free cursor is
         # visible), where the old `return []` left it unanswered forever and
         # the trip starved to its travel limit instead of entering the house.
-        discovery = re.search(r'([^\ufffd\s]+)しょうぐんがあたし.*いえを', screen.text, re.S)
-        if discovery and discovery[1] != name:
+        discovery = _house_visitor(screen)
+        if discovery and discovery != name:
             return _exit(mem, '家を訪れた将軍が派遣対象と異なるため購入しない')
         if screen.kind == 'map':
             if state.pop('departure_pending', False):
