@@ -2100,7 +2100,7 @@ def _summon_fast_forward_text(screen, previous_key, key):
         return True
     if 'たまごを' in compact or egg_chant_line(screen):
         return True
-    if any(word in compact for word in SUMMON_ATTACK_LINES):
+    if any(word in compact for word in SUMMON_ATTACK_LINES) and 'ダメージ' not in compact:
         return True
     return _summon_text_identity_extends(previous_key, key)
 
@@ -3130,6 +3130,8 @@ def defender_egg_pending_step(screen, mem):
             for g in guards:
                 g.pop('close_pending', None)
                 g.pop('unread_ticks', None)
+            if cur.get('egg_battle'):
+                _summon_scene(mem)  # a resumed battle may have lost the pace latch
             return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
         if any(g.get('close_pending') for g in guards):
             return [pad('b')]

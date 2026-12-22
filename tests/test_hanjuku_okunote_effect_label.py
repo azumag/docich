@@ -144,6 +144,13 @@ def test_the_summon_pace_still_keeps_the_effect_hold_off_the_next_skill_box():
     assert sent == [[]] * (battle_menus.SUMMON_DIALOGUE_LOOKS - 1) + [[HOLD]]
 
 
+def test_a_summon_battle_without_the_pace_latch_gets_it_back():
+    mem = summon_chosen()
+    mem['battle'].pop('summon_scene')
+    p.defender_egg_pending_step(native('effect-2'), mem)
+    assert mem['battle']['summon_scene'] is True
+
+
 @pytest.mark.parametrize('frame', ['candidates-3', 'enemy-egg-1'])
 def test_a_list_or_command_box_read_as_text_is_not_effect_dialogue(frame):
     screen = native(frame)
