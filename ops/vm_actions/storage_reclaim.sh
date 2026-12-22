@@ -64,8 +64,6 @@ done
 [[ "$verify_min_age_days" =~ ^[0-9]+$ ]] || { echo "invalid verify-min-age-days" >&2; exit 2; }
 [[ -d "$root" ]] || { echo "root not found: $root" >&2; exit 2; }
 
-# Unused second TTS engine: opt-in like VOICEVOX, use-site guarded.
-
 # Absolute allowlist, 7d gate + refs. build/ (live encoder) and soren-persist
 # (referenced by strategy/persist.sh) are deliberately absent.
 stale_paths=(
@@ -181,8 +179,9 @@ stale_clone_refs() {
   if [[ -d /proc ]]; then
     for cwd in /proc/[0-9]*/cwd; do
       [[ -L "$cwd" ]] || continue
-      # Unresolvable live cwds fail closed; transient/zombie exits do not.
-      line="$(readlink -f "$cwd" 2>/dev/null || sudo -n readlink -f "$cwd" 2>/dev/null || true)"
+      # Unreadable live cwds fail closed; zombies do not. No -f: Chromium
+      # sits in /proc/<dead pid>/fdinfo, which cannot be canonicalized.
+      line="$(readlink "$cwd" 2>/dev/null || sudo -n readlink "$cwd" 2>/dev/null || true)"
       if [[ -z "$line" ]]; then
         if [[ -L "$cwd" ]]; then
           scan_pid="${cwd#/proc/}"; scan_pid="${scan_pid%/cwd}"
@@ -422,6 +421,7 @@ if [[ "$skip_system" == 0 ]]; then
   copytruncate
 }
 /home/ubuntu/.local/share/opencode/log/opencode.log {
+  su ubuntu ubuntu
   rotate 3
   size 50M
   missingok

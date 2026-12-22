@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Reviewed staged storage maintenance helper (docich#2769).
-# Stages are independent; output enums are fixed. Dry-run unless APPLY=1.
+# Staged storage maintenance (#2769). Dry-run unless APPLY=1.
 set +e
 set -uo pipefail
+PATH="$PATH:/usr/sbin:/sbin" # logrotate
 
 apply="${APPLY:-0}"
 snap_cache_root="/var/lib/snapd/cache"
@@ -267,6 +267,7 @@ if should_run logrotate_install; then
   copytruncate
 }
 /home/ubuntu/.local/share/opencode/log/opencode.log {
+  su ubuntu ubuntu
   rotate 3
   size 50M
   missingok

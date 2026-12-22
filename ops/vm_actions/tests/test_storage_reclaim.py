@@ -280,6 +280,33 @@ class StorageReclaimTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(old.exists(), result.stdout)
 
+    @unittest.skipUnless(os.path.isdir("/proc"), "cwd scan requires Linux /proc")
+    @unittest.skipUnless(passwordless_sudo(), "requires passwordless sudo")
+    def test_verify_sweep_tolerates_cwd_inside_a_dead_process(self):
+        # Chromium's sandbox leaves live processes in /proc/<dead pid>/fdinfo.
+        # That cwd is readable but not canonicalizable, and must not disable
+        # the whole sweep.
+        old = self.make("verify/1234-old-run", OLD)
+        self.age_tree(old, OLD)
+        sleeper = [sys.executable, "-c", "import time; time.sleep(60)"]
+        dead = subprocess.Popen(sleeper)
+        fdinfo = f"/proc/{dead.pid}/fdinfo"
+        live = None
+        try:
+            live = subprocess.Popen(sleeper, cwd=fdinfo)
+            wait_for_process_cwd(live, fdinfo)
+            dead.kill()
+            dead.wait(timeout=10)
+            self.assertFalse(os.path.exists(fdinfo))
+            result = self.run_helper(apply=True)
+        finally:
+            for proc in (dead, live):
+                if proc is not None:
+                    proc.kill()
+                    proc.wait(timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(old.exists(), result.stdout)
+
     def test_verify_symlink_to_external_directory_is_never_deleted(self):
         external = self.base / "external-active"
         external.mkdir()
@@ -709,6 +736,8 @@ class ControlPlaneWiringTests(unittest.TestCase):
         self.assertIn("rotate 3", stanza)
         self.assertIn("copytruncate", stanza)
         self.assertIn("missingok", stanza)
+        # Its group-writable parent makes logrotate exit 1 without "su".
+        self.assertIn("su ubuntu ubuntu", stanza)
 
     def test_tool_output_is_never_reclaimed(self):
         # opencode reads tool-output while running, so an age gate could
@@ -746,7 +775,7 @@ class ControlPlaneWiringTests(unittest.TestCase):
         # Fail-closed cwd scan: retry other-uid cwds via sudo; an existing but
         # unresolvable live cwd is a scan failure, never refs=0. Zombie processes
         # have no cwd reference and are ignored instead of failing the scan.
-        self.assertIn("sudo -n readlink -f", text)
+        self.assertIn('sudo -n readlink "$cwd"', text)
         self.assertIn('[[ "$scan_state" == Z* ]] && continue', text)
         self.assertIn('return 1', text)
         # The live streaming encoder must never join the reclaim allowlist.

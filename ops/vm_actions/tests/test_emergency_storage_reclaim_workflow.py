@@ -23,6 +23,16 @@ class EmergencyStorageReclaimWorkflowTests(unittest.TestCase):
         self.assertIn("if: ${{ always() }}", after)
         self.assertIn("available_delta_bytes", after)
 
+    def test_partial_failures_fail_the_run_after_the_snapshot(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        after = text.index("Record filesystem state after reclaim")
+        gate = text.index("Fail when any maintenance step failed")
+        self.assertLess(after, gate)
+        self.assertIn("if: ${{ always() }}", text[gate:])
+        self.assertIn("steps.general.outcome", text[gate:])
+        self.assertIn("steps.staged.outcome", text[gate:])
+        self.assertIn("result=failed", text[gate:])
+
     def test_snapshot_resolves_configured_production_sha(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertGreaterEqual(text.count("production_sha"), 4)

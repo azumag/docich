@@ -479,6 +479,14 @@ class StagedTests(unittest.TestCase):
         self.assertIn(data['stages']['journal_vacuum']['reason'], {'none', 'sudo_denied', 'command_failed', 'not_present', 'skipped'})
         self.assertEqual(state.stat().st_mode & 0o777, 0o600)
 
+    def test_logrotate_is_found_and_allowed_under_gateway_path(self):
+        # The gateway runs helpers with PATH=/usr/local/bin:/usr/bin:/bin.
+        text = HELPER.read_text(encoding='utf-8')
+        path_line = text.index('PATH="$PATH:/usr/sbin:/sbin"')
+        self.assertLess(path_line, text.index('command -v logrotate'))
+        stanza = text.split('/opencode.log {', 1)[1].split('}', 1)[0]
+        self.assertIn('su ubuntu ubuntu', stanza)
+
     def test_payload_size(self):
         preamble = b"APPLY=0\nSTORAGE_RECLAIM_RECORD=1\nSTORAGE_RECLAIM_RUN=12345678901234567890-12\n"
         payload = preamble + HELPER.read_bytes()
