@@ -34,6 +34,7 @@ import datetime as dt
 import hashlib
 import json
 
+from ..hanjuku_maintenance import runtime_issues_enabled
 from .state import egg_memory
 from .state.regions import flow as _flow, owned_value
 import os
@@ -7024,6 +7025,8 @@ def spawn_issue_filer(runtime, record):
         return False
     if os.environ.get('DOCICH_DISABLE_ISSUE_FILER') == '1':
         return False
+    if not runtime_issues_enabled(runtime, 'hanjuku-hero'):
+        return False            # recorded locally; the operator turned filing off
     incident_id = record.get('incident_id')
     if not isinstance(incident_id, str) or not incident_id:
         return False
@@ -9205,6 +9208,8 @@ def file_issue(runtime, *, repo=DEFAULT_REPO, incident_id=None, dry_run=False,
                min_confidence='high', gh=None, scanner=None, now=None):
     """File or comment one sealed incident through gh; returns a result dict."""
     now = time.time() if now is None else float(now)
+    if not dry_run and not runtime_issues_enabled(runtime, 'hanjuku-hero'):
+        return {'status': 'disabled'}
     records = load_incidents(runtime)
     if incident_id:
         records = [row for row in records if row.get('incident_id') == incident_id]

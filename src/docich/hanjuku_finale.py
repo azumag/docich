@@ -147,3 +147,9 @@ def record_clear(runtime, identity, digest):
         atomic_write_json(Path(runtime) / progress.FILE, {
             'schema': 1, **identity, 'cleared': progress.MAX_CHAPTER,
             'ambiguous': old.get('ambiguous', False), 'frame_sha256': digest})
+        # Owner 2026-12-23: after the clear no new issue is filed until turned on.
+        try:
+            from .hanjuku_maintenance import after_clear
+            after_clear(runtime, identity['game'])
+        except Exception:
+            pass        # the clear record must not depend on this setting
