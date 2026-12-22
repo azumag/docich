@@ -59,7 +59,8 @@ from ..judgment.retreat import retreat_allowed_general
 from ..judgment.events import (BALLOON_FINCH_MAX_HP,
                                _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal,
                                _monster_owner, _monster_damage_second, _monster_damage_first,
-                               _monster_chikyu_choice, _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind,
+                               _monster_chikyu_choice, _self_destruct_choice, _is_monster_opponent,
+                               _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind,
                                _monster_attack_policy_default, _monster_menu_attackless,
                                _monster_status_repeat_slots)
 from ..judgment.balloon import balloon_assessment, balloon_command_selected
@@ -1955,7 +1956,11 @@ def _monster_enemy_soldiers(screen, mem, enemy):
     field = getattr(screen, 'field_soldiers', None)
     if isinstance(field, (tuple, list)) and len(field) >= 2 and type(field[1]) is int:
         raw_units = field[1]
-        if enemy.name not in reference.MONSTER_SKILLS:
+        if getattr(screen, 'enemy_skull_army', False) is True:
+            # Chapter 12 skull armies: every counted body is a soldier and the
+            # general is a different sprite, so nothing is subtracted.
+            measured = raw_units
+        elif enemy.name not in reference.MONSTER_SKILLS:
             # g1075-omedetori-menu-riesling: a lone human general is one
             # enemy-palette field unit. g747-enemy-command-17507: カシュー
             # plus one soldier scans as two units. The component scan cannot
@@ -1967,7 +1972,7 @@ def _monster_enemy_soldiers(screen, mem, enemy):
         else:
             # A large enemy summon is outside the soldier palette, so its raw
             # enemy-palette count is already the soldier count.
-            measured = raw_units
+            measured = raw_units if raw_units <= reference.MAX_BATTLE_SOLDIERS else None
     cur = mem.get('battle')
     if isinstance(cur, dict):
         # 生の計測タプルも残す。'frame' は「今フレームで読めた」ことだけを
@@ -7101,7 +7106,8 @@ def monster_menu_step(screen: Screen, mem):
         general_lock = bool(policy_evidence and policy_evidence.get('general_attack_lock')
                             and default == policy_evidence.get('choice'))
         policy_lock = bool(general_lock or (
-            policy_evidence and policy_evidence.get('instant_death_over_zero')
+            policy_evidence and (policy_evidence.get('instant_death_over_zero')
+                                 or policy_evidence.get('zero_power_tactic'))
             and default == policy_evidence.get('choice')))
         # Owner 2026-11-03: ランプキンは自分のHPが一桁になったら、倒される
         # 前に「たまごにもどる」で帰還する。攻撃継続より卵へ戻す判断を優先し、
@@ -7272,14 +7278,18 @@ def monster_menu_step(screen: Screen, mem):
                        f'（{n % LAMPKIN_PERIOD + 1}/{LAMPKIN_PERIOD}ターン目、オーナー 2026-11-02）')
         elif chikyu:
             label = second if action == 'skill2' else first
-            why = ('自爆は将軍と兵士を確定で全滅させるため、敵将軍だけの今ハルマゲドンで決着させる'
+            blast = (_self_destruct_choice(ally, enemy, ('だいじしん',))
+                     if action == 'skill2' and _is_monster_opponent(enemy) else None)
+            why = (blast[1] if blast else
+                   '自爆は将軍と兵士を確定で全滅させるため、敵将軍だけの今ハルマゲドンで決着させる'
                    if action == 'skill2' else
                    '自爆は召喚獣に自分の残りHP分・ボスに最大HPの1/8しか効かないため、だいじしんで敵を半減し続ける')
         elif (policy_evidence and policy_evidence.get('choice') == action
               and action in ('skill1', 'skill2')):
             label = second if action == 'skill2' else first
             kind = ('召喚獣' if policy_evidence.get('opponent_kind') == 'monster' else '将軍')
-            why = (f"攻撃データ上、{kind}「{policy_evidence.get('opponent')}」への実効ダメージが"
+            why = policy_evidence.get('zero_power_reason') or (
+                   f"攻撃データ上、{kind}「{policy_evidence.get('opponent')}」への実効ダメージが"
                    f"{policy_evidence.get('score1')}対{policy_evidence.get('score2')}のため"
                    f"「{label}」を選ぶ")
         elif action == 'skill2' and len(skill_lines) >= 2:

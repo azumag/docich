@@ -86,11 +86,32 @@ def extract_mentions(text, *, limit: int = MAX_ITEMS) -> list[tuple[str, str]]:
     return output
 
 
+def _effect_note(skill: str) -> str:
+    """What a 威力0 technique does; 威力0 alone never means it fails to land."""
+    if skill in reference.MONSTER_SELF_DESTRUCT_SKILLS:
+        return "自爆。必中で将軍と兵士は全滅、エグモンには自分の残りHP分、ボスには最大HPの1/8"
+    if skill in reference.MONSTER_HALVE_SKILLS:
+        both = "自分も含め全員の" if skill in reference.MONSTER_HALVE_ALL_SKILLS else ""
+        return f"{both}HP半減。必中、ボスには現在HPの1/8"
+    if skill in reference.MONSTER_DRAIN_SKILLS:
+        return "HP吸収。必中で攻撃力の4倍"
+    status = reference.MONSTER_STATUS_ONLY_SKILLS.get(skill)
+    if status:
+        return f"状態異常「{status}」で動きを止める。成功率はエグモン1/2、将軍約4割、ボスはほぼ無効"
+    if (skill in reference.MONSTER_EFFECT_SKILLS and skill not in reference.MONSTER_HEAL_SKILLS
+            and skill not in reference.MONSTER_INSTANT_DEATH_SKILLS):
+        return "ダメージはなく能力などを変える補助技"
+    return ""
+
+
 def _skill_note(skill: str, row) -> str:
     notes = []
     if isinstance(row, tuple) and len(row) >= 3:
         vs_monster, vs_general = row[1], row[2]
-        if vs_monster == vs_general:
+        effect = _effect_note(skill)
+        if effect and vs_monster == vs_general == 0:
+            notes.append(effect)
+        elif vs_monster == vs_general:
             notes.append(f"威力{vs_monster}")
         else:
             notes.append(f"威力対モ{vs_monster}/対将{vs_general}")
@@ -98,6 +119,8 @@ def _skill_note(skill: str, row) -> str:
         notes.append("HP回復")
     if skill in reference.MONSTER_INSTANT_DEATH_SKILLS:
         notes.append("即死")
+    if skill in reference.MONSTER_SELF_DESTRUCT_SKILLS:
+        return "、".join(notes)
     if (skill in reference.MONSTER_SELF_DAMAGE_SKILLS
             or (isinstance(row, tuple) and len(row) >= 6 and row[5] is True)):
         notes.append("自傷")
@@ -134,7 +157,7 @@ def _monster_memo(name: str) -> str:
                 powerless_noted = True
             else:
                 parts.append("両技威力0で効果なし")
-        else:
+        elif not all(_effect_note(skill) for skill in skills[:2]):
             parts.append("両技とも直接威力0")
     if key in reference.EGG_POWERLESS_MONSTERS and not powerless_noted:
         parts.append("無力枠")
