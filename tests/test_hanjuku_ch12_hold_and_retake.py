@@ -118,16 +118,20 @@ def test_retakes_still_lead_the_boss_wave(monkeypatch):
 @pytest.mark.parametrize('row', [
     {'status': 'en_route', 'target': LOST[0]},
     {'status': 'launched_unconfirmed', 'target': None, 'planned_target': LOST[0]}])
-def test_a_second_retake_of_the_same_castle_waits_for_the_boss_wave(monkeypatch, row):
-    # g1754 2026-12-22 16:19-16:28: ファンゴルの奪還に3人が続けて出た。
+def test_two_retakes_of_a_castle_go_first_and_the_third_waits(monkeypatch, row):
+    # オーナー 2026-12-22: 続けて出ないので、取り返した城の守りが足りない。
+    # 16:19-16:28 はファンゴルへ3人続き、ボス波が出なかったので2人まで。
     monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
     mem = ready(lost=LOST)
     mem['world']['sorties'] = {'r1': {'general': '先発', 'source': HUB, 'tick': 950,
                                       'purpose': 'retake', 'step': 'r1', **row}}
-    orders = plan(mem)
-    first_boss = min(i for i, o in enumerate(orders) if is_boss(o))
-    assert {o['target'] for o in orders[:first_boss]
-            if o.get('purpose') == 'retake'} == {LOST[1]}, orders
+    for expected in (set(LOST), {LOST[1]}):
+        orders = plan(mem)
+        first_boss = min(i for i, o in enumerate(orders) if is_boss(o))
+        assert {o['target'] for o in orders[:first_boss]
+                if o.get('purpose') == 'retake'} == expected, orders
+        mem['world']['sorties']['r2'] = {**mem['world']['sorties']['r1'],
+                                         'general': '二番手', 'step': 'r2'}
 
 
 def test_a_reinforcement_that_opens_a_retake_leads_the_boss_wave(monkeypatch):
@@ -231,3 +235,57 @@ def test_the_plan_cut_does_not_promote_a_failing_retake(monkeypatch):
     boss = min(i for i, o in enumerate(orders) if is_boss(o))
     assert all(i > boss or i == 0 for i, o in enumerate(orders)
                if o.get('purpose') == 'retake' and o['target'] == LOST[1]), orders
+
+
+def _thin(mem, castle):
+    return [o for o in replan._thin_garrison_moves(mem, replan._owned(mem), set())
+            if o['target'] == castle]
+
+
+def test_a_castle_under_attack_is_reinforced_beyond_two_defenders():
+    # g1754 2026-12-22 16:36-17:13: シュガーとカインの2名で5回守り、増援0で落ちた。
+    mem = state()
+    for castle in NORMAL:
+        if castle not in (HUB, HOME):
+            mem['world']['garrison'][castle] = [f'守り{castle}', f'副{castle}']
+    mem['defense_seen'] = {'ファンゴル': 950}
+    moves = _thin(mem, 'ファンゴル')
+    assert len(moves) == 2 and len({o['general'] for o in moves}) == 2
+    assert [o.get('contested') for o in moves] == [True, None]     # the 4th waits for the boss wave
+    mem['tick'] = 950 + replan.CONTESTED_TICKS + 1
+    assert _thin(mem, 'ファンゴル') == []
+
+
+def test_generals_already_on_the_way_count_as_defenders():
+    mem = state()
+    mem['defense_seen'] = {'ファンゴル': 950}
+    assert len(_thin(mem, 'ファンゴル')) >= 1
+    mem['world']['sorties'] = {f's{i}': {
+        'general': f'増援{i}', 'source': HUB, 'target': 'ファンゴル', 'purpose': 'move',
+        'status': 'en_route', 'tick': 960} for i in range(3)}
+    assert _thin(mem, 'ファンゴル') == []
+
+
+def test_the_reinforcement_of_an_attacked_castle_leads_the_boss_wave():
+    mem = ready(defense_seen={'ファンゴル': 950})
+    orders = plan(mem)
+    first_boss = min(i for i, o in enumerate(orders)
+                     if is_boss(o) and o.get('source_probe') is not True)
+    assert any(o['target'] == 'ファンゴル' and o.get('thin_garrison') is True
+               for o in orders[:first_boss]), orders
+
+
+def test_a_quiet_castle_with_one_defender_is_not_forgotten():
+    mem = state()
+    mem['defense_seen'] = {'ファンゴル': 950}
+    targets = [o['target'] for o in replan._thin_garrison_moves(mem, replan._owned(mem), set())]
+    assert targets[0] == 'ファンゴル' and len(set(targets)) > 1, targets
+
+
+@pytest.mark.parametrize('garrison', [None, [], ['シュガー', 'カイン']])
+def test_an_unread_or_beaten_garrison_counts_as_one_defender(garrison):
+    # 17:09 にシュガーが敗れても、一覧には17:13の失陥まで2名のまま残っていた。
+    mem = state(defense_seen={'ファンゴル': 950}, general_location_unknown=['シュガー', 'カイン'])
+    mem['world']['general_location_unknown'] = ['シュガー', 'カイン']
+    mem['world']['garrison']['ファンゴル'] = garrison
+    assert sum(o.get('contested') is True for o in _thin(mem, 'ファンゴル')) >= 1
