@@ -3,9 +3,13 @@
 g1742 2026-12-21 23:28-23:47 (第12話) は、2枚一致待ちのまま戦闘記録が
 開かず、守備側だと分からないので毎ターン「こうげき」だけで4城を失った。
 """
+import pytest
+
+from docich.hanjuku.flows import battle_menus
 from docich.hanjuku.flows.battle import adopt_opening_panel, battle_end, battle_step
 from docich.hanjuku.flows.battle_menus import egg_battle_step
 from docich.hanjuku.flows.prompts import observe_events
+from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Battle, EggRow, Screen
 
@@ -111,3 +115,46 @@ def test_two_matching_panels_still_open_the_ordinary_record():
     assert mem['battle']['ally'] == 'ロックフォール'
     assert 'opening_panel_adopted' not in mem['battle']
     assert 'battle_opening_panel' not in mem
+
+
+def chant():
+    from pathlib import Path
+    from docich.hanjuku.os_layer.phase import classify
+    from docich.hanjuku.os_layer.pixels import read_png
+    from docich.hanjuku.os_layer.screen import parse
+    source = read_png(Path(__file__).resolve().parent / 'fixtures' / 'hanjuku'
+                      / 'g1754-battle-chant.png').resized()
+    return parse(source, phase=classify(source))
+
+
+def pace(screen, mem):
+    return battle_menus.summon_dialogue_pace(
+        screen, mem, 'dialogue', screen.kind, [pad('a')], screen.text)
+
+
+def test_a_chant_right_after_the_only_panel_starts_a_summon_scene():
+    # g1754 2026-12-22 21:12:40-21:13:41: ラクレット died with his egg unused
+    # because each page's A also confirmed his command box.
+    mem = memory()
+    battle_step(panel(), mem)
+    mem['tick'] += 5
+    pace(chant(), mem)
+    assert mem['summon_scene'] is True
+    page = Screen([], None, 'ロックフォールは ダメージを うけた', kind='text')
+    for _ in range(battle_menus.SUMMON_DIALOGUE_LOOKS - 1):
+        mem['tick'] += 1
+        assert pace(page, mem) == []
+    # The panel's age counts from the chant, so his own box can still adopt it.
+    mem['tick'] += 32
+    egg_battle_step(summon_menu(), mem)
+    assert mem['battle']['ally'] == 'ロックフォール'
+
+
+@pytest.mark.parametrize('age', [None, battle_menus.RECORDLESS_CHANT_TICKS + 1])
+def test_a_chant_without_a_fresh_panel_is_not_a_fight(age):
+    mem = memory()          # the monthly ritual plays the same chant
+    if age is not None:
+        battle_step(panel(), mem)
+        mem['tick'] += age
+    pace(chant(), mem)
+    assert 'summon_scene' not in mem

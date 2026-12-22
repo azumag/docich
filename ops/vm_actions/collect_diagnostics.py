@@ -10343,6 +10343,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2171-protect-exclusions",
             "hanjuku-chart-v2174-camp-recall-evidence",
             "hanjuku-chart-v2177-copycat-egg-melee",
+            "hanjuku-chart-v2178-early-enemy-summon",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",

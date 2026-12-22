@@ -2144,6 +2144,35 @@ SUMMON_BOX_KINDS = ('monster_menu', 'monster_menu_pending', 'egg_battle_menu',
 SUMMON_ATTACK_LINES = ('のこうげき!', 'もういっちょ', 'はつめいちゅ')
 
 
+# The chant follows the opening panel within a few looks (21:12:40 -> 21:12:46).
+RECORDLESS_CHANT_TICKS = 10
+
+
+def _recordless_enemy_summon(screen, mem):
+    """The enemy's summon began before a second panel could open a record.
+
+    g1754 2026-12-22 21:12:40-21:13:41: ラクレット's only panel was read at HP36
+    with an egg, then ピオーネ summoned at once. No record meant no summon scene,
+    so every page got a 100 ms A for a minute; the presses ran through his own
+    command box and he fell from 36 to 0 with the egg unused. The fresh opening
+    panel is what tells this chant from the monthly ritual's.
+    """
+    panel = mem.get('battle_opening_panel')
+    if mem.get('battle') or not isinstance(panel, dict) or not screen.text:
+        return False
+    if not (egg_chant_line(screen) or 'エッグモンスター' in screen.text.replace(' ', '')):
+        return False
+    tick = int(mem.get('tick') or 0)
+    if not 0 <= tick - int(panel.get('tick') or 0) <= RECORDLESS_CHANT_TICKS:
+        return False
+    panel['tick'] = tick        # still that fight: its command box may adopt the panel
+    if not mem.get('summon_scene'):
+        _record(mem, 'summon_scene_without_record', enemy=panel.get('enemy'), ally=panel.get('ally'),
+                observed_metric={'enemy_hp': panel.get('enemy_hp'), 'ally_hp': panel.get('ally_hp')},
+                reason='開幕パネルの直後に詠唱が始まったため、戦闘記録が無くても召喚戦として扱い、会話へのAで味方のコマンド欄を確定しない')
+    return True
+
+
 def egg_chant_step(screen, mem):
     """Fast-forward the egg chant before any menu-opening owner counts it.
 
@@ -2197,6 +2226,8 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     battle = mem.get('battle')
     if (isinstance(battle, dict) and kind == 'text' and screen.text
             and 'エッグモンスター' in screen.text.replace(' ', '')):
+        _summon_scene(mem)
+    if kind == 'text' and _recordless_enemy_summon(screen, mem):
         _summon_scene(mem)
     if kind == 'battle':
         # The human panel ends a summon fight that ran without a record. Do not
