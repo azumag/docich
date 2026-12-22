@@ -552,10 +552,45 @@ class StorageBreakdownTests(unittest.TestCase):
             "other_extension": 1,
             "hidden": 1,
         })
+        self.assertEqual(census["other_dir_mtime_age_buckets"], {"lt_1h": 8})
+        self.assertEqual(census["other_file_age_buckets"], {"lt_1h": 9})
+        self.assertEqual(census["other_dir_entry_buckets"], {"one": 8})
+        self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
         for identity in ("docich-research-ab12cd34", "org.chromium.Ab12cd",
                          "plainnotes", "worker.out", "odd.weird"):
             self.assertNotIn(identity, encoded)
+
+    def test_sys_tmp_root_bucket_helpers_cover_fixed_boundaries(self):
+        now = 1700000000
+        self.assertEqual(collector._sys_tmp_root_age_bucket(now + 1, now), "future")
+        self.assertEqual(collector._sys_tmp_root_age_bucket(now - 3599, now), "lt_1h")
+        self.assertEqual(collector._sys_tmp_root_age_bucket(now - 3600, now), "1h_1d")
+        self.assertEqual(collector._sys_tmp_root_age_bucket(now - 86399, now), "1h_1d")
+        self.assertEqual(collector._sys_tmp_root_age_bucket(now - 86400, now), "1d_7d")
+        self.assertEqual(collector._sys_tmp_root_age_bucket(now - 7 * 86400, now), "7d_30d")
+        self.assertEqual(collector._sys_tmp_root_age_bucket(now - 30 * 86400, now), "gte_30d")
+
+        self.assertEqual(collector._sys_tmp_root_file_allocated_bucket(0), "zero")
+        self.assertEqual(collector._sys_tmp_root_file_allocated_bucket(4095), "lt_4k")
+        self.assertEqual(collector._sys_tmp_root_file_allocated_bucket(4096), "4k_1m")
+        self.assertEqual(collector._sys_tmp_root_file_allocated_bucket(1024 * 1024), "1m_16m")
+        self.assertEqual(collector._sys_tmp_root_file_allocated_bucket(16 * 1024 * 1024), "gte_16m")
+
+        root = self.base / "entry-buckets"
+        cases = {"empty": 0, "one": 1, "few": 2, "some": 11, "many": 100, "over": 101}
+        for name, count in cases.items():
+            directory = root / name
+            directory.mkdir(parents=True)
+            for index in range(count):
+                (directory / f"child{index}").write_text("x")
+        self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "empty"), "empty")
+        self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "one"), "one")
+        self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "few"), "2_10")
+        self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "some"), "11_100")
+        self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "many"), "11_100")
+        self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "over"), "gt_100")
+        self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "missing"), "unknown")
 
     def test_sys_tmp_root_census_stays_complete_when_recursive_scan_caps(self):
         sys_tmp = self.base / "tmp"
@@ -1398,6 +1433,12 @@ class StorageSummaryTests(unittest.TestCase):
                          summary.SYS_TMP_ROOT_OTHER_DIR_FEATURES)
         self.assertEqual(frozenset(collector.SYS_TMP_ROOT_OTHER_FILE_FEATURES),
                          summary.SYS_TMP_ROOT_OTHER_FILE_FEATURES)
+        self.assertEqual(frozenset(collector.SYS_TMP_ROOT_AGE_BUCKETS),
+                         frozenset(summary.SYS_TMP_ROOT_AGE_BUCKETS))
+        self.assertEqual(frozenset(collector.SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS),
+                         frozenset(summary.SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS))
+        self.assertEqual(frozenset(collector.SYS_TMP_ROOT_DIR_ENTRY_BUCKETS),
+                         frozenset(summary.SYS_TMP_ROOT_DIR_ENTRY_BUCKETS))
 
     def test_sys_tmp_compacted_shape_breakdown_is_bounded(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
@@ -1509,6 +1550,10 @@ class StorageSummaryTests(unittest.TestCase):
                     "no_extension": 1,
                     "negative-invalid": -1,
                 },
+                "other_dir_mtime_age_buckets": {"gte_30d": 5, "lt_1h": 2, "not-a-fixed-bucket": 99},
+                "other_file_age_buckets": {"7d_30d": 4, "future": 1},
+                "other_file_allocated_buckets": {"4k_1m": 6, "zero": 2, "gte_16m": 1},
+                "other_dir_entry_buckets": {"2_10": 4, "empty": 2, "unknown": 1},
             },
         }
 
@@ -1528,6 +1573,16 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_file_feature1=log_like", context)
         self.assertIn("sys_tmp_root_other_file_feature1_count=5", context)
         self.assertIn("sys_tmp_root_other_file_feature_ranked=3", context)
+        self.assertIn("sys_tmp_root_other_dir_mtime_age_gte_30d=5", context)
+        self.assertIn("sys_tmp_root_other_dir_mtime_age_lt_1h=2", context)
+        self.assertIn("sys_tmp_root_other_file_age_7d_30d=4", context)
+        self.assertIn("sys_tmp_root_other_file_age_future=1", context)
+        self.assertIn("sys_tmp_root_other_file_alloc_4k_1m=6", context)
+        self.assertIn("sys_tmp_root_other_file_alloc_zero=2", context)
+        self.assertIn("sys_tmp_root_other_file_alloc_gte_16m=1", context)
+        self.assertIn("sys_tmp_root_other_dir_entries_2_10=4", context)
+        self.assertIn("sys_tmp_root_other_dir_entries_empty=2", context)
+        self.assertIn("sys_tmp_root_other_dir_entries_unknown=1", context)
         self.assertNotIn("not-a-fixed-feature", context)
         self.assertNotIn("negative-invalid", context)
 

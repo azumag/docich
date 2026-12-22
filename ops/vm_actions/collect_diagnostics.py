@@ -1169,6 +1169,29 @@ SYS_TMP_ROOT_OTHER_FILE_FEATURES = (
     "script",
     "other_extension",
 )
+SYS_TMP_ROOT_AGE_BUCKETS = (
+    "future",
+    "lt_1h",
+    "1h_1d",
+    "1d_7d",
+    "7d_30d",
+    "gte_30d",
+)
+SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS = (
+    "zero",
+    "lt_4k",
+    "4k_1m",
+    "1m_16m",
+    "gte_16m",
+)
+SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
+    "empty",
+    "one",
+    "2_10",
+    "11_100",
+    "gt_100",
+    "unknown",
+)
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
     r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
@@ -1237,18 +1260,71 @@ def _sys_tmp_root_other_file_feature(name):
     return "other_extension"
 
 
-def _scan_sys_tmp_root_census(path):
+def _sys_tmp_root_age_bucket(mtime, now):
+    age = now - mtime
+    if age < 0:
+        return "future"
+    if age < 3600:
+        return "lt_1h"
+    if age < 86400:
+        return "1h_1d"
+    if age < 7 * 86400:
+        return "1d_7d"
+    if age < 30 * 86400:
+        return "7d_30d"
+    return "gte_30d"
+
+
+def _sys_tmp_root_file_allocated_bucket(allocated_bytes):
+    if allocated_bytes == 0:
+        return "zero"
+    if allocated_bytes < 4096:
+        return "lt_4k"
+    if allocated_bytes < 1024 * 1024:
+        return "4k_1m"
+    if allocated_bytes < 16 * 1024 * 1024:
+        return "1m_16m"
+    return "gte_16m"
+
+
+def _sys_tmp_root_dir_entry_bucket(path):
+    try:
+        with os.scandir(path) as entries:
+            count = 0
+            for _entry in entries:
+                count += 1
+                if count > 100:
+                    return "gt_100"
+    except OSError:
+        return "unknown"
+    if count == 0:
+        return "empty"
+    if count == 1:
+        return "one"
+    if count <= 10:
+        return "2_10"
+    return "11_100"
+
+
+def _scan_sys_tmp_root_census(path, *, now=None):
     """Classify every root child before the recursive byte scan can cap out.
 
-    Only fixed shape/feature names and counts are retained. No byte total is
-    reported here: a root directory's own inode size is not a useful measure
-    of its tree, and recursive byte accounting remains in ``fixed_shapes``.
+    Only fixed shape/feature/bucket names and counts are retained. No byte
+    total is reported here: a root directory's own inode size is not a useful
+    measure of its tree, and recursive byte accounting remains in
+    ``fixed_shapes``. Directory age is explicitly the root entry mtime, not a
+    recursive newest-file scan.
     """
     result = {"scan_complete": True,
               "total_count": 0,
               "shapes": {},
               "other_dir_features": {},
-              "other_file_features": {}}
+              "other_file_features": {},
+              "other_dir_mtime_age_buckets": {},
+              "other_file_age_buckets": {},
+              "other_file_allocated_buckets": {},
+              "other_dir_entry_buckets": {}}
+    now = time.time() if now is None else now
     try:
         entries = os.scandir(path)
     except FileNotFoundError:
@@ -1277,10 +1353,22 @@ def _scan_sys_tmp_root_census(path):
                     feature = _sys_tmp_root_other_dir_feature(entry.name)
                     features = result["other_dir_features"]
                     features[feature] = features.get(feature, 0) + 1
+                    bucket = _sys_tmp_root_age_bucket(st.st_mtime, now)
+                    buckets = result["other_dir_mtime_age_buckets"]
+                    buckets[bucket] = buckets.get(bucket, 0) + 1
+                    bucket = _sys_tmp_root_dir_entry_bucket(entry.path)
+                    buckets = result["other_dir_entry_buckets"]
+                    buckets[bucket] = buckets.get(bucket, 0) + 1
                 elif shape == "other_file":
                     feature = _sys_tmp_root_other_file_feature(entry.name)
                     features = result["other_file_features"]
                     features[feature] = features.get(feature, 0) + 1
+                    bucket = _sys_tmp_root_age_bucket(st.st_mtime, now)
+                    buckets = result["other_file_age_buckets"]
+                    buckets[bucket] = buckets.get(bucket, 0) + 1
+                    bucket = _sys_tmp_root_file_allocated_bucket(_storage_allocated_bytes(st))
+                    buckets = result["other_file_allocated_buckets"]
+                    buckets[bucket] = buckets.get(bucket, 0) + 1
     except OSError:
         result["scan_complete"] = False
     return result
