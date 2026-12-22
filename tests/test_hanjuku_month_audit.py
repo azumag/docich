@@ -2670,6 +2670,20 @@ def _observe_chikujou_month_end(runtime_dir):
     return records[0]
 
 
+def test_chikujou_diagnostic_survives_list_fields_that_are_not_lists():
+    # ``seen`` / ``missing`` were read twice and the second, unchecked read won:
+    # a count instead of a list raised TypeError and lost the whole audit.
+    diagnostic = audit._chikujou_terminal_diagnostic(
+        [{'decision': 'chikujou_held', 'month': '1-1',
+          'deviation_reason': 'castle_scan_exhausted',
+          'observed_metric': {'seen': 3, 'missing': True, 'direction': 'down', 'mode': 'scan'}}],
+        '1-1')
+    assert diagnostic['seen'] == []
+    assert diagnostic['missing'] == []
+    assert diagnostic['direction'] == 'down'
+    assert diagnostic['mode'] == 'scan'
+
+
 def test_chikujou_month_end_held_on_unread_list_is_medium_confidence(runtime_dir):
     # docich#6049: ch8 25-10 (occurrence deb055146ca2a28e1d57) ended on
     # castle_list_unread — the build list never satisfied the four-row
