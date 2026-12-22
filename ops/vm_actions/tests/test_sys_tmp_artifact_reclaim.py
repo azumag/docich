@@ -93,6 +93,20 @@ class SysTmpArtifactReclaimTests(unittest.TestCase):
         self.assertEqual(summary['delete']['entries'], 2)
         self.assertEqual(summary['delete']['bytes'], 200)
 
+    def test_apply_deletes_idle_tsuitate_work(self):
+        sweep = self.sys_tmp / 'tsuitate-v41-sweep2'
+        sweep.mkdir()
+        (sweep / 'result.json').write_bytes(b'x' * 100)
+        note = self.write_file('tsuitate-v41-notes.md', size=50)
+
+        summary = self.run_helper([sweep, note], apply=True)
+
+        self.assertFalse(sweep.exists())
+        self.assertFalse(note.exists())
+        self.assertEqual(summary['scan']['errors'], 0)
+        self.assertEqual(summary['delete']['entries'], 2)
+        self.assertEqual(summary['delete']['bytes'], 150)
+
     def test_malformed_ephemeral_name_is_fail_closed(self):
         valid = self.sys_tmp / 'broadcast-yield-test-a1B2c3'
         malformed = self.sys_tmp / 'broadcast-yield-test-a1B2c3x'

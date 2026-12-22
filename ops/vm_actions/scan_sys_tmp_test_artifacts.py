@@ -14,6 +14,7 @@ COMPRESSIBLE_ARTIFACT_IDLE_SECONDS = 3 * 86400
 PYTEST_VENV_IDLE_SECONDS = 86400
 REPRODUCIBLE_IDLE_SECONDS = 7 * 86400
 CACHE_FILE_IDLE_SECONDS = 7 * 86400
+TSUITATE_WORK_IDLE_SECONDS = 3 * 86400
 COMPRESSIBLE_MIN_BYTES = 65536
 MAX_TOP_LEVEL_ENTRIES = 100000
 MAX_SCANNED_ENTRIES = 500000
@@ -44,10 +45,12 @@ EVAL_ARTIFACT_DIR_RE = re.compile(
     r"tsuitate-eval-[0-9]{8}(?:-verify)?)\Z")
 EVAL_DIR_OUTPUT_RE = re.compile(r"[A-Za-z0-9_.=-]+\.(?:json|pkl)\Z")
 EVAL_LOOSE_FILE_RE = re.compile(
-    r"(?:ab|exp|lab|tsuitate-(?:ab|eval|lab|independent|fixedlab)|"
-    r"tsuitate-v[0-9]+-replaylab|devin-(?:eval|lab)|"
+    r"(?:ab|exp|lab|devin-(?:eval|lab)|"
     r"dsh-(?:ab|v[0-9]+-lab|verify-lab)|"
     r"eval-(?:v[0-9]+-(?:final|current)|time-test))[A-Za-z0-9_.=-]*\.(?:json|pkl)\Z")
+# Tsuitate analysis output (owner decision 2026-12-23): sweeps, candidates and
+# reports add about 1GB every few days and have no consumer once idle.
+TSUITATE_WORK_RE = re.compile(r"tsuitate[A-Za-z0-9_.=-]*\Z")
 RUNTIME_EVIDENCE_FILE_RE = re.compile(
     r"(?:(?:decisions|events)(?:-window)?-[0-9]+r?(?:-(?:full|after|cur|previous))?\.jsonl"
     r"|decisions-[0-9]+r?(?:-[0-9]+-window|-window|-previous)?\.json"
@@ -68,6 +71,10 @@ AGENT_LOG_FILE_RE = re.compile(
 
 class ScanIncomplete(Exception):
     pass
+
+
+class CandidateTooLarge(ScanIncomplete):
+    """One candidate exceeds the per-candidate entry bound."""
 
 
 def _lstat(path):
@@ -113,8 +120,10 @@ def _idle_tree(path, now, budget, idle_seconds=IDLE_SECONDS):
                 for entry in entries:
                     scanned += 1
                     budget[0] += 1
-                    if scanned > MAX_ENTRIES_PER_CANDIDATE or budget[0] > MAX_SCANNED_ENTRIES:
+                    if budget[0] > MAX_SCANNED_ENTRIES:
                         raise ScanIncomplete()
+                    if scanned > MAX_ENTRIES_PER_CANDIDATE:
+                        raise CandidateTooLarge()
                     try:
                         child_info = entry.stat(follow_symlinks=False)
                     except FileNotFoundError:
@@ -144,6 +153,13 @@ def _deletable_cache_file(path, euid):
         return False
     info = _lstat(path)
     return info is not None and info.st_nlink == 1
+
+
+def _deletable_tsuitate_work(path, euid):
+    # A git checkout may hold unpushed work: never an automatic candidate.
+    if _owned_dir(path, euid):
+        return _lstat(path / ".git") is None
+    return _deletable_cache_file(path, euid)
 
 
 def _compressible_file(path, euid):
@@ -182,6 +198,8 @@ def _direct_candidates(sys_tmp, euid, budget):
                 if not _valid_name(name):
                     continue
                 path = Path(entry.path)
+                if TSUITATE_WORK_RE.fullmatch(name) and _deletable_tsuitate_work(path, euid):
+                    direct.append(path)
                 if (DIRECT_RE.fullmatch(name) or RUNTIME_SCRATCH_DIR_RE.fullmatch(name)
                         or REPRODUCIBLE_DIR_RE.fullmatch(name)):
                     if _owned_dir(path, euid):
@@ -272,6 +290,8 @@ def classify_candidate(sys_tmp, path):
         return "reproducible_env", "delete"
     if CACHE_FILE_RE.fullmatch(name):
         return "cache_file", "delete"
+    if TSUITATE_WORK_RE.fullmatch(name):
+        return "tsuitate_work", "delete"
     if RUNTIME_EVIDENCE_FILE_RE.fullmatch(name):
         return "runtime_evidence_file", "compress"
     if AGENT_LOG_FILE_RE.fullmatch(name):
@@ -294,6 +314,8 @@ def _candidate_idle_seconds(sys_tmp, path):
         return REPRODUCIBLE_IDLE_SECONDS
     if len(rel.parts) == 1 and CACHE_FILE_RE.fullmatch(rel.parts[0]):
         return CACHE_FILE_IDLE_SECONDS
+    if len(rel.parts) == 1 and TSUITATE_WORK_RE.fullmatch(rel.parts[0]):
+        return TSUITATE_WORK_IDLE_SECONDS
     if _eval_file_candidate(rel.parts):
         return EVAL_ARTIFACT_IDLE_SECONDS
     if len(rel.parts) == 1 and _compressible_loose_file(rel.parts[0]):
@@ -308,7 +330,14 @@ def _idle_candidate(path, now, budget, idle_seconds):
     if stat.S_ISREG(info.st_mode):
         return _idle_file(path, now, idle_seconds)
     if stat.S_ISDIR(info.st_mode):
-        return _idle_tree(path, now, budget, idle_seconds)
+        try:
+            return _idle_tree(path, now, budget, idle_seconds)
+        except CandidateTooLarge:
+            # Free-form agent output: keep one oversized tree instead of
+            # stopping every other family's cleanup.
+            if TSUITATE_WORK_RE.fullmatch(Path(path).name):
+                return False
+            raise
     return False
 
 
@@ -407,6 +436,9 @@ def scan_ready(sys_tmp, paths, owner_uid, now=None):
         idle_seconds = _candidate_idle_seconds(sys_tmp, raw)
         if CACHE_FILE_RE.fullmatch(path.name) and not _deletable_cache_file(path, owner_uid):
             continue
+        if (TSUITATE_WORK_RE.fullmatch(path.name) and path.parent == Path(sys_tmp)
+                and not _deletable_tsuitate_work(path, owner_uid)):
+            continue
         if _owned_candidate(path, owner_uid) and _idle_candidate(path, now, budget, idle_seconds):
             ready.append(raw)
     return ready
@@ -423,7 +455,9 @@ def scan(sys_tmp, owner_uid=None, now=None):
         idle_seconds = _candidate_idle_seconds(sys_tmp, path)
         if _idle_candidate(path, now, budget, idle_seconds):
             result.append(str(path))
-    return sorted(result)
+    # A whole idle directory supersedes compressing files inside it.
+    selected = set(result)
+    return sorted(path for path in result if os.path.dirname(path) not in selected)
 
 
 def scan_ready_tree(sys_tmp, owner_uid):
