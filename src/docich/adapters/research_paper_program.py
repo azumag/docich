@@ -89,7 +89,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
             timeout_sec=DISCOVERY_TIMEOUT_S,
         )
         if not discovery.ok or not discovery.candidates:
-            self._write_prepare_evidence("material_unavailable", "material")
+            self._write_prepare_evidence("material_unavailable", "discovery")
             raise AdapterError(f"research-paper discovery unavailable ({discovery.status})")
 
         primary = None
@@ -111,7 +111,7 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
                 primary = attempt
                 break
         if primary is None:
-            self._write_prepare_evidence("material_unavailable", "material")
+            self._write_prepare_evidence("material_unavailable", "primary")
             raise AdapterError(f"research-paper primary source unavailable ({primary_status})")
 
         draft = generate_record(

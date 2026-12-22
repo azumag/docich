@@ -56,7 +56,7 @@ PAYLOAD_FILENAME = "new_corner_record.json"
 RUNTIME_STATE_FILENAME = "new_corner_runtime.json"
 PREPARE_STATE_FILENAME = "new_corner_prepare.json"
 PREPARE_STAGES = frozenset({
-    "config", "theme", "material", "draft", "record", "production", "validation", "storage",
+    "config", "theme", "material", "discovery", "primary", "draft", "record", "production", "validation", "storage",
 })
 PREPARE_STATUSES = PRODUCTION_STATUSES | frozenset({
     "draft_agents_missing", "record_contract_failed", "record_too_large",

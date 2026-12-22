@@ -354,7 +354,34 @@ def test_disabled_or_failed_pipeline_fails_closed_before_switch(tmp_path, monkey
         adapter.build_session_payload()
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
     evidence = evidence["entries"][VIEW_NAME]
-    assert evidence["status"] == "material_unavailable" and evidence["stage"] == "material"
+    assert evidence["status"] == "material_unavailable" and evidence["stage"] == "discovery"
+
+
+def test_primary_failure_is_recorded_at_the_primary_stage(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    candidate = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=True, candidates=(candidate,), queries_used=("q",)
+        ),
+    )
+    monkeypatch.setattr(
+        program,
+        "fetch_primary_paper",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="unavailable", metadata=None, bundle=None
+        ),
+    )
+
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError, match="primary source unavailable"):
+        adapter.build_session_payload()
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    evidence = evidence["entries"][VIEW_NAME]
+    assert evidence["status"] == "material_unavailable" and evidence["stage"] == "primary"
 
 
 def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):

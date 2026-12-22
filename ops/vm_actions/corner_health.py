@@ -94,7 +94,7 @@ LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unveri
 TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
 TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
 NEW_CORNER_PREPARE_STAGES = frozenset({
-    "config", "theme", "material", "draft", "record", "production", "validation", "storage",
+    "config", "theme", "material", "discovery", "primary", "draft", "record", "production", "validation", "storage",
 })
 NEW_CORNER_PREPARE_STATUSES = frozenset({
     "ok", "disabled", "invalid_config", "invalid_input", "material_unavailable",
