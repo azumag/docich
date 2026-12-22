@@ -353,8 +353,12 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 age(directory / 'data.json', 4)
                 age(directory, 4)
             with open(used / 'data.json', encoding='utf-8'):
-                ready = scanner.scan_ready(root, [used, idle], os.geteuid())
-            self.assertEqual(ready, [os.path.realpath(idle)])
+                result = subprocess.run(
+                    ['sudo', '-n', sys.executable, str(SCANNER), '--sys-tmp', str(root),
+                     '--scan-ready', '--owner-uid', str(os.geteuid())],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=20, check=False)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.splitlines(), [os.path.realpath(idle)])
 
     def test_scan_outputs_idle_compressible_text_artifacts_only(self):
         with tempfile.TemporaryDirectory() as td:
