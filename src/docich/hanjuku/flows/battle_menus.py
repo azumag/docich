@@ -4145,25 +4145,44 @@ def _clear_stale_egg_empty(mem, actor):
     """
     if not isinstance(actor, str) or not actor:
         return
+    stale = []
     owners = mem.get('egg_zero_owners')
     if isinstance(owners, list) and actor in owners:
         mem['egg_zero_owners'] = [name for name in owners if name != actor]
+        stale.append('zero_owner')
     uses = mem.get('egg_uses')
     if isinstance(uses, dict) and uses.get(actor) == 0:
         uses.pop(actor, None)
+        stale.append('egg_uses_zero')
     house = (mem.get('house_eggs') or {}).get(actor)
     if isinstance(house, dict):
         if house.get('uses') == 0:
             house['uses'] = None
+            stale.append('house_zero')
         if house.get('broken') is True:
             house['broken'] = False
+            stale.append('house_broken')
     rec = egg_memory.record(mem, actor)
+    if isinstance(rec, dict):
+        if rec.get('broken') is True:
+            stale.append('record_broken')
+        if rec.get('present') is False:
+            stale.append('record_absent')
+        if rec.get('uses') == 0:
+            stale.append('record_zero')
     egg = rec.get('egg') if isinstance(rec, dict) else None
     if not isinstance(egg, str) or not egg:
         egg = (mem.get('egg_types') or {}).get(actor)
     if isinstance(egg, str) and egg:
         egg_memory.observe(mem, actor, egg=egg, uses=None, present=True,
                            broken=False, source=egg_memory.SCREEN)
+    # docich#7628: the release proves the ledger was stale, but not how the
+    # stale zero/broken was written. Record which stores contradicted the
+    # picker so the upstream writer can be traced in production.
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    _record(mem, 'egg_choice_positive_release', **_battle_labels(battle),
+            observed_metric={'general': actor, 'stale_evidence': stale},
+            reason='卵選択画面の実候補が帳簿の zero/broken と矛盾したため stale 証拠を解除した')
 
 
 def egg_choice_step(screen: Screen, mem):
