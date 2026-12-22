@@ -101,6 +101,7 @@ def test_freshly_observed_friendly_castle_permits_route(route, monkeypatch):
     assert confirm(mem) == [commands.pad('a')]
     # This route contract assumes the separately tested current field fix.
     monkeypatch.setattr(world, 'observed_cursor_cell', lambda *args, **kwargs: [1120, 1120])
+    mem['house_entry_miss'] = {'1': 1}      # the charted entry needs no roof image
     assert confirm(mem, 'house_confirm') == [commands.pad('a')]
     assert _state_flow(mem)['house']['phase'] == 'travel'
     assert _state_flow(mem)['house']['departure_pending'] is True

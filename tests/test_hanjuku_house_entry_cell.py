@@ -22,40 +22,42 @@ def test_chapter5_keeps_the_own_cell_after_a_recorded_miss():
     assert house._entry_delta(mem(5, {'5': 2})) == house.HOUSE_OWN_CELL_DELTA
 
 
-def test_measured_chapters_start_with_the_charted_roof_offset():
-    # Chapter 4's entry was measured live on g1075 (2026-10-30).
-    assert house._entry_delta(mem(4)) == house.HOUSE_ROOF_DELTA
-    assert house._entry_delta(mem(2)) == house.HOUSE_ROOF_DELTA
+def test_every_chapter_starts_with_the_house_own_cell():
+    # The game was replayed on a chapter 12 save (2026-12-22): the charted
+    # offset camps beside the house, the own cell enters it.
+    assert house._entry_delta(mem(4)) == house.HOUSE_OWN_CELL_DELTA
+    assert house._entry_delta(mem(2)) == house.HOUSE_OWN_CELL_DELTA
+    assert house._entry_delta(mem(12, {'12': 1})) == house.HOUSE_OWN_CELL_DELTA
 
 
-def test_measured_chapters_alternate_to_the_own_cell_after_a_miss():
+def test_measured_chapters_alternate_to_the_charted_cell_after_a_miss():
     # The persisted ledger keys chapters as JSON strings.
-    assert house._entry_delta(mem(4, {'4': 1})) == house.HOUSE_OWN_CELL_DELTA
-    assert house._entry_delta(mem(4, {'4': 2})) == house.HOUSE_ROOF_DELTA
+    assert house._entry_delta(mem(4, {'4': 1})) == house.HOUSE_ROOF_DELTA
+    assert house._entry_delta(mem(4, {'4': 2})) == house.HOUSE_OWN_CELL_DELTA
 
 
 def test_int_keyed_in_memory_misses_flip_the_same_way():
-    assert house._entry_delta(mem(4, {4: 1})) == house.HOUSE_OWN_CELL_DELTA
-    assert house._entry_delta(mem(4, {4: 2})) == house.HOUSE_ROOF_DELTA
+    assert house._entry_delta(mem(4, {4: 1})) == house.HOUSE_ROOF_DELTA
+    assert house._entry_delta(mem(4, {4: 2})) == house.HOUSE_OWN_CELL_DELTA
 
 
 def test_failed_fine_adjustment_alternates_the_entry_cell():
     # docich#4737: a failed post-Y fine adjustment counts toward the same
     # parity as an unconfirmed arrival, so the next attempt can select the
-    # alternative (own) cell — the per-chapter extension of
-    # HOUSE_ENTRY_FIRST_OWN_CELL.
+    # alternative (charted) cell — the per-chapter extension of
+    # HOUSE_ENTRY_ONLY_OWN_CELL.
     value = mem(4)
     value['house_entry_failed'] = {4: 1}
-    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
+    assert house._entry_delta(value) == house.HOUSE_ROOF_DELTA
     value = mem(4)
     value['house_entry_failed'] = {'4': 2}
-    assert house._entry_delta(value) == house.HOUSE_ROOF_DELTA
+    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
 
 
 def test_miss_and_fine_adjustment_failure_counts_combine_for_parity():
     value = mem(4, {'4': 1})
     value['house_entry_failed'] = {4: 1}
-    assert house._entry_delta(value) == house.HOUSE_ROOF_DELTA
+    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
 
 
 def test_chapter5_keeps_the_own_cell_after_failed_adjustments():
@@ -69,7 +71,7 @@ def test_non_integer_miss_counts_do_not_flip_the_current_cell(misses):
     value = mem(4)
     if misses is not None:
         value['house_entry_miss'] = {'4': misses}
-    assert house._entry_delta(value) == house.HOUSE_ROOF_DELTA
+    assert house._entry_delta(value) == house.HOUSE_OWN_CELL_DELTA
 
 
 def _roof_frame(monkeypatch, roofs):

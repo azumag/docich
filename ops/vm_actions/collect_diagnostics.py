@@ -10104,6 +10104,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2149-sortie-between-monthly-tasks",
             "hanjuku-chart-v2150-month-status-kept",
             "hanjuku-chart-v2151-boss-staging-resumes",
+            "hanjuku-chart-v2153-house-own-cell",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
