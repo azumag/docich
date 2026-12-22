@@ -93,6 +93,20 @@ def test_only_a_wave_inside_its_march_window_counts(row, marching):
     assert replan._boss_wave_marching(mem) is marching
 
 
+def test_a_wave_the_plan_would_drop_is_not_the_one_promoted(monkeypatch):
+    names = [o['general'] for o in plan(ready()) if is_boss(o)]
+    monkeypatch.setattr(replan.unreadable_card_block, 'order_blocked',
+                        lambda mem, o: o.get('general') == names[0])
+    orders = plan(ready())
+    assert is_boss(orders[0]) and orders[0]['general'] == names[1], orders
+
+
+def test_an_army_under_the_floor_keeps_the_old_order(monkeypatch):
+    monkeypatch.setattr(replan, '_army_below_floor', lambda mem: True)
+    orders = plan(ready(roster_read_due={'アファニア': 900}))
+    assert '到着確認' in orders[0]['note'], orders
+
+
 def test_retakes_still_lead_the_boss_wave(monkeypatch):
     monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
     orders = plan(ready(lost=LOST))

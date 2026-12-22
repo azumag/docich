@@ -3676,8 +3676,13 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     boss_queue = [*waves, *boss_wave_orders]
     lead_due, late_due, lead_wave = due_orders, [], []
     lead_thin, late_thin, late_retakes = thin_moves, [], []
-    if routes.staging_phase(mem) == 'ready' and not _boss_wave_marching(mem):
+    if (routes.staging_phase(mem) == 'ready' and not _boss_wave_marching(mem)
+            and not _army_below_floor(mem)):
+        # 下のループと同じ条件で、実際に計画へ載る最初の1件を選ぶ。
         wave = next((o for o in boss_queue if o.get('source_probe') is not True
+                     and not routes.source_unlisted(mem, o.get('source'))
+                     and routes.order_allowed(mem, o, o['source'])
+                     and not unreadable_card_block.order_blocked(mem, o)
                      and chart_adjust.startable(o, situation) is None), None)
         if wave is not None:
             lead_wave = [wave]
