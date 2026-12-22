@@ -1202,6 +1202,42 @@ def _staging_abandon(mem, book, reason, **observed):
     return 'abandoned'
 
 
+def _hero_paged(mem, castle):
+    """Tick of the newest list page showing the hero in ``castle``, else None.
+
+    A page is a lower bound of the residents, so naming him is proof he stood
+    there; it holds until he is ordered out or a newer whole read omits him.
+    """
+    from ..os_layer.world import NAME, _en_route
+    world = _world(mem)
+    tick = (world.get('garrison_partial_tick') or {}).get(castle)
+    if (type(tick) is not int or NAME not in ((world.get('garrison_partial') or {}).get(castle) or ())
+            or NAME in _en_route(mem)[0]
+            or NAME in (world.get('general_location_unknown') or ())):
+        return None
+    if any(other != castle and isinstance(names, list) and NAME in names
+           for other, names in (world.get('garrison') or {}).items()):
+        return None
+    # A newer sighting in another castle, on a page or as his booked post.
+    pages = world.get('garrison_partial_tick') or {}
+    if any(other != castle and isinstance(names, list) and NAME in names
+           and type(pages.get(other)) is int and pages[other] >= tick
+           for other, names in (world.get('garrison_partial') or {}).items()):
+        return None
+    post = mem.get('hero_post')
+    if (isinstance(post, dict) and post.get('castle') not in (None, castle)
+            and type(post.get('tick')) is int and post['tick'] >= tick):
+        return None
+    if any(isinstance(sortie, dict) and sortie.get('general') == NAME
+           and (type(sortie.get('tick')) is not int or sortie['tick'] >= tick)
+           for sortie in (_sorties(mem) or {}).values()):
+        return None
+    read = (world.get('garrison_tick') or {}).get(castle)
+    if type(read) is int and read >= tick and NAME not in ((world.get('garrison') or {}).get(castle) or ()):
+        return None
+    return tick
+
+
 def _hero_left_staging(mem, book, stage, roster):
     """Evidence that the hero is no longer in the staging castle, else None.
 
@@ -1215,7 +1251,17 @@ def _hero_left_staging(mem, book, stage, roster):
     """
     from ..os_layer.world import NAME, _en_route
     if isinstance(roster, list):
-        return None if NAME in roster else 'roster'
+        if NAME in roster:
+            return None
+        # The monthly status sweep rebuilds a dropped list one confirmed general
+        # at a time (post_month_status._assign), so a list without the hero is an
+        # absence only when a whole read of it is newer than his last sighting.
+        # g1754 2026-12-22 14:38: the sweep booked ギー alone and stopped every
+        # boss wave while the hero stood there.
+        read = (_world(mem).get('garrison_tick') or {}).get(stage)
+        seen = max(int(book.get('since') or 0), _hero_paged(mem, stage) or 0)
+        if type(read) is int and read > seen:
+            return 'roster'
     if NAME in _en_route(mem)[0]:
         return 'marching'
     for castle, names in (_world(mem).get('garrison') or {}).items():
@@ -1244,14 +1290,20 @@ def staging_update(mem):
         return _staging_abandon(mem, book, '拠点または中継城を失った', lost=lost)
     roster = (_world(mem).get('garrison') or {}).get(stage)
     from ..os_layer.world import NAME
-    ready = isinstance(roster, list) and NAME in roster
+    paged = _hero_paged(mem, stage)
+    ready = (isinstance(roster, list) and NAME in roster) or paged is not None
     if ready and book['phase'] == 'gathering':
+        if (book.pop('left_by', 'roster') == 'roster' and paged is not None
+                and book.get('reverts') and paged < int(book.get('since') or 0)):
+            # He never left after this older page: the last list-only revert was false.
+            book['reverts'] = int(book['reverts']) - 1
         book.update(phase='ready', since=now)
         _staging_note(mem, 'boss_staging_ready',
                       '拠点の将軍一覧に主人公を確認したため、拠点からボス出撃を始める（追従の将軍は拠点へ集め続ける）',
-                      castle=stage, roster=list(roster)[:10])
+                      castle=stage, roster=list(roster or ())[:10], paged_tick=paged)
     elif book['phase'] == 'ready' and (left := _hero_left_staging(mem, book, stage, roster)):
         book['reverts'] = int(book.get('reverts') or 0) + 1
+        book['left_by'] = left
         _staging_note(mem, 'boss_staging_reverted',
                       '主人公が拠点を離れた証拠があるため、ボス出撃を止めて集結へ戻す',
                       castle=stage, evidence=left, reverts=book['reverts'])

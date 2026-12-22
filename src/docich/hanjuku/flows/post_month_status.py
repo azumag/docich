@@ -1523,6 +1523,13 @@ def _confirm_castle_co_residents(mem, state, castle, primary, screen):
          reason='同じ城ステータス画面に表示された在城将軍を一括確定し、重複する所在確認を省略する')
 
 
+def _staging_castle(mem, castle):
+    from ..strategy import routes
+    from ... import hanjuku_chart as chart
+    return (routes.staging_phase(mem) is not None
+            and castle == chart.boss_staging(mem.get('chapter') or 0)['castle'])
+
+
 def _assign(mem, name, castle, *, evidence):
     """Make an observed residence immediately available to the planner."""
     from ..os_layer.world import _owned
@@ -1534,9 +1541,14 @@ def _assign(mem, name, castle, *, evidence):
     for other, names in garrison.items():
         if other != castle and isinstance(names, list) and name in names:
             names.remove(name)
-    occupants = garrison.setdefault(castle, [])
-    if name not in occupants:
-        occupants.append(name)
+    if isinstance(garrison.get(castle), list) or not _staging_castle(mem, castle):
+        occupants = garrison.setdefault(castle, [])
+        if name not in occupants:
+            occupants.append(name)
+    # else: a recruit dropped the staging castle's list. Rebuilt from this one
+    # name it read as a castle of one, with the hero gone and no spare for a
+    # boss wave (g1754 2026-12-22 14:38). Left unread, the next order opens the
+    # castle and reads everyone.
     row = (_flow(mem).get('post_month_status') or {}).get('statuses', {}).get(name)
     if isinstance(row, dict):
         row.update(castle=castle, castle_evidence=evidence)

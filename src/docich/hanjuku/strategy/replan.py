@@ -2700,6 +2700,17 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 key=lambda c: (c == home, c))
             if unread:
                 return unread[0], MOVE_ANY_GENERAL
+        # A recruit drops the staging castle's list but leaves its last page,
+        # which can be as short as the keep (g1754 2026-12-22 15:3x: three names
+        # for a castle of ten). That lower bound is not "nobody to spare": read
+        # the list. Only a read-only probe passes the hero's keep.
+        if (allow_probe and stage_phase == 'ready' and owned and owned[0] not in prefer_not
+                and not isinstance(garrison.get(owned[0]), list)):
+            asked = (mem.get('arrival_probe_tick') or {}).get(owned[0])
+            if (type(asked) is not int
+                    or int(mem.get('tick') or 0) - asked >= routes.PROBE_INTERVAL):
+                stale_reread_sources.add(owned[0])
+                return owned[0], MOVE_ANY_GENERAL
         # A list read once long ago is not evidence that the castle still
         # lacks a pair. g1546 chapter 9 18-x: the corridor restricts boss
         # waves to イデ！, whose recorded list was ['どうし'] from tick 25938

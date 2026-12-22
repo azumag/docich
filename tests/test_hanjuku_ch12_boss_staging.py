@@ -11,7 +11,10 @@ progress -> abandoned and the old behaviour returns).
 """
 import json
 
+import pytest
+
 from docich import hanjuku_chart as chart
+from docich.hanjuku.flows import post_month_status
 from docich.hanjuku.state.regions import world as _world
 from docich.hanjuku.strategy import orders, replan, routes
 
@@ -337,6 +340,7 @@ def test_evidence_that_the_hero_left_still_reverts_the_staging():
 
     def absent(mem):
         _world(mem)['garrison'][STAGE] = ['ペコリーノ', 'E']
+        _world(mem).setdefault('garrison_tick', {})[STAGE] = mem['tick']
 
     def elsewhere(mem):
         _world(mem)['garrison'].pop(STAGE)
@@ -355,3 +359,92 @@ def test_evidence_that_the_hero_left_still_reverts_the_staging():
     assert left(elsewhere) == ('gathering', 'other_roster', 1)
     assert left(marching) == ('gathering', 'marching', 1)
     assert left(posted) == ('gathering', 'status_post', 1)
+
+
+def test_a_list_rebuilt_by_the_monthly_status_sweep_does_not_stop_the_boss_waves():
+    # g1754 2026-12-22 14:38: the recruit dropped the list, the sweep confirmed
+    # one resident, and the one-name list read as the hero having left.
+    mem = ready_memory()
+    mem['tick'] += 200
+    _world(mem)['garrison'][STAGE] = ['E']
+    assert routes.staging_update(mem) == 'ready'
+    assert 'boss_staging_reverted' not in decisions(mem)
+
+
+def paged_after_a_false_revert():
+    mem = ready_memory()
+    world = _world(mem)
+    world['garrison'].pop(STAGE)
+    world['garrison_partial'] = {STAGE: [HERO, 'E']}
+    world['garrison_partial_tick'] = {STAGE: mem['tick'] + 100}
+    mem['tick'] += 900
+    mem['boss_staging'].update(phase='gathering', since=mem['tick'] - 100, reverts=3)
+    return mem
+
+
+def test_a_page_naming_the_hero_undoes_a_false_revert():
+    mem = paged_after_a_false_revert()
+    assert routes.staging_update(mem) == 'ready'
+    assert mem['boss_staging']['reverts'] == 2
+
+
+@pytest.mark.parametrize('change', ['marched', 'elsewhere', 'newer_read', 'newer_empty_read', 'newer_read_dropped',
+                                    'posted', 'paged_elsewhere', 'unknown'])
+def test_an_outdated_page_does_not_ready_the_staging(change):
+    mem = paged_after_a_false_revert()
+    world = _world(mem)
+    if change == 'marched':
+        world['sorties'] = {'M': {'general': HERO, 'source': STAGE, 'target': HOME,
+                                  'status': 'arrived', 'tick': mem['tick'] - 50}}
+    elif change == 'elsewhere':
+        world['garrison'][HOME] = [HERO, 'A']
+    elif change == 'posted':
+        mem['hero_post'] = {'castle': HOME, 'tick': mem['tick'] - 10}
+    elif change == 'paged_elsewhere':
+        world['garrison_partial'][HOME] = [HERO, 'A']
+        world['garrison_partial_tick'][HOME] = mem['tick'] - 10
+    elif change == 'unknown':
+        world['general_location_unknown'] = [HERO]
+    else:
+        world['garrison'][STAGE] = [] if change == 'newer_empty_read' else ['E']
+        if change == 'newer_read_dropped':
+            world['garrison'].pop(STAGE)
+        world.setdefault('garrison_tick', {})[STAGE] = mem['tick'] - 10
+    assert routes.staging_update(mem) == 'gathering'
+
+
+def test_only_a_list_only_revert_is_forgiven():
+    mem = paged_after_a_false_revert()
+    mem['boss_staging']['left_by'] = 'status_post'
+    assert routes.staging_update(mem) == 'ready'
+    assert mem['boss_staging']['reverts'] == 3
+
+
+def test_the_sweep_leaves_a_dropped_staging_list_unread_so_the_waves_read_it():
+    mem = ready_memory()
+    world = _world(mem)
+    world['garrison'].pop(STAGE)
+    mem['tick'] += 200
+    assert post_month_status._assign(mem, 'E', STAGE, evidence='test') is True
+    assert STAGE not in world['garrison']
+    attacks = boss_attacks(mem)
+    assert routes.staging_phase(mem) == 'ready'
+    assert attacks and attacks[0].get('source_probe') is True
+    # a list that is there, and any other castle, still takes the name at once
+    world['garrison'][STAGE] = [HERO]
+    world['garrison'].pop(HOME)
+    assert post_month_status._assign(mem, 'E', STAGE, evidence='test') is True
+    assert post_month_status._assign(mem, 'A', HOME, evidence='test') is True
+    assert (world['garrison'][STAGE], world['garrison'][HOME]) == ([HERO, 'E'], ['A'])
+
+
+def test_a_short_page_of_the_unread_staging_castle_is_read_not_trusted():
+    mem = ready_memory()
+    world = _world(mem)
+    world['garrison'].pop(STAGE)
+    world['garrison_partial'] = {STAGE: [HERO, 'E', 'F']}
+    world['garrison_partial_tick'] = {STAGE: mem['tick']}
+    mem['tick'] += 200
+    probes = [o for o in plan(mem).values() if o['source'] == STAGE and o.get('roster_probe')]
+    assert routes.staging_phase(mem) == 'ready'
+    assert probes and orders._ready({**probes[0], 'step': 'X'}, mem) is True
