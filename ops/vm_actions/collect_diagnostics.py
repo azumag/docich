@@ -10134,6 +10134,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2165-no-okunote-when-ahead",
             "hanjuku-chart-v2166-sortie-favard-first",
             "hanjuku-chart-v2168-opening-menu-hold",
+            "hanjuku-chart-v2172-cursor-one-hold",
             "hanjuku-chart-v2169-ch9-no-egg-repair",
             "hanjuku-chart-v2171-protect-exclusions",
             "hanjuku-chart-v2159-dark-eggman-melee",

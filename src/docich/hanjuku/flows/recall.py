@@ -8,7 +8,7 @@ from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer.commands import fort_list_batch, menu_confirm_actions, menu_to, pad
 from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOTAL_LIMIT,
-                                   _diag_actions, _drop_stale_y_jump,
+                                   _diag_actions, _drop_stale_y_jump, screen_hold_plan,
                                    _ensure_recall_y_goal_failure, _start_y_jump,
                                    _y_jump_step, y_jump_unreachable)
 from ..os_layer import navigation as _navigation
@@ -2052,7 +2052,14 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             cursor = _cursor(screen)
             # A fresh camera-bound origin corrects the tent's screen cell after
             # a shift; it never licenses opening from an unconfirmed position.
-            if (state.get('camp_world') and state.get('origin') and cursor):
+            # The origin is the cursor's own cell, so one read before the walk
+            # says nothing here: it moved the target by the walked distance
+            # just as the cursor covered the tent it had reached.
+            fresh = {}
+            if state.get('camp_world') and state.get('origin') and cursor:
+                _observe_recall_origin(screen, mem, frame, fresh)
+            if fresh.get('origin'):
+                state.update(fresh)
                 cell, origin = state['camp_world'], state['origin']
                 state['target'] = [cell[0] - origin[0] + cursor[0], cell[1] - origin[1] + cursor[1]]
             target = state.get('target')
@@ -2177,15 +2184,15 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             _record(mem, 'camp_enter', observed_metric={'camp': list(state['target'])},
                     reason='野営にカーソルを合わせて決定し、きかんを選ぶ')
             return [pad('a')]
-        # The field cursor moves about one pixel per frame; the old 8-frame
-        # cap walked at most 24 px per observation and a camp across the
-        # screen needed the whole 90-observation budget (g1190 2026-11-15).
-        fx = (min(CAMP_STEP_FRAMES, max(1, abs(dx) - RECALL_ARRIVE_PX))
-              if abs(dx) > RECALL_ARRIVE_PX else 0)
-        fy = (min(CAMP_STEP_FRAMES, max(1, abs(dy) - RECALL_ARRIVE_PX))
-              if abs(dy) > RECALL_ARRIVE_PX else 0)
-        return _diag_actions('right' if dx > 0 else 'left', fx,
-                             'down' if dy > 0 else 'up', fy)
+        # The tent is on this screen, so one press covers the distance. A
+        # 28-frame cap took five presses with a look of 1-2 s after each
+        # (g1754 2026-12-22 19:53).
+        fx, fy = screen_hold_plan(abs(dx) if abs(dx) > RECALL_ARRIVE_PX else 0,
+                                  abs(dy) if abs(dy) > RECALL_ARRIVE_PX else 0)
+        actions = _diag_actions('right' if dx > 0 else 'left', fx,
+                                'down' if dy > 0 else 'up', fy)
+        mem['_nav_hold_feedback'] = {'kind': 'map', 'actions': actions}
+        return actions
     if stage == RecallStage.MENU and is_fort_menu(screen):
         enter_fort(mem, state)
         stage = RecallStage.FORT_MENU
@@ -2266,6 +2273,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                     and state.get('target') != body):
                 state['target'] = list(body)
                 state['last_seen'] = list(body)
+                state.pop('occluded_enter', None)      # another cell, its own try
                 body_retry = True
             state.pop('menu_map_waits', None)
             if reopens > MENU_REOPEN_LIMIT:
@@ -2300,6 +2308,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                         # body centre is the other selectable cell.
                         state['target'] = list(body)
                         state['last_seen'] = list(body)
+                        state.pop('occluded_enter', None)
                         _record(mem, 'camp_enter_body_retry',
                                 observed_metric={'camp': list(body), 'reopens': reopens},
                                 reason='野営の旗セルで2回メニューが開かないため、テント本体の中心セルへ合わせ直す')

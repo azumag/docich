@@ -190,3 +190,26 @@ def test_jump_without_prior_progress_evidence_does_not_gain_grace(monkeypatch):
     nav._y_jump_step(mem, frame_cls(0))
     assert _decisions(mem, 'y_jump_failed')
     assert not _decisions(mem, 'y_jump_confirm')
+
+
+def test_a_halved_axis_does_not_lengthen_the_other_one(monkeypatch):
+    goal_world = (568, 212)
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    pos = (goal_world[0] / 8 + ox - 20, goal_world[1] / 8 + oy - 50)
+    monkeypatch.setattr(nav, '_jump_goal_cell', lambda mem, jump, chapter: goal_world)
+    monkeypatch.setattr(nav, 'world_cursor', lambda frame, chapter=None: pos)
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+
+    class DummyFrame:
+        def digest(self):
+            return 'frame'
+
+    for scale in (1.0, 0.5, 0.01):
+        mem = {'chapter': 9, 'tick': 100, '_records': [],
+               'y_jump': {'goal': 'ボス', 'mode': 'target', 'step': 'A:1:M1', 'wait': 0,
+                          'moves': 0, 'axis_scale': [scale, 1.0]}}
+        moved = 0
+        for act in nav._y_jump_step(mem, DummyFrame()):
+            if 'down' in act['buttons']:
+                moved += nav._screen_motion_px(round(act['hold_ms'] * 60 / 1000)) / 2
+        assert 46 <= moved <= 50
