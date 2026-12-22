@@ -123,7 +123,7 @@ def attack_box(row, kind='egg_battle_menu'):
 
 def held(actions):
     return [*actions, {'type': 'wait', 'ms': SUMMON_TURN_HOLD_DELAY_MS},
-            hold_a(SUMMON_TURN_HOLD_A_FRAMES)]
+            {**hold_a(SUMMON_TURN_HOLD_A_FRAMES), 'until': 'command'}]
 
 
 @pytest.mark.parametrize('row,follows', [(0, True), (1, True), (2, False)])
@@ -139,6 +139,7 @@ def test_the_hold_counts_its_own_time_and_forgets_the_predicted_row():
     assert battle_menus.summon_turn_hold(menu, mem, 'monster_menu', choice) == held(choice)
     # MONSTER_STALL_SAME_TURN_TICKS / LAMPKIN_SEND_WINDOW: the next box, seen on
     # the second observation after this one, is not this box drawn again.
+    assert mem.pop('summon_turn_held') is True
     assert mem == {'tick': 10 + SUMMON_TURN_HOLD_TICKS}
     # The mark belongs to one observation only.
     assert battle_menus.summon_turn_hold(menu, mem, 'monster_menu', choice) is choice

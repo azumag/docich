@@ -2226,6 +2226,9 @@ def summon_turn_hold(screen, mem, kind, actions):
     first page, far from any box: eight replayed turns averaged 634 frames
     against 739, and none lost its next choice.
 
+    The long scenes of バルーンフィンチ, ランプキン, あけまつ and おめでとり are
+    held too (owner 2026-12-22): their counters advance on the send.
+
     ``mem['tick']`` counts observations, and several rules tell a redrawn box
     from the next turn by three or four of them, so the hold's own time is added.
     """
@@ -2249,8 +2252,10 @@ def summon_turn_hold(screen, mem, kind, actions):
     # must not start from the row predicted for this one.
     mem.pop('monster_menu_cursor', None)
     mem['tick'] = int(mem.get('tick') or 0) + SUMMON_TURN_HOLD_TICKS
+    # Usually the next observation is the next box: ``decide`` closes this one.
+    mem['summon_turn_held'] = True
     return [*actions, {'type': 'wait', 'ms': SUMMON_TURN_HOLD_DELAY_MS},
-            hold_a(SUMMON_TURN_HOLD_A_FRAMES)]
+            {**hold_a(SUMMON_TURN_HOLD_A_FRAMES), 'until': 'command'}]
 
 
 def battle_menu_pending_step(mem):
@@ -7310,7 +7315,6 @@ def monster_menu_step(screen: Screen, mem):
     if action in _monster_status_repeat_slots(owner, ally, enemy, lampkin_skills):
         _note_monster_status_tried(mem, cur_battle, ally, enemy, action,
                                    lampkin_skills[1] if action == 'skill2' else lampkin_skills[0])
-    if owner == 'ally' and action != 'retreat' and not (special_cycle or lampkin_cycle):
-        # The move-counting monsters keep their page-by-page turns.
+    if owner == 'ally' and action != 'retreat':
         mem['_summon_turn_hold'] = True
     return [pad('a')]
