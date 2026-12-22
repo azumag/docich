@@ -89,5 +89,7 @@ def test_y_jump_min_step_straddle_confirms_without_waiting_64_moves(monkeypatch)
             elif btn == 'left':
                 pos[0] -= step_px
 
-    assert confirmed_at is not None and confirmed_at <= 6
+    # v2170 halves the distance instead of the frames: one more look at a cursor
+    # ten times faster than the measured one.
+    assert confirmed_at is not None and confirmed_at <= 7
     assert not any(r['decision'] == 'y_jump_failed' for r in mem['_records'])
