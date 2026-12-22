@@ -822,7 +822,8 @@ def _queue_read_tasks(mem, state):
     started = state.get('started_tick')
     read = [name for name, row in (state.get('statuses') or {}).items()
             if isinstance(row, dict) and type(row.get('tick')) is int
-            and type(started) is int and row['tick'] >= started]
+            and type(started) is int and row['tick'] >= started
+            and name not in (state.get('dirty') or ())]  # a later battle may have changed him
     if not read:
         return False
     tasks = _tasks(state['statuses'], read, mem.get('boss_camp_exempt'),

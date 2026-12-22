@@ -47,11 +47,12 @@ def test_her_status_heading_is_readable():
     assert house.general_status_name(screen) == 'ラ ターシュ'
 
 
-def broken_walk(name, *, tick=100, broken=True):
+def broken_walk(name, *, tick=100, broken=True, dirty=()):
     mem = {'chapter': 12, 'tick': 100, 'month': '16-4', '_records': []}
     post.arm(mem)
     state = _flow(mem)['post_month_status']
     state.update(stage='roster', roster_reopens=post.MENU_RETRIES, started_tick=90,
+                 dirty=list(dirty),
                  names=[name], phase_reads=post.ROSTER_OPEN_GRACE + 1,
                  statuses={name: {'location': 'castle', 'castle': 'ヘリオポリス',
                                   'broken': broken, 'hp': 67, 'max_hp': 67, 'tick': tick}})
@@ -70,7 +71,9 @@ def test_a_walk_that_broke_off_still_repairs_the_strong_generals_it_read():
     {'name': 'コンポート'},                    # not a retreat-class general
     {'name': 'フリオニール', 'broken': False},
     {'name': 'フリオニール', 'tick': 10},      # read before this walk
-], ids=['ordinary', 'intact', 'stale'])
+    {'name': 'フリオニール', 'dirty': ['フリオニール']},  # fought after the read
+    {'name': 'どうし'},                        # the hero never leaves for repair
+], ids=['ordinary', 'intact', 'stale', 'dirty', 'hero'])
 def test_a_walk_that_broke_off_queues_nothing_else(kwargs):
     actions, state = broken_walk(**kwargs)
     assert actions == [pad('b')] and state['stage'] == 'blocked'
