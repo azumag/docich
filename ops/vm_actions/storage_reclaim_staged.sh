@@ -324,6 +324,8 @@ if should_run sys_tmp_test_artifacts; then
         [[ "$base" =~ ^[A-Za-z0-9_.=-]+$ && "$path" == "$sys_tmp/$parent/$base" ]] && valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]]; then
         valid=1
+      elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(broadcast-yield-test|docich-shared-overlay)-[A-Za-z0-9]{6}$ && "$path" == "$sys_tmp/$base" ]]; then
+        valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)$ ]]; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(ab|exp|lab|tsuitate-(ab|eval|lab|independent|fixedlab)|tsuitate-v[0-9]+-replaylab|devin-(eval|lab)|dsh-(ab|v[0-9]+-lab|verify-lab)|eval-(v[0-9]+-(final|current)|time-test))[A-Za-z0-9_.=-]*\.(json|pkl)$ && "$path" == "$sys_tmp/$base" ]]; then
