@@ -31,17 +31,17 @@ def _live_jump(mem):
 def _decide(monkeypatch, mem, screen):
     monkeypatch.setattr(hanjuku_screen, 'parse', lambda *_a, **_k: screen)
     actions, state = decide(FRAME, {'policy': mem}, run_identity=ID)
-    return actions, state['policy']
+    return actions, state['policy'], [r['decision'] for r in state.get('_records') or ()]
 
 
 def test_a_live_jump_does_not_take_the_named_rechecks_x_menu(monkeypatch):
     mem = memory()
     assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('x')]
     _live_jump(mem)
-    actions, mem = _decide(monkeypatch, mem, main_menu())
+    actions, mem, decisions = _decide(monkeypatch, mem, main_menu())
     assert actions == [p.pad('a')]          # しょうぐん, not the jump's しろ
     assert camp_recheck.camp_state(mem)['stage'] == 'recheck_pick'
-    assert not any(r['decision'] == 'castle_jump_menu_return' for r in mem['_records'])
+    assert 'castle_jump_menu_return' not in decisions
 
 
 def test_a_live_jump_does_not_silence_the_opened_camp_menu(monkeypatch):
@@ -54,18 +54,18 @@ def test_a_live_jump_does_not_silence_the_opened_camp_menu(monkeypatch):
     assert camp_recheck.camp_state(mem)['stage'] == 'recheck_status'
     status_screen = hanjuku_screen.parse(status('ゼウス', main=False, castle=False, hp=6))
     _live_jump(mem)
-    actions, mem = _decide(monkeypatch, mem, camp_menu(1))
+    actions, mem, decisions = _decide(monkeypatch, mem, camp_menu(1))
     assert actions == [p.pad('a')]          # ステータス; production sent [] and then B
     assert camp_recheck.camp_state(mem)['stage'] == 'recheck_read'
-    actions, mem = _decide(monkeypatch, mem, status_screen)
+    actions, mem, decisions = _decide(monkeypatch, mem, status_screen)
     assert actions == [p.pad('b')]
     assert camp_recheck.camp_state(mem)['stage'] == 'recheck_close'
     # The same frame that proves the status closed also steers to いどう; it is
     # never handed to the stray-menu B.
-    actions, mem = _decide(monkeypatch, mem, camp_menu(1))
+    actions, mem, decisions = _decide(monkeypatch, mem, camp_menu(1))
     assert actions and p.pad('b') not in actions
-    assert not any(r['decision'] == 'close_panel' for r in mem['_records'])
-    actions, mem = _decide(monkeypatch, mem, camp_menu(0))
+    assert 'close_panel' not in decisions
+    actions, mem, decisions = _decide(monkeypatch, mem, camp_menu(0))
     assert camp_recheck.active_owner_state(mem)['stage'] == 'dest'
 
 
