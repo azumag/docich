@@ -56,20 +56,22 @@ TEST_RELEVANT = [
     'src/**/*.py',
     'tests/**/*.py',
     'tests/**/*.mjs',
-    'scripts/audio/**',
-    'scripts/radio/**',
-    'scripts/comment/**',
     'lib/**',
     'conftest.py',
     'requirements*.txt',
     'brains/**',
-    'config/games/**',
+    # tests/ reads the shipped configuration, the launchers and the systemd units
+    # directly (config/docich.toml alone is used by dozens of test files), so a
+    # change to only those files must not skip the suite.
+    'config/**',
+    'bin/**',
+    'scripts/**',
+    'tools/**',
     # The shared broadcast HTML/JS is production UI with its own template and
     # browser contracts; an overlay-only change must not skip the suite.
     'overlays/**/*.mjs',
     'overlays/**/*.html',
     'overlays/**/*.json',
-    'tools/hanjuku_speedrun_fork.py',
     '.github/workflows/ci.yml',
     '.github/scripts/ci_test_scope.py',
     '.github/scripts/ci_trigger_paths.py',

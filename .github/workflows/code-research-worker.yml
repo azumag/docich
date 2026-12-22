@@ -1,0 +1,38 @@
+name: Code Research Worker
+
+on:
+  pull_request:
+    paths:
+      - ".node-version"
+      - "workers/code-research/**"
+      - ".github/workflows/code-research-worker.yml"
+  push:
+    branches: [main]
+    paths:
+      - ".node-version"
+      - "workers/code-research/**"
+      - ".github/workflows/code-research-worker.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-research-worker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: workers/code-research
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .node-version
+      - name: Run the offline worker tests (stdlib node:test only)
+        run: npm test

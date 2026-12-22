@@ -26,8 +26,9 @@ concurrency:
 
 jobs:
   python-syntax:
-    needs: test-scope
-    if: needs.test-scope.outputs.suite != 'none'
+    # Runs on every pull request, whatever test-scope decided: an ops-only change
+    # selects no suite, so gating this job on the suite skipped the very tree
+    # #4741 added it for.
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -38,7 +39,19 @@ jobs:
         # ops/ is compiled too: #4740 pushed an unresolved conflict marker into
         # ops/vm_actions/collect_diagnostics.py behind a green python-syntax job
         # because only src/ and tests/ were checked (#4741).
-        run: python3 -m compileall -q src tests ops
+        run: python3 -m compileall -q src tests ops scripts tools brains bench .github/scripts
+      - name: Reject names and literals that can only be mistakes
+        # Undefined names, locals read before assignment, repeated dict keys and
+        # broken format strings compile fine and fail at run time. The generated
+        # speedrun copy is not edited by hand, so it is left out.
+        run: |
+          pipx run ruff==0.17.8 check --isolated --select E9,F50,F601,F632,F70,F821,F823 \
+            --exclude src/docich/hanjuku_speedrun,tests/hanjuku_speedrun \
+            src tests ops scripts tools brains bench .github/scripts
+      - name: Reject shell errors bash -n cannot see
+        # Error severity only (e.g. ``local`` outside a function). SC2148 is
+        # excluded because sourced libraries have no shebang.
+        run: git ls-files -z 'ops/*.sh' 'scripts/*.sh' 'lib/*.sh' | xargs -0 shellcheck -s bash -S error -e SC2148
 
   workflow-lint:
     # #5997 merged a vm-operations.yml whose `if:` expression had one paren
@@ -290,4 +303,4 @@ jobs:
         run: |
           expected=success
           if [ "$SUITE" = none ]; then expected=skipped; fi
-          [ "$SCOPE_RESULT" = success ] && [ "$SYNTAX_RESULT" = "$expected" ] && [ "$TESTS_RESULT" = "$expected" ] && [ "$LINT_RESULT" = success ]
+          [ "$SCOPE_RESULT" = success ] && [ "$SYNTAX_RESULT" = success ] && [ "$TESTS_RESULT" = "$expected" ] && [ "$LINT_RESULT" = success ]
