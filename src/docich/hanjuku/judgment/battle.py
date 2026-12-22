@@ -4919,6 +4919,12 @@ OKUNOTE_REDRAW_LIMIT = 4         # draws per fight, the first one included
 # end with おくのて; the others keep the limits. Still finite, so a fight that
 # moves neither HP cannot hold the corner forever.
 OKUNOTE_LAST_STAND_DRAWS = 12
+# Owner 2026-12-22: against a summoned monster everyone but the protected
+# generals gives up after about three draws (g1754 22:34-23:19: 17-25 draws,
+# five to seven minutes each, and the castle fell anyway). A monster at about
+# 200 HP or less is within reach, so it may be drawn against without this limit.
+OKUNOTE_SUMMON_DRAW_LIMIT = 3
+OKUNOTE_SUMMON_REACHABLE_HP = 200
 OKUNOTE_REDRAW_HP_FLOOR = 48     # しんだフリ at Lv1: a best-of-3 this bad is ~5%
 EGG_WALL_DAMAGE = 4          # gcgx battle.html: a hit against the edge costs 4 HP
 DEFENDER_EGG_OPEN_LIMIT = 3
@@ -5145,6 +5151,19 @@ def okunote_last_stand(cur):
     return strong_statically_egg_bearing_general(cur.get('ally'))
 
 
+def okunote_summon_reachable(enemy_hp):
+    return type(enemy_hp) is int and 0 < enemy_hp <= OKUNOTE_SUMMON_REACHABLE_HP
+
+
+def okunote_summon_draws_spent(cur, enemy_hp=None):
+    """Whether おくのて against this fight's summon has had its share."""
+    if okunote_last_stand(cur):
+        return False
+    if okunote_summon_reachable(cur.get('summon_enemy_hp') if enemy_hp is None else enemy_hp):
+        return False
+    return int(cur.get('okunote_summon_draws') or 0) >= OKUNOTE_SUMMON_DRAW_LIMIT
+
+
 def okunote_place_possible(mem, cur):
     """Whether this fight can offer おくのて: our castle, or a place nobody read.
 
@@ -5193,8 +5212,13 @@ def _defender_summon_preempt(mem, cur):
     # docich#6866: a futile redraw loop (combat_return clears every per-draw
     # guard) latches off here once flows/okunote.combat_return has measured
     # OKUNOTE_SUMMON_STALL_DRAWS completed draws without the summon HP
-    # falling.  Owner 2026-11-03 unlimited redraws are otherwise preserved.
-    if cur.get('okunote_summon_stalled'):
+    # falling.  A summon that has since come within reach reopens it, up to the
+    # idle bound every general keeps.
+    if cur.get('okunote_summon_stalled') and not (
+            okunote_summon_reachable(enemy_hp)
+            and int(cur.get('okunote_summon_no_progress_draws') or 0) < OKUNOTE_LAST_STAND_DRAWS):
+        return None
+    if okunote_summon_draws_spent(cur):
         return None
     # The latch outlives the summon. Back in a melee we lead, just clash on; a
     # summon panel sets card_summon_observed again and reopens this route.
@@ -5226,9 +5250,8 @@ def _defender_summon_preempt(mem, cur):
     draws = int(cur.get('okunote_draws') or 0)
     if not resources_free:
         return None
-    # Owner 2026-11-03: 敵の召喚獣が残っている間は、おくのてを何度でも
-    # 引き直して倒し切る。抽選回数を理由に通常メニュー(こうげき)へ戻さない。
-    # メニューを開く回数・未読時の上限は従来どおり有界。
+    # Owner 2026-11-03 の「倒し切るまで引き直す」は、2026-12-22 から保護対象の
+    # 将軍か、残りHPが届く範囲の召喚獣に限る（okunote_summon_draws_spent）。
     return {'resources_basis': ('observed_okunote_only' if cur.get('okunote_only_observed')
                                 else 'summon_menu_egg_unavailable' if cur.get('summon_egg_unavailable')
                                 else 'own_egg_empty_no_cards'),
@@ -5320,6 +5343,8 @@ def _defender_summon_last_resort(mem, cur, reading):
     if ((type(enemy) is int and 0 < enemy <= EGG_WALL_DAMAGE)
             or _summon_low_hp_safe_for_attack(cur, ally_hp=hp, enemy_hp=enemy)):
         return False   # 通常攻撃で仕留められる残りHPでは奥の手を使わない
+    if okunote_summon_draws_spent(cur, enemy):
+        return False
     return (type(hp) is int and type(enemy) is int and 0 < hp <= OKUNOTE_MAX_SELF_DAMAGE
             and all(type(v) is int and v > 0 for v in starts)
             and type(general_max_hp(cur.get('enemy'))) is int
