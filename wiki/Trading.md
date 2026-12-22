@@ -14,8 +14,9 @@ docichの取引機能は、暗号資産のPAPER（模擬売買）とLIVE（実�
   read-onlyのHTML/canvasダッシュボード（`paper-view`、loopback 8799）で、9枠の読み上げ
   （AI台本または決定論フォールバック）を行い、音声完了後に元のゲームへ戻る。
   `live_eligible = false` はカタログ検証で固定され、コーナー自体は注文を出さない。
-  読み上げの9枠にはLIVE（本番の資金）の結果の枠もあり、実現損益・決済件数・直近の昇格を
-  LIVE台帳から読み取り専用で作って、PAPERと区別して伝える。残高と注文・約定のIDは出さない。
+  読み上げの9枠にはLIVE（本番の資金）の結果の枠もあり、総資金・投入額・総資産・
+  損益・決済件数・直近の昇格などをLIVE台帳から読み取り専用で作って、PAPERと区別して伝える。
+  注文・約定のIDは出さない。
 - 常駐workerは `[trading].paper_worker_enabled = true` のとき `docich up` の `trading` window
   （または同等の起動）で動く。本番live profileは有効で、周期60秒、仮想資金は設定値
   `paper_capital_jpy`、通知・通知読み上げも有効。既定の `config/docich.toml` では無効である。

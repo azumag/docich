@@ -7,7 +7,7 @@
 
 本番では `docich-corner-rotation.timer` が毎分 `corner-rotation tick` を実行する。
 実際の開始・境界待ち・停止・復帰は共通の GameSwitch と program slot を通る。
-テキストベースゲーム・NetHack・半熟英雄の実行中は、ソ連ゲームを止めずに裏で進め、
+テキストベースゲーム・NetHack・半熟英雄（スピードランを含む）の実行中は、ソ連ゲームを止めずに裏で進め、
 小窓（PiP）で表示する。詳細は [[soren game|Game-Sorengame]]。
 
 ## コーナー一覧
@@ -19,7 +19,7 @@
 |---|---|---|---|---|---|
 | テキストベースゲーム | CLIゲーム17本を1枠で1本ずつ実行 | short | 自動（実行可能なゲームのみ） | なし | `docs/corner-rotation.md`、`docs/games/*.md` |
 | NetHack | 長期攻略。保存と再開、1試合境界、10分停滞で終了 | long | 自動 | あり（`[nethack.narration]`） | `docs/games/nethack.md` |
-| 半熟英雄 | SFC版をscript botで自動プレイ。ゲームオーバーまたは300秒停滞で終了 | long | 自動（ROM/coreが揃うVMのみ） | あり（場面実況・15分実況） | `docs/games/hanjuku-hero.md`、`docs/hanjuku_script_bot.md` |
+| 半熟英雄 | SFC版をscript botで自動プレイ。ゲームオーバーまたは300秒停滞で終了 | long | 自動（ROM/coreが揃うVMのみ） | あり（場面実況・30分ごとの進行実況） | `docs/games/hanjuku-hero.md`、`docs/hanjuku_script_bot.md` |
 | 半熟英雄 スピードラン | 半熟英雄のRTA版。`manual_only = true` | long | 手動のみ | あり（同コピー設定） | `docs/features/hanjuku-speedrun-corner.md` |
 | 暗号通貨 | PAPERの模擬売買ダッシュボードと9枠の読み上げ | medium | 自動 | あり（台本＋決定論フォールバック） | `docs/operations/paper-corner-comments.md` |
 | ソ連ゲーム91 | Mac/Windowsのリモートレンダラーで91人対戦を表示 | medium | 自動（接続情報が必要） | あり（開始・終了告知） | `docs/operations/soren91-macos-agent.md` |

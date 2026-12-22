@@ -106,7 +106,7 @@ soviet_now 側のワーカーがそれらを呼び出す。
 - `!civ focus <query>` / `!civ watch <query>` / `!文明注目 <query>` / `!civ clear` /
   `!文明解除`: AI文明観察日記の注目対象を最新優先で更新する。通常のコーナー実行中でも使える。
 - TRPGコーナーはTwitchアンケートを優先し、使えないとき（本番は `TWITCH_POLLS_ENABLED=0`。2026-12-22 実測）はチャットの `!1`〜`!4`（`1` や
-  `!vote 1` も可）と `!accuse <容疑者> <トリック>` を読む。
+  `!vote 1` も可）と `!accuse <容疑者> [トリック]` を読む。
 - `!rensa` は連鎖パズル対戦用だが、同コーナーは `enabled = false` で停止中である。
 - 特権操作を要求するコマンドは `games/soviet_now/lib/twitch_command_registry.sh` で
   deny-by-default。viewer role 以外は認証済みtransportが有効になるまで許可されない。

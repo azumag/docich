@@ -104,7 +104,7 @@ stdout/stderrはVMのprivate logに留まり、Actionsには終了コードや�
 
 - **read-only diagnostics**: `VM operations` の `operation=diagnostics -f target=production -f ref=main`。
   owner-onlyのgatewayがproduction HEADとtracked-cleanを検証し、固定collectorを60秒timeoutで実行する。
-  出力はgatewayが型・サイズ・secret-like keyを再検証し、stdout 64KiB・JSON 49KiB・文字列500字・
+  出力はgatewayが型・サイズ・secret-like keyを再検証し、stdout 64KiB・JSON 64KiB（collector側の上限は56KiB）・文字列500字・
   list 100件・深さ8に収める。worker、queue、AI、改善、コーナー、stream、comment_screen、
   market_paper、audio_priority、host_metrics、storage breakdownなどを固定fieldで返す。
   任意コマンドの実行結果を返す経路ではない。
