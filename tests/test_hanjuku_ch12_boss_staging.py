@@ -549,3 +549,41 @@ def test_a_cancelled_sortie_does_not_rebuild_the_unread_staging_list():
         assert 'sortie_record_observed_ended' in decisions(mem)
         assert _world(mem)['garrison'].get(source) == expected
         mem['_records'].clear()
+
+
+def test_an_old_list_does_not_resume_the_staging_against_a_newer_reading():
+    mem = ready_memory()
+    mem['boss_staging'].update(phase='abandoned', reverts=4)
+    mem['tick'] = 1800
+    _world(mem)['garrison_tick'][STAGE] = 1500           # an older whole read names him
+    mem['hero_post'] = {'castle': 'ディランダ', 'tick': 1700}
+    mem['boss_staging']['since'] = 1750
+    assert routes.staging_arm(mem) == 'abandoned'
+    mem['hero_post'] = {'castle': STAGE, 'tick': 1700}
+    assert routes.staging_arm(mem) == 'ready'
+
+
+def test_only_an_unsettled_location_voids_the_heros_own_status():
+    mem = ready_memory()
+    mem['tick'] = 1800
+    _hero_status(mem, STAGE, 1700)
+    mem['general_statuses']['dirty'] = {HERO: ['egg', 'hp']}
+    assert routes._hero_status_tick(mem, STAGE) == 1700
+    mem['general_statuses']['dirty'] = {HERO: ['location']}
+    assert routes._hero_status_tick(mem, STAGE) is None
+
+
+def test_a_battle_during_the_walk_voids_the_walks_older_reading():
+    from docich.hanjuku.os_layer import roster
+    from docich.hanjuku.state.regions import flow
+    mem = ready_memory()
+    _hero_status(mem, STAGE, 1000)
+    mem['general_statuses']['partial'] = True
+    walk = {'scope': [12, mem['month']], 'identity': None, 'dirty': [],
+            'statuses': {HERO: {'location': 'castle', 'castle': STAGE, 'tick': 1150}}}
+    flow(mem)['post_month_status'] = walk
+    mem['tick'] = 1200
+    roster._dirty_persistent(mem, [HERO], fields=('location',))
+    assert routes._hero_status_tick(mem, STAGE) is None
+    walk['statuses'][HERO]['tick'] = 1250                # read again after the battle
+    assert routes._hero_status_tick(mem, STAGE) == 1250

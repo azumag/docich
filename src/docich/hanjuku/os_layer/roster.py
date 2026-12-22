@@ -266,6 +266,10 @@ def _dirty_persistent(mem, names=None, fields=('hp', 'location', 'egg')):
         if name in cache['statuses']:
             stale = set(cache.setdefault('dirty', {}).get(name) or ())
             cache['dirty'][name] = sorted(stale | set(fields))
+            if 'location' in fields:
+                # A walk in progress reads into its own book: the tick tells
+                # whether that reading is older than what unsettled this one.
+                cache.setdefault('location_dirty_tick', {})[name] = int(mem.get('tick') or 0)
 
 
 def record_join(mem, name):

@@ -1263,6 +1263,8 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
             keep = _hero_move_source_keep(mem, donor)
             if NAME in live:
                 keep = max(keep, 2)
+            if chapter == 12 and routes.staging_phase(mem) == 'ready':
+                keep = max(keep, _garrison_want(mem, donor))   # do not undo its reinforcement
             spares = [g for g in live if g != NAME and not _boss_companion_unfit(mem, g)]
             spares = _sortie_ordered(mem, spares, weakest_first=True)
             for general in spares[:max(0, min(len(set(live)) - keep, want))]:
@@ -1352,12 +1354,89 @@ def _ch12_home_hub_gather(mem, owned, busy, heading=()):
 THIN_GARRISON_WANT = 2       # defenders a captured castle should hold
 THIN_GARRISON_LIMIT = 2      # reinforcements per plan
 THIN_GARRISON_SPARES = 4     # the hub keeps at least this many for its sorties
+# Owner 2026-12-22: ファンゴルがすぐ取り返される、守りの人数が足りない. g1754 held it
+# with one general (lost 15:56), then with two against five attacks in half an hour
+# (lost 17:13); two counted as enough, so nobody else was ever sent.
+# Owner 2026-12-22: 第12話は守備3人が最低必要、とくにファンゴル・アファニア。
+# アルマムーン・ラグナグ・アトランテなど、ボスから遠く狙われにくい城は2人でよい。
+CH12_GARRISON_WANT = 3
+CH12_FRONT_CASTLES = ('ファンゴル', 'アファニア')
+CH12_REAR_CASTLES = ('アルマムーン', 'ラグナグ', 'アトランテ', 'ユーフォニア')
+CONTESTED_TICKS = 3600       # about two months: the enemy returns to the castle it wants
+CONTESTED_WANT = 4           # defenders a recently attacked castle should hold
+CONTESTED_FIRST = 3          # up to this many are sent before the next boss wave
+RETAKE_LEAD_WAVE = 2         # retakes of one castle sent before the next boss wave
+CONTESTED_LIMIT = 4          # reinforcements per plan while a castle is contested
+CONTESTED_MARCH_TICKS = 1800  # an unread march older than this no longer counts as help
+WAVE_TURN = 3                # retakes and transfers launched before a boss wave gets its turn
+
+
+def _contested(mem, castle):
+    """The enemy attacked this castle within the last ``CONTESTED_TICKS``."""
+    tick = (mem.get('defense_seen') or {}).get(castle)
+    return type(tick) is int and 0 <= int(mem.get('tick') or 0) - tick <= CONTESTED_TICKS
+
+
+def _garrison_want(mem, castle):
+    """Defenders this castle should hold while the hub has generals to spare."""
+    base = (CH12_GARRISON_WANT
+            if mem.get('chapter') == 12 and castle not in CH12_REAR_CASTLES
+            else THIN_GARRISON_WANT)
+    if not _contested(mem, castle):
+        return base
+    return CONTESTED_WANT if base >= CH12_GARRISON_WANT or mem.get('chapter') != 12 else base + 1
+
+
+def _inbound_defenders(mem, castle, heading=()):
+    """(marching, arrived) into ``castle`` that its list does not show yet.
+
+    A transfer or a retake counts once, from launch until the list is read
+    again, also after it went overdue or was reported as arrived, but never
+    longer than ``CONTESTED_MARCH_TICKS``: a march that old was lost.
+    """
+    world = _world(mem)
+    now = int(mem.get('tick') or 0)
+    read = (world.get('garrison_tick') or {}).get(castle)
+    names = (world.get('garrison') or {}).get(castle)
+    names = names if isinstance(names, list) else ()
+    marching = arrived = 0
+    for step, sortie in (world.get('sorties') or {}).items():
+        if not isinstance(sortie, dict) or type(sortie.get('tick')) is not int:
+            continue
+        order = (world.get('launched_orders') or {}).get(step) or {}
+        target = sortie.get('target') or sortie.get('planned_target') or order.get('target')
+        if (target != castle or sortie.get('general') in names
+                or type(read) is int and sortie['tick'] <= read
+                or not 0 <= now - sortie['tick'] < CONTESTED_MARCH_TICKS):
+            continue
+        if sortie.get('status') in ('en_route', 'launched_unconfirmed', 'overdue'):
+            marching += 1
+        elif sortie.get('status') == 'arrived':
+            arrived += 1
+    return max(marching, 1 if castle in heading else 0), arrived
+
+
+def _boss_wave_turn(mem):
+    """``WAVE_TURN`` other launches have gone out since the last boss wave.
+
+    Reinforcing one attacked castle after another must not hold the boss wave
+    back for ever.
+    """
+    rows = [s for s in (_world(mem).get('sorties') or {}).values()
+            if isinstance(s, dict) and type(s.get('tick')) is int
+            and s.get('status') != 'cancelled']
+    last = max((s['tick'] for s in rows
+                if chart.is_boss_castle(s.get('target') or s.get('planned_target'))), default=-1)
+    return sum(s.get('purpose') in ('retake', 'move') and s['tick'] > last
+               for s in rows) >= WAVE_TURN
 
 
 def _thin_garrison_moves(mem, owned, busy, heading=()):
-    """第11・12話のボス攻略中、守備1名の城へハブから2人目を先に送る移動。
+    """第11・12話のボス攻略中、守備の薄い城へハブから将軍を先に送る移動。
 
-    完全に読めた名簿だけを根拠にし、行軍中・到着未確認の城は対象にしない。
+    目標人数は ``_garrison_want``（第12話は3名、後方は2名、最近攻められた城は上乗せ）。行軍中・到着未確認の
+    将軍も守備として数え、足りている城には送らない。
+    根拠は完全に読めた名簿だが、最近攻められた城だけは名簿が未読でも1名とみなす。
     送るのは主人公が居るハブの余剰からで、残留数と出撃用の余剰を残す。
     卵持ちを優先する（敵の開幕召喚に、卵なしの守備将軍は打つ手がない）。
     """
@@ -1369,16 +1448,32 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
         return []
     garrison = _world(mem).get('garrison') or {}
     home = chart.home_castle(chapter)
-    thin = []
+    thin, needs = [], {}
+    lost_track = set(_world(mem).get('general_location_unknown') or ())
     for castle in owned:
         names = garrison.get(castle)
+        want = _garrison_want(mem, castle)
+        if _contested(mem, castle):
+            if not isinstance(names, list):
+                names = ['?']       # just retaken, list unread: the winner stands there
+            elif names:
+                # A defender who lost his battle stays on the list until it is
+                # read; the castle is still ours, so somebody stands there.
+                names = [n for n in names if n not in lost_track] or ['?']
         if (castle in (hub, home) or chart.is_boss_castle(castle)
-                or not isinstance(names, list) or not names
-                or len({n for n in names if isinstance(n, str)}) >= THIN_GARRISON_WANT
-                or castle in heading or routes.unread_dispatches(mem, castle)
+                or not isinstance(names, list) or (not names and not _contested(mem, castle))
+                or routes.source_unlisted(mem, castle)      # the plan drops moves into it
                 or not routes.allowed(mem, hub, castle)
                 or not routes.transfer_allowed(mem, hub, castle)):
             continue
+        marching, arrived = _inbound_defenders(mem, castle, heading)
+        # The unnamed defender is one of those who arrived, if anybody did.
+        standing = (max(1, arrived) if names == ['?']
+                    else len({n for n in names if isinstance(n, str)}) + arrived)
+        held = standing + marching
+        if held >= want:
+            continue
+        needs[castle] = (held, want)
         # A leg that failed this month must not use up another castle's slot.
         if _filter_failed_move_legs(mem, [{'source': hub, 'target': castle}]):
             thin.append(castle)
@@ -1394,13 +1489,32 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
     # one defender may not leave it (``_interim_source``): staff those first.
     gates = {_march_blocker(chapter, hub, c, owned) for c in mem.get('lost') or ()
              if c in chart.castles(chapter) and c not in owned}
-    thin.sort(key=lambda c: (c not in gates, _enemy_distance(mem, c), c))
-    return [{'general': general, 'source': hub, 'target': castle, 'cards': [],
-              'after': None, 'purpose': 'move', 'thin_garrison': True,
-              **({'retake_gate': True} if castle in gates else {}),
-              'note': f'暫定: 守備1名の{castle}が一戦で落ちないよう、'
-                      f'{_general_label(general)}を{hub}から送る'}
-             for general, castle in zip(spares[:max(0, min(room, THIN_GARRISON_LIMIT))], thin)]
+    thin.sort(key=lambda c: (c not in gates, not _contested(mem, c),
+                             _enemy_distance(mem, c), c))
+    front = CH12_FRONT_CASTLES if chapter == 12 else ()
+    pressed = {c for c in thin if c in front or _contested(mem, c)}
+
+    # The castles the enemy goes for are filled to three first, then every
+    # castle's next defender before anyone's second one.
+    slots = [(castle, extra) for castle in thin
+             for extra in range(needs[castle][1] - needs[castle][0])]
+    slots.sort(key=lambda s: (not (s[0] in pressed or s[0] in gates)
+                              or needs[s[0]][0] + s[1] >= CONTESTED_FIRST,
+                              needs[s[0]][0] + s[1], thin.index(s[0])))
+    limit = CONTESTED_LIMIT if pressed else THIN_GARRISON_LIMIT
+    out = []
+    for general, (castle, extra) in zip(spares[:max(0, min(room, limit))], slots):
+        held = needs[castle][0] + extra
+        out.append({
+            'general': general, 'source': hub, 'target': castle, 'cards': [],
+            'after': None, 'purpose': 'move', 'thin_garrison': True,
+            **({'retake_gate': True} if castle in gates and not extra else {}),
+            **({'contested': True} if castle in pressed and held < CONTESTED_FIRST else {}),
+            'note': (f'暫定: 攻められている{castle}を守り切るため、{_general_label(general)}を{hub}から送る'
+                     if _contested(mem, castle) else
+                     f'暫定: 守備{held}名の{castle}が落ちないよう、'
+                     f'{_general_label(general)}を{hub}から送る')})
+    return out
 
 
 def _boss_wave_marching(mem):
@@ -3688,21 +3802,30 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             lead_wave = [wave]
             boss_queue = [o for o in boss_queue if o is not wave]
             lead_due, late_due = [], due_orders
-            lead_thin = [o for o in thin_moves if o.get('retake_gate') is True]
-            late_thin = [o for o in thin_moves if o.get('retake_gate') is not True]
-            # 既に奪還が向かっている城への追加の奪還はボス波の後でよい（同日 16:19-16:28、
+            # 攻められている城の増援もボス波より先（オーナー 2026-12-22: 守りの人数が足りない）。
+            # ただし奪還と補充だけが WAVE_TURN 件続いたら、ボス波を1件先に出す。
+            wave_turn = _boss_wave_turn(mem)
+            lead_ids = {id(o) for o in thin_moves
+                        if o.get('retake_gate') is True
+                        or (o.get('contested') is True and not wave_turn)}
+            lead_thin = [o for o in thin_moves if id(o) in lead_ids]
+            late_thin = [o for o in thin_moves if id(o) not in lead_ids]
+            # 奪還は1城につき2人までボス波より先に続けて出す。2人目は、取り返した城の
+            # 守りになる（同オーナー指摘）。3人目からはボス波の後（同日 16:19-16:28、
             # ファンゴルへ3人続けて出し、その間ボス波は出なかった）。
-            marching = {s.get('target') or s.get('planned_target')
-                        for s in (_world(mem).get('sorties') or {}).values()
-                        if isinstance(s, dict) and s.get('purpose') == 'retake'
-                        and s.get('status') in ('en_route', 'launched_unconfirmed')
-                        and type(s.get('tick')) is int
-                        and 0 <= int(mem.get('tick') or 0) - s['tick'] < SORTIE_BUSY_TICKS}
+            heads = [s.get('target') or s.get('planned_target')
+                     for s in (_world(mem).get('sorties') or {}).values()
+                     if isinstance(s, dict) and s.get('purpose') == 'retake'
+                     and s.get('status') in ('en_route', 'launched_unconfirmed')
+                     and type(s.get('tick')) is int
+                     and 0 <= int(mem.get('tick') or 0) - s['tick'] < SORTIE_BUSY_TICKS]
+            marching = {c for c in heads if heads.count(c) >= (1 if wave_turn else RETAKE_LEAD_WAVE)}
             late_retakes = [o for o in (*front, *urgent_retakes)
                             if o.get('purpose') == 'retake' and o.get('target') in marching]
             late_ids = {id(o) for o in late_retakes}
             front = [o for o in front if id(o) not in late_ids]
             urgent_retakes = [o for o in urgent_retakes if id(o) not in late_ids]
+    rotated = {}
     for order in (*lead_due, *hub_gather, *home_relay, *front, *urgent_retakes, *lead_thin,
                   *lead_wave, *late_retakes, *late_due, *late_thin, *staffing, *boss_queue,
                   *staging_follower_moves,
@@ -3712,6 +3835,14 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 and order.get('source_probe') is not True
                 and order.get('roster_probe') is not True):
             continue        # a self-target order can never move anyone and the game rejects it
+        if (chapter == 12 and order.get('garrison_rotate') is True
+                and order.get('source') not in (chart.hero_hub(12), chart.home_castle(12))):
+            # Evening out the castles must not thin one below its own target.
+            source = order['source']
+            here = len(set((_world(mem).get('garrison') or {}).get(source) or ()))
+            if here - rotated.get(source, 0) <= _garrison_want(mem, source):
+                continue
+            rotated[source] = rotated.get(source, 0) + 1
         if order.get('purpose') == 'move':
             leg = (order.get('source'), order.get('target'))
             if (leg[1], leg[0]) in pairs:
