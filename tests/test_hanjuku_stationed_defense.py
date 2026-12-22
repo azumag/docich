@@ -66,13 +66,15 @@ def test_a_captured_castle_is_defended_only_after_the_assault_has_settled():
     assert (cur['side'], cur['castle']) == ('defense', 'アファニア')
 
 
-@pytest.mark.parametrize('change', ['launched', 'castle_lost', 'expired', 'other_general', 'lost_fight'])
+@pytest.mark.parametrize('change', ['launched', 'retired', 'castle_lost', 'expired', 'other_general', 'lost_fight'])
 def test_no_station_is_invented(change):
     mem = won(**({'ally_hp': 0, 'enemy_hp': 26} if change == 'lost_fight' else {}))
     mem['tick'] += 100
     if change == 'launched':
         world(mem).setdefault('sorties', {})['A:x'] = {
             'general': 'クミン', 'status': 'overdue', 'target': 'ラグナグ', 'tick': 1050}
+    elif change == 'retired':
+        world(mem)['retired_sorties'] = {'A:x': [{'general': 'クミン', 'tick': 1050}]}
     elif change == 'castle_lost':
         mem['captured'].remove(CASTLE)
     elif change == 'expired':

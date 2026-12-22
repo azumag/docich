@@ -83,7 +83,9 @@ def _stationed_defense(mem, general):
     if castle not in (mem.get('captured') or []) or chart.is_boss_castle(castle):
         return None
     for pool in (_world(mem).get('sorties'), _world(mem).get('retired_sorties')):
-        rows = pool.values() if isinstance(pool, dict) else pool if isinstance(pool, list) else ()
+        # A sortie row, or the list of attempts retired under one step.
+        rows = [sortie for row in (pool.values() if isinstance(pool, dict) else ())
+                for sortie in (row if isinstance(row, list) else (row,))]
         for sortie in rows:
             if (isinstance(sortie, dict) and sortie.get('general') == general
                     and (type(sortie.get('tick')) is not int or sortie['tick'] > row['tick'])):
