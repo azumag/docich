@@ -496,6 +496,16 @@ def test_another_generals_recall_does_not_drop_a_house_trip():
     assert 'recall' not in _flow(mem) and _flow(mem)['house']['phase'] == 'travel'
 
 
+def test_a_return_already_sent_is_not_ordered_again_after_the_arrival():
+    mem, name = travelling({'stage': 'await_dispatch', 'general': 'チコリ', 'input_sent': True,
+                            'requested_tick': 1})
+    arrival = Screen([], None, f'{name}しょうぐんがあたしのいえをたずねてきた', kind='text')
+    assert house.step(arrival, mem, None) is None
+    from docich.hanjuku.flows import post_month_status as post
+    assert 'recall' not in _flow(mem) and 'recall_interrupted' not in _flow(mem)
+    assert post._recall_was_dispatched(mem, 'チコリ', since=1)
+
+
 @pytest.mark.parametrize('recall,misses', [
     ({'stage': 'hero_focus', 'hero': True}, None),
     ({'stage': 'to_camp'}, None),                      # whose camp is unknown

@@ -1668,8 +1668,8 @@ def _step_once(screen, mem, frame):
             # The arrival is on screen: the game left the recall's menus. The
             # camp is found again once the repair is over, at no cost to the
             # monthly task's retries. This look's own call answers the arrival.
-            _flow(mem).pop('recall', None)
-            _flow(mem)['recall_interrupted'] = int(mem.get('tick') or 0)
+            from .recall import yield_to_house_arrival
+            yield_to_house_arrival(mem)
             _record(mem, 'recall_yielded', reason='派遣した将軍が家へ着いたため、別の将軍の帰還操作より到着の応対を先にする')
             return None
         else:
