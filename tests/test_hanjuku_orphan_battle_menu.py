@@ -242,3 +242,73 @@ def test_partial_egg_battle_menu_keeps_orphan_owner(change):
            'orphan_battle_menu': {'identity': IDENTITY, 'attempts': 1}}
     assert orphan_battle_menu_step(menu, mem) == []
     assert mem['orphan_battle_menu']['attempts'] == 1
+
+
+def _opening_observations(policy):
+    """The panel, then the box the held B opened (chapter 12, replayed)."""
+    state, seen = {'policy': policy}, []
+    for name in ('g1754-opening-panel.png', 'g1754-opening-menu.png'):
+        actions, state = decide(read_png(ROOT / name).resized(),
+                                json.loads(json.dumps(state)), run_identity=IDENTITY)
+        seen.append((actions, [r.get('decision') for r in state['_records']]))
+    return seen, state['policy']
+
+
+def test_opening_menu_is_used_for_the_egg_instead_of_being_closed():
+    # g1754 ch12 2026-12-22 19:05: エダム entered at 4 HP, the 67 ms B was lost
+    # in the fade, and the first clash ended the fight with the egg unused.
+    seen, policy = _opening_observations(
+        {'chapter': 12, 'tick': 8740, 'month': '12-1', 'name': {'done': True}})
+    (panel_actions, _), (menu_actions, decisions) = seen
+    assert panel_actions == [{'type': 'pad', 'buttons': ['b'], 'hold_ms': 1000}]
+    assert 'battle_opening_menu_adopted' in decisions
+    assert 'battle_menu_context_recheck' not in decisions
+    assert [a['buttons'] for a in menu_actions] == [['a']]
+    assert policy['battle']['ally'] == 'チコリ'
+    assert policy['battle']['survival']['egg_attempted'] is True
+
+
+@pytest.mark.parametrize('change', [
+    lambda mem: mem.pop('opening_menu_b_sent'),
+    lambda mem: mem.pop('battle_opening_panel'),
+    lambda mem: mem.update(tick=200),
+    lambda mem: mem['battle_opening_panel'].update(enemy_hp=0),
+    lambda mem: mem.update(battle_seen=['リディア', 'エダム']),
+])
+def test_opening_menu_is_not_adopted_without_a_fresh_matching_panel(change):
+    from docich.hanjuku.flows.battle import adopt_opening_menu
+    mem = {'_records': [], 'tick': 101, 'battle_seen': ['カミュ', 'エダム'],
+           'opening_menu_b_sent': {'reading': ['カミュ', 'エダム'], 'issued_at': 0.0},
+           'battle_opening_panel': {'enemy': 'カミュ', 'ally': 'エダム', 'enemy_hp': 73,
+                                    'ally_hp': 4, 'army': None, 'tick': 100}}
+    kept = deepcopy(mem)
+    assert adopt_opening_menu(screen('battle_menu'), kept)['ally'] == 'エダム'
+    assert kept['battle']['command_open_pending']['owner'] == 'survival'
+    change(mem)
+    assert adopt_opening_menu(screen('battle_menu'), mem) is None
+    assert 'battle' not in mem
+
+
+def test_a_garbled_opening_name_does_not_open_a_record():
+    from docich.hanjuku.flows.battle import adopt_opening_menu
+    mem = {'_records': [], 'tick': 101, 'battle_seen': ['カミュ', 'エタム'],
+           'opening_menu_b_sent': {'reading': ['カミュ', 'エタム'], 'issued_at': 0.0},
+           'battle_opening_panel': {'enemy': 'カミュ', 'ally': 'エタム', 'enemy_hp': 73,
+                                    'ally_hp': 4, 'army': None, 'tick': 100}}
+    assert adopt_opening_menu(screen('battle_menu'), mem) is None
+    assert 'battle' not in mem
+
+
+def test_only_a_single_b_is_held_open():
+    from docich.hanjuku.os_layer.commands import hold_a, hold_battle_open, pad
+    from docich.hanjuku_screen import Battle
+    from docich.hanjuku_font import TextLine
+    panel = Screen([], None, '', kind='battle', battle=Battle('カミュ', 73, 'エダム', 4))
+    assert hold_battle_open([pad('b')], panel) == [pad('b', 60)]
+    for other in ([], None, [hold_a()], [pad('b'), pad('a')]):
+        assert hold_battle_open(other, panel) == other
+    # A card list over the panel: this B closes the list.
+    row = TextLine(176, tuple((176 + 8 * i, ch) for i, ch in enumerate('クースカン')))
+    listed = Screen([], None, '', kind='battle', battle=panel.battle, menu_rows=[row])
+    assert hold_battle_open([pad('b')], listed) == [pad('b')]
+    assert hold_battle_open([pad('b')], Screen([], None, '', kind='battle')) == [pad('b')]

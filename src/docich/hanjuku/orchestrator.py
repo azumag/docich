@@ -24,7 +24,7 @@ from .judgment.balloon import balloon_turn_boundary
 from .state.recall_phases import RecallStage
 from .strategy import campaign, card_census as card_census_booking, edition, goals, orders as strategy_orders
 from .os_layer import readers
-from .os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, hold_a
+from .os_layer.commands import BATTLE_TEXT_HOLD_A_FRAMES, hold_a, hold_battle_open
 from .os_layer.navigation import observe_jump_foreground
 from .os_layer.phase import classify, shop_exit_confirmation
 from .version import BOT_VERSION
@@ -2839,6 +2839,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A planned summon-preemption must not become a blind A on an unfinished
     # command menu, or be replaced by an old monthly/house transaction.
     battle_flow.note_duel_event(screen, mem)
+    battle_flow.adopt_opening_menu(screen, mem)
     recall_flow.note_battle_interruption(screen, mem)
     # A camp recall already in flight outranks the sortie plan's castle jump
     # on the field map and on the camp menu. The jump's confirm A otherwise
@@ -3091,7 +3092,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     elif card_list:
         actions=battle_menus_flow.card_list_step(screen,mem)
     elif kind=='battle':
-        actions=battle_flow.battle_step(screen,mem)
+        actions=hold_battle_open(battle_flow.battle_step(screen,mem), screen)
     elif kind=='egg_choice_menu':
         actions=battle_menus_flow.egg_choice_step(screen,mem)
     elif kind=='monster_menu':

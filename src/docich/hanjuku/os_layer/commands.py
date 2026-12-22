@@ -43,6 +43,13 @@ PAGE_TURN_HOLD_A_FRAMES = 30
 SUMMON_TURN_HOLD_A_FRAMES = 300
 SUMMON_TURN_HOLD_DELAY_MS = 500
 SUMMON_TURN_HOLD_TICKS = 5          # observations its 5.5 s would have held
+# The game reads the command B as a level, and only while the generals walk: a
+# 4-frame tap during the opening fade is lost, and the first clash starts about
+# one second later (g1754 2026-12-22 19:05, エダム at 4 HP). Replayed from a
+# g1754 save, a tap opened the box only from frame 40 to 88 after the panel
+# appeared; a 60-frame hold opened it from every frame tried, and with the box
+# already open it closed and opened it again.
+BATTLE_OPEN_HOLD_B_FRAMES = 60
 BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
 
@@ -52,6 +59,21 @@ def pad(button, frames=PAD_TAP_FRAMES):
 
 def hold_a(frames=FAST_FORWARD_HOLD_A_FRAMES):
     return pad('a', frames)
+
+
+def hold_battle_open(actions, screen):
+    """The same single B as ``actions``, held until the command box can open.
+
+    Only for a readable panel without a card list: there B has no box to close.
+    A list drawn over the panel keeps kind ``battle``, and its B closes the list.
+    """
+    from .screen import _card_picker_rows
+    if (screen.battle is not None and not _card_picker_rows(screen)
+            and isinstance(actions, list) and len(actions) == 1
+            and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+            and actions[0].get('buttons') == ['b']):
+        return [pad('b', BATTLE_OPEN_HOLD_B_FRAMES)]
+    return actions
 
 
 def a_advance_actions(actions):
