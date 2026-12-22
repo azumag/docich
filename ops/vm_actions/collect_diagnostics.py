@@ -1192,6 +1192,17 @@ SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
     "gt_100",
     "unknown",
 )
+SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS = (
+    "zero",
+    "lt_64k",
+    "64k_1m",
+    "1m_16m",
+    "16m_256m",
+    "gte_256m",
+    "incomplete",
+)
+SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES = 50000
+SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES = 5000
 _SYS_TMP_UUID_LIKE_RE = re.compile(
     r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
     r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\Z")
@@ -1306,14 +1317,86 @@ def _sys_tmp_root_dir_entry_bucket(path):
     return "11_100"
 
 
+def _sys_tmp_root_dir_tree_allocated_bucket(allocated_bytes):
+    if allocated_bytes == 0:
+        return "zero"
+    if allocated_bytes < 64 * 1024:
+        return "lt_64k"
+    if allocated_bytes < 1024 * 1024:
+        return "64k_1m"
+    if allocated_bytes < 16 * 1024 * 1024:
+        return "1m_16m"
+    if allocated_bytes < 256 * 1024 * 1024:
+        return "16m_256m"
+    return "gte_256m"
+
+
+def _scan_sys_tmp_dir_tree_bounded(path, *, max_entries, remaining_entries):
+    """Return (allocated bytes, complete, entries used) without following links."""
+    if max_entries < 1 or remaining_entries < 1:
+        return 0, False, 0
+    allocated = 0
+    entries_used = 0
+    complete = True
+    seen = set()
+
+    def account(st):
+        nonlocal allocated, entries_used
+        entries_used += 1
+        key = (int(st.st_dev), int(st.st_ino))
+        if key in seen:
+            return
+        seen.add(key)
+        allocated += _storage_allocated_bytes(st)
+
+    try:
+        root_st = os.lstat(path)
+    except (FileNotFoundError, OSError):
+        return 0, False, 0
+    account(root_st)
+    if stat.S_ISLNK(root_st.st_mode) or not stat.S_ISDIR(root_st.st_mode):
+        return allocated, False, entries_used
+
+    stack = [Path(path)]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            complete = False
+            continue
+        try:
+            with entries:
+                for entry in entries:
+                    if entries_used >= max_entries or entries_used >= remaining_entries:
+                        return allocated, False, entries_used
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        complete = False
+                        continue
+                    account(st)
+                    if stat.S_ISLNK(st.st_mode):
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(Path(entry.path))
+        except OSError:
+            complete = False
+    return allocated, complete, entries_used
+
+
 def _scan_sys_tmp_root_census(path, *, now=None):
     """Classify every root child before the recursive byte scan can cap out.
 
-    Only fixed shape/feature/bucket names and counts are retained. No byte
-    total is reported here: a root directory's own inode size is not a useful
-    measure of its tree, and recursive byte accounting remains in
-    ``fixed_shapes``. Directory age is explicitly the root entry mtime, not a
-    recursive newest-file scan.
+    Only fixed shape/feature/bucket names and counts are retained. No per-root
+    byte total is reported here: unknown root directory trees contribute only
+    to fixed allocated-size buckets, and aggregate recursive byte accounting
+    remains in ``fixed_shapes``. Directory age is explicitly the root entry
+    mtime, not a recursive newest-file scan. ``scan_complete`` describes the
+    root enumeration; truncated or unreadable per-tree measurements land in
+    the fixed ``incomplete`` bucket instead.
     """
     result = {"scan_complete": True,
               "total_count": 0,
@@ -1323,8 +1406,11 @@ def _scan_sys_tmp_root_census(path, *, now=None):
               "other_dir_mtime_age_buckets": {},
               "other_file_age_buckets": {},
               "other_file_allocated_buckets": {},
-              "other_dir_entry_buckets": {}}
+              "other_dir_entry_buckets": {},
+              "other_dir_tree_allocated_buckets": {},
+              "tree_scan_entries": 0}
     now = time.time() if now is None else now
+    remaining_tree_entries = SYS_TMP_ROOT_DIR_TREE_SCAN_TOTAL_ENTRIES
     try:
         entries = os.scandir(path)
     except FileNotFoundError:
@@ -1358,6 +1444,17 @@ def _scan_sys_tmp_root_census(path, *, now=None):
                     buckets[bucket] = buckets.get(bucket, 0) + 1
                     bucket = _sys_tmp_root_dir_entry_bucket(entry.path)
                     buckets = result["other_dir_entry_buckets"]
+                    buckets[bucket] = buckets.get(bucket, 0) + 1
+                    tree_allocated, tree_complete, tree_entries = _scan_sys_tmp_dir_tree_bounded(
+                        entry.path,
+                        max_entries=SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES,
+                        remaining_entries=remaining_tree_entries,
+                    )
+                    remaining_tree_entries -= tree_entries
+                    result["tree_scan_entries"] += tree_entries
+                    bucket = (_sys_tmp_root_dir_tree_allocated_bucket(tree_allocated)
+                              if tree_complete else "incomplete")
+                    buckets = result["other_dir_tree_allocated_buckets"]
                     buckets[bucket] = buckets.get(bucket, 0) + 1
                 elif shape == "other_file":
                     feature = _sys_tmp_root_other_file_feature(entry.name)
