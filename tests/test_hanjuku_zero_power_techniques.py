@@ -52,6 +52,7 @@ def test_every_classified_technique_is_a_zero_power_row():
     ('ウイナッツォ', 398, 'メデューサ', 100, None, 'あついおでん'),
     ('バブリー', 999, 'クーモン', 1600, None, 'シルキーミスト'),        # 1/8 beats a hardened boss
     ('ボルシチ', 100, 'クーモン', 900, None, 'げきからカレー'),
+    ('てつじん８ごう', 481, 'ハイパーボイルド', 200, 0, 'サイシュウヘイキ'),  # a final form is a boss, not a general
     ('ボルシチ', 270, 'クーモン', 900, None, 'ちゃんこ'),              # nothing to drain back
     ('スモーキーガスト', 602, 'ジン', 97, 0, 'ちっそくスモーク'),
     ('スモーキーガスト', 602, 'ジン', 97, 5, 'けむにまく'),            # the soldiers first
@@ -110,6 +111,11 @@ def test_native_skull_army_is_counted():
     mem = {'battle': {}}
     assert _monster_enemy_soldiers(screen, mem, SimpleNamespace(name='ジン')) == 6
     assert parse(read_png(ROOT / 'g1754-ch12-skull-army-two-left.png')).field_soldiers[1] == 2
+
+
+def test_scenery_with_skull_inks_is_not_a_skull_army():
+    screen = parse(read_png(ROOT / 'g1133-ch6-oceana-target-marker.png'))
+    assert screen.enemy_skull_army is False
 
 
 def test_comment_memo_states_what_the_technique_does():

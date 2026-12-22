@@ -292,7 +292,7 @@ def _is_monster_opponent(enemy):
         return False
     name = _monster_display_name(enemy.name)
     return (name in _MONSTER_SKILLS or name in reference.BOSS_GENERALS
-            or name in chart.BOSSES.values())
+            or name in chart.BOSSES.values() or name in reference.FINAL_BOSS_FORMS)
 
 
 def _is_self_damage_skill(skill):
@@ -439,7 +439,7 @@ def _self_destruct_choice(ally, enemy, partner_row) -> tuple[bool, str] | None:
     incoming = _incoming_damage(ally, enemy)
     if incoming is None:
         return None
-    left = ally.hp // 2 if _fold_skill(partner_row[0]) in _MONSTER_HALVE_ALL else ally.hp
+    left = max(1, ally.hp // 2) if _fold_skill(partner_row[0]) in _MONSTER_HALVE_ALL else ally.hp
     if left - incoming > incoming:
         return None             # another turn is safe
     if boss:

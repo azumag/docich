@@ -1220,7 +1220,7 @@ def _field_soldier_scan(frame: Frame, *, enemy_only=False, skulls_seen=None):
             if row[i:i + 3] not in background:
                 mask.add((x0 + i // 3, y))
     skull_inks = {bytes(tone) for tone in SKULL_SOLDIER_COLORS}
-    skulls, skulls_unread = 0, False
+    skulls, skulls_joined, skull_scenery = 0, False, False
     seen: set[tuple[int, int]] = set()
     sides, merged, fragments = [0, 0], [0, 0], [0, 0]
     for seed in mask:
@@ -1246,18 +1246,21 @@ def _field_soldier_scan(frame: Frame, *, enemy_only=False, skulls_seen=None):
                             for x, y in cells) if colors & skull_inks else 0)
         if skull_pixels >= SKULL_MIN_INK:
             # Every soldier of a skull army is a skull, so the skulls alone
-            # are the enemy count. A clipped or overlapping skull, or one
-            # joined to the scenery, leaves the enemy unread instead of
-            # undercounting. A shadow or grass tuft may lengthen a body.
+            # are the enemy count. A shadow or grass tuft may lengthen a body.
             width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
-            if (skull_pixels <= SKULL_MAX_INK and len(cells) <= SKULL_MAX_AREA
+            if (not teams and skull_pixels <= SKULL_MAX_INK and len(cells) <= SKULL_MAX_AREA
                     and width <= SKULL_MAX_BOX[0] and height <= SKULL_MAX_BOX[1]
                     and min(ys) > y0 and max(ys) < y1 - 1
                     and min(xs) > x0 + 4 and max(xs) < x1 - 5):
                 skulls += 1
+                continue
+            # A clipped or overlapping skull, or one joined to the scenery,
+            # must not undercount the skull army. It still runs the ordinary
+            # checks below: walls and mixed sprites share these inks.
+            if len(cells) <= 6 * SKULL_MAX_AREA:
+                skulls_joined = True
             else:
-                skulls_unread = True
-            continue
+                skull_scenery = True
         if enemy_only and not colors & palettes[1]:
             continue  # an independent unknown/ally sprite must not poison the enemy count
         width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
@@ -1320,18 +1323,21 @@ def _field_soldier_scan(frame: Frame, *, enemy_only=False, skulls_seen=None):
                 merged[side] += 1
             continue
         sides[side] += 1
-    if skulls or skulls_unread:
+    if (skulls or skulls_joined) and sides[1] <= 1:
+        # At most the general wears army colours here: this is the skull army.
         if skulls_seen is not None:
             skulls_seen.append(True)
-        enemy = None if skulls_unread or skulls > 6 else skulls
+        enemy = None if skulls_joined or skull_scenery or skulls > 6 else skulls
         return enemy if enemy_only else (None if merged[0] or sides[0] > 6 or fragments[0]
                                          else sides[0], enemy)
+    if skulls and not enemy_only:
+        return None, None       # an unknown body beside a coloured army
     # Six complete bodies already reach the game's per-army limit. Extra
     # small animation/general fragments cannot change that total; below the
     # limit they prevent certifying that the observed army is complete.
     if enemy_only:
         # The coloured army's scan includes the general: six soldiers make 7.
-        return (None if (merged[1] or sides[1] > 7 or (fragments[1] and sides[1] < 6))
+        return (None if (merged[1] or sides[1] > 7 or (fragments[1] and sides[1] < 7))
                 else sides[1])
     return tuple(None if (merged[side] or sides[side] > 6
                           or (fragments[side] and sides[side] < 6))
