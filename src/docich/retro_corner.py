@@ -172,6 +172,14 @@ def _raw_config(g: GlobalConfig) -> dict:
     return raw
 
 
+def _month_audit(game):
+    """The issue filer of the game that ended; each has its own on/off setting."""
+    if is_original(game):
+        from .hanjuku import month_audit
+        return month_audit
+    return module(game, 'hanjuku.month_audit')
+
+
 def load_retro_corner_config(g: GlobalConfig) -> RetroCornerConfig:
     raw = _raw_config(g).get("retro_corner", {})
     if raw is None:
@@ -3105,8 +3113,7 @@ class RetroCornerManager:
                         # 起票する。起票は detached filer に任せ、失敗しても
                         # 終端処理と corner 解放を止めない。
                         try:
-                            month_audit = module(game, 'hanjuku.month_audit')
-                            month_audit.record_game_over(
+                            _month_audit(game).record_game_over(
                                 runtime_dir,
                                 run=run,
                                 identity=owned_identity,
@@ -3123,8 +3130,7 @@ class RetroCornerManager:
                         # the fix issue carries the measured terminal evidence;
                         # never let filing failure block the teardown.
                         try:
-                            month_audit = module(game, 'hanjuku.month_audit')
-                            month_audit.record_corner_stall(
+                            _month_audit(game).record_corner_stall(
                                 runtime_dir,
                                 reason=run.get('terminal_reason'),
                                 run=run,

@@ -20,8 +20,9 @@ import argparse
 import json
 from pathlib import Path
 
+from .hanjuku_family import ORIGINAL as NORMAL, SPEEDRUN
+
 FILE = 'hanjuku_maintenance.json'
-NORMAL, SPEEDRUN = 'hanjuku-hero', 'hanjuku-speedrun'
 
 
 def _issues(state_dir) -> dict:
