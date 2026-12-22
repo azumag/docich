@@ -319,7 +319,8 @@ def test_a_named_boss_wave_stays_ready_while_the_staging_roster_is_unread():
     _world(mem)['garrison'].pop(STAGE)
     mem['tick'] += 200
     routes.staging_update(mem)
-    order = {'step': 'X', 'general': 'E', 'source': STAGE, 'target': 'ボス', 'purpose': 'attack'}
+    order = {'step': 'X', 'general': 'E', 'source': STAGE, 'target': 'ボス', 'purpose': 'attack',
+             'cards': [], 'after': None}
     assert orders._ready(order, mem) is True
     assert routes.staging_blocks(mem, order, HOME) is True
 

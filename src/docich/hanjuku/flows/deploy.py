@@ -71,14 +71,16 @@ def _staging_probe_floor(mem, order, present, unavailable):
     """The residents a boss probe must leave, when sending would break it.
 
     The staging castle's list was unread when the wave was planned, so the
-    planner could not apply ``routes.source_keep``. The list just read decides.
+    planner could not apply ``routes.source_keep``. The list just read decides;
+    an empty reading is not a list yet.
     """
-    if (order.get('source_probe') is not True or not _is_boss_order(order, mem)
+    if (not present or order.get('source_probe') is not True
+            or not _is_boss_order(order, mem)
             or chart.boss_staging(mem.get('chapter') or 0) is None):
         return None
     from ..strategy import routes
     keep = routes.source_keep(mem, _source(order, mem))
-    return keep if len(set(present or ()) - set(unavailable)) <= keep else None
+    return keep if len(set(present) - set(unavailable)) <= keep else None
 
 
 def _finish_fresh_roster_probe(mem, order, actions):
