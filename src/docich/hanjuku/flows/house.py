@@ -43,17 +43,27 @@ HOUSE_ROOF_DELTA = (12, -8)
 # expected delta is the house, not an own castle (a castle's marker
 # anchor sits on its own cell, not HOUSE_ROOF_DELTA away).
 HOUSE_ROOF_MATCH = 28
-# Alternate entry after an unconfirmed arrival: put the marker on the
-# house's own cell (delta (0,0) to the roof anchor) instead of the charted
-# offset, which can land on a neighbouring tree tile (g1097 ch5).
-HOUSE_OWN_CELL_DELTA = (0, 0)
-# Chapters where the charted roof offset is known to land BESIDE the house:
-# use the house's own cell first instead of burning one dispatch on the
-# charted cell. g1097 chapter 5 (2026-11-01) saw the charted offset land on a
-# neighbouring tree; g1139 (2026-11-06 11:45) dispatched ヴィーナス with
-# basis house_roof_delta, he camped on the tile beside the house and
-# house_entry_miss[5] recorded the miss.
-HOUSE_ENTRY_FIRST_OWN_CELL = frozenset({5})
+# The house's own 16 px cell, relative to the roof anchor. Emulator run on a
+# copy of the g1754 save (chapter 12, 2026-12-22): the game enters the house
+# from every tried marker delta with x and y in -12..0 and camps beside it
+# from (11,-7) (the charted offset), (4,0), (8,0), (0,4) and (0,8). (0,0) is
+# the edge of the cell, so aim at its middle.
+HOUSE_OWN_CELL_DELTA = (-4, -4)
+HOUSE_OWN_CELL_ACCEPT = 3
+# With the marker drawn over the hut the roof scan reads nothing or a wrong
+# blob; it was exact with the marker this far to the right of the anchor. The
+# anchor is therefore measured from beside the hut and remembered.
+HOUSE_CLEAR_DX = 4
+HOUSE_ANCHOR_JITTER = 2
+HOUSE_ANCHOR_CLEAR_MOVES = 2
+# Chapters where the charted offset was seen to camp BESIDE the house (g1097
+# and g1139 chapter 5, g1754 chapter 12): never alternate back to it. The
+# other chapters also start with the own cell (same sprite, same cell size)
+# but keep the charted offset for when trips to it stay unconfirmed.
+HOUSE_ENTRY_ONLY_OWN_CELL = frozenset({5, 12})
+# The own cell was replayed into the house here, so an unconfirmed trip (lost
+# on the road, interrupted) is no evidence against the cell and never bars it.
+HOUSE_ENTRY_VERIFIED = frozenset({12})
 # Unconfirmed trips must not dispatch to the same entry indefinitely. A
 # candidate is retried once to tolerate transient missing arrival frames.
 HOUSE_ENTRY_FAILURE_CAP = 2
@@ -91,19 +101,16 @@ def _entry_ledger_count(mem, key):
 
 
 def _entry_delta(mem):
-    chapter = mem.get('chapter')
-    if chapter in HOUSE_ENTRY_FIRST_OWN_CELL:
-        # The charted cell is the wrong one on this chapter; the own cell is
-        # the entry. Do not alternate back to the charted offset here: that
-        # would repeat the observed camp-beside-house failure.
+    """The own cell, until ``HOUSE_ENTRY_FAILURE_CAP`` trips to it stayed unconfirmed.
+
+    Only a trip that was dispatched says anything about the cell: a roof that
+    could not be read, or a miss recorded against the old aim, must not send
+    the next general to the charted cell beside the house.
+    """
+    if (mem.get('chapter') in HOUSE_ENTRY_ONLY_OWN_CELL
+            or _entry_failures(mem, HOUSE_OWN_CELL_DELTA) < HOUSE_ENTRY_FAILURE_CAP):
         return HOUSE_OWN_CELL_DELTA
-    # docich#4737: a failed fine adjustment counts toward the same parity as
-    # an unconfirmed arrival, so the alternative entry cell becomes
-    # selectable after either failure kind (the per-chapter extension of
-    # HOUSE_ENTRY_FIRST_OWN_CELL).
-    count = (_entry_ledger_count(mem, 'house_entry_miss')
-             + _entry_ledger_count(mem, 'house_entry_failed'))
-    return HOUSE_OWN_CELL_DELTA if count % 2 == 1 else HOUSE_ROOF_DELTA
+    return HOUSE_ROOF_DELTA
 
 
 def _entry_exit(mem, reason, code, entry=None):
@@ -111,14 +118,13 @@ def _entry_exit(mem, reason, code, entry=None):
 
     Every failure is recorded as ``house_entry_failed`` with the chapter's
     running retry count, so the success rate against ``house_egg_seen`` and
-    the retries before a failure stay measurable, and the next attempt can
-    select the alternative entry cell through ``_entry_delta``.
+    the retries before a failure stay measurable.
     """
     retries = _entry_ledger_count(mem, 'house_entry_failed') + 1
     mem.setdefault('house_entry_failed', {})[mem.get('chapter')] = retries
     _record(mem, 'entry_failed', observed_metric={
         'entry': entry, 'code': code, 'retries': retries},
-        reason='家の入口セルへの微調整が成立せず派遣を保留（次回は代替セルを選択可能）')
+        reason='家の入口セルへの微調整が成立せず派遣を保留')
     return _exit(mem, reason, diagnostic_code=code)
 
 
@@ -676,8 +682,8 @@ def _finish(mem):
     if stale:
         # The registered entry cell can sit on a neighbouring impassable
         # tile in some chapters (g1097 ch5: the general stopped beside the
-        # tree next to the house). Alternate the next attempt between the
-        # charted cell and the house's own cell (see _entry_delta).
+        # tree next to the house). Repeated misses of the
+        # own cell select the charted one (see _entry_delta).
         misses = mem.setdefault('house_entry_miss', {})
         chapter = mem.get('chapter')
         old = misses.get(chapter, misses.get(str(chapter), 0))
@@ -1023,6 +1029,60 @@ def _house_roof_delta(screen, mem, frame, expected=HOUSE_ROOF_DELTA):
         if best_dist is None or dist < best_dist:
             best, best_dist = (delta, basis), dist
     return best
+
+
+def _field_landmarks(frame, anchor):
+    """Unclipped castle roofs away from the house: they prove a still camera."""
+    from ..os_layer.screen import castle_roofs
+    return [list(roof['target']) for roof in castle_roofs(frame)
+            if not roof.get('clipped')
+            and any(abs(roof['target'][a] - anchor[a]) > HOUSE_ROOF_MATCH + 12 for a in (0, 1))]
+
+
+def _own_cell_error(screen, mem, frame, state):
+    """Marker move onto the house's own cell, from a remembered roof anchor.
+
+    Returns ``(move, basis)``; ``move`` is None while the anchor still has to
+    be read, and a ``basis`` of None then means the reading was given up.
+    """
+    marker = screen.marker
+    saved = state.get('house_anchor')
+    if isinstance(saved, dict) and saved.get('settled'):
+        marks = _field_landmarks(frame, saved['at'])
+        if saved['marks'] and marks:
+            still = any(all(abs(m[a] - k[a]) <= HOUSE_ANCHOR_JITTER + 1 for a in (0, 1))
+                        for m in marks for k in saved['marks'])
+        else:
+            # No castle to compare with: a scrolling camera swallows the move,
+            # so the marker must stand where the last press sends it.
+            expect = saved.get('expect') or marker
+            still = all(abs(marker[a] - expect[a]) <= HOUSE_ANCHOR_JITTER + 2 for a in (0, 1))
+        if still:
+            return [saved['at'][a] + HOUSE_OWN_CELL_DELTA[a] - marker[a] for a in (0, 1)], saved['basis']
+        state.pop('house_anchor', None)     # the camera scrolled: read again
+        saved = None
+    matched = _house_roof_delta(screen, mem, frame)
+    if matched is not None and matched[0][0] >= HOUSE_CLEAR_DX:
+        delta, basis = matched
+        at = [marker[a] - delta[a] for a in (0, 1)]
+        agreed = (isinstance(saved, dict)
+                  and all(abs(saved['at'][a] - at[a]) <= HOUSE_ANCHOR_JITTER for a in (0, 1)))
+        # Two matching reads: the first may still be scrolling after the Y jump.
+        state['house_anchor'] = {'at': at, 'basis': basis, 'settled': agreed,
+                                 'expect': list(marker),
+                                 'marks': _field_landmarks(frame, at)}
+        state['alignment_unread'] = 0 if agreed else state.get('alignment_unread', 0)
+        if agreed:
+            return _own_cell_error(screen, mem, frame, state)
+    reads = state.get('alignment_unread', 0)
+    if type(reads) is not int or not 0 <= reads < 3 * (HOUSE_ANCHOR_CLEAR_MOVES + 1):
+        return None, None
+    state['alignment_unread'] = reads + 1
+    if reads % 3 == 2 and reads // 3 < HOUSE_ANCHOR_CLEAR_MOVES:
+        # The marker may be covering the hut: step to its right and look again.
+        state.pop('house_anchor', None)
+        return [HOUSE_ALIGN_CELL, 0], 'clear_of_house'
+    return None, 'reading'
 
 
 def _defer_unsafe_house_route(mem):
@@ -2768,6 +2828,7 @@ def _repair_step(screen, mem, frame):
     if phase == 'out_target':
         if screen.kind == 'map_target':
             state.pop('target_observation', None)
+            state.pop('house_anchor', None)
             _phase(state, 'house_view', alignment_unread=0, alignment_moves=0)
             return [pad('y')]
         return []
@@ -2793,28 +2854,37 @@ def _repair_step(screen, mem, frame):
             # evidence: walk the marker onto the house's entry (door) cell
             # one map cell at a time rather than the registered cell, which
             # can sit a tile off on source-derived chapters (docich#4737).
-            if _entry_failures(mem, entry) >= HOUSE_ENTRY_FAILURE_CAP:
+            if (mem.get('chapter') not in HOUSE_ENTRY_VERIFIED
+                    and _entry_failures(mem, entry) >= HOUSE_ENTRY_FAILURE_CAP):
                 _record(mem, 'entry_retry_blocked', observed_metric={
                     'entry': entry, 'unconfirmed_trips': _entry_failures(mem, entry)},
                     reason='同じ家の着地点への派遣で到着を連続して確認できず、再派遣を中止')
                 return _entry_exit(mem, '家の着地点への未確認派遣が続いたため、再計測するまで同じ座標に派遣しない',
                                    'position_unread', entry=entry)
-            matched = _house_roof_delta(screen, mem, frame, entry)
-            if matched is not None:
+            own_cell = entry == HOUSE_OWN_CELL_DELTA
+            matched = None if own_cell else _house_roof_delta(screen, mem, frame, entry)
+            if own_cell:
+                delta, basis = (_own_cell_error(screen, mem, frame, state)
+                                if frame is not None else (None, None))
+                if delta is None and basis is not None:
+                    return []
+                if delta is None:
+                    # The charted cell must never stand in for the own cell:
+                    # that camped the general beside the house.
+                    _record(mem, 'entry_roof_unverified', observed_metric={
+                        'entry': entry, 'position': position},
+                        reason='家の屋根を特定できず、旧登録座標での代替確定を禁止')
+                    return _entry_exit(mem, '家の屋根を識別できないため、補正前の座標には派遣しない',
+                                       'position_unread', entry=entry)
+                accept = HOUSE_OWN_CELL_ACCEPT
+                # Field coordinates of the marker and of the own cell.
+                target = [target[a] - HOUSE_ROOF_DELTA[a] + entry[a] for a in (0, 1)]
+                position = [target[a] - delta[a] for a in (0, 1)]
+            elif matched is not None:
                 roof_delta, basis = matched
                 err = [entry[a] - roof_delta[a] for a in (0, 1)]
                 position = [roof_delta[a] + target[a] - entry[a] for a in (0, 1)]
                 delta, accept = err, 4
-            elif entry != HOUSE_ROOF_DELTA:
-                # A confirmed wrong charted entry must never leak through the
-                # two-castle fallback when the house roof is not identified.
-                # Otherwise the "own cell" fix silently dispatches to the
-                # very same old location and creates another camp.
-                _record(mem, 'entry_roof_unverified', observed_metric={
-                    'entry': entry, 'position': position},
-                    reason='補正した家セルの屋根を特定できず、旧登録座標での代替確定を禁止')
-                return _entry_exit(mem, '家の屋根を識別できないため、補正前の座標には派遣しない',
-                                   'position_unread', entry=entry)
             elif position is None:
                 reads = state.get('alignment_unread', 0)
                 if type(reads) is not int or not 0 <= reads < 2:
@@ -2834,6 +2904,10 @@ def _repair_step(screen, mem, frame):
                 from ..os_layer.navigation import _diag_actions
                 fx = min(HOUSE_ALIGN_CELL, abs(delta[0])) if abs(delta[0]) > accept else 0
                 fy = min(HOUSE_ALIGN_CELL, abs(delta[1])) if abs(delta[1]) > accept else 0
+                if own_cell and isinstance(state.get('house_anchor'), dict):
+                    state['house_anchor']['expect'] = [
+                        screen.marker[0] + (fx if delta[0] > 0 else -fx),
+                        screen.marker[1] + (fy if delta[1] > 0 else -fy)]
                 # One cell per press toward the door cell: a longer hold can
                 # overshoot the one-cell doorway (docich#4737).
                 return _diag_actions('right' if delta[0] > 0 else 'left', fx,
