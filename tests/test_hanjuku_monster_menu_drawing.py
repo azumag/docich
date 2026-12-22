@@ -68,7 +68,8 @@ def test_each_turn_is_decided_on_the_settled_box_so_the_stall_switch_comes_after
             actions, state = hanjuku_bot.decide(read_png(DIALOGUE), state)
             acks.append(buttons(actions))
         assert acks == [[], [], [], ['a'], [], []]     # only a page that stays gets its A
-    assert picks == [['a']] + [['down']] * MONSTER_STALL_TURNS   # ミカン once, then toward あたためる
+    # ミカン once and the turn's long A, then toward あたためる
+    assert picks == [['a', 'a']] + [['down']] * MONSTER_STALL_TURNS
     assert state['policy'].get('monster_stall') is None          # omedetori is not a stall count
 
 
