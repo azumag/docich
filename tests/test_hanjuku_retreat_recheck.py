@@ -179,6 +179,36 @@ def test_an_hp_row_drawn_one_frame_late_still_proves_the_general():
     assert _recall_owner(mem)['named_status']['hp'] == 6
 
 
+@pytest.mark.parametrize('spent', [0, camp_recheck.ATTEMPT_LIMIT - 1])
+def test_a_late_hp_row_spends_one_anonymous_attempt(spent):
+    mem = memory()
+    row = _flow(mem)['retreat_rechecks']['ゼウス']
+    row['attempts'] = camp_recheck.ATTEMPT_LIMIT     # no named search: the visible tent opens
+    assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('a')]
+    assert p.camp_recall_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
+    assert _recall_owner(mem).get('anonymous_recheck')
+    _flow(mem)['retreat_rechecks']['ゼウス']['attempts'] = spent
+    whole = parse(status('ゼウス', main=False, castle=False, hp=6))
+    late = parse(status('ゼウス', main=False, castle=False, hp=6))
+    late.lines = [r for r in late.lines if r.y != 47]
+    assert p.camp_recall_step(late, mem, FRAME) == []
+    assert _flow(mem)['retreat_rechecks']['ゼウス']['attempts'] == spent
+    assert p.camp_recall_step(whole, mem, FRAME) == [p.pad('b')]
+    assert _flow(mem)['retreat_rechecks']['ゼウス']['attempts'] == spent + 1
+    assert _recall_owner(mem)['stage'] == 'recheck_close'
+
+
+def test_the_fading_camp_menu_does_not_drop_the_destination_stage():
+    mem = memory(); named_menu(mem)
+    assert _recall_owner(mem)['stage'] == 'dest'
+    fading = Screen([], None, 'い', kind='text')
+    for _ in range(camp_recheck.TEXT_GAP_LIMIT - 1):
+        assert p.camp_recall_step(fading, mem, FRAME) == []
+    assert _recall_owner(mem)['stage'] == 'dest'
+    assert p.camp_recall_step(fading, mem, FRAME) is None     # a real message is released
+    assert not (_recall_owner(mem) or None)
+
+
 def test_missing_camp_after_named_select_never_uses_saved_cell(monkeypatch):
     mem = memory()
     p.camp_recall_step(MAP, mem, FRAME); p.camp_recall_step(main_menu(), mem, FRAME)
