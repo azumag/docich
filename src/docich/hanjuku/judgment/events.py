@@ -103,6 +103,10 @@ def _monster_menu_attackless(owner, ally, enemy, skills) -> bool:
         return False
     if [_fold_skill(s) for s in skills] != [_fold_skill(row[0]) for row in rows]:
         return False
+    # 威力0 HP半減, 自爆 and HP吸収 do move the enemy panel (owner 2026-12-22).
+    if (any(_zero_power_kind(row[0]) in ('halve', 'self_destruct', 'drain') for row in rows)
+            and not any(_fold_skill(row[0]) in _MONSTER_INSTANT_DEATH for row in rows)):
+        return False
     column = 1 if _is_monster_opponent(enemy) else 2
     return all(row[column] == 0 for row in rows)
 
@@ -155,6 +159,9 @@ def _monster_status_repeat_slots(owner, ally, enemy, skills) -> tuple[str, ...]:
         folded = _fold_skill(row[0])
         if folded not in _MONSTER_EFFECTS or folded in _MONSTER_HEALS:
             continue
+        if (_zero_power_kind(row[0]) in ('halve', 'drain')
+                and _fold_skill(rows[1 - index][0]) not in _MONSTER_INSTANT_DEATH):
+            continue            # sure-hit HP loss, not a status that is spent by one try
         if scores[1 - index] > score:
             slots.append(slot)
     return tuple(slots)
@@ -214,8 +221,9 @@ def _monster_chikyu_choice(owner, ally, enemy, skills):
     10-30 06:05) won all six times against a lone general and left
     スプリミョーネ alive at 08:44. ハルマゲドン at HP 1 and 47 left
     ドラゴンフライ and ニンフ alive (10-30 08:08, 09:22) while だいじしん
-    halves both sides, so a known general takes ハルマゲドン, a monster or
-    boss だいじしん, and an unknown or unread panel keeps the old policy.
+    halves both sides, so a known general takes ハルマゲドン and a monster or
+    boss だいじしん until the blast finishes it or the next turn is not safe
+    (``_self_destruct_choice``), and an unknown or unread panel keeps the old policy.
     """
     if not (owner == 'ally' and ally is not None and enemy is not None
             and ally.name == 'ちきゅうちゃん'
@@ -226,7 +234,7 @@ def _monster_chikyu_choice(owner, ally, enemy, skills):
             == [_fold_skill(s) for s in reference.MONSTER_SKILLS['ちきゅうちゃん']]):
         return None
     if _is_monster_opponent(enemy):
-        return 'skill1'
+        return 'skill2' if _self_destruct_choice(ally, enemy, ('だいじしん',)) else 'skill1'
     if reference.general_strength(enemy.name) is not None:
         return 'skill2'
     return None
@@ -324,6 +332,199 @@ def _general_damage_total(entry):
         return 0
     hits = entry[3] if type(entry[3]) is int and entry[3] > 0 else 1
     return base * hits
+
+
+_MONSTER_HALVE = frozenset(_fold_skill(s) for s in reference.MONSTER_HALVE_SKILLS)
+_MONSTER_HALVE_ALL = frozenset(_fold_skill(s) for s in reference.MONSTER_HALVE_ALL_SKILLS)
+_MONSTER_SELF_DESTRUCT = frozenset(_fold_skill(s)
+                                   for s in reference.MONSTER_SELF_DESTRUCT_SKILLS)
+_MONSTER_DRAIN = frozenset(_fold_skill(s) for s in reference.MONSTER_DRAIN_SKILLS)
+_MONSTER_STATUS_ONLY = {_fold_skill(s): status
+                        for s, status in reference.MONSTER_STATUS_ONLY_SKILLS.items()}
+# ALL技 against one monster lands a random number of times (live: 5.1 for
+# けむにまく, 5.3 for しょうかえき, 1.2 for ドラゴンアタック). Our own damage is
+# estimated low and the enemy's high, so a race is never called won too early.
+ALL_HITS_OURS, ALL_HITS_THEIRS = 3, 5
+# FC2 解析: every general fights a monster with 防御4 and 速さ4.
+GENERAL_DEFENSE, GENERAL_SPEED = 4, 4
+# FC2 解析: クーモン/スーモン start the fight hardened to 防御14.
+_HARDENED_BOSSES = frozenset({'クーモン', 'スーモン'})
+HARDENED_DEFENSE = 14
+UNKNOWN_DAMAGE = 40          # neither side's stats known: an ordinary single hit
+
+
+def _zero_power_kind(skill) -> str | None:
+    """What a 威力0 technique really does (owner 2026-12-22), else None."""
+    folded = _fold_skill(skill)
+    if folded in _MONSTER_HALVE:
+        return 'halve'
+    if folded in _MONSTER_SELF_DESTRUCT:
+        return 'self_destruct'
+    if folded in _MONSTER_DRAIN:
+        return 'drain'
+    if folded in _MONSTER_STATUS_ONLY:
+        return 'status'
+    return None
+
+
+def _monster_stats(name):
+    name = _monster_display_name(name)
+    return reference.egg_monster_stats(name) or reference.EGG_MONSTER_STATS.get(name)
+
+
+def _is_boss_panel(enemy) -> bool:
+    name = _monster_display_name(enemy.name)
+    return (name in chart.BOSSES.values() or name in reference.FINAL_BOSS_FORMS
+            or reference.is_boss_target(name))
+
+
+def _boss_max_hp(enemy) -> int:
+    """The boss's reference maximum, never below the HP on the panel."""
+    name = _monster_display_name(enemy.name)
+    stats = reference.EGG_MONSTER_STATS.get(name)
+    return max(enemy.hp, reference.BOSS_HP.get(name) or 0, stats[0] if stats else 0)
+
+
+def _expected_skill_damage(user_name, target_name, row, *, all_hits) -> int | None:
+    """FC2 式: (攻撃−防御)×威力＋乱数(0〜命中−1), 命中 (命中−速さ)×8＋乱数>128."""
+    user, target = _monster_stats(user_name), _monster_stats(target_name)
+    if row[1] <= 0:
+        return 0
+    if user is None:
+        return None
+    defense, speed = (target[2], target[4]) if target else (GENERAL_DEFENSE, GENERAL_SPEED)
+    if _monster_display_name(target_name) in _HARDENED_BOSSES:
+        defense = HARDENED_DEFENSE
+    hits = all_hits if len(row) > 4 and row[4] is True else max(1, row[3])
+    chance = min(1.0, max(0.0, (127 + (user[3] - speed) * 8) / 256))
+    return int((max(0, user[1] - defense) * row[1] + (user[3] - 1) / 2) * hits * chance)
+
+
+def _incoming_damage(ally, enemy) -> int | None:
+    """The enemy monster's strongest technique against our summon, all hits."""
+    data = (reference.MONSTER_ATTACK_DATA.get(enemy.name)
+            or reference.MONSTER_ATTACK_DATA.get(_monster_display_name(enemy.name)))
+    if not isinstance(data, dict):
+        return None
+    values = [_expected_skill_damage(enemy.name, ally.name, row, all_hits=ALL_HITS_THEIRS)
+              for row in data.values()]
+    return None if any(v is None for v in values) else max(values)
+
+
+def _self_destruct_choice(ally, enemy, partner_row) -> tuple[bool, str] | None:
+    """Whether to spend the summon on its 自爆 now, with the reason.
+
+    The blast always lands: a general and his soldiers are wiped out, a
+    monster loses the user's remaining HP and a boss 1/8 of its maximum. The
+    summon is gone afterwards, so apart from a killing blow it waits for the
+    last turn on which it is still sure to be alive. Live 2026-12-18 09:48:
+    ちきゅうちゃん (HP343) kept using だいじしん on エッグママ (HP261) and was
+    lost; the blast (2345/8 = 293) would have won.
+    """
+    known = _monster_stats(ally.name)
+    if not _is_monster_opponent(enemy):
+        if (known and ally.hp * 3 <= known[0]
+                and reference.general_strength(enemy.name) is not None):
+            return True, '残りHPが少なく倒される前に、将軍と兵士を確定で全滅させる自爆で決着させる'
+        return None
+    boss = _is_boss_panel(enemy)
+    blast = _boss_max_hp(enemy) // 8 if boss else ally.hp
+    kills = blast >= enemy.hp + reference.ENDURE_HEADROOM + 1
+    if len(partner_row) >= 4:
+        ours = _expected_skill_damage(ally.name, enemy.name, partner_row, all_hits=ALL_HITS_OURS)
+        if ours is not None and ours >= enemy.hp + reference.ENDURE_HEADROOM + 1:
+            return None         # the ordinary technique finishes it and keeps the summon
+    if boss and kills:
+        return True, f'ボスへの自爆は最大HPの1/8（{blast}）で必中のため、残りHP{enemy.hp}を倒し切る'
+    incoming = _incoming_damage(ally, enemy)
+    if incoming is None:
+        return None
+    left = ally.hp // 2 if _fold_skill(partner_row[0]) in _MONSTER_HALVE_ALL else ally.hp
+    if left - incoming > incoming:
+        return None             # another turn is safe
+    if boss:
+        return True, f'次のターンまで持たないため、倒される前に最大HPの1/8（{blast}）の自爆を当てる'
+    if kills:
+        return True, f'次のターンまで持たないため、残りHP分（{blast}）の自爆で敵の召喚獣（HP{enemy.hp}）を倒す'
+    return None
+
+
+def _zero_power_tactic(ally, enemy, rows, soldiers) -> tuple[str, str, str] | None:
+    """(slot, rule, reason) for a menu holding a 威力0 technique, else None.
+
+    ``rows`` are the two measured attack rows. Techniques are compared by the
+    HP they really take; None keeps the ordinary damage ranking.
+    """
+    kinds = [_zero_power_kind(row[0]) for row in rows]
+    if not any(kinds) or any(_fold_skill(row[0]) in _MONSTER_INSTANT_DEATH for row in rows):
+        return None             # 即死 rows keep their own ranking (v2044)
+    slots = ('skill1', 'skill2')
+    against_monster = _is_monster_opponent(enemy)
+    boss = against_monster and _is_boss_panel(enemy)
+    if 'self_destruct' in kinds:
+        index = kinds.index('self_destruct')
+        blast = _self_destruct_choice(ally, enemy, rows[1 - index])
+        if blast:
+            return slots[index], 'self_destruct', blast[1]
+        return None
+    column = 1 if against_monster else 2
+    known = _monster_stats(ally.name)
+    damaging = [i for i in (0, 1) if rows[i][column] > 0]
+    if not against_monster:
+        if 'halve' not in kinds:
+            return None
+        index = kinds.index('halve')
+        if not damaging:
+            return slots[index], 'halve_only', '必中のHP半減で敵将軍を削る'
+        partner = rows[1 - index]
+        # An ALL technique takes only 攻撃力 from a lone general; a single
+        # target one usually kills him outright, so it stays preferred.
+        if (soldiers == 0 and len(partner) > 4 and partner[4] is True and known
+                and enemy.hp // 2 > known[1]):
+            return slots[index], 'halve_lone_general', (
+                f'将軍1人への全体攻撃は約{known[1]}しか減らないため、必中のHP半減（{enemy.hp // 2}）を選ぶ')
+        return None
+    values = []
+    for row, kind in zip(rows, kinds):
+        if kind == 'halve':
+            values.append((enemy.hp + 7) // 8 if boss else enemy.hp // 2)
+        elif kind == 'drain' and known:
+            values.append(min(known[1] * 4, max(0, known[0] - ally.hp), enemy.hp))
+        else:
+            value = _expected_skill_damage(ally.name, enemy.name, row, all_hits=ALL_HITS_OURS)
+            values.append(UNKNOWN_DAMAGE if value is None else value)
+    if 'halve' in kinds or 'drain' in kinds:
+        if values[0] == values[1]:
+            return None
+        if enemy.hp <= 10 and damaging:
+            best = damaging[0]
+        else:
+            best = 0 if values[0] > values[1] else 1
+        label = {'halve': ('ボスの現在HPの1/8' if boss else '現在HPの半分'),
+                 'drain': 'HP吸収の固定ダメージ'}
+        texts = [f'「{row[0]}」{label.get(kind, "予想ダメージ")}{value}'
+                 for row, kind, value in zip(rows, kinds, values)]
+        return slots[best], 'effective_damage', 'と'.join(texts) + 'を比べ、多く削れる方を選ぶ'
+    index = kinds.index('status')
+    if len(damaging) != 1 or damaging[0] == index:
+        return None
+    ours = values[1 - index]
+    if boss:
+        return slots[1 - index], 'boss_resists_status', (
+            '状態異常はボスに4/256しか効かないため、ダメージ技を選ぶ')
+    if ours >= enemy.hp + reference.ENDURE_HEADROOM + 1:
+        return slots[1 - index], 'damage_finishes', f'予想ダメージ{ours}で倒し切れるためダメージ技を選ぶ'
+    incoming = _incoming_damage(ally, enemy)
+    if not incoming or ours <= 0:
+        return None
+    losing = -(-ally.hp // incoming) <= -(-enemy.hp // ours)
+    status = _MONSTER_STATUS_ONLY[_fold_skill(rows[index][0])]
+    # The timer loses 10 a turn and every point of damage we deal.
+    held = -(-reference.STATUS_DURATION[status] // (10 + ours))
+    if losing and ally.hp > incoming and held >= 2:
+        return slots[index], 'status_when_losing', (
+            f'殴り合いでは先に倒されるため、成功率1/2の「{status}」で約{held}ターン動きを止める')
+    return None
 
 
 def _score_monster_attack(entry, opponent_kind, multiple):
@@ -495,6 +696,7 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 pool_rule = 'soldier_count_pool'
 
     frost_lone_general = bool(soldiers == 0 or soldiers_expired)
+    tactic = _zero_power_tactic(ally, enemy, (data['skill1'], data['skill2']), soldiers)
 
     def _decide(choice, rule):
         # Against a general, a positively scored choice is locked in: the
@@ -528,7 +730,10 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
         general_locked = (positive_general
                           and (not chosen_is_instant_death or soldiers == 0
                                or instant_death_over_zero))
-        zero_slots = ([slot for slot, s in (('skill1', s1), ('skill2', s2)) if s == 0]
+        zero_slots = ([slot for slot, s, partner in (('skill1', s1, s2), ('skill2', s2, s1))
+                       if s == 0 and (_zero_power_kind(data[slot][0]) != 'halve'
+                                      or partner == INSTANT_DEATH_CANDIDATE_SCORE
+                                      or partner == 10 ** 6)]
                       if opponent_kind == 'general' else [])
         if isinstance(evidence, dict):
             evidence.update({
@@ -546,7 +751,9 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'general_zero_slots': zero_slots,
                 'instant_death_over_zero': instant_death_over_zero,
                 'use_policy_while_behind': (has_all_attack or positive_general
-                                            or instant_death_over_zero),
+                                            or instant_death_over_zero or bool(tactic)),
+                'zero_power_tactic': tactic[1] if tactic else None,
+                'zero_power_reason': tactic[2] if tactic else None,
                 'skill1': expected_first,
                 'skill2': expected_second,
                 'score1': s1,
@@ -560,6 +767,8 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
             })
         return choice
 
+    if tactic:
+        return _decide(tactic[0], tactic[1])
     if 0 < enemy_hp <= 10 and (s1 > 0 or s2 > 0):
         # A finisher still follows the ALL/single-target and damage/no-damage
         # ranking; it must never spend the last hit on a zero-effect row just

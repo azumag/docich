@@ -168,9 +168,9 @@ def test_damaging_effect_skill_may_repeat():
     assert not mem.get('monster_status_tried_menu')
 
 
-def test_both_zero_menu_keeps_the_attackless_try_each_once_then_return():
-    # ケース6: バリゾーゴン (ばらす/わるぐち) は純粋な両技0・非即死のため
-    # ラッチは効かず、attackless の「各1回試行→不利なら帰還」が従来どおり働く。
+def test_halving_menu_keeps_halving_and_is_not_returned_as_attackless():
+    # ケース6: バリゾーゴンの「ばらす」は威力0でも必中のHP半減 (オーナー 2026-12-22)。
+    # ラッチも attackless の「各1回試行→不利なら帰還」も適用しない。
     # (とうめいにんげんは v2044 で即死+状態異常の4体となり、対モンスターでも
     #  skill1→skill2→retreat の新契約は test_hanjuku_instant_death_progress.py が固定する。)
     ally = SimpleNamespace(name='バリゾーゴン', hp=44, side='ally')
@@ -185,8 +185,8 @@ def test_both_zero_menu_keeps_the_attackless_try_each_once_then_return():
         ally.hp = hp
         choice, _record = step_once(sc, mem)
         outcomes.append(choice)
-    assert outcomes == ['skill2', 'skill1', 'retreat']
-    assert mem['monster_stall'].get('returned') is True
+    assert outcomes[0] == 'skill1' and 'retreat' not in outcomes
+    assert not mem['monster_stall'].get('returned')
     assert not mem.get('monster_status_tried_menu')
 
 
@@ -245,7 +245,7 @@ def _ns(name):
     # OCRで濁点が落ちた表記も _fold_skill 経由で完全一致する
     ('ally', 'カメレオンマン', 'ダークエルフ', ['たべちゃうぞー', 'とけこむそー'], ('skill2',)),
     # skill1 側が対象のモンスター
-    ('ally', 'さすらいマンボー', 'ダークエルフ', ['あのひのおもい', 'さすらいのうた'], ('skill1',)),
+    ('ally', 'さすらいマンボー', 'ダークエルフ', ['あのひのおもい', 'さすらいのうた'], ()),     # HP半減は必中
     # なるとは damage_first 規則が優先するが、ヘルパーは対象を列挙する
     ('ally', 'なると', 'ダークエルフ', ['ぎざぎざ', 'うずまき'], ('skill2',)),
     # v2044 陽性: 即死候補(0.5)+状態異常(0)の4体は状態異常側をラッチする

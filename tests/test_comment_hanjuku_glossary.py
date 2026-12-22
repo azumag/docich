@@ -33,7 +33,7 @@ def test_reference_defined_monsters_and_cards_are_generated_without_invented_eff
     assert "HP240" in dark_elf and "ひとだまくん" in dark_elf and "即死" in dark_elf
     balloon = glossary.fact_memo("バルーンフィンチ", "monster")
     assert "ふくらむ" in balloon and "HP回復" in balloon
-    assert "シャウト" in balloon and "HP半減" not in balloon  # not structured in the reference tables
+    assert "シャウト" in balloon and "自分も含め全員のHP半減" in balloon
     card = glossary.fact_memo("バルムンク", "card")
     assert "将軍16" in card and "エッグモンスター255" in card and "ボス250" in card
     assert "エッグモンスター即死" in card

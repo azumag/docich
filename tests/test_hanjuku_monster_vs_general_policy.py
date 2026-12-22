@@ -223,8 +223,9 @@ def test_every_summon_against_a_general_only_locks_a_damaging_or_lone_instant_ro
 def test_woodball_self_destruct_is_not_blocked_by_general_zero_slots_on_stall():
     # 自傷技（ばくはつする、スコア -1）は状態異常（スコア 0）ではないため
     # general_zero_slots に入れず、停滞時は従来どおり切替可能であることを確認。
+    # HP100 is above the last third of 233, where the blast is chosen at once.
     sc = view('ウッドボール', 'ラズベリー', ('たいあたり', 'ばくはつする'),
-              ally_hp=60, enemy_hp=100, soldiers=0)
+              ally_hp=100, enemy_hp=100, soldiers=0)
     mem = {'chapter': 3, 'tick': 1}
     actions = []
     for _ in range(MONSTER_STALL_TURNS + 1):

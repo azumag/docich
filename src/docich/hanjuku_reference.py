@@ -1576,6 +1576,46 @@ MONSTER_SELF_DAMAGE_SKILLS: frozenset[str] = frozenset({
     'ばくはつする',
 })
 
+# 威力0 is not "no effect" (owner 2026-12-22). wikiwiki 攻撃データ and
+# https://triplequotation.web.fc2.com/Analyze/SFC_EggHero/EggHero.html
+#   (自爆半減技, 状態異常発生率, 状態異常回復時の弱体化):
+# HP半減  通常の相手は現在HPの半分、ボスは現在HPの1/8 (端数切り上げ)。必中。
+#         Live: ちきゅうちゃん 1216->608->304->152->76 (てんりゅう) and
+#         951->832->728->637 (エッグママ, 119/104/91 = 1/8 切り上げ).
+# 自爆    将軍と兵士は全滅、エッグモンスターは使用者の残りHPと同値、
+#         ボスは最大HPの1/8 (端数切り捨て)。必中、使用者は倒れる。
+MONSTER_HALVE_SKILLS: frozenset[str] = frozenset({
+    'ばらす', 'へんなおどり', 'じょうねつのキス', 'あのひのおもい', 'リトルモアモア',
+    'クサイいきをはく', 'ちっそくスモーク', 'シルキーミスト', 'エアコン', 'キングこづち',
+    'うらみうた', 'こたつでねむれ', 'せんのう', 'ちょうみりょう', 'すうもん！',
+    'シャウト', 'だいじしん',
+})
+# 全員HP半減: the user's own HP is halved as well.
+MONSTER_HALVE_ALL_SKILLS: frozenset[str] = frozenset({'シャウト', 'だいじしん'})
+MONSTER_SELF_DESTRUCT_SKILLS: frozenset[str] = frozenset({
+    'ばくはつする', 'サイシュウヘイキ', 'ダジャレ', 'あたためる', 'ハルマゲドン',
+})
+# HP吸収: 攻撃力 x 4 の固定ダメージで必中。減っている自分のHPが上限。
+MONSTER_DRAIN_SKILLS: frozenset[str] = frozenset({
+    'げきからカレー', 'へばりつく', 'きゅうしゅう', 'ぴたんこアロー',
+})
+# 状態異常だけを与える技 (威力0)。成功率は エッグモンスター 1/2、将軍 96/256、
+# ボス 4/256。成功中の相手は動けず、こちらのダメージ技は必中になる。
+MONSTER_STATUS_ONLY_SKILLS: dict[str, str] = {
+    'ぐちゃぐちゃ': '不動', 'なかまわれ': '目回', 'さいるいだん': '号泣', 'ヴァイオリン': '眠り',
+    'もぐりこむ': '爆笑', 'さけび': '恐怖', 'じゃがいも': '気絶', 'かなしいはなし': '号泣',
+    'ねんえきネバネバ': '粘着', 'イナイイナイバア': '爆笑', 'だらくさせる': '高揚',
+    'へるファイア': '燃焼', 'か た ら い♥': '気絶', 'いとをだす': '不動', 'だきしめる': '照れ',
+    'ほうたいのまい': '不動', 'れいとう': '凍結', 'かえんのまい': '燃焼', 'うずまき': '目回',
+    'せきぞうにおなり': '石化', 'サイコバーン': '恐怖', 'エッグビーム': '目回',
+    'はるのうた': '高揚', 'ひとなつのこい': '号泣', 'ナーガいもの': '不動',
+}
+# 効果時間。ターンごとに10、受けたダメージ分も減り、0で回復する。
+STATUS_DURATION: dict[str, int] = {
+    '眠り': 16, '恐怖': 32, '気絶': 48, '不動': 32, '石化': 240, '泥形': 224, '号泣': 32,
+    '高揚': 16, '呆然': 32, '爆笑': 32, '粘着': 96, '燃焼': 96, '凍結': 112, '目回': 32, '照れ': 56,
+}
+
 # Skills whose attack-data row is 分類 即死 (instant death).  The wiki notes
 # that 即死 is guaranteed against a general and his soldiers but only a low
 # probability against an egg monster or boss.  The summon policy therefore
