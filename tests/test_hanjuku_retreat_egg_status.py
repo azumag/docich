@@ -111,7 +111,10 @@ def test_only_strict_observed_zero_to_five_updates_the_cache(monkeypatch, uses):
 def test_actual_zero_is_kept_even_when_hp_prevents_return(hp):
     mem = memory(); mem['egg_uses'] = {'ゼウス': 2}; focus(mem)
     screen = parse(status('ゼウス', 'エラベルエッグ0', main=False, hp=0 if hp == 0 else 6))
-    if hp is None: screen.lines = [line for line in screen.lines if line.y != 47]
+    if hp is None:
+        screen.lines = [line for line in screen.lines if line.y != 47]
+        for _ in range(2):               # v2141: an unread HP row is re-read, bounded
+            assert p.camp_recall_step(screen, mem, FRAME) == []
     assert p.camp_recall_step(screen, mem, FRAME) == [p.pad('b')]
     assert not _flow(mem).get('recall') and mem['egg_uses']['ゼウス'] == 0
     if hp == 0:
