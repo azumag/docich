@@ -5706,3 +5706,46 @@ def test_boss_entry_battle_rows_of_other_general_do_not_count(runtime_dir):
     kinds = [r['kind'] for r in audit.load_incidents(runtime_dir)]
     assert kinds == ['boss_entry_eggs_unused']
     assert audit.load_incidents(runtime_dir)[0]['battle_event']['battle_rows'] == 0
+
+
+def test_close_keeps_the_closed_months_measurements(runtime_dir):
+    old = run_month(runtime_dir, 1, '1-1', 1000, 100)
+    boundary(runtime_dir, old, state(1, '1-2', 200), 1200)
+    saved = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())
+    summary = saved['last_close'].get('summary')
+    assert summary is not None
+    assert summary['month'] == '1-1'
+    assert summary['observations'] >= 100
+    assert summary['duration_s'] > 100
+
+
+def test_an_incident_in_the_newborn_month_carries_the_closed_month(runtime_dir):
+    old = run_month(runtime_dir, 1, '1-1', 1000, 100, launches=1, launch_at=40)
+    boundary(runtime_dir, old, state(1, '1-2', 200, launches=1), 1200)
+    # The newborn month has barely opened: the filing must still expose the
+    # month the evidence is actually about.
+    mem = state(1, '1-2', 210)['policy']
+    saved = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())
+    previous = audit._closed_month_summary(saved, '1-2')
+    assert previous is not None and previous['month'] == '1-1'
+    assert previous['observations'] >= 100
+    # Not adjacent: a stale close never attaches.
+    assert audit._closed_month_summary(saved, '1-4') is None
+
+
+def test_the_render_names_the_previous_month_when_present(runtime_dir):
+    record = {
+        'kind': 'camp_abandoned', 'confidence': 'high', 'chapter': 11, 'month': '12-5',
+        'month_summary': {'chapter': 11, 'month': '12-5', 'observations': 1,
+                          'duration_s': 0.0, 'max_gap_s': 0.0},
+        'previous_month_summary': {'chapter': 11, 'month': '12-4', 'observations': 900,
+                                   'duration_s': 1350.0, 'max_gap_s': 4.0},
+        'signals': [], 'sorties': {}, 'decisions': {'counts': {}},
+        'camp_event': {'kind': 'camp_abandoned'},
+        'evidence': {'identity': {}, 'bot_version': 'v1'},
+    }
+    body = audit.render(record)
+    month_line = body.index('- 月: ')
+    previous_line = body.index('- 前月: ')
+    assert previous_line > month_line
+    assert '12-4' in body and '観測 900回' in body

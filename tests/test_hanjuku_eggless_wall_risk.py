@@ -32,7 +32,7 @@ def test_native_eggless_general_checks_resources_before_first_wall_damage():
     screen = parse(frame)
     assert screen.field_soldiers == (6, 6)
     actions, state = decide(frame, {'policy': trevis()})
-    assert actions == [p.pad('b', 60)]  # held until the box can open (v2167)
+    assert actions == [p.pad('b', 60)]  # held until the box can open (v2168)
     cur = state['policy']['battle']
     assert cur['survival']['opens'] == 1
     assert cur['cards_used'] == [] and not cur.get('egg_battle')
@@ -41,7 +41,7 @@ def test_native_eggless_general_checks_resources_before_first_wall_damage():
 def test_real_card_list_licenses_control_then_bounded_melee_without_fake_receipts():
     frame = read_png(FIXTURE)
     actions, state = decide(frame, {'policy': trevis()})
-    assert actions == [p.pad('b', 60)]  # held until the box can open (v2167)
+    assert actions == [p.pad('b', 60)]  # held until the box can open (v2168)
     mem = json.loads(json.dumps(state['policy']))
     assert p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem) == [p.pad('a')]
     assert p.card_list_step(cards(['クースカン']), mem) == [p.pad('a')]
