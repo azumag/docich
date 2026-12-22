@@ -209,7 +209,7 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
   この step が無いと overlay HTML の変更が次の gitlink 変更まで配信へ出ない。
   `ops/vm_actions/soren_inline_overlay_refresh_epoch` を bump しても再描画できる。
 
-## 自動コーナーの一巡予定（`timetable.json`、`!timetable`、2026-12-20 オーナー依頼）
+## 自動コーナーの一巡予定（`timetable.json`、`!rotation`、2026-12-20 オーナー依頼）
 
 interval mode では、次の自動コーナーを最初に決められる時点で、その先の自動抽選対象を
 **1回ずつちょうど1巡**する順序も確定する。目的は、サイドバーの「次のコーナー」だけでなく、
@@ -283,13 +283,13 @@ interval mode では、次の自動コーナーを最初に決められる時点
   既存の self/announcement 分類に乗せる。Helix announce API は使わない。予定本文だけでなく
   説明文・固定文も送信直前に同じ broadcast filter / 禁止文字 / byte 上限で検査し、
   1件でも unsafe ならその投稿を行わない。
-- `!timetable` はチャット本文が完全一致したときだけ反応する。入口は既存の
+- `!rotation` はチャット本文が完全一致したときだけ反応する。入口は既存の
   `bin/docich-puyo-chat-inbox` → `docich.puyo_chat_inbox.append_chat` で、soviet_now の
   chat daemon は変更しない。処理は GameSwitch lock や puyo slot の有無に依存せず、
   `corner_rotation.json` や rotation lock は読まず `timetable.json` だけを読む。
   投影が無い・不正なら固定文「今は自動コーナーの一巡予定を出せません。」を返す。
-- コマンド応答は残りの予定を同じ 430 bytes 規則で投稿し、続けて `!timetable` の説明文を投稿する。
-  説明文は行頭を `!timetable` にせず、チャット入力・ユーザー名・msg-id を含めない。
+- コマンド応答は残りの予定を同じ 430 bytes 規則で投稿し、続けて `!rotation` の説明文を投稿する。
+  説明文は行頭を `!rotation` にせず、チャット入力・ユーザー名・msg-id を含めない。
   全体 cooldown は120秒で、専用 lock と `corner_timetable_reply.json` に atomic claim する。
   同一 msg-id の再配信は600秒・最大64件の bounded dedup で抑止する。claim 後の送信失敗でも
   その場で再送せず、cooldown 中は無応答とする。コマンド処理が失敗しても puyo inbox への
