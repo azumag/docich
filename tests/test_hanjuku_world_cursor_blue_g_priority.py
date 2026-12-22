@@ -93,3 +93,53 @@ def test_y_jump_min_step_straddle_confirms_without_waiting_64_moves(monkeypatch)
     # ten times faster than the measured one.
     assert confirmed_at is not None and confirmed_at <= 7
     assert not any(r['decision'] == 'y_jump_failed' for r in mem['_records'])
+
+
+def _blue_g_reference(frame, colour):
+    """The original per-window definition: first densest 12x12 window, x then y."""
+    best = None
+    for x0 in range(40, 208):
+        for y0 in range(40, 188):
+            inside = [(x, y) for x in range(x0, x0 + 12) for y in range(y0, y0 + 12)
+                      if frame.pixel(x, y) == colour]
+            if len(inside) >= 40 and (best is None or len(inside) > len(best)):
+                best = inside
+    if not best:
+        return None
+    xs, ys = [x for x, _ in best], [y for _, y in best]
+    if max(xs) - min(xs) >= 8 and max(ys) - min(ys) >= 8:
+        return ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2)
+    return None
+
+
+def test_blue_g_box_matches_the_window_by_window_definition():
+    blue = (10, 30, 210)
+    layouts = [
+        [],                                             # nothing blue
+        [(40, 40, 11, 11)], [(208, 188, 11, 11)],        # both ends of the scan
+        [(212, 192, 11, 11)],                           # runs past the scanned area
+        [(90, 90, 9, 9)], [(90, 90, 5, 14)],             # lake icon size, thin strip
+        [(60, 60, 11, 11), (150, 150, 11, 11)],          # tie: the first one wins
+        [(60, 60, 9, 9), (150, 150, 12, 12)],            # the denser one wins
+        [(100, 100, 30, 30)],                           # large body of water
+    ]
+    for rects in layouts:
+        canvas = _Canvas()
+        for x, y, w, h in rects:
+            canvas.fill_rect(x, y, w, h, blue)
+        assert R._blue_g_box_cursor(canvas) == _blue_g_reference(canvas, blue), rects
+
+
+def test_world_cursor_reads_each_pixel_a_bounded_number_of_times():
+    # 3.5 million reads per frame kept the live cursor resting for about two
+    # seconds after every whole-map move (owner 2026-12-22).
+    class Counting(_Canvas):
+        reads = 0
+
+        def pixel(self, x, y):
+            self.reads += 1
+            return super().pixel(x, y)
+
+    canvas = Counting()
+    assert R.world_cursor(canvas, chapter=12) is None
+    assert canvas.reads < 256 * 224 * 4
