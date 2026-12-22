@@ -3710,6 +3710,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     _journal(mem).pop('_recall_inputs',None)
     mem.pop('_card_scroll_input',None)
     _journal(mem).pop('_departure_input',None)
+    actions = battle_menus_flow.summon_turn_hold(screen, mem, kind, actions)
     updated['_records']=mem.pop('_records')
     updated['_experience']=mem.pop('_experience',None)
     updated['policy']=mem

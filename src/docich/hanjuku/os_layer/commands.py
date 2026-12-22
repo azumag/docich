@@ -36,6 +36,10 @@ FAST_FORWARD_HOLD_A_FRAMES = 90
 # save (2026-12-22) with 54/60/75 frames between holds: 1948/2044/2284 frames
 # when pages were held 90 frames, 1798/1654/1684 when held 30.
 PAGE_TURN_HOLD_A_FRAMES = 30
+# One hold started while a summon turn's own animation runs. It ends before the
+# shortest measured turn (about 240 frames), so a page of every turn is still read.
+SUMMON_TURN_HOLD_A_FRAMES = 180
+SUMMON_TURN_HOLD_DELAY_MS = 500
 BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
 

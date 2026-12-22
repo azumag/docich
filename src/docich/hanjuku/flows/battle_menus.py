@@ -62,9 +62,10 @@ from ..judgment.events import (BALLOON_FINCH_MAX_HP,
 from ..judgment.balloon import balloon_assessment, balloon_command_selected
 from ..judgment.akematsu import akematsu_assessment, akematsu_command_selected
 from ..judgment.omedetori import omedetori_assessment, omedetori_command_selected
-from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, FAST_FORWARD_HOLD_A_FRAMES, _battle_menu_to,
+from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, FAST_FORWARD_HOLD_A_FRAMES,
+                                 SUMMON_TURN_HOLD_A_FRAMES, SUMMON_TURN_HOLD_DELAY_MS, _battle_menu_to,
                                  a_advance_actions, hold_a, menu_to, pad)
-from ..os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _fold_skill, _options
+from ..os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _current, _fold_skill, _options
 from ..os_layer.world import NAME
 from ..strategy.economy import _egg_recheck
 
@@ -2206,6 +2207,33 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
                 **_battle_labels(battle if isinstance(battle, dict) else {}),
                 reason='召喚戦の会話は自動で進むため、同じページが続くときだけAを送り、最後のページへのAが次の技・コマンド欄を確定しないようにする')
     return []
+
+
+def summon_turn_hold(screen, mem, kind, actions):
+    """Follow our own attack choice with one long A hold over the turn it opens.
+
+    Replayed on g1754 saves (2026-12-22): a held A never confirms the next box
+    (it stayed open for 600+ frames in four turns); only a new press does. The
+    paced pages cannot start a press near the end of a turn, so they wait about
+    three looks each. A press started 0.5 s after the choice meets the attack's
+    first page, far from any box: eight replayed turns averaged 634 frames
+    against 739, and none lost its next choice.
+    """
+    if not a_advance_actions(actions):
+        return actions
+    if kind == 'monster_menu':
+        attack = mem.get('monster_menu_choice') in ('skill1', 'skill2')
+    elif kind == 'egg_battle_menu':
+        cur = _current(screen)
+        rows = ([cur[2]] if cur else
+                [w for _, y, w in _options(screen) if y == screen.menu_cursor and w])
+        attack = len(rows) == 1 and rows[0] in ('こうげき', 'もうこうげき')
+    else:
+        return actions
+    if not attack:
+        return actions
+    return [*actions, {'type': 'wait', 'ms': SUMMON_TURN_HOLD_DELAY_MS},
+            hold_a(SUMMON_TURN_HOLD_A_FRAMES)]
 
 
 def battle_menu_pending_step(mem):

@@ -10,12 +10,15 @@ import pytest
 
 from docich.hanjuku.flows import battle_menus, egg_recovery, month
 from docich.hanjuku.os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES,
-                                              FAST_FORWARD_HOLD_A_FRAMES, hold_a, pad)
+                                              FAST_FORWARD_HOLD_A_FRAMES,
+                                              SUMMON_TURN_HOLD_A_FRAMES,
+                                              SUMMON_TURN_HOLD_DELAY_MS, hold_a, pad)
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import Screen, egg_chant_line, parse
 from docich.hanjuku.state.session_phases import MonthSubStage
 from docich.hanjuku_bot import decide
+from docich.hanjuku_font import TextLine
 
 FIXTURES = Path(__file__).resolve().parent / 'fixtures' / 'hanjuku'
 SCENE, BATTLE = hold_a(FAST_FORWARD_HOLD_A_FRAMES), hold_a(BATTLE_TEXT_HOLD_A_FRAMES)
@@ -107,3 +110,40 @@ def test_the_human_panel_after_a_recordless_summon_fight_is_not_a_summon_scene()
 ])
 def test_only_a_page_with_words_is_turned_instead_of_held(text, worded):
     assert month._worded_page(Screen([], None, text, kind='text')) is worded
+
+
+def attack_box(row, kind='egg_battle_menu'):
+    lines = [TextLine(24 + 16 * i, tuple((168 + 8 * j, c) for j, c in enumerate(word)))
+             for i, word in enumerate(('こうげき', 'もうこうげき', 'たまごをつかう'))]
+    screen = Screen(lines, None, 'こうげきもうこうげきたまごをつかう', kind=kind)
+    screen.menu_cursor = 24 + 16 * row
+    return screen
+
+
+def held(actions):
+    return [*actions, {'type': 'wait', 'ms': SUMMON_TURN_HOLD_DELAY_MS},
+            hold_a(SUMMON_TURN_HOLD_A_FRAMES)]
+
+
+@pytest.mark.parametrize('row,follows', [(0, True), (1, True), (2, False)])
+def test_only_an_attack_row_of_the_egg_battle_box_is_followed_by_a_turn_hold(row, follows):
+    choice = [pad('a')]
+    got = battle_menus.summon_turn_hold(attack_box(row), {}, 'egg_battle_menu', choice)
+    assert got == (held(choice) if follows else choice)
+
+
+@pytest.mark.parametrize('chosen,follows', [
+    ('skill1', True), ('skill2', True), ('retreat', False), (None, False)])
+def test_only_a_skill_of_our_monster_is_followed_by_a_turn_hold(chosen, follows):
+    choice, menu = [pad('a')], Screen([], None, '', kind='monster_menu')
+    got = battle_menus.summon_turn_hold(
+        menu, {'monster_menu_choice': chosen}, 'monster_menu', choice)
+    assert got == (held(choice) if follows else choice)
+
+
+@pytest.mark.parametrize('kind,actions', [
+    ('egg_battle_menu', []), ('egg_battle_menu', [pad('down')]), ('egg_battle_menu', [pad('b')]),
+    ('egg_battle_menu_pending', [pad('a')]), ('battle_menu', [pad('a')]), ('text', [pad('a')])])
+def test_other_inputs_and_screens_get_no_turn_hold(kind, actions):
+    assert battle_menus.summon_turn_hold(
+        attack_box(0, kind), {'monster_menu_choice': 'skill1'}, kind, actions) is actions
