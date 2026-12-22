@@ -797,6 +797,7 @@ class Screen:
     egg_rows: list[EggRow] = field(default_factory=list)
     # (味方, 敵) の兵士数。読めない側は None、フィールド計測なしは全体で None。
     field_soldiers: tuple[int | None, int | None] | None = None
+    enemy_skull_army: bool = False      # field_soldiers[1] counts skulls only, no general
     # ぶつかり合いの連打ゲージ実測 (敵側・味方側)。パネルが無い時は空。
     clash_gauges: list[ClashGauge] = field(default_factory=list)
     hidden_battle_commands: bool = False
@@ -1156,6 +1157,16 @@ SOLDIER_TEAM_COLORS = (
     ((255, 189, 65), (205, 133, 57), (205, 40, 0), (230, 80, 98)),
     ((57, 165, 123), (98, 206, 164), (123, 56, 222), (148, 80, 230)),
 )
+# Chapter 12 enemy armies are skulls, not the green/purple soldiers
+# (g1754 2026-12-22, native frames: 63 pixels, 8x15 each). Without their inks
+# the summon menu saw only the enemy general and reported "no soldiers" while
+# six skulls stood on the field, so サマカンテ and ウイナッツォ picked a
+# single-target skill turn after turn and killed one skull per turn.
+SKULL_SOLDIER_COLORS = ((180, 173, 106), (197, 189, 123), (222, 214, 148), (238, 230, 164))
+# One skull shows 40-55 of these ink pixels; two joined ones about 100.
+SKULL_MIN_INK, SKULL_MAX_INK = 30, 70
+SKULL_MAX_AREA = 110
+SKULL_MAX_BOX = (16, 26)
 
 
 def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
@@ -1163,17 +1174,19 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
     return _field_soldier_scan(frame)
 
 
-def _enemy_field_soldiers(frame: Frame) -> int | None:
+def _enemy_field_soldiers(frame: Frame, skulls_seen: list | None = None) -> int | None:
     """Enemy-only soldier count for summon menus.
 
     Unknown independent sprites (notably our summon) are ignored, while
     clipped, fragmented, mixed or overlapping enemy-palette components still
-    fail closed as ``None``.
+    fail closed as ``None``. ``skulls_seen`` receives one entry when the army
+    is the skull army: that count is the soldiers alone, while the coloured
+    army's count includes a lone general.
     """
-    return _field_soldier_scan(frame, enemy_only=True)
+    return _field_soldier_scan(frame, enemy_only=True, skulls_seen=skulls_seen)
 
 
-def _field_soldier_scan(frame: Frame, *, enemy_only=False):
+def _field_soldier_scan(frame: Frame, *, enemy_only=False, skulls_seen=None):
     """フィールドに並ぶ兵士スプライトを数える。返り値は (味方, 敵)。
 
     黄・赤の味方と緑・紫の敵を実測パレットで割り当てる。実測:
@@ -1206,6 +1219,8 @@ def _field_soldier_scan(frame: Frame, *, enemy_only=False):
         for i in range(0, span, 3):
             if row[i:i + 3] not in background:
                 mask.add((x0 + i // 3, y))
+    skull_inks = {bytes(tone) for tone in SKULL_SOLDIER_COLORS}
+    skulls, skulls_joined, skull_scenery = 0, False, False
     seen: set[tuple[int, int]] = set()
     sides, merged, fragments = [0, 0], [0, 0], [0, 0]
     for seed in mask:
@@ -1227,6 +1242,25 @@ def _field_soldier_scan(frame: Frame, *, enemy_only=False):
         colors = {rgb[y * stride + x * 3:y * stride + x * 3 + 3] for x, y in cells}
         teams = [side for side, palette in enumerate(palettes)
                  if len(colors & palette) >= 2]
+        skull_pixels = (sum(rgb[y * stride + x * 3:y * stride + x * 3 + 3] in skull_inks
+                            for x, y in cells) if colors & skull_inks else 0)
+        if skull_pixels >= SKULL_MIN_INK:
+            # Every soldier of a skull army is a skull, so the skulls alone
+            # are the enemy count. A shadow or grass tuft may lengthen a body.
+            width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
+            if (not teams and skull_pixels <= SKULL_MAX_INK and len(cells) <= SKULL_MAX_AREA
+                    and width <= SKULL_MAX_BOX[0] and height <= SKULL_MAX_BOX[1]
+                    and min(ys) > y0 and max(ys) < y1 - 1
+                    and min(xs) > x0 + 4 and max(xs) < x1 - 5):
+                skulls += 1
+                continue
+            # A clipped or overlapping skull, or one joined to the scenery,
+            # must not undercount the skull army. It still runs the ordinary
+            # checks below: walls and mixed sprites share these inks.
+            if len(cells) <= 6 * SKULL_MAX_AREA:
+                skulls_joined = True
+            else:
+                skull_scenery = True
         if enemy_only and not colors & palettes[1]:
             continue  # an independent unknown/ally sprite must not poison the enemy count
         width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
@@ -1289,11 +1323,21 @@ def _field_soldier_scan(frame: Frame, *, enemy_only=False):
                 merged[side] += 1
             continue
         sides[side] += 1
+    if (skulls or skulls_joined) and sides[1] <= 1:
+        # At most the general wears army colours here: this is the skull army.
+        if skulls_seen is not None:
+            skulls_seen.append(True)
+        enemy = None if skulls_joined or skull_scenery or skulls > 6 else skulls
+        return enemy if enemy_only else (None if merged[0] or sides[0] > 6 or fragments[0]
+                                         else sides[0], enemy)
+    if skulls and not enemy_only:
+        return None, None       # an unknown body beside a coloured army
     # Six complete bodies already reach the game's per-army limit. Extra
     # small animation/general fragments cannot change that total; below the
     # limit they prevent certifying that the observed army is complete.
     if enemy_only:
-        return (None if (merged[1] or sides[1] > 6 or (fragments[1] and sides[1] < 6))
+        # The coloured army's scan includes the general: six soldiers make 7.
+        return (None if (merged[1] or sides[1] > 7 or (fragments[1] and sides[1] < 7))
                 else sides[1])
     return tuple(None if (merged[side] or sides[side] > 6
                           or (fragments[side] and sides[side] < 6))
@@ -2079,7 +2123,9 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # 召喚獣メニューでは味方スプライトが兵士パレット外の未知色になりうる。
         # 厳格な両軍計測は通常戦闘専用のままにし、敵将軍側の兵士だけを
         # 独立した未知色で潰れない敵パレット計測から読む。
-        screen.field_soldiers = (None, _enemy_field_soldiers(frame))
+        skulls_seen: list = []
+        screen.field_soldiers = (None, _enemy_field_soldiers(frame, skulls_seen))
+        screen.enemy_skull_army = bool(skulls_seen)
     if screen.kind == 'unknown' and screen.battle is None and not screen.text:
         # Defence in depth against a phase misread (the snow field
         # unknown-114efaac read 'battle', so the phase-gated cursor scan
