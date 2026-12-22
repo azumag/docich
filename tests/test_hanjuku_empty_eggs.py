@@ -113,3 +113,57 @@ def test_egg_recheck_never_guesses_that_the_last_use_was_consumed():
     policy._egg_recheck(mem)
     assert mem['egg_uses'] == before
     assert mem['egg_recheck'] == ['ココット']
+
+
+def picker_menu(labels=('エクスカリバー', 'アマゾン', 'ハデデス'), cursor=176):
+    rows = [TextLine(y, ((176, label),)) for y, label in zip((176, 192, 208), labels)]
+    return Screen(rows, None, ''.join(labels), kind='egg_choice_menu',
+                  menu_rows=rows, menu_cursor=cursor)
+
+
+def test_visible_candidates_release_a_stale_zero_and_select():
+    # docich#7627/#7628/#7629: the picker showed real candidates while a stale
+    # memory zero cancelled with B for over an hour inside one battle.
+    mem = memory(0)
+    mem['egg_zero_owners'] = ['ココット']
+    mem['house_eggs'] = {'ココット': {'uses': 0, 'egg': 'キング'}}
+    screen = picker_menu()
+    result = policy.egg_choice_step(screen, mem)
+    assert result != [policy.pad('b')]
+    assert mem['egg_zero_owners'] == []
+    assert 'ココット' not in mem['egg_uses']
+    assert mem['house_eggs']['ココット']['uses'] is None
+    assert mem['house_eggs']['ココット']['egg'] == 'キング'
+    assert policy._own_egg_empty(mem, mem['battle']) is False
+    kinds = [r.get('decision') for r in mem.get('_records', []) if isinstance(r, dict)]
+    assert 'egg_choice_positive_release' in kinds
+
+
+def test_visible_candidates_release_a_stale_broken_record():
+    from docich.hanjuku.state import egg_memory
+    mem = memory()
+    mem['egg_uses'] = {}
+    egg_memory.observe(mem, 'ココット', present=False, broken=True, uses=0, source='test')
+    assert policy._own_egg_empty(mem, mem['battle']) is True
+    result = policy.egg_choice_step(picker_menu(), mem)
+    assert result != [policy.pad('b')]
+    rec = egg_memory.record(mem, 'ココット')
+    assert rec['broken'] is False
+    assert rec['present'] is True
+
+
+def test_release_never_invents_a_quantity():
+    mem = memory(0)
+    policy.egg_choice_step(picker_menu(), mem)
+    assert (mem.get('egg_uses') or {}).get('ココット') is None
+    rec_uses = None
+    from docich.hanjuku.state import egg_memory
+    rec = egg_memory.record(mem, 'ココット')
+    if rec is not None:
+        rec_uses = rec.get('uses')
+    assert rec_uses in (None, 0)  # no fabricated positive count
+
+
+def test_empty_picker_rows_still_cancel_a_zero_egg():
+    mem = memory()
+    assert policy.egg_choice_step(menu('egg_choice_menu'), mem) == [policy.pad('b')]

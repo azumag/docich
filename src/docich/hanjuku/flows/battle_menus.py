@@ -4126,13 +4126,52 @@ def _screen_egg_empty(screen, mem, battle):
             else _own_egg_empty(mem, battle))
 
 
+def _release_stale_egg_zero(mem, actor, candidates, screen):
+    """Measured picker candidates disprove a stale memory-side empty egg.
+
+    The release never invents a quantity: positive evidence only turns a
+    measured zero back into unknown, clears disproven broken/absent flags,
+    and lifts the zero-owner latch. house_eggs keeps its other fields.
+    """
+    if not isinstance(actor, str) or not actor:
+        return
+    rec = egg_memory.record(mem, actor)
+    if isinstance(rec, dict):
+        if rec.get('broken') is True:
+            rec['broken'] = False
+        if rec.get('present') is False:
+            rec['present'] = True
+        if rec.get('uses') == 0:
+            rec['uses'] = None
+    if actor in (mem.get('egg_zero_owners') or []):
+        mem['egg_zero_owners'] = [n for n in mem['egg_zero_owners'] if n != actor]
+    counts = mem.get('egg_uses')
+    if isinstance(counts, dict) and type(counts.get(actor)) is int and counts.get(actor) == 0:
+        del counts[actor]
+    house = (mem.get('house_eggs') or {}).get(actor)
+    if isinstance(house, dict) and type(house.get('uses')) is int and house.get('uses') == 0:
+        house['uses'] = None
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    _record(mem, 'egg_choice_positive_release', **_battle_labels(battle),
+            observed_metric={'general': actor, 'candidates': list(candidates)},
+            reason='卵選択画面に実候補が出ているため memory 側の zero/broken は stale と判断し解除して選択へ進む')
+
+
 def egg_choice_step(screen: Screen, mem):
     """Stop a proven slot reel, or navigate a stationary Elabel picker."""
-    if _screen_egg_empty(screen, mem, mem.get('battle')):
-        return [pad('b')]
     from ..os_layer.screen import egg_choice_names
     names = egg_choice_names(screen)
+    if names and _screen_egg_empty(screen, mem, mem.get('battle')):
+        # docich#7627/#7628/#7629: the picker visibly offered real candidates
+        # (エクスカリバー/アマゾン/ハデデス) while a stale memory-side zero kept
+        # cancelling with B for 90+ minutes inside one battle. The game cannot
+        # offer summon candidates for an egg with no uses left, so measured
+        # candidates outrank the bookkeeping: release the stale zero/broken
+        # evidence for this actor and proceed to choose.
+        _release_stale_egg_zero(mem, (mem.get('battle') or {}).get('ally'), names, screen)
     if not names:
+        if _screen_egg_empty(screen, mem, mem.get('battle')):
+            return [pad('b')]
         return []
     key = tuple(names)
     flow = mem.get('egg_choice')
