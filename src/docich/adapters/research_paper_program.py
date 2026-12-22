@@ -54,7 +54,12 @@ def _pipeline_env() -> dict[str, str]:
     if not env.get("DOCICH_ALLOW_REAL_AI"):
         env["DOCICH_ALLOW_REAL_AI"] = "1"
     env.setdefault("DOCICH_REPLY_WEB_SEARCH_ENABLED", "1")
-    env.setdefault("DOCICH_REPLY_WEB_SEARCH_BACKEND", "cloudflare")
+    # Do not choose a search provider here. The shared search adapter's
+    # credential-free default is Exa, while an operator-provided backend is
+    # inherited unchanged. Selecting Cloudflare in this pipeline made the
+    # corner depend on credentials that are not part of the GameSwitch service
+    # contract, and a missing backend must fail closed rather than silently
+    # fall back after a search failure.
     return env
 
 
