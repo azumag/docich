@@ -932,8 +932,8 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
         # A complete reel/picker is a live egg-selection menu, not a fade.
         # Holding it here starved egg_choice_step and left a slot reel
         # spinning forever (g1747 2026-12-22, orphan attempts=2).
-        from ..os_layer.screen import egg_choice_names
-        if egg_choice_names(screen):
+        from ..os_layer.screen import egg_choice_names, egg_choice_rising
+        if egg_choice_names(screen) or egg_choice_rising(screen):
             mem.pop('orphan_battle_menu', None)
             mem.pop('resume_battle_menu', None)
             _record(mem, 'battle_menu_reobserved',
@@ -4404,11 +4404,23 @@ def _clear_stale_egg_empty(mem, actor):
             reason='卵選択画面の実候補が帳簿の zero/broken と矛盾したため stale 証拠を解除した')
 
 
+EGG_CHOICE_RISING_LOOKS = 6   # the box settles within a look or two
+
+
 def egg_choice_step(screen: Screen, mem):
     """Stop a proven slot reel, or navigate a stationary Elabel picker."""
-    from ..os_layer.screen import egg_choice_names
+    from ..os_layer.screen import egg_choice_names, egg_choice_rising
     names = egg_choice_names(screen)
     battle = mem.get('battle')
+    if not names and egg_choice_rising(screen):
+        # An A here takes the top row. A reel keeps its own bookkeeping.
+        flow = mem.setdefault('egg_choice', {'mode': 'rising'})
+        flow['rising'] = int(flow.get('rising') or 0) + 1
+        if flow['rising'] == 1:
+            _record(mem, 'egg_choice_rising', observed_metric={
+                'rows': [line.y for line in screen.menu_rows if line.spans()]},
+                reason='卵の候補欄がせり上がる途中のため、先頭を確定しないよう出そろうまで入力しない')
+        return [] if flow['rising'] <= EGG_CHOICE_RISING_LOOKS else [pad('a')]
     if not names:
         return [pad('b')] if _screen_egg_empty(screen, mem, battle) else []
     stale_empty = _screen_egg_empty(screen, mem, battle)
@@ -4463,6 +4475,10 @@ def egg_choice_step(screen: Screen, mem):
     from ...hanjuku_reference import egg_choice_priority, egg_choice_scores, strongest_egg_candidate
     choice = strongest_egg_candidate(names) or names[0]
     move = _menu_move_batch(screen, choice, _battle_menu_to(screen, choice))
+    if move is None:
+        # A label drawn with gaps is no menu word: go by its row.
+        step = names.index(choice) - (screen.menu_cursor - 176) // 16
+        move = 'here' if step == 0 else pad('down' if step > 0 else 'up')
     if move != 'here':
         return _emit_moves(move)
     flow['selected'] += 1
