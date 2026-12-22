@@ -3191,10 +3191,11 @@ class CornerRotationManager:
                 # #7525: 緊急ロールバックで SOREN_YIELD_MODE_ENABLED を戻しても、
                 # 活性中の broadcast_yield.json は最大 TTL（既定6時間）残り、
                 # game_switch の drain/stop スキップが効き続けていた。無効化時は
-                # 活性な状態を解除してから抜ける。ファイル不在では deactivate は
-                # 無副作用なので、既定 OFF の運用では何も変わらない。
+                # 活性な状態を解除してから抜ける。ただし lock 未取得の read-only
+                # reconcile では解除せず、lock 保持経路へ委ねる。ファイル不在では
+                # deactivate は無副作用なので、既定 OFF の運用では何も変わらない。
                 from . import yield_driver
-                if yield_driver.yield_active():
+                if mutations_allowed and yield_driver.yield_active():
                     yield_driver.deactivate_yield()
                 return
             corner = None

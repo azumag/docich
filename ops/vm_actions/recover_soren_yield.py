@@ -18,6 +18,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT / "src") not in sys.path:
@@ -106,29 +107,58 @@ class YieldRecovery:
     def _yield_state_file(self) -> Path:
         return self.soren_root / "tmp/state/broadcast_yield.json"
 
+    def _resolve_corner_spec(self, active_game: str):
+        """Resolve an active game-switch game to exactly one catalog corner."""
+        try:
+            from docich.corner_catalog import load_catalog
+            catalog = load_catalog(SimpleNamespace(
+                config_path=self.docich_root / "config" / "docich.soren-live.toml"))
+        except Exception:
+            return None
+        matches = []
+        for spec in catalog:
+            if spec.adapter in {"text_game", "kenbun"}:
+                matched = active_game in (spec.games or ())
+            else:
+                matched = spec.game == active_game
+            if matched:
+                matches.append(spec)
+        return matches[0] if len(matches) == 1 else None
+
+    @staticmethod
+    def _yield_matches(current, corner: str, decision) -> bool:
+        if not current or current.get("corner") != corner:
+            return False
+        if decision.pip_mode == "show":
+            return (current.get("pip_mode") == "show"
+                    and current.get("pip_rect") == decision.pip_rect)
+        return (current.get("pip_mode") in (None, "hidden")
+                and current.get("pip_rect") is None)
+
     def run(self) -> dict:
         switch = self._read_json(self.state_dir / "game_switch.json")
         if not isinstance(switch, dict) or switch.get("phase") != "ready":
             return self._refuse("game_switch_not_ready")
         active = switch.get("active")
-        corner = active.get("game") if isinstance(active, dict) else None
-        if (not isinstance(corner, str) or not corner or corner == "sorengame"
-                or corner in HARD_EXCLUDED_CORNERS):
+        active_game = active.get("game") if isinstance(active, dict) else None
+        if (not isinstance(active_game, str) or not active_game or active_game == "sorengame"
+                or active_game in HARD_EXCLUDED_CORNERS):
             return self._refuse("yield_not_applicable")
+        spec = self._resolve_corner_spec(active_game)
+        if spec is None:
+            return self._refuse("yield_not_applicable")
+        corner = spec.id
 
         config = YieldConfig.from_env(self.environ)
         if not config.enabled:
             return self._refuse("yield_disabled")
-        decision = decide_corner_yield(corner, config, adapter="game")
+        decision = decide_corner_yield(corner, config, adapter=spec.adapter)
         if not decision.yields:
             return self._refuse("yield_not_allowed")
 
         state_file = self._yield_state_file()
         current = yield_driver.read_yield_state(state_file=str(state_file))
-        wants_rect = decision.pip_rect if decision.pip_mode == "show" else None
-        current_rect = current.get("pip_rect") if current.get("pip_mode") == "show" else None
-        if (not current or current.get("corner") != corner
-                or current_rect != wants_rect):
+        if not self._yield_matches(current, corner, decision):
             result = yield_driver.activate_yield(
                 corner,
                 pip_mode=decision.pip_mode,
@@ -138,7 +168,7 @@ class YieldRecovery:
             if not result.ok:
                 return self._refuse("yield_activate_failed")
             current = yield_driver.read_yield_state(state_file=str(state_file))
-            if not current or current.get("corner") != corner:
+            if not self._yield_matches(current, corner, decision):
                 return self._refuse("yield_activate_failed")
 
         lifecycle = self.soren_root / "tmp/state/game_lifecycle"
