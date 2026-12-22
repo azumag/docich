@@ -469,6 +469,23 @@ def test_a_summon_within_reach_is_drawn_against_without_the_limit():
     assert _draw_with_falling_summon(mem, 200, 10, 8) == [p.pad('a')]
 
 
+def test_the_third_draw_that_brings_it_within_reach_is_not_the_limit():
+    mem = summon_defense_memory()
+    assert _draw_with_falling_summon(mem, 330, 50, 3) == [p.pad('a')]
+    assert not any(r['decision'] == 'battle_okunote_summon_draw_limit' for r in mem['_records'])
+
+
+@pytest.mark.parametrize('hidden', [False, True])
+def test_an_open_command_menu_does_not_draw_a_fourth_time(monkeypatch, hidden):
+    mem = summon_defense_memory()
+    mem['battle'].update(okunote_summon_draws=3, ally_hp=95)
+    s = menu(labels=('こうげき', 'おくのて'), hidden=hidden)
+    s.egg_rows = summon_egg_screen(mem).egg_rows
+    monkeypatch.setattr(okunote, 'summon_reading', lambda *_: {
+        'ally_hp': 95, 'enemy_monster': 'ダークエルフ', 'enemy_monster_hp': 700})
+    assert p.okunote_step(s, mem) is None
+
+
 def test_an_idle_summon_within_reach_still_ends_finitely():
     mem = summon_defense_memory()
     assert _draw_with_falling_summon(mem, 150, 0, 12) != [p.pad('a')]

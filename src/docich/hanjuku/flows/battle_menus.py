@@ -47,7 +47,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _healthy_melee_margin_evidence, _melee_ahead_eggless, _melee_continuation_evidence,
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
-                               OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
+                               OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand, okunote_summon_draws_spent,
                                okunote_place_possible,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
                                _copycat_egg_hold, _thought_zero_egg_conservation,
@@ -3575,6 +3575,9 @@ def okunote_step(screen, mem):
                                          'low_hp_safe': low_hp_safe},
                         reason='敵の召喚獣を通常攻撃で安全に倒せる残りHPのため、おくのてを使わず通常攻撃へ戻す')
                 return None
+            if (okunote_summon_draws_spent(cur, summon['enemy_monster_hp'])
+                    and not getattr(screen, 'okunote_only_box', False)):
+                return None     # the fall-through below would draw a fourth time
         elif _one_hit_lethal(cur) or _hp1_resource_hold(cur):
             # Owner 2026-11-04: 通常戦でも相手のHPが一撃で倒せる残りなら
             # 奥の手を開かない（既存の one_hit_lethal と同じ境界）。

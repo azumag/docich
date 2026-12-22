@@ -3745,9 +3745,11 @@ def target_step(screen: Screen, mem, frame):
             # cancelled and retried within its bounds instead of idling.
             mem.pop('nav_search', None)
             return _unverified_target(screen, mem, order, frame)
-    if (result == 'arrived'
-            and not (reinforce and _own_only_roof_near_marker(screen, mem, frame, order, UNDER_CURSOR_PX))
-            and not _target_roof_under_marker(screen, mem, frame, order)):
+    # A precise landing alone satisfies the roof check, so reinforcing asks for
+    # our roof under the marker itself.
+    if result == 'arrived' and not (
+            _own_only_roof_near_marker(screen, mem, frame, order, UNDER_CURSOR_PX) if reinforce
+            else _target_roof_under_marker(screen, mem, frame, order)):
         aligned = None
         if screen.marker and not chart.is_boss_castle(order['target']):
             # g1067 09:49-10:19: dead reckoning stopped the marker 10 px right
@@ -3773,6 +3775,9 @@ def target_step(screen: Screen, mem, frame):
         if snapshot is None:
             return []
         if reinforce:
+            # From here on it is a transfer: its arrival is read like one, and
+            # the settled-conquest rule must not fail it on the road.
+            snapshot['purpose'] = 'move'
             mem['world_map_due'] = True
             _record(mem, 'sortie_target_reinforced', chart_step=order['step'],
                     target=order['target'], screen=screen.kind,

@@ -204,6 +204,7 @@ def test_a_castle_that_became_ours_under_the_marker_is_reinforced(monkeypatch, o
     assert m.pad('a') in actions and m.pad('b') not in actions
     assert seen == [('own',)]
     assert _flow(mem)['departure_request']['target'] == TARGET
+    assert _flow(mem)['departure_request']['snapshot']['purpose'] == 'move'
     assert _plan_region(mem)['orders'][STEP] == 'pending'
     assert mem['world_map_due'] is True
     assert 'sortie_target_reinforced' in decisions(mem)
@@ -219,7 +220,6 @@ def test_the_marker_is_walked_onto_the_roof_before_reinforcing(monkeypatch):
 def test_an_estimated_arrival_beside_the_roof_is_not_confirmed(monkeypatch):
     mem, _ = _landed(monkeypatch, roof=(118, 100), aligned=None, near_goal=False)
     monkeypatch.setattr(m, 'nav_step', lambda *_a, **_k: 'arrived')
-    monkeypatch.setattr(m, '_target_roof_under_marker', lambda *_: False)
     assert m.pad('a') not in m.target_step(picker(), mem, FRAME)
     assert 'departure_request' not in _flow(mem)
 
