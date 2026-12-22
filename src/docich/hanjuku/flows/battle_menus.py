@@ -2068,6 +2068,11 @@ SUMMON_DIALOGUE_LOOKS = 4
 SUMMON_DIALOGUE_EMPTY_LOOKS = SUMMON_DIALOGUE_LOOKS * 2
 
 
+# The command boxes only a summon on the field draws.
+SUMMON_BOX_KINDS = ('monster_menu', 'monster_menu_pending',
+                    'egg_battle_menu', 'egg_battle_menu_pending')
+
+
 # Lines an attack always follows with its damage page, so none of them is the
 # last page before a box ("カインのこうげき!" / "もういっちょ!" / "3はつめいちゅう").
 SUMMON_ATTACK_LINES = ('のこうげき!', 'もういっちょ', 'はつめいちゅ')
@@ -2134,7 +2139,11 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     scene = bool(isinstance(battle, dict) and battle.get('summon_scene'))
     if not scene:
         scene = bool(mem.get('summon_scene'))
-    if not isinstance(battle, dict) and kind not in ('text', 'unknown'):
+    if not isinstance(battle, dict) and kind not in ('text', 'unknown', *SUMMON_BOX_KINDS):
+        # A summon box itself proves the scene: a defence whose opening panel was
+        # never read runs the whole summon fight without a battle record, and
+        # dropping the latch on its box left every page after it to the generic
+        # 100 ms tap (g1754 2026-12-22 16:14:53-16:16:44).
         mem.pop('summon_scene', None)
         mem.pop('summon_dialogue_paced_pending', None)
         scene = False

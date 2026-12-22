@@ -13,7 +13,7 @@ from docich.hanjuku.os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES,
                                               FAST_FORWARD_HOLD_A_FRAMES, hold_a, pad)
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
-from docich.hanjuku.os_layer.screen import egg_chant_line, parse
+from docich.hanjuku.os_layer.screen import Screen, egg_chant_line, parse
 from docich.hanjuku.state.session_phases import MonthSubStage
 from docich.hanjuku_bot import decide
 
@@ -71,3 +71,21 @@ def test_a_summon_attack_line_is_fast_forwarded_but_its_damage_page_is_paced():
 @pytest.mark.parametrize('name', ['summon-attack-line', 'summon-damage-line', 'ritual-dance'])
 def test_other_lines_are_not_the_chant(name):
     assert not egg_chant_line(native(name))
+
+
+@pytest.mark.parametrize('box', battle_menus.SUMMON_BOX_KINDS)
+def test_a_summon_fight_without_a_battle_record_stays_a_summon_scene(box):
+    # g1754 2026-12-22 16:14:53-16:16:44: the defence's opening panel was never
+    # read, so there was no battle record and every page was tapped for 100 ms.
+    mem = {}
+    battle_menus._summon_scene(mem)
+    menu = Screen([], None, 'かぼちゃ', kind=box)
+    choice = [pad('a')]
+    assert battle_menus.summon_dialogue_pace(menu, mem, 'battle', box, choice, 'box') is choice
+    line = native('summon-attack-line')
+    assert battle_menus.summon_dialogue_pace(
+        line, mem, 'dialogue', line.kind, [pad('a')], 'line') == [BATTLE]
+    # The scene ends with the first screen outside it.
+    field = Screen([], None, '', kind='map')
+    battle_menus.summon_dialogue_pace(field, mem, 'field', 'map', [], 'map')
+    assert 'summon_scene' not in mem
