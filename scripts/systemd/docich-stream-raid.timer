@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the pre-restart Twitch raid window every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=5s
+Persistent=false
+Unit=docich-stream-raid.service
+
+[Install]
+WantedBy=timers.target
