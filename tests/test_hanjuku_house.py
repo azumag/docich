@@ -484,17 +484,21 @@ def travelling(recall):
 
 def test_another_generals_recall_does_not_drop_a_house_trip():
     # 2026-12-22 18:30: チコリ's monthly recall ended アクアビット's trip as a miss
-    mem, name = travelling({'stage': 'to_camp', 'general': 'チコリ'})
+    mem, name = travelling({'stage': 'to_camp', 'fort_actor': 'チコリ'})
     assert house.step(Screen([], None, '', kind='map'), mem, None) is None
     assert _flow(mem)['house']['phase'] == 'travel' and _flow(mem)['recall']
     assert not mem.get('house_entry_failures') and not mem.get('house_entry_miss')
     arrival = Screen([], None, f'{name}しょうぐんがあたしのいえをたずねてきた', kind='text')
+    # the orchestrator settles the recall first, then asks for the input
+    assert house.step(arrival, mem, None) is None
+    assert 'recall_interrupted' in _flow(mem)
     assert house.step(arrival, mem, None) == [p.pad('a')]
     assert 'recall' not in _flow(mem) and _flow(mem)['house']['phase'] == 'travel'
 
 
 @pytest.mark.parametrize('recall,misses', [
     ({'stage': 'hero_focus', 'hero': True}, None),
+    ({'stage': 'to_camp'}, None),                      # whose camp is unknown
     ({'stage': 'to_camp', 'general': 'self'}, 1)])      # it camped beside the house
 def test_only_the_travellers_own_camp_counts_as_a_missed_cell(recall, misses):
     mem, _ = travelling(recall)

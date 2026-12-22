@@ -673,6 +673,11 @@ def _house_visitor(screen):
     return found[1] if found else None
 
 
+def _recalled_general(mem):
+    recall = _flow(mem).get('recall') or {}
+    return recall.get('general') or recall.get('fort_actor')
+
+
 def travels_beside_recall(mem):
     """Whether another general's recall may run while ours walks to the house.
 
@@ -680,9 +685,12 @@ def travels_beside_recall(mem):
     チコリ dropped the trip, counting it as a miss of the house cell.
     """
     state, recall = house_state(mem), _flow(mem).get('recall')
+    camper = _recalled_general(mem)
     return (isinstance(state, dict) and isinstance(recall, dict)
             and state.get('phase') == 'travel' and not state.get('departure_pending')
-            and not recall.get('hero') and recall.get('general') != state.get('general'))
+            and not recall.get('hero')
+            # An unnamed camp may be the traveller's own.
+            and camper is not None and camper != state.get('general'))
 
 
 def _finish(mem, *, missed=True):
@@ -1658,14 +1666,16 @@ def _step_once(screen, mem, frame):
             if gift_prices(screen) is None and _house_visitor(screen) != state.get('general'):
                 return None
             # The arrival is on screen: the game left the recall's menus. The
-            # camp is found again once the repair is over.
+            # camp is found again once the repair is over, at no cost to the
+            # monthly task's retries. This look's own call answers the arrival.
             _flow(mem).pop('recall', None)
+            _flow(mem)['recall_interrupted'] = int(mem.get('tick') or 0)
             _record(mem, 'recall_yielded', reason='派遣した将軍が家へ着いたため、別の将軍の帰還操作より到着の応対を先にする')
+            return None
         else:
             _record(mem, 'aborted', reason='既存の緊急帰還を優先し、卵修理の移動を中断')
             # A recall of the traveller itself means it camped off the house.
-            recalled = _flow(mem)['recall'].get('general')
-            _finish(mem, missed=recalled is not None and recalled == state.get('general'))
+            _finish(mem, missed=_recalled_general(mem) == state.get('general'))
             return None
     if state and screen.kind == 'yes_no':
         # docich#7661: no phase of the scan or repair transaction produces a
