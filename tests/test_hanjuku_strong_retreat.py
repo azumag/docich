@@ -17,7 +17,7 @@ def test_hero_aliases_may_retreat(name):
     assert retreat_allowed_general(name) is True
 
 
-@pytest.mark.parametrize('name', ['アポロン', 'カイン', 'フリオニール', 'アクアビット'])
+@pytest.mark.parametrize('name', ['アポロン', 'カイン', 'フリオニール'])
 def test_strong_egg_bearing_generals_may_retreat(name):
     stats = retreat_rules.reference.general_strength(name)
     assert stats[0] >= retreat_rules.RETREAT_STRONG_MIN_MAX_HP
@@ -40,6 +40,17 @@ def test_high_hp_egg_bearing_generals_may_retreat(name, max_hp, combat):
     assert retreat_allowed_general(name) is True
 
 
+@pytest.mark.parametrize('name', ['アクアビット', 'ラ ターシュ'])
+def test_owner_excluded_generals_may_not_retreat_or_use_house_repair(name):
+    """Owner 2026-12-22 excluded these two from the protection set."""
+    stats = retreat_rules.reference.general_strength(name)
+    assert stats[0] >= retreat_rules.RETREAT_STRONG_MIN_MAX_HP
+    assert stats[1] >= retreat_rules.RETREAT_STRONG_MIN_COMBAT
+    assert stats[3] != '－'
+    assert retreat_allowed_general(name) is False
+    assert strong_egg_repair_allowed_general(name) is False
+
+
 @pytest.mark.parametrize('name', [
     'ポセイドン',   # meets both numeric bands, but is statically eggless
     'アテナ',       # egg-bearing, but in neither numeric band
@@ -50,12 +61,12 @@ def test_generals_missing_the_egg_or_numeric_conditions_may_not_retreat(name):
     assert retreat_allowed_general(name) is False
 
 
-@pytest.mark.parametrize('name', [None, '', '未知の将軍'])
+@pytest.mark.parametrize('name', [None, '', '未知の将軍', []])
 def test_unread_or_unknown_generals_fail_closed(name):
     assert retreat_allowed_general(name) is False
 
 
-@pytest.mark.parametrize('name', ['アポロン', 'カイン', 'フリオニール', 'アクアビット', 'ゼウス', 'ヴィーナス'])
+@pytest.mark.parametrize('name', ['アポロン', 'カイン', 'フリオニール', 'ゼウス', 'ヴィーナス'])
 def test_strong_egg_bearing_generals_may_use_house_repair(name):
     assert strong_egg_repair_allowed_general(name) is True
 
@@ -106,6 +117,8 @@ def test_a_strong_general_opens_and_selects_retreat_in_a_dangerous_attack(ally, 
 
 
 @pytest.mark.parametrize(('ally', 'max_hp'), [
+    ('アクアビット', 69),  # owner-excluded from protection despite the strong row
+    ('ラ ターシュ', 69),   # owner-excluded from protection despite the strong row
     ('ポセイドン', 85),   # HP/combat are enough, but statically eggless
     ('アテナ', 66),       # egg-bearing, but in neither numeric band
     ('シフォン', 62),     # egg-bearing and close to both bands, but in neither
