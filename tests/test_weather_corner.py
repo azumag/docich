@@ -752,7 +752,7 @@ def test_restore_waits_for_pinned_consumer_stop_ack_after_lost_response_and_resu
             player.communicate(timeout=5)
 
 
-def test_weather_runtime_does_not_publish_an_unreviewed_stream_title(tmp_path, monkeypatch):
+def test_weather_runtime_announces_its_own_view_and_the_restored_game(tmp_path, monkeypatch):
     import docich.stream_category as stream_category
 
     calls = []
@@ -760,7 +760,7 @@ def test_weather_runtime_does_not_publish_an_unreviewed_stream_title(tmp_path, m
     manager = WeatherCornerManager(SimpleNamespace(state_dir=tmp_path), duration_minutes=1)
     manager.coordinator.post_commit("weather-view")
     manager.coordinator.post_commit("robots")
-    assert calls == ["robots"]
+    assert calls == ["weather-view", "robots"]
 
 
 def test_weather_corner_waits_for_game_boundary_then_restores_under_program_slot(tmp_path, monkeypatch):
