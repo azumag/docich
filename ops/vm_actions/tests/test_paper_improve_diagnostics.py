@@ -137,7 +137,7 @@ class PaperImproveDiagnosticsTests(unittest.TestCase):
             "timeout", "rate-limit", "queue-giveup", "gate-giveup", "provider-failed",
             "invalid-output", "unknown",
             "pending-exists", "baseline-changed", "candidate-invalid", "no-change",
-            "collecting", "pending-activated", "early-stop", "evaluation-unavailable",
+            "collecting", "pending-activated", "early-stop", "loss-stop", "evaluation-unavailable",
         )
         for reason in reasons:
             with self.subTest(reason=reason):

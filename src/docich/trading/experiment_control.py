@@ -40,7 +40,9 @@ SLOT_MIN_EXPERIMENT_AGE_S = 7 * 86400
 # a handful of exits only paused data collection. It stays a readable drain
 # reason so a latch already written to control keeps draining to the next
 # candidate instead of becoming an invalid control file.
-DRAIN_REASONS = frozenset({"early-stop", "sample-complete", "max-age", "initial-experiment"})
+# "loss-stop" (Issue #7465, owner 2026-12-22) is the one stop that needs no next
+# candidate; see ``loss_stop_due``.
+DRAIN_REASONS = frozenset({"early-stop", "sample-complete", "max-age", "initial-experiment", "loss-stop"})
 CONTROL_STATUSES = frozenset({"active", "draining", "waiting-candidate", "blocked", "legacy"})
 CONTROL_REASONS = DRAIN_REASONS | {
     "invalid-active", "evaluation-unavailable", "control-invalid", "control-error",
@@ -116,6 +118,22 @@ def rotation_reason(
     if age >= min_age_s:
         return "max-age"
     return None
+
+
+def loss_stop_due(active, evaluation: Mapping[str, object] | None, *, now: float) -> bool:
+    """A dedicated slot's losing experiment that has had its full trial.
+
+    Wide-spread symbols rarely get a candidate through the 2x-spread stress, so
+    waiting for one kept losing rules trading for good. Both the exit count and
+    the age are required: either alone still allows a loss that is only chance
+    or a burst of trades in one market phase.
+    """
+    both = {"min_closed_sells": SLOT_MIN_EXPERIMENT_CLOSED_SELLS, "min_age_s": math.inf}
+    # rotation_reason validates the evaluation's identity, clock and numbers.
+    if active is None or rotation_reason(active, evaluation, now=now, **both) != "sample-complete":
+        return False
+    return (float(now) - float(active.activated_at) >= SLOT_MIN_EXPERIMENT_AGE_S
+            and Decimal(str(evaluation["realized_pnl_jpy"])) < 0)
 
 
 @dataclass(frozen=True)
@@ -200,7 +218,9 @@ def assess_experiment(
     nor a pending experiment owns nothing yet and never allows entries.
 
     An experiment keeps trading, losing or not, until a next candidate exists
-    and the sample/age gate is met. A latched drain continues exits under the old strategy; changing
+    and the sample/age gate is met. The exception is a dedicated slot whose
+    experiment lost money over its full trial (``loss_stop_due``): it stops
+    buying without a candidate and waits flat for the next one. A latched drain continues exits under the old strategy; changing
     its rules while it still owns inventory is forbidden.
     """
     root = Path(trading_dir)
@@ -254,7 +274,11 @@ def assess_experiment(
         if reason not in DRAIN_REASONS:
             return _publish(target, active, evaluation, now=now, status="blocked", reason="control-invalid",
                             entries=False, pending=pending)
-    must_drain = draining or (reason is not None and pending is not None)
+    loss_stop = (dedicated and not draining and pending is None
+                 and loss_stop_due(active, evaluation, now=now))
+    if loss_stop:
+        reason = "loss-stop"
+    must_drain = draining or loss_stop or (reason is not None and pending is not None)
     if not must_drain:
         return _publish(target, active, evaluation, now=now, status="active", reason=reason or "collecting",
                         entries=True, pending=pending)

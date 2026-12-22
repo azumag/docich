@@ -7078,7 +7078,7 @@ PAPER_EXPERIMENT_STATUSES = frozenset({
 })
 PAPER_EXPERIMENT_REASON_CODES = frozenset({
     "invalid-active", "evaluation-unavailable", "control-invalid", "control-error",
-    "early-stop", "sample-complete", "max-age", "initial-experiment",
+    "early-stop", "sample-complete", "max-age", "initial-experiment", "loss-stop",
     "collecting", "pending-activated", "no-experiment",
 })
 PAPER_IMPROVE_REASON_CODES |= PAPER_EXPERIMENT_REASON_CODES

@@ -319,6 +319,77 @@ def test_dedicated_slot_gate_is_ten_exits_or_seven_days(tmp_path):
         slot_dir(target, "NEW/JPY")).experiment_id == "new-v2"
 
 
+# --- a losing slot stops without a candidate (Issue #7465) -------------------
+
+def _losing_slot(target, *, exits, age_days, open_at=None, exit_price=99):
+    directory = _slot(target, "NEW/JPY", active=_spec("new-v1", entry_bps=10, hold_minutes=600),
+                      activated_at=NOW - age_days * 86400)
+    for index in range(exits):
+        stamp = NOW - 7 * 3600 + index * 120
+        _fill(target, f"b{index}", "buy", 100, symbol="NEW/JPY", at=stamp, experiment_id="new-v1")
+        _fill(target, f"s{index}", "sell", exit_price, symbol="NEW/JPY", at=stamp + 60,
+              experiment_id="new-v1")
+    if open_at is not None:
+        _fill(target, "open", "buy", 100, symbol="NEW/JPY", at=open_at, experiment_id="new-v1")
+    return directory
+
+
+def test_losing_slot_stops_buying_without_a_candidate(tmp_path):
+    g, target = _environment(tmp_path)
+    slot = _losing_slot(target, exits=10, age_days=8)
+    _cycle(g, {"BTC/JPY": FLAT, "NEW/JPY": RISING, "OLD/JPY": RISING})
+    fills, positions = _new_fills(target)
+    assert fills == [("buy", "OLD/JPY", "lab:active:entry")]
+    assert "NEW/JPY" not in positions
+    control = _control(slot)
+    assert (control["status"], control["reason_code"]) == ("waiting-candidate", "loss-stop")
+    assert control["entries_allowed"] is False
+    assert _control(target)["entries_allowed"] is True
+
+
+@pytest.mark.parametrize("exits, age_days, exit_price", [
+    (9, 30, 99),    # old enough, too few exits
+    (10, 6, 99),    # enough exits, too young
+    (10, 8, 110),   # full trial, but in profit
+])
+def test_slot_keeps_trading_unless_count_age_and_loss_all_hold(tmp_path, exits, age_days, exit_price):
+    _g, target = _environment(tmp_path)
+    _losing_slot(target, exits=exits, age_days=age_days, exit_price=exit_price)
+    step = _assess(target, "NEW/JPY")
+    assert step.evaluation["closed_sells"] == exits
+    assert step.status == "active" and step.entries_allowed is True
+
+
+def test_loss_stop_exits_holdings_stays_latched_and_yields_to_a_candidate(tmp_path):
+    _g, target = _environment(tmp_path)
+    slot = _losing_slot(target, exits=10, age_days=8, open_at=NOW - 300)
+    draining = _assess(target, "NEW/JPY")
+    assert (draining.status, draining.reason_code) == ("draining", "loss-stop")
+    # The last exit turns the total positive; the stop must not flip back.
+    _fill(target, "last", "sell", 1000, symbol="NEW/JPY", at=NOW + 60, experiment_id="new-v1")
+    waiting = _assess(target, "NEW/JPY", now=NOW + 120)
+    assert D(str(waiting.evaluation["realized_pnl_jpy"])) > 0
+    assert (waiting.status, waiting.reason_code) == ("waiting-candidate", "loss-stop")
+    assert waiting.entries_allowed is False
+    save_pending_experiment(slot, _spec("new-v2"), proposed_at=NOW + 130)
+    started = _assess(target, "NEW/JPY", now=NOW + 180)
+    assert started.activated is True and started.entries_allowed is True
+    assert started.active.experiment_id == "new-v2"
+
+
+def test_losing_common_slot_still_waits_for_a_candidate(tmp_path):
+    _g, target = _environment(tmp_path)
+    save_strategy_experiment(target, _spec(), activated_at=NOW - 30 * 86400)
+    for index in range(25):
+        stamp = NOW - 7 * 3600 + index * 120
+        _fill(target, f"cb{index}", "buy", 100, symbol="OLD/JPY", at=stamp)
+        _fill(target, f"cs{index}", "sell", 99, symbol="OLD/JPY", at=stamp + 60)
+    with experiment_lock(target):
+        step = assess_experiment(target, capital_jpy="10000", now=NOW, layout=read_slot_layout(target))
+    assert D(str(step.evaluation["realized_pnl_jpy"])) < 0
+    assert step.status == "active" and step.entries_allowed is True
+
+
 def test_common_slot_ignores_dedicated_symbols_and_keeps_its_own_gate(tmp_path):
     _g, target = _environment(tmp_path)
     _slot(target, "NEW/JPY", active=_spec("new-v1"))
