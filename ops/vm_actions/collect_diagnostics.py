@@ -996,6 +996,7 @@ SYS_TMP_FIXED_SHAPES = (
     "runtime_evidence_file",
     "runtime_evidence_dir",
     "agent_workspace_dir",
+    "runtime_scratch_dir",
     "other_dir",
     "other_file",
     "symlink",
@@ -1004,6 +1005,16 @@ SYS_TMP_OVERFLOW_ROOT_RE = re.compile(r"devin-overflows-[A-Za-z0-9_.=-]+\Z")
 SYS_TMP_TEST_ARTIFACT_RE = re.compile(
     r"(?:(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+"
     r"|(?:broadcast-yield-test|docich-shared-overlay)-[A-Za-z0-9]{6})\Z")
+# Exact private working directories created by reviewed runtime/helper code.
+# They are not long-term stores; an idle unreferenced copy has no production
+# consumer. The suffix widths mirror mktemp/tempfile exactly.
+# retro-smoke stays excluded because its default output is user-facing evidence.
+SYS_TMP_RUNTIME_SCRATCH_DIR_RE = re.compile(
+    r"(?:(?:soren-english-tts|soren-bilingual-tts)\.[A-Za-z0-9]{6}"
+    r"|(?:eloop_radio_factcheck|eloop_news_self|eloop_jiji_result|"
+    r"eloop_radio_mixed_repair|eloop_radio_candidate|eloop_radio_parse)_[A-Za-z0-9]{8}"
+    r"|(?:docich-free-strategy-smoke|docich-tts|docich-chat|docich-radio|"
+    r"docich-overlay)-[a-z0-9_]{8})\Z")
 SYS_TMP_REPRODUCIBLE_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
 SYS_TMP_EVAL_DIR_RE = re.compile(
@@ -1114,6 +1125,8 @@ def _sys_tmp_shape(entry, st):
             shape = "agent_ops_dir"
         elif SYS_TMP_AGENT_WORKSPACE_DIR_RE.fullmatch(name):
             shape = "agent_workspace_dir"
+        elif SYS_TMP_RUNTIME_SCRATCH_DIR_RE.fullmatch(name):
+            shape = "runtime_scratch_dir"
         else:
             shape = "git_worktree" if has_git else "other_dir"
         return shape, has_git, complete
@@ -1205,6 +1218,7 @@ SYS_TMP_RECLAIM_PRE_FAMILIES = (
     "cache_file",
     "runtime_evidence_file",
     "agent_log_file",
+    "runtime_scratch_dir",
 )
 
 
@@ -1250,6 +1264,8 @@ def _sys_tmp_reclaim_precandidate_family(sys_tmp, candidate, scanner):
     name = parts[0]
     if scanner.DIRECT_RE.fullmatch(name):
         return "test_artifact", "delete"
+    if scanner.RUNTIME_SCRATCH_DIR_RE.fullmatch(name):
+        return "runtime_scratch_dir", "delete"
     if scanner.PYTEST_VENV_DIR_RE.fullmatch(name):
         return "pytest_run", "delete"
     if scanner.REPRODUCIBLE_DIR_RE.fullmatch(name):

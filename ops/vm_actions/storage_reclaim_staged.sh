@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
-# Reviewed, staged general storage maintenance helper (docich#2769).
-# Each stage runs independently: one failure does not stop the others.
-# Fixed enums only: stage=..., result=ok|failed, reason=...
-# Dry-run by default (APPLY=1 to apply). Never removes protected paths.
+# Reviewed staged storage maintenance helper (docich#2769).
+# Stages are independent; output enums are fixed. Dry-run unless APPLY=1.
 set +e
 set -uo pipefail
 
@@ -30,9 +28,7 @@ done
 
 [[ "$apply" == 0 || "$apply" == 1 ]] || { echo "invalid APPLY" >&2; exit 2; }
 
-# Fail-closed snap cache root boundary (docich#2769 DSH review): in APPLY mode the
-# helper may only delete under the reviewed production snapd cache path unless an
-# explicit test-only gate permits a temp root.
+# APPLY deletes only the reviewed snapd cache unless the test gate is set.
 if [[ "$apply" == 1 && "$snap_cache_root" != "/var/lib/snapd/cache" ]]; then
   if [[ "${STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SNAP_CACHE_ROOT:-0}" != "1" ]]; then
     echo "refusing non-default snap cache root in APPLY mode: $snap_cache_root" >&2
@@ -325,6 +321,8 @@ if should_run sys_tmp_test_artifacts; then
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]]; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(broadcast-yield-test|docich-shared-overlay)-[A-Za-z0-9]{6}$ && "$path" == "$sys_tmp/$base" ]]; then
+        valid=1
+      elif [[ "$parent_path" == "$sys_tmp" && "$path" == "$sys_tmp/$base" && "$base" =~ ^(soren-(english|bilingual)-tts\.[A-Za-z0-9]{6}|eloop_(radio_factcheck|news_self|jiji_result|radio_mixed_repair|radio_candidate|radio_parse)_[A-Za-z0-9]{8}|docich-(free-strategy-smoke|tts|chat|radio|overlay)-[a-z0-9_]{8})$ ]]; then
         valid=1
       elif [[ "$parent_path" == "$sys_tmp" && "$base" =~ ^(sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)$ ]]; then
         valid=1

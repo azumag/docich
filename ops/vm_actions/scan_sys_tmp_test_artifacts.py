@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Enumerate fixed-shape idle test artifacts under /tmp without shell fan-out."""
+"""Enumerate fixed-shape idle test/runtime artifacts under /tmp without shell fan-out."""
 
 import argparse
 import os
@@ -22,6 +22,16 @@ NAME_RE = re.compile(r"[A-Za-z0-9_.=-]+\Z")
 DIRECT_RE = re.compile(
     r"(?:(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+"
     r"|(?:broadcast-yield-test|docich-shared-overlay)-[A-Za-z0-9]{6})\Z")
+# Exact private working directories created by reviewed runtime/helper code.
+# They are not long-term stores; an idle unreferenced copy has no production
+# consumer. The suffix widths mirror mktemp/tempfile exactly.
+# retro-smoke stays excluded because its default output is user-facing evidence.
+RUNTIME_SCRATCH_DIR_RE = re.compile(
+    r"(?:(?:soren-english-tts|soren-bilingual-tts)\.[A-Za-z0-9]{6}"
+    r"|(?:eloop_radio_factcheck|eloop_news_self|eloop_jiji_result|"
+    r"eloop_radio_mixed_repair|eloop_radio_candidate|eloop_radio_parse)_[A-Za-z0-9]{8}"
+    r"|(?:docich-free-strategy-smoke|docich-tts|docich-chat|docich-radio|"
+    r"docich-overlay)-[a-z0-9_]{8})\Z")
 PYTEST_VENV_DIR_RE = re.compile(r"pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*\Z")
 REPRODUCIBLE_DIR_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
@@ -169,7 +179,8 @@ def _direct_candidates(sys_tmp, euid, budget):
                 if not _valid_name(name):
                     continue
                 path = Path(entry.path)
-                if DIRECT_RE.fullmatch(name) or REPRODUCIBLE_DIR_RE.fullmatch(name):
+                if (DIRECT_RE.fullmatch(name) or RUNTIME_SCRATCH_DIR_RE.fullmatch(name)
+                        or REPRODUCIBLE_DIR_RE.fullmatch(name)):
                     if _owned_dir(path, euid):
                         direct.append(path)
                 elif _compressible_loose_file(name):
@@ -239,6 +250,7 @@ def _valid_candidate(sys_tmp, path):
     parts = rel.parts
     if len(parts) == 1:
         return bool(DIRECT_RE.fullmatch(parts[0])
+            or RUNTIME_SCRATCH_DIR_RE.fullmatch(parts[0])
             or REPRODUCIBLE_DIR_RE.fullmatch(parts[0])
             or CACHE_FILE_RE.fullmatch(parts[0])
             or _compressible_loose_file(parts[0]))
