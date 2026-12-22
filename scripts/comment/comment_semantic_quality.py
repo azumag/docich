@@ -13,7 +13,7 @@ from pathlib import Path
 # The auxiliary-block stripping rules are owned by src/docich/comment/guard.py;
 # this helper reuses them instead of keeping a divergent copy (docich#7714).
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from docich.comment.guard import strip_auxiliary_blocks  # noqa: E402
+from docich.comment.auxiliary_blocks import strip_auxiliary_blocks  # noqa: E402
 
 JP_WORD_RE = re.compile(r"[ぁ-ゞァ-ヿ一-鿿]{2,}")
 ASCII_WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{2,}")

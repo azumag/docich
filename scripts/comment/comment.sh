@@ -3594,7 +3594,7 @@ import os
 import sys
 
 sys.path.insert(0, os.environ["DOCICH_SRC_ROOT"])
-from docich.comment.guard import strip_auxiliary_blocks
+from docich.comment.auxiliary_blocks import strip_auxiliary_blocks
 
 sys.stdout.write(strip_auxiliary_blocks(sys.stdin.read()))
 PY
