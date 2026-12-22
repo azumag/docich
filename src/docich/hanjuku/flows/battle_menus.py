@@ -50,7 +50,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
                                okunote_place_possible,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
-                               _thought_zero_egg_conservation,
+                               _copycat_egg_hold, _thought_zero_egg_conservation,
                                _command_open_dying_egg, _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
@@ -1524,9 +1524,11 @@ def _survival_menu(screen, mem, cur):
         _arm_egg_resummon_last_resort(mem, cur, resummon_block)
     single_digit_finish = (_single_digit_eggless_melee_finish(mem, cur)
                            if 'たまごをつかう' in labels else None)
+    copycat = _copycat_egg_hold(mem, cur) is not None
     conserving = ('たまごをつかう' in labels and _hold_melee_egg(mem, cur, labels)
                   and ('きりふだ' not in labels or rescue.get('cards_exhausted')
-                       or rescue['cards_checked'] >= 3))
+                       or rescue['cards_checked'] >= 3
+                       or copycat and cur.get('cards_empty_observed')))
     if single_digit_finish is not None or conserving:
         thought_zero = _thought_zero_egg_conservation(mem, cur)
         if single_digit_finish is not None:
@@ -1546,6 +1548,8 @@ def _survival_menu(screen, mem, cur):
                    if single_digit_finish is not None else {}),
                 reason=('敵HPが一桁で敵卵なし・HP差が十分なため卵を温存して白兵へ戻る'
                         if single_digit_finish is not None else
+                        '敵のまねっこエッグはこちらの召喚獣を写すため、召喚させずに白兵で押す'
+                        if copycat else
                         '敵将軍の思考パターン0には自発的な卵使用がないため、瀕死になるまで卵を温存して白兵へ戻る'
                         if thought_zero is not None else
                         '実HP・戦闘力と観測兵数または未読兵数の不利側境界で白兵優位のため卵を温存して戻る'))
@@ -1644,7 +1648,7 @@ def _survival_menu(screen, mem, cur):
     egg_drop_cards = ('きりふだ' in labels
                       and _egg_drop_card_priority_pending(mem, cur))
     egg_first = ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority'))
-                 and egg_ready and not safe_card and not post_egg_cards and not egg_drop_cards)
+                 and egg_ready and not copycat and not safe_card and not post_egg_cards and not egg_drop_cards)
     lethal_look = 'きりふだ' in labels and _lethal_card_look_due(mem, cur, rescue)
     if lethal_look:
         label = 'きりふだ'
@@ -1654,6 +1658,15 @@ def _survival_menu(screen, mem, cur):
             and (('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
                   and rescue['cards_checked'] < card_check_limit) or final_read)):
         label = 'きりふだ'
+    elif egg_ready and copycat:
+        # The carried kit was only just proven unusable above, after the
+        # conserving check at the top still counted it as a card to look at.
+        rescue.update(conserving_melee=True, conserved_labels=sorted(labels), exhausted=False)
+        _record(mem, 'battle_egg_conserve', **_battle_labels(cur),
+                observed_metric={'labels': sorted(labels), 'melee_balance': _melee_balance(cur),
+                                 'conservation': _copycat_egg_hold(mem, cur)},
+                reason='使える切り札が無く、敵のまねっこエッグに召喚獣を写させないため卵を温存して白兵へ戻る')
+        return [pad('b')]
     elif egg_ready:
         label = 'たまごをつかう'
     elif (('たまごをつかう' in labels or grey_egg_row) and critical
@@ -2131,6 +2144,38 @@ SUMMON_BOX_KINDS = ('monster_menu', 'monster_menu_pending', 'egg_battle_menu',
 SUMMON_ATTACK_LINES = ('のこうげき!', 'もういっちょ', 'はつめいちゅ')
 
 
+# The chant follows the opening panel within a few looks (21:12:40 -> 21:12:46).
+RECORDLESS_CHANT_TICKS = 10
+RECORDLESS_CHANT_TOTAL_TICKS = 30       # never carries one panel into a later fight
+
+
+def _recordless_enemy_summon(screen, mem):
+    """The enemy's summon began before a second panel could open a record.
+
+    g1754 2026-12-22 21:12:40-21:13:41: ラクレット's only panel was read at HP36
+    with an egg, then ピオーネ summoned at once. No record meant no summon scene,
+    so every page got a 100 ms A for a minute; the presses ran through his own
+    command box and he fell from 36 to 0 with the egg unused. The fresh opening
+    panel is what tells this chant from the monthly ritual's.
+    """
+    panel = mem.get('battle_opening_panel')
+    if mem.get('battle') or not isinstance(panel, dict) or not screen.text:
+        return False
+    if not (egg_chant_line(screen) or 'エッグモンスター' in screen.text.replace(' ', '')):
+        return False
+    tick, noted = int(mem.get('tick') or 0), int(panel.get('tick') or 0)
+    if (not 0 <= tick - noted <= RECORDLESS_CHANT_TICKS
+            or tick - int(panel.setdefault('first_tick', noted)) > RECORDLESS_CHANT_TOTAL_TICKS):
+        return False
+    panel['tick'] = tick        # still that fight: its command box may adopt the panel
+    mem.pop('opening_menu_b_sent', None)        # the summon took the turn; no box answers that B
+    if not mem.get('summon_scene'):
+        _record(mem, 'summon_scene_without_record', enemy=panel.get('enemy'), ally=panel.get('ally'),
+                observed_metric={'enemy_hp': panel.get('enemy_hp'), 'ally_hp': panel.get('ally_hp')},
+                reason='開幕パネルの直後に詠唱が始まったため、戦闘記録が無くても召喚戦として扱い、会話へのAで味方のコマンド欄を確定しない')
+    return True
+
+
 def egg_chant_step(screen, mem):
     """Fast-forward the egg chant before any menu-opening owner counts it.
 
@@ -2184,6 +2229,8 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     battle = mem.get('battle')
     if (isinstance(battle, dict) and kind == 'text' and screen.text
             and 'エッグモンスター' in screen.text.replace(' ', '')):
+        _summon_scene(mem)
+    if kind == 'text' and _recordless_enemy_summon(screen, mem):
         _summon_scene(mem)
     if kind == 'battle':
         # The human panel ends a summon fight that ran without a record. Do not

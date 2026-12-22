@@ -4002,6 +4002,30 @@ def _single_digit_eggless_melee_finish(mem, cur):
             'army_basis': army_basis, **hp_margin}
 
 
+def _copycat_egg_hold(mem, cur):
+    """Evidence for not summoning before a まねっこエッグ holder has.
+
+    まねっこ copies the summon on the other side, and with nothing to copy it
+    only yields ランプキン. Owner 2026-12-22: 卵を使わず白兵で倒す。相手が先に
+    使えばランプキンなので、出てから叩く。Live 2026-12-22 20:36: チコリ's
+    サマカンテ was copied at HP1143 and the lost fight took five minutes.
+    This holds on defense too, and for a frail holder; a critical general
+    still uses the egg, because the menu offers no おくのて while it is usable.
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return None
+    stats = reference.GENERAL_STATS.get(cur.get('enemy'))
+    if (stats is None or stats[3] != 'まねっこ'
+            or _critical_survival_needed(cur) or _enemy_transformed(mem, cur)
+            or cur.get('egg_battle') or mem.get('egg_battle') or cur.get('event_duel')
+            or cur.get('egg_selected') or cur.get('egg_summon_seen') or cur.get('ally_egg_summoned')
+            or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
+            or _own_egg_empty(mem, cur)):
+        return None
+    return {'rule': 'enemy_copycat_egg', 'enemy': cur.get('enemy'),
+            'critical_hp_ceiling': GENERAL_CRITICAL_RETREAT_HP}
+
+
 def _thought_zero_egg_conservation(mem, cur):
     """Evidence for holding our egg against a roster thought-zero enemy.
 
@@ -4014,6 +4038,9 @@ def _thought_zero_egg_conservation(mem, cur):
     """
     if not isinstance(mem, dict) or not isinstance(cur, dict):
         return None
+    copycat = _copycat_egg_hold(mem, cur)
+    if copycat is not None:
+        return {**copycat, 'thought': 0}
     if (cur.get('side') == 'defense'
             or _critical_survival_needed(cur)
             or _enemy_transformed(mem, cur)
@@ -4047,7 +4074,8 @@ def _hold_melee_egg(mem, cur, labels):
         return False
     thought_zero = _thought_zero_egg_conservation(mem, cur)
     if (thought_zero is not None
-            and not _fragile_low_max_hp_egg_risk(cur)):
+            and (thought_zero['rule'] == 'enemy_copycat_egg'
+                 or not _fragile_low_max_hp_egg_risk(cur))):
         # Do not proactively open only for this egg (see _opening_resource_menu),
         # but once a fragile low-max-HP holder's own survival trigger has opened
         # the menu, closing it again as "not yet critical" wastes the one rescue
@@ -5444,7 +5472,7 @@ def _dying_with_egg(mem, battle):
     切り札を消費して卵を使わず敗北)。確定回数の無い卵は fail-closed で
     扱わず、未読なら従来の切り札優先のまま残す。
     """
-    if not isinstance(battle, dict):
+    if not isinstance(battle, dict) or _copycat_egg_hold(mem, battle) is not None:
         return False
     hp, enemy = battle.get('ally_hp'), battle.get('enemy_hp')
     if not (type(hp) is int and type(enemy) is int and hp > 0 and enemy > 0):

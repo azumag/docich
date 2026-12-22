@@ -39,7 +39,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, _egg_lethal_flow, DEFENDER_SUMMO
                                _card_melee_ready, _card_menu_open_retry_counters, _card_menu_open_retry_step,
                                _read_kit_menu_open_retry_step,
                                _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_critical_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
-                               _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
+                               _copycat_egg_hold, _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
                                _egg_drop_trace, _egg_plan, _hero_marching,
@@ -2805,6 +2805,12 @@ def battle_step(screen: Screen, mem):
             return _human_menu_open(cur, 'survival', mem)  # one final live inspection
         conserving = (rescue.get('conserving_melee') is True
                       and _hold_melee_egg(mem, cur, set(rescue.get('conserved_labels') or ())))
+        if ((cur.get('side') == 'defense' or rescue.get('cards_exhausted'))
+                and _copycat_egg_hold(mem, cur) is not None):
+            # A defence offers no card row and no おくのて while the egg is
+            # usable, and an attacker's kit is spent: the menu holds nothing
+            # this fight may choose yet.
+            conserving = True
         if not conserving and _conserved_army_recheck(mem, cur):
             _record(mem, 'battle_conserved_army_recheck', **_battle_labels(cur),
                     observed_metric={'ally_hp': cur['ally_hp'], 'enemy_hp': cur['enemy_hp'],

@@ -332,7 +332,7 @@ def test_thought_zero_enemy_holds_the_egg_until_critical_hp():
     assert cur['survival']['egg_attempted'] is False
     rec = mem['_records'][-1]
     assert rec['decision'] == 'battle_egg_conserve'
-    assert rec['observed_metric']['conservation']['rule'] == 'enemy_thought_zero'
+    assert rec['observed_metric']['conservation']['rule'] == 'enemy_copycat_egg'
 
     critical = duel(ally='カシュー', enemy='シフォン', hp=12, enemy_hp=60)
     critical_mem = {'chapter': 1, 'battle': critical, '_records': []}
@@ -356,7 +356,7 @@ def test_thought_zero_fragile_low_max_hp_holder_does_not_conserve_again():
 
 
 def test_thought_zero_hold_does_not_apply_to_player_castle_defense_override():
-    cur = duel(ally='カシュー', enemy='シフォン', hp=28, enemy_hp=60)
+    cur = duel(ally='カシュー', enemy='ブラマンジェ', hp=28, enemy_hp=60)
     cur['side'] = 'defense'
     mem = {'chapter': 1, 'battle': cur}
     assert p._thought_zero_egg_conservation(mem, cur) is None
