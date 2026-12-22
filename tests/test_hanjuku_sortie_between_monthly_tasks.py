@@ -8,7 +8,7 @@ import pytest
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import post_month_status as post
 from docich.hanjuku.os_layer.screen import Screen
-from docich.hanjuku.state.regions import flow
+from docich.hanjuku.state.regions import flow, plan
 from docich.hanjuku.strategy import orders
 
 FIELD = Screen([], None, '', kind='map')
@@ -19,7 +19,7 @@ def _startable(monkeypatch):
     monkeypatch.setattr(orders, 'next_order', lambda mem: {'step': 'A:x:M1'})
 
 
-def after_a_task(phase='ready', launches=1, chapter=12):
+def after_a_task(phase='ready', launches=1, chapter=12, result='house_flow_finished', **extra):
     mem = {'chapter': chapter, 'month': '16-6', 'tick': 100, '_records': [],
            'month_sorties': {'scope': [chapter, '16-6'], 'launches': launches},
            'boss_staging': {'chapter': 12, 'phase': phase, 'since': 0, 'started': 0,
@@ -30,8 +30,9 @@ def after_a_task(phase='ready', launches=1, chapter=12):
                  tasks=[{'kind': 'repair', 'name': 'フリオニール'}],
                  statuses={'フリオニール': {
                      'general': 'フリオニール', 'location': 'castle', 'broken': True,
-                     'castle': chart.hero_hub(12), 'hp': 67, 'max_hp': 67, 'tick': 90}})
-    post._task_complete(mem, state, result='recall_requested')
+                     'castle': chart.hero_hub(12), 'hp': 67, 'max_hp': 67, 'tick': 90}},
+                 **extra)
+    post._task_complete(mem, state, result=result)
     return mem, state
 
 
@@ -46,7 +47,8 @@ def test_a_finished_task_lets_one_sortie_go_before_the_next_task():
     assert yields(mem, state)
     mem['month_sorties']['launches'] = 2        # it left: the repair is next
     assert not yields(mem, state)
-    assert (state.get('job') or {}).get('name') == 'フリオニール' or state['stage'] != 'process'
+    assert state['job']['name'] == 'フリオニール' and state['stage'] == 'task_menu'
+    assert sum(r['decision'] == 'post_month_sortie_turn' for r in mem['_records']) == 1
 
 
 def test_an_order_that_never_starts_gives_the_map_back_to_the_tasks():
@@ -66,3 +68,47 @@ def test_other_phases_and_chapters_finish_their_tasks_first(kwargs):
     mem, state = after_a_task(**kwargs)
     assert 'sortie_turn_launches' not in state
     assert not yields(mem, state)
+
+
+def test_a_launch_that_is_never_counted_returns_the_map_after_one_turn(monkeypatch):
+    # A transfer or an unconfirmed departure never raises ``launches``.
+    monkeypatch.setattr(post, '_sortie_movement_in_flight', lambda mem: True)
+    mem, state = after_a_task()
+    seen = [yields(mem, state) for _ in range(post.SORTIE_TURN_YIELDS + 1)]
+    assert seen == [True] * post.SORTIE_TURN_YIELDS + [False]
+    assert state['job']['name'] == 'フリオニール'
+
+
+def test_every_turn_counts_toward_the_monthly_cap(monkeypatch):
+    monkeypatch.setattr(post, '_sortie_movement_in_flight', lambda mem: True)
+    mem, state = after_a_task()
+    total = 0
+    for _ in range(6):
+        while yields(mem, state):
+            total += 1
+        state.update(stage='process', tasks=[{'kind': 'repair', 'name': 'フリオニール'}])
+        post._task_complete(mem, state, result='house_flow_finished')
+    assert total == post.SORTIE_FLOOR_YIELDS
+
+
+@pytest.mark.parametrize('result', ['location_unverified', 'repair_disabled',
+                                    'repair_source_unconfirmed', 'unknown_task',
+                                    'recall_deferred_month_end'])
+def test_a_task_dropped_without_input_opens_no_turn(result):
+    mem, state = after_a_task(result=result)
+    assert not yields(mem, state)
+    assert state['job']['name'] == 'フリオニール'
+
+
+def test_the_early_recalls_do_not_delay_the_roster_walk():
+    _, state = after_a_task(scan_after_tasks=True)
+    assert 'sortie_turn_launches' not in state
+
+
+@pytest.mark.parametrize('kind', ['castle_menu', 'general_list', 'card_select',
+                                  'sortie_confirm', 'map_target'])
+def test_the_sortie_menus_of_a_turn_are_left_to_the_sortie(kind):
+    mem, state = after_a_task()
+    assert yields(mem, state)
+    plan(mem)['active'] = 'A:x:M1'
+    assert post.step(Screen([], None, '', kind=kind), mem, None) is None
