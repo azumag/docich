@@ -797,7 +797,6 @@ class TestProductionProfile(unittest.TestCase):
                 "robots", "gnurobots",
                 "twenty48", "minesweeper", "sokoban", "connect4", "astroterm", "chess-tui",
                 "pokete", "wumpus", "awkaster", "astra",
-                "hanjuku-hero",
             ],
         )
         self.assertTrue(live_cfg.daily_each_game)

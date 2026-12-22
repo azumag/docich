@@ -148,6 +148,9 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 
 ### 2.6 凍結の手順（元コーナーの今のランが完走したとき）
 
+2026-12-23 に実施済み。元コーナーは `hanjuku-hero-frozen` タグ（v2187）、生成元は `hanjuku-speedrun-source-v2187` タグ。
+手順3は、戦略ファイルだけを対象にした `tools/hanjuku_freeze.py` と `tests/test_hanjuku_freeze.py` で行う（Issue発行や起動停止などの運用コードは直せる）。
+
 1つのPRで次を行う。
 
 1. 完走したときにVMで動いていた docich のコミットを確かめ、`hanjuku-hero-frozen` タグを付ける。
@@ -172,6 +175,10 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 そのため、スピードランでは `speedrun` 版に固定するのを推奨する。版の名前の「speedrun」は、このコーナーの名前とは別の意味（速攻の手順）である。
 
 ## 3. スプリットタイマー
+
+> 2026-12-23 オーナー決定: 通常プレイの第12話クリア（v2187）を受け、スピードランへその戦略をそのまま同期した。
+> スピードラン独自の戦略差分（第6話ボス位置・卵の救済2件）は外し、計測と待機時間の短縮だけを残す。
+> 通常コーナーは保存版（`config/hanjuku_freeze.json`）で、手動でだけ開始する。以後の改善はスピードラン側で行う。
 
 ### 3.1 試走（attempt）の始まりと終わり
 

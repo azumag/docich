@@ -154,6 +154,50 @@ def test_the_clear_reflection_is_delivered_at_the_terminal(tmp_path, monkeypatch
     assert sent[0][1]['context'] == 'hanjuku_terminal'
 
 
+def test_the_reflection_is_spoken_while_the_fixed_narration_is_off(tmp_path, monkeypatch):
+    # 2026-12-23 v2187: production keeps [hanjuku.narration] enabled = false, and
+    # the title tick before the clear had already recorded 'disabled'.
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g31-clear',
+                'generation': 31, 'lease_id': 'lease-31'}
+    runtime_dir = tmp_path / identity['runtime_id']
+    runtime_dir.mkdir()
+    run = runtime_dir / 'hanjuku_run.json'
+    atomic_write_json(run, {**identity, 'terminal_reason': None, 'terminal_candidate': True})
+    monkeypatch.setattr('docich.agent.fence.read_canonical', lambda _: {'active': identity})
+    sent = []
+
+    def consider():
+        hanjuku_narration.consider(SimpleNamespace(state_dir=tmp_path), Game(enabled=False),
+                                   runtime_dir, terminal=True,
+                                   enqueue=lambda *a, **k: sent.append(a[1]))
+
+    consider()
+    atomic_write_json(run, {**identity, 'terminal_reason': 'game_clear'})
+    write_candidates(runtime_dir, [{
+        'seq': 1, 'at': time.time(), 'key': 'game_clear_reflection', 'text': 'やりました！',
+        'terminal_recap': True, **identity}])
+    consider()
+    consider()
+    assert sent == ['やりました！']
+
+
+def test_the_game_over_recap_stays_off_with_the_fixed_narration(tmp_path, monkeypatch):
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g31-over',
+                'generation': 31, 'lease_id': 'lease-31'}
+    runtime_dir = tmp_path / identity['runtime_id']
+    runtime_dir.mkdir()
+    atomic_write_json(runtime_dir / 'hanjuku_run.json',
+                      {**identity, 'terminal_reason': 'game_over'})
+    monkeypatch.setattr('docich.agent.fence.read_canonical', lambda _: {'active': identity})
+    write_candidates(runtime_dir, [{
+        'seq': 1, 'at': time.time(), 'key': 'game_over_recap', 'text': '振り返りです。',
+        'terminal_recap': True, **identity}])
+    sent = []
+    hanjuku_narration.consider(SimpleNamespace(state_dir=tmp_path), Game(enabled=False),
+                               runtime_dir, terminal=True, enqueue=lambda *a, **k: sent.append(a))
+    assert sent == []
+
+
 def test_a_pending_clear_reflection_is_retried_after_the_corner_moves_on(tmp_path, monkeypatch):
     monkeypatch.setattr('docich.config.load_game', lambda *a: Game())
     identity = {'game': 'hanjuku-hero', 'runtime_id': 'g32-clear',

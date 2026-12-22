@@ -140,6 +140,13 @@ EXCLUDED_TESTS = {
         'tests the shared original-corner CLI fallback; the copied corner has '
         'its own runtime family and no hanjuku-hero run state'
     ),
+    'tests/test_hanjuku_start_policy.py': (
+        'tests continuing from an earlier save, which a speedrun never does '
+        '(owner 2026-12-23: a stalled attempt starts over)'
+    ),
+    'tests/test_hanjuku_freeze.py': (
+        'tests the freeze of the original corner; the copy is pinned by FORK.json'
+    ),
 }
 
 #: Files copied next to the tests.  They are the ``tests/`` helpers that the
@@ -187,6 +194,21 @@ def speedrun_game(value):
 #: to ``tests/hanjuku_speedrun/`` so they survive changes in pytest's rootdir.
 #: (a) rewrite misses must be fixed in the tool, never listed here.
 TEST_SKIPS: dict[str, str] = {
+    'test_hanjuku_finale.py::test_a_reply_during_the_ending_knows_the_game_is_cleared[extra0]': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_during_the_ending_knows_the_game_is_cleared[extra1]': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_before_the_ending_is_proven_claims_neither': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_after_the_clear_still_celebrates_minutes_later': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_in_the_boss_fight_still_describes_the_fight': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
     'test_hanjuku_resume.py::test_failed_publication_retries_same_request_and_sealed_selection[inbox]': (
         'queue_manual(resume_latest=True) is an original-corner-only feature; '
         'the speedrun corner never transfers a checkpoint through it'
@@ -813,26 +835,6 @@ _RECAP_OWNER_TEST_NEW_PATCH = r'''def test_recap_matches_owner_report_case_and_d
 #: contract as :data:`SOURCE_PATCHES`: the exact count is checked so an
 #: upstream change is an error instead of a silent miss.
 TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
-    'tests/test_hanjuku_ch6_boss_cell_measured.py': (
-        ('"""The chapter-6 secret base is aimed at the tile that actually admitted an army.\n'
-         '\n'
-         'The Y view puts the centre of the dark forest ring (the 完熟秘密基地) at pixel\n'
-         '(166.7, 67.5), which is the chart cell (818, 184). Armies aimed there never\n'
-         'entered. The only measured entry (v449, 2026-11-05, ブリオッシュ) used the\n'
-         'candidate one tile east, so the cell is (882, 184).\n'
-         '"""',
-         '"""The pinned speedrun fork keeps its own chapter-6 secret-base cell.\n'
-         '\n'
-         'The original corner later moved its cell to the measured entry tile (882, 184),\n'
-         'but original-corner chart corrections do not rewrite the pinned fork unless\n'
-         'they are explicitly ported. The copy keeps (818, 176).\n'
-         '"""', 1),
-        ('def test_the_ch6_boss_cell_is_the_tile_that_admitted_the_army():\n'
-         '    # One 8 px tile = 64 chart units east of the measured forest centre.\n'
-         "    assert chart.castles(6)['ボス'] == (FOREST_CENTRE_CELL[0] + 64, FOREST_CENTRE_CELL[1])",
-         'def test_the_ch6_boss_cell_keeps_the_pinned_speedrun_cell():\n'
-         "    assert chart.castles(6)['ボス'] == (818, 176)", 1),
-    ),
     'tests/test_hanjuku_commentary_evidence.py': (
         ("    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n",
          "    assert 'メガパタの一覧確認' in text and 'ピオーネ→ドンダム' in text\n"
@@ -1956,56 +1958,6 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "    if re.search(r'(?:この|直近の?)[0-9]+分', normalized):\n"
          "        return False", 1),
     ),
-    # The pinned speedrun fork owns its chapter-6 secret-base cell.  The
-    # original corner later moved its own cell to the measured entry tile;
-    # that correction is not a chart fact for the copy unless explicitly
-    # ported, so keep the fork's (818, 176) while copying the surrounding
-    # logic updates.
-    'src/docich/hanjuku_chart.py': (
-        ("# candidate, so the cell is (882, 184). That is a single measurement, not yet\n"
-         "# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.\n",
-         "# candidate, so the original corner uses (882, 184). The pinned speedrun fork\n"
-         "# deliberately keeps its own cell (818, 176); original-corner chart corrections\n"
-         "# are copied only when explicitly ported to the fork.\n", 1),
-        ("SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}",
-         "SECRET_BASE_CELLS = {6: {'ボス': (818, 176)}}", 1),
-    ),
-    # Speedrun-only gameplay patch: the frozen original corner keeps its card
-    # timing, while the copy treats a dying confirmed-egg holder as an urgent
-    # egg rescue even when planned cards exist (docich#6212).
-    # Speedrun-only gameplay patch: when the live card list proves the planned
-    # card is absent and no rescue card is visible, keep the already-open menu
-    # session alive for the egg instead of spending a second close/open cycle
-    # while melee continues (docich#6212).
-    'src/docich/hanjuku/flows/battle_menus.py': (
-        ("            cur['card_flow'] = None\n"
-         "            return [pad('b'), pad('b')]\n",
-         "            cur['card_flow'] = None\n"
-         "            if (not any(card in names for card in SURVIVAL_CARDS)\n"
-         "                    and _survival_needed(cur)\n"
-         "                    and (_own_egg_positive(mem, cur) or cur.get('egg_white_seen')\n"
-         "                         or cur.get('own_egg_positive_observed'))\n"
-         "                    and not _own_egg_empty(mem, cur)\n"
-         "                    and not _egg_attempt_spent(cur.get('survival') or {}, cur.get('ally_hp'))):\n"
-         "                rescue = _survival_state(mem, cur)\n"
-         "                rescue['listed_cards'] = list(names)\n"
-         "                rescue['cards_checked'] = int(rescue.get('cards_checked') or 0) + 1\n"
-         "                rescue['cards_exhausted'] = True\n"
-         "                _record(mem, 'battle_card_missing_egg_rescue', **_battle_labels(cur),\n"
-         "                        card=flow['card'],\n"
-         "                        observed_metric={'listed_cards': names,\n"
-         "                                         'ally_hp': cur.get('ally_hp'),\n"
-         "                                         'enemy_hp': cur.get('enemy_hp')},\n"
-         "                        resulting_event='egg_rescue_not_yet_selected',\n"
-         "                        reason='空の実切り札一覧を確認したため、メニューを閉じず親メニューで卵の救済へ進む')\n"
-         "                return [pad('b')]\n"
-         "            return [pad('b'), pad('b')]\n", 1),
-    ),
-    'src/docich/hanjuku/judgment/battle.py': (
-        ("            and (_critical_survival_needed(cur) or ",
-         "            and (_critical_survival_needed(cur) or _dying_with_egg(mem, cur)\n"
-         "                 or ", 1),
-    ),
     # The speedrun bot records a split-timer side effect after ``persist``.
     # Both anchors are matched against the *transformed* copy, so the import
     # already names ``docich.hanjuku_speedrun``.  A missing anchor is an error:
@@ -2107,7 +2059,6 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
 #: one-line stubs; they are left untouched instead of failing the exact-count
 #: check (the real module always has ``append_log`` and is checked normally).
 SOURCE_PATCH_GUARDS = {
-    'src/docich/hanjuku_chart.py': lambda text: 'SECRET_BASE_CELLS' in text,
     'src/docich/hanjuku_commentary.py': lambda text: '_RECAP_TERMINAL_WINDOW_SEC' not in text,
     'src/docich/hanjuku_periodic.py': lambda text: 'MILITARY_POLITE' not in text,
     'src/docich/hanjuku_run.py': lambda text: 'def append_log(' in text,
@@ -2124,10 +2075,7 @@ SOURCE_PATCH_GUARDS = {
 #: fixture repository is allowed to lack them (it has no writer to hook), but
 #: the checkout that owns this tool must never ship a copy without it.
 REQUIRED_SOURCE_PATCH_MARKERS = {
-    'src/docich/hanjuku_speedrun/hanjuku_chart.py': "SECRET_BASE_CELLS = {6: {'ボス': (818, 176)}}",
-    'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py': 'battle_card_missing_egg_rescue',
     'src/docich/hanjuku_speedrun/hanjuku/version.py': '-speedrun-',
-    'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py': '_critical_survival_needed(cur) or _dying_with_egg(mem, cur)',
     'src/docich/hanjuku_speedrun/hanjuku_run.py': 'before_rotate',
     'src/docich/hanjuku_speedrun/hanjuku_resume.py': '_runtime_game(runtime) not in',
     'src/docich/hanjuku_speedrun/hanjuku_resume_recovery.py': '_runtime_game(runtime) not in',
@@ -2161,45 +2109,6 @@ def _verify_required_source_patches(files: dict[str, bytes], *,
                 'a source patch was skipped (upstream writer shape changed?)')
 
 
-#: Chapter-6 boss shapes as they stood at the pinned source. The original
-#: corner has since fixed its cell at the building anchor (824, 184),
-#: dropped chapter 6 from the probe and moveable lists, and reworded the
-#: surrounding comments, so normalize those shapes back to the anchored
-#: ones before the exact-count patches run. The patches then apply
-#: unchanged to both the pinned source and HEAD, and the generated copy
-#: keeps its pinned cell and lists either way. This is anchor maintenance
-#: only: the committed copy is not regenerated and no original-corner
-#: correction is ported into it.
-_CH6_BOSS_SOURCE_NORMALIZATIONS = (
-    ("# candidate (882, 184). That march reached the base by crossing it, which\n# only a western approach does; from the eastern or southern castles the\n# same aim camps beside the base without entering (owner 2026-12-17:\n# 「アルマムーンからだと入場できるが、ほかの城からだとよこぎらないから入場できなさそう」).\n# The aim therefore sits on the building anchor itself. By the conversion\n# that reproduces every WRAM tile read so far (chapters 1-3 ordinary\n# castles and the chapter 5/12 bosses, 48 records) the GCGX boss flag\n# (102, 19) is the game tile (100, 18), whose anchor 8 * (tile + (3, 4))\n# gives X=824 (anchor Y=176; see below). Y stays 184, the Y-view forest\n# centre and the measured-entry Y: the one-step-up corrections to 176\n# (2026-11-29, 2026-12-17 in #7205) came from minimap eyeballing, and the\n# owner watched live アルマムーン sorties pass north of the base at Y=176\n# (2026-12-17: 「アルマムーンからの出撃の座標は上すぎる」). Chapter 5\n# likewise keeps its WRAM X with the owner's Y step ((744, 288) -> (744,\n# 280)). A chapter-6 WRAM read or offline entry sweep remains the way to\n# replace this further.\n# The cell therefore takes neither probes nor a skull override (below).\n",
-     '# candidate, so the cell is (882, 184). That is a single measurement, not yet\n# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.\n# This is an approximate position: the roof checks and the inland search guard\n# the entry, and a live measurement replaces it.\n'),
-    ("# Chapters 7, 8 and 11 use the source map's boss flag (the same\n# approximation class as their ordinary castles), so a miss there would\n# otherwise re-send the same cell until the chapter can never end. Chapter\n# 10's cell is a Y-map measurement that keeps its probes. Chapters 5 and 12\n# have WRAM-measured cells and chapter 6's cell is the v449 measured entry\n# aim (chapter 12's entry also measured offline, see CH12_TEMPLE_CELLS);\n# chapter 9's boss moves,\n",
-     "# Chapter 6's cell is a Y-view estimate; chapters 7, 8 and 11 use the\n# source map's boss flag (the same approximation class as their ordinary\n# castles), so a miss there would otherwise re-send the same cell until the\n# chapter can never end. Chapter 10's cell is a Y-map measurement that keeps\n# its probes. Chapters 5 and 12 have WRAM-measured cells (chapter 12's entry\n# also measured offline, see CH12_TEMPLE_CELLS) and chapter 9's boss moves,\n"),
-    ('BOSS_PROBE_CHAPTERS = (7, 8, 10, 11)',
-     'BOSS_PROBE_CHAPTERS = (6, 7, 8, 10, 11)'),
-    ("# Chapter 6's secret-base cell is the v449 measured entry aim and chapter\n# 12's temple cell is WRAM- and entry-measured (CH12_TEMPLE_CELLS); their\n# skull readings sit off the entry tile.\nMOVEABLE_BOSS_CELL_CHAPTERS = frozenset({7, 8, 9, 10, 11})\n",
-     "# Chapter 12's temple cell is WRAM- and entry-measured (CH12_TEMPLE_CELLS);\n# its skull reading sits about two tiles north-west of the entry.\nMOVEABLE_BOSS_CELL_CHAPTERS = frozenset({6, 7, 8, 9, 10, 11})\n"),
-    ('    chapters (7, 8, 10, 11) and the moving boss (9). Chapters 1-6 and 12\n',
-     '    chapters (6, 7, 8, 10, 11) and the moving boss (9). Chapters 1-5 and 12\n'),
-    ("SECRET_BASE_CELLS = {6: {'ボス': (824, 184)}}",
-     "SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}"),
-)
-_CH6_BOSS_TEST_NORMALIZATIONS = (
-    ('candidate one tile east, so X is 882. Y keeps the owner\'s one-step-up\n'
-     'correction (184 -> 176, 8 chart units): the cell sat slightly below the\n'
-     'march dot on the minimap, first reported 2026-11-29 and re-reported\n'
-     '2026-12-17 after the (882, 184) re-basing dropped that step.\n',
-     'candidate one tile east, so the cell is (882, 184).\n'),
-    ('def test_the_ch6_boss_cell_is_the_tile_that_admitted_the_army():\n'
-     '    # One 8 px tile east of the measured forest centre, one step (8 chart\n'
-     '    # units) north of it.\n'
-     "    assert chart.castles(6)['ボス'] == (FOREST_CENTRE_CELL[0] + 64, FOREST_CENTRE_CELL[1] - 8)",
-     'def test_the_ch6_boss_cell_is_the_tile_that_admitted_the_army():\n'
-     '    # One 8 px tile = 64 chart units east of the measured forest centre.\n'
-     "    assert chart.castles(6)['ボス'] == (FOREST_CENTRE_CELL[0] + 64, FOREST_CENTRE_CELL[1])"),
-)
-
-
 def _apply_source_patches(path: str, text: str) -> str:
     guard = SOURCE_PATCH_GUARDS.get(path)
     if guard is not None and not guard(text):
@@ -2214,9 +2123,6 @@ def _apply_source_patches(path: str, text: str) -> str:
             raise ToolError(
                 f'{path}: BOT_VERSION patch expected 1 match, found {count}')
         text = patched
-    if path == 'src/docich/hanjuku_chart.py':
-        for current, anchored in _CH6_BOSS_SOURCE_NORMALIZATIONS:
-            text = text.replace(current, anchored)
     for old, new, count in SOURCE_PATCHES.get(path, ()):
         found = text.count(old)
         if found != count:
@@ -2227,119 +2133,10 @@ def _apply_source_patches(path: str, text: str) -> str:
     return text
 
 
-_TEST_SOURCE_NORMALIZATIONS = {
-    'tests/test_hanjuku_boss_cell_probe.py': (
-        ('list in parallel. Chapter 6 has since been fixed at its measured entry cell\n(v2066) and no longer probes; these rotation tests now run on chapter 7.\n',
-         'list in parallel.\n'),
-        ("BOSS7 = chart.castles(7)['ボス']\n",
-         "BOSS6 = chart.castles(6)['ボス']\n"),
-        ("    assert N.boss_probe_cell({'chapter': 7}, 'ボス', 'A:x:M1') == BOSS7\n",
-         "    assert N.boss_probe_cell({'chapter': 6}, 'ボス', 'A:x:M1') == BOSS6\n"),
-        ("    mem = {'chapter': 7, 'tick': 1, '_records': []}\n",
-         "    mem = {'chapter': 6, 'tick': 1, '_records': []}\n"),
-        ('    # {"7": n} key comes back as a string while chapter is still int 7. Every\n',
-         '    # {"6": n} key comes back as a string while chapter is still int 6. Every\n'),
-        ("    mem = {'chapter': 7, 'tick': 1, '_records': [],\n           'boss_probe_rotation': {'7': 1}}\n",
-         "    mem = {'chapter': 6, 'tick': 1, '_records': [],\n           'boss_probe_rotation': {'6': 1}}\n"),
-        ("    assert mem['boss_probe_rotation']['7'] == 2\n",
-         "    assert mem['boss_probe_rotation']['6'] == 2\n"),
-        ("    mem = {'chapter': 7, 'tick': 1, '_records': []}\n",
-         "    mem = {'chapter': 6, 'tick': 1, '_records': []}\n"),
-        ("    mem = {'chapter': 7, 'boss_step_probe': {'A:x:M1': 1, 'A:x:M2': 2}}\n    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (BOSS7[0] + 16, BOSS7[1])\n    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M2') == (BOSS7[0] - 16, BOSS7[1])\n    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M9') == BOSS7\n",
-         "    mem = {'chapter': 6, 'boss_step_probe': {'A:x:M1': 1, 'A:x:M2': 2}}\n    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (BOSS6[0] + 16, BOSS6[1])\n    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M2') == (BOSS6[0] - 16, BOSS6[1])\n    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M9') == BOSS6\n"),
-        ("    mem = {'chapter': 7, 'boss_step_probe': {'A:x:M1': 2}}\n    assert N.boss_probe_cell(mem, 'ベンゴディ', 'A:x:M1') == (776, 400)\n",
-         "    mem = {'chapter': 6, 'boss_step_probe': {'A:x:M1': 2}}\n    assert N.boss_probe_cell(mem, 'カバルッサ', 'A:x:M1') == (536, 288)\n"),
-        ("    mem = {'chapter': 7, 'tick': 1, '_records': []}\n",
-         "    mem = {'chapter': 6, 'tick': 1, '_records': []}\n"),
-        ("    return {'chapter': 7, 'tick': tick, '_records': [],\n",
-         "    return {'chapter': 6, 'tick': tick, '_records': [],\n"),
-        ("    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (BOSS7[0] + 16, BOSS7[1])\n",
-         "    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (BOSS6[0] + 16, BOSS6[1])\n"),
-        ('    mem = overdue_boss(index=len(chart.BOSS_CELL_PROBES[7]) - 1)\n',
-         '    mem = overdue_boss(index=len(chart.BOSS_CELL_PROBES[6]) - 1)\n'),
-        ("    assert mem['boss_step_probe']['A:x:M1'] == len(chart.BOSS_CELL_PROBES[7]) - 1\n",
-         "    assert mem['boss_step_probe']['A:x:M1'] == len(chart.BOSS_CELL_PROBES[6]) - 1\n"),
-        ("# Chapters 5, 6 and 12 have measured entry cells and chapter 9's boss moves, so\n# none may probe. Chapters 7, 8 and 11 carry a source-map estimate\n",
-         "# Chapters 5 and 12 have WRAM-measured cells and chapter 9's boss moves, so\n# none may probe. Chapters 6, 7, 8 and 11 carry a source-map or Y-view estimate\n"),
-        ("@pytest.mark.parametrize('chapter', [7, 8, 11])\n",
-         "@pytest.mark.parametrize('chapter', [6, 7, 8, 11])\n"),
-        ("@pytest.mark.parametrize('chapter', [5, 6, 9, 12])\n",
-         "@pytest.mark.parametrize('chapter', [5, 9, 12])\n"),
-    ),
-    'tests/test_hanjuku_boss_probe_confirmed.py': (
-        ("BOSS7 = chart.castles(7)['ボス']\n",
-         "BOSS6 = chart.castles(6)['ボス']\n"),
-        ("    cell = chart.boss_probe_cell(7, 'ボス', probe)\n",
-         "    cell = chart.boss_probe_cell(6, 'ボス', probe)\n"),
-        ("    return {'chapter': 7, 'tick': 5000, '_records': [],\n",
-         "    return {'chapter': 6, 'tick': 5000, '_records': [],\n"),
-        ("    cell = list(chart.boss_probe_cell(7, 'ボス', probe))\n",
-         "    cell = list(chart.boss_probe_cell(6, 'ボス', probe))\n"),
-        ("    fixed = chart.boss_probe_cell(7, 'ボス', 2)\n    mem = {'chapter': 7, 'tick': 1, '_records': [], 'boss_probe_confirmed': 2,\n           'boss_probe_rotation': {'7': 5}}\n",
-         "    fixed = chart.boss_probe_cell(6, 'ボス', 2)\n    mem = {'chapter': 6, 'tick': 1, '_records': [], 'boss_probe_confirmed': 2,\n           'boss_probe_rotation': {'6': 5}}\n"),
-        ("    assert mem['boss_probe_rotation'] == {'7': 5}\n",
-         "    assert mem['boss_probe_rotation'] == {'6': 5}\n"),
-        ("    mem = {'chapter': 7, 'tick': tick, '_records': [], 'boss_probe_confirmed': 2,\n",
-         "    mem = {'chapter': 6, 'tick': tick, '_records': [], 'boss_probe_confirmed': 2,\n"),
-        ("    fixed = chart.boss_probe_cell(7, 'ボス', 2)\n",
-         "    fixed = chart.boss_probe_cell(6, 'ボス', 2)\n"),
-        ("    mem = {'chapter': 7, 'tick': tick, '_records': [], 'boss_probe_confirmed': 2,\n",
-         "    mem = {'chapter': 6, 'tick': tick, '_records': [], 'boss_probe_confirmed': 2,\n"),
-        ("    fixed = chart.boss_probe_cell(7, 'ボス', 2)\n    home = chart.castles(7)['アルマムーン']\n    mem = {'chapter': 7, 'tick': 1, '_records': [], 'boss_probe_confirmed': 2,\n",
-         "    fixed = chart.boss_probe_cell(6, 'ボス', 2)\n    home = chart.castles(6)['アルマムーン']\n    mem = {'chapter': 6, 'tick': 1, '_records': [], 'boss_probe_confirmed': 2,\n"),
-        ("    aimed = chart.boss_probe_cell(7, 'ボス', probe)\n",
-         "    aimed = chart.boss_probe_cell(6, 'ボス', probe)\n"),
-        ('    chart.set_boss_cell(7, moved)\n',
-         '    chart.set_boss_cell(6, moved)\n'),
-        ("        assert chart.castles(7)['ボス'] == moved\n",
-         "        assert chart.castles(6)['ボス'] == moved\n"),
-        ('        chart.set_boss_cell(7, None)\n',
-         '        chart.set_boss_cell(6, None)\n'),
-        ("    fixed = chart.boss_probe_cell(7, 'ボス', 2)\n",
-         "    fixed = chart.boss_probe_cell(6, 'ボス', 2)\n"),
-        ("    assert mem['boss_probe_confirmed_cell'] == list(chart.boss_probe_cell(7, 'ボス', 5))\n",
-         "    assert mem['boss_probe_confirmed_cell'] == list(chart.boss_probe_cell(6, 'ボス', 5))\n"),
-        ("    exact = (BOSS7[0] + 24, BOSS7[1] - 8)\n    fields = map_flow._aimed_probe({'chapter': 7, 'boss_step_probe': {STEP: 2}},\n",
-         "    exact = (BOSS6[0] + 24, BOSS6[1] - 8)\n    fields = map_flow._aimed_probe({'chapter': 6, 'boss_step_probe': {STEP: 2}},\n"),
-        ('    exact = (BOSS7[0] + 24, BOSS7[1] - 8)\n',
-         '    exact = (BOSS6[0] + 24, BOSS6[1] - 8)\n'),
-        ("    assert chart.confirmed_boss_probe_cell({**mem, 'chapter': 7}) == (482, 253)\n",
-         "    assert chart.confirmed_boss_probe_cell({**mem, 'chapter': 6}) == (482, 253)\n"),
-        ("\n\n# Chapter 6 fixed its cell at the building anchor (824, 184) in v2066/v2067;\n# a pin stored while the chapter still probed must not outlive the list.\nCH6_STALE_PIN = {'boss_probe_confirmed': 2, 'boss_probe_confirmed_cell': [482, 253],\n                 'boss_step_probe': {STEP: 2}, 'boss_probe_rotation': {'6': 12}}\n\n\ndef test_a_stale_chapter_6_pin_no_longer_steers_boss_waves():\n    mem = {'chapter': 6, 'tick': 1, '_records': [], **CH6_STALE_PIN}\n    assert chart.confirmed_boss_probe(mem) is None\n    assert chart.confirmed_boss_probe_cell(mem) is None\n    # Departures and the boss_move recall resolve through the same aim\n    # helpers, so both land on the fixed measured-entry cell.\n    assert N.boss_probe_cell(mem, 'ボス', STEP) == (824, 184)\n    assert map_flow._aimed_probe(mem, 'ボス', STEP) == {}\n    # The same stored pin still governs a chapter that probes.\n    assert chart.confirmed_boss_probe_cell({**mem, 'chapter': 7}) == (482, 253)\n\n\ndef test_a_chapter_6_entry_by_an_old_probed_wave_pins_nothing():\n    old = {'general': GENERAL, 'source': 'アルマムーン', 'target': 'ボス',\n           'status': 'en_route', 'tick': 4800, 'aimed_probe': 2,\n           'aimed_probe_cell': [482, 253]}\n    mem = {**memory(sorties={STEP: old}), 'chapter': 6}\n    enter(mem)\n    assert 'boss_probe_confirmed' not in mem\n    assert not records(mem, 'boss_probe_confirmed')\n",
-         ''),
-    ),
-    'tests/test_hanjuku_ch6_boss_cell_measured.py': (
-        ('"""The chapter-6 secret base is aimed at the building anchor, at entry height.\n',
-         '"""The chapter-6 secret base is aimed at the tile that actually admitted an army.\n'),
-        ("(166.7, 67.5), which is the chart cell (818, 184). The only measured entry\n(v449, 2026-11-05, ブリオッシュ) aimed one tile east of it, at (882, 184):\nthat march crossed the building from the west, so the aim only works for\nwestern approaches (owner 2026-12-17: from the eastern castles nothing\ncrosses the base). X therefore sits on the building anchor: the GCGX flag\n(102, 19) by the conversion that reproduces every WRAM tile read so far\n(48 records) is tile (100, 18), and 8 * (tile + (3, 4)) gives X=824. Y\nstays 184, the Y-view centre and the measured-entry Y: the one-step-up\ncorrections to 176 (2026-11-29, 2026-12-17 in #7205) came from minimap\neyeballing, and the owner watched live アルマムーン sorties pass north of\nthe base at Y=176 (2026-12-17: 「アルマムーンからの出撃の座標は上すぎる」),\nso Y is 184 (v2066/v2067). Chapter 5 likewise keeps its WRAM X with the\nowner's Y step.\n",
-         "(166.7, 67.5), which is the chart cell (818, 184). Armies aimed there never\nentered. The only measured entry (v449, 2026-11-05, ブリオッシュ) used the\ncandidate one tile east, so X is 882. Y keeps the owner's one-step-up\ncorrection (184 -> 176, 8 chart units): the cell sat slightly below the\nmarch dot on the minimap, first reported 2026-11-29 and re-reported\n2026-12-17 after the (882, 184) re-basing dropped that step.\n"),
-        ('from docich.hanjuku_map_sources import SOURCE_BOSS_FLAGS\n',
-         ''),
-        ('BOSS_FLAG = SOURCE_BOSS_FLAGS[6][0]\n',
-         ''),
-        ("def test_the_ch6_boss_cell_is_the_building_anchor_at_entry_height():\n    # X: flag -> game tile (flag - (2, 1)) -> anchor cell 8 * (tile + (3, 4)).\n    anchor_x = 8 * (BOSS_FLAG[0] - 2 + 3)\n    assert chart.castles(6)['ボス'] == (anchor_x, FOREST_CENTRE_CELL[1])\n",
-         "def test_the_ch6_boss_cell_is_the_tile_that_admitted_the_army():\n    # One 8 px tile east of the measured forest centre, one step (8 chart\n    # units) north of it.\n    assert chart.castles(6)['ボス'] == (FOREST_CENTRE_CELL[0] + 64, FOREST_CENTRE_CELL[1] - 8)\n"),
-    ),
-    'tests/test_hanjuku_chart_chapters.py': (
-        ("def test_chapter_6_boss_cell_is_the_measured_entry_cell():\n    # v449 (2026-11-05, ブリオッシュ) is the only march measured to enter the\n    # secret base; it aimed east of the building and crossed it from the\n    # west. From the eastern castles that aim never crosses the base, so X\n    # is the flag/WRAM anchor (tile (100, 18) + (3, 4)). The owner watched\n    # live sorties pass north of the base at the one-step-up Y=176\n    # (2026-12-17), so Y keeps the measured-entry/forest-centre 184.\n    cell = (824, 184)\n    assert chart.CASTLES[6]['ボス'] == cell\n    assert chart.castles(6)['ボス'] == cell\n    assert 6 not in chart.BOSS_PROBE_CHAPTERS and 6 not in chart.BOSS_CELL_PROBES\n    assert chart.boss_probe_cell(6, 'ボス', 0) == cell\n    assert chart.boss_probe_cell(6, 'ボス', 5) == cell\n    assert 6 not in chart.MOVEABLE_BOSS_CELL_CHAPTERS\n\n\ndef test_chapter_6_skull_reading_never_replaces_the_secret_base_cell():\n    chart.DYNAMIC_BOSS_CELLS[6] = (818, 184)     # stored by an older process\n    try:\n        assert chart.set_boss_cell(6, (818, 184)) is None\n        assert 6 not in chart.DYNAMIC_BOSS_CELLS\n        assert chart.castles(6)['ボス'] == (824, 184)\n    finally:\n        chart.DYNAMIC_BOSS_CELLS.pop(6, None)\n\n\n",
-         ''),
-    ),
-    'tests/test_hanjuku_moving_boss.py': (
-        ('    """Chapters 1-3, 5 and 6 already have measured cells; a skull estimate may be 2 tiles off."""\n    for chapter in (1, 2, 3, 5, 6):\n',
-         '    """Chapters 1-5 already have measured cells; a skull estimate may be 2 tiles off."""\n    for chapter in (1, 2, 3, 5):\n'),
-    ),
-}
-
-
 def _apply_test_source_patches(path: str, text: str) -> str:
     guard = TEST_SOURCE_PATCH_GUARDS.get(path)
     if guard is not None and not guard(text):
         return text
-    for current, anchored in _TEST_SOURCE_NORMALIZATIONS.get(path, ()):
-        text = text.replace(current, anchored)
-    if path == 'tests/test_hanjuku_ch6_boss_cell_measured.py':
-        for current, anchored in _CH6_BOSS_TEST_NORMALIZATIONS:
-            text = text.replace(current, anchored)
     for old, new, count in TEST_SOURCE_PATCHES.get(path, ()):
         found = text.count(old)
         if found != count:
@@ -2383,6 +2180,16 @@ def _conftest_body() -> str:
         '            if nodeid == key or nodeid.endswith("/" + key):',
         '                item.add_marker(pytest.mark.skip(reason=reason))',
         '                break',
+        '',
+        '',
+        '@pytest.fixture(autouse=True)',
+        'def checkpoint_machinery(request, monkeypatch):',
+        '    # A speedrun always starts over, so its starts never reach the copied',
+        '    # checkpoint transfer. Keep that code tested, except in the test of',
+        '    # the rule itself.',
+        '    if not request.node.name.startswith("test_a_speedrun_after_a_stall"):',
+        '        monkeypatch.setattr(',
+        '            "docich.hanjuku_speedrun.hanjuku_resume.resumes_saves", lambda corner: True)',
         '',
     ])
     return '\n'.join(lines)

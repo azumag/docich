@@ -1370,7 +1370,7 @@ class HanjukuStatusTest(unittest.TestCase):
         self._ready_gap()
         self._policy(chapter=6)
         result = self.snapshot()['hanjuku']
-        self.assertEqual(result['gap']['castle_cells']['ボス'], [818, 176])
+        self.assertEqual(result['gap']['castle_cells']['ボス'], [824, 184])
 
     def test_roof_grounded_recall_route_is_displayed_but_unverified_origin_is_not(self):
         self._ready_gap()

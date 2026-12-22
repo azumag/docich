@@ -34,7 +34,8 @@ def manager(tmp_path):
 
 
 def test_live_registration_is_enabled_but_keeps_vm_prerequisites_separate(manager):
-    assert manager.config.games == [*EXISTING, "hanjuku-hero"]
+    # Owner 2026-12-23: manual only since the twelfth clear, so not in the draw.
+    assert manager.config.games == EXISTING
     game = load_game(manager.g, "hanjuku-hero")
     assert game.adapter == "retroarch"
     assert game.agent.enabled
@@ -52,11 +53,13 @@ def test_live_registration_is_enabled_but_keeps_vm_prerequisites_separate(manage
         "audio_latency_ms": 289,
         "audio_volume_percent": 75,
     }
-    assert manager._rotation_interval_seconds() == 86400 / 18
+    assert manager._rotation_interval_seconds() == 86400 / 17
 
 
 def test_vm_only_rom_gate_keeps_local_checkout_out_of_candidates(manager, monkeypatch):
     monkeypatch.setattr(manager, "_executable_exists", lambda _: True)
+    # The manual start narrows the list to this game; the gate is the same.
+    manager.config = replace(manager.config, games=[*EXISTING, "hanjuku-hero"])
     # Configuration is valid even when the checkout intentionally has no ROM.
     manager._validate_games(["hanjuku-hero"])
     assert manager._playable_games() == EXISTING

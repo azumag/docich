@@ -424,8 +424,8 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
     eligible, excluded = manager._eligible()
     # 2026-12-19 オーナー指示: trpg/research/ai-civ は自動抽選対象、
     # 連鎖パズル対戦は設計やり直しまで停止。
-    assert len(eligible) == 14
-    assert {"paper", "meriken", "text-game", "nethack", "hanjuku-hero", "tsuitate",
+    assert len(eligible) == 13
+    assert {"paper", "meriken", "text-game", "nethack", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
     assert excluded == {
                         # docich#5584/#1716/#1717/#1707: the new corner adapters are ineligible
@@ -435,18 +435,20 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         # 速報アーカイブが無い検証環境では fail-closed で不適格。
                         "jiji-news": "adapter-unavailable",
                         "puyo-corner": "disabled-or-paused",
+                        "hanjuku-hero": "manual-only",
                         "hanjuku-speedrun": "manual-only"}
     monkeypatch.setattr(manager.adapters["tsuitate"].manager, "control", lambda *_: {
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 13 and "tsuitate" not in eligible
+    assert len(eligible) == 12 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).
                         "kenbun": "adapter-unavailable",
                         "jiji-news": "adapter-unavailable",
                         "puyo-corner": "disabled-or-paused",
+                        "hanjuku-hero": "manual-only",
                         "hanjuku-speedrun": "manual-only"}
 
 
