@@ -96,6 +96,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Run general bounded storage maintenance
+        id: general
         continue-on-error: true
         shell: bash
         env:
@@ -110,6 +111,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Run staged general storage maintenance diagnostics
+        id: staged
         continue-on-error: true
         shell: bash
         env:
@@ -218,3 +220,27 @@ jobs:
             cat /tmp/storage-summary
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The maintenance steps are continue-on-error so every stage and the
+      # after snapshot still run; this gate keeps a partial failure visible.
+      - name: Fail when any maintenance step failed
+        if: ${{ always() }}
+        shell: bash
+        env:
+          GENERAL_OUTCOME: ${{ steps.general.outcome }}
+          STAGED_OUTCOME: ${{ steps.staged.outcome }}
+        run: |
+          set -euo pipefail
+          failed=0
+          for item in "general=$GENERAL_OUTCOME" "staged=$STAGED_OUTCOME"; do
+            [[ "$item" == *=success ]] || { echo "::error::storage maintenance $item"; failed=1; }
+          done
+          staged="$RUNNER_TEMP/staged.out"
+          if [[ -f "$staged" ]]; then
+            stages="$(grep -oE 'stage=[a-z_]+ result=failed reason=[a-z_]+' "$staged" || true)"
+            if [[ -n "$stages" ]]; then
+              while IFS= read -r line; do echo "::error::$line"; done <<< "$stages"
+              failed=1
+            fi
+          fi
+          exit "$failed"
