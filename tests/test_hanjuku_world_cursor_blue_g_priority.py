@@ -118,7 +118,11 @@ def test_blue_g_box_matches_the_window_by_window_definition():
         [],                                             # nothing blue
         [(40, 40, 11, 11)], [(208, 188, 11, 11)],        # both ends of the scan
         [(212, 192, 11, 11)],                           # runs past the scanned area
-        [(90, 90, 9, 9)], [(90, 90, 5, 14)],             # lake icon size, thin strip
+        [(211, 191, 11, 11)],                           # one more column would pass
+        [(90, 90, 9, 9)], [(90, 90, 5, 14)],             # small square, thin strip
+        [(90, 90, 10, 3), (90, 97, 9, 1)],               # 39 pixels: one short
+        [(90, 90, 10, 3), (90, 98, 10, 1)],              # 40 pixels: just enough
+        [(60, 150, 11, 11), (150, 60, 11, 11)],          # tie: x order before y order
         [(60, 60, 11, 11), (150, 150, 11, 11)],          # tie: the first one wins
         [(60, 60, 9, 9), (150, 150, 12, 12)],            # the denser one wins
         [(100, 100, 30, 30)],                           # large body of water
