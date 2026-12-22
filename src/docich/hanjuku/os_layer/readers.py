@@ -1390,7 +1390,7 @@ def _name_read_cleanly(line, name) -> bool:
     one cell away from the name; counting them held the boss sortie for over
     80 minutes (g421 11:48: どうし read cleanly, hand on its row).
     """
-    span = next((x for x, word in line.spans() if word == name), None)
+    span = next((x for x, word in _general_name_spans(line) if word == name), None)
     if span is None:
         return False
     cells = dict(line.cells)

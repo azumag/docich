@@ -971,7 +971,12 @@ def _selected(lines: list[TextLine], hand) -> str | None:
         if y0 - 2 <= line.y <= y1:
             words = line.words(x1 - 4, 256)
             if words:
-                return words[0]
+                # ラ ターシュ is one name: 'ラ' alone matches no general, so the
+                # monthly roster walk left the list on her row every time
+                # (g1754 2026-12-22, all ten walks ended there).
+                return next((word for x, word in _general_name_spans(line)
+                             if x1 - 4 <= x < 256 and word in _SPACED_GENERALS
+                             and word.startswith(words[0] + ' ')), words[0])
     return None
 
 
