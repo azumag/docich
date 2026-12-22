@@ -96,7 +96,7 @@ def test_round_is_generated_before_notice_and_announced_once(tmp_path):
     assert sent
     assert all(len(text.encode("utf-8")) <= corner_timetable.CHAT_CHUNK_BYTES
                for text, _key in sent)
-    assert "!timetable" in sent[-1][0]
+    assert "!rotation" in sent[-1][0]
     assert len({key for _text, key in sent}) == len(sent)
 
     post_count = len(sent)

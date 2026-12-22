@@ -136,6 +136,6 @@ def test_chat_part_validation_is_fail_closed_for_every_outbound_part():
 def test_explanation_is_bounded_and_not_a_command_or_filtered_instruction():
     text = corner_timetable.explanation_text(1_000_000)
     assert len(text.encode("utf-8")) <= CHAT_CHUNK_BYTES
-    assert not text.startswith("!timetable")
+    assert not text.startswith("!rotation")
     assert "コマンド" not in text or "実行" not in text
-    assert "!timetable" in text
+    assert "!rotation" in text

@@ -223,7 +223,7 @@ def append_chat(state_dir, *, user_id, display_name, text, msg_id=None) -> dict:
         except ViewerFocusError as exc:
             raise ChatInboxError("viewer focus update failed") from exc
 
-    # ``!timetable`` is also game-independent, but unlike the focus command it
+    # ``!rotation`` is also game-independent, but unlike the focus command it
     # is strictly best-effort: a projection, lock, or chat-queue failure must
     # never change whether the ordinary puyo mirror row is written.
     timetable_update = None

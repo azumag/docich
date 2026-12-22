@@ -1,4 +1,4 @@
-"""Viewer ``!timetable`` command ingress.
+"""Viewer ``!rotation`` command ingress.
 
 This module deliberately reads only the public ``timetable.json`` projection.
 It never opens the rotation ledger or the rotation lock, so a long-running
@@ -27,7 +27,7 @@ from .corner_timetable import (
 )
 from .game_switch import atomic_write_json
 
-COMMAND = "!timetable"
+COMMAND = "!rotation"
 STATE_FILE = "corner_timetable_reply.json"
 LOCK_FILE = "locks/corner-timetable-reply.lock"
 SCHEMA = 1
