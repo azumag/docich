@@ -663,6 +663,7 @@ def test_partial_short_ocr_during_scan_does_not_settle_probe():
 def test_a_staging_boss_probe_keeps_the_hub_floor_on_the_list_it_reads(names):
     """Chapter 12: the hub list is unread after a recruiting month, so the wave
     is planned as a probe; the list it opens must still leave the floor."""
+    from docich import hanjuku_chart as chart
     hub = 'ヘリオポリス'
     mem = memory()
     mem['chapter'] = 12
