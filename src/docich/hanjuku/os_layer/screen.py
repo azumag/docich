@@ -1618,7 +1618,7 @@ def _status_attack_only_egg_battle_menu_rows(screen, hp_rows):
     if screen.battle is not None or not hp_rows:
         return False
     status = screen.red_status_message or ''
-    if not status.endswith(('!', '！')):
+    if not _is_status_label(status):
         return False
     if screen.menu_cursor not in (192, 208):
         return False
@@ -1642,11 +1642,22 @@ def _status_locked_grey_command_rows(screen):
     return [attack] if _retreat_row_grey_or_absent(screen) else []
 
 
+STATUS_ROW_FULL_WIDTH = 8
+
+
+def _is_status_label(word):
+    """A complete status label: it ends in !!, or fills the box without room for it.
+
+    わらいころげてる (g1742) spans all eight glyphs, so the game drops its !!.
+    """
+    return word.endswith(('!', '！')) or len(word) >= STATUS_ROW_FULL_WIDTH
+
+
 def _red_status_row(red):
     """The complete red y176 status row, without border/colour noise."""
     for line in red:
         for x, word in line.spans():
-            if line.y == 176 and x == 176 and len(word) >= 2 and word.endswith(('!', '！')):
+            if line.y == 176 and x == 176 and len(word) >= 2 and _is_status_label(word):
                 return word
     return ''
 
@@ -1709,7 +1720,7 @@ def _mono_knight_cursor(frame: Frame, screen: Screen) -> int | None:
     if screen.menu_cursor is not None or screen.battle is not None or not screen.egg_rows:
         return None
     status = screen.red_status_message or ''
-    if not status.endswith(('!', '！')):
+    if not _is_status_label(status):
         return None
     if not ((_lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen))
             or _status_locked_grey_command_rows(screen)):
@@ -1740,7 +1751,8 @@ def _status_locked_egg_battle_menu_rows(screen, hp_rows):
     if screen.battle is not None or not hp_rows:
         return False
     status_text = screen.red_status_message or (screen.text or '')
-    if '!' not in status_text and '！' not in status_text:
+    if ('!' not in status_text and '！' not in status_text
+            and not _is_status_label(screen.red_status_message or '')):
         return False
     if screen.menu_cursor not in (192, 208):
         return False
