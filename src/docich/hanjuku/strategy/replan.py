@@ -1397,9 +1397,17 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
     thin.sort(key=lambda c: (c not in gates, _enemy_distance(mem, c), c))
     return [{'general': general, 'source': hub, 'target': castle, 'cards': [],
               'after': None, 'purpose': 'move', 'thin_garrison': True,
+              **({'retake_gate': True} if castle in gates else {}),
               'note': f'暫定: 守備1名の{castle}が一戦で落ちないよう、'
                       f'{_general_label(general)}を{hub}から送る'}
              for general, castle in zip(spares[:max(0, min(room, THIN_GARRISON_LIMIT))], thin)]
+
+
+def _boss_wave_marching(mem):
+    """True while a sortie launched at the boss castle is still on the road."""
+    return any(isinstance(s, dict) and s.get('status') in ('en_route', 'launched_unconfirmed')
+               and chart.is_boss_castle(s.get('target') or s.get('planned_target'))
+               for s in (_world(mem).get('sorties') or {}).values())
 
 
 def _ch12_unreachable_empty(mem, owned, heading, home, hub):
@@ -3649,8 +3657,25 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                   else (*stage_more, *rotation, *wave_orders))
     # 第12話のハブ集結（本城→ハブ）は奪還・ボス波・中継より先に並べる
     # （オーナー 2026-12-15: 集結を優先し、各城への分散はその後ハブから）。
-    for order in (*due_orders, *hub_gather, *home_relay, *front, *urgent_retakes, *thin_moves,
-                  *staffing, *waves, *boss_wave_orders,
+    # 敵の攻撃が続く第12話では、発進できるのは数分に1件だけである。g1754
+    # 2026-12-22 15:34-16:19 は発進7件が奪還と一覧の確認で尽き、守備補充の後ろに
+    # 並んだ11件のボス波が1件も出なかった。拠点が整っている間は、奪還の直後に
+    # ボス波を1件だけ上げ、読むだけの確認は後ろへ回す（一覧はボス波でも開く）。
+    # ボスへ行軍中の将軍が居る間は守備補充を先にし、両者が交互に出るようにする。
+    # 奪還の通り道を開ける補充（retake_gate）は常に先に出す。
+    boss_queue = [*waves, *boss_wave_orders]
+    lead_due, late_due, lead_wave = due_orders, [], []
+    lead_thin, late_thin = thin_moves, []
+    concrete = [o for o in boss_queue if o.get('source_probe') is not True]
+    if concrete and routes.staging_phase(mem) == 'ready':
+        boss_queue = [*concrete, *(o for o in boss_queue if o.get('source_probe') is True)]
+        lead_due, late_due = [], due_orders
+        if not _boss_wave_marching(mem):
+            lead_wave, boss_queue = boss_queue[:1], boss_queue[1:]
+            lead_thin = [o for o in thin_moves if o.get('retake_gate') is True]
+            late_thin = [o for o in thin_moves if o.get('retake_gate') is not True]
+    for order in (*lead_due, *hub_gather, *home_relay, *front, *urgent_retakes, *lead_thin,
+                  *lead_wave, *late_thin, *late_due, *staffing, *boss_queue,
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):
