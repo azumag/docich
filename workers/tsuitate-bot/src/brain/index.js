@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v41";
+export const BRAIN_VERSION = "tsuitate-brain-v42";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -58,6 +58,7 @@ const KING_FOUL_HYPOTHESIS_SUPPORT = 4;
 const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
 const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 8;
 const CHECK_STALE_EVIDENCE_AGE_LIMIT = 4;
+const CHECK_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT = 5;
 const CHECK_EVIDENCE_RESPONSE_COVERAGE_THRESHOLD = 0.3;
 const FINAL_LOW_COVERAGE_RESPONSE_THRESHOLD = 0.25;
 const FINAL_LOW_COVERAGE_BASE_THRESHOLD = 0.15;
@@ -504,11 +505,12 @@ function hypCrosses(from, to, obstacle) {
 }
 
 function hypWeight(piece, king, context) {
-  const evidenceWeight = context?.evidenceAge?.get(piece.square) === 0
-    ? FRESH_EVIDENCE_HYPOTHESIS_WEIGHT : 1;
+  const evidenceAge = context?.evidenceAge?.get(piece.square);
+  const evidenceWeight = evidenceAge === 0
+    ? FRESH_EVIDENCE_HYPOTHESIS_WEIGHT : evidenceAge === 2 ? CHECK_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT : 1;
   const distance = Math.max(Math.abs(hf(piece.square) - hf(king)), Math.abs(hr(piece.square) - hr(king)));
   const feedbackWeight = context?.hypothesisFeedback?.get(piece) ?? 1;
-  const freshEvidence = context?.evidenceAge?.get(piece.square) === 0;
+  const freshEvidence = evidenceAge === 0;
   return evidenceWeight * (distance === 1 ? 1 : freshEvidence ? FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT : DISTANT_CHECK_HYPOTHESIS_WEIGHT)
     * feedbackWeight;
 }
