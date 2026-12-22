@@ -28,6 +28,24 @@ class VmMonitorScheduleTests(unittest.TestCase):
         self.assertNotIn("group: vm-storage-monitor-${{ github.repository }}", text)
         self.assertIn("cancel-in-progress: false", text)
 
+    def test_successful_production_deploy_triggers_a_post_deploy_measurement(self):
+        text = WORKFLOW.read_text()
+
+        self.assertIn('workflows: ["VM operations"]', text)
+        self.assertIn("types: [completed]", text)
+        self.assertIn("github.event_name == 'workflow_run'", text)
+        self.assertIn("github.event.workflow_run.conclusion == 'success'", text)
+        self.assertIn("github.event.workflow_run.event == 'push'", text)
+        self.assertIn("github.event.workflow_run.head_branch == 'main'", text)
+        self.assertIn("github.event.workflow_run.head_repository.full_name == github.repository", text)
+        self.assertIn("github.event.workflow_run.actor.id == 9018513", text)
+        self.assertIn("github.event.workflow_run.actor.id == 158243242", text)
+
+    def test_owner_dispatch_gate_cannot_cover_workflow_run_implicitly(self):
+        text = WORKFLOW.read_text()
+
+        self.assertIn("github.event_name == 'workflow_dispatch' &&\n            github.actor_id == 9018513", text)
+
 
 class VmMonitorStorageBreakdownTests(unittest.TestCase):
     def setUp(self):
