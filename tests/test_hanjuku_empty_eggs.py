@@ -134,3 +134,20 @@ def test_positive_release_records_which_stores_were_stale():
     assert 'zero_owner' in stale
     assert 'egg_uses_zero' in stale
     assert releases[0]['observed_metric']['general'] == 'ココット'
+
+
+def test_survival_unavailable_record_carries_egg_gate_inputs():
+    # docich#7553: the gate inputs decide which condition failed when a
+    # positive-ledger egg is not counted as a rescue option.
+    mem = memory()
+    greyed = grey_menu_label(menu(), 'たまごをつかう')
+    mem['battle']['survival'] = {'egg_attempted': False, 'cards_checked': 3}
+    mem['battle']['card_flow'] = None
+    assert policy._survival_menu(greyed, mem, mem['battle']) == [policy.pad('b')]
+    rows = [r for r in mem.get('_records', [])
+            if isinstance(r, dict) and r.get('decision') == 'battle_survival_unavailable']
+    assert rows, 'battle_survival_unavailable not recorded'
+    metric = rows[-1]['observed_metric']
+    for key in ('egg_row_in_labels', 'grey_egg_row', 'white_egg', 'egg_spent',
+                'own_egg_empty', 'egg_ready', 'card_row_in_labels', 'cards_checked'):
+        assert key in metric, key
