@@ -1081,6 +1081,8 @@ def _build_boss_incident(runtime, state, after, records, now, current, rows=None
         'chapter': current.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'boss_phase': {
             'chapter': current.get('chapter'),
             'boss_name': current.get('boss_name'),
@@ -1341,6 +1343,8 @@ def _build_camp_incident(runtime, state, after, event, now):
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'camp_event': dict(event),
         'sorties': {
             'confirmed': confirmed,
@@ -1561,6 +1565,8 @@ def _build_sortie_incident(runtime, state, after, event, now):
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'sortie_event': dict(event),
         'sorties': {
             'confirmed': confirmed,
@@ -2008,6 +2014,8 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'battle_event': dict(event),
         'sorties': {
             'confirmed': confirmed,
@@ -3032,6 +3040,8 @@ def _build_camp_abandon_incident(runtime, state, after, stay, now):
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'camp_stay': {
             'general': stay.get('general'),
             'months': stay.get('months'),
@@ -3618,6 +3628,8 @@ def _build_chikujou_incident(runtime, state, after, event, now):
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'chikujou_event': dict(event),
         'sorties': {
             'confirmed': confirmed,
@@ -3762,6 +3774,8 @@ def _build_recall_kikan_incident(runtime, state, after, event, now):
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'recall_event': {
             **event,
             'goal': _bounded_text(recall.get('goal'), 48),
@@ -3962,6 +3976,8 @@ def _build_semantic_stall_incident(runtime, state, after, row, now,
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         kind: event,
         'sorties': {
             'confirmed': None,
@@ -4057,6 +4073,8 @@ def _build_battle_menu_incident(runtime, state, after, watch, close, now):
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
+        'previous_month_summary': _closed_month_summary(state, mem.get('month')),
+        
         'battle_menu': {
             'general': _bounded_text(watch.get('general'), 48),
             'step': _bounded_text(watch.get('step'), 64),
@@ -5540,6 +5558,25 @@ def _month_summary(observed, close_at):
         'max_gap_s': float(observed.get('max_gap_s') or 0.0),
         'started_clean': bool(observed.get('started_clean')),
     }
+
+
+def _closed_month_summary(state, live_month):
+    """The just-closed month's summary when it is the live month's predecessor.
+
+    Incidents detected at the month-start scan (camp neglect, merchant
+    leftovers) file in the first observations of the newborn month, so their
+    ``month_summary`` degenerates to one observation and zero seconds even
+    though the audit watched the whole closing month.  The close record keeps
+    that month's measurements; expose them only when the closed month is the
+    live month's direct predecessor, so a stale close never attaches.
+    """
+    close = state.get('last_close') if isinstance(state.get('last_close'), dict) else None
+    summary = close.get('summary') if isinstance(close, dict) else None
+    if not isinstance(summary, dict):
+        return None
+    if _next_month(summary.get('month')) != live_month:
+        return None
+    return dict(summary)
 
 
 def _primary_signal(signals):
@@ -7246,6 +7283,21 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         'confirmed': confirmed,
         'departures': departures,
         'at': close_at,
+        # Boundary-detected incidents file inside the newborn month, whose own
+        # summary degenerates to a single observation.  Keep the closed month's
+        # measurements so the filing can attach the month the evidence is
+        # actually about.
+        'summary': {
+            'chapter': chapter,
+            'month': month,
+            'first_at': observed.get('first_at'),
+            'last_at': observed.get('last_at'),
+            'duration_s': duration_s,
+            'first_tick': observed.get('first_tick'),
+            'last_tick': observed.get('last_tick'),
+            'observations': observed.get('observations'),
+            'max_gap_s': observed.get('max_gap_s'),
+        },
     }
     if kind in ('zero_sortie', 'zero_unverified', 'unconfirmed_launches',
                 'boss_month_zero_sortie', 'boss_month_zero_unverified'):
@@ -8233,6 +8285,16 @@ def render(record):
         f"- 月: ch{month.get('chapter')} {_month_span(month)}（観測 {month.get('observations')}回 / {round(float(month.get('duration_s') or 0), 1)}秒 / max gap {round(float(month.get('max_gap_s') or 0), 1)}秒）",
         f"- 判定理由: {', '.join(record.get('confidence_reasons') or []) or 'なし'}",
     ]
+    previous = record.get('previous_month_summary')
+    if isinstance(previous, dict) and previous.get('month'):
+        month_line = next((i for i, line in enumerate(body)
+                           if line.startswith('- 月: ')), None)
+        if month_line is not None:
+            body.insert(month_line + 1,
+                        f"- 前月: ch{previous.get('chapter')} {previous.get('month')}"
+                        f"（観測 {previous.get('observations')}回 / {round(float(previous.get('duration_s') or 0), 1)}秒"
+                        f" / max gap {round(float(previous.get('max_gap_s') or 0), 1)}秒）"
+                        "——月初検出の証拠月はこちら")
     if not camp:
         body.append(f"- 出撃: 確定 {sorties.get('confirmed')} / 発射 {sorties.get('departures')} / order_start {sorties.get('order_start')} / order_launched {sorties.get('order_launched')}")
     body.append('')
