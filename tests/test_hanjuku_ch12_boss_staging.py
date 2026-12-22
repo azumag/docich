@@ -14,6 +14,7 @@ import json
 import pytest
 
 from docich import hanjuku_chart as chart
+from docich.hanjuku.flows import post_month_status
 from docich.hanjuku.state.regions import world as _world
 from docich.hanjuku.strategy import orders, replan, routes
 
@@ -387,7 +388,8 @@ def test_a_page_naming_the_hero_undoes_a_false_revert():
     assert mem['boss_staging']['reverts'] == 2
 
 
-@pytest.mark.parametrize('change', ['marched', 'elsewhere', 'newer_read'])
+@pytest.mark.parametrize('change', ['marched', 'elsewhere', 'newer_read', 'newer_empty_read',
+                                    'posted', 'paged_elsewhere', 'unknown'])
 def test_an_outdated_page_does_not_ready_the_staging(change):
     mem = paged_after_a_false_revert()
     world = _world(mem)
@@ -396,7 +398,35 @@ def test_an_outdated_page_does_not_ready_the_staging(change):
                                   'status': 'arrived', 'tick': mem['tick'] - 50}}
     elif change == 'elsewhere':
         world['garrison'][HOME] = [HERO, 'A']
+    elif change == 'posted':
+        mem['hero_post'] = {'castle': HOME, 'tick': mem['tick'] - 10}
+    elif change == 'paged_elsewhere':
+        world['garrison_partial'][HOME] = [HERO, 'A']
+        world['garrison_partial_tick'][HOME] = mem['tick'] - 10
+    elif change == 'unknown':
+        world['general_location_unknown'] = [HERO]
     else:
-        world['garrison'][STAGE] = ['E']
+        world['garrison'][STAGE] = [] if change == 'newer_empty_read' else ['E']
         world.setdefault('garrison_tick', {})[STAGE] = mem['tick'] - 10
     assert routes.staging_update(mem) == 'gathering'
+
+
+def test_a_real_departure_is_not_forgiven_by_an_older_page():
+    mem = paged_after_a_false_revert()
+    mem['boss_staging']['left_by'] = 'status_post'
+    assert routes.staging_update(mem) == 'ready'
+    assert mem['boss_staging']['reverts'] == 3
+
+
+def test_the_sweep_rebuilds_a_dropped_list_from_the_last_page():
+    mem = ready_memory()
+    world = _world(mem)
+    world['garrison'].pop(STAGE)
+    world['garrison_partial'] = {STAGE: [HERO, 'E', 'F', 'A', 'G']}
+    world['garrison_partial_tick'] = {STAGE: mem['tick']}
+    world['general_location_unknown'] = ['G']
+    mem['tick'] += 200
+    assert post_month_status._assign(mem, 'ペコリーノ', STAGE, evidence='test') is True
+    assert world['garrison'][STAGE] == [HERO, 'E', 'F', 'ペコリーノ']      # A stands in HOME
+    assert routes.staging_update(mem) == 'ready'
+    assert boss_attacks(mem)

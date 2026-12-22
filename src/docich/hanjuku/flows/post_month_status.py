@@ -1534,7 +1534,19 @@ def _assign(mem, name, castle, *, evidence):
     for other, names in garrison.items():
         if other != castle and isinstance(names, list) and name in names:
             names.remove(name)
-    occupants = garrison.setdefault(castle, [])
+    if not isinstance(garrison.get(castle), list):
+        # A recruit drops the list. Rebuilt from this one name it read as a
+        # castle of one: no spare for a sortie, and the hero gone from the
+        # boss staging (g1754 2026-12-22 14:38). The last page is a lower
+        # bound of who stands there; keep those not known to be elsewhere.
+        from ..os_layer.world import _en_route
+        world = _world(mem)
+        away = {general for names in garrison.values() if isinstance(names, list) for general in names}
+        away |= set(_en_route(mem)[0]) | set(world.get('general_location_unknown') or ())
+        page = (world.get('garrison_partial') or {}).get(castle)
+        garrison[castle] = [general for general in (page if isinstance(page, list) else ())
+                            if general not in away]
+    occupants = garrison[castle]
     if name not in occupants:
         occupants.append(name)
     row = (_flow(mem).get('post_month_status') or {}).get('statuses', {}).get(name)

@@ -1212,18 +1212,29 @@ def _hero_paged(mem, castle):
     world = _world(mem)
     tick = (world.get('garrison_partial_tick') or {}).get(castle)
     if (type(tick) is not int or NAME not in ((world.get('garrison_partial') or {}).get(castle) or ())
-            or NAME in _en_route(mem)[0]):
+            or NAME in _en_route(mem)[0]
+            or NAME in (world.get('general_location_unknown') or ())):
         return None
     if any(other != castle and isinstance(names, list) and NAME in names
            for other, names in (world.get('garrison') or {}).items()):
+        return None
+    # A newer sighting in another castle, on a page or as his booked post.
+    pages = world.get('garrison_partial_tick') or {}
+    if any(other != castle and isinstance(names, list) and NAME in names
+           and type(pages.get(other)) is int and pages[other] >= tick
+           for other, names in (world.get('garrison_partial') or {}).items()):
+        return None
+    post = mem.get('hero_post')
+    if (isinstance(post, dict) and post.get('castle') not in (None, castle)
+            and type(post.get('tick')) is int and post['tick'] >= tick):
         return None
     if any(isinstance(sortie, dict) and sortie.get('general') == NAME
            and (type(sortie.get('tick')) is not int or sortie['tick'] >= tick)
            for sortie in (_sorties(mem) or {}).values()):
         return None
     read = (world.get('garrison_tick') or {}).get(castle)
-    if (type(read) is int and read > tick
-            and NAME not in ((world.get('garrison') or {}).get(castle) or (NAME,))):
+    roster = (world.get('garrison') or {}).get(castle)
+    if type(read) is int and read >= tick and isinstance(roster, list) and NAME not in roster:
         return None
     return tick
 
@@ -1283,8 +1294,9 @@ def staging_update(mem):
     paged = _hero_paged(mem, stage)
     ready = (isinstance(roster, list) and NAME in roster) or paged is not None
     if ready and book['phase'] == 'gathering':
-        if paged is not None and book.get('reverts') and paged < int(book.get('since') or 0):
-            # He never left after this older page: the last revert was false.
+        if (book.pop('left_by', 'roster') == 'roster' and paged is not None
+                and book.get('reverts') and paged < int(book.get('since') or 0)):
+            # He never left after this older page: the last list-only revert was false.
             book['reverts'] = int(book['reverts']) - 1
         book.update(phase='ready', since=now)
         _staging_note(mem, 'boss_staging_ready',
@@ -1292,6 +1304,7 @@ def staging_update(mem):
                       castle=stage, roster=list(roster or ())[:10], paged_tick=paged)
     elif book['phase'] == 'ready' and (left := _hero_left_staging(mem, book, stage, roster)):
         book['reverts'] = int(book.get('reverts') or 0) + 1
+        book['left_by'] = left
         _staging_note(mem, 'boss_staging_reverted',
                       '主人公が拠点を離れた証拠があるため、ボス出撃を止めて集結へ戻す',
                       castle=stage, evidence=left, reverts=book['reverts'])
