@@ -1233,8 +1233,7 @@ def _hero_paged(mem, castle):
            for sortie in (_sorties(mem) or {}).values()):
         return None
     read = (world.get('garrison_tick') or {}).get(castle)
-    roster = (world.get('garrison') or {}).get(castle)
-    if type(read) is int and read >= tick and isinstance(roster, list) and NAME not in roster:
+    if type(read) is int and read >= tick and NAME not in ((world.get('garrison') or {}).get(castle) or ()):
         return None
     return tick
 

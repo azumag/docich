@@ -388,7 +388,7 @@ def test_a_page_naming_the_hero_undoes_a_false_revert():
     assert mem['boss_staging']['reverts'] == 2
 
 
-@pytest.mark.parametrize('change', ['marched', 'elsewhere', 'newer_read', 'newer_empty_read',
+@pytest.mark.parametrize('change', ['marched', 'elsewhere', 'newer_read', 'newer_empty_read', 'newer_read_dropped',
                                     'posted', 'paged_elsewhere', 'unknown'])
 def test_an_outdated_page_does_not_ready_the_staging(change):
     mem = paged_after_a_false_revert()
@@ -407,26 +407,32 @@ def test_an_outdated_page_does_not_ready_the_staging(change):
         world['general_location_unknown'] = [HERO]
     else:
         world['garrison'][STAGE] = [] if change == 'newer_empty_read' else ['E']
+        if change == 'newer_read_dropped':
+            world['garrison'].pop(STAGE)
         world.setdefault('garrison_tick', {})[STAGE] = mem['tick'] - 10
     assert routes.staging_update(mem) == 'gathering'
 
 
-def test_a_real_departure_is_not_forgiven_by_an_older_page():
+def test_only_a_list_only_revert_is_forgiven():
     mem = paged_after_a_false_revert()
     mem['boss_staging']['left_by'] = 'status_post'
     assert routes.staging_update(mem) == 'ready'
     assert mem['boss_staging']['reverts'] == 3
 
 
-def test_the_sweep_rebuilds_a_dropped_list_from_the_last_page():
+def test_the_sweep_leaves_a_dropped_staging_list_unread_so_the_waves_read_it():
     mem = ready_memory()
     world = _world(mem)
     world['garrison'].pop(STAGE)
-    world['garrison_partial'] = {STAGE: [HERO, 'E', 'F', 'A', 'G']}
-    world['garrison_partial_tick'] = {STAGE: mem['tick']}
-    world['general_location_unknown'] = ['G']
     mem['tick'] += 200
-    assert post_month_status._assign(mem, 'ペコリーノ', STAGE, evidence='test') is True
-    assert world['garrison'][STAGE] == [HERO, 'E', 'F', 'ペコリーノ']      # A stands in HOME
-    assert routes.staging_update(mem) == 'ready'
-    assert boss_attacks(mem)
+    assert post_month_status._assign(mem, 'E', STAGE, evidence='test') is True
+    assert STAGE not in world['garrison']
+    attacks = boss_attacks(mem)
+    assert routes.staging_phase(mem) == 'ready'
+    assert attacks and attacks[0].get('source_probe') is True
+    # a list that is there, and any other castle, still takes the name at once
+    world['garrison'][STAGE] = [HERO]
+    world['garrison'].pop(HOME)
+    assert post_month_status._assign(mem, 'E', STAGE, evidence='test') is True
+    assert post_month_status._assign(mem, 'A', HOME, evidence='test') is True
+    assert (world['garrison'][STAGE], world['garrison'][HOME]) == ([HERO, 'E'], ['A'])
