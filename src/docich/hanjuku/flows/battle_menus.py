@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from ..os_layer.screen import (OKUNOTE_CHOICES, Screen, _card_picker_rows, _confused_egg_battle_menu_rows,
                                _grey_retreat_row, _retreat_row_grey_or_absent,
                                _status_attack_only_egg_battle_menu_rows,
-                               _status_locked_egg_battle_menu_rows)
+                               _status_locked_egg_battle_menu_rows, egg_chant_line)
 from ... import hanjuku_chart as chart, hanjuku_experience as experience, hanjuku_reference as reference
 from ...hanjuku_egg_reference import general_max_hp, enemy_egg_triggers
 from ..decision_log import _record
@@ -62,7 +62,7 @@ from ..judgment.events import (BALLOON_FINCH_MAX_HP,
 from ..judgment.balloon import balloon_assessment, balloon_command_selected
 from ..judgment.akematsu import akematsu_assessment, akematsu_command_selected
 from ..judgment.omedetori import omedetori_assessment, omedetori_command_selected
-from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, _battle_menu_to,
+from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, FAST_FORWARD_HOLD_A_FRAMES, _battle_menu_to,
                                  a_advance_actions, hold_a, menu_to, pad)
 from ..os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _fold_skill, _options
 from ..os_layer.world import NAME
@@ -2068,6 +2068,21 @@ SUMMON_DIALOGUE_LOOKS = 4
 SUMMON_DIALOGUE_EMPTY_LOOKS = SUMMON_DIALOGUE_LOOKS * 2
 
 
+# Lines an attack always follows with its damage page, so none of them is the
+# last page before a box ("カインのこうげき!" / "もういっちょ!" / "3はつめいちゅう").
+SUMMON_ATTACK_LINES = ('のこうげき!', 'もういっちょ', 'はつめいちゅ')
+
+
+def egg_chant_step(screen, mem):
+    """Fast-forward the egg chant before any menu-opening owner counts it.
+
+    g1754 2026-12-22 15:54:03-15:54:18 and 15:58:54-15:59:07: the command and
+    card openers spent their waits and B retries on the chant, so it got 50 ms
+    waits, B and single 100 ms A presses. No menu can open during it.
+    """
+    return [hold_a(FAST_FORWARD_HOLD_A_FRAMES)] if egg_chant_line(screen) else None
+
+
 def _summon_text_identity_extends(previous, current):
     if not (isinstance(previous, str) and isinstance(current, str)
             and previous.startswith('text:') and current.startswith('text:')):
@@ -2083,7 +2098,9 @@ def _summon_fast_forward_text(screen, previous_key, key):
     compact = screen.text.replace(' ', '')
     if 'エッグモンスター' in compact and ('たんじょう' in compact or 'あらわれ' in compact):
         return True
-    if 'たまごを' in compact:
+    if 'たまごを' in compact or egg_chant_line(screen):
+        return True
+    if any(word in compact for word in SUMMON_ATTACK_LINES):
         return True
     return _summon_text_identity_extends(previous_key, key)
 
@@ -3068,6 +3085,27 @@ def battle_menu_step(screen: Screen, mem):
     return [pad('b')]
 
 
+# Left edge of a message line (24-40 px) against the candidate list (176 px).
+OKUNOTE_DIALOGUE_LEFT_MAX = 120
+OKUNOTE_COMMAND_ROWS = frozenset({'こうげき', 'もうこうげき', 'たまごをつかう', 'きりふだ',
+                                  'おくのて', 'たいきゃく'})
+
+
+def _okunote_effect_dialogue(screen):
+    """A readable message box after the choice: no list, cursor or command row.
+
+    The closing candidate list sits in the right-hand box and a command box can
+    be read as text while it fades in, so neither may count as dialogue.
+    """
+    if (screen.kind != 'text' or not screen.text or screen.hand is not None
+            or screen.menu_cursor is not None or _card_picker_rows(screen)):
+        return False
+    rows = _options(screen)
+    return (any(x < OKUNOTE_DIALOGUE_LEFT_MAX for x, _, _ in rows)
+            and not any(word in OKUNOTE_COMMAND_ROWS or word in OKUNOTE_CHOICES
+                        for _, _, word in rows))
+
+
 def defender_egg_pending_step(screen, mem):
     """Keep the selected rescue route across menus and incomplete frames."""
     cur = mem.get('battle') or {}
@@ -3075,22 +3113,35 @@ def defender_egg_pending_step(screen, mem):
     if probe is not None:
         return probe
     from . import okunote
-    if (okunote.candidate_chosen(mem, cur)
-            and screen.kind in ('unknown', 'text', 'battle_menu_pending')):
-        if any((guard or {}).get('close_pending') for guard in (
-                cur.get('okunote_egg_preempt'), cur.get('okunote_summon_preempt'))):
+    guards = [g for g in (cur.get('okunote_egg_preempt'), cur.get('okunote_summon_preempt'))
+              if isinstance(g, dict)]
+    if screen.kind not in ('unknown', 'text', 'battle_menu_pending'):
+        # A readable panel or box is the receipt that the unread one closed.
+        # v2145: this used to live only below the summon-battle return, so in
+        # a summon battle one timeout sent B on every later line (15:45-15:49,
+        # 2026-12-22, g1754) and the fast forward never ran again.
+        for g in guards:
+            g.pop('close_pending', None)
+    elif okunote.candidate_chosen(mem, cur):
+        if _okunote_effect_dialogue(screen):
+            # The choice is made, so this is its effect or the lines after it.
+            # In a summon scene summon_dialogue_pace turns this A into its own
+            # paced one, which keeps it off the next skill box.
+            for g in guards:
+                g.pop('close_pending', None)
+                g.pop('unread_ticks', None)
+            return [hold_a(BATTLE_TEXT_HOLD_A_FRAMES)]
+        if any(g.get('close_pending') for g in guards):
             return [pad('b')]
-        effect_guard = next((guard for guard in (
-            cur.get('okunote_egg_preempt') or {},
-            cur.get('okunote_summon_preempt') or {})
-            if guard.get('stage') == 'selected' and not guard.get('exhausted')), None)
+        effect_guard = next((g for g in guards
+                             if g.get('stage') == 'selected' and not g.get('exhausted')), None)
         if effect_guard is not None:
             effect_guard['unread_ticks'] = effect_guard.get('unread_ticks', 0) + 1
             if effect_guard['unread_ticks'] <= 8:
                 return [{'type': 'wait', 'ms': 50}]
             effect_guard.update(exhausted=True, stage='unavailable', close_pending=True)
             _record(mem, 'battle_okunote_effect_text_limit', **_battle_labels(cur),
-                    reason='奥の手の候補を選んだ後の演出テキストが観測上限まで続いたためBで送る。メニュー未読ではない')
+                    reason='奥の手の候補を選んだ後、会話として読めない画面が観測上限まで続いたためBで送る。メニュー未読ではない')
             return [pad('b')]
     guard = cur.get('okunote_egg_preempt') or {}
     if (cur.get('card_flow') or cur.get('egg_battle') or mem.get('egg_battle')

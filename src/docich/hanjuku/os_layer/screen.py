@@ -2372,6 +2372,20 @@ def classify_text(s: Screen) -> str:
     return 'unknown'
 
 
+def egg_chant_line(screen: Screen) -> bool:
+    """「ほんだららった へんだららった どんがらがった ふん♪ ふん♪」, alone in its box.
+
+    The same chant plays when either side summons an egg monster and in the
+    monthly egg ritual. It is long, it loops, and it offers no choice.
+    """
+    if screen.kind != 'text' or not screen.text:
+        return False
+    body = ''.join(line.span(16, 240).replace(' ', '') for line in screen.lines
+                   if 135 <= line.y <= 215)
+    return (any(word in body for word in ('ほんだらら', 'へんだらら', 'どんがらがった'))
+            and not any(word in body for word in ('うむッ', 'いかんッ', '?', '？')))
+
+
 def egg_ritual_recitation_panel(screen: Screen) -> bool:
     """The measured g731 Namaste recital, including its false hand sprite."""
     header = screen.header or {}

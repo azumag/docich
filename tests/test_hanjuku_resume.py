@@ -1206,7 +1206,7 @@ def test_native_namaste_stall_can_restore_only_bounded_foreground(setup):
     assert checkpoint_policy(policy) == {'name': {'done': True}, 'resume_chapter_pending': True,
                       'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
     actions, state = decide(frame, {'policy': policy})
-    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 800}]
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 1500}]
     assert not state['policy'].get('egg_uses') and not _flow(state['policy']).get('month_sub')
 
 
@@ -1241,7 +1241,7 @@ def test_native_priest_result_boundary_restores_bounded_dialogue_without_old_tra
     assert receipt['gameplay_context']=='verified_checkpoint_foreground'
     policy=read_record(setup.spec.runtime_dir / 'hanjuku_bot.json')['policy']
     assert 'egg_uses' not in policy and 'month_sub' not in _flow(policy)
-    assert decide(frame,{'policy':policy})[0] == [{'type':'pad','buttons':['a'],'hold_ms':800}]
+    assert decide(frame,{'policy':policy})[0] == [{'type':'pad','buttons':['a'],'hold_ms':1500}]
 
 
 @pytest.mark.parametrize('uid', [8819, 8820])
