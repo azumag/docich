@@ -158,6 +158,8 @@ def test_natural_references_to_a_known_castle_are_accepted(war):
                  'アファニアが陥落しました。ファンゴルは奪還にも成功しています。',
                  'アファニアが陥落しました。実はほかの城も陥落しました。',
                  'アファニアが陥落しました。別の城も奪還しました。',
+                 'アファニアが陥落しました。残る城も陥落しました。',
+                 'アファニアが陥落しました。もう一つの城も奪還しました。',
                  'おかざき城がまた増えました。'):
         assert not periodic.valid_text(text, facts), text
 
@@ -167,13 +169,21 @@ def test_a_macro_direction_is_checked_across_a_comma():
               'gold_delta': 50, 'generals_delta': 1}]
     for text in ('占領城は、一気に増えました。', '軍資金は、減っています。', '将軍数は、減っています。'):
         assert not periodic._macro_claims_match(text, facts), text
-    for text in ('城の数は減り、資金は増えました。', 'ほかの城は少人数で守り、負担が増えました。'):
+    for text in ('城の数は減り、資金は増えました。', '城の数は減ったのに資金は増えました。',
+                 '資金が増えたのに城の数は減りました。', 'ほかの城は少人数で守り、負担が増えました。'):
         assert periodic._macro_claims_match(text, facts), text
 
 
 def test_a_late_ownership_read_does_not_count_the_capture_twice():
     rows = [battle(100, 'win', 'アポロン', 'エシャロット', 'ファンゴル', 'attack'),
             battle(200, 'win', 'アポロン', 'マラスキーノ', 'ファンゴル', 'attack'),
+            owned(1500, 'ファンゴル')]
+    assert build(rows, ours=('ファンゴル',), theirs=())['_counts']['captures'] == ['ファンゴル']
+
+
+def test_a_defence_between_two_ownership_reads_is_not_a_second_capture():
+    rows = [battle(100, 'win', 'アポロン', 'エシャロット', 'ファンゴル', 'attack'),
+            battle(200, 'win', 'アポロン', 'マラスキーノ', 'ファンゴル', 'defense'),
             owned(1500, 'ファンゴル')]
     assert build(rows, ours=('ファンゴル',), theirs=())['_counts']['captures'] == ['ファンゴル']
 

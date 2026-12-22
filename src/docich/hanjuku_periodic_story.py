@@ -160,8 +160,10 @@ def _settle_captures(found, owned):
             if taken:
                 beat = {**beat, 'kind': 'retaken' if castle in fallen else 'taken'}
         elif beat['kind'] == 'owned':
+            # Only what moved the castle: a defence in between changes nothing.
             previous = next((other for other in reversed(result)
-                             if other.get('castle') == castle), None)
+                             if other.get('castle') == castle
+                             and other['kind'] in {'taken', 'retaken', 'fell'}), None)
             if previous and previous['kind'] in {'taken', 'retaken'}:
                 continue        # the same ownership, read again
             beat = {**beat, 'kind': 'retaken' if castle in fallen else 'taken'}
