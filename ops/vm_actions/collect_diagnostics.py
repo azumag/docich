@@ -10093,6 +10093,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2138-staging-keeps-unread-roster",
             "hanjuku-chart-v2139-opening-panel-battle-record",
             "hanjuku-chart-v2140-camp-recall-owns-its-screens",
+            "hanjuku-chart-v2141-camp-status-transition-wait",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

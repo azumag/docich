@@ -581,7 +581,7 @@ def release_for_task(mem, actor):
     return True
 
 
-def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVATION):
+def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVATION, metric=None):
     from ..decision_log import _record
     actor = state.get('general') if isinstance(state, dict) and _clean_name(state.get('general')) else None
     row = _scope(mem).get(actor)
@@ -603,7 +603,8 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
         mem.pop('y_jump', None)  # orphaned recall jumps must not keep a dead owner
     mem['uncertain'] = True
     _record(mem, 'retreat_recheck_unconfirmed', chart_step=None, general=actor,
-            resulting_event=status, reason=reason)
+            resulting_event=status, reason=reason,
+            **({'observed_metric': metric} if metric else {}))
 
 
 def _wait(mem, state, reason, *, close=False):
@@ -868,9 +869,14 @@ def _named_step(screen, mem, frame, state):
                 row['attempts'] += 1
                 state.update(retreat_recheck=True, identity=row['identity'], chapter=row['chapter'],
                              recheck_tick=row['tick'])
+        if info['general'] == actor and info.get('hp') is None and info.get('location') != 'castle':
+            # The right general's panel with an unread HP row is a panel still
+            # being drawn, not a mismatch: read it again, bounded.
+            return _wait(mem, state, '本人ステータスのHPが未確認', close=True)
         if (info['general'] != actor or type(info.get('hp')) is not int or info['hp'] <= 0
                 or info.get('location') == 'castle'):
-            _defer(mem, state, '本人・生存HP・観測した野営との整合を確認できず帰還を決定しない')
+            _defer(mem, state, '本人・生存HP・観測した野営との整合を確認できず帰還を決定しない',
+                   metric={key: info.get(key) for key in ('general', 'hp', 'max_hp', 'location')})
             return [pad('b')]
         camp, episode = state['camp_observation'], state['camp_episode']
         state['named_status'] = {'schema': 1, 'general': actor, 'hp': info['hp'], 'tick': mem['tick'],
@@ -935,6 +941,15 @@ def _status_close_step(screen, mem, state):
         if field_panel and info['general'] == state['general'] and type(info.get('hp')) is int and info['hp'] == 0:
             _invalidate(mem, 'status閉鎖待ちで本人HP0を観測。死亡や到着を断定せず帰還intentを終了', state['general'])
             return [pad('b')]
+        if info is None and screen.kind == 'text':
+            # The status fades out over the camp menu, and one frame between
+            # them reads as neither. g1754 2026-12-22 13:02:22 dropped a proven
+            # general there; the camp menu was back on the next frame.
+            state['reads'] += 1
+            if state['reads'] < STATUS_CLOSE_READ_LIMIT:
+                return []
+            _defer(mem, state, 'status閉鎖を有限観測で確認できないため再確認予算を保って保留')
+            return None
         if (not field_panel or info['general'] != state['general']
                 or type(info.get('hp')) is not int or info['hp'] != state['named_status']['hp']):
             _defer(mem, state, '閉鎖待ち中に本人status以外を観測したため旧UIを再利用しない')
