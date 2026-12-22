@@ -1635,39 +1635,7 @@ def _empty_sys_tmp_reclaim_precandidates():
 
 def _sys_tmp_reclaim_precandidate_family(sys_tmp, candidate, scanner):
     """Classify one scanner-emitted path without retaining the path."""
-    try:
-        rel = Path(candidate).relative_to(Path(sys_tmp))
-    except ValueError:
-        return None
-    parts = rel.parts
-    if len(parts) == 2:
-        parent, name = parts
-        if scanner.OVERFLOW_ROOT_RE.fullmatch(parent) and scanner.NAME_RE.fullmatch(name):
-            return "devin_overflow", "delete"
-        if (scanner.EVAL_ARTIFACT_DIR_RE.fullmatch(parent)
-                and scanner.EVAL_DIR_OUTPUT_RE.fullmatch(name)):
-            return "evaluation_artifact", "compress"
-        return None
-    if len(parts) != 1:
-        return None
-    name = parts[0]
-    if scanner.DIRECT_RE.fullmatch(name):
-        return "test_artifact", "delete"
-    if scanner.RUNTIME_SCRATCH_DIR_RE.fullmatch(name):
-        return "runtime_scratch_dir", "delete"
-    if scanner.PYTEST_VENV_DIR_RE.fullmatch(name):
-        return "pytest_run", "delete"
-    if scanner.REPRODUCIBLE_DIR_RE.fullmatch(name):
-        return "reproducible_env", "delete"
-    if scanner.CACHE_FILE_RE.fullmatch(name):
-        return "cache_file", "delete"
-    if scanner.EVAL_LOOSE_FILE_RE.fullmatch(name):
-        return "evaluation_artifact", "compress"
-    if scanner.RUNTIME_EVIDENCE_FILE_RE.fullmatch(name):
-        return "runtime_evidence_file", "compress"
-    if scanner.AGENT_LOG_FILE_RE.fullmatch(name):
-        return "agent_log_file", "compress"
-    return None
+    return scanner.classify_candidate(sys_tmp, candidate)
 
 
 def _scan_sys_tmp_reclaim_precandidates(

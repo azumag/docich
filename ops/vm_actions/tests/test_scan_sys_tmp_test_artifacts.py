@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import subprocess
 import sys
@@ -8,6 +9,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCANNER = ROOT / 'ops/vm_actions/scan_sys_tmp_test_artifacts.py'
+
+spec = importlib.util.spec_from_file_location('scan_sys_tmp_test_artifacts_tested', SCANNER)
+scanner = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scanner)
 
 
 def sparse_file(path, size):
@@ -22,6 +27,29 @@ def age(path, days):
 
 
 class ScanSysTmpTestArtifactsTest(unittest.TestCase):
+    def test_classify_candidate_covers_every_fixed_reclaim_family(self):
+        root = Path('/tmp')
+        cases = {
+            'vmops-gw-old': ('test_artifact', 'delete'),
+            'docich-tts-abc123_x': ('runtime_scratch_dir', 'delete'),
+            'pytest-abc-venv': ('pytest_run', 'delete'),
+            'sudachi-venv': ('reproducible_env', 'delete'),
+            'feat1_cache.pkl': ('cache_file', 'delete'),
+            'exp-loose.json': ('evaluation_artifact', 'compress'),
+            'decisions-123r.jsonl': ('runtime_evidence_file', 'compress'),
+            'vmops_watch.log': ('agent_log_file', 'compress'),
+            'devin-overflows-abc/child': ('devin_overflow', 'delete'),
+            'tsuitate-exp/foo.json': ('evaluation_artifact', 'compress'),
+        }
+        for rel, expected in cases.items():
+            with self.subTest(rel=rel):
+                self.assertEqual(scanner.classify_candidate(root, root / rel), expected)
+                self.assertTrue(scanner._valid_candidate(root, root / rel))
+
+        for rel in ('plain-workdir', 'devin-overflows-abc/child/grand', '../outside'):
+            with self.subTest(rel=rel, invalid=True):
+                self.assertIsNone(scanner.classify_candidate(root, root / rel))
+
     def run_scanner(self, *args):
         return subprocess.run(
             [sys.executable, str(SCANNER), *map(str, args)],
