@@ -555,6 +555,8 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(census["other_dir_mtime_age_buckets"], {"lt_1h": 8})
         self.assertEqual(census["other_file_age_buckets"], {"lt_1h": 9})
         self.assertEqual(census["other_dir_entry_buckets"], {"one": 8})
+        self.assertEqual(census["other_dir_tree_allocated_buckets"], {"lt_64k": 8})
+        self.assertEqual(census["tree_scan_entries"], 16)
         self.assertEqual(sum(census["other_file_allocated_buckets"].values()), 9)
         encoded = json.dumps(result)
         for identity in ("docich-research-ab12cd34", "org.chromium.Ab12cd",
@@ -591,6 +593,47 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "many"), "11_100")
         self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "over"), "gt_100")
         self.assertEqual(collector._sys_tmp_root_dir_entry_bucket(root / "missing"), "unknown")
+
+        self.assertEqual(collector._sys_tmp_root_dir_tree_allocated_bucket(0), "zero")
+        self.assertEqual(collector._sys_tmp_root_dir_tree_allocated_bucket(64 * 1024 - 1), "lt_64k")
+        self.assertEqual(collector._sys_tmp_root_dir_tree_allocated_bucket(64 * 1024), "64k_1m")
+        self.assertEqual(collector._sys_tmp_root_dir_tree_allocated_bucket(1024 * 1024), "1m_16m")
+        self.assertEqual(collector._sys_tmp_root_dir_tree_allocated_bucket(16 * 1024 * 1024), "16m_256m")
+        self.assertEqual(collector._sys_tmp_root_dir_tree_allocated_bucket(256 * 1024 * 1024), "gte_256m")
+
+    def test_sys_tmp_dir_tree_scan_is_bounded_and_does_not_follow_symlinks(self):
+        root = self.base / "tree-scan"
+        self.write(root / "nested" / "payload.bin", 128)
+        outside = self.write(self.base / "outside.bin", 1024 * 1024)
+        os.symlink(outside, root / "outside-link")
+
+        allocated, complete, entries = collector._scan_sys_tmp_dir_tree_bounded(
+            root, max_entries=20, remaining_entries=20)
+
+        self.assertTrue(complete)
+        self.assertEqual(entries, 4)
+        self.assertLess(allocated, 128 * 1024)
+
+        _allocated, complete, entries = collector._scan_sys_tmp_dir_tree_bounded(
+            root, max_entries=1, remaining_entries=20)
+        self.assertFalse(complete)
+        self.assertEqual(entries, 1)
+
+        _allocated, complete, entries = collector._scan_sys_tmp_dir_tree_bounded(
+            root, max_entries=20, remaining_entries=1)
+        self.assertFalse(complete)
+        self.assertEqual(entries, 1)
+
+    def test_sys_tmp_root_census_marks_capped_tree_scan_incomplete(self):
+        sys_tmp = self.base / "tmp"
+        self.write(sys_tmp / "unknown-deep" / "child" / "payload.bin", 4096)
+
+        with patch.object(collector, "SYS_TMP_ROOT_DIR_TREE_SCAN_PER_DIR_ENTRIES", 1):
+            census = collector._scan_sys_tmp_root_census(sys_tmp)
+
+        self.assertTrue(census["scan_complete"])
+        self.assertEqual(census["other_dir_tree_allocated_buckets"], {"incomplete": 1})
+        self.assertEqual(census["tree_scan_entries"], 1)
 
     def test_sys_tmp_root_census_stays_complete_when_recursive_scan_caps(self):
         sys_tmp = self.base / "tmp"
@@ -1439,6 +1482,8 @@ class StorageSummaryTests(unittest.TestCase):
                          frozenset(summary.SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS))
         self.assertEqual(frozenset(collector.SYS_TMP_ROOT_DIR_ENTRY_BUCKETS),
                          frozenset(summary.SYS_TMP_ROOT_DIR_ENTRY_BUCKETS))
+        self.assertEqual(frozenset(collector.SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS),
+                         frozenset(summary.SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS))
 
     def test_sys_tmp_compacted_shape_breakdown_is_bounded(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
@@ -1554,6 +1599,13 @@ class StorageSummaryTests(unittest.TestCase):
                 "other_file_age_buckets": {"7d_30d": 4, "future": 1},
                 "other_file_allocated_buckets": {"4k_1m": 6, "zero": 2, "gte_16m": 1},
                 "other_dir_entry_buckets": {"2_10": 4, "empty": 2, "unknown": 1},
+                "other_dir_tree_allocated_buckets": {
+                    "lt_64k": 3,
+                    "1m_16m": 2,
+                    "gte_256m": 1,
+                    "incomplete": 1,
+                },
+                "tree_scan_entries": 1234,
             },
         }
 
@@ -1583,6 +1635,11 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("sys_tmp_root_other_dir_entries_2_10=4", context)
         self.assertIn("sys_tmp_root_other_dir_entries_empty=2", context)
         self.assertIn("sys_tmp_root_other_dir_entries_unknown=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_alloc_lt_64k=3", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_alloc_1m_16m=2", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_alloc_gte_256m=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_alloc_incomplete=1", context)
+        self.assertIn("sys_tmp_root_other_dir_tree_scan_entries=1234", context)
         self.assertNotIn("not-a-fixed-feature", context)
         self.assertNotIn("negative-invalid", context)
 

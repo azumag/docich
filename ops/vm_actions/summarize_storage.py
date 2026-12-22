@@ -183,6 +183,15 @@ SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
     "gt_100",
     "unknown",
 )
+SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS = (
+    "zero",
+    "lt_64k",
+    "64k_1m",
+    "1m_16m",
+    "16m_256m",
+    "gte_256m",
+    "incomplete",
+)
 SYS_TMP_RECLAIM_PRE_FAMILIES = frozenset({
     "devin_overflow",
     "evaluation_artifact",
@@ -404,6 +413,13 @@ def render(data):
         for bucket in SYS_TMP_ROOT_DIR_ENTRY_BUCKETS:
             parts.append(
                 f"sys_tmp_root_other_dir_entries_{bucket}={_uint_value(entries.get(bucket))}")
+        tree_sizes = root_census.get("other_dir_tree_allocated_buckets")
+        tree_sizes = tree_sizes if isinstance(tree_sizes, dict) else {}
+        for bucket in SYS_TMP_ROOT_DIR_TREE_ALLOCATED_BUCKETS:
+            parts.append(
+                f"sys_tmp_root_other_dir_tree_alloc_{bucket}={_uint_value(tree_sizes.get(bucket))}")
+        parts.append(
+            f"sys_tmp_root_other_dir_tree_scan_entries={_uint(root_census, 'tree_scan_entries')}")
 
     precandidates = breakdown.get("sys_tmp_reclaim_precandidates")
     if isinstance(precandidates, dict):
