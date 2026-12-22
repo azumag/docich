@@ -10098,6 +10098,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2143-repeat-attack-defender-side",
             "hanjuku-chart-v2144-staging-needs-whole-roster",
             "hanjuku-chart-v2145-fast-forward-after-okunote",
+            "hanjuku-chart-v2146-strong-egg-repair-runs",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",

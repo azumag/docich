@@ -27,7 +27,7 @@ from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, PREPARE_SORTI
                            HOUSE_BOSS_DEFER_PHASES, coerce as _coerce_phase,
                            house_state, set_house_state, clear_house_state,
                            is_status_phase)
-from ..os_layer.screen import BATTLE_FOREGROUND_KINDS
+from ..os_layer.screen import BATTLE_FOREGROUND_KINDS, _general_name_spans
 
 # The heart's centre and the selectable cell differ by half a view pixel
 # (four field pixels). Chapter 2's successful isolated trip used (128, 94).
@@ -189,6 +189,8 @@ def name_has_digits(name):
 
 def _name_row_readable(name, allow_digits):
     """Reject blank/unknown names and, unless the target has a digit, digits."""
+    if receipts.fixed_wage(name) is not None:
+        return True  # an exact roster spelling, blank included (ラ ターシュ)
     return (bool(name) and UNKNOWN not in name
             and not re.search(r'\s' if allow_digits else r'[\d\s]', name))
 
@@ -272,7 +274,8 @@ def roster(screen):
     if 'Aボタンでステータスひょうじ' not in screen.text or not screen.hand:
         return None
     names = _names_at(screen, 168, 39, 151)
-    if not names or any(UNKNOWN in n or re.search(r'[\d\s]', n) for n in names):
+    if not names or any(UNKNOWN in n or (re.search(r'[\d\s]', n)
+                                         and receipts.fixed_wage(n) is None) for n in names):
         return None
     # An unread unselected name must not block a positively identified row.
     # page() still rejects the whole page for membership/payroll accumulation;
@@ -334,7 +337,7 @@ def _names_at(screen, x, y0, y1):
     for row in screen.lines:
         if not y0 <= row.y <= y1 or (row.y - y0) % 16:
             continue
-        name = dict(row.spans()).get(x)
+        name = dict(_general_name_spans(row)).get(x)
         if dict(row.cells).get(x) == UNKNOWN:
             return []
         if name:

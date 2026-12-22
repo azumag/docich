@@ -811,6 +811,33 @@ def _main_menu_to_roster_step(screen, state):
     return [pad('a')]
 
 
+def _queue_read_tasks(mem, state):
+    """Run the repairs and recalls of the generals this walk did read.
+
+    The queue used to be built only at the end of a finished walk, so a walk
+    that broke off dropped a broken strong egg read minutes earlier
+    (フリオニール, g1754 2026-12-22 15:31:57: queued, never attempted). The scan
+    stays incomplete: no eviction and no membership receipt.
+    """
+    started = state.get('started_tick')
+    read = [name for name, row in (state.get('statuses') or {}).items()
+            if isinstance(row, dict) and type(row.get('tick')) is int
+            and type(started) is int and row['tick'] >= started]
+    if not read:
+        return False
+    tasks = _tasks(state['statuses'], read, mem.get('boss_camp_exempt'),
+                   camp_stays=_camp_stays(mem), road=_road_skips_checks(mem),
+                   boss_unlocked=_boss_unlocked(mem), chapter=mem.get('chapter'), mem=mem)
+    if not tasks:
+        return False
+    state.update(complete=False, steps=0, tasks=tasks)
+    _stage(state, 'process')
+    _log(mem, 'post_month_partial_tasks',
+         observed_metric={'read': read, 'tasks': list(tasks)},
+         reason='名簿の巡回は途中で終わったが、当月に本人を確認できた将軍の修理と帰還は実行する')
+    return True
+
+
 def _reopen_overclosed_roster(mem, state, screen):
     reopens = int(state.get('roster_reopens') or 0)
     if reopens >= MENU_RETRIES:
@@ -820,6 +847,8 @@ def _reopen_overclosed_roster(mem, state, screen):
                               'names': len(state.get('names') or ()),
                               'cached_statuses': len(state.get('statuses') or {})},
              reason='個別状態を閉じた後の将軍一覧の開き直しが上限に達したため、未確認情報を城の所在地として扱わない')
+        if _queue_read_tasks(mem, state):
+            return [pad('b')]
         _stage(state, 'blocked')
         return [pad('b')]
     reopens += 1
