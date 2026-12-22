@@ -160,6 +160,29 @@ SYS_TMP_ROOT_OTHER_FILE_FEATURES = frozenset({
     "other_extension",
 })
 SYS_TMP_ROOT_FEATURE_RANK_LIMIT = 3
+SYS_TMP_ROOT_AGE_BUCKETS = (
+    "future",
+    "lt_1h",
+    "1h_1d",
+    "1d_7d",
+    "7d_30d",
+    "gte_30d",
+)
+SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS = (
+    "zero",
+    "lt_4k",
+    "4k_1m",
+    "1m_16m",
+    "gte_16m",
+)
+SYS_TMP_ROOT_DIR_ENTRY_BUCKETS = (
+    "empty",
+    "one",
+    "2_10",
+    "11_100",
+    "gt_100",
+    "unknown",
+)
 SYS_TMP_RECLAIM_PRE_FAMILIES = frozenset({
     "devin_overflow",
     "evaluation_artifact",
@@ -363,6 +386,24 @@ def render(data):
             parts.append(f"sys_tmp_root_other_{kind}_feature_ranked={rank}")
             parts.append(
                 f"sys_tmp_root_other_{kind}_feature_omitted={max(0, len(ranked) - rank)}")
+        for kind in ("dir", "file"):
+            key = "other_dir_mtime_age_buckets" if kind == "dir" else "other_file_age_buckets"
+            metric = "mtime_age" if kind == "dir" else "age"
+            ages = root_census.get(key)
+            ages = ages if isinstance(ages, dict) else {}
+            for bucket in SYS_TMP_ROOT_AGE_BUCKETS:
+                parts.append(
+                    f"sys_tmp_root_other_{kind}_{metric}_{bucket}={_uint_value(ages.get(bucket))}")
+        sizes = root_census.get("other_file_allocated_buckets")
+        sizes = sizes if isinstance(sizes, dict) else {}
+        for bucket in SYS_TMP_ROOT_FILE_ALLOCATED_BUCKETS:
+            parts.append(
+                f"sys_tmp_root_other_file_alloc_{bucket}={_uint_value(sizes.get(bucket))}")
+        entries = root_census.get("other_dir_entry_buckets")
+        entries = entries if isinstance(entries, dict) else {}
+        for bucket in SYS_TMP_ROOT_DIR_ENTRY_BUCKETS:
+            parts.append(
+                f"sys_tmp_root_other_dir_entries_{bucket}={_uint_value(entries.get(bucket))}")
 
     precandidates = breakdown.get("sys_tmp_reclaim_precandidates")
     if isinstance(precandidates, dict):
