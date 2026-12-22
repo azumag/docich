@@ -138,6 +138,7 @@ KEY_OWNERSHIP = {
     'boss_defeated': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス撃破観測
     'boss_hp_history': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 観測したボスHP履歴
     'boss_hp_seen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 観測ボスHP
+    'final_boss_form': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 最終ボスの形態(進む方向のみ)
     'boss_no_damage': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス無ダメージ観測
     'boss_victories': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス勝利観測
     'boss_pursuit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # ボス追撃probe手順状態

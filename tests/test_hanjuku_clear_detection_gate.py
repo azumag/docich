@@ -184,3 +184,46 @@ def test_terminal_rejects_a_clear_without_the_ending_read(tmp_path):
     (tmp_path / 'hanjuku_run.json').write_text(json.dumps(record))
     with pytest.raises(AdapterError):
         hanjuku_run.terminal(tmp_path, IDENTITY)
+
+
+def _watch(runtime, phase, wall, count=1):
+    for index in range(count):
+        with mock.patch.object(hanjuku_run, 'classify', return_value=phase), \
+                mock.patch('docich.hanjuku_screen.parse', return_value=mock.Mock(text='')):
+            state = hanjuku_run.observe(runtime, IDENTITY, _frame(20 + index),
+                                        now=wall + index, wall=wall + index)
+    return state
+
+
+def test_play_coming_back_long_after_the_ending_ends_as_a_clear(tmp_path):
+    """実ROM 3回のクリア (2026-12-23): タイトルへ戻らず先発隊選びから第12話が始まり直す。"""
+    _accepted(tmp_path)                                 # the ending was read at 990
+    _bot(tmp_path, 12)
+    assert _watch(tmp_path, 'field', 1200.0, 5)['terminal_reason'] is None   # fades misread
+    assert _watch(tmp_path, 'shop', 1210.0, 2)['terminal_reason'] is None
+    state = _watch(tmp_path, 'shop', 1212.0)
+    assert state['terminal_reason'] == 'game_clear'
+    assert state['terminal_evidence'] == hanjuku_run.CLEAR_RESTART_EVIDENCE
+    assert state['clear_recorded'] is True
+    assert hanjuku_run.terminal(tmp_path, IDENTITY)['terminal_reason'] == 'game_clear'
+
+    record = json.loads((tmp_path / 'hanjuku_run.json').read_text())
+    for bad in ({'clear_ending_seen': False}, {'clear_ending_evidence': None},
+                {'clear_restart_streak': 2}, {'clear_restart_void': True},
+                {'phase': 'event'}, {'observed_at': 1000.0}):
+        (tmp_path / 'hanjuku_run.json').write_text(json.dumps({**record, **bad}))
+        with pytest.raises(AdapterError):
+            hanjuku_run.terminal(tmp_path, IDENTITY)
+
+
+def test_play_right_after_a_stray_read_never_ends_the_run(tmp_path):
+    _accepted(tmp_path)
+    _bot(tmp_path, 12)
+    assert _watch(tmp_path, 'field_menu', 1001.0, 3)['clear_restart_void'] is True
+    assert _watch(tmp_path, 'field_menu', 1500.0, 5)['terminal_reason'] is None
+
+
+def test_play_without_an_ending_read_never_ends_the_run(tmp_path):
+    _prime(tmp_path)
+    _bot(tmp_path, 12)
+    assert _watch(tmp_path, 'shop', 1500.0, 5)['terminal_reason'] is None

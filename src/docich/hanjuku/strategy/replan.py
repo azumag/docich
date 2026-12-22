@@ -16,6 +16,7 @@ from ... import (hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust,
                  hanjuku_reference as reference)
 from ..decision_log import _record, _tally
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS, _en_route, _owned
+from . import final_boss
 from . import routes
 from . import unreadable_card_block
 from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
@@ -2778,7 +2779,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     # is ranked behind one that has not been tried there.
                     hurtless = 1 if g in (mem.get('boss_no_damage') or ()) else 0
                     weak = _sortie_key(mem, g, weakest_first=True, index=index)
-                    choices.append((c in prefer_not, c == home, dead, hurtless,
+                    # Against ボイルド a usable egg outranks where it stands.
+                    eggless = weak[0] if final_boss.egg_first(mem) else 0
+                    choices.append((eggless, c in prefer_not, c == home, dead, hurtless,
                                     weak, distance, c, g))
         if choices:
             choices.sort()

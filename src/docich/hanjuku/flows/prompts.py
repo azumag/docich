@@ -27,6 +27,7 @@ from ..os_layer.world import _owned
 from ..state import egg_memory
 from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..state.regions import flow as _flow
+from ..strategy import final_boss
 from ..strategy.campaign import (_enter_chapter, _repair_home_alias_failures, _repair_home_name_chapter,
                                  observe_chapter_castle)
 from ..strategy.economy import GONINJA_MIN_GOLD, _goninja_budget, _month_key
@@ -1318,6 +1319,7 @@ def observe_events(screen: Screen, mem, previous_phase=None):
     mem['tick'] = int(mem.get('tick') or 0) + 1      # observations: ages sorties (_en_route)
     if screen.kind in ('map', 'world_map', 'main_menu', 'castle_menu'):
         mem.pop('battle_opening_panel', None)        # that fight is over
+    final_boss.observe(screen, mem)
     _hold_general_loss_metric(mem)
     _migrate_card_evidence(mem)
     if (mem.get('resume_chapter_pending') is True and not mem.get('chapter')

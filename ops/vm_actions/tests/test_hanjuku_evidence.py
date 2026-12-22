@@ -149,11 +149,13 @@ class EvidenceTests(EvidenceFixture, unittest.TestCase):
         tree = ast.parse(source.read_text())
         names = {"RUN_FILE", "TERMINAL_REASONS", "STALL_SECONDS",
                  "INPUT_STALL_SECONDS", "INPUT_STALL_OBSERVATIONS",
-                 "CLEAR_STALL_EVIDENCE", "CLEAR_SCAN_PHASES"}
+                 "CLEAR_STALL_EVIDENCE", "CLEAR_SCAN_PHASES",
+                 "CLEAR_RESTART_EVIDENCE", "CLEAR_RESTART_SECONDS",
+                 "CLEAR_RESTART_STREAK", "CLEAR_RESTART_PHASES"}
         nodes = [n for n in tree.body if
                  (isinstance(n, ast.FunctionDef) and n.name in {"load", "terminal"}) or
                  (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets))]
-        self.assertEqual(len(nodes), 9)
+        self.assertEqual(len(nodes), 13)
         pure_path = source.with_name("hanjuku_repetition.py")
         pure_spec = importlib.util.spec_from_file_location("evidence_native_repetition", pure_path)
         pure = importlib.util.module_from_spec(pure_spec)

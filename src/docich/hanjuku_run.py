@@ -59,6 +59,16 @@ CLEAR_SCAN_PHASES = frozenset({'title', 'plain', 'unknown', 'title_or_intro',
 # non-gameplay scenes after an accepted ending read is the clear, not a stop
 # to resume. Gameplay screens (map, menus, battle, shop) never qualify.
 CLEAR_STALL_EVIDENCE = 'stall_after_clear_ending'
+# Measured 2026-12-23 on the real ROM (three clears of chapter 12): after the
+# staff roll the game never shows its title. It holds 「めでたし めでたし」 for
+# about 200 s and then starts chapter 12 over at its party picker, so neither
+# the title nor the stall proof ever came and the bot replayed the chapter.
+# Play screens coming back this long after the accepted ending read are the
+# clear. Any real play in between voids it: a stray read never ends a run.
+CLEAR_RESTART_EVIDENCE = 'play_restarted_after_clear_ending'
+CLEAR_RESTART_SECONDS = 120
+CLEAR_RESTART_STREAK = 3
+CLEAR_RESTART_PHASES = frozenset({'shop', 'month_menu', 'field_menu', 'battle'})
 CLEAR_FRAME = 'clear-ending.png'
 _BOT_RECORD_LIMIT = 8 * 1024 * 1024
 # A released game_over cannot re-latch for this long (the title stays up while
@@ -226,6 +236,18 @@ def terminal(runtime_dir: Path, identity: dict):
            and all(c in '0123456789abcdef' for c in digest))
     kind=reason
     loop_evidence=state.get('terminal_evidence') == hanjuku_repetition.EVIDENCE
+    if reason=='game_clear' and state.get('terminal_evidence') == CLEAR_RESTART_EVIDENCE:
+        read=state.get('clear_ending_evidence')
+        read_at=read.get('at') if isinstance(read,dict) else None
+        if not (valid and state.get('clear_ending_seen') is True
+                and state.get('gameplay_seen') is True
+                and state.get('phase') in CLEAR_RESTART_PHASES
+                and state.get('clear_restart_streak',0)>=CLEAR_RESTART_STREAK
+                and state.get('clear_restart_void') is not True
+                and type(read_at) in (int,float) and math.isfinite(read_at)
+                and state.get('observed_at',0)-read_at>=CLEAR_RESTART_SECONDS):
+            raise AdapterError('invalid Hanjuku terminal evidence')
+        return state
     if reason=='game_clear' and state.get('terminal_evidence') == CLEAR_STALL_EVIDENCE:
         # The clear fallback keeps the stall's own proof: re-verify it, and
         # that it happened on an ending scene after an accepted read.
@@ -421,6 +443,21 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
             and math.isfinite(cleared_at) and 0 <= wall - cleared_at < GAME_OVER_CLEAR_GRACE_S):
         reason = None
         candidate = False
+    # ``field`` is left out of both sides: ending fades misread as it.
+    clear_restart, restart_streak = False, 0
+    restart_void = clear_ending and old.get('clear_restart_void') is True
+    if clear_ending and played and playing and phase in CLEAR_RESTART_PHASES:
+        raw = old.get('clear_restart_streak')
+        restart_streak = min((raw if type(raw) is int and raw >= 0 else 0) + 1,
+                             CLEAR_RESTART_STREAK)
+        if restart_streak >= CLEAR_RESTART_STREAK and not restart_void and not reason:
+            read_at = (clear_evidence or {}).get('at')
+            clear_restart = (type(read_at) in (int, float) and math.isfinite(read_at)
+                             and wall - read_at >= CLEAR_RESTART_SECONDS)
+            if clear_restart:
+                reason = 'game_clear'
+            else:
+                restart_void = True
     if not reason and duration>=STALL_SECONDS:
         reason='screen_stalled'
     # #1369: observations kept arriving while no input was sent (an animated
@@ -559,10 +596,12 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
            'name_entered':named,'gameplay_seen':played,'clear_ending_seen':clear_ending,
            'clear_ending_evidence':clear_evidence,'clear_text_ignored':clear_ignored,
            'clear_stall_reason':clear_stall,'clear_recorded':recorded,
+           'clear_restart_streak':restart_streak,'clear_restart_void':restart_void,
            'title_text':_title_text,
            'checkpoint_started':restored,'checkpoint_start_request':checkpoint_bound,
            'terminal_candidate':candidate,'title_since':title_since,'title_count':title_count,
            'terminal_evidence':CLEAR_STALL_EVIDENCE if clear_stall
+                             else CLEAR_RESTART_EVIDENCE if clear_restart
                              else 'title_return_after_clear_ending' if reason=='game_clear'
                              else 'title_return_after_gameplay' if reason=='game_over'
                              else 'no_input_sent_while_observing' if reason=='input_stalled'
