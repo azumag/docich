@@ -17,6 +17,14 @@ class RecoverSorenYieldTests(unittest.TestCase):
         docich_root = base / "docich"
         state_dir = docich_root / "run-soren-live"
         state_dir.mkdir(parents=True)
+        config_dir = docich_root / "config"
+        config_dir.mkdir()
+        (config_dir / "docich.soren-live.toml").write_text(
+            '[corner_rotation]\n'
+            'enabled=true\n'
+            'corners=[{id="hanjuku-hero",adapter="game",game="hanjuku-hero"}]\n',
+            encoding="utf-8",
+        )
         (state_dir / "game_switch.json").write_text(
             json.dumps({"phase": "ready", "active": {"game": game}}),
             encoding="utf-8",
@@ -105,6 +113,83 @@ class RecoverSorenYieldTests(unittest.TestCase):
             self.assertFalse((lifecycle / "ack.json").exists())
             for name in ("improve_daemon", "prediction_worker", "soren_loop", "soviet_watchdog"):
                 self.assertFalse((state / f"{name}.paused").exists())
+
+    def test_maps_nested_active_game_to_catalog_corner_and_adapter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "SOREN_YIELD_MODE_ENABLED": "1",
+                "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                    "text-game": {"pip_mode": "show", "pip_rect": "live_status"},
+                }),
+            }
+            recovery, _soren, _state, _lifecycle, yield_file = self._fixture(
+                tmp, game="robots", env=env)
+            config = _soren.parent / "docich/config/docich.soren-live.toml"
+            config.write_text(
+                '[corner_rotation]\nenabled=true\n'
+                'corners=[{id="text-game",adapter="text_game",game="text-game",games=["robots"]}]\n',
+                encoding="utf-8",
+            )
+
+            result = recovery.run()
+
+            self.assertEqual(result["status"], "completed")
+            value = json.loads(yield_file.read_text(encoding="utf-8"))
+            self.assertEqual(value["corner"], "text-game")
+            self.assertEqual(value["pip_mode"], "show")
+            self.assertEqual(value["pip_rect"], "144x81@(808,635)")
+
+    def test_non_overlay_adapter_degrades_show_to_hidden(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {
+                "SOREN_YIELD_MODE_ENABLED": "1",
+                "SOREN_YIELD_CORNER_ALLOWLIST": json.dumps({
+                    "yosou-oh": {"pip_mode": "show", "pip_rect": "live_status"},
+                }),
+            }
+            recovery, _soren, _state, _lifecycle, yield_file = self._fixture(
+                tmp, game="yosou-view", env=env)
+            config = _soren.parent / "docich/config/docich.soren-live.toml"
+            config.write_text(
+                '[corner_rotation]\nenabled=true\n'
+                'corners=[{id="yosou-oh",adapter="yoso",game="yosou-view"}]\n',
+                encoding="utf-8",
+            )
+
+            result = recovery.run()
+
+            self.assertEqual(result["status"], "completed")
+            value = json.loads(yield_file.read_text(encoding="utf-8"))
+            self.assertEqual(value["corner"], "yosou-oh")
+            self.assertNotIn("pip_mode", value)
+            self.assertNotIn("pip_rect", value)
+
+    def test_activation_without_requested_pip_is_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recovery, soren, state, _lifecycle, yield_file = self._fixture(tmp)
+            (soren / "broadcast_yield_control.sh").write_text(
+                "#!/bin/bash\n"
+                "if [ \"$1\" = activate ]; then\n"
+                f"  printf '%s' '{{\"active\": true, \"corner\": \"'$2'\", \"expires_at\": 9999999999}}' > '{yield_file}'\n"
+                "  echo ok\n"
+                "fi\n",
+                encoding="utf-8",
+            )
+
+            result = recovery.run()
+
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["reason"], "yield_activate_failed")
+            self.assertTrue((state / "soren_loop.paused").exists())
+
+    def test_unresolved_active_game_is_fail_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            recovery, _soren, _state, lifecycle, yield_file = self._fixture(tmp, game="unknown-game")
+            result = recovery.run()
+            self.assertEqual(result["status"], "incomplete")
+            self.assertEqual(result["reason"], "yield_not_applicable")
+            self.assertFalse(yield_file.exists())
+            self.assertTrue((lifecycle / "request.json").exists())
 
     def test_refuses_when_sorengame_is_already_active(self):
         with tempfile.TemporaryDirectory() as tmp:

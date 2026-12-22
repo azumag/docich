@@ -1088,6 +1088,23 @@ class TestRotationReconcileCanonicalGameSwitch(unittest.TestCase):
         act2.assert_not_called()
         deact2.assert_not_called()
 
+    def test_readonly_disabled_config_does_not_deactivate_lingering_yield(self):
+        from docich.corner_rotation import CornerRotationManager
+        disabled = YieldConfig(enabled=False, allowlist={})
+        with unittest.mock.patch.object(YieldConfig, "from_env", return_value=disabled), \
+                unittest.mock.patch.object(yield_driver, "yield_active", return_value=True), \
+                unittest.mock.patch.object(yield_driver, "deactivate_yield") as deactivate:
+            CornerRotationManager._reconcile_broadcast_yield(
+                self._fake_manager(), {}, mutations_allowed=False)
+        deactivate.assert_not_called()
+
+        with unittest.mock.patch.object(YieldConfig, "from_env", return_value=disabled), \
+                unittest.mock.patch.object(yield_driver, "yield_active", return_value=True), \
+                unittest.mock.patch.object(yield_driver, "deactivate_yield") as deactivate:
+            CornerRotationManager._reconcile_broadcast_yield(
+                self._fake_manager(), {}, mutations_allowed=True)
+        deactivate.assert_called_once_with()
+
     def test_transition_phase_keeps_current_state_unchanged(self):
         self._write_canonical(phase="draining", game="hanjuku-hero")
         activate, renew, deactivate = self._reconcile(
