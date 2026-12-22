@@ -177,7 +177,7 @@ else
 	# 空/無効な pid を「stale」と誤判定して奪取すると、双方が exit して worker が
 	# ゼロになる (2026-08-17 本番障害)。そのため短い待機 + 再検証を行い、
 	# 真に stale (所有者プロセスが存在しない) 場合のみ奪取する。
-	local _lock_check_ts=0 _lock_deadline=0
+	_lock_check_ts=0
 	_lock_deadline=$(( $(date +%s) + 3 ))
 	while :; do
 		lock_owner=""
