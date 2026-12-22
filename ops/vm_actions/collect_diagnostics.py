@@ -10535,6 +10535,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2182-mirror-summon-menu",
             "hanjuku-chart-v2186-enemy-garrison-occlusion",
             "hanjuku-chart-v2187-boiled-egg-weakest",
+            "hanjuku-chart-v2187-speedrun-boiled-egg-weakest",
             "hanjuku-chart-v2176-recall-arrival-read",
             "hanjuku-chart-v2175-zero-power-skills",
             "hanjuku-chart-v2159-dark-eggman-melee",
