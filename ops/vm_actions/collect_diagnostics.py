@@ -10087,6 +10087,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2133-strong-general-egg-repair",
             "hanjuku-chart-v2134-visible-egg-choice-overrides-stale-empty",
             "hanjuku-chart-v2135-egg-positive-release-log",
+            "hanjuku-chart-v2136-readable-egg-choice-releases-orphan",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
