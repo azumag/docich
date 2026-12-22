@@ -40,9 +40,9 @@ one_game = true
   `game_lifecycle_control.sh` を呼び、試合終了の境界・明示stop・資源解放・復帰の
   identityを照合する。`agent.enabled = false` は、ゲーム内の操作AIをdocichのagent
   windowで二重に動かさないためである。
-- 本番のSorenは `soren-runtime.service` が所有し、`:99` のXvfb、`soren_null` の
-  PulseAudio、ゲーム（Chrome/Unity/Playwright/CDP）、戦略・改善・音声・コメントなどの
-  workerを動かす。配信エンコーダは `docich-stream.service`、共有オーバーレイは
+- 本番のSorenは `soren-runtime.service` が所有し、ゲーム（Chrome/Unity/Playwright/CDP）と
+  戦略・改善・音声・コメントなどのworkerを動かす。`:99` のXvfbは `xvfb.service`、
+  `soren_null` のPulseAudioはユーザーマネージャが所有する。配信エンコーダは `docich-stream.service`、共有オーバーレイは
   `docich-shared-overlay.service` が所有する。
 - `start_all.sh` はdisplay・audio・stream・supervisorまで含むSoren全体の起動経路であり、
   docichのゲーム起動コマンドにしてはならない。docichから起動するのはgame-onlyの
@@ -54,12 +54,22 @@ one_game = true
 
 ## コーナーと背景実行
 
-- soren game は共通ローテーションのコーナーカタログには載せず、Sorenの背景ゲームとして
-  動き続ける。コーナー開始時は `soren` アダプタがSorenへ境界待ちと停止を要求し、
+- soren game は共通ローテーションのコーナーカタログには載せず、コーナーの無い時間の本編として動く。
+- **裏進行（yield）**: `SOREN_YIELD_MODE_ENABLED=1` のとき、対象コーナーの開始時にソ連ゲームを
+  停止せず、試合終了も待たずに配信面だけを明け渡す。ゲームは裏で進み、共有オーバーレイの
+  小窓（PiP）に映る。コード既定は無効で、本番は有効である。2026-12-22 に半熟英雄のコーナーで
+  yield状態（小窓表示）になっていることを確認した。
+  - 対象の既定は `text-game` / `nethack` / `hanjuku-hero` / `hanjuku-speedrun`。コーナー単位で
+    `SOREN_YIELD_CORNER_ALLOWLIST` により上書きできる。
+  - 小窓の矩形は `overlays/broadcast_pip_presets.json` を正本とする。対応しない矩形は小窓を出さない。
+  - 天気・時事ニュースなどの情報画面は既定の対象外で、従来どおりソ連ゲームを停止する。
+    ソ連ゲーム91（`meriken`）は設定に書いても対象にならない。
+  - 裏進行中のゲーム音声は配信に出さない。状態は `tmp/state/broadcast_yield.json` に期限付きで残る。
+  - 判定は `src/docich/yield_mode.py`、実行は `src/docich/yield_driver.py`、復旧は固定operation
+    `recover_soren_yield`。設計は `docs/adr/0009-sorengame-background-play.md`
+    （文書の状態欄は「提案」のままだが、実装は先に進んでいる）。
+- **停止と復帰**: 対象外のコーナーでは、`soren` アダプタがSorenへ境界待ちと停止を要求し、
   コーナー終了後に復帰する。ゲームの停止・再起動を配信基盤の停止へ伝播させない。
-- コーナー中もSorenのゲームをバックグラウンドで続ける「background play / yield」は
-  `docs/adr/0009-sorengame-background-play.md` の提案段階であり、既定は現行どおり停止である。
-  実装されていない機能として前提にしない。
 - ゲーム切替・コーナー復帰のタイトル/カテゴリは、Soren側の `update_stream_game.sh` が
   `[twitch]` 定義（Soren Game）を使って更新する。詳細は [[配信基盤|Streaming]]。
 

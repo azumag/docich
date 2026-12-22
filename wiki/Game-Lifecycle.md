@@ -4,6 +4,9 @@
 ハンドオーバー機構。[[ゲーム切替機構|Game-Switch]]（docich 側 coordinator）から見た
 Soren 側の受け口と、Soren 側で完結する停止・復帰の契約をまとめる。
 
+裏進行（yield）の対象コーナーではソ連ゲームを停止せず、本ページのハンドオーバーを使わない
+（[[soren game|Game-Sorengame]]）。
+
 一次実装: soviet_now `lib/game_lifecycle.{py,mjs,sh}`（broker）、`soviet_local.mjs`
 （bridge 停止経路）、`eloop.sh` / `soren_loop.sh`（park hook）、`soviet_watchdog.sh` /
 `start_all.sh`（抑止）。2026-09-05 に本番反映済み（branch `codex/game-lifecycle`

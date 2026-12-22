@@ -30,9 +30,10 @@
 ## 本番の全体構成
 
 ```
+xvfb.service（:99） / user@1001 の PulseAudio（soren_null）
+
 soren-runtime.service
   ├─ Sorenのゲーム（Unity WebGL、:99のゲーム窓、Playwright/CDP）
-  ├─ Xvfb :99 / PulseAudio soren_null
   └─ 音声・ラジオ・コメント・改善などのworker（soviet_now側の起動管理）
 
 docich-stream.service

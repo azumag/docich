@@ -13,7 +13,7 @@ docich は、VM 上で AI がゲーム・番組コーナーを進行し、その
 ## 現在地（2026-12-22 実測）
 
 本番は docich の owner-only VM gateway で配備され、`soren-runtime.service` が Soren の
-ゲーム実行・`:99` の表示・PulseAudio・各種workerを所有する。配信エンコーダは
+ゲーム実行と各種workerを所有する（`:99` の画面は `xvfb.service`、PulseAudio はユーザーマネージャが所有）。配信エンコーダは
 `docich-stream.service` が唯一の所有者であり、ゲーム切替やコーナー開始で再起動しない。
 
 動作中の主な常駐サービス:
@@ -37,20 +37,23 @@ docich は、VM 上で AI がゲーム・番組コーナーを進行し、その
 - **番組コーナー**: `docich-corner-rotation.timer` が毎分判定する24時間ローリング
   ローテーション。本番は30分間隔、終了後ギャップは short 15分 / medium 30分 / long 30分、
   同一コーナーのクールダウンは24時間。テキストベースゲーム17本、NetHack、半熟英雄、
-  暗号通貨PAPER、ソレンゲーム91、ついたて将棋、天気、時事ニュース、予想王、同志カード、
+  暗号通貨PAPER、ソ連ゲーム91、ついたて将棋、天気、時事ニュース、予想王、同志カード、
   TRPG、AI探偵ミステリー、共産主義法律シミュレーター、見聞、研究論文、AI文明観察などが登録される。
   連鎖パズル対戦は停止中、半熟英雄スピードランは手動のみ、特別コーナー（OBS/SRT）は
   カタログ外の手動専用である。
+- **裏進行と小窓表示**: テキストベースゲーム・NetHack・半熟英雄のコーナー中も、ソ連ゲームを
+  止めずに裏で進め、共有オーバーレイの小窓（PiP）に映す（[[soren game|Game-Sorengame]]）。
 - **配信**: docich-stream が単一エンコーダ・自動再接続・Pulse監視・TwiCa前景を所有し、
   RTMPリレーとRTMPSブリッジが配信先の鍵を保持する。48時間切断とJST正午監査、
-  Twitch/KickのOAuth自動更新、新記録クリップ、Creator Goals、共有オーバーレイが動く。
-- **コメント・ラジオ・音声**: Twitch/YouTube/Kick/Discordの受信と応答、Jev/heuristic分類、
+  Twitch/KickのOAuth自動更新、新記録クリップ、共有オーバーレイが動く。
+  貼り直し前のTwitchレイドとCreator Goals監視は実装済みだが既定は無効である。
+- **コメント・ラジオ・音声**: Twitch/YouTube/Kickの受信と応答（Discordは別系統で既定停止）、Jev/heuristic分類、
   視聴者ごとの記憶、条件付き画面参照、英語コメントの英訳、バグ報告のIssue化、
   ラジオ27コーナーと時事ニュース、VOICEVOXのエンドポイント切替と読み補正、
   再生キュー、ネイティブTwitch字幕、フォールバックBGM。
 - **取引**: 暗号資産PAPERと自由戦略研究、PAPER→LIVEの自動昇格判定、安全ゲート付きの
   LIVE worker（既定は読み取り専用、`--spot-order-sender` と制御ファイルで明示有効化）、
-  株式・FXのペーパートレード。残高・損益の実数値は公開しない。
+  株式・FXのペーパートレード。この wiki には残高・損益の実数値を書かない。
 - **WebUI**: Tailscale経由でモデルチェーン、バックオフ、ピーク帯、コーナー、LIVE、
   配信、オーバーレイ、音声、予想、プロンプト、統計、健全性を操作する。
 - **運用**: PR → CI → protected main → `VM operations` → owner-only gateway の経路で反映。
@@ -66,7 +69,8 @@ Phase の経緯は短く: Phase 1 で CLI・設定・監督ループ・3アダ�
 ## 全体像
 
 ```
-soren-runtime.service（Sorenのゲーム・:99・Pulse・worker）
+xvfb.service（:99） / ユーザーPulseAudio（soren_null）
+soren-runtime.service（Sorenのゲーム・worker）
   └─ ゲーム（Soren） / 音声worker / ラジオ・コメントworker
 docich-stream.service（配信エンコーダの唯一の所有者）
   └─ FFmpeg + TwiCa前景 → RTMPリレー → 配信先

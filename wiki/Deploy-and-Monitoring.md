@@ -12,7 +12,7 @@ ad-hoc な `git pull` / `reset` / 手動コピーで更新したりしない。
 2. `CI` workflow の必須チェック `ci-required` が通るまでマージしない。
    `ci-required` は `test-scope` / `python-syntax` / `full-suite` / `workflow-lint` の結果を見る。
    `test-scope` は変更範囲に応じてテスト対象を決め、ドキュメントだけの変更ではテストを走らせない。
-   `full-suite` はテストを2シャードに分けて実行する。
+   `full-suite` はテストを12シャードに分けて実行する。
 3. mainへマージすると、`VM operations` workflow の push deploy が動く。
    owner（`azumag`）の push と、ownerのDevin GitHub Appがマージしたcommitが自動deployの対象で、
    手動 `workflow_dispatch` はowner-onlyである。owner以外・protected main以外は拒否される。
@@ -95,7 +95,7 @@ stdout/stderrはVMのprivate logに留まり、Actionsには終了コードや�
 | `docich-soren-deadline-audit.timer` | Soren deadline monitor JSONLの誤配置を監査filerへ渡す | 5分ごと |
 
 - `news-paper-worker`、`docich-soren91-corner.timer`、`docich-nethack-corner.timer` は本番に無い。
-  Meriken（ソレンゲーム91）とNetHackは共通ローテーションから起動される。
+  Meriken（ソ連ゲーム91）とNetHackは共通ローテーションから起動される。
 - timerの有効化・配置は正規deploy hook（`ensure_*_timer.sh` など）が行う。
   手動でunitを追加・enableする場合は `scripts/systemd/README.md` の手順に従い、
   canonical timerとlegacy timerを二重enableしない。

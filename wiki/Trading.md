@@ -13,7 +13,9 @@ docichの取引機能は、暗号資産のPAPER（模擬売買）とLIVE（実�
 - コーナー `paper`（表示名「暗号通貨」）は自動ローテーションに載る。画面は
   read-onlyのHTML/canvasダッシュボード（`paper-view`、loopback 8799）で、9枠の読み上げ
   （AI台本または決定論フォールバック）を行い、音声完了後に元のゲームへ戻る。
-  `live_eligible = false` はカタログ検証で固定され、PAPERから実注文へ接続する経路はない。
+  `live_eligible = false` はカタログ検証で固定され、コーナー自体は注文を出さない。
+  読み上げの9枠にはLIVE（本番の資金）の結果の枠もあり、実現損益・決済件数・直近の昇格を
+  LIVE台帳から読み取り専用で作って、PAPERと区別して伝える。残高と注文・約定のIDは出さない。
 - 常駐workerは `[trading].paper_worker_enabled = true` のとき `docich up` の `trading` window
   （または同等の起動）で動く。本番live profileは有効で、周期60秒、仮想資金は設定値
   `paper_capital_jpy`、通知・通知読み上げも有効。既定の `config/docich.toml` では無効である。
@@ -41,7 +43,7 @@ docichの取引機能は、暗号資産のPAPER（模擬売買）とLIVE（実�
 ## LIVE（実売買）
 
 LIVEは暗号資産の現物をbitbankで売買する仕組みで、PAPERとは別の台帳・ディレクトリ
-（`<state_dir>/trading-live/`）を使う。残高・損益の実数値は公開しない。
+（`<state_dir>/trading-live/`）を使う。この wiki には残高・損益の実数値を書かない。
 本番は `docich-live-worker.service` が動作中である（2026-12-22 実測）。発注可能かどうかは
 起動時の `--spot-order-sender` と制御ファイルで決まり、既定の起動は読み取り専用である。
 
@@ -49,9 +51,8 @@ LIVEは暗号資産の現物をbitbankで売買する仕組みで、PAPERとは�
 
 - 既定の常駐worker `python -m docich.trading.live_worker run --state-dir <abs>` は
   `sender=None` の**読み取り専用**であり、発注経路を持たない。実注文を出せるのは
-  `--spot-order-sender` を明示した別プロセスだけで、固定の
-  `<state_dir>/trading-live/owner/bitbank_spot_order_key.json`（0600、symlink不可、
-  環境変数なし）を読む。キーには出金権限を付けない。オプション付き起動の失敗は
+  `--spot-order-sender` を明示した起動だけで、owner-onlyの鍵ファイル（0600、symlink不可、
+  環境変数からは読まない）を使う。キーには出金権限を付けない。オプション付き起動の失敗は
   reader専用へフォールバックせず fail-closed になる。
 - 売買の実行時スイッチは `trading-live/owner/live_control.json` の `state` と `mode`。
   `off` は買いも売りも止める（TTLの取消は止めない）。`on` + `shadow` は模擬執行だけで

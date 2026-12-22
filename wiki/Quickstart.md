@@ -73,7 +73,7 @@ bin/docich up
 
 ## 6. 字幕・音声・コメント・取引
 
-- ネイティブTwitch字幕は既定無効のopt-in。`docs/twitch_closed_captions.md` と
+- ネイティブTwitch字幕はコード既定では無効のopt-in（本番は有効化済み）。`docs/twitch_closed_captions.md` と
   [[ラジオと音声|Radio-and-Speech]] を参照する。
 - コメント応答・ラジオ・BGM・再生キューは [[視聴者コメントと応答|Comments]] と
   [[ラジオと音声|Radio-and-Speech]]。

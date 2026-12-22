@@ -44,6 +44,12 @@ bin/docich webui --port 9000
 `bin/docich --config config/docich.soren-live.toml webui`。`soren_root` はlive profileの
 `[webui] soren_root` または `--soren-root` で指定する）。
 コード更新後はowner-onlyの `restart_webui` operationで固定unitだけを再起動する。
+
+```bash
+gh workflow run "VM operations" --repo azumag/docich --ref main \
+  -f operation=restart_webui -f target=production -f ref=main -f confirm=production
+```
+
 このoperationはunitがactiveであることに加え、ローカルポートに配信されているHTMLが
 デプロイ済みの `index.html`（manifestハッシュ照合済み）とバイト一致するまで成功にしない。
 

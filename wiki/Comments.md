@@ -15,8 +15,8 @@ soviet_now 側のワーカーがそれらを呼び出す。
 | プラットフォーム | 受信 | 送信 | 既定・備考 |
 |---|---|---|---|
 | Twitch | `chat_worker` が `twitch_chat_daemon.sh` でIRCを購読し、`twitch_chat.sh fetch/ack` で取り込む | 共通の送信キューから `twitch_chat.sh send` | 通常の配信チャット経路 |
-| YouTube | `youtube_worker`（`YOUTUBE_CHAT_ENABLED=1`）が `youtube_chat.sh fetch` で取り込む | `YOUTUBE_CHAT_SEND_ENABLED=1` または `OUTBOUND_CHAT_YOUTUBE_MIRROR_ENABLED=1` のとき、Twitch送信後に200バイト以下の意味単位へ分割してミラー | 受信・送信とも既定は無効 |
-| Kick | `kick_worker`（`KICK_CHAT_ENABLED=1`）が `kick_chat_daemon.mjs` と `kick_chat.sh fetch` で取り込む | 送信経路なし（受信専用。返答は共有音声・Twitch送信側で行う） | 既定は無効 |
+| YouTube | `youtube_worker`（`YOUTUBE_CHAT_ENABLED=1`）が `youtube_chat.sh fetch` で取り込む | `YOUTUBE_CHAT_SEND_ENABLED=1` または `OUTBOUND_CHAT_YOUTUBE_MIRROR_ENABLED=1` のとき、Twitch送信後に200バイト以下の意味単位へ分割してミラー | 受信・送信ともコード既定は無効。本番は受信のみ有効（2026-12-22 実測） |
+| Kick | `kick_worker`（`KICK_CHAT_ENABLED=1`）が `kick_chat_daemon.mjs` と `kick_chat.sh fetch` で取り込む | 送信経路なし（受信専用。返答は共有音声・Twitch送信側で行う） | コード既定は無効。本番は有効（2026-12-22 実測） |
 | Discord | メンションされた投稿だけを受ける。Bot/Webhook/システム投稿、DM、120秒超の古いイベントは除外 | 同じスレッドへBotが返答 | 配信とは別系統。既定停止。`DOCICH_DISCORD_ENABLED=1` と `DOCICH_ALLOW_REAL_AI=1` の両方が必要 |
 
 - `chat_worker` は Twitch IRC の死活監視、コメント生成、送信キュー消化、クリップキュー消化を行う。
@@ -79,7 +79,8 @@ soviet_now 側のワーカーがそれらを呼び出す。
   生成後も60秒以内かつcanonical scene一致を要求する。期限切れ・scene変化・取得失敗時は
   画像なしのテキスト返答へ縮退する。画像はメモリ内だけで扱い、ローカルファイルや記憶へ保存しない。
 - 本番有効化は owner-only の `probe_image_model` → `configure_comment_screen`、停止は
-  `disable_comment_screen`。既定は無効で、有効化しない限り撮影も画像送信も行わない。
+  `disable_comment_screen`。コード既定は無効で、本番は `COMMENT_SCREEN_CONTEXT_ENABLED=1` と
+  Jev分類器が設定されている（2026-12-22 実測。画像が実際に添付されたかは未確認）。
 
 ## 英語コメント
 
@@ -104,13 +105,14 @@ soviet_now 側のワーカーがそれらを呼び出す。
   cooldown と同一メッセージIDの重複抑止があり、GameSwitchやpuyo slotの有無に依存しない。
 - `!civ focus <query>` / `!civ watch <query>` / `!文明注目 <query>` / `!civ clear` /
   `!文明解除`: AI文明観察日記の注目対象を最新優先で更新する。通常のコーナー実行中でも使える。
-- TRPGコーナーはTwitchアンケートを優先し、使えないときだけチャットの `!1`〜`!4`（`1` や
+- TRPGコーナーはTwitchアンケートを優先し、使えないとき（本番は `TWITCH_POLLS_ENABLED=0`。2026-12-22 実測）はチャットの `!1`〜`!4`（`1` や
   `!vote 1` も可）と `!accuse <容疑者> <トリック>` を読む。
 - `!rensa` は連鎖パズル対戦用だが、同コーナーは `enabled = false` で停止中である。
 - 特権操作を要求するコマンドは `games/soviet_now/lib/twitch_command_registry.sh` で
   deny-by-default。viewer role 以外は認証済みtransportが有効になるまで許可されない。
 - 視聴者参加は主にTwitchの公式アンケート・チャンネルポイント予想を使う。
   AI探偵ミステリーはアンケートと予想だけで参加し、チャットの自由文は読まない。
+  アンケートが無効のときは、調査の行動をAI探偵が選んで進める。
   予想王・半熟英雄・TRPGも予想・アンケート基盤を使う。参加者が0人でもコーナーは完走する。
 
 ## 送信キューと音声キュー

@@ -99,7 +99,7 @@ soviet_now 側の同名スクリプトは docich の実装へ委譲するラッ�
 
 ## 字幕（ネイティブTwitch CC）
 
-- 字幕は既定無効のopt-in。`DOCICH_FFMPEG_BIN` に `docichcc` filter入りのcustom FFmpegを指定し、
+- 字幕はコード既定では無効のopt-inで、本番は `DOCICH_CC_ENABLED=1`（2026-12-22 実測）。`DOCICH_FFMPEG_BIN` に `docichcc` filter入りのcustom FFmpegを指定し、
   `DOCICH_CC_ENABLED=1`、必要なら `DOCICH_CC_SOCKET` を設定する。`docich doctor` が
   binary・`docichcc`・`libx264 a53cc` の能力を事前確認する。
 - 日本語音声のchunkと英訳からprivateなplanを作り、FFmpegのUnix socketへ

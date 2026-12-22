@@ -7,6 +7,8 @@
 
 本番では `docich-corner-rotation.timer` が毎分 `corner-rotation tick` を実行する。
 実際の開始・境界待ち・停止・復帰は共通の GameSwitch と program slot を通る。
+テキストベースゲーム・NetHack・半熟英雄の実行中は、ソ連ゲームを止めずに裏で進め、
+小窓（PiP）で表示する。詳細は [[soren game|Game-Sorengame]]。
 
 ## コーナー一覧
 
@@ -27,7 +29,7 @@
 | 予想王 | チャネルポイント予想の的中率ランキングを表示。上限4分 | short | 自動 | あり（部門ごとに読み上げ） | `docs/features/yosou-oh-corner.md` |
 | 同志カード大賞 | TwiCaのopt-inランキング4部門を15秒×4ページで表示 | short | 自動（既定2分） | あり（`audio_enabled = true`） | `docs/features/doushi-card-corner.md` |
 | 連鎖パズル対戦 | チャット参加つき連鎖パズル対戦 | medium | 停止中（`enabled = false`、`manual_only = true`） | あり（設定上） | `docs/superpowers/specs/2026-10-18-rensa-puzzle-match-corner-design.md` |
-| TRPG | 短編TRPG。Twitchアンケート、使えないときはチャット投票 | short | 自動（上限8分） | あり（`audio_enabled = true`） | `docs/corner-rotation.md` |
+| TRPG | 短編TRPG。Twitchアンケート、使えないときはチャット投票（本番はアンケート無効のためチャット投票。2026-12-22 実測） | short | 自動（上限8分） | あり（`audio_enabled = true`） | `docs/corner-rotation.md` |
 | AI探偵ミステリー | 決定論事件エンジンによる参加型推理。上限30分 | medium | 自動 | あり（`audio_enabled = true`） | `docs/features/mystery-corner.md` |
 | 共産主義法律シミュレーター | 決定論セッションを1回転。上限4分 | short | 自動 | あり（`audio_enabled = true`） | `docs/features/communist-law-simulator.md` |
 | 見聞コーナー | 10分野の話題から1つを決定論抽選して表示。上限6分 | short | 自動（`production_enabled = true`） | あり（`audio_enabled = true`） | `docs/corner-rotation.md`、`src/docich/new_corner_runtime.py` |
@@ -112,7 +114,7 @@ mega-infrastructure / world-history）から1つを `request_id` から決定論
 1. Sorenの予想が実行中のときだけ、予想が終わるまで待つ。予想workerが停止・休止中なら待たない。
 2. 共有オーディオキュー（`comment_*.txt` と `comment_*.playing`）が空になるまで待つ。
 
-NetHackとソレンゲーム91（Meriken）はこの境界を待たない。期限切れの回は実行せず
+NetHackとソ連ゲーム91（Meriken）はこの境界を待たない。期限切れの回は実行せず
 `queued` / `expired` で飛ばし、latchは残さない。
 予想実行中の自動コーナーは `prediction_hold_wait_minutes`（本番90分）まで待ち、
 超過すると `prediction-hold-timeout` を記録して通常の境界待ちへ戻す。

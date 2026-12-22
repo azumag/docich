@@ -32,7 +32,7 @@
 | robots | `cli` | `text-game` の自動抽選 | agent有効（`brain = "resolver"`、800ms）。試合境界の待ち上限は7200秒 | `config/games/robots.toml`、`docs/games/robots.md` |
 | sokoban | `cli` | `text-game` の自動抽選 | agent無効。selfplay wrapperが解法を探索 | `config/games/sokoban.toml` |
 | soren91（メリケン） | `soren91` | 独立コーナー `meriken` で自動抽選（接続情報ファイルが必要） | agent有効（`soren91/main.mjs`、コーナー終了時に停止）。Mac/Windowsのリモートレンダラー | `config/games/soren91.toml`、`docs/operations/soren91-macos-agent.md` |
-| soren game（[[Game-Sorengame]]） | `soren` | カタログ外。本番はSorenの背景ゲームとして動く | agent無効。操作AIはsoviet_nowのgame-only lifecycleが所有 | `config/games/sorengame.toml`、`docs/games/sorengame.md` |
+| soren game（[[Game-Sorengame]]） | `soren` | カタログ外。コーナーの無い時間の本編で、一部コーナー中は裏で進行し小窓に映る | agent無効。操作AIはsoviet_nowのgame-only lifecycleが所有 | `config/games/sorengame.toml`、`docs/games/sorengame.md` |
 | twenty48 | `cli` | `text-game` の自動抽選 | agent無効。selfplay wrapperが盤面を評価して自動プレイ | `config/games/twenty48.toml` |
 | wumpus | `cli` | `text-game` の自動抽選 | agent無効。wrapperの内蔵オートプレイヤーが操作 | `config/games/wumpus.toml`、`docs/games/wumpus.md` |
 
