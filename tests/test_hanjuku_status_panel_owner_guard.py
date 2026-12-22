@@ -653,7 +653,9 @@ def test_skipped_general_is_not_a_complete_membership_proof():
 @pytest.mark.parametrize('name', [PANEL, CASTLE_PANEL])
 def test_dispatcher_lets_the_arrival_check_read_the_real_status_panel(name):
     """g1754 2026-12-22 19:17-20:57: the orphan B closed all six arrival checks
-    on the frame that opened them, so no sent return was ever confirmed."""
+    on the frame that opened them, so no sent return was ever confirmed. The
+    month's scan was waiting for the recall, which turns the early recheck
+    dispatch off."""
     chapter, _month = observed_scope(name)
     tick = policy(name).get('tick', 100)
     row = {'identity': dict(IDENTITY), 'chapter': chapter, 'tick': 0, 'attempts': 0,
@@ -663,6 +665,7 @@ def test_dispatcher_lets_the_arrival_check_read_the_real_status_panel(name):
              'chapter': chapter, 'recheck_tick': 0,
              'camp_episode': {'identity': dict(IDENTITY), 'chapter': chapter, 'serial': 1, 'started_tick': 0}}
     state = policy(name, tick=tick, retreat_rechecks={'ヴィーナス': row}, camp_recheck=check,
+                   post_month_status=post_month_state(name, stage='wait_recall'),
                    retreat_camp_episode=dict(check['camp_episode']))
     actions, result = observe(state, name)
     assert actions == [pad('b')]
