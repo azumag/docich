@@ -220,7 +220,9 @@ def test_paid_recruit_never_long_presses_confirmation_roster_or_shop_screens():
     m = memory(False)
     _flow(m)['month_sub']['presses'] = 0
     yes_no = recruit_dance_screen(kind='yes_no', text='うむッ いかんッ')
-    assert month_sub_step(yes_no, m) != [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)]
+    assert month_sub_step(yes_no, m) not in (
+        [policy.hold_a(policy.FAST_FORWARD_HOLD_A_FRAMES)],
+        [policy.hold_a(policy.PAGE_TURN_HOLD_A_FRAMES)])
 
     m = memory(False)
     _flow(m)['month_sub']['presses'] = 0

@@ -46,6 +46,8 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
                                _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
+                               OKUNOTE_LAST_STAND_DRAWS, okunote_last_stand,
+                               okunote_place_possible,
                                _stale_army_melee_hold, _single_digit_eggless_melee_finish, _summon_low_hp_safe_for_attack,
                                _thought_zero_egg_conservation,
                                _command_open_dying_egg, _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
@@ -62,9 +64,11 @@ from ..judgment.events import (BALLOON_FINCH_MAX_HP,
 from ..judgment.balloon import balloon_assessment, balloon_command_selected
 from ..judgment.akematsu import akematsu_assessment, akematsu_command_selected
 from ..judgment.omedetori import omedetori_assessment, omedetori_command_selected
-from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, FAST_FORWARD_HOLD_A_FRAMES, _battle_menu_to,
+from ..os_layer.commands import (BATTLE_TEXT_HOLD_A_FRAMES, FAST_FORWARD_HOLD_A_FRAMES,
+                                 SUMMON_TURN_HOLD_A_FRAMES, SUMMON_TURN_HOLD_DELAY_MS, SUMMON_TURN_HOLD_TICKS,
+                                 _battle_menu_to,
                                  a_advance_actions, hold_a, menu_to, pad)
-from ..os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _fold_skill, _options
+from ..os_layer.readers import ALL_CARD_NAMES, BATTLE_MENU, _current, _fold_skill, _options
 from ..os_layer.world import NAME
 from ..strategy.economy import _egg_recheck
 
@@ -826,8 +830,12 @@ def _okunote_last_resort_gate(cur, last_resort, now=None):
     if (type(previous) is int and type(enemy) is int and enemy >= previous
             and type(now) is int and type(since) is int
             and now - since >= LAST_RESORT_STALL_TICKS):
-        cur['okunote_last_resort_failed'] = True
-        return False
+        # A protected general resists to the end (owner 2026-12-22), finitely.
+        cur['okunote_last_resort_idle'] = int(cur.get('okunote_last_resort_idle') or 0) + 1
+        if (not okunote_last_stand(cur)
+                or cur['okunote_last_resort_idle'] >= OKUNOTE_LAST_STAND_DRAWS):
+            cur['okunote_last_resort_failed'] = True
+            return False
     cur['okunote_last_resort_enemy_hp'] = enemy
     cur['okunote_last_resort_tick'] = now
     return True
@@ -2209,6 +2217,48 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
                 **_battle_labels(battle if isinstance(battle, dict) else {}),
                 reason='召喚戦の会話は自動で進むため、同じページが続くときだけAを送り、最後のページへのAが次の技・コマンド欄を確定しないようにする')
     return []
+
+
+def summon_turn_hold(screen, mem, kind, actions):
+    """Follow our own attack choice with one long A hold over the turn it opens.
+
+    Replayed on g1754 saves (2026-12-22): a held A never confirms the next box
+    (it stayed open for 600+ frames in four turns); only a new press does. The
+    paced pages cannot start a press near the end of a turn, so they wait about
+    three looks each. A press started 0.5 s after the choice meets the attack's
+    first page, far from any box: eight replayed turns averaged 634 frames
+    against 739, and none lost its next choice.
+
+    The long scenes of バルーンフィンチ, ランプキン, あけまつ and おめでとり are
+    held too (owner 2026-12-22): their counters advance on the send.
+
+    ``mem['tick']`` counts observations, and several rules tell a redrawn box
+    from the next turn by three or four of them, so the hold's own time is added.
+    """
+    chosen = mem.pop('_summon_turn_hold', None)
+    if not a_advance_actions(actions):
+        return actions
+    if kind == 'monster_menu':
+        attack = chosen is True
+    elif kind == 'egg_battle_menu' and not any(
+            isinstance(mem.get(key), dict) for key in (
+                'enemy_general_menu', 'enemy_general_menu_pending', 'enemy_status_menu')):
+        cur = _current(screen)
+        rows = ([cur[2]] if cur else
+                [w for _, y, w in _options(screen) if y == screen.menu_cursor and w])
+        attack = len(rows) == 1 and rows[0] in ('こうげき', 'もうこうげき')
+    else:
+        return actions
+    if not attack:
+        return actions
+    # The next box opens on its top row; a turn whose pages were all skipped
+    # must not start from the row predicted for this one.
+    mem.pop('monster_menu_cursor', None)
+    mem['tick'] = int(mem.get('tick') or 0) + SUMMON_TURN_HOLD_TICKS
+    # Usually the next observation is the next box: ``decide`` closes this one.
+    mem['summon_turn_held'] = True
+    return [*actions, {'type': 'wait', 'ms': SUMMON_TURN_HOLD_DELAY_MS},
+            {**hold_a(SUMMON_TURN_HOLD_A_FRAMES), 'until': 'command'}]
 
 
 def battle_menu_pending_step(mem):
@@ -6031,7 +6081,7 @@ def egg_battle_step(screen: Screen, mem):
         # died to ローラーキラー by もうこうげき with おくのて never tried).
         # The latch lets the summon preempt see the egg is gone once the
         # command menu replaces this panel.
-        if (isinstance(mem.get('battle'), dict) and battle.get('side') == 'defense'
+        if (isinstance(mem.get('battle'), dict) and okunote_place_possible(mem, battle)
                 and len(enemy_rows) == 1 and not cards_left
                 and (empty_egg or 'たまごをつかう' not in screen.text)):
             battle['summon_egg_unavailable'] = True
@@ -7269,4 +7319,6 @@ def monster_menu_step(screen: Screen, mem):
     if action in _monster_status_repeat_slots(owner, ally, enemy, lampkin_skills):
         _note_monster_status_tried(mem, cur_battle, ally, enemy, action,
                                    lampkin_skills[1] if action == 'skill2' else lampkin_skills[0])
+    if owner == 'ally' and action != 'retreat':
+        mem['_summon_turn_hold'] = True
     return [pad('a')]

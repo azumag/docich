@@ -29,6 +29,7 @@ class Action:
     button: int = 1
     ms: int = 0
     hold_ms: int = DEFAULT_HOLD_MS
+    until: str = ""          # pad only: "command" holds until a command cursor blinks
 
 
 def extract_json(text: str) -> str:
@@ -84,7 +85,10 @@ def _parse_one(item) -> Action:
                 f"(使用可能: {sorted(VALID_PAD_BUTTONS)})"
             )
         hold_ms = item.get("hold_ms", DEFAULT_HOLD_MS)
-        return Action(type="pad", buttons=list(buttons), hold_ms=hold_ms)
+        until = item.get("until", "")
+        if until not in ("", "command"):
+            raise ActionError(f"pad の until が不正です: {until!r}")
+        return Action(type="pad", buttons=list(buttons), hold_ms=hold_ms, until=until)
 
     if action_type == "key":
         keys = item.get("keys")

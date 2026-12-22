@@ -680,3 +680,33 @@ def test_9999hp_summoned_monster_binds_and_selects_okunote_instead_of_b_loop(bur
     actions, state = decide(frame, {'policy': mem}, run_identity=ident)
     assert actions == [p.pad('a')]  # 旧コードは [b] を無限に返した
     assert not state['policy']['battle'].get('okunote_summon_unconfirmed')
+
+
+def test_a_protected_general_is_not_stalled_by_three_idle_draws():
+    """Owner 2026-12-22: 退却が許されている将軍は奥の手で最後まで抵抗する。"""
+    mem = summon_defense_memory()
+    mem['battle']['ally'] = 'ラ ターシュ'
+    s = summon_egg_screen(mem)
+    assert p.egg_battle_step(s, mem) == [p.pad('a')]
+    for _ in range(okunote.OKUNOTE_SUMMON_STALL_DRAWS):
+        assert p.okunote_step(candidate_menu(), mem) == [p.pad('a')]
+        assert p.egg_battle_step(s, mem) == [p.pad('a')]
+    assert not mem['battle'].get('okunote_summon_stalled')
+    for _ in range(12 - okunote.OKUNOTE_SUMMON_STALL_DRAWS):
+        assert p.okunote_step(candidate_menu(), mem) == [p.pad('a')]
+        p.egg_battle_step(s, mem)
+    assert mem['battle']['okunote_summon_stalled'] is True       # finite all the same
+
+
+def test_a_fight_at_an_unread_place_still_looks_for_the_row():
+    mem = summon_defense_memory()
+    mem['battle'].update(side=None, castle=None, context='unclassified')
+    assert p.egg_battle_step(summon_egg_screen(mem), mem) == [p.pad('a')]
+    assert mem['battle']['okunote_summon_preempt']['selected']
+
+
+def test_an_attack_or_a_march_never_looks_for_the_row():
+    for place in ({'side': 'attack'}, {'side': None, 'castle': None, 'context': 'unclassified_location'}):
+        mem = summon_defense_memory()
+        mem['battle'].update(place, summon_egg_unavailable=True)
+        assert p._defender_summon_preempt(mem, mem['battle']) is None

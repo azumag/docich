@@ -2746,20 +2746,22 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending', 'egg_battle_menu_pending'})
     if kind != 'egg_choice_menu' and not slot_drawing:
         mem.pop('egg_choice', None)
-    if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
+    # A turn held to its next box shows no page between the two boxes.
+    turn_held = mem.pop('summon_turn_held', False)
+    if turn_held or kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
         # The pending kind is the same box mid-draw or accepted as static.
         battle_menus_flow.reset_egg_attack_turn_counters(mem)
-    if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
+    if turn_held or kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
         mem.pop('egg_menu_stage',None)
         mem.pop('egg_status_attack_ups',None)
         mem.pop('egg_battle_row_dead',None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)
         mem.pop('enemy_status_menu', None)
-    if (kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
-            and (kind != 'text' or screen.text)):
+    if turn_held or (kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
+                     and (kind != 'text' or screen.text)):
         balloon_turn_boundary(mem)
-    if kind != 'monster_menu':
+    if turn_held or kind != 'monster_menu':
         for key in ('monster_menu_key','monster_menu_cursor','monster_menu_hold',
                     'monster_menu_choice','monster_menu_choice_key','monster_panel'):
             mem.pop(key,None)
@@ -3710,6 +3712,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     _journal(mem).pop('_recall_inputs',None)
     mem.pop('_card_scroll_input',None)
     _journal(mem).pop('_departure_input',None)
+    actions = battle_menus_flow.summon_turn_hold(screen, mem, kind, actions)
     updated['_records']=mem.pop('_records')
     updated['_experience']=mem.pop('_experience',None)
     updated['policy']=mem

@@ -36,6 +36,13 @@ FAST_FORWARD_HOLD_A_FRAMES = 90
 # save (2026-12-22) with 54/60/75 frames between holds: 1948/2044/2284 frames
 # when pages were held 90 frames, 1798/1654/1684 when held 30.
 PAGE_TURN_HOLD_A_FRAMES = 30
+# One hold started while a summon turn's own animation runs. The adapter ends it
+# when the next command cursor blinks (docich.hold_until); an adapter that does
+# not know ``until`` holds this long. Eight replayed turns: 634 frames with a
+# fixed hold of 180, 525 with 300; held to the next box they took 405.
+SUMMON_TURN_HOLD_A_FRAMES = 300
+SUMMON_TURN_HOLD_DELAY_MS = 500
+SUMMON_TURN_HOLD_TICKS = 5          # observations its 5.5 s would have held
 BATTLE_TEXT_HOLD_A_FRAMES = 60    # 1000 ms: battle-dialogue fast-forward across observations
 
 

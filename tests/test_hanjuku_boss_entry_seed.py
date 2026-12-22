@@ -287,7 +287,7 @@ def test_orchestrator_routes_the_confused_menu_to_attack(monkeypatch):
             return 'confused-command-frame'
 
     out, _ = orchestrator.decide(DummyFrame(), {'policy': {}})
-    assert out == [battle_menus.pad('a')]
+    assert out[:1] == [battle_menus.pad('a')]
 
 
 def _live_confused_frame():
@@ -316,7 +316,7 @@ def test_live_red_confusion_message_settles_the_menu_and_attacks():
 def test_live_red_confusion_frame_routes_through_the_orchestrator():
     from docich.hanjuku import orchestrator
     out, _ = orchestrator.decide(_live_confused_frame(), {'policy': {}})
-    assert out == [battle_menus.pad('a')]
+    assert out[:1] == [battle_menus.pad('a')]
 
 
 def _live_nebaneba_grey_frame():
@@ -364,7 +364,7 @@ def test_live_red_nebaneba_grey_menu_settles_the_menu_and_attacks():
 def test_live_red_nebaneba_grey_frame_routes_through_the_orchestrator():
     from docich.hanjuku import orchestrator
     out, _ = orchestrator.decide(_live_nebaneba_grey_frame(), {'policy': {}})
-    assert out == [battle_menus.pad('a')]
+    assert out[:1] == [battle_menus.pad('a')]
 
 
 def test_nebaneba_left_column_enemy_command_waits():

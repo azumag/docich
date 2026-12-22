@@ -113,3 +113,13 @@ def test_a_wider_start_gap_still_opens_the_rescue():
     assert _survival('ココット', 22, 'キッシュ', 26)
     # Within 10% but behind in melee: still the rescue.
     assert _survival('ヴィーナス', 80, 'ゼウス', 85)
+
+
+def test_a_protected_general_redraws_past_the_ordinary_limits():
+    """Owner 2026-12-22: 退却が許されている将軍は奥の手で最後まで抵抗する。"""
+    draws = judgment.OKUNOTE_REDRAW_LIMIT
+    mem = arca(okunote_draws=draws, ally_hp=judgment.OKUNOTE_REDRAW_HP_FLOOR)
+    mem['battle'].update(ally='ラ ターシュ')
+    assert window(mem)['reason'] == 'okunote_redraw'
+    mem['battle']['okunote_draws'] = judgment.OKUNOTE_LAST_STAND_DRAWS
+    assert (window(mem) or {}).get('reason') != 'okunote_redraw'

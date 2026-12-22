@@ -20,6 +20,7 @@ from ..decision_log import _record
 from ..os_layer.readers import ALL_CARD_NAMES, CARD_NAMES
 from ..os_layer.world import LONG_MARCH_TICKS, NAME, SORTIE_BUSY_TICKS
 from .retreat import _is_hero_general
+from ..strategy.strong_generals import strong_statically_egg_bearing_general
 from ..strategy.kit import (CARD_IDS, ENEMY_EGG_CARD_ID_SUM, _deploy_cards, _is_boss_order,
                             strong_card_kit_cards)
 from ..strategy.orders import (MOVING_BOSS_LATE_ENTRY_TICKS, SITE_LATE_ENTRY_TICKS,
@@ -55,6 +56,8 @@ def _measured_boss_entry_context(mem, general):
 #: at the captured castle is a defence. Ticks are about one second.
 STATION_CAPTURE_SETTLE_TICKS = 60
 STATION_MAX_TICKS = 1200
+#: A status page is reread every month (1500-1800 ticks).
+STATUS_STATION_MAX_TICKS = 1800
 
 
 def note_general_station(mem, general, castle, *, captured):
@@ -62,6 +65,18 @@ def note_general_station(mem, general, castle, *, captured):
     if isinstance(general, str) and general and isinstance(castle, str) and castle:
         mem.setdefault('general_station', {})[general] = {
             'castle': castle, 'tick': int(mem.get('tick') or 0), 'captured': bool(captured)}
+
+
+def note_station_left(mem, general):
+    """He departed, or his last fight proved no castle.
+
+    The mark outlives the sortie row, which expires after 900 ticks, so an
+    older win or status page cannot place him back in the castle he left.
+    """
+    if not isinstance(general, str):
+        return
+    mem.setdefault('general_station', {})[general] = {
+        'castle': None, 'tick': int(mem.get('tick') or 0)}
 
 
 def _stationed_defense(mem, general):
@@ -82,14 +97,47 @@ def _stationed_defense(mem, general):
     castle = row.get('castle')
     if castle not in (mem.get('captured') or []) or chart.is_boss_castle(castle):
         return None
+    return None if _left_since(mem, general, row['tick']) else castle
+
+
+def _left_since(mem, general, tick):
+    """Whether a sortie of this general was booked at or after ``tick``."""
     for pool in (_world(mem).get('sorties'), _world(mem).get('retired_sorties')):
         # A sortie row, or the list of attempts retired under one step.
         rows = [sortie for row in (pool.values() if isinstance(pool, dict) else ())
                 for sortie in (row if isinstance(row, list) else (row,))]
-        for sortie in rows:
-            if (isinstance(sortie, dict) and sortie.get('general') == general
-                    and (type(sortie.get('tick')) is not int or sortie['tick'] >= row['tick'])):
-                return None         # he left after that win
+        if any(isinstance(sortie, dict) and sortie.get('general') == general
+               and (type(sortie.get('tick')) is not int or sortie['tick'] >= tick)
+               for sortie in rows):
+            return True
+    return False
+
+
+def _status_defense(mem, general):
+    """The own castle his own status page placed this general in, or None.
+
+    g1754 2026-12-22 18:14: ラ ターシュ's page said しろのなかにいます (アルマムーン)
+    about 380 observations earlier, but his last win there was older than
+    ``STATION_MAX_TICKS``. The missed 「せめこまれました」 left the fight without a
+    side, so おくのて never opened and he attacked a 405 HP summon until he fell.
+    """
+    from ..os_layer.roster import _persistent_status
+    ledger = _persistent_status(mem, partial=True)
+    row = ledger['statuses'].get(general) if ledger else None
+    station = (mem.get('general_station') or {}).get(general)
+    if (not isinstance(row, dict) or row.get('location') != 'castle'
+            or row.get('location_observed') is not True or type(row.get('tick')) is not int
+            or row.get('castle_pending')
+            or row.get('castle_evidence') == 'previous_named_roster'
+            or (isinstance(station, dict) and type(station.get('tick')) is int
+                and station['tick'] >= row['tick'])     # he left or fought since
+            or 'location' in ((ledger.get('dirty') or {}).get(general) or ())
+            or not 0 <= int(mem.get('tick') or 0) - row['tick'] <= STATUS_STATION_MAX_TICKS):
+        return None
+    castle = row.get('castle')
+    if (castle not in (mem.get('captured') or []) or chart.is_boss_castle(castle)
+            or _left_since(mem, general, row['tick'])):
+        return None
     return castle
 
 
@@ -140,7 +188,7 @@ def _battle_context(mem, ally):
         if info.get('general') == ally and castle not in captured:
             return {'castle': None, 'side': None, 'step': info.get('step'),
                     'context': 'unclassified_location'}
-    castle = _stationed_defense(mem, ally)
+    castle = _stationed_defense(mem, ally) or _status_defense(mem, ally)
     if castle:
         return {'castle': castle, 'side': 'defense', 'step': None,
                 'context': 'stationed_defense'}
@@ -4805,6 +4853,10 @@ OKUNOTE_MAX_SELF_DAMAGE = 88  # gcgx: ヤケクソ at castle Lv1; higher levels 
 # 2026-10-30). gcgx okunote.html: each draw shows 3 of 16 random choices and
 # only the もどき (10..125) or だいじんアタック reliably damage the general.
 OKUNOTE_REDRAW_LIMIT = 4         # draws per fight, the first one included
+# Owner 2026-12-22: a general allowed to retreat (the hero aside) resists to the
+# end with おくのて; the others keep the limits. Still finite, so a fight that
+# moves neither HP cannot hold the corner forever.
+OKUNOTE_LAST_STAND_DRAWS = 12
 OKUNOTE_REDRAW_HP_FLOOR = 48     # しんだフリ at Lv1: a best-of-3 this bad is ~5%
 EGG_WALL_DAMAGE = 4          # gcgx battle.html: a hit against the edge costs 4 HP
 DEFENDER_EGG_OPEN_LIMIT = 3
@@ -4963,7 +5015,8 @@ def _defender_egg_window(mem, cur, *, menu_open=False):
     # and the window's reopening lost the race to its egg. A drawn,
     # non-finishing okunote is drawn again at once while HP allows.
     draws = cur.get('okunote_draws') or 0
-    redraw = (0 < draws < OKUNOTE_REDRAW_LIMIT and hp > OKUNOTE_REDRAW_HP_FLOOR
+    redraw = (0 < draws < OKUNOTE_LAST_STAND_DRAWS if okunote_last_stand(cur) else
+              0 < draws < OKUNOTE_REDRAW_LIMIT and hp > OKUNOTE_REDRAW_HP_FLOOR
               and cur.get('ally') not in (NAME, 'しゅじんこう'))
     # gcgx battle.html: an edge hit costs 4 HP. At or below that the next
     # successful push kills outright, so the living-HP summon trigger can
@@ -5025,6 +5078,27 @@ DEFENDER_SUMMON_SCROLL_LIMIT = 4
 SUMMON_SCROLL_BATCH = 2
 
 
+def okunote_last_stand(cur):
+    """A strong general the retreat row protects draws おくのて to the end."""
+    return strong_statically_egg_bearing_general(cur.get('ally'))
+
+
+def okunote_place_possible(mem, cur):
+    """Whether this fight can offer おくのて: our castle, or a place nobody read.
+
+    An attacker's box has no such row (game rule). A fight with neither a march
+    nor an entry message behind it is most often a defence whose
+    「せめこまれました」 was missed, so the bounded scroll looks for the row; only
+    a row that is really read is ever confirmed.
+    """
+    chapter = mem.get('chapter')
+    if cur.get('side') == 'defense':
+        return cur.get('castle') in (*chart.castles(chapter),
+                                     *chart.CASTLE_NAMES.get(chapter, ()))
+    return (cur.get('side') is None and cur.get('castle') is None
+            and cur.get('context') == 'unclassified')
+
+
 def _defender_summon_preempt(mem, cur):
     """Bounded okunote against an enemy summon our resources cannot answer.
 
@@ -5063,9 +5137,7 @@ def _defender_summon_preempt(mem, cur):
     # Owner 2026-12-15: 攻撃側ではおくのてを選べない（ゲーム仕様）。自分の卵が
     # 空でも攻撃側でメニューを開くと、無い行を探して入力を空振りするだけ。
     if (type(chapter) is not int or chapter not in range(1, 13)
-            or cur.get('side') != 'defense'
-            or cur.get('castle') not in (*chart.castles(chapter),
-                                         *chart.CASTLE_NAMES.get(chapter, ()))
+            or not okunote_place_possible(mem, cur)
             or cur.get('ally') in (None, 'だいじん')
             or cur.get('enemy') in chart.BOSSES.values()
             # Our own egg still fighting keeps the old policy; once the egg

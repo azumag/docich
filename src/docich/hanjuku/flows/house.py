@@ -28,6 +28,7 @@ from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, PREPARE_SORTI
                            house_state, set_house_state, clear_house_state,
                            is_status_phase)
 from ..os_layer.screen import BATTLE_FOREGROUND_KINDS, _general_name_spans
+from ..judgment.battle import note_station_left
 
 # The heart's centre and the selectable cell differ by half a view pixel
 # (four field pixels). Chapter 2's successful isolated trip used (128, 94).
@@ -2960,7 +2961,7 @@ def _repair_step(screen, mem, frame):
                         transition_sortie_status(sortie, SortieStatus.REDIRECTED_HOUSE,
                                              reason='house_departure_redirect', strict=True)
                 tick = int(mem.get('tick') or 0)
-                (mem.get('general_station') or {}).pop(name, None)
+                note_station_left(mem, name)
                 _world(mem).setdefault('sorties', {})[f'HOUSE_OUT:{tick}'] = {
                     'general': name, 'source': state.get('source'),
                     'target': None, 'status': SortieStatus.EN_ROUTE, 'purpose': 'house', 'tick': tick}
@@ -3105,7 +3106,7 @@ def _repair_step(screen, mem, frame):
                 if sortie.get('general') == name and sortie.get('purpose') == 'house':
                     transition_sortie_status(sortie, SortieStatus.RECALLED,
                                      reason='house_return_started', strict=True)
-            (mem.get('general_station') or {}).pop(name, None)
+            note_station_left(mem, name)
             _world(mem).setdefault('sorties', {})[f'HOUSE:{tick}'] = {
                 'general': name, 'target': state['return_goal'], 'status': SortieStatus.EN_ROUTE,
                 'purpose': 'move', 'tick': tick}

@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .. import procs
 from ..actions import Action
+from ..hold_until import INPUT_WAIT_S, LOOK_TIMEOUT_S, hold_until_command
 from ..hanjuku_family import ORIGINAL, hotload, is_hanjuku, module
 from ..game_switch import (DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec,
                            RoundBoundaryUnsupportedError, atomic_write_json)
@@ -456,7 +457,7 @@ class RetroArchAdapter(Adapter):
         family_game = (self.ctx.game.name
                        if is_hanjuku(self.ctx.game.name) else ORIGINAL)
         hotload_module = hotload(family_game)
-        with (input_gate(runtime_dir, time.monotonic() + 5) if runtime_dir else nullcontext()):
+        with (input_gate(runtime_dir, time.monotonic() + INPUT_WAIT_S) if runtime_dir else nullcontext()):
             if runtime_dir:
                 self._honor_autosave(runtime_dir)
                 require_input_open(runtime_dir)
@@ -469,11 +470,20 @@ class RetroArchAdapter(Adapter):
                 # Never focus or inject into the broadcast presenter.
                 self.ctx.xkit = source
                 self._window_id = native["window"]
-            self._act(action)
+            self._act(action, native if hotload_module.enabled(self.ctx.game) else None)
             if runtime_dir and hotload_module.enabled(self.ctx.game):
                 hotload_module.action_sent(runtime_dir, hotload_module.runtime_identity(self.ctx.fence), action)
 
-    def _act(self, action: Action) -> None:
+    def _look(self, native):
+        family_game = (self.ctx.game.name if is_hanjuku(self.ctx.game.name) else ORIGINAL)
+        shot = self.ctx.xkit.screenshot(
+            self._runtime_dir() / 'screenshots' / 'hold.png', native["width"], native["height"],
+            window_id=native["window"], low_latency=True,
+            timeout=LOOK_TIMEOUT_S)
+        frame = module(family_game, 'hanjuku_pixels').read_png(Path(shot)).resized()
+        return frame.rgb, frame.width
+
+    def _act(self, action: Action, native=None) -> None:
         if action.type == "pad":
             buttons = self._resolved_buttons()
             keys = []
@@ -482,6 +492,11 @@ class RetroArchAdapter(Adapter):
                     raise AdapterError(f"未知の pad ボタンです: {button_name}")
                 keys.append(buttons[button_name][1])
             self._ensure_focus()
+            if action.until == "command" and native:
+                # The receipt must carry the measured hold, not the fallback.
+                action.hold_ms = hold_until_command(
+                    self.ctx.xkit, keys, lambda: self._look(native), action.hold_ms)
+                return
             self.ctx.xkit.tap(keys, action.hold_ms)
             return
         if action.type == "key":

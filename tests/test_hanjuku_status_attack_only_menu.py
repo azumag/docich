@@ -88,7 +88,7 @@ def test_live_scared_status_box_attacks():
 
 def test_live_scared_status_frame_routes_through_the_orchestrator():
     out, _ = orchestrator.decide(_live_scared_frame(), {'policy': {}})
-    assert out == [A]
+    assert out[:1] == [A]
 
 
 def test_live_scared_status_frame_releases_the_production_unread_cursor_hold():
@@ -103,7 +103,7 @@ def test_live_scared_status_frame_releases_the_production_unread_cursor_hold():
                    'cards_used': [], 'castle': 'アファニア'},
     }
     out, _ = orchestrator.decide(_live_scared_frame(), {'policy': policy})
-    assert out == [A]
+    assert out[:1] == [A]
 
 
 def test_white_retreat_with_red_label_is_not_the_status_box():

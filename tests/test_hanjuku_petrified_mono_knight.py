@@ -105,7 +105,7 @@ def test_mono_knight_on_attack_row_is_read_and_attacks():
     assert battle_menus.egg_battle_step(screen, mem) == [A]
     assert mem['_records'][-1]['decision'] == 'egg_battle_status_attack'
     out, _ = orchestrator.decide(frame, {'policy': {}})
-    assert out == [A]
+    assert out[:1] == [A]
 
 
 def test_mono_knight_on_grey_retreat_steps_up():

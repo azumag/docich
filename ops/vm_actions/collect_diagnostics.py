@@ -10109,6 +10109,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v2155-yes-no-cede",
             "hanjuku-chart-v2156-unbought-census-state",
             "hanjuku-chart-v2157-recruit-page-turns",
+            "hanjuku-chart-v2158-summon-turn-hold",
+            "hanjuku-chart-v2160-hold-until-command",
             "hanjuku-chart-v2159-dark-eggman-melee",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
