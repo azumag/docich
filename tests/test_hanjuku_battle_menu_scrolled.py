@@ -45,6 +45,8 @@ def stale_policy(*, guard_downs=4):
     return {
         'chapter': 12,
         'tick': 504001,
+        # Already met: these cases are about the menu, not the form's first sighting.
+        'final_boss_form': {'form': 'ボイルド', 'hp': 889, 'tick': 504000},
         'variant': 'chart_adjusted',
         'egg_battle': True,
         'egg_action': 'attack',

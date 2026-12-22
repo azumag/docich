@@ -19,6 +19,7 @@ from ..os_layer.world import (NAME, SORTIE_BUSY_TICKS, _en_route, _owned,
                               march_arrival_limit, sortie_leg)
 from .kit import _deploy_cards, _is_boss_order, strong_card_kit_cards
 from . import edition
+from . import final_boss
 from . import routes
 from . import unreadable_card_block
 from .execution import bound_fields, execution_claimed, execution_order
@@ -86,9 +87,18 @@ def _sortie_key(mem, name, *, weakest_first=False, index=0):
     if (house.get('broken') is True or house.get('uses') == 0
             or ('egg' in house and not house.get('egg'))):
         usable_egg = False
-    return reference.general_sortie_key(
+    key = reference.general_sortie_key(
         name, current_hp=hp, has_egg=usable_egg,
         weakest_first=weakest_first, index=index)
+    if weakest_first and final_boss.egg_first(mem):
+        # Owner 2026-12-23: ボイルドには卵を使える将軍を弱い順に送る。Without
+        # one left, the ordinary weak-first order follows.
+        # An egg broken or spent in battle is written to egg_memory only, so an
+        # older status row must not put that general at the front.
+        usable = (usable_egg and hp != 0
+                  and egg_memory.egg_rank(mem, name, row if isinstance(row, dict) else None) != 2)
+        return (0 if usable else 1, *key)
+    return key
 
 
 def _sortie_ordered(mem, names, *, weakest_first=False):

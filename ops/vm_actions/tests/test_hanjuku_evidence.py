@@ -149,11 +149,12 @@ class EvidenceTests(EvidenceFixture, unittest.TestCase):
         tree = ast.parse(source.read_text())
         names = {"RUN_FILE", "TERMINAL_REASONS", "STALL_SECONDS",
                  "INPUT_STALL_SECONDS", "INPUT_STALL_OBSERVATIONS",
-                 "CLEAR_STALL_EVIDENCE", "CLEAR_SCAN_PHASES"}
+                 "CLEAR_STALL_EVIDENCE", "CLEAR_SCAN_PHASES",
+                 "CLEAR_RESTART_EVIDENCE", "CLEAR_RESTART_STREAK"}
         nodes = [n for n in tree.body if
                  (isinstance(n, ast.FunctionDef) and n.name in {"load", "terminal"}) or
                  (isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in n.targets))]
-        self.assertEqual(len(nodes), 9)
+        self.assertEqual(len(nodes), 11)
         pure_path = source.with_name("hanjuku_repetition.py")
         pure_spec = importlib.util.spec_from_file_location("evidence_native_repetition", pure_path)
         pure = importlib.util.module_from_spec(pure_spec)
@@ -200,12 +201,18 @@ class EvidenceTests(EvidenceFixture, unittest.TestCase):
                        "terminal_evidence": native["CLEAR_STALL_EVIDENCE"],
                        "clear_stall_reason": "input_stalled", "clear_ending_seen": True,
                        "clear_ending_evidence": {"chapter": 12}, "phase": "event"}
+        # 2026-12-23: chapter 12 starting over after the ending, native only.
+        restart = {**clear_stall, "terminal_evidence": native["CLEAR_RESTART_EVIDENCE"],
+                   "clear_stall_reason": None, "phase": "shop", "clear_restart_streak": 3}
         for state, expected in ((clear_stall, True),
                                 ({**clear_stall, "clear_ending_seen": False}, False),
                                 ({**clear_stall, "clear_ending_evidence": None}, False),
                                 ({**clear_stall, "phase": "field"}, False),
                                 ({**clear_stall, "clear_stall_reason": "game_over"}, False),
-                                ({**clear_stall, "observations": 20}, False)):
+                                ({**clear_stall, "observations": 20}, False),
+                                (restart, True),
+                                ({**restart, "clear_restart_streak": None}, False),
+                                ({**restart, "clear_ending_seen": False}, False)):
             (self.run / "hanjuku_run.json").write_text(json.dumps(state))
             try:
                 native_ok = native["terminal"](self.run, identity) is not None
