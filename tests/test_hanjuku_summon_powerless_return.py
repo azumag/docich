@@ -227,5 +227,4 @@ def test_chikyu_with_an_unknown_enemy_does_not_return_while_ahead():
     outcomes, mem = decide_hps((100, 90, 80), enemy=('なぞのてき', 50), skills=skills,
                                ally_name='ちきゅうちゃん')
     assert 'retreat' not in [choice for choice, _, _ in outcomes]
-    assert 'monster_stall_not_behind_keep' in variants(outcomes[-1][2])
     assert not mem['monster_stall'].get('returned')

@@ -326,8 +326,9 @@ def test_soldier_count_pool_skips_monster_boss_and_edge_counts():
     # ダメージ0・自爆の相方しかない全体技は兵士1人でも従来どおり選ばれる。
     assert choose('クレクレ', 'キャンディー', *attack_skills('クレクレ'),
                   battle={'enemy_soldiers': 1}) == 'skill2'
+    # ハデデス (基礎HP666) at HP100 spends its 自爆 on the general instead (v2175).
     assert choose('ハデデス', 'キャンディー', *attack_skills('ハデデス'),
-                  battle={'enemy_soldiers': 1}) == 'skill1'
+                  battle={'enemy_soldiers': 1}) == 'skill2'
     # 相方にダメージ技があっても兵士1人で全体が勝つ体は従来どおり全体を選ぶ
     # （にんげんライダー: ALL9×2=18 > 単体11。v1966の効果範囲外の回帰防止）。
     evidence = {}
@@ -370,9 +371,12 @@ def test_zero_damage_or_self_damage_partner_does_not_beat_a_damaging_all_attack(
         assert choose(ally, 'エッグスライム', *skills) == all_choice
         assert choose(ally, 'クイーン', *skills) == all_choice
         assert choose(ally, 'エッグスライム', *skills, enemy_hp=10) == all_choice
-    for ally, all_choice in cases[:-1]:
+    # Against a lone general an ALL attack takes only 攻撃力, so a sure-hit
+    # HP半減 partner takes more from HP100 (v2175, owner 2026-12-22).
+    for ally, choice in (('スモーキーガスト', 'skill2'), ('バブリー', 'skill2'),
+                         ('ローラーキラー', 'skill1')):
         assert choose(ally, 'キャンディー', *attack_skills(ally),
-                      battle={'enemy_soldiers': 0}) == all_choice
+                      battle={'enemy_soldiers': 0}) == choice
 
 
 def test_lone_general_instant_death_remains_the_exception():

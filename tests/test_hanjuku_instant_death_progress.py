@@ -457,19 +457,19 @@ def test_seven_positive_partner_monsters_stall_switch_reaches_instant(ally_name)
     assert outcomes == [damaging_slot] * MONSTER_STALL_TURNS + [instant_slot]
 
 
-# --- バリゾーゴン: 純粋な両技0は従来どおり ---
+# --- バリゾーゴン: 「ばらす」は威力0でもHP半減 ---
 
-def test_barizogon_pure_both_zero_keeps_attackless_and_no_latch():
+def test_barizogon_halves_and_is_neither_attackless_nor_latched():
     ally = SimpleNamespace(name='バリゾーゴン', hp=44)
     enemy = SimpleNamespace(name='コマイヌ', hp=85)
     skills = ['ばらす', 'わるぐち']
     assert _monster_status_repeat_slots('ally', ally, enemy, skills) == ()
-    assert _monster_menu_attackless('ally', ally, enemy, skills) is True
+    assert _monster_menu_attackless('ally', ally, enemy, skills) is False
     evidence = {}
     choice = _monster_attack_policy_default(
         'ally', ally, enemy, skills, skills[0], skills[1], 44, 85, {},
         evidence=evidence)
-    assert choice is None
+    assert choice == 'skill1'
     assert (evidence['score1'], evidence['score2']) == (0, 0)
     assert evidence['instant_death_over_zero'] is False
 
