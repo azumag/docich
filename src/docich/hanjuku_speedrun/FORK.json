@@ -138,7 +138,7 @@
     "src/docich/hanjuku_speedrun/hanjuku_screen.py": "3f577b83e1087631e3346e3877ed91a6364da0f5b935d7bfe6a6c63934da9b4d",
     "src/docich/hanjuku_speedrun/hanjuku_starter.py": "5d09dd12685c7795b358fe2d1e3eb5c1b8d08015f1877cc6c21dca42e20d7267"
   },
-  "frozen": false,
+  "frozen": true,
   "schema": 1,
   "source_commit": "f14ff7329ee90fce11c7ec266cf627dcd1ad5f8d",
   "test_files": {

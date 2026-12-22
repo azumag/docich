@@ -148,6 +148,9 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 
 ### 2.6 凍結の手順（元コーナーの今のランが完走したとき）
 
+2026-12-23 に実施済み。元コーナーは `hanjuku-hero-frozen` タグ（v2187）、生成元は `hanjuku-speedrun-source-v2187` タグ。
+手順3は、戦略ファイルだけを対象にした `tools/hanjuku_freeze.py` と `tests/test_hanjuku_freeze.py` で行う（Issue発行や起動停止などの運用コードは直せる）。
+
 1つのPRで次を行う。
 
 1. 完走したときにVMで動いていた docich のコミットを確かめ、`hanjuku-hero-frozen` タグを付ける。
