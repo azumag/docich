@@ -1718,6 +1718,35 @@ def _mark_hero_select_miss(mem, step):
     mem['hero_select_miss'] = dict(sorted(misses.items(), key=lambda kv: kv[1])[-HERO_SELECT_MISS_KEEP:])
 
 
+def _yield_jump_to_recall(screen, mem, frame, step):
+    """Let a due camp recall take this field frame, once per order.
+
+    g1754 2026-12-22 12:23:53-12:24:29: the recall started on the landing
+    frame of three consecutive jumps while the jump stayed alive. Both flows
+    then answered the same menus: the jump read the recall's X menu as a failed
+    SELECT and flew to アファニア again, and the recall's camp menu was closed
+    unread. The recall now runs before the trip; a camp first seen on landing
+    may still take over, but the trip ends there and the order starts a new
+    one. The per-order mark keeps a failing recall from starving the sortie.
+    """
+    from . import camp_recheck, recall as recall_flow
+    if (not step or mem.get('castle_jump_recall_step') == step
+            or camp_recheck.active_owner_state(mem)):
+        return None
+    actions = recall_flow.camp_recall_step(screen, mem, frame)
+    if not actions:
+        return None
+    mem['castle_jump_recall_step'] = step
+    # The recall moves the cursor, so the estimate no longer proves a place.
+    mem['uncertain'] = True
+    jump = mem.pop('castle_jump', None)
+    _record(mem, 'castle_jump_yielded_to_recall', chart_step=step,
+            observed_metric={'landed': isinstance(jump, dict),
+                             'source': (jump or {}).get('source')},
+            reason='野営の帰還を先に済ませるため、この出撃の城ジャンプは帰還後にやり直す（同じ指示では一度だけ）')
+    return actions
+
+
 def _start_castle_jump(mem, order, source):
     if _hero_select_jump_allowed(mem, order, source):
         _mark_order_started(mem, order['step'])
@@ -2231,13 +2260,13 @@ def castle_jump_step(screen, mem, frame):
             roof_visible = _roof_under_cursor(screen, frame)
             # This field frame is also the recall's entry: a visible own camp
             # must not be spent on the castle menu (g1163 2026-11-14 05:28:
-            # camps=1 but the jump's A took the frame). Keep the jump state so
-            # the sortie resumes after the recall.
+            # camps=1 but the jump's A took the frame). The yield ends this
+            # trip: the recall moves the cursor off the source castle.
             camp_skipped = False
             if isinstance(frame, Frame) and own_camps(frame):
                 from . import recall as recall_flow
                 camp_skipped = not recall_flow._filter_recall_skip(mem, own_camps(frame))
-                actions = recall_flow.camp_recall_step(screen, mem, frame)
+                actions = _yield_jump_to_recall(screen, mem, frame, jump['step'])
                 if actions:
                     return actions
             mem['expect_menu'] = True
@@ -3304,14 +3333,16 @@ def map_step(screen: Screen, mem, frame):
         # the existing cooldown bounds the retries.
         y_route = mem.pop('castle_jump_y', None)
         if isinstance(y_route, dict) and y_route.get('source') == source:
-            return _start_castle_jump(mem, order, source)
+            return (_yield_jump_to_recall(screen, mem, frame, order['step'])
+                    or _start_castle_jump(mem, order, source))
     # docich#4658: a field frame without the month/gold HUD is a camera pan,
     # battle announcement or other mode transition where X does nothing. The
     # jump used to start there, spend both presses and die with
     # 'field_unstable' (or 'menu_not_open' before v1172), then start again on
     # the next frame. Only open the trip once the field is readable.
     if screen.cursor and not screen.marker and _want_castle_jump(mem, order, source, goal):
-        return _start_castle_jump(mem, order, source)
+        return (_yield_jump_to_recall(screen, mem, frame, order['step'])
+                or _start_castle_jump(mem, order, source))
     result = nav_step(screen, mem, frame, goal, source, step=order['step'])
     if result == 'infeasible':
         return _abandon_stuck_step(screen, mem, order)

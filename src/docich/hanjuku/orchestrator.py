@@ -2891,6 +2891,15 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 and (camp_menu or fort_route or fort_picker or field_picker
                      or coverage_terminal)):
             actions = recall_flow.camp_recall_step(screen, mem, frame)
+    if (actions is None and phase != 'concert'
+            and hanjuku_camp_recheck.owns_recheck_ui(mem)
+            and not _flow(mem).get('month_sub')
+            and not _flow(mem).get('post_month_status')):
+        # v2140: the recheck opened the roster / camp / status menu itself, so
+        # it answers that menu before a castle jump, a general jump or the
+        # start-to-launch lane. On a foreign screen it drops its own state and
+        # returns None, so the frame still reaches its real owner.
+        actions = recall_flow.camp_recall_step(screen, mem, frame)
     if actions is None:
         actions = battle_menus_flow.defender_egg_pending_step(screen, mem)
     if actions is None:
