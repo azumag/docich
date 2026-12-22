@@ -77,6 +77,15 @@ def test_a_zero_enemy_hp_reading_is_not_adopted():
     assert not mem.get('battle')
 
 
+def test_an_unread_summon_panel_waits_for_the_next_frame():
+    mem = opened()
+    blank = summon_menu()
+    blank.egg_rows = []
+    assert adopt_opening_panel(blank, mem) is None
+    assert 'battle_opening_panel' in mem
+    assert adopt_opening_panel(summon_menu(), mem) is not None
+
+
 def test_another_general_on_the_summon_panel_refuses_the_old_reading():
     mem = opened()
     assert adopt_opening_panel(summon_menu(ally='ドリアン'), mem) is None

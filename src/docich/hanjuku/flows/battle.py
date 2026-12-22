@@ -1773,15 +1773,15 @@ def adopt_opening_panel(screen, mem):
     panel = mem.get('battle_opening_panel')
     if mem.get('battle') or not isinstance(panel, dict):
         return None
+    rows = getattr(screen, 'egg_rows', None) or ()
+    if not rows:
+        return None         # nothing here can contradict the panel yet; keep it
     mem.pop('battle_opening_panel', None)
     age = int(mem.get('tick') or 0) - int(panel.get('tick') or 0)
     if not 0 <= age <= OPENING_PANEL_TICKS:
         return None
     if type(panel.get('enemy_hp')) is not int or panel['enemy_hp'] <= 0:
         return None         # a fight opens above zero HP; a misread 0 would book a win
-    rows = getattr(screen, 'egg_rows', None) or ()
-    if not rows:
-        return None         # nothing on this menu can contradict the old panel
     for side in ('ally', 'enemy'):
         # A general still named on the panel must be the one we saw open the
         # fight; a summoned monster in his place proves nothing either way.
