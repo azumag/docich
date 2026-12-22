@@ -41,18 +41,18 @@ shared button bitmask → retro input_state()
 現在のセッションで使っている起動コマンド（worktree を `HANJUKU_CODE_ROOT` にするのが要点）:
 
 ```bash
-cd /Users/azumag/work/docich
+cd /absolute/path/to/docich
 HANJUKU_LEASE=<lease-id> \
-HANJUKU_RUNTIME=/Users/azumag/work/docich/.worktrees/hanjuku-local-main/run-local/runtimes/g1190-local \
+HANJUKU_RUNTIME=/absolute/path/to/docich/.worktrees/hanjuku-local-main/run-local/runtimes/g1190-local \
 HANJUKU_RUNTIME_ID=g1190-67435f4d \
-HANJUKU_CODE_ROOT=/Users/azumag/work/docich/.worktrees/hanjuku-local-main \
+HANJUKU_CODE_ROOT=/absolute/path/to/docich/.worktrees/hanjuku-local-main \
 HANJUKU_GENERATION=1190 \
-HANJUKU_SRAM_OUT=/Users/azumag/work/docich/tmp/hanjuku-local/saves/prod1190.srm \
+HANJUKU_SRAM_OUT=/absolute/path/to/docich/tmp/hanjuku-local/saves/prod1190.srm \
 HANJUKU_INPROC=1 \
-HANJUKU_CORE=/Users/azumag/work/docich/tmp/hanjuku-local/cores_arm64/snes9x_libretro.dylib \
-HANJUKU_ROM=/Users/azumag/work/docich/games/roms/hanjuku-hero.sfc \
+HANJUKU_CORE=/absolute/path/to/docich/tmp/hanjuku-local/cores_arm64/snes9x_libretro.dylib \
+HANJUKU_ROM=/absolute/path/to/docich/games/roms/hanjuku-hero.sfc \
 HANJUKU_SAVE_EVERY=10 \
-HANJUKU_STATE=/Users/azumag/work/docich/tmp/hanjuku-local/states/prod1190.state \
+HANJUKU_STATE=/absolute/path/to/docich/tmp/hanjuku-local/states/prod1190.state \
 nohup python3 tmp/hanjuku-local/core_driver.py --fast >> tmp/hanjuku-local/prod1190.log 2>&1 &
 ```
 
@@ -68,7 +68,7 @@ nohup python3 tmp/hanjuku-local/core_driver.py --fast >> tmp/hanjuku-local/prod1
 
 | 変数 | 既定 | 用途 |
 |---|---|---|
-| `HANJUKU_CODE_ROOT` | `/Users/azumag/work/docich` | bot ソースのルート。**worktree を使うときは必ずここを切り替える**。 |
+| `HANJUKU_CODE_ROOT` | `/absolute/path/to/docich` | bot ソースのルート。**worktree を使うときは必ずここを切り替える**。 |
 | `HANJUKU_RUNTIME` | `run-local/runtimes/<RUNTIME_ID>` | 観測・判断ログ・スクショの出力先。 |
 | `HANJUKU_RUNTIME_ID` | `g1-00000000` | 実行ID。`hanjuku_run` の identity に載る。 |
 | `HANJUKU_GENERATION` | `1` | 世代番号。 |
@@ -105,9 +105,9 @@ nohup python3 tmp/hanjuku-local/core_driver.py --fast >> tmp/hanjuku-local/prod1
 ## 3. ビューアの起動
 
 ```bash
-cd /Users/azumag/work/docich
-HANJUKU_VIEW_RUNTIME=/Users/azumag/work/docich/.worktrees/hanjuku-local-main/run-local/runtimes/g1190-local \
-HANJUKU_VIEW_LOG=/Users/azumag/work/docich/tmp/hanjuku-local/prod1190.log \
+cd /absolute/path/to/docich
+HANJUKU_VIEW_RUNTIME=/absolute/path/to/docich/.worktrees/hanjuku-local-main/run-local/runtimes/g1190-local \
+HANJUKU_VIEW_LOG=/absolute/path/to/docich/tmp/hanjuku-local/prod1190.log \
 HANJUKU_VIEW_PORT=8765 \
 nohup python3 tmp/hanjuku-local/viewer.py >> tmp/hanjuku-local/viewer.log 2>&1 &
 ```
@@ -127,7 +127,7 @@ nohup python3 tmp/hanjuku-local/viewer.py >> tmp/hanjuku-local/viewer.log 2>&1 &
 | `/status` | bot 版・step・phase・screen、chapter/month/captured 系、最後の判断と理由、ドライバログ末尾 160 文字。 |
 
 - **読み取り専用**でコストはほぼゼロ。ゲーム側の入力・状態には一切触らない。
-- 見る URL: ローカル `http://127.0.0.1:8765/`、tailscale 経由 `http://azmacminim4.tail85a080.ts.net:8765/`。
+- 見る URL: ローカル `http://127.0.0.1:8765/`、tailscale 経由 `http://<your-host>.<your-tailnet>.ts.net:8765/`。
 - 表示はドライバが止まると更新が止まる（画面は最後のフレームのまま）。`/status` の `log:` が
   `driver stopped` 相当になっていないかで生存確認できる。
 
@@ -177,7 +177,7 @@ state がタイトル画面で保存されている場合、そのままロー�
 
 ```bash
 HANJUKU_LOAD_FLOW=1 \
-HANJUKU_SRAM_IN=/Users/azumag/work/docich/tmp/hanjuku-local/saves/prod1190.srm \
+HANJUKU_SRAM_IN=/absolute/path/to/docich/tmp/hanjuku-local/saves/prod1190.srm \
 # ほかは §2 と同じ
 ```
 
@@ -373,18 +373,18 @@ chapter=11 month=62-5  last=None | log: Map_LoROMMap
 ### 9.1 起動例（半熟英雄）
 
 ```bash
-cd /Users/azumag/work/docich
+cd /absolute/path/to/docich
 HANJUKU_LEASE=<lease-id> \
-HANJUKU_RUNTIME=/Users/azumag/work/docich/.worktrees/hanjuku-local-main/run-local/runtimes/g1190-local \
+HANJUKU_RUNTIME=/absolute/path/to/docich/.worktrees/hanjuku-local-main/run-local/runtimes/g1190-local \
 HANJUKU_RUNTIME_ID=g1190-67435f4d \
-HANJUKU_CODE_ROOT=/Users/azumag/work/docich/.worktrees/hanjuku-local-main \
+HANJUKU_CODE_ROOT=/absolute/path/to/docich/.worktrees/hanjuku-local-main \
 HANJUKU_GENERATION=1190 \
-HANJUKU_SRAM_OUT=/Users/azumag/work/docich/tmp/hanjuku-local/saves/prod1190.srm \
+HANJUKU_SRAM_OUT=/absolute/path/to/docich/tmp/hanjuku-local/saves/prod1190.srm \
 HANJUKU_INPROC=1 \
-HANJUKU_CORE=/Users/azumag/work/docich/tmp/hanjuku-local/cores_arm64/snes9x_libretro.dylib \
-HANJUKU_ROM=/Users/azumag/work/docich/games/roms/hanjuku-hero.sfc \
+HANJUKU_CORE=/absolute/path/to/docich/tmp/hanjuku-local/cores_arm64/snes9x_libretro.dylib \
+HANJUKU_ROM=/absolute/path/to/docich/games/roms/hanjuku-hero.sfc \
 HANJUKU_SAVE_EVERY=10 \
-HANJUKU_STATE=/Users/azumag/work/docich/tmp/hanjuku-local/states/prod1190.state \
+HANJUKU_STATE=/absolute/path/to/docich/tmp/hanjuku-local/states/prod1190.state \
 nohup python3 tools/hanjuku_local/core_driver.py --fast \
   >> tmp/hanjuku-local/prod1190.log 2>&1 &
 ```
@@ -392,7 +392,7 @@ nohup python3 tools/hanjuku_local/core_driver.py --fast \
 ### 9.2 起動例（スピードラン）
 
 ```bash
-cd /Users/azumag/work/docich
+cd /absolute/path/to/docich
 HANJUKU_CODE_ROOT="$PWD" \
 HANJUKU_RUNTIME_ID=g1300-abcdef12 \
 HANJUKU_GENERATION=1300 \

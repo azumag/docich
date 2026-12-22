@@ -125,6 +125,10 @@ def generate_screen_reply(request: DispatchRequest, rows, *, env, dispatcher=Non
     # 46〜59s の応答を打ち切ってしまう。frame の残り有効期限を明示 budget として
     # 渡し、窓いっぱいまで生成を許可する（外側の overall deadline との min になる）。
     frame_window = frame.capture_started_monotonic + MAX_REPLY_FRAME_AGE_SECONDS - clock()
+    if frame_window <= 0:
+        # The frame is already outside its validity window: spending a chain
+        # budget on it can only produce a reply the freshness re-check rejects.
+        return text_only("stale_frame", capture_ms)
     image_request = replace(request, prompt=request.prompt + note, agents=capable,
                             images=(frame.image,), image_guard=lambda: provider.current(frame),
                             direct_chain_budget_sec=max(1.0, frame_window))

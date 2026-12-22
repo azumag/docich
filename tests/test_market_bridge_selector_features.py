@@ -407,6 +407,32 @@ class FeatureBuilderTests(unittest.TestCase):
                 self.assertEqual(candidates, [])
                 self.assertEqual(diagnostics["reason"], "sequence_regressed")
 
+    def test_publisherless_migration_state_resets_instead_of_locking_out(self):
+        # docich#7714: publisher 追跡前の state は publisher="" のまま sequence
+        # だけを持つ。新 publisher が sequence=1 で再開したとき、空 publisher を
+        # 「未設定」として扱うとリセットが走らず sequence_regressed で拒否され
+        # 続ける。空 publisher でも追跡状態があれば publisher 変化として扱う。
+        with tempfile.TemporaryDirectory() as tmp:
+            builder = MarketBridgeFeatureBuilder(Path(tmp))
+            with patch("docich.trading.markets.selector_features.linux_host_epoch", return_value="host-1"):
+                (candidates, _diagnostics), _next = build_history(
+                    builder, selector_policy(), publisher="")
+                self.assertEqual(len(candidates), 1)
+                ts = NOW + 5.0
+                raw = wire_candidate(ts, 107.0, 3000.0, 300000.0)
+                candidates, diagnostics = builder.build(
+                    make_snapshot(1, ts, (raw,)), ts + 1.0, selector_policy(),
+                    publisher="stocks-test-v1")
+                self.assertNotEqual(diagnostics.get("reason"), "sequence_regressed")
+                self.assertTrue(diagnostics["continuity"]["state_reset"])
+                # 以後は新 publisher の sequence をそのまま受け入れる
+                ts2 = ts + 10.0
+                raw2 = wire_candidate(ts2, 108.0, 3100.0, 310000.0)
+                candidates, diagnostics = builder.build(
+                    make_snapshot(2, ts2, (raw2,)), ts2 + 1.0, selector_policy(),
+                    publisher="stocks-test-v1")
+                self.assertNotEqual(diagnostics.get("reason"), "sequence_regressed")
+
     def test_lower_published_sequence_is_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             builder = MarketBridgeFeatureBuilder(Path(tmp))
@@ -541,7 +567,8 @@ class RuntimeIntegrationTests(unittest.TestCase):
                 self.write_calendar(data_root)
                 builder = MarketBridgeFeatureBuilder(runtime.root)
                 (warmed, _diagnostics), next_sequence = build_history(
-                    builder, selector_policy(), turnover_multiplier=100.0)
+                    builder, selector_policy(), turnover_multiplier=100.0,
+                    publisher="stocks-test")
                 self.assertEqual(len(warmed), 1)
                 raw = wire_candidate(NOW, 106.0, 2500.0, 25000000.0)
                 self.publish_envelope(data_root, sequence=next_sequence, raw=raw)
@@ -579,7 +606,8 @@ class RuntimeIntegrationTests(unittest.TestCase):
                 self.write_calendar(data_root)
                 builder = MarketBridgeFeatureBuilder(runtime.root)
                 (warmed, _diagnostics), next_sequence = build_history(
-                    builder, selector_policy(), turnover_multiplier=100.0)
+                    builder, selector_policy(), turnover_multiplier=100.0,
+                    publisher="stocks-test")
                 self.assertEqual(len(warmed), 1)
                 raw = wire_candidate(NOW, 106.0, 2500.0, 25000000.0)
                 self.publish_envelope(data_root, sequence=next_sequence, raw=raw)
@@ -627,7 +655,8 @@ class RuntimeIntegrationTests(unittest.TestCase):
                 self.write_calendar(data_root)
                 builder = MarketBridgeFeatureBuilder(runtime.root)
                 (warmed, _diagnostics), next_sequence = build_history(
-                    builder, selector_policy(), turnover_multiplier=100.0)
+                    builder, selector_policy(), turnover_multiplier=100.0,
+                    publisher="stocks-test")
                 self.assertEqual(len(warmed), 1)
                 raw = wire_candidate(NOW, 106.0, 2500.0, 25000000.0)
                 self.publish_envelope(data_root, sequence=next_sequence, raw=raw)

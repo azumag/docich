@@ -26,6 +26,7 @@ import os
 import re
 
 from docich import model_output_guard, spoken_text_quality
+from docich.comment import auxiliary_blocks as _auxiliary
 from docich.onair_text import normalize_literal_escapes, sanitize_onair_text
 
 
@@ -359,29 +360,8 @@ def repair_viewer_addresses(text: str, names) -> str:
     return "".join(parts)
 
 
-_AUXILIARY_MARKER_RE = re.compile(r"^\s*===[A-Z_]+===\s*$")
-
-
-def strip_auxiliary_blocks(text: str) -> str:
-    """Drop ``===NAME===`` auxiliary blocks from a candidate before validation.
-
-    Models append ``===ADVICE===`` / ``===COMMENT_ADVICE===`` /
-    ``===CODEX_ADVICE===`` / ``===SING===`` / ``===SOVIET_THEME===`` blocks
-    after the spoken reply.  The shell extracts them after candidate
-    validation; validating the raw text would make the final marker line fail
-    the terminal-punctuation / comma-pause speech-quality checks.
-    """
-    if not isinstance(text, str) or not text:
-        return text
-    kept = []
-    skip = False
-    for raw in text.splitlines():
-        if _AUXILIARY_MARKER_RE.match(raw):
-            skip = not skip
-            continue
-        if not skip:
-            kept.append(raw)
-    return "\n".join(kept).strip()
+_AUXILIARY_MARKER_RE = _auxiliary.AUXILIARY_MARKER_RE
+strip_auxiliary_blocks = _auxiliary.strip_auxiliary_blocks
 
 
 def is_valid_comment_talk(talk: str) -> bool:

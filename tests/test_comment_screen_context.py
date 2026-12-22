@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import sys
+import time
 from unittest.mock import Mock
 
 import pytest
@@ -205,9 +206,15 @@ class RecordingDispatcher:
                               images_sent=len(request.images))
 
 
-def factory(image):
+def factory(image, *, capture_started_monotonic=None):
+    # docich#7714: screen_reply bails out as stale_frame once the frame window is
+    # exhausted, so the shared fixture must sit inside the window of the default
+    # time.monotonic clock. Tests that pin explicit fake times pass their own
+    # monotonic value and a matching clock instead.
+    if capture_started_monotonic is None:
+        capture_started_monotonic = time.monotonic()
     provider=Mock()
-    provider.take.return_value=ScreenFrame(image,('n',1,'a',1),100.0,10.0)
+    provider.take.return_value=ScreenFrame(image,('n',1,'a',1),100.0,capture_started_monotonic)
     provider.current.return_value=True
     provider.reader.return_value=('n',1,'a',1)
     return provider
@@ -262,7 +269,7 @@ def test_required_batch_shares_one_frame_and_only_capable_chain(image):
     assert '静止画1枚に残らない情報です' in sent.prompt
     assert '静止画1枚では確認できません' not in sent.prompt
     assert result.result.images_sent==1 and result.required_count==2
-    assert result.expires_at_monotonic == 10.0 + MAX_REPLY_FRAME_AGE_SECONDS
+    assert result.expires_at_monotonic == p.take.return_value.capture_started_monotonic + MAX_REPLY_FRAME_AGE_SECONDS
     assert 'base64' not in json.dumps(result.metrics()) and 'original prompt' not in repr(result)
 
 
@@ -317,7 +324,7 @@ def test_image_dispatch_carries_frame_window_as_explicit_chain_budget(image):
     # docich#7600: 45s の既定 clamp は 60s の frame 有効窓より短い。
     # frame_window = capture_started(10) + 60 - now(20) = 50s が明示 budget になる。
     d = RecordingDispatcher()
-    p = factory(image)
+    p = factory(image, capture_started_monotonic=10.0)
     generate_screen_reply(request(), [row()], env=ENV, dispatcher=d,
                           provider_factory=lambda: p, clock=lambda: 20.0)
     sent = d.requests[0]

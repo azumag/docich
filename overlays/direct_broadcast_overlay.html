@@ -924,6 +924,10 @@ html[data-hanjuku-active="1"] .feed-panel.panel-s { flex: 1 1 0; }
   font-weight: 900;
   letter-spacing: .04em;
 }
+/* In the ops title row the JST clock is the spring: without this override the
+   pill's own margin-left:auto splits the free space and parks the clock at
+   center instead of flush right (docich#7714). */
+.ops-title-row .dash-pill { margin-left: 0; }
 .dash-pill.ok { color: #a7f3d0; border-color: #267158; background: rgba(16, 185, 129, .10); }
 .dash-pill.warn { color: #fde68a; border-color: #83631e; background: rgba(245, 158, 11, .11); }
 .dash-pill.down { color: #fecaca; border-color: #7f3434; background: rgba(239, 68, 68, .12); }

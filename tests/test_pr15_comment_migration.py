@@ -128,6 +128,10 @@ def make_fake_docich(tmp_path: Path) -> Path:
     lib_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy2(POLL_WAIT, lib_dir / "poll_wait.sh")
 
+    leaf = docich / "src" / "docich" / "comment" / "auxiliary_blocks.py"
+    leaf.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REPO_ROOT / "src" / "docich" / "comment" / "auxiliary_blocks.py", leaf)
+
     (lib_dir / "outbound_queue.sh").write_text(
         """# fixture outbound queue
 printf 'DOCICH_OUTBOUND\n' >> "${PR15_OUTBOUND_LOG:-/dev/null}" 2>/dev/null || true
@@ -442,7 +446,8 @@ def test_comment_docich_root_literals_exist_in_repo() -> None:
         literals.update(re.findall(r"\$_COMMENT_DOCICH_ROOT/([A-Za-z0-9_./-]+)", path.read_text(encoding="utf-8")))
     assert literals
     for relative in literals:
-        assert (REPO_ROOT / relative).is_file(), f"missing docich target: {relative}"
+        target = REPO_ROOT / relative
+        assert target.is_file() or target.is_dir(), f"missing docich target: {relative}"
     expected = {
         "lib/outbound_queue.sh",
         "lib/poll_wait.sh",

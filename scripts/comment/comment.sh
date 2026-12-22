@@ -3585,21 +3585,18 @@ _comment_semantic_quality_accepts() {
 # Detailed candidate classification for the Direct HTTP validator bridge:
 # 0 = accepted, 10..15 = fixed rejection reasons. No candidate text is emitted.
 _comment_strip_auxiliary_blocks() {
-	python3 -c "$(
+	# docich#7714: the marker-aware pairing rules live in
+	# src/docich/comment/guard.py; this shell wrapper reuses that single
+	# implementation instead of carrying a divergent bool-toggle copy.
+	DOCICH_SRC_ROOT="$_COMMENT_DOCICH_ROOT/src" python3 -c "$(
 		cat <<'PY'
-import re
+import os
 import sys
 
-marker = re.compile(r"^\s*===[A-Z_]+===\s*$")
-kept = []
-skip = False
-for raw in sys.stdin.read().splitlines():
-    if marker.match(raw):
-        skip = not skip
-        continue
-    if not skip:
-        kept.append(raw)
-sys.stdout.write("\n".join(kept).strip())
+sys.path.insert(0, os.environ["DOCICH_SRC_ROOT"])
+from docich.comment.auxiliary_blocks import strip_auxiliary_blocks
+
+sys.stdout.write(strip_auxiliary_blocks(sys.stdin.read()))
 PY
 	)"
 }
@@ -3986,11 +3983,13 @@ generate_comment_response() {
 			local comment_issue_screenshot_tmp="$comment_issue_evidence_dir/.${comment_batch_hash}.$$.jpg.tmp"
 			if cp "$comment_screenshot" "$comment_issue_screenshot_tmp" 2>/dev/null; then
 				chmod 600 "$comment_issue_screenshot_tmp" 2>/dev/null || true
-				if mv "$comment_issue_screenshot_tmp" "$comment_issue_evidence_file" 2>/dev/null; then
+				# docich#7714: 同一 batch hash を並列処理したとき mv だと `[ ! -s ]`
+				# 確認後の競合で先に配置された証拠を上書きしうる。hardlink は target
+				# 存在時に失敗するため先勝ちになり、負け側は自分の tmp を捨てるだけ。
+				if ln "$comment_issue_screenshot_tmp" "$comment_issue_evidence_file" 2>/dev/null; then
 					comment_issue_screenshot_source="twitch_thumbnail"
-				else
-					rm -f "$comment_issue_screenshot_tmp" 2>/dev/null || true
 				fi
+				rm -f "$comment_issue_screenshot_tmp" 2>/dev/null || true
 			else
 				rm -f "$comment_issue_screenshot_tmp" 2>/dev/null || true
 			fi
@@ -4194,8 +4193,10 @@ generate_comment_response() {
 				printf '%s\n' "$comment_issue_game_state"
 			fi
 		} >"$comment_issue_ops_tmp" 2>/dev/null && chmod 600 "$comment_issue_ops_tmp" 2>/dev/null &&
-			mv "$comment_issue_ops_tmp" "$comment_issue_evidence_dir/${comment_batch_hash}.ops.txt" 2>/dev/null ||
-			rm -f "$comment_issue_ops_tmp" 2>/dev/null || true
+			ln "$comment_issue_ops_tmp" "$comment_issue_evidence_dir/${comment_batch_hash}.ops.txt" 2>/dev/null
+		# docich#7714: mv ではなく hardlink で先勝ち配置にし、並列 batch の既存証拠を
+		# 上書きしない。tmp は成功・失敗にかかわらずここで捨てる。
+		rm -f "$comment_issue_ops_tmp" 2>/dev/null || true
 	fi
 	if [ "$comment_collect_issue_evidence" = "1" ]; then
 		PYTHONPATH="${_COMMENT_DOCICH_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}" \
