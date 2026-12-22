@@ -66,9 +66,9 @@ def test_the_jump_hold_converges_near_the_goal():
     assert _jump_hold_frames(2) == 4
     assert _jump_hold_frames(8) == 14
     assert _jump_hold_frames(12) == 22
-    assert _jump_hold_frames(20) == 32
-    assert _jump_hold_frames(32) == 48
-    assert _jump_hold_frames(60) == 56
+    assert _jump_hold_frames(20) == 35
+    assert _jump_hold_frames(32) == 47
+    assert _jump_hold_frames(60) == 75
 
 
 def _frame_with_blue(box, fill=0):

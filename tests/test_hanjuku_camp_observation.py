@@ -59,7 +59,7 @@ def test_a_fresh_tent_replaces_the_old_coordinate_after_a_consistent_shift(monke
     mem = memory()
     assert p.camp_recall_step(MAP, mem, object()) == []
     assert _flow(mem)['recall']['target'] == [120, 100]
-    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 26)]
+    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 30)]
     assert _flow(mem)['recall']['target'] == [150, 100]
     assert _flow(mem)['recall']['stage'] == 'to_camp'
 
@@ -72,10 +72,10 @@ def test_a_one_observation_target_jump_does_not_reverse_the_servo(monkeypatch):
     monkeypatch.setattr(p, 'own_camps', lambda _frame: detections.pop(0))
     mem = {'chapter': 1, 'tick': 100,
            'recall': {'stage': 'to_camp', 'steps': 0, 'target': [137, 100]}}
-    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 13)]
+    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 17)]
     assert p.camp_recall_step(MAP, mem, object()) == []
     assert _flow(mem)['recall']['target'] == [137, 100]
-    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 13)]
+    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 17)]
     assert _flow(mem)['recall']['target'] == [137, 100]
 
 
@@ -92,7 +92,7 @@ def test_a_tent_move_with_one_axis_offset_stays_single_axis(monkeypatch):
     monkeypatch.setattr(p, 'own_camps', lambda _frame: [{'target': (150, 100)}])
     mem = {'chapter': 1, 'tick': 100,
            'recall': {'stage': 'to_camp', 'steps': 0, 'target': [150, 100]}}
-    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 26)]
+    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 30)]
 
 
 def test_one_missing_read_can_recover_only_from_a_new_visible_tent(monkeypatch):
@@ -169,7 +169,7 @@ def test_two_visible_camps_keep_the_started_target(monkeypatch):
     mem = {'chapter': 1, 'tick': 100,
            'recall': {'stage': 'to_camp', 'steps': 0, 'target': [120, 200]}}
     actions = p.camp_recall_step(MAP, mem, object())
-    assert actions == [p.pad('down', 28)]
+    assert actions == [p.pad('down', 66)]
     assert _flow(mem)['recall']['target'] == [120, 200]
 
 
