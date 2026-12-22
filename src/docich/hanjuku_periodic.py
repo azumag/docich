@@ -25,6 +25,7 @@ import tomllib
 import unicodedata
 
 from .game_switch import atomic_write_json
+from . import hanjuku_periodic_story as story_of
 from .hanjuku_progress import checked_identity, policy_cleared
 from .hanjuku_run import append_log
 from .retroarch_boundary import read_record
@@ -54,6 +55,7 @@ NO_MATERIAL_RETRY_S = 60
 MIN_WINDOW_S = 600
 REFLECTION_FRESH_S = 900
 TRANSITION_SCAN_S = 30
+DECISION_LOG_READ_LIMIT = 8 * 1024 * 1024
 
 RETRY_STATUSES = frozenset({'duplicate', 'invalid_output', 'generation_failed',
                             'timeout', 'unavailable', 'worker_error',
@@ -85,9 +87,10 @@ FOCUS_ROLES = {
     'inspect_live_inventory_before_selection': '使用前に実際の手持ち札を確認する判断',
 }
 DEFAULT_PERSONA = (
-    'ソ連の放送局の現場解説員。淡々とした通常の「です・ます」調の報道スタイルで、'
+    'ソ連の放送局の現場解説員。通常の「です・ます」調で、'
     '軍隊・演説調の「〜であります」という言い回しは使わない。'
-    '司令部の戦況と戦略意図を視聴者にわかりやすく解説する。'
+    '戦いの流れと山場を、初めて見る人にもわかるように語る。'
+    '劣勢のときは劣勢だと正直に言い、将軍の奮闘には素直に感心する。'
     '将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、'
     '戦況に自然にハマるときだけ、文末や合間に軽く1回添える。'
 )
@@ -450,16 +453,24 @@ def _event_fact(record):
     return None
 
 
-def _decision_rows(runtime_dir):
-    """This run's decision records across the existing one-generation rotation."""
+def _decision_rows(runtime_dir, limit=None):
+    """This run's decision records across the existing one-generation rotation.
+
+    The whole (4 MiB, rotated) file is read by default.  A 1 MiB tail held only
+    16 minutes of the half-hour recap window (g1754 2026-12-22: 6 of 13 battles
+    counted), so ``limit`` is only for callers that need the newest rows.
+    """
     for name in ('hanjuku_decisions.previous.jsonl', 'hanjuku_decisions.jsonl'):
         path = Path(runtime_dir) / name
         if not path.exists() or path.is_symlink():
             continue
         try:
             with path.open('rb') as stream:
-                stream.seek(max(0, path.stat().st_size - 1024 * 1024))
-                lines = stream.read().decode('utf-8', 'ignore').splitlines()
+                size = path.stat().st_size
+                stream.seek(max(0, size - (limit or DECISION_LOG_READ_LIMIT)))
+                # Most rows are action plans; skip them before parsing.
+                lines = [line.decode('utf-8', 'ignore') for line in stream
+                         if b'"decision"' in line]
         except OSError:
             continue
         for line in lines:
@@ -879,7 +890,7 @@ def _chapter_transition(runtime_dir, run):
     """Latest measured chapter transition in this run, as a cleared count."""
     identity = checked_identity(run)
     latest = None
-    for record in _decision_rows(runtime_dir):
+    for record in _decision_rows(runtime_dir, limit=1024 * 1024):
         if record.get('decision') != 'chapter_seen':
             continue
         if any(key in record and record.get(key) != value
@@ -1085,6 +1096,10 @@ def _macro(policy, window, state):
         home = chart.home_castle(chapter)
         if isinstance(home, str) and home and not policy.get('home_lost'):
             owned.add(home)
+        if isinstance(ownership, dict):
+            # ``captured`` can lag behind an observed flip to the enemy.
+            owned -= {castle for castle, row in ownership.items()
+                      if isinstance(row, dict) and row.get('owner') == 'enemy'}
         owned = {castle for castle in owned if not cells or castle in cells}
         if owned or policy.get('home_lost') or isinstance(policy.get('captured'), list) or ownership:
             macro['owned_castles'] = len(owned)
@@ -1225,6 +1240,36 @@ def _macro_angles(macro, history):
     return angles
 
 
+def _castle_owners(policy, chapter):
+    """(ours, theirs) among this chapter's castles, boss castle excluded."""
+    from . import hanjuku_chart as chart
+
+    ownership = policy.get('castle_ownership')
+    ownership = ownership if isinstance(ownership, dict) else {}
+    rows = {castle: row.get('owner') for castle, row in ownership.items()
+            if _name(castle) and isinstance(row, dict)
+            and row.get('chapter') in (None, chapter)}
+    if not rows:
+        return _clean_names(policy.get('captured'), 64), []
+    home = chart.home_castle(chapter)
+    if _name(home) and not policy.get('home_lost'):
+        rows.setdefault(home, 'own')
+    return ([castle for castle in rows if rows[castle] == 'own'],
+            [castle for castle in rows if rows[castle] == 'enemy'
+             and not chart.is_boss_castle(castle)])
+
+
+def _story(runtime_dir, policy, start, end):
+    chapter = policy.get('chapter')
+    if type(chapter) is not int or not 1 <= chapter <= 12:
+        return None
+    owned, enemy = _castle_owners(policy, chapter)
+    rows = [row for row in _decision_rows(runtime_dir)
+            if type(row.get('at')) in (int, float) and math.isfinite(row['at'])
+            and row['at'] <= end]
+    return story_of.build(rows, policy, chapter, start, end, _name, owned=owned, enemy=enemy)
+
+
 def situation(runtime_dir, run, state, now, *, reflection_chapter=None):
     """A bounded, whitelisted snapshot; no paths, identities or free-form reasons."""
     policy, progress = _policy_and_progress(runtime_dir, run)
@@ -1252,6 +1297,11 @@ def situation(runtime_dir, run, state, now, *, reflection_chapter=None):
     # battle/order/economy state belongs to the next chapter and would invite
     # anachronistic claims, so it is deliberately absent there.
     current = {} if reflection_chapter is not None else _current(policy)
+    # The story decides what the recap is about.  A chapter retrospective keeps
+    # its own evidence: current ownership already belongs to the next chapter.
+    story = (_story(runtime_dir, policy, window_start, now)
+             if reflection_chapter is None else None)
+    focus = story_of.focus(story) or focus
     if focus is None:
         order = current.get('order') if isinstance(current.get('order'), dict) else None
         if order and _name(order.get('target')):
@@ -1266,7 +1316,7 @@ def situation(runtime_dir, run, state, now, *, reflection_chapter=None):
                 focus['general'] = general
     if focus:
         category = focus.get('category')
-        if category in PERSONA_HUMOR:
+        if category in PERSONA_HUMOR and not story:    # a fixed prop became the refrain
             focus.setdefault('humor', PERSONA_HUMOR[category])
     current.pop('totals', None)
     window = {'minutes': max(1, round((now - window_start) / 60))}
@@ -1310,6 +1360,10 @@ def situation(runtime_dir, run, state, now, *, reflection_chapter=None):
             remember(lost_names, _name(record.get('castle')))
         elif kind == 'order_launched':
             orders += 1
+    if story:
+        taken, fallen = story['_counts']['captures'], story['_counts']['falls']
+        captures, castle_losses = len(taken), len(fallen)
+        captured_names, lost_names = list(dict.fromkeys(taken))[:4], list(dict.fromkeys(fallen))[:4]
     window.update(battles=wins + losses, wins=wins, losses=losses,
                   captures=captures, castle_losses=castle_losses, orders=orders)
     if captured_names:
@@ -1335,6 +1389,9 @@ def situation(runtime_dir, run, state, now, *, reflection_chapter=None):
             result['macro_angles'] = angles
     if focus:
         result['focus'] = focus
+    if story:
+        result['story'] = story_of.public(story)
+        result['story_facts'] = story['_facts']
     if progress_value:
         result['progress'] = progress_value
     if reflection_chapter is not None:
@@ -1367,6 +1424,25 @@ def flatten(situation_value):
             facts.append({'kind': f'current_{key}', **current[key]})
     if isinstance(situation_value.get('macro'), dict):
         facts.append({'kind': 'macro', **situation_value['macro']})
+    story = situation_value.get('story')
+    if isinstance(story, dict):
+        fact = {'kind': 'story', 'castles': [*(story.get('our_castles') or []),
+                                             *(story.get('enemy_castles') or [])]}
+        if _name(story.get('boss')):
+            fact['boss'] = story['boss']
+        facts.append(fact)
+        for thread in story.get('threads') or []:
+            if isinstance(thread, dict) and type(thread.get('fall_count')) is int:
+                facts.append({'kind': 'story_thread', 'fall_count': thread['fall_count']})
+        # Numbers in the retold lines (streak lengths, a survivor's HP).
+        lines = [line for thread in story.get('threads') or [] if isinstance(thread, dict)
+                 for line in thread.get('flow') or []] + list(story.get('others') or [])
+        for line in lines:
+            if isinstance(line, str):
+                facts.extend({'kind': 'story_number', 'value': int(number)}
+                             for number in re.findall(r'[0-9]+', line))
+        facts.extend(fact for fact in situation_value.get('story_facts') or []
+                     if isinstance(fact, dict) and isinstance(fact.get('kind'), str))
     return facts
 
 
@@ -1390,78 +1466,85 @@ def build_prompt(situation_value, recent=(), avoid=(), persona=None):
             '',
         ] if type(reflection_chapter) is int else []),
         '## 役割',
-        '視聴者に、司令部の戦況と戦略意図をわかりやすく解説してください。',
-        '事実を並べるのではなく、司令部がなぜその判断を選んだのかを戦略の言葉で'
-        '噛み砕くのが仕事です。',
+        '配信を途中から見た人にも「いま何を目指していて、何が起き、どこが山場だったか」が'
+        '伝わり、続きを見たくなる実況を語ってください。',
+        '記録の読み上げではなく、出来事のつながりを物語として語るのが仕事です。',
         '',
         '## 構成（3〜4文・180〜280文字）',
-        '1文目（戦況の結論）: 一番大きな動きや流れ（攻勢・防衛・停滞・準備など）を'
-        '短く伝える。',
-        '2〜3文目（戦略意図）: focus と current をもとに、なぜ司令部がその判断'
-        '（出撃見送り、増築優先、防衛固め、進軍など）を選んだのかを解説する。'
-        'focus の将軍・城・札は2文目までに一度名指しし、名前はfocusと背景を合わせて'
-        '最大4つにする。必要なら macro の戦局全体や兵站へ自然につなげる。',
-        '結び（次の見どころ＋軽いオチ）: 次に注目すべきポイントを示す。current.order が'
-        'ある場合だけ「次は〜」と言及する。最後に放送局らしい乾いた一言を添える。',
+        '1文目（つかみ）: story.headline（無ければ focus）の出来事を、人物と城の名前を出して'
+        'そのまま描く。「停滞」「守りを固める局面」のような総評から入らない。',
+        '2文目（流れ）: story.threads の flow は古い順に並んだ同じ城の経過です。'
+        'そこから「だれが守り、どう破られ、だれが取り返したか」のつながりを1本だけ選んで語る。'
+        '回数や残り体力のような、場面が浮かぶ数字を1〜2個だけ使う。',
+        '3文目（意味）: それが story.plan の最終目標にとって追い風か向かい風かを言う。'
+        '城を失い続けているなら、苦しい戦いだとはっきり言う。',
+        '結び: いま語った出来事そのものへの、現場解説員としての率直な感想か乾いた一言。'
+        '「次は〜」という予告で締めるのは、current.order がボス攻めか奪還のときだけにする。'
+        'ソ連ふうの冗談は無くてもよい。入れるなら、いま起きた出来事に掛かるものを1つだけ。',
         '',
         '## 文体・表現',
         '- 全文「です・ます」調で統一する。同じ文末を連続させない。',
         '- 「〜であります」「〜でありました」「〜でありましょう」のような軍隊・演説調の言い回しは使わない。'
-        '通常の報道解説の「〜です」「〜ます」で書く。',
-        '- 細かい数値（HP・ダメージ・残金など）を並べない。戦況が伝わる主要数字だけ、'
-        '必要に応じて1〜2個に絞る。HPに触れる場合だけ「開戦時」「終了時」を明記する。',
+        '話し言葉に近い「〜です」「〜ます」「〜でしょう」で書く。',
+        '- 名前は合わせて最大5つ。全部の戦闘や城を順に並べない。',
+        '- 細かい数値（HP・ダメージ・残金など）を並べない。必要に応じて1〜2個に絞る。'
+        'HPに触れる場合だけ「開戦時」「終了時」を明記する。',
         '- 「まだ分からない」「確認できていません」などの留保や、「切り分けられません」'
-        '「答え合わせ」などの分析口調は書かない。観測できた事実と司令部の意図だけを述べる。',
+        '「答え合わせ」などの分析口調は書かない。',
+        '- 「〜が焦点です」「〜といったところです」「〜がうかがえます」「布石」「温存」'
+        '「攻勢を急がず」のような、どの場面にも使える決まり文句は書かない。',
         '- 一般的なカタカナ語（ボス、ピンチ、ペース、ラインなど）は自然な日本語として'
         '使ってよい。絵文字・Markdown・URLは使わない。',
         '- 「指示を配ってから」のような、手順を説明する抽象的な前置きは書かない。',
         # owner 2026-11-29: 「札のきり時は現場に預けています」のような、判断を
         # 現場や担当に預ける言い方は事実に反する（判断は司令部自身がしている）。
         '- 「札のきり時は現場に預けています」のように、判断を「現場」「担当」へ預ける言い方は'
-        '書かない。誰が決めたかを曖昧にせず、司令部が何を選んだかをそのまま書く。',
+        '書かない。',
         '- 装飾語や大げさな比喩を重ねない。同じ語を繰り返さない。',
         '- 前回までと同じ言い回し・同じ前置き・同じ締め方を繰り返さない（毎回ちがう書き出しにする）。',
-        '- 城・所持金・将軍・切り札を毎回すべて並べる報告書にはしない。macro_angles で示された'
-        '1〜2点だけを選び、増えた・減った・停滞しているなどの定性表現を優先し、必要な主要数字だけを添える。',
+        '- 所持金・将軍の人数・切り札・占領城の数は、話の流れに関わるときだけ触れる。'
+        '最後に付け足さない。',
         # owner 2026-11-29: 「この30分」「この15分」のような期間を数える言い方は要らない。
         '- 「この30分」「この15分」「直近30分」のように、区切った期間を名指しする言い方は書かない。',
-        '- 語り手は「司令部」として述べる（「半熟ボット」とは呼ばない）。',
+        '- 指揮する側は「司令部」と呼ぶ（「半熟ボット」とは呼ばない）。',
         '',
         '## 事実の扱い（厳守）',
         '- 下の「状況」に書かれていない固有名詞・数値・勝敗・城の占領・出来事を作らない。',
-        '- 勝敗は events の battle_result だけを根拠にする。勝利は城の占領ではない。'
+        '- 司令部の狙いは story.plan に書いてあることだけを使う。一つひとつの戦いについて'
+        '「〜のために守りを選んだ」のような意図を作らない。',
+        '- 勝敗と城の出入りは story と events だけを根拠にする。勝利は城の占領ではない。'
         '敗北を将軍の死亡・全滅と断定しない。',
-        '- 城の占領・奪還・喪失は events の castle_owned_observed / castle_lost_observed '
-        'だけを根拠にする。',
+        '- 城の現在の持ち主は story.our_castles / story.enemy_castles / threads の now に従う。'
+        'すでに失った城を「守っている」と言わない。',
+        '- 城を失ったことは「〜が陥落しました」「〜を失いました」と城の名前を直前に置いて書く。'
+        '取り返したことは「〜を奪還しました」と書く。',
+        '- 「倒した」「撃破」「全滅」「一撃」「必ず」「確実に」「絶対」「クリア」は使わない。'
+        '勝ちは「〜に勝ちました」「〜を退けました」、負けは「〜に敗れました」と書く。',
         '- current.order は今後の予定であり、実行結果と混同しない。',
-        '- focus.outcome があれば、その結果を短く触れる。',
-        '- macro の占領城数・全体城数・資金や将軍・切り札の増減は観測済みの現在地として扱ってよい。'
-        'macro に無い在庫数・増減・城数を推測で書かない。',
+        '- macro に無い在庫数・増減・城数を推測で書かない。',
         '',
-        '## OK例（構成と温度感の参考。例の固有名詞・数値はそのまま使わない）',
-        '例1（準備・戦略判断）:',
-        '前線は大きな動きを止め、攻勢よりも守りと準備に重点を切り替えました。'
-        '司令部が攻勢を抑えたのは、守りを薄くして人民の拠点を失う危険を避け、前線の兵力を温存するため、'
-        '増築と兵站の立て直しを先に済ませるためです。'
-        '限られた兵と資金を守りに振り向け、次の攻勢に備える堅実な判断だといえるでしょう。'
-        '次は増築と補給の進み具合が焦点です、五カ年計画は予定どおりに進んでいるといったところです。',
-        '例2（戦闘・押し込まれ時）:',
-        '押し込まれる時間が続き、拠点の外では押され気味の展開が続いて、'
-        '前線の将軍は苦しい戦いを強いられました。'
-        'それでも司令部が退かずに立て直しを選んだのは、ここで拠点を空にすれば守りの要が崩れ、'
-        '次の攻勢機会まで失うと見たためです。'
-        '守りを厚くして耐えれば、反撃の糸口はまだ残ると司令部は見ているのでしょう。'
-        '次は守備の立て直しと補給の回復が焦点です、同志、ここはじっと耐えどころです。',
+        '## OK例（語り口の参考。例の固有名詞・数値・話の筋は使わない）',
+        '例1（城の奪い合い）:',
+        'いなば城が、また敵の手に落ちました。サブレが4回続けて持ちこたえた城でしたが、'
+        '5人目に現れたキャロットに敗れ、すぐに奪い返しに向かったプリンも、終了時の体力はわずか6です。'
+        '司令部は主力をボス攻めに集めているので、残りの城は一人で守る場面が増え、そのツケがここに出ています。'
+        'これだけ持ち主が変わる城も珍しいですね、同志、表札は紙で十分かもしれません。',
+        '例2（ボスへの挑戦）:',
+        'ついにタルトが、ボスの待つ城へ踏み込みました。'
+        'ここまでの道のりは楽ではなく、途中の砦を2度失い、そのたびにマロンが取り返して、ようやく道をつないでいます。'
+        '最終目標はこのボスただ一人ですから、ほかの城の守りが薄くなっても、司令部は挑戦を続ける構えです。'
+        '後ろの城が持ちこたえている間に決着がつくのか、五カ年計画より先の読めない勝負になってきました。',
         '',
         '## 出力',
         'JSONオブジェクトだけを返してください: {"texts":["候補1","候補2"]}',
-        '2候補は書き出し・切り口・締め方だけでなく構成も変える。片方は戦局全体'
-        '（城の出入り・停滞・兵站）から入り、もう片方は直近の判断や戦闘から macro へ広げる。'
+        '2候補は、書き出し・選ぶ話の筋・締め方を変える。片方は story.headline から、'
+        'もう片方は threads か others の別の場面から入る。'
         '同じ言い回しの反復や、「直近の実況」と同じ書き出し・同じ文型・同じ締め方は避ける。',
-        '## 状況', json.dumps(situation_value, ensure_ascii=False, sort_keys=True),
-        '## 今回の焦点（この判断を中心に解説する）',
+        '## 状況', json.dumps({key: value for key, value in situation_value.items()
+                             if key != 'story_facts'}, ensure_ascii=False, sort_keys=True),
+        '## 今回の中心（この出来事を最初の2文までに名前を出して語る）',
         json.dumps(situation_value.get('focus') or {}, ensure_ascii=False),
-        '## 今回のマクロ切り口（全項目ではなくこの1〜2点だけを織り込む）',
+        '## 今回触れてよい数字の切り口（全項目ではなくこの1〜2点まで）',
         json.dumps(situation_value.get('macro_angles') or [], ensure_ascii=False),
         '## 直近の実況（この言い回しは使わない）',
         json.dumps(avoid, ensure_ascii=False),
@@ -1488,6 +1571,12 @@ PURPLE = re.compile(
     r'に他ならない|てやりましょう|てあげましょう|静かに|穏やか|深い余韻|'
     r'長く残|ゆっくり|落ち着き|帳面|土台|足元|心を定め|区切りをつけ|時を待つ|長い戦い')
 
+# owner 2026-12-22: the recap repeated one mould (「守りを選んだ・温存・次は〜が
+# 焦点です」) whatever happened.  One such phrase is ordinary; two are the mould.
+STOCK_PHRASES = re.compile(
+    r'焦点です|といったところです|布石|うかがえ|温存|立て直しを選|'
+    r'(?:攻勢|進軍|攻め)を(?:急が|急ぐ|控え|抑え|見送)|戦線を保|守り抜く判断|予定どおりに進')
+
 MILITARY_POLITE = re.compile(r'でありま(?:す|した|しょう|せん)')
 
 
@@ -1500,6 +1589,7 @@ def style_ok(text):
             and not HEDGING.search(text)
             and not DELEGATION.search(text)
             and not MILITARY_POLITE.search(text)
+            and len(STOCK_PHRASES.findall(text)) <= 1
             and len(PURPLE.findall(text)) <= 2)
 
 
@@ -1551,11 +1641,11 @@ def _fact_names(facts):
     for fact in facts:
         for key in ('ally', 'enemy', 'castle', 'card', 'general', 'target',
                     'source', 'item', 'hotspot_castle', 'top_general',
-                    'hero_castle', 'boss_staging_castle'):
+                    'hero_castle', 'boss_staging_castle', 'boss'):
             if _name(fact.get(key)):
                 names.add(fact[key])
         for key in ('captured', 'lost', 'cards', 'major_cards',
-                    'captured_castles', 'lost_castles'):
+                    'captured_castles', 'lost_castles', 'castles'):
             if isinstance(fact.get(key), list):
                 names.update(_clean_names(fact[key], 64))
         if isinstance(fact.get('major_card_counts'), dict):
@@ -1568,6 +1658,12 @@ def _fact_names(facts):
                     names.update(item for item in (_name(order.get(key))
                                                    for key in ('general', 'target')) if item)
     return names
+
+
+def _all_castles():
+    from . import hanjuku_chart as chart
+
+    return {name for chapter in range(1, 13) for name in chart.castles(chapter)}
 
 
 def _last_name(text, names):
@@ -1813,6 +1909,8 @@ def reflection_ok(text, facts):
 
 def focus_clear(text, focus, facts, max_names=4):
     """The first two sentences must name the focus; keep background names small."""
+    if any(fact.get('kind') == 'story' for fact in facts):
+        max_names = max(max_names, 6)     # a retold chain needs its people and castles
     if not isinstance(focus, dict):
         return True
     concrete = [focus[key] for key in ('general', 'target', 'card', 'castle', 'enemy', 'ally')
@@ -1855,7 +1953,9 @@ def _macro_claims_match(text, facts):
             return False
         return True
 
-    for sentence in re.split(r'(?<=[。！？])', text):
+    # A clause, not a sentence: "ほかの城は少人数で守り、資金は増えました" says
+    # nothing about the number of castles.
+    for sentence in re.split(r'(?<=[。！？、])', text):
         if not sentence:
             continue
         if re.search(r'(?:占領城|城の数|城)(?:は|が)', sentence):
@@ -1911,6 +2011,8 @@ def valid_text(text, facts):
     from .hanjuku_scene_grounding import castle_results_match, outcomes_match
 
     normalized = unicodedata.normalize('NFKC', text).replace('\u3000', ' ')
+    # The game itself counts 話; the checks below are written for 章.
+    normalized = re.sub(r'([0-9]+)話', r'\1章', normalized)
     if MILITARY_POLITE.search(normalized):
         return False
     if re.search(r'(?:この|直近の?)[0-9]+分', normalized):
@@ -1929,9 +2031,15 @@ def valid_text(text, facts):
         if token.endswith(('は', 'が', 'を', 'に', 'へ', 'で', 'と', 'も', 'の',
                            'や', 'から', 'まで', 'より')):
             continue
+        # An inflected verb before 城 is a relative clause ("奪い返した城",
+        # "敗れて城を"), unless it is a real castle missing from the snapshot.
+        if token.endswith(('た', 'て', 'る', 'つ', 'だ', 'べき')) and not any(
+                token.endswith(name) for name in _all_castles()):
+            continue
         if token.endswith(('失った', '奪った', '取った', '落とした', '守った',
                            '攻めた', '目指す', '戻った', '手にした', '保持する',
-                           '同じ', '別の', 'この', 'その', 'あの')):
+                           '同じ', '別の', 'この', 'その', 'あの',
+                           '残る敵の')):
             continue
         if re.search(r'ありません|ない|なし|[0０]', normalized[match.end():match.end() + 16]):
             continue
@@ -1990,6 +2098,8 @@ def valid_text(text, facts):
             r'(?:占領|奪取|奪還|制圧)(?:を)?(?:です|だ)?(?=[。、]|$)', '', castle_text)
         castle_text = re.sub(
             r'(?:占領|奪取|奪還|制圧)(?:を)?へ(?!成功|失敗|至|到達)', '', castle_text)
+        castle_text = re.sub(
+            r'(?:占領|奪取|奪還|制圧)の(?:行方|機会|準備|番|出番)', '', castle_text)
     if not castle_results_match(castle_text, _castle_grounding_facts(facts), allow_unnamed=True):
         return False
     if re.search(r'出撃(?:した|しました|完了)', normalized) and not any(

@@ -144,6 +144,15 @@ def _castle_results_match(text, facts, *, allow_unnamed=False):
             # A long narrative may say "城を失って" without repeating the name.
             # Accept it only when the snapshot has exactly one fact of that kind.
             matching = [fact for fact in facts if fact['kind'] == kind]
+            # "アファニアが陥落しました。この城は奪還にも成功した" refers back.
+            # "一度失ったブラックランドを" names the castle right after the verb.
+            following = re.match(r'(?:し|さ|れ)*た', after) if allow_unnamed else None
+            if following and any(text[match.end() + following.end():].startswith(fact['castle'])
+                                 for fact in matching if fact.get('castle')):
+                continue
+            earlier = _mentions(text[:match.start()], castles) if allow_unnamed else []
+            if earlier and any(fact.get('castle') == earlier[-1][2] for fact in matching):
+                continue
             if allow_unnamed and len(matching) == 1 and re.search(r'城|拠点', before):
                 continue
             return False
