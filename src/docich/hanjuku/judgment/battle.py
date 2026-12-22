@@ -1408,7 +1408,7 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
         # 卵落 depends on the generals' max HP, not on this panel. g1097 07:11:
         # ミックミー would have dropped the egg and was refused as unclassified.
         result.update(allowed=True, role='egg_drop_candidate_not_a_kill')
-    elif (card in EGG_CAPTURE_CARDS and not finished and not summoned
+    elif (card in EGG_LETHAL_CARDS and not finished and not summoned
             and not cur.get('card_combatants_changed')
             and cur.get('card_hp_unread')
             and (denial := _egg_denial_lethal_conditions(mem, cur, card=card)) is not None):
@@ -3128,7 +3128,7 @@ EGG_CAPTURE_CARDS = ('キャトルミュー', 'ファバード')
 # Owner 2026-12-22: a card that kills an egg holder outright is used at once,
 # before our own egg. グルミー (68) kills only through few enough soldiers, and
 # always drops the egg it does not kill, so it never serves the capture route.
-EGG_LETHAL_CARDS = (*EGG_CAPTURE_CARDS, 'グルミー')
+EGG_LETHAL_CARDS = ('キャトルミュー', 'グルミー', 'ファバード')  # ファバード halves us too
 
 
 def _kit_has_no_dropper(cur, rows, total):
@@ -3256,6 +3256,17 @@ def _egg_lethal_card(mem, cur, cards):
     return next((card for card in EGG_LETHAL_CARDS
                  if card in cards and card not in missing
                  and _egg_opening_lethal_base(mem, cur, card) is not None), None)
+
+
+def _egg_lethal_flow(cur):
+    """Whether an unselected card flow is on its way to kill this egg holder.
+
+    Such a flow goes before our own egg and before a retreat. Once the card was
+    chosen and its effect is still unproven, the ordinary rescue takes over.
+    """
+    flow = cur.get('card_flow') or {}
+    return bool((flow.get('egg_denial_lethal') or flow.get('egg_capture') or flow.get('lethal_only'))
+                and flow.get('stage') != 'announce' and not flow.get('selection_planned'))
 
 
 def _egg_capture_card(mem, cur, *, carried=None, listed=None):

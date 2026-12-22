@@ -23,7 +23,7 @@ from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
-from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW,
+from ..judgment.battle import (EGG_WALL_DAMAGE, _egg_lethal_flow, DEFENDER_SUMMON_OPEN_LIMIT, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS, DUEL_EVENT_WINDOW,
                                OPENING_RESOURCE_MENU_LIMIT,
                                CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
@@ -2350,8 +2350,10 @@ def battle_step(screen: Screen, mem):
         return _hp1_hold_step(mem, cur)
     if _egg_rescue_pending(cur):
         return [{'type': 'wait', 'ms': 50}]
-    dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due or denial_due)
-                   and not cur.get('card_flow'))
+    # The menu takes a few looks to draw; the flow keeps its turn until then.
+    dropper_due = (_egg_lethal_flow(cur)
+                   or (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due or denial_due)
+                       and not cur.get('card_flow')))
     if (not single_digit_finish and not dropper_due and not melee_followup
             and _general_egg_rescue_recheck(mem, cur)):
         return _human_menu_open(cur, 'survival', mem)

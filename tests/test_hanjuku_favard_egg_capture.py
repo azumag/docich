@@ -611,9 +611,44 @@ def test_the_look_picks_the_killing_card_and_else_returns_to_the_egg():
     assert not mem['battle']['survival'].get('cards_exhausted')
 
 
+def gurumi_memory(**cur):
+    return rescue_memory(enemy_soldiers=0, ally_soldiers=0, card_soldiers_current=True, **cur)
+
+
 def test_gurumi_needs_the_measured_soldiers():
     assert rules._egg_lethal_card(memory(), memory()['battle'], ['グルミー']) is None
-    mem = memory(enemy_soldiers=1, ally_soldiers=3)
-    cur = mem['battle']
-    current = rules._melee_balance(cur).get('soldiers_current')
-    assert (rules._egg_lethal_card(mem, cur, ['グルミー']) == 'グルミー') is (current is True)
+    mem = gurumi_memory()
+    assert rules._egg_lethal_card(mem, mem['battle'], ['グルミー', CARD]) == 'グルミー'
+
+
+@pytest.mark.parametrize('names', [['グルミー'], ['クースカン', 'グルミー']])
+def test_the_rescue_list_offers_gurumi_when_it_kills(names):
+    mem = gurumi_memory(card_flow={'card': None, 'stage': 'list', 'survival': True,
+                                   'list_ticks': 0, 'lethal_only': True})
+    mem['battle']['survival']['cards_checked'] = 1
+    out = p.card_list_step(cards(names, names.index('グルミー')), mem)
+    assert out == [p.pad('a')] and mem['battle']['cards_selected'] == ['グルミー']
+
+
+def test_a_slow_menu_does_not_hand_the_killing_card_to_our_egg(monkeypatch):
+    kit(monkeypatch, CARD)
+    mem = state(egg=2)
+    for _ in range(4):
+        p.battle_step(view(ally_hp=10, enemy_hp=26), mem)
+    assert mem['battle']['card_flow']['egg_denial_lethal'] is True
+    assert not records(mem, 'battle_egg_before_retreat')
+
+
+@pytest.mark.parametrize('flags', [
+    {'egg_denial_lethal': True, 'card': CARD, 'stage': 'menu'},
+    {'lethal_only': True, 'survival': True, 'card': None, 'stage': 'list', 'list_ticks': 0}])
+def test_the_open_menu_keeps_the_killing_card_before_our_egg(flags):
+    mem = rescue_memory(card_flow=dict(flags))
+    out = p.battle_menu_step(menu(['こうげき', 'たまごをつかう', 'きりふだ'], 1), mem)
+    assert mem['battle']['card_flow'] and not records(mem, 'battle_egg_card_preempt')
+    assert out != [p.pad('a')]          # the cursor is on the egg row
+
+
+def test_a_chosen_card_without_a_receipt_gives_way_to_the_egg():
+    cur = {'card_flow': {'egg_denial_lethal': True, 'stage': 'announce', 'selection_planned': True}}
+    assert not rules._egg_lethal_flow(cur)

@@ -41,7 +41,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt,
                                _defender_summon_last_resort, _defense_kit_read_unread, _egg_drop_trace,
                                EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_card,
-                               _egg_lethal_card, _kit_has_no_dropper,
+                               _egg_lethal_card, _egg_lethal_flow, _kit_has_no_dropper,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
@@ -1301,7 +1301,8 @@ def _hero_retreat_menu(screen, mem, cur):
     # A castle defense and an event duel cannot retreat (their menu has no
     # usable たいきゃく row), so never try to select it.
     if (not (egg_bait.retreat_due(mem, cur) or _hero_retreat_needed(cur))
-            or cur.get('side') == 'defense' or cur.get('event_duel')):
+            or cur.get('side') == 'defense' or cur.get('event_duel')
+            or _egg_lethal_flow(cur)):
         return None
     if _retreat_forbidden(mem, cur):
         if not cur.get('retreat_banned_noted'):
@@ -1779,13 +1780,15 @@ def _survival_card_list(screen, mem, cur, flow, names):
     # second copy is eligible only after two agreeing live lists show fewer
     # copies than at the previous selection. No consumption receipt is
     # inferred, and an unchanged/unreadable list cannot cause repeated A.
-    counts = {c: names.count(c) for c in SURVIVAL_CARDS if c in names}
+    # グルミー is no rescue card, except when it kills the egg holder outright.
+    pool = dict.fromkeys((*SURVIVAL_CARDS, *filter(None, [_egg_lethal_card(mem, cur, names)])))
+    counts = {c: names.count(c) for c in pool if c in names}
     same = counts == flow.get('counts')
     flow['count_readings'] = flow.get('count_readings', 0) + 1 if same else 1
     flow['counts'] = counts
     previous = rescue.setdefault('card_counts_at_selection', {})
     attempted = rescue['cards_attempted']
-    candidates = [c for c in SURVIVAL_CARDS if c in counts and (
+    candidates = [c for c in pool if c in counts and (
         c not in attempted or (type(previous.get(c)) is int
                               and counts[c] < previous[c]
                               and flow['count_readings'] >= 2))]
@@ -2997,7 +3000,8 @@ def battle_menu_step(screen: Screen, mem):
     retreat = _hero_retreat_menu(screen, mem, cur)
     if retreat is not None:
         return retreat
-    if flow and _white_egg_available(screen) and _dying_with_egg(mem, cur):
+    if (flow and not _egg_lethal_flow(cur)
+            and _white_egg_available(screen) and _dying_with_egg(mem, cur)):
         rescue = _survival_state(mem, cur)
         if (not cur.get('egg_selected') and not cur.get('egg_battle') and not mem.get('egg_battle')
                 and not cur.get('egg_menu_unavailable_seen') and not cur.get('summon_egg_unavailable')
