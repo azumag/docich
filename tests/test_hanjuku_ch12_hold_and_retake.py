@@ -67,7 +67,30 @@ def test_one_boss_wave_leads_the_reinforcements_when_none_is_marching():
     thin = [i for i, o in enumerate(orders) if o.get('thin_garrison') is True]
     due = [i for i, o in enumerate(orders) if '到着確認' in o.get('note', '')]
     assert len(boss) >= 2 and thin and due, orders
-    assert boss[0] < min(thin) < due[0] < boss[1], orders
+    assert boss[0] < due[0] < min(thin) < boss[1], orders
+
+
+def test_reads_and_reinforcements_go_first_again_while_a_wave_marches():
+    mem = ready(roster_read_due={'アファニア': 900})
+    mem['world']['sorties'] = marching_wave()
+    orders = plan(mem)
+    due = next(i for i, o in enumerate(orders) if '到着確認' in o.get('note', ''))
+    assert due < min(i for i, o in enumerate(orders)
+                     if is_boss(o) and o.get('source_probe') is not True), orders
+
+
+@pytest.mark.parametrize('row,marching', [
+    ({}, True),
+    ({'status': 'launched_unconfirmed', 'target': None, 'planned_target': 'ボス'}, True),
+    ({'tick': None}, False),
+    ({'tick': 9000}, False),
+    ({'tick': 1000 - replan.SORTIE_BUSY_TICKS}, False),
+    ({'status': 'arrived'}, False),
+    ({'target': 'アファニア'}, False)])
+def test_only_a_wave_inside_its_march_window_counts(row, marching):
+    mem = ready()
+    mem['world']['sorties'] = {'w1': {**marching_wave()['w1'], **row}}
+    assert replan._boss_wave_marching(mem) is marching
 
 
 def test_retakes_still_lead_the_boss_wave(monkeypatch):

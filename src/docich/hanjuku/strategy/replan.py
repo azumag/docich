@@ -1404,9 +1404,18 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
 
 
 def _boss_wave_marching(mem):
-    """True while a sortie launched at the boss castle is still on the road."""
+    """True while a recently launched boss sortie is still recorded on the road.
+
+    This only takes turns between boss waves and the other work, so the window
+    is the short ``SORTIE_BUSY_TICKS`` (about ten minutes), not the distance
+    limit of up to 2400 ticks: a lost or camped wave must not hold the next one
+    back for an hour. A record without a tick is no evidence of a march.
+    """
+    now = int(mem.get('tick') or 0)
     return any(isinstance(s, dict) and s.get('status') in ('en_route', 'launched_unconfirmed')
                and chart.is_boss_castle(s.get('target') or s.get('planned_target'))
+               and type(s.get('tick')) is int
+               and 0 <= now - s['tick'] < SORTIE_BUSY_TICKS
                for s in (_world(mem).get('sorties') or {}).values())
 
 
@@ -3660,22 +3669,24 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # 敵の攻撃が続く第12話では、発進できるのは数分に1件だけである。g1754
     # 2026-12-22 15:34-16:19 は発進7件が奪還と一覧の確認で尽き、守備補充の後ろに
     # 並んだ11件のボス波が1件も出なかった。拠点が整っている間は、奪還の直後に
-    # ボス波を1件だけ上げ、読むだけの確認は後ろへ回す（一覧はボス波でも開く）。
-    # ボスへ行軍中の将軍が居る間は守備補充を先にし、両者が交互に出るようにする。
+    # ボス波を1件だけ上げ、読むだけの確認は後ろへ回す。
+    # ボスへ行軍中の将軍が居る間は元の順（確認・守備補充が先）に戻すので、両者は
+    # 交互に出て、確認が期限切れまで置き去りにならない。
     # 奪還の通り道を開ける補充（retake_gate）は常に先に出す。
     boss_queue = [*waves, *boss_wave_orders]
     lead_due, late_due, lead_wave = due_orders, [], []
     lead_thin, late_thin = thin_moves, []
-    concrete = [o for o in boss_queue if o.get('source_probe') is not True]
-    if concrete and routes.staging_phase(mem) == 'ready':
-        boss_queue = [*concrete, *(o for o in boss_queue if o.get('source_probe') is True)]
-        lead_due, late_due = [], due_orders
-        if not _boss_wave_marching(mem):
-            lead_wave, boss_queue = boss_queue[:1], boss_queue[1:]
+    if routes.staging_phase(mem) == 'ready' and not _boss_wave_marching(mem):
+        wave = next((o for o in boss_queue if o.get('source_probe') is not True
+                     and chart_adjust.startable(o, situation) is None), None)
+        if wave is not None:
+            lead_wave = [wave]
+            boss_queue = [o for o in boss_queue if o is not wave]
+            lead_due, late_due = [], due_orders
             lead_thin = [o for o in thin_moves if o.get('retake_gate') is True]
             late_thin = [o for o in thin_moves if o.get('retake_gate') is not True]
     for order in (*lead_due, *hub_gather, *home_relay, *front, *urgent_retakes, *lead_thin,
-                  *lead_wave, *late_thin, *late_due, *staffing, *boss_queue,
+                  *lead_wave, *late_due, *late_thin, *staffing, *boss_queue,
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):
