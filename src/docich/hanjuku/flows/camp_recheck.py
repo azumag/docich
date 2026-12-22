@@ -19,6 +19,7 @@ READ_LIMIT = 3
 STATUS_CLOSE_READ_LIMIT = 4
 TEXT_GAP_LIMIT = 3               # unreadable text frames between two recall screens
 ARRIVAL_READ_LIMIT = 3
+RESEND_LIMIT = 3          # returns re-allowed for one general still seen camping
 ARRIVAL_RETRY_TICKS = 120
 
 
@@ -887,7 +888,10 @@ def _named_step(screen, mem, frame, state):
             row = _scope(mem).get(actor)
             if row is not None:
                 request = _arrival_request(mem, actor, row)
-                if (info.get('location') != 'castle' and house.location_row(screen) not in house.MARCH_LOCATIONS
+                # The field panel prints no location sentence: its y=151 row is the
+                # map behind it. The tent menu that opened it is the evidence.
+                if (info.get('location') != 'castle' and not info.get('carry_waiting')
+                        and not any(phrase in screen.text for phrase in house.MARCH_LOCATIONS)
                         and _release_stale_request(mem, actor, row, request)):
                     request = None
                 sent = request is not None
@@ -1104,7 +1108,10 @@ def _arrival_request(mem, actor, row):
             or roster_receipts.run_identity(proof.get('identity')) != identity
             or type(proof.get('chapter')) is not int or proof['chapter'] != mem.get('chapter')
             or type(proof.get('requested_tick')) is not int
-            or not row['tick'] <= proof['requested_tick'] <= mem['tick']):
+            or not row['tick'] <= proof['requested_tick'] <= mem['tick']
+            # A released send is over: the global record still holds it, and
+            # binding it again would release it again without any new send.
+            or proof['requested_tick'] <= (row['released_tick'] if type(row.get('released_tick')) is int else -1)):
         return None
     trace = proof.get('request_trace')
     if (not isinstance(trace, dict) or roster_receipts.run_identity(trace) != identity
@@ -1126,11 +1133,14 @@ def _release_stale_request(mem, actor, row, request):
     (g1754 2026-12-22 20:07: refused as already sent, out until 20:43).
     """
     from ..decision_log import _record
-    if request is None or mem['tick'] - request['requested_tick'] < ARRIVAL_RETRY_TICKS:
+    resends = row['resends'] if type(row.get('resends')) is int else 0
+    if (request is None or resends >= RESEND_LIMIT
+            or mem['tick'] - request['requested_tick'] < ARRIVAL_RETRY_TICKS):
         return False
-    row.update(arrival_request=None, arrival_reads=0, attempts=0)
+    row.update(arrival_request=None, arrival_reads=0, attempts=0, resends=resends + 1,
+               released_tick=request['requested_tick'])
     _record(mem, 'camp_recall_resend', chart_step=None, general=actor,
-            observed_metric={'requested_tick': request['requested_tick'],
+            observed_metric={'requested_tick': request['requested_tick'], 'resend': resends + 1,
                              'age': mem['tick'] - request['requested_tick']},
             reason='帰還を送ってから時間がたっても本人が野営にいると実ステータスで確認したため、帰還を出し直せるようにする')
     return True

@@ -198,6 +198,38 @@ def test_a_general_still_in_his_tent_long_after_the_send_is_recalled_again():
     assert 'camp_recall_resend' in [r['decision'] for r in mem['_records']]
 
 
+def test_a_released_send_is_not_bound_again_and_resends_are_bounded():
+    mem = memory(); verification = _flow(mem)['recall_verification']
+    row = _flow(mem)['retreat_rechecks'][ACTOR]
+    for count in range(1, c.RESEND_LIMIT + 1):
+        mem['tick'] = verification['requested_tick'] + c.ARRIVAL_RETRY_TICKS
+        assert c._release_stale_request(mem, ACTOR, row, c._arrival_request(mem, ACTOR, row)) is True
+        assert row['resends'] == count
+        # The global record still names the old send after an interrupted menu.
+        assert c._arrival_request(mem, ACTOR, {**row, 'arrival_request': verification}) is None
+        verification['requested_tick'] = mem['tick']      # a new return was sent
+        row['arrival_request'] = c._arrival_request(mem, ACTOR, {**row, 'arrival_request': verification})
+        assert row['arrival_request'] is not None
+    mem['tick'] += c.ARRIVAL_RETRY_TICKS
+    assert c._release_stale_request(mem, ACTOR, row, c._arrival_request(mem, ACTOR, row)) is False
+
+
+@pytest.mark.parametrize('phrase', ['しんぐんちゅうです', 'いまこちらにむかっております'])
+def test_a_general_who_may_be_marching_is_not_recalled_again(phrase):
+    mem = memory(); row = _flow(mem)['retreat_rechecks'][ACTOR]
+    row.update(attempts=1, arrival_reads=3)
+    mem['tick'] = _flow(mem)['recall_verification']['requested_tick'] + c.ARRIVAL_RETRY_TICKS
+    from test_hanjuku_chart_bot import Canvas, camp_menu
+    assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('a')]
+    assert p.camp_recall_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
+    screen = parse(status(ACTOR, main=False, hp=16))
+    extra = Canvas(); extra.text(24, 151, phrase)
+    screen.lines = [*screen.lines, *parse(extra.frame()).lines]
+    screen.text += phrase
+    assert p.camp_recall_step(screen, mem, FRAME) == [p.pad('b')]
+    assert not (_recall_owner(mem) or None) and row['attempts'] == 1
+
+
 def test_same_observed_camp_stays_suppressed_after_sent_arrival_budget_is_spent():
     from test_hanjuku_camp_proof_binding import opened
     mem = memory(); row = _flow(mem)['retreat_rechecks'][ACTOR]
