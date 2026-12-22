@@ -3346,3 +3346,51 @@ def test_post_month_yes_no_release_clears_when_the_event_ends():
     # prompt later in the same month is still recorded once more.
     post.step(Screen([], None, '', kind='map'), mem, None)
     assert 'yes_no_ceded' not in state
+
+
+def _recall_on_castle(mem, *, camp_kind=None):
+    state = _wait_recall_state(mem, name='ゼウス')
+    state['statuses'] = {'ゼウス': {'location': 'camp'}, 'ヴィーナス': {'location': 'castle'}}
+    state['dirty'] = ['ゼウス']
+    _flow(mem)['recall'] = {
+        'stage': 'menu', 'target': [140, 120], 'last_seen': [140, 120], 'steps': 1,
+        'general': 'ゼウス', 'fort_actor': 'ゼウス', 'task_recall': True,
+        'camp_kind': camp_kind}
+    return state
+
+
+def _castle_menu():
+    return Screen([], (40, 184), 'しゅつげきステータス', kind='castle_menu')
+
+
+def test_recall_that_opens_a_castle_reads_its_name_instead_of_retrying():
+    # g1754 2026-12-22 18:30/18:35/18:38 チコリ: the camp recall's A opened a
+    # castle menu, B closed it, and the task was queued again.
+    mem = memory(month='2-12')
+    state = _recall_on_castle(mem)
+    assert post.step(_castle_menu(), mem, None) == []
+    assert 'recall' not in _flow(mem)
+    assert state['stage'] == 'locate_info'
+    with patch.object(post, 'menu_to', return_value='here'):
+        assert post.step(_castle_menu(), mem, None) == [pad('a')]
+    assert post.step(native_castle_panel(residents=('ゼウス',)), mem, None) == [pad('b')]
+    assert state['stage'] == 'process' and state['tasks'] == []
+    assert 'ゼウス' in _world(mem)['garrison']['アルマムーン']
+    assert state['statuses']['ゼウス']['location'] == 'castle'
+    assert state['statuses']['ゼウス']['castle'] == 'アルマムーン'
+    assert 'ゼウス' not in state['dirty']
+    assert not any(r['decision'] in ('camp_recall_wrong_menu', 'post_month_recall_requeued')
+                   for r in mem['_records'])
+
+
+def test_recall_next_to_a_castle_does_not_place_the_camper_in_it():
+    mem = memory(month='2-12')
+    state = _recall_on_castle(mem, camp_kind='tent')
+    assert post.step(_castle_menu(), mem, None) == [pad('b')]   # the tent gets its retry
+    assert _flow(mem)['recall']['stage'] == 'to_camp'
+    _flow(mem)['recall']['stage'] = 'menu'
+    assert post.step(_castle_menu(), mem, None) == []
+    assert post.step(native_castle_panel(residents=('ヴィーナス',)), mem, None) == [pad('b')]
+    assert state['stage'] == 'process' and state['tasks'] == []
+    assert state['statuses']['ゼウス']['location'] == 'camp'
+    assert 'ゼウス' not in _world(mem).get('garrison', {}).get('アルマムーン', [])

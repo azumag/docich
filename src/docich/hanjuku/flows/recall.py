@@ -2225,6 +2225,16 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 foreign_menu = True
         elif screen.kind != 'text':
             state.pop('foreign_menu_waits', None)
+        if (foreign_menu and screen.kind == 'castle_menu' and state.get('task_recall')
+                and (state.get('camp_kind') is None or state.get('menu_reopens'))):
+            # The named SELECT put the cursor on him and the A opened a castle:
+            # he is home. Closing it as a missed tent reran roster -> SELECT ->
+            # A -> B for the same general all month (g1754 2026-12-22 18:30-18:38,
+            # チコリ, three rounds). Read which castle this is instead. A tent
+            # that was really seen gets its body-cell retry first.
+            from . import post_month_status
+            if post_month_status.recall_opened_castle(mem, state):
+                return []
         if foreign_menu:
             state.pop('foreign_menu_waits', None)
             reopens = state['menu_reopens'] = int(state.get('menu_reopens') or 0) + 1
