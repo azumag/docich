@@ -483,6 +483,28 @@ def _mark_recall_interrupted(mem):
     _flow(mem)['recall_interrupted'] = int(mem.get('tick') or 0)
 
 
+def yield_to_house_arrival(mem):
+    """Drop the recall because the house guest is on screen.
+
+    An A that was already sent may have been accepted. It stays on record as an
+    unconfirmed dispatch, so the monthly task closes without a second order; an
+    unsent one is an ordinary interruption with a free retry.
+    """
+    _mark_recall_interrupted(mem)
+    state = _flow(mem).pop('recall', None) or {}
+    tick = int(mem.get('tick') or 0)
+    if not state.get('input_sent'):
+        _flow(mem)['recall_interrupted'] = tick
+        return
+    _flow(mem).pop('recall_interrupted', None)
+    _flow(mem)['recall_verification'] = {
+        **state, 'general': state.get('general') or state.get('fort_actor'),
+        'status': coerce_recall_verification_status(RecallVerificationStatus.DISPATCH_UNCONFIRMED),
+        'identity': roster_receipts.run_identity(mem.get('_run_identity')),
+        'chapter': mem.get('chapter'), 'interrupted': True, 'interrupted_tick': tick,
+        'requested_tick': state['requested_tick'] if type(state.get('requested_tick')) is int else tick}
+
+
 def note_battle_interruption(screen, mem):
     """Mark a recall interrupted by combat even when combat owns the screen.
 
