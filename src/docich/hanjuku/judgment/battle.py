@@ -1408,7 +1408,7 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
         # 卵落 depends on the generals' max HP, not on this panel. g1097 07:11:
         # ミックミー would have dropped the egg and was refused as unclassified.
         result.update(allowed=True, role='egg_drop_candidate_not_a_kill')
-    elif (card in EGG_CAPTURE_CARDS and not finished and not summoned
+    elif (card in EGG_LETHAL_CARDS and not finished and not summoned
             and not cur.get('card_combatants_changed')
             and cur.get('card_hp_unread')
             and (denial := _egg_denial_lethal_conditions(mem, cur, card=card)) is not None):
@@ -2373,18 +2373,17 @@ def _egg_plan(mem, cur):
     # (kit 不明の戦闘は flows が確認済み携行の残りで判定する)。
     missing = set(cur.get('cards_missing') or ())
     held = [row['name'] for row in rows
-            if row['name'] in EGG_CAPTURE_CARDS and type(row['available']) is int
+            if row['name'] in EGG_LETHAL_CARDS and type(row['available']) is int
             and row['available'] > 0] if kit is not None else []
     capture_card = _egg_capture_card(mem, cur, carried=held)
     if capture_card is not None:
         plan['capture'] = capture_card
         plan['capture_evidence'] = _egg_capture_conditions(mem, cur, card=capture_card)
         plan['verdict'] = 'capturable'
-    elif kit is not None and _kit_has_no_dropper(cur, rows, total):
-        # 自軍卵あり時は敵の卵を拾えないため、携行に卵落とし札がないと確定できる
-        # 時だけ、対象札で敵を一撃で倒して召喚を封じる。卵落とし札がある時は
-        # そちらが優先される (kit不明時は「ない」と確定できないので発火しない)。
-        for card in EGG_CAPTURE_CARDS:
+    elif kit is not None and _kit_has_no_dropper(cur, (), total):
+        # Owner 2026-12-22: 一撃で倒せる札は、自軍の卵や卵落とし札より先に使う。
+        # この戦闘で卵落とし札を既に試した後だけは重ね撃ちしない。
+        for card in EGG_LETHAL_CARDS:
             if card in held and card not in missing:
                 evidence = _egg_denial_lethal_conditions(mem, cur, card=card)
                 if evidence is not None:
@@ -2433,9 +2432,7 @@ def _egg_plan(mem, cur):
         cur['egg_plan'] = plan
         return plan
     if plan.get('opening_lethal') is not None:
-        # 卵落とし札なし確定時のみ opening_lethal を立てる。ここへ来るのは
-        # cards_missing の札だけが droppers に残る場合で、代入せず開幕封じへ回す
-        # (droppers 一覧自体は表示・監査用に残す)。
+        # 一撃で倒せる札が先。droppers 一覧は表示・監査用に残す。
         cur['egg_plan'] = plan
         return plan
     plan['dropper'] = preferred
@@ -2573,18 +2570,25 @@ def _egg_capture_tactics(mem, cur, enemy, plan, *, carried=None, ledger_step=Non
                        '拾うため開幕で使用（卵落札より優先）')}]
 
 
-def _egg_denial_lethal_tactics(mem, cur, enemy, plan):
-    """自軍卵あり・卵落とし札なし確定時の開幕一撃卵封じ tactic (0件か1件)。"""
+def _egg_denial_lethal_tactics(mem, cur, enemy, plan, *, carried=None, ledger_step=None):
+    """卵持ちの敵を開幕の一撃で倒す tactic (0件か1件)。
+
+    出撃注文が分からない戦闘は、確認済み携行の残り ``carried`` で判定する。
+    """
     card = plan.get('opening_lethal') if isinstance(plan, dict) else None
-    if not card:
+    evidence = plan.get('opening_lethal_evidence') if card else None
+    if (not card and isinstance(plan, dict) and not plan.get('kit_known')
+            and _kit_has_no_dropper(cur, (), plan.get('max_hp_sum'))):
+        card = _egg_lethal_card(mem, cur, carried or ())
+        evidence = _egg_denial_lethal_conditions(mem, cur, card=card) if card else None
+    if not card or evidence is None:
         return []
     step = cur.get('step')
     return [{'enemy': enemy, 'card': card, 'open': True, 'step': step,
-             'tactic_id': f"eggdenial:{step}:{card}",
-             'egg_denial_lethal': True,
-             'egg_denial_evidence': plan.get('opening_lethal_evidence'),
-             'note': (f'自軍に卵があり携行に卵落とし札がないため、卵持ちの敵を{card}で'
-                      '一撃で倒して召喚を封じるため開幕で使用')}]
+             'tactic_id': f"eggdenial:{ledger_step or step}:{card}",
+             'egg_denial_lethal': True, 'egg_denial_evidence': evidence,
+             **({'kit_step': ledger_step} if ledger_step else {}),
+             'note': f'卵持ちの敵を{card}で一撃で倒し、卵を使わせないため開幕で使用'}]
 
 
 def _watch_egg_drop(cur, card, hp, evidence):
@@ -3121,6 +3125,10 @@ def _own_egg_present(mem, cur):
 
 EGG_CAPTURE_CARD = 'ファバード'
 EGG_CAPTURE_CARDS = ('キャトルミュー', 'ファバード')
+# Owner 2026-12-22: a card that kills an egg holder outright is used at once,
+# before our own egg. グルミー (68) kills only through few enough soldiers, and
+# always drops the egg it does not kill, so it never serves the capture route.
+EGG_LETHAL_CARDS = ('キャトルミュー', 'グルミー', 'ファバード')  # ファバード halves us too
 
 
 def _kit_has_no_dropper(cur, rows, total):
@@ -3165,7 +3173,7 @@ def _egg_opening_lethal_base(mem, cur, card):
     ``_egg_plan`` と ``_card_damage_gate`` から呼ばれるため、そのどちらも
     呼ばない。
     """
-    if card not in EGG_CAPTURE_CARDS:
+    if card not in EGG_LETHAL_CARDS:
         return None
     if not isinstance(mem, dict) or not isinstance(cur, dict):
         return None
@@ -3189,9 +3197,11 @@ def _egg_opening_lethal_base(mem, cur, card):
     target_kind = _card_damage_context(mem, cur)['target_kind']
     if target_kind == 'unknown' and hp_only_unclassified and max_hp is not None:
         target_kind = 'general'
+    soldiers = (cur.get('enemy_soldiers') if _melee_balance(cur).get('soldiers_current') is True
+                else None)
     estimate = reference.card_damage_estimate(
         card, target_kind=target_kind,
-        enemy_name=enemy, enemy_hp=max_hp, ally_soldiers=None, enemy_soldiers=None)
+        enemy_name=enemy, enemy_hp=max_hp, ally_soldiers=None, enemy_soldiers=soldiers)
     if estimate['lethal'] is not True:
         return None
     return max_hp, estimate
@@ -3206,6 +3216,8 @@ def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
     ``_egg_plan`` と ``_card_damage_gate`` から呼ばれるため、そのどちらも
     呼ばない。
     """
+    if card not in EGG_CAPTURE_CARDS:
+        return None                      # グルミー only denies the enemy egg
     base = _egg_opening_lethal_base(mem, cur, card)
     if base is None:
         return None
@@ -3223,20 +3235,40 @@ def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
 
 
 def _egg_denial_lethal_conditions(mem, cur, card=EGG_CAPTURE_CARD):
-    """自軍卵あり×敵卵ありで、対象札が最大HP基準で一撃致死となる根拠。
+    """敵卵ありで、対象札が最大HP基準で一撃致死となる根拠 (卵奪取が成立しない時)。
 
-    卵落とし札の不在確認は呼び出し元 (``_egg_plan``) が行うため、ここでは
-    携行を見ない。敵を倒して召喚を封じるだけで、敵の卵は拾えない。
+    携行はここでは見ない。自軍の卵の残数が未読でも、倒せば召喚を封じられる
+    ことに変わりはないので成立させる (owner 2026-12-22)。
     """
     base = _egg_opening_lethal_base(mem, cur, card)
-    if base is None or not _own_egg_present(mem, cur):
+    if base is None or _egg_capture_conditions(mem, cur, card=card) is not None:
         return None
     max_hp, estimate = base
     return {'has_egg': True,
-            'own_egg': 'observed_positive', 'mode': 'no_dropper_lethal',
+            'own_egg': 'observed_positive' if _own_egg_present(mem, cur) else 'unread',
+            'mode': 'opening_lethal',
             'enemy_max_hp': max_hp, 'lethal': True,
             'damage_lower_bound': estimate['damage_lower_bound'],
             'enemy_panel_egg_seen': cur.get('enemy_panel_egg_seen')}
+
+
+def _egg_lethal_card(mem, cur, cards):
+    """The first of ``cards`` that kills this egg holder outright, or None."""
+    missing = cur.get('cards_missing') or () if isinstance(cur, dict) else ()
+    return next((card for card in EGG_LETHAL_CARDS
+                 if card in cards and card not in missing
+                 and _egg_opening_lethal_base(mem, cur, card) is not None), None)
+
+
+def _egg_lethal_flow(cur):
+    """Whether an unselected card flow is on its way to kill this egg holder.
+
+    Such a flow goes before our own egg and before a retreat. Once the card was
+    chosen and its effect is still unproven, the ordinary rescue takes over.
+    """
+    flow = cur.get('card_flow') or {}
+    return bool((flow.get('egg_denial_lethal') or flow.get('egg_capture') or flow.get('lethal_only'))
+                and flow.get('stage') != 'announce' and not flow.get('selection_planned'))
 
 
 def _egg_capture_card(mem, cur, *, carried=None, listed=None):
@@ -3627,6 +3659,8 @@ def _card_advantage_conservation(mem, cur, card, *, gate=None):
             gate.get('egg_capture') or gate.get('egg_denial_lethal')
             or gate.get('role') in {'egg_capture_lethal', 'egg_drop_candidate_not_a_kill'}):
         return None
+    if _egg_opening_lethal_base(mem, cur, card) is not None:
+        return None                      # an egg holder it kills outright: at once
     if _critical_survival_needed(cur) or _dying_with_egg(mem, cur):
         return None
     if _egg_race_pressure(mem, cur):
