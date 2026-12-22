@@ -61,6 +61,9 @@ def ready(**kw):
 def test_one_boss_wave_leads_the_reinforcements_when_none_is_marching():
     # g1754 2026-12-22: 45分に発進7件。補充と確認の後ろのボス波は1件も出なかった。
     mem = ready(roster_read_due={'アファニア': 900})
+    # アファニア・ファンゴルの3人目までは例外でボス波より先（別のテスト）。
+    for castle in replan.CH12_FRONT_CASTLES:
+        mem['world']['garrison'][castle] = [f'{castle}{i}' for i in range(3)]
     orders = plan(mem)
     boss = [i for i, o in enumerate(orders)
             if is_boss(o) and o.get('source_probe') is not True]
@@ -150,7 +153,7 @@ def test_single_defender_castles_are_reinforced_while_a_boss_wave_marches():
     orders = plan(mem)
     thin = [i for i, o in enumerate(orders) if o.get('thin_garrison') is True]
     boss = [i for i, o in enumerate(orders) if is_boss(o)]
-    assert len(thin) == replan.THIN_GARRISON_LIMIT, orders
+    assert len(thin) == replan.CONTESTED_LIMIT, orders
     assert boss and max(thin) < min(boss), orders
     assert all(orders[i]['source'] == HUB and orders[i]['purpose'] == 'move' for i in thin)
     names = [o['general'] for o in orders if o['general'] != replan.MOVE_ANY_GENERAL]
@@ -162,16 +165,47 @@ def test_a_small_hub_keeps_its_generals():
     assert not any(o.get('thin_garrison') for o in plan(mem))
 
 
-def test_a_castle_with_two_defenders_or_a_marching_transfer_is_left_alone():
-    mem = state()
+def full(mem):
     for castle in NORMAL:
         if castle not in (HUB, HOME):
-            mem['world']['garrison'][castle] = [f'守り{castle}', f'副{castle}']
+            mem['world']['garrison'][castle] = [
+                f'守り{castle}{i}' for i in range(replan._garrison_want(mem, castle))]
+
+
+def test_chapter_12_holds_three_and_two_far_from_the_boss():
+    # オーナー 2026-12-22: 守備3人は最低必要、遠い城は2人でよい。
+    mem = state()
+    assert {c: replan._garrison_want(mem, c) for c in NORMAL} == {
+        c: 2 if c in replan.CH12_REAR_CASTLES else 3 for c in NORMAL}
+    assert set(replan.CH12_REAR_CASTLES + replan.CH12_FRONT_CASTLES) <= set(NORMAL)
+
+
+def test_the_two_front_castles_are_filled_to_three_first():
+    mem = ready()
+    moves = replan._thin_garrison_moves(mem, replan._owned(mem), set())
+    assert sorted(o['target'] for o in moves) == sorted(replan.CH12_FRONT_CASTLES * 2)
+    assert all(o.get('contested') is True for o in moves)
+
+
+def test_a_reinforced_castle_does_not_send_its_defenders_back():
+    mem = ready()
+    full(mem)
+    mem['world']['garrison'][HUB] = [HERO]
+    owned = replan._owned(mem)
+    assert not [o for o in plan(mem) if o.get('staging_follower') is True
+                and o['source'] != HOME], owned
+
+
+def test_a_castle_with_enough_defenders_or_a_marching_transfer_is_left_alone():
+    mem = state()
+    full(mem)
     assert replan._thin_garrison_moves(mem, replan._owned(mem), set()) == []
     mem = state()
     first = replan._thin_garrison_moves(mem, replan._owned(mem), set())[0]['target']
     again = replan._thin_garrison_moves(mem, replan._owned(mem), set(), {first})
-    assert first not in {o['target'] for o in again}
+    counts = [sum(o['target'] == first for o in moves)
+              for moves in (replan._thin_garrison_moves(mem, replan._owned(mem), set()), again)]
+    assert counts == [2, 1]
 
 
 def test_every_lost_castle_gets_a_retake_before_the_boss_waves(monkeypatch):
@@ -245,15 +279,14 @@ def _thin(mem, castle):
 def test_a_castle_under_attack_is_reinforced_beyond_two_defenders():
     # g1754 2026-12-22 16:36-17:13: シュガーとカインの2名で5回守り、増援0で落ちた。
     mem = state()
-    for castle in NORMAL:
-        if castle not in (HUB, HOME):
-            mem['world']['garrison'][castle] = [f'守り{castle}', f'副{castle}']
+    full(mem)
+    mem['world']['garrison']['ファンゴル'] = ['シュガー', 'カイン']
     mem['defense_seen'] = {'ファンゴル': 950}
     moves = _thin(mem, 'ファンゴル')
     assert len(moves) == 2 and len({o['general'] for o in moves}) == 2
     assert [o.get('contested') for o in moves] == [True, None]     # the 4th waits for the boss wave
     mem['tick'] = 950 + replan.CONTESTED_TICKS + 1
-    assert _thin(mem, 'ファンゴル') == []
+    assert len(_thin(mem, 'ファンゴル')) == 1               # three are enough again
 
 
 def test_generals_already_on_the_way_count_as_defenders():
@@ -277,6 +310,9 @@ def test_the_reinforcement_of_an_attacked_castle_leads_the_boss_wave():
 
 def test_a_quiet_castle_with_one_defender_is_not_forgotten():
     mem = state()
+    full(mem)
+    mem['world']['garrison']['ファンゴル'] = ['a', 'b']
+    mem['world']['garrison']['ブラックランド'] = ['c']
     mem['defense_seen'] = {'ファンゴル': 950}
     targets = [o['target'] for o in replan._thin_garrison_moves(mem, replan._owned(mem), set())]
     assert targets[0] == 'ファンゴル' and len(set(targets)) > 1, targets
@@ -294,6 +330,8 @@ def test_an_unread_or_beaten_garrison_counts_as_one_defender(garrison):
 def test_a_castle_read_as_empty_needs_one_more_than_an_unread_one():
     mem = state(defense_seen={'ファンゴル': 950})
     mem['world']['garrison']['ファンゴル'] = []
+    mem['world']['garrison'].update({c: ['x', 'y', 'z'] for c in NORMAL
+                                     if c not in (HUB, HOME, 'ファンゴル')})
     empty = sum(o.get('contested') is True for o in _thin(mem, 'ファンゴル'))
     mem['world']['garrison']['ファンゴル'] = None
     assert empty == sum(o.get('contested') is True for o in _thin(mem, 'ファンゴル')) + 1

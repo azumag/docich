@@ -1263,6 +1263,8 @@ def _staging_moves(mem, owned, garrison, busy, has_boss_wave=True):
             keep = _hero_move_source_keep(mem, donor)
             if NAME in live:
                 keep = max(keep, 2)
+            if chapter == 12:
+                keep = max(keep, _garrison_want(mem, donor))   # do not undo its reinforcement
             spares = [g for g in live if g != NAME and not _boss_companion_unfit(mem, g)]
             spares = _sortie_ordered(mem, spares, weakest_first=True)
             for general in spares[:max(0, min(len(set(live)) - keep, want))]:
@@ -1355,6 +1357,11 @@ THIN_GARRISON_SPARES = 4     # the hub keeps at least this many for its sorties
 # Owner 2026-12-22: ファンゴルがすぐ取り返される、守りの人数が足りない. g1754 held it
 # with one general (lost 15:56), then with two against five attacks in half an hour
 # (lost 17:13); two counted as enough, so nobody else was ever sent.
+# Owner 2026-12-22: 第12話は守備3人が最低必要、とくにファンゴル・アファニア。
+# アルマムーン・ラグナグ・アトランテなど、ボスから遠く狙われにくい城は2人でよい。
+CH12_GARRISON_WANT = 3
+CH12_FRONT_CASTLES = ('ファンゴル', 'アファニア')
+CH12_REAR_CASTLES = ('アルマムーン', 'ラグナグ', 'アトランテ', 'ユーフォニア')
 CONTESTED_TICKS = 3600       # about two months: the enemy returns to the castle it wants
 CONTESTED_WANT = 4           # defenders a recently attacked castle should hold
 CONTESTED_FIRST = 3          # up to this many are sent before the next boss wave
@@ -1368,6 +1375,16 @@ def _contested(mem, castle):
     """The enemy attacked this castle within the last ``CONTESTED_TICKS``."""
     tick = (mem.get('defense_seen') or {}).get(castle)
     return type(tick) is int and 0 <= int(mem.get('tick') or 0) - tick <= CONTESTED_TICKS
+
+
+def _garrison_want(mem, castle):
+    """Defenders this castle should hold while the hub has generals to spare."""
+    base = (CH12_GARRISON_WANT
+            if mem.get('chapter') == 12 and castle not in CH12_REAR_CASTLES
+            else THIN_GARRISON_WANT)
+    if not _contested(mem, castle):
+        return base
+    return CONTESTED_WANT if base >= CH12_GARRISON_WANT or mem.get('chapter') != 12 else base + 1
 
 
 def _inbound_defenders(mem, castle, heading=()):
@@ -1414,7 +1431,7 @@ def _boss_wave_turn(mem):
 def _thin_garrison_moves(mem, owned, busy, heading=()):
     """第11・12話のボス攻略中、守備の薄い城へハブから将軍を先に送る移動。
 
-    通常は2名、最近攻められた城は ``CONTESTED_WANT`` 名まで。行軍中・到着未確認の
+    目標人数は ``_garrison_want``（第12話は3名、後方は2名、最近攻められた城は上乗せ）。行軍中・到着未確認の
     将軍も守備として数え、足りている城には送らない。
     根拠は完全に読めた名簿だが、最近攻められた城だけは名簿が未読でも1名とみなす。
     送るのは主人公が居るハブの余剰からで、残留数と出撃用の余剰を残す。
@@ -1432,9 +1449,8 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
     lost_track = set(_world(mem).get('general_location_unknown') or ())
     for castle in owned:
         names = garrison.get(castle)
-        want = THIN_GARRISON_WANT
+        want = _garrison_want(mem, castle)
         if _contested(mem, castle):
-            want = CONTESTED_WANT
             if not isinstance(names, list):
                 names = ['?']       # just retaken, list unread: the winner stands there
             elif names:
@@ -1469,10 +1485,17 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
              if c in chart.castles(chapter) and c not in owned}
     thin.sort(key=lambda c: (c not in gates, not _contested(mem, c),
                              _enemy_distance(mem, c), c))
-    # Everyone's next defender before anyone's second one.
-    slots = [(castle, extra) for extra in range(CONTESTED_WANT) for castle in thin
-             if needs[castle][0] + extra < needs[castle][1]]
-    limit = CONTESTED_LIMIT if any(_contested(mem, c) for c in thin) else THIN_GARRISON_LIMIT
+    front = CH12_FRONT_CASTLES if chapter == 12 else ()
+    pressed = {c for c in thin if c in front or _contested(mem, c)}
+
+    # The castles the enemy goes for are filled to three first, then every
+    # castle's next defender before anyone's second one.
+    slots = [(castle, extra) for castle in thin
+             for extra in range(needs[castle][1] - needs[castle][0])]
+    slots.sort(key=lambda s: (not (s[0] in pressed or s[0] in gates)
+                              or needs[s[0]][0] + s[1] >= CONTESTED_FIRST,
+                              needs[s[0]][0] + s[1], thin.index(s[0])))
+    limit = CONTESTED_LIMIT if pressed else THIN_GARRISON_LIMIT
     out = []
     for general, (castle, extra) in zip(spares[:max(0, min(room, limit))], slots):
         held = needs[castle][0] + extra
@@ -1480,10 +1503,10 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
             'general': general, 'source': hub, 'target': castle, 'cards': [],
             'after': None, 'purpose': 'move', 'thin_garrison': True,
             **({'retake_gate': True} if castle in gates and not extra else {}),
-            **({'contested': True} if _contested(mem, castle) and held < CONTESTED_FIRST else {}),
+            **({'contested': True} if castle in pressed and held < CONTESTED_FIRST else {}),
             'note': (f'暫定: 攻められている{castle}を守り切るため、{_general_label(general)}を{hub}から送る'
                      if _contested(mem, castle) else
-                     f'暫定: 守備1名の{castle}が一戦で落ちないよう、'
+                     f'暫定: 守備{held}名の{castle}が落ちないよう、'
                      f'{_general_label(general)}を{hub}から送る')})
     return out
 
