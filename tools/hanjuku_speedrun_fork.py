@@ -194,6 +194,21 @@ def speedrun_game(value):
 #: to ``tests/hanjuku_speedrun/`` so they survive changes in pytest's rootdir.
 #: (a) rewrite misses must be fixed in the tool, never listed here.
 TEST_SKIPS: dict[str, str] = {
+    'test_hanjuku_finale.py::test_a_reply_during_the_ending_knows_the_game_is_cleared[extra0]': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_during_the_ending_knows_the_game_is_cleared[extra1]': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_before_the_ending_is_proven_claims_neither': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_after_the_clear_still_celebrates_minutes_later': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
+    'test_hanjuku_finale.py::test_a_reply_in_the_boss_fight_still_describes_the_fight': (
+        'the speedrun has its own comment profile, built from the split timer'
+    ),
     'test_hanjuku_resume.py::test_failed_publication_retries_same_request_and_sealed_selection[inbox]': (
         'queue_manual(resume_latest=True) is an original-corner-only feature; '
         'the speedrun corner never transfers a checkpoint through it'

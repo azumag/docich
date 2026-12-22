@@ -273,6 +273,10 @@ def _deliver(g, runtime_dir: Path, item: dict, speaker: str, enqueue, max_age, *
     return status
 
 
+def _is_clear_reflection(item) -> bool:
+    return bool(item.get('terminal_recap')) and item.get('key') == 'game_clear_reflection'
+
+
 def consider(g, game, runtime_dir: Path, *, terminal=False, now=None, enqueue=None):
     """Claim ordinary lines asynchronously and hand off a terminal recap.
 
@@ -283,7 +287,11 @@ def consider(g, game, runtime_dir: Path, *, terminal=False, now=None, enqueue=No
     before at most three nonblocking terminal outbox attempts.
     """
     cfg = settings(game)
-    if not cfg['enabled']:
+    # Turning the fixed narration off never silenced the owner's clear
+    # reflection on purpose: it is spoken once, at the clear (2026-12-23).
+    clear = terminal and any(_is_clear_reflection(item)
+                             for item in _terminal_candidates(runtime_dir))
+    if not cfg['enabled'] and not clear:
         if terminal:
             candidate = next((item for item in reversed(_terminal_candidates(runtime_dir))
                               if item.get('terminal_recap')), None)
@@ -373,6 +381,8 @@ def consider(g, game, runtime_dir: Path, *, terminal=False, now=None, enqueue=No
                 for key in ('game', 'runtime_id', 'generation', 'lease_id')
             }) if candidate else None
             prior = terminal_done.get(delivery_key) if delivery_key else None
+            if clear and prior == 'disabled':
+                prior = None    # an earlier tick, before the reflection was written
             if candidate and not (isinstance(prior, str) and prior in {
                     'enqueued', 'skipped:generation_mismatch', 'skipped:too_long',
                     'delivery_failed_permanent', 'disabled'}):
