@@ -571,3 +571,19 @@ def test_only_an_unsettled_location_voids_the_heros_own_status():
     assert routes._hero_status_tick(mem, STAGE) == 1700
     mem['general_statuses']['dirty'] = {HERO: ['location']}
     assert routes._hero_status_tick(mem, STAGE) is None
+
+
+def test_a_battle_during_the_walk_voids_the_walks_older_reading():
+    from docich.hanjuku.os_layer import roster
+    from docich.hanjuku.state.regions import flow
+    mem = ready_memory()
+    _hero_status(mem, STAGE, 1000)
+    mem['general_statuses']['partial'] = True
+    walk = {'scope': [12, mem['month']], 'identity': None, 'dirty': [],
+            'statuses': {HERO: {'location': 'castle', 'castle': STAGE, 'tick': 1150}}}
+    flow(mem)['post_month_status'] = walk
+    mem['tick'] = 1200
+    roster._dirty_persistent(mem, [HERO], fields=('location',))
+    assert routes._hero_status_tick(mem, STAGE) is None
+    walk['statuses'][HERO]['tick'] = 1250                # read again after the battle
+    assert routes._hero_status_tick(mem, STAGE) == 1250

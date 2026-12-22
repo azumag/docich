@@ -1225,7 +1225,7 @@ def _hero_status_tick(mem, castle):
     from ..os_layer.roster import run_identity
     from ..os_layer.world import NAME
     from ..state.regions import flow
-    newest, unsettled = None, False
+    newest, unsettled, voided = None, False, -1
     for book in (mem.get('general_statuses'), flow(mem).get('post_month_status')):
         rows = book.get('statuses') if isinstance(book, dict) else None
         row = rows.get(NAME) if isinstance(rows, dict) else None
@@ -1243,7 +1243,12 @@ def _hero_status_tick(mem, castle):
         # The newer reading decides; at the same tick the unsettled one does.
         if newest is None or (row['tick'], moved) > (newest['tick'], unsettled):
             newest, unsettled = row, moved
-    if (newest is None or unsettled or newest.get('location') != 'castle'
+        # A battle during the walk marks only the kept book, whatever the row
+        # ticks say: it voids every reading that is not newer than the battle.
+        if moved and isinstance(dirty, dict):
+            stamp = (book.get('location_dirty_tick') or {}).get(NAME)
+            voided = stamp if type(stamp) is int else float('inf')
+    if (newest is None or unsettled or newest['tick'] <= voided or newest.get('location') != 'castle'
             or newest.get('castle') != castle or newest.get('castle_pending')
             or newest.get('castle_evidence') == 'previous_named_roster'):
         return None

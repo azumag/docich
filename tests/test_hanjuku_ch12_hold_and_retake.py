@@ -349,11 +349,22 @@ def test_every_kind_of_unread_march_is_counted_once():
         'b': {**row, 'general': 'い', 'purpose': 'move', 'status': 'launched_unconfirmed'},
         'c': {**row, 'general': 'う', 'purpose': 'retake', 'status': 'overdue'},
         'd': {**row, 'general': 'え', 'purpose': 'retake', 'status': 'arrived'}}
-    assert replan._inbound_defenders(mem, 'ファンゴル') == 4
+    assert replan._inbound_defenders(mem, 'ファンゴル') == (3, 1)
     mem['world']['garrison_tick'] = {'ファンゴル': 970}      # read since: the list decides
-    mem['world']['sorties'].pop('a')
-    mem['world']['sorties'].pop('b')
-    assert replan._inbound_defenders(mem, 'ファンゴル') == 0
+    assert replan._inbound_defenders(mem, 'ファンゴル') == (0, 0)
+    mem['world']['garrison_tick'] = {'ファンゴル': 940}
+    mem['tick'] = 960 + replan.CONTESTED_MARCH_TICKS         # lost on the road
+    assert replan._inbound_defenders(mem, 'ファンゴル') == (0, 0)
+
+
+def test_the_winner_of_a_retake_is_not_counted_twice():
+    mem = state(defense_seen={'ファンゴル': 950})
+    full(mem)
+    mem['world']['garrison']['ファンゴル'] = None
+    before = len(_thin(mem, 'ファンゴル'))
+    mem['world']['sorties'] = {'r': {'general': 'あ', 'source': HUB, 'target': 'ファンゴル',
+                                     'purpose': 'retake', 'status': 'arrived', 'tick': 960}}
+    assert len(_thin(mem, 'ファンゴル')) == before == 3
 
 
 def test_the_boss_wave_gets_its_turn_after_three_other_launches():

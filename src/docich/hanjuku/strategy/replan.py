@@ -1388,30 +1388,32 @@ def _garrison_want(mem, castle):
 
 
 def _inbound_defenders(mem, castle, heading=()):
-    """Marches into ``castle`` that its list does not show yet, each counted once.
+    """(marching, arrived) into ``castle`` that its list does not show yet.
 
-    A transfer or a retake counts from launch until the list is read again,
-    also after it went overdue or was reported as arrived. Only a march
-    reported on time counts beyond ``CONTESTED_MARCH_TICKS``.
+    A transfer or a retake counts once, from launch until the list is read
+    again, also after it went overdue or was reported as arrived, but never
+    longer than ``CONTESTED_MARCH_TICKS``: a march that old was lost.
     """
     world = _world(mem)
     now = int(mem.get('tick') or 0)
     read = (world.get('garrison_tick') or {}).get(castle)
     names = (world.get('garrison') or {}).get(castle)
     names = names if isinstance(names, list) else ()
-    steps = {step for step, _ in routes.unread_dispatches(mem, castle)}
+    marching = arrived = 0
     for step, sortie in (world.get('sorties') or {}).items():
         if not isinstance(sortie, dict) or type(sortie.get('tick')) is not int:
             continue
         order = (world.get('launched_orders') or {}).get(step) or {}
         target = sortie.get('target') or sortie.get('planned_target') or order.get('target')
-        if (target == castle and sortie.get('general') not in names
-                and sortie.get('status') in ('en_route', 'launched_unconfirmed', 'overdue', 'arrived')
-                and (type(read) is not int or sortie['tick'] > read)
-                and 0 <= now - sortie['tick'] < CONTESTED_MARCH_TICKS):
-            steps.add(step)
-    return max(len(steps), _reserved_target_counts(mem).get(castle, 0),
-               1 if castle in heading else 0)
+        if (target != castle or sortie.get('general') in names
+                or type(read) is int and sortie['tick'] <= read
+                or not 0 <= now - sortie['tick'] < CONTESTED_MARCH_TICKS):
+            continue
+        if sortie.get('status') in ('en_route', 'launched_unconfirmed', 'overdue'):
+            marching += 1
+        elif sortie.get('status') == 'arrived':
+            arrived += 1
+    return max(marching, 1 if castle in heading else 0), arrived
 
 
 def _boss_wave_turn(mem):
@@ -1421,7 +1423,8 @@ def _boss_wave_turn(mem):
     back for ever.
     """
     rows = [s for s in (_world(mem).get('sorties') or {}).values()
-            if isinstance(s, dict) and type(s.get('tick')) is int]
+            if isinstance(s, dict) and type(s.get('tick')) is int
+            and s.get('status') != 'cancelled']
     last = max((s['tick'] for s in rows
                 if chart.is_boss_castle(s.get('target') or s.get('planned_target'))), default=-1)
     return sum(s.get('purpose') in ('retake', 'move') and s['tick'] > last
@@ -1463,8 +1466,11 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
                 or not routes.allowed(mem, hub, castle)
                 or not routes.transfer_allowed(mem, hub, castle)):
             continue
-        held = (len({n for n in names if isinstance(n, str)})
-                + _inbound_defenders(mem, castle, heading))
+        marching, arrived = _inbound_defenders(mem, castle, heading)
+        # The unnamed defender is one of those who arrived, if anybody did.
+        standing = (max(1, arrived) if names == ['?']
+                    else len({n for n in names if isinstance(n, str)}) + arrived)
+        held = standing + marching
         if held >= want:
             continue
         needs[castle] = (held, want)
