@@ -1566,6 +1566,22 @@ def _castle_status_residents(screen, state):
     return [name for name in names if name in valid]
 
 
+def _panel_may_house(screen, state, name, job):
+    """Whether this castle panel can stand for the recalled general's place.
+
+    His own row is proof. A panel whose every resident was read without him is
+    proof of the opposite. With rows still unread, the named SELECT is the
+    anchor, unless a tent was in view and the A may just have missed it.
+    """
+    residents = _castle_status_residents(screen, state)
+    if name in residents:
+        return True
+    total = next((dict(row.spans()).get(176) for row in screen.lines if row.y == 79), None)
+    if total is not None and total.isdigit() and int(total) == len(residents):
+        return False
+    return not job.get('tent_seen')
+
+
 def _confirm_castle_co_residents(mem, state, castle, primary, screen):
     """Assign the other visible residents and consume their locate tasks."""
     residents = _castle_status_residents(screen, state)
@@ -2041,6 +2057,44 @@ def _task_complete(mem, state, *, result):
     state.pop('job', None)
     state['steps'] = 0
     _stage(state, 'process')
+
+
+def recall_opened_castle(mem, recall):
+    """Turn a camp recall whose A opened a castle into this month's locate.
+
+    The castle menu is already open, so the locate goes on from its ステータス
+    row: the castle name is read once and the general stops being a camper.
+    """
+    state = _flow(mem).get('post_month_status')
+    job = state.get('job') if isinstance(state, dict) else None
+    if (not isinstance(job, dict) or state.get('stage') != PostMonthStage.WAIT_RECALL
+            or job.get('kind') not in ('recall', 'boss_move')
+            or not job.get('name') or job['name'] != recall.get('general')):
+        return False
+    _flow(mem).pop('recall', None)
+    state['job'] = {'kind': 'locate', 'name': job['name'], 'from_recall': True,
+                    'tent_seen': bool(recall.get('tent_seen'))}
+    state['steps'] = 0
+    state['locate_retries'] = 0
+    _stage(state, PostMonthStage.LOCATE_INFO)
+    _log(mem, 'post_month_recall_opened_castle', general=job['name'],
+         observed_metric={'task': job['kind'], 'target': recall.get('target')},
+         reason='帰還のため本人の位置で決定したら城メニューが開いた。閉じてやり直さず、'
+                'ステータスで城名を確かめる')
+    return True
+
+
+def _recall_found_home(mem, state, name):
+    """His status said camp; the castle panel is newer. Drop the camp facts."""
+    row = (state.get('statuses') or {}).get(name)
+    cached = ((receipts._persistent_status(mem, partial=True) or {}).get('statuses') or {}).get(name)
+    for item in (row, cached, (mem.get('house_eggs') or {}).get(name)):
+        if isinstance(item, dict):
+            item.update(location='castle', location_observed=True)
+            item.pop('camp_observed', None)
+            if item is not row and isinstance(row, dict) and row.get('castle'):
+                item['castle'] = row['castle']
+    _clear_dirty_field(mem, state, name, 'location')
 
 
 def _recall_was_dispatched(mem, name, *, since):
@@ -3023,7 +3077,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                 'last_seen': list(camp['target']), 'steps': 0,
                 'general': name, 'camp_kind': camp.get('kind'),
                 'fort_actor': name,
-                'task_recall': True,
+                'task_recall': True, 'tent_seen': bool(camps),
                 # #4901: without the measured body cell the menu stage's
                 # flag->body retry can never arm on a task recall, so a tent
                 # whose flag cell does not open the menu loops
@@ -3116,7 +3170,15 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         # carries the CASTLE_STATUS rows (name + しゅうにゅう/レベル/しょうぐん).
         castle = map_registration._label(screen, mem.get('chapter'))
         if castle is not None:
+            if job.get('from_recall') and not _panel_may_house(screen, state, name, job):
+                # The A missed his tent and hit the castle beside it. This
+                # panel does not place him there.
+                state['job'] = {**job, 'kind': 'recall'}
+                _task_complete(mem, state, result='recall_opened_neighbour_castle')
+                return [pad('b')]
             if _assign(mem, name, castle, evidence='native_castle_name'):
+                if job.get('from_recall'):
+                    _recall_found_home(mem, state, name)
                 _confirm_castle_co_residents(mem, state, castle, name, screen)
                 _task_complete(mem, state, result='castle_verified')
                 return [pad('b')]
@@ -3125,6 +3187,8 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             # 2026-11-07): the missing fact was ownership, not the name, and the
             # Y map records it minutes later. Remember the name and finish.
             _note_pending_castle(mem, name, castle, evidence='native_castle_name')
+            if job.get('from_recall'):
+                _recall_found_home(mem, state, name)
             _task_complete(mem, state, result='castle_named_unowned')
             return [pad('b')]
         if screen.kind == 'castle_menu' and screen.hand:

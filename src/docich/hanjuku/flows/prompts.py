@@ -1473,8 +1473,11 @@ def _bijin_gift_bound(screen: Screen, mem, gold, items):
     return [move] if move else []
 
 
+HOUSE_FULL_REPAIR_GOLD = 1000
+
+
 def gift_step(screen: Screen, mem):
-    """美女は1000G以上で家を選ぶ。それ以外の贈り物は従来の方針。"""
+    """美女は1000G以上で家を選ぶ。あたしの家の3品も1000G以上なら最高額を選ぶ。"""
     pending_selection = mem.get('gift_selection_pending')
     mem.pop('bijin_gift_hold', None)
     items = []
@@ -1533,7 +1536,13 @@ def gift_step(screen: Screen, mem):
     mem.pop('bijin_gift_waits', None)
     if not items:
         return []
-    price, name = min(items)
+    # Owner 2026-12-22: with 1000G or more the egg is restored in full by the
+    # dearest gift; the cheap one revives it with no uses. The three prices
+    # identify あたしの家 even when a name is misread.
+    gold = (screen.header or {}).get('gold')
+    full_repair = (sorted(price for price, _ in items) == [50, 100, 200]
+                   and type(gold) is int and gold >= HOUSE_FULL_REPAIR_GOLD)
+    price, name = (max if full_repair else min)(items)
     move = menu_to(screen, name, exact=False)    # the price can abut the name
     if move is None:
         if not (isinstance(pending_selection, dict)
@@ -1542,15 +1551,17 @@ def gift_step(screen: Screen, mem):
                     strategy_variant='gift_selection_unread', item=name, price=price,
                     observed_metric={'items_seen': len(items),
                                      'hand_visible': screen.hand is not None},
-                    reason='最安品は読めたがカーソル位置が未読のため購入を確定せず贈り物メニューの所有を保持')
+                    reason='選ぶ品は読めたがカーソル位置が未読のため購入を確定せず贈り物メニューの所有を保持')
         mem['gift_selection_pending'] = {'item': name, 'price': price}
         return []
     mem.pop('gift_selection_pending', None)
     if move == 'here':
-        _record(mem, 'gift', strategy_variant='cheapest_gift', item=name, price=price,
+        _record(mem, 'gift', strategy_variant='full_repair_gift' if full_repair else 'cheapest_gift',
+                item=name, price=price,
                 gold=(screen.header or {}).get('gold'), deviation_reason='reset_forbidden',
                 expected_metric={'chart': 'おねだりはリセット'},
-                observed_metric={'price': price, 'affordable': (screen.header or {}).get('gold', 0) >= price},
-                reason='リセットできないため最安の品を選ぶ')
+                observed_metric={'price': price, 'affordable': gold >= price if type(gold) is int else None},
+                reason=('所持金1000G以上のため最高額の品で卵を全回復させる' if full_repair
+                        else 'リセットできないため最安の品を選ぶ'))
         return [pad('a')]
     return [move] if move else []

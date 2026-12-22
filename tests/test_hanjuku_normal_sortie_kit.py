@@ -59,6 +59,20 @@ def test_mickmee_is_a_strong_filler_but_ittetsuun_is_not():
     assert sum(kit.CARD_IDS[c] for c in chosen) == 47
 
 
+def test_one_favard_beats_two_mickmee():
+    # g1754 2026-12-22 18:39: アニス left with ノリウツール + ミックミーx2 while 96
+    # ファバード were in stock: 31 + 17 = 48 is over budget and two beat one.
+    mem = _mem({'ファバード': 96, 'ミックミー': 98, 'ノリウツール': 99, 'クースカン': 99})
+    assert kit.select_normal_sortie_cards(mem, _order()) == ['ファバード', 'ノリウツール']
+
+
+def test_the_stock_fallback_also_takes_favard_before_plentiful_mickmee():
+    mem = _mem({'ファバード': 1, 'ミックミー': 98, 'クースカン': 50})
+    assert replan._stock_cards(mem, ['イッテツーン'])[0] == 'ファバード'
+    order = _order(stock_wanted_cards=['イッテツーン'])
+    assert kit._restock_empty_kit(order, mem, [])[0] == 'ファバード'
+
+
 def test_gurumie_copies_can_fill_by_priority():
     mem = _mem({'グルミー': 2})
     assert kit.select_normal_sortie_cards(mem, _order()) == ['グルミー', 'グルミー']
@@ -103,13 +117,13 @@ def test_planned_reserve_prevents_double_spending_one_copy():
 
 # --- selector: 卵落としと卵奪取 ----------------------------------------------
 
-def test_egg_having_ally_prioritizes_the_measured_dropper():
-    # ガルバンゾー(30) + ココット(24) = 54 -> 余り6。ころぼぐんだん(卵落12)が成立。
-    # ファバード(31)+ころぼぐんだん(23)=54 で同居不可。自軍卵ありでは卵奪取は
-    # 成立しないため卵落とし札が選ばれる。
+def test_egg_having_ally_also_prefers_the_one_hit_card():
+    # ガルバンゾー(30) + ココット(24) = 54 -> 余り6。ころぼぐんだん(卵落12)も成立するが
+    # ファバード(31)+ころぼぐんだん(23)=54 で同居不可。owner 2026-12-22: 一撃で
+    # 倒せる札は自軍の卵の有無に関係なく先に使うので、携行もファバードを取る。
     mem = _defender_mem({'ファバード': 1, 'ころぼぐんだん': 1}, enemy='ガルバンゾー')
     chosen = kit.select_normal_sortie_cards(mem, _order(general='ココット'))
-    assert chosen == ['ころぼぐんだん']
+    assert chosen == ['ファバード']
 
 
 def test_eggless_ally_prioritizes_the_capture_lethal():

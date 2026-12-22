@@ -129,3 +129,52 @@ def test_melee_rule_keeps_existing_exclusions(changes):
         return
     assert p.okunote_step(menu(), mem) == [p.pad('b')]
     assert not any(r['decision'] == 'battle_okunote_last_resort' for r in mem['_records'])
+
+
+def spent_egg_melee(**changes):
+    """g1754 2026-12-22 18:37: ランプータン's summon is gone, back in plain melee."""
+    mem = memory()
+    mem['chapter'] = 12
+    mem['battle'].update({
+        'ally': 'フリオニール', 'enemy': 'ランプータン', 'castle': 'アルマムーン',
+        'start_ally_hp': 67, 'ally_hp': 33, 'start_enemy_hp': 27, 'enemy_hp': 27,
+        'enemy_summon_observed': True, 'card_summon_observed': False,
+        'summon_enemy_hp': 40, 'summon_egg_unavailable': True}, **changes)
+    return mem
+
+
+@pytest.mark.parametrize('soldiers', [{}, {
+    'card_soldiers_current': True, 'ally_soldiers': 3, 'enemy_soldiers': 3}])
+def test_a_melee_we_lead_after_the_enemy_egg_is_spent_never_draws_okunote(soldiers):
+    mem = spent_egg_melee(**soldiers)
+    assert p.okunote_step(menu(), mem) == [p.pad('b')]
+    assert not any('last_resort' in r['decision'] or 'preempt' in r['decision']
+                   for r in mem['_records'])
+
+
+@pytest.mark.parametrize('changes', [
+    {'ally_hp': 20},                          # behind on HP
+    {'ally_hp': 12, 'enemy_hp': 11, 'start_enemy_hp': 11},   # one bad clash from falling
+    {'card_summon_observed': True},           # the summon is on screen
+    {'card_soldiers_current': True, 'ally_soldiers': 0, 'enemy_soldiers': 6,
+     'ally': 'トレビス', 'start_ally_hp': 66, 'enemy': 'シャルドネ', 'start_enemy_hp': 56}])
+def test_other_defenses_keep_the_last_resort(changes):
+    mem = spent_egg_melee(**changes)
+    assert p.okunote_step(menu(), mem) == [p.pad('a')]
+
+
+def test_a_menu_b_does_not_close_falls_back_to_the_old_route():
+    mem = spent_egg_melee()
+    actions = [p.okunote_step(menu(), mem) for _ in range(12)]
+    assert actions[0] == [p.pad('b')]
+    assert [p.pad('a')] in actions
+    # back in melee the ordinary B/A play goes on; one stuck box is recorded once
+    assert sum(r['decision'] == 'battle_okunote_ahead_menu_stuck' for r in mem['_records']) == 1
+
+
+def test_a_summon_drawn_behind_the_menu_is_not_a_plain_melee():
+    from docich.hanjuku.judgment.battle import _melee_ahead_eggless
+    cur = spent_egg_melee()['battle']
+    assert _melee_ahead_eggless(cur)
+    cur['menu_shows_summon'] = True
+    assert not _melee_ahead_eggless(cur)

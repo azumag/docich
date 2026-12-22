@@ -4107,6 +4107,20 @@ def test_month_gift_request_with_three_prices_is_not_a_merchant_list():
     assert mem['_records'][-1]['price'] == 50
 
 
+@pytest.mark.parametrize('gold,item,price', [(999, 'ピアス', 50), (1000, 'スカーフ', 200), (None, 'ピアス', 50)])
+def test_house_gift_restores_the_egg_in_full_with_enough_gold(gold, item, price):
+    # owner 2026-12-22: 資金に余裕がある (1000G以上) ときは一番高い品で全回復
+    from test_hanjuku_house import gifts
+    from docich.hanjuku_screen import parse
+    screen = parse(gifts())
+    screen.kind, screen.header = 'gift_request', {'year': 1, 'month': 6, 'gold': gold}
+    y = next(line.y for line in screen.lines if item in line.span(144, 256).replace(' ', ''))
+    screen.hand = (138, y - 6, 156, y + 6)
+    mem = {'chapter': 1, '_records': []}
+    assert policy.gift_step(screen, mem) == [policy.pad('a')]
+    assert (mem['_records'][-1]['item'], mem['_records'][-1]['price']) == (item, price)
+
+
 @pytest.mark.parametrize('stage', ['menu', 'down', 'list', 'announce'])
 def test_unselected_card_return_never_spends_kit_or_unlocks_after_card(stage):
     mem, screen = _card_evidence_battle()
