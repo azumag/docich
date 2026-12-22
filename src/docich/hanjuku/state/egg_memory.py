@@ -30,6 +30,7 @@ BATTLE_PICKUP = 'battle_pickup'
 BATTLE_USE = 'battle_use'
 BATTLE_TRANSFORM = 'battle_transform'
 BATTLE_BROKEN = 'battle_broken'
+SCREEN = 'screen'
 
 ROTTEN = 'くさってる'
 _FULL_USES = 4

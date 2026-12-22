@@ -4112,33 +4112,80 @@ def _normal_menu_proves_egg_unavailable(screen, labels, scroll_owned, stale_acto
         {'きりふだ', 'たいきゃく', 'おくのて', 'こうげき', 'もうこうげき'}))
 
 
+def _egg_choice_actor(screen, battle):
+    """The named foreground actor, else the current battle's ally."""
+    screen_battle = getattr(screen, 'battle', None)
+    if screen_battle and general_max_hp(screen_battle.ally) is not None:
+        return screen_battle.ally
+    names = [row.name for row in (getattr(screen, 'egg_rows', None) or ())
+             if row.side == 'ally'
+             and general_max_hp('しゅじんこう' if row.name == NAME else row.name) is not None]
+    if len(names) == 1:
+        return names[0]
+    return battle.get('ally') if isinstance(battle, dict) else None
+
+
 def _screen_egg_empty(screen, mem, battle):
     """The actual named foreground actor outranks missing battle bookkeeping."""
     if _white_egg_available(screen):
         return False
-    names = []
-    if screen.battle and general_max_hp(screen.battle.ally) is not None:
-        names = [screen.battle.ally]
-    else:
-        names = [row.name for row in screen.egg_rows if row.side == 'ally'
-                 and general_max_hp('しゅじんこう' if row.name == NAME else row.name) is not None]
-    return (_own_egg_empty(mem, {'ally': names[0]}) if len(names) == 1
+    actor = _egg_choice_actor(screen, battle)
+    return (_own_egg_empty(mem, {'ally': actor}) if actor
             else _own_egg_empty(mem, battle))
+
+
+def _clear_stale_egg_empty(mem, actor):
+    """A complete picker/reel outranks a stale zero or absent egg ledger.
+
+    The visible egg-choice menu is only reachable after the game accepted the
+    egg command.  A stale ``egg_uses=0``/broken record must not keep sending B
+    into that menu (B does not close the picker, so a slot reel spins forever).
+    Clear only the contradictory bookkeeping; the unknown remaining count stays
+    unknown rather than being invented.
+    """
+    if not isinstance(actor, str) or not actor:
+        return
+    owners = mem.get('egg_zero_owners')
+    if isinstance(owners, list) and actor in owners:
+        mem['egg_zero_owners'] = [name for name in owners if name != actor]
+    uses = mem.get('egg_uses')
+    if isinstance(uses, dict) and uses.get(actor) == 0:
+        uses.pop(actor, None)
+    house = (mem.get('house_eggs') or {}).get(actor)
+    if isinstance(house, dict):
+        if house.get('uses') == 0:
+            house['uses'] = None
+        if house.get('broken') is True:
+            house['broken'] = False
+    rec = egg_memory.record(mem, actor)
+    egg = rec.get('egg') if isinstance(rec, dict) else None
+    if not isinstance(egg, str) or not egg:
+        egg = (mem.get('egg_types') or {}).get(actor)
+    if isinstance(egg, str) and egg:
+        egg_memory.observe(mem, actor, egg=egg, uses=None, present=True,
+                           broken=False, source=egg_memory.SCREEN)
 
 
 def egg_choice_step(screen: Screen, mem):
     """Stop a proven slot reel, or navigate a stationary Elabel picker."""
-    if _screen_egg_empty(screen, mem, mem.get('battle')):
-        return [pad('b')]
     from ..os_layer.screen import egg_choice_names
     names = egg_choice_names(screen)
+    battle = mem.get('battle')
     if not names:
-        return []
+        return [pad('b')] if _screen_egg_empty(screen, mem, battle) else []
+    stale_empty = _screen_egg_empty(screen, mem, battle)
+    if stale_empty:
+        _clear_stale_egg_empty(mem, _egg_choice_actor(screen, battle))
     key = tuple(names)
     flow = mem.get('egg_choice')
-    actor = (mem.get('battle') or {}).get('ally')
+    actor = _egg_choice_actor(screen, battle)
+    egg_type = egg_memory.egg_type(mem, actor)
+    if egg_type is None and isinstance(actor, str) and actor:
+        rec = egg_memory.record(mem, actor)
+        if rec is None or rec.get('egg') is None:
+            egg_type = (mem.get('egg_types') or {}).get(actor)
     slot = ('ハズレ' in names
-            or egg_memory.egg_type(mem, actor) == 'スロットエッグ'
+            or egg_type == 'スロットエッグ'
             or (flow or {}).get('mode') == 'slot')
     if not slot and screen.menu_cursor not in (176, 192, 208):
         return []

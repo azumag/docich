@@ -90,3 +90,56 @@ def test_incomplete_unknown_or_misplaced_reels_do_not_authorise_stop(names, x):
 
 def test_a_miss_only_reel_still_requests_stop():
     assert policy.egg_choice_step(parse(egg_choice_frame(('ハズレ',) * 3)), {}) == [policy.pad('a')]
+
+
+@pytest.mark.parametrize('names', [
+    LIVE,
+    ('グランドパパ', 'ライトきょうだい', 'バール'),
+])
+def test_stale_zero_ledger_does_not_back_out_of_visible_slot_reel(names):
+    mem = {
+        'battle': {'ally': 'マルガリータ'},
+        'egg_types': {'マルガリータ': 'スロットエッグ'},
+        'egg_uses': {'マルガリータ': 0},
+        'egg_zero_owners': ['マルガリータ'],
+        'house_eggs': {'マルガリータ': {'uses': 0, 'broken': True}},
+        'egg_memory': {'マルガリータ': {
+            'egg': 'スロットエッグ', 'uses': 0, 'present': True,
+            'broken': False, 'observed_tick': 1, 'source': 'status'}},
+    }
+    screen = parse(egg_choice_frame(names, cursor=2))
+    assert policy.egg_choice_step(screen, mem) == [policy.pad('a')]
+    assert mem['egg_choice']['mode'] == 'slot'
+    assert not policy._own_egg_empty(mem, mem['battle'])
+    assert mem['house_eggs']['マルガリータ'] == {'uses': None, 'broken': False}
+
+
+def test_stale_broken_record_with_legacy_slot_type_still_stops_reel():
+    mem = {
+        'battle': {'ally': 'バゲット'},
+        'egg_types': {'バゲット': 'スロットエッグ'},
+        'egg_memory': {'バゲット': {
+            'egg': None, 'uses': None, 'present': False,
+            'broken': True, 'observed_tick': 1, 'source': 'battle_use'}},
+    }
+    screen = parse(egg_choice_frame(OTHER, cursor=2))
+    assert policy.egg_choice_step(screen, mem) == [policy.pad('a')]
+    assert mem['egg_choice']['mode'] == 'slot'
+    rec = mem['egg_memory']['バゲット']
+    assert rec['present'] is True and rec['broken'] is False
+    assert rec['egg'] == 'スロットエッグ'
+    assert rec['uses'] is None
+
+
+def test_stale_zero_ledger_does_not_back_out_of_visible_elabel_picker():
+    mem = {
+        'battle': {'ally': 'どうし'},
+        'egg_types': {'どうし': 'エラベルエッグ'},
+        'egg_uses': {'どうし': 0},
+        'egg_zero_owners': ['どうし'],
+    }
+    screen = parse(egg_choice_frame(('ぼーぼーどり', 'ゲーラス', 'ガーコイル'), cursor=2))
+    actions = policy.egg_choice_step(screen, mem)
+    assert actions != [policy.pad('b')]
+    assert actions == [policy.pad('up'), {'type': 'wait', 'ms': 60}, policy.pad('up')]
+    assert mem['egg_choice']['mode'] == 'elabel'
