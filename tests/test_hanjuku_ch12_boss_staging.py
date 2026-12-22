@@ -11,6 +11,8 @@ progress -> abandoned and the old behaviour returns).
 """
 import json
 
+import pytest
+
 from docich import hanjuku_chart as chart
 from docich.hanjuku.state.regions import world as _world
 from docich.hanjuku.strategy import orders, replan, routes
@@ -337,6 +339,7 @@ def test_evidence_that_the_hero_left_still_reverts_the_staging():
 
     def absent(mem):
         _world(mem)['garrison'][STAGE] = ['ペコリーノ', 'E']
+        _world(mem).setdefault('garrison_tick', {})[STAGE] = mem['tick']
 
     def elsewhere(mem):
         _world(mem)['garrison'].pop(STAGE)
@@ -355,3 +358,45 @@ def test_evidence_that_the_hero_left_still_reverts_the_staging():
     assert left(elsewhere) == ('gathering', 'other_roster', 1)
     assert left(marching) == ('gathering', 'marching', 1)
     assert left(posted) == ('gathering', 'status_post', 1)
+
+
+def test_a_list_rebuilt_by_the_monthly_status_sweep_does_not_stop_the_boss_waves():
+    # g1754 2026-12-22 14:38: the recruit dropped the list, the sweep confirmed
+    # one resident, and the one-name list read as the hero having left.
+    mem = ready_memory()
+    mem['tick'] += 200
+    _world(mem)['garrison'][STAGE] = ['E']
+    assert routes.staging_update(mem) == 'ready'
+    assert 'boss_staging_reverted' not in decisions(mem)
+
+
+def paged_after_a_false_revert():
+    mem = ready_memory()
+    world = _world(mem)
+    world['garrison'].pop(STAGE)
+    world['garrison_partial'] = {STAGE: [HERO, 'E']}
+    world['garrison_partial_tick'] = {STAGE: mem['tick'] + 100}
+    mem['tick'] += 900
+    mem['boss_staging'].update(phase='gathering', since=mem['tick'] - 100, reverts=3)
+    return mem
+
+
+def test_a_page_naming_the_hero_undoes_a_false_revert():
+    mem = paged_after_a_false_revert()
+    assert routes.staging_update(mem) == 'ready'
+    assert mem['boss_staging']['reverts'] == 2
+
+
+@pytest.mark.parametrize('change', ['marched', 'elsewhere', 'newer_read'])
+def test_an_outdated_page_does_not_ready_the_staging(change):
+    mem = paged_after_a_false_revert()
+    world = _world(mem)
+    if change == 'marched':
+        world['sorties'] = {'M': {'general': HERO, 'source': STAGE, 'target': HOME,
+                                  'status': 'arrived', 'tick': mem['tick'] - 50}}
+    elif change == 'elsewhere':
+        world['garrison'][HOME] = [HERO, 'A']
+    else:
+        world['garrison'][STAGE] = ['E']
+        world.setdefault('garrison_tick', {})[STAGE] = mem['tick'] - 10
+    assert routes.staging_update(mem) == 'gathering'
