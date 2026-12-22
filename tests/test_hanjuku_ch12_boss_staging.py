@@ -436,3 +436,15 @@ def test_the_sweep_leaves_a_dropped_staging_list_unread_so_the_waves_read_it():
     assert post_month_status._assign(mem, 'E', STAGE, evidence='test') is True
     assert post_month_status._assign(mem, 'A', HOME, evidence='test') is True
     assert (world['garrison'][STAGE], world['garrison'][HOME]) == ([HERO, 'E'], ['A'])
+
+
+def test_a_short_page_of_the_unread_staging_castle_is_read_not_trusted():
+    mem = ready_memory()
+    world = _world(mem)
+    world['garrison'].pop(STAGE)
+    world['garrison_partial'] = {STAGE: [HERO, 'E', 'F']}
+    world['garrison_partial_tick'] = {STAGE: mem['tick']}
+    mem['tick'] += 200
+    probes = [o for o in plan(mem).values() if o['source'] == STAGE and o.get('roster_probe')]
+    assert routes.staging_phase(mem) == 'ready'
+    assert probes and orders._ready({**probes[0], 'step': 'X'}, mem) is True
