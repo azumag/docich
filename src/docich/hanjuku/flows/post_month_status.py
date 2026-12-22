@@ -1943,6 +1943,30 @@ def _finish(mem, state):
                  '月次の個別確認と状態別の処理を終えて通常攻略の計画へ制御を返す'))
 
 
+def _grant_sortie_turn(mem, state):
+    """第12話のボス攻略中は、将軍別の処理1件ごとに出撃1件へマップを譲る。
+
+    g1754 2026-12-22 16:38-16:52: 当月の出撃が1件出た後は譲らないため、8件の帰還・
+    修理が防衛戦の合間のマップを全て使い、奪還もボス波も16:35から始まらなかった。
+    譲るのは次の1件が出るまでで、合計は従来の月内上限 (SORTIE_FLOOR_YIELDS) に入る。
+    """
+    from ..strategy import routes
+    from . import map as map_flow
+    if routes.staging_phase(mem) != 'ready':
+        return
+    state['sortie_turn_launches'] = int(map_flow._month_sorties(mem).get('launches') or 0)
+    state.pop('floor_idle_yields', None)
+    state.pop('floor_idle_logged', None)
+
+
+def _sortie_turn_open(mem, state):
+    """True while the month, or the last finished task, still owes a sortie."""
+    from . import map as map_flow
+    launches = int(map_flow._month_sorties(mem).get('launches') or 0)
+    granted = state.get('sortie_turn_launches')
+    return launches == 0 or (type(granted) is int and launches <= granted)
+
+
 def _task_complete(mem, state, *, result):
     job = state.get('job') or {}
     if job.get('kind') == 'locate' and result != 'castle_verified':
@@ -1954,6 +1978,7 @@ def _task_complete(mem, state, *, result):
          general=job.get('name'), resulting_event=result,
          observed_metric={'task': job.get('kind')},
          reason='将軍別の処理を終了し次の将軍の処理へ進む')
+    _grant_sortie_turn(mem, state)
     state.pop('job', None)
     state['steps'] = 0
     _stage(state, 'process')
@@ -2335,7 +2360,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                          reason='ボス波が飛んでいる間は月次確認を延期し、マップをボス追撃へ明け渡す')
                 return None
             if (not state.get('scan_after_tasks')
-                    and not (map_flow._month_sorties(mem).get('launches') or 0)
+                    and _sortie_turn_open(mem, state)
                     and int(state.get('floor_yields') or 0) < SORTIE_FLOOR_YIELDS
                     and _orders.next_order(mem) is not None):
                 # docich#5000: count only the yields that give the planner a
