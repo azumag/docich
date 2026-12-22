@@ -1136,8 +1136,8 @@ def settle_listed_arrivals(mem, castle, names):
 # ディランダ) is where the assault starts: the hero walks the chart's relay first
 # (a castle never sends its last general, so each hop needs a companion), the
 # other generals follow, and only then do boss waves leave from that castle.
-# Every phase is bounded: a staging that makes no progress for
-# ``STAGING_MAX_TICKS`` is abandoned and the old behaviour returns.
+# The gathering is bounded: without progress for ``STAGING_MAX_TICKS`` it is
+# abandoned and the old behaviour returns, until the hero is seen there.
 # ---------------------------------------------------------------------------
 STAGING_MAX_TICKS = 6000             # one relay hop measured 560..5000 ticks launch->roster (battles on the road)
 STAGING_MAX_TOTAL = 24000            # hard cap from the start, whatever progress is claimed
@@ -1182,12 +1182,25 @@ def staging_arm(mem):
     if spec is None:
         return None
     book = _staging_book(mem, chapter)
-    if book['phase'] != 'idle':
+    if book['phase'] not in ('idle', 'abandoned'):
         return book['phase']
     owned = _owned(mem)
     if any(c not in owned for c in spec['path']):
-        return 'idle'
+        return book['phase']
     now = int(mem.get('tick') or 0)
+    if book['phase'] == 'abandoned':
+        # Abandoning stops a hero who cannot get there. Once he is seen standing
+        # in the staging castle there is nothing left to give up.
+        from ..os_layer.world import NAME
+        roster = (_world(mem).get('garrison') or {}).get(spec['castle'])
+        sighted = _hero_sighted(mem, spec['castle'])
+        if sighted is None and not (isinstance(roster, list) and NAME in roster):
+            return 'abandoned'
+        book.update(phase='ready', since=now)
+        _staging_note(mem, 'boss_staging_resumed',
+                      '主人公が拠点にいることを確認したため、打ち切った拠点からのボス出撃を再開する',
+                      castle=spec['castle'], sighted_tick=sighted)
+        return 'ready'
     book.update(phase='gathering', since=now, started=now)
     _staging_note(mem, 'boss_staging_started',
                   'ボス出撃を拠点へ集結してから出す（主人公が先に中継城を進み、他の将軍が追従する）',
@@ -1202,17 +1215,36 @@ def _staging_abandon(mem, book, reason, **observed):
     return 'abandoned'
 
 
-def _hero_paged(mem, castle):
-    """Tick of the newest list page showing the hero in ``castle``, else None.
+def _hero_status_tick(mem, castle):
+    """Tick of the newest own-status reading that puts the hero in ``castle``."""
+    from ..os_layer.world import NAME
+    from ..state.regions import flow
+    ticks = []
+    for book in (mem.get('general_statuses'), flow(mem).get('post_month_status')):
+        rows = book.get('statuses') if isinstance(book, dict) else None
+        row = rows.get(NAME) if isinstance(rows, dict) else None
+        if (isinstance(row, dict) and row.get('location') == 'castle'
+                and row.get('castle') == castle and not row.get('castle_pending')
+                and type(row.get('tick')) is int):
+            ticks.append(row['tick'])
+    return max(ticks, default=None)
 
-    A page is a lower bound of the residents, so naming him is proof he stood
-    there; it holds until he is ordered out or a newer whole read omits him.
+
+def _hero_sighted(mem, castle):
+    """Tick of the newest sighting of the hero in ``castle``, else None.
+
+    A list page is a lower bound of the residents, so naming him is proof he
+    stood there, and so is his own status panel. The sighting holds until he is
+    ordered out or a newer whole read omits him.
     """
     from ..os_layer.world import NAME, _en_route
     world = _world(mem)
-    tick = (world.get('garrison_partial_tick') or {}).get(castle)
-    if (type(tick) is not int or NAME not in ((world.get('garrison_partial') or {}).get(castle) or ())
-            or NAME in _en_route(mem)[0]
+    page = (world.get('garrison_partial_tick') or {}).get(castle)
+    if NAME not in ((world.get('garrison_partial') or {}).get(castle) or ()):
+        page = None
+    tick = max((t for t in (page, _hero_status_tick(mem, castle)) if type(t) is int),
+               default=None)
+    if (tick is None or NAME in _en_route(mem)[0]
             or NAME in (world.get('general_location_unknown') or ())):
         return None
     if any(other != castle and isinstance(names, list) and NAME in names
@@ -1259,7 +1291,9 @@ def _hero_left_staging(mem, book, stage, roster):
         # g1754 2026-12-22 14:38: the sweep booked ギー alone and stopped every
         # boss wave while the hero stood there.
         read = (_world(mem).get('garrison_tick') or {}).get(stage)
-        seen = max(int(book.get('since') or 0), _hero_paged(mem, stage) or 0)
+        # g1754 2026-12-22 17:05: a cancelled sortie booked マカデミア alone, two
+        # seconds after the hero's own status panel had named this castle.
+        seen = max(int(book.get('since') or 0), _hero_sighted(mem, stage) or 0)
         if type(read) is int and read > seen:
             return 'roster'
     if NAME in _en_route(mem)[0]:
@@ -1290,7 +1324,12 @@ def staging_update(mem):
         return _staging_abandon(mem, book, '拠点または中継城を失った', lost=lost)
     roster = (_world(mem).get('garrison') or {}).get(stage)
     from ..os_layer.world import NAME
-    paged = _hero_paged(mem, stage)
+    paged = _hero_sighted(mem, stage)
+    if isinstance(roster, list) and NAME not in roster and paged is not None:
+        # He was seen there after the last whole read, so this list was pieced
+        # together from single names. Unread, the next order reads everyone.
+        _world(mem)['garrison'].pop(stage)
+        roster = None
     ready = (isinstance(roster, list) and NAME in roster) or paged is not None
     if ready and book['phase'] == 'gathering':
         if (book.pop('left_by', 'roster') == 'roster' and paged is not None
@@ -1311,6 +1350,11 @@ def staging_update(mem):
             return _staging_abandon(mem, book, '拠点の将軍一覧に主人公が繰り返し確認できない',
                                     reverts=book['reverts'])
         book.update(phase='gathering', since=now)
+    if book['phase'] == 'ready':
+        # The hero stands there: the gathering is over and the bounds below, which
+        # stop a march that never arrives, no longer apply. Falling back would
+        # only send the waves from castles whose road never reached the boss.
+        return 'ready'
     progress = int(book.get('since') or now)
     # Each hop of the hero along the relay is progress (a march takes ~1000
     # ticks and its arrival is only read from the destination's list).
@@ -1329,12 +1373,6 @@ def staging_update(mem):
     if now - int(book.get('started') or now) > STAGING_MAX_TOTAL:
         return _staging_abandon(mem, book, f'開始から{STAGING_MAX_TOTAL}tick以内に拠点へ集結できない',
                                 phase=book['phase'], waited=now - int(book.get('started') or now))
-    if book['phase'] == 'ready':
-        for sortie in (_sorties(mem) or {}).values():
-            if (isinstance(sortie, dict) and sortie.get('source') == stage
-                    and chart.is_boss_castle(sortie.get('target') or sortie.get('planned_target'))
-                    and type(sortie.get('tick')) is int):
-                progress = max(progress, sortie['tick'])
     if now - progress > STAGING_MAX_TICKS:
         return _staging_abandon(mem, book, f'{book["phase"]}のまま{STAGING_MAX_TICKS}tick進まない',
                                 phase=book['phase'], waited=now - progress)
