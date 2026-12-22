@@ -18,7 +18,7 @@ def test_the_scope_is_the_strategy_and_not_operations():
     assert {'src/docich/hanjuku/version.py', 'src/docich/hanjuku/strategy/orders.py',
             'src/docich/hanjuku_chart.py', 'brains/hanjuku/bot.py'} <= set(names)
     assert not {'src/docich/hanjuku/month_audit.py', 'src/docich/hanjuku_run.py',
-                'src/docich/hanjuku_maintenance.py'} & set(names)
+                'src/docich/corner_issue_setting.py'} & set(names)
     for pattern in freeze.PATTERNS:
         assert list(ROOT.glob(pattern)), pattern
 

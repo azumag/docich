@@ -34,7 +34,7 @@ import datetime as dt
 import hashlib
 import json
 
-from ..hanjuku_maintenance import runtime_issues_enabled
+from ..corner_issue_setting import issue_title_for, runtime_issues_enabled
 from .state import egg_memory
 from .state.regions import flow as _flow, owned_value
 import os
@@ -9222,7 +9222,7 @@ def file_issue(runtime, *, repo=DEFAULT_REPO, incident_id=None, dry_run=False,
         return {'status': 'no_incident'}
     record = records[-1]
     fingerprint = record.get('fingerprint')
-    title = _issue_title(record)
+    title = issue_title_for('hanjuku-hero', _issue_title(record))
     result = {'status': 'dry_run' if dry_run else 'unknown',
               'incident_id': record.get('incident_id'), 'fingerprint': fingerprint}
     if dry_run:

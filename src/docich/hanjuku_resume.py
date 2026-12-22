@@ -17,6 +17,7 @@ import zlib
 
 from .adapters.base import AdapterError
 from .game_switch import atomic_write_json
+from .hanjuku_family import resumes_saves
 from .naming import runtime_directory, runtime_id_generation
 from .hanjuku.strategy import card_census as _card_census
 from .retroarch_boundary import (BOUNDARY_FILE, MANUAL_SAVE_FILE, checkpoint_digest,
@@ -401,7 +402,10 @@ def prepare(g, game, queued):
         # Do not read, copy, delete or overwrite any previous run's save bytes.
         resume_from = queued.get('resume_from')
         explicit = queued.get('resume_latest') is True or resume_from is not None
+        # A corner that never resumes does not look at earlier runs at all, so
+        # a stalled one cannot be continued or block the next fresh start.
         selection = (dict(mode='fresh', source_boundary=None) if new_game else
+                     None if not resumes_saves(queued['corner']) else
                      _latest_boundary(g, game, explicit_resume=explicit,
                                       _only_runtime_id=resume_from))
         if selection is None and (queued.get('resume_latest') is True

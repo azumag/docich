@@ -2,7 +2,7 @@
 import json
 from unittest import mock
 
-from docich import hanjuku_finale, hanjuku_maintenance as maintenance
+from docich import hanjuku_finale, corner_issue_setting as maintenance
 from docich.hanjuku import month_audit
 
 RECORD = {'auto_file': True, 'incident_id': 'abc', 'kind': 'progress_stall'}
@@ -67,3 +67,10 @@ def test_the_speedrun_has_its_own_setting(tmp_path):
 def test_a_broken_setting_file_keeps_filing(tmp_path):
     (tmp_path / maintenance.FILE).write_text('{')
     assert maintenance.issues_enabled(tmp_path) is True
+
+
+def test_speedrun_issue_titles_are_told_apart():
+    title = '[半熟英雄] 画面停滞でコーナー停止: ch3'
+    assert maintenance.issue_title_for('hanjuku-hero', title) == title
+    assert maintenance.issue_title_for('hanjuku-speedrun', title) == (
+        '[半熟英雄スピードラン] 画面停滞でコーナー停止: ch3')

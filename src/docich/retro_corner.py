@@ -3105,7 +3105,7 @@ class RetroCornerManager:
                         # 起票する。起票は detached filer に任せ、失敗しても
                         # 終端処理と corner 解放を止めない。
                         try:
-                            from .hanjuku import month_audit
+                            month_audit = module(game, 'hanjuku.month_audit')
                             month_audit.record_game_over(
                                 runtime_dir,
                                 run=run,
@@ -3123,7 +3123,7 @@ class RetroCornerManager:
                         # the fix issue carries the measured terminal evidence;
                         # never let filing failure block the teardown.
                         try:
-                            from .hanjuku import month_audit
+                            month_audit = module(game, 'hanjuku.month_audit')
                             month_audit.record_corner_stall(
                                 runtime_dir,
                                 reason=run.get('terminal_reason'),
