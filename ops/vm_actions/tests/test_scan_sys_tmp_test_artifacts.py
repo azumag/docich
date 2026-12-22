@@ -83,6 +83,38 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(set(result.stdout.splitlines()), {
                 os.path.realpath(broadcast), os.path.realpath(overlay)})
 
+    def test_scan_outputs_only_exact_idle_runtime_scratch_dirs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            positives = (
+                root / 'soren-english-tts.a1B2c3',
+                root / 'eloop_radio_factcheck_a1B2c3D4',
+                root / 'docich-tts-abc123_x',
+                root / 'docich-overlay-z9y8x7w6',
+            )
+            negatives = (
+                root / 'soren-english-tts.a1B2c',
+                root / 'docich-tts-abc123_x-extra',
+                root / 'docich-chat-ABC123_x',
+                root / 'eloop_radio_parse_a1B2c3D4x',
+                root / 'retro-smoke.oldA12',
+            )
+            recent = root / 'soren-english-tts.qweRT6'
+            for path in positives + negatives + (recent,):
+                path.mkdir()
+                data = path / 'data.bin'
+                data.write_text('x')
+                age(data, 3)
+                age(path, 3)
+            stamp = time.time()
+            os.utime(recent / 'data.bin', (stamp, stamp))
+            os.utime(recent, (stamp, stamp))
+
+            result = self.run_scanner('--sys-tmp', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(set(result.stdout.splitlines()), {
+                os.path.realpath(path) for path in positives})
+
     def test_scan_reproducible_dirs_apply_policy_idle_windows(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -391,6 +391,9 @@ class StorageBreakdownTests(unittest.TestCase):
         self.write(sys_tmp / "job148721470445/out.bin", 1024)
         self.write(sys_tmp / "tsuitate-candidates/candidate.js", 1024)
         self.write(sys_tmp / "pr6416-junit/result.xml", 1024)
+        self.write(sys_tmp / "docich-tts-abc123_x/data.bin", 1024)
+        self.write(sys_tmp / "eloop_radio_parse_a1B2c3D4/result.txt", 1024)
+        self.write(sys_tmp / "docich-chat-ABC123_x/data.bin", 1024)
 
         result = self.collect()
         item = result["sys_tmp"]
@@ -417,6 +420,8 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(shapes["runtime_probe_dir"]["count"], 2)
         self.assertEqual(shapes["agent_ops_dir"]["count"], 6)
         self.assertEqual(shapes["agent_workspace_dir"]["count"], 4)
+        self.assertEqual(shapes["runtime_scratch_dir"]["count"], 4)
+        self.assertEqual(shapes["other_dir"]["count"], 4)
         self.assertEqual(shapes["other_file"]["count"], 2)
         self.assertEqual(top["by_extension"]["png"]["count"], 3)
         self.assertEqual(top["git_worktree"]["count"], 1)
@@ -428,6 +433,7 @@ class StorageBreakdownTests(unittest.TestCase):
                          "audit-6296.jsonl", ".bun-1001-deadbeef.so",
                          "i5871.json", "vmops-49194256045.log",
                          "gh-cli-cache", "docich-exp-code", "probe5754",
+                         "docich-tts-abc123_x", "eloop_radio_parse_a1B2c3D4",
                          "vmops-48786228072", "issue-round-395",
                          "tsuitate-candidates", "pr6416-junit"):
             self.assertNotIn(identity, encoded)
@@ -1757,6 +1763,7 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         self.write("vmops-gw-abc/data.bin", 1000)
         self.write("broadcast-yield-test-a1B2c3/data.bin", 1000)
         self.write("docich-shared-overlay-Z9y8x7/data.bin", 1000)
+        self.write("docich-radio-abc123_x/data.bin", 1000)
         self.write("sudachi-venv/data.bin", 1000)
         self.write("pytest-abc-venv/data.bin", 1000)
         self.write("feat1_cache.pkl", 1000)
@@ -1774,8 +1781,8 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
 
         self.assertTrue(result["scan_complete"])
         self.assertEqual(result["reference_gate"], "required")
-        self.assertEqual(result["count"], 11)
-        self.assertEqual(result["delete_count"], 7)
+        self.assertEqual(result["count"], 12)
+        self.assertEqual(result["delete_count"], 8)
         self.assertEqual(result["compress_count"], 4)
         self.assertGreater(result["allocated_bytes"], 0)
         families = result["families"]
@@ -1787,10 +1794,11 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         self.assertEqual(families["cache_file"]["count"], 1)
         self.assertEqual(families["runtime_evidence_file"]["count"], 1)
         self.assertEqual(families["agent_log_file"]["count"], 1)
+        self.assertEqual(families["runtime_scratch_dir"]["count"], 1)
         encoded = json.dumps(result)
         for identity in (
             "vmops-gw-abc", "broadcast-yield-test", "docich-shared-overlay",
-            "sudachi-venv", "exp-loose.json",
+            "docich-radio-abc123_x", "sudachi-venv", "exp-loose.json",
             "decisions-123r.jsonl", "devin-overflows-abc", "content.txt",
             "tsuitate-exp", "foo.json", str(self.sys_tmp),
         ):

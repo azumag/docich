@@ -130,6 +130,39 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(other.exists())
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
 
+    def test_sys_tmp_test_artifacts_apply_removes_only_exact_idle_runtime_scratch_dirs(self):
+        tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tempdir.cleanup)
+        p = Path(tempdir.name)
+        accepted = (
+            p / 'soren-bilingual-tts.a1B2c3',
+            p / 'eloop_radio_candidate_a1B2c3D4',
+            p / 'docich-radio-abc123_x',
+        )
+        recent = p / 'soren-bilingual-tts.qweRT6'
+        smoke_results = p / 'retro-smoke.oldA12'
+        malformed = p / 'eloop_radio_parse_a1B2c3D4x'
+        uppercase_python_suffix = p / 'docich-chat-ABC123_x'
+        aged_paths = [(item, 3) for item in accepted]
+        aged_paths.extend(((recent, 0), (smoke_results, 3), (malformed, 3), (uppercase_python_suffix, 3)))
+        for path, age_days in aged_paths:
+            path.mkdir()
+            data = path / 'data.bin'
+            data.write_text('x')
+            stamp = time.time() - age_days * 86400
+            os.utime(data, (stamp, stamp))
+            os.utime(path, (stamp, stamp))
+        env = {'STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP': '1'}
+        applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
+        self.assertEqual(applied.returncode, 0, applied.stderr)
+        for path in accepted:
+            self.assertFalse(path.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(recent.exists())
+        self.assertTrue(smoke_results.exists())
+        self.assertTrue(malformed.exists())
+        self.assertTrue(uppercase_python_suffix.exists())
+        self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
+
     def test_sys_tmp_test_artifacts_apply_removes_only_seven_day_reproducible_dirs(self):
         tempdir = tempfile.TemporaryDirectory()
         self.addCleanup(tempdir.cleanup)

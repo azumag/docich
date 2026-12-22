@@ -121,6 +121,7 @@ SYS_TMP_FIXED_SHAPES = frozenset({
     "runtime_evidence_file",
     "runtime_evidence_dir",
     "agent_workspace_dir",
+    "runtime_scratch_dir",
     "other_dir",
     "other_file",
     "symlink",
@@ -136,6 +137,7 @@ SYS_TMP_RECLAIM_PRE_FAMILIES = frozenset({
     "cache_file",
     "runtime_evidence_file",
     "agent_log_file",
+    "runtime_scratch_dir",
 })
 SYS_TMP_RECLAIM_PRE_FAMILY_RANK_LIMIT = 2
 
