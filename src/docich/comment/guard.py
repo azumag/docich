@@ -374,12 +374,24 @@ def strip_auxiliary_blocks(text: str) -> str:
     if not isinstance(text, str) or not text:
         return text
     kept = []
-    skip = False
+    open_marker: str | None = None
     for raw in text.splitlines():
-        if _AUXILIARY_MARKER_RE.match(raw):
-            skip = not skip
+        marker = _AUXILIARY_MARKER_RE.match(raw)
+        if marker:
+            name = raw.strip()
+            if open_marker is None:
+                open_marker = name
+                continue
+            if name == open_marker:
+                # Same-name close: the block ends here.
+                open_marker = None
+                continue
+            # A different marker inside an open block is malformed input, not a
+            # close: treating it as a toggle would end the block early and leak
+            # the remainder into the validated text, or swallow later content
+            # that was never inside any block (docich#7714).
             continue
-        if not skip:
+        if open_marker is None:
             kept.append(raw)
     return "\n".join(kept).strip()
 

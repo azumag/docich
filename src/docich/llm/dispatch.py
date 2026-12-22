@@ -369,6 +369,7 @@ class Dispatcher:
         skipped = 0
         attempted = 0
         saw_rate_limit = False
+        saw_timeout = False
         skipped_failure_backoff = 0
 
         for spec in agents:
@@ -530,6 +531,11 @@ class Dispatcher:
                 failure_detail = result.detail if isinstance(result.detail, str) else ""
             else:
                 failure_detail = ""
+            if not validator_failed and (returncode == 124 or failure_kind == "timeout"):
+                # An individual provider hit its own timeout before the chain
+                # deadline: the chain already burned real model time, so this
+                # fact must survive the end-of-chain fold (docich#7714).
+                saw_timeout = True
             if not validator_failed and (returncode == 79 or failure_kind == "rate_limit"):
                 saw_rate_limit = True
                 try:
@@ -567,6 +573,20 @@ class Dispatcher:
                 detail="failure_backoff",
             )
 
+        if saw_timeout:
+            # Preserve timeout across the fold: callers (screen replies) treat
+            # 124 as do-not-retry, and folding it into all_agents_failed would
+            # invite a second full LLM invocation (docich#7714).
+            _write_sidecar(failure_kind_file, "timeout")
+            self._record(event="failure", label=request.label, returncode=124, failure_kind="timeout",
+                         legacy_agents=agents)
+            return DispatchResult(
+                124,
+                failure_kind="timeout",
+                attempted=attempted,
+                skipped=skipped,
+                detail="all_agents_failed",
+            )
         final_kind = "rate_limit" if saw_rate_limit else "failed"
         _write_sidecar(failure_kind_file, final_kind)
         self._record(event="failure", label=request.label, returncode=1, failure_kind=final_kind,

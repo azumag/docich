@@ -403,9 +403,19 @@ class MarketBridgeFeatureBuilder:
         # publisher を追跡せず sequence だけ引き継ぐと、再開した sequence=1 が
         # 旧 sequence へ追いつくまで全 envelope が sequence_regressed で拒否され
         # 新規 entry が止まる。publisher 変化時はフルリセットする。
-        if publisher and state.get("publisher") and state["publisher"] != publisher:
+        if publisher and (state.get("publisher") or "") != publisher:
+            # docich#7714: a state migrated from before publisher tracking has
+            # publisher="". The truthy check above treated that as "no publisher
+            # yet" and skipped the reset, so the restarted sequence=1 was rejected
+            # as sequence_regressed until it caught up with the old high-water
+            # mark — and the early return never persisted the new publisher.
+            # An empty stored publisher with any tracked sequence/samples is a
+            # publisher change too.
+            had_publisher_state = bool(
+                state.get("publisher") or state["last_envelope_sequence"] or state["samples"]
+            )
             state = self._empty_state(generation, source_epoch, host_epoch, publisher)
-            state_reset = True
+            state_reset = state_reset or had_publisher_state
         else:
             state["publisher"] = publisher or state.get("publisher", "")
         generation_reset = False

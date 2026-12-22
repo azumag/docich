@@ -128,6 +128,36 @@ class TestNativeAiGenerate(unittest.TestCase):
             self.assertNotIn("private prompt", rows)
             self.assertNotIn("answer", rows)
 
+    def test_individual_provider_timeout_survives_the_all_failed_fold(self):
+        # docich#7714: a provider that hits its own timeout before the chain
+        # deadline must surface as returncode 124 at end-of-chain. Folding it
+        # into all_agents_failed (rc=1) makes screen replies retry as text-only
+        # and pay for a second full LLM invocation.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = {
+                "DOCICH_LLM_STATE_DIR": str(root / "state"),
+                "AI_BACKOFF_DIR": str(root / "backoff"),
+                "AI_FAIL_STREAK_DIR": str(root / "streak"),
+                "DOCICH_LLM_STATS_DIR": str(root / "stats"),
+            }
+
+            def provider(spec, request, timeout, provider_env):
+                if spec.raw == "opencode:first":
+                    return ProviderResult(124, failure_kind="timeout", detail="timeout")
+                return ProviderResult(1, failure_kind="provider_failed")
+
+            request = DispatchRequest(
+                label="COMMENT:test",
+                prompt="p",
+                agents=parse_agents("opencode:first,opencode:second", env),
+            )
+            result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
+
+            self.assertEqual(result.returncode, 124)
+            self.assertEqual(result.failure_kind, "timeout")
+            self.assertEqual(result.detail, "all_agents_failed")
+
     def test_cancelled_chain_aborts_before_any_provider_attempt(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

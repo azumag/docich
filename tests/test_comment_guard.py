@@ -125,3 +125,31 @@ def test_golden_regenerates_identically_on_this_linux_host():
     pinned["provenance"].pop("soviet_now_commit")
     # Against the *checked-out* gitlink: a legacy change fails here until the port follows.
     assert fresh == pinned
+
+
+def test_strip_auxiliary_blocks_requires_same_name_close():
+    # docich#7714: a different marker inside an open block is malformed input,
+    # not a close. Marker-aware pairing keeps the whole malformed region out of
+    # the validated text instead of leaking the memo or re-opening mid-block.
+    raw = (
+        "同志、承知しました。\n"
+        "===ADVICE===\n"
+        "内部メモ: 戦略を保存する。\n"
+        "===COMMENT_ADVICE===\n"
+        "内部メモ2: 返答を直す。\n"
+        "===ADVICE==="
+    )
+    assert guard.strip_auxiliary_blocks(raw) == "同志、承知しました。"
+
+
+def test_strip_auxiliary_blocks_keeps_content_after_properly_closed_blocks():
+    raw = (
+        "同志、承知しました。\n"
+        "===ADVICE===\n"
+        "内部メモ。\n"
+        "===ADVICE===\n"
+        "これは読み上げ本文の続きではないがブロック外の行。\n"
+    )
+    body = guard.strip_auxiliary_blocks(raw)
+    assert "内部メモ" not in body
+    assert "ブロック外の行" in body
