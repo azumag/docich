@@ -26,7 +26,8 @@ Creator Goals）は dociai の user token を `.env` から読む。以前は im
   全て持つことを確認してから書く。満たさなければ `.env` を変えない。
 - `TWITCH_CLIENT_SECRET` か `TWITCH_OAUTH_REFRESH_TOKEN` が無い間は `not_configured` で何もしない。
 - 状態は `run-soren-live/twitch_oauth/status.json`（秘密値なし: status/action/login/
-  missing_scopes/expires_at）。`reauth_required` で unit は exit 3（failed）になる。
+  missing_scopes/missing_optional_scopes/expires_at）。`reauth_required` で unit は
+  exit 3（failed）になる。
 - Soren 側の利用箇所は呼び出しごとに `.env` を読み直す（soviet_now
   `docs/twitch_game_sync.md`）。起動時の値を保持し続ける処理を新しく作らない。
 
@@ -34,6 +35,13 @@ Creator Goals）は dociai の user token を `.env` から読む。以前は im
 channel:manage:polls channel:manage:predictions channel:read:goals`。
 広告スヌーズ（`channel:read:ads` / `channel:manage:ads`）は `TWITCH_ADS_ENABLED=0` のため含めていない。
 有効化する場合は `REQUIRED_SCOPES` に加えて再認可する。
+
+任意 scope（`OPTIONAL_SCOPES`）: `channel:manage:raids` と `moderator:read:followers`。
+`authorize-url` が生成する同意 URL には必要 scope と一緒に含めるが、`REQUIRED_SCOPES` には
+入れない。そのため現行トークンに任意 scope が無くても `valid` のまま更新され、
+チャットやタイトル更新は止まらない。欠けている任意 scope は `validate` の結果と
+`status.json` の `missing_optional_scopes` に並ぶ。配信貼り直し前のレイド
+（`docs/operations/stream-raid.md`）は両方が揃っているときだけ実行する。
 
 ## 初回設定・再認可の手順
 

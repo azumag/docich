@@ -52,6 +52,13 @@ REQUIRED_SCOPES = (
     "channel:manage:predictions",
     "channel:read:goals",
 )
+# Optional capabilities requested together with REQUIRED_SCOPES.  A token
+# without them stays valid so existing refresh/title/chat flows keep working;
+# features that need them (the pre-restart raid) check their own coverage.
+OPTIONAL_SCOPES = (
+    "channel:manage:raids",
+    "moderator:read:followers",
+)
 # Every key the refreshed access token is written to.  They were separate
 # implicit tokens of the same account; one token with the union of scopes
 # replaces them all so no key is left to expire on its own.
@@ -184,6 +191,7 @@ def validate(token: str, broadcaster_id: str, http: Http = _http) -> dict:
         raise TwitchOAuthError("validate_unavailable")
     scopes = body.get("scopes") if isinstance(body.get("scopes"), list) else []
     missing = sorted(set(REQUIRED_SCOPES) - set(scopes))
+    missing_optional = sorted(set(OPTIONAL_SCOPES) - set(scopes))
     owner_ok = str(body.get("user_id") or "") == broadcaster_id
     expires_in = body.get("expires_in")
     return {
@@ -191,6 +199,7 @@ def validate(token: str, broadcaster_id: str, http: Http = _http) -> dict:
         "reason": None if owner_ok and not missing else ("not_broadcaster" if not owner_ok else "missing_scopes"),
         "login": str(body.get("login") or "")[:64],
         "missing_scopes": missing,
+        "missing_optional_scopes": missing_optional,
         "expires_in": int(expires_in) if isinstance(expires_in, int) else None,
     }
 
@@ -232,6 +241,7 @@ def _status(now: float, outcome: str, *, action: str | None = None,
         "checked_at": _now_iso(now),
         "login": facts.get("login") or None,
         "missing_scopes": facts.get("missing_scopes") or [],
+        "missing_optional_scopes": facts.get("missing_optional_scopes") or [],
         "expires_at": _now_iso(now + expires_in) if isinstance(expires_in, int) else None,
     }
 
@@ -298,7 +308,7 @@ def authorize_url(env_path: Path, state_path: Path, *, now: float | None = None)
         "response_type": "code",
         "client_id": client,
         "redirect_uri": REDIRECT_URI,
-        "scope": " ".join(REQUIRED_SCOPES),
+        "scope": " ".join(REQUIRED_SCOPES + OPTIONAL_SCOPES),
         "state": state,
         "force_verify": "true",
     })
