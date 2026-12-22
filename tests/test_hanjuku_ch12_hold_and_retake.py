@@ -14,7 +14,7 @@ HOME = chart.home_castle(12)
 HUB = chart.hero_hub(12)
 HERO = chart.HERO
 NORMAL = [c for c in chart.castles(12) if not chart.is_boss_castle(c)]
-LOST = ['ブラックランド', 'アファニア', 'ユーフォニア']
+LOST = ['ブラックランド', 'アファニア']     # どちらもハブから直接届く
 
 
 @pytest.fixture(autouse=True)
@@ -84,6 +84,23 @@ def test_every_lost_castle_gets_a_retake_before_the_boss_waves(monkeypatch):
             first.setdefault(order['target'], index)
     assert set(first) == set(LOST), orders
     assert boss and max(first.values()) < min(boss), orders
+
+
+def test_the_castle_on_the_way_to_a_lost_one_is_reinforced_first(monkeypatch):
+    # ハブからユーフォニアへの道は自城が塞ぎ、守備1名のその城からは出せない。
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    mem = state(lost=['ユーフォニア'])
+    owned = replan._owned(mem)
+    blocker = replan._march_blocker(12, HUB, 'ユーフォニア', owned)
+    assert blocker in owned
+    orders = plan(mem)
+    thin = [o['target'] for o in orders if o.get('thin_garrison') is True]
+    assert thin and thin[0] == blocker, orders
+    # 2人目が着けば、その城から奪還が出る。
+    mem = state(lost=['ユーフォニア'])
+    mem['world']['garrison'][blocker].append('増援')
+    retakes = [o for o in plan(mem) if o.get('purpose') == 'retake']
+    assert retakes and retakes[0]['source'] == blocker, retakes
 
 
 def test_a_retake_that_keeps_failing_stays_behind_the_boss(monkeypatch):

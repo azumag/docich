@@ -1390,7 +1390,11 @@ def _thin_garrison_moves(mem, owned, busy, heading=()):
     room = len(present) - routes.source_keep(mem, hub) - THIN_GARRISON_SPARES
     spares = sorted((g for g in present if g != NAME),
                     key=lambda g: _defense_score(mem, g), reverse=True)
-    thin.sort(key=lambda c: (_enemy_distance(mem, c), c))
+    # A lost castle behind one of ours can only be retaken from that castle, and
+    # one defender may not leave it (``_interim_source``): staff those first.
+    gates = {_march_blocker(chapter, hub, c, owned) for c in mem.get('lost') or ()
+             if c in chart.castles(chapter) and c not in owned}
+    thin.sort(key=lambda c: (c not in gates, _enemy_distance(mem, c), c))
     return [{'general': general, 'source': hub, 'target': castle, 'cards': [],
               'after': None, 'purpose': 'move', 'thin_garrison': True,
               'note': f'暫定: 守備1名の{castle}が一戦で落ちないよう、'
