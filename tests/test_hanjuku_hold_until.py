@@ -2,16 +2,17 @@
 import pytest
 
 from docich.actions import ActionError, parse_actions
-from docich.hold_until import LOOK_AFTER_S, MAX_HOLD_S, cursor_blinks, hold_until_command
+from docich.hold_until import (INPUT_WAIT_S, LOOK_AFTER_S, LOOK_TIMEOUT_S, MAX_HOLD_S, cursor_blinks,
+                                hold_until_command)
 
 W, H = 256, 224
 
 
-def picture(cursor=False, mark=0):
+def picture(cursor=False, mark=0, left=152):
     rgb = bytearray(W * H * 3)
     if cursor:
         for y in range(168, 184):
-            rgb[(y * W + 152) * 3:(y * W + 175) * 3] = b'\xff' * 69
+            rgb[(y * W + left) * 3:(y * W + left + 23) * 3] = b'\xff' * 69
     for x in range(mark):       # an animation spreading over the screen
         rgb[(x * W + x) * 3] = 255
     return bytes(rgb)
@@ -24,6 +25,7 @@ BOX, LIT = picture(), picture(True)
     ([BOX, LIT, BOX, LIT], True), ([BOX, BOX, BOX, LIT], True),
     ([BOX, BOX, BOX, BOX], False),                       # a pause of the animation
     ([BOX, LIT, BOX], False),
+    ([BOX, LIT, picture(True, left=40), LIT], False),     # something moving, not blinking
     ([picture(mark=n) for n in (0, 60, 120, 180)], False),
     ([BOX, LIT, BOX, picture(mark=100)], False)])
 def test_only_a_toggling_cursor_is_a_waiting_command(frames, blinks):
@@ -72,6 +74,21 @@ def test_a_failed_look_leaves_the_fixed_hold():
         raise OSError
     assert run(broken) == pytest.approx(5.0)
     assert run(broken, fallback=100) == pytest.approx(LOOK_AFTER_S + .3)
+
+
+def test_other_input_waits_out_the_longest_hold():
+    assert INPUT_WAIT_S > MAX_HOLD_S + LOOK_TIMEOUT_S + 1
+
+
+def test_the_button_is_released_when_pressing_or_waiting_fails():
+    class Broken(Keys):
+        def keydown(self, keys):
+            super().keydown(keys)
+            raise OSError
+    keys = Broken()
+    with pytest.raises(OSError):
+        hold_until_command(keys, ['x'], None, 5000, clock=lambda: keys.now, sleep=keys.sleep)
+    assert [name for name, _ in keys.log] == ['down', 'up']
 
 
 def test_the_action_carries_the_condition():

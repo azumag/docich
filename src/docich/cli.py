@@ -1492,6 +1492,7 @@ def cmd_ra_cmd(g: GlobalConfig, cmd_parts: list[str]) -> int:
 
 
 def _send_ra_guarded(g: GlobalConfig, cmd_text: str) -> int:
+    from .hold_until import INPUT_WAIT_S
     from .retroarch_boundary import input_gate, require_input_open
     from .naming import runtime_directory
     from contextlib import nullcontext
@@ -1507,7 +1508,7 @@ def _send_ra_guarded(g: GlobalConfig, cmd_text: str) -> int:
     runtime_dir = (runtime_directory(g.state_dir, active["runtime_id"])
                    if isinstance(active, dict) and active.get("adapter") == "retroarch"
                    else None)
-    with (input_gate(runtime_dir, time.monotonic() + 5)
+    with (input_gate(runtime_dir, time.monotonic() + INPUT_WAIT_S)
           if runtime_dir and cmd_text != "GET_STATUS" else nullcontext()):
         if runtime_dir and cmd_text != "GET_STATUS":
             require_input_open(runtime_dir)
@@ -1521,6 +1522,7 @@ def _send_ra_guarded(g: GlobalConfig, cmd_text: str) -> int:
 
 def cmd_ra_boundary(g: GlobalConfig, request_id: str, checkpoint: str) -> int:
     from .game_switch import RuntimeSpec
+    from .hold_until import INPUT_WAIT_S
 
     def confirm():
         canonical, _ = GameSwitchStore(g.state_dir).canonical.load()
@@ -1529,7 +1531,7 @@ def cmd_ra_boundary(g: GlobalConfig, request_id: str, checkpoint: str) -> int:
                 or not isinstance(active, dict) or active.get("adapter") != "retroarch"):
             raise CliError("matching draining RetroArch request is required")
         adapter = make_coordinator_adapter(g, RuntimeSpec.from_runtime(g.state_dir, active))
-        adapter.confirm_safe_boundary(request_id, checkpoint, time.monotonic() + 5, None)
+        adapter.confirm_safe_boundary(request_id, checkpoint, time.monotonic() + INPUT_WAIT_S, None)
         return 0
 
     return shared_section(g.state_dir, confirm)
