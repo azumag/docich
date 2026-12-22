@@ -101,6 +101,21 @@ def test_retakes_still_lead_the_boss_wave(monkeypatch):
             if o.get('purpose') == 'retake'} == set(LOST), orders
 
 
+@pytest.mark.parametrize('row', [
+    {'status': 'en_route', 'target': LOST[0]},
+    {'status': 'launched_unconfirmed', 'target': None, 'planned_target': LOST[0]}])
+def test_a_second_retake_of_the_same_castle_waits_for_the_boss_wave(monkeypatch, row):
+    # g1754 2026-12-22 16:19-16:28: ファンゴルの奪還に3人が続けて出た。
+    monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
+    mem = ready(lost=LOST)
+    mem['world']['sorties'] = {'r1': {'general': '先発', 'source': HUB, 'tick': 950,
+                                      'purpose': 'retake', 'step': 'r1', **row}}
+    orders = plan(mem)
+    first_boss = min(i for i, o in enumerate(orders) if is_boss(o))
+    assert {o['target'] for o in orders[:first_boss]
+            if o.get('purpose') == 'retake'} == {LOST[1]}, orders
+
+
 def test_a_reinforcement_that_opens_a_retake_leads_the_boss_wave(monkeypatch):
     monkeypatch.setattr(replan, '_spawned_boss_open', lambda mem: True)
     mem = ready(lost=['ユーフォニア'])

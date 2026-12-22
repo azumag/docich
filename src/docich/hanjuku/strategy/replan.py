@@ -3675,7 +3675,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # 奪還の通り道を開ける補充（retake_gate）は常に先に出す。
     boss_queue = [*waves, *boss_wave_orders]
     lead_due, late_due, lead_wave = due_orders, [], []
-    lead_thin, late_thin = thin_moves, []
+    lead_thin, late_thin, late_retakes = thin_moves, [], []
     if routes.staging_phase(mem) == 'ready' and not _boss_wave_marching(mem):
         wave = next((o for o in boss_queue if o.get('source_probe') is not True
                      and chart_adjust.startable(o, situation) is None), None)
@@ -3685,8 +3685,21 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             lead_due, late_due = [], due_orders
             lead_thin = [o for o in thin_moves if o.get('retake_gate') is True]
             late_thin = [o for o in thin_moves if o.get('retake_gate') is not True]
+            # 既に奪還が向かっている城への追加の奪還はボス波の後でよい（同日 16:19-16:28、
+            # ファンゴルへ3人続けて出し、その間ボス波は出なかった）。
+            marching = {s.get('target') or s.get('planned_target')
+                        for s in (_world(mem).get('sorties') or {}).values()
+                        if isinstance(s, dict) and s.get('purpose') == 'retake'
+                        and s.get('status') in ('en_route', 'launched_unconfirmed')
+                        and type(s.get('tick')) is int
+                        and 0 <= int(mem.get('tick') or 0) - s['tick'] < SORTIE_BUSY_TICKS}
+            late_retakes = [o for o in (*front, *urgent_retakes)
+                            if o.get('purpose') == 'retake' and o.get('target') in marching]
+            late_ids = {id(o) for o in late_retakes}
+            front = [o for o in front if id(o) not in late_ids]
+            urgent_retakes = [o for o in urgent_retakes if id(o) not in late_ids]
     for order in (*lead_due, *hub_gather, *home_relay, *front, *urgent_retakes, *lead_thin,
-                  *lead_wave, *late_due, *late_thin, *staffing, *boss_queue,
+                  *lead_wave, *late_retakes, *late_due, *late_thin, *staffing, *boss_queue,
                   *staging_follower_moves,
                   *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *wave_block):
