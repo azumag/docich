@@ -331,7 +331,10 @@ CARD_RETRY_COPY_COUNT_WAITS = 4
 # Owner 2026-11-24 (追加): ウゴカザルも同じ。2つの技「なぐれっ！」「かきむしれ！」
 # はどちらも0ダメージで、卵を使わず「こうげき」だけで倒せる。ゾンビと同じく
 # 将軍を脅かさないので、卵・おくのてを消費せず白兵で処理する。
-MELEE_ONLY_SUMMONS = frozenset({'ゾンビ', 'ウゴカザル'})
+# Owner 2026-12-22: ダークエッグマン（敵のゼロ使用卵変種。エッグマンの
+# 技・能力を共有する）も同じく「こうげき」でよい。MONSTER_SKILLS には
+# 載らない卵変種なので enemy_monsters の既知判定でも個別に認める。
+MELEE_ONLY_SUMMONS = frozenset({'ゾンビ', 'ウゴカザル', 'ダークエッグマン'})
 # Fields read from a real general status page (g1097 marching/camp/fort and
 # g1190 chapter 4 castle frames).  HP + ちんぎん alone also appear on a 砦
 # card and a sortie-confirm panel, so the page needs its battle/egg/hobby
@@ -5417,7 +5420,8 @@ def egg_battle_step(screen: Screen, mem):
     attack = _plan_region(mem).get('attack') or {}
     enemy_rows = [r for r in screen.egg_rows if r.side == 'enemy']
     enemy_monsters = [r for r in enemy_rows
-                      if r.name in reference.MONSTER_SKILLS
+                      if (r.name in reference.MONSTER_SKILLS
+                          or r.name == 'ダークエッグマン')
                       and type(r.hp) is int and r.hp > 0]
     boss_fight = (
         _boss_battle(battle)
