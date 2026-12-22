@@ -2271,6 +2271,23 @@ def step(screen, mem, frame, *, boss_dispatch=False):
     if not state_is_current(mem, state):
         _flow(mem).pop('post_month_status', None)
         return None
+    if screen.kind == 'yes_no':
+        # docich#7661: no stage of this flow ever produces a yes/no prompt of
+        # its own — the owned kinds are roster/status panels, castle menus,
+        # sortie confirmations and the repair/recall transactions. A yes/no
+        # here is a foreign monthly event (the Sugiyama concert invite sat
+        # 101 zero-input observations in wait_repair: the stage machine only
+        # answers its own kinds and silently held the prompt). Release it so
+        # the dispatch reaches yes_no_step, the owner of those decisions;
+        # the stage state survives and resumes once the event is dismissed.
+        key = (screen.text or '')[-40:]
+        if state.get('yes_no_ceded') != key:
+            state['yes_no_ceded'] = key
+            _log(mem, 'post_month_yes_no_ceded', screen=screen.kind,
+                 observed_metric={'stage': state.get('stage')},
+                 reason='月次確認の取引に無関係な選択イベントが前面に出たため、回答は yes_no の担当へ委ねる')
+        return None
+    state.pop('yes_no_ceded', None)
     # An already-armed scan (from before the boss waves appeared) must not
     # keep the field for minutes: a boss wave with a measured cell outranks
     # the remaining roster reads. #4779 stops the next arm; this ends the

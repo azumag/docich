@@ -865,3 +865,33 @@ def test_castle_check_confirms_visible_co_residents_and_consumes_their_queue():
     assert state['castle_targets'] == ['ヘラ']
     assert _world(mem)['garrison']['アルマムーン'] == ['ゼウス', 'ヴィーナス', 'アポロン']
     assert any(r['decision'] == 'house_castle_check_co_residents' for r in mem['_records'])
+
+
+def test_active_house_releases_a_foreign_yes_no_prompt():
+    """docich#7661: a monthly event yes/no is never part of the house transaction."""
+    invite = 'すずやまこうじろう たたかいのあいま おんがくで ひとを いやしてみませんか?うむッ!いかんッ!'
+    mem = memory('find_field')
+    screen = Screen([], None, invite, kind='yes_no')
+    assert house.step(screen, mem, None) is None
+    state = _state_flow(mem)['house']
+    # The transaction survives the release and resumes after the event.
+    assert state['phase'] == 'find_field'
+    assert mem['_records'][-1]['decision'] == 'house_yes_no_ceded'
+
+    # Holding the same prompt is not re-recorded on every observation.
+    before = len(mem['_records'])
+    assert house.step(screen, mem, None) is None
+    assert len(mem['_records']) == before
+
+    # A different prompt on the same activation is recorded again.
+    other = Screen([], None, 'べつのできごとですうむッ!いかんッ!', kind='yes_no')
+    assert house.step(other, mem, None) is None
+    assert len(mem['_records']) == before + 1
+
+
+def test_house_yes_no_release_does_not_fire_without_an_active_flow():
+    mem = {'chapter': 1, 'month': '2-6', 'gold': 250, 'tick': 500}
+    screen = Screen([], None, 'うむッ!いかんッ!', kind='yes_no')
+    # No active house state: the step must not create one through the release.
+    assert house.step(screen, mem, None) is None
+    assert 'phase' not in (_state_flow(mem).get('house') or {})
