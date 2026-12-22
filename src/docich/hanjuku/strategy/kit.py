@@ -412,9 +412,9 @@ CARRY_SLOTS = 3               # card_select「あとNこ」の携行枠(実測 h
 # 制約: 3枠・ID合計48未満・実測在庫・ボス注文予約と同一計画内の先行注文分を控除。
 # egg_drop>0 を許すのは最強札と、判明した卵持ち守備将軍に実際に成立する
 # 卵落とし札1枚のみ (owner 2026-11-24 の安全条件。他の埋め札は egg_drop==0)。
-# 目的関数は辞書式: 卵封じ達成 (卵落とし成立、または自軍卵なしでの致死奪取。
-# battle層 _egg_capture_conditions と同前提) → 致死札あり → 卵落とし札あり →
-# 最強札の枚数 → CARRY_PRIORITY_CARDS の優先順 → 枚数 → ID合計小 → 名前順。
+# 目的関数は辞書式: 卵封じ達成 (卵落とし成立、または一撃で倒せる札) →
+# 致死札あり → 卵落とし札あり → ミックミーを除く最強札の枚数 → 最強札の枚数 →
+# CARRY_PRIORITY_CARDS の優先順 → 枚数 → ID合計小 → 名前順。
 NORMAL_SORTIE_KIT_POLICY = 'normal_sortie'
 NORMAL_SORTIE_STRONGEST_CARDS = frozenset({'キャトルミュー', 'ファバード', 'グルミー', 'ミックミー'})
 NORMAL_SORTIE_CAPTURE_CARDS = ('キャトルミュー', 'ファバード')
@@ -427,33 +427,6 @@ def _normal_sortie_return_key(card):
     """Deterministic return order: carry-priority rank, then card id, then name."""
     return (_NORMAL_PRIORITY_INDEX.get(card, _NON_PRIORITY_RANK),
             CARD_IDS.get(card, ENEMY_EGG_CARD_ID_SUM), card)
-
-
-def _ally_egg_absent_for_capture(mem, general):
-    """Side-effect-free mirror of judgment's `_own_egg_absent_for_race`.
-
-    The judgment version may rewrite ``egg_zero_owners``; planning and audit
-    reads must not. Same evidence rules, fail-closed on unknown counts:
-    an observed positive count, a dirty (egg_recheck) count, or an unknown
-    general with egg-capable metadata all mean the general may hold an egg.
-    """
-    if not isinstance(general, str) or not general:
-        return False
-    if general in (mem.get('egg_recheck') or []):
-        return False
-    uses = observed_uses((mem.get('egg_uses') or {}).get(general))
-    if uses is not None and uses > 0:
-        return False
-    if general in (mem.get('egg_zero_owners') or []):
-        return True
-    if uses == 0:
-        return True
-    if uses is None:
-        house = ((mem.get('house_eggs') or {}).get(general) or {}).get('uses')
-        if type(house) is int and house == 0:
-            return True
-    meta = GENERAL_EGGS.get('しゅじんこう' if general == 'どうし' else general)
-    return meta is not None and meta[0] is False
 
 
 def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
@@ -546,15 +519,18 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
                 name, target_kind='general', enemy_name=enemy,
                 enemy_hp=enemy_max, ally_hp=None, ally_soldiers=None,
                 enemy_soldiers=None).get('lethal') is True
-    ally_egg_absent = _ally_egg_absent_for_capture(mem, general) if need_denial else False
 
     def score(kit):
         has_dropper = any(c in dropper_set for c in kit)
-        capture = bool(need_denial and ally_egg_absent and any(
+        # Owner 2026-12-22: 卵持ちは一撃で倒せば卵を使えない。自軍の卵の有無は問わない。
+        capture = bool(need_denial and any(
             c in NORMAL_SORTIE_CAPTURE_CARDS and lethal.get(c, False) for c in kit))
         egg_denied = (not need_denial) or has_dropper or capture
         has_lethal = any(lethal.get(c, False) for c in kit)
         strongest = sum(1 for c in kit if c in NORMAL_SORTIE_STRONGEST_CARDS)
+        # Owner 2026-12-22: ミックミー2枚 (各64) をファバード1枚 (240) より上にしない。
+        # ミックミーは最強札が載らない枠を埋めるだけ。
+        above_filler = strongest - kit.count('ミックミー')
         width = max(limit, len(kit))
         ranks = tuple(sorted(_NORMAL_PRIORITY_INDEX.get(c, _NON_PRIORITY_RANK)
                              for c in kit)
@@ -563,7 +539,7 @@ def select_normal_sortie_cards(mem, order, *, limit=CARRY_SLOTS, fixed=(),
         return (0 if egg_denied else 1,
                 0 if has_lethal else 1,
                 0 if (need_denial and has_dropper) else 1,
-                -strongest, ranks, -len(kit),
+                -above_filler, -strongest, ranks, -len(kit),
                 sum(CARD_IDS[c] for c in kit), canonical)
 
     best, best_key = None, None
