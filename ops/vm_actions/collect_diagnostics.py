@@ -10118,6 +10118,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v2165-no-okunote-when-ahead",
             "hanjuku-chart-v2166-sortie-favard-first",
             "hanjuku-chart-v2159-dark-eggman-melee",
+            "hanjuku-chart-v2167-audit-previous-month",
             "hanjuku-chart-v2108-source-probe-negative",
             "hanjuku-chart-v2109-review-followups",
             "hanjuku-chart-v2110-textless-dialogue-advance",
