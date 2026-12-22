@@ -850,7 +850,8 @@ def _has_egg_battle_menu_context(screen):
     """
     if screen.kind != 'egg_battle_menu':
         return False
-    words = {word for _, _, word in _options(screen)}
+    words = {word for line in getattr(screen, 'menu_rows', None) or ()
+             for _, word in line.spans()}
     return bool(words & {'こうげき', 'もうこうげき'}) and _has_readable_summon_panel(screen)
 
 
