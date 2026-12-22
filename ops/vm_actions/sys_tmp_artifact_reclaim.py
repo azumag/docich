@@ -72,29 +72,11 @@ def _scan_ready(sys_tmp, scanner_path, owner_uid, *, use_sudo=True):
 
 def _classify(sys_tmp, candidate, scanner):
     """Return ``delete``/``compress`` for a scanner-emitted canonical path."""
-    try:
-        rel = Path(candidate).relative_to(Path(sys_tmp))
-    except ValueError:
+    classified = scanner.classify_candidate(sys_tmp, candidate)
+    if classified is None:
         return None
-    parts = rel.parts
-    if len(parts) == 1:
-        name = parts[0]
-        if (scanner.DIRECT_RE.fullmatch(name)
-                or scanner.REPRODUCIBLE_DIR_RE.fullmatch(name)
-                or scanner.CACHE_FILE_RE.fullmatch(name)):
-            return "delete"
-        if scanner._compressible_loose_file(name):
-            return "compress"
-        return None
-    if len(parts) != 2:
-        return None
-    parent, name = parts
-    if scanner.OVERFLOW_ROOT_RE.fullmatch(parent) and scanner.NAME_RE.fullmatch(name):
-        return "delete"
-    if (scanner.EVAL_ARTIFACT_DIR_RE.fullmatch(parent)
-            and scanner.EVAL_DIR_OUTPUT_RE.fullmatch(name)):
-        return "compress"
-    return None
+    _family, action = classified
+    return action
 
 
 def _delete_tree(path, *, max_entries=MAX_TREE_ENTRIES):

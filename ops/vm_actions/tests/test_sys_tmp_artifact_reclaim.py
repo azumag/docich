@@ -76,6 +76,23 @@ class SysTmpArtifactReclaimTests(unittest.TestCase):
         self.assertEqual(summary['delete']['entries'], 2)
         self.assertEqual(summary['delete']['bytes'], 200)
 
+    def test_apply_deletes_exact_runtime_scratch_dirs(self):
+        scratch = self.sys_tmp / 'docich-tts-abc123_x'
+        helper_dir = self.sys_tmp / 'soren91-launcher-z9y8x7w6'
+        malformed = self.sys_tmp / 'docich-tts-abc123_x-extra'
+        for path in (scratch, helper_dir, malformed):
+            path.mkdir()
+            (path / 'data.bin').write_bytes(b'x' * 100)
+
+        summary = self.run_helper([scratch, helper_dir], apply=True)
+
+        self.assertFalse(scratch.exists())
+        self.assertFalse(helper_dir.exists())
+        self.assertTrue(malformed.exists())
+        self.assertEqual(summary['scan']['errors'], 0)
+        self.assertEqual(summary['delete']['entries'], 2)
+        self.assertEqual(summary['delete']['bytes'], 200)
+
     def test_malformed_ephemeral_name_is_fail_closed(self):
         valid = self.sys_tmp / 'broadcast-yield-test-a1B2c3'
         malformed = self.sys_tmp / 'broadcast-yield-test-a1B2c3x'

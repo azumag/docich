@@ -245,23 +245,42 @@ def _eval_file_candidate(parts):
             and bool(EVAL_DIR_OUTPUT_RE.fullmatch(parts[1])))
 
 
-def _valid_candidate(sys_tmp, path):
+def classify_candidate(sys_tmp, path):
+    """Return the fixed ``(family, action)`` for one canonical candidate path."""
     try:
         rel = Path(path).relative_to(Path(sys_tmp))
     except ValueError:
-        return False
+        return None
     parts = rel.parts
-    if len(parts) == 1:
-        return bool(DIRECT_RE.fullmatch(parts[0])
-            or RUNTIME_SCRATCH_DIR_RE.fullmatch(parts[0])
-            or REPRODUCIBLE_DIR_RE.fullmatch(parts[0])
-            or CACHE_FILE_RE.fullmatch(parts[0])
-            or _compressible_loose_file(parts[0]))
     if _eval_file_candidate(parts):
-        return True
-    return (len(parts) == 2
-            and bool(re.fullmatch(r"devin-overflows-[A-Za-z0-9_.=-]+", parts[0]))
-            and bool(re.fullmatch(r"[A-Za-z0-9_.=-]+", parts[1])))
+        return "evaluation_artifact", "compress"
+    if len(parts) == 2:
+        parent, name = parts
+        if OVERFLOW_ROOT_RE.fullmatch(parent) and NAME_RE.fullmatch(name):
+            return "devin_overflow", "delete"
+        return None
+    if len(parts) != 1:
+        return None
+    name = parts[0]
+    if DIRECT_RE.fullmatch(name):
+        return "test_artifact", "delete"
+    if RUNTIME_SCRATCH_DIR_RE.fullmatch(name):
+        return "runtime_scratch_dir", "delete"
+    if PYTEST_VENV_DIR_RE.fullmatch(name):
+        return "pytest_run", "delete"
+    if REPRODUCIBLE_DIR_RE.fullmatch(name):
+        return "reproducible_env", "delete"
+    if CACHE_FILE_RE.fullmatch(name):
+        return "cache_file", "delete"
+    if RUNTIME_EVIDENCE_FILE_RE.fullmatch(name):
+        return "runtime_evidence_file", "compress"
+    if AGENT_LOG_FILE_RE.fullmatch(name):
+        return "agent_log_file", "compress"
+    return None
+
+
+def _valid_candidate(sys_tmp, path):
+    return classify_candidate(sys_tmp, path) is not None
 
 
 def _candidate_idle_seconds(sys_tmp, path):
