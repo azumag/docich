@@ -652,3 +652,11 @@ def test_the_open_menu_keeps_the_killing_card_before_our_egg(flags):
 def test_a_chosen_card_without_a_receipt_gives_way_to_the_egg():
     cur = {'card_flow': {'egg_denial_lethal': True, 'stage': 'announce', 'selection_planned': True}}
     assert not rules._egg_lethal_flow(cur)
+
+
+def test_gurumi_kills_an_egg_holder_when_our_egg_is_gone():
+    mem = gurumi_memory()
+    mem['egg_uses'] = {'ココット': 0}
+    cur = mem['battle']
+    assert rules._egg_capture_conditions(mem, cur, card='グルミー') is None
+    assert rules._egg_denial_lethal_conditions(mem, cur, card='グルミー') is not None
