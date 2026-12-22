@@ -111,5 +111,25 @@ def test_naruto_against_naruto_attacks_instead_of_repeating_the_swirl():
 @pytest.mark.parametrize('name', ['enemy', 'enemy-dizzy'])
 def test_the_left_box_of_a_mirror_match_is_the_enemys_and_waits(name):
     m = memory()
-    assert monster_menu_step(mirror(name), m) == []
+    s = mirror(name)
+    assert s.kind == 'monster_menu'
+    assert monster_menu_step(s, m) == []
     assert not m.get('monster_menu_choice')
+    assert m['_records'][-1]['decision'] == 'monster_menu_wait'
+    assert m['_records'][-1]['observed_metric']['owner'] == 'enemy'
+
+
+def test_waiting_out_our_own_status_is_not_counted_as_a_useless_technique():
+    own, locked = mirror('own'), mirror('enemy-dizzy')
+    # The same locked rows in our right-hand box, with the HP panel unchanged.
+    locked.menu_rows = [replace(line, cells=tuple((x + 136, ch) for x, ch in line.cells))
+                        for line in locked.menu_rows]
+    locked.egg_rows = own.egg_rows
+    m = memory()
+    for tick in range(1, 5):
+        m['tick'] = tick * 10
+        monster_menu_step(locked, m)
+    assert not m.get('monster_no_damage')
+    m['tick'] = 60
+    monster_menu_step(own, m)
+    assert m['monster_menu_choice'] == 'skill1'

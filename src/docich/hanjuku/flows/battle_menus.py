@@ -6973,7 +6973,9 @@ def monster_menu_step(screen: Screen, mem):
     soldiers_changed = all(soldier_pair) and enemy_soldiers != prev_enemy_soldiers
     soldiers_decreased = all(soldier_pair) and enemy_soldiers < prev_enemy_soldiers
     soldiers_unread_transition = soldier_pair[0] != soldier_pair[1]
-    if (owner == 'ally' and prev_choice in ('skill1', 'skill2')
+    if [''.join(line.known.split()) for line in skill_lines] == ['じっとがまん']:
+        pass        # our summon is status-locked: no technique was used this turn
+    elif (owner == 'ally' and prev_choice in ('skill1', 'skill2')
             and mem.get('monster_menu_choice_hp') == hp_state):
         enemy_is_monster = bool(enemy is not None and enemy.name in reference.MONSTER_SKILLS)
         if soldiers_decreased and not enemy_is_monster:
