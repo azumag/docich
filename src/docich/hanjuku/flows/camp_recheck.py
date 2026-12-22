@@ -1334,7 +1334,9 @@ def _step_flow(screen, mem, frame, existing):
     skip_before = _flow(mem).get('recall_skip')
     actions = (world_map_step(screen, mem, frame) if screen.kind == 'world_map'
                else existing(screen, mem, frame))
-    if ((_flow(mem).get('post_month_status') or {}).get('job') or {}).get('from_recall'):
+    job = (_flow(mem).get('post_month_status') or {}).get('job') or {}
+    if (job.get('from_recall') and job.get('name') == state.get('general')
+            and not _flow(mem).get('recall')):
         return actions  # the monthly task reads the castle this recall opened
     if not _flow(mem).get('recall'):
         # Preserve only a pre-existing anonymous cooldown; this named failure
