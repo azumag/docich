@@ -452,9 +452,46 @@ def test_a_short_page_of_the_unread_staging_castle_is_read_not_trusted():
     assert probes and orders._ready({**probes[0], 'step': 'X'}, mem) is True
 
 
-def _hero_status(mem, castle, tick):
-    mem['general_statuses'] = {'complete': False, 'statuses': {
-        HERO: {'location': 'castle', 'castle': castle, 'tick': tick}}}
+def _hero_status(mem, castle, tick, chapter=12, dirty=(), **row):
+    mem['general_statuses'] = {
+        'complete': False, 'scope': [chapter, mem['month']], 'identity': None,
+        'dirty': {name: ['location'] for name in dirty},
+        'statuses': {HERO: {'location': 'castle', 'castle': castle, 'tick': tick, **row}}}
+
+
+@pytest.mark.parametrize('kwargs', [
+    {'chapter': 11}, {'dirty': [HERO]}, {'castle_pending': True}, {'location': 'camp'},
+    {'castle_evidence': 'previous_named_roster'}])
+def test_an_unsettled_status_row_is_no_sighting(kwargs):
+    mem = ready_memory()
+    _hero_status(mem, STAGE, 990, **kwargs)
+    assert routes._hero_status_tick(mem, STAGE) is None
+
+
+def test_a_newer_reading_elsewhere_replaces_the_older_book():
+    from docich.hanjuku.state.regions import flow
+    mem = ready_memory()
+    _hero_status(mem, STAGE, 950)
+    assert routes._hero_status_tick(mem, STAGE) == 950
+    flow(mem)['post_month_status'] = {
+        'scope': [12, mem['month']], 'identity': None, 'dirty': [],
+        'statuses': {HERO: {'location': 'camp', 'tick': 990}}}
+    assert routes._hero_status_tick(mem, STAGE) is None
+
+
+@pytest.mark.parametrize('elsewhere', ['other_roster', 'unknown'])
+def test_an_abandoned_staging_does_not_flap_on_a_stale_list(elsewhere):
+    mem = ready_memory()
+    mem['boss_staging'].update(phase='abandoned', reverts=4)
+    if elsewhere == 'other_roster':
+        _world(mem)['garrison'][HOME] = [HERO, 'A']
+    else:
+        _world(mem)['general_location_unknown'] = [HERO]
+    before = len(mem['_records'])
+    for _ in range(3):
+        assert routes.staging_arm(mem) == 'abandoned'
+        routes.staging_update(mem)
+    assert mem['boss_staging']['reverts'] == 4 and len(mem['_records']) == before
 
 
 def test_a_list_rebuilt_from_one_general_does_not_send_the_hero_away():
@@ -482,6 +519,7 @@ def test_an_abandoned_staging_resumes_when_the_hero_is_seen_there():
     assert routes.staging_arm(mem) == 'abandoned'        # no sighting yet
     _hero_status(mem, STAGE, 1700)
     assert routes.staging_arm(mem) == 'ready'
+    assert mem['boss_staging']['reverts'] == 0
     assert decisions(mem)[-1] == 'boss_staging_resumed'
     attacks = boss_attacks(mem)
     assert attacks and {a['source'] for a in attacks} == {STAGE}
