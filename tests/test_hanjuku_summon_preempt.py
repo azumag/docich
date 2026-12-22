@@ -692,6 +692,10 @@ def test_a_protected_general_is_not_stalled_by_three_idle_draws():
         assert p.okunote_step(candidate_menu(), mem) == [p.pad('a')]
         assert p.egg_battle_step(s, mem) == [p.pad('a')]
     assert not mem['battle'].get('okunote_summon_stalled')
+    for _ in range(12 - okunote.OKUNOTE_SUMMON_STALL_DRAWS):
+        assert p.okunote_step(candidate_menu(), mem) == [p.pad('a')]
+        p.egg_battle_step(s, mem)
+    assert mem['battle']['okunote_summon_stalled'] is True       # finite all the same
 
 
 def test_a_fight_at_an_unread_place_still_looks_for_the_row():
@@ -702,7 +706,7 @@ def test_a_fight_at_an_unread_place_still_looks_for_the_row():
 
 
 def test_an_attack_or_a_march_never_looks_for_the_row():
-    for place in ({'side': 'attack'}, {'side': None, 'castle': None, 'context': 'en_route'}):
+    for place in ({'side': 'attack'}, {'side': None, 'castle': None, 'context': 'unclassified_location'}):
         mem = summon_defense_memory()
         mem['battle'].update(place, summon_egg_unavailable=True)
         assert p._defender_summon_preempt(mem, mem['battle']) is None

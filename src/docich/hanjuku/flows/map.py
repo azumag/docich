@@ -57,6 +57,7 @@ from ..strategy.orders import (BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIM
                                active_sortie_floor_dispatch,
                                arm_sortie_launch_priority)
 from ..strategy.replan import _off_chart
+from ..judgment.battle import note_station_left
 from .result import FlowResult
 
 
@@ -234,7 +235,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     previous = _sorties(mem).get(step)
     if previous:
         _retire_unentered_sortie(mem, step, previous)
-    (mem.get('general_station') or {}).pop(general, None)  # he left; a dropped row must not restore it
+    note_station_left(mem, general)  # he left; a dropped row must not restore it
     (_flow(mem).get('launch_probe') or {}).pop(step, None)
     _world(mem).setdefault('sorties', {})[step] = {
         'general': general, 'source': snapshot['source'], 'target': None,
@@ -3816,7 +3817,7 @@ def _commit_departure(mem, order, context, snapshot):
     previous = _sorties(mem).get(order['step'])
     if previous:
         _retire_unentered_sortie(mem, order['step'], previous)
-    (mem.get('general_station') or {}).pop(general, None)  # he left; a dropped row must not restore it
+    note_station_left(mem, general)  # he left; a dropped row must not restore it
     (_flow(mem).get('launch_probe') or {}).pop(order['step'], None)
     chapter = mem.get('chapter') or 0
     castles = chart.castles(chapter)

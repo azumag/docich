@@ -67,6 +67,18 @@ def note_general_station(mem, general, castle, *, captured):
             'castle': castle, 'tick': int(mem.get('tick') or 0), 'captured': bool(captured)}
 
 
+def note_station_left(mem, general):
+    """He departed, or his last fight proved no castle.
+
+    The mark outlives the sortie row, which expires after 900 ticks, so an
+    older win or status page cannot place him back in the castle he left.
+    """
+    if not isinstance(general, str):
+        return
+    mem.setdefault('general_station', {})[general] = {
+        'castle': None, 'tick': int(mem.get('tick') or 0)}
+
+
 def _stationed_defense(mem, general):
     """The own castle this general is defending, from his last win, or None.
 
@@ -109,12 +121,16 @@ def _status_defense(mem, general):
     ``STATION_MAX_TICKS``. The missed 「せめこまれました」 left the fight without a
     side, so おくのて never opened and he attacked a 405 HP summon until he fell.
     """
-    ledger = mem.get('general_statuses')
-    ledger = ledger if isinstance(ledger, dict) else {}
-    row = (ledger.get('statuses') or {}).get(general)
+    from ..os_layer.roster import _persistent_status
+    ledger = _persistent_status(mem, partial=True)
+    row = ledger['statuses'].get(general) if ledger else None
+    station = (mem.get('general_station') or {}).get(general)
     if (not isinstance(row, dict) or row.get('location') != 'castle'
             or row.get('location_observed') is not True or type(row.get('tick')) is not int
-            or (ledger.get('scope') or [None])[0] != mem.get('chapter')
+            or row.get('castle_pending')
+            or row.get('castle_evidence') == 'previous_named_roster'
+            or (isinstance(station, dict) and type(station.get('tick')) is int
+                and station['tick'] >= row['tick'])     # he left or fought since
             or 'location' in ((ledger.get('dirty') or {}).get(general) or ())
             or not 0 <= int(mem.get('tick') or 0) - row['tick'] <= STATUS_STATION_MAX_TICKS):
         return None
