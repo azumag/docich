@@ -23,6 +23,7 @@ def _live_jump(mem):
     _plan(mem)['active'] = ORDER['step']
     _plan(mem)['chart_plan'] = {'orders': [dict(ORDER)]}
     _plan(mem)['orders'] = {ORDER['step']: 'pending'}
+    mem['sortie_launch_pending'] = ORDER['step']
     mem['castle_jump'] = {'step': ORDER['step'], 'source': ORDER['source'],
                           'phase': 'confirm', 'age': 0, 'total': 8}
 
@@ -59,6 +60,13 @@ def test_a_live_jump_does_not_silence_the_opened_camp_menu(monkeypatch):
     actions, mem = _decide(monkeypatch, mem, status_screen)
     assert actions == [p.pad('b')]
     assert camp_recheck.camp_state(mem)['stage'] == 'recheck_close'
+    # The same frame that proves the status closed also steers to いどう; it is
+    # never handed to the stray-menu B.
+    actions, mem = _decide(monkeypatch, mem, camp_menu(1))
+    assert actions and p.pad('b') not in actions
+    assert not any(r['decision'] == 'close_panel' for r in mem['_records'])
+    actions, mem = _decide(monkeypatch, mem, camp_menu(0))
+    assert camp_recheck.active_owner_state(mem)['stage'] == 'dest'
 
 
 def _jump_memory():
@@ -69,10 +77,18 @@ def _jump_memory():
 
 def test_the_recall_runs_before_the_trip_and_only_once_per_order(monkeypatch):
     mem = _jump_memory()
+    mem['sortie_launch_pending'] = ORDER['step']
     monkeypatch.setattr(recall_flow, 'camp_recall_step', lambda s, m, f: [M.pad('x')])
+    monkeypatch.setattr(camp_recheck, '_recheck_due', lambda _mem: False)
+    assert M._yield_jump_to_recall(MAP, mem, FRAME, ORDER['step']) is None   # a stray tent waits
+    monkeypatch.setattr(camp_recheck, '_recheck_due', lambda _mem: True)
     assert M._yield_jump_to_recall(MAP, mem, FRAME, ORDER['step']) == [M.pad('x')]
     assert 'castle_jump' not in mem and mem['uncertain'] is True
     assert mem['_records'][-1]['observed_metric']['landed'] is False
+    assert recall_flow.dispatch_owner_signals(mem) == []   # the recall's A can be proven
+    M._start_castle_jump(mem, _plan(mem)['chart_plan']['orders'][0], ORDER['source'])
+    assert recall_flow.dispatch_owner_signals(mem) == ['launch_priority']
+    mem.pop('castle_jump')
     # A recall that keeps failing cannot hold the same sortie back again.
     assert M._yield_jump_to_recall(MAP, mem, FRAME, ORDER['step']) is None
     assert M._yield_jump_to_recall(MAP, mem, FRAME, 'A:2') == [M.pad('x')]
@@ -92,5 +108,6 @@ def test_a_recall_in_flight_is_not_restarted_by_the_jump(monkeypatch):
 def test_no_due_recall_leaves_the_jump_untouched(monkeypatch):
     mem = _jump_memory()
     monkeypatch.setattr(recall_flow, 'camp_recall_step', lambda s, m, f: [])
+    monkeypatch.setattr(camp_recheck, '_recheck_due', lambda _mem: True)
     assert M._yield_jump_to_recall(MAP, mem, FRAME, ORDER['step']) is None
     assert 'castle_jump_recall_step' not in mem and 'uncertain' not in mem

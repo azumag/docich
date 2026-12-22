@@ -1733,10 +1733,17 @@ def _yield_jump_to_recall(screen, mem, frame, step):
     if (not step or mem.get('castle_jump_recall_step') == step
             or camp_recheck.active_owner_state(mem)):
         return None
-    actions = recall_flow.camp_recall_step(screen, mem, frame)
-    if not actions:
+    if not mem.get('castle_jump') and not camp_recheck._recheck_due(mem):
+        # Before the trip only a general the roster named may go first; a
+        # stray visible tent never interrupts a running order.
         return None
+    actions = recall_flow.camp_recall_step(screen, mem, frame)
+    if not actions and not (actions == [] and mem.get('general_jump')):
+        return None              # [] with a fresh roster jump: its X is due next
     mem['castle_jump_recall_step'] = step
+    # The sortie waits now, so it must not own the recall's pickers and
+    # receipts. Opening the next trip arms the lane again.
+    mem.pop('sortie_launch_pending', None)
     # The recall moves the cursor, so the estimate no longer proves a place.
     mem['uncertain'] = True
     jump = mem.pop('castle_jump', None)
@@ -1748,6 +1755,7 @@ def _yield_jump_to_recall(screen, mem, frame, step):
 
 
 def _start_castle_jump(mem, order, source):
+    arm_sortie_launch_priority(mem, order)   # a recall may have released the lane
     if _hero_select_jump_allowed(mem, order, source):
         _mark_order_started(mem, order['step'])
         mem['castle_jump'] = {'step': order['step'], 'source': source,
@@ -2267,7 +2275,7 @@ def castle_jump_step(screen, mem, frame):
                 from . import recall as recall_flow
                 camp_skipped = not recall_flow._filter_recall_skip(mem, own_camps(frame))
                 actions = _yield_jump_to_recall(screen, mem, frame, jump['step'])
-                if actions:
+                if actions is not None:
                     return actions
             mem['expect_menu'] = True
             mem.pop('expect_menu_reads', None)
@@ -3331,18 +3339,22 @@ def map_step(screen: Screen, mem, frame):
         # SELECT jump only — never through the whole-map Y view. A list that
         # stalled (or a menu that never opened) re-opens the same menu jump;
         # the existing cooldown bounds the retries.
-        y_route = mem.pop('castle_jump_y', None)
+        y_route = mem.get('castle_jump_y')
         if isinstance(y_route, dict) and y_route.get('source') == source:
-            return (_yield_jump_to_recall(screen, mem, frame, order['step'])
-                    or _start_castle_jump(mem, order, source))
+            yielded = _yield_jump_to_recall(screen, mem, frame, order['step'])
+            if yielded is not None:
+                return yielded
+            mem.pop('castle_jump_y', None)
+            return _start_castle_jump(mem, order, source)
+        mem.pop('castle_jump_y', None)
     # docich#4658: a field frame without the month/gold HUD is a camera pan,
     # battle announcement or other mode transition where X does nothing. The
     # jump used to start there, spend both presses and die with
     # 'field_unstable' (or 'menu_not_open' before v1172), then start again on
     # the next frame. Only open the trip once the field is readable.
     if screen.cursor and not screen.marker and _want_castle_jump(mem, order, source, goal):
-        return (_yield_jump_to_recall(screen, mem, frame, order['step'])
-                or _start_castle_jump(mem, order, source))
+        yielded = _yield_jump_to_recall(screen, mem, frame, order['step'])
+        return yielded if yielded is not None else _start_castle_jump(mem, order, source)
     result = nav_step(screen, mem, frame, goal, source, step=order['step'])
     if result == 'infeasible':
         return _abandon_stuck_step(screen, mem, order)
