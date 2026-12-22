@@ -2359,7 +2359,7 @@ def test_monster_menu_without_a_knight_steps_rows_then_confirms():
     frame = monster_menu_frame(['たべちゃうぞー', 'とけこむそー'],
                                ally=('カメレオンマン', 40), enemy=('ダークエルフ', 100), cursor=None)
     state = {'policy': {'chapter': 1}}
-    for expected in ('down', 'a', 'a'):
+    for expected in ('down', 'a'):      # the turn hold ends this box; the next one is a new turn
         actions, state = decide(frame, state)
         assert actions[0]['buttons'] == [expected]
     assert state['policy']['monster_menu_choice'] == 'skill2'
