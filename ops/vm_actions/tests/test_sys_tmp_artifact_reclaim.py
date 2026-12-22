@@ -59,6 +59,37 @@ class SysTmpArtifactReclaimTests(unittest.TestCase):
         self.assertEqual(summary['delete']['bytes'], 400)
         self.assertEqual(summary['scan']['errors'], 0)
 
+    def test_apply_deletes_exact_ephemeral_test_dirs(self):
+        broadcast = self.sys_tmp / 'broadcast-yield-test-a1B2c3'
+        overlay = self.sys_tmp / 'docich-shared-overlay-Z9y8x7'
+        malformed = self.sys_tmp / 'broadcast-yield-test-a1B2c3x'
+        for path in (broadcast, overlay, malformed):
+            path.mkdir()
+            (path / 'data.bin').write_bytes(b'x' * 100)
+
+        summary = self.run_helper([broadcast, overlay], apply=True)
+
+        self.assertFalse(broadcast.exists())
+        self.assertFalse(overlay.exists())
+        self.assertTrue(malformed.exists())
+        self.assertEqual(summary['scan']['errors'], 0)
+        self.assertEqual(summary['delete']['entries'], 2)
+        self.assertEqual(summary['delete']['bytes'], 200)
+
+    def test_malformed_ephemeral_name_is_fail_closed(self):
+        valid = self.sys_tmp / 'broadcast-yield-test-a1B2c3'
+        malformed = self.sys_tmp / 'broadcast-yield-test-a1B2c3x'
+        for path in (valid, malformed):
+            path.mkdir()
+            (path / 'data.bin').write_bytes(b'x' * 100)
+
+        summary = self.run_helper([valid, malformed], apply=True)
+
+        self.assertTrue(valid.exists())
+        self.assertTrue(malformed.exists())
+        self.assertEqual(summary['scan']['errors'], 1)
+        self.assertEqual(summary['delete']['entries'], 0)
+
     def test_dry_run_reports_without_mutating(self):
         direct = self.sys_tmp / 'vmops-config-old'
         direct.mkdir()

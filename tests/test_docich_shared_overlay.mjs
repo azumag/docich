@@ -1,4 +1,4 @@
-import test from 'node:test';
+import test, { after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -17,8 +17,16 @@ function pathToFileURLLocal(name) {
   return new URL(`../overlays/${name}`, import.meta.url).href;
 }
 
+const tempDirs = [];
+after(() => {
+  for (const dir of tempDirs.splice(0)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 function tmpEnv(extra = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'docich-shared-overlay-'));
+  tempDirs.push(dir);
   return {
     dir,
     env: {

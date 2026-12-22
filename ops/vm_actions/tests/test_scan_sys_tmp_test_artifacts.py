@@ -60,6 +60,29 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
             self.assertEqual(set(result.stdout.splitlines()), {
                 os.path.realpath(old), os.path.realpath(small), os.path.realpath(direct)})
 
+    def test_scan_outputs_only_exact_ephemeral_test_dirs(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            broadcast = root / 'broadcast-yield-test-a1B2c3'
+            overlay = root / 'docich-shared-overlay-Z9y8x7'
+            recent = root / 'broadcast-yield-test-qweRT6'
+            short = root / 'broadcast-yield-test-a1B2c'
+            long = root / 'docich-shared-overlay-Z9y8x7_extra'
+            for path in (broadcast, overlay, recent, short, long):
+                path.mkdir()
+                data = path / 'data.bin'
+                data.write_text('x')
+                age(data, 3)
+                age(path, 3)
+            stamp = time.time()
+            os.utime(recent / 'data.bin', (stamp, stamp))
+            os.utime(recent, (stamp, stamp))
+
+            result = self.run_scanner('--sys-tmp', root)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(set(result.stdout.splitlines()), {
+                os.path.realpath(broadcast), os.path.realpath(overlay)})
+
     def test_scan_reproducible_dirs_apply_policy_idle_windows(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

@@ -1755,6 +1755,8 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
 
     def make_reviewed_artifacts(self):
         self.write("vmops-gw-abc/data.bin", 1000)
+        self.write("broadcast-yield-test-a1B2c3/data.bin", 1000)
+        self.write("docich-shared-overlay-Z9y8x7/data.bin", 1000)
         self.write("sudachi-venv/data.bin", 1000)
         self.write("pytest-abc-venv/data.bin", 1000)
         self.write("feat1_cache.pkl", 1000)
@@ -1772,14 +1774,14 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
 
         self.assertTrue(result["scan_complete"])
         self.assertEqual(result["reference_gate"], "required")
-        self.assertEqual(result["count"], 9)
-        self.assertEqual(result["delete_count"], 5)
+        self.assertEqual(result["count"], 11)
+        self.assertEqual(result["delete_count"], 7)
         self.assertEqual(result["compress_count"], 4)
         self.assertGreater(result["allocated_bytes"], 0)
         families = result["families"]
         self.assertEqual(families["devin_overflow"]["count"], 1)
         self.assertEqual(families["evaluation_artifact"]["count"], 2)
-        self.assertEqual(families["test_artifact"]["count"], 1)
+        self.assertEqual(families["test_artifact"]["count"], 3)
         self.assertEqual(families["reproducible_env"]["count"], 1)
         self.assertEqual(families["pytest_run"]["count"], 1)
         self.assertEqual(families["cache_file"]["count"], 1)
@@ -1787,7 +1789,8 @@ class SysTmpReclaimPrecandidateTests(unittest.TestCase):
         self.assertEqual(families["agent_log_file"]["count"], 1)
         encoded = json.dumps(result)
         for identity in (
-            "vmops-gw-abc", "sudachi-venv", "exp-loose.json",
+            "vmops-gw-abc", "broadcast-yield-test", "docich-shared-overlay",
+            "sudachi-venv", "exp-loose.json",
             "decisions-123r.jsonl", "devin-overflows-abc", "content.txt",
             "tsuitate-exp", "foo.json", str(self.sys_tmp),
         ):

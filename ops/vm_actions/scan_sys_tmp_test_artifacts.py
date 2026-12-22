@@ -19,7 +19,9 @@ MAX_TOP_LEVEL_ENTRIES = 100000
 MAX_SCANNED_ENTRIES = 500000
 MAX_ENTRIES_PER_CANDIDATE = 10000
 NAME_RE = re.compile(r"[A-Za-z0-9_.=-]+\Z")
-DIRECT_RE = re.compile(r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+\Z")
+DIRECT_RE = re.compile(
+    r"(?:(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+"
+    r"|(?:broadcast-yield-test|docich-shared-overlay)-[A-Za-z0-9]{6})\Z")
 PYTEST_VENV_DIR_RE = re.compile(r"pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*\Z")
 REPRODUCIBLE_DIR_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
@@ -236,9 +238,8 @@ def _valid_candidate(sys_tmp, path):
         return False
     parts = rel.parts
     if len(parts) == 1:
-        return bool(re.fullmatch(
-            r"(?:vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+",
-            parts[0]) or REPRODUCIBLE_DIR_RE.fullmatch(parts[0])
+        return bool(DIRECT_RE.fullmatch(parts[0])
+            or REPRODUCIBLE_DIR_RE.fullmatch(parts[0])
             or CACHE_FILE_RE.fullmatch(parts[0])
             or _compressible_loose_file(parts[0]))
     if _eval_file_candidate(parts):

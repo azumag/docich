@@ -101,9 +101,13 @@ class StagedTests(unittest.TestCase):
         p = Path(tempdir.name)
         old = p / 'vmops-gw-oldtest'
         recent = p / 'vmops-gw-recenttest'
+        yield_old = p / 'broadcast-yield-test-a1B2c3'
+        overlay_old = p / 'docich-shared-overlay-Z9y8x7'
+        malformed = p / 'broadcast-yield-test-a1B2c3x'
         pytest_parent = p / 'pytest-of-user'
         other = p / 'vmops-other-oldtest'
-        for path, age_days in ((old, 3), (recent, 0), (pytest_parent, 3), (other, 3)):
+        for path, age_days in ((old, 3), (recent, 0), (yield_old, 3), (overlay_old, 3),
+                               (malformed, 3), (pytest_parent, 3), (other, 3)):
             path.mkdir()
             data = path / 'data.bin'
             data.write_text('x')
@@ -117,6 +121,9 @@ class StagedTests(unittest.TestCase):
         applied = self.run_helper(apply=True, stage='sys_tmp_test_artifacts', extra=['--sys-tmp', str(p)], env_override=env)
         self.assertEqual(applied.returncode, 0, applied.stderr)
         self.assertFalse(old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(yield_old.exists(), applied.stdout + applied.stderr)
+        self.assertFalse(overlay_old.exists(), applied.stdout + applied.stderr)
+        self.assertTrue(malformed.exists())
         self.assertTrue(recent.exists())
         self.assertTrue(pytest_parent.exists())
         self.assertTrue((pytest_parent / 'data.bin').exists())
