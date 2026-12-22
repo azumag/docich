@@ -2678,8 +2678,9 @@ def test_chikujou_diagnostic_survives_list_fields_that_are_not_lists():
           'deviation_reason': 'castle_scan_exhausted',
           'observed_metric': {'seen': 3, 'missing': True, 'direction': 'down', 'mode': 'scan'}}],
         '1-1')
-    assert diagnostic['seen'] == []
-    assert diagnostic['missing'] == []
+    # Empty fields are left out of the published diagnostic.
+    assert 'seen' not in diagnostic
+    assert 'missing' not in diagnostic
     assert diagnostic['direction'] == 'down'
     assert diagnostic['mode'] == 'scan'
 
