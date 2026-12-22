@@ -17,6 +17,7 @@ RETRY_TICKS = 30
 ATTEMPT_LIMIT = 3
 READ_LIMIT = 3
 STATUS_CLOSE_READ_LIMIT = 4
+TEXT_GAP_LIMIT = 3               # unreadable text frames between two recall screens
 ARRIVAL_READ_LIMIT = 3
 ARRIVAL_RETRY_TICKS = 120
 
@@ -581,7 +582,7 @@ def release_for_task(mem, actor):
     return True
 
 
-def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVATION):
+def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVATION, metric=None):
     from ..decision_log import _record
     actor = state.get('general') if isinstance(state, dict) and _clean_name(state.get('general')) else None
     row = _scope(mem).get(actor)
@@ -603,15 +604,16 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
         mem.pop('y_jump', None)  # orphaned recall jumps must not keep a dead owner
     mem['uncertain'] = True
     _record(mem, 'retreat_recheck_unconfirmed', chart_step=None, general=actor,
-            resulting_event=status, reason=reason)
+            resulting_event=status, reason=reason,
+            **({'observed_metric': metric} if metric else {}))
 
 
-def _wait(mem, state, reason, *, close=False):
+def _wait(mem, state, reason, *, close=False, metric=None):
     from ..os_layer.commands import pad
     state['reads'] = state.get('reads', 0) + 1
     if state['reads'] < READ_LIMIT:
         return []
-    _defer(mem, state, reason)
+    _defer(mem, state, reason, metric=metric)
     return [pad('b')] if close else []
 
 
@@ -840,6 +842,13 @@ def _named_step(screen, mem, frame, state):
         if not state.get('anonymous_recheck') and info['general'] != actor:
             _defer(mem, state, '指定本人と実ステータスが異なるため数量や帰還を更新しない')
             return [pad('b')]
+        if info.get('hp') is None and info.get('location') != 'castle':
+            # An unread HP row is a panel still being drawn, not a mismatch.
+            # Re-read it before anything below counts this open or spends an
+            # anonymous actor's attempt; those run once, on the confirmed read.
+            _observe_egg(mem, info)
+            return _wait(mem, state, '本人ステータスのHPが未確認', close=True,
+                         metric={key: info.get(key) for key in ('general', 'hp', 'max_hp', 'location')})
         # Issue #3194 (36): one deliberate open, counted once on the confirmed read.
         house._tally_status_open(mem, 'recall', info)
         house.observe_hero_repair_status(info, mem, in_camp=True)
@@ -870,7 +879,8 @@ def _named_step(screen, mem, frame, state):
                              recheck_tick=row['tick'])
         if (info['general'] != actor or type(info.get('hp')) is not int or info['hp'] <= 0
                 or info.get('location') == 'castle'):
-            _defer(mem, state, '本人・生存HP・観測した野営との整合を確認できず帰還を決定しない')
+            _defer(mem, state, '本人・生存HP・観測した野営との整合を確認できず帰還を決定しない',
+                   metric={key: info.get(key) for key in ('general', 'hp', 'max_hp', 'location')})
             return [pad('b')]
         camp, episode = state['camp_observation'], state['camp_episode']
         state['named_status'] = {'schema': 1, 'general': actor, 'hp': info['hp'], 'tick': mem['tick'],
@@ -935,6 +945,16 @@ def _status_close_step(screen, mem, state):
         if field_panel and info['general'] == state['general'] and type(info.get('hp')) is int and info['hp'] == 0:
             _invalidate(mem, 'status閉鎖待ちで本人HP0を観測。死亡や到着を断定せず帰還intentを終了', state['general'])
             return [pad('b')]
+        if screen.kind == 'text' and (info is None or (
+                field_panel and info['general'] == state['general'] and info.get('hp') is None)):
+            # The status fades out over the camp menu, and one frame between
+            # them reads as neither. g1754 2026-12-22 13:02:22 dropped a proven
+            # general there; the camp menu was back on the next frame.
+            state['reads'] += 1
+            if state['reads'] < STATUS_CLOSE_READ_LIMIT:
+                return []
+            _defer(mem, state, 'status閉鎖を有限観測で確認できないため再確認予算を保って保留')
+            return [pad('b')] if info else None
         if (not field_panel or info['general'] != state['general']
                 or type(info.get('hp')) is not int or info['hp'] != state['named_status']['hp']):
             _defer(mem, state, '閉鎖待ち中に本人status以外を観測したため旧UIを再利用しない')
@@ -1290,8 +1310,16 @@ def _step_flow(screen, mem, frame, existing):
         return actions
     if screen.kind == 'text' and state['stage'] not in {CampRecheckStage.RECHECK_READ, CampRecheckStage.RECHECK_ROSTER_READ} and not (
             is_camp_menu(screen) or is_fort_menu(screen) or 'Aボタンでステータスひょうじ' in screen.text):
+        gap = state['text_gap'] = int(state.get('text_gap') or 0) + 1
+        from . import house
+        if (state['stage'] in {RecallStage.MENU, RecallStage.DEST} and gap < TEXT_GAP_LIMIT
+                and house.general_status(screen) is None):
+            # The camp menu is fading. A real message outlasts this, and a
+            # readable status panel is a different screen, not a fade.
+            return []
         _defer(mem, state, '別のtext表示で本人UIを失ったため通常の表示処理へ戻す')
         return None
+    state.pop('text_gap', None)
     if state['stage'].startswith('recheck_'):
         return _named_step(screen, mem, frame, state)
     if not _valid_status(mem, state):

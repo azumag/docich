@@ -133,6 +133,9 @@ def test_wrong_dead_unknown_or_castle_status_never_authorizes_return(name, hp, c
     screen = parse(status(name, main=False, castle=castle, hp=6 if hp is None else hp))
     if hp is None: screen.lines = [r for r in screen.lines if r.y != 47]
     if castle: screen.text += 'しろのなかにいます'
+    if hp is None:                       # still drawing: bounded re-reads first
+        for _ in range(camp_recheck.READ_LIMIT - 1):
+            assert p.camp_recall_step(screen, mem, FRAME) == []
     assert p.camp_recall_step(screen, mem, FRAME) == [p.pad('b')]
     assert not (_recall_owner(mem) or None)
     if name == 'ゼウス' and hp == 0:
@@ -140,6 +143,70 @@ def test_wrong_dead_unknown_or_castle_status_never_authorizes_return(name, hp, c
     else:
         assert _flow(mem)['retreat_rechecks']['ゼウス']['status'] == 'needs_observation'
     assert not _flow(mem).get('recall_skip')
+
+
+def _closing_status(hp=6):
+    mem = memory(); focus(mem)
+    assert p.camp_recall_step(parse(status('ゼウス', main=False, castle=False, hp=hp)), mem, FRAME) == [p.pad('b')]
+    assert _recall_owner(mem)['stage'] == 'recheck_close'
+    return mem
+
+
+def test_a_frame_between_the_status_and_the_camp_menu_keeps_the_named_proof():
+    """g1754 2026-12-22 13:02:22: one unreadable frame dropped フリオニール's return."""
+    mem = _closing_status()
+    fading = Screen([], None, 'ス', kind='text')
+    assert p.camp_recall_step(fading, mem, FRAME) == []
+    assert p.camp_recall_step(camp_menu(0), mem, FRAME) == [p.pad('a')]
+    assert _recall_owner(mem)['stage'] == 'dest'
+
+
+def test_a_status_that_never_closes_is_released_finitely():
+    mem = _closing_status()
+    fading = Screen([], None, 'ス', kind='text')
+    for _ in range(camp_recheck.STATUS_CLOSE_READ_LIMIT - 1):
+        assert p.camp_recall_step(fading, mem, FRAME) == []
+    assert p.camp_recall_step(fading, mem, FRAME) is None
+    assert not (_recall_owner(mem) or None)
+
+
+def test_an_hp_row_drawn_one_frame_late_still_proves_the_general():
+    mem = memory(); focus(mem)
+    late = parse(status('ゼウス', main=False, castle=False, hp=6))
+    late.lines = [row for row in late.lines if row.y != 47]
+    assert p.camp_recall_step(late, mem, FRAME) == []
+    assert p.camp_recall_step(parse(status('ゼウス', main=False, castle=False, hp=6)), mem, FRAME) == [p.pad('b')]
+    assert _recall_owner(mem)['named_status']['hp'] == 6
+
+
+@pytest.mark.parametrize('spent', [0, camp_recheck.ATTEMPT_LIMIT - 1])
+def test_a_late_hp_row_spends_one_anonymous_attempt(spent):
+    mem = memory()
+    row = _flow(mem)['retreat_rechecks']['ゼウス']
+    row['attempts'] = camp_recheck.ATTEMPT_LIMIT     # no named search: the visible tent opens
+    assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('a')]
+    assert p.camp_recall_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
+    assert _recall_owner(mem).get('anonymous_recheck')
+    _flow(mem)['retreat_rechecks']['ゼウス']['attempts'] = spent
+    whole = parse(status('ゼウス', main=False, castle=False, hp=6))
+    late = parse(status('ゼウス', main=False, castle=False, hp=6))
+    late.lines = [r for r in late.lines if r.y != 47]
+    assert p.camp_recall_step(late, mem, FRAME) == []
+    assert _flow(mem)['retreat_rechecks']['ゼウス']['attempts'] == spent
+    assert p.camp_recall_step(whole, mem, FRAME) == [p.pad('b')]
+    assert _flow(mem)['retreat_rechecks']['ゼウス']['attempts'] == spent + 1
+    assert _recall_owner(mem)['stage'] == 'recheck_close'
+
+
+def test_the_fading_camp_menu_does_not_drop_the_destination_stage():
+    mem = memory(); named_menu(mem)
+    assert _recall_owner(mem)['stage'] == 'dest'
+    fading = Screen([], None, 'い', kind='text')
+    for _ in range(camp_recheck.TEXT_GAP_LIMIT - 1):
+        assert p.camp_recall_step(fading, mem, FRAME) == []
+    assert _recall_owner(mem)['stage'] == 'dest'
+    assert p.camp_recall_step(fading, mem, FRAME) is None     # a real message is released
+    assert not (_recall_owner(mem) or None)
 
 
 def test_missing_camp_after_named_select_never_uses_saved_cell(monkeypatch):
