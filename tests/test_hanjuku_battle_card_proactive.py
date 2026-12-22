@@ -507,13 +507,14 @@ def test_boss_without_an_usable_egg_opens_cards_from_the_start():
 
 def test_an_overwhelming_melee_does_not_open_a_carried_fabard(monkeypatch):
     # owner 2026-12-18: 明らかに有利な通常戦では、開幕携行札の強い札も温存する。
+    # (卵持ちの敵は一撃で倒すためすぐ使うので、卵の無い将軍で確かめる)
     # tactics_done へ入れないので、優位が崩れた後の同じ戦闘では再判定できる。
     ident = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcdef12', 'generation': 1,
              'lease_id': 'l'}
-    mem = memory(ally='ヴィーナス', enemy='ココット', enemy_hp=16, ally_hp=70,
+    mem = memory(ally='ヴィーナス', enemy='キャラウェイ', enemy_hp=16, ally_hp=70,
                  start_enemy_hp=24, start_ally_hp=82)
     cur = mem['battle']
-    cur.update(melee_opening_scope=[dict(ident), 'ヴィーナス', 'ココット', 82, 24],
+    cur.update(melee_opening_scope=[dict(ident), 'ヴィーナス', 'キャラウェイ', 82, 24],
                melee_opening_army=[5, 2])
     mem['_run_identity'] = dict(ident)
     monkeypatch.setattr(flow, '_tactics', lambda _mem, _step: [])
@@ -523,7 +524,7 @@ def test_an_overwhelming_melee_does_not_open_a_carried_fabard(monkeypatch):
                              'step': 'S1', 'note': '携行ファバード開幕',
                              'tactic_id': 'carried:test'}])
     screen = Screen([], None, '', kind='battle', battle=Battle(
-        'ココット', 16, 'ヴィーナス', 70), field_soldiers=(5, 1))
+        'キャラウェイ', 16, 'ヴィーナス', 70), field_soldiers=(5, 1))
 
     flow.battle_step(screen, mem)
 
