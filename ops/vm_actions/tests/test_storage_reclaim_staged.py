@@ -138,13 +138,21 @@ class StagedTests(unittest.TestCase):
             p / 'soren-bilingual-tts.a1B2c3',
             p / 'eloop_radio_candidate_a1B2c3D4',
             p / 'docich-radio-abc123_x',
+            p / 'soren-repair-model-abc123_x',
+            p / 'vm-repair-broker-z9y8x7w6',
+            p / 'soren91-launcher-qwe123_x',
+            p / 'docich-web-batch-abc123_x',
+            p / 'docich-say-text-z9y8x7w6',
         )
         recent = p / 'soren-bilingual-tts.qweRT6'
         smoke_results = p / 'retro-smoke.oldA12'
         malformed = p / 'eloop_radio_parse_a1B2c3D4x'
         uppercase_python_suffix = p / 'docich-chat-ABC123_x'
+        malformed_helper = p / 'docich-web-batch-abc123_xextra'
+        uppercase_helper_suffix = p / 'vm-repair-broker-ABC123_x'
         aged_paths = [(item, 3) for item in accepted]
-        aged_paths.extend(((recent, 0), (smoke_results, 3), (malformed, 3), (uppercase_python_suffix, 3)))
+        aged_paths.extend(((recent, 0), (smoke_results, 3), (malformed, 3), (uppercase_python_suffix, 3),
+                         (malformed_helper, 3), (uppercase_helper_suffix, 3)))
         for path, age_days in aged_paths:
             path.mkdir()
             data = path / 'data.bin'
@@ -161,6 +169,8 @@ class StagedTests(unittest.TestCase):
         self.assertTrue(smoke_results.exists())
         self.assertTrue(malformed.exists())
         self.assertTrue(uppercase_python_suffix.exists())
+        self.assertTrue(malformed_helper.exists())
+        self.assertTrue(uppercase_helper_suffix.exists())
         self.assertIn('stage=sys_tmp_test_artifacts result=ok reason=none', applied.stdout)
 
     def test_sys_tmp_test_artifacts_apply_removes_only_seven_day_reproducible_dirs(self):
