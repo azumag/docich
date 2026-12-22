@@ -492,19 +492,18 @@ def test_prompt_contains_situation_and_avoid_list(live):
     assert '前回の実況です。' in prompt and '直前の候補です。' in prompt
     assert '同じ書き出し' in prompt
     assert '3〜4文' in prompt and '180〜280' in prompt
-    assert '戦況の結論' in prompt and '戦略意図' in prompt
-    assert 'なぜ司令部がその判断' in prompt
+    assert 'story.headline' in prompt and 'story.plan' in prompt
+    assert '意図を作らない' in prompt
     assert 'focus' in prompt and 'current.order' in prompt
     assert '乾いた' in prompt and '同志' in prompt and '五カ年計画' in prompt
-    assert '例1（準備・戦略判断）' in prompt
-    assert '例2（戦闘・押し込まれ時）' in prompt
+    assert '例1（城の奪い合い）' in prompt
+    assert '例2（ボスへの挑戦）' in prompt
     assert '一般的なカタカナ語' in prompt
     assert '「〜であります」「〜でありました」「〜でありましょう」' in prompt
-    assert '通常の報道解説の「〜です」「〜ます」で書く' in prompt
     assert '史実' not in prompt and 'ソ連史' not in prompt
     assert value['focus']['feature'] in prompt
     assert 'macro_angles' in prompt and '全項目ではなくこの1〜2点' in prompt
-    assert '戦局全体' in prompt and '直近の判断や戦闘から macro' in prompt
+    assert '"story_facts"' not in prompt
     assert periodic.DEFAULT_PERSONA in prompt
     assert '"texts"' in prompt
 
@@ -512,12 +511,13 @@ def test_prompt_contains_situation_and_avoid_list(live):
 def test_prompt_few_shot_examples_are_compact_and_four_sentences(live):
     value = periodic.situation(live.runtime, RUN, _state(live), live.now)
     lines = periodic.build_prompt(value).splitlines()
-    for label in ('例1（準備・戦略判断）:', '例2（戦闘・押し込まれ時）:'):
+    for label in ('例1（城の奪い合い）:', '例2（ボスへの挑戦）:'):
         example = lines[lines.index(label) + 1]
-        assert 180 <= len(example) <= 240
+        assert periodic.MIN_TEXT <= len(example) <= 240
         assert example.count('。') == 4
-    assert '五カ年計画' in lines[lines.index('例1（準備・戦略判断）:') + 1]
-    assert '同志' in lines[lines.index('例2（戦闘・押し込まれ時）:') + 1]
+        assert periodic.style_ok(example) and periodic.persona_ok(example)
+    assert '同志' in lines[lines.index('例1（城の奪い合い）:') + 1]
+    assert '五カ年計画' in lines[lines.index('例2（ボスへの挑戦）:') + 1]
 
 
 def test_purchase_noun_does_not_require_a_completed_receipt(live):
@@ -1260,7 +1260,7 @@ def test_prompt_allows_key_numbers_without_a_detail_dump(live):
     assert '細かい数値（HP・ダメージ・残金など）を並べない' in prompt
     assert '必要に応じて1〜2個に絞る' in prompt
     assert '「開戦時」「終了時」を明記する' in prompt
-    assert '戦略の言葉で噛み砕く' in prompt
+    assert '出来事のつながりを物語として語る' in prompt
     assert '留保や' in prompt and '分析口調は書かない' in prompt
 
 

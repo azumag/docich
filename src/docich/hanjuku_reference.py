@@ -764,6 +764,11 @@ BOSS_HP = {
 # きかない)。
 BOSS_MONSTERS: frozenset[str] = frozenset({'ハードロボ', 'スーモン', 'ボイルド'})
 
+# Every name the final chapter's boss can carry on a battle panel.  A win over
+# one of them ends a form, not the game: the clear is proven by the ending.
+FINAL_BOSS_FORMS: frozenset[str] = frozenset({
+    'クーモン', 'スーモン', 'ボイルド', 'サナギボイルド', 'シリアスボイルド', 'ハイパーボイルド'})
+
 # gcgx shogun.html 将軍一覧 (fetched 2026-10-03; SFC ID 0..127 の128名)。
 # owner 2026-10-03: 「ここを参考に、この評をハードコードしてしまって、値を照らし
 # 合わせよ。まずは戦闘の値とHPでわかる。補助的に卵補正、たまごのしゅるい、卵仕様
