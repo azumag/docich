@@ -9,6 +9,8 @@ Also 08:56: ゼウス 85x13 spent ちきゅうちゃん against the eggless バ�
 89x12 because its start HP was 4 lower (owner: no egg was needed).
 """
 
+import pytest
+
 from docich import hanjuku_policy as p
 from docich.hanjuku.flows import okunote
 from docich.hanjuku.judgment import battle as judgment
@@ -119,7 +121,15 @@ def test_a_protected_general_redraws_past_the_ordinary_limits():
     """Owner 2026-12-22: 退却が許されている将軍は奥の手で最後まで抵抗する。"""
     draws = judgment.OKUNOTE_REDRAW_LIMIT
     mem = arca(okunote_draws=draws, ally_hp=judgment.OKUNOTE_REDRAW_HP_FLOOR)
-    mem['battle'].update(ally='ラ ターシュ')
+    mem['battle'].update(ally='ゼウス')
     assert window(mem)['reason'] == 'okunote_redraw'
     mem['battle']['okunote_draws'] = judgment.OKUNOTE_LAST_STAND_DRAWS
     assert (window(mem) or {}).get('reason') != 'okunote_redraw'
+
+
+@pytest.mark.parametrize('name', ['アクアビット', 'ラ ターシュ'])
+def test_owner_excluded_generals_stop_at_the_ordinary_redraw_limits(name):
+    draws = judgment.OKUNOTE_REDRAW_LIMIT
+    mem = arca(okunote_draws=draws, ally_hp=judgment.OKUNOTE_REDRAW_HP_FLOOR)
+    mem['battle'].update(ally=name)
+    assert window(mem)['reason'] != 'okunote_redraw'
