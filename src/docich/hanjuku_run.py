@@ -20,7 +20,7 @@ from .hanjuku_hotload import logic_generation as _logic_generation, module as _h
 from .hanjuku_pixels import Frame
 from .retroarch_boundary import read_record
 from .naming import runtime_id_generation
-from . import hanjuku_repetition
+from . import hanjuku_finale, hanjuku_repetition
 
 # The Hanjuku logic generation this module loaded (#1469); see hanjuku_bot.
 LOGIC_GENERATION = _logic_generation()
@@ -393,6 +393,23 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
                 # kept for diagnosis only; it must never arm the clear.
                 clear_ignored = {**seen, 'reason': ('before_gameplay' if not played
                                                     else 'not_final_chapter')}
+    # A missed ending read must not turn a beaten final boss into a game over.
+    play = hanjuku_finale.track_play(old, phase, wall)
+
+    def won_finale(*, stalled=False):
+        chapter = _bot_chapter(runtime_dir)
+        found = hanjuku_finale.proves_clear(
+            runtime_dir, {**identity, **play}, chapter, wall, stalled=stalled)
+        return found and {'at': wall, 'phase': phase, 'chapter': chapter,
+                          'frame_sha256': digest, 'text': '', 'source': 'final_boss_win',
+                          'form': found['form'], 'boss_at': found['at'],
+                          'frame': _keep_clear_frame(runtime_dir, frame)}
+
+    # Only on a confirmed title: the flag is sticky, and a fade between two
+    # boss forms misread as the title must not end the fight early.
+    if candidate and title_count>=3 and now-title_since>=2 and not clear_ending:
+        clear_evidence = won_finale()
+        clear_ending = clear_evidence is not None
     terminal = 'game_clear' if clear_ending else 'game_over'
     reason=terminal if candidate and title_count>=3 and now-title_since>=2 else None
     # A manual "this was not a game over" release earns a grace window: the
@@ -481,6 +498,10 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
     # accepted めでたし read (final chapter, after gameplay) is the clear. The
     # stall proof itself is kept and re-verified by terminal().
     clear_stall = None
+    if (reason in ('screen_stalled', 'input_stalled') and not clear_ending
+            and played and phase in CLEAR_SCAN_PHASES):
+        clear_evidence = won_finale(stalled=True)
+        clear_ending = clear_evidence is not None
     if (reason in ('screen_stalled', 'input_stalled') and clear_ending
             and phase in CLEAR_SCAN_PHASES):
         clear_stall, reason = reason, 'game_clear'
@@ -495,7 +516,8 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
                 COMMENTARY_VERSION, summarize_clear_reflection, summarize_recap)
             if reason == 'game_clear':
                 key, text = summarize_clear_reflection(
-                    runtime_dir, {**old, 'terminal_reason': reason})
+                    runtime_dir, {**old, 'terminal_reason': reason,
+                                  'clear_ending_evidence': clear_evidence})
                 decision, why = 'game_clear_reflection', 'クリアの感想'
             else:
                 key, text = summarize_recap(runtime_dir, {**old, 'terminal_reason': reason})
@@ -509,7 +531,17 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
                     'reason': why, 'terminal_recap': True, **identity})
         except Exception:
             pass
-    state={**identity,'schema':1,'bot_version':_bot_version(),
+    # Retried until written. A stall after the boss win is the weakest proof, so
+    # it ends the run as a clear but never writes the lasting record.
+    recorded = old.get('clear_recorded') is True
+    if clear_ending and not recorded and not (
+            clear_stall and (clear_evidence or {}).get('source') == 'final_boss_win'):
+        try:
+            hanjuku_finale.record_clear(runtime_dir, identity, digest)
+            recorded = True
+        except Exception:
+            pass        # the record is a by-product; the run state is the proof
+    state={**identity,'schema':1,'bot_version':_bot_version(),**play,
            'phase':phase,'frame_sha256':digest,'recent_frame_sha256':recent,'observed_monotonic':now,
            'observed_at':wall,'unchanged_since':since,'unchanged_seconds':duration,
            'playing':playing,'terminal_reason':reason,
@@ -526,7 +558,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
            'repetition_evidence':loop_proof,
            'name_entered':named,'gameplay_seen':played,'clear_ending_seen':clear_ending,
            'clear_ending_evidence':clear_evidence,'clear_text_ignored':clear_ignored,
-           'clear_stall_reason':clear_stall,
+           'clear_stall_reason':clear_stall,'clear_recorded':recorded,
            'title_text':_title_text,
            'checkpoint_started':restored,'checkpoint_start_request':checkpoint_bound,
            'terminal_candidate':candidate,'title_since':title_since,'title_count':title_count,

@@ -25,7 +25,7 @@ import tomllib
 import unicodedata
 
 from .game_switch import atomic_write_json
-from . import hanjuku_periodic_story as story_of
+from . import hanjuku_finale, hanjuku_periodic_story as story_of
 from .hanjuku_progress import checked_identity, policy_cleared
 from .hanjuku_run import append_log
 from .retroarch_boundary import read_record
@@ -2309,6 +2309,12 @@ def _apply(runtime_dir, state, result, cfg, now):
     return changed
 
 
+def finale(runtime_dir, run, now):
+    """The run's finale stage (hanjuku_finale), or None during ordinary play."""
+    policy, _progress = _policy_and_progress(runtime_dir, run)
+    return hanjuku_finale.stage(runtime_dir, run, policy.get('chapter'), now)
+
+
 def tick(g, game, runtime_dir, run, identity, *, now=None):
     """Corner-owned scheduler: publish at most one request and start one worker."""
     try:
@@ -2410,6 +2416,15 @@ def tick(g, game, runtime_dir, run, identity, *, now=None):
         state['next_at'] = max(now + 30.0, last + MIN_WINDOW_S)
         _save_state(runtime_dir, state)
         _log(runtime_dir, {'event': 'deferred', 'reason': 'window'})
+        return None
+    held = finale(runtime_dir, run, now)
+    if held is not None:
+        # The boss is down or the ending is running: a report built from the
+        # month's battles would still call it the boss phase. The clear has its
+        # own reflection; if play resumes, the report follows shortly.
+        state['next_at'] = now + DEFER_STEP_S
+        _save_state(runtime_dir, state)
+        _log(runtime_dir, {'event': 'deferred', 'reason': held['stage']})
         return None
     if run.get('phase') == 'battle':
         if state['defer_since'] is None:

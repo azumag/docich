@@ -134,12 +134,15 @@ def test_unverified_chapter_is_unknown(policy):
     assert progress.policy_cleared(policy) is None
 
 
-def test_only_classified_final_boss_win_can_clear_twelve(env):
+def test_the_proven_ending_not_the_first_boss_form_clears_twelve(env):
     policy = {'chapter': 12, 'chapter_evidence': 'header'}
     progress.record(env.runtime, ID, policy, [{'outcome': 'win', 'enemy': 'クーモン'}], DIGEST)
     assert progress.completed_count(env.runtime, ID) == 11
     progress.record(env.runtime, ID, policy, [{'decision': 'battle_result', 'outcome': 'win',
                     'enemy': 'クーモン', 'resulting_event': 'chapter_12_boss_defeated'}], DIGEST)
+    assert progress.completed_count(env.runtime, ID) == 11
+    from docich import hanjuku_finale
+    hanjuku_finale.record_clear(env.runtime, ID, DIGEST)
     assert progress.completed_count(env.runtime, ID) == 12
 
 

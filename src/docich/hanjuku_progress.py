@@ -1,8 +1,9 @@
 """Durable, generation-bound cleared chapters; no network or game input.
 
 A visible chapter N proves N-1 clears, not N. Route steps, years, months and
-an unconfirmed boss HP reading are never progress. The final chart boss's
-classified win is the explicit exception because chapter 13 does not exist.
+an unconfirmed boss HP reading are never progress. Chapter 13 does not exist,
+so the twelfth clear comes from the proven ending (``hanjuku_finale.record_clear``): the final
+boss changes form after its first defeat, and that win is not the clear.
 """
 from __future__ import annotations
 
@@ -76,14 +77,6 @@ def record(runtime: Path, identity: dict, policy: dict, records: list, digest: s
     cleared = policy_cleared(policy)
     ambiguous = old.get('ambiguous', False) or any(
         r.get('decision') == 'new_game_detected' for r in records)
-    # Use the existing classified, named final-boss result, not a guessed
-    # terminal screen or arbitrary caller-supplied score/chapter counter.
-    if (cleared == 11 and any(
-            r.get('decision') == 'battle_result' and r.get('outcome') == 'win'
-            and r.get('enemy') == 'クーモン'
-            and r.get('resulting_event') == 'chapter_12_boss_defeated'
-            for r in records)):
-        cleared = 12
     if cleared is None and not old:
         return
     cleared = max(old.get('cleared', 0), cleared or 0)
