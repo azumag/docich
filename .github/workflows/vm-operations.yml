@@ -1673,6 +1673,10 @@ jobs:
               echo '::error::Diagnostics collector output exceeds the reviewed gateway JSON cap (DIAGNOSTICS_JSON_MAX). Raise the cap or trim the collector per the reviewed change; this is not a stale-gateway condition.' >&2
             elif grep -Fxq 'VM operation rejected: gateway_busy' "$error_file"; then
               echo '::error::VM gateway stayed busy for all retries (another owner operation holds the lock). Rerun the diagnostics query.' >&2
+            elif reason="$(grep -Eoxm1 'VM operation rejected: [a-z][a-z0-9_]{0,63}' "$error_file")"; then
+              # Fixed reason codes only (gateway.py REASON_CODES). A deploy in
+              # flight, drift or a collector failure is not a stale gateway.
+              echo "::error::VM gateway rejected diagnostics: ${reason#VM operation rejected: }. operation_rejected means the reason has no public code; check whether a deploy was in flight and rerun before suspecting the installed gateway." >&2
             elif grep -Fq 'VM operation rejected' "$error_file"; then
               echo '::error::Installed VM gateway does not accept diagnostics. Activate the reviewed root-owned gateway through the trusted owner-only privileged install path, then rerun diagnostics.' >&2
             else
