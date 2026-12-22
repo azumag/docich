@@ -458,6 +458,35 @@ def test_native_mid_selection_checkpoint_restores_with_only_fresh_cancellation_o
     assert setup.source.read_bytes()==compressed(state_bytes())
 
 
+def test_native_egg_choice_checkpoint_restores_without_timeout(setup):
+    from docich.hanjuku_bot import decide
+    from docich.hanjuku_pixels import read_png
+    from docich.hanjuku_screen import parse
+    frame = read_png(Path(__file__).parent / 'fixtures/hanjuku/g1749-resume-egg-choice.png')
+    screen = parse(frame.resized())
+    assert screen.kind == 'egg_choice_menu' and screen.header is None
+    restore_test(setup, chapter=None, native_frame=frame, seconds=1)
+    receipt = read_record(setup.spec.runtime_dir / resume.RECEIPT_FILE)
+    assert receipt['status'] == 'verified' and receipt['chapter'] is None
+    policy = read_record(setup.spec.runtime_dir / 'hanjuku_bot.json')['policy']
+    assert checkpoint_policy(policy) == {
+        'name': {'done': True}, 'resume_chapter_pending': True}
+    actions, state = decide(frame.resized(), {'policy': policy})
+    assert actions and actions[0]['buttons'] == ['a']
+    assert state['policy'].get('chapter') is None
+
+
+def test_native_egg_choice_checkpoint_inherits_source_chapter(setup, monkeypatch):
+    from docich.hanjuku_pixels import read_png
+    frame = read_png(Path(__file__).parent / 'fixtures/hanjuku/g1749-resume-egg-choice.png')
+    monkeypatch.setattr(resume, 'source_chapter', lambda *_a: 12)
+    restore_test(setup, chapter=None, native_frame=frame, seconds=1)
+    receipt = read_record(setup.spec.runtime_dir / resume.RECEIPT_FILE)
+    assert receipt['status'] == 'verified' and receipt['chapter'] == 12
+    policy = read_record(setup.spec.runtime_dir / 'hanjuku_bot.json')['policy']
+    assert checkpoint_policy(policy) == {'name': {'done': True}, 'chapter': 12}
+
+
 def test_starter_resume_seed_uses_live_selected_row_and_never_issues_sortie(setup):
     from docich.hanjuku_pixels import read_png
     from docich.hanjuku_bot import decide
@@ -1338,6 +1367,72 @@ def _write_request(s, status, request_id='req-old', **extra):
     atomic_write_json(Path(s.g.state_dir) / 'hanjuku-resume' / resume.REQUEST_FILE, record)
 
 
+def _rolled_back_candidate(s, *, request_id=None, generation=700, runtime_id=None,
+                           lease_id=None, boundary=None, run=False,
+                           receipt_extra=None, request_extra=None):
+    base = Path(s.g.state_dir)
+    request_id = request_id or str(uuid.uuid4())
+    runtime_id = runtime_id or s.spec.runtime_id
+    lease_id = lease_id or s.spec.lease_id
+    runtime = base / 'runtimes' / runtime_id
+    (runtime / 'states').mkdir(parents=True, exist_ok=True)
+    (runtime / 'states/hanjuku-hero.state').write_bytes(state_bytes(b'staged'))
+    identity = dict(game='hanjuku-hero', runtime_id=runtime_id, generation=generation,
+                    lease_id=lease_id, request_id=request_id)
+    receipt = dict(schema=1, status='claimed', start_policy=resume.START_POLICY,
+                   start_mode='resume', corner='hanjuku-hero', **identity)
+    if receipt_extra:
+        receipt.update(receipt_extra)
+    atomic_write_json(runtime / resume.RECEIPT_FILE, receipt)
+    request = dict(schema=1, status=resume.ROLLED_BACK_UNCONSUMED,
+                   start_policy=resume.START_POLICY, start_mode='resume',
+                   corner='hanjuku-hero', **identity)
+    if request_extra:
+        request.update(request_extra)
+    atomic_write_json(base / 'hanjuku-resume' / resume.REQUEST_FILE, request)
+    if boundary is not None:
+        atomic_write_json(runtime / BOUNDARY_FILE, boundary)
+    if run:
+        atomic_write_json(runtime / 'hanjuku_run.json', dict(identity))
+    return runtime, request
+
+
+def test_rolled_back_unconsumed_candidate_does_not_shadow_latest_checkpoint(setup):
+    s = setup
+    _rolled_back_candidate(s)
+    resume.prepare(s.g, s.game, s.queue)
+    receipt = read_record(Path(s.g.state_dir) / 'hanjuku-resume' / resume.REQUEST_FILE)
+    assert receipt['status'] == 'prepared'
+    assert receipt['selected_source'].startswith('runtimes/g514-')
+    assert receipt['sha256'] == hashlib.sha256(s.source.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize('tamper', ['boundary', 'run', 'receipt', 'status'])
+def test_rolled_back_candidate_with_gameplay_evidence_or_mismatch_still_blocks(setup, tamper):
+    s = setup
+    kwargs = {}
+    if tamper == 'boundary':
+        kwargs['boundary'] = {'schema': 1, 'status': 'waiting', 'game': 'hanjuku-hero'}
+    elif tamper == 'run':
+        kwargs['run'] = True
+    elif tamper == 'receipt':
+        kwargs['receipt_extra'] = {'lease_id': str(uuid.uuid4())}
+    else:
+        kwargs['request_extra'] = {'status': 'claimed'}
+    _rolled_back_candidate(s, **kwargs)
+    with pytest.raises(AdapterError):
+        resume.prepare(s.g, s.game, s.queue)
+
+
+def test_recovery_does_not_treat_rolled_back_candidate_as_newer_progress(setup):
+    from docich import hanjuku_resume_recovery as recovery
+    from docich.game_switch import GameSwitchStore
+    s = setup
+    _rolled_back_candidate(s)
+    store = GameSwitchStore(Path(s.g.state_dir))
+    assert recovery._no_newer_hanjuku_progress(Path(s.g.state_dir), store, 514) is True
+
+
 def test_rollback_transition_to_unconsumed_when_runtime_stopped(setup):
     s = setup
     _write_request(s, 'claimed')
@@ -1364,6 +1459,23 @@ def test_rollback_transition_keeps_verified_when_restore_succeeded(setup):
     assert result == 'verified'
     stored = read_record(Path(s.g.state_dir) / 'hanjuku-resume' / resume.REQUEST_FILE)
     assert stored['status'] == 'verified'
+
+
+def test_rollback_transition_marks_candidate_receipt_durably(setup):
+    s = setup
+    runtime, request = _rolled_back_candidate(s)
+    atomic_write_json(Path(s.g.state_dir) / 'hanjuku-resume' / resume.REQUEST_FILE,
+                      dict(request, status='claimed'))
+    assert resume.transition_rollback_claim(s.g, runtime_stopped=True) == (
+        resume.ROLLED_BACK_UNCONSUMED)
+    assert read_record(runtime / resume.RECEIPT_FILE)['status'] == (
+        resume.ROLLED_BACK_UNCONSUMED)
+    # The candidate stays ignored even after a later request replaces the
+    # global receipt, so a cancelled retry cannot resurrect it as latest.
+    atomic_write_json(Path(s.g.state_dir) / 'hanjuku-resume' / resume.REQUEST_FILE,
+                      {'status': 'prepared', 'request_id': str(uuid.uuid4())})
+    assert resume._latest_boundary(s.g, s.game, explicit_resume=True)[
+        'source_boundary']['runtime_id'] == 'g514-8937051b'
 
 
 def test_prepare_after_rollback_transition_succeeds(setup):
