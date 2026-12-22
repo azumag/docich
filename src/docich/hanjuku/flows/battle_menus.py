@@ -898,6 +898,18 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
     parent = screen.kind == 'battle_menu'
     if not parent and flow is None and not restored:
         return None
+    if not parent and screen.kind == 'egg_choice_menu':
+        # A complete reel/picker is a live egg-selection menu, not a fade.
+        # Holding it here starved egg_choice_step and left a slot reel
+        # spinning forever (g1747 2026-12-22, orphan attempts=2).
+        from ..os_layer.screen import egg_choice_names
+        if egg_choice_names(screen):
+            mem.pop('orphan_battle_menu', None)
+            mem.pop('resume_battle_menu', None)
+            _record(mem, 'battle_menu_reobserved',
+                    observed_metric={'screen': screen.kind},
+                    reason='文脈未確認の戦闘メニューから実卵選択メニューへ戻ったため、卵選択の読取手順へ渡す')
+            return None
     if not parent and (screen.kind not in {
             'unknown', 'text', 'battle_menu_pending', 'okunote_menu',
             'monster_menu', 'monster_menu_pending', 'egg_choice_menu', 'egg_battle_menu'}

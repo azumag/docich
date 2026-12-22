@@ -9,7 +9,8 @@ import pytest
 from docich.hanjuku_bot import decide
 from docich.hanjuku_pixels import Frame, read_png
 from docich.hanjuku_screen import Screen, parse, resume_battle_menu_panel
-from docich.hanjuku.flows.battle_menus import monster_menu_step, orphan_battle_menu_step
+from docich.hanjuku.flows.battle_menus import egg_choice_step, monster_menu_step, orphan_battle_menu_step
+from test_hanjuku_chart_bot import egg_choice_frame
 
 ROOT = Path(__file__).parent / 'fixtures/hanjuku'
 IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'g741-defa2f9a',
@@ -173,3 +174,19 @@ def test_partial_monster_menu_keeps_orphan_owner(kwargs):
            'orphan_battle_menu': {'identity': IDENTITY, 'attempts': 2}}
     assert orphan_battle_menu_step(_monster_screen(**kwargs), mem) == []
     assert mem['orphan_battle_menu']['attempts'] == 2
+
+
+def test_readable_slot_egg_choice_releases_orphan_owner():
+    # g1747 ch12 2026-12-22: orphan attempts=2 held a complete slot reel
+    # (ハズレ/デス/ハズレ) forever, so the reel never received its stop A.
+    mem = {'_run_identity': IDENTITY, '_records': [],
+           'orphan_battle_menu': {'identity': IDENTITY, 'attempts': 2},
+           'resume_battle_menu': {'readings': 0}}
+    menu = parse(egg_choice_frame(('ハズレ', 'デス', 'ハズレ'), cursor=1))
+    assert menu.kind == 'egg_choice_menu'
+    assert orphan_battle_menu_step(menu, mem) is None
+    assert 'orphan_battle_menu' not in mem and 'resume_battle_menu' not in mem
+    assert mem['_records'][-1]['decision'] == 'battle_menu_reobserved'
+    assert mem['_records'][-1]['observed_metric'] == {'screen': 'egg_choice_menu'}
+    actions = egg_choice_step(menu, mem)
+    assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 67}]
