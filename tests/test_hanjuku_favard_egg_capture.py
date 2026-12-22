@@ -6,7 +6,7 @@
 import pytest
 
 from docich import hanjuku_policy as p
-from docich.hanjuku.flows import battle as flow
+from docich.hanjuku.flows import battle as flow, battle_menus
 from docich.hanjuku.judgment import battle as rules
 from docich.hanjuku_screen import Battle, Screen
 from docich.hanjuku.state.regions import plan as _plan_region
@@ -171,8 +171,8 @@ def test_the_opening_uses_the_capture_card(monkeypatch):
     assert record['egg_capture']['has_egg'] is True
 
 
-@pytest.mark.parametrize('cards,egg', [(('ブラッキー',), 0), (('ブラッキー', CARD), 2)])
-def test_without_the_card_or_with_an_own_egg_the_egg_drop_still_opens(monkeypatch, cards, egg):
+@pytest.mark.parametrize('cards,egg', [(('ブラッキー',), 0), (('ブラッキー',), 2)])
+def test_without_a_killing_card_the_egg_drop_still_opens(monkeypatch, cards, egg):
     kit(monkeypatch, *cards)
     mem = state(egg=egg)
     opening(mem, view())
@@ -353,7 +353,7 @@ def denial(mem, card=CARD):
 def test_denial_lethal_allows_positive_own_egg_and_initial_eggless_override():
     found = denial(memory(egg=2))
     assert found['has_egg'] is True and found['own_egg'] == 'observed_positive'
-    assert found['mode'] == 'no_dropper_lethal' and found['lethal'] is True
+    assert found['mode'] == 'opening_lethal' and found['lethal'] is True
     # 卵なしの奪取としては成立しない (拾えないため別経路のまま)
     assert conditions(memory(egg=2)) is None
     # 初期データで卵なしの将軍も、正数観測があれば卵ありとして成立する
@@ -368,16 +368,13 @@ def test_denial_lethal_allows_live_egg_flags_with_unread_count(extra):
     assert denial(memory(egg=None, **extra)) is not None
 
 
-def test_denial_lethal_fails_closed_on_unread_recheck_zero_and_broken():
-    assert denial(memory(egg=None)) is None
+def test_denial_lethal_does_not_need_a_reading_of_our_own_egg():
+    # owner 2026-12-22: 一撃で倒せるなら、自軍の卵の残数が未読でも使う
+    assert denial(memory(egg=None))['own_egg'] == 'unread'
     mem = memory(egg=2)
     mem['egg_recheck'] = ['ココット']
-    assert denial(mem) is None
-    assert denial(memory(egg=0, egg_white_seen=True)) is None  # 観測0との矛盾
+    assert denial(mem)['own_egg'] == 'unread'
     assert denial(memory(egg=0)) is None                       # 卵なし (奪取側)
-    mem = memory(egg=2)
-    mem['egg_memory'] = {'ココット': {'broken': True}}
-    assert denial(mem) is None
 
 
 def test_present_and_absent_egg_are_exclusive_for_initially_eggless_general():
@@ -425,14 +422,13 @@ def test_plan_sets_opening_lethal_with_own_egg_when_no_dropper_carried(monkeypat
     assert plan['opening_lethal_evidence']['own_egg'] == 'observed_positive'
 
 
-def test_plan_prefers_dropper_over_opening_lethal_with_own_egg(monkeypatch):
+def test_plan_prefers_the_killing_card_over_a_dropper(monkeypatch):
     kit(monkeypatch, 'ブラッキー', CARD)
     mem = memory(egg=2)
     plan = rules._egg_plan(mem, mem['battle'])
-    assert plan['dropper'] == 'ブラッキー' and plan['opening_lethal'] is None
+    assert plan['opening_lethal'] == CARD and plan['dropper'] is None
     assert plan['capture'] is None
-    stages = [t['stage'] for t in records(mem, 'battle_egg_drop_trace')]
-    assert stages == ['decided']           # preempted_by_capture は記録しない
+    assert not records(mem, 'battle_egg_drop_trace')
 
 
 def test_plan_does_not_double_fire_opening_lethal_after_dropper_attempted(monkeypatch):
@@ -479,13 +475,8 @@ def test_plan_opening_lethal_fails_closed_without_a_known_kit(monkeypatch):
     assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] is None
 
 
-def test_plan_opening_lethal_with_unknown_total_needs_no_possible_dropper(monkeypatch):
-    # 味方最大HP不明 (total不明) では、卵落とし得る札があると確定できない
+def test_plan_opening_lethal_does_not_need_our_own_max_hp(monkeypatch):
     kit(monkeypatch, 'ブラッキー', CARD)
-    mem = memory(ally='みしらぬしょうぐん', egg=2)
-    assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] is None
-    # 携行が卵落とし得ない札だけなら、余りに依らず「なし」と確定できる
-    kit(monkeypatch, CARD)
     mem = memory(ally='みしらぬしょうぐん', egg=2)
     assert rules._egg_plan(mem, mem['battle'])['opening_lethal'] == CARD
 
@@ -534,8 +525,18 @@ def test_the_opening_denial_opens_before_a_retry_override(monkeypatch):
     assert flow_state['tactic_id'].startswith('eggdenial:')
 
 
-def test_the_opening_denial_yields_to_a_dying_egg_holders_egg(monkeypatch):
+def test_a_dying_egg_holder_kills_first_when_it_can(monkeypatch):
+    # owner 2026-12-22: 倒れかけでも、卵持ちを一撃で倒せる札が自軍の卵より先
     kit(monkeypatch, CARD)
+    mem = state(egg=2)
+    for _ in range(2):
+        out = p.battle_step(view(ally_hp=10, enemy_hp=26), mem)
+    assert out == [p.pad('b')] or mem['battle'].get('card_flow')
+    assert records(mem, 'battle_card')[-1]['egg_denial_lethal']
+
+
+def test_a_dying_egg_holder_without_a_killing_card_uses_its_egg(monkeypatch):
+    kit(monkeypatch, 'クースカン')
     mem = state(egg=2)
     # 倒れかけの卵持ちでは2回読みを待たず、最初の完全パネルから卵救済を開く。
     assert p.battle_step(view(ally_hp=10, enemy_hp=26), mem) == [p.pad('b')]
@@ -571,3 +572,48 @@ def test_an_unread_hp_list_keeps_the_denial_card():
     assert p.card_list_step(cards(names, 1), mem) == [p.pad('a')]
     assert mem['battle']['cards_selected'] == [CARD]
     assert not records(mem, 'battle_card_damage_replan')
+
+
+# ---- 救済メニュー: 一撃札は卵より先 (owner 2026-12-22) -------------------------
+
+def rescue_memory(**cur):
+    return memory(egg=2, ally_hp=10, survival={
+        'opens': 1, 'menu_ticks': 0, 'cards_checked': 0, 'cards_attempted': [],
+        'egg_attempted': False, 'egg_priority': True}, **cur)
+
+
+def test_an_unknown_kit_is_looked_at_once_before_our_egg():
+    mem = rescue_memory()
+    rescue = mem['battle']['survival']
+    assert battle_menus._lethal_card_look_due(mem, mem['battle'], rescue)
+    rescue['lethal_looked'] = True
+    assert not battle_menus._lethal_card_look_due(mem, mem['battle'], rescue)
+
+
+@pytest.mark.parametrize('extra', [
+    {'side': 'defense'}, {'enemy': 'キャラウェイ'}, {'enemy_summon_observed': True},
+    {'cards_empty_observed': True}, {'cards_used': ['ブラッキー']}])
+def test_no_look_where_no_card_can_kill_an_egg_holder(extra):
+    mem = rescue_memory(**extra)
+    assert not battle_menus._lethal_card_look_due(mem, mem['battle'], mem['battle']['survival'])
+
+
+def test_the_look_picks_the_killing_card_and_else_returns_to_the_egg():
+    look = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0, 'lethal_only': True}
+    mem = rescue_memory(card_flow=dict(look))
+    mem['battle']['survival']['cards_checked'] = 1
+    assert p.card_list_step(cards([CARD, 'クースカン']), mem) == [p.pad('a')]
+    assert mem['battle']['cards_selected'] == [CARD]
+    mem = rescue_memory(card_flow=dict(look))
+    mem['battle']['survival']['cards_checked'] = 1
+    assert p.card_list_step(cards(['クースカン']), mem) == [p.pad('b')]
+    assert mem['battle']['card_flow'] is None and not mem['battle']['cards_selected']
+    assert not mem['battle']['survival'].get('cards_exhausted')
+
+
+def test_gurumi_needs_the_measured_soldiers():
+    assert rules._egg_lethal_card(memory(), memory()['battle'], ['グルミー']) is None
+    mem = memory(enemy_soldiers=1, ally_soldiers=3)
+    cur = mem['battle']
+    current = rules._melee_balance(cur).get('soldiers_current')
+    assert (rules._egg_lethal_card(mem, cur, ['グルミー']) == 'グルミー') is (current is True)

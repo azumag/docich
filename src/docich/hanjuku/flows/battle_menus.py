@@ -40,7 +40,8 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
                                _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt,
                                _defender_summon_last_resort, _defense_kit_read_unread, _egg_drop_trace,
-                               EGG_CAPTURE_CARDS, _egg_capture_card,
+                               EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_card,
+                               _egg_lethal_card, _kit_has_no_dropper,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
@@ -1464,6 +1465,23 @@ def _summon_plain_command_box(screen, mem, cur, labels):
                 or cur.get('egg_battle') or mem.get('egg_battle'))
 
 
+def _lethal_card_look_due(mem, cur, rescue):
+    """Whether the card list may hold a card that kills this egg holder.
+
+    Owner 2026-12-22: such a card goes before our own egg. A fight whose sortie
+    was already settled or never bound has an unknown kit; the list itself then
+    answers once. The menu is already open, so one look costs no melee.
+    """
+    if (rescue.get('lethal_looked') or rescue.get('cards_exhausted')
+            or not _kit_has_no_dropper(cur, (), None)
+            or _egg_lethal_card(mem, cur, EGG_LETHAL_CARDS) is None):
+        return False
+    from .battle import _available_lethal_cards, _resolve_opening_kit
+    if _resolve_opening_kit(mem, cur) is None:
+        return True
+    return _egg_lethal_card(mem, cur, _available_lethal_cards(mem, cur)[0]) is not None
+
+
 def _survival_menu(screen, mem, cur):
     labels = {word for _, _, word in _options(screen)}
     rescue = _survival_state(mem, cur)
@@ -1623,8 +1641,12 @@ def _survival_menu(screen, mem, cur):
                       and _post_egg_card_priority_pending(mem, cur))
     egg_drop_cards = ('きりふだ' in labels
                       and _egg_drop_card_priority_pending(mem, cur))
-    if ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority'))
-            and egg_ready and not safe_card and not post_egg_cards and not egg_drop_cards):
+    egg_first = ((critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority'))
+                 and egg_ready and not safe_card and not post_egg_cards and not egg_drop_cards)
+    lethal_look = 'きりふだ' in labels and _lethal_card_look_due(mem, cur, rescue)
+    if lethal_look:
+        label = 'きりふだ'
+    elif egg_first:
         label = 'たまごをつかう'
     elif (not cur.get('cards_empty_observed')
             and (('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
@@ -1698,7 +1720,10 @@ def _survival_menu(screen, mem, cur):
             rescue['final_card_read'] = True
         rescue['cards_checked'] += 1
         _begin_card_flow(mem, cur, {'card': None, 'stage': 'list', 'survival': True,
-                                    'list_ticks': 0}, source='survival_menu')
+                                    'list_ticks': 0,
+                                    **({'lethal_only': True} if lethal_look and egg_first else {})},
+                         source='survival_menu')
+        rescue['lethal_looked'] = True
     else:
         _egg_recheck(mem)
         _note_egg_selected(mem)
@@ -1832,8 +1857,17 @@ def _survival_card_list(screen, mem, cur, flow, names):
                                      'cards_unclassified': list(unclassified)},
                     reason='同名札が実一覧に残るが使用・枚数減少を確認できないため再決定を保留。救済手段なしとは断定しない')
         return [pad('b')]
+    lethal = _egg_lethal_card(mem, cur, candidates)
+    if lethal is None and flow.get('lethal_only'):
+        # The egg was the choice; the list was opened for a killing card only.
+        rescue['cards_checked'] -= 1
+        _record(mem, 'battle_lethal_card_absent', **_battle_labels(cur),
+                observed_metric={'listed_cards': names},
+                reason='実一覧に卵持ちの敵を一撃で倒せる札がないため、一覧を閉じて卵の使用へ戻る')
+        cur['card_flow'] = None
+        return [pad('b')]
     eligible = []
-    for candidate in candidates:
+    for candidate in ([lethal] if lethal else candidates):
         gate = _card_damage_gate(mem, cur, candidate, listed_cards=names)
         if gate['allowed'] or _card_refusal_retired(gate.get('role'), cur):
             eligible.append(candidate)

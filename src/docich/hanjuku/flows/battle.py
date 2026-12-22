@@ -43,7 +43,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
                                _egg_drop_trace, _egg_plan, _hero_marching,
-                                EGG_CAPTURE_CARDS, _egg_capture_conditions, _egg_capture_tactics,
+                                EGG_CAPTURE_CARDS, EGG_LETHAL_CARDS, _egg_capture_conditions, _egg_capture_tactics,
                                 _egg_denial_lethal_tactics,
                                _egg_race_pressure, _score_pressure,
                                _monster_only_eggless_card_allowed,
@@ -1219,17 +1219,33 @@ def _opening_capture_tactics(mem, cur, enemy, plan):
     """卵奪取の開幕 tactic (0件か1件)。"""
     if not any(_egg_capture_conditions(mem, cur, card=c) is not None for c in EGG_CAPTURE_CARDS):
         return []
+    available, ledger_step = _available_lethal_cards(mem, cur)
+    return _egg_capture_tactics(mem, cur, enemy, plan, ledger_step=ledger_step,
+                                carried=[c for c in available if c in EGG_CAPTURE_CARDS])
+
+
+def _opening_denial_tactics(mem, cur, enemy, plan):
+    """卵持ちの敵を一撃で倒す開幕 tactic (0件か1件)。"""
+    if plan.get('kit_known'):
+        return _egg_denial_lethal_tactics(mem, cur, enemy, plan)
+    available, ledger_step = _available_lethal_cards(mem, cur)
+    return _egg_denial_lethal_tactics(mem, cur, enemy, plan, carried=available,
+                                      ledger_step=ledger_step)
+
+
+def _available_lethal_cards(mem, cur):
+    """確認済み携行に残る一撃札と、その消費帳簿の step。"""
     resolved = _resolve_opening_kit(mem, cur)
     carried, ledger_step = resolved if resolved else ([], None)
     # 解決した携行は確定消費だけを差し引くので、この戦闘の選択・未確認も引く。
     available = []
-    for cap in EGG_CAPTURE_CARDS:
+    for cap in EGG_LETHAL_CARDS:
         spent = max((cur.get('cards_selected') or []).count(cap),
                     [*(cur.get('cards_used') or []),
                      *(cur.get('cards_unclassified') or [])].count(cap))
         if carried.count(cap) > spent:
             available.append(cap)
-    return _egg_capture_tactics(mem, cur, enemy, plan, carried=available, ledger_step=ledger_step)
+    return available, ledger_step
 
 
 def _reserved_dropper_useless_here(mem, cur, card, ledger_step=None):
@@ -2289,14 +2305,13 @@ def battle_step(screen: Screen, mem):
     # 卵奪取は今回の読み (HP未読フラグ・卵の観測) を反映した計画で判定する。
     egg_plan = _egg_plan(mem, cur)
     capture_tactics = _opening_capture_tactics(mem, cur, b.enemy, egg_plan)
-    # 自軍卵あり・卵落とし札なし確定時も開幕で対象札を撃つ。ただし瀕死の卵持ちは
-    # 卵変身が先 (_egg_opening_preempt) なので、その間は due にしない。
-    denial_tactics = _egg_denial_lethal_tactics(mem, cur, b.enemy, egg_plan)
+    # Owner 2026-12-22: 卵持ちの敵を一撃で倒せる札は、倒れかけでも自軍の卵より先。
+    # 同じメニューから選べ、倒せば敵の召喚も被弾も無くなる。
+    denial_tactics = _opening_denial_tactics(mem, cur, b.enemy, egg_plan)
     # 未着手の間だけ最優先にする。開いた後や解放後は通常の救済判断へ戻す。
     capture_due = (bool(capture_tactics) and not cur.get('card_flow')
                    and capture_tactics[0]['tactic_id'] not in cur.get('tactics_done', []))
     denial_due = (bool(denial_tactics) and not cur.get('card_flow')
-                  and not _egg_opening_preempt_active(mem, cur)
                   and denial_tactics[0]['tactic_id'] not in cur.get('tactics_done', []))
     if capture_due or denial_due:
         # 監視ごと終える。ローカル変数だけ落とすと、メニュー描画待ちの次の
@@ -2541,10 +2556,10 @@ def battle_step(screen: Screen, mem):
         index, tactic = item
         if tactic.get('egg_capture'):
             tier = -2                  # 卵を落とさせず拾う一撃が最優先
+        elif tactic.get('egg_denial_lethal'):
+            tier = -2                  # 卵持ちを一撃で倒す札も同じく最優先
         elif tactic.get('egg_drop_only'):
             tier = -1                  # any measured carried egg drop opens first
-        elif tactic.get('egg_denial_lethal'):
-            tier = 0                   # 卵落とし札がない時の開幕一撃封じ
         elif index < len(extra):
             tier = 1                   # retry/override opener only after egg drop
         elif tactic.get('egg_race'):
@@ -2570,8 +2585,8 @@ def battle_step(screen: Screen, mem):
     ordered = sorted(enumerate(tactics), key=_tactic_rank)
     egg_opening_preempt = _egg_opening_preempt(mem, cur)
     for index, tactic in ordered:
-        if egg_opening_preempt:
-            break
+        if egg_opening_preempt and not tactic.get('egg_denial_lethal'):
+            continue
         tid = tactic.get('tactic_id') or f"{'x' if index < len(extra) else 'c'}{index}:{tactic['card']}"
         if not _tactic_enemy_ok(tactic, b.enemy, cur) or tid in done:
             continue
