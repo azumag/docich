@@ -18,7 +18,8 @@ from ..state.regions import world as _world, sorties as _sorties
 from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer.world import SORTIE_BUSY_TICKS, _owned
-from .strong_generals import strong_egg_repair_allowed_general
+from .strong_generals import (egg_repair_chapter_allowed,
+                              strong_egg_repair_allowed_general)
 
 
 GOAL_LIMIT = 24            # bounded ledger; the fact stores stay the fallback
@@ -92,7 +93,8 @@ def _wanted(mem):
             wanted[('retake', None, castle)] = {'kind': 'retake', 'target': castle}
     departed = _departed(mem, chapter)
     for name, info in (mem.get('house_eggs') or {}).items():
-        if (not EGG_REPAIR_DISABLED and isinstance(info, dict)
+        if (not EGG_REPAIR_DISABLED and egg_repair_chapter_allowed(chapter)
+                and isinstance(info, dict)
                 and info.get('broken') is True and name not in departed
                 and strong_egg_repair_allowed_general(name)):
             wanted[('repair', name, None)] = {'kind': 'repair', 'actor': name}
@@ -281,7 +283,7 @@ def _repair_goal_due(mem, goal):
 
 def repair_due(mem):
     """A deferred broken-egg repair is waiting for idle map time."""
-    if EGG_REPAIR_DISABLED:
+    if EGG_REPAIR_DISABLED or not egg_repair_chapter_allowed(mem.get('chapter')):
         return False
     return any(g.get('kind') == 'repair' and strong_egg_repair_allowed_general(g.get('actor'))
                and _repair_goal_due(mem, g)

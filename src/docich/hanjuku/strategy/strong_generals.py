@@ -1,7 +1,8 @@
-"""Static strength/egg-bearing eligibility shared by strategy and judgment.
+"""Static repair/retreat eligibility shared by strategy, flows and judgment.
 
-This module reads only reference data. It neither reads a frame nor builds pad
-input, so lower strategy code can use the same actor set as battle judgment.
+This module reads only reference data and fixed policy constants. It neither
+reads a frame nor builds pad input, so lower strategy code can use the same
+actor set as battle judgment.
 """
 from __future__ import annotations
 
@@ -12,6 +13,15 @@ RETREAT_STRONG_MIN_MAX_HP = 60
 RETREAT_STRONG_MIN_COMBAT = 14
 RETREAT_HIGH_HP_MIN_MAX_HP = 80
 RETREAT_HIGH_HP_MIN_COMBAT = 12
+# Owner 2026-12-22: 「卵保護は９わだけ外して（家への経路が障害物まみれな
+# ため、時間がかかるので無視したい）」. This excludes only the house repair
+# dispatch; battle retreat protection is unchanged.
+EGG_REPAIR_EXCLUDED_CHAPTERS = frozenset({9})
+
+
+def egg_repair_chapter_allowed(chapter):
+    """Whether the house repair sequence may act in this chapter."""
+    return chapter not in EGG_REPAIR_EXCLUDED_CHAPTERS
 
 
 def is_hero_general(ally):
