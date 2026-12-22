@@ -49,11 +49,15 @@ def test_refresh_queues_each_observed_need_once():
 def test_repair_goal_is_limited_to_strong_nonhero_egg_bearing_generals():
     m = mem(house_eggs={'ゼウス': {'broken': True},
                         'どうし': {'broken': True},
+                        'アクアビット': {'broken': True},
+                        'ラ ターシュ': {'broken': True},
                         'シフォン': {'broken': True},
                         'ポセイドン': {'broken': True}})
     goals.refresh(m)
     assert goals._find(m, 'repair', actor='ゼウス') is not None
     assert goals._find(m, 'repair', actor='どうし') is None
+    assert goals._find(m, 'repair', actor='アクアビット') is None
+    assert goals._find(m, 'repair', actor='ラ ターシュ') is None
     assert goals._find(m, 'repair', actor='シフォン') is None
     assert goals._find(m, 'repair', actor='ポセイドン') is None
 

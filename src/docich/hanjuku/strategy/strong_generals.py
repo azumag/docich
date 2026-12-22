@@ -17,6 +17,11 @@ RETREAT_HIGH_HP_MIN_COMBAT = 12
 # ため、時間がかかるので無視したい）」. This excludes only the house repair
 # dispatch; battle retreat protection is unchanged.
 EGG_REPAIR_EXCLUDED_CHAPTERS = frozenset({9})
+# Owner 2026-12-22: 「アクアビット・ラターシュは保護将軍から除外して」.
+# The exact roster spelling of the second name includes a space. These two keep
+# the normal strong-general value assessment, but leave the shared
+# retreat/repair protection set.
+RETREAT_PROTECTION_EXCLUDED_GENERALS = frozenset({'アクアビット', 'ラ ターシュ'})
 
 
 def egg_repair_chapter_allowed(chapter):
@@ -30,8 +35,9 @@ def is_hero_general(ally):
 
 
 def strong_statically_egg_bearing_general(ally, strength_lookup=None):
-    """Whether static reference data puts ``ally`` in the strong egg-bearing set."""
-    if is_hero_general(ally) or not isinstance(ally, str) or not ally:
+    """Whether ``ally`` is in the owner-approved strong egg-bearing protection set."""
+    if (not isinstance(ally, str) or not ally or is_hero_general(ally)
+            or ally in RETREAT_PROTECTION_EXCLUDED_GENERALS):
         return False
     lookup = strength_lookup or reference.general_strength
     stats = lookup(ally)
