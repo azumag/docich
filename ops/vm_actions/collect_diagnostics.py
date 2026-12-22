@@ -1018,7 +1018,10 @@ SYS_TMP_RUNTIME_SCRATCH_DIR_RE = re.compile(
     r"|(?:eloop_radio_factcheck|eloop_news_self|eloop_jiji_result|"
     r"eloop_radio_mixed_repair|eloop_radio_candidate|eloop_radio_parse)_[A-Za-z0-9]{8}"
     r"|(?:docich-free-strategy-smoke|docich-tts|docich-chat|docich-radio|"
-    r"docich-overlay)-[a-z0-9_]{8})\Z")
+    r"docich-overlay|soren-repair-model|vm-repair-broker|soren91-launcher|"
+    r"docich-comment-canary|docich-web-material|docich-web-batch|"
+    r"docich-bot-weights|docich-paper-primary|docich-ninvaders-cand|"
+    r"docich-say-text)-[a-z0-9_]{8})\Z")
 SYS_TMP_REPRODUCIBLE_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
 SYS_TMP_EVAL_DIR_RE = re.compile(
@@ -1121,6 +1124,7 @@ SYS_TMP_RUNTIME_SCRATCH_FILE_RE = re.compile(
     r"prompt_batch|prompt|prompt_retry|last_agent|failure_kind|"
     r"translation_prompt|translation_agent|classification|japanese|translation|"
     r"viewer_memory_reply)"
+    r"|soren_comment_(?:ja|bilingual)"
     r"|eloop_claude_(?:comment_)?stderr"
     r"|eloop_ollama_(?:comment_)?stderr"
     r"|eloop_news_blocks"
@@ -1129,7 +1133,10 @@ SYS_TMP_RUNTIME_SCRATCH_FILE_RE = re.compile(
     r"|eloop_russia_celebration"
     r"|eloop_celebration"
     r"|news_spam_prompt)_[A-Za-z0-9]{8}"
-    r"|eloop_comment_speech_[A-Za-z0-9]{8}\.json)\Z")
+    r"|eloop_comment_screen_text_[A-Za-z0-9]{8}"
+    r"|eloop_comment_profile_[a-z0-9_]{8}"
+    r"|eloop_comment_speech_[A-Za-z0-9]{8}\.json"
+    r"|sing_score_[0-9]+_[0-9]+\.json)\Z")
 
 # Fixed structural buckets for root-level entries still classified as
 # ``other_*``. They deliberately describe only charset/length/extension

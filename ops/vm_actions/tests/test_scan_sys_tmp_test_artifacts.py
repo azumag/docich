@@ -91,6 +91,16 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 root / 'eloop_radio_factcheck_a1B2c3D4',
                 root / 'docich-tts-abc123_x',
                 root / 'docich-overlay-z9y8x7w6',
+                root / 'soren-repair-model-abc123_x',
+                root / 'vm-repair-broker-z9y8x7w6',
+                root / 'soren91-launcher-qwe123_x',
+                root / 'docich-comment-canary-abc123_x',
+                root / 'docich-web-material-z9y8x7w6',
+                root / 'docich-web-batch-abc123_x',
+                root / 'docich-bot-weights-z9y8x7w6',
+                root / 'docich-paper-primary-abc123_x',
+                root / 'docich-ninvaders-cand-z9y8x7w6',
+                root / 'docich-say-text-abc123_x',
             )
             negatives = (
                 root / 'soren-english-tts.a1B2c',
@@ -98,6 +108,9 @@ class ScanSysTmpTestArtifactsTest(unittest.TestCase):
                 root / 'docich-chat-ABC123_x',
                 root / 'eloop_radio_parse_a1B2c3D4x',
                 root / 'retro-smoke.oldA12',
+                root / 'soren-repair-model-abc123_x-extra',
+                root / 'vm-repair-broker-ABC123_x',
+                root / 'docich-web-batch-abc123_xextra',
             )
             recent = root / 'soren-english-tts.qweRT6'
             for path in positives + negatives + (recent,):

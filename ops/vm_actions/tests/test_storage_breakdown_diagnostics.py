@@ -438,6 +438,31 @@ class StorageBreakdownTests(unittest.TestCase):
                          "tsuitate-candidates", "pr6416-junit"):
             self.assertNotIn(identity, encoded)
 
+    def test_sys_tmp_runtime_helper_dirs_are_fixed_shapes(self):
+        sys_tmp = self.base / "tmp"
+        for name in (
+            "soren-repair-model-abc123_x",
+            "vm-repair-broker-z9y8x7w6",
+            "soren91-launcher-qwe123_x",
+            "docich-comment-canary-abc123_x",
+            "docich-web-material-z9y8x7w6",
+            "docich-web-batch-abc123_x",
+            "docich-bot-weights-z9y8x7w6",
+            "docich-paper-primary-abc123_x",
+            "docich-ninvaders-cand-z9y8x7w6",
+            "docich-say-text-abc123_x",
+        ):
+            (sys_tmp / name).mkdir(parents=True)
+
+        result = self.collect()
+        shapes = result["sys_tmp_top_level"]["fixed_shapes"]
+
+        self.assertEqual(shapes["runtime_scratch_dir"]["count"], 10)
+        self.assertEqual(shapes["other_dir"]["count"], 0)
+        encoded = json.dumps(result)
+        for identity in ("soren-repair-model-abc123_x", "docich-web-batch-abc123_x"):
+            self.assertNotIn(identity, encoded)
+
     def test_sys_tmp_generic_temp_and_runtime_file_shapes_are_fixed_and_identity_free(self):
         sys_tmp = self.base / "tmp"
         self.write(sys_tmp / "tmpabc12345/data.bin", 1024)
@@ -454,9 +479,16 @@ class StorageBreakdownTests(unittest.TestCase):
         self.write(sys_tmp / "eloop_radio_prompt_a1B2c3D4", 1024)
         self.write(sys_tmp / "eloop_comment_prompt_batch_a1B2c3D4", 1024)
         self.write(sys_tmp / "eloop_comment_speech_a1B2c3D4.json", 1024)
+        self.write(sys_tmp / "soren_comment_ja_a1B2c3D4", 1024)
+        self.write(sys_tmp / "soren_comment_bilingual_a1B2c3D4", 1024)
+        self.write(sys_tmp / "eloop_comment_screen_text_a1B2c3D4", 1024)
+        self.write(sys_tmp / "eloop_comment_profile_abc123_x", 1024)
+        self.write(sys_tmp / "sing_score_1700000000_123.json", 1024)
         self.write(sys_tmp / "news_spam_prompt_Abc123XY", 1024)
         self.write(sys_tmp / "docich_direct_validator_Abc123XY", 1024)
         self.write(sys_tmp / "eloop_radio_prompt_secret", 1024)
+        self.write(sys_tmp / "soren_comment_ja_short", 1024)
+        self.write(sys_tmp / "sing_score_1700000000_123.json.extra", 1024)
 
         result = self.collect()
         shapes = result["sys_tmp_top_level"]["fixed_shapes"]
@@ -466,8 +498,8 @@ class StorageBreakdownTests(unittest.TestCase):
         self.assertEqual(shapes["other_dir"]["count"], 2)
         self.assertEqual(shapes["generic_temp_file"]["count"], 1)
         self.assertEqual(shapes["runtime_audio_file"]["count"], 7)
-        self.assertEqual(shapes["runtime_scratch_file"]["count"], 5)
-        self.assertEqual(shapes["other_file"]["count"], 1)
+        self.assertEqual(shapes["runtime_scratch_file"]["count"], 10)
+        self.assertEqual(shapes["other_file"]["count"], 3)
         encoded = json.dumps(result)
         for identity in ("tmpabc12345", "tmp.Ab12cd34Ef", "voicevox_12345.wav",
                          "eloop_radio_prompt_a1B2c3D4", "news_spam_prompt_Abc123XY"):

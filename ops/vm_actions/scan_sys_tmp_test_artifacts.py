@@ -31,7 +31,10 @@ RUNTIME_SCRATCH_DIR_RE = re.compile(
     r"|(?:eloop_radio_factcheck|eloop_news_self|eloop_jiji_result|"
     r"eloop_radio_mixed_repair|eloop_radio_candidate|eloop_radio_parse)_[A-Za-z0-9]{8}"
     r"|(?:docich-free-strategy-smoke|docich-tts|docich-chat|docich-radio|"
-    r"docich-overlay)-[a-z0-9_]{8})\Z")
+    r"docich-overlay|soren-repair-model|vm-repair-broker|soren91-launcher|"
+    r"docich-comment-canary|docich-web-material|docich-web-batch|"
+    r"docich-bot-weights|docich-paper-primary|docich-ninvaders-cand|"
+    r"docich-say-text)-[a-z0-9_]{8})\Z")
 PYTEST_VENV_DIR_RE = re.compile(r"pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*\Z")
 REPRODUCIBLE_DIR_RE = re.compile(
     r"(?:sudachi-venv|pytest-[A-Za-z0-9_.=-]*venv[A-Za-z0-9_.=-]*|docich-pr[0-9]+-inspect)\Z")
