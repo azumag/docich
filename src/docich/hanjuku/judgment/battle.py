@@ -3216,6 +3216,8 @@ def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
     ``_egg_plan`` と ``_card_damage_gate`` から呼ばれるため、そのどちらも
     呼ばない。
     """
+    if card not in EGG_CAPTURE_CARDS:
+        return None                      # グルミー only denies the enemy egg
     base = _egg_opening_lethal_base(mem, cur, card)
     if base is None:
         return None
