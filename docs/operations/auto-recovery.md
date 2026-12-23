@@ -30,13 +30,17 @@ owner-only のまま残る。
 - 発生から復旧の開始までは、最大で30分と表の継続時間を足した程度かかる。
 - 1回の判定での操作は最大1つ。切替・盤面・runtime・ローテーション・音の順に判定する。
 - 同じ異常への試行は5回まで（間隔は5分・15分・30分・60分）。健全な状態が30分続くと回数を戻す。
+- 5回試しても直らないときは、Twitch の視聴者アンケート（2分）で「もう一度復旧を試す／このまま
+  待つ」を聞く。賛成が多数のときだけ、同じ復旧をもう1回試す。同数・0票・読み取り失敗は待つ。
+  同じ異常で聞き直すのは2時間に1回まで。アンケート中に直れば終了する。`TWITCH_POLLS_ENABLED=1`
+  でないときや、復旧の対象外と確定した異常では聞かない。
 - 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。
 - メリケンAIの停止マーカーの取り残しは soviet_now の `_soren91_stop_in_progress` が15分で外す。
 
 ## 自動では行わないこと
 
 - 正常に進んでいる試合の中断、生死を確認できない runtime の停止
-- 証拠の足りないラッチの強制解除、予約の破棄、台帳の編集
+- 証拠の足りないラッチの強制解除（視聴者アンケートの結果でも行わない）、予約の破棄、台帳の編集
 - owner が `stop` で止めた状態や、手動で置いた pause の解除
 - VM・ネットワーク・外部サービス自体の停止
 
@@ -50,5 +54,5 @@ cat run-soren-live/auto_recovery.json          # 現在の異常、試行回数�
 touch run-soren-live/auto_recovery.disabled    # 緊急停止。削除すると再開する
 ```
 
-`status` は `healthy` / `waiting` / `attempted` / `exhausted` / `busy` / `disabled`。
+`status` は `healthy` / `waiting` / `attempted` / `polling` / `exhausted` / `busy` / `disabled`。
 `exhausted` は自動では直らなかったことを表す。

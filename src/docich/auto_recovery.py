@@ -8,7 +8,8 @@
 - 同じ異常への試行は ``BACKOFF`` の回数まで。使い切ったら人の判断に残す。
 - 固まった盤面や死んだ runtime は、試合を捨ててでも復旧する(2026-12-24 owner 決定)。
   ただし「止まっている」「プロセスが全て無い」を証明できたときだけ。
-- 証拠が足りないラッチは強制解除しない。
+- 使い切っても直らないときは視聴者アンケートで聞き、賛成が多ければもう1回だけ試す。
+- 証拠が足りないラッチは強制解除しない(アンケートの結果でも行わない)。
 - owner が ``stop`` で止めた状態と、lifecycle 以外が置いた pause は尊重する。
 - ``<state_dir>/auto_recovery.disabled`` があれば何もしない(緊急停止)。
 """
@@ -40,6 +41,18 @@ SCRIPT_TIMEOUT_S = 900.0
 # 多段の復旧(片付け -> 起動 -> ラッチ解除)を、次のタイマーを待たずに終えるため。
 FOLLOW_INTERVAL_S = 60.0
 FOLLOW_LIMIT_S = 1500.0
+# 試行を使い切った異常について視聴者に聞く。同じ異常で聞き直すのは2時間に1回まで。
+POLL_DURATION_S = 120
+POLL_STALE_S = 600.0
+POLL_REPEAT_S = 7200.0
+POLL_CHOICES = ("もう一度復旧を試す", "このまま待つ")
+POLL_LABELS = {
+    "plane-recover": "ゲーム切替の失敗", "loop-pause": "ゲームの一時停止",
+    "base-game": "ソ連ゲームの停止", "rotation-latch": "コーナー進行の停止",
+    "yield-unpark": "裏のソ連ゲームの停止", "soren-round": "ソ連ゲームの固まり",
+    "hanjuku-dead": "半熟英雄の停止", "dead-runtime": "ゲームの停止",
+    "bgm-mute": "BGMの無音",
+}
 # recover_soren_round.sh の preflight と同じ閾値。script 側でも同じ条件を再検証する。
 FROZEN_BOARD_S = {"STOP": 600.0, "GAMEOVER": 600.0, "MOVE": 1800.0}
 # recover_soren_yield.py の「この corner は対象外」。再試行しても変わらない。
@@ -66,7 +79,8 @@ class AutoRecovery:
                  rotation_enabled: Callable[[], bool],
                  clock: Callable[[], float] = time.time,
                  run_script=None, release_pause=None,
-                 runtime_dead=None, bgm_muted=None):
+                 runtime_dead=None, bgm_muted=None,
+                 poll_client: Callable[[], object | None] = lambda: None):
         self.state_dir = Path(state_dir)
         self.repo_root = Path(repo_root)
         self.soren_root = Path(soren_root)
@@ -78,6 +92,7 @@ class AutoRecovery:
         self._release_pause = release_pause or self._release_orphan_pause
         self._runtime_dead = runtime_dead or self._prove_runtime_dead
         self._bgm_muted = bgm_muted or self._owned_bgm_muted
+        self._poll_client = poll_client
 
     # -- 検知(読み取りのみ) ------------------------------------------------
 
@@ -247,6 +262,59 @@ class AutoRecovery:
         code = self._run_script("recover_soren_yield.sh")
         return f"exit:{code}", code in YIELD_NOT_APPLICABLE
 
+    # -- 視聴者アンケート --------------------------------------------------
+
+    def _ask_viewers(self, fault: Fault, record: dict, now: float, save) -> str:
+        """``polling`` / ``retry`` / ``wait``。票が読めない・同数・0票は ``wait``。"""
+        from .mystery_api import APIError, poll_choice_votes
+        if record.get("final"):
+            return "wait"  # 対象外と確定した異常は、もう一度試しても変わらない。
+        poll = record.get("poll") or {}
+        asked_at = poll.get("asked_at")
+        recent = isinstance(asked_at, (int, float)) and 0 <= now - asked_at < POLL_REPEAT_S
+        if recent and (not poll.get("id") or now - asked_at > POLL_STALE_S):
+            return "wait"
+        try:
+            client = self._poll_client()
+            if client is None:
+                return "wait"
+            if recent:
+                rows = client.list(poll["id"])
+                row = next((item for item in rows if item["id"] == poll["id"]), None)
+                if row is None or row["status"] == "ACTIVE":
+                    return "polling"
+                votes = poll_choice_votes(row) if row["status"] != "MODERATED" else None
+                poll["id"] = None
+                return "retry" if votes and votes[0] > sum(votes[1:]) else "wait"
+            # 作成の応答だけを失っても聞き直さないよう、先に記録する。
+            record["poll"] = {"asked_at": now, "id": None}
+            save()
+            title = f"{POLL_LABELS[fault.rule]}が自動復旧で直りません。もう一度試しますか？"
+            record["poll"]["id"] = client.create(
+                title, list(POLL_CHOICES), POLL_DURATION_S)[0]["id"]
+            return "polling"
+        except APIError as exc:
+            if poll.get("id") and recent:
+                return "polling"  # 読み取りの一時失敗。期限までは待つ。
+            if exc.rejected:
+                record.pop("poll", None)  # 他のアンケート中など。次の判定で聞く。
+        except Exception:
+            pass
+        return "wait"
+
+    def _close_polls(self, records: dict) -> None:
+        """直ったら、聞く意味の無くなったアンケートを終える。"""
+        for record in records.values():
+            poll = record.get("poll") or {}
+            poll_id, poll["id"] = poll.get("id"), None
+            if poll_id:
+                try:
+                    client = self._poll_client()
+                    if client is not None:
+                        client.end(poll_id)
+                except Exception:
+                    pass  # 期限で自動終了する。
+
     def tick(self) -> dict:
         if (self.state_dir / DISABLE_FILE).exists():
             return {"status": "disabled"}
@@ -267,14 +335,19 @@ class AutoRecovery:
             atomic_write_json(path, {"current": key, "since": since, "records": records})
 
         if fault is None:
+            self._close_polls(records)
             save()
             return {"status": "healthy"}
         record = records.setdefault(
             key, {"attempts": 0, "next_attempt_at": 0.0, "last_result": None})
         base = {"rule": fault.rule, "attempts": record["attempts"]}
         if record["attempts"] >= ATTEMPT_LIMIT:
-            save()
-            return {**base, "status": "exhausted", "last_result": record["last_result"]}
+            answer = self._ask_viewers(fault, record, now, save)
+            if answer != "retry":
+                save()
+                return {**base, "status": "polling" if answer == "polling" else "exhausted",
+                        "last_result": record["last_result"]}
+            record.update(attempts=ATTEMPT_LIMIT - 1, next_attempt_at=now)
         if now - since < fault.grace or now < record["next_attempt_at"]:
             save()
             return {**base, "status": "waiting"}
@@ -288,7 +361,7 @@ class AutoRecovery:
         except Exception as exc:  # 例外本文はパス等を含み得るので型名だけ残す。
             outcome, final = f"error:{type(exc).__name__}", False
         if final:
-            record["attempts"] = ATTEMPT_LIMIT
+            record.update(attempts=ATTEMPT_LIMIT, final=True)
         record["last_result"] = outcome
         save()
         return {"status": "attempted", "rule": fault.rule, "attempts": attempt,
@@ -306,7 +379,7 @@ def follow(tick: Callable[[], dict], *, sleep=time.sleep, clock=time.monotonic,
         except GameSwitchBusyError:
             result = {"status": "busy"}
         report(result)
-        if (result["status"] not in {"waiting", "attempted", "busy"}
+        if (result["status"] not in {"waiting", "attempted", "busy", "polling"}
                 or clock() + FOLLOW_INTERVAL_S > until):
             return result
         sleep(FOLLOW_INTERVAL_S)
@@ -316,6 +389,7 @@ def main(argv=None) -> int:
     from .cli import _coordinator
     from .config import load_global
     from .corner_catalog import rotation_enabled
+    from .mystery_api import configured_poll_client
 
     parser = argparse.ArgumentParser(prog="docich-auto-recovery")
     parser.add_argument("--config", type=Path, required=True)
@@ -324,7 +398,8 @@ def main(argv=None) -> int:
     root = Path(__file__).resolve().parents[2]
     g = load_global(root, args.config)
     worker = AutoRecovery(g.state_dir, root, args.soren_root, _coordinator(g),
-                          rotation_enabled=lambda: rotation_enabled(g))
+                          rotation_enabled=lambda: rotation_enabled(g),
+                          poll_client=lambda: configured_poll_client(g)[0])
     follow(worker.tick, report=lambda result: print(
         json.dumps(result, sort_keys=True), flush=True))
     return 0
