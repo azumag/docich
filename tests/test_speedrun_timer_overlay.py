@@ -390,24 +390,46 @@ def test_finished_total_is_gold_for_a_pb_red_when_slower_and_white_without_pb(ov
     _run(scenario, overlay_url)
 
 
-def test_work_and_comment_shrink_to_chips_while_the_timer_stays_visible(overlay_url):
+TOP_WORK = "(el) => getComputedStyle(el).display"
+TITLES = "(els) => els.map((el) => el.textContent)"
+
+
+@pytest.mark.parametrize("measuring", [True, False])
+def test_speedrun_work_goes_to_the_lower_card_not_the_top_banner(overlay_url, measuring):
+    """Owner 2026-12-23. ``measuring=False``: on air before the timer exists."""
     async def scenario(browser, url):
-        context, page, _holder = await _open_page(
-            browser, url, _state(_running_timer(), work=True, comment=True))
+        state = _state(_running_timer() if measuring else None, work=True, comment=True)
+        state["speedrunActive"] = True
+        now = int(time.time())
+        state["notifications"]["events"] = [
+            {"ts": now, "category": "system", "title": f"通知{n}", "body": "本文"} for n in range(5)]
+        context, page, _holder = await _open_page(browser, url, state)
         try:
-            await _wait_timer(page)
-            assert await page.locator("#summary").evaluate(
-                "(el) => getComputedStyle(el).display") == "none"
-            assert await page.locator("#speedrun-timer").evaluate(
-                "(el) => getComputedStyle(el).display") == "grid"
-            work = page.locator("#srt-work-chip")
-            comment = page.locator("#srt-comment-chip")
-            assert "active" in (await work.get_attribute("class"))
-            assert "作業中バナー" in (await work.inner_text())
-            assert "active" not in ((await comment.get_attribute("class")) or "")
-            assert (await comment.inner_text()) == ""
-            assert "active" not in ((await page.locator("#work").get_attribute("class")) or "")
-            assert "active" not in ((await page.locator("#gen-top").get_attribute("class")) or "")
+            await page.wait_for_function(
+                "() => document.querySelectorAll('#toast-grid .toast').length === 3", timeout=4000)
+            titles = await page.locator("#toast-grid .toast .toast-title").evaluate_all(TITLES)
+            assert titles[0] == "⚙ 作業中バナー"
+            assert sum("作業中バナー" in title for title in titles) == 1
+            assert await page.locator(
+                "#toast-grid .toast .toast-body").first.inner_text() == "検証しています"
+            assert await page.locator("#work").evaluate(TOP_WORK) == "none"
+            assert "作業中" not in await page.locator("#top-rail").inner_text()
+            shown = "#speedrun-timer" if measuring else "#summary"
+            assert await page.locator(shown).evaluate(TOP_WORK) == "grid"
+        finally:
+            await context.close()
+
+    _run(scenario, overlay_url)
+
+
+def test_other_corners_keep_the_top_work_banner(overlay_url):
+    async def scenario(browser, url):
+        context, page, _holder = await _open_page(browser, url, _state(None, work=True))
+        try:
+            await page.wait_for_function(
+                "() => document.querySelector('#work').classList.contains('active')", timeout=4000)
+            titles = await page.locator("#toast-grid .toast .toast-title").evaluate_all(TITLES)
+            assert not any("作業中バナー" in title for title in titles)
         finally:
             await context.close()
 
