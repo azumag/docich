@@ -112,4 +112,6 @@ def test_a_defence_and_a_losing_fight_go_back_to_the_usual_egg_flow():
     mem = memory(chapter=2)
     assert rta_battle.entry(mem, fight('ゼウス', 85, 'シェーブル', 40)) is not None
     assert rta_battle.entry(mem, fight('ゼウス', 85, 'シェーブル', 40, side='defense')) is None
-    assert rta_battle.entry(mem, fight('ココット', 24, 'シェーブル', 40, ally_hp=8)) is None
+    losing = fight('ココット', 24, 'シェーブル', 40)
+    losing['ally_hp'] = 8
+    assert rta_battle.entry(mem, losing) is None
