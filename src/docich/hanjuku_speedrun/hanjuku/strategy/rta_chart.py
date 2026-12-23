@@ -30,23 +30,35 @@ def enabled() -> bool:
 
 
 def missing(mem, general) -> bool:
-    """Whether ``general`` is gone: lost sight of, or never in this chapter's lists.
+    """Whether ``general`` is proven unavailable for this chapter.
 
-    Every army starts the chapter at home, so a list that was read without the
-    name, and no sortie by him since, means an earlier chapter lost him.
+    Partial pages and a transient location-unknown mark do not prove absence:
+    the roster can continue off-screen, and ``march``/``camp`` status uses the
+    same unknown mark while a normal sortie is still on the road.  A confirmed
+    loss wins over stale garrison write-backs.  Otherwise only the complete
+    home roster can carry forward the fact that an earlier chapter left him
+    behind; a confirmed march, cancellation or arrival proves he is part of
+    this chapter's force even when the home list is stale.
     """
+    if general in (mem.get('generals_lost') or ()):
+        return True
     world = mem.get('world') or {}
-    lists = [names for key in ('garrison', 'garrison_partial')
-             for names in (world.get(key) or {}).values() if names]
-    if any(general in names for names in lists):
+    complete = world.get('garrison') or {}
+    partial = world.get('garrison_partial') or {}
+    if any(isinstance(names, (list, tuple)) and general in names
+           for names in (*complete.values(), *partial.values())):
+        return False
+    proof = {'en_route', 'arrived', 'cancelled',
+             'arrived_house', 'redirected_house', 'recalled'}
+    if any(isinstance(row, dict) and row.get('general') == general
+           and (row.get('status') in proof or type(row.get('confirmation_tick')) is int
+                or isinstance(row.get('departure_binding'), dict))
+           for row in (world.get('sorties') or {}).values()):
         return False
     if mem.get('rta_stood_down') is True:
         return True         # until he is seen again; a dropped list proves nothing
-    if not lists:
-        return False
-    return (general in (world.get('general_location_unknown') or ())
-            or not any(isinstance(row, dict) and row.get('general') == general
-                       for row in (world.get('sorties') or {}).values()))
+    home = complete.get(chart.home_castle(mem.get('chapter') or 0))
+    return isinstance(home, (list, tuple)) and bool(home) and general not in home
 
 
 def stood_down(mem) -> bool:

@@ -326,3 +326,46 @@ def test_a_march_is_shorter_while_the_clock_is_doubled():
     mem['_input_silence_count'] = 5
     rta_chart.tick(mem)
     assert mem['rta_marches']['ゼウス']['due'] == 7
+
+
+def test_partial_pages_and_unknown_locations_do_not_stop_the_chart():
+    venus = 'ヴィーナス'
+    mem = memory(chapter=2, world={
+        'garrison_partial': {'アルマムーン': ['どうし', 'ココット', 'ゼウス']},
+        'general_location_unknown': [venus]})
+    assert not rta_chart.missing(mem, venus)
+    assert not rta_chart.stood_down(mem)
+
+
+def test_another_castles_complete_list_does_not_prove_a_core_general_missing():
+    venus = 'ヴィーナス'
+    mem = memory(chapter=2, world={
+        'garrison': {'ハドリバーグ': ['どうし', 'ココット', 'ゼウス']}})
+    assert not rta_chart.missing(mem, venus)
+    assert not rta_chart.stood_down(mem)
+
+
+def test_an_empty_home_list_is_an_unread_list_not_absence_proof():
+    venus = 'ヴィーナス'
+    mem = memory(chapter=2, world={'garrison': {'アルマムーン': []}})
+    assert not rta_chart.missing(mem, venus)
+    assert not rta_chart.stood_down(mem)
+
+
+def test_a_confirmed_sortie_proves_the_general_belongs_to_this_chapter():
+    venus = 'ヴィーナス'
+    world = {'garrison': {'アルマムーン': ['どうし', 'ココット', 'ゼウス']},
+             'sorties': {'a': {'general': venus, 'status': 'en_route'}}}
+    assert not rta_chart.missing(memory(chapter=2, world=world), venus)
+    world['sorties']['a']['status'] = 'launched_unconfirmed'
+    assert rta_chart.missing(memory(chapter=2, world=world), venus)
+    world['sorties']['a']['confirmation_tick'] = 12
+    assert not rta_chart.missing(memory(chapter=2, world=world), venus)
+
+
+def test_a_confirmed_loss_is_not_healed_by_a_stale_listing():
+    venus = 'ヴィーナス'
+    mem = memory(chapter=2, generals_lost=[venus], world={
+        'garrison': {'ハドリバーグ': [venus]},
+        'sorties': {'a': {'general': venus, 'status': 'en_route'}}})
+    assert rta_chart.missing(mem, venus)
