@@ -95,6 +95,7 @@ def test_decide_nudges_a_frozen_cursorless_map_before_the_generic_hold(monkeypat
         actions, state = orchestrator.decide(frame, state, run_identity=identity)
         seen.append(actions)
         decisions += [r['decision'] for r in state.get('_records', [])]
-    assert all(actions == [] for actions in seen[:-1])
+    # The wait itself is fast-forwarded with L+R; it answers nothing.
+    assert all(actions == [] or actions[0]['buttons'] == ['l', 'r'] for actions in seen[:-1])
     assert seen[-1] == [orchestrator.pad('select')]
     assert decisions[-1] == 'map_unsteerable_nudge'
