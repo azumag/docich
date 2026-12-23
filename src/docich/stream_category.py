@@ -104,7 +104,7 @@ VIEW_CATEGORIES = {
 # paths or generated/private text to compose an automatic broadcast title.
 VIEWER_GAME_NAMES = {
     "sorengame": "ソ連ゲーム", "soren91": "ソ連ゲーム91",
-    ORIGINAL: "半熟英雄", SPEEDRUN: "半熟英雄 スピードラン",
+    ORIGINAL: "半熟英雄", SPEEDRUN: "半熟英雄 スピードランチャレンジ",
     "nethack": "NetHack",
     "bastet": "Bastet", "freedroid": "Freedroid", "gnurobots": "GNU Robots", "moon-buggy": "Moon Buggy",
     "ninvaders": "Space Invaders", "nsnake": "Snake",

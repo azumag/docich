@@ -2350,7 +2350,7 @@ def _transform_config(data: bytes, sha: str) -> bytes:
         raise ToolError(f'{CONFIG_SOURCE}: config is not UTF-8: {exc}') from exc
     lines = text.splitlines(keepends=True)
     lines = _replace_toml_key(lines, 'game', 'name', f'"{GAME_SPEEDRUN}"')
-    lines = _replace_toml_key(lines, 'game', 'title', '"半熟英雄 スピードラン (SFC)"')
+    lines = _replace_toml_key(lines, 'game', 'title', '"半熟英雄 スピードランチャレンジ"')
     lines = _replace_toml_key(
         lines, 'agent', 'command',
         '["python3", "brains/hanjuku_speedrun/bot.py"]',

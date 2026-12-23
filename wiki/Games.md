@@ -21,7 +21,7 @@
 | freedroid | `native` | カタログ外（手動・開発用） | agent無効（brain未接続）。SDL/X11のnativeアダプタ | `config/games/freedroid.toml` |
 | gnurobots | `cli` | `text-game` の自動抽選 | agent無効。resolver scriptが自走し、wrapperが試合境界を表示 | `config/games/gnurobots.toml` |
 | 半熟英雄（[[Game-Hanjuku-Hero]]） | `retroarch` | 独立コーナー `hanjuku-hero` で自動抽選（ROM/coreが揃うVMのみ） | script bot（`brains/hanjuku/bot.py`、1500ms）。LLMはチャート調整・JEV・実況のみで操作入力に使わない | `config/games/hanjuku-hero.toml`、`docs/games/hanjuku-hero.md` |
-| 半熟英雄 スピードラン | `retroarch` | 独立コーナー `hanjuku-speedrun`、`manual_only = true` で手動のみ | script bot（`brains/hanjuku_speedrun/bot.py`）。予想は無効 | `config/games/hanjuku-speedrun.toml`、`docs/features/hanjuku-speedrun-corner.md` |
+| 半熟英雄 スピードランチャレンジ | `retroarch` | 独立コーナー `hanjuku-speedrun`、`manual_only = true` で手動のみ | script bot（`brains/hanjuku_speedrun/bot.py`）。予想は無効 | `config/games/hanjuku-speedrun.toml`、`docs/features/hanjuku-speedrun-corner.md` |
 | minesweeper | `cli` | `text-game` の自動抽選 | agent無効。selfplay wrapperが論理的に安全なマスを開く | `config/games/minesweeper.toml` |
 | moon-buggy | `cli` | `text-game` の自動抽選 | agent有効（`command`、`brains/moon-buggy/brain.py`、200ms）。未評価候補があるとABBA4試合で比較 | `config/games/moon-buggy.toml` |
 | NetHack（[[Game-NetHack]]） | `cli` | 独立コーナー `nethack` で自動抽選 | agent有効（`brain = "nethack"`、1500ms）。3D盤面・観戦・長期攻略・narration。strategist/shadowは既定無効 | `config/games/nethack.toml`、`docs/games/nethack.md` |
