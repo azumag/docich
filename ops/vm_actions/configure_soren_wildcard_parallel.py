@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Enable reviewed WILDCARD 6-way parallel settings in production .env.
+"""Configure reviewed WILDCARD parallel settings in production .env.
 
 Sets:
-  WILDCARD_PARALLEL_MAX_WORKERS=6
+  WILDCARD_ENABLED=1
+  WILDCARD_PARALLEL_ENABLED=1
+  WILDCARD_PARALLEL_MAX_WORKERS=2
   WILDCARD_PARALLEL_JOBS=6
+  WILDCARD_PARALLEL_HEADLESS=1
+  WILDCARD_PARALLEL_RENDER_FPS=15
   IMPROVE_KEEP_MAIN_GAME_RUNNING=0  (free the main game during WILDCARD evaluation)
 
 Only these fixed keys are changed. A private backup is written before an atomic
@@ -30,7 +34,7 @@ KEYS = (
     ("WILDCARD_PARALLEL_ENABLED", "1"),
     ("WILDCARD_PARALLEL_MAX_WORKERS", "2"),
     ("WILDCARD_PARALLEL_JOBS", "6"),
-    ("WILDCARD_PARALLEL_HEADLESS", "0"),
+    ("WILDCARD_PARALLEL_HEADLESS", "1"),
     ("WILDCARD_PARALLEL_RENDER_FPS", "15"),
     ("IMPROVE_KEEP_MAIN_GAME_RUNNING", "0"),
 )
@@ -225,7 +229,7 @@ def main(argv=None) -> int:
         report["max_workers_matches"] = env.get("WILDCARD_PARALLEL_MAX_WORKERS") == "2"
         report["jobs_matches"] = env.get("WILDCARD_PARALLEL_JOBS") == "6"
         report["keep_main_matches"] = env.get("IMPROVE_KEEP_MAIN_GAME_RUNNING") == "0"
-        report["headless_matches"] = env.get("WILDCARD_PARALLEL_HEADLESS") == "0"
+        report["headless_matches"] = env.get("WILDCARD_PARALLEL_HEADLESS") == "1"
         report["render_fps_matches"] = env.get("WILDCARD_PARALLEL_RENDER_FPS") == "15"
         report["wildcard_enabled"] = env.get("WILDCARD_ENABLED", "0") == "1"
         report["wildcard_parallel_enabled"] = env.get("WILDCARD_PARALLEL_ENABLED", "1") == "1"
@@ -239,7 +243,7 @@ def main(argv=None) -> int:
             report["effective_max_workers_matches"] = maximum == "2"
             report["effective_jobs_matches"] = jobs == "6"
             report["effective_keep_main_matches"] = keep is False
-            report["effective_headless_matches"] = headless == "0"
+            report["effective_headless_matches"] = headless == "1"
             report["effective_render_fps_matches"] = fps == "15"
             if not (report["effective_max_workers_matches"] and report["effective_jobs_matches"]
                     and report["effective_keep_main_matches"]
