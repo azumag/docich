@@ -131,11 +131,12 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
     preflight_timeout_s = PREFLIGHT_TIMEOUT_S
     preflight_outside_lock = True
 
-    def __init__(self, g, spec: RuntimeSpec):
+    def __init__(self, g, spec: RuntimeSpec, *, fullscreen_display: bool = False):
         self.corner_id = _corner_id_for(spec.game)
         super().__init__(g, new_corner_view_game_config(self.corner_id), spec)
         self.dashboard_kind = "html"
         self.dashboard_port = port_for(self.corner_id)
+        self.fullscreen_display = fullscreen_display
 
     @property
     def payload_path(self) -> Path:
@@ -218,24 +219,38 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
     def _viewer_command(self) -> list[str]:
         # 翻訳UI抑止・日本語UIの固定は共通の broadcast_browser_command に一本化する
         # （docs/broadcast-html-view-standard.md）。
+        display = self.g.display
+        full_width = int(getattr(display, "width", 0) or 0)
+        full_height = int(getattr(display, "height", 0) or 0)
+        if self.fullscreen_display and full_width > 0 and full_height > 0:
+            # 見聞(kenbun)の各トピックは配信ネイティブの情報画面として、
+            # 全画面寸法が既知の環境ではステータス枠ごと配信フレームを占有する
+            # (2026-12-23 オーナー指示)。寸法が無い環境は従来の viewport へ
+            # fallback する。
+            present_x, present_y = 0, 0
+            present_width, present_height = full_width, full_height
+            browser_width, browser_height = present_width, present_height
+        else:
+            present_x, present_y = display.viewport_x, display.viewport_y
+            present_width, present_height = display.viewport_width, display.viewport_height
+            browser_width, browser_height = 960, 540
         command = broadcast_browser_command(
             f"http://127.0.0.1:{self.dashboard_port}/broadcast",
-            window_size=(960, 540),
+            window_size=(browser_width, browser_height),
             window_position=(0, 0),
             profile_dir=self.spec.runtime_dir / "new-corner-browser-profile",
             label=f"{self.corner_id} HTML view",
         )
-        display = self.g.display
-        if display.viewport_width > 0 and display.viewport_height > 0:
+        if present_width > 0 and present_height > 0:
             return [
                 sys.executable,
                 str(Path(__file__).resolve().parents[1] / "presentation.py"),
                 "--display", display.name,
                 "--title", f"docich-present-{self.spec.runtime_id}",
-                "--x", str(display.viewport_x),
-                "--y", str(display.viewport_y),
-                "--width", str(display.viewport_width),
-                "--height", str(display.viewport_height),
+                "--x", str(present_x),
+                "--y", str(present_y),
+                "--width", str(present_width),
+                "--height", str(present_height),
                 "--", *command,
             ]
         return command
@@ -351,4 +366,8 @@ class NewCornerProgramViewAdapter(ProgramViewAdapter):
 
 def make_new_corner_view_adapter(g, spec: RuntimeSpec):
     _corner_id_for(spec.game)
-    return NewCornerProgramViewAdapter(g, spec)
+    # Generic new-corner views are the kenbun topics in production. Their
+    # parent corner owns the full broadcast frame (2026-12-23 owner request).
+    # research-paper and ai-civilization-observer use their own subclasses and
+    # keep the default viewport display.
+    return NewCornerProgramViewAdapter(g, spec, fullscreen_display=True)

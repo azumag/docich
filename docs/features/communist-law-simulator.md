@@ -139,7 +139,7 @@ receipt identity 検査・write-ahead state・復帰契約を同一に保つ。
 | `src/docich/webui.py` | `CORNER_MANUAL_STATE_FILES` へ `lawsim_corner` を追加（WebUI 手動予約・停止経路） |
 | `config/docich.soren-live.toml` | `[corner_rotation].corners` へ `enabled = true, manual_only = true` で登録（初回実走 slot 290 は 2026-10-18 実測。overlay の目視受入完了まで手動予約のみ。オーナー判断で自動抽選へ復帰可能） |
 
-- 表示: 960×540 基準の縦横比維持ビュー（全画面例外の5コーナーに含まれる。AGENTS.md 参照）。1 frame 16秒で start → 法案 → end を回転。合成シミュレーションマークと model caveat を常時表示。
+- 表示: 960×540 基準の縦横比維持ビュー（全画面例外のコーナーに含まれる。AGENTS.md 参照）。1 frame 16秒で start → 法案 → end を回転。合成シミュレーションマークと model caveat を常時表示。
 - 読み上げ（narration/TTS）は `audio_enabled=true` で有効化済み（#2812）。本番 config は true。
 
 ## 2026-11-22 表示・実況改善（#5065）
