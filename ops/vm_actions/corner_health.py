@@ -93,6 +93,9 @@ ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required
 LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
 TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
 TRPG_VOTE_SOURCES = frozenset({"twitch-poll", "chat"})
+SOREN_GAME_STATES = frozenset({"MOVE", "DROP", "WAITING", "STOP", "GAMEOVER", "unknown"})
+SOREN_BRIDGE_ANOMALIES = frozenset({"move_frozen_bridge_alive", "jev_board_absent_bridge_alive"})
+ENCODER_STATUSES = frozenset({"running", "stopped", "failed", "unknown"})
 NEW_CORNER_PREPARE_STAGES = frozenset({
     "config", "theme", "material", "discovery", "primary", "draft", "record", "production", "validation", "storage",
 })
@@ -280,6 +283,18 @@ def _bool(value):
     return value if isinstance(value, bool) else None
 
 
+def _yes_no(value):
+    if value is True:
+        return "yes"
+    if value is False:
+        return "no"
+    return "unknown"
+
+
+def _bounded_int(value, maximum):
+    return value if type(value) is int and 0 <= value <= maximum else -1
+
+
 def _prepare_detail_row(item):
     age = _age(item.get("age_sec"))
     if age is not None and age > 30 * 86400:
@@ -383,7 +398,8 @@ def _timetable_skip_summary(rotation, now):
     return ",".join(parts) if parts else None
 
 
-def _snapshot(corners, rotation, audio_priority=None, now=None):
+def _snapshot(corners, rotation, audio_priority=None, now=None,
+              encoder=None, soren_game=None, soren_bridge_log=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
@@ -452,6 +468,26 @@ def _snapshot(corners, rotation, audio_priority=None, now=None):
             next_age if type(next_age) is int and 0 <= next_age <= 86400 else -1
         ),
     }
+    if isinstance(soren_game, dict):
+        result["soren_state"] = _fixed(soren_game.get("state"), SOREN_GAME_STATES)
+        result["soren_age_sec"] = _bounded_int(soren_game.get("age_sec"), 7 * 86400)
+        result["soren_runner_alive"] = _yes_no(soren_game.get("runner_alive"))
+    if isinstance(encoder, dict):
+        result["encoder_state"] = _fixed(encoder.get("state"), ENCODER_STATUSES)
+        result["encoder_progress_age_sec"] = _bounded_int(
+            encoder.get("progress_age_sec"), 86400)
+        fps = encoder.get("fps")
+        result["encoder_fps"] = (
+            round(float(fps), 2)
+            if type(fps) in (int, float) and math.isfinite(fps) and 0 <= fps <= 240
+            else -1
+        )
+    if isinstance(soren_bridge_log, dict):
+        anomaly = soren_bridge_log.get("anomaly")
+        result["soren_bridge_anomaly"] = (
+            anomaly if isinstance(anomaly, str) and anomaly in SOREN_BRIDGE_ANOMALIES
+            else "none" if anomaly is None else "unknown"
+        )
     prepare = _prepare_details(corners.get("new_corner_prepare"))
     if prepare:
         result["prepare_summary"] = ",".join(
@@ -506,7 +542,12 @@ def assess(document, *, now=None):
         "reason": "ok",
         "abnormal": _abnormal_rows(corners, rotation, now),
         "rotation": _rotation_rows(corners, rotation, now),
-        "snapshot": _snapshot(corners, rotation, diagnostics.get("audio_priority"), now=now),
+        "snapshot": _snapshot(
+            corners, rotation, diagnostics.get("audio_priority"), now=now,
+            encoder=diagnostics.get("encoder"),
+            soren_game=corners.get("soren_game"),
+            soren_bridge_log=diagnostics.get("soren_bridge_log"),
+        ),
         "now": now,
     }
 
@@ -1163,6 +1204,19 @@ def run(
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"
         )
+        if "soren_state" in snapshot:
+            line += (
+                f" soren={snapshot['soren_state']}/{snapshot['soren_age_sec']}s"
+                f" runner_alive={snapshot['soren_runner_alive']}"
+            )
+        if "encoder_state" in snapshot:
+            line += (
+                f" encoder={snapshot['encoder_state']}"
+                f" progress_age_sec={snapshot['encoder_progress_age_sec']}"
+                f" fps={snapshot['encoder_fps']}"
+            )
+        if "soren_bridge_anomaly" in snapshot:
+            line += f" bridge_anomaly={snapshot['soren_bridge_anomaly']}"
         if "prepare_summary" in snapshot:
             line += f" prepare={snapshot['prepare_summary']}"
         if "timetable_skips" in snapshot:
