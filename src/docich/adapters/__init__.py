@@ -93,6 +93,9 @@ def make_coordinator_adapter(g, spec: RuntimeSpec):
     if spec.game == "yosou-view":
         from .yoso_program import make_yoso_view_adapter
         return make_yoso_view_adapter(g, spec)
+    if spec.game == "watch-streak-view":
+        from .watch_streak_program import make_watch_streak_view_adapter
+        return make_watch_streak_view_adapter(g, spec)
     if spec.game == "doushi-view":
         from .doushi_program import make_doushi_view_adapter
         return make_doushi_view_adapter(g, spec)

@@ -345,6 +345,9 @@ while true; do
 	if _is_comment_gen_running; then
 		# 生成中は未読を溜めるだけにして、取りこぼしを防ぐ
 		./twitch_chat.sh fetch 2>/dev/null
+		if declare -F _record_watch_streak_from_comments >/dev/null 2>&1; then
+			_record_watch_streak_from_comments twitch 'tmp/twitch_comments.txt' || true
+		fi
 	else
 		# idle時は pending から生成
 		generate_comment_response 2>>"${AI_STDERR_LOG:-logs/ai_stderr.log}" || true

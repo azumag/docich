@@ -64,7 +64,7 @@ MAX_INTERVAL_MINUTES = 24 * 60.0
 # interval (30 minutes in production), while short defaults to half of it.
 # Keeping long separate lets operations tune long-form corners without another
 # schema change.
-DURATION_CLASSES = ("short", "medium", "long")
+DURATION_CLASSES = ("very_short", "short", "medium", "long")
 
 
 # A prediction in flight delays the announced corner; the rotation holds the
@@ -270,6 +270,22 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     type(item.duration_minutes) is not int
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("yosou duration_minutes must be an integer 1-14")
+        elif item.adapter == "watch_streak":
+            # Read-only 連続視聴ランキング view. Same shape as yoso/doushi:
+            # optional 1-14 minute ceiling, boolean audio opt-in (unused for
+            # now), no weather-only settings.
+            if item.id != "watch-streak" or item.game != "watch-streak-view":
+                raise CornerCatalogError(
+                    "watch_streak requires id=watch-streak and game=watch-streak-view"
+                )
+            if item.fetch_on_start or type(item.audio_enabled) is not bool:
+                raise CornerCatalogError(
+                    "watch_streak accepts only a boolean audio_enabled (fetch_on_start requires weather)"
+                )
+            if item.duration_minutes is not None and (
+                    type(item.duration_minutes) is not int
+                    or not 1 <= item.duration_minutes <= 14):
+                raise CornerCatalogError("watch_streak duration_minutes must be an integer 1-14")
         elif item.adapter == "doushi":
             # Auto-rotation-enabled 同志カード大賞 view (design §5).
             # Same shape as yoso: an optional 1-14 minute ceiling, a boolean

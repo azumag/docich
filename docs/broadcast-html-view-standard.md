@@ -20,7 +20,7 @@ gate のどちらかしか見ないことがあるため、**両方**を落と�
 
 日本語ページはこれに加えて `--lang=ja-JP`（`JAPANESE_LANG_ARG`）を渡す。docich の
 `paper-view` / `market-view` / `weather-view` / `tsuitate-view` / `yosou-view` /
-`doushi-view` / `mystery-view` はすべて日本語ページである。
+`doushi-view` / `watch-streak-view` / `mystery-view` はすべて日本語ページである。
 
 ## 2. 配信HTMLの宣言
 
@@ -62,7 +62,7 @@ secret をログ・HTML・API 応答・子コーナー環境へは出さない�
 
 - 対象: docich が配信のために開く HTML view（`ProgramViewAdapter` 系の
   `paper-view` / `market-view` / `weather-view` / `tsuitate-view` / `yosou-view` /
-  `doushi-view` / `mystery-view`）。
+  `doushi-view` / `watch-streak-view` / `mystery-view`）。
 - NetHack tiles GUI（`nethack_tiles_supervisor.py`）はゲーム自身のUIなので翻訳抑止の
   2引数だけを適用し、`--lang=ja-JP` は付けない。
 - Soren91 の視聴は ffplay（動画）でブラウザではないため対象外。

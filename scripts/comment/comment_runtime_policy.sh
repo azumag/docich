@@ -190,6 +190,9 @@ _comment_debounce_fetch() {
 	twitch|Twitch|"")
 		./twitch_chat.sh fetch 2>/dev/null || true
 		_comment_card_burst_after_fetch twitch 'tmp/twitch_comments.txt' "${TWITCH_CHAT_DIR:-tmp/.twitch_chat}" 2>/dev/null || true
+		if declare -F _record_watch_streak_from_comments >/dev/null 2>&1; then
+			_record_watch_streak_from_comments twitch 'tmp/twitch_comments.txt' || true
+		fi
 		;;
 	youtube|YouTube|yt) ./youtube_chat.sh fetch 2>/dev/null || true ;;
 	kick|Kick) ./kick_chat.sh fetch 2>/dev/null || true ;;

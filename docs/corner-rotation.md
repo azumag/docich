@@ -72,9 +72,12 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
 ## dispatch policy（`schedule_mode`）
 
 - `interval`: 通常終了したcornerの `duration_class` ごとの終了後ギャップで次を待つ。
-  `short_gap_minutes` / `medium_gap_minutes` / `long_gap_minutes`（分）が正本で、
-  production は 2026-12-20 オーナー判断どおり short=15・medium=30・long=30（暫定）。
-  明示がなければ medium/long は `interval_minutes`、short はその半分を使う。
+  `very_short_gap_minutes` / `short_gap_minutes` / `medium_gap_minutes` /
+  `long_gap_minutes`（分）が正本で、production は 2026-12-20 オーナー判断どおり
+  short=15・medium=30・long=30（暫定）、2026-12-23 オーナー指定で
+  very_short=5。明示がなければ medium/long は `interval_minutes`、short はその半分、
+  very_short はその4分の1を使う。`very_short` は連続視聴ランキングのような
+  ごく短い枠（duration 5分、終了後ギャップ5分）用。
   したがって長時間cornerが画面を占有しても、その終了後に同じギャップを取る。
   異常終了・開始失敗・中断ではこのギャップを待たず、直近の失敗cornerを避けて次を即時起動する。
   N件を消化して全eligible cornerが24h cooldown中でも次の枠は空けず、残りクールダウンが
@@ -107,8 +110,9 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
 
 ## 時間と重複排除（interval mode）
 
-- 通常終了後の待ち時間は、終えたcornerの `duration_class` に対応する `short_gap_minutes` /
-  `medium_gap_minutes` / `long_gap_minutes`。`interval_minutes` は medium/long の既定値と、
+- 通常終了後の待ち時間は、終えたcornerの `duration_class` に対応する
+  `very_short_gap_minutes` / `short_gap_minutes` / `medium_gap_minutes` /
+  `long_gap_minutes`。`interval_minutes` は medium/long の既定値と、
   実行中の予告・legacy ledger fallback の基準である。未設定時の従来型anchorは86400/N秒で、
   毎tickに実効Nを再評価する。ただし active な固定一巡の間は、implicit ギャップ導出と fallback
   anchor の基準は一巡の cadence 水準（下記）を下限として縮まない。N=0なら待機する。

@@ -214,6 +214,28 @@ _comment_meta_sidecar_path() {
 	esac
 }
 
+_record_watch_streak_from_comments() {
+	local source="${1:-twitch}" outfile="${2:-}"
+	case "$source" in
+	twitch|Twitch|"") ;;
+	*) return 0 ;;
+	esac
+	[ -n "$outfile" ] || outfile="tmp/twitch_comments.txt"
+	[ -f "$outfile" ] || return 0
+	grep -q '\[視聴記録\]' "$outfile" 2>/dev/null || return 0
+	local helper="$_COMMENT_DOCICH_ROOT/src/docich/watch_streak_leaderboard.py"
+	[ -f "$helper" ] || return 0
+	local state_dir="${COMMENT_WATCH_STREAK_STATE_DIR:-${DOCICH_STATE_DIR:-}}"
+	if [ -z "$state_dir" ]; then
+		local canonical="${DOCICH_GAME_SWITCH_CANONICAL_FILE:-${_COMMENT_DOCICH_ROOT}/run-soren-live/game_switch.json}"
+		state_dir="$(dirname "$canonical")"
+	fi
+	PYTHONPATH="${_COMMENT_DOCICH_ROOT}/src${PYTHONPATH:+:${PYTHONPATH}}" \
+		python3 -m docich.watch_streak_leaderboard record-lines \
+		--state-dir "$state_dir" --file "$outfile" >/dev/null 2>&1 || true
+	return 0
+}
+
 _comment_viewer_memory_sidecar_path() {
 	local target="$1"
 	case "$target" in
@@ -3907,6 +3929,7 @@ generate_comment_response() {
 	if declare -F _comment_card_burst_after_fetch >/dev/null 2>&1; then
 		_comment_card_burst_after_fetch "$viewer_chat_source" "$viewer_chat_outfile" "$viewer_chat_dir" || true
 	fi
+	_record_watch_streak_from_comments "$viewer_chat_source" "$viewer_chat_outfile" || true
 
 	local twitch_comments=""
 	if [ -f "$viewer_chat_outfile" ] && [ -s "$viewer_chat_outfile" ]; then

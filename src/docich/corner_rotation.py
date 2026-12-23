@@ -1856,6 +1856,8 @@ class CornerRotationManager:
             # No currently eligible corner means no automatic dispatch either;
             # keep the dormant ledger inert rather than making it immediately due.
             return DAY
+        if duration_class == "very_short":
+            return interval / 4.0
         return interval / 2.0 if duration_class == "short" else interval
 
     def _completion_due_at(self, corner_id, finished, eligible=None, state=None):

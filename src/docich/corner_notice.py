@@ -71,6 +71,7 @@ CORNER_LABELS = {
     "tsuitate": "ついたて将棋",
     "weather": "天気予報",
     "yosou-oh": "予想王",
+    "watch-streak": "連続視聴ランキング",
     "doushi-card": "同志カード大賞",
     "puyo-corner": "連鎖パズル対戦",
     "trpg-corner": "TRPG",
