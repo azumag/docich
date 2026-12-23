@@ -854,6 +854,31 @@ def test_geography_generation_prompt_defines_the_map_spec_schema():
         assert required in prompts[0]
 
 
+def test_generation_prompt_states_exact_text_and_array_limits():
+    prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        prompts.append(prompt_text)
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert len(prompts) == 1
+    for required in (
+        "at most 1600 characters",
+        "array of 1 to 6 unique non-empty strings",
+        "each at most 200 characters",
+        "Never return an empty or whitespace-only value or a control character.",
+    ):
+        assert required in prompts[0]
+
+
 def test_generation_schema_validators_are_passed_to_the_direct_chain():
     validators = {}
 
@@ -925,6 +950,119 @@ def test_schema_failure_gets_one_bounded_repair_with_verified_material():
     assert "Verified excerpt about Singapore" in repair_prompts[0]
     assert "exactly these keys" in repair_prompts[0]
     assert "extra_keys" in repair_prompts[0]
+
+
+def test_repair_prompt_explains_invalid_text_limits():
+    invalid = json.dumps({**_generation_payload(), "region": ""}, ensure_ascii=False)
+    repair_prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        if label == "CORNER:new-corner-draft":
+            assert validator(invalid) is False
+            return DispatchResult(returncode=1, output="")
+        assert label == REPAIR_LABEL
+        repair_prompts.append(prompt_text)
+        output = json.dumps(_generation_payload(), ensure_ascii=False)
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert len(repair_prompts) == 1
+    for required in (
+        "invalid_text",
+        "Every string must be non-empty and at most 1600 characters",
+        "every array item must be a non-empty string of at most 200 characters",
+        "remove control characters",
+    ):
+        assert required in repair_prompts[0]
+
+
+def test_generated_text_normalizes_control_characters():
+    payload = {**_generation_payload(), "region": "確認\x01します"}
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert result.record["topic"]["region"] == "確認 します"
+
+
+def test_generated_array_drops_empty_items_but_keeps_content():
+    payload = {**_generation_payload(), "transportRoutes": ["海路", "", "  "]}
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert result.record["topic"]["transportRoutes"] == ["海路"]
+
+
+@pytest.mark.parametrize("field,value", (
+    ("region", ""),
+    ("region", "あ" * 1601),
+    ("transportRoutes", ["あ" * 201]),
+))
+def test_invalid_text_is_reported_without_spending_extra_repairs(field, value):
+    invalid = json.dumps({**_generation_payload(), field: value}, ensure_ascii=False)
+    labels = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        labels.append(label)
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        assert validator(invalid) is False
+        return DispatchResult(returncode=1, output="")
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "invalid_output"
+    assert result.phase == "draft"
+    assert result.reason == "invalid_text"
+    assert labels == ["CORNER:new-corner-theme", "CORNER:new-corner-draft", REPAIR_LABEL]
+
+
+def test_nested_array_objects_are_reported_as_wrong_type_with_shape_hint():
+    invalid = json.dumps(
+        {**_generation_payload(), "transportRoutes": [{"label": "海路"}]},
+        ensure_ascii=False,
+    )
+    repair_prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        if label == "CORNER:new-corner-draft":
+            assert validator(invalid) is False
+            return DispatchResult(returncode=1, output="")
+        assert label == REPAIR_LABEL
+        repair_prompts.append(prompt_text)
+        output = json.dumps(_generation_payload(), ensure_ascii=False)
+        assert validator(output) is True
+        return DispatchResult(returncode=0, output=output)
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert len(repair_prompts) == 1
+    assert "wrong_type" in repair_prompts[0]
+    assert "Every value must be a string or an array of strings" in repair_prompts[0]
 
 
 def test_valid_initial_schema_does_not_spend_a_repair_call():
