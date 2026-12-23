@@ -28,7 +28,7 @@ tmux 常駐 (architecture.md §2) を主に systemd --user ユニットで包む
 | `docich-stream-raid.service` | 配信貼り直しの10〜2分前に、フォロワーの配信中のチャンネルへTwitchレイドしチャット・音声で告知するoneshot |
 | `docich-stream-raid.timer` | 毎分レイド窓を判定するtimer（AccuracySec=5s） |
 | `docich-auto-recovery.service` | 検証済みの定型復旧を1 tickに最大1つ、回数制限つきで実行するoneshot（`docs/operations/auto-recovery.md`） |
-| `docich-auto-recovery.timer` | 前回の終了から60秒ごとに上の判定を実行するtimer。導入はproduction deployの `ensure_auto_recovery_timer.sh` |
+| `docich-auto-recovery.timer` | 前回の終了から30分ごとに上の判定を実行するtimer。導入はproduction deployの `ensure_auto_recovery_timer.sh` |
 | `docich-webui.service` | `docich webui` を常駐させる simple ユニット (Tailscale serve で公開する場合のみ利用) |
 
 `docich-free-strategy-worker.service` だけはDocker socketを使うためsystem scopeのunitです。

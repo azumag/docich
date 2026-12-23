@@ -260,6 +260,117 @@ def test_retroarch_adapter_still_exposes_the_death_proof():
     assert callable(RetroArchCoordinatorAdapter.runtime_provably_dead)
 
 
+class Polls:
+    def __init__(self):
+        self.created, self.ended = [], []
+        self.status, self.votes, self.error = "ACTIVE", [0, 0], None
+
+    def create(self, title, choices, duration_s):
+        if self.error:
+            raise self.error
+        assert len(title) <= 60 and all(len(choice) <= 25 for choice in choices)
+        self.created.append(title)
+        return [{"id": f"p{len(self.created)}"}]
+
+    def list(self, poll_id):
+        if self.error:
+            raise self.error
+        return [{"id": poll_id, "status": self.status,
+                 "choices": [{"votes": vote} for vote in self.votes]}]
+
+    def end(self, poll_id):
+        self.ended.append(poll_id)
+
+
+def _exhausted(h):
+    """base-game の復旧を上限まで失敗させる。"""
+    polls = Polls()
+    h.worker._poll_client = lambda: polls
+    h.tick()
+    for wait in (120, *ar.BACKOFF):
+        assert h.tick(wait)["status"] == "attempted"
+    assert len(h.coordinator.calls) == ar.ATTEMPT_LIMIT and polls.created == []
+    return polls
+
+
+@pytest.mark.parametrize("votes,retried", [
+    ([3, 1], True), ([1, 1], False), ([0, 0], False), ([1, 2], False)])
+def test_viewers_decide_one_more_attempt(h, votes, retried):
+    polls = _exhausted(h)
+    assert h.tick(60)["status"] == "polling"
+    assert h.tick(60)["status"] == "polling"
+    polls.status, polls.votes = "COMPLETED", votes
+    assert h.tick(60)["status"] == ("attempted" if retried else "exhausted")
+    assert len(h.coordinator.calls) == ar.ATTEMPT_LIMIT + retried
+    # 票1回で試すのは1回だけ。聞き直しは2時間後。
+    assert h.tick(3600)["status"] == "exhausted"
+    assert len(polls.created) == 1
+    assert h.tick(3600)["status"] == "polling"
+    assert len(h.coordinator.calls) == ar.ATTEMPT_LIMIT + retried
+
+
+def test_rejected_poll_is_asked_again_but_lost_response_is_not(h):
+    from docich.mystery_api import APIError
+    polls = _exhausted(h)
+    polls.error = APIError("rejected", rejected=True)
+    assert h.tick(60)["status"] == "exhausted"
+    polls.error = APIError("transport")
+    assert h.tick(60)["status"] == "exhausted"
+    polls.error = None
+    assert h.tick(60)["status"] == "exhausted"
+    assert polls.created == []
+
+
+def test_poll_is_closed_when_the_fault_clears(h):
+    polls = _exhausted(h)
+    h.tick(60)
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    assert h.tick(60)["status"] == "healthy"
+    h.tick(60)
+    assert polls.ended == ["p1"]
+
+
+def test_disabled_polls_leave_the_fault_exhausted(h):
+    _exhausted(h)
+    h.worker._poll_client = lambda: None
+    assert h.tick(60)["status"] == "exhausted"
+
+
+def test_poll_labels_cover_every_rule():
+    source = (ROOT / "src/docich/auto_recovery.py").read_text()
+    import re
+    rules = set(re.findall(r'Fault\("([a-z-]+)"', source)) | {"hanjuku-dead", "dead-runtime"}
+    assert rules == set(ar.POLL_LABELS)
+
+
+def _follow(results):
+    left, slept = list(results), []
+
+    def tick():
+        value = left.pop(0) if len(left) > 1 else left[0]
+        if isinstance(value, Exception):
+            raise value
+        return {"status": value}
+    final = ar.follow(tick, sleep=slept.append, clock=lambda: float(sum(slept)))
+    return final["status"], slept
+
+
+def test_healthy_run_checks_once():
+    assert _follow(["healthy"]) == ("healthy", [])
+
+
+def test_fault_is_followed_to_recovery_within_one_run():
+    from docich.game_switch import GameSwitchBusyError
+    assert _follow(["waiting", "attempted", GameSwitchBusyError("x"), "healthy"]) == (
+        "healthy", [60.0] * 3)
+
+
+def test_follow_stops_when_exhausted_or_out_of_time():
+    assert _follow(["exhausted"]) == ("exhausted", [])
+    final, slept = _follow(["waiting"])
+    assert final == "waiting" and sum(slept) == ar.FOLLOW_LIMIT_S
+
+
 def _on_air(h):
     h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
     h.muted = True
@@ -310,6 +421,7 @@ def test_units_wrapper_and_deploy_wiring():
     assert "__DOCICH_ROOT__/bin/docich-auto-recovery --config" in service
     assert "Type=oneshot" in service
     assert "Unit=docich-auto-recovery.service" in timer
+    assert "OnUnitInactiveSec=30min" in timer
     assert "docich-auto-recovery.service docich-auto-recovery.timer" in ensure.read_text()
     assert "stream-raid" not in ensure.read_text()
     for path in (ROOT / "bin/docich-auto-recovery", ensure):

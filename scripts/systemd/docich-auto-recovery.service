@@ -7,6 +7,6 @@ Type=oneshot
 Environment=DOCICH_NEW_CORNER_ENABLED=1
 WorkingDirectory=__DOCICH_ROOT__
 ExecStart=__DOCICH_ROOT__/bin/docich-auto-recovery --config __DOCICH_ROOT__/config/docich.soren-live.toml
-TimeoutStartSec=1200
+TimeoutStartSec=3000
 UMask=0077
 Nice=10
