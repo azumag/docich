@@ -90,7 +90,7 @@ corners = [
   { id = "meriken", adapter = "meriken", game = "soren91" },
   # beta.tsuitate.info の1局owner。次局開始可能なWorkerだけを自動抽選候補にする。
   { id = "tsuitate", adapter = "tsuitate", game = "tsuitate-view", audio_enabled = true },
-  # 音声の再生完了receiptに合わせて全国→11地点→全国を進行。4分は安全上限で、完了時は即復帰。
+  # 音声の再生完了receiptに合わせて全国→11地点→全国を進行。4分は目標枠で、読み上げ中は最大14分まで延長し、完了時は即復帰。
   { id = "weather", adapter = "weather", duration_class = "short", game = "weather-view", enabled = true, duration_minutes = 4, fetch_on_start = true, audio_enabled = true },
   # 時事ニュースコーナー: soviet_now の「時事ニュース速報」アーカイブをまとめ、
   # 重要トピックをスライドで深掘りする。未解説速報がある時だけ適格。

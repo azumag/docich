@@ -446,6 +446,113 @@ def test_weather_corner_focus_sequence_finishes_as_soon_as_all_audio_is_played(
     assert now[0] - started < 4 * 60
 
 
+def test_weather_corner_extends_past_duration_while_audio_is_still_playing(
+    tmp_path, monkeypatch,
+):
+    import datetime as dt
+    import docich.weather_corner as weather_corner
+
+    fixed = dt.datetime(2026, 10, 2, 12, tzinfo=dt.timezone.utc).timestamp()
+    g, now, _factory, _store, switch = _setup(
+        tmp_path, duration=4, clock=fixed, boundary_generation=None,
+    )
+    forecast = _weather_audio_view(now[0])
+    forecast["expires_at"] = now[0] + 899
+    monkeypatch.setattr(weather_corner, "read_view", lambda _path, clock=None: forecast)
+
+    class SlowWeatherAudioPort(FakeWeatherAudioPort):
+        def __init__(self, clock, seconds=30.0):
+            super().__init__(clock)
+            self.seconds = seconds
+            self.played_at = {}
+
+        def enqueue_weather_audio(self, request):
+            self.enqueued.append(dict(request))
+            receipt = self._receipt(request, "queued")
+            self.receipts[request["item_key"]] = receipt
+            self.played_at[request["item_key"]] = self.clock() + self.seconds
+            return receipt
+
+        def get_weather_audio_receipt(self, item_key):
+            receipt = self.receipts.get(item_key)
+            if (receipt is not None and receipt["status"] == "queued"
+                    and self.clock() >= self.played_at[item_key]):
+                request = next(
+                    item for item in self.enqueued if item["item_key"] == item_key
+                )
+                receipt = self._receipt(request, "played")
+                self.receipts[item_key] = receipt
+            return receipt
+
+    port = SlowWeatherAudioPort(lambda: now[0])
+    manager = WeatherCornerManager(
+        g, duration_minutes=4, coordinator=switch, audio_enabled=True,
+        audio_port=port, clock=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds), poll_s=0.25,
+    )
+    request_id = str(uuid.uuid4())
+    state = manager._new_state({"request_id": request_id, "selected_at": now[0]})
+    manager._save(state)
+    assert manager._dispatch_start(state) is None
+    state.update(
+        started_at=now[0], ends_at=now[0] + 4 * 60,
+        hard_ends_at=now[0] + 14 * 60,
+        forecast_expires_at=forecast["expires_at"],
+    )
+    manager._save(state)
+    started = now[0]
+
+    assert manager._wait_and_restore(state) == "completed"
+
+    final = manager._read_state()
+    assert [item["item_index"] for item in port.enqueued] == list(range(13))
+    assert final["audio_delivery"]["status"] == "completed"
+    assert final["end_reason"] == "audio-completed"
+    assert now[0] - started > 4 * 60
+    assert now[0] - started < 14 * 60
+
+
+def test_weather_corner_hard_stops_at_max_duration_when_audio_never_advances(
+    tmp_path, monkeypatch,
+):
+    import datetime as dt
+    import docich.weather_corner as weather_corner
+
+    fixed = dt.datetime(2026, 10, 2, 12, tzinfo=dt.timezone.utc).timestamp()
+    g, now, _factory, _store, switch = _setup(
+        tmp_path, duration=4, clock=fixed, boundary_generation=None,
+    )
+    forecast = _weather_audio_view(now[0])
+    forecast["expires_at"] = now[0] + 899
+    monkeypatch.setattr(weather_corner, "read_view", lambda _path, clock=None: forecast)
+    port = FakeWeatherAudioPort(lambda: now[0])
+    manager = WeatherCornerManager(
+        g, duration_minutes=4, coordinator=switch, audio_enabled=True,
+        audio_port=port, clock=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds), poll_s=0.25,
+    )
+    request_id = str(uuid.uuid4())
+    state = manager._new_state({"request_id": request_id, "selected_at": now[0]})
+    manager._save(state)
+    assert manager._dispatch_start(state) is None
+    state.update(
+        started_at=now[0], ends_at=now[0] + 4 * 60,
+        hard_ends_at=now[0] + 14 * 60,
+        forecast_expires_at=forecast["expires_at"],
+    )
+    manager._save(state)
+    started = now[0]
+
+    assert manager._wait_and_restore(state) == "completed"
+
+    final = manager._read_state()
+    assert final["audio_delivery"]["status"] == "stopped"
+    assert final["end_reason"] == "max-duration"
+    assert now[0] - started >= 14 * 60 - 1
+    assert now[0] - started <= 14 * 60 + 1
+    assert len(port.enqueued) == 1
+
+
 def test_weather_corner_restores_after_terminal_audio_failure_without_deadlock(
     tmp_path, monkeypatch,
 ):
