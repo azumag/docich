@@ -25,3 +25,10 @@ Issue #1706 の一次情報取得slice。URL-only discovery (#2690) で選ばれ
 ## 次段階
 
 OpenReview / publisher / DOI landing pageはsourceごとのmetadata仕様と査読状態の扱いが異なるため、別adapterとして追加する。その後、候補選定→一次情報取得→direct draft→overlayの非本番orchestrationを接続する。
+## 検索の取りこぼしと再探索（2026-12-23）
+
+primary-source stage が取得できるのは arXiv だけだが、discovery は openreview / biorxiv / 出版社のURLも候補にする。検索結果は呼び出しごとに揺れるため、arXiv 用クエリが空振りした回は候補が openreview/biorxiv だけになり、全候補が `unsupported_source` で落ちる（2026-12-23 15:30 JST の実走。直後の探索では arXiv が5件返った）。
+
+`ResearchPaperProgramViewAdapter` は、1回の探索で**取得まで進めた候補が1件も無い**とき（探索失敗・候補0・全件 `unsupported_source`）に限り、探索を1回だけやり直す（`DISCOVERY_ROUNDS = 2`）。arXiv 候補を実際に取得して失敗した場合は検索の問題ではないので再探索しない。最悪の preflight は 2×(12s+12s)+30s で、プログラムadapterの上限内に収まる。
+
+失敗時の `game_switch.log` のメッセージに `discovery_rounds` と `fetch_attempts` を載せる（`fetch_attempts=0` なら「取得できる候補が探索に出なかった」）。prepare evidence の語彙（status / stage / reason）は変えない。

@@ -39,6 +39,14 @@ VIEW_NAME = "research-paper-view"
 DISCOVERY_TIMEOUT_S = 12.0
 PRIMARY_TIMEOUT_S = 12.0
 DRAFT_TIMEOUT_S = 30.0
+# Discovery is a few web searches whose results vary from call to call. The
+# primary-source stage can only fetch arXiv abstracts, so one search round that
+# returns no arXiv URL (a transient empty/failed arXiv query leaves only
+# openreview/biorxiv/publisher hosts) can never succeed. 2026-12-23 15:30 JST:
+# every candidate was ``unsupported_source`` while the next call returned five
+# arXiv URLs. A second round costs a few cheap searches, and the worst-case
+# preflight (2 x (12 s + 12 s) + 30 s) stays inside the program-adapter cap.
+DISCOVERY_ROUNDS = 2
 
 
 def _pipeline_env() -> dict[str, str]:
@@ -83,36 +91,57 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         env = _pipeline_env()
         queries = list(config["discovery_queries"])
         agents = str(config["script_agents"]).strip()
-        discovery = discover_candidates(
-            queries,
-            env=env,
-            timeout_sec=DISCOVERY_TIMEOUT_S,
-        )
-        if not discovery.ok or not discovery.candidates:
-            self._write_prepare_evidence("material_unavailable", "discovery")
-            raise AdapterError(f"research-paper discovery unavailable ({discovery.status})")
-
+        discovery = None
         primary = None
         primary_status = "unavailable"
-        primary_deadline = monotonic() + PRIMARY_TIMEOUT_S
-        for candidate in discovery.candidates:
-            remaining = primary_deadline - monotonic()
-            if remaining <= 0:
-                primary_status = "timeout"
-                break
-            attempt = fetch_primary_paper(
-                candidate,
-                queries_used=discovery.queries_used,
+        fetch_attempts = 0
+        rounds = 0
+        for _ in range(DISCOVERY_ROUNDS):
+            rounds += 1
+            discovery = discover_candidates(
+                queries,
                 env=env,
-                timeout_sec=remaining,
+                timeout_sec=DISCOVERY_TIMEOUT_S,
             )
-            primary_status = attempt.status
-            if attempt.ok and attempt.metadata is not None and attempt.bundle is not None:
-                primary = attempt
+            if not discovery.ok or not discovery.candidates:
+                continue
+            fetched_this_round = 0
+            primary_deadline = monotonic() + PRIMARY_TIMEOUT_S
+            for candidate in discovery.candidates:
+                remaining = primary_deadline - monotonic()
+                if remaining <= 0:
+                    primary_status = "timeout"
+                    break
+                attempt = fetch_primary_paper(
+                    candidate,
+                    queries_used=discovery.queries_used,
+                    env=env,
+                    timeout_sec=remaining,
+                )
+                primary_status = attempt.status
+                if attempt.status != "unsupported_source":
+                    fetched_this_round += 1
+                if attempt.ok and attempt.metadata is not None and attempt.bundle is not None:
+                    primary = attempt
+                    break
+            fetch_attempts += fetched_this_round
+            # Another discovery round only helps when no candidate even reached
+            # a fetch (nothing the primary stage supports was found). A real
+            # fetch failure on supported candidates is not a search problem.
+            if primary is not None or fetched_this_round > 0:
                 break
         if primary is None:
+            if discovery is None or not discovery.ok or not discovery.candidates:
+                self._write_prepare_evidence("material_unavailable", "discovery")
+                status = "unavailable" if discovery is None else discovery.status
+                raise AdapterError(
+                    f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
+                )
             self._write_prepare_evidence("material_unavailable", "primary")
-            raise AdapterError(f"research-paper primary source unavailable ({primary_status})")
+            raise AdapterError(
+                f"research-paper primary source unavailable ({primary_status}; "
+                f"discovery_rounds={rounds}; fetch_attempts={fetch_attempts})"
+            )
 
         draft = generate_record(
             primary.metadata,
