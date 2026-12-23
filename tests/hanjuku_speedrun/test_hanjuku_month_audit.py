@@ -5692,6 +5692,30 @@ def test_no_input_fallback_is_reported_once_per_episode(runtime_dir):
     assert len(audit.load_incidents(runtime_dir)) == 1
 
 
+def _loss_record(castle='アルマムーン', **metric):
+    return {'decision': 'castle_lost_observed', 'castle': castle, 'at': 1000,
+            'observed_metric': metric or {'world_map': 'enemy'}}
+
+
+def test_castle_lost_without_a_battle_is_filed_once(runtime_dir):
+    # g1841 2026-12-24 08:49:16: the empty castle turned enemy, no issue.
+    value = state(2, '2-2', 0)
+    for now in (1000, 1100):
+        audit.observe(runtime_dir, audit.capture(value), value, [_loss_record()], now=now)
+    records = [r for r in audit.load_incidents(runtime_dir) if r['kind'] == 'castle_lost_silently']
+    assert len(records) == 1
+    assert records[0]['auto_file'] is True
+    assert 'アルマムーン' in audit._issue_title(records[0])
+    assert '### 守備戦なしの失陥' in audit.render(records[0])
+
+
+def test_lost_defence_battle_is_not_a_silent_loss(runtime_dir):
+    value = state(2, '2-2', 0)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_loss_record(cause='defense_loss')], now=1000)
+    assert not any(r['kind'] == 'castle_lost_silently' for r in audit.load_incidents(runtime_dir))
+
+
 def test_no_input_fallback_different_frame_is_a_new_episode(runtime_dir):
     value = state(1, '1-1', 0)
     audit.observe(runtime_dir, audit.capture(value), value,
