@@ -597,6 +597,27 @@ class AuthorizeTests(unittest.TestCase):
         self.assertIn("REPAIR_APPLY", step)
         self.assertNotIn("VM_COMMAND", step)
 
+    def test_configure_soren_improve_model_chain_is_fixed_production_operation(self):
+        for overrides in (
+            dict(INPUT_TARGET="preview"), dict(INPUT_REF="feature"), dict(INPUT_CONFIRM=""),
+            dict(GITHUB_ACTOR="collab", GITHUB_ACTOR_ID="42"),
+        ):
+            values = dict(INPUT_OPERATION="configure_soren_improve_model_chain",
+                          INPUT_TARGET="production", INPUT_REF="main",
+                          INPUT_CONFIRM="production")
+            values.update(overrides)
+            self.assertNotEqual(self.run_auth(**values).returncode, 0)
+        p = self.run_auth(GITHUB_REPOSITORY_PRIVATE="false",
+                          INPUT_OPERATION="configure_soren_improve_model_chain",
+                          INPUT_TARGET="production", INPUT_REF="main",
+                          INPUT_CONFIRM="production")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        step = WF.read_text(encoding="utf-8").split(
+            "Configure Soren improvement model chain", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn("control/ops/vm_actions/configure_soren_improve_model_chain.sh", step)
+        self.assertNotIn("VM_COMMAND", step)
+
 
     def test_hanjuku_projection_adoption_is_confirmed_fixed_main_only(self):
         allowed=dict(INPUT_OPERATION="recover_hanjuku_projection",INPUT_TARGET="production",

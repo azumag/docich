@@ -405,6 +405,24 @@ SOREN_DUPLICATE_REPAIR_BOOL_KEYS = (
     "apply", "rolling_found", "backup_created", "current_run_target",
     "accumulated_target", "archive_referenced_elsewhere",
 )
+# Bounded evidence for the reviewed Soren improvement model-chain update.
+SOREN_IMPROVE_CHAIN_REPORT = Path("/tmp/docich-soren-improve-chain.json")
+SOREN_IMPROVE_CHAIN_MAX_BYTES = 4096
+SOREN_IMPROVE_CHAIN_STALE_SEC = 24 * 60 * 60
+SOREN_IMPROVE_CHAIN_STATUSES = frozenset({"applied", "already_configured", "refused"})
+SOREN_IMPROVE_CHAIN_REASONS = frozenset({
+    "applied", "already_configured", "env_contract", "invalid_state",
+    "effective_check_failed", "effective_mismatch", "unexpected_failure",
+})
+SOREN_IMPROVE_CHAIN_PROBE_STATUSES = frozenset({
+    "ok", "no_key", "network_error", "timeout", "parse_error",
+})
+SOREN_IMPROVE_CHAIN_INT_KEYS = ("changed_keys", "deepseek_model_count")
+SOREN_IMPROVE_CHAIN_BOOL_KEYS = (
+    "apply", "backup_created", "offpeak_matches", "peak_matches",
+    "peak_enabled", "effective_peak_matches", "effective_offpeak_matches",
+    "deepseek_model_present", "deepseek_1214_observed",
+)
 # Fixed on-disk formats of the strategy permanent archive (by_hash). "plain" is
 # what the soviet_now readers open today; "compressed" is what a reviewed
 # reclaim step may produce once every reader can fall back to it. Bounded
@@ -2199,6 +2217,87 @@ def _collect_soren_duplicate_repair(now, path=SOREN_DUPLICATE_REPAIR_REPORT):
         return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
     projected["age_sec"] = max(0, age_sec)
     projected["stale"] = age_sec > SOREN_DUPLICATE_REPAIR_STALE_SEC
+    return projected
+
+
+def _collect_soren_improve_chain(now, path=SOREN_IMPROVE_CHAIN_REPORT):
+    """Project the bounded improvement model-chain update evidence."""
+    result = {
+        "schema_version": 1,
+        "status": "missing",
+        "reason": "missing",
+        "present": False,
+        "readable": False,
+    }
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= SOREN_IMPROVE_CHAIN_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        raw = os.read(fd, SOREN_IMPROVE_CHAIN_MAX_BYTES + 1)
+        if len(raw) > SOREN_IMPROVE_CHAIN_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        data = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return result
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+    if (not isinstance(data, dict) or data.get("schema") != 1
+            or data.get("operation") != "soren_improve_chain"
+            or type(data.get("apply")) is not bool
+            or type(data.get("completed_at")) is not int):
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    completed_at = data["completed_at"]
+    if not 0 <= completed_at <= 253402300799:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    status = data.get("status")
+    reason = data.get("reason")
+    if status not in SOREN_IMPROVE_CHAIN_STATUSES or reason not in SOREN_IMPROVE_CHAIN_REASONS:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    probe_status = data.get("models_probe_status")
+    if not (isinstance(probe_status, str) and (
+        probe_status in SOREN_IMPROVE_CHAIN_PROBE_STATUSES
+        or re.fullmatch(r"http_[0-9]{3}", probe_status)
+    )):
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    projected = {
+        **result,
+        "status": status,
+        "reason": reason,
+        "present": True,
+        "readable": True,
+        "completed_at": completed_at,
+        "models_probe_status": probe_status,
+    }
+    for key in SOREN_IMPROVE_CHAIN_INT_KEYS:
+        value = data.get(key, 0)
+        if type(value) is not int or not 0 <= value < 10**9:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        projected[key] = value
+    for key in SOREN_IMPROVE_CHAIN_BOOL_KEYS:
+        value = data.get(key, False)
+        if type(value) is not bool:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        projected[key] = value
+    model_ids = data.get("deepseek_model_ids", [])
+    if not isinstance(model_ids, list) or len(model_ids) > 8:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    clean_ids = []
+    for model_id in model_ids:
+        if not isinstance(model_id, str) or len(model_id) > 120 or re.fullmatch(r"[A-Za-z0-9._:/-]+", model_id) is None:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        clean_ids.append(model_id)
+    projected["deepseek_model_ids"] = clean_ids
+    age_sec = int(now - completed_at)
+    if age_sec < -5:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    projected["age_sec"] = max(0, age_sec)
+    projected["stale"] = age_sec > SOREN_IMPROVE_CHAIN_STALE_SEC
     return projected
 
 
@@ -22283,6 +22382,7 @@ def main(argv):
         ),
         "storage_reclaim_staged": _collect_storage_reclaim_staged(now),
         "soren_duplicate_repair": _collect_soren_duplicate_repair(now),
+        "soren_improve_chain": _collect_soren_improve_chain(now),
         "opencode_session_attribution": _collect_opencode_session_attribution(
             Path(soren).parent / ".local" / "share" / "opencode" / "opencode.db",
             now,
