@@ -64,13 +64,13 @@ def test_speedrun_manual_start_queues_through_the_common_coordinator(tmp_path, m
     assert sent["payload"]["action"] == "start"
     assert sent["payload"]["corner"] == {
         "id": SPEEDRUN, "adapter": "game", "game": SPEEDRUN, "target": "rotation"}
-    assert _catalog_row(g).manual_only is True
+    assert _catalog_row(g).manual_only is False
 
 
 def test_speedrun_row_is_manual_bookable(tmp_path, monkeypatch):
     handler, g, _ = _handler(tmp_path)
     row = _catalog_row(g)
-    assert row.manual_only is True
+    assert row.manual_only is False      # in the lottery since 2026-12-23, still bookable
     assert SPEEDRUN in webui._CORNER_QUEUED_MANUAL_GAMES
     assert SPEEDRUN in webui._MANUAL_RESERVATION_CORNERS
     capabilities = webui._corner_manual_capabilities(g, row)
