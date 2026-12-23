@@ -135,6 +135,8 @@ def _low_army_refill(mem, shop, header):
     revalidated on every month observation; payment, receipts and attempt
     limits stay with the quantity editor and the free count inspection.
     """
+    if isinstance(shop, dict) and shop.get('rta'):
+        return      # the chart buys the boss's cards first (g1841: no ゼンマイン left)
     state = shop.get(LOW_ARMY_KEY) if isinstance(shop, dict) else None
     if isinstance(state, dict):
         state['active'] = False  # revalidate even on a faded/stale observation
