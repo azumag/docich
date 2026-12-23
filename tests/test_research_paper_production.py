@@ -119,6 +119,11 @@ def test_production_catalog_registers_research_paper_for_auto_rotation():
 
     paper_config = load_research_paper_config(g)
     assert direct_chain(paper_config["script_agents"], {}, max_agents=8) == AGENTS
+    # The primary verifier is deliberately arXiv-only. Keep live discovery
+    # queries site-restricted so broad OpenReview/bioRxiv hits cannot consume
+    # the candidate budget while being impossible primary sources.
+    assert paper_config["discovery_queries"]
+    assert all(query.startswith("site:arxiv.org/abs ") for query in paper_config["discovery_queries"])
     assert (row.adapter, row.game) == ("research_paper", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
