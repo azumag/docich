@@ -650,6 +650,73 @@ def _want_y_jump(mem, order, name, mode) -> bool:
     return not world or abs(world[0] - goal[0]) + abs(world[1] - goal[1]) > Y_JUMP_FAR
 
 
+ROOF_WALK_SCREEN_PX = 64    # per-axis screen px cursor→roof worth servoing instead of jumping
+ROOF_WALK_IDENT_PX = 20     # Manhattan px the geometrically projected roof may sit off the goal cell
+
+
+def target_roof_walk_evidence(screen, mem, frame, order, goal, kinds):
+    """Positive evidence that the target roof is visible, so walk instead of jumping.
+
+    Owner 2026-12-24: 無駄なYマップ切り替えが多い（必要がないのにYマップに移動する）。
+    The whole-map jump is worth its open/read/close cost only when walking is
+    blind. When the target castle's own roof is verifiably on screen, servoing
+    the marker onto it is strictly cheaper than the map dance and no less
+    verified: the walk steers by the roof pixels themselves
+    (``_align_on_roof``), never by the dead-reckoned estimate, so the estimate
+    only gates the choice and a wrong estimate can only fall back to the jump,
+    never mislead the walk. This restores the corridor-adjacent walk the
+    2026-11-16 change removed, but keyed on geometrically identified roofs
+    rather than on the estimate that drifted then (g1190: clipped roofs and
+    stale cells sent generals onto open ground).
+
+    The identification is geometric, not by colour. An anchored cursor fixes
+    the camera transform ``world - screen`` (``update_world`` integrates
+    screen displacement into the world estimate 1:1, so both share the pixel
+    scale), and projecting a roof through it gives its world position. Only a
+    roof landing within ``ROOF_WALK_IDENT_PX`` of the goal cell is the target
+    castle — a same-colour neighbour 160+ px away cannot pass, however close
+    on screen, and a lone roof of the wrong castle cannot pass either.
+
+    All of these must hold — any doubt returns ``None`` and the jump logic
+    decides exactly as before (fail-closed):
+
+    - not a boss castle: its identity is confirmed only by a jump
+    - the picker marker and the dead-reckoned cursor are both readable, and
+      the cursor is not uncertain
+    - exactly one roof of the target's owner kind is visible within
+      ``ROOF_WALK_SCREEN_PX`` per axis of the marker — zero leaves nothing to
+      servo to, and two or more same-colour roofs cannot be told apart by the
+      nearest-roof servo even when one of them identifies
+    - that roof is explicitly unclipped: a clipped roof is no proof
+    - the roof projects geometrically onto the goal cell, as above
+    """
+    if frame is None or not screen.marker:
+        return None
+    if chart.is_boss_castle(order.get('target') or ''):
+        return None
+    if not isinstance(goal, (list, tuple)) or len(goal) != 2:
+        return None
+    world = mem.get('cursor')
+    if mem.get('uncertain') or not (isinstance(world, (list, tuple)) and len(world) == 2):
+        return None
+    s = _cursor(screen)
+    if not s:
+        return None
+    near = [r for r in castle_roofs(frame)
+            if r.get('kind') in kinds
+            and abs(r['target'][0] - s[0]) <= ROOF_WALK_SCREEN_PX
+            and abs(r['target'][1] - s[1]) <= ROOF_WALK_SCREEN_PX]
+    if len(near) != 1:
+        return None
+    roof = near[0]
+    if roof.get('clipped') is not False:
+        return None
+    if (abs(roof['target'][0] + world[0] - s[0] - goal[0])
+            + abs(roof['target'][1] + world[1] - s[1] - goal[1])) > ROOF_WALK_IDENT_PX:
+        return None
+    return roof
+
+
 Y_JUMP_UNREACHABLE_TICKS = 1800   # a goal the view cannot align is skipped this long
 Y_JUMP_UNREACHABLE_PX = 6         # landings within this per-axis distance are the same spot
 
@@ -1322,7 +1389,7 @@ def _align_observation(cursor, kinds, outcome, roofs):
             'roofs': seen[:ALIGN_OBSERVED_ROOFS]}
 
 
-def _align_on_roof(screen, mem, frame, kinds, key):
+def _align_on_roof(screen, mem, frame, kinds, key, radius=None):
     """Walk the cursor onto the nearest roof of the expected kind, on screen.
 
     After a Y jump the cursor lands 0-9 px from the castle. Trusting the
@@ -1331,6 +1398,10 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     wandering). The roof in view is the ground truth: steer by its offset.
     Returns 'on', a list of pad actions, or None (no such roof / too long).
     What it saw is left in ``mem['_align_observation']``.
+
+    ``radius`` overrides ALIGN_RADIUS for the candidacy range; the visual
+    walk evidence (``target_roof_walk_evidence``) servo-starts further out
+    than a post-jump fine-tune.
     """
     mem.pop('_map_cursor_feedback', None)
     mem.pop('_align_observation', None)
@@ -1359,8 +1430,8 @@ def _align_on_roof(screen, mem, frame, kinds, key):
         _observe('winter_on')
         return 'on'
     near = [(abs(r['target'][0] - s[0]) + abs(r['target'][1] - s[1]), r) for r in roofs
-            if r['kind'] in kinds and abs(r['target'][0] - s[0]) <= ALIGN_RADIUS
-            and abs(r['target'][1] - s[1]) <= ALIGN_RADIUS]
+            if r['kind'] in kinds and abs(r['target'][0] - s[0]) <= (radius or ALIGN_RADIUS)
+            and abs(r['target'][1] - s[1]) <= (radius or ALIGN_RADIUS)]
     if not near:
         _clear_align()
         _observe('no_near')

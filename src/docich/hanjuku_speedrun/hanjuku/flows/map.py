@@ -22,7 +22,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall, is_awaiting_dispatch, RELAY_MENU_WAIT, _relay_target, _y_route_step, rebind_recall_goal_from_view, relay_from_picker, camp_recall_step
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to, move_actions, pad, roster_list_batch
-from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, y_jump_unreachable
+from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, ROOF_WALK_SCREEN_PX, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_unreachable
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options, _roof_under_cursor, season_sites, world_cursor, world_flags, world_markers
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
@@ -3698,6 +3698,29 @@ def target_step(screen: Screen, mem, frame):
                 _record(mem, 'align_failed', chart_step=order['step'], target=order['target'],
                         screen=screen.kind, observed_metric=_align_metric(mem, order),
                         reason='全体マップで選んだ出撃先の近くに屋根が無いため全体マップを開き直す')
+    if result is None and screen.marker and not chart.is_boss_castle(order['target']):
+        # Owner 2026-12-24: 無駄なYマップ切り替えが多い。出撃先の屋根が画面に
+        # 1つだけクリップなしで読め、推定とも一致するときは全体マップを開かず、
+        # 屋根そのものへ視覚サーボで歩く。証拠が崩れたら従来どおりのジャンプ判定へ
+        # 落ちる（fail-closed）ので、歩けない場面でのジャンプは減らない。
+        kinds = ('own',) if reinforce or order['target'] in _owned(mem) else ('enemy',)
+        if target_roof_walk_evidence(screen, mem, frame, order, goal, kinds) is not None:
+            aligned = _align_on_roof(screen, mem, frame, kinds, f"{order['step']}:target",
+                                     radius=ROOF_WALK_SCREEN_PX)
+            if aligned == 'on' and (mem.get('_align_observation') or {}).get('outcome') == 'on':
+                mem.pop('near_goal', None)
+                mem['cursor'], mem['uncertain'] = list(goal), False
+                result = 'arrived'
+                _record(mem, 'target_roof_walk_arrived', chart_step=order['step'], target=order['target'],
+                        screen=screen.kind, observed_metric=_align_metric(mem, order),
+                        reason='出撃先の屋根が画面に読めるため全体マップを開かず屋根へ徒歩で着いた')
+            elif aligned:
+                _record(mem, 'target_roof_walk', chart_step=order['step'], target=order['target'],
+                        screen=screen.kind, observed_metric=_align_metric(mem, order),
+                        reason='出撃先の屋根が画面に読めるため全体マップを開かず屋根へ徒歩でマーカーを合わせる')
+                return _deploy_input(screen, mem, order, aligned, '画面に見える出撃先の屋根へ徒歩でマーカーを合わせる')
+            # aligned is None: the roof scrolled out or the servo stalled —
+            # fall through to the ordinary jump/walk decision unchanged.
     if (result is None and screen.marker and not y_jump_unreachable(mem, order['target'])
             and _want_y_jump(mem, order, order['target'], 'target')):
         # Carry the same measured cell the walking path uses (route offsets
