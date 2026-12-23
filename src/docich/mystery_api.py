@@ -157,6 +157,12 @@ class PollHelix:
             'duration': duration_s,
         })
 
+    def end(self, poll_id):
+        """End an active poll (Twitch Helix PATCH /polls)."""
+        if not isinstance(poll_id, str) or not 1 <= len(poll_id) <= 128:
+            raise APIError('rejected')
+        return self.request('PATCH', {'id': poll_id, 'status': 'TERMINATED'})
+
 
 def _validate_poll_row(row):
     if (not isinstance(row, dict) or not isinstance(row.get('id'), str)

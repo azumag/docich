@@ -22,7 +22,7 @@ from docich.hanjuku_speedrun.hanjuku_pixels import Frame
 from docich.retroarch_boundary import read_record
 from docich.naming import runtime_id_generation
 from docich.hanjuku_speedrun import hanjuku_finale, hanjuku_repetition
-from docich.hanjuku_speedrun.rta import stalemate
+from docich.hanjuku_speedrun.rta import stalemate, stalemate_poll
 
 # The Hanjuku logic generation this module loaded (#1469); see hanjuku_bot.
 LOGIC_GENERATION = _logic_generation()
@@ -565,8 +565,19 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
     standoff = stalemate.clock(
         runtime_dir, identity, old.get('stalemate'),
         now-previous if consecutive and playing and old.get('playing') is True else 0.)
+    hold_token = old.get('stalemate_hold_token')
+    try:
+        poll_signal = stalemate_poll.bot_signal(
+            runtime_dir, identity, standoff, hold_token=hold_token)
+        token = poll_signal.get('hold_token')
+        if token and token != hold_token and standoff is not None:
+            standoff = {**standoff, 'seconds': 0.0}
+            hold_token = token
+    except Exception:
+        poll_signal = {'mode': 'auto', 'cutoff': True, 'hold_token': None}
     if (not reason and playing and played and not candidate and not clear_ending
-            and not battle_active and phase != 'battle' and stalemate.due(standoff)):
+            and not battle_active and phase != 'battle' and stalemate.due(standoff)
+            and poll_signal.get('cutoff', True)):
         reason = stalemate.REASON
     # Fallback for a missed title latch: a stall on an ending scene after an
     # accepted めでたし read (final chapter, after gameplay) is the clear. The
@@ -629,6 +640,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
            'stall_alert_since': stall_alert_since,
            'repetition':repetition,'repetition_input':{},
            'repetition_evidence':loop_proof,'stalemate':standoff,
+           'stalemate_hold_token':hold_token,
            'name_entered':named,'gameplay_seen':played,'clear_ending_seen':clear_ending,
            'clear_ending_evidence':clear_evidence,'clear_text_ignored':clear_ignored,
            'clear_stall_reason':clear_stall,'clear_recorded':recorded,
