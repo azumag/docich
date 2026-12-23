@@ -1035,8 +1035,6 @@ def test_generated_array_drops_empty_items_but_keeps_content():
 
 @pytest.mark.parametrize("field,value", (
     ("region", ""),
-    ("region", "あ" * 1601),
-    ("transportRoutes", ["あ" * 201]),
 ))
 def test_invalid_text_is_reported_without_spending_extra_repairs(field, value):
     invalid = json.dumps({**_generation_payload(), field: value}, ensure_ascii=False)
@@ -1058,6 +1056,46 @@ def test_invalid_text_is_reported_without_spending_extra_repairs(field, value):
     assert result.phase == "draft"
     assert result.reason == "invalid_text"
     assert labels == ["CORNER:new-corner-theme", "CORNER:new-corner-draft", REPAIR_LABEL]
+
+
+def test_overlong_string_is_cut_at_a_sentence_boundary_instead_of_failing():
+    # docich#7781: production models cannot reliably hit exact length budgets,
+    # so length overflow is clamped deterministically rather than rejecting
+    # the whole draft and killing the corner.
+    long_text = "あ" * 1500 + "。" + "い" * 500
+    payload = {**_generation_payload(), "region": long_text}
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert result.record["topic"]["region"] == "あ" * 1500 + "。"
+
+
+def test_overlong_string_without_a_boundary_is_hard_cut():
+    payload = {**_generation_payload(), "region": "あ" * 1601}
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert result.record["topic"]["region"] == "あ" * 1600
+
+
+def test_overlong_array_item_is_clamped_not_dropped():
+    payload = {**_generation_payload(), "transportRoutes": ["う" * 100 + "。" + "え" * 150]}
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=_generator(output=payload), clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    assert result.record["topic"]["transportRoutes"] == ["う" * 100 + "。"]
 
 
 def test_nested_array_objects_are_reported_as_wrong_type_with_shape_hint():
