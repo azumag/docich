@@ -27,8 +27,11 @@ REPORT = Path("/tmp/docich-soren-wildcard-parallel.json")
 
 KEYS = (
     ("WILDCARD_ENABLED", "1"),
-    ("WILDCARD_PARALLEL_MAX_WORKERS", "6"),
+    ("WILDCARD_PARALLEL_ENABLED", "1"),
+    ("WILDCARD_PARALLEL_MAX_WORKERS", "2"),
     ("WILDCARD_PARALLEL_JOBS", "6"),
+    ("WILDCARD_PARALLEL_HEADLESS", "0"),
+    ("WILDCARD_PARALLEL_RENDER_FPS", "15"),
     ("IMPROVE_KEEP_MAIN_GAME_RUNNING", "0"),
 )
 MAX_ENV_BYTES = 4 * 1024 * 1024
@@ -101,7 +104,7 @@ def _rewrite_env(raw: bytes) -> bytes:
     return ("\n".join(out) + "\n").encode("utf-8")
 
 
-def _effective_values() -> tuple[str, str, bool]:
+def _effective_values() -> tuple[str, str, bool, str, str]:
     script = r'''
 set -euo pipefail
 cd /home/ubuntu/soren
@@ -115,6 +118,8 @@ source ./core/config.sh >/dev/null 2>&1
 source ./core/helpers.sh >/dev/null 2>&1
 printf 'MAX=%s\n' "${WILDCARD_PARALLEL_MAX_WORKERS:-}"
 printf 'JOBS=%s\n' "${WILDCARD_PARALLEL_JOBS:-}"
+printf 'HEADLESS=%s\n' "${WILDCARD_PARALLEL_HEADLESS:-}"
+printf 'FPS=%s\n' "${WILDCARD_PARALLEL_RENDER_FPS:-}"
 if _improve_keep_main_game_running; then printf 'KEEP=1\n'; else printf 'KEEP=0\n'; fi
 '''
     result = subprocess.run(
@@ -127,18 +132,22 @@ if _improve_keep_main_game_running; then printf 'KEEP=1\n'; else printf 'KEEP=0\
     )
     if result.returncode != 0:
         raise ValueError("effective_check_failed")
-    maximum = jobs = ""
+    maximum = jobs = headless = fps = ""
     keep = None
     for line in result.stdout.splitlines():
         if line.startswith("MAX="):
             maximum = line[4:]
         elif line.startswith("JOBS="):
             jobs = line[5:]
+        elif line.startswith("HEADLESS="):
+            headless = line[9:]
+        elif line.startswith("FPS="):
+            fps = line[4:]
         elif line.startswith("KEEP="):
             keep = line[5:] == "1"
     if keep is None:
         raise ValueError("effective_check_failed")
-    return maximum, jobs, keep
+    return maximum, jobs, keep, headless, fps
 
 
 def _empty_report(apply=False):
@@ -154,9 +163,13 @@ def _empty_report(apply=False):
         "max_workers_matches": False,
         "jobs_matches": False,
         "keep_main_matches": False,
+        "headless_matches": False,
+        "render_fps_matches": False,
         "effective_max_workers_matches": False,
         "effective_jobs_matches": False,
         "effective_keep_main_matches": False,
+        "effective_headless_matches": False,
+        "effective_render_fps_matches": False,
         "wildcard_enabled": False,
         "wildcard_parallel_enabled": False,
     }
@@ -209,22 +222,29 @@ def main(argv=None) -> int:
             report["backup_created"] = True
             _atomic_write(ENV_PATH, new_raw, stat.S_IMODE(ENV_PATH.stat().st_mode))
             env = _parse_env(new_raw)
-        report["max_workers_matches"] = env.get("WILDCARD_PARALLEL_MAX_WORKERS") == "6"
+        report["max_workers_matches"] = env.get("WILDCARD_PARALLEL_MAX_WORKERS") == "2"
         report["jobs_matches"] = env.get("WILDCARD_PARALLEL_JOBS") == "6"
         report["keep_main_matches"] = env.get("IMPROVE_KEEP_MAIN_GAME_RUNNING") == "0"
+        report["headless_matches"] = env.get("WILDCARD_PARALLEL_HEADLESS") == "0"
+        report["render_fps_matches"] = env.get("WILDCARD_PARALLEL_RENDER_FPS") == "15"
         report["wildcard_enabled"] = env.get("WILDCARD_ENABLED", "0") == "1"
         report["wildcard_parallel_enabled"] = env.get("WILDCARD_PARALLEL_ENABLED", "1") == "1"
         if not (report["wildcard_enabled"] and report["max_workers_matches"]
-                and report["jobs_matches"] and report["keep_main_matches"]):
+                and report["jobs_matches"] and report["keep_main_matches"]
+                and report["headless_matches"] and report["render_fps_matches"]):
             report["status"] = "refused"
             report["reason"] = "invalid_state"
         else:
-            maximum, jobs, keep = _effective_values()
-            report["effective_max_workers_matches"] = maximum == "6"
+            maximum, jobs, keep, headless, fps = _effective_values()
+            report["effective_max_workers_matches"] = maximum == "2"
             report["effective_jobs_matches"] = jobs == "6"
             report["effective_keep_main_matches"] = keep is False
+            report["effective_headless_matches"] = headless == "0"
+            report["effective_render_fps_matches"] = fps == "15"
             if not (report["effective_max_workers_matches"] and report["effective_jobs_matches"]
-                    and report["effective_keep_main_matches"]):
+                    and report["effective_keep_main_matches"]
+                    and report["effective_headless_matches"]
+                    and report["effective_render_fps_matches"]):
                 report["status"] = "refused"
                 report["reason"] = "effective_mismatch"
             else:

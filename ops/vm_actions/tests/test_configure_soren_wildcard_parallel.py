@@ -32,7 +32,7 @@ class ConfigureWildcardParallelTests(unittest.TestCase):
         MODULE.ROOT = self.root
         MODULE.ENV_PATH = self.env_path
         MODULE.REPORT = self.report_path
-        MODULE._effective_values = lambda: ("6", "6", False)
+        MODULE._effective_values = lambda: ("2", "6", False, "0", "15")
         self.addCleanup(self._restore)
 
     def _restore(self):
@@ -53,19 +53,25 @@ class ConfigureWildcardParallelTests(unittest.TestCase):
         self.assertEqual(MODULE.main([]), 0)
         report = json.loads(self.report_path.read_text(encoding="utf-8"))
         self.assertEqual(report["status"], "applied")
-        self.assertEqual(report["changed_keys"], 3)
+        self.assertEqual(report["changed_keys"], 5)
         self.assertTrue(report["backup_created"])
         self.assertTrue(report["max_workers_matches"])
         self.assertTrue(report["jobs_matches"])
         self.assertTrue(report["keep_main_matches"])
+        self.assertTrue(report["headless_matches"])
+        self.assertTrue(report["render_fps_matches"])
         self.assertTrue(report["effective_max_workers_matches"])
         self.assertTrue(report["effective_jobs_matches"])
         self.assertTrue(report["effective_keep_main_matches"])
+        self.assertTrue(report["effective_headless_matches"])
+        self.assertTrue(report["effective_render_fps_matches"])
         self.assertTrue(report["wildcard_enabled"])
         self.assertTrue(report["wildcard_parallel_enabled"])
         text = self.env_path.read_text(encoding="utf-8")
-        self.assertIn("WILDCARD_PARALLEL_MAX_WORKERS=6\n", text)
+        self.assertIn("WILDCARD_PARALLEL_MAX_WORKERS=2\n", text)
         self.assertIn("WILDCARD_PARALLEL_JOBS=6\n", text)
+        self.assertIn("WILDCARD_PARALLEL_HEADLESS=0\n", text)
+        self.assertIn("WILDCARD_PARALLEL_RENDER_FPS=15\n", text)
         self.assertIn("IMPROVE_KEEP_MAIN_GAME_RUNNING=0\n", text)
         self.assertIn("OTHER_KEY=keep-me\n", text)
         self.assertIn("WILDCARD_ENABLED=1\n", text)
@@ -81,7 +87,7 @@ class ConfigureWildcardParallelTests(unittest.TestCase):
 
     def test_effective_mismatch_is_refused(self):
         self.env_path.write_text("WILDCARD_ENABLED=1\n", encoding="utf-8")
-        MODULE._effective_values = lambda: ("1", "6", False)
+        MODULE._effective_values = lambda: ("1", "6", False, "0", "15")
         self.assertEqual(MODULE.main([]), 0)
         report = json.loads(self.report_path.read_text(encoding="utf-8"))
         self.assertEqual(report["status"], "refused")
@@ -93,7 +99,7 @@ class ConfigureWildcardParallelTests(unittest.TestCase):
         self.assertEqual(MODULE.main([]), 0)
         report = json.loads(self.report_path.read_text(encoding="utf-8"))
         self.assertEqual(report["status"], "applied")
-        self.assertEqual(report["changed_keys"], 4)
+        self.assertEqual(report["changed_keys"], 6)
         self.assertTrue(report["wildcard_enabled"])
         text = self.env_path.read_text(encoding="utf-8")
         self.assertIn("WILDCARD_ENABLED=1\n", text)
@@ -113,9 +119,13 @@ class ConfigureWildcardParallelTests(unittest.TestCase):
                 "max_workers_matches": True,
                 "jobs_matches": True,
                 "keep_main_matches": True,
+                "headless_matches": True,
+                "render_fps_matches": True,
                 "effective_max_workers_matches": True,
                 "effective_jobs_matches": True,
                 "effective_keep_main_matches": True,
+                "effective_headless_matches": True,
+                "effective_render_fps_matches": True,
                 "wildcard_enabled": True,
                 "wildcard_parallel_enabled": True,
                 "unexpected": "drop-me",
