@@ -666,3 +666,24 @@ def test_the_worker_uses_the_config_that_owns_the_runtime():
     root = Path(worker.__file__).resolve().parents[3]
     runtime = root / 'run-soren-live' / 'runtimes' / 'g1-abcdef12'
     assert Path(worker.config_for_runtime(runtime).state_dir).name == 'run-soren-live'
+
+
+def test_a_scene_is_written_by_the_direct_chain(monkeypatch, tmp_path):
+    # The shell chain timed out on every scene (g1841, 2026-12-24).
+    from docich import ai_generate
+    from docich.trading import soren_output
+    seen = {}
+
+    def run_prompt(g, **kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(returncode=0, output='{}', failure_kind='', last_agent='amd-api:x')
+    monkeypatch.setattr(worker, '_direct_agents', lambda g: 'amd-api:x')
+    monkeypatch.setattr(ai_generate, 'run_prompt', run_prompt)
+    monkeypatch.setattr(soren_output, 'resolve_soren_root', lambda g: tmp_path)
+    snapshot = {'request': {'expires_at': worker.time.time() + 20}}
+    output = worker.generate(SimpleNamespace(), tmp_path, snapshot, {'generation_timeout_s': 15}, 'prompt')
+    assert output.agent == seen['agents'] == 'amd-api:x' and seen['timeout_sec'] <= 15
+    (tmp_path / 'tmp').mkdir()
+    (tmp_path / 'tmp/stop').touch()
+    with pytest.raises(worker.SceneError):
+        worker.generate(SimpleNamespace(), tmp_path, snapshot, {'generation_timeout_s': 15}, 'prompt')
