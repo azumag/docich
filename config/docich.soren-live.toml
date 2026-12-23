@@ -93,7 +93,7 @@ corners = [
   # beta.tsuitate.info の1局owner。次局開始可能なWorkerだけを自動抽選候補にする。
   { id = "tsuitate", adapter = "tsuitate", game = "tsuitate-view", audio_enabled = true },
   # 音声の再生完了receiptに合わせて全国→11地点→全国を進行。4分は目標枠で、読み上げ中は最大14分まで延長し、完了時は即復帰。
-  { id = "weather", adapter = "weather", duration_class = "short", game = "weather-view", enabled = true, duration_minutes = 4, fetch_on_start = true, audio_enabled = true },
+  { id = "weather", adapter = "weather", duration_class = "very_short", game = "weather-view", enabled = true, duration_minutes = 4, fetch_on_start = true, audio_enabled = true },
   # 時事ニュースコーナー: soviet_now の「時事ニュース速報」アーカイブをまとめ、
   # 重要トピックをスライドで深掘りする。未解説速報がある時だけ適格。
   { id = "jiji-news", adapter = "jiji_news", duration_class = "short", game = "jiji-news-view", enabled = true, duration_minutes = 9, audio_enabled = true },
@@ -103,7 +103,7 @@ corners = [
   # 2026-10-15 オーナー判断で manual_only を解除し、24時間 rolling rotation の
   # 自動抽選に組み入れる（WebUI からの手動予約も従来どおり可能）。
   # コーナー紹介と上位3名のrankingを、共有 audio worker の既定音声で2発話する。
-  { id = "yosou-oh", adapter = "yoso", duration_class = "short", game = "yosou-view", enabled = true, audio_enabled = true, duration_minutes = 4 },
+  { id = "yosou-oh", adapter = "yoso", duration_class = "very_short", game = "yosou-view", enabled = true, audio_enabled = true, duration_minutes = 4 },
   # 連続視聴ランキング: Twitchチャットの視聴記録（watch-streak）を集計し、
   # 連続視聴回数の上位を表示する。2026-12-23 オーナー依頼で追加。
   # 5分のごく短い枠で、終了後の間隔も5分（very_short_gap_minutes）。
@@ -117,7 +117,7 @@ corners = [
   # doushi_corner.DEFAULT_DURATION_MINUTES（2分。duration_minutes 未指定時）。
   # 2026-11-23 オーナー承認: 読み上げを出す（doushi_narration.SPEECH_ENABLED）。
   # overlay の重複カードは出さない（画面は ranking view が表示する）。
-  { id = "doushi-card", adapter = "doushi", duration_class = "short", game = "doushi-view", enabled = true, audio_enabled = true },
+  { id = "doushi-card", adapter = "doushi", duration_class = "very_short", game = "doushi-view", enabled = true, audio_enabled = true },
   # 連鎖パズル対戦 (#698): チャット参加 (!rensa join) つきの読み取り専用ビュー。
   # 読み上げは 2026-10-18 オーナー承認済み。2026-12-19 のオーナー指示で
   # 操作性と対局品質を設計からやり直すまで停止する。
@@ -135,7 +135,7 @@ corners = [
   # 無効・失敗時は seeded のAI探偵が進行する展示モードで完走する。30分枠は
   # 約13分の進行＋余裕で、終了時に必ず答えを開示してから復帰する。
   # trpgオフラインコア(#2481)の汎用ロジック（投票・台帳・検証）を統合済み。
-  { id = "mystery", adapter = "mystery", game = "mystery-view", enabled = true, duration_minutes = 30, audio_enabled = true },
+  { id = "mystery", adapter = "mystery", duration_class = "short", game = "mystery-view", enabled = true, duration_minutes = 30, audio_enabled = true },
   # 2026-10-18 オーナー承認（#697 スレッドの承認ボタン）で #697 共産主義法律シミュレーター
   # の production 配線を実施。決定論セッションバンク（LLMなし・読み上げなし）を
   # lawsim_corner.DEFAULT_DURATION_MINUTES（3分。duration_minutes 未指定時）で1回転。
