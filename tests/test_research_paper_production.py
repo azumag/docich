@@ -384,12 +384,23 @@ def test_primary_failure_is_recorded_at_the_primary_stage(tmp_path, monkeypatch)
     assert evidence["status"] == "material_unavailable" and evidence["stage"] == "primary"
 
 
+@pytest.fixture(autouse=True)
+def _record_discovery_pauses(monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    pauses = []
+    monkeypatch.setattr(program, "sleep", pauses.append)
+    return pauses
+
+
 def _prepare_entry(adapter):
     evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
     return evidence["entries"][VIEW_NAME]
 
 
-def test_discovery_without_a_supported_source_is_retried_once(tmp_path, monkeypatch):
+def test_discovery_without_a_supported_source_is_retried_after_a_pause(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
     """2026-12-23 15:30 JST: every candidate was openreview/biorxiv, so primary
     could only answer unsupported_source, while the very next search round
     returned arXiv URLs. A round with nothing fetchable is searched again."""
@@ -424,7 +435,8 @@ def test_discovery_without_a_supported_source_is_retried_once(tmp_path, monkeypa
         _global(tmp_path), _spec(tmp_path)
     ).build_session_payload()
     assert seen == [unsupported, supported]
-    assert len(discovered) == program.DISCOVERY_ROUNDS == 2
+    assert len(discovered) == 2
+    assert _record_discovery_pauses == [program.DISCOVERY_RETRY_DELAY_S]
     assert payload["record"]["corner"] == CORNER_ID
 
 
@@ -463,7 +475,9 @@ def test_failed_discovery_round_is_retried_before_giving_up(tmp_path, monkeypatc
     assert payload["record"]["corner"] == CORNER_ID
 
 
-def test_persistent_lack_of_supported_sources_is_a_primary_stage_failure(tmp_path, monkeypatch):
+def test_persistent_lack_of_supported_sources_is_a_primary_stage_failure(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
     import docich.adapters.research_paper_program as program
 
     unsupported = SimpleNamespace(url="https://www.biorxiv.org/lookup/doi/10.64898/2026.08.14.744826")
@@ -488,13 +502,16 @@ def test_persistent_lack_of_supported_sources_is_a_primary_stage_failure(tmp_pat
         adapter.build_session_payload()
     message = str(raised.value)
     assert "primary source unavailable (unsupported_source" in message
-    assert "discovery_rounds=2" in message and "fetch_attempts=0" in message
-    assert len(calls) == 2
+    assert "discovery_rounds=3" in message and "fetch_attempts=0" in message
+    assert len(calls) == program.DISCOVERY_ROUNDS == 3
+    assert _record_discovery_pauses == [program.DISCOVERY_RETRY_DELAY_S] * 2
     entry = _prepare_entry(adapter)
     assert entry["status"] == "material_unavailable" and entry["stage"] == "primary"
 
 
-def test_real_fetch_failure_does_not_repeat_discovery(tmp_path, monkeypatch):
+def test_real_fetch_failure_does_not_repeat_discovery(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
     import docich.adapters.research_paper_program as program
 
     supported = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
@@ -519,6 +536,7 @@ def test_real_fetch_failure_does_not_repeat_discovery(tmp_path, monkeypatch):
         adapter.build_session_payload()
     assert "discovery_rounds=1" in str(raised.value) and "fetch_attempts=1" in str(raised.value)
     assert len(calls) == 1
+    assert _record_discovery_pauses == []
     assert _prepare_entry(adapter)["stage"] == "primary"
 
 
@@ -534,9 +552,9 @@ def test_discovery_that_fails_every_round_is_a_discovery_stage_failure(tmp_path,
         ),
     )
     adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
-    with pytest.raises(AdapterError, match=r"discovery unavailable \(unavailable; discovery_rounds=2\)"):
+    with pytest.raises(AdapterError, match=r"discovery unavailable \(unavailable; discovery_rounds=3\)"):
         adapter.build_session_payload()
-    assert len(calls) == 2
+    assert len(calls) == 3
     entry = _prepare_entry(adapter)
     assert entry["status"] == "material_unavailable" and entry["stage"] == "discovery"
 

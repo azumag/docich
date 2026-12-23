@@ -11,7 +11,7 @@ environment, and every missing input fails the switch closed.
 from __future__ import annotations
 
 import os
-from time import monotonic
+from time import monotonic, sleep
 
 from ..new_corner_production import validate_record
 from ..new_corner_runtime import CornerRuntimeError
@@ -39,14 +39,19 @@ VIEW_NAME = "research-paper-view"
 DISCOVERY_TIMEOUT_S = 12.0
 PRIMARY_TIMEOUT_S = 12.0
 DRAFT_TIMEOUT_S = 30.0
-# Discovery is a few web searches whose results vary from call to call. The
-# primary-source stage can only fetch arXiv abstracts, so one search round that
-# returns no arXiv URL (a transient empty/failed arXiv query leaves only
-# openreview/biorxiv/publisher hosts) can never succeed. 2026-12-23 15:30 JST:
-# every candidate was ``unsupported_source`` while the next call returned five
-# arXiv URLs. A second round costs a few cheap searches, and the worst-case
-# preflight (2 x (12 s + 12 s) + 30 s) stays inside the program-adapter cap.
-DISCOVERY_ROUNDS = 2
+# Discovery is a few searches against the credential-free Exa endpoint, which
+# intermittently answers ``transport_failure`` within 0.3 s, in streaks of
+# several seconds (measured on the VM 2026-12-23: 5 of 16 spaced calls, four in
+# a row). The primary-source stage can only fetch arXiv abstracts, so a round
+# whose arXiv query failed (only openreview/biorxiv/publisher hosts remain), or
+# whose three queries all failed, can never succeed. 2026-12-23 15:30 JST: every
+# candidate was ``unsupported_source``; 12-22 23:21Z: ``discovery unavailable``.
+# A further round is made only when nothing was fetched (unsupported candidates
+# return at once), after a pause longer than the observed streaks. Worst case:
+# 3 x 12 s discovery + 2 x 6 s pause + 12 s primary + 30 s draft = 90 s, inside
+# the 120 s ``NewCornerProgramViewAdapter.PREFLIGHT_TIMEOUT_S``.
+DISCOVERY_ROUNDS = 3
+DISCOVERY_RETRY_DELAY_S = 6.0
 
 
 def _pipeline_env() -> dict[str, str]:
@@ -96,7 +101,9 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         primary_status = "unavailable"
         fetch_attempts = 0
         rounds = 0
-        for _ in range(DISCOVERY_ROUNDS):
+        for round_index in range(DISCOVERY_ROUNDS):
+            if round_index:
+                sleep(DISCOVERY_RETRY_DELAY_S)
             rounds += 1
             discovery = discover_candidates(
                 queries,
