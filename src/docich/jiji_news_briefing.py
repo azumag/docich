@@ -18,6 +18,7 @@ from typing import Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 from .game_switch import atomic_write_json
+from .onair_text import strip_game_stop_phrases
 
 ARCHIVE_RELATIVE_PATH = Path("tmp/history/jiji_breaking_archive.jsonl")
 COVERED_FILENAME = "jiji_news_covered.json"
@@ -336,6 +337,8 @@ def sanitize_speech_text(text: str) -> str:
     text = re.sub(r"[*_`~\\{}<>|■◆◇▲△▼▽●○◎★☆]+", " ", text)
     text = re.sub(r"\s+", " ", text)
     text = re.sub(r"\s+([。、！？!?,.])", r"\1", text)
+    text = strip_game_stop_phrases(text)
+    text = re.sub(r"\s+", " ", text)
     return text.strip(" 　\r\n\t")
 
 
@@ -398,7 +401,8 @@ _PERSONA_ASIDE = re.compile(r"ソ連|ソビエト|資本主義|五カ年計画|�
 _FIRST_PERSON = re.compile(r"私|僕|わたし|俺")
 # 番組の前置き・進行の文（「ゲームの合間ですので…」「確認できる事実から並べます」）。
 _META_SENTENCE = re.compile(
-    r"ゲームの合間|事実から(?:順に)?並べ|"
+    r"ゲームの合間|ゲームの手を(?:止め|とめ|休め)|ゲームを(?:一旦|いったん)?(?:止め|とめ|中断し)|"
+    r"手を(?:止め|とめ|休め)(?:て|た)?(?:聞いて|ください)|事実から(?:順に)?並べ|"
     r"(?:整理し|確認し|見|追っ|振り返っ|並べ)て(?:いきます|いきましょう|みます|みましょう)(?:ね|よ)?(?=。|$)"
 )
 # 一覧の見出しに不要な冒頭の区分表示（【社説】【速報】など）。
@@ -930,7 +934,8 @@ def build_llm_prompt(records: Sequence[dict], *, material: Mapping | None = None
         "slidesは必ず5〜7枚（4枚以下は不可）。" + plan +
         "kindは先頭がdigest、最後がclosing、中間がdeep_dive。bulletsは各3〜4点の短文。"
         "topicはdeep_diveでは対象の日本語の話題名。"
-        "speech_textはそのスライドを自然に読み上げる日本語。sourcesは入力URLだけを使う。\n"
+        "speech_textはそのスライドを自然に読み上げる日本語。ゲームを止める前提の言い回し"
+        "（「ゲームの手を止めて」など）は書かないこと。sourcesは入力URLだけを使う。\n"
         "速報メモJSON: " + json.dumps({"items": facts, "deep_topic_ids": topic_ids}, ensure_ascii=False, separators=(",", ":"))
         + material_text
     )
