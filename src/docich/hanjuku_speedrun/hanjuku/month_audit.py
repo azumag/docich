@@ -286,6 +286,7 @@ SIGNAL_LABELS = {
     'card_inventory_ignored': '切り札在庫を携行していない',
     'semantic_stall': '同一画面が停滞',
     'no_input_fallback': '無入力のフォールバック',
+    'castle_lost_silently': '守備戦なしで城を失う',
     # owner 2026-12-23: 戦況が膠着して試走を打ち切ったら Issue 化する。
     'battle_stalemate': '戦況の膠着で打ち切り',
     'unknown': '原因未分類',
@@ -3953,8 +3954,53 @@ def _track_no_input_fallback(runtime, state, after, records, now, on_sealed=None
             table.pop(stale, None)
 
 
+SILENT_LOSS_WINDOW_SECONDS = 900
+
+
+def _track_silent_castle_loss(runtime, state, after, records, now, on_sealed=None):
+    """File a castle that turned enemy without a battle we recorded.
+
+    owner 2026-12-24: castles fell and no issue said so. A lost defence is
+    already filed from its battle; an undefended castle only ever left a
+    ``castle_lost_observed`` row from the map (g1841: フーリック, ハドリバーグ,
+    ウラノポリス and アルマムーン in fifty minutes).
+    """
+    for loss in [row for row in records or ()
+                 if isinstance(row, dict) and row.get('decision') == 'castle_lost_observed']:
+        metric = loss.get('observed_metric') if isinstance(loss.get('observed_metric'), dict) else {}
+        castle = loss.get('castle')
+        if not isinstance(castle, str) or metric.get('cause') == 'defense_loss':
+            continue
+        rows = _read_decisions(runtime, max(0.0, float(now) - SILENT_LOSS_WINDOW_SECONDS), now,
+                               state.get('identity'))
+        if any(row.get('decision') == 'battle_result' and row.get('castle') == castle
+               and row.get('side') == 'defense' and row.get('outcome') == 'loss' for row in rows):
+            continue
+        chapter = (after.get('policy') or {}).get('chapter')
+        table = state.setdefault('silent_castle_loss_events', {})
+        if not isinstance(table, dict):
+            table = state['silent_castle_loss_events'] = {}
+        key = f'{chapter}|{castle}'
+        last = table.get(key)
+        if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < SILENT_LOSS_WINDOW_SECONDS:
+            continue
+        sorties = [{'at': row.get('at'), 'reason': _bounded_text(row.get('reason'), 120)}
+                   for row in rows if row.get('decision') in ('order_start', 'order_launched')][-6:]
+        owned = (after.get('policy') or {}).get('captured')
+        event = {'castle': _bounded_text(castle, 48),
+                 'captured_left': len(owned) if isinstance(owned, list) else None,
+                 'source': 'roof' if 'roof' in metric else 'world_map' if 'world_map' in metric else None,
+                 'recent_orders': sorties}
+        incident = _build_semantic_stall_incident(runtime, state, after, loss, now,
+                                                  kind='castle_lost_silently', event=event)
+        _append_incident(runtime, incident, on_sealed)
+        table[key] = {'at': float(now)}
+        for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+            table.pop(stale, None)
+
+
 def _build_semantic_stall_incident(runtime, state, after, row, now,
-                                   kind='semantic_stall'):
+                                   kind='semantic_stall', event=None):
     mem = after.get('policy') or {}
     context = _context(after)
     rows = _read_decisions(runtime, max(0.0, float(now) - 120), now,
@@ -3971,7 +4017,9 @@ def _build_semantic_stall_incident(runtime, state, after, row, now,
                  'last_tick': mem.get('tick'), 'duration_ticks': None,
                  'observations': 0, 'max_gap_s': 0.0, 'started_clean': True}
     identity = state.get('identity') or {}
-    if kind == 'no_input_fallback':
+    if event is not None:
+        reasons = ['城の旗か屋根が敵の色に変わり、その城の守備戦の敗北は記録されていない']
+    elif kind == 'no_input_fallback':
         event = {
             'screen': _bounded_text(row.get('screen'), 32),
             'phase': _bounded_text(row.get('phase'), 32),
@@ -4030,7 +4078,7 @@ def _build_semantic_stall_incident(runtime, state, after, row, now,
         'created_at': float(now),
     }
     raw = (f"{identity.get('runtime_id')}|{identity.get('generation')}|{kind}|"
-           f"{event.get('phase')}|{event.get('screen')}|{event.get('text') or ''}|{int(float(now))}")
+           f"{event.get('phase')}|{event.get('screen')}|{event.get('text') or event.get('castle') or ''}|{int(float(now))}")
     record['incident_id'] = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
     record['signature'] = kind
     record['fingerprint'] = _fingerprint(mem.get('chapter'), kind, [kind])
@@ -7423,6 +7471,8 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
             runtime, state, after, records, now, on_sealed)),
         ('_track_no_input_fallback', lambda: _track_no_input_fallback(
             runtime, state, after, records, now, on_sealed)),
+        ('_track_silent_castle_loss', lambda: _track_silent_castle_loss(
+            runtime, state, after, records, now, on_sealed)),
         ('_track_battle_menu', lambda: _track_battle_menu(
             runtime, state, before, after, records, now, on_sealed)),
         ('_track_sortie_cards', lambda: _track_sortie_cards(
@@ -8489,6 +8539,18 @@ def render(record):
             f"- 無入力の連続観測: {fallback_event.get('frozen_observations')}回",
             '',
         ]
+    if kind == 'castle_lost_silently':
+        loss = record.get('castle_lost_silently') or {}
+        body += [
+            '### 守備戦なしの失陥',
+            '',
+            f"- 城: {_md(loss.get('castle'))}（失陥後に残る占領済みの城: {loss.get('captured_left')}）",
+            f"- 確認方法: {'全体マップの旗' if loss.get('source') == 'world_map' else '城の屋根'}",
+            f"- 失陥前{SILENT_LOSS_WINDOW_SECONDS // 60}分の出撃指示:",
+            *[f"  - {round(float(now_row.get('at') or 0))}: {_md(now_row.get('reason'))}"
+              for now_row in loss.get('recent_orders') or ()],
+            '',
+        ]
     if kind == 'semantic_stall':
         stall_event = record.get('semantic_stall') or {}
         body += [
@@ -9031,6 +9093,7 @@ def render_comment(record):
     sortie_cards = record.get('sortie_event') or {}
     boss_month = record.get('boss_month') or {}
     no_input = record.get('no_input_fallback') or {}
+    silent_loss = record.get('castle_lost_silently') or {}
     if record.get('kind') == 'sortie_without_cards':
         lines.insert(5, f"- 切り札: 在庫 {sortie_cards.get('inventory')}"
                         f" / 携行なし / {sortie_cards.get('general') or '不明'}")
@@ -9061,6 +9124,8 @@ def render_comment(record):
         lines.insert(5, f"- 読めない画面でA連打: phase {battle.get('phase')} / 画面 {battle.get('screen_kind')}"
                         f" / {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
                         f" / 画面の種類は未特定")
+    elif record.get('kind') == 'castle_lost_silently':
+        lines.insert(5, f"- 失陥: {silent_loss.get('castle')} / 守備戦の記録なし")
     elif record.get('kind') == 'no_input_fallback':
         lines.insert(5, f"- 画面: {no_input.get('screen') or '不明'} / phase {no_input.get('phase') or '不明'}"
                         f" / 無入力 {no_input.get('frozen_observations')}回")
@@ -9169,6 +9234,10 @@ def _issue_title(record):
         phase = stall.get('phase') or '不明'
         return (f"[半熟英雄] 無入力停滞がフォールバックに到達: ch{record.get('chapter')} "
                 f"{phase}/{where}")[:100]
+    if kind == 'castle_lost_silently':
+        loss = record.get('castle_lost_silently') or {}
+        return (f"[半熟英雄] 守備戦なしで城を失う: ch{record.get('chapter')} "
+                f"{loss.get('castle')}")[:100]
     if kind == 'semantic_stall':
         stall = record.get('semantic_stall') or {}
         where = stall.get('screen') or '不明'
