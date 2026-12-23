@@ -63,8 +63,11 @@ def test_the_stronger_side_waits_and_the_weaker_side_is_left_to_the_usual_flow()
     assert strong['style'] == 'idle'
     assert not presses(rta_battle.step(mem, fight('ゼウス', 85, 'カシュー', 40), strong))
     assert rta_battle.entry(mem, fight('ココット', 4, 'カシュー', 40)) is None
-    # Measured: ココット beats ラズベリー only while the mash never stops.
-    assert rta_battle.entry(mem, fight('ココット', 24, 'ラズベリー', 45))['style'] == 'mash'
+    # docich#7773: the production mash is ~30% slower and ココット lost with it,
+    # so ラズベリー is melee-only for the stronger side now (owner 2026-12-24).
+    # ココット is far weaker and stays with the usual flow instead of a futile mash.
+    assert rta_battle.entry(mem, fight('ゼウス', 85, 'ラズベリー', 45))['style'] == 'idle'
+    assert rta_battle.entry(mem, fight('ココット', 24, 'ラズベリー', 45)) is None
 
 
 @pytest.mark.parametrize('extra', [{'egg_battle': True}, {'event_duel': True}])
@@ -80,7 +83,9 @@ def test_the_switch_returns_every_fight(monkeypatch):
 
 
 def test_an_open_menu_is_closed_instead_of_choosing_our_egg():
-    mem = {**memory(), 'battle': fight('ココット', 24, 'ラズベリー', 45)}
+    # A chart fight (here the stronger side against ラズベリー) never opens an
+    # egg of its own: the menu is closed instead.
+    mem = {**memory(), 'battle': fight('ゼウス', 85, 'ラズベリー', 45)}
     actions = battle_menus.battle_menu_step(SimpleNamespace(kind='battle_menu'), mem)
     assert [a['buttons'] for a in actions] == [['b']]
 
