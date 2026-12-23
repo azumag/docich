@@ -428,7 +428,7 @@ def dnf_event(runtime, timer, *, identity, now=None):
 # ---------------------------------------------------------------------------
 
 
-def _default_config(runtime):
+def config_for_runtime(runtime):
     """The GlobalConfig whose state dir owns this runtime, or ``None``.
 
     The production corner is normally started with an explicit
@@ -476,7 +476,7 @@ def _deliver_item(runtime, item, *, g, enqueue):
         enqueue(g, item['text'], context='hanjuku_commentary', speaker='')
         return 'enqueued'
     if g is None:
-        g = _default_config(runtime)
+        g = config_for_runtime(runtime)
     if g is None:
         return 'skipped:no_config'
     from docich.config import load_game
