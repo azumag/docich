@@ -655,6 +655,23 @@ def test_missing_optional_scopes_stops_before_raid_post(tmp_path):
     assert state["events"]["stream-1:twitch_48h"]["status"] == "scope_missing"
 
 
+def test_missing_unrelated_redemption_scope_does_not_stop_raid(tmp_path):
+    root, state_dir = _root(tmp_path)
+    raid_scopes = list(oauth.REQUIRED_SCOPES) + [
+        "channel:manage:raids", "moderator:read:followers"
+    ]
+    fake = FakeTwitch(
+        own_stream=_own_stream(),
+        streams={"300": _stream("300")},
+        followers_pages=[[_follower("300")]],
+        validate_scopes=raid_scopes,
+    )
+    chats, audios, chat, audio = _collector()
+    result = _run(root, state_dir, fake, enqueue_chat_fn=chat, enqueue_audio_text_fn=audio)
+    assert result["status"] == "raided"
+    assert fake.raid_targets == ["300"]
+
+
 def test_chat_failure_still_attempts_audio_and_records_both_results(tmp_path):
     root, state_dir = _root(tmp_path)
     fake = FakeTwitch(

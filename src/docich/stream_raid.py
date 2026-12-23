@@ -75,6 +75,7 @@ TERMINAL_STATUSES = frozenset({
 RAID_POST_WINDOW_SEC = 600
 RAID_POST_LIMIT = 9
 MAX_RATE_LEDGER = 20
+RAID_TOKEN_SCOPES = frozenset({"channel:manage:raids", "moderator:read:followers"})
 TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
 
 _LOGIN_RE = re.compile(r"[a-z0-9_]{1,25}")
@@ -1008,7 +1009,7 @@ def _run_tick_locked(
         return _finish_failure(
             state, state_path, event_key, stream_id, reason, str(code), now
         )
-    if facts.get("missing_optional_scopes"):
+    if RAID_TOKEN_SCOPES & set(facts.get("missing_optional_scopes") or []):
         return _finish_failure(
             state, state_path, event_key, stream_id, reason, "scope_missing", now
         )
