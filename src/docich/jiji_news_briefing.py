@@ -396,6 +396,13 @@ _BODY_SKIP = re.compile(
 # 放送ペルソナの小話・一人称の感想は、画面の要点にも読み上げにも使わない（記事の話題でない限り）。
 _PERSONA_ASIDE = re.compile(r"ソ連|ソビエト|資本主義|五カ年計画|同志|旧ソ")
 _FIRST_PERSON = re.compile(r"私|僕|わたし|俺")
+# 番組の前置き・進行の文（「ゲームの合間ですので…」「確認できる事実から並べます」）。
+_META_SENTENCE = re.compile(
+    r"ゲームの合間|事実から(?:順に)?並べ|"
+    r"(?:整理し|確認し|見|追っ|振り返っ|並べ)て(?:いきます|いきましょう|みます|みましょう)(?:ね|よ)?(?=。|$)"
+)
+# 一覧の見出しに不要な冒頭の区分表示（【社説】【速報】など）。
+_TITLE_TAG = re.compile(r"^(?:【[^】]{1,8}】\s*)+")
 # 媒体名や出典帰属を含む文は、媒体名だけ消すと文が壊れる（「…は、…と報じています」）ので文ごと外す。
 _ATTRIBUTION_SENTENCE = re.compile(r"によると|によれば|と報じ|が報じ|報道によ|報じて|伝えて(?:いる|います)")
 _KEYWORD_LEADS = ("関連する主な語：", "あわせて注目される語：", "論点の手がかり：", "ほかに挙がった語：")
@@ -470,7 +477,7 @@ def _strip_gist_meta(gist: str) -> str:
 
 
 def _japanese_title(headline: object, gist: str, keywords: Sequence[str]) -> str:
-    cleaned = sanitize_news_text(_strip_outlet(headline)).strip(" -–—|｜・")
+    cleaned = _TITLE_TAG.sub("", sanitize_news_text(_strip_outlet(headline))).strip(" -–—|｜・")
     if cleaned and _japanese_ratio(cleaned) >= 0.4:
         return cleaned
     if gist:
@@ -526,6 +533,7 @@ def _body_sentences(body: object, title: str = "") -> list[str]:
     for raw in _sentences(str(body or "")):
         if (len(raw) < 12 or _BODY_SKIP.match(raw) or _FIRST_PERSON.search(raw)
                 or _ATTRIBUTION_SENTENCE.search(raw) or _MEDIA_ENTITY.search(raw)
+                or _META_SENTENCE.search(raw)
                 or (_PERSONA_ASIDE.search(raw) and not _PERSONA_ASIDE.search(title))):
             continue
         part = sanitize_speech_text(raw).strip(" 。")
@@ -700,11 +708,16 @@ def build_fallback_slides(records: Sequence[dict], *, material: Mapping | None =
     newest = sorted(valid, key=lambda item: (float(item.get("ts_epoch") or 0), str(item.get("id") or "")), reverse=True)
     digest_records = newest[:MAX_DIGEST_ITEMS]
     views = {id(record): _presentation(record) for record in digest_records}
-    titles = [views[id(record)]["title"] for record in digest_records]
+    topics = select_deep_topics(digest_records)
+    # 一覧は1行1件。枠に入らない分は、深掘りする話題を残して落とす（2件を1行に詰めない）。
+    listed = list(digest_records)
+    for record in reversed(digest_records):
+        if len(listed) > MAX_SLIDE_BULLETS and record not in topics:
+            listed.remove(record)
+    listed = listed[:MAX_SLIDE_BULLETS]
+    titles = [views[id(record)]["title"] for record in listed]
 
     digest_bullets = [_fit(title, 36) for title in titles]
-    if len(digest_bullets) > MAX_SLIDE_BULLETS:
-        digest_bullets = [f"{digest_bullets[0]}／{digest_bullets[1]}", *digest_bullets[2:MAX_SLIDE_BULLETS + 1]]
     _pad_bullets(digest_bullets, [
         *(views[id(record)]["gist"] for record in digest_records),
         *_keyword_lines(views[id(digest_records[0])]),
@@ -715,22 +728,20 @@ def build_fallback_slides(records: Sequence[dict], *, material: Mapping | None =
         for source in _sources(record):
             if source not in digest_sources:
                 digest_sources.append(source)
-    spoken_items = [views[id(record)]["title"] for record in digest_records]
     digest_speech = (
-        f"時事ニュースまとめです。直近の未解説の速報{len(valid)}件のうち、新しい{len(digest_records)}件を整理し、"
+        f"時事ニュースまとめです。直近の未解説の速報{len(valid)}件のうち、主な{len(listed)}件を整理し、"
         "続いて影響の大きい話題を深掘りします。"
-        + _join_sentences(spoken_items, 520)
+        + _join_sentences(titles, 520)
     )
     slides = [
         _slide(
             0, "digest", "速報まとめ", "時事ニュースまとめ", "直近の速報",
             digest_bullets,
-            f"未解説の速報 {len(valid)}件から最大5件を整理します",
+            f"未解説の速報 {len(valid)}件から主な{len(listed)}件を整理します",
             digest_sources, digest_speech,
         )
     ]
 
-    topics = select_deep_topics(digest_records)
     for topic_index, record in enumerate(topics):
         view = views[id(record)]
         research = _material_sentences(material, topic_index)

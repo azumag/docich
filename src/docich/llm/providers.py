@@ -342,6 +342,9 @@ def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: di
     return ProviderResult(0, output=output)
 
 
+_LOW_REASONING_LABELS = frozenset({"CORNER:jiji-news-briefing"})
+
+
 def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
                  env: dict[str, str]) -> ProviderResult:
     """Explicit direct API specs never start OpenCode or invent a fallback.
@@ -366,10 +369,12 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
             spec.provider.removesuffix("-api"), spec.model or "", _direct_env(spec, env))
         content = user_content(request.prompt, request.images)
         # Lane generation uses the "generation" ceilings, not the Discord chat ones.
+        # Only the slide-JSON corner opts in; other lanes keep their models' defaults.
+        extra = {"low_reasoning": True} if request.label in _LOW_REASONING_LABELS else {}
         output = _direct_http.complete_chat_once(
             settings, [{"role": "user", "content": content}],
             min(float(timeout), _direct_http.GENERATION_LIMITS.max_timeout_sec), raw_reply=True,
-            limits="generation")
+            limits="generation", **extra)
     except _direct_http.DirectChatRateLimit:
         return ProviderResult(79, failure_kind="rate_limit", detail="rate_limit")
     except _direct_http.DirectChatTruncated:
