@@ -156,16 +156,16 @@ def test_flat_live_catalog_and_financial_boundary():
     )
     assert text_game.target_matches_by_game == {"nsnake": 1}
     assert text_game.duration_class == "short"
-    assert next(c for c in catalog if c.id == "weather").duration_class == "short"
-    assert next(c for c in catalog if c.id == "yosou-oh").duration_class == "short"
-    assert next(c for c in catalog if c.id == "doushi-card").duration_class == "short"
+    assert next(c for c in catalog if c.id == "weather").duration_class == "very_short"
+    assert next(c for c in catalog if c.id == "yosou-oh").duration_class == "very_short"
+    assert next(c for c in catalog if c.id == "doushi-card").duration_class == "very_short"
     watch = next(c for c in catalog if c.id == "watch-streak")
     assert watch.duration_class == "very_short"
     assert (watch.adapter, watch.game, watch.duration_minutes) == (
         "watch_streak", "watch-streak-view", 5)
     assert next(c for c in catalog if c.id == "hanjuku-hero").duration_class == "long"
     assert next(c for c in catalog if c.id == "nethack").duration_class == "long"
-    assert next(c for c in catalog if c.id == "mystery").duration_class == "medium"
+    assert next(c for c in catalog if c.id == "mystery").duration_class == "short"
     assert all(c.target_matches is None for c in catalog)
 
 
