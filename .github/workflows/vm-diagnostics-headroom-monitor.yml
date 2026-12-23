@@ -78,9 +78,9 @@ jobs:
             if extracted="$(grep -Eoxm1 'VM operation rejected: [a-z][a-z0-9_]{0,63}' "$err")"; then
               reason="${extracted#VM operation rejected: }"
             fi
-            busy=0
-            if [[ "$reason" == 'gateway_busy' ]]; then
-              busy=1
+            deploy_race=0
+            if [[ "$reason" == 'gateway_busy' || "$reason" == 'checkout_source_unavailable' ]]; then
+              deploy_race=1
             fi
             {
               echo 'available=0'
@@ -89,14 +89,14 @@ jobs:
               echo 'usage_percent=0'
               echo 'alert=1'
               echo "diagnostics_reason=$reason"
-              echo "gateway_busy=$busy"
+              echo "deploy_race=$deploy_race"
             } >> "$GITHUB_OUTPUT"
             echo "::warning::Production diagnostics probe is unavailable (reason=${reason})."
             exit 0
           fi
           {
             echo 'diagnostics_reason=none'
-            echo 'gateway_busy=0'
+            echo 'deploy_race=0'
           } >> "$GITHUB_OUTPUT"
           printf '%s' "$diagnostics_json" > "$RUNNER_TEMP/diagnostics-headroom.json"
           python3 - "$RUNNER_TEMP/diagnostics-headroom.json" "$WARN_PERCENT" >> "$GITHUB_OUTPUT" <<'PY'
@@ -159,11 +159,11 @@ jobs:
           USAGE_PERCENT: ${{ steps.diagnostics.outputs.usage_percent }}
           SECTION_BYTES_SUMMARY: ${{ steps.diagnostics.outputs.section_bytes_summary }}
           DIAGNOSTICS_REASON: ${{ steps.diagnostics.outputs.diagnostics_reason }}
-          GATEWAY_BUSY: ${{ steps.diagnostics.outputs.gateway_busy }}
+          DEPLOY_RACE: ${{ steps.diagnostics.outputs.deploy_race }}
         run: |
           set -euo pipefail
-          if [[ "$GATEWAY_BUSY" == '1' ]]; then
-            echo "VM gateway stayed busy during the bounded retry; existing diagnostics alerts are left unchanged."
+          if [[ "$DEPLOY_RACE" == '1' ]]; then
+            echo "A deploy operation is in flight or the requested checkout is not staged yet; existing diagnostics alerts are left unchanged."
             exit 0
           fi
           title='[VM diagnostics] availability/headroom alert'
