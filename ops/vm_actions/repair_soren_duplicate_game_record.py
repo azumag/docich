@@ -496,6 +496,7 @@ def _plan(root: Path):
         report["reason"] = "rolling_mismatch"
         return report, None
     remove_count = max(0, rolling_duplicate_count - 1)
+    target_eval_score = None
     if remove_count and len(scores) != len(archives):
         report["reason"] = "rolling_mismatch"
         return report, None
@@ -504,6 +505,7 @@ def _plan(root: Path):
         if any(value != duplicate_scores[0] for value in duplicate_scores[1:]):
             report["reason"] = "rolling_mismatch"
             return report, None
+        target_eval_score = duplicate_scores[0]
         report["rolling_scores_tail_target_count"] = sum(
             1 for value in duplicate_scores if value == duplicate_scores[0]
         )
@@ -610,19 +612,42 @@ def _plan(root: Path):
         if stamp:
             score_dup_stamps.add(stamp)
     eval_indices = []
-    for idx, line in enumerate(eval_lines):
-        stamp, _ = _score_line_stamp(line)
-        if stamp is None:
-            continue
-        if _stamp_matches(stamp, score_dup_stamps):
-            eval_indices.append(idx)
+    if target_eval_score is not None:
+        eval_indices = [
+            idx for idx, line in enumerate(eval_lines)
+            if _score_line_stamp(line)[1] == target_eval_score
+        ]
+    else:
+        # Already-repaired rolling has no duplicate refs. Find any eval value
+        # that still appears the full duplicate count; otherwise it is clean.
+        by_value = {}
+        for idx, line in enumerate(eval_lines):
+            _, value = _score_line_stamp(line)
+            if value is not None:
+                by_value.setdefault(value, []).append(idx)
+        duplicate_values = [
+            indices for indices in by_value.values()
+            if len(indices) >= EXPECTED_DUPLICATES
+        ]
+        if len(duplicate_values) > 1:
+            report["reason"] = "eval_history_mismatch"
+            return report, None
+        if duplicate_values:
+            eval_indices = duplicate_values[0]
+    if not eval_indices and target_eval_score is None:
+        # Nothing to deduplicate in the eval history.
+        eval_remove_indices = set()
+        report["eval_history_dup_count_before"] = 0
+        report["eval_history_dup_count_after"] = 0
+    else:
+        if len(eval_indices) not in (1, EXPECTED_DUPLICATES):
+            report["reason"] = "eval_history_mismatch"
+            return report, None
+        eval_remove_indices = set(eval_indices[1:]) if len(eval_indices) > 1 else set()
+        report["eval_history_dup_count_before"] = len(eval_indices)
+        report["eval_history_dup_count_after"] = len(eval_indices) - len(eval_remove_indices)
     report["eval_history_dup_count_before"] = len(eval_indices)
-    if len(eval_indices) not in (1, EXPECTED_DUPLICATES):
-        report["reason"] = "eval_history_mismatch"
-        return report, None
-    eval_remove_indices = set(eval_indices[1:]) if len(eval_indices) > 1 else set()
     new_eval_lines = [line for idx, line in enumerate(eval_lines) if idx not in eval_remove_indices]
-    report["eval_history_dup_count_after"] = len(eval_indices) - len(eval_remove_indices)
 
     # Other fixed state references.
     current_path = root / CURRENT_RUN_REL

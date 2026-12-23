@@ -53,7 +53,7 @@ class RepairSorenDuplicateGameRecordTests(unittest.TestCase):
         ]
         archives = unique_names + [f"game_history/{name}" for name in archive_names]
         entry = {
-            "scores": [1000] * 39 + [7469] * count,
+            "scores": [1000] * 39 + [33000] * count,
             "games_total": 39 + count,
             "_recent_archives": archives,
             "max_types": [14] * 39 + [16] * count,
