@@ -2102,7 +2102,9 @@ def battle_step(screen: Screen, mem):
                 mem['melee_opening_candidate'] = candidate
                 if not seeded_opening:
                     _note_opening_panel(mem, b, screen)
+                from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
                 if (not seeded_opening and not mem.get('opening_menu_b_sent')
+                        and rta_battle.opening(mem, b) is None
                         and _opening_b_preempt_wanted(mem, b)):
                     mem['opening_menu_b_sent'] = {
                         'reading': reading,
@@ -2269,7 +2271,8 @@ def battle_step(screen: Screen, mem):
             # after a resolution the chart cannot follow up on.
             _release_interrupted_card_flow(
                 mem, cur, '選択済み・消費未確認のまま戦闘終了パネルへ進んだため中断')
-        return []
+        from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
+        return rta_battle.finish(mem)
     # The opening taunt can coexist with a complete HP panel. B is ignored
     # while it is visible, so do not spend any opening budget or pending wait.
     # Match only the reported phrase (including its typing prefix); other
@@ -2350,6 +2353,11 @@ def battle_step(screen: Screen, mem):
                     reason='メニュー未確認のまま致死ペースの被弾が続くため、このフレームはBを再送せず白兵A連打で耐える')
             return _power_mash(mem, cur)
         return opening_wait
+    # The speedrun chart's fight: no summon, retreat or rescue of our own first.
+    from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
+    charted = rta_battle.entry(mem, cur)
+    if charted is not None and not cur.get('card_flow'):
+        return rta_battle.step(mem, cur, charted)
     # An eligible carried egg-drop card opens before an easy melee finish:
     # the owner's rule is unconditional once the enemy egg and max-HP
     # remainder are known. A prior selection is not a new opening. At enemy
@@ -2368,10 +2376,10 @@ def battle_step(screen: Screen, mem):
                    or (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due or denial_due)
                        and not cur.get('card_flow')))
     if (not single_digit_finish and not dropper_due and not melee_followup
-            and _general_egg_rescue_recheck(mem, cur)):
+            and charted is None and _general_egg_rescue_recheck(mem, cur)):
         return _human_menu_open(cur, 'survival', mem)
     if (not single_digit_finish and not dropper_due and not melee_followup
-            and _egg_before_retreat(mem, cur)):
+            and charted is None and _egg_before_retreat(mem, cur)):
         from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _egg_drop_card_priority_pending
         card_flow = cur.get('card_flow') or {}
         active_card_path = bool(card_flow) and not card_flow.get('read_kit')
@@ -2395,7 +2403,7 @@ def battle_step(screen: Screen, mem):
     # #5157: do not wait for the old 40%-of-opening-HP/critical gate when a
     # measured losing trade has already consumed 30% and a real resource remains.
     if (not single_digit_finish and not dropper_due and not melee_followup
-            and _early_resource_rescue_needed(mem, cur)):
+            and charted is None and _early_resource_rescue_needed(mem, cur)):
         rescue = _survival_state(mem, cur)
         rescue['early_resource_triggered'] = True
         rescue['opens'] = int(rescue.get('opens') or 0) + 1
@@ -2412,7 +2420,7 @@ def battle_step(screen: Screen, mem):
                 expected_metric='damage gateを通る実携行札または本人の正数卵',
                 reason='白兵劣勢かつ開始HPから30%以上減少し、即死帯より前に実資源の救済メニューを確認')
         return _human_menu_open(cur, 'survival', mem)
-    retreat = None if melee_followup or dropper_due else _hero_retreat_open(mem, cur)
+    retreat = None if melee_followup or dropper_due or charted else _hero_retreat_open(mem, cur)
     if retreat is not None:
         return retreat
     if (_critical_survival_needed(cur) and cur.get('side') == 'defense'
@@ -2451,6 +2459,10 @@ def battle_step(screen: Screen, mem):
                               and t.get('enemy') in (None, b.enemy)
                               and t.get('step') in (None, cur.get('step'))
                               for t in _tactics(mem, cur.get('step'))))
+        # A slow reader's repeated pick puts the stage back to 'list' just as the
+        # fight returns; waiting there let クイーン use her egg.
+        fast_chain = fast_chain or (charted is not None and flow.get('stage') in ('announce', 'list')
+                                    and flow.get('card') in (cur.get('cards_selected') or ()))
         if fast_chain or melee_followup:
             _card_use_unclassified(mem, cur, ('選択後の敵HP低下と白兵復帰を実測したため、使用告知は未確認のまま白兵で追撃'
                                              if melee_followup else
@@ -2497,6 +2509,8 @@ def battle_step(screen: Screen, mem):
             if waited >= 2:
                 _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
             return []
+    if charted is not None:
+        return rta_battle.step(mem, cur, charted)
     if melee_followup:
         watch = cur['card_melee_followup']
         watch['bursts'] += 1

@@ -674,6 +674,10 @@ def _egg_recheck(mem):
 
 def _refresh_egg_priority(mem, shop, header):
     """Keep recoverable eggs first; a known skip must not starve the army."""
+    if shop.get('rta'):
+        # The chart's month plan is final: recovery and hiring spent the
+        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        return
     if refresh_soldier_egg_deferral(mem, shop, header):
         return
     key = _month_key(header) if header else None
@@ -726,6 +730,10 @@ def _prepare_recruit_egg_check(mem, shop, gold):
     no named depleted egg was read. A saved failed check is reconsidered once
     on adoption of this guard; an unverified payment is never retried.
     """
+    if shop.get('rta'):
+        # The chart's month plan is final: recovery and hiring spent the
+        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        return
     if (shop.get('recruit') not in ('pending', 'check')
             or shop.get('egg') in ('done', 'not_needed')
             or shop.get('egg_before_recruit') or egg_deferred_for_soldiers(shop)):
@@ -1366,6 +1374,10 @@ def _prioritise_recruit(mem, shop, gold):
     Includes existing cached shops on hotload. Original card purchases and
     the existing egg reserves are kept; unconfirmed deaths are not used.
     """
+    if shop.get('rta'):
+        # The chart's month plan is final: recovery and hiring spent the
+        # 100-200G the boss cards needed (2 of 4 trials, 2026-12-23).
+        return
     # Hot-loaded fixes must also revive a cash hold recorded by the old
     # partial-roster gate earlier in the *same* month. Only revive when the
     # current shortage and real held-budget checks now both approve it.
@@ -1572,7 +1584,10 @@ def _plan_extras(mem, shop, reserve, recruit):
 
 def _plan(mem, header):
     from docich.hanjuku_speedrun.hanjuku.strategy.bargains import chikujou_blocks_merchant, plan_bargains
-    shop = plan_bargains(mem, _base_month_plan(mem, header), header)
+    shop = _base_month_plan(mem, header)
+    if isinstance(shop, dict) and shop.get('rta'):
+        return shop
+    shop = plan_bargains(mem, shop, header)
     if (isinstance(shop, dict) and 'merchant_spendable_start' not in shop
             and not chikujou_blocks_merchant(mem, shop, header)):
         # The first post-築城 merchant budget is the month-end evidence for
@@ -1615,10 +1630,17 @@ def _base_month_plan(mem, header):
     _track_chapter_start_recruit_month(mem, key)
     shop = mem.get('shop')
     if shop and shop.get('key') == key:
+        if shop.get('rta'):
+            return shop
         _reserve_hero_repair(mem, shop, (header or {}).get('gold'))
         _reserve_general_repair(mem, shop, (header or {}).get('gold'))
         _limit_soldier_refill(mem, shop, header)
         return shop
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    charted = rta_chart.month_plan(mem, key, (header or {}).get('gold'))
+    if charted is not None:
+        mem['shop'] = charted
+        return charted
     return _soldier_refill_plan(mem, header, key)
 
 

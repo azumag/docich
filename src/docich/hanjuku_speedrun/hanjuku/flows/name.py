@@ -8,6 +8,9 @@ from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import kana_cell, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import _current, _options
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+
+RELEASE_MS = 50     # the menus' own batches use 35 ms; the kana grid blinks slower
 
 
 def name_step(screen: Screen, mem):
@@ -44,6 +47,16 @@ def name_step(screen: Screen, mem):
                 reason=f'カーソルが「{want}」上にあるためAで入力')
         return [pad('a')]
     tx, ty, _ = cells[0]
+    grid = [(x, y) for x, y, w in _options(screen) if x >= 50 and y >= 80]
     if abs(ty - cur[1]) > 2:
-        return [pad('down' if ty > cur[1] else 'up')]
-    return [pad('right' if tx > cur[0] else 'left')]
+        return _run('down' if ty > cur[1] else 'up', {y for _, y in grid}, cur[1], ty)
+    return _run('right' if tx > cur[0] else 'left',
+                {x for x, y in grid if abs(y - ty) <= 2}, cur[0], tx)
+
+
+def _run(button, stops, here, there):
+    """One press per visible cell on the way; the next look corrects the rest."""
+    low, high = sorted((here, there))
+    presses = sum(low < stop < high for stop in stops) + 1 if rta_chart.enabled() else 1
+    return [action for _ in range(presses)
+            for action in (pad(button), {'type': 'wait', 'ms': RELEASE_MS})][:-1]

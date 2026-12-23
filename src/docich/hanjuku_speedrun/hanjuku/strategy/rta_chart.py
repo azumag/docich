@@ -1,0 +1,296 @@
+"""Speedrun chart engine: situation rules over the orders that can start now.
+
+``arrange`` puts the matching rules' sorties ahead of the mechanical
+candidates, ``param`` answers the rules' switches and the march book lets the
+map flow keep its hands off while an army is still due. The data lives in
+``rta_charts``. ``DOCICH_HANJUKU_RTA_CHART=0`` turns the whole chart off.
+"""
+from __future__ import annotations
+
+import os
+import re
+
+from docich.hanjuku_speedrun import hanjuku_chart as chart
+from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
+from docich.hanjuku_speedrun.hanjuku.decision_log import _record
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import PARAMS, RULES
+
+ENV = 'DOCICH_HANJUKU_RTA_CHART'
+ANY = '*'
+WHEN = frozenset({'captured', 'not_captured', 'lost', 'any_lost', 'all_normal', 'boss_open', 'stock', 'stock_short', 'shopped', 'marching_max',
+                  'generals_min', 'generals_max', 'gold_min', 'gold_max'})
+# Measured 2026-12-23: アルマムーン→キカンドン, 182 cells, 2060 frames (34 s).
+# A free map is read about every 0.6-1.5 s; the margin covers the detours.
+OBSERVATIONS_PER_CELL = 0.27
+MARCH_MARGIN = 20
+
+
+def enabled() -> bool:
+    return os.environ.get(ENV, '1') != '0'
+
+
+def rules(chapter):
+    return RULES.get(chapter, ()) if enabled() else ()
+
+
+def situation(mem) -> dict:
+    chapter = mem.get('chapter') or 0
+    normal = {c for c in chart.castles(chapter) if not chart.is_boss_castle(c)}
+    captured = set(mem.get('captured') or ())
+    total = mem.get('country_general_count')
+    return {'captured': captured, 'lost': set(mem.get('lost') or ()),
+            'all_normal': bool(normal) and normal <= captured | {chart.home_castle(chapter)}
+            and not mem.get('home_lost'),
+            'boss_open': mem.get('rta_boss_open') == chapter,
+            'stock': _stock(mem), 'shopped': mem.get('rta_shopped') == chapter,
+            'marching': len(marches(mem)),
+            'generals': total.get('count') if isinstance(total, dict) else None,
+            'gold': mem.get('gold')}
+
+
+def _stock(mem) -> dict:
+    known, unseen = mem.get('card_stock') or {}, mem.get('card_bought_unseen') or {}
+    return {card: (known.get(card) or 0) + (unseen.get(card) or 0) for card in {*known, *unseen}}
+
+
+def matches(when, now) -> bool:
+    for key, want in when.items():
+        if key == 'captured':
+            ok = set(want) <= now['captured']
+        elif key == 'not_captured':
+            ok = not set(want) & now['captured']
+        elif key == 'lost':
+            ok = set(want) <= now['lost']
+        elif key == 'any_lost':
+            ok = bool(now['lost']) is want
+        elif key == 'all_normal':
+            ok = now['all_normal'] is want
+        elif key == 'boss_open':
+            ok = (now['boss_open'] or now['all_normal']) is want
+        elif key in ('stock', 'stock_short'):
+            ok = all(now['stock'].get(card, 0) >= want.count(card)
+                     for card in want) is (key == 'stock')
+        elif key == 'shopped':
+            ok = now['shopped'] is want
+        elif key == 'marching_max':
+            ok = now['marching'] <= want
+        else:
+            name, _, bound = key.rpartition('_')
+            value = now.get(name)
+            ok = type(value) is int and (value >= want if bound == 'min' else value <= want)
+        if not ok:
+            return False
+    return True
+
+
+def matched(mem) -> list:
+    table = rules(mem.get('chapter'))
+    if not table:
+        return []
+    now = situation(mem)
+    return [rule for rule in table if matches(rule['when'], now)]
+
+
+def param(mem, name, default=None):
+    assert name in PARAMS
+    return next((rule['set'][name] for rule in matched(mem) if name in rule.get('set', {})), default)
+
+
+def note_boss_open(mem):
+    """The barrier fell: measured to stay down when a side castle is lost."""
+    if rules(mem.get('chapter')):
+        mem['rta_boss_open'] = mem.get('chapter')
+
+
+def note_shopped(mem):
+    if rules(mem.get('chapter')):
+        mem['rta_shopped'] = mem.get('chapter')
+
+
+def observe(mem, records):
+    """Follow this observation's records: the month's end and arrivals."""
+    for row in records:
+        kind = row.get('decision')
+        if kind == 'month_done':
+            note_shopped(mem)
+        elif kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
+            mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
+
+
+def month_plan(mem, key, gold):
+    """The month's shopping when a rule states it, else None."""
+    want = param(mem, 'month')
+    if want is None or type(gold) is not int:
+        return None
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES, SOLDIER_CAP
+    stock, items, left = mem.get('card_stock') or {}, [], gold
+    for card, count in want['cards']:
+        have = stock.get(card)
+        need = (count - (have if type(have) is int and have > 0 else 0)
+                - sum(row[1] for row in items if row[0] == card))
+        need = min(need, left // KNOWN_PRICES[card])
+        if need > 0:
+            row = next((r for r in items if r[0] == card), None)
+            if row is None:
+                items.append([card, need])
+            else:
+                row[1] += need
+            left -= need * KNOWN_PRICES[card]
+    soldiers = max(0, min(want['soldiers'], SOLDIER_CAP, left))
+    _record(mem, 'month_plan', month=key, gold=gold, strategy_variant='rta_chart',
+            plan={'cards': [list(row) for row in items], 'soldiers': soldiers},
+            reason='チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える')
+    return {'key': key, 'items': items, 'soldiers': soldiers, 'soldiers_done': soldiers == 0,
+            'merchant_done': not items, 'variant': 'rta_chart', 'gold_start': gold, 'rta': True,
+            'reserve': 0, 'egg': None, 'recruit': None, 'chikujou': 'skipped',
+            'chikujou_last_eval': {'month': key, 'gold': gold, 'reserve': 0, 'affordable': False,
+                                   'reason': 'rta_chart'},
+            'bargain_planned': True, 'bargain_listing_planned': True}
+
+
+# -- marches on the road ---------------------------------------------------
+
+def marches(mem) -> dict:
+    """Confirmed departures whose arrival is still due, by general."""
+    book = mem.get('rta_marches')
+    return book if isinstance(book, dict) else {}
+
+
+def _cells(chapter, a, b):
+    (ax, ay), (bx, by) = chart.castles(chapter)[a], chart.castles(chapter)[b]
+    return ((ax - bx) ** 2 + (ay - by) ** 2) ** .5
+
+
+def note_departure(mem, general, source, target):
+    cells = chart.castles(mem.get('chapter') or 0)
+    if (not rules(mem.get('chapter')) or not isinstance(general, str)
+            or source not in cells or target not in cells):
+        return
+    mem['rta_marches'] = {**marches(mem), general: {
+        'target': target, 'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}}
+
+
+def tick(mem):
+    """One free-map observation: menus stop the field clock, so only these count."""
+    if marches(mem):
+        mem['rta_marches'] = {g: {**row, 'due': row['due'] - 1}
+                              for g, row in marches(mem).items() if row['due'] > 1}
+
+
+def hands_off(mem, order) -> bool:
+    """Whether this menu work should wait for the armies already on the road."""
+    if not marches(mem) or not isinstance(order, dict):
+        return False
+    status = ((mem.get('plan') or {}).get('orders') or {}).get(order.get('step'))
+    check = (order.get('roster_probe') is True or status == 'launched_unconfirmed'
+             or (order.get('source_probe') is True and order.get('purpose') == 'move'))
+    if check:
+        return param(mem, 'hold_checks', False)
+    return order.get('purpose') == 'move' and param(mem, 'hold_moves', False)
+
+
+# -- orders ----------------------------------------------------------------
+
+def fixed_kit(mem, order) -> bool:
+    """Whether this order carries exactly the cards written in it.
+
+    A chart rule's own order always does. ``bare`` extends that to the
+    mechanical side sorties, which would otherwise take the boss's cards along.
+    """
+    if not enabled():
+        return False
+    return (re.match(r'チャート\d+-', str(order.get('note') or '')) is not None
+            or bool(param(mem, 'bare', False)) and not chart.is_boss_castle(order.get('target')))
+
+
+def _kit(mem, cards, general):
+    """The held cards of a wish; a tuple inside it means the first one held."""
+    from docich.hanjuku_speedrun.hanjuku.strategy.replan import _stock_cards
+    held = _stock(mem)
+    wanted = [next((c for c in card if held.get(c)), None) if isinstance(card, tuple) else card
+              for card in cards]
+    wanted = [card for card in wanted if card is not None and (not held or held.get(card))]
+    return _stock_cards(mem, wanted, general=general) if wanted else []
+
+
+def _pick(mem, wish, names, used):
+    from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
+    free = [g for g in names if g != chart.HERO and g not in used and g not in marches(mem)
+            and g != chart_adjust.PROBE_GENERAL and not _too_hurt_to_attack(mem, g)]
+    if wish != ANY:
+        return wish if wish in free else None
+    return next(iter(_strongest_first(mem, free)), None)
+
+
+def arrange(mem, candidates, request) -> dict:
+    """The mechanical candidates with the matching rules' sorties in front."""
+    found = matched(mem)
+    if not found:
+        return candidates
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    owned = set(request.get('owned') or ())
+    garrison = request.get('garrison') or {}
+    heading = [row['target'] for row in marches(mem).values()]
+    boss_limit, boss_only = param(mem, 'boss_marches'), param(mem, 'boss_only', False)
+    stay = set(param(mem, 'stay', ()))
+    used, aimed, sends = set(), set(), []
+
+    def room(target):
+        if not chart.is_boss_castle(target):
+            return target not in heading and target not in aimed
+        planned = heading.count(target) + sum(o['target'] == target for o in sends)
+        return boss_limit is None or planned < boss_limit
+
+    def sources(wish):
+        if wish['source'] != ANY:
+            return [wish['source']] if wish['source'] in owned else []
+        return sorted(owned & set(cells), key=lambda c: (_cells(chapter, c, wish['target']), c))
+
+    chapter = mem.get('chapter') or 0
+    cells = chart.castles(chapter)
+    unread = {c for c in owned if garrison.get(c) in (None, [], ()) and (_world(mem).get('garrison') or {}).get(c) is None}
+    for wish, rule, source in ((w, r, s) for r in found for w in r.get('send', ()) for s in sources(w)):
+        target = wish['target']
+        if target in owned or not room(target):
+            continue
+        # The starting party stands at home before any list was read; the
+        # deploy flow still checks the named general on the live list.
+        blind = source in unread and wish['general'] != ANY
+        names = (wish['general'],) if blind else garrison.get(source) or ()
+        if wish['general'] == ANY and not chart.is_boss_castle(target):
+            names = [name for name in names if name not in stay]
+        general = _pick(mem, wish['general'], names, used)
+        if general is None:
+            continue
+        order = {'general': general, 'source': source, 'target': target,
+                 'cards': _kit(mem, wish['cards'], general),
+                 'after': None,
+                 'purpose': 'retake' if target in (request.get('lost') or ()) else 'attack',
+                 'note': f"チャート{rule['id']}: {general}で{target}へ"}
+        refusal = chart_adjust.startable(order, request)
+        if (refusal is not None and not (blind and refusal == 'general_unconfirmed_at_source')
+                or not routes.order_allowed(mem, order, source)):
+            continue
+        used.add(general)
+        aimed.add(target)
+        sends.append(order)
+    rest = [o for o in candidates.values()
+            if o.get('general') not in used
+            and not (o.get('general') in stay and o.get('purpose') != 'move'
+                     and not chart.is_boss_castle(o.get('target')))
+            and (o.get('purpose') == 'move' or o.get('target') not in aimed)
+            and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
+            and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
+                     and not room(o.get('target')))]
+    if param(mem, 'bare', False):
+        rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
+    ids = [rule['id'] for rule in found]
+    key = [ids, [[o['general'], o['source'], o['target']] for o in sends]]
+    if mem.get('rta_chart_seen') != key:
+        mem['rta_chart_seen'] = key
+        _record(mem, 'rta_chart', observed_metric={'rules': ids, 'sends': key[1],
+                                                   'mechanical': len(rest)},
+                reason='今の状況に合うスピードランチャートの規則で出撃順を決める' if sends
+                else '出撃を決める規則が今の状況に無いため、機械計画の候補を使う')
+    return {f"{o['purpose']}_{n}": o for n, o in enumerate((*sends, *rest), 1)}

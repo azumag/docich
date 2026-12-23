@@ -642,7 +642,9 @@ CONFIRM = {'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}
 
 def overtaken_confirm(path: Path, frame, state: dict, actions):
     """The newest capture when it has left this text frame for a command screen."""
-    if actions != [CONFIRM] or state.get('screen_kind') not in ('text', 'unknown'):
+    turning = (any(a.get('type') == 'wait' for a in actions)      # the speedrun's page burst
+               and all(a.get('type') == 'wait' or a.get('buttons') == ['a'] for a in actions))
+    if not (actions == [CONFIRM] or turning) or state.get('screen_kind') not in ('text', 'unknown'):
         return None
     try:
         fresh = read_png(path).resized()

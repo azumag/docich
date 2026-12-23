@@ -2843,6 +2843,9 @@ def battle_menu_step(screen: Screen, mem):
     flow = cur.get('card_flow')
     if screen.kind != 'battle_menu':
         return []
+    from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
+    if not flow and rta_battle.entry(mem, cur) is not None:
+        return [pad('b')]       # the chart's fight never opens an egg of its own
     _labels = {word for _, _, word in _options(screen)}
     # A measured five-item scroll owns this box even before the B fallback:
     # its きりふだ/たいきゃく-only bottom page is not a modal overlay.  An

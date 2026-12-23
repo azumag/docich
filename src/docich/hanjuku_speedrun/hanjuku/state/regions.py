@@ -248,6 +248,11 @@ KEY_OWNERSHIP = {
     'soldiers_seen_basis': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 同上根拠
     'soldiers_seen_key': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 同上キー
     'soldiers_seen_scope': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 同上スコープ
+    'story_scene': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 台本の会話場面(送り方を変える)
+    'rta_marches': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 到着待ちの行軍(メニュー操作を控える)
+    'rta_boss_open': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス城の封印が解けた章
+    'rta_shopped': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 月一を終えた章
+    'rta_chart_seen': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 直前に記録したチャート規則
     'sortie_history': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 出撃結果履歴(章の戦績)
     'source_mismatch_castle': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 出元不一致城の観測記録
     'stats': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 最終ステータス観測・new_game時previous_statsへ保持

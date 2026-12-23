@@ -14,6 +14,7 @@ from __future__ import annotations
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 # The party-screen readers live in the OS layer; re-exported for existing callers.
 from docich.hanjuku_speedrun.hanjuku.os_layer.starter_view import NAME_LEFT, NAME_RIGHT, UPPER_ROW_Y, kind, rows  # noqa: F401
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 MAX_PICKS = 3
 MAX_RETRIES = 3
@@ -53,6 +54,16 @@ def _ordered_candidates(episode, upper):
         if name not in ordered:
             ordered.append(name)
     return ordered
+
+
+def _everyone_selected(episode, selected):
+    """Fewer than three generals are left and all of them are picked.
+
+    The game asks for confirmation by itself only at three; with two it waits
+    for B (real ROM, 2026-12-23: three of eight trials stopped here).
+    """
+    listed = set(episode.get('scanned') or ())
+    return bool(selected and episode.get('scan_done') and listed and listed <= set(selected))
 
 
 def _remember_scan(episode, page):
@@ -229,7 +240,9 @@ def step(screen, mem, frame):
                     reason='下側の実先発隊欄から選択済みの将軍を確認する')
         episode['selected'] = selected
     if seen == 'starter_confirm':
-        label = 'うむッ!' if selected is not None and len(selected) == MAX_PICKS else 'いかんッ!'
+        full = selected is not None and (len(selected) == MAX_PICKS
+                                         or _everyone_selected(episode, selected))
+        label = 'うむッ!' if full else 'いかんッ!'
         positions = [(x, line.y) for line in screen.lines for x, w in line.spans()
                      if w in ('うむッ!', 'いかんッ!') and line.y >= 176]
         if len(positions) != 2:
@@ -244,7 +257,7 @@ def step(screen, mem, frame):
         episode['confirm_sent'] = label == 'うむッ!'
         _record(mem, 'starter_confirm' if episode['confirm_sent'] else 'starter_underfilled_rejected',
                 observed_metric={'selected': selected}, expected_metric={'count': MAX_PICKS},
-                reason='実先発隊3人を確認して出発を確定する' if episode['confirm_sent']
+                reason='実先発隊3人（居る将軍が3人未満なら全員）を確認して出発を確定する' if episode['confirm_sent']
                        else '先発隊3人を確認できないため選択画面に戻る')
         return [pad('a')]
     if lower is None or upper is None:
@@ -274,18 +287,29 @@ def step(screen, mem, frame):
             wrapped = (scan_steps >= 2 and page == episode['first_page']
                        and len(scanned) > len(episode['first_page']))
             bounded = scan_steps >= STARTER_SCAN_MAX_STEPS
-            if bottom or wrapped or bounded:
+            # The hand stays on the last row while a short list wraps inside
+            # the pane, so a full page can repeat for the whole budget (48
+            # observations in chapter 1). A view seen before means no name is
+            # left to find.
+            views = episode.setdefault('scan_views', [])
+            cycled = rta_chart.enabled() and current in views
+            views.append(current)
+            if bottom or wrapped or bounded or cycled:
                 episode['scan_done'] = True
                 _record(mem, 'starter_scan_complete',
                         observed_metric={'count': len(scanned), 'steps': scan_steps,
-                                         'finish': ('bottom' if bottom else
-                                                    'wrap' if wrapped else 'bounded')},
+                                         'finish': ('bottom' if bottom else 'wrap' if wrapped
+                                                    else 'cycle' if cycled else 'bounded')},
                         reason='先発隊一覧の下端・ラップアラウンド・有界ガードを確認し全候補の走査を完了する')
             else:
                 episode['scan_steps'] = scan_steps + 1
                 _record(mem, 'starter_scan', observed_metric={'count': len(scanned)},
                         reason='初期表示の4人だけでなく先発隊一覧全体を走査する')
-                return [pad('down')]
+                # Four rows are visible, so three presses never skip a name.
+                if not rta_chart.enabled():
+                    return [pad('down')]
+                gap = {'type': 'wait', 'ms': 50}
+                return [pad('down'), gap, pad('down'), gap, pad('down')]
     pending = episode.get('pending')
     if pending:
         if pending in selected:
@@ -300,6 +324,10 @@ def step(screen, mem, frame):
     ordered = _ordered_candidates(episode, upper)
     choices = [name for name in ordered
                if name not in selected and episode['attempts'].get(name, 0) < MAX_RETRIES]
+    if not choices and _everyone_selected(episode, selected):
+        _record(mem, 'starter_everyone_selected', observed_metric={'selected': selected},
+                reason='一覧の全員を選び終え3人目がいないため、Bで出発の確認へ進む')
+        return [pad('b')]
     if not choices:
         _record(mem, 'starter_unread', observed_metric={'selected': selected},
                 reason='選択可能な実将軍を確認できないため0人・不足人数での出発を保留する')

@@ -4094,7 +4094,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # stalest roster first; otherwise monthly scan/rearms can keep the
         # probe behind work that can never dispatch.
         out = {'probe_stuck_1': probe, **out}
-    return out
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    return rta_chart.arrange(mem, out, situation)
 
 
 STALE_ROSTER_PROBE_INTERVAL = 300
