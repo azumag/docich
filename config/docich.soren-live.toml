@@ -59,6 +59,8 @@ interval_minutes = 30
 # 通常終了後から次コーナー開始までの待ち時間（分）。2026-12-20 オーナー判断:
 # 短いコーナーは15分、中程度は30分、半熟英雄など長時間も暫定30分。
 short_gap_minutes = 15
+# ごく短い枠（連続視聴ランキング等）の終了後ギャップ。2026-12-23 オーナー指定: 5分。
+very_short_gap_minutes = 5
 medium_gap_minutes = 30
 long_gap_minutes = 30
 # 同一cornerの再選択を許すまでのrolling窓。予約・実開始・終了・手動使用を数える。
@@ -102,6 +104,10 @@ corners = [
   # 自動抽選に組み入れる（WebUI からの手動予約も従来どおり可能）。
   # コーナー紹介と上位3名のrankingを、共有 audio worker の既定音声で2発話する。
   { id = "yosou-oh", adapter = "yoso", duration_class = "short", game = "yosou-view", enabled = true, audio_enabled = true, duration_minutes = 4 },
+  # 連続視聴ランキング: Twitchチャットの視聴記録（watch-streak）を集計し、
+  # 連続視聴回数の上位を表示する。2026-12-23 オーナー依頼で追加。
+  # 5分のごく短い枠で、終了後の間隔も5分（very_short_gap_minutes）。
+  { id = "watch-streak", adapter = "watch_streak", duration_class = "very_short", game = "watch-streak-view", enabled = true, duration_minutes = 5, audio_enabled = true },
   # 同志カード大賞: TwiCaの opt-in 済みランキングから集計済みの4部門を表示する。
   # 公開は配信者単位の opt-in（既定OFF・設定UI無し）で、未 opt-in は 404 になり
   # 当該コーナーは開始しない。privacy 方針（周知・非表示申請は行わない。不適切名は

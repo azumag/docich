@@ -134,7 +134,8 @@ def test_flat_live_catalog_and_financial_boundary():
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
                                      "trpg-corner", "communist-law-simulator",
-                                     "kenbun", "research-paper", "ai-civilization-observer", "jiji-news"}
+                                     "kenbun", "research-paper", "ai-civilization-observer", "jiji-news",
+                                     "watch-streak"}
     assert all(c.live_eligible is False for c in catalog)
     # 2026-10-24 オーナー指示 (#2694) で自動抽選へ復帰。
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
@@ -158,6 +159,10 @@ def test_flat_live_catalog_and_financial_boundary():
     assert next(c for c in catalog if c.id == "weather").duration_class == "short"
     assert next(c for c in catalog if c.id == "yosou-oh").duration_class == "short"
     assert next(c for c in catalog if c.id == "doushi-card").duration_class == "short"
+    watch = next(c for c in catalog if c.id == "watch-streak")
+    assert watch.duration_class == "very_short"
+    assert (watch.adapter, watch.game, watch.duration_minutes) == (
+        "watch_streak", "watch-streak-view", 5)
     assert next(c for c in catalog if c.id == "hanjuku-hero").duration_class == "long"
     assert next(c for c in catalog if c.id == "nethack").duration_class == "long"
     assert next(c for c in catalog if c.id == "mystery").duration_class == "medium"
@@ -173,9 +178,11 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # 2026-12-09 オーナー判断: 自動抽選対象の増加に合わせた30分間隔。
     assert raw["interval_minutes"] == 30
     assert raw["short_gap_minutes"] == 15
+    assert raw["very_short_gap_minutes"] == 5
     assert raw["medium_gap_minutes"] == 30
     assert raw["long_gap_minutes"] == 30
     assert configured_post_corner_gap_seconds(g, "short") == 900
+    assert configured_post_corner_gap_seconds(g, "very_short") == 300
     assert configured_post_corner_gap_seconds(g, "medium") == 1800
     assert configured_post_corner_gap_seconds(g, "long") == 1800
     assert raw["prediction_hold_wait_minutes"] == 90
@@ -195,7 +202,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # #1705: ai-civilization-observer (manual-only) → 28本。
     # 2026-12-19 オーナー指示: 10個の newcorner 行を1つの見聞コーナー親枠へ統合 → 19本。
     # 2026-12-19: chart-659 廃止（paper コーナーと重複）→ 18本。
-    assert len(catalog) == 18
+    # 2026-12-23: 連続視聴ランキング追加 → 19本。
+    assert len(catalog) == 19
     # 2026-12-19 オーナー指示: 連鎖パズル対戦は設計やり直しまで停止する。
     puyo = next(c for c in catalog if c.id == "puyo-corner")
     assert not puyo.enabled and puyo.manual_only and puyo.audio_enabled
@@ -426,9 +434,10 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
     # 2026-12-19 オーナー指示: trpg/research/ai-civ は自動抽選対象、
     # 連鎖パズル対戦は設計やり直しまで停止。
     # 2026-12-23: hanjuku-speedrun を自動抽選へ追加。
-    assert len(eligible) == 14
+    assert len(eligible) == 15
     assert {"hanjuku-speedrun", "paper", "meriken", "text-game", "nethack", "tsuitate",
-            "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
+            "yosou-oh", "doushi-card", "mystery", "communist-law-simulator",
+            "watch-streak"} <= set(eligible)
     assert excluded == {
                         # docich#5584/#1716/#1717/#1707: the new corner adapters are ineligible
                         # while DOCICH_NEW_CORNER_ENABLED is off (default),
@@ -442,7 +451,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 13 and "tsuitate" not in eligible
+    assert len(eligible) == 14 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).

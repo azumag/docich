@@ -1911,6 +1911,7 @@ CORNER_MANUAL_STATE_FILES = (
     "retro_corner", "retro_corner_manual", "paper_corner", "paper_corner_manual",
     "soren91_corner", "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
     "weather_corner", "tsuitate_corner", "yoso_corner",
+    "watch_streak_corner",
     "doushi_corner", "mystery_corner",
     "puyo_program",
     "lawsim_corner",
@@ -1951,7 +1952,7 @@ _CORNER_MANUAL_LAUNCHERS = {
     "paper": ("docich-paper-corner-manual", False, False),
 }
 # Weather uses the durable common queue; it has no detached one-off runner.
-_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "jiji_news", "newcorner", "kenbun"})
+_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "watch_streak", "doushi", "puyo", "trpg", "jiji_news", "newcorner", "kenbun"})
 # hanjuku-hero (#2024) は非CLIゲームのため one-off runner を使えない。開始は
 # docich.hanjuku_corner / start-hanjuku と同じ共通 coordinator への durable 予約
 # (CornerRotationManager.queue_manual) で行う。adapter が game のままなので
@@ -1963,6 +1964,7 @@ _CORNER_QUEUED_MANUAL_LABELS = {
     "weather": ("weather", "天気"),
     "tsuitate": ("tsuitate", "衝立将棋"),
     "yoso": ("yoso", "予想王"),
+    "watch_streak": ("watch-streak", "連続視聴ランキング"),
     "doushi": ("doushi", "同志カード"),
     "puyo": ("puyo", "連鎖パズル対戦"),
     "trpg": ("trpg", "TRPG"),
@@ -1979,6 +1981,7 @@ _MANUAL_RESERVATION_CORNERS = frozenset({
     "soren91", "paper",
     "meriken", "tsuitate",
     "yosou-oh",
+    "watch-streak",
     "doushi-card",
     "puyo-corner",
     "trpg-corner",
@@ -2501,6 +2504,7 @@ def _corners_view(g: GlobalConfig, soren_root=None) -> dict[str, Any]:
                              "queue-timeout", "beta-stopped", "manual", "match-timeout",
                              "operator-moved-during-tsuitate",
                              "operator-moved-during-yosou",
+                             "operator-moved-during-watch-streak",
                              "operator-moved-during-doushi",
                              "duration",
                              "audio-complete", "session-unavailable",
@@ -2540,6 +2544,7 @@ _CORNER_STATE_FILE_BY_ADAPTER = {
     "weather": "weather_corner",
     "tsuitate": "tsuitate_corner",
     "yoso": "yoso_corner",
+    "watch_streak": "watch_streak_corner",
     "doushi": "doushi_corner",
     "puyo": "puyo_program",
     "trpg": "trpg_corner_state",
@@ -5735,12 +5740,14 @@ class _Handler(BaseHTTPRequestHandler):
             PuyoCornerAdapter,
             TrpgCornerAdapter,
             TsuitateCornerAdapter,
+            WatchStreakCornerAdapter,
             WeatherCornerAdapter,
             YosoCornerAdapter,
         )
         from .tsuitate_corner import TsuitateCornerError
         from .weather_corner import WeatherCornerError
         from .yoso_corner import YosoCornerError
+        from .watch_streak_corner import WatchStreakCornerError
         from .doushi_corner import DoushiCornerError
         from .jiji_news_corner import JijiNewsCornerError
         from .mystery_corner import MysteryCornerError
@@ -5752,6 +5759,7 @@ class _Handler(BaseHTTPRequestHandler):
             "weather": WeatherCornerAdapter,
             "tsuitate": TsuitateCornerAdapter,
             "yoso": YosoCornerAdapter,
+            "watch_streak": WatchStreakCornerAdapter,
             "doushi": DoushiCornerAdapter,
             "jiji_news": JijiNewsCornerAdapter,
             "puyo": PuyoCornerAdapter,
@@ -5790,7 +5798,7 @@ class _Handler(BaseHTTPRequestHandler):
                                   reasons.get(exc.reason_code, "コーナーの状態を確認できません"))
             return 409
         except (OSError, ValueError, WeatherCornerError, TsuitateCornerError,
-                YosoCornerError, DoushiCornerError, JijiNewsCornerError, PuyoProgramError,
+                YosoCornerError, WatchStreakCornerError, DoushiCornerError, JijiNewsCornerError, PuyoProgramError,
                 MysteryCornerError, TrpgProgramError, NewCornerError):
             self._send_error_json(409, f"{code_prefix}_manual_unavailable",
                                   f"{label}の設定または所有者の状態を確認できません")

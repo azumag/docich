@@ -155,7 +155,7 @@ def test_production_catalog_enables_doushi_card_in_auto_rotation():
     # #1705: ai-civilization-observer (manual-only) → 28本。
     # 2026-12-19: 10個の newcorner 行を見聞コーナー親枠へ統合 → 19本。
     # 2026-12-19: chart-659 廃止 → 18本。
-    assert len(catalog) == 18
+    assert len(catalog) == 19
     row = next(c for c in catalog if c.id == "doushi-card")
     assert (row.adapter, row.game) == ("doushi", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False

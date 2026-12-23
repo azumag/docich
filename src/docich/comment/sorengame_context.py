@@ -26,6 +26,7 @@ SOREN91_GAME_STATE_NOTE = (
 #: 配信ネイティブのコーナー view。ケースの内容は state dir の payload から読む。
 MYSTERY_VIEW = "mystery-view"
 YOSOU_VIEW = "yosou-view"
+WATCH_STREAK_VIEW = "watch-streak-view"
 DOUSHI_VIEW = game_profile.DOUSHI_VIEW
 MYSTERY_PHASE_LABELS = {
     "intro": "事件発生",
@@ -56,6 +57,7 @@ GAME_BLURBS = {
     game_profile.SPEEDRUN: game_profile.SPEEDRUN_BLURB,
     "paper-view": paper_corner_profile.BLURB,
     game_profile.TSUITATE_VIEW: "AIついたて将棋コーナー。相手の駒が見えない将棋を同志AIが1局指す",
+    WATCH_STREAK_VIEW: "連続視聴ランキング。Twitchの視聴記録（watch-streak）で連続視聴回数の上位を発表する",
     DOUSHI_VIEW: game_profile.DOUSHI_BLURB,
     "external-video-view": (
         "特別コーナー。配信者のPCで遊んでいるゲームの映像をOBSから受けて映している。"
@@ -133,6 +135,8 @@ class SorenGameContextProvider:
             game_state = self._mystery_state_context(canonical_path.parent)
         elif game == YOSOU_VIEW:
             game_state = self._yosou_state_context(canonical_path.parent)
+        elif game == WATCH_STREAK_VIEW:
+            game_state = self._watch_streak_state_context(canonical_path.parent)
         elif game == DOUSHI_VIEW:
             game_state = self._doushi_state_context(canonical_path.parent)
         elif isinstance(game, str) and game != "sorengame":
@@ -233,6 +237,28 @@ class SorenGameContextProvider:
                 rounds = top.get("rounds") if type(top.get("rounds")) is int else 0
                 hits = top.get("hits") if type(top.get("hits")) is int else 0
                 parts.append(f"的中率トップは同志{name}（{rounds}回中{hits}回）。")
+        parts.append("画面に無い数字や順位は創作しないこと。")
+        return "\n".join(parts)[:600]
+
+    def _watch_streak_state_context(self, state_dir: Path) -> str:
+        """Bounded summary of the airing watch-streak ranking for replies."""
+        fallback = game_profile.non_soviet_game_state(
+            WATCH_STREAK_VIEW, GAME_BLURBS.get(WATCH_STREAK_VIEW, ""))
+        try:
+            from .. import watch_streak_leaderboard as leaderboard
+
+            ledger = leaderboard.load(state_dir / leaderboard.FILE)
+            rows = leaderboard.ranking(ledger, limit=3)
+            counts = leaderboard.stats(ledger)
+        except Exception:
+            return fallback
+        parts = ["- いまは連続視聴ランキングのコーナー中です。Twitchの視聴記録を集計しています。"]
+        parts.append(f"記録済みの視聴者は{counts.get('viewers') or 0}名。")
+        for row in rows:
+            name = " ".join(str(row.get("user_name") or "").split())[:24]
+            streak = row.get("streak") if type(row.get("streak")) is int else 0
+            if name:
+                parts.append(f"{row.get('rank')}位は同志{name}（{streak}連続視聴）。")
         parts.append("画面に無い数字や順位は創作しないこと。")
         return "\n".join(parts)[:600]
 
