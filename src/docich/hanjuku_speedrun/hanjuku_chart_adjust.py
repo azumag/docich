@@ -221,7 +221,9 @@ def startable(order, request) -> str | None:
     lost = set(request.get('lost') or ())
     if source in lost:
         return 'source_lost'
-    if general == chart.HERO and not (order.get('purpose') == 'move'
+    hero_attack = (order.get('purpose') != 'move' and request.get('chapter') in (1, 2)
+                   and not chart.is_boss_castle(order.get('target')))
+    if general == chart.HERO and not hero_attack and not (order.get('purpose') == 'move'
                                       and (chart.corridor_march(request.get('chapter'))
                                            # Owner 2026-11-18: the hero moves to
                                            # the chapter-11 hub to recruit there.

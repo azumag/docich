@@ -123,7 +123,7 @@ def month_plan(mem, key, gold):
     if want is None or type(gold) is not int:
         return None
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES, SOLDIER_CAP
-    stock, items, left = mem.get('card_stock') or {}, [], gold
+    stock, items, left = _stock(mem), [], gold
     for card, count in want['cards']:
         have = stock.get(card)
         need = (count - (have if type(have) is int and have > 0 else 0)
@@ -215,8 +215,11 @@ def _kit(mem, cards, general):
 
 def _pick(mem, wish, names, used):
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
-    free = [g for g in names if g != chart.HERO and g not in used and g not in marches(mem)
+    free = [g for g in names if g not in used and g not in marches(mem)
             and g != chart_adjust.PROBE_GENERAL and not _too_hurt_to_attack(mem, g)]
+    if wish == chart.HERO:
+        return chart.HERO if chart.HERO in free else None
+    free = [g for g in free if g != chart.HERO]
     if wish != ANY:
         return wish if wish in free else None
     return next(iter(_strongest_first(mem, free)), None)
@@ -283,6 +286,8 @@ def arrange(mem, candidates, request) -> dict:
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
             and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
                      and not room(o.get('target')))]
+    if param(mem, 'chart_only', False):
+        rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
         rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
     ids = [rule['id'] for rule in found]

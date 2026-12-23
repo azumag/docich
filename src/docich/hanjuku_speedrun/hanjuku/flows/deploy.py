@@ -3660,7 +3660,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 narrowed = True
                 _note_scan_backed_recovery(screen, mem, order, scan,
                                            {**failure_metric, 'hold_count': hold_count})
-            candidates = (_order_hero_alternatives(order, mem, present)
+            hero_attack = (order['general'] == NAME and order.get('purpose') != 'move'
+                           and hero_attack_sortie_allowed(order, mem))
+            candidates = ([] if hero_attack else _order_hero_alternatives(order, mem, present)
                           if order['general'] == NAME or _is_boss_order(order, mem)
                           or order.get('source_probe') is True else [])
             unavailable = (_en_route(mem)[0]
