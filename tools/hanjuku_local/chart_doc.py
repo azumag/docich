@@ -35,6 +35,7 @@ WHEN = {
     'marching_max': lambda v: f'行軍中が{v}隊以下',
     'generals_min': lambda v: f'将軍が{v}人以上', 'generals_max': lambda v: f'将軍が{v}人以下',
     'gold_min': lambda v: f'所持金が{v}G以上', 'gold_max': lambda v: f'所持金が{v}G以下',
+    'guarded': lambda v: f"{'・'.join(v)}に脇の将軍がいる",
 }
 SET = {
     'hold_checks': lambda v: '行軍中は確認のメニューを開かない' if v else '行軍中も確認する',
