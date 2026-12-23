@@ -137,6 +137,11 @@ class AssessTests(unittest.TestCase):
                     "phase": "ready",
                     "active_game": "geography-world-view",
                 },
+                "trpg_corner": {
+                    "readable": True,
+                    "status": "completed",
+                    "end_reason": "session-unavailable",
+                },
                 "trpg_ledger": {
                     "present": True,
                     "readable": True,
@@ -171,10 +176,15 @@ class AssessTests(unittest.TestCase):
             "last_result_corner": "trpg-corner",
             "last_result_status": "completed",
             "last_result_age_sec": 77,
+            "trpg_ledger_present": "present",
+            "trpg_ledger_readable": "readable",
+            "trpg_ledger_entries_count": 1,
             "trpg_outcome": "completed",
             "trpg_vote_source": "twitch-poll",
             "trpg_poll_votes_total": 4,
             "trpg_age_sec": 33,
+            "trpg_state_status": "completed",
+            "trpg_state_end_reason": "session-unavailable",
             "next_corner": "geography-world",
             "next_corner_due_in_sec": 120,
             "next_corner_updated_age_sec": 20,
@@ -183,6 +193,8 @@ class AssessTests(unittest.TestCase):
         document["diagnostics"]["corners"]["game_switch"]["active_game"] = "SECRET/unsafe"
         document["diagnostics"]["corners"]["new_corner"]["status"] = "do/not-publish"
         document["diagnostics"]["corners"]["new_corner"]["end_reason"] = "SECRET/unsafe"
+        document["diagnostics"]["corners"]["trpg_corner"]["status"] = "SECRET/unsafe"
+        document["diagnostics"]["corners"]["trpg_corner"]["end_reason"] = "SECRET/unsafe"
         document["diagnostics"]["corners"]["corner_rotation"].update(
             pending_corner="SECRET/unsafe", pending_phase="free-text", pending_age_sec=999999,
             last_result_corner="SECRET/unsafe", last_result_status="free-text", last_result_age_sec=3000000,
@@ -202,6 +214,8 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["next_corner"], "none")
         self.assertEqual(snapshot["next_corner_due_in_sec"], -99999)
         self.assertEqual(snapshot["next_corner_updated_age_sec"], -1)
+        self.assertEqual(snapshot["trpg_state_status"], "absent")
+        self.assertEqual(snapshot["trpg_state_end_reason"], "none")
         self.assertNotIn("hanjuku_mirror", snapshot)
 
     def test_snapshot_projects_manual_queue_presence_without_identity(self):
@@ -1149,6 +1163,15 @@ class AssessTests(unittest.TestCase):
         }))
         self.assertNotIn("pending_unowned", [row["code"] for row in owned["rotation"]])
 
+        trpg_owned = health.assess(base_document(rotation={
+            "pending": True,
+            "pending_corner": "trpg-corner",
+            "pending_phase": "dispatched",
+            "pending_age_sec": 86400,
+            "pending_owner": "trpg_corner",
+        }))
+        self.assertNotIn("pending_unowned", [row["code"] for row in trpg_owned["rotation"]])
+
     def test_unknown_pending_age_minus_one_never_looks_fresh_or_old(self):
         assessment = health.assess(base_document(rotation={
             "pending": True,
@@ -1345,6 +1368,8 @@ class RunTests(unittest.TestCase):
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn("last_result=none/unknown", snapshot)
         self.assertIn("trpg_last=none/none", snapshot)
+        self.assertIn("trpg_ledger=unknown/unknown/-1", snapshot)
+        self.assertIn("trpg_state=absent/none", snapshot)
         self.assertIn("new_corner_end_reason=none", snapshot)
         self.assertIn("new_corner_start_failure=none", snapshot)
 

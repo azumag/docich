@@ -243,7 +243,8 @@ def test_units_and_deploy_wiring():
 
 
 def test_optional_scopes_are_requested_but_never_required():
-    assert oauth.OPTIONAL_SCOPES == ("channel:manage:raids", "moderator:read:followers")
+    assert oauth.OPTIONAL_SCOPES == (
+        "channel:manage:raids", "moderator:read:followers", "channel:manage:redemptions")
     assert not set(oauth.OPTIONAL_SCOPES) & set(oauth.REQUIRED_SCOPES)
 
 

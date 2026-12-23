@@ -31,6 +31,7 @@ ChatGPT → GitHub Actions → owner-only VM gateway → sanitized read-only dia
   production の任意コマンド結果を Actions へ公開してはならない。
 - `stream_title_sync` は Soren の owner-only journal 1ファイルだけを読む。最大32KiB、最新行だけを許可schemaで検証し、現在の Soren gitlink SHA と一致し15分以内の記録に限って platform enum / skip reason を表示する。
 - `severity_triggers` は固定 enum の boolean だけを持つ帰属表。collector は budget 適用後、gateway は sanitize/projection 後の最終出力で、`status` が `warn` / `critical` なら少なくとも1つの trigger が boolean `true` であることを再検査する。既知 trigger が全て false の warn/critical だけを `severity_unattributed=true` にし、正常系や既に帰属済みの trigger を上書きしない。
+- `channel_point_requests` はチャネルポイントのリクエスト引き換えを issue 化する oneshot poller の固定 health だけを投影する。`status`、時刻、件数、fixed enum の errors/reward kinds に限定し、issue URL・reward ID・視聴者名・視聴者入力は出さない。未認可や reward title conflict は runtime 全体の severity へ直接結合せず、同 section の status として観測する。
 - `stream` は gateway_entry が直接配信の `size` / `fps` / `video_kbps` だけを secret なしで投影する。旧 soviet_now owner 専用の `configure_linux_stream_profile.sh` は direct-stream  ownership 移行で退役したため、その reference 側だけが欠ける `stream_profile_comparison_unavailable` は観測不能の情報として扱い、runtime severity を上げない。effective 値の欠落、または完全な reference に対する drift は従来どおり warn で、`stream_profile_comparison_unavailable` / `stream_profile_drift` trigger に帰属する。
 
 ## ゲスト OS 無応答時は diagnostics を使えない

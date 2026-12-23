@@ -1,0 +1,12 @@
+[Unit]
+Description=Create GitHub issues from Twitch channel-point request redemptions
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__DOCICH_ROOT__
+ExecStart=__DOCICH_ROOT__/bin/docich-channel-point-requests --config __DOCICH_ROOT__/config/docich.soren-live.toml poll
+TimeoutStartSec=120
+UMask=0077
+Nice=10

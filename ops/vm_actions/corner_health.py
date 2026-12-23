@@ -64,6 +64,7 @@ CORNER_STATE_NAMES = (
     "soren91_corner_manual",
     "weather_corner",
     "new_corner",
+    "trpg_corner",
 )
 
 # Fixed latch taxonomy (docich.corner_rotation.ERROR_KINDS /
@@ -88,7 +89,7 @@ FAILED_CORNER_REASONS = frozenset({
     "stale-owner-admin-released",
 })
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
-PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
+PENDING_OWNERS = frozenset({"absent", "none", "unknown", "trpg_corner", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
 LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
 TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
@@ -434,14 +435,19 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
     switch = corners.get("game_switch")
     if not isinstance(switch, dict):
         switch = {}
-    new_corner = _corner_state_entries(corners, rotation).get("new_corner")
+    corner_states = _corner_state_entries(corners, rotation)
+    new_corner = corner_states.get("new_corner")
     if not isinstance(new_corner, dict):
         new_corner = {}
+    trpg_corner = corner_states.get("trpg_corner")
+    if not isinstance(trpg_corner, dict):
+        trpg_corner = {}
     if now is None:
         now = time.time()
     trpg = corners.get("trpg_ledger")
     if not isinstance(trpg, dict):
         trpg = {}
+    trpg_projection = isinstance(trpg, dict) and ("present" in trpg or "readable" in trpg)
     trpg_entries = trpg.get("entries_count")
     trpg_has_entry = type(trpg_entries) is int and trpg_entries > 0
     trpg_age = trpg.get("latest_age_sec")
@@ -478,6 +484,15 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         "last_result_age_sec": (
             last_age if type(last_age) is int and 0 <= last_age <= 30 * 86400 else -1
         ),
+        "trpg_ledger_present": (
+            "present" if trpg.get("present") is True else "absent" if trpg_projection else "unknown"
+        ),
+        "trpg_ledger_readable": (
+            "readable" if trpg.get("readable") is True else "unreadable" if trpg_projection else "unknown"
+        ),
+        "trpg_ledger_entries_count": (
+            trpg_entries if type(trpg_entries) is int and 0 <= trpg_entries <= 1000 else -1
+        ),
         "trpg_outcome": (
             _fixed(trpg.get("latest_outcome"), TRPG_RUN_OUTCOMES) if trpg_has_entry else "none"
         ),
@@ -490,6 +505,8 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         "trpg_age_sec": (
             trpg_age if type(trpg_age) is int and 0 <= trpg_age <= 30 * 86400 else -1
         ),
+        "trpg_state_status": _safe_id(trpg_corner.get("status")) or "absent",
+        "trpg_state_end_reason": _safe_id(trpg_corner.get("end_reason")) or "none",
         "next_corner": _safe_id(rotation.get("next_corner")) or "none",
         "next_corner_due_in_sec": (
             next_due if type(next_due) is int and -3600 <= next_due <= 86400 else -99999
@@ -1236,8 +1253,10 @@ def run(
             f"last_result={snapshot['last_result_corner']}/{snapshot['last_result_status']} "
             f"last_result_age_sec={snapshot['last_result_age_sec']} "
             f"trpg_last={snapshot['trpg_outcome']}/{snapshot['trpg_vote_source']} "
+            f"trpg_ledger={snapshot['trpg_ledger_present']}/{snapshot['trpg_ledger_readable']}/{snapshot['trpg_ledger_entries_count']} "
             f"trpg_poll_votes={snapshot['trpg_poll_votes_total']} "
             f"trpg_age_sec={snapshot['trpg_age_sec']} "
+            f"trpg_state={snapshot['trpg_state_status']}/{snapshot['trpg_state_end_reason']} "
             f"next_corner={snapshot['next_corner']} "
             f"next_due_in_sec={snapshot['next_corner_due_in_sec']} "
             f"next_notice_age_sec={snapshot['next_corner_updated_age_sec']}"

@@ -191,6 +191,24 @@ def test_motion_without_an_open_alert_does_nothing(tmp_path):
     assert runner.kinds() == ["list"]
 
 
+def test_a_baseline_inside_the_cdn_window_skips_the_comparison(tmp_path):
+    runner = FakeRunner()
+    before = frozen_state(2, streak=1)
+    state_file = tmp_path / "state.json"
+    state_file.write_text(json.dumps(before), encoding="utf-8")
+    code = probe.run(
+        ["--repo", "azumag/docich", "--state-file", str(state_file),
+         "--run-id", "99", "--now", "2026-12-23T18:00:00+00:00"],
+        runner=runner, urlopen=live_urlopen(), log=lambda line: None)
+    # The CDN caches thumbnails for five minutes, so a two-minute gap means
+    # both samples are the same cached object: byte-identical even for live
+    # content.  The comparison must not count that as a frozen measurement,
+    # and the older baseline is kept so the next run can span a cache window.
+    assert code == probe.EXIT_UNAVAILABLE
+    assert json.loads(state_file.read_text(encoding="utf-8")) == before
+    assert runner.kinds() == []
+
+
 def test_a_stale_baseline_resets_the_streak(tmp_path):
     runner = FakeRunner()
     code, out = run_probe(tmp_path, runner, state=frozen_state(200, streak=2))

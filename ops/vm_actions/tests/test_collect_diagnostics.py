@@ -197,6 +197,38 @@ def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
     assert "free-text" not in json.dumps(output)
 
 
+def test_trpg_corner_projection_is_fixed_and_includes_session_end_reason(tmp_path):
+    module = load_collector()
+    (tmp_path / "trpg_corner_state.json").write_text(json.dumps({
+        "schema_version": 1,
+        "game": "trpg-view",
+        "status": "completed",
+        "end_reason": "session-unavailable",
+        "requested_at": 10,
+        "started_at": 20,
+        "completed_at": 80,
+        "rotation_request_id": "DO-NOT-PUBLISH-REQUEST",
+        "previous_runtime_identity": {"lease_id": "DO-NOT-PUBLISH-LEASE"},
+        "restored_runtime_identity": {"lease_id": "DO-NOT-PUBLISH-LEASE"},
+        "last_error": "DO-NOT-PUBLISH-ERROR",
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["trpg_corner"]
+    assert projection["present"] is True
+    assert projection["readable"] is True
+    assert projection["status"] == "completed"
+    assert projection["game"] == "trpg-view"
+    assert projection["end_reason"] == "session-unavailable"
+    assert projection["completed_at"] == 80
+    serialized = json.dumps(output)
+    assert "DO-NOT-PUBLISH" not in serialized
+    assert "rotation_request_id" not in serialized
+    assert "runtime_identity" not in serialized
+    assert "last_error" not in projection
+    assert "DO-NOT-PUBLISH-ERROR" not in serialized
+
+
 def test_trpg_ledger_projection_is_fixed_and_never_emits_ledger_text(tmp_path):
     module = load_collector()
     directory = tmp_path / "trpg"
@@ -1954,6 +1986,9 @@ def test_corners_hard_keep_entries_never_stub():
                            'pad':'c'*8000},
         'soren_game':{'present':True,'readable':True,'state':'MOVE',
                       'age_sec':5400,'runner_alive':True},
+        'trpg_ledger':{'present':True,'readable':True,'entries_count':1,
+                       'latest_outcome':'completed','latest_vote_source':'twitch-poll',
+                       'latest_poll_votes_total':4,'latest_age_sec':33},
         'retro_corner':{'present':True,'readable':True,'status':'active',
                         'game':'hanjuku-hero','evidence':'x'*6000},
     }
@@ -1973,6 +2008,8 @@ def test_corners_hard_keep_entries_never_stub():
     assert dec['corner_rotation']['pad']=='c'*8000
     assert dec['soren_game']['state']=='MOVE'
     assert dec['soren_game']['age_sec']==5400
+    assert dec['trpg_ledger']['entries_count']==1
+    assert dec['trpg_ledger']['latest_vote_source']=='twitch-poll'
     assert dec['retro_corner']['output_omitted']=='hard_ceiling'
 
 
@@ -1999,6 +2036,9 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
                                 'error_kind':'execution-error'}]},
         'soren_game':{'present':True,'readable':True,'state':'MOVE',
                       'age_sec':5400,'runner_alive':True},
+        'trpg_ledger':{'present':True,'readable':True,'entries_count':1,
+                       'latest_outcome':'completed','latest_vote_source':'twitch-poll',
+                       'latest_poll_votes_total':4,'latest_age_sec':33},
         'retro_corner':{'present':True,'readable':True,'status':'active',
                         'game':'hanjuku-hero','evidence':'x'*8000},
         'tsuitate_corner':{'present':True,'readable':True,'status':'failed',
@@ -2032,6 +2072,8 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert dec['soren_game']['state']=='MOVE'
     assert dec['soren_game']['age_sec']==5400
     assert dec['soren_game']['runner_alive'] is True
+    assert dec['trpg_ledger']['entries_count']==1
+    assert dec['trpg_ledger']['latest_vote_source']=='twitch-poll'
     rows=dec['corner_rotation']['failed_corners']
     assert [row['corner'] for row in rows]==['hanjuku-hero','nsnake']
     assert rows[0]['error_kind']=='execution-error'
@@ -4524,6 +4566,26 @@ def test_rotation_latch_projects_fixed_identity_without_request_id(tmp_path):
     assert projection["pending_owner_status"] == "active"
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
     assert "SECRET" not in json.dumps(output)
+
+
+def test_rotation_pending_owner_includes_trpg_corner_state(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "running",
+        "pending": {"corner": "trpg-corner", "phase": "dispatched", "selected_at": 40.0,
+                    "request_id": "DO-NOT-PUBLISH-REQUEST"},
+    }))
+    (tmp_path / "trpg_corner.json").write_text(json.dumps({
+        "game": "trpg-view", "status": "active",
+        "rotation_request_id": "DO-NOT-PUBLISH-REQUEST",
+        "scenario": "DO-NOT-PUBLISH-SCENARIO",
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["corner_rotation"]
+    assert projection["pending_owner"] == "trpg_corner"
+    assert projection["pending_owner_status"] == "active"
+    assert "DO-NOT-PUBLISH" not in json.dumps(output)
 
 
 def test_rotation_pending_owner_never_claims_none_from_unreadable_state(tmp_path):

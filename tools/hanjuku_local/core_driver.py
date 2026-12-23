@@ -581,6 +581,28 @@ class CoreDriver:
                 self._tap(buttons, hold_ms)
                 sent.append(types.SimpleNamespace(
                     type='pad', buttons=list(buttons), hold_ms=hold_ms))
+            elif kind == 'tap_seq':
+                buttons = [button for button in action.get('buttons') or ()
+                           if button in libretro_core.BUTTON_IDS]
+                hold_ms = action.get('hold_ms', 50)
+                gap_ms = action.get('gap_ms', 50)
+                count = action.get('count', 1)
+                if not isinstance(hold_ms, int) or hold_ms < 0:
+                    hold_ms = 50
+                if not isinstance(gap_ms, int) or gap_ms < 0:
+                    gap_ms = 50
+                if not isinstance(count, int) or count < 1:
+                    count = 1
+                if not buttons:
+                    self._log('[drv] hold (empty tap_seq)')
+                    continue
+                for _ in range(count):
+                    self._tap(buttons, hold_ms)
+                    if gap_ms:
+                        frames = max(1, round(gap_ms * self.config.fps / 1000.0))
+                        self._run_frames(min(MAX_HOLD_FRAMES, frames))
+                sent.append(types.SimpleNamespace(
+                    type='tap_seq', buttons=list(buttons), hold_ms=hold_ms))
             elif kind == 'wait':
                 ms = action.get('ms', 0)
                 frames = max(1, round((ms if isinstance(ms, int) else 0)

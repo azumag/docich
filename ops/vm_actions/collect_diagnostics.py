@@ -602,6 +602,57 @@ def _collect_kick_oauth(now):
     return _collect_oauth_status(now, "kick_oauth", KICK_OAUTH_STATUSES, KICK_OAUTH_SCOPES)
 
 
+CHANNEL_POINT_REQUEST_STATUSES = frozenset({
+    "ok", "partial_error", "invalid_cost", "missing_channel_redemption_scope",
+    "reward_title_conflict", "twitch_not_configured", "twitch_token_invalid",
+    "token_validate_unavailable", "network_error", "twitch_unauthorized",
+    "twitch_rate_limited", "twitch_api_error", "reward_response_invalid",
+    "github_issue_create_failed", "github_issue_response_invalid",
+    "github_issue_search_failed",
+    "secret_scan_unclean", "secret_scanner_unavailable", "env_unreadable", "io_error",
+    "internal_error", "unknown",
+})
+CHANNEL_POINT_REQUEST_KINDS = frozenset({"game", "corner", "feature"})
+
+
+def _collect_channel_point_requests(now):
+    """Fixed health projection of the redemption-to-issue poller.
+
+    The producer record intentionally contains only enums, counts and a timestamp;
+    this collector still revalidates every field so issue URLs, reward IDs,
+    viewer names and viewer input can never escape through diagnostics.
+    """
+    path = _program_state_dir() / "channel_point_requests" / "status.json"
+    present, readable, data = _load_state_file(path, limit=4096)
+    result = {"present": present, "readable": readable, "status": "unknown",
+              "checked_at": None, "age_sec": None, "checked_at_future": None,
+              "created_issues": None, "fulfilled": None, "rate_limited": None,
+              "pending_fulfillment": None, "errors": [], "reward_kinds": []}
+    if not readable:
+        return result
+    status = data.get("status")
+    if isinstance(status, str) and status in CHANNEL_POINT_REQUEST_STATUSES:
+        result["status"] = status
+    result["checked_at"], checked = _twitch_oauth_timestamp(data.get("checked_at"))
+    if checked is not None:
+        result["checked_at_future"] = checked > now
+        if checked <= now:
+            result["age_sec"] = min(int(now - checked), 2**31 - 1)
+    for key in ("created_issues", "fulfilled", "rate_limited", "pending_fulfillment"):
+        value = data.get(key)
+        if type(value) is int and 0 <= value <= 100000:
+            result[key] = value
+    errors = data.get("errors")
+    if isinstance(errors, list) and len(errors) <= 10:
+        result["errors"] = sorted({item for item in errors
+                                   if isinstance(item, str) and item in CHANNEL_POINT_REQUEST_STATUSES})
+    kinds = data.get("reward_kinds")
+    if isinstance(kinds, list) and len(kinds) <= len(CHANNEL_POINT_REQUEST_KINDS):
+        result["reward_kinds"] = sorted({item for item in kinds
+                                         if isinstance(item, str) and item in CHANNEL_POINT_REQUEST_KINDS})
+    return result
+
+
 def _collect_soren_deadline_audit(soren, now):
     """Tiny liveness projection for the #5725 scanner; no paths or event text."""
     path = (Path(soren) / "tmp" / "state" / "soren_deadline_audit"
@@ -7598,6 +7649,7 @@ CORNER_STATE_FILES = {
     "soren91_corner_manual": "soren91_corner_manual.json",
     "retro_corner_manual": "retro_corner_manual.json",
     "new_corner": "new_corner.json",
+    "trpg_corner": "trpg_corner_state.json",
 }
 
 NEW_CORNER_PREPARE_STATE_FILE = "new_corner_prepare.json"
@@ -7716,7 +7768,7 @@ ROTATION_MANUAL_CORNERS = (
 # inferred from catalog input.
 ROTATION_PENDING_OWNER_FILES = (
     *ROTATION_CORNER_FILES, "weather_corner", "tsuitate_corner", "yoso_corner",
-    "doushi_corner", "mystery_corner", "lawsim_corner", "new_corner",
+    "doushi_corner", "mystery_corner", "lawsim_corner", "new_corner", "trpg_corner",
 )
 ROTATION_IMPROVE_GAMES = (
     "gnurobots", "robots", "ninvaders", "nsnake", "bastet", "moon-buggy",
@@ -8864,6 +8916,40 @@ def _project_hotload(value):
             value.get("grace_exceeded") if isinstance(value.get("grace_exceeded"), bool) else None
         ),
     }
+
+
+TRPG_CORNER_STATUSES = frozenset({
+    "idle", "starting", "active", "restoring", "completed", "interrupted", "failed",
+})
+TRPG_CORNER_END_REASONS = frozenset({
+    "duration", "manual", "game-completed", "session-unavailable",
+    "operator-stopped-before-start", "operator-moved-after-start",
+    "operator-moved-during-", "operator-moved-before-restore",
+})
+TRPG_CORNER_ERROR_CODES = SWITCH_ERROR_CODES | frozenset({
+    "switch_failed", "scenario_generation_failed", "trpg-session-unavailable",
+})
+
+
+def _project_trpg_corner(data):
+    """Fixed TRPG lifecycle projection; never runtime identity or free-text errors."""
+    status = data.get("status")
+    end_reason = data.get("end_reason")
+    error_code = data.get("last_error_code")
+    out = {
+        "status": status if status in TRPG_CORNER_STATUSES else "unknown",
+        "game": _prepare_safe_id(data.get("game")),
+        "previous_game": _prepare_safe_id(data.get("previous_game")),
+        "requested_at": _bounded_time(data.get("requested_at")),
+        "started_at": _bounded_time(data.get("started_at")),
+        "ends_at": _bounded_time(data.get("ends_at")),
+        "completed_at": _bounded_time(data.get("completed_at")),
+        "end_reason": end_reason if end_reason in TRPG_CORNER_END_REASONS else None,
+        "last_error_code": error_code if error_code in TRPG_CORNER_ERROR_CODES else None,
+    }
+    if type(data.get("recovery_required")) is bool:
+        out["recovery_required"] = data["recovery_required"]
+    return out
 
 
 def _project_corner_state(data):
@@ -12711,6 +12797,7 @@ def _collect_corner_files(state_dir, payload, now):
         "soren91_corner",
         "soren91_corner_manual",
         "new_corner",
+        "trpg_corner",
     ):
         present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES[name])
         entry = {"present": present, "readable": readable}
@@ -12719,6 +12806,8 @@ def _collect_corner_files(state_dir, payload, now):
                 entry.update(_project_soren91_corner(data, state_dir=state_dir))
             elif name == "tsuitate_corner":
                 entry.update(_project_tsuitate_corner(data))
+            elif name == "trpg_corner":
+                entry.update(_project_trpg_corner(data))
             else:
                 entry.update(_project_corner_state(data))
             if name == "lawsim_corner":
@@ -21245,6 +21334,7 @@ CORNER_HEALTH_STATE_NAMES = (
     "soren91_corner_manual",
     "weather_corner",
     "new_corner",
+    "trpg_corner",
 )
 
 _CORNER_MONITOR_KEYS = (
@@ -21279,11 +21369,14 @@ def _corner_monitor_projection(entry, corner_name=None):
 # ``soren_game`` is the fixed board/runner liveness evidence used to tell a
 # frozen match from a stopped one, and ``new_corner_prepare`` is the fixed
 # preflight outcome for a view whose runtime evidence is rolled back with
-# the failed start. All are bounded and small, so the whole-section drop
+# the failed start. ``trpg_ledger`` is the bounded terminal record that
+# corroborates native-poll completion. All are small, so the whole-section drop
 # keeps them inside the omission marker too (#3149): a fat envelope that
 # still cannot fit must not blank the switch identity, the failed-corner
-# ledger, board liveness, and that start-failure evidence at the same time.
-_CORNER_HARD_KEEP = ("game_switch", "corner_rotation", "soren_game", "new_corner_prepare")
+# ledger, board liveness, start-failure evidence, or that terminal record at the same time.
+_CORNER_HARD_KEEP = (
+    "game_switch", "corner_rotation", "soren_game", "new_corner_prepare", "trpg_ledger"
+)
 
 
 def _section_omission_stub(key, value):
@@ -22476,6 +22569,7 @@ def main(argv):
         "twitch_oauth": _collect_twitch_oauth(now),
         "kick_oauth": _collect_kick_oauth(now),
         "auto_recovery": _collect_auto_recovery(),
+        "channel_point_requests": _collect_channel_point_requests(now),
         "stream_title_attempts": _collect_stream_title_attempts(
             soren, _program_state_dir(), now, title_sync
         ),
