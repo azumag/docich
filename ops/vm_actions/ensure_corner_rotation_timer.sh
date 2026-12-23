@@ -58,32 +58,15 @@ install_regular_unit() {
   TEMP_PATH=""
 }
 
-# Older installations can still dispatch PAPER through its dedicated timer.
-# Add only the optional capability-file setting; do not replace the hand-placed
-# service, install/enable a second timer, unmask it, or restart an in-flight tick.
-# The existing daemon-reload below loads this drop-in for the next invocation.
-reconcile_paper_corner_environment() {
-  local service="$unit_dir/docich-paper-corner.service"
-  local dropin_dir="${service}.d" dest
-  dest="$dropin_dir/50-docich-paper-ai.conf"
-
-  if [[ -L "$service" ]]; then
-    [[ "$(readlink "$service")" == "/dev/null" ]] && return 0
-    fail "unexpected dedicated PAPER service symlink; refusing to reconcile" 42
-  fi
-  [[ -e "$service" ]] || return 0
-  [[ -f "$service" ]] || fail "dedicated PAPER service is not a regular file" 42
-  [[ ! -L "$dropin_dir" && ! -L "$dest" ]] || \
-    fail "unexpected PAPER drop-in symlink; refusing to reconcile" 42
-  [[ ! -e "$dropin_dir" || -d "$dropin_dir" ]] || \
-    fail "PAPER drop-in directory is not a directory" 42
-  [[ ! -e "$dest" || -f "$dest" ]] || \
-    fail "PAPER drop-in is not a regular file" 42
-
-  mkdir -p "$dropin_dir"
-  TEMP_PATH="$(mktemp "$dropin_dir/.paper-ai.XXXXXX")" || \
+# Place one managed PAPER drop-in atomically. A byte-identical file is left
+# untouched (inode and mtime preserved); any other content is a local change we
+# refuse to overwrite.
+place_managed_paper_dropin() {
+  local dropin_dir="$1" dest="$2" prefix="$3"
+  shift 3
+  TEMP_PATH="$(mktemp "$dropin_dir/.${prefix}.XXXXXX")" || \
     fail "cannot create a temporary PAPER drop-in" 40
-  printf '%s\n' '[Service]' 'EnvironmentFile=-%h/.config/docich/paper-ai.env' > "$TEMP_PATH"
+  printf '%s\n' "$@" > "$TEMP_PATH"
   if [[ -f "$dest" ]]; then
     cmp -s "$TEMP_PATH" "$dest" || \
       fail "unexpected local changes in the managed PAPER drop-in" 42
@@ -93,6 +76,45 @@ reconcile_paper_corner_environment() {
     mv -f -- "$TEMP_PATH" "$dest"
   fi
   TEMP_PATH=""
+}
+
+# Older installations can still dispatch PAPER through its dedicated timer, and
+# that service runs the same rolling-rotation tick (paper-corner tick ->
+# CornerRotationManager.tick) as docich-corner-rotation.service. Whichever timer
+# wins the per-minute lock dispatches the corner, so both processes must see the
+# same gate environment. Without DOCICH_NEW_CORNER_ENABLED a dedicated-timer
+# tick treats kenbun as ineligible and silently drops it from the frozen round.
+# Add only the optional capability-file setting and that gate; do not replace
+# the hand-placed service, install/enable a second timer, unmask it, or restart
+# an in-flight tick. The existing daemon-reload below loads these drop-ins for
+# the next invocation. The two files are separate so the first one's content
+# check stays valid on installations that already carry it.
+reconcile_paper_corner_environment() {
+  local service="$unit_dir/docich-paper-corner.service"
+  local dropin_dir="${service}.d" dest rotation_dest
+  dest="$dropin_dir/50-docich-paper-ai.conf"
+  rotation_dest="$dropin_dir/55-docich-rotation-env.conf"
+
+  if [[ -L "$service" ]]; then
+    [[ "$(readlink "$service")" == "/dev/null" ]] && return 0
+    fail "unexpected dedicated PAPER service symlink; refusing to reconcile" 42
+  fi
+  [[ -e "$service" ]] || return 0
+  [[ -f "$service" ]] || fail "dedicated PAPER service is not a regular file" 42
+  [[ ! -L "$dropin_dir" && ! -L "$dest" && ! -L "$rotation_dest" ]] || \
+    fail "unexpected PAPER drop-in symlink; refusing to reconcile" 42
+  [[ ! -e "$dropin_dir" || -d "$dropin_dir" ]] || \
+    fail "PAPER drop-in directory is not a directory" 42
+  [[ ! -e "$dest" || -f "$dest" ]] || \
+    fail "PAPER drop-in is not a regular file" 42
+  [[ ! -e "$rotation_dest" || -f "$rotation_dest" ]] || \
+    fail "PAPER drop-in is not a regular file" 42
+
+  mkdir -p "$dropin_dir"
+  place_managed_paper_dropin "$dropin_dir" "$dest" paper-ai \
+    '[Service]' 'EnvironmentFile=-%h/.config/docich/paper-ai.env'
+  place_managed_paper_dropin "$dropin_dir" "$rotation_dest" paper-rotation-env \
+    '[Service]' 'Environment=DOCICH_NEW_CORNER_ENABLED=1'
 }
 
 verify_timer_enabled_active() {

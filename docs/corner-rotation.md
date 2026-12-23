@@ -52,6 +52,16 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 `config/market-paper.toml`の株式/FXも現行設定では双方無効。これらの有効化は本変更に含めない。
 新adapterが必要な項目を未対応名でcatalogに追加した場合は起動時に拒否する。
 
+## rotation tickの入口は複数あり、環境を揃える
+
+rotation tickは `docich-corner-rotation.service`（`corner-rotation tick`）だけでなく、
+専用PAPERの `docich-paper-corner.service`（`paper-corner tick`）からも回る。同じ台帳と同じ
+lockを使い、毎分lockを先に取った方がdispatchして、そのプロセスでcornerを実行する。
+このため、入口ごとに環境変数が違うとcornerの適格判定が入口で変わる。例えば
+`DOCICH_NEW_CORNER_ENABLED=1` が無い入口では見聞コーナー（kenbun）が不適格になり、固定一周の
+消化でそのentryが黙って捨てられる。rotation tickを回すunitは同じゲート環境を持たせる
+（`docs/operations/paper-corner-environment.md`）。
+
 ## dispatch policy（`schedule_mode`）
 
 - `interval`: 通常終了したcornerの `duration_class` ごとの終了後ギャップで次を待つ。

@@ -1,4 +1,4 @@
-# 既設PAPER専用サービスのAI環境ファイル
+# 既設PAPER専用サービスの環境（AI環境ファイルとnew-cornerゲート）
 
 関連: [#2083](https://github.com/azumag/docich/issues/2083)。
 
@@ -7,6 +7,37 @@
 rotation経由だけでなく専用timer経由でも同じ任意のcapability fileを参照できるよう、
 正規deployの `ops/vm_actions/ensure_corner_rotation_timer.sh` で設定を補う。
 PAPERの実実行経路をこの文書だけから確定したとは扱わない。
+
+## rotation tickを回すunitは同じゲート環境を持つ（2026-12-23）
+
+専用PAPER serviceは `paper-corner tick` から `CornerRotationManager.tick()` を呼び、
+`docich-corner-rotation.service` と同じ全corner rotationを毎分判定する。毎分のlockを先に
+取った方がそのtickでcornerを実際に走らせるため、dispatch元は2つのunitのどちらにもなる
+（2026-12-23の本番journalで、meriken・jiji-news・tsuitate・ai-civ等は専用PAPER service側の
+tickが実行していた）。
+
+`DOCICH_NEW_CORNER_ENABLED=1` は `docich-corner-rotation.service` と `docich-webui.service` にだけあり、
+専用PAPER serviceには無かった。このゲートが無いtickでは `kenbun` の `eligible()` だけが偽になる
+（本番コードで変数あり/なしを実測。他の17 cornerは同じ）。固定一周の消化
+（`_consume_timetable_choice`）は不適格なentryを台帳に何も残さず捨てる。2026-12-23 12:43に確定した
+一周は先頭がkenbunだったが、13:13には専用PAPER service側のtickがdispatchしてmerikenが走り、
+一周の残りにkenbunは無かった。捨てられた記録そのものは台帳に残らないため、これは上の実測と
+journal・台帳の突き合わせによる推定である（修正後の本番実走で確認する）。
+
+対策として、別のmanaged drop-in `docich-paper-corner.service.d/55-docich-rotation-env.conf` を
+deployで補う。
+
+```ini
+[Service]
+Environment=DOCICH_NEW_CORNER_ENABLED=1
+```
+
+- `50-docich-paper-ai.conf` は内容を変えない（本番に既存のファイルが byte 一致検査で止まらないよう、
+  別ファイルにした）。
+- 契約・拒否条件・原子的配置・再配置しない条件は50番と同じ。
+- テンプレート `scripts/systemd/docich-paper-corner.service` にも同じ行を持たせ、
+  `test_paper_corner_environment.py` が「rotation tickを回すunitは全て同じ行を持つ」ことを検査する。
+  新しいunitがrotation tickを回すようになったら、同じゲートを持たせる。
 
 ## 配置契約
 
