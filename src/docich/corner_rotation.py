@@ -115,6 +115,10 @@ LEDGER_ERROR_KINDS = frozenset({
     "invalid-state",
 })
 FAILED_CORNER_LIMIT = 16
+TIMETABLE_SKIP_LIMIT = 32
+TIMETABLE_SKIP_REASONS = frozenset({
+    "not-eligible", "reserved-manual", "reused-after-freeze",
+})
 # The per-corner record that keeps one released failure from blocking the
 # rotation even after the bounded audit list rolls over.
 RELEASED_CORNER_LIMIT = 32
@@ -2169,6 +2173,7 @@ class CornerRotationManager:
         eligible_set = set(eligible)
         chosen = None
         tail = []
+        skipped = []
         for corner in entries:
             if chosen is None:
                 reused_after_freeze = self._timetable_entry_reused_after_freeze(
@@ -2177,10 +2182,20 @@ class CornerRotationManager:
                 if (corner in eligible_set and corner != reserved_corner
                         and not reused_after_freeze):
                     chosen = corner
+                else:
+                    if corner not in eligible_set:
+                        reason = "not-eligible"
+                    elif corner == reserved_corner:
+                        reason = "reserved-manual"
+                    else:
+                        reason = "reused-after-freeze"
+                    skipped.append((corner, reason))
                 # Entries before the first valid one are this dispatch's skips;
                 # deliberately do not carry them into the tail.
             else:
                 tail.append(corner)
+        for corner, reason in skipped:
+            self._record_timetable_skip(state, corner, reason, now)
         if chosen is None:
             state.pop("timetable", None)
             return None, True, False
@@ -2714,6 +2729,21 @@ class CornerRotationManager:
             "error_kind": error_kind if error_kind in ERROR_KINDS else "unexpected",
         })
         state["failed_corners"] = rows[-FAILED_CORNER_LIMIT:]
+
+    def _record_timetable_skip(self, state, corner, reason, now):
+        """Append one bounded fixed-shape row for a consumed timetable skip.
+
+        A skip is not use history: recording it in ``history`` would reset the
+        rolling cooldown for a corner that never started.  This ledger exists
+        only so a silently discarded fixed-round promise can be reconstructed.
+        """
+        if reason not in TIMETABLE_SKIP_REASONS:
+            return
+        rows = state.get("timetable_skips")
+        if not isinstance(rows, list):
+            rows = []
+        rows.append({"corner": corner, "reason": reason, "at": now})
+        state["timetable_skips"] = rows[-TIMETABLE_SKIP_LIMIT:]
 
     def _record_failed_corner_once(self, state, reservation, *, resolution, error_kind, now,
                                    reason_code=None):

@@ -5160,6 +5160,34 @@ def test_weather_receipt_symlink_is_reported_unreadable_without_following_target
     assert "DO-NOT-PUBLISH-SYMLINK-TARGET" not in json.dumps(output)
 
 
+def test_timetable_skip_projection_is_bounded_and_fixed_shape(tmp_path):
+    module = load_collector()
+    rows = ["malformed"]
+    rows.extend(
+        {"corner": f"corner-{index}", "reason": "not-eligible", "at": 90 + index}
+        for index in range(11)
+    )
+    rows.extend([
+        {"corner": "kenbun", "reason": "made-up-reason", "at": 99.5},
+        {"corner": "research-paper", "reason": "reserved-manual", "at": 100},
+    ])
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "waiting", "last_seen_at": 100, "next_due_at": 100,
+        "timetable_skips": rows,
+        "seed": "DO-NOT-PUBLISH-SEED",
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projected = output["corner_rotation"]["timetable_skips"]
+    assert len(projected) == module.ROTATION_TIMETABLE_SKIP_MAX
+    assert projected[-2:] == [
+        {"corner": "kenbun", "reason": "unknown", "at": 99.5},
+        {"corner": "research-paper", "reason": "reserved-manual", "at": 100},
+    ]
+    assert all(row["corner"] != "malformed" for row in projected)
+    assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+
 def test_rotation_error_kind_taxonomy_matches_the_durable_ledger():
     import sys
 
@@ -5169,6 +5197,7 @@ def test_rotation_error_kind_taxonomy_matches_the_durable_ledger():
     module = load_collector()
     assert module.ROTATION_ERROR_KINDS == corner_rotation.ERROR_KINDS
     assert module.ROTATION_FAILED_CORNER_REASONS == corner_rotation.FAILED_CORNER_REASONS
+    assert module.ROTATION_TIMETABLE_SKIP_REASONS == corner_rotation.TIMETABLE_SKIP_REASONS
     assert module.ROTATION_AUTO_RESTORE_STATUSES == corner_rotation.AUTO_RESTORE_STATUSES
     assert (module.ROTATION_AUTO_RESTORE_SKIP_REASONS
             == corner_rotation.AUTO_RESTORE_SKIP_REASONS)

@@ -108,6 +108,9 @@ NEW_CORNER_PREPARE_REASONS = frozenset({
     "wrong_type", "invalid_text", "unsafe_url", "invalid_items",
     "invalid_map_spec", "invalid_output",
 })
+TIMETABLE_SKIP_REASONS = frozenset({
+    "not-eligible", "reserved-manual", "reused-after-freeze",
+})
 
 # A switch that failed before the corner became active settles as
 # ``interrupted`` within about a minute, so the ``failed`` rule never sees it.
@@ -361,6 +364,25 @@ def _terminal_state_age(entry, now):
     return min(30 * 86400, max(0, int(now - completed)))
 
 
+def _timetable_skip_summary(rotation, now):
+    rows = rotation.get("timetable_skips")
+    if not isinstance(rows, list):
+        return None
+    parts = []
+    for row in rows[-4:]:
+        if not isinstance(row, dict):
+            continue
+        corner = _safe_id(row.get("corner"))
+        if corner is None:
+            continue
+        reason = _fixed(row.get("reason"), TIMETABLE_SKIP_REASONS)
+        at = _epoch(row.get("at"))
+        age = -1 if at is None or at > now + 300 else max(0, min(30 * 86400, int(now - at)))
+        age_text = f"{age}s" if age >= 0 else "-"
+        parts.append(f"{corner}:{reason}/{age_text}")
+    return ",".join(parts) if parts else None
+
+
 def _snapshot(corners, rotation, audio_priority=None, now=None):
     """Small positive observability line using only safe ids/fixed-ish states."""
     switch = corners.get("game_switch")
@@ -436,6 +458,9 @@ def _snapshot(corners, rotation, audio_priority=None, now=None):
             _prepare_summary_part(game, detail)
             for game, detail in sorted(prepare.items())
         )
+    timetable_skips = _timetable_skip_summary(rotation, now)
+    if timetable_skips:
+        result["timetable_skips"] = timetable_skips
     if isinstance(audio_priority, dict):
         mirror = audio_priority.get("mirror")
         framerate = mirror.get("framerate") if isinstance(mirror, dict) else None
@@ -1140,6 +1165,8 @@ def run(
         )
         if "prepare_summary" in snapshot:
             line += f" prepare={snapshot['prepare_summary']}"
+        if "timetable_skips" in snapshot:
+            line += f" timetable_skips={snapshot['timetable_skips']}"
         if "hanjuku_mirror" in snapshot:
             line += (
                 f" hanjuku_mirror={snapshot['hanjuku_mirror']}"
