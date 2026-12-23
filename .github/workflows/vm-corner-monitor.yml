@@ -110,3 +110,18 @@ jobs:
             exit 0
           fi
           exit "$status"
+
+      # Vote counts and fixed enums only; one Issue per incident.
+      - name: Sync auto recovery viewer poll results
+        if: ${{ !cancelled() && steps.diagnostics.outputs.available == '1' }}
+        run: |
+          set -euo pipefail
+          status=0
+          python3 ops/vm_actions/auto_recovery_issue.py \
+            --diagnostics "$RUNNER_TEMP/corner-diagnostics.json" \
+            --repo "$GITHUB_REPOSITORY" || status=$?
+          if [[ "$status" == '2' ]]; then
+            echo '::warning::auto recovery poll results unavailable; issues unchanged'
+            exit 0
+          fi
+          exit "$status"

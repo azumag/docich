@@ -567,6 +567,33 @@ def _collect_oauth_status(now, subdir, statuses, scopes):
     return result
 
 
+AUTO_RECOVERY_RULES = frozenset({
+    "plane-recover", "loop-pause", "base-game", "rotation-latch", "yield-unpark",
+    "soren-round", "hanjuku-dead", "dead-runtime", "bgm-mute",
+})
+AUTO_RECOVERY_DECISIONS = frozenset({"open", "retry", "wait", "unreadable", "cancelled"})
+AUTO_RECOVERY_POLL_MAX = 6
+
+
+def _collect_auto_recovery():
+    """Viewer poll outcomes of the unattended recovery; fixed enums and counts only."""
+    present, readable, data = _load_state_file(_program_state_dir() / "auto_recovery.json")
+    result = {"present": present, "readable": readable, "polls": []}
+    rows = data.get("polls") if readable else None
+    for row in (rows if isinstance(rows, list) else [])[-AUTO_RECOVERY_POLL_MAX:]:
+        if (not isinstance(row, dict) or row.get("rule") not in AUTO_RECOVERY_RULES
+                or row.get("decision") not in AUTO_RECOVERY_DECISIONS):
+            continue
+        numbers = {key: row.get(key) for key in
+                   ("incident", "asked_at", "yes", "no", "recovered_at")}
+        if (any(value is not None and (type(value) is not int or not 0 <= value < 2**40)
+                for value in numbers.values())
+                or numbers["incident"] is None or numbers["asked_at"] is None):
+            continue
+        result["polls"].append({"rule": row["rule"], "decision": row["decision"], **numbers})
+    return result
+
+
 def _collect_twitch_oauth(now):
     return _collect_oauth_status(now, "twitch_oauth", TWITCH_OAUTH_STATUSES, TWITCH_OAUTH_SCOPES)
 
@@ -22448,6 +22475,7 @@ def main(argv):
         "stream_title_sync": title_sync,
         "twitch_oauth": _collect_twitch_oauth(now),
         "kick_oauth": _collect_kick_oauth(now),
+        "auto_recovery": _collect_auto_recovery(),
         "stream_title_attempts": _collect_stream_title_attempts(
             soren, _program_state_dir(), now, title_sync
         ),

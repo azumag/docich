@@ -45,6 +45,8 @@ FOLLOW_LIMIT_S = 1500.0
 POLL_DURATION_S = 120
 POLL_STALE_S = 600.0
 POLL_REPEAT_S = 7200.0
+# 結果の履歴。診断経由で corner monitor が Issue に反映する(auto_recovery_issue.py)。
+POLL_HISTORY = 6
 POLL_CHOICES = ("もう一度復旧を試す", "このまま待つ")
 POLL_LABELS = {
     "plane-recover": "ゲーム切替の失敗", "loop-pause": "ゲームの一時停止",
@@ -264,7 +266,15 @@ class AutoRecovery:
 
     # -- 視聴者アンケート --------------------------------------------------
 
-    def _ask_viewers(self, fault: Fault, record: dict, now: float, save) -> str:
+    @staticmethod
+    def _settle_poll(polls: list, decision: str, votes=None) -> None:
+        if polls and polls[-1].get("decision") == "open":
+            polls[-1]["decision"] = decision
+            if votes:
+                polls[-1].update(yes=votes[0], no=sum(votes[1:]))
+
+    def _ask_viewers(self, fault: Fault, record: dict, now: float, save,
+                     polls: list) -> str:
         """``polling`` / ``retry`` / ``wait``。票が読めない・同数・0票は ``wait``。"""
         from .mystery_api import APIError, poll_choice_votes
         if record.get("final"):
@@ -272,7 +282,8 @@ class AutoRecovery:
         poll = record.get("poll") or {}
         asked_at = poll.get("asked_at")
         recent = isinstance(asked_at, (int, float)) and 0 <= now - asked_at < POLL_REPEAT_S
-        if recent and (not poll.get("id") or now - asked_at > POLL_STALE_S):
+        stale = recent and now - asked_at > POLL_STALE_S
+        if recent and not poll.get("id"):
             return "wait"
         try:
             client = self._poll_client()
@@ -281,21 +292,37 @@ class AutoRecovery:
             if recent:
                 rows = client.list(poll["id"])
                 row = next((item for item in rows if item["id"] == poll["id"]), None)
-                if row is None or row["status"] == "ACTIVE":
+                ended = row is not None and row["status"] != "ACTIVE"
+                if not ended and not stale:
                     return "polling"
-                votes = poll_choice_votes(row) if row["status"] != "MODERATED" else None
+                votes = (poll_choice_votes(row)
+                         if ended and row["status"] != "MODERATED" else None)
                 poll["id"] = None
-                return "retry" if votes and votes[0] > sum(votes[1:]) else "wait"
+                answer = "retry" if votes and votes[0] > sum(votes[1:]) else "wait"
+                self._settle_poll(polls, answer if votes else "unreadable", votes)
+                return answer
             # 作成の応答だけを失っても聞き直さないよう、先に記録する。
+            self._settle_poll(polls, "unreadable")
             record["poll"] = {"asked_at": now, "id": None}
             save()
             title = f"{POLL_LABELS[fault.rule]}が自動復旧で直りません。もう一度試しますか？"
             record["poll"]["id"] = client.create(
                 title, list(POLL_CHOICES), POLL_DURATION_S)[0]["id"]
+            last = polls[-1] if polls else {}
+            ongoing = last.get("rule") == fault.rule and last.get("recovered_at") is None
+            polls.append({
+                "incident": last["incident"] if ongoing else int(now),
+                "rule": fault.rule, "asked_at": int(now), "decision": "open",
+                "yes": None, "no": None, "recovered_at": None})
+            del polls[:-POLL_HISTORY]
             return "polling"
         except APIError as exc:
             if poll.get("id") and recent:
-                return "polling"  # 読み取りの一時失敗。期限までは待つ。
+                if not stale:
+                    return "polling"  # 読み取りの一時失敗。期限までは待つ。
+                poll["id"] = None
+                self._settle_poll(polls, "unreadable")
+                return "wait"
             if exc.rejected:
                 record.pop("poll", None)  # 他のアンケート中など。次の判定で聞く。
         except Exception:
@@ -324,6 +351,8 @@ class AutoRecovery:
         saved = _read(path) or {}
         records = saved.get("records")
         records = records if isinstance(records, dict) else {}
+        polls = saved.get("polls")
+        polls = polls if isinstance(polls, list) else []
         key = f"{fault.rule}|{fault.signature}" if fault else None
         since = saved.get("since")
         if saved.get("current", "") != key or not isinstance(since, (int, float)) or since > now:
@@ -332,17 +361,22 @@ class AutoRecovery:
             records = {}
 
         def save():
-            atomic_write_json(path, {"current": key, "since": since, "records": records})
+            atomic_write_json(path, {"current": key, "since": since, "records": records,
+                                     "polls": polls})
 
         if fault is None:
             self._close_polls(records)
+            self._settle_poll(polls, "cancelled")
+            for entry in polls:
+                if entry.get("recovered_at") is None:
+                    entry["recovered_at"] = int(now)
             save()
             return {"status": "healthy"}
         record = records.setdefault(
             key, {"attempts": 0, "next_attempt_at": 0.0, "last_result": None})
         base = {"rule": fault.rule, "attempts": record["attempts"]}
         if record["attempts"] >= ATTEMPT_LIMIT:
-            answer = self._ask_viewers(fault, record, now, save)
+            answer = self._ask_viewers(fault, record, now, save, polls)
             if answer != "retry":
                 save()
                 return {**base, "status": "polling" if answer == "polling" else "exhausted",

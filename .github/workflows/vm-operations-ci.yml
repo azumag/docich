@@ -126,6 +126,7 @@ jobs:
           ops/vm_actions/recover_bgm_mute.py
           ops/vm_actions/monitor_silence.py
           ops/vm_actions/corner_health.py
+          ops/vm_actions/auto_recovery_issue.py
           ops/vm_actions/realign_hanjuku_presentation.py
           ops/vm_actions/restart_active_hanjuku_agent.py
           ops/vm_actions/runtime_registry.py
