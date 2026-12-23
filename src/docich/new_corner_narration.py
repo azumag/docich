@@ -87,6 +87,9 @@ def frame_narration_text(frame: dict) -> str:
     """One natural Japanese utterance; labels/internal keys are never read."""
     if not isinstance(frame, dict):
         return ""
+    override = _plain_text(frame.get("narration"))
+    if override:
+        return _bounded(override)
     heading = _plain_text(frame.get("heading"))
     body = _plain_text(frame.get("text"))
     if heading and body and not body.startswith(heading):

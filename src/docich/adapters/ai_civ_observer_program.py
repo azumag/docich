@@ -2295,6 +2295,12 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "individualSpotlights": focus_lines,
         "worldMap": draft["worldMap"],
         "haloWorldMap": draft.get("haloWorldMap", "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。"),
+        "worldMapVisual": draft.get("worldMapVisual"),
+        "haloWorldMapVisual": draft.get("haloWorldMapVisual"),
+        "worldMapNarration": draft.get("worldMapNarration") or "世界の簡易地図です。",
+        "haloWorldMapNarration": draft.get(
+            "haloWorldMapNarration",
+        ) or "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。",
         "predictionReview": prediction_reviews,
         "weeklySummary": weekly_lines,
         "longTermChronicle": chronicle_lines,

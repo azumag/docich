@@ -5614,6 +5614,41 @@ def render_world_map(snapshot: dict, topics=()) -> str:
     return MAP_LEGEND + "\n" + "\n".join("".join(row) for row in grid)
 
 
+def render_world_map_visual(snapshot: dict, topics=()) -> dict:
+    """Render the same bounded world map as structured layers for an image view."""
+
+    layers = _validated_map_layers(snapshot)
+    width = layers["width"]
+    height = layers["height"]
+    grid = [["?" for _ in range(width)] for _ in range(height)]
+    for (x, y), symbol in layers["tiles"].items():
+        grid[y][x] = symbol
+
+    structures = {}
+    for x, y, symbol in layers["structures"]:
+        structures[(x, y)] = symbol
+    agents = {(x, y): AGENT_SYMBOL for x, y in layers["agents"]}
+    markers = {}
+    for x, y, symbol in _topic_marker_positions(snapshot, topics):
+        markers.setdefault((x, y), symbol)
+
+    def rows(items):
+        return [
+            [x, y, symbol]
+            for (x, y), symbol in sorted(items.items(), key=lambda item: (item[0][1], item[0][0], item[1]))
+        ]
+
+    return {
+        "schemaVersion": 1,
+        "width": width,
+        "height": height,
+        "terrain": ["".join(row) for row in grid],
+        "structures": rows(structures),
+        "agents": rows(agents),
+        "markers": rows(markers),
+    }
+
+
 def _hex_grid_geometry(width: int, height: int) -> tuple[int, int, int]:
     center_x = (width - 1) // 2
     center_y = (height - 1) // 2
@@ -5788,6 +5823,142 @@ def render_halo_world_map(observation: dict, topics=()) -> str:
             row.append(symbol)
         rows.append("".join(row).rstrip())
     return COMBINED_MAP_LEGEND + "\n" + "\n".join(rows)
+
+
+def render_halo_world_map_visual(observation: dict, topics=()) -> dict | None:
+    """Render the coarse combined map as structured layers for an image view."""
+
+    halo = observation.get("halo")
+    layout = observation.get("worldLayout")
+    if halo is None or layout is None or not halo.get("neighbors"):
+        return None
+
+    center_snapshot = observation["snapshot"]
+    width = _as_int(center_snapshot.get("width"))
+    height = _as_int(center_snapshot.get("height"))
+    if (width is None or height is None
+            or not 1 <= width <= OBSERVER_MAP_MAX_WIDTH
+            or not 1 <= height <= OBSERVER_MAP_MAX_HEIGHT):
+        raise ObserverRuntimeError("snapshot dimensions exceed the bounded map")
+    _center_x, _center_y, radius = _hex_grid_geometry(width, height)
+    expected_offsets = _hex_region_direction_offsets(radius)
+
+    entries = {entry["regionId"]: entry["globalCellOrigin"] for entry in layout["regions"]}
+    center_region = center_snapshot["regionId"]
+    center_origin = entries[center_region]
+    regions = [(center_region, None, center_snapshot)]
+    for neighbor in halo["neighbors"]:
+        regions.append((neighbor["regionId"], neighbor["direction"], neighbor["snapshot"]))
+
+    terrain = {}
+    structures = []
+    agents = []
+    for region_id, direction, snapshot in regions:
+        if _as_int(snapshot.get("width")) != width or _as_int(snapshot.get("height")) != height:
+            raise ObserverRuntimeError("halo map snapshots must share one rectangular extent")
+        origin = entries[region_id]
+        if direction is not None:
+            actual = (origin["x"] - center_origin["x"], origin["y"] - center_origin["y"])
+            if actual != expected_offsets[direction]:
+                raise ObserverRuntimeError("halo map topology and global cell origins are inconsistent")
+
+        layers = _validated_map_layers(snapshot)
+        for (x, y), symbol in layers["tiles"].items():
+            if not _is_active_hex_cell(width, height, x, y):
+                continue
+            global_position = (origin["x"] + x, origin["y"] + y)
+            if global_position in terrain:
+                raise ObserverRuntimeError("halo map active cells overlap in the shared cell lattice")
+            terrain[global_position] = symbol
+        for x, y, symbol in layers["structures"]:
+            if not _is_active_hex_cell(width, height, x, y):
+                raise ObserverRuntimeError("halo map structure is outside the active hex")
+            structures.append((origin["x"] + x, origin["y"] + y, symbol))
+        for x, y in layers["agents"]:
+            if not _is_active_hex_cell(width, height, x, y):
+                raise ObserverRuntimeError("halo map living agent is outside the active hex")
+            agents.append((origin["x"] + x, origin["y"] + y, AGENT_SYMBOL if direction is None else "a"))
+
+    markers = []
+    for x, y, symbol in _topic_marker_positions(center_snapshot, topics):
+        if _is_active_hex_cell(width, height, x, y):
+            markers.append((center_origin["x"] + x, center_origin["y"] + y, symbol))
+
+    all_x = (
+        [x for x, _y in terrain]
+        + [x for x, _y, _symbol in structures]
+        + [x for x, _y, _symbol in agents]
+        + [x for x, _y, _symbol in markers]
+    )
+    all_y = (
+        [y for _x, y in terrain]
+        + [y for _x, y, _symbol in structures]
+        + [y for _x, y, _symbol in agents]
+        + [y for _x, y, _symbol in markers]
+    )
+    if not all_x or not all_y:
+        raise ObserverRuntimeError("halo map has no active terrain cells")
+    min_x, max_x = min(all_x), max(all_x)
+    min_y, max_y = min(all_y), max(all_y)
+    source_width = max_x - min_x + 1
+    source_height = max_y - min_y + 1
+    output_width = min(OBSERVER_MAP_MAX_WIDTH, source_width)
+    output_height = min(OBSERVER_MAP_MAX_HEIGHT, source_height)
+
+    def bucket_x(x):
+        return (x - min_x) * output_width // source_width
+
+    def bucket_y(y):
+        return (y - min_y) * output_height // source_height
+
+    terrain_counts = {}
+    for (x, y), symbol in terrain.items():
+        key = (bucket_x(x), bucket_y(y))
+        counts = terrain_counts.setdefault(key, {})
+        counts[symbol] = counts.get(symbol, 0) + 1
+    structure_counts = {}
+    for x, y, symbol in structures:
+        key = (bucket_x(x), bucket_y(y))
+        counts = structure_counts.setdefault(key, {})
+        counts[symbol] = counts.get(symbol, 0) + 1
+    agent_buckets = {}
+    for x, y, symbol in agents:
+        key = (bucket_x(x), bucket_y(y))
+        if key not in agent_buckets or symbol == AGENT_SYMBOL:
+            agent_buckets[key] = symbol
+    marker_buckets = {}
+    for x, y, symbol in markers:
+        key = (bucket_x(x), bucket_y(y))
+        marker_buckets[key] = min(symbol, marker_buckets.get(key, symbol))
+
+    terrain_rows = []
+    for y in range(output_height):
+        row = []
+        for x in range(output_width):
+            key = (x, y)
+            if key in terrain_counts:
+                row.append(_majority_symbol(terrain_counts[key], "~.T^?"))
+            else:
+                row.append("?")
+        terrain_rows.append("".join(row))
+    return {
+        "schemaVersion": 1,
+        "width": output_width,
+        "height": output_height,
+        "terrain": terrain_rows,
+        "structures": [
+            [x, y, _majority_symbol(counts, "CSMW#")]
+            for (x, y), counts in sorted(structure_counts.items())
+        ],
+        "agents": [
+            [x, y, symbol]
+            for (x, y), symbol in sorted(agent_buckets.items())
+        ],
+        "markers": [
+            [x, y, symbol]
+            for (x, y), symbol in sorted(marker_buckets.items())
+        ],
+    }
 
 
 def review_predictions(previous_seeds, current: dict) -> tuple:
@@ -6843,6 +7014,26 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
     else:
         lines.append("・今回は紹介すべき変化なし。")
 
+    world_map_visual = render_world_map_visual(observation["snapshot"], topics)
+    halo_map_visual = render_halo_world_map_visual(observation, topics)
+    metrics = current["metrics"]
+    structures = metrics.get("structures") if isinstance(metrics.get("structures"), dict) else {}
+    observed_structures = structures.get("observedStructures", 0)
+    world_map_narration = (
+        f"{current['regionId']} の簡易地図です。tick {current['tick']}、"
+        f"生存個体 {metrics.get('populationLiving', 0)} 体、"
+        f"構造物 {observed_structures} 件。数字は今回の注目イベントの位置です。"
+    )
+    if halo_map_visual is None:
+        halo_map_narration = COMBINED_MAP_UNAVAILABLE
+    else:
+        halo = metrics.get("halo") if isinstance(metrics.get("halo"), dict) else {}
+        halo_regions = halo.get("regions") if isinstance(halo.get("regions"), list) else []
+        halo_map_narration = (
+            f"周辺を含む合成地図です。中心 {current['regionId']} と周辺{len(halo_regions)}地域を表示しています。"
+            "A は中心、a は周辺の生存個体、数字は中心の注目イベント位置です。"
+        )
+
     return {
         "corner": CORNER_ID,
         "isSynthetic": is_synthetic(observation),
@@ -6865,6 +7056,10 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         "haloPopulationDeltas": [dict(row) for row in diff.get("haloPopulationDeltas", {}).get("regions", ())],
         "worldMap": render_world_map(observation["snapshot"], topics),
         "haloWorldMap": render_halo_world_map(observation, topics),
+        "worldMapVisual": world_map_visual,
+        "haloWorldMapVisual": halo_map_visual,
+        "worldMapNarration": world_map_narration,
+        "haloWorldMapNarration": halo_map_narration,
         "topics": [dict(topic) for topic in topics],
         "nextFocus": list(focus),
         "lines": lines,
@@ -7524,6 +7719,10 @@ def render_overlay(draft: dict) -> dict:
         "predictionReviews": [dict(review) for review in draft.get("predictionReviews", ())],
         "worldMap": draft["worldMap"],
         "haloWorldMap": draft.get("haloWorldMap", COMBINED_MAP_UNAVAILABLE),
+        "worldMapVisual": draft.get("worldMapVisual"),
+        "haloWorldMapVisual": draft.get("haloWorldMapVisual"),
+        "worldMapNarration": draft.get("worldMapNarration") or "世界の簡易地図です。",
+        "haloWorldMapNarration": draft.get("haloWorldMapNarration") or COMBINED_MAP_UNAVAILABLE,
         "topics": [dict(topic) for topic in draft["topics"]],
         "nextFocus": list(draft["nextFocus"]),
     }

@@ -1976,6 +1976,16 @@ def test_frame_narration_text_removes_urls_and_bounds_length():
     assert len(text) <= 180
 
 
+def test_frame_narration_text_prefers_map_narration_over_ascii_text():
+    text = frame_narration_text({
+        "heading": "世界の簡易地図",
+        "text": "地図: ~=水 .=平地\n~~~~\n~AA~",
+        "narration": "garden-1 の簡易地図です。tick 42、生存個体 3 体。",
+    })
+    assert text == "garden-1 の簡易地図です。tick 42、生存個体 3 体"
+    assert "~~~~" not in text
+
+
 def test_shared_state_file_blocks_a_second_newcorner_owner(tmp_path, monkeypatch):
     monkeypatch.setenv(ENABLE_ENV, "1")
     g, now, _factory, _store, switch = _setup(tmp_path)
