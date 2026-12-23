@@ -109,12 +109,36 @@ jobs:
           sha="$(git rev-parse HEAD)"
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           error_file="$RUNNER_TEMP/runtime-diagnostics.err"
-          if ! diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $sha" 2>"$error_file")"; then
+          diagnostics_ok=0
+          for attempt in 1 2 3 4; do
+            if diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $sha" 2>"$error_file")"; then
+              diagnostics_ok=1
+              break
+            fi
+            if ! grep -Fxq 'VM operation rejected: gateway_busy' "$error_file" || (( attempt == 4 )); then
+              break
+            fi
+            sleep $(( attempt * 5 ))
+          done
+          if (( diagnostics_ok != 1 )); then
+            reason='unknown'
+            if extracted="$(grep -Eoxm1 'VM operation rejected: [a-z][a-z0-9_]{0,63}' "$error_file")"; then
+              reason="${extracted#VM operation rejected: }"
+            fi
+            busy=0
+            if [[ "$reason" == 'gateway_busy' ]]; then
+              busy=1
+            fi
             echo 'severity=warn' >> "$GITHUB_OUTPUT"
             echo 'summary=diagnostics_unavailable=1' >> "$GITHUB_OUTPUT"
             echo 'worker_context=unavailable=1' >> "$GITHUB_OUTPUT"
+            echo "diagnostics_reason=$reason" >> "$GITHUB_OUTPUT"
+            echo "gateway_busy=$busy" >> "$GITHUB_OUTPUT"
+            echo "::warning::Production diagnostics probe is unavailable (reason=${reason})."
             exit 0
           fi
+          echo 'gateway_busy=0' >> "$GITHUB_OUTPUT"
+          echo 'diagnostics_reason=none' >> "$GITHUB_OUTPUT"
           printf '%s\n' "$diagnostics_json" > "$RUNNER_TEMP/runtime-diagnostics.json"
           python3 ops/vm_actions/summarize_runtime_queue_attribution.py "$RUNNER_TEMP/runtime-diagnostics.json" >> "$GITHUB_OUTPUT"
           python3 ops/vm_actions/summarize_worker_state.py "$RUNNER_TEMP/runtime-diagnostics.json" >> "$GITHUB_OUTPUT"
@@ -350,8 +374,14 @@ jobs:
           SEVERITY: ${{ steps.runtime.outputs.severity }}
           SUMMARY: ${{ steps.runtime.outputs.summary }}
           WORKER_CONTEXT: ${{ steps.runtime.outputs.worker_context }}
+          DIAGNOSTICS_REASON: ${{ steps.runtime.outputs.diagnostics_reason }}
+          GATEWAY_BUSY: ${{ steps.runtime.outputs.gateway_busy }}
         run: |
           set -euo pipefail
+          if [[ "$GATEWAY_BUSY" == '1' ]]; then
+            echo "VM gateway stayed busy during the bounded retry; existing runtime alerts are left unchanged."
+            exit 0
+          fi
           prefix='[VM runtime]'
           mapfile -t alerts < <(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 --json number,title --jq '.[] | select(.title == "[VM runtime] WARN runtime health alert" or .title == "[VM runtime] CRITICAL runtime health alert") | "\(.number)\t\(.title)"')
           if [[ "$SEVERITY" == ok ]]; then
@@ -370,9 +400,10 @@ jobs:
           - Severity: ${upper}
           - Summary: ${SUMMARY}
           - Worker context: ${WORKER_CONTEXT}
+          - Diagnostics reason: ${DIAGNOSTICS_REASON:-unknown}
           - Workflow: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
 
-          The public alert contains counts and booleans only; worker states additionally use fixed worker-category keys. Failure causes are represented only by fixed metric keys; raw diagnostics, worker names, paths, logs, provider/model names, prompts, credentials, and command output are never published.
+          The public alert contains counts and booleans only; worker states additionally use fixed worker-category keys. Failure causes are represented only by fixed metric keys and fixed diagnostics reason codes; raw diagnostics, worker names, paths, logs, provider/model names, prompts, credentials, and command output are never published.
           EOF
           )"
           for entry in "${alerts[@]}"; do

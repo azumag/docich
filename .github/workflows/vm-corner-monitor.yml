@@ -82,9 +82,24 @@ jobs:
           sha="$(git rev-parse HEAD)"
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           err="$RUNNER_TEMP/corner-diagnostics.err"
-          if ! diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $sha" 2>"$err")"; then
+          diagnostics_ok=0
+          for attempt in 1 2 3 4; do
+            if diagnostics_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $sha" 2>"$err")"; then
+              diagnostics_ok=1
+              break
+            fi
+            if ! grep -Fxq 'VM operation rejected: gateway_busy' "$err" || (( attempt == 4 )); then
+              break
+            fi
+            sleep $(( attempt * 5 ))
+          done
+          if (( diagnostics_ok != 1 )); then
+            reason='unknown'
+            if extracted="$(grep -Eoxm1 'VM operation rejected: [a-z][a-z0-9_]{0,63}' "$err")"; then
+              reason="${extracted#VM operation rejected: }"
+            fi
             echo 'available=0' >> "$GITHUB_OUTPUT"
-            echo '::warning::Production diagnostics probe is unavailable.'
+            echo "::warning::Production diagnostics probe is unavailable (reason=${reason})."
             exit 0
           fi
           printf '%s' "$diagnostics_json" > "$RUNNER_TEMP/corner-diagnostics.json"
