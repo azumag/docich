@@ -1149,6 +1149,15 @@ class AssessTests(unittest.TestCase):
         }))
         self.assertNotIn("pending_unowned", [row["code"] for row in owned["rotation"]])
 
+        trpg_owned = health.assess(base_document(rotation={
+            "pending": True,
+            "pending_corner": "trpg-corner",
+            "pending_phase": "dispatched",
+            "pending_age_sec": 86400,
+            "pending_owner": "trpg_corner",
+        }))
+        self.assertNotIn("pending_unowned", [row["code"] for row in trpg_owned["rotation"]])
+
     def test_unknown_pending_age_minus_one_never_looks_fresh_or_old(self):
         assessment = health.assess(base_document(rotation={
             "pending": True,
