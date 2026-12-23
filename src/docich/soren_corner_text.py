@@ -967,6 +967,7 @@ def render_console_progress(value):
     evidence = "Evidence: completed results / live score unobserved"
     if reason:
         reasons = {"game_over": "game over", "game_clear": "cleared", "screen_stalled": "screen stalled",
+                   "battle_stalemate": "war stalemate",
                    "manual_saved_stop": "saved stop", "manual_forced_stop": "forced stop",
                    "switch-terminal-before-corner-active": "switch stopped",
                    "recovery_required": "recovery needed", "quiesce_failed": "quiesce failed",

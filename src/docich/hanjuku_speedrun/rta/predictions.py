@@ -87,7 +87,7 @@ CANCEL_CAUSES = {'stopped', 'no_start_seen', 'unknown', 'ineligible_finish',
 RESULT_STATUSES = {'finished', 'dnf', 'unknown'}
 RESULT_SOURCES = {'timer', 'attempts'}
 #: DNF reasons that are a real loss; ``stopped`` is an interruption.
-LOSS_REASONS = {'game_over', 'stalled'}
+LOSS_REASONS = {'game_over', 'stalled', 'stalemate'}
 IN_FLIGHT_KEYS = ('operation', 'request_id', 'deadline_at', 'candidate', 'previous')
 
 

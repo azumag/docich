@@ -578,6 +578,7 @@ def recap_body(runtime_dir, run_state) -> str:
             'game_clear': '今回はクリアエンディングまで到達しました。',
             'screen_stalled': '今回は画面停止で終了しました。',
             'input_stalled': '今回は入力停滞で終了しました。',
+            'battle_stalemate': '今回は戦況が膠着したため打ち切りました。',
             'manual_saved_stop': '今回はセーブして終了しました。',
             'manual_forced_stop': '今回は強制終了となりました。',
         }.get(terminal_reason, '今回の挑戦は終了しました。')
@@ -610,6 +611,7 @@ def recap_body(runtime_dir, run_state) -> str:
         'game_over': '今回はゲームオーバーとなり、',
         'screen_stalled': '今回は画面停止で終了し、',
         'input_stalled': '今回は入力停滞で終了し、',
+        'battle_stalemate': '今回は戦況が膠着したため打ち切り、',
         'manual_saved_stop': '今回はセーブして終了し、',
         'manual_forced_stop': '今回は強制終了となり、',
     }.get(terminal_reason, '今回の挑戦は、')

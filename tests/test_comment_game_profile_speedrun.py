@@ -175,6 +175,7 @@ def test_finished_attempt_slower_than_the_pb_is_not_called_a_pb(tmp_path):
 @pytest.mark.parametrize("reason, label", [
     ("game_over", "ゲームオーバー"),
     ("stalled", "画面停滞"),
+    ("stalemate", "戦況の膠着"),
     ("stopped", "運用停止"),
 ])
 def test_dnf_attempt_reports_the_measured_reason(tmp_path, reason, label):

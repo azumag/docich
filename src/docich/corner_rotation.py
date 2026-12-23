@@ -1499,7 +1499,7 @@ class CornerRotationManager:
         if raw.get("status") != "active" or not is_hanjuku(raw.get("game")):
             return
         reason = raw.get("end_reason")
-        if reason not in {"game_over", "screen_stalled", "input_stalled", "game_clear"}:
+        if reason not in {"game_over", "screen_stalled", "input_stalled", "game_clear", "battle_stalemate"}:
             # The manager may have died before it ever saw the terminal; check
             # the durable run record itself when a runtime is known.
             runtime_id = raw.get("bot_runtime_id")
@@ -1518,7 +1518,7 @@ class CornerRotationManager:
             if record.get("runtime_id") != runtime_id:
                 return
             reason = record.get("terminal_reason")
-            if reason not in {"game_over", "screen_stalled", "input_stalled", "game_clear"}:
+            if reason not in {"game_over", "screen_stalled", "input_stalled", "game_clear", "battle_stalemate"}:
                 return
         path = getattr(adapter, "state_path", None)
         if path is None:

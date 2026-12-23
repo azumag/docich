@@ -8902,7 +8902,7 @@ def _project_corner_state(data):
         "announcements": announcements,
         "improve_job": improve_job,
         "end_reason": (data.get("end_reason") if data.get("end_reason")
-                       in {"game_over", "screen_stalled", "input_stalled", "manual_saved_stop",
+                       in {"game_over", "screen_stalled", "input_stalled", "battle_stalemate", "manual_saved_stop",
                            "manual_forced_stop",
                            "switch-terminal-before-corner-active", "game-completed", "game_clear",
                            "queue-timeout", "beta-stopped", "manual", "match-timeout",
@@ -16647,7 +16647,7 @@ _SPEEDRUN_GAME = "hanjuku-speedrun"
 _SPEEDRUN_SEGMENTS = 12
 _SPEEDRUN_TIMER_STATUSES = frozenset({"pending", "running", "finished", "dnf"})
 _SPEEDRUN_ENVS = frozenset({"soren", "local"})
-_SPEEDRUN_DNF_REASONS = frozenset({"game_over", "stalled", "stopped"})
+_SPEEDRUN_DNF_REASONS = frozenset({"game_over", "stalled", "stalemate", "stopped"})
 _SPEEDRUN_START_SOURCES = frozenset({"name_screen"})
 _SPEEDRUN_STALE_SEC = 30
 _SPEEDRUN_MAX_ATTEMPT_DIRS = 256

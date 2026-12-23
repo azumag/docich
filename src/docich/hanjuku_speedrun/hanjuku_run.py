@@ -22,6 +22,7 @@ from docich.hanjuku_speedrun.hanjuku_pixels import Frame
 from docich.retroarch_boundary import read_record
 from docich.naming import runtime_id_generation
 from docich.hanjuku_speedrun import hanjuku_finale, hanjuku_repetition
+from docich.hanjuku_speedrun.rta import stalemate
 
 # The Hanjuku logic generation this module loaded (#1469); see hanjuku_bot.
 LOGIC_GENERATION = _logic_generation()
@@ -43,7 +44,7 @@ def _bot_version():
     return current or BOT_VERSION
 
 RUN_FILE='hanjuku_run.json'
-TERMINAL_REASONS=frozenset({'game_over','screen_stalled','input_stalled','game_clear'})
+TERMINAL_REASONS=frozenset({'game_over','screen_stalled','input_stalled','game_clear',stalemate.REASON})
 # Owner 2026-11-25: the clear ending (めでたし めでたし) returns to the title
 # after a while. Seeing the ending and then the title must finish the corner,
 # not be read as a game over.
@@ -259,7 +260,11 @@ def terminal(runtime_dir: Path, identity: dict):
                and isinstance(state.get('clear_ending_evidence'),dict)
                and state.get('gameplay_seen') is True
                and state.get('phase') in CLEAR_SCAN_PHASES)
-    if kind=='screen_stalled':
+    if kind==stalemate.REASON:
+        valid=(valid and state.get('playing') is True and state.get('gameplay_seen') is True
+               and state.get('clear_ending_seen') is not True
+               and stalemate.due(state.get('stalemate')))
+    elif kind=='screen_stalled':
         valid=valid and state.get('unchanged_seconds',0)>=STALL_SECONDS
         if loop_evidence:
             proof = hanjuku_repetition.confirmed(
@@ -554,6 +559,15 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
     if loop_proof:
         reason = 'screen_stalled'
         since, duration = loop_proof['since'], loop_proof['seconds']
+    # Owner 2026-12-23: a war that reaches no new stage for hours ends the
+    # attempt. Never in a fight, which may be the one that decides it, nor on
+    # the title or the ending.
+    standoff = stalemate.clock(
+        runtime_dir, identity, old.get('stalemate'),
+        now-previous if consecutive and playing and old.get('playing') is True else 0.)
+    if (not reason and playing and played and not candidate and not clear_ending
+            and not battle_active and phase != 'battle' and stalemate.due(standoff)):
+        reason = stalemate.REASON
     # Fallback for a missed title latch: a stall on an ending scene after an
     # accepted めでたし read (final chapter, after gameplay) is the clear. The
     # stall proof itself is kept and re-verified by terminal().
@@ -614,7 +628,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
            'frame_unchanged_since':frame_since,'frame_unchanged_seconds':frame_duration,
            'stall_alert_since': stall_alert_since,
            'repetition':repetition,'repetition_input':{},
-           'repetition_evidence':loop_proof,
+           'repetition_evidence':loop_proof,'stalemate':standoff,
            'name_entered':named,'gameplay_seen':played,'clear_ending_seen':clear_ending,
            'clear_ending_evidence':clear_evidence,'clear_text_ignored':clear_ignored,
            'clear_stall_reason':clear_stall,'clear_recorded':recorded,
@@ -627,6 +641,7 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
                              else 'title_return_after_clear_ending' if reason=='game_clear'
                              else 'title_return_after_gameplay' if reason=='game_over'
                              else 'no_input_sent_while_observing' if reason=='input_stalled'
+                             else stalemate.EVIDENCE if reason==stalemate.REASON
                              else hanjuku_repetition.EVIDENCE if loop_proof else None,
            'battle_active':battle_active,'battle_streak':battle_streak,
            'battle_away_streak':away_streak,

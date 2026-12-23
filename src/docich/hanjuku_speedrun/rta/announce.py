@@ -57,6 +57,7 @@ IDENTITY_KEYS = ('game', 'runtime_id', 'generation', 'lease_id')
 _REASON = {
     'game_over': 'ゲームオーバー',
     'stalled': '画面停止',
+    'stalemate': '戦況の膠着',
     'stopped': '中断',
 }
 
