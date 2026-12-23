@@ -28,6 +28,7 @@ import json
 from pathlib import Path
 import time
 
+from .comment_queue import comment_queue_dir, discard_unplayed_item
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
@@ -45,6 +46,13 @@ SPEECH_ROWS = 3
 OVERLAY_ROWS = 5
 SOURCE_PREFIX = "doushi"
 PAYLOAD_FILENAME = "doushi_ranking.json"
+#: The audio worker consumes ``comment_*_<context>.txt`` and renames it to
+#: ``.playing`` while it plays; both suffixes count as in-flight.
+VOICE_MARKER_SUFFIXES = (".txt", ".playing")
+#: Conservative fallback when the shared queue is not observable (tests/offline).
+ESTIMATED_SPEECH_CHARS_PER_SEC = 7.0
+ESTIMATED_SPEECH_MARGIN_S = 3.0
+ESTIMATED_SPEECH_MAX_S = 130.0
 
 PAGE_KEYS = ("by_count", "by_points", "by_unique", "popular_cards")
 SPEECH_HEAD = "同志カード大賞の発表です。"
@@ -57,6 +65,64 @@ PAGE_SPEECH_OPENERS = (
 )
 EMPTY_TEXT = "同志カード大賞の発表です。まだランキングに該当する同志がいません。"
 FOOTER_TEXT = "配信者本人とBOTは集計から除いています。"
+
+
+def voice_queue_dir(g) -> Path:
+    """Directory of the shared comment queue this corner speaks through."""
+    return comment_queue_dir(resolve_soren_root(g))
+
+
+def voice_queue_observable(g) -> bool:
+    try:
+        return voice_queue_dir(g).is_dir()
+    except Exception:
+        return False
+
+
+def voice_items_in_flight(g) -> int:
+    """Count this corner's speech items still queued or being played.
+
+    Only the ``doushi:ranking`` context is counted, so viewer comments and
+    other corners never extend the display wait. Zero means playback finished,
+    the worker removed the marker, or the sink dropped a duplicate before
+    writing a file.
+    """
+    queue = voice_queue_dir(g)
+    count = 0
+    for suffix in VOICE_MARKER_SUFFIXES:
+        try:
+            count += sum(1 for _ in queue.glob(f"*_{CONTEXT}{suffix}"))
+        except OSError:
+            continue
+    return count
+
+
+def estimated_speech_seconds(text) -> float:
+    if not isinstance(text, str) or not text:
+        return 0.0
+    return min(ESTIMATED_SPEECH_MAX_S,
+               len(text) / ESTIMATED_SPEECH_CHARS_PER_SEC + ESTIMATED_SPEECH_MARGIN_S)
+
+
+def cancel_pending(g, *, queue_dir: Path | None = None) -> int:
+    """Remove only not-yet-playing queued markers for this corner.
+
+    ``.playing`` is deliberately never removed: the audio worker owns it and may
+    already be using the corresponding sidecar files.
+    """
+    try:
+        queue = Path(queue_dir) if queue_dir is not None else voice_queue_dir(g)
+    except Exception:
+        return 0
+    removed = 0
+    try:
+        candidates = list(queue.glob(f"*_{CONTEXT}.txt"))
+    except OSError:
+        return 0
+    for path in candidates:
+        if discard_unplayed_item(path):
+            removed += 1
+    return removed
 
 
 def _payload_dict(payload) -> dict:

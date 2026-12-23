@@ -487,3 +487,108 @@ def test_a_failing_announcer_never_fails_the_corner(tmp_path):
     assert "SECRET-ANNOUNCER-BODY" not in json.dumps(state)
     canonical, _ = store.canonical.load()
     assert canonical["active"]["game"] == "robots"
+
+
+@pytest.mark.parametrize("suffix", (".txt", ".playing"))
+def test_doushi_corner_waits_for_narration_playback_before_restoring(
+        tmp_path, monkeypatch, suffix):
+    from docich import doushi_narration as dn
+
+    g, now, _factory, store, switch = _setup(tmp_path, duration=1)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    marker = queue / f"comment_announce_1_1_1_doushi:ranking{suffix}"
+    marker.write_text("同志カード大賞の発表です。\n", encoding="utf-8")
+    monkeypatch.setattr(dn, "voice_queue_dir", lambda _g: queue)
+    state_path = Path(g.state_dir) / "doushi_corner.json"
+
+    def sleep(seconds):
+        now[0] += seconds
+        if marker.exists():
+            state = json.loads(state_path.read_text(encoding="utf-8"))
+            if now[0] >= state["ends_at"] + 30:
+                marker.unlink()
+
+    adapter = _doushi_adapter(g, _corner(duration=1, audio_enabled=True),
+                              switch, now, sleep)
+    adapter.manager.announce = lambda g, *, request_id, audio_enabled: {
+        "overlay": "skipped", "speech": "sent"}
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text(encoding="utf-8"))
+    assert state["status"] == "completed"
+    assert state["end_reason"] == "audio-completed"
+    assert state["narration_extended"] is True
+    assert state["completed_at"] >= state["ends_at"] + 30
+    assert not marker.exists()
+    canonical, _ = store.canonical.load()
+    assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
+
+
+def test_doushi_corner_hard_cap_restores_and_cancels_queued_narration(tmp_path, monkeypatch):
+    from docich import doushi_narration as dn
+
+    g, now, _factory, store, switch = _setup(tmp_path, duration=1)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    queued = queue / "comment_announce_1_1_1_doushi:ranking.txt"
+    queued.write_text("x", encoding="utf-8")
+    sidecar = queue / "comment_announce_1_1_1_doushi:ranking.meta.json"
+    sidecar.write_text("x", encoding="utf-8")
+    playing = queue / "comment_announce_2_2_2_doushi:ranking.playing"
+    playing.write_text("y", encoding="utf-8")
+    monkeypatch.setattr(dn, "voice_queue_dir", lambda _g: queue)
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _doushi_adapter(g, _corner(duration=1, audio_enabled=True),
+                              switch, now, sleep)
+    adapter.manager.announce = lambda g, *, request_id, audio_enabled: {
+        "overlay": "skipped", "speech": "sent"}
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text(encoding="utf-8"))
+    assert state["status"] == "completed"
+    assert state["end_reason"] == "max-duration"
+    assert state["hard_ends_at"] - state["started_at"] == MAX_DURATION_MINUTES * 60
+    assert state["completed_at"] >= state["hard_ends_at"]
+    assert not queued.exists() and not sidecar.exists()
+    assert playing.exists()
+    canonical, _ = store.canonical.load()
+    assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"
+
+
+def test_doushi_corner_manual_stop_cancels_queued_narration(tmp_path, monkeypatch):
+    from docich import doushi_narration as dn
+
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=5)
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    queued = queue / "comment_announce_1_1_1_doushi:ranking.txt"
+    queued.write_text("x", encoding="utf-8")
+    monkeypatch.setattr(dn, "voice_queue_dir", lambda _g: queue)
+    calls = {"sleep": 0}
+
+    def sleep(seconds):
+        now[0] += seconds
+        calls["sleep"] += 1
+        if calls["sleep"] == 5:
+            path = Path(g.state_dir) / STOP_REQUEST_DIR / "doushi_corner.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(
+                {"state_file": "doushi_corner.json", "requested_at": now[0]}),
+                encoding="utf-8")
+
+    adapter = _doushi_adapter(g, _corner(duration=5, audio_enabled=True),
+                              switch, now, sleep)
+    adapter.manager.announce = lambda g, *, request_id, audio_enabled: {
+        "overlay": "skipped", "speech": "sent"}
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    state = json.loads(adapter.state_path.read_text(encoding="utf-8"))
+    assert state["status"] == "completed" and state["end_reason"] == "manual"
+    assert not queued.exists()
