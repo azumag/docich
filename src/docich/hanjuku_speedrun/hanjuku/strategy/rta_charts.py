@@ -76,7 +76,11 @@ DEFENDERS = {
     2: {'フーリック': 'ミュスカデ', 'ハドリバーグ': 'ポワソン', 'スペランザ': 'デーメーテール',
         'ドミノーラ': 'エピィ', 'ウラノポリス': 'ヘパイストス（先にヘラの場合あり）',
         'グロン': 'セミヨン', 'アウスパジア': 'ユイートル', 'ボス': 'にせヒーロー'},
+    3: {'グリン': 'ポセイドン', 'コラダイン': 'ペコリーノ', 'イーピヨル': 'ミルフィーユ',
+        'ドンダム': 'アポロン', 'メガパタ': 'ヘスティアかキール', 'パタゴーヌ': 'ジェラート',
+        'アバロン': 'レモン', 'リグア': 'ライム', 'ボス': 'プリンス'},
 }
+
 
 # How each fight is won: ``cards`` in order (a tuple is "whichever is carried"),
 # 'drop_egg' for the lightest carried card that must drop this enemy's egg, or
@@ -211,5 +215,98 @@ RULES = {
                  'month_scan': False, 'house_scan': False,
                  'month': {'cards': (('ノリウツール', 1), ('グリンボー', 11), ('ミックミー', 2)),
                            'soldiers': 60}}},
+    ),
+    3: (
+        {'id': '3-boss-wait', 'when': {'boss_open': True, 'stock_short': ('クースカン', 'クースカン', 'ゼンマイン')},
+         'set': {'boss_marches': 0, 'boss_only': True}},
+        {'id': '3-boss', 'when': {'boss_open': True},
+         'send': (
+             {'general': 'どうし', 'source': 'パタゴーヌ', 'target': 'ボス',
+              'cards': ('クースカン', 'クースカン', 'ゼンマイン')},
+         ),
+         'set': {'boss_marches': 1, 'boss_only': True, 'hold_moves': True}},
+        {'id': '3-retake-1', 'when': {'lost': ('コラダイン',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'コラダイン', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-retake-2', 'when': {'lost': ('グリン',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'グリン', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-retake-3', 'when': {'lost': ('イーピヨル',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'イーピヨル', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-retake-4', 'when': {'lost': ('パタゴーヌ',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'パタゴーヌ', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-retake-5', 'when': {'lost': ('ドンダム',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'ドンダム', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-retake-6', 'when': {'lost': ('メガパタ',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'メガパタ', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-retake-7', 'when': {'lost': ('アバロン',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'アバロン', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-retake-8', 'when': {'lost': ('リグア',), 'boss_open': False},
+         'send': (
+             {'general': '*', 'source': '*', 'target': 'リグア', 'cards': ('グリンボー', 'イッテツーン')},
+         )},
+        {'id': '3-open', 'when': {'boss_open': False},
+         'send': (
+             {'general': 'ゼウス', 'source': 'アルマムーン', 'target': 'グリン', 'cards': ()},
+             {'general': 'ココット', 'source': 'アルマムーン', 'target': 'メガパタ',
+              'cards': ('グリンボー', 'グリンボー', 'ミックミー')},
+             {'general': 'ヴィーナス', 'source': 'アルマムーン', 'target': 'コラダイン',
+              'cards': ('イッテツーン', 'グリンボー', 'グリンボー')},
+         )},
+        {'id': '3-hero-pata', 'when': {'captured': ('コラダイン',), 'not_captured': ('パタゴーヌ',),
+                                       'boss_open': False},
+         'send': (
+             {'general': 'どうし', 'source': 'アルマムーン', 'target': 'パタゴーヌ',
+              'cards': ('イッテツーン', 'グリンボー', 'グリンボー')},
+         )},
+        {'id': '3-venus-ipi', 'when': {'captured': ('コラダイン',), 'not_captured': ('イーピヨル',),
+                                       'boss_open': False},
+         'send': (
+             {'general': 'ヴィーナス', 'source': 'コラダイン', 'target': 'イーピヨル',
+              'cards': ('イッテツーン', 'グリンボー', 'ミックミー')},
+         )},
+        {'id': '3-coco-ava', 'when': {'captured': ('メガパタ',), 'not_captured': ('アバロン',),
+                                      'boss_open': False},
+         'send': (
+             {'general': 'ココット', 'source': 'メガパタ', 'target': 'アバロン',
+              'cards': ('イッテツーン', 'グリンボー', 'グリンボー')},
+         )},
+        {'id': '3-venus-don', 'when': {'captured': ('イーピヨル',), 'not_captured': ('ドンダム',),
+                                       'boss_open': False},
+         'send': (
+             {'general': 'ヴィーナス', 'source': 'イーピヨル', 'target': 'ドンダム',
+              'cards': ('イッテツーン', 'グリンボー', 'ミックミー')},
+         )},
+        {'id': '3-zeus-rigua', 'when': {'captured': ('グリン',), 'not_captured': ('リグア',),
+                                        'boss_open': False},
+         'send': (
+             {'general': 'ゼウス', 'source': 'グリン', 'target': 'リグア',
+              'cards': ('イッテツーン', 'グリンボー', 'グリンボー')},
+         )},
+        {'id': '3-guard', 'when': {'boss_open': False},
+         'send': (
+             {'general': '*', 'source': 'アルマムーン', 'target': 'コラダイン', 'purpose': 'move', 'guard': True, 'cards': ()},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'グリン', 'purpose': 'move', 'guard': True, 'cards': ()},
+             {'general': '*', 'source': 'コラダイン', 'target': 'イーピヨル', 'purpose': 'move', 'guard': True, 'cards': ()},
+             {'general': '*', 'source': 'イーピヨル', 'target': 'ドンダム', 'purpose': 'move', 'guard': True, 'cards': ()},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'メガパタ', 'purpose': 'move', 'guard': True, 'cards': ()},
+             {'general': '*', 'source': 'アルマムーン', 'target': 'パタゴーヌ', 'purpose': 'move', 'guard': True, 'cards': ()},
+         )},
+        {'id': '3-hands-off', 'when': {},
+         'set': {'hold_checks': True, 'hold_moves': True, 'bare': True,
+                 'stay': ('ゼウス', 'ヴィーナス', 'ココット', 'どうし'),
+                 'month_scan': False, 'house_scan': False}},
     ),
 }
