@@ -34,6 +34,8 @@ owner-only のまま残る。
   待つ」を聞く。賛成が多数のときだけ、同じ復旧をもう1回試す。同数・0票・読み取り失敗は待つ。
   同じ異常で聞き直すのは2時間に1回まで。アンケート中に直れば終了する。`TWITCH_POLLS_ENABLED=1`
   でないときや、復旧の対象外と確定した異常では聞かない。
+- アンケートの票数と判定は `vm-corner-monitor.yml` が Issue「[auto recovery] 視聴者アンケート: …」
+  に反映する（障害1件につき1つ。聞き直しは同じ Issue に追記し、直ったら自動で閉じる）。
 - 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。
 - メリケンAIの停止マーカーの取り残しは soviet_now の `_soren91_stop_in_progress` が15分で外す。
 

@@ -343,6 +343,129 @@ def test_poll_labels_cover_every_rule():
     assert rules == set(ar.POLL_LABELS)
 
 
+def _saved_polls(h):
+    return json.loads((h.state_dir / "auto_recovery.json").read_text())["polls"]
+
+
+def _health(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+
+
+def test_poll_history_records_votes_and_recovery(h):
+    polls = _exhausted(h)
+    h.tick(60)
+    polls.status, polls.votes = "COMPLETED", [1, 2]
+    # 追跡が終わった後の次の回でも、結果は読み捨てない。
+    h.tick(1800)
+    h.tick(7200)
+    first, second = _saved_polls(h)
+    assert (first["decision"], first["yes"], first["no"]) == ("wait", 1, 2)
+    assert second["incident"] == first["incident"] and second["decision"] == "open"
+    _health(h)
+    h.tick(60)
+    first, second = _saved_polls(h)
+    assert second["decision"] == "cancelled" and second["recovered_at"] == int(h.now)
+
+
+def test_unended_poll_is_given_up(h):
+    _exhausted(h)
+    h.tick(60)
+    assert h.tick(ar.POLL_STALE_S + 1)["status"] == "exhausted"
+    assert _saved_polls(h)[0]["decision"] == "unreadable"
+
+
+def _issue_tools(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "ops/vm_actions"))
+    import auto_recovery_issue
+    import collect_diagnostics
+    return auto_recovery_issue, collect_diagnostics
+
+
+class Gh:
+    def __init__(self):
+        self.issues, self.calls = [], []
+
+    def __call__(self, args):
+        self.calls.append(args[1])
+        if args[1] == "list":
+            return json.dumps(self.issues)
+        value = {name: args[args.index(name) + 1] for name in ("--title", "--body")
+                 if name in args}
+        if args[1] == "create":
+            self.issues.append({"number": len(self.issues) + 1, "state": "OPEN",
+                                "title": value["--title"], "body": value["--body"]})
+            return f"https://github.com/o/r/issues/{len(self.issues)}\n"
+        issue = self.issues[int(args[2]) - 1]
+        if args[1] == "edit":
+            issue["body"] = value["--body"]
+        else:
+            issue["state"] = "CLOSED"
+        return ""
+
+
+def test_poll_result_reaches_one_issue_and_closes_on_recovery(h, monkeypatch):
+    issue_tool, diagnostics = _issue_tools(monkeypatch)
+    monkeypatch.setattr(diagnostics, "_program_state_dir", lambda: h.state_dir)
+    gh = Gh()
+
+    def sync():
+        gh.calls.clear()
+        section = diagnostics._collect_auto_recovery()
+        issue_tool.sync(gh, repo="o/r", log=lambda line: None,
+                        document={"diagnostics": {"auto_recovery": section}})
+        return [call for call in gh.calls if call != "list"]
+
+    polls = _exhausted(h)
+    h.tick(60)
+    assert sync() == []  # 投票中は載せない。
+    polls.status, polls.votes = "COMPLETED", [3, 1]
+    h.tick(60)
+    assert sync() == ["create"] and sync() == []
+    assert "| 3 | 1 | もう一度復旧を試した |" in gh.issues[0]["body"]
+    assert "ソ連ゲームの停止" in gh.issues[0]["title"]
+    _health(h)
+    h.tick(60)
+    assert sync() == ["edit", "close"] and sync() == []
+    assert len(gh.issues) == 1
+
+
+def test_recovered_before_the_first_sync_is_still_recorded(monkeypatch):
+    issue_tool, _ = _issue_tools(monkeypatch)
+    gh = Gh()
+    poll = {"incident": 1, "asked_at": 1, "rule": "bgm-mute", "decision": "retry",
+            "yes": 2, "no": 0, "recovered_at": 300}
+    issue_tool.sync(gh, repo="o/r", log=lambda line: None,
+                    document={"diagnostics": {"auto_recovery": {"polls": [poll]}}})
+    assert gh.calls == ["list", "list", "create", "close"]
+
+
+def test_unreadable_diagnostics_leave_issues_alone(tmp_path, monkeypatch):
+    issue_tool, _ = _issue_tools(monkeypatch)
+    path = tmp_path / "d.json"
+    path.write_text(json.dumps({"diagnostics": {"auto_recovery": {"status": "output_omitted"}}}))
+    gh = Gh()
+    assert issue_tool.main(["--diagnostics", str(path), "--repo", "o/r"], runner=gh) == 2
+    assert gh.calls == []
+
+
+def test_diagnostics_drop_unknown_poll_values(h, monkeypatch):
+    _, diagnostics = _issue_tools(monkeypatch)
+    monkeypatch.setattr(diagnostics, "_program_state_dir", lambda: h.state_dir)
+    good = {"incident": 1, "asked_at": 1, "rule": "bgm-mute", "decision": "wait",
+            "yes": 0, "no": 0, "recovered_at": None}
+    (h.state_dir / "auto_recovery.json").write_text(json.dumps({"polls": [
+        good, {**good, "rule": "x"}, {**good, "yes": "text"}, "row"]}))
+    assert diagnostics._collect_auto_recovery()["polls"] == [good]
+
+
+def test_poll_vocabulary_matches_the_publisher(monkeypatch):
+    issue_tool, diagnostics = _issue_tools(monkeypatch)
+    assert issue_tool.LABELS == ar.POLL_LABELS
+    assert diagnostics.AUTO_RECOVERY_RULES == set(ar.POLL_LABELS)
+    assert diagnostics.AUTO_RECOVERY_DECISIONS == {"open", *issue_tool.DECISIONS}
+    assert diagnostics.AUTO_RECOVERY_POLL_MAX == ar.POLL_HISTORY
+
+
 def _follow(results):
     left, slept = list(results), []
 
