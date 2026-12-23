@@ -1933,6 +1933,8 @@ def test_corners_hard_keep_entries_never_stub():
                        'active_game':'hanjuku-hero'},
         'corner_rotation':{'present':True,'readable':True,'status':'waiting',
                            'pad':'c'*8000},
+        'soren_game':{'present':True,'readable':True,'state':'MOVE',
+                      'age_sec':5400,'runner_alive':True},
         'retro_corner':{'present':True,'readable':True,'status':'active',
                         'game':'hanjuku-hero','evidence':'x'*6000},
     }
@@ -1950,6 +1952,8 @@ def test_corners_hard_keep_entries_never_stub():
     dec=decoded['corners']
     assert isinstance(dec,dict) and dec.get('status')!='output_omitted'
     assert dec['corner_rotation']['pad']=='c'*8000
+    assert dec['soren_game']['state']=='MOVE'
+    assert dec['soren_game']['age_sec']==5400
     assert dec['retro_corner']['output_omitted']=='hard_ceiling'
 
 
@@ -1974,6 +1978,8 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
                                 'resolution':'released-unverified',
                                 'reason_code':'failed-corner-slot-released',
                                 'error_kind':'execution-error'}]},
+        'soren_game':{'present':True,'readable':True,'state':'MOVE',
+                      'age_sec':5400,'runner_alive':True},
         'retro_corner':{'present':True,'readable':True,'status':'active',
                         'game':'hanjuku-hero','evidence':'x'*8000},
         'yoso_corner':{'present':True,'readable':True,'status':'completed',
@@ -2001,6 +2007,9 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert 'retro_corner' not in dec and 'yoso_corner' not in dec
     assert dec['game_switch']['phase']=='ready'
     assert dec['game_switch']['active_game']=='hanjuku-hero'
+    assert dec['soren_game']['state']=='MOVE'
+    assert dec['soren_game']['age_sec']==5400
+    assert dec['soren_game']['runner_alive'] is True
     rows=dec['corner_rotation']['failed_corners']
     assert [row['corner'] for row in rows]==['hanjuku-hero','nsnake']
     assert rows[0]['error_kind']=='execution-error'
