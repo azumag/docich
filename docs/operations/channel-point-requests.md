@@ -9,7 +9,7 @@ Twitch のカスタム報酬で「視聴者にテキストの入力を要求す�
 - `コーナーリクエスト`
 - `機能リクエスト`
 
-既定コストは 100 ポイント。変更するときは systemd unit の `ExecStart` に
+既定コストは 10000 ポイント。変更するときは systemd unit の `ExecStart` に
 `--cost <points>` を足すか、`DOCICH_CHANNEL_POINT_COST` を設定する。
 
 ## 重要な Twitch API 制約
