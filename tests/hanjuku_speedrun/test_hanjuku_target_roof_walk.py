@@ -45,9 +45,11 @@ def mem(**extra):
     return {'chapter': 1, 'tick': 100, 'cursor': list(WORLD_POS), '_records': [], **extra}
 
 
-def evidence(monkeypatch, screen=None, memory=None, order=None, goal=GOAL, kinds=('enemy',)):
+def evidence(monkeypatch, screen=None, memory=None, order=None, goal=GOAL, kinds=('enemy',), roofs=None):
+    if roofs is None:
+        roofs = list(navigation.castle_roofs(FRAME))
     return target_roof_walk_evidence(screen or picker(), memory if memory is not None else mem(),
-                                     FRAME, order or dict(ORDER), goal, kinds)
+                                     FRAME, order or dict(ORDER), goal, kinds, roofs)
 
 
 def test_the_identified_target_roof_is_walked_to(monkeypatch):
@@ -59,7 +61,7 @@ def test_the_identified_target_roof_is_walked_to(monkeypatch):
 def test_no_marker_or_frame_fails_closed(monkeypatch):
     see(monkeypatch, roof())
     assert evidence(monkeypatch, screen=Screen([], None, '', kind='map_target')) is None
-    assert target_roof_walk_evidence(picker(), mem(), None, dict(ORDER), GOAL, ('enemy',)) is None
+    assert target_roof_walk_evidence(picker(), mem(), None, dict(ORDER), GOAL, ('enemy',), [roof()]) is None
 
 
 def test_boss_targets_always_jump(monkeypatch):
@@ -133,35 +135,28 @@ def test_a_missing_goal_or_malformed_cursor_fails_closed(monkeypatch):
 # --- integration through target_step ----------------------------------------
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
-from docich.hanjuku_speedrun.hanjuku.state.regions import plan as _plan_region
 
 
 def target_order():
-    for step in ('1-A3',):
-        found = next((o for o in chart.orders(1) if o['step'] == step), None)
-        if found:
-            return found
-    return chart.orders(1)[0]
+    found = next((o for o in chart.orders(1) if o['step'] == '1-A3'), None)
+    return found or chart.orders(1)[0]
 
 
 def target_mem(goal):
-    """Picker marker at screen (100, 100), world cursor 60 px west of the goal.
-
-    The world distance (60) is beyond Y_JUMP_FAR, so without roof evidence the
-    jump fires — this is the wasteful-jump window the owner reported.
-    """
-    world = [goal[0] - 60, goal[1]]
-    return {'chapter': 1, 'tick': 20, 'active': None, 'orders': {}, '_records': [],
-            'cursor': world, 'garrison': {}}
+    """World cursor 60 px west of the goal: beyond Y_JUMP_FAR, so without roof
+    evidence the jump fires — the wasteful-jump window the owner reported."""
+    return {'chapter': 1, 'tick': 20, 'orders': {}, '_records': [],
+            'cursor': [goal[0] - 60, goal[1]], 'garrison': {}}
 
 
 def target_screen_geometry(goal, memory):
-    """The screen roof position consistent with the cursor's camera transform."""
+    """The screen roof position consistent with the cursor's camera transform,
+    for a picker marker at screen (100, 100)."""
     world = memory['cursor']
     return (goal[0] - world[0] + 100, goal[1] - world[1] + 100)
 
 
-def test_positive_evidence_walks_instead_of_jumping(monkeypatch):
+def test_positive_evidence_suppresses_the_jump(monkeypatch):
     order = target_order()
     goal = chart.aim_cell(1, order['source'], order['target'])
     memory = target_mem(goal)
@@ -170,12 +165,28 @@ def test_positive_evidence_walks_instead_of_jumping(monkeypatch):
     screen_pos = target_screen_geometry(goal, memory)
     assert abs(screen_pos[0] - 100) <= ROOF_WALK_SCREEN_PX and abs(screen_pos[1] - 100) <= ROOF_WALK_SCREEN_PX
     see(monkeypatch, roof(target=screen_pos))
-    actions = m.target_step(picker(), memory, FRAME)
-    assert not memory.get('y_jump'), 'the jump must not open while the roof walk serves'
+    monkeypatch.setattr(m, 'nav_step', lambda *_a, **_k: ['walk'])
+    m.target_step(picker(), memory, FRAME)
+    assert not memory.get('y_jump'), 'the jump must not open while the roof is identified'
     assert not (memory.get('y_jumps') or {}).get(f"{order['step']}:target")
-    assert actions, 'the servo must steer the marker toward the roof'
     walked = [r for r in memory['_records'] if r.get('decision') == 'target_roof_walk']
-    assert walked, 'the visual walk decision is recorded for the monthly audit'
+    assert walked, 'the jump veto is recorded once for the monthly audit'
+    assert walked[0]['observed_metric']['roof'] == list(screen_pos)
+
+
+def test_the_veto_is_recorded_once_per_target(monkeypatch):
+    order = target_order()
+    goal = chart.aim_cell(1, order['source'], order['target'])
+    memory = target_mem(goal)
+    memory['active'] = order['step']
+    memory['orders'] = {order['step']: 'pending'}
+    screen_pos = target_screen_geometry(goal, memory)
+    see(monkeypatch, roof(target=screen_pos))
+    monkeypatch.setattr(m, 'nav_step', lambda *_a, **_k: ['walk'])
+    m.target_step(picker(), memory, FRAME)
+    m.target_step(picker(), memory, FRAME)
+    walked = [r for r in memory['_records'] if r.get('decision') == 'target_roof_walk']
+    assert len(walked) == 1
 
 
 def test_a_geometrically_wrong_roof_still_jumps(monkeypatch):
@@ -189,5 +200,18 @@ def test_a_geometrically_wrong_roof_still_jumps(monkeypatch):
     if abs(wrong[0] - 100) > ROOF_WALK_SCREEN_PX:
         wrong = (screen_pos[0], screen_pos[1] + ROOF_WALK_IDENT_PX + 30)
     see(monkeypatch, roof(target=wrong))
-    actions = m.target_step(picker(), memory, FRAME)
+    monkeypatch.setattr(m, 'nav_step', lambda *_a, **_k: ['walk'])
+    m.target_step(picker(), memory, FRAME)
     assert memory.get('y_jump'), 'a roof that is not the target castle must fall back to the jump'
+
+
+def test_no_roof_visible_still_jumps(monkeypatch):
+    order = target_order()
+    goal = chart.aim_cell(1, order['source'], order['target'])
+    memory = target_mem(goal)
+    memory['active'] = order['step']
+    memory['orders'] = {order['step']: 'pending'}
+    see(monkeypatch)
+    monkeypatch.setattr(m, 'nav_step', lambda *_a, **_k: ['walk'])
+    m.target_step(picker(), memory, FRAME)
+    assert memory.get('y_jump'), 'without visible evidence the jump is unchanged'
