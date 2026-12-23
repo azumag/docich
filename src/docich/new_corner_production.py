@@ -198,6 +198,11 @@ def _generated_text(value: object, *, maximum: int) -> str:
         text = " ".join("".join(
             " " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in text
         ).split())
+    # URLs are rejected on the full normalized text BEFORE truncation: cutting
+    # the tail must not launder a URL that sits beyond the budget into a
+    # passing draft.
+    if "https://" in text or "http://" in text:
+        raise ValueError("invalid_output")
     if len(text) > maximum:
         window = text[:maximum]
         boundary = max((window.rfind(mark) for mark in "。！？.!?"), default=-1)
@@ -769,6 +774,10 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                 except (CornerRuntimeError, TypeError, ValueError):
                     return "invalid_map_spec"
             elif isinstance(value, str):
+                # URLs are a content violation independent of length: check the
+                # raw value before the length-sensitive normalization can raise.
+                if "https://" in value or "http://" in value:
+                    return "unsafe_url"
                 try:
                     text = _text(value, maximum=MAX_GENERATED_STRING_CHARS)
                 except (TypeError, UnicodeError, ValueError):
@@ -784,6 +793,8 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                         return "wrong_type"
                     if not entry.strip():
                         continue
+                    if "https://" in entry or "http://" in entry:
+                        return "unsafe_url"
                     try:
                         text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                     except (TypeError, UnicodeError, ValueError):
