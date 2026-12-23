@@ -62,6 +62,14 @@ def test_boss_rules_follow_the_kit_and_the_months_visit():
     assert ids(mem)[0] == '1-boss'          # shopped, still short: go anyway
 
 
+def test_the_log_ends_the_month_and_the_march():
+    mem = memory(rta_marches={'ゼウス': {'target': BOSS_1, 'due': 9}, 'ココット': {'target': BOSS_1, 'due': 9}})
+    rta_chart.observe(mem, [{'decision': 'month_done', 'general': None},
+                            {'decision': 'attack_observed', 'general': 'ゼウス'}])
+    assert mem['rta_shopped'] == 1
+    assert list(rta_chart.marches(mem)) == ['ココット']
+
+
 def test_an_open_barrier_stays_open_when_a_side_castle_is_lost():
     mem = memory(captured=NORMAL_1[:-1], lost=NORMAL_1[-1:])
     rta_chart.note_boss_open(mem)
@@ -167,12 +175,12 @@ def test_the_boss_kit_is_what_the_army_carries(monkeypatch):
     kit = ['ブラッキー', *KIT_1]
     mem = memory(captured=NORMAL_1, card_stock={card: 2 for card in [*kit, 'イッテツーン']})
     rta_chart.note_boss_open(mem)
-    side = {'attack_1': {'general': 'ココット', 'source': 'ジョンリギ', 'target': 'キカンドン',
+    side = {'attack_1': {'general': chart.HERO, 'source': 'ジョンリギ', 'target': 'キカンドン',
                          'purpose': 'move', 'cards': ['クースカン'], 'note': '暫定: 移動'}}
     out = list(rta_chart.arrange(mem, side, request({
         'スペンソニア': ['ヴィーナス'], 'ジョンリギ': ['ココット']})).values())
     assert (out[0]['general'], out[0]['target'], out[0]['cards']) == ('ヴィーナス', BOSS_1, kit)
-    assert out[-1]['general'] == 'ココット' and out[-1]['cards'] == []
+    assert out[-1]['general'] == chart.HERO and out[-1]['cards'] == []
     assert all(rta_chart.fixed_kit(mem, order) for order in out)
     assert not rta_chart.fixed_kit(memory(chapter=5), side['attack_1'])
 

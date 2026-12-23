@@ -1435,12 +1435,6 @@ CHAPTER_1_TACTICS = (
      'note': '開幕ダイチスイムとブラッキー使用→白兵'},
     {'step': '1-B1', 'enemy': 'クイーン', 'card': 'クースカン', 'after_clash': True,
      'note': '白兵で一回ぶつかり合う→すぐにクースカン'},
-    # ノリウツール only does 8 + a quarter of our HP: 70 -> 35 -> 9 with ゼウス
-    # at 69, and then her egg won (chart trials 2026-12-23). ゼンマイン does 50.
-    {'step': '1-B1', 'enemy': 'クイーン', 'card': 'ゼンマイン', 'after_card': 'クースカン',
-     'note': '続けてゼンマインを使用して撃破'},
-    {'step': '1-B1', 'enemy': 'クイーン', 'card': 'イッテツーン', 'after_card': 'ゼンマイン',
-     'note': '残ったHPをイッテツーンで削り切る'},
     {'step': '1-B1', 'enemy': 'クイーン', 'card': 'ノリウツール', 'after_card': 'クースカン',
      'note': '続けてノリウツールを使用して撃破'},
 )

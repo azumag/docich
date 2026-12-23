@@ -16,13 +16,6 @@ def _record(mem, kind, **fields):
            'expected_metric': None, 'observed_metric': None,
            'resulting_stage': None, 'resulting_event': None}
     rec.update(fields)
-    if kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome'):
-        marching = mem.get('rta_marches')
-        if isinstance(marching, dict) and fields.get('general') in marching:
-            mem['rta_marches'] = {g: row for g, row in marching.items() if g != fields['general']}
-    if kind == 'month_done':
-        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
-        rta_chart.note_shopped(mem)
     mem.setdefault('_records', []).append(rec)
     return rec
 

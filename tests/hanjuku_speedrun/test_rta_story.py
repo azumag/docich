@@ -34,7 +34,14 @@ def test_the_boss_scene_stops_at_the_panel_and_returns_with_the_curtain():
     (SimpleNamespace(hand=(1, 1)), {}, A, False),          # a choice is on screen
     (PAGE, {}, B, False),                                  # the plan is not an A
     (PAGE, {}, A, True),                                   # another flow holds the input
+    (PAGE, {'bijin_gift_hold': True}, [], False),          # a held gift request
+    (PAGE, {'bijin_guard': {'chosen': False}}, A, False),
     (PAGE, {'starter_party': {'selected': []}}, A, False),  # the party is being picked
 ])
 def test_anything_that_could_be_a_question_keeps_its_own_pacing(screen, mem, actions, guarded):
     assert story.step(screen, mem, 'dialogue', 'text', actions, guarded=guarded) is None
+
+
+def test_the_switch_returns_the_single_press(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
+    assert story.step(PAGE, {}, 'dialogue', 'text', A) is None

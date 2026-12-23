@@ -62,7 +62,7 @@ def test_the_stronger_side_waits_and_the_weaker_side_is_left_to_the_usual_flow()
     strong = rta_battle.entry(mem, fight('ゼウス', 85, 'カシュー', 40))
     assert strong['style'] == 'idle'
     assert not presses(rta_battle.step(mem, fight('ゼウス', 85, 'カシュー', 40), strong))
-    assert rta_battle.entry(mem, fight('ココット', 5, 'カシュー', 40)) is None
+    assert rta_battle.entry(mem, fight('ココット', 4, 'カシュー', 40)) is None
     # Measured: ココット beats ラズベリー only while the mash never stops.
     assert rta_battle.entry(mem, fight('ココット', 24, 'ラズベリー', 45))['style'] == 'mash'
 

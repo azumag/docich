@@ -8,6 +8,7 @@ from docich.hanjuku_speedrun.hanjuku.decision_log import _record
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import kana_cell, pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import _current, _options
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 RELEASE_MS = 50     # the menus' own batches use 35 ms; the kana grid blinks slower
 
@@ -56,6 +57,6 @@ def name_step(screen: Screen, mem):
 def _run(button, stops, here, there):
     """One press per visible cell on the way; the next look corrects the rest."""
     low, high = sorted((here, there))
-    presses = max(1, sum(low < stop < high for stop in stops) + 1)
+    presses = sum(low < stop < high for stop in stops) + 1 if rta_chart.enabled() else 1
     return [action for _ in range(presses)
             for action in (pad(button), {'type': 'wait', 'ms': RELEASE_MS})][:-1]

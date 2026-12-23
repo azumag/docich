@@ -14,6 +14,7 @@ from __future__ import annotations
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 # The party-screen readers live in the OS layer; re-exported for existing callers.
 from docich.hanjuku_speedrun.hanjuku.os_layer.starter_view import NAME_LEFT, NAME_RIGHT, UPPER_ROW_Y, kind, rows  # noqa: F401
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 MAX_PICKS = 3
 MAX_RETRIES = 3
@@ -291,7 +292,7 @@ def step(screen, mem, frame):
             # observations in chapter 1). A view seen before means no name is
             # left to find.
             views = episode.setdefault('scan_views', [])
-            cycled = current in views
+            cycled = rta_chart.enabled() and current in views
             views.append(current)
             if bottom or wrapped or bounded or cycled:
                 episode['scan_done'] = True
@@ -305,6 +306,8 @@ def step(screen, mem, frame):
                 _record(mem, 'starter_scan', observed_metric={'count': len(scanned)},
                         reason='初期表示の4人だけでなく先発隊一覧全体を走査する')
                 # Four rows are visible, so three presses never skip a name.
+                if not rta_chart.enabled():
+                    return [pad('down')]
                 gap = {'type': 'wait', 'ms': 50}
                 return [pad('down'), gap, pad('down'), gap, pad('down')]
     pending = episode.get('pending')

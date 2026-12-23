@@ -107,6 +107,16 @@ def note_shopped(mem):
         mem['rta_shopped'] = mem.get('chapter')
 
 
+def observe(mem, records):
+    """Follow this observation's records: the month's end and arrivals."""
+    for row in records:
+        kind = row.get('decision')
+        if kind == 'month_done':
+            note_shopped(mem)
+        elif kind in ('attack_observed', 'field_encounter_observed', 'sortie_outcome') and row.get('general') in marches(mem):
+            mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
+
+
 def month_plan(mem, key, gold):
     """The month's shopping when a rule states it, else None."""
     want = param(mem, 'month')

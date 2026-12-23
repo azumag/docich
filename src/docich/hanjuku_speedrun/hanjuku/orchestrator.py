@@ -2152,12 +2152,17 @@ def decide(frame: Frame, state: dict, *, adjusted: dict | None = None,
         fresh = 0 <= tick - reading['tick'] <= hanjuku_chart.MOVING_BOSS_TICKS
     hanjuku_chart.set_boss_cell(chapter, reading.get('cell') if fresh else None)
     with hanjuku_chart.map_context(memory, approx=approx_map):
-        return _decide_impl(frame, state, adjusted=adjusted, interim=interim,
-                            experience=experience, recall_inputs=recall_inputs,
-                            card_scroll_input=card_scroll_input, departure_input=departure_input,
-                            overtaken_frames=overtaken_frames,
-                            run_identity=run_identity, chart_edition=chart_edition,
-                            _memory=memory)
+        actions, updated = _decide_impl(
+            frame, state, adjusted=adjusted, interim=interim,
+            experience=experience, recall_inputs=recall_inputs,
+            card_scroll_input=card_scroll_input, departure_input=departure_input,
+            overtaken_frames=overtaken_frames,
+            run_identity=run_identity, chart_edition=chart_edition,
+            _memory=memory)
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if isinstance(updated.get('policy'), dict):
+        rta_chart.observe(updated['policy'], updated.get('_records') or ())
+    return actions, updated
 
 
 IDLE_TEXT_KEYS = 24      # distinct (screen kind, text head) pairs kept

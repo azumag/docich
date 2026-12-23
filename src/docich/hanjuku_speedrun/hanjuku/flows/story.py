@@ -13,6 +13,7 @@ early A can land on a choice.
 from __future__ import annotations
 
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import FPS
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 
 PHASES = frozenset({'concert', 'event', 'dialogue'})
 # Pages appear between these kinds of screen; anything else ended the scene.
@@ -53,7 +54,10 @@ def note(mem, phase, kind):
 
 def step(screen, mem, phase, kind, actions, *, guarded=False):
     """The page-turning burst, or None to keep the planned input."""
-    if note(mem, phase, kind) not in ('opening', 'boss') or guarded:
+    if not rta_chart.enabled():
+        return None
+    if (note(mem, phase, kind) not in ('opening', 'boss') or guarded
+            or mem.get('bijin_gift_hold') is True or mem.get('bijin_guard')):
         return None
     party = mem.get('starter_party')
     if (phase not in PHASES or kind not in ('text', 'unknown') or screen.hand is not None
