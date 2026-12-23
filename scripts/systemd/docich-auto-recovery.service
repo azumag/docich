@@ -1,0 +1,12 @@
+[Unit]
+Description=docich 検証済みの定型復旧を回数制限つきで自動実行する
+After=network.target
+
+[Service]
+Type=oneshot
+Environment=DOCICH_NEW_CORNER_ENABLED=1
+WorkingDirectory=__DOCICH_ROOT__
+ExecStart=__DOCICH_ROOT__/bin/docich-auto-recovery --config __DOCICH_ROOT__/config/docich.soren-live.toml
+TimeoutStartSec=1200
+UMask=0077
+Nice=10

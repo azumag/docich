@@ -1,0 +1,322 @@
+"""無人復旧: いつ動き、何回で止まり、何には触れないか。"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from docich import auto_recovery as ar
+from docich.game_switch import GameSwitchStore
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class Coordinator:
+    def __init__(self):
+        self.calls = []
+
+    def recover(self, *, timeout_s, expected_snapshot):
+        self.calls.append(("recover", expected_snapshot["phase"]))
+        return SimpleNamespace(status="succeeded", error_code=None)
+
+    def start(self, game, *, timeout_s):
+        self.calls.append(("start", game))
+        return SimpleNamespace(status="failed", error_code="timeout")
+
+
+class Harness:
+    def __init__(self, tmp_path):
+        self.state_dir = tmp_path / "run"
+        self.soren = tmp_path / "soren"
+        (self.soren / "tmp/state/game_lifecycle").mkdir(parents=True)
+        self.store = GameSwitchStore(self.state_dir)
+        with self.store.lock(exclusive=True):
+            self.store.canonical.initialize()
+        self.now = 1_000_000.0
+        self.scripts = []
+        self.script_code = 0
+        self.released = []
+        self.enabled = True
+        self.coordinator = Coordinator()
+        self.receipts = [{"operation": "switch", "status": "failed", "updated_at": "2"}]
+        self.plane = {"phase": "idle", "active": None, "retiring": []}
+        self.dead = False
+        self.muted = False
+        self.env = self.soren / ".env"
+        self.env.write_text("SOREN_GAME_BGM_VOLUME_PCT=30\n")
+        self.worker = ar.AutoRecovery(
+            self.state_dir, ROOT, self.soren, self.coordinator,
+            rotation_enabled=lambda: self.enabled, clock=lambda: self.now,
+            run_script=self._script,
+            release_pause=lambda: self.released.append(1) or "completed:released",
+            runtime_dead=lambda active: self.dead, bgm_muted=lambda: self.muted)
+        self.worker.detect = lambda: (
+            self.worker._classify(self.plane, self.receipts), self.plane)
+
+    def _script(self, name):
+        self.scripts.append(name)
+        return self.script_code
+
+    def tick(self, advance=0.0):
+        self.now += advance
+        return self.worker.tick()
+
+    def board(self, state, age):
+        path = self.soren / "game_state.json"
+        path.write_text(json.dumps({"state": state}))
+        os.utime(path, (self.now - age, self.now - age))
+
+    def rotation(self, **state):
+        (self.state_dir / "corner_rotation.json").write_text(json.dumps(state))
+
+
+@pytest.fixture
+def h(tmp_path):
+    return Harness(tmp_path)
+
+
+def test_detect_reads_the_real_store(tmp_path):
+    h = Harness(tmp_path)
+    del h.worker.detect
+    fault, plane = h.worker.detect()
+    # 一度も起動していない plane は失敗ではない。
+    assert fault is None and plane["phase"] == "idle"
+
+
+def test_incident_20261224_cleans_up_then_restarts_the_base_game(h):
+    h.plane["retiring"] = [{"runtime_id": "g1819-260a5147"}]
+    assert h.tick()["status"] == "waiting"
+    assert h.coordinator.calls == []
+    assert h.tick(120)["last_result"] == "succeeded:ok"
+    h.plane["retiring"] = []
+    assert h.tick(60)["status"] == "waiting"
+    h.tick(120)
+    assert h.coordinator.calls == [("recover", "idle"), ("start", "sorengame")]
+
+
+def test_attempts_are_capped_even_when_failures_alternate(h):
+    for _ in range(400):
+        h.plane["phase"] = "failed" if h.plane["phase"] == "idle" else "idle"
+        h.tick(0)
+        h.tick(700)
+    assert h.coordinator.calls.count(("start", "sorengame")) == ar.ATTEMPT_LIMIT
+    assert h.coordinator.calls.count(("recover", "failed")) == ar.ATTEMPT_LIMIT
+    assert h.tick()["status"] == "exhausted"
+
+
+def test_budget_returns_only_after_a_healthy_stretch(h):
+    h.tick()
+    h.tick(120)
+    active = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    failed, h.plane = h.plane, active
+    assert h.tick(60)["status"] == "healthy"
+    h.plane = failed
+    assert h.tick(60)["attempts"] == 1
+    h.plane = active
+    h.tick(60)
+    h.tick(ar.HEALTHY_RESET_S)
+    h.plane = failed
+    assert h.tick(60)["attempts"] == 0
+
+
+def test_operator_stop_and_manual_pause_are_respected(h):
+    h.receipts.append({"operation": "stop", "status": "succeeded", "updated_at": "3"})
+    assert h.tick()["status"] == "healthy"
+    h.receipts.pop()
+    (h.soren / "tmp/state/soren_loop.paused").write_text("operator")
+    assert h.tick(600)["status"] == "healthy"
+    assert h.coordinator.calls == [] and h.released == []
+
+
+def test_queued_request_is_not_overtaken(h):
+    h.receipts.append({"operation": "switch", "status": "queued", "updated_at": "1"})
+    assert h.tick()["status"] == "healthy"
+
+
+def test_orphaned_lifecycle_pause_uses_the_proving_release(h):
+    (h.soren / "tmp/state/soren_loop.paused").write_text("lifecycle:abc\n")
+    h.tick()
+    assert h.tick(180)["rule"] == "loop-pause"
+    assert h.released == [1]
+
+
+def test_rotation_latch_runs_the_operator_script_after_ten_minutes(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.rotation(status="recovery_required", pending={"request_id": "r1"})
+    h.tick()
+    assert h.tick(599)["status"] == "waiting"
+    assert h.tick(1)["last_result"] == "exit:0"
+    assert h.scripts == ["recover_corner_rotation.sh"]
+
+
+@pytest.mark.parametrize("phase", ["draining", "starting", "rolling_back", "recovery_required"])
+def test_in_flight_or_corrupt_plane_is_never_touched(h, phase):
+    h.plane["phase"] = phase
+    h.rotation(status="recovery_required", pending={"request_id": "r1"})
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.coordinator.calls == [] and h.scripts == []
+
+
+def test_healthy_ready_plane_is_never_recovered(h):
+    # 死亡を証明できない ready に recover を掛けると、進行中の試合を落とし得る。
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"},
+               "retiring": [{"runtime_id": "g1-aaaaaaaa"}]}
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.coordinator.calls == []
+
+
+def test_yield_unpark_stops_at_a_not_applicable_corner(h):
+    h.plane = {"phase": "ready", "retiring": [],
+               "active": {"game": "hanjuku-hero", "runtime_id": "g2-bbbbbbbb"}}
+    (h.soren / "tmp/state/game_lifecycle/ack.json").write_text(
+        json.dumps({"status": "stopped", "request_id": "x"}))
+    h.script_code = 81
+    h.tick()
+    assert h.tick(300)["last_result"] == "exit:81"
+    assert h.tick(5000)["status"] == "exhausted"
+    assert h.scripts == ["recover_soren_yield.sh"]
+
+
+@pytest.mark.parametrize("phase", ["ready", "draining"])
+@pytest.mark.parametrize("state,limit", [("MOVE", 1800), ("STOP", 600), ("GAMEOVER", 600)])
+def test_frozen_soren_board_is_restarted(h, phase, state, limit):
+    h.plane = {"phase": phase, "active": {"game": "sorengame"}, "retiring": []}
+    h.board(state, limit - 1)
+    assert h.tick()["status"] == "healthy"
+    h.board(state, limit)
+    h.tick()
+    assert h.tick(60)["rule"] == "soren-round"
+    assert h.scripts == ["recover_soren_round.sh"]
+
+
+def test_old_board_is_ignored_while_another_corner_is_on_air(h):
+    h.plane = {"phase": "ready", "active": {"game": "robots", "runtime_id": "g3-cccccccc"},
+               "retiring": []}
+    h.board("GAMEOVER", 100000)
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.scripts == []
+
+
+@pytest.mark.parametrize("game,expected", [
+    ("hanjuku-hero", ([], ["recover_hanjuku_runtime.sh"])),
+    ("robots", ([("recover", "ready")], [])),
+])
+def test_provably_dead_runtime_is_recovered(h, game, expected):
+    h.plane = {"phase": "ready", "active": {"game": game, "runtime_id": "g3-cccccccc"},
+               "retiring": []}
+    h.dead = True
+    h.tick()
+    assert h.tick(299)["status"] == "waiting"
+    h.tick(1)
+    assert (h.coordinator.calls, h.scripts) == expected
+
+
+DEAD_ACTIVE = {
+    "game": "robots", "adapter": "cli", "generation": 3,
+    "runtime_id": "g3-cccccccc", "lease_id": "x",
+    "game_window": "game-g3", "agent_window": "agent-g3",
+    "adapter_session": "docich-game-g3", "started_at": "2026-12-24T00:00:00Z"}
+
+
+def _proving_worker(h, adapter, alive):
+    worker = ar.AutoRecovery(h.state_dir, ROOT, h.soren, h.coordinator,
+                             rotation_enabled=lambda: True)
+    h.coordinator.step_timeouts = SimpleNamespace(probe_s=5.0)
+    h.coordinator._make_adapter = lambda spec, deadline: adapter
+    h.coordinator._call_adapter = lambda call, deadline, step_s, name: call(None)
+    h.coordinator._probe_alive = lambda adapter, deadline: alive
+    return worker
+
+
+@pytest.mark.parametrize("alive,gone,dead", [
+    (False, True, True), (False, None, False), (False, False, False),
+    (None, True, False), (True, True, False),
+])
+def test_runtime_death_needs_both_proofs(h, alive, gone, dead):
+    worker = _proving_worker(h, object(), alive)
+    h.coordinator._probe_processes_gone = lambda adapter, deadline: gone
+    assert worker._runtime_dead(DEAD_ACTIVE) is dead
+
+
+@pytest.mark.parametrize("alive,proof,dead", [
+    (False, True, True), (False, False, False), (None, True, False), (True, True, False),
+])
+def test_retroarch_death_uses_its_own_proof(h, alive, proof, dead):
+    adapter = SimpleNamespace(runtime_provably_dead=lambda deadline, cancel: proof)
+    worker = _proving_worker(h, adapter, alive)
+    # RetroArch には無い証明なので、参照されても成立しない。
+    h.coordinator._probe_processes_gone = lambda adapter, deadline: None
+    assert worker._runtime_dead(DEAD_ACTIVE) is dead
+
+
+def test_retroarch_adapter_still_exposes_the_death_proof():
+    from docich.adapters.retroarch import RetroArchCoordinatorAdapter
+    assert callable(RetroArchCoordinatorAdapter.runtime_provably_dead)
+
+
+def _on_air(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.muted = True
+
+
+def test_unintended_bgm_mute_is_released(h):
+    _on_air(h)
+    h.tick()
+    assert h.tick(120)["rule"] == "bgm-mute"
+    assert h.scripts == ["recover_bgm_mute.sh"]
+
+
+@pytest.mark.parametrize("intent", ["volume", "flag", "unreadable"])
+def test_configured_silence_is_kept(h, intent):
+    _on_air(h)
+    if intent == "volume":
+        h.env.write_text("SOREN_GAME_BGM_VOLUME_PCT=30\nSOREN_GAME_BGM_VOLUME_PCT='0'\n")
+    elif intent == "flag":
+        (h.soren / "tmp/mute_local_bgm").touch()
+    else:
+        h.env.unlink()
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.scripts == []
+
+
+def test_crash_during_an_attempt_keeps_the_count(h):
+    def boom(**_kwargs):
+        raise KeyboardInterrupt
+    h.plane["phase"] = "failed"
+    h.coordinator.recover = boom
+    h.tick()
+    with pytest.raises(KeyboardInterrupt):
+        h.tick(600)
+    assert h.tick(1)["attempts"] == 1
+
+
+def test_disable_file_stops_everything(h):
+    h.plane["phase"] = "failed"
+    (h.state_dir / ar.DISABLE_FILE).touch()
+    assert h.tick()["status"] == "disabled"
+
+
+def test_units_wrapper_and_deploy_wiring():
+    service = (ROOT / "scripts/systemd/docich-auto-recovery.service").read_text()
+    timer = (ROOT / "scripts/systemd/docich-auto-recovery.timer").read_text()
+    ensure = ROOT / "ops/vm_actions/ensure_auto_recovery_timer.sh"
+    assert "__DOCICH_ROOT__/bin/docich-auto-recovery --config" in service
+    assert "Type=oneshot" in service
+    assert "Unit=docich-auto-recovery.service" in timer
+    assert "docich-auto-recovery.service docich-auto-recovery.timer" in ensure.read_text()
+    assert "stream-raid" not in ensure.read_text()
+    for path in (ROOT / "bin/docich-auto-recovery", ensure):
+        assert path.stat().st_mode & 0o111
+    for name in ("vm-operations.yml", "vm-operations-ci.yml"):
+        assert "ops/vm_actions/ensure_auto_recovery_timer.sh" in (
+            ROOT / ".github/workflows" / name).read_text()
+    for name in ("recover_corner_rotation.sh", "recover_soren_yield.sh", "recover_soren_round.sh",
+                 "recover_hanjuku_runtime.sh", "recover_bgm_mute.sh"):
+        assert (ROOT / "ops/vm_actions" / name).is_file()

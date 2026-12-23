@@ -1,0 +1,52 @@
+# 自動復旧（auto recovery）
+
+owner が席を外していても、検証済みの定型復旧を VM 自身が実行する（2026-12-24 owner 決定）。
+`docich-auto-recovery.timer` が約1分ごとに `src/docich/auto_recovery.py` を1回呼ぶ。
+GitHub Actions と owner の workflow 実行には依存しない。手動の operator は従来どおり
+owner-only のまま残る。
+
+## 対象
+
+| rule | 条件 | 継続時間 | 実行する既存経路 |
+| --- | --- | --- | --- |
+| `plane-recover` | game-switch が `failed` | 10分 | `recover`（検知時の state と一致する場合だけ） |
+| `plane-recover` | `idle` で `retiring` の片付けが残る | 2分 | 同上 |
+| `loop-pause` | `idle` で、切替が置いた `soren_loop.paused` が残る | 3分 | `OrphanedLoopPauseRelease`（所有者を証明できた場合だけ） |
+| `base-game` | 失敗の結果として稼働ゲームが無い | 2分 | `start sorengame` |
+| `rotation-latch` | ローテーションが `recovery_required` | 10分 | `recover_corner_rotation.sh`（operator の `recover-failed` と同じ） |
+| `yield-unpark` | 譲渡コーナー中に裏のソ連ゲームが停止したまま | 5分 | `recover_soren_yield.sh` |
+| `soren-round` | ソ連ゲームの盤面が固まっている（MOVE は30分、STOP / GAMEOVER は10分更新なし。切替待ち中も含む） | 1分 | `recover_soren_round.sh`（盤面を退避して試合を作り直す） |
+| `hanjuku-dead` | 半熟英雄が稼働中の記録なのに、死亡を証明できる（生存確認が偽、window 消滅、command port が2回無応答） | 5分 | `recover_hanjuku_runtime.sh` |
+| `dead-runtime` | ほかのゲームで死亡を証明できる（CLI ゲームは生存確認が偽で所有プロセスも無い） | 5分 | `recover`（検知時の state と一致する場合だけ） |
+| `bgm-mute` | BGM の再生がミュートされ、設定上は無音の意図が無い | 2分 | `recover_bgm_mute.sh` |
+
+- 固まった試合・死んだ runtime の復旧では、その試合の進行を捨てる（2026-12-24 owner 決定）。
+  実行する script も同じ条件を自分で再検証し、証明できなければ何も変えない。
+- 意図した無音は `SOREN_GAME_BGM_VOLUME_PCT=0` か `tmp/mute_local_bgm` で表す。どちらかが
+  あるとき、または `.env` を読めないときは、ミュートを外さない。
+- `recover_soren_round.sh` は復旧に成功しても終了コード1を返す（子プロセス全体の終了を
+  証明できないため）。成否は盤面が再び進んだこと（`healthy` へ戻ること）で判断する。
+- 1 tick の操作は最大1つ。切替・盤面・runtime・ローテーション・音の順に判定する。
+- 同じ異常への試行は5回まで（間隔は5分・15分・30分・60分）。健全な状態が30分続くと回数を戻す。
+- 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。
+- メリケンAIの停止マーカーの取り残しは soviet_now の `_soren91_stop_in_progress` が15分で外す。
+
+## 自動では行わないこと
+
+- 正常に進んでいる試合の中断、生死を確認できない runtime の停止
+- 証拠の足りないラッチの強制解除、予約の破棄、台帳の編集
+- owner が `stop` で止めた状態や、手動で置いた pause の解除
+- VM・ネットワーク・外部サービス自体の停止
+
+これらは corner monitor などの Issue に残るので、人が判断する。
+
+## 確認と停止
+
+```bash
+journalctl --user -u docich-auto-recovery.service -n 20 --no-pager
+cat run-soren-live/auto_recovery.json          # 現在の異常、試行回数、最後の結果
+touch run-soren-live/auto_recovery.disabled    # 緊急停止。削除すると再開する
+```
+
+`status` は `healthy` / `waiting` / `attempted` / `exhausted` / `busy` / `disabled`。
+`exhausted` は自動では直らなかったことを表す。
