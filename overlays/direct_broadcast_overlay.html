@@ -2585,7 +2585,8 @@ html[data-soren-pip="1"] .ops-dashboard.micro .dash-kpi-value { font-size: 12px;
   /* hanjuku-battle-overlay-pure:end */
   function hanjukuView(feed, now) {
     const text = String(feed?.text || '');
-    if (!/^SOREN\/CORNER:.*\/ hanjuku-hero \//m.test(text)) return null;
+    // Both Hanjuku flavours (docich.hanjuku_family) share the card and gap UI.
+    if (!/^SOREN\/CORNER:.*\/ hanjuku-(?:hero|speedrun) \//m.test(text)) return null;
     const lines = text.split('\n').map(line => line.trim());
     const pick = pattern => lines.map(line => line.match(pattern)).find(Boolean);
     const values = pick(/^第(\d+|不明)話 \/ 所持金 (\d+|不明)G$/);
