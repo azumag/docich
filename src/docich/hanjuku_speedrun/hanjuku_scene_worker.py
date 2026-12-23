@@ -308,7 +308,42 @@ def generate(g, runtime, snapshot, cfg, prompt):
                     snapshot['request']['expires_at'] - time.time() - 2)
     if remaining < 1:
         raise SceneError('stale')
-    return generate_prompt(g, runtime, prompt, remaining)
+    # The shell chain starts with slow free models and never answered inside
+    # the 15 s a scene lives (g1841, 2026-12-24: five timeouts in five tries);
+    # waiting for the radio slot alone took 23 s. The Direct HTTP chain of the
+    # periodic recap answered in 1.6-5.2 s on the same VM.
+    agents = _direct_agents(g)
+    if not agents:
+        return generate_prompt(g, runtime, prompt, remaining)
+    from docich.ai_generate import run_prompt
+    from docich.trading.soren_output import resolve_soren_root
+    marks = resolve_soren_root(g) / 'tmp'
+    if any((marks / name).exists() for name in ('stop', 'state/audio_worker.paused')):
+        raise SceneError('unavailable')
+
+    def valid(output):
+        try:
+            return bool(parse_output(output, snapshot))
+        except SceneError:
+            return False
+
+    result = run_prompt(g, label='CORNER:hanjuku-scene', agents=agents, prompt_text=prompt,
+                        timeout=max(1, int(remaining)), timeout_sec=remaining,
+                        env={**os.environ, 'DOCICH_ALLOW_REAL_AI': '1'}, validator=valid)
+    if result.returncode != 0 or not result.output.strip():
+        raise SceneError('timeout' if result.failure_kind == 'timeout' else 'generation_failed')
+    return GenerationOutput(result.output, None, result.last_agent or '')
+
+
+def _direct_agents(g):
+    """The recap's configured Direct HTTP chain, or '' for the shell chain."""
+    from docich.hanjuku_speedrun import hanjuku_periodic
+    try:
+        return hanjuku_periodic.config(
+            load_game(g, 'hanjuku-speedrun'), hanjuku_periodic._game_config_path(g),
+            getattr(g, 'config_path', None)).get('agents') or ''
+    except Exception:
+        return ''
 
 
 def record(runtime, state, event, *, reason='none', now=None, **metrics):
