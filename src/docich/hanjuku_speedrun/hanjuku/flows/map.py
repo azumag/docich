@@ -3709,7 +3709,7 @@ def target_step(screen: Screen, mem, frame):
         # ジャンプが要ると分かった観測だけに限定し、普段の経路へ読み取り負荷を足さない。
         kinds = ('own',) if reinforce or order['target'] in _owned(mem) else ('enemy',)
         walk_evidence = target_roof_walk_evidence(screen, mem, frame, order, goal, kinds,
-                                                  castle_roofs(frame))
+                                                  castle_roofs(frame) if frame is not None else [])
     if wants_jump and walk_evidence is not None:
         seen = mem.get('_roof_walk')
         if not (isinstance(seen, dict) and seen.get('step') == order['step']
