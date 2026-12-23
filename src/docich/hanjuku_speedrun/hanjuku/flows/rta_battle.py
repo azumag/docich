@@ -43,8 +43,13 @@ def _chain_for(row, cur, carried):
             for step in row['cards']]
 
 
-def entry(mem, cur):
-    """The chart's entry for this fight, or None for the usual flow."""
+def entry(mem, cur, probe=False):
+    """The chart's entry for this fight, or None for the usual flow.
+
+    ``probe`` is the opening-panel lookup, whose synthetic record carries no
+    sortie step: the carried-card ledger cannot resolve there, so the
+    unmeasured-chain check belongs to the opened battle record only.
+    """
     if not rta_chart.enabled() or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
         return None
     for row in FIGHTS.get(mem.get('chapter'), ()):
@@ -55,7 +60,7 @@ def entry(mem, cur):
             theirs = _force(cur.get('enemy'), cur.get('start_enemy_hp'))
             if ours is None or theirs is None or ours < theirs:
                 return None
-        if row['cards']:
+        if row['cards'] and not probe:
             # Every measurement behind a card row spent those cards first. A
             # side that cannot play any of them - a bare defender above all -
             # is an unmeasured fight, and a futile rush cost ココット a castle
@@ -77,7 +82,8 @@ def entry(mem, cur):
 def opening(mem, battle):
     """The entry for a panel whose battle record is not open yet."""
     return entry(mem, {'enemy': battle.enemy, 'ally': battle.ally,
-                       'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp})
+                       'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp},
+                 probe=True)
 
 
 def finish(mem):

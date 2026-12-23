@@ -140,3 +140,12 @@ def test_a_cardless_attack_never_starts_the_measured_chain(carry):
     assert rta_battle.entry(mem, fight('ゼウス', 85, 'デーメーテール', 60)) is None
     carry('イッテツーン')
     assert rta_battle.entry(mem, fight('ゼウス', 85, 'デーメーテール', 60)) is not None
+
+
+def test_the_opening_probe_keeps_the_chart_before_the_record_opens(carry):
+    # The synthetic opening panel carries no sortie step, so the kit ledger
+    # cannot resolve there; the unmeasured-chain check must not fire on it.
+    carry()
+    mem = {**memory(), 'chapter': 2}
+    panel = SimpleNamespace(enemy='シェーブル', ally='ココット', ally_hp=24, enemy_hp=27)
+    assert rta_battle.opening(mem, panel) is not None
