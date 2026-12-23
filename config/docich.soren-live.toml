@@ -261,9 +261,9 @@ enabled = true
 duration_minutes = 6
 script_agents = "cloudflare-api:cf/zai-org/glm-4.7-flash"
 discovery_queries = [
-  "arXiv new preprint surprising result 2026",
-  "openreview.net recent paper novel method 2026",
-  "biorxiv medrxiv preprint unexpected finding 2026",
+  "site:arxiv.org/abs new preprint surprising result 2026",
+  "site:arxiv.org/abs biology physics medicine surprising preprint 2026",
+  "site:arxiv.org/abs novel method unexpected finding 2026",
 ]
 
 # AI文明観察日記 (#1705)。base_url は公開 read-only endpoint のみ。
