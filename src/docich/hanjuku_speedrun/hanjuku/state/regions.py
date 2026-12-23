@@ -381,7 +381,7 @@ KEY_OWNERSHIP = {
     'align_offset': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ナビゲーションのアライン補正セッション状態
     'align_stall': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ナビゲーション停滞検出
     'align_steps': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # アラインstep数(ナビセッション)
-    '_roof_walk': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 幾何学的に同定済みの出撃先屋根への視覚徒歩エピソード。サーボ中はcursor推定が凍結するため同定をbindする
+    '_roof_walk': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 出撃先屋根の幾何同定によるjump veto記録のdedupe印。同じstep+targetでは一度だけ記録する
     'approx_fallback': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 近似マップフォールバック
     'approx_localize_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 近似ローカライズミス
     'arrival_probe_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 到着確認プローブの時刻管理

@@ -3727,6 +3727,10 @@ def target_step(screen: Screen, mem, frame):
         # silently fall back to the bare castle cell.
         mem.pop('_roof_walk', None)   # a later veto of a retry is recorded again
         return _start_y_jump(mem, order, order['target'], 'target', goal_cell=goal)
+    if not wants_jump:
+        # The veto episode is over — walked into short range or the order moved
+        # on — so a later approach of the same target is recorded again.
+        mem.pop('_roof_walk', None)
     if result is None:
         if (chart.is_boss_castle(order['target'])
                 and (mem.get('y_jumped') or {}).get(order['step']) == order['target']):
