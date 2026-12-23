@@ -20,6 +20,12 @@ TIMER = "docich-paper-corner.timer"
 DROP_IN = "50-docich-paper-ai.conf"
 ENV_LINE = "EnvironmentFile=-%h/.config/docich/paper-ai.env"
 EXPECTED = f"[Service]\n{ENV_LINE}\n"
+# The dedicated PAPER timer runs the same rolling-rotation tick as the canonical
+# rotation service, so it needs the same new-corner gate (kenbun is ineligible,
+# and silently dropped from the frozen round, in a process without it).
+ROTATION_DROP_IN = "55-docich-rotation-env.conf"
+GATE_LINE = "Environment=DOCICH_NEW_CORNER_ENABLED=1"
+ROTATION_EXPECTED = f"[Service]\n{GATE_LINE}\n"
 
 SYSTEMCTL = r"""#!/usr/bin/env bash
 set -eu
@@ -32,6 +38,8 @@ case "$2" in
     if [[ "${EXPECT_PAPER_DROP_IN:-0}" == 1 ]]; then
       grep -Fxq 'EnvironmentFile=-%h/.config/docich/paper-ai.env' \
         "$UNIT_DIR/docich-paper-corner.service.d/50-docich-paper-ai.conf"
+      grep -Fxq 'Environment=DOCICH_NEW_CORNER_ENABLED=1' \
+        "$UNIT_DIR/docich-paper-corner.service.d/55-docich-rotation-env.conf"
     fi
     [[ "${FAIL_RELOAD:-0}" != 1 ]]
     ;;
@@ -87,6 +95,10 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
     def drop_in(self):
         return self.units / f"{SERVICE}.d" / DROP_IN
 
+    @property
+    def rotation_drop_in(self):
+        return self.units / f"{SERVICE}.d" / ROTATION_DROP_IN
+
     def installed_service(self):
         # Deliberately not the current template: preserve hand-installed
         # WorkingDirectory/ExecStart and other settings rather than replacing it.
@@ -120,6 +132,7 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
         for verb in (" restart ", " stop ", " unmask ", " disable "):
             self.assertNotIn(verb, calls)
         self.assertFalse(list(self.units.rglob(".paper-ai.*")))
+        self.assertFalse(list(self.units.rglob(".paper-rotation-env.*")))
 
     def assert_reconciled(self):
         self.installed_service()
@@ -128,6 +141,8 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.drop_in.read_text(encoding="utf-8"), EXPECTED)
         self.assertEqual(stat.S_IMODE(self.drop_in.stat().st_mode), 0o644)
+        self.assertEqual(self.rotation_drop_in.read_text(encoding="utf-8"), ROTATION_EXPECTED)
+        self.assertEqual(stat.S_IMODE(self.rotation_drop_in.stat().st_mode), 0o644)
         self.assertEqual(self.service.read_bytes(), original)
         self.assertIn("--user daemon-reload", self.log.read_text(encoding="utf-8"))
         self.assert_preserved(result)
@@ -156,12 +171,13 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
 
     def test_repeat_deploy_keeps_identical_drop_in_inode_and_mtime(self):
         self.assert_reconciled()
-        original = self.drop_in.stat()
+        originals = {path: path.stat() for path in (self.drop_in, self.rotation_drop_in)}
         result = self.run_hook()
         self.assertEqual(result.returncode, 0, result.stderr)
-        current = self.drop_in.stat()
-        self.assertEqual((current.st_ino, current.st_mtime_ns),
-                         (original.st_ino, original.st_mtime_ns))
+        for path, original in originals.items():
+            current = path.stat()
+            self.assertEqual((current.st_ino, current.st_mtime_ns),
+                             (original.st_ino, original.st_mtime_ns), path.name)
         self.assert_preserved(result)
 
     def test_missing_service_is_not_installed_or_enabled(self):
@@ -309,6 +325,68 @@ class PaperCornerEnvironmentTests(unittest.TestCase):
         self.assertEqual(self.service.read_bytes(), original)
         self.assertEqual(self.log.read_text(), "")
         self.assert_preserved(result)
+
+    def test_rotation_gate_drop_in_preserves_an_already_reconciled_installation(self):
+        # Production already carries the 50- drop-in from an earlier deploy; the
+        # gate must be added beside it without touching that file or tripping
+        # its exit-42 content check.
+        self.installed_service()
+        self.drop_in.parent.mkdir()
+        self.drop_in.write_text(EXPECTED, encoding="utf-8")
+        before = self.drop_in.stat()
+        result = self.run_hook(EXPECT_PAPER_DROP_IN="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = self.drop_in.stat()
+        self.assertEqual((after.st_ino, after.st_mtime_ns), (before.st_ino, before.st_mtime_ns))
+        self.assertEqual(self.rotation_drop_in.read_text(encoding="utf-8"), ROTATION_EXPECTED)
+        self.assert_preserved(result)
+
+    def test_conflicting_rotation_gate_drop_in_is_not_overwritten(self):
+        self.installed_service()
+        self.rotation_drop_in.parent.mkdir()
+        self.rotation_drop_in.write_text("[Service]\nEnvironment=LOCAL=1\n", encoding="utf-8")
+        original = self.rotation_drop_in.read_bytes()
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unexpected", result.stderr)
+        self.assertEqual(self.rotation_drop_in.read_bytes(), original)
+        self.assertEqual(self.log.read_text(), "")
+        self.assert_preserved(result)
+
+    def test_symlinked_rotation_gate_drop_in_is_not_followed(self):
+        self.installed_service()
+        self.rotation_drop_in.parent.mkdir()
+        target = self.base / "external-gate.conf"
+        target.write_text("do-not-change\n", encoding="utf-8")
+        self.rotation_drop_in.symlink_to(target)
+        result = self.run_hook()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(target.read_text(), "do-not-change\n")
+        self.assertEqual(os.readlink(self.rotation_drop_in), str(target))
+        # Validation precedes any write, so the PAPER AI drop-in is not placed either.
+        self.assertFalse(self.drop_in.exists())
+        self.assertEqual(self.log.read_text(), "")
+
+    def test_every_unit_that_runs_the_rotation_tick_carries_the_same_new_corner_gate(self):
+        # docich-corner-rotation.service and docich-paper-corner.service both run
+        # CornerRotationManager.tick(); the per-minute lock winner dispatches the
+        # corner. A unit without the gate makes kenbun ineligible in its tick and
+        # drops it from the frozen round (observed 2026-12-23 13:13 JST).
+        systemd = ROOT / "scripts/systemd"
+        rotation = (systemd / "docich-corner-rotation.service").read_text(encoding="utf-8")
+        self.assertEqual(rotation.splitlines().count(GATE_LINE), 1)
+        tick_units = []
+        for path in sorted(systemd.glob("docich-*.service")):
+            text = path.read_text(encoding="utf-8")
+            exec_lines = [line for line in text.splitlines() if line.startswith("ExecStart=")]
+            if any(line.endswith((" corner-rotation tick", " paper-corner tick"))
+                   for line in exec_lines):
+                tick_units.append(path.name)
+                self.assertEqual(text.splitlines().count(GATE_LINE), 1, path.name)
+        self.assertIn("docich-corner-rotation.service", tick_units)
+        self.assertIn(SERVICE, tick_units)
+        # The drop-in installed on older hand-placed units is the same line.
+        self.assertIn(GATE_LINE, ROTATION_EXPECTED.splitlines())
 
     @unittest.skipUnless(shutil.which("systemd-analyze"), "systemd-analyze is unavailable")
     def test_systemd_accepts_the_service_and_generated_drop_in(self):
