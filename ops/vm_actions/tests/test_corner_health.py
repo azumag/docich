@@ -211,6 +211,42 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["manual_pending"], "present")
         self.assertNotIn("PRIVATE-CORNER", json.dumps(snapshot))
 
+    def test_snapshot_projects_soren_and_encoder_health_without_private_detail(self):
+        document = base_document(states={
+            "soren_game": {"state": "MOVE", "age_sec": 5400, "runner_alive": True},
+        })
+        document["diagnostics"]["encoder"] = {
+            "state": "running", "progress_age_sec": 12, "fps": 29.97,
+        }
+        document["diagnostics"]["soren_bridge_log"] = {
+            "anomaly": "move_frozen_bridge_alive",
+            "lines": ["PRIVATE-LOG-TEXT"],
+        }
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["soren_state"], "MOVE")
+        self.assertEqual(snapshot["soren_age_sec"], 5400)
+        self.assertEqual(snapshot["soren_runner_alive"], "yes")
+        self.assertEqual(snapshot["encoder_state"], "running")
+        self.assertEqual(snapshot["encoder_progress_age_sec"], 12)
+        self.assertEqual(snapshot["encoder_fps"], 29.97)
+        self.assertEqual(snapshot["soren_bridge_anomaly"], "move_frozen_bridge_alive")
+        self.assertNotIn("PRIVATE-LOG-TEXT", json.dumps(snapshot))
+
+        document["diagnostics"]["corners"]["soren_game"].update(
+            state="PRIVATE/free text", age_sec=99999999, runner_alive="yes")
+        document["diagnostics"]["encoder"].update(
+            state="PRIVATE/free text", progress_age_sec=999999, fps=999)
+        document["diagnostics"]["soren_bridge_log"]["anomaly"] = {"unsafe": []}
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["soren_state"], "unknown")
+        self.assertEqual(snapshot["soren_age_sec"], -1)
+        self.assertEqual(snapshot["soren_runner_alive"], "unknown")
+        self.assertEqual(snapshot["encoder_state"], "unknown")
+        self.assertEqual(snapshot["encoder_progress_age_sec"], -1)
+        self.assertEqual(snapshot["encoder_fps"], -1)
+        self.assertEqual(snapshot["soren_bridge_anomaly"], "unknown")
+        self.assertNotIn("PRIVATE", json.dumps(snapshot))
+
     def test_snapshot_projects_only_the_bounded_hanjuku_mirror_framerate(self):
         document = base_document()
         document["diagnostics"]["audio_priority"] = {
@@ -1321,6 +1357,27 @@ class RunTests(unittest.TestCase):
             "timetable_skips=kenbun:not-eligible/42s,research-paper:reserved-manual/7s",
             snapshot,
         )
+
+    def test_snapshot_log_includes_soren_and_encoder_health(self):
+        document = base_document(states={
+            "soren_game": {"state": "MOVE", "age_sec": 5400, "runner_alive": True},
+        })
+        document["diagnostics"]["encoder"] = {
+            "state": "stopped", "progress_age_sec": 4000, "fps": 29.97,
+        }
+        document["diagnostics"]["soren_bridge_log"] = {
+            "anomaly": "move_frozen_bridge_alive",
+        }
+        path = self._write(document)
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn("soren=MOVE/5400s runner_alive=yes", snapshot)
+        self.assertIn("encoder=stopped progress_age_sec=4000 fps=29.97", snapshot)
+        self.assertIn("bridge_anomaly=move_frozen_bridge_alive", snapshot)
 
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()
