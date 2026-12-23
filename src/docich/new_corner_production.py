@@ -486,8 +486,13 @@ def _draft_shape_rule() -> str:
         f"{MAX_GENERATED_STRING_CHARS} characters or an array of 1 to "
         f"{MAX_GENERATED_PROMPT_ITEMS} unique non-empty strings, each at most "
         f"{MAX_GENERATED_ITEM_CHARS} characters; no nested objects except the "
-        "explicitly specified mapSpec object. Never return an empty or "
-        "whitespace-only value or a control character."
+        "explicitly specified mapSpec object. Use an array only for naturally "
+        "list-valued keys. Keep strings compact enough for a six-minute "
+        "broadcast paragraph rather than an essay, and keep array items as "
+        "short atomic labels or phrases rather than explanatory sentences. "
+        "When evidence is insufficient, write one short explicit Japanese "
+        "uncertainty statement instead of padding the field. Never return an "
+        "empty or whitespace-only value or a control character."
     )
 
 

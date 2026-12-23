@@ -953,6 +953,30 @@ def test_schema_failure_gets_one_bounded_repair_with_verified_material():
     assert "extra_keys" in repair_prompts[0]
 
 
+def test_draft_prompt_requires_compact_array_items_and_uncertainty_fallback():
+    prompts = []
+
+    def generate(_g, *, label, agents, prompt_text, timeout_sec=None, env=None, validator=None):
+        prompts.append((label, prompt_text))
+        if label == "CORNER:new-corner-theme":
+            return DispatchResult(returncode=0, output=json.dumps(_theme_payload()))
+        return DispatchResult(returncode=0, output=json.dumps(_generation_payload()))
+
+    result = produce_record(
+        CORNER_ID, env=_env(), agents=AGENTS,
+        collector=_collector(), generator=generate, clock=lambda: 1000.0,
+    )
+
+    assert result.status == "ok"
+    draft_prompt = dict(prompts)["CORNER:new-corner-draft"]
+    for required in (
+        "Use an array only for naturally list-valued keys",
+        "short atomic labels or phrases rather than explanatory sentences",
+        "one short explicit Japanese uncertainty statement instead of padding",
+    ):
+        assert required in draft_prompt
+
+
 def test_repair_prompt_explains_invalid_text_limits():
     invalid = json.dumps({**_generation_payload(), "region": ""}, ensure_ascii=False)
     repair_prompts = []
