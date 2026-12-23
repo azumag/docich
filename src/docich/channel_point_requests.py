@@ -303,7 +303,8 @@ def _helix(method: str, path: str, *, client_id: str, token: str,
         raise ChannelPointError("twitch_rate_limited")
     if status < 200 or status >= 300:
         message = str(payload.get("message") or "")
-        if "duplicate" in message.lower() or status == 400:
+        reward_write = path == "/channel_points/custom_rewards"
+        if reward_write and ("duplicate" in message.lower() or status == 400):
             raise ChannelPointError("reward_title_conflict", EXIT_CONFIG)
         raise ChannelPointError("twitch_api_error")
     return payload
