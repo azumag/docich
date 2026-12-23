@@ -351,3 +351,48 @@ def test_bidirectional_seek_stall_is_bounded_and_falls_back_to_the_next_candidat
     actions, s = feed_starter(s, bottom, records)
     assert keys(actions) == ['a']
     assert s['policy']['starter_party']['pending'] == 'ココット'
+
+
+def test_unreadable_candidates_depart_with_who_is_selected_after_bounded_hold(monkeypatch):
+    # docich#7776: an empty/unreadable candidate list used to hold forever until
+    # the unchanged screen stopped the corner and killed the trial run.  After
+    # the bounded hold the bot departs with whoever is already selected.
+    from docich.hanjuku_speedrun.hanjuku.flows import starter as flow
+    clock = [1000.0]
+    monkeypatch.setattr(flow.time, 'monotonic', lambda: clock[0])
+    c = picture((), ('ゼウス',))
+    c.hand(24, 41)
+    frame = c.frame()
+    actions, s = decide(frame, state())
+    assert actions == []
+    assert s['_records'][-1]['decision'] == 'starter_unread'
+    # inside the bound the hold is unchanged
+    clock[0] += 30
+    actions, s = decide(frame, json.loads(json.dumps(s)))
+    assert actions == []
+    assert s['_records'][-1]['decision'] == 'starter_unread'
+    # past the bound the bot presses B to open the departure confirmation
+    clock[0] += 46
+    actions, s = decide(frame, json.loads(json.dumps(s)))
+    assert keys(actions) == ['b']
+    assert s['_records'][-1]['decision'] == 'starter_forced_depart'
+    assert s['policy']['starter_party']['depart_forced'] is True
+    # and the confirmation is accepted even with a single member
+    actions, s = decide(picture((), ('ゼウス',), confirm=True).frame(), json.loads(json.dumps(s)))
+    assert keys(actions) == ['a']
+    assert s['_records'][-1]['decision'] == 'starter_confirm'
+
+
+def test_nobody_selected_never_forces_an_empty_departure(monkeypatch):
+    from docich.hanjuku_speedrun.hanjuku.flows import starter as flow
+    clock = [1000.0]
+    monkeypatch.setattr(flow.time, 'monotonic', lambda: clock[0])
+    c = picture((), ())
+    c.hand(24, 41)
+    frame = c.frame()
+    actions, s = decide(frame, state())
+    assert actions == []
+    clock[0] += 120
+    actions, s = decide(frame, json.loads(json.dumps(s)))
+    assert actions == []
+    assert s['_records'][-1]['decision'] == 'starter_unread'
