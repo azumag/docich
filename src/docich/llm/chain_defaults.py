@@ -49,10 +49,9 @@ _AI_COMMON_AGENTS = (
 )
 
 _MODEL_IMPROVE_LIST = (
-    "opencode-go:muse-spark-1.3-contributor",
-    "opencode-go:muse-spark-1.2-contributor",
     "opencode-go:deepseek-v4.1-flash",
-    "opencode-go:deepseek-v4-flash",
+    "opencode-go:muse-ember-1.1",
+    "opencode-go:subq-savant-free",
 )
 
 _PEAK_HOURS_AGENT_PREFERENCE = (
