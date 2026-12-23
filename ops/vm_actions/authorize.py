@@ -16,7 +16,7 @@ OPS={'deploy','exec','configure_jev','disable_jev','configure_jev_route_direct',
      'configure_jev_route_clef','configure_jev_route_clef_reuse',
      'disable_jev_route','status','bootstrap','diagnostics','probe_projection_blob_state','cpu_profile','audio_gap_measure','reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable',
      'restart_chat_kick_workers','restart_webui',
-     'recover_soren_game','recover_soren_round','repair_soren_duplicate_game_record','configure_soren_improve_model_chain','recover_bgm_mute','recover_hanjuku_projection',
+     'recover_soren_game','recover_soren_round','repair_soren_duplicate_game_record','configure_soren_improve_model_chain','configure_soren_wildcard_parallel','recover_bgm_mute','recover_hanjuku_projection',
      'release_soren_loop_pause','recover_soren_yield','browser_profile_reclaim','restart_hanjuku_agent','restart_soren_bridge',
      'probe_image_model','configure_comment_screen','disable_comment_screen'}
 TARGETS={'preview','production'}
@@ -102,6 +102,8 @@ def main():
             fail('repair_soren_duplicate_game_record requires production/main')
         if op=='configure_soren_improve_model_chain' and (target!='production' or ref!='main'):
             fail('configure_soren_improve_model_chain requires production/main')
+        if op=='configure_soren_wildcard_parallel' and (target!='production' or ref!='main'):
+            fail('configure_soren_wildcard_parallel requires production/main')
         if op=='recover_hanjuku_projection' and (target!='production' or ref!='main'):
             fail('recover_hanjuku_projection requires production/main')
         if op=='recover_bgm_mute' and (target!='production' or ref!='main'):
@@ -132,7 +134,7 @@ def main():
                                             'configure_jev_route_clef_reuse','disable_jev_route','bootstrap',
                                             'reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable','restart_webui',
                                             'restart_chat_kick_workers',
-                                            'recover_soren_game','recover_soren_round','repair_soren_duplicate_game_record','configure_soren_improve_model_chain','recover_bgm_mute','recover_hanjuku_projection',
+                                            'recover_soren_game','recover_soren_round','repair_soren_duplicate_game_record','configure_soren_improve_model_chain','configure_soren_wildcard_parallel','recover_bgm_mute','recover_hanjuku_projection',
                                             'release_soren_loop_pause','recover_soren_yield','restart_hanjuku_agent','restart_soren_bridge','probe_projection_blob_state',
                                             'probe_image_model','configure_comment_screen','disable_comment_screen'} and confirm!='production':
             fail('production confirmation required')

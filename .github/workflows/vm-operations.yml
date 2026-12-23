@@ -13,7 +13,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, repair_soren_duplicate_game_record, configure_soren_improve_model_chain, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, recover_soren_yield, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]
+        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, repair_soren_duplicate_game_record, configure_soren_improve_model_chain, configure_soren_wildcard_parallel, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, recover_soren_yield, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]
       target:
         description: VM target
         required: true
@@ -1611,6 +1611,65 @@ jobs:
               and boolean("peak_enabled")
               and boolean("effective_offpeak_matches")
               and boolean("effective_peak_matches")
+          )
+          if not ok:
+              raise SystemExit(1)
+          PY
+
+      - name: Configure Soren WILDCARD 6-way parallel settings
+        if: ${{ steps.auth.outputs.operation == 'configure_soren_wildcard_parallel' }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/configure_soren_wildcard_parallel.sh
+          python3 -m py_compile control/ops/vm_actions/configure_soren_wildcard_parallel.py
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          set +e
+          cat control/ops/vm_actions/configure_soren_wildcard_parallel.sh | \
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" >/dev/null
+          repair_rc=$?
+          set -e
+          diag="$RUNNER_TEMP/soren-wildcard-parallel-diagnostics.json"
+          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $SHA" > "$diag" 2>/dev/null || true
+          python3 - "$diag" "$repair_rc" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, pathlib, sys
+          diag_path, repair_rc = pathlib.Path(sys.argv[1]), int(sys.argv[2])
+          try:
+              payload = json.loads(diag_path.read_text(encoding="utf-8"))
+          except (OSError, ValueError):
+              payload = {}
+          report = ((payload.get("diagnostics") or {}).get("soren_wildcard_parallel") or {})
+          if not isinstance(report, dict):
+              report = {}
+          status = report.get("status") if isinstance(report.get("status"), str) else "missing"
+          reason = report.get("reason") if isinstance(report.get("reason"), str) else "missing"
+          def boolean(key):
+              value = report.get(key, False)
+              return value if type(value) is bool else False
+          def num(key):
+              value = report.get(key, 0)
+              return value if type(value) is int and 0 <= value < 10**9 else 0
+          lines = [
+              f"- status={status} reason={reason} rc={repair_rc} changed_keys={num('changed_keys')} backup={boolean('backup_created')}",
+              f"- env max_workers={boolean('max_workers_matches')} jobs={boolean('jobs_matches')} keep_main_off={boolean('keep_main_matches')}",
+              f"- effective max_workers={boolean('effective_max_workers_matches')} jobs={boolean('effective_jobs_matches')} keep_main_off={boolean('effective_keep_main_matches')}",
+              f"- wildcard_enabled={boolean('wildcard_enabled')} parallel_enabled={boolean('wildcard_parallel_enabled')}",
+          ]
+          for line in lines:
+              print(line)
+          ok = (
+              repair_rc == 0
+              and status in {"applied", "already_configured"}
+              and boolean("max_workers_matches")
+              and boolean("jobs_matches")
+              and boolean("keep_main_matches")
+              and boolean("effective_max_workers_matches")
+              and boolean("effective_jobs_matches")
+              and boolean("effective_keep_main_matches")
           )
           if not ok:
               raise SystemExit(1)
