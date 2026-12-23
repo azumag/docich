@@ -84,7 +84,10 @@ DEFENDERS = {
 # ``style`` is the melee itself. 'idle' presses nothing: the armies bump into
 # each other until it is over and the result does not depend on input timing
 # (every offset won without an egg, 10-14 s). A broken-up mash made the same
-# enemies use their eggs. 'mash' never lets go: ココット only wins that way.
+# enemies use their eggs. 'mash' never lets go; only the boss fight uses it,
+# where the card chain does the damage.  Anything melee-only is 'idle': the
+# production mash runs about 30% slower than local (owner, 2026-12-23), and a
+# mash with gaps loses fights the force says it should win (docich#7773).
 FIGHTS = {
     1: (
         {'enemy': 'クイーン', 'cards': BOSS_CARDS_1, 'style': 'mash',
@@ -92,7 +95,10 @@ FIGHTS = {
         # Measured on four seeds each: 10 s, no egg, no HP lost.
         {'enemy': 'カシュー', 'cards': (), 'style': 'idle', 'note': '白兵だけで卵を使わせずに倒せる'},
         {'enemy': 'クミン', 'cards': (), 'style': 'idle', 'note': '白兵だけで卵を使わせずに倒せる'},
-        {'enemy': 'ラズベリー', 'cards': (), 'style': 'mash', 'note': '卵を持たない。ココットでも連打し続ければ勝てる'},
+        # docich#7773: ココットの連打勝ちは本番の遅い入力では成立しなかった。
+        # 卵を持たないので、力の上回る将（主人公・ゼウス級）の白兵だけで倒す。
+        # 力の劣る側なら entry は通常フローへ返し、無謀な連打をしない。
+        {'enemy': 'ラズベリー', 'cards': (), 'style': 'idle', 'note': '卵を持たない。強い将なら白兵だけで倒せる'},
         {'enemy': '*', 'cards': 'drop_egg', 'style': 'idle',
          'note': '最大HPの合計から必ず卵が落ちる札だけを先に使い、白兵で倒す'},
     ),
