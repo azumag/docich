@@ -1,0 +1,62 @@
+"""Passive diagnostics monitors must survive deploy-time gateway contention."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+CORNER = ROOT / ".github/workflows/vm-corner-monitor.yml"
+STORAGE = ROOT / ".github/workflows/vm-storage-monitor.yml"
+HEADROOM = ROOT / ".github/workflows/vm-diagnostics-headroom-monitor.yml"
+
+
+class DiagnosticsMonitorBusyRetryContractTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.corner = CORNER.read_text(encoding="utf-8")
+        cls.storage = STORAGE.read_text(encoding="utf-8")
+        cls.headroom = HEADROOM.read_text(encoding="utf-8")
+
+    def test_all_passive_diagnostics_probes_retry_only_gateway_busy(self):
+        for text in (self.corner, self.storage, self.headroom):
+            self.assertIn("for attempt in 1 2 3 4; do", text)
+            self.assertIn("grep -Fxq 'VM operation rejected: gateway_busy'", text)
+            self.assertIn("sleep $(( attempt * 5 ))", text)
+            self.assertIn("if ! grep -Fxq 'VM operation rejected: gateway_busy'", text)
+
+    def test_failure_annotation_uses_only_a_fixed_snake_case_reason(self):
+        fixed_regex = "VM operation rejected: [a-z][a-z0-9_]{0,63}"
+        for text in (self.corner, self.storage, self.headroom):
+            self.assertIn(fixed_regex, text)
+            self.assertIn("reason='unknown'", text)
+            self.assertIn("reason=${reason}", text)
+            self.assertNotIn('cat "$err"', text)
+            self.assertNotIn('cat "$error_file"', text)
+
+    def test_busy_storage_probe_leaves_runtime_alert_state_unchanged(self):
+        self.assertIn("diagnostics_reason=$reason", self.storage)
+        self.assertIn("gateway_busy=$busy", self.storage)
+        self.assertIn('if [[ "$GATEWAY_BUSY" == \'1\' ]]; then', self.storage)
+        self.assertIn("existing runtime alerts are left unchanged", self.storage)
+        self.assertLess(
+            self.storage.index("existing runtime alerts are left unchanged"),
+            self.storage.index("prefix='[VM runtime]'"),
+        )
+
+    def test_busy_headroom_probe_leaves_diagnostics_alert_state_unchanged(self):
+        self.assertIn("diagnostics_reason=$reason", self.headroom)
+        self.assertIn("gateway_busy=$busy", self.headroom)
+        self.assertIn('if [[ "$GATEWAY_BUSY" == \'1\' ]]; then', self.headroom)
+        self.assertIn("existing diagnostics alerts are left unchanged", self.headroom)
+        self.assertLess(
+            self.headroom.index("existing diagnostics alerts are left unchanged"),
+            self.headroom.index("title='[VM diagnostics] availability/headroom alert'"),
+        )
+
+    def test_non_busy_unavailable_probe_still_alerts_with_fixed_reason(self):
+        self.assertIn("- Diagnostics reason: ${DIAGNOSTICS_REASON:-unknown}", self.storage)
+        self.assertIn("- diagnostics_reason: ${DIAGNOSTICS_REASON:-unknown}", self.headroom)
+        self.assertIn("echo 'alert=1'", self.headroom)
+        self.assertIn("echo 'severity=warn'", self.storage)
+
+
+if __name__ == "__main__":
+    unittest.main()
