@@ -1,7 +1,8 @@
 # 自動復旧（auto recovery）
 
 owner が席を外していても、検証済みの定型復旧を VM 自身が実行する（2026-12-24 owner 決定）。
-`docich-auto-recovery.timer` が約1分ごとに `src/docich/auto_recovery.py` を1回呼ぶ。
+`docich-auto-recovery.timer` が30分ごとに `src/docich/auto_recovery.py` を呼ぶ。健全なら
+1回の判定で終わる。異常があるときだけ、その回の中で1分ごとに見直し、最大25分まで復旧を進める。
 GitHub Actions と owner の workflow 実行には依存しない。手動の operator は従来どおり
 owner-only のまま残る。
 
@@ -26,7 +27,8 @@ owner-only のまま残る。
   あるとき、または `.env` を読めないときは、ミュートを外さない。
 - `recover_soren_round.sh` は復旧に成功しても終了コード1を返す（子プロセス全体の終了を
   証明できないため）。成否は盤面が再び進んだこと（`healthy` へ戻ること）で判断する。
-- 1 tick の操作は最大1つ。切替・盤面・runtime・ローテーション・音の順に判定する。
+- 発生から復旧の開始までは、最大で30分と表の継続時間を足した程度かかる。
+- 1回の判定での操作は最大1つ。切替・盤面・runtime・ローテーション・音の順に判定する。
 - 同じ異常への試行は5回まで（間隔は5分・15分・30分・60分）。健全な状態が30分続くと回数を戻す。
 - 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。
 - メリケンAIの停止マーカーの取り残しは soviet_now の `_soren91_stop_in_progress` が15分で外す。

@@ -1,7 +1,7 @@
 """無人の定型復旧。owner が席を外していても、検証済みの復旧だけを自動で実行する。
 
-毎分の ``docich-auto-recovery.timer`` から1回ずつ呼ばれる。1 tick で実行する操作は
-最大1つ。どの操作も既存の fail-closed な復旧経路をそのまま使い、ここでは「いつ・
+30分ごとの ``docich-auto-recovery.timer`` から呼ばれる。健全なら1回の判定で終わり、
+異常があるときだけ1分ごとに見直して復旧を進める。1 tick で実行する操作は最大1つ。どの操作も既存の fail-closed な復旧経路をそのまま使い、ここでは「いつ・
 何回まで試すか」だけを決める。
 
 - 同じ異常が ``grace`` 秒続いたときだけ動く(通常の切替途中には触れない)。
@@ -36,6 +36,10 @@ ATTEMPT_LIMIT = len(BACKOFF) + 1
 # これだけ健全が続くまで試行の記録を捨てない。
 HEALTHY_RESET_S = 1800.0
 SCRIPT_TIMEOUT_S = 900.0
+# 異常を見つけた回だけ、この間隔で見直しながらこの時間まで追う。最長の grace(10分)と
+# 多段の復旧(片付け -> 起動 -> ラッチ解除)を、次のタイマーを待たずに終えるため。
+FOLLOW_INTERVAL_S = 60.0
+FOLLOW_LIMIT_S = 1500.0
 # recover_soren_round.sh の preflight と同じ閾値。script 側でも同じ条件を再検証する。
 FROZEN_BOARD_S = {"STOP": 600.0, "GAMEOVER": 600.0, "MOVE": 1800.0}
 # recover_soren_yield.py の「この corner は対象外」。再試行しても変わらない。
@@ -291,11 +295,27 @@ class AutoRecovery:
                 "last_result": outcome}
 
 
+def follow(tick: Callable[[], dict], *, sleep=time.sleep, clock=time.monotonic,
+           report=lambda result: None) -> dict:
+    """健全なら1回で終わる。異常(または切替中で判定不能)の間だけ見直しを続ける。"""
+    from .game_switch import GameSwitchBusyError
+    until = clock() + FOLLOW_LIMIT_S
+    while True:
+        try:
+            result = tick()
+        except GameSwitchBusyError:
+            result = {"status": "busy"}
+        report(result)
+        if (result["status"] not in {"waiting", "attempted", "busy"}
+                or clock() + FOLLOW_INTERVAL_S > until):
+            return result
+        sleep(FOLLOW_INTERVAL_S)
+
+
 def main(argv=None) -> int:
     from .cli import _coordinator
     from .config import load_global
     from .corner_catalog import rotation_enabled
-    from .game_switch import GameSwitchBusyError
 
     parser = argparse.ArgumentParser(prog="docich-auto-recovery")
     parser.add_argument("--config", type=Path, required=True)
@@ -305,11 +325,8 @@ def main(argv=None) -> int:
     g = load_global(root, args.config)
     worker = AutoRecovery(g.state_dir, root, args.soren_root, _coordinator(g),
                           rotation_enabled=lambda: rotation_enabled(g))
-    try:
-        result = worker.tick()
-    except GameSwitchBusyError:
-        result = {"status": "busy"}
-    print(json.dumps(result, sort_keys=True))
+    follow(worker.tick, report=lambda result: print(
+        json.dumps(result, sort_keys=True), flush=True))
     return 0
 
 

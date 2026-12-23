@@ -260,6 +260,34 @@ def test_retroarch_adapter_still_exposes_the_death_proof():
     assert callable(RetroArchCoordinatorAdapter.runtime_provably_dead)
 
 
+def _follow(results):
+    left, slept = list(results), []
+
+    def tick():
+        value = left.pop(0) if len(left) > 1 else left[0]
+        if isinstance(value, Exception):
+            raise value
+        return {"status": value}
+    final = ar.follow(tick, sleep=slept.append, clock=lambda: float(sum(slept)))
+    return final["status"], slept
+
+
+def test_healthy_run_checks_once():
+    assert _follow(["healthy"]) == ("healthy", [])
+
+
+def test_fault_is_followed_to_recovery_within_one_run():
+    from docich.game_switch import GameSwitchBusyError
+    assert _follow(["waiting", "attempted", GameSwitchBusyError("x"), "healthy"]) == (
+        "healthy", [60.0] * 3)
+
+
+def test_follow_stops_when_exhausted_or_out_of_time():
+    assert _follow(["exhausted"]) == ("exhausted", [])
+    final, slept = _follow(["waiting"])
+    assert final == "waiting" and sum(slept) == ar.FOLLOW_LIMIT_S
+
+
 def _on_air(h):
     h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
     h.muted = True
@@ -310,6 +338,7 @@ def test_units_wrapper_and_deploy_wiring():
     assert "__DOCICH_ROOT__/bin/docich-auto-recovery --config" in service
     assert "Type=oneshot" in service
     assert "Unit=docich-auto-recovery.service" in timer
+    assert "OnUnitInactiveSec=30min" in timer
     assert "docich-auto-recovery.service docich-auto-recovery.timer" in ensure.read_text()
     assert "stream-raid" not in ensure.read_text()
     for path in (ROOT / "bin/docich-auto-recovery", ensure):

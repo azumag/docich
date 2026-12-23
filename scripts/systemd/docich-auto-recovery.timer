@@ -1,11 +1,11 @@
 [Unit]
-Description=docich 自動復旧を毎分判定するタイマー
+Description=docich 自動復旧を30分ごとに判定するタイマー
 
 [Timer]
 OnActiveSec=60s
 OnBootSec=180s
-OnUnitInactiveSec=60s
-AccuracySec=5s
+OnUnitInactiveSec=30min
+AccuracySec=30s
 Persistent=false
 Unit=docich-auto-recovery.service
 
