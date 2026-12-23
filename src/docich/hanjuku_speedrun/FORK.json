@@ -3,7 +3,7 @@
     "brains/hanjuku_speedrun/__init__.py": "dca417d16cb1527a39c058a4f40d9b89a862700d33977896198b9ec1f5c660ec",
     "brains/hanjuku_speedrun/bot.py": "a7af089bacf97ce86d655f206447290de7d73318558bf684dc315c4a2c76796e",
     "brains/hanjuku_speedrun/brain.py": "bf0ab3f83b7b2872a80f7fed53b04eba537d128b3af7b5350647358e6a318e21",
-    "config/games/hanjuku-speedrun.toml": "1c3685a55db8eae57aeae0d6435e5bcec5bbc53caa4d196f7c698e3d76b48522",
+    "config/games/hanjuku-speedrun.toml": "5fb0156d30ae1b11d01d44d74f64372caa086df6eea1e311ad37054a0c1fee07",
     "src/docich/hanjuku_speedrun/__init__.py": "2820ad09e3511290e99ac0e332fde249a35cb9e6125b4dade2365b7876a8fc32",
     "src/docich/hanjuku_speedrun/hanjuku/__init__.py": "71faeaa308067d1f99307c4a8c110999b48009cbd8f6ddcb45a92c39cfc3b6c9",
     "src/docich/hanjuku_speedrun/hanjuku/_compat.py": "d0916e38fda5d80518630929a6d703358b2d055683c01f4fb383370dfcdc55e3",
