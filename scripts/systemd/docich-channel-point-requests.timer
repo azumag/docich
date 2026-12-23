@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll Twitch channel-point request redemptions every minute
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=30s
+Unit=docich-channel-point-requests.service
+
+[Install]
+WantedBy=timers.target

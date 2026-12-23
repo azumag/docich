@@ -58,6 +58,7 @@ REQUIRED_SCOPES = (
 OPTIONAL_SCOPES = (
     "channel:manage:raids",
     "moderator:read:followers",
+    "channel:manage:redemptions",
 )
 # Every key the refreshed access token is written to.  They were separate
 # implicit tokens of the same account; one token with the union of scopes

@@ -36,12 +36,15 @@ channel:manage:polls channel:manage:predictions channel:read:goals`。
 広告スヌーズ（`channel:read:ads` / `channel:manage:ads`）は `TWITCH_ADS_ENABLED=0` のため含めていない。
 有効化する場合は `REQUIRED_SCOPES` に加えて再認可する。
 
-任意 scope（`OPTIONAL_SCOPES`）: `channel:manage:raids` と `moderator:read:followers`。
+任意 scope（`OPTIONAL_SCOPES`）: `channel:manage:raids`、`moderator:read:followers`、
+`channel:manage:redemptions`。
 `authorize-url` が生成する同意 URL には必要 scope と一緒に含めるが、`REQUIRED_SCOPES` には
 入れない。そのため現行トークンに任意 scope が無くても `valid` のまま更新され、
 チャットやタイトル更新は止まらない。欠けている任意 scope は `validate` の結果と
 `status.json` の `missing_optional_scopes` に並ぶ。配信貼り直し前のレイド
-（`docs/operations/stream-raid.md`）は両方が揃っているときだけ実行する。
+（`docs/operations/stream-raid.md`）は raids/followers が揃っているときだけ実行し、
+チャネルポイントのリクエスト issue 化（`docs/operations/channel-point-requests.md`）は
+`channel:manage:redemptions` が揃っているときだけ実行する。
 
 ## 初回設定・再認可の手順
 
