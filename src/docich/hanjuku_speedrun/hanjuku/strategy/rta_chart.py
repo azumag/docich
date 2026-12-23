@@ -13,7 +13,7 @@ import re
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import PARAMS, RULES
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, PARAMS, RULES
 
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
@@ -27,6 +27,41 @@ MARCH_MARGIN = 20
 
 def enabled() -> bool:
     return os.environ.get(ENV, '1') != '0'
+
+
+def missing(mem, general) -> bool:
+    """Whether ``general`` is gone: lost sight of, or never in this chapter's lists.
+
+    Every army starts the chapter at home, so a list that was read without the
+    name, and no sortie by him since, means an earlier chapter lost him.
+    """
+    world = mem.get('world') or {}
+    lists = [names for key in ('garrison', 'garrison_partial')
+             for names in (world.get(key) or {}).values() if names]
+    if any(general in names for names in lists):
+        return False
+    if mem.get('rta_stood_down') is True:
+        return True         # until he is seen again; a dropped list proves nothing
+    if not lists:
+        return False
+    return (general in (world.get('general_location_unknown') or ())
+            or not any(isinstance(row, dict) and row.get('general') == general
+                       for row in (world.get('sorties') or {}).values()))
+
+
+def stood_down(mem) -> bool:
+    """Whether this chapter's plan lost a general it is written around.
+
+    The chart is a list of what each named general does. Without one of them it
+    held the rest of the army back, hired nobody and repaired no egg (g1841,
+    2026-12-24). The usual flow then runs the chapter: from that state it held
+    or took castles on three of four seeds, the chart lost them all.
+    """
+    return any(missing(mem, general) for general in CORE.get(mem.get('chapter'), ()))
+
+
+def active(mem) -> bool:
+    return enabled() and not stood_down(mem)
 
 
 def rules(chapter):
@@ -96,6 +131,15 @@ def matched(mem) -> list:
     table = rules(mem.get('chapter'))
     if not table:
         return []
+    down = stood_down(mem)
+    if down != (mem.get('rta_stood_down') is True):
+        mem['rta_stood_down'] = down
+        _record(mem, 'rta_chart_stood_down' if down else 'rta_chart_resumed',
+                observed_metric={'chapter': mem.get('chapter'), 'core': list(CORE.get(mem.get('chapter'), ()))},
+                reason='チャートが前提とする将軍がいないため、募集・卵の回復・出撃・戦闘を通常の判断に戻す' if down
+                else 'チャートの将軍がそろったため、スピードランの規則に戻る')
+    if down:
+        return []
     now = situation(mem)
     return [rule for rule in table if matches(rule['when'], now)]
 
@@ -126,13 +170,37 @@ def observe(mem, records):
             mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
 
 
+# The army every run starts with. Fewer than this and the rules run out of
+# generals to send (g1841 second chapter, 2026-12-24: three left, no attack).
+FULL_ARMY = 4
+
+
+def known_generals(mem) -> int:
+    """Generals known to serve: this month's exact total, else everyone in sight."""
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import _recruit_headcount
+    count, complete, _names = _recruit_headcount(mem)
+    if complete and type(count) is int:
+        return count
+    world = mem.get('world') or {}
+    names = {name for key in ('garrison', 'garrison_partial')
+             for row in (world.get(key) or {}).values() for name in row or ()}
+    names |= {row.get('general') for row in (world.get('sorties') or {}).values()
+              if isinstance(row, dict) and row.get('general')}
+    return len((names | set(marches(mem))) - set(world.get('general_location_unknown') or ()))
+
+
 def month_plan(mem, key, gold):
     """The month's shopping when a rule states it, else None."""
     want = param(mem, 'month')
     if want is None or type(gold) is not int:
         return None
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES, SOLDIER_CAP
-    stock, items, left = _stock(mem), [], gold
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD
+    # Owner 2026-12-24: a short army hires before the boss cards and soldiers.
+    generals = known_generals(mem)
+    hire = 0 < generals < FULL_ARMY and gold >= RECRUIT_MINIMUM_GOLD
+    stock, items = _stock(mem), []
+    left = max(0, gold - RECRUIT_HIRE_CASH) if hire else gold
     for card, count in want['cards']:
         have = stock.get(card)
         need = (count - (have if type(have) is int and have > 0 else 0)
@@ -147,11 +215,14 @@ def month_plan(mem, key, gold):
             left -= need * KNOWN_PRICES[card]
     soldiers = max(0, min(want['soldiers'], SOLDIER_CAP, left))
     _record(mem, 'month_plan', month=key, gold=gold, strategy_variant='rta_chart',
-            plan={'cards': [list(row) for row in items], 'soldiers': soldiers},
-            reason='チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える')
+            observed_metric={'generals': generals},
+            plan={'cards': [list(row) for row in items], 'soldiers': soldiers, 'recruit': hire},
+            reason='チャートの資金計画: 将軍が足りないため募集費を先に確保し、残りで札と兵士を買う' if hire
+            else 'チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える')
     return {'key': key, 'items': items, 'soldiers': soldiers, 'soldiers_done': soldiers == 0,
             'merchant_done': not items, 'variant': 'rta_chart', 'gold_start': gold, 'rta': True,
-            'reserve': 0, 'egg': None, 'recruit': None, 'chikujou': 'skipped',
+            'reserve': 0, 'egg': 'not_needed' if hire else None, 'recruit': 'check' if hire else None,
+            'rta_recruit': hire, 'recruit_priority': hire, 'recruit_measured_budget': hire, 'chikujou': 'skipped',
             'chikujou_last_eval': {'month': key, 'gold': gold, 'reserve': 0, 'affordable': False,
                                    'reason': 'rta_chart'},
             'bargain_planned': True, 'bargain_listing_planned': True}
@@ -179,11 +250,21 @@ def note_departure(mem, general, source, target):
         'target': target, 'due': round(_cells(mem.get('chapter') or 0, source, target) * OBSERVATIONS_PER_CELL) + MARCH_MARGIN}}
 
 
+QUIET_OBSERVATIONS = 2      # a settle wait after a press is shorter than this
+
+
+def waiting(mem) -> bool:
+    """Whether the map only waits, so ``flows.fast_forward`` holds L+R."""
+    count = mem.get('_input_silence_count')
+    return type(count) is int and count >= QUIET_OBSERVATIONS
+
+
 def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
     if marches(mem):
-        mem['rta_marches'] = {g: {**row, 'due': row['due'] - 1}
-                              for g, row in marches(mem).items() if row['due'] > 1}
+        passed = 2 if waiting(mem) else 1      # L+R doubles the field clock
+        mem['rta_marches'] = {g: {**row, 'due': row['due'] - passed}
+                              for g, row in marches(mem).items() if row['due'] > passed}
 
 
 def hands_off(mem, order) -> bool:
@@ -206,7 +287,7 @@ def fixed_kit(mem, order) -> bool:
     A chart rule's own order always does. ``bare`` extends that to the
     mechanical side sorties, which would otherwise take the boss's cards along.
     """
-    if not enabled():
+    if not active(mem):
         return False
     return (re.match(r'チャート\d+-', str(order.get('note') or '')) is not None
             or bool(param(mem, 'bare', False)) and not chart.is_boss_castle(order.get('target')))

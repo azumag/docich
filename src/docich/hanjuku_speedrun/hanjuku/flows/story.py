@@ -33,11 +33,16 @@ def _burst():
 
 
 def note(mem, phase, kind):
-    """Follow which scripted scene is on: 'opening', 'boss' or none."""
+    """Follow which scripted scene is on: 'opening', 'boss', 'field' or none."""
     scene = mem.get('story_scene')
     if kind in FIELD_KINDS:
-        scene = None
-    elif (not mem.get('chapter') and not mem.get('resume_chapter_pending')) or mem.get('chapter_transition_pending'):
+        # The game is being played: the opening is over until the next chapter
+        # ends. The transition mark used to outlive it, so every unread frame
+        # of chapter 2 got eight A presses: they closed the Y map just opened
+        # for a jump and opened menus nobody asked for (g1841, 2026-12-24).
+        scene = 'field'
+        mem.pop('chapter_transition_pending', None)
+    elif mem.get('chapter_transition_pending') or scene is None and (not mem.get('chapter') and not mem.get('resume_chapter_pending')):
         scene = 'opening'
     elif kind == 'boss_attack_started':
         scene = 'boss'

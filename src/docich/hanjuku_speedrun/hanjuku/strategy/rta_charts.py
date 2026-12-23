@@ -92,6 +92,10 @@ DEFENDERS = {
 # where the card chain does the damage.  Anything melee-only is 'idle': the
 # production mash runs about 30% slower than local (owner, 2026-12-23), and a
 # mash with gaps loses fights the force says it should win (docich#7773).
+# The generals a chapter's rules are written around. When one of them is gone
+# the whole chart steps aside (``rta_chart.stood_down``).
+CORE = {2: ('ヴィーナス', 'ゼウス')}
+
 FIGHTS = {
     1: (
         {'enemy': 'クイーン', 'cards': BOSS_CARDS_1, 'style': 'mash',

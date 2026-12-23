@@ -11,7 +11,7 @@ from __future__ import annotations
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 from docich.hanjuku_speedrun.hanjuku_egg_reference import GENERAL_EGGS
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.judgment.battle import _begin_card_flow, _confirmed_carried_kit
+from docich.hanjuku_speedrun.hanjuku.judgment.battle import _battle_context, _begin_card_flow, _confirmed_carried_kit
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
 from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
@@ -30,9 +30,24 @@ def _force(name, hp):
     return strength[1] * hp if strength and type(hp) is int else None
 
 
+def _losing(cur):
+    """The weaker side at half its soldiers: our egg and retreat decide now."""
+    hp, start = cur.get('ally_hp'), cur.get('start_ally_hp')
+    if type(hp) is not int or type(start) is not int or hp * 2 > start:
+        return False
+    ours, theirs = _force(cur.get('ally'), hp), _force(cur.get('enemy'), cur.get('enemy_hp'))
+    return ours is None or theirs is None or ours < theirs
+
+
 def entry(mem, cur):
     """The chart's entry for this fight, or None for the usual flow."""
-    if not rta_chart.enabled() or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
+    if not rta_chart.active(mem) or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
+        return None
+    # An attacker at our gate fights with thinking pattern 1: he uses his egg
+    # once his soldiers run low. Mashing him down invites exactly that and left
+    # our own egg unused (g1841 ココット, 2026-12-24), so defences and fights
+    # going against us keep the usual egg denial, own egg and retreat.
+    if cur.get('side') == 'defense' or _losing(cur):
         return None
     for row in FIGHTS.get(mem.get('chapter'), ()):
         if row['enemy'] not in ('*', cur.get('enemy')):
@@ -48,7 +63,7 @@ def entry(mem, cur):
 
 def opening(mem, battle):
     """The entry for a panel whose battle record is not open yet."""
-    return entry(mem, {'enemy': battle.enemy, 'ally': battle.ally,
+    return entry(mem, {'side': _battle_context(mem, battle.ally).get('side'), 'enemy': battle.enemy, 'ally': battle.ally,
                        'start_ally_hp': battle.ally_hp, 'start_enemy_hp': battle.enemy_hp})
 
 

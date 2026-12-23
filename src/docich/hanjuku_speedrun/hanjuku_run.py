@@ -696,6 +696,11 @@ def observe(runtime_dir: Path, identity: dict, frame: Frame, *,
     return state
 
 
+def is_fast_forward(action):
+    """The L+R hold that only makes the field clock run faster."""
+    return action.type == 'pad' and set(action.buttons) == {'l', 'r'}
+
+
 def action_sent(runtime_dir: Path, identity: dict, action, *, now=None):
     state=load(runtime_dir,identity)
     if now is None:
@@ -719,6 +724,10 @@ def action_sent(runtime_dir: Path, identity: dict, action, *, now=None):
              'decision_id':trace.get('decision_id'),
              'decision_frame_sha256':trace.get('frame_sha256')}
     event(runtime_dir,payload)
+    if is_fast_forward(action):
+        # Waiting faster is still waiting: it answers no screen, so it must not
+        # hide a stalled run or count as a repeated input.
+        return
     # docich#5665: the send receipt is recorded at send time, independent of any
     # screen the recall later owns. The dense events journal can evict this row
     # inside a write burst (card census, sortie events) before the bounded

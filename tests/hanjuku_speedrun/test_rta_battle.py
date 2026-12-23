@@ -8,8 +8,8 @@ from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import FIGHTS
 
 
-def memory():
-    return {'chapter': 1, '_records': []}
+def memory(**extra):
+    return {'chapter': 1, '_records': [], **extra}
 
 
 def fight(ally, ally_hp, enemy, enemy_hp, **extra):
@@ -105,3 +105,11 @@ def test_two_generals_leave_when_nobody_else_is_listed():
     assert not starter._everyone_selected(episode, ['ゼウス'])
     assert not starter._everyone_selected({**episode, 'scan_done': False}, ['ヴィーナス', 'ゼウス'])
     assert not starter._everyone_selected(episode, [])
+
+
+def test_a_defence_and_a_losing_fight_go_back_to_the_usual_egg_flow():
+    # g1841 ココット, 2026-12-24: mashed at アルマムーン with four own eggs unused.
+    mem = memory(chapter=2)
+    assert rta_battle.entry(mem, fight('ゼウス', 85, 'シェーブル', 40)) is not None
+    assert rta_battle.entry(mem, fight('ゼウス', 85, 'シェーブル', 40, side='defense')) is None
+    assert rta_battle.entry(mem, {**fight('ココット', 24, 'シェーブル', 40), 'ally_hp': 8}) is None

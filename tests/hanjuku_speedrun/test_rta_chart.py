@@ -109,20 +109,44 @@ def test_the_month_buys_a_full_kit_before_a_spare_one(gold, cards, soldiers):
     assert shop['merchant_done'] is (not cards) and shop['recruit'] is None
 
 
-def test_recovery_and_hiring_cannot_take_the_kit_money():
+FULL = {'garrison': {'アルマムーン': ['どうし', 'ゼウス', 'ヴィーナス', 'ココット']}}
+
+
+def test_recovery_and_hiring_cannot_take_a_full_armys_kit_money():
     # Two of four trials paid 150G for eggs and 50G for a recruit first and
     # met the boss with no card (2026-12-23).
     header = {'year': 1, 'month': 5, 'gold': 214}
-    mem = memory(month='1-5', gold=214, soldiers_seen=5, egg_recheck=['ゼウス', 'ココット'],
-                 country_general_count={'count': 2})
+    mem = memory(month='1-5', gold=214, soldiers_seen=5, egg_recheck=['ゼウス', 'ココット'], world=FULL)
     shop = economy._plan(mem, header)
-    assert shop['rta']
-    before = {key: value for key, value in shop.items()}
+    assert shop['rta'] and shop['recruit'] is None
+    before = dict(shop)
     economy._refresh_egg_priority(mem, shop, header)
     economy._prepare_recruit_egg_check(mem, shop, 214)
     economy._prioritise_recruit(mem, shop, 214)
     assert shop == before
     assert economy._plan(mem, header) is shop
+
+
+def test_a_short_army_hires_before_the_cards():
+    # g1841 (2026-12-24): three generals left, 153G went to cards and soldiers.
+    mem = memory(month='1-8', gold=153, world={
+        'garrison': {'アルマムーン': ['どうし', 'ココット']},
+        'sorties': {'A': {'general': 'ゼウス', 'status': 'en_route'}}})
+    shop = economy._plan(mem, {'year': 1, 'month': 8, 'gold': 153})
+    spent = sum(economy.KNOWN_PRICES[card] * n for card, n in shop['items']) + shop['soldiers']
+    assert shop['recruit'] == 'check' and shop['items'] and spent <= 153 - economy.RECRUIT_COST
+    assert not economy._stop_unneeded_recruit(mem, shop)
+    assert not economy._stop_uneconomic_recruit(mem, shop)
+    assert economy._recruit_egg_ready(mem, shop)
+    assert economy._recruit_dialog_cash_ready(mem, shop, 153)[0] is True
+    assert economy._recruit_dialog_cash_ready(mem, shop, 40)[0] is False
+
+
+def test_a_general_lost_in_battle_does_not_count():
+    world = {**FULL, 'general_location_unknown': ['ヴィーナス']}
+    assert rta_chart.known_generals(memory(world=FULL)) == 4
+    assert rta_chart.month_plan(memory(world=world), '1-5', 214)['recruit'] == 'check'
+    assert rta_chart.month_plan(memory(world=world), '1-5', 59)['recruit'] is None
 
 
 def test_the_month_does_not_buy_again_what_is_already_bought():
@@ -281,3 +305,27 @@ def test_with_nobody_to_send_the_marched_on_castle_is_read_first():
     assert [(o['source'], o['target'], o['roster_probe']) for o in out] == [('スペンソニア', BOSS_1, True)]
     mem['arrival_probe_tick'] = {'スペンソニア': 60}
     assert rta_chart.arrange(mem, {}, request({c: [] for c in NORMAL_1})) == {}
+
+
+def test_the_chart_steps_aside_when_its_general_is_gone():
+    # g1841 (2026-12-24): ヴィーナス fell in chapter 1. The rules gave her the
+    # whole east, forbade other attacks, hired nobody and repaired no egg.
+    world = {'garrison': {'アルマムーン': ['どうし', 'ココット', 'ゼウス']}}
+    whole = {'garrison': {'アルマムーン': ['どうし', 'ココット', 'ゼウス', 'ヴィーナス']}}
+    mem = memory(chapter=2, world=world)
+    assert rta_chart.stood_down(mem) and not ids(mem)
+    assert rta_chart.month_plan(mem, '1-8', 153) is None
+    assert rta_chart.param(mem, 'chart_only') is None
+    assert ids(memory(chapter=2, world=whole)) and ids(memory(chapter=2))
+    mem['world'] = whole        # found again
+    assert ids(mem)
+    assert [r['decision'] for r in mem['_records']] == ['rta_chart_stood_down', 'rta_chart_resumed']
+
+
+def test_a_march_is_shorter_while_the_clock_is_doubled():
+    mem = memory(rta_marches={'ゼウス': {'target': 'キカンドン', 'due': 10}})
+    rta_chart.tick(mem)
+    assert mem['rta_marches']['ゼウス']['due'] == 9
+    mem['_input_silence_count'] = 5
+    rta_chart.tick(mem)
+    assert mem['rta_marches']['ゼウス']['due'] == 7
