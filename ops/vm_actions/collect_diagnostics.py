@@ -370,6 +370,40 @@ STORAGE_RECLAIM_REASONS = frozenset({
     "none", "sudo_denied", "command_failed", "not_present", "skipped",
 })
 STORAGE_RECLAIM_RUN_RE = re.compile(r"[0-9]{1,20}-[0-9]{1,2}\Z")
+# Bounded evidence for the one-off Soren duplicate-record repair
+# (game 63308 / strategy 33b5a07cadaa). The reviewed helper writes only fixed
+# numeric/enum fields; the collector revalidates the same schema.
+SOREN_DUPLICATE_REPAIR_REPORT = Path("/tmp/docich-soren-duplicate-repair.json")
+SOREN_DUPLICATE_REPAIR_MAX_BYTES = 4096
+SOREN_DUPLICATE_REPAIR_STALE_SEC = 24 * 60 * 60
+SOREN_DUPLICATE_REPAIR_TARGET_HASH = "33b5a07cadaa"
+SOREN_DUPLICATE_REPAIR_STATUSES = frozenset({"planned", "applied", "already_clean", "refused"})
+SOREN_DUPLICATE_REPAIR_REASONS = frozenset({
+    "none", "dry_run", "applied", "already_clean", "invalid_request",
+    "state_missing", "target_missing", "duplicate_group_ambiguous",
+    "duplicate_count_unexpected", "archive_mismatch", "rolling_mismatch",
+    "score_history_mismatch", "eval_history_mismatch",
+    "archive_referenced_elsewhere", "current_run_target",
+    "accumulated_target", "concurrent_update", "write_failed",
+    "unexpected_failure",
+})
+SOREN_DUPLICATE_REPAIR_INT_KEYS = (
+    "duplicate_count", "rolling_games_total_before", "rolling_games_total_after",
+    "rolling_scores_len_before", "rolling_scores_len_after",
+    "rolling_archives_len_before", "rolling_archives_len_after",
+    "rolling_progress_len", "rolling_max_types_len",
+    "rolling_scores_tail_target_count", "rolling_soviet_before",
+    "rolling_soviet_after", "rolling_russia_before", "rolling_russia_after",
+    "score_history_score_count_before", "score_history_score_count_after",
+    "eval_history_dup_count_before", "eval_history_dup_count_after",
+    "archive_files_before", "archive_files_after", "files_rewritten",
+    "archives_removed", "game_count_before", "game_count_after",
+    "ab_games_target_count", "soviet_history_target_count",
+)
+SOREN_DUPLICATE_REPAIR_BOOL_KEYS = (
+    "apply", "rolling_found", "backup_created", "current_run_target",
+    "accumulated_target", "archive_referenced_elsewhere",
+)
 # Fixed on-disk formats of the strategy permanent archive (by_hash). "plain" is
 # what the soviet_now readers open today; "compressed" is what a reviewed
 # reclaim step may produce once every reader can fall back to it. Bounded
@@ -2098,6 +2132,72 @@ def _collect_storage_reclaim_staged(now, path=STORAGE_RECLAIM_REPORT):
     }
     if run is not None:
         projected["run"] = run
+    return projected
+
+
+def _collect_soren_duplicate_repair(now, path=SOREN_DUPLICATE_REPAIR_REPORT):
+    """Project the bounded duplicate-repair evidence with fixed fields only."""
+    result = {
+        "schema_version": 1,
+        "status": "missing",
+        "reason": "missing",
+        "present": False,
+        "readable": False,
+    }
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= SOREN_DUPLICATE_REPAIR_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+        raw = os.read(fd, SOREN_DUPLICATE_REPAIR_MAX_BYTES + 1)
+        if len(raw) > SOREN_DUPLICATE_REPAIR_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+        data = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return result
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+    if (not isinstance(data, dict) or data.get("schema") != 1
+            or data.get("operation") != "soren_duplicate_repair"
+            or data.get("target_hash") != SOREN_DUPLICATE_REPAIR_TARGET_HASH
+            or type(data.get("apply")) is not bool
+            or type(data.get("completed_at")) is not int):
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+    completed_at = data["completed_at"]
+    if not 0 <= completed_at <= 253402300799:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+    status = data.get("status")
+    reason = data.get("reason")
+    if status not in SOREN_DUPLICATE_REPAIR_STATUSES or reason not in SOREN_DUPLICATE_REPAIR_REASONS:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+    projected = {
+        **result,
+        "status": status,
+        "reason": reason,
+        "present": True,
+        "readable": True,
+        "completed_at": completed_at,
+    }
+    for key in SOREN_DUPLICATE_REPAIR_INT_KEYS:
+        value = data.get(key, 0)
+        if type(value) is not int or not 0 <= value < 10**12:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+        projected[key] = value
+    for key in SOREN_DUPLICATE_REPAIR_BOOL_KEYS:
+        value = data.get(key, False)
+        if type(value) is not bool:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+        projected[key] = value
+    age_sec = int(now - completed_at)
+    if age_sec < -5:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_request"}
+    projected["age_sec"] = max(0, age_sec)
+    projected["stale"] = age_sec > SOREN_DUPLICATE_REPAIR_STALE_SEC
     return projected
 
 
@@ -22180,6 +22280,7 @@ def main(argv):
             soren, PROD_ROOT, run_soren_live=_program_state_dir()
         ),
         "storage_reclaim_staged": _collect_storage_reclaim_staged(now),
+        "soren_duplicate_repair": _collect_soren_duplicate_repair(now),
         "opencode_session_attribution": _collect_opencode_session_attribution(
             Path(soren).parent / ".local" / "share" / "opencode" / "opencode.db",
             now,

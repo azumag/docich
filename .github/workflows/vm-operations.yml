@@ -13,7 +13,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, recover_soren_yield, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]
+        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, repair_soren_duplicate_game_record, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, recover_soren_yield, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]
       target:
         description: VM target
         required: true
@@ -32,6 +32,11 @@ on:
         type: string
       apply:
         description: Apply storage reclaim changes (false = dry-run/plan only)
+        required: false
+        default: false
+        type: boolean
+      repair_apply:
+        description: Apply the bounded Soren duplicate-record repair (false = dry-run plan only)
         required: false
         default: false
         type: boolean
@@ -1479,6 +1484,75 @@ jobs:
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           cat control/ops/vm_actions/recover_soren_round.sh | ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Repair duplicated Soren game 63308 records
+        if: ${{ steps.auth.outputs.operation == 'repair_soren_duplicate_game_record' }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          REPAIR_APPLY: ${{ inputs.repair_apply }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/repair_soren_duplicate_game_record.sh
+          python3 -m py_compile control/ops/vm_actions/repair_soren_duplicate_game_record.py
+          apply_flag=0
+          if [[ "${REPAIR_APPLY:-false}" == "true" ]]; then apply_flag=1; fi
+          echo "soren duplicate repair apply=${apply_flag}"
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          set +e
+          { printf 'APPLY=%s\n' "$apply_flag"; cat control/ops/vm_actions/repair_soren_duplicate_game_record.sh; } | \
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" >/dev/null
+          repair_rc=$?
+          set -e
+          diag="$RUNNER_TEMP/soren-duplicate-repair-diagnostics.json"
+          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "diagnostics docich production $SHA" > "$diag" 2>/dev/null || true
+          python3 - "$diag" "$repair_rc" >> "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json, pathlib, sys
+          diag_path, repair_rc = pathlib.Path(sys.argv[1]), int(sys.argv[2])
+          try:
+              payload = json.loads(diag_path.read_text(encoding="utf-8"))
+          except (OSError, ValueError):
+              payload = {}
+          report = ((payload.get("diagnostics") or {}).get("soren_duplicate_repair") or {})
+          if not isinstance(report, dict):
+              report = {}
+          status = report.get("status") if isinstance(report.get("status"), str) else "missing"
+          reason = report.get("reason") if isinstance(report.get("reason"), str) else "missing"
+          allowed_status = {"planned", "applied", "already_clean", "refused", "missing"}
+          allowed_reason = {
+              "none", "dry_run", "applied", "already_clean", "invalid_request",
+              "state_missing", "target_missing", "duplicate_group_ambiguous",
+              "duplicate_count_unexpected", "archive_mismatch", "rolling_mismatch",
+              "score_history_mismatch", "eval_history_mismatch",
+              "archive_referenced_elsewhere", "current_run_target",
+              "accumulated_target", "concurrent_update", "write_failed",
+              "unexpected_failure", "missing",
+          }
+          if status not in allowed_status:
+              status = "invalid"
+          if reason not in allowed_reason:
+              reason = "invalid"
+          def num(key):
+              value = report.get(key, 0)
+              return value if type(value) is int and 0 <= value < 10**12 else 0
+          def boolean(key):
+              value = report.get(key, False)
+              return value if type(value) is bool else False
+          lines = [
+              f"- status={status} reason={reason} apply={boolean('apply')} repair_rc={repair_rc}",
+              f"- duplicate_count={num('duplicate_count')} archives={num('archive_files_before')}->{num('archive_files_after')} removed={num('archives_removed')}",
+              f"- rolling games_total={num('rolling_games_total_before')}->{num('rolling_games_total_after')} scores={num('rolling_scores_len_before')}->{num('rolling_scores_len_after')} archives={num('rolling_archives_len_before')}->{num('rolling_archives_len_after')}",
+              f"- rolling soviet={num('rolling_soviet_before')}->{num('rolling_soviet_after')} russia={num('rolling_russia_before')}->{num('rolling_russia_after')} scores_tail_target={num('rolling_scores_tail_target_count')}",
+              f"- history score={num('score_history_score_count_before')}->{num('score_history_score_count_after')} eval={num('eval_history_dup_count_before')}->{num('eval_history_dup_count_after')} backup={boolean('backup_created')} rewritten={num('files_rewritten')}",
+              f"- current_run_target={boolean('current_run_target')} accumulated_target={boolean('accumulated_target')} archive_referenced_elsewhere={boolean('archive_referenced_elsewhere')}",
+          ]
+          for line in lines:
+              print(line)
+          if repair_rc != 0 or status not in {"planned", "applied", "already_clean"}:
+              raise SystemExit(1)
+          PY
 
       - name: Recover only the verified active Hanjuku projection
         if: ${{ steps.auth.outputs.operation == 'recover_hanjuku_projection' }}

@@ -575,6 +575,28 @@ class AuthorizeTests(unittest.TestCase):
         self.assertIn("cat control/ops/vm_actions/recover_soren_round.sh | ssh", step)
         self.assertNotIn("VM_COMMAND", step)
 
+    def test_soren_duplicate_repair_is_fixed_production_operation(self):
+        for overrides in (
+            dict(INPUT_TARGET="preview"), dict(INPUT_REF="feature"), dict(INPUT_CONFIRM=""),
+            dict(GITHUB_ACTOR="collab", GITHUB_ACTOR_ID="42"),
+        ):
+            values = dict(INPUT_OPERATION="repair_soren_duplicate_game_record",
+                          INPUT_TARGET="production", INPUT_REF="main",
+                          INPUT_CONFIRM="production")
+            values.update(overrides)
+            self.assertNotEqual(self.run_auth(**values).returncode, 0)
+        p = self.run_auth(GITHUB_REPOSITORY_PRIVATE="false",
+                          INPUT_OPERATION="repair_soren_duplicate_game_record",
+                          INPUT_TARGET="production", INPUT_REF="main",
+                          INPUT_CONFIRM="production")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        step = WF.read_text(encoding="utf-8").split(
+            "Repair duplicated Soren game 63308 records", 1
+        )[1].split("- name:", 1)[0]
+        self.assertIn("control/ops/vm_actions/repair_soren_duplicate_game_record.sh", step)
+        self.assertIn("REPAIR_APPLY", step)
+        self.assertNotIn("VM_COMMAND", step)
+
 
     def test_hanjuku_projection_adoption_is_confirmed_fixed_main_only(self):
         allowed=dict(INPUT_OPERATION="recover_hanjuku_projection",INPUT_TARGET="production",
