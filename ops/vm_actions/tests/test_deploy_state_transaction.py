@@ -253,9 +253,9 @@ class DeployStateTransactionTests(unittest.TestCase):
         for key in ('projection_deferred', 'projection_base', 'projection_advanced'):
             self.assertNotIn(key, state)
 
-    def test_legacy_ledger_path_drift_still_fails_closed(self):
+    def test_legacy_ledger_path_drift_is_preserved_and_converged(self):
         # The ledger only trusts bytes it recorded; unknown live drift on a
-        # ledger path must still refuse the deploy instead of being overwritten.
+        # ledger path is saved, then converged (here: absent in the target).
         live, subremote, old_parent, new_parent = self._projection_case()
         import hashlib
         advanced_text = 'advanced-independent\n'
@@ -271,9 +271,9 @@ class DeployStateTransactionTests(unittest.TestCase):
         })
         gw.write_json(state_path, state)
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
-            with self.assertRaisesRegex(ValueError, 'drift'):
-                gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'independent.sh').read_text(), 'tampered-live\n')
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertFalse((live / 'independent.sh').exists())
+        self.assertEqual(self._preserved(result), {'games/soviet_now/independent.sh': b'tampered-live\n'})
 
     def test_projection_updates_only_changed_submodule_paths(self):
         live, subremote, _old_parent, new_parent = self._projection_case()
@@ -327,13 +327,85 @@ class DeployStateTransactionTests(unittest.TestCase):
         self.assertEqual((live / 'second.txt').read_text(), 'second-v2\n')
         self.assertEqual(gw.read_json(gw.current_file(self.cfg, 'docich'))['sha'], new_parent)
 
-    def test_projection_refuses_live_drift_on_changed_path(self):
+    def _preserved(self, result):
+        directory = self.state / 'drift-preserved' / result['drift_preserved']['id']
+        manifest = gw.read_json(directory / 'manifest.json')
+        return {f"{e['scope']}/{e['path']}": (directory / e['file']).read_bytes() if e['file'] else None
+                for e in manifest['entries']}
+
+    def test_live_drift_does_not_block_deploy_even_during_ab(self):
+        # 2026-12-24 regression: one comment tag in the live strategy.py
+        # stopped every production deploy while an A/B experiment was running.
+        live, subremote, _old, new_parent = self._projection_case(live_text='# [BEST:7469]\nv1\n')
+        (live / 'tmp/state').mkdir(parents=True)
+        (live / 'tmp/state/ab_state.json').write_text('{"a_hash": "a", "b_hash": "b"}')
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+            again = gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
+        self.assertEqual(self._preserved(result), {'games/soviet_now/strategy.py': b'# [BEST:7469]\nv1\n'})
+        self.assertNotIn('drift_preserved', again)
+
+    def test_mode_only_and_missing_live_drift_converge(self):
+        live, subremote, _old, new_parent = self._projection_case(change_second=True)
+        (live / 'strategy.py').chmod(0o754)
+        (live / 'second.txt').unlink()
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual((live / 'strategy.py').stat().st_mode & 0o777, 0o644)
+        self.assertEqual((live / 'second.txt').read_text(), 'second-v2\n')
+        self.assertEqual(self._preserved(result), {'games/soviet_now/strategy.py': b'v1\n',
+                                                   'games/soviet_now/second.txt': None})
+
+    def test_failed_deploy_restores_drifted_live_bytes(self):
         live, subremote, old_parent, new_parent = self._projection_case(live_text='manual-hotfix\n')
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
+             mock.patch.object(gw, '_verify_projection_convergence', side_effect=ValueError('boom')):
+            with self.assertRaisesRegex(ValueError, 'boom'):
+                gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual((live / 'strategy.py').read_text(), 'manual-hotfix\n')
+        self.assertEqual(gw.git(self.docich, 'rev-parse', 'HEAD'), old_parent)
+
+    def test_unpreservable_drift_refuses_before_any_live_write(self):
+        live, subremote, old_parent, new_parent = self._projection_case(live_text='manual-hotfix\n')
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
+             mock.patch.object(gw.DriftVault, 'add', side_effect=OSError('disk full')):
+            with self.assertRaises(OSError):
+                gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual((live / 'strategy.py').read_text(), 'manual-hotfix\n')
+        self.assertEqual(gw.git(self.docich, 'rev-parse', 'HEAD'), old_parent)
+
+    def test_checkout_edits_survive_a_failure_before_they_are_preserved(self):
+        live, subremote, _old, new_parent = self._projection_case()
+        edited = self.docich / 'games/soviet_now/strategy.py'
+        edited.write_text('edited-in-checkout\n')
+        for target, name in ((gw, '_stage_bundle_objects'), (gw.DriftVault, 'add')):
+            with self.subTest(name=name), \
+                 mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
+                 mock.patch.object(target, name, side_effect=OSError('failed')):
+                with self.assertRaises(OSError):
+                    gw.deploy_git(self.cfg, 'docich', new_parent)
+            self.assertEqual(edited.read_text(), 'edited-in-checkout\n')
+            self.assertNotIn('deployment_intent', gw.read_json(gw.current_file(self.cfg, 'docich')))
+
+    def test_symlinked_live_path_still_refuses(self):
+        live, subremote, _old, new_parent = self._projection_case()
+        (live / 'strategy.py').unlink()
+        (live / 'strategy.py').symlink_to(live / 'runtime.txt')
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             with self.assertRaises(ValueError):
                 gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'strategy.py').read_text(), 'manual-hotfix\n')
-        self.assertEqual(subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip(), old_parent)
+        self.assertTrue((live / 'strategy.py').is_symlink())
+
+    def test_dirty_submodule_checkout_is_preserved_and_converged(self):
+        live, subremote, _old, new_parent = self._projection_case()
+        (self.docich / 'games/soviet_now/strategy.py').write_text('edited-in-checkout\n')
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+            self.assertTrue(gw.git_clean(self.docich))
+        self.assertEqual((live / 'strategy.py').read_text(), 'v2\n')
+        self.assertEqual(self._preserved(result),
+                         {'checkout/games/soviet_now/strategy.py': b'edited-in-checkout\n'})
 
 
     def _advance_production_to(self, commit):
@@ -494,6 +566,11 @@ class DeployStateTransactionTests(unittest.TestCase):
         self.assertNotIn('second.txt',state['managed_projection_files']['games/soviet_now'])
         (live/'strategy.py').write_text('drift-after-adoption\n')
         self.assertEqual(gw.status_result(self.cfg,'docich','production',new)['status'],'drift')
+        # Managed drift is converged even without a gitlink change.
+        with mock.patch.object(gw,'OWNED_SUBMODULES',{'games/soviet_now':str(subremote)}):
+            result=gw.deploy_git(self.cfg,'docich',new)
+        self.assertEqual((live/'strategy.py').read_text(),'v2\n')
+        self.assertEqual(self._preserved(result),{'games/soviet_now/strategy.py':b'drift-after-adoption\n'})
 
     def test_later_main_updates_managed_repair_metadata(self):
         live,subremote,old,new=self._projection_case()

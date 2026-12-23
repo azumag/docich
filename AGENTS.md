@@ -181,7 +181,7 @@ worker（radio/chat/improve_daemon）は起動時に `core/config.sh` の `VAR="
 - `/home/ubuntu/docich` の production checkout 上での `gh pr merge`、branch switch、開発・merge 作業。commit / branch の作成を含む一切の Git 作業を production checkout で行わず、VM 上の作業は `/home/ubuntu/worktrees/` 配下の worktree で行う（docich#6010/#6014: pre-squash commit が HEAD に残り deploy 全経路が fail-closed になった再発防止）。PR merge は checkout を変えない GitHub API/UI または別 worktree から行い、merge 後に必要なら承認手順で production checkout を `main` へ正規化する。
 - gateway の deploy / rebaseline / reconcile 実行中に、production checkout の HEAD を動かす操作（branch switch・`git checkout`・`git reset`・手動 merge/fetch）。deploy transaction は checkout HEAD を baseline 採用の判定材料に使うため、実行中に HEAD が動くと途中 HEAD が baseline として記録され rollback_incomplete になる（docich#3709）。checkout を正規化する必要がある場合は、進行中の deploy または recovery の完了を gateway status で確認してから行う。
 - PR / protected main を迂回する通常変更。
-- unknown drift の無条件上書き。drift は fail-closed とし、原因診断から修復する。
+- unknown drift を退避せずに上書きすること。gateway の deploy は drift で止まらず、live の内容を `~/.local/state/github-vm-ops/drift-preserved/` へ退避してからレビュー済みの内容へ揃える（2026-12-24 owner 決定）。Actions の drift warning を見たら、退避内容に残すべき変更がないか確認し、書き換えた原因を直す。未レビュー commit・symlink・同時書込みは引き続き fail-closed。
 - secret・token・Authorization header・prompt 本文・生成本文・環境変数の Actions 出力。
 
 production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。ただし protected main への push による固定 production deploy に限り、owner の Devin GitHub App（`devin-ai-integration[bot]`）が merge した commit も owner の push と同じく自動 deploy する（2026-12-05 owner 決定: bot merge で本番反映が止まる事案の解消）。手動の workflow_dispatch operation は従来どおり owner-only で、bot identity では実行できない。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。

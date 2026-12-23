@@ -372,7 +372,7 @@ def submodule_url(root:Path,path:str):
             return parser.get(section,'url',fallback='')
     raise ValueError('owned submodule is missing from .gitmodules')
 
-def owned_submodules_match(root:Path)->bool:
+def owned_submodules_match(root:Path, *, require_clean=True)->bool:
     for path,expected_url in OWNED_SUBMODULES.items():
         expected=submodule_gitlink(root,path)
         if expected is None: continue
@@ -381,7 +381,7 @@ def owned_submodules_match(root:Path)->bool:
         if not work.is_dir(): return False
         try:
             if git(work,'rev-parse','HEAD')!=expected: return False
-            if git(work,'status','--porcelain','--untracked-files=no')!='': return False
+            if require_clean and git(work,'status','--porcelain','--untracked-files=no')!='': return False
         except (subprocess.CalledProcessError,FileNotFoundError):
             return False
     return True
@@ -818,6 +818,75 @@ def _safe_projection_path(root:Path, rel:str)->Path:
     return current
 
 
+class DriftVault:
+    """Private copies of live bytes that a deploy is about to converge.
+
+    Owner decision 2026-12-24: live drift must never block production deploys.
+    Unreviewed bytes are recorded here (0600, under the gateway state root)
+    before the reviewed bytes replace them. If they cannot be recorded, the
+    exception propagates before any write and the deploy still refuses.
+    """
+    KEEP=50
+    NAME_RE=re.compile(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{12}-[0-9a-f]{8}')
+    PATHS_REPORTED=20
+
+    def __init__(self,cfg,sha):
+        self.base=state_root(cfg)/'drift-preserved'
+        self.sha=sha
+        self.id=time.strftime('%Y%m%dT%H%M%SZ',time.gmtime())+f'-{sha[:12]}-{uuid.uuid4().hex[:8]}'
+        self.entries=[]
+
+    def add(self,scope,rel,data,meta,expected):
+        """Record one drifted path; data is None when the live file is absent."""
+        directory=self.base/self.id
+        stored=None
+        if data is not None:
+            stored=f'{len(self.entries):04d}.bin'
+            atomic_write(directory/stored,data)
+        self.entries.append({'scope':scope,'path':rel,'live':meta,'expected':expected,'file':stored})
+        write_json(directory/'manifest.json',{'sha':self.sha,'entries':self.entries})
+
+    def summary(self):
+        return {'id':self.id,'count':len(self.entries),
+                'paths':[f"{e['scope']}/{e['path']}" for e in self.entries[:self.PATHS_REPORTED]]}
+
+    def prune(self):
+        """Best-effort retention, called only after a successful deploy."""
+        try:
+            names=sorted(p.name for p in self.base.iterdir()
+                         if self.NAME_RE.fullmatch(p.name) and p.is_dir() and not p.is_symlink())
+            for name in names[:-self.KEEP]: shutil.rmtree(self.base/name)
+        except OSError:
+            pass
+
+
+def _preserve_checkout_drift(root:Path,vault):
+    """Record tracked edits in the checkout; return the dirty submodules.
+
+    Nothing is reset here: the caller may only do that once every edited byte
+    is in the vault. HEADs are verified separately.
+    """
+    dirty=[]
+    repos=[('checkout',root)]
+    repos+=[('checkout/'+path,root/path) for path in OWNED_SUBMODULES
+            if submodule_gitlink(root,path) is not None]
+    for scope,work in repos:
+        raw=subprocess.check_output(
+            ['git','-C',str(work),'-c','core.hooksPath=/dev/null','diff','--name-only','-z',
+             '--no-renames','--ignore-submodules=all','HEAD','--'],stderr=subprocess.DEVNULL)
+        names=[os.fsdecode(item) for item in raw.split(b'\0') if item]
+        for rel in names:
+            path=work/rel
+            if path.is_symlink():
+                vault.add(scope,rel,os.fsencode(os.readlink(path)),{'symlink':True},None)
+            elif path.is_file():
+                vault.add(scope,rel,path.read_bytes(),_live_meta(path),None)
+            else:
+                vault.add(scope,rel,None,None,None)
+        if names and work!=root: dirty.append(work)
+    return dirty
+
+
 def _tree_entry(root:Path, commit:str, rel:str):
     raw=subprocess.check_output(
         ['git','-C',str(root),'-c','core.hooksPath=/dev/null','ls-tree','-z',commit,'--',rel],
@@ -893,9 +962,12 @@ def _read_verified_live(path: Path, meta):
 
 
 def _plan_projection_partition(subrepo, destination, old_sha, new_sha, pending, excluded=(),
-                               advanced=None):
+                               advanced=None, managed_drift=(), vault=None):
     """Plan main against recorded live patches; no writes and no silent overwrite.
 
+    With a vault, unknown live bytes are preserved there and then converged to
+    the reviewed target. Without one, unknown drift is refused.
+    ``managed_drift`` adds drifted managed paths outside the gitlink range.
     Returns (changes, remaining pending repairs, {adopted rel: target meta}).
     """
     advanced = advanced or {}
@@ -926,7 +998,8 @@ def _plan_projection_partition(subrepo, destination, old_sha, new_sha, pending, 
             remaining.append({**repair, 'files': keep})
     changes = []
     adopted = {}
-    for rel in _projection_work_set(subrepo, old_sha, new_sha, advanced):
+    work = _projection_work_set(subrepo, old_sha, new_sha, advanced)
+    for rel in [*work, *(rel for rel in managed_drift if rel not in work)]:
         if rel in by_path or rel in excluded:
             continue
         live = _safe_projection_path(destination, rel)
@@ -937,13 +1010,19 @@ def _plan_projection_partition(subrepo, destination, old_sha, new_sha, pending, 
         if live_meta == after_meta:
             # A reviewed target may already have been projected by an owner-only
             # bounded repair or an earlier partial projection. Exact bytes + mode
-            # are safe to adopt without a rewrite; any third state remains
-            # fail-closed below.
+            # are safe to adopt without a rewrite; any third state is preserved
+            # and converged below.
             adopted[rel] = after_meta
             continue
         if live_meta != before_meta:
-            raise ValueError(f'projection drift detected: {rel}')
-        if rel in advanced:
+            if vault is None:
+                raise ValueError(f'projection drift detected: {rel}')
+            # The live bytes become the rollback preimage, and the apply step
+            # re-checks them, so a concurrent writer is still detected.
+            old_data = _read_verified_live(live, live_meta)
+            vault.add(GAMES_PROJECTION, rel, old_data, live_meta, before_meta)
+            before_meta = live_meta
+        elif rel in advanced:
             old_data = _read_verified_live(live, before_meta)
         else:
             before = _tree_entry(subrepo, old_sha, rel)
@@ -958,9 +1037,9 @@ def _plan_projection_partition(subrepo, destination, old_sha, new_sha, pending, 
 
 
 def _plan_repaired_projection(subrepo, destination, old_sha, new_sha, pending, excluded=(),
-                              advanced=None):
+                              advanced=None, managed_drift=(), vault=None):
     changes, remaining, _adopted = _plan_projection_partition(
-        subrepo, destination, old_sha, new_sha, pending, excluded, advanced)
+        subrepo, destination, old_sha, new_sha, pending, excluded, advanced, managed_drift, vault)
     return changes, remaining
 
 
@@ -1034,6 +1113,24 @@ def _verify_managed_projections(cfg,repo,state):
     _verify_ops_brief(cfg,repo,state.get('projection_base') or state['sha'])
 
 
+def _managed_drift(cfg,repo,state):
+    """{projection: [rel]} of managed files whose live bytes moved.
+
+    The ops brief is planned separately and pending repairs keep their own
+    fail-closed checks, so both are left out.
+    """
+    mappings=cfg['repos'][repo].get('projections',{})
+    pending={(r['projection'],p) for r in state.get('pending_repairs',[]) for p in r['files']}
+    drift={}
+    for projection,files in state.get('managed_projection_files',{}).items():
+        if projection not in mappings: raise ValueError('managed projection missing')
+        for rel,meta in files.items():
+            if (projection,rel) in pending or (projection,rel)==(ops_brief.PROJECTION,ops_brief.DESTINATION): continue
+            if _live_meta(_safe_projection_path(Path(mappings[projection]),rel))!=meta:
+                drift.setdefault(projection,[]).append(rel)
+    return drift
+
+
 def _verify_projection_convergence(cfg,repo,root:Path,old_parent:str,new_parent:str,advanced=None):
     """Require every gitlink-advanced projection path to match its postimage.
 
@@ -1098,7 +1195,7 @@ def _ops_brief_health(cfg,repo,commit):
         return 'unknown'
 
 
-def _plan_ops_brief(cfg,repo,root,old_parent,new_parent):
+def _plan_ops_brief(cfg,repo,root,old_parent,new_parent,vault=None):
     old_data=_ops_brief_at(root,old_parent)
     new_data=_ops_brief_at(root,new_parent)
     if old_data is not None and new_data is None:
@@ -1106,8 +1203,8 @@ def _plan_ops_brief(cfg,repo,root,old_parent,new_parent):
     if new_data is None: return None
     live=_ops_brief_destination(cfg,repo)
     if old_data is None:
-        # One-time migration: accept only the exact old reviewed submodule blob,
-        # never an arbitrary/stale live memo. Preserve unknown drift for review.
+        # One-time migration: the expected preimage is the old reviewed submodule
+        # blob. Any other live memo is unknown drift.
         old_sub=submodule_gitlink_at(root,old_parent,ops_brief.PROJECTION)
         if old_sub is None: raise ValueError('projected submodule must exist in both parent commits')
         subrepo=root/ops_brief.PROJECTION
@@ -1121,6 +1218,13 @@ def _plan_ops_brief(cfg,repo,root,old_parent,new_parent):
     change={'path':live,'_binding':projection_io.ProjectionPath(destination,ops_brief.DESTINATION),
             'old_data':before,'old_mode':old_mode,
             'new_data':ops_brief.render(new_data),'new_mode':0o644}
+    current=change['_binding'].current()
+    expected=_change_meta(change,'old')
+    if vault is not None and current!=expected:
+        change['old_data']=_read_verified_live(live,current)
+        change['old_mode']=current['mode'] if current else None
+        if current!=_change_meta(change,'new'):
+            vault.add(ops_brief.PROJECTION,ops_brief.DESTINATION,change['old_data'],current,expected)
     _assert_projection_current([change],'old')
     return change
 
@@ -1145,11 +1249,12 @@ def _verify_pending_health(cfg,pending):
         if result.returncode: raise ValueError('pending repair health failed')
 
 
-def _plan_projections(cfg,repo,root:Path,old_parent:str,new_parent:str, pending=None, advanced=None):
+def _plan_projections(cfg,repo,root:Path,old_parent:str,new_parent:str, pending=None, advanced=None,
+                      managed_drift=None, vault=None):
     plans=[]
     remaining=[]
     pending=pending or []
-    brief_change=_plan_ops_brief(cfg,repo,root,old_parent,new_parent)
+    brief_change=_plan_ops_brief(cfg,repo,root,old_parent,new_parent,vault)
     mappings=cfg['repos'][repo].get('projections', {})
     if any(r.get('projection') not in mappings for r in pending):
         raise ValueError('pending repair projection missing')
@@ -1158,12 +1263,13 @@ def _plan_projections(cfg,repo,root:Path,old_parent:str,new_parent:str, pending=
         new_sub=submodule_gitlink_at(root,new_parent,sub_path)
         repairs=[r for r in pending if r['projection']==sub_path]
         ledger=advanced if advanced and sub_path==GAMES_PROJECTION else {}
-        if old_sub==new_sub and not repairs and not ledger: continue
+        drifted=(managed_drift or {}).get(sub_path,())
+        if old_sub==new_sub and not repairs and not ledger and not drifted: continue
         if old_sub is None or new_sub is None: raise ValueError('projected submodule must exist in both parent commits')
         subrepo=root/sub_path
         if git(subrepo,'rev-parse','HEAD')!=new_sub: raise ValueError('projected submodule is not at new gitlink')
         excluded=(ops_brief.DESTINATION,) if brief_change and sub_path==ops_brief.PROJECTION else ()
-        changes,keep=_plan_repaired_projection(subrepo,Path(destination),old_sub,new_sub,repairs,excluded,ledger)
+        changes,keep=_plan_repaired_projection(subrepo,Path(destination),old_sub,new_sub,repairs,excluded,ledger,drifted,vault)
         plans.append(changes)
         remaining.extend(keep)
     if brief_change is not None:
@@ -1248,7 +1354,11 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
     bundle=bundle_file(cfg,repo,sha)
     if state is None or state.get('mode')!='git': raise ValueError('bootstrap required')
     if state.get('deployment_intent'): raise ValueError('deployment recovery required')
-    _verify_managed_projections(cfg,repo,state)
+    # Owner decision 2026-12-24: drift in live files or tracked checkout edits
+    # does not block a deploy. The bytes are preserved in the vault and then
+    # converged to the reviewed commit inside the transaction below.
+    vault=DriftVault(cfg,sha)
+    managed_drift=_managed_drift(cfg,repo,state)
     # Legacy partial-projection ledger (no longer written since the A/B hold
     # removal, but an existing one must still converge); an inconsistent one
     # fails before any write.
@@ -1257,14 +1367,14 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
         raise ValueError('projection state invalid')
     old=state.get('sha')
     projection_base=state.get('projection_base') or old
-    # #2681: a checkout that is not tracked-clean is unknown drift and stays
-    # fail-closed. A clean checkout whose HEAD moved away from the recorded
+    # #2681: a submodule at an unexpected commit is unknown drift and stays
+    # fail-closed. A checkout whose HEAD moved away from the recorded
     # baseline is resolved inside the transaction below: the deploy
     # auto-rebaselines when that HEAD is an ancestor of the requested reviewed
     # commit (rebaseline_git's reviewed conditions) and refuses otherwise.
     if (not SHA_RE.fullmatch(old or '') or
             not SHA_RE.fullmatch(projection_base or '') or
-            not git_clean(root)):
+            not owned_submodules_match(root,require_clean=False)):
         raise ValueError('tracked VM drift detected')
     head=git(root,'rev-parse','HEAD')
     if not SHA_RE.fullmatch(head): raise ValueError('tracked VM drift detected')
@@ -1272,6 +1382,7 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
     projection_plans=[]
     applied=[]
     intent_written=False
+    checkout_touched=False
     rebaselined_from=None
     intent=None
     try:
@@ -1293,7 +1404,7 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
             if descendant.returncode!=0: raise ValueError('requested commit must descend from projection baseline')
         if head!=old:
             # Safe auto-rebaseline (#2681): the baseline advanced out-of-band
-            # (#377 class) but the checkout is tracked-clean and its HEAD is an
+            # (#377 class) but its HEAD is an
             # ancestor of the requested reviewed commit, i.e. exactly the
             # conditions of the reviewed manual rebaseline_git recovery. An
             # out-of-band commit that never reached main (the 2026-10-23
@@ -1309,7 +1420,6 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
             forward=subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',old,head],
                                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             if forward.returncode!=0: raise ValueError('tracked VM drift detected')
-            _verify_ops_brief(cfg,repo,_projection_live_commit(state,head))
             ancestor=subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',head,sha],
                                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             if ancestor.returncode!=0: raise ValueError('tracked VM drift detected')
@@ -1331,6 +1441,9 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
             intent['advanced_snapshot']=state['projection_advanced']
         write_json(state_path,{**state,'deployment_intent':intent})
         intent_written=True
+        dirty_submodules=_preserve_checkout_drift(root,vault)
+        checkout_touched=True
+        for work in dirty_submodules: git(work,'reset','--hard','HEAD',capture=False)
         subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','reset','--hard',sha],
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=120)
         sync_owned_submodules(root)
@@ -1341,7 +1454,7 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
         # live tree converges without false drift; nothing writes it anymore,
         # so the state keys self-clean on the first successful deploy.
         projection_plans,remaining=_plan_projections(
-            cfg,repo,root,projection_base,sha,pending_repairs,advanced)
+            cfg,repo,root,projection_base,sha,pending_repairs,advanced,managed_drift,vault)
         if any(projection_plans) and 'advanced_snapshot' in intent:
             # Recorded before the first live write of a ledger-based projection
             # (a legacy partial-projection ledger converging in this deploy).
@@ -1369,6 +1482,10 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
                         rel=str(change['path'].relative_to(destination))
                         if rel in entries:
                             entries[rel]=_change_meta(change,'new')
+            # Covers drift that already equalled the target, which plans no write.
+            for rel in managed_drift.get(projection,()):
+                subrepo=root/projection
+                entries[rel]=_expected_meta(subrepo,_tree_entry(subrepo,'HEAD',rel))
             for repair in state.get('pending_repairs',[]):
                 # Only a reviewed repair adopted by this main deployment needs
                 # persistent drift monitoring. Normal projection files may be
@@ -1399,9 +1516,12 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
             # recorded baseline. When the deploy refused an out-of-band HEAD,
             # ``old`` may differ from ``head`` and resetting to ``old`` would
             # overwrite unknown drift instead of preserving it for diagnosis.
-            subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','reset','--hard',head],
-                           stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=120)
-            sync_owned_submodules(root)
+            # Before checkout_touched the worktree may still hold edits that
+            # are not in the vault, so it must be left exactly as found.
+            if checkout_touched:
+                subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','reset','--hard',head],
+                               stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=120)
+                sync_owned_submodules(root)
         except Exception as error: rollback_errors.append(error)
         if rollback_errors:
             # A finalized state may already exist if post-commit verification failed.
@@ -1420,6 +1540,9 @@ def deploy_git(cfg,repo,sha, *, verify_contract=False):
     # on owner decision 2026-12-20), so runner-side Soren restarts that diff
     # this range see exactly the bytes that changed.
     result['projection']={'status':'applied','from':projection_base,'to':sha}
+    if vault.entries:
+        result['drift_preserved']=vault.summary()
+        vault.prune()
     if rebaselined_from is not None: result['rebaselined_from']=rebaselined_from
     # #3344 Phase 4: which payload shape was imported (thin/full, or the
     # (alpha) full_fallback when the bundle failed verification).

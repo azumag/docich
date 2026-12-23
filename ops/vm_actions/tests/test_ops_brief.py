@@ -502,15 +502,16 @@ class BriefDeploymentTests(unittest.TestCase):
         self.assertEqual((self.live / brief.DESTINATION).read_bytes(), b"concurrent operator edit")
         self.assertTrue(gw.read_json(self.state_path)["deployment_intent"]["recovery_required"])
 
-    def test_unknown_legacy_drift_is_preserved_and_deploy_rolls_back(self):
+    def test_unknown_legacy_drift_is_preserved_and_converged(self):
         sha = self.candidate()
         (self.live / brief.DESTINATION).write_bytes(b"unknown operator edit")
-        with self.assertRaisesRegex(ValueError, "projection drift"):
-            self.deploy(sha)
-        self.assertEqual(gw.git(self.root, "rev-parse", "HEAD"), self.baseline)
-        self.assertEqual((self.live / brief.DESTINATION).read_bytes(), b"unknown operator edit")
+        drift = self.deploy(sha)["drift_preserved"]
+        self.assertEqual(drift["count"], 1)
+        saved = gw.state_root(self.cfg) / "drift-preserved" / drift["id"] / "0000.bin"
+        self.assertEqual(saved.read_bytes(), b"unknown operator edit")
+        self.assertEqual((self.live / brief.DESTINATION).read_bytes(), brief.render(brief.build(SOURCE)))
 
-    def test_missing_live_and_stale_live_never_report_success(self):
+    def test_missing_live_and_stale_live_report_drift_until_redeployed(self):
         sha = self.candidate()
         self.deploy(sha)
         for content in (self.legacy, None):
@@ -519,8 +520,8 @@ class BriefDeploymentTests(unittest.TestCase):
             else:
                 (self.live / brief.DESTINATION).write_bytes(content)
             self.assertEqual(gw.status_result(self.cfg, "docich", "production", sha)["status"], "drift")
-            with self.assertRaisesRegex(ValueError, "drift"):
-                self.deploy(sha)
+            self.assertEqual(self.deploy(sha)["drift_preserved"]["count"], 1)
+            self.assertEqual(gw.status_result(self.cfg, "docich", "production", sha)["status"], "configured")
 
     def test_state_commit_failure_rolls_back_projection_and_parent(self):
         sha = self.candidate()

@@ -35,8 +35,8 @@
    `/home/ubuntu/soren/prompts/ops_brief.md` にdescriptor-bound projectionで配布する。
    gitlink変更がなくても実行する。state確定失敗時は親HEAD・生成物をrollbackし、
    未知の同時変更があれば上書きせずrecovery_requiredとする。
-6. stateは親SHA・handoffソースSHA・生成物のSHA/modeを記録し、以後のdeployと
-   statusが改変・欠落を拒否/検出する。旧VM handoffの内容は一切根拠にしない。
+6. stateは親SHA・handoffソースSHA・生成物のSHA/modeを記録し、以後の
+   statusが改変・欠落を検出し、deployは改変内容を退避してから揃え直す。旧VM handoffの内容は一切根拠にしない。
 
 Sorenの `games/soviet_now/prompts/ops_brief.md` tracked copyと
 `tools/build_ops_brief.sh` はlegacy。親投影が有効なとき、Sorenのgitlink差分に
