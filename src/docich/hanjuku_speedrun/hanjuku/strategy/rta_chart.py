@@ -117,13 +117,37 @@ def observe(mem, records):
             mem['rta_marches'] = {g: march for g, march in marches(mem).items() if g != row['general']}
 
 
+# The army every run starts with. Fewer than this and the rules run out of
+# generals to send (g1841 second chapter, 2026-12-24: three left, no attack).
+FULL_ARMY = 4
+
+
+def known_generals(mem) -> int:
+    """Generals known to serve: this month's exact total, else everyone in sight."""
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import _recruit_headcount
+    count, complete, _names = _recruit_headcount(mem)
+    if complete and type(count) is int:
+        return count
+    world = mem.get('world') or {}
+    names = {name for key in ('garrison', 'garrison_partial')
+             for row in (world.get(key) or {}).values() for name in row or ()}
+    names |= {row.get('general') for row in (world.get('sorties') or {}).values()
+              if isinstance(row, dict) and row.get('general')}
+    return len((names | set(marches(mem))) - set(world.get('general_location_unknown') or ()))
+
+
 def month_plan(mem, key, gold):
     """The month's shopping when a rule states it, else None."""
     want = param(mem, 'month')
     if want is None or type(gold) is not int:
         return None
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES, SOLDIER_CAP
-    stock, items, left = _stock(mem), [], gold
+    from docich.hanjuku_speedrun.hanjuku.strategy.economy import RECRUIT_HIRE_CASH, RECRUIT_MINIMUM_GOLD
+    # Owner 2026-12-24: a short army hires before the boss cards and soldiers.
+    generals = known_generals(mem)
+    hire = 0 < generals < FULL_ARMY and gold >= RECRUIT_MINIMUM_GOLD
+    stock, items = _stock(mem), []
+    left = max(0, gold - RECRUIT_HIRE_CASH) if hire else gold
     for card, count in want['cards']:
         have = stock.get(card)
         need = (count - (have if type(have) is int and have > 0 else 0)
@@ -138,11 +162,14 @@ def month_plan(mem, key, gold):
             left -= need * KNOWN_PRICES[card]
     soldiers = max(0, min(want['soldiers'], SOLDIER_CAP, left))
     _record(mem, 'month_plan', month=key, gold=gold, strategy_variant='rta_chart',
-            plan={'cards': [list(row) for row in items], 'soldiers': soldiers},
-            reason='チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える')
+            observed_metric={'generals': generals},
+            plan={'cards': [list(row) for row in items], 'soldiers': soldiers, 'recruit': hire},
+            reason='チャートの資金計画: 将軍が足りないため募集費を先に確保し、残りで札と兵士を買う' if hire
+            else 'チャートの資金計画: ボス用の札を先に確保し、残りを兵士に回して月一を短く終える')
     return {'key': key, 'items': items, 'soldiers': soldiers, 'soldiers_done': soldiers == 0,
             'merchant_done': not items, 'variant': 'rta_chart', 'gold_start': gold, 'rta': True,
-            'reserve': 0, 'egg': None, 'recruit': None, 'chikujou': 'skipped',
+            'reserve': 0, 'egg': 'not_needed' if hire else None, 'recruit': 'check' if hire else None,
+            'rta_recruit': hire, 'recruit_priority': hire, 'recruit_measured_budget': hire, 'chikujou': 'skipped',
             'chikujou_last_eval': {'month': key, 'gold': gold, 'reserve': 0, 'affordable': False,
                                    'reason': 'rta_chart'},
             'bargain_planned': True, 'bargain_listing_planned': True}

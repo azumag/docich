@@ -806,7 +806,7 @@ def _reset_unstarted_recruit_plan(mem):
     """A fresh national total supersedes an unpaid provisional batch."""
     shop = mem.get('shop')
     if (not isinstance(shop, dict) or shop.get('key') != mem.get('month')
-            or _flow(mem).get('month_sub') or _batch_continuing(shop)
+            or shop.get('rta') or _flow(mem).get('month_sub') or _batch_continuing(shop)
             or shop.get('recruit') in ('opened', 'done', 'unverified')):
         return
     for key in ('recruit_batch', 'recruit_budget_version', 'recruit_measured_budget'):
@@ -880,6 +880,9 @@ def _recruit_spare_after_necessities(mem, shop, gold):
     evidence = {'generals': count if complete else None,
                 'owned_castles': len(owned) if owned and owned <= known else None,
                 'gold': gold, 'spare': None}
+    if shop.get('rta_recruit'):
+        # The chart planned its cards and soldiers from what the fee leaves.
+        return (gold >= RECRUIT_MINIMUM_GOLD if type(gold) is int else None), evidence
     if _monthly_general_count_unverified(mem):
         evidence['country_count_unverified'] = True
         return None, evidence
@@ -1074,7 +1077,7 @@ def _recruit_sufficient(mem):
 def _stop_unneeded_recruit(mem, shop):
     if shop.get('recruit') in ('opened', 'done', 'unverified'):
         return True
-    if _batch_continuing(shop):
+    if _batch_continuing(shop) or shop.get('rta_recruit'):
         return False  # preserve the initial shortage across a paid batch
     count, complete, _ = _recruit_headcount(mem)
     if count is None:
@@ -1163,7 +1166,7 @@ def _stop_uneconomic_recruit(mem, shop):
     """
     if shop.get('recruit') in ('opened', 'done', 'unverified'):
         return False  # finish the existing conversation without guessing refunds
-    if _batch_continuing(shop):
+    if _batch_continuing(shop) or shop.get('rta_recruit'):
         return False
     if (not mem.get('recruit_payroll_pending')
             or _is_chapter_start_recruit_boost(mem, mem.get('gold'))
