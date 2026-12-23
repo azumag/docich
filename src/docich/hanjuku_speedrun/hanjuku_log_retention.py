@@ -35,7 +35,8 @@ LOG_FILES = (
 )
 RUN_FILE = 'hanjuku_run.json'
 GAME = 'hanjuku-speedrun'
-TERMINAL_REASONS = frozenset({'game_over', 'screen_stalled', 'input_stalled', 'game_clear'})
+TERMINAL_REASONS = frozenset({'game_over', 'screen_stalled', 'input_stalled', 'game_clear',
+                              'battle_stalemate'})
 CANONICAL_KEYS = ('active', 'candidate', 'previous')
 
 

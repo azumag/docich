@@ -35,6 +35,7 @@ DNF_REASONS = {
     'game_over': 'game_over',
     'screen_stalled': 'stalled',
     'input_stalled': 'stalled',
+    'battle_stalemate': 'stalemate',
 }
 
 

@@ -147,6 +147,7 @@ _SPEEDRUN_VERDICTS = {
 _SPEEDRUN_DNF_REASONS = {
     "game_over": "ゲームオーバー",
     "stalled": "画面停滞",
+    "stalemate": "戦況の膠着",
     "stopped": "運用停止",
 }
 
@@ -654,6 +655,8 @@ def _hanjuku_terminal_fact(run: dict) -> str:
         return "直前に画面停滞を検出して今回の挑戦が終了。"
     if reason == "input_stalled":
         return "直前に入力停滞を検出して今回の挑戦が終了。"
+    if reason == "battle_stalemate":
+        return "直前に戦況が長時間動かず、今回の挑戦を打ち切って終了。"
     return ""
 
 

@@ -16,12 +16,13 @@ import sys
 import time
 
 from ...naming import validate_runtime_id
-from . import announce, store, timer as timer_mod
+from . import announce, stalemate, store, timer as timer_mod
 
 GAME = timer_mod.GAME
 
 _TERMINAL_REASONS = frozenset({
     'game_over', 'game_clear', 'screen_stalled', 'input_stalled',
+    stalemate.REASON,
 })
 
 
@@ -129,6 +130,14 @@ def observe(runtime, records, state, meta, *, screenshot):
             trace_mod.append(runtime, timer, records=records, state=state,
                              meta=meta, screenshot=screenshot,
                              observed_ms=observed)
+    except Exception:
+        pass
+    try:
+        run = store.load_run(runtime)
+        policy = state.get('policy') if isinstance(state, dict) else None
+        if run.get('gameplay_seen') is True and not run.get('terminal_reason'):
+            stalemate.note(runtime, _announce_identity(run), policy, records,
+                           at=_observation_ms(screenshot, run, meta))
     except Exception:
         pass
     try:
