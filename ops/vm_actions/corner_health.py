@@ -447,6 +447,7 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
     trpg = corners.get("trpg_ledger")
     if not isinstance(trpg, dict):
         trpg = {}
+    trpg_projection = isinstance(trpg, dict) and ("present" in trpg or "readable" in trpg)
     trpg_entries = trpg.get("entries_count")
     trpg_has_entry = type(trpg_entries) is int and trpg_entries > 0
     trpg_age = trpg.get("latest_age_sec")
@@ -482,6 +483,15 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
         "last_result_status": _fixed(rotation.get("last_result_status"), LAST_RESULT_STATUSES),
         "last_result_age_sec": (
             last_age if type(last_age) is int and 0 <= last_age <= 30 * 86400 else -1
+        ),
+        "trpg_ledger_present": (
+            "present" if trpg.get("present") is True else "absent" if trpg_projection else "unknown"
+        ),
+        "trpg_ledger_readable": (
+            "readable" if trpg.get("readable") is True else "unreadable" if trpg_projection else "unknown"
+        ),
+        "trpg_ledger_entries_count": (
+            trpg_entries if type(trpg_entries) is int and 0 <= trpg_entries <= 1000 else -1
         ),
         "trpg_outcome": (
             _fixed(trpg.get("latest_outcome"), TRPG_RUN_OUTCOMES) if trpg_has_entry else "none"
@@ -1243,6 +1253,7 @@ def run(
             f"last_result={snapshot['last_result_corner']}/{snapshot['last_result_status']} "
             f"last_result_age_sec={snapshot['last_result_age_sec']} "
             f"trpg_last={snapshot['trpg_outcome']}/{snapshot['trpg_vote_source']} "
+            f"trpg_ledger={snapshot['trpg_ledger_present']}/{snapshot['trpg_ledger_readable']}/{snapshot['trpg_ledger_entries_count']} "
             f"trpg_poll_votes={snapshot['trpg_poll_votes_total']} "
             f"trpg_age_sec={snapshot['trpg_age_sec']} "
             f"trpg_state={snapshot['trpg_state_status']}/{snapshot['trpg_state_end_reason']} "

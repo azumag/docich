@@ -176,6 +176,9 @@ class AssessTests(unittest.TestCase):
             "last_result_corner": "trpg-corner",
             "last_result_status": "completed",
             "last_result_age_sec": 77,
+            "trpg_ledger_present": "present",
+            "trpg_ledger_readable": "readable",
+            "trpg_ledger_entries_count": 1,
             "trpg_outcome": "completed",
             "trpg_vote_source": "twitch-poll",
             "trpg_poll_votes_total": 4,
@@ -1365,6 +1368,7 @@ class RunTests(unittest.TestCase):
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn("last_result=none/unknown", snapshot)
         self.assertIn("trpg_last=none/none", snapshot)
+        self.assertIn("trpg_ledger=unknown/unknown/-1", snapshot)
         self.assertIn("trpg_state=absent/none", snapshot)
         self.assertIn("new_corner_end_reason=none", snapshot)
         self.assertIn("new_corner_start_failure=none", snapshot)
