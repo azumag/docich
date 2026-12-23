@@ -149,6 +149,44 @@ class XKit:
         time.sleep(max(hold_ms, 0) / 1000)
         self.keyup(list(reversed(keys)))
 
+    def tap_seq(self, keys: list[str], hold_ms: int = 100, gap_ms: int = 50,
+                count: int = 1) -> None:
+        """Repeat a tap sequence inside one xdotool invocation.
+
+        One process for the whole burst removes the per-tap keydown/keyup spawn
+        cost that made production mashing about 30% slower than local trials.
+        """
+        count = max(1, int(count))
+        hold_ms = max(0, int(hold_ms))
+        gap_ms = max(0, int(gap_ms))
+        if count == 1 and gap_ms == 0:
+            self.tap(keys, hold_ms)
+            return
+        argv = ["xdotool"]
+        for index in range(count):
+            argv.extend(["keydown", "--delay", "0", *keys])
+            if hold_ms:
+                argv.extend(["sleep", f"{hold_ms / 1000:.3f}"])
+            argv.extend(["keyup", "--delay", "0", *reversed(keys)])
+            if gap_ms:
+                argv.extend(["sleep", f"{gap_ms / 1000:.3f}"])
+        timeout = (count * (hold_ms + gap_ms)) / 1000.0 + 2.0
+        try:
+            result = procs.run(argv, env_extra=self._env(), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self._release_after_failed_seq(keys)
+            return
+        if getattr(result, "returncode", 1) != 0:
+            self._release_after_failed_seq(keys)
+
+    def _release_after_failed_seq(self, keys: list[str]) -> None:
+        # Do not replay a partially delivered burst: a second run would double
+        # taps. Release the keys and let the next observation decide.
+        try:
+            self.keyup(list(reversed(keys)))
+        except (OSError, subprocess.SubprocessError):
+            pass
+
     def type_text(self, text: str) -> None:
         procs.run(["xdotool", "type", "--delay", "50", text], env_extra=self._env())
 

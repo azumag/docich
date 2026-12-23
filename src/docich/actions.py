@@ -10,7 +10,7 @@ VALID_PAD_BUTTONS = {
     "a", "b", "x", "y", "l", "r", "start", "select", "up", "down", "left", "right",
 }
 
-VALID_TYPES = {"pad", "key", "text", "special", "mouse", "wait"}
+VALID_TYPES = {"pad", "key", "text", "special", "mouse", "wait", "tap_seq"}
 
 
 class ActionError(Exception):
@@ -30,6 +30,8 @@ class Action:
     ms: int = 0
     hold_ms: int = DEFAULT_HOLD_MS
     until: str = ""          # pad only: "command" holds until a command cursor blinks
+    gap_ms: int = 0          # tap_seq only: release time between taps
+    count: int = 1           # tap_seq only: number of taps in one adapter call
 
 
 def extract_json(text: str) -> str:
@@ -89,6 +91,26 @@ def _parse_one(item) -> Action:
         if until not in ("", "command"):
             raise ActionError(f"pad の until が不正です: {until!r}")
         return Action(type="pad", buttons=list(buttons), hold_ms=hold_ms, until=until)
+
+    if action_type == "tap_seq":
+        buttons = item.get("buttons")
+        if not isinstance(buttons, list) or not buttons:
+            raise ActionError("tap_seq アクションには buttons (空でないリスト) が必要です")
+        invalid = [b for b in buttons if b not in VALID_PAD_BUTTONS]
+        if invalid:
+            raise ActionError(
+                f"tap_seq の buttons に不正な値があります: {invalid} "
+                f"(使用可能: {sorted(VALID_PAD_BUTTONS)})"
+            )
+        hold_ms = _require_int(item, "hold_ms", "tap_seq") if "hold_ms" in item else DEFAULT_HOLD_MS
+        gap_ms = _require_int(item, "gap_ms", "tap_seq") if "gap_ms" in item else 0
+        count = _require_int(item, "count", "tap_seq") if "count" in item else 1
+        if hold_ms < 0 or gap_ms < 0:
+            raise ActionError("tap_seq の hold_ms/gap_ms は0以上である必要があります")
+        if not 1 <= count <= 1000:
+            raise ActionError("tap_seq の count は1〜1000である必要があります")
+        return Action(type="tap_seq", buttons=list(buttons), hold_ms=hold_ms,
+                      gap_ms=gap_ms, count=count)
 
     if action_type == "key":
         keys = item.get("keys")

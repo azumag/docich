@@ -77,6 +77,10 @@ python3 tools/hanjuku_local/chart_doc.py --out <hanjuku-sfc-speedrun の clone>/
 - 月一で卵回復（100〜150G）と募集（50G）を先に払うと札代が残らない。
 - 先発が2人以下のときは、全員を選んだ後にBを押すと出発の確認に進む。
 - 敵のHPが0になった後は、Aの連打で地図へ戻るのが約3秒早い。
+- 連打は `tap_seq` アクションで1回の xdotool 呼び出しにまとめる。タップごとに
+  xdotool を起動すると本番では約30%遅くなり、50連打のバッチ間の観測ギャップも重なって
+  ココットがラズベリーに勝てなかった。`rta_battle` の連打・終了連打は `tap_seq` を返し、
+  `xkit.tap_seq` が keydown/sleep/keyup を1プロセスで実行する。
 
 ## 第2話の規則（2026-12-23）
 
