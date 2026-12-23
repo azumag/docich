@@ -515,6 +515,45 @@ def test_common_improvement_evaluates_only_symbols_without_a_slot(tmp_path):
     assert load_pending_experiment(target).experiment_id == "common-v2"
 
 
+def test_common_improvement_skips_ai_when_every_symbol_has_a_slot(tmp_path):
+    g, target = _environment(tmp_path)
+    for index, symbol in enumerate(UNIVERSE):
+        directory = create_slot(target, symbol, now=NOW - 10)
+        save_strategy_experiment(directory, _spec(f"slot-{index}"), activated_at=NOW - 5)
+
+    result = run_paper_improve(
+        g, trading_dir=target, agents="fixture",
+        llm=lambda _prompt: pytest.fail("no AI call when the common slot owns no symbol"),
+        now=NOW,
+    )
+
+    assert result["status"] == "skipped" and result["reason"] == "common-slot-empty"
+    assert result["changed"] is False and load_pending_experiment(target) is None
+    status = json.loads((target / "paper_improve_status.json").read_text(encoding="utf-8"))
+    assert status["status"] == "skipped" and status["reason_code"] == "common-slot-empty"
+
+
+def test_empty_common_slot_still_reports_pending_activation_without_ai(tmp_path):
+    g, target = _environment(tmp_path)
+    save_strategy_experiment(target, _spec("common-old"), activated_at=NOW - 49 * 3600)
+    save_pending_experiment(target, _spec("common-next"), proposed_at=NOW - 60)
+    for index, symbol in enumerate(UNIVERSE):
+        directory = create_slot(target, symbol, now=NOW - 10)
+        save_strategy_experiment(directory, _spec(f"slot-{index}"), activated_at=NOW - 5)
+
+    result = run_paper_improve(
+        g, trading_dir=target, agents="fixture",
+        llm=lambda _prompt: pytest.fail("pending activation must not require an AI call"),
+        now=NOW,
+    )
+
+    assert result["status"] == "improved" and result["activated"] is True
+    assert result["activated_from"] == "pending" and result["generation_status"] == "skipped"
+    assert result["generation_reason"] == "common-slot-empty"
+    assert load_strategy_experiment(target).experiment_id == "common-next"
+    assert load_pending_experiment(target) is None
+
+
 def test_busy_improvement_lane_defers_symbols_without_an_ai_call(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from docich import corner_improve
