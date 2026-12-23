@@ -11,6 +11,7 @@ import re
 import unicodedata
 
 from docich.hanjuku_speedrun.hanjuku.os_layer.font import UNKNOWN
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import pad
 from docich.hanjuku_speedrun.hanjuku_egg_stock import observed_uses
 from docich.hanjuku_speedrun.hanjuku.os_layer import roster as receipts
@@ -1804,6 +1805,7 @@ def _step_once(screen, mem, frame):
                 # monthly menu; the scan's chapter scope raised KeyError on
                 # every observation and the bot sent no input.
                 or mem.get('chapter') is None
+                or (not monthly and not rta_chart.param(mem, 'house_scan', True))
                 or (not monthly and mem.get('chapter') not in HOUSE_VIEW)
                 or (not monthly and (_plan_region(mem).get('active')
                                     or any(owned_value(mem, k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))))

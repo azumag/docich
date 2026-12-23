@@ -571,8 +571,8 @@ def arm(mem):
     scope = [mem.get('chapter'), mem.get('month')]
     if not scope[0] or not scope[1]:
         return
-    from docich.hanjuku_speedrun.hanjuku.strategy import corridor
-    if corridor.mechanical(mem):
+    from docich.hanjuku_speedrun.hanjuku.strategy import corridor, rta_chart
+    if corridor.mechanical(mem) or not rta_chart.param(mem, 'month_scan', True):
         # Owner 2026-11-11: chapter 9 before its boss phase does nothing but
         # march; no monthly status reads, repairs, recalls or locates.
         _flow(mem).pop('post_month_status', None)

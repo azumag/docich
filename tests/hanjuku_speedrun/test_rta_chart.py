@@ -1,0 +1,183 @@
+"""The speedrun chart: situation rules, their data and the switches they set."""
+import pytest
+
+from docich.hanjuku_speedrun import hanjuku_chart as chart
+from docich.hanjuku_speedrun.hanjuku.strategy import economy, orders, rta_chart
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import KIT_1, PARAMS, RULES
+
+NORMAL_1 = [c for c in chart.castles(1) if not chart.is_boss_castle(c)]
+BOSS_1 = next(c for c in chart.castles(1) if chart.is_boss_castle(c))
+
+
+def memory(**extra):
+    return {'chapter': 1, 'captured': [], 'lost': [], '_records': [], **extra}
+
+
+def ids(mem):
+    return [rule['id'] for rule in rta_chart.matched(mem)]
+
+
+def flat(cards):
+    return {c for card in cards for c in (card if isinstance(card, tuple) else (card,))}
+
+
+# -- the data ---------------------------------------------------------------
+
+@pytest.mark.parametrize('chapter', sorted(RULES))
+def test_every_rule_names_things_that_exist(chapter):
+    cells = chart.castles(chapter)
+    seen = set()
+    for rule in RULES[chapter]:
+        assert rule['id'].startswith(f'{chapter}-') and rule['id'] not in seen
+        seen.add(rule['id'])
+        assert set(rule) <= {'id', 'when', 'send', 'set'}
+        assert set(rule['when']) <= rta_chart.WHEN
+        for key in ('captured', 'not_captured', 'lost'):
+            assert set(rule['when'].get(key, ())) <= set(cells)
+        for name, value in rule.get('set', {}).items():
+            assert type(value) is PARAMS[name]
+        for wish in rule.get('send', ()):
+            assert wish['target'] in cells
+            assert wish['source'] == '*' or wish['source'] in cells
+            assert wish['general'] != chart.HERO
+            assert flat(wish['cards']) <= set(economy.KNOWN_PRICES)
+
+
+# -- matching ---------------------------------------------------------------
+
+def test_the_opening_rule_ends_once_a_front_castle_is_ours():
+    assert '1-open' in ids(memory())
+    assert '1-open' not in ids(memory(captured=['ゴーメン']))
+
+
+def test_boss_rules_follow_the_kit_and_the_months_visit():
+    mem = memory()
+    assert not [i for i in ids(mem) if i.startswith('1-boss')]
+    rta_chart.note_boss_open(mem)
+    assert ids(mem)[0] == '1-boss-wait'
+    mem['card_stock'] = {card: 1 for card in KIT_1}
+    assert ids(mem)[0] == '1-boss'
+    mem['card_stock'] = {}
+    rta_chart.note_shopped(mem)
+    assert ids(mem)[0] == '1-boss'          # shopped, still short: go anyway
+
+
+def test_an_open_barrier_stays_open_when_a_side_castle_is_lost():
+    mem = memory(captured=NORMAL_1[:-1], lost=NORMAL_1[-1:])
+    rta_chart.note_boss_open(mem)
+    assert rta_chart.situation(mem)['boss_open']
+    mem['chapter'] = 2
+    assert not rta_chart.situation(mem)['boss_open']
+
+
+def test_an_unread_value_never_satisfies_a_bound():
+    now = rta_chart.situation(memory())
+    assert not rta_chart.matches({'gold_max': 1000}, now)
+    assert not rta_chart.matches({'generals_min': 0}, now)
+
+
+def test_the_switch_turns_the_whole_chart_off(monkeypatch):
+    monkeypatch.setenv(rta_chart.ENV, '0')
+    assert not rta_chart.enabled() and ids(memory()) == []
+    assert rta_chart.month_plan(memory(), '1-5', 200) is None
+    candidates = {'attack_1': {'general': 'x'}}
+    assert rta_chart.arrange(memory(), candidates, {}) is candidates
+
+
+# -- the money plan ----------------------------------------------------------
+
+@pytest.mark.parametrize('gold, cards, soldiers', [
+    (214, [['ブラッキー', 1], ['クースカン', 2], ['ゼンマイン', 2]], 60),
+    (100, [['ブラッキー', 1], ['クースカン', 2], ['ゼンマイン', 1]], 17),
+    (30, [['ブラッキー', 1], ['クースカン', 1]], 3),
+    (0, [], 0),
+])
+def test_the_month_buys_a_full_kit_before_a_spare_one(gold, cards, soldiers):
+    shop = rta_chart.month_plan(memory(), '1-5', gold)
+    assert (shop['items'], shop['soldiers']) == (cards, soldiers)
+    assert shop['merchant_done'] is (not cards) and shop['recruit'] is None
+
+
+def test_recovery_and_hiring_cannot_take_the_kit_money():
+    # Two of four trials paid 150G for eggs and 50G for a recruit first and
+    # met the boss with no card (2026-12-23).
+    header = {'year': 1, 'month': 5, 'gold': 214}
+    mem = memory(month='1-5', gold=214, soldiers_seen=5, egg_recheck=['ゼウス', 'ココット'],
+                 country_general_count={'count': 2})
+    shop = economy._plan(mem, header)
+    assert shop['rta']
+    before = {key: value for key, value in shop.items()}
+    economy._refresh_egg_priority(mem, shop, header)
+    economy._prepare_recruit_egg_check(mem, shop, 214)
+    economy._prioritise_recruit(mem, shop, 214)
+    assert shop == before
+    assert economy._plan(mem, header) is shop
+
+
+# -- marches -----------------------------------------------------------------
+
+def test_checks_wait_for_an_army_on_the_road_and_the_wait_ends():
+    mem = memory()
+    probe = {'step': 's', 'purpose': 'move', 'source_probe': True}
+    attack = {'step': 'a', 'purpose': 'attack'}
+    assert not rta_chart.hands_off(mem, probe)
+    rta_chart.note_departure(mem, 'ゼウス', chart.home_castle(1), 'キカンドン')
+    assert rta_chart.hands_off(mem, probe)
+    assert not rta_chart.hands_off(mem, attack)
+    for _ in range(400):
+        rta_chart.tick(mem)
+    assert not rta_chart.marches(mem) and not rta_chart.hands_off(mem, probe)
+
+
+# -- the sorties ---------------------------------------------------------------
+
+def request(garrison, **extra):
+    return {'owned': list(garrison), 'garrison': garrison, 'lost': [], 'chapter': 1, **extra}
+
+
+def test_sends_come_first_and_drop_the_mechanical_copy(monkeypatch):
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    home = chart.home_castle(1)
+    mechanical = {'attack_1': {'general': 'ゼウス', 'source': home, 'target': 'ナキューメラ', 'purpose': 'attack'},
+                  'move_1': {'general': 'チコリ', 'source': home, 'target': 'ジョンリギ', 'purpose': 'move'}}
+    out = list(rta_chart.arrange(
+        memory(), mechanical, request({home: ['どうし', 'ゼウス', 'ヴィーナス', 'ココット', 'チコリ']})).values())
+    assert [(o['general'], o['target']) for o in out] == [
+        ('ゼウス', 'キカンドン'), ('ヴィーナス', 'ナキューメラ'), ('ココット', 'ジョンリギ'),
+        ('チコリ', 'ジョンリギ')]
+    assert not any(o['general'] == chart.HERO for o in out)
+
+
+def test_no_army_goes_to_the_boss_before_the_kit_is_bought(monkeypatch):
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    mem = memory(captured=NORMAL_1)
+    rta_chart.note_boss_open(mem)
+    boss = {'attack_1': {'general': 'ゼウス', 'source': 'ゴーメン', 'target': BOSS_1, 'purpose': 'attack'}}
+    assert rta_chart.arrange(mem, boss, request({c: ['ゼウス'] for c in NORMAL_1})) == {}
+
+
+def test_the_boss_kit_is_what_the_army_carries(monkeypatch):
+    # The picker's own priority list replaced ブラッキー by a second ゼンマイン
+    # and クイーン was left at HP 2 with her egg (2026-12-23).
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    kit = ['ブラッキー', *KIT_1]
+    mem = memory(captured=NORMAL_1, card_stock={card: 2 for card in [*kit, 'イッテツーン']})
+    rta_chart.note_boss_open(mem)
+    side = {'attack_1': {'general': 'ココット', 'source': 'ジョンリギ', 'target': 'キカンドン',
+                         'purpose': 'move', 'cards': ['クースカン'], 'note': '暫定: 移動'}}
+    out = list(rta_chart.arrange(mem, side, request({
+        'スペンソニア': ['ヴィーナス'], 'ジョンリギ': ['ココット']})).values())
+    assert (out[0]['general'], out[0]['target'], out[0]['cards']) == ('ヴィーナス', BOSS_1, kit)
+    assert out[-1]['general'] == 'ココット' and out[-1]['cards'] == []
+    assert all(rta_chart.fixed_kit(mem, order) for order in out)
+    assert not rta_chart.fixed_kit(memory(chapter=5), side['attack_1'])
+
+
+def test_the_spawned_boss_check_uses_the_measured_barrier():
+    mem = memory()
+    rta_chart.note_boss_open(mem)
+    assert orders._spawned_boss_open(mem)

@@ -537,6 +537,8 @@ def _spawned_boss_open(mem):
     neither condition has held, so the latch does not open early.
     """
     chapter = mem.get('chapter') or 0
+    if chapter and mem.get('rta_boss_open') == chapter:
+        return True             # speedrun chart: the barrier was seen falling
     if chapter not in (10, 11, 12):
         return False
     latched = mem.get('boss_spawned')
@@ -576,7 +578,7 @@ def _boss_path_captured(mem):
     # #4922/#6698: once a late-chapter boss castle has actually spawned
     # (all castles captured, or its cell measured), a recapture does not close
     # it again.
-    if chapter in (10, 11, 12):
+    if chapter in (10, 11, 12) or _spawned_boss_open(mem):
         return _spawned_boss_open(mem)
     all_orders = chart.all_orders(chapter)
     path = {o.get('target') for o in all_orders
@@ -1018,6 +1020,9 @@ def _hero_keep_hold(order, mem):
 
 
 def _ready(order, mem) -> bool:
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.hands_off(mem, order):
+        return False
     # docich#4690: a source-list probe carries no named general, so every
     # later readiness check (the corridor road gate included) answers for a
     # general it has not read yet and the probe never starts (ch3 13-x: the
@@ -4296,6 +4301,12 @@ def _finish_order(mem, state, **fields):
                 fields[key] = value[:32 if key == 'purpose' else 48]
         _plan_region(mem).setdefault('orders', {})[step] = state
         if state == 'launched':
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+            sent = _order_for_step(mem, step) or {}
+            if sent.get('purpose') != 'move':
+                rta_chart.note_departure(
+                    mem, (_plan_region(mem).get('sortie_general') or {}).get(step) or sent.get('general'),
+                    _source(sent, mem) if sent else None, sent.get('target'))
             _sortie_resume_outcome(mem, step, 'established',
                 reason='出撃の発射が確定したため、割り込み再開の帰結を成立として記録')
             # A new sortie carries a fresh kit: attempted uses from the

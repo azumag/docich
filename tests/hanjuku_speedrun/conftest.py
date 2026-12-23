@@ -58,3 +58,11 @@ def checkpoint_machinery(request, monkeypatch):
     if not request.node.name.startswith("test_a_speedrun_after_a_stall"):
         monkeypatch.setattr(
             "docich.hanjuku_speedrun.hanjuku_resume.resumes_saves", lambda corner: True)
+
+
+@pytest.fixture(autouse=True)
+def mechanical_planner(request, monkeypatch):
+    # The copied tests describe the mechanical planner the speedrun chart falls
+    # back to; only the chart's own tests (test_rta_*) run with the chart on.
+    if not Path(str(request.node.path)).name.startswith("test_rta_"):
+        monkeypatch.setenv("DOCICH_HANJUKU_RTA_CHART", "0")

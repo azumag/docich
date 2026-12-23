@@ -1,0 +1,93 @@
+"""Speedrun fights: the chart's cards and melee, and no egg of our own."""
+from types import SimpleNamespace
+
+import pytest
+
+from docich.hanjuku_speedrun.hanjuku.flows import battle_menus, rta_battle, starter
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import FIGHTS
+
+
+def memory():
+    return {'chapter': 1, '_records': []}
+
+
+def fight(ally, ally_hp, enemy, enemy_hp, **extra):
+    return {'ally': ally, 'enemy': enemy, 'start_ally_hp': ally_hp, 'ally_hp': ally_hp,
+            'start_enemy_hp': enemy_hp, 'enemy_hp': enemy_hp, **extra}
+
+
+@pytest.fixture
+def carry(monkeypatch):
+    def give(*cards):
+        monkeypatch.setattr(rta_battle, '_confirmed_carried_kit', lambda mem, cur: list(cards))
+    give()
+    return give
+
+
+def presses(actions, button='a'):
+    return sum(a.get('buttons') == [button] for a in actions)
+
+
+@pytest.mark.parametrize('row', [row for rows in FIGHTS.values() for row in rows])
+def test_every_fight_has_an_input_without_any_card(row, carry):
+    assert row['style'] in ('idle', 'mash')
+    # An empty chain once raised here and ココット stood still in all six trials.
+    assert rta_battle.step(memory(), fight('ゼウス', 85, row['enemy'], 40), row)
+
+
+def test_the_queen_falls_to_three_cards_in_order(carry):
+    carry('クースカン', 'ゼンマイン', 'ブラッキー')
+    mem, cur, played = memory(), fight('ヴィーナス', 82, 'クイーン', 70), []
+    for _ in range(3):
+        assert rta_battle.step(mem, cur, rta_battle.entry(mem, cur))[0]['buttons'] == ['b']
+        played.append(cur.pop('card_flow')['card'])
+        cur.setdefault('cards_selected', []).append(played[-1])
+    assert played == ['ブラッキー', 'クースカン', 'ゼンマイン']
+    assert presses(rta_battle.step(mem, cur, rta_battle.entry(mem, cur)))
+
+
+def test_without_a_light_card_one_clash_opens_the_queens_fight(carry):
+    carry('クースカン', 'ゼンマイン')
+    mem, cur = memory(), fight('ヴィーナス', 82, 'クイーン', 70)
+    row = rta_battle.entry(mem, cur)
+    assert presses(rta_battle.step(mem, cur, row)) == rta_battle.OPENING_TAPS
+    cur['clashed'] = True
+    rta_battle.step(mem, cur, row)
+    assert cur['card_flow']['card'] == 'クースカン'
+
+
+def test_the_stronger_side_waits_and_the_weaker_side_is_left_to_the_usual_flow():
+    mem = memory()
+    strong = rta_battle.entry(mem, fight('ゼウス', 85, 'カシュー', 40))
+    assert strong['style'] == 'idle'
+    assert not presses(rta_battle.step(mem, fight('ゼウス', 85, 'カシュー', 40), strong))
+    assert rta_battle.entry(mem, fight('ココット', 5, 'カシュー', 40)) is None
+    # Measured: ココット beats ラズベリー only while the mash never stops.
+    assert rta_battle.entry(mem, fight('ココット', 24, 'ラズベリー', 45))['style'] == 'mash'
+
+
+@pytest.mark.parametrize('extra', [{'egg_battle': True}, {'event_duel': True}])
+def test_an_egg_battle_or_a_duel_is_not_the_charts(extra):
+    assert rta_battle.entry(memory(), fight('ゼウス', 85, 'カシュー', 40, **extra)) is None
+
+
+def test_the_switch_returns_every_fight(monkeypatch):
+    assert presses(rta_battle.finish({})) == rta_battle.END_TAPS
+    monkeypatch.setenv(rta_chart.ENV, '0')
+    assert rta_battle.entry(memory(), fight('ゼウス', 85, 'カシュー', 40)) is None
+    assert rta_battle.finish({}) == []
+
+
+def test_an_open_menu_is_closed_instead_of_choosing_our_egg():
+    mem = {**memory(), 'battle': fight('ココット', 24, 'ラズベリー', 45)}
+    actions = battle_menus.battle_menu_step(SimpleNamespace(kind='battle_menu'), mem)
+    assert [a['buttons'] for a in actions] == [['b']]
+
+
+def test_two_generals_leave_when_nobody_else_is_listed():
+    episode = {'scan_done': True, 'scanned': ['ゼウス', 'ヴィーナス']}
+    assert starter._everyone_selected(episode, ['ヴィーナス', 'ゼウス'])
+    assert not starter._everyone_selected(episode, ['ゼウス'])
+    assert not starter._everyone_selected({**episode, 'scan_done': False}, ['ヴィーナス', 'ゼウス'])
+    assert not starter._everyone_selected(episode, [])

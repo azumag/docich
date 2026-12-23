@@ -14,6 +14,7 @@ from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku_speedrun import hanjuku_map_sources as sources
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record, _tally
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
 from docich.hanjuku_speedrun.hanjuku.state.lifecycle import SortieStatus, transition_sortie_status
 from docich.hanjuku_speedrun.hanjuku.version import BOT_VERSION
 from docich.hanjuku_speedrun.hanjuku.flows.deploy import _cancel_broken_hero_sortie, _deploy_context, _deploy_input, _hold_deploy, _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie, _settle_owned_target
@@ -573,6 +574,8 @@ def _settle_unverified_launches(mem, markers):
     if mem.get('chapter') in PORTRAIT_MARCH_CHAPTERS:
         mem.pop('launch_unverified', None)
         return
+    if rta_chart.marches(mem):
+        return          # a unit that just left is not drawn yet; its arrival decides
     launched = _world(mem).get('launched_orders') or {}
     if not launched:
         mem.pop('launch_unverified', None)
@@ -2983,6 +2986,7 @@ def map_step(screen: Screen, mem, frame):
     # decision log while still showing the loaded version in the policy state.
     _tally(mem, f'module:{BOT_VERSION}')
     _tally(mem, 'map_step_seen')
+    rta_chart.tick(mem)
     if not _cursor(screen):
         # The map step ran but the frame shows no cursor sprite: the position
         # cannot be integrated (g1133 2026-11-05 froze at [392,144] for hours
@@ -3180,6 +3184,8 @@ def map_step(screen: Screen, mem, frame):
                                    or (_plan_region(mem).get('chart_plan') or {}).get('source') == 'mechanical'))):
             _off_chart(mem)
             order = next_order(mem) or order
+        if rta_chart.hands_off(mem, order):
+            order = None        # the army is still walking and menus stop its clock
         if order is None:
             # docich#5077: nothing startable ends the dispatch wait; a pending
             # but unstartable order re-arms the bound on the next check.

@@ -1,0 +1,189 @@
+#!/usr/bin/env python3
+"""Draw the speedrun chart (``rta_charts``) as Markdown with Mermaid diagrams.
+
+    python3 tools/hanjuku_local/chart_doc.py --out <hanjuku-sfc-speedrun>/charts/bot
+
+Only the text between the two markers of ``<chapter>.md`` is rewritten, so the
+measurements written around it by hand stay. ``--check`` writes nothing and
+fails when a file no longer matches the rules the bot runs.
+"""
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / 'src') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'src'))
+
+from docich.hanjuku_speedrun import hanjuku_chart as chart  # noqa: E402
+from docich.hanjuku_speedrun.hanjuku.strategy import rta_charts as data  # noqa: E402
+
+START, END = '<!-- bot-chart:start (自動生成。手で直さない) -->', '<!-- bot-chart:end -->'
+BOSS = 'ボス城'
+WHEN = {
+    'captured': lambda v: f"{'・'.join(v)}がすべて自城",
+    'not_captured': lambda v: f"{'・'.join(v)}がどれもまだ自城でない",
+    'lost': lambda v: f"{'・'.join(v)}を奪われた",
+    'any_lost': lambda v: '奪われた城がある' if v else '奪われた城がない',
+    'all_normal': lambda v: '脇の城がすべて自城' if v else '脇の城が残っている',
+    'boss_open': lambda v: 'ボス城に入れる' if v else 'ボス城にまだ入れない',
+    'stock': lambda v: f"{'・'.join(v)}がそろっている",
+    'stock_short': lambda v: f"{'・'.join(v)}のどれかが足りない",
+    'shopped': lambda v: 'この話で月一を終えた' if v else 'この話でまだ月一を迎えていない',
+    'marching_max': lambda v: f'行軍中が{v}隊以下',
+    'generals_min': lambda v: f'将軍が{v}人以上', 'generals_max': lambda v: f'将軍が{v}人以下',
+    'gold_min': lambda v: f'所持金が{v}G以上', 'gold_max': lambda v: f'所持金が{v}G以下',
+}
+SET = {
+    'hold_checks': lambda v: '行軍中は確認のメニューを開かない' if v else '行軍中も確認する',
+    'hold_moves': lambda v: '行軍中は城の間の移動を始めない' if v else '行軍中も城の間を移動する',
+    'boss_marches': lambda v: f'ボス城へは同時に{v}隊まで' if v else 'ボス城へはまだ出さない',
+    'boss_only': lambda v: '脇の城は放置する' if v else '脇の城も攻める',
+    'stay': lambda v: f"{'・'.join(v)}は城に残る",
+    'bare': lambda v: '規則に無い脇の出撃には札を持たせない' if v else '脇の出撃にも札を持たせる',
+    'month': lambda v: '月一の買い物は下の表のとおり',
+    'month_scan': lambda v: '月一の後に全将軍を読み直す' if v else '月一の後に全将軍を読み直さない',
+    'house_scan': lambda v: '卵の修理先を探す' if v else '卵の修理先を探さない',
+}
+SHORT = {'idle': '放置', 'mash': '連打'}
+STYLE = {'idle': '何も押さない（放置で白兵）', 'mash': 'Aを途切れずに連打'}
+
+
+def castle(name):
+    return f'{BOSS}（{name}）' if chart.is_boss_castle(name) else name
+
+
+def cards(value, joiner='、'):
+    if value == 'drop_egg':
+        return '必ず卵が落ちる札を1枚'
+    return joiner.join('か'.join(c) if isinstance(c, tuple) else c for c in value) or 'なし'
+
+
+def who(name):
+    return '一番強い将軍' if name == '*' else name
+
+
+def conditions(when):
+    return [WHEN[key](value) for key, value in when.items()] or ['いつでも']
+
+
+def _playing_order(chapter, edges):
+    """Rules list the most urgent sortie first; a reader starts at home."""
+    reached, ordered, left = {chart.home_castle(chapter)}, [], list(edges)
+    while left:
+        ready = [w for w in left if w['source'] in reached and not chart.is_boss_castle(w['target'])]
+        batch = ready or left
+        ordered += batch
+        left = [w for w in left if w not in batch]
+        reached |= {w['target'] for w in batch}
+    return ordered
+
+
+def route_diagram(chapter):
+    """Castles as nodes, the rules' planned sorties as numbered arrows."""
+    fights = {row['enemy']: row for row in data.FIGHTS.get(chapter, ())}
+    defenders, ids, lines, edges = data.DEFENDERS.get(chapter, {}), {}, [], []
+    drawn = set()
+    for rule in data.RULES[chapter]:
+        for wish in rule.get('send', ()):
+            key = (wish['general'], wish['source'], wish['target'])
+            if wish['source'] == '*' or key in drawn:
+                continue
+            drawn.add(key)
+            edges.append(wish)
+    edges = _playing_order(chapter, edges)
+    for wish in edges:
+        for name in (wish['source'], wish['target']):
+            ids.setdefault(name, f'C{len(ids)}')
+    for name, node in ids.items():
+        label = castle(name)
+        if name == chart.home_castle(chapter):
+            label += '<br/>（本城）'
+        elif name in defenders:
+            row = fights.get(defenders[name]) or fights.get('*')
+            label += f'<br/>守備: {defenders[name]}'
+            if row:
+                label += f"<br/>{SHORT[row['style']]}"
+        shape = ('{{"', '"}}') if chart.is_boss_castle(name) else ('["', '"]')
+        lines.append(f'    {node}{shape[0]}{label}{shape[1]}')
+    for number, wish in enumerate(edges, 1):
+        text = f"{number}. {who(wish['general'])}<br/>札: {cards(wish['cards'])}"
+        lines.append(f"    {ids[wish['source']]} -->|\"{text}\"| {ids[wish['target']]}")
+    return ['```mermaid', 'flowchart TD', *lines, '```'] if edges else []
+
+
+def rule_table(chapter):
+    """Every rule that holds is applied, so a table reads better than a tree."""
+    out = ['| 規則 | 状況（すべて満たすとき） | 出撃（上から優先） | 動き方 |', '|---|---|---|---|']
+    for rule in data.RULES[chapter]:
+        sends = [f"{who(w['general'])}: {'一番近い自城' if w['source'] == '*' else castle(w['source'])}"
+                 f"→{castle(w['target'])}" for w in rule.get('send', ())]
+        does = [SET[key](value) for key, value in rule.get('set', {}).items()]
+        out.append(f"| `{rule['id']}` | {'<br>'.join(conditions(rule['when']))} "
+                   f"| {'<br>'.join(sends) or '—'} | {'<br>'.join(does) or '—'} |")
+    return out
+
+
+def fight_table(chapter):
+    rows = data.FIGHTS.get(chapter, ())
+    if not rows:
+        return ['この話の戦い方はまだ決めていません（従来の判断のまま）。']
+    out = ['| 敵 | 使う札（順番どおり） | 白兵 | ねらい |', '|---|---|---|---|']
+    for row in rows:
+        enemy = 'そのほか（こちらが強いとき）' if row['enemy'] == '*' else row['enemy']
+        out.append(f"| {enemy} | {cards(row['cards'], ' → ')} | {STYLE[row['style']]} | {row['note']} |")
+    return out
+
+
+def month_table(chapter):
+    plan = next((r['set']['month'] for r in data.RULES[chapter] if 'month' in r.get('set', {})), None)
+    if plan is None:
+        return ['月一の買い物はまだ決めていません（従来の計画のまま）。']
+    out = ['| 順 | 買うもの | この数になるまで |', '|---|---|---|']
+    rows = [*plan['cards'], ('兵士（残った金で）', plan['soldiers'])]
+    return out + [f'| {n} | {name} | {count} |' for n, (name, count) in enumerate(rows, 1)]
+
+
+def render(chapter):
+    return '\n'.join([
+        START, '', '## 進軍の順番', '',
+        '城の「放置」「連打」は白兵のやり方です（下の「戦い方」）。', '番号はおおよその順番です。出せない出撃は飛ばして次を見るので、状況によって前後します。', '', *route_diagram(chapter),
+        '', '## 状況ごとの規則', '', '出撃を決めるたびに、下の規則を上から全部見て、合うものをすべて使います。',
+        '動き方が食い違うときは上の規則が勝ちます。どの規則も決めないことは、従来の機械計画に任せます。', '',
+        *rule_table(chapter),
+        '', '## 戦い方', '', *fight_table(chapter),
+        '', '## 月一の買い物', '', *month_table(chapter), '', END])
+
+
+def merge(old, chapter):
+    block = render(chapter)
+    if START in old and END in old:
+        return old[:old.index(START)] + block + old[old.index(END) + len(END):]
+    head = old.rstrip() or f'# 第{chapter}話（ボット用チャート）'
+    return f'{head}\n\n{block}\n'
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--out', required=True, type=Path)
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args(argv)
+    stale = []
+    for chapter in sorted(data.RULES):
+        path = args.out / f'{chapter}.md'
+        old = path.read_text(encoding='utf-8') if path.exists() else ''
+        new = merge(old, chapter)
+        if new == old:
+            continue
+        stale.append(path.name)
+        if not args.check:
+            args.out.mkdir(parents=True, exist_ok=True)
+            path.write_text(new, encoding='utf-8')
+    print('stale:' if args.check else 'written:', ', '.join(stale) or 'none')
+    return 1 if args.check and stale else 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

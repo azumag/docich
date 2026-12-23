@@ -3109,6 +3109,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     elif kind in {'attack_started','defense_started','boss_attack_started','field_encounter_started'}:
         actions=battle_flow.message_step(screen,mem)
     elif kind=='barrier_removed':
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        rta_chart.note_boss_open(mem)
         if mem.get('chapter') == 1:
             decision_log._record(mem,'barrier_removed',chart_step='1-barrier',
                            observed_metric={'message':screen.text},
@@ -3711,6 +3713,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     mem.pop('_card_scroll_input',None)
     _journal(mem).pop('_departure_input',None)
     actions = battle_menus_flow.summon_turn_hold(screen, mem, kind, actions)
+    from docich.hanjuku_speedrun.hanjuku.flows import story
+    turn = story.step(screen, mem, phase, kind, actions,
+                      guarded=named_hold or menu_open_wait)
+    actions = actions if turn is None else turn
     updated['_records']=mem.pop('_records')
     updated['_experience']=mem.pop('_experience',None)
     updated['policy']=mem

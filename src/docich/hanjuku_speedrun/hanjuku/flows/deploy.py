@@ -3665,8 +3665,12 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                           or order.get('source_probe') is True else [])
             unavailable = (_en_route(mem)[0]
                            | set(_world(mem).get('general_location_unknown') or ()))
+            # The hero stays home: the departure guard refuses a probe that
+            # selected them, so choosing them here re-issued the same probe
+            # every 20 s for 500 s (chart trial, 2026-12-23).
+            from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
             probe_hero_fallback = (
-                not candidates and order.get('source_probe') is True
+                not rta_chart.enabled() and not candidates and order.get('source_probe') is True
                 and order.get('purpose') != 'move'
                 and hero_attack_sortie_allowed(order, mem)
                 and NAME in present and NAME not in unavailable)
@@ -4013,16 +4017,18 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         boss_actions = _chapter_two_balmung_inventory(mem, order, inventory)
         if boss_actions is not None:
             return boss_actions
-        rare_actions = _rare_card_inventory(screen, mem, order, inventory)
+        from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+        fixed = rta_chart.fixed_kit(mem, order)      # the chart's kit goes as written
+        rare_actions = None if fixed else _rare_card_inventory(screen, mem, order, inventory)
         if rare_actions is not None:
             return rare_actions
-        if _dropper_card_inventory(mem, order, inventory, wanted):
+        if not fixed and _dropper_card_inventory(mem, order, inventory, wanted):
             # 卵落札を1枠に加えた: この観測の選択対象も並べ直す(予定札が先頭)。
             wanted = _deploy_cards(order, mem)
             for card in picked:
                 if card in wanted:
                     wanted.remove(card)
-        if _strong_card_inventory(mem, order, inventory, wanted):
+        if not fixed and _strong_card_inventory(mem, order, inventory, wanted):
             # 携行枠へ追加した: この観測の選択対象も並べ直す(予定札が先頭)。
             wanted = _deploy_cards(order, mem)
             for card in picked:
