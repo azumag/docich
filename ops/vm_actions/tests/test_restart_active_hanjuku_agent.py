@@ -237,7 +237,7 @@ class HanjukuAgentRestartWiringTests(unittest.TestCase):
         workflow = (Path(__file__).resolve().parents[3]
                     / ".github" / "workflows" / "vm-operations.yml").read_text(encoding="utf-8")
         authorize = (Path(__file__).resolve().parents[1] / "authorize.py").read_text(encoding="utf-8")
-        self.assertIn("recover_soren_yield, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]", workflow)
+        self.assertIn("recover_soren_round, repair_soren_duplicate_game_record, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, recover_soren_yield, browser_profile_reclaim, restart_hanjuku_agent, restart_soren_bridge, probe_image_model, configure_comment_screen, disable_comment_screen]", workflow)
         self.assertIn("'restart_hanjuku_agent'", authorize)
         self.assertIn("steps.auth.outputs.operation == 'restart_hanjuku_agent'", workflow)
 
