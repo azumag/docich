@@ -388,12 +388,25 @@ _JA_CHARS = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\u
 _OUTLET_SEPARATOR = re.compile(r"\s+[-–—|｜]\s+")
 # 放送ペルソナの味付けとして要約キーワードに混ざる語。記事の話題でない限り表示しない。
 _PERSONA_KEYWORDS = frozenset({"ソ連", "ソビエト連邦", "ソビエト", "五カ年計画"})
+# 放送の挨拶・締め（現在時刻の挨拶、「では、この辺で戻ります」「続きを進めます」等）。
 _BODY_SKIP = re.compile(
-    r"^(?:時事ニュース(?:です|をお伝え|のお時間)|こんにちは|こんばんは|みなさん|皆さん|それでは|"
-    r"以上(?:です|、|で)|ではまた|またお会い|次回)"
+    r"^(?:時事ニュース(?:です|をお伝え|のお時間)|こんにちは|こんばんは|おはよう|現在時刻|みなさん|皆さん|"
+    r"それでは|以上(?:です|、|で)|ではまた|またお会い|次回|では、.{0,14}(?:戻り|進め|続き|お別れ))"
 )
+# 放送ペルソナの小話・一人称の感想は、画面の要点にも読み上げにも使わない（記事の話題でない限り）。
+_PERSONA_ASIDE = re.compile(r"ソ連|ソビエト|資本主義|五カ年計画|同志|旧ソ")
+_FIRST_PERSON = re.compile(r"私|僕|わたし|俺")
+# 媒体名や出典帰属を含む文は、媒体名だけ消すと文が壊れる（「…は、…と報じています」）ので文ごと外す。
+_ATTRIBUTION_SENTENCE = re.compile(r"によると|によれば|と報じ|が報じ|報道によ|報じて|伝えて(?:いる|います)")
 _KEYWORD_LEADS = ("関連する主な語：", "あわせて注目される語：", "論点の手がかり：", "ほかに挙がった語：")
-_PHASE_LABELS = {"facts": "事実の整理", "background": "背景・構造", "outlook": "今後の注目点"}
+# 位置で割り当てるため、事実/背景/展望の意味づけはしない（後ろの三分の一は感想や締めになりやすい）。
+_FALLBACK_LABELS = ("ニュースの要点", "詳細と背景", "見方・論点")
+_GIST_META_TAIL = (
+    re.compile(r"(?:を|について|に関して)?(?:解説|整理|展望|概観|紹介|検討|分析)(?:します|しました|しています|する|した)?$"),
+    re.compile(r"(?:を|について)?論じ(?:ます|ました|ている)?$"),
+    re.compile(r"(?:を|について)?(?:見ていきます|見ていく|見ます|考えます|考える)$"),
+    re.compile(r"(?:という)?(?:お話|話題|話|ニュース)(?:です|でした)?$"),
+)
 
 
 def _japanese_ratio(text: object) -> float:
@@ -444,7 +457,16 @@ def _split_summary(summary: object) -> tuple[list[str], str]:
     gist = sanitize_news_text(gist).strip(" 。")
     if "要約なし" in gist or _japanese_ratio(gist) < 0.4:
         gist = ""
-    return keywords, gist
+    return keywords, _strip_gist_meta(gist)
+
+
+def _strip_gist_meta(gist: str) -> str:
+    """「〜を解説」「〜という話です」のような要約文の語尾を外して、見出しとして使える形にする。"""
+    for pattern in _GIST_META_TAIL:
+        shorter = pattern.sub("", gist).strip(" 、。")
+        if shorter != gist and len(shorter) >= 6:
+            gist = shorter
+    return gist
 
 
 def _japanese_title(headline: object, gist: str, keywords: Sequence[str]) -> str:
@@ -493,14 +515,21 @@ def _japanese_sentences(text: object, *, minimum_chars: int = 8, ratio: float = 
     return result
 
 
-def _body_sentences(body: object) -> list[str]:
-    """Spoken-narration sentences usable as slide content (no opener/closer chatter)."""
-    text = sanitize_speech_text(str(body or ""))
+def _body_sentences(body: object, title: str = "") -> list[str]:
+    """Spoken-narration sentences usable as slide content.
+
+    Greeting/closer chatter, first-person asides, the persona's Soviet quips and any
+    sentence that names a publisher are dropped as whole sentences (scrubbing only the
+    publisher name would leave a broken clause).
+    """
     result: list[str] = []
-    for part in _sentences(text):
-        if len(part) < 12 or _BODY_SKIP.match(part) or _japanese_ratio(part) < 0.4:
+    for raw in _sentences(str(body or "")):
+        if (len(raw) < 12 or _BODY_SKIP.match(raw) or _FIRST_PERSON.search(raw)
+                or _ATTRIBUTION_SENTENCE.search(raw) or _MEDIA_ENTITY.search(raw)
+                or (_PERSONA_ASIDE.search(raw) and not _PERSONA_ASIDE.search(title))):
             continue
-        if part not in result:
+        part = sanitize_speech_text(raw).strip(" 。")
+        if len(part) >= 12 and _japanese_ratio(part) >= 0.4 and part not in result:
             result.append(part)
     return result
 
@@ -521,7 +550,7 @@ def _presentation(record: Mapping) -> dict:
         "title": title,
         "gist": gist,
         "keywords": keywords,
-        "body": _body_sentences(record.get("body")),
+        "body": _body_sentences(record.get("body"), title),
         "memo": _grounding_sentences(record.get("grounding_excerpt")),
     }
 
@@ -621,26 +650,26 @@ def _split_groups(units: Sequence[str], count: int) -> list[list[str]]:
 
 
 def _fallback_deep_slides(record: dict, view: Mapping, research: Sequence[str],
-                          phases: Sequence[str]) -> list[tuple[str, list[str], str, str]]:
+                          slots: int) -> list[tuple[str, list[str], str, str]]:
     units, per_slide = _topic_units(view, research)
     if len(units) < MIN_BULLETS_LOOSE:
         units = [*units, "続報があれば改めて整理します"][:MIN_BULLETS_LOOSE] if units else []
     if not units:
         return []
-    count = min(len(phases), max(1, len(units) // per_slide))
+    count = min(slots, max(1, len(units) // per_slide))
     result = []
     gist = str(view.get("gist") or "")
-    for phase, group in zip(phases, _split_groups(units, count)):
+    for index, group in enumerate(_split_groups(units, count)):
         shown = group[:MAX_SLIDE_BULLETS]
         bullets = [_fit(item, 76) for item in shown]
         extra = [item for item in group[MAX_SLIDE_BULLETS:] if _fit(item, 108) not in bullets]
         if extra:
             highlight = extra[0]
-        elif phase == "facts" and gist and _fit(gist, 76) not in bullets:
+        elif index == 0 and gist and _fit(gist, 76) not in bullets:
             highlight = gist
         else:
             highlight = group[-1]
-        label = _PHASE_LABELS[phase]
+        label = _FALLBACK_LABELS[index]
         lead = f"{view['title']}について、{label}です。"
         speech = lead + _join_sentences(group, max(80, 690 - len(lead)))
         result.append((label, bullets, highlight, speech))
@@ -686,12 +715,7 @@ def build_fallback_slides(records: Sequence[dict], *, material: Mapping | None =
         for source in _sources(record):
             if source not in digest_sources:
                 digest_sources.append(source)
-    spoken_items = []
-    for record in digest_records:
-        view = views[id(record)]
-        spoken_items.append(view["title"])
-        if view["gist"] and view["gist"] != view["title"]:
-            spoken_items.append(view["gist"])
+    spoken_items = [views[id(record)]["title"] for record in digest_records]
     digest_speech = (
         f"時事ニュースまとめです。直近の未解説の速報{len(valid)}件のうち、新しい{len(digest_records)}件を整理し、"
         "続いて影響の大きい話題を深掘りします。"
@@ -709,9 +733,8 @@ def build_fallback_slides(records: Sequence[dict], *, material: Mapping | None =
     topics = select_deep_topics(digest_records)
     for topic_index, record in enumerate(topics):
         view = views[id(record)]
-        phases = ["facts", "background", "outlook"] if topic_index == 0 else ["facts", "background"]
         research = _material_sentences(material, topic_index)
-        for label, bullets, highlight, speech in _fallback_deep_slides(record, view, research, phases):
+        for label, bullets, highlight, speech in _fallback_deep_slides(record, view, research, 3 if topic_index == 0 else 2):
             if len(slides) >= MAX_SLIDES - 1:
                 break
             slides.append(_slide(
@@ -719,17 +742,14 @@ def build_fallback_slides(records: Sequence[dict], *, material: Mapping | None =
                 bullets, highlight, _sources(record), speech,
             ))
 
-    recap = []
-    for record in topics:
-        view = views[id(record)]
-        recap.append(f"{_fit(view['title'], 30)}：{_fit(view['gist'], 40)}" if view["gist"] and view["gist"] != view["title"]
-                     else _fit(view["title"], 76))
+    # 締めのまとめは、各話題の核になる一文（放送本文の先頭の事実文。無ければ一行要約・見出し）。
+    recap = [
+        _fit((views[id(record)]["body"] or [views[id(record)]["gist"] or views[id(record)]["title"]])[0], 76)
+        for record in topics
+    ]
     closing_bullets = [f"今回の対象は未解説の速報{len(valid)}件のうち新しい{len(digest_records)}件です", *recap]
     top = views[id(topics[0])]
-    _pad_bullets(closing_bullets, [
-        *((views[id(record)]["body"] or [""])[-1] for record in topics),
-        *_keyword_lines(top),
-    ])
+    _pad_bullets(closing_bullets, [*(views[id(record)]["title"] for record in topics), *_keyword_lines(top)])
     slides.append(_slide(
         len(slides), "closing", "まとめ", "全体のまとめ", "今回の話題",
         closing_bullets[:MAX_SLIDE_BULLETS], top["gist"] or top["title"], digest_sources[:MAX_URLS_PER_SLIDE],

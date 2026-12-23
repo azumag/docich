@@ -295,7 +295,7 @@ def test_validate_slides_discards_json_or_meta_speech_for_safe_slide_fallback():
     assert "val" not in validated[0]["speech_text"]
     assert "了解しました" not in validated[1]["speech_text"]
     assert validated[0]["speech_text"].startswith("時事ニュースまとめ")
-    assert "事実の整理" in validated[1]["speech_text"]
+    assert "ニュースの要点" in validated[1]["speech_text"]
 
 
 def test_validate_slides_sanitizes_markup_and_urls_before_speech():
@@ -617,8 +617,8 @@ def _visible(slide):
 def _english_record(idx, **kwargs):
     return _record(
         idx,
-        headline="US consumer confidence falls in December as midterm elections euphoria fizzles - Reuters",
-        summary="アメリカ,消費者信頼感指数,中間選挙,ロイター,景気 / 選挙の熱が冷めた米国の消費者心理が12月に低下",
+        headline="Regional factory index slips in December as export orders cool - Example Wire",
+        summary="アメリカ,製造業景況指数,輸出受注,ロイター,景気 / 輸出の冷え込みで製造業の景況感が12月に悪化",
         **kwargs,
     )
 
@@ -628,38 +628,38 @@ def test_english_headline_is_replaced_by_the_japanese_gist_everywhere():
 
     for slide in slides:
         assert not _ENGLISH_WORD.search(_visible(slide)), slide
-        assert "Reuters" not in _visible(slide)
-    assert any("選挙の熱が冷めた米国の消費者心理が12月に低下" in slide["title"] for slide in slides)
-    assert slides[0]["bullets"][0].startswith("選挙の熱が冷めた米国の消費者心理が12月に低下")
+        assert "Example Wire" not in _visible(slide)
+    assert any("輸出の冷え込みで製造業の景況感が12月に悪化" in slide["title"] for slide in slides)
+    assert slides[0]["bullets"][0].startswith("輸出の冷え込みで製造業の景況感が12月に悪化")
 
 
 def test_japanese_title_drops_outlet_suffix_and_leftover_separators():
     record = _record(
-        1, headline="スペースX、スターシップ完全回収で構想が前進 - 日本経済新聞",
-        summary="スペースエックス,スターシップ,日本経済新聞 / スターシップ回収と宇宙AI構想の前進",
+        1, headline="新型探査機の回収に成功、宇宙開発が前進 - 日本経済新聞",
+        summary="探査機,回収,日本経済新聞 / 探査機回収と宇宙開発の前進",
     )
-    tbs = _record(
-        2, headline="トランプ大統領 赤十字社の本部施設を売却（TBS NEWS DIG Powered by JNN） - Yahoo!ニュース",
-        summary="トランプ大統領,アメリカ赤十字社 / 赤十字本部の売却と手続きの透明性を論じました",
+    tv = _record(
+        2, headline="市長 市民ホールの売却を表明（EXAMPLE NEWS Powered by EXMP） - Yahoo!ニュース",
+        summary="市長,市民ホール / 市民ホール売却と手続きの透明性を論じました",
     )
 
-    slides = briefing.build_fallback_slides([record, tbs])
+    slides = briefing.build_fallback_slides([record, tv])
     visible = "\n".join(_visible(slide) for slide in slides)
 
-    assert "スペースX、スターシップ完全回収で構想が前進" in visible
-    assert "トランプ大統領 赤十字社の本部施設を売却" in visible
-    for leftover in ("日本経済新聞", "Yahoo", "TBS", "JNN", "前進 -", "前進 ー"):
+    assert "新型探査機の回収に成功、宇宙開発が前進" in visible
+    assert "市長 市民ホールの売却を表明" in visible
+    for leftover in ("日本経済新聞", "Yahoo", "EXAMPLE", "EXMP", "前進 -", "前進 ー"):
         assert leftover not in visible
-    assert briefing.sanitize_news_text("スターシップ完全回収で構想が前進 - 日本経済新聞") == "スターシップ完全回収で構想が前進"
+    assert briefing.sanitize_news_text("探査機の回収に成功 - 日本経済新聞") == "探査機の回収に成功"
 
 
 def test_untranslatable_headline_without_gist_never_shows_the_english_text():
-    record = _record(1, headline="Kyiv strikes Russia with first locally made ballistic missile - The Guardian",
-                     summary="ウクライナ,ロシア,弾道ミサイル", body="")
+    record = _record(1, headline="Probe lands softly on far side of the moon - Example Times",
+                     summary="探査機,月面,着陸", body="")
 
     slides = briefing.build_fallback_slides([record])
 
-    assert any("ウクライナ・ロシア・弾道ミサイルをめぐる動き" in slide["title"] for slide in slides)
+    assert any("探査機・月面・着陸をめぐる動き" in slide["title"] for slide in slides)
     assert not any(_ENGLISH_WORD.search(_visible(slide)) for slide in slides)
 
 
@@ -667,7 +667,7 @@ def test_fallback_uses_the_played_narration_not_filler():
     slides = briefing.build_fallback_slides([_record(1)])
 
     deep = [slide for slide in slides if slide["kind"] == "deep_dive"]
-    assert [slide["badge"] for slide in deep] == ["事実の整理", "背景・構造", "今後の注目点"]
+    assert [slide["badge"] for slide in deep] == ["ニュースの要点", "詳細と背景", "見方・論点"]
     assert "政府は重要政策を新たに発表しました" in deep[0]["bullets"][0]
     assert any("物価高で家計や事業者の負担が増えている" in bullet for bullet in deep[1]["bullets"])
     assert any("申請の締め切りが正式に示される見通し" in bullet for bullet in deep[2]["bullets"])
@@ -748,7 +748,7 @@ def test_validate_slides_rejects_english_text_so_the_next_stage_is_tried():
     slides = json.loads(json.dumps(good, ensure_ascii=False))
     slides[1]["speech_text"] = "US consumer confidence falls in December as midterm elections euphoria fizzles today."
     speech = briefing.validate_slides(slides)[1]["speech_text"]
-    assert not _ENGLISH_WORD.search(speech) and "事実の整理" in speech
+    assert not _ENGLISH_WORD.search(speech) and "ニュースの要点" in speech
     # 固有名詞・略称が混ざった日本語は通す。
     slides = json.loads(json.dumps(good, ensure_ascii=False))
     slides[1]["bullets"][0] = "NVIDIA の格下げで半導体株が下落"
@@ -772,9 +772,9 @@ def test_prompt_asks_for_japanese_translation_and_bounded_length_and_carries_the
     assert "1点60字以内" in prompt and "250〜400字" in prompt
     payload = json.loads(prompt.split("速報メモJSON: ", 1)[1].split("\n複数ソース", 1)[0])
     items = {item["id"]: item for item in payload["items"]}
-    assert items["id1"]["title"] == "選挙の熱が冷めた米国の消費者心理が12月に低下"
-    assert items["id1"]["original_headline"].startswith("US consumer confidence")
-    assert "Reuters" not in items["id1"]["original_headline"]
+    assert items["id1"]["title"] == "輸出の冷え込みで製造業の景況感が12月に悪化"
+    assert items["id1"]["original_headline"].startswith("Regional factory index")
+    assert "Example Wire" not in items["id1"]["original_headline"]
     assert "政府は重要政策を新たに発表しました" in items["id1"]["narration"]
     assert "時事ニュースです" not in items["id1"]["narration"]
     assert set(payload["deep_topic_ids"]) == {"id1", "id2"}
@@ -840,3 +840,59 @@ def test_generate_briefing_with_english_archive_publishes_only_japanese_text(tmp
     for slide in payload["slides"]:
         assert not _ENGLISH_WORD.search(_visible(slide)), slide
         assert not any(term in _visible(slide) for term in _FILLER)
+
+
+_REAL_SHAPED_BODY = (
+    "こんにちは、現在時刻は10時5分です。時事ニュースです。"
+    "政府は新しい観光支援の制度を来年度から始めると発表しました。"
+    "対象は地方の宿泊事業者で、補助率は2分の1です。"
+    "日本経済新聞は、申請は春から始まると報じています。"
+    "申請は春から始まり、予算は500億円とされています。"
+    "背景には、地方の人口減少で観光収入が落ちていることがあります。"
+    "私はこの制度に少し期待しています。"
+    "今日は僕が落ち着いてお伝えします。"
+    "ソ連の計画経済を思い出す話ですね。"
+    "専門家は、制度の効果は手続きの簡単さで変わると見ています。"
+    "今後は、対象の範囲が正式に示される見通しです。"
+    "では、この辺で戻ります。"
+)
+
+
+def test_greetings_asides_first_person_and_publisher_sentences_are_dropped_as_whole_sentences():
+    record = _record(1, body=_REAL_SHAPED_BODY)
+
+    slides = briefing.build_fallback_slides([record])
+    visible = "\n".join(_visible(slide) for slide in slides)
+
+    for dropped in ("現在時刻", "報じ", "日本経済新聞", "私は", "僕", "ソ連", "この辺で戻ります", "時事ニュースです"):
+        assert dropped not in visible, dropped
+    # 媒体名だけを消した壊れた文（「は、申請は…」）も出さない。
+    assert "は、申請は春から始まる" not in visible
+    for kept in ("政府は新しい観光支援の制度を来年度から始めると発表しました", "補助率は2分の1です",
+                 "地方の人口減少で観光収入が落ちている", "対象の範囲が正式に示される見通しです"):
+        assert kept in visible, kept
+    # 残った本文は6文なので、1枚3文で2枚。素材が足りない分の枚数は水増ししない。
+    assert [slide["badge"] for slide in slides if slide["kind"] == "deep_dive"] == ["ニュースの要点", "詳細と背景"]
+
+
+def test_persona_aside_is_kept_when_the_story_itself_is_about_it():
+    record = _record(1, headline="旧ソ連の計画経済を振り返る展覧会が開幕", body=_REAL_SHAPED_BODY)
+
+    visible = "\n".join(_visible(slide) for slide in briefing.build_fallback_slides([record]))
+
+    assert "ソ連の計画経済を思い出す話ですね" in visible
+
+
+def test_gist_meta_phrasing_is_not_shown_as_a_title():
+    cases = {
+        "自国製の装置と世界の債務膨張を解説": "自国製の装置と世界の債務膨張",
+        "子どもの安全対策をめぐる訴訟の行方を展望しました": "子どもの安全対策をめぐる訴訟の行方",
+        "赤十字本部の売却と手続きの透明性を論じました": "赤十字本部の売却と手続きの透明性",
+        "対抗措置の思惑で株が動く話です": "対抗措置の思惑で株が動く",
+        "財政の論点と今後の見通しを見ます": "財政の論点と今後の見通し",
+        "選挙の熱が冷めた消費者心理が12月に低下": "選挙の熱が冷めた消費者心理が12月に低下",
+    }
+    for gist, title in cases.items():
+        record = _record(1, headline="An English headline that is not Japanese at all - Example Wire",
+                         summary=f"関連語,別の語 / {gist}", body="")
+        assert briefing.build_fallback_slides([record])[0]["bullets"][0] == title, gist
