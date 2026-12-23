@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -42,11 +43,16 @@ class Harness:
         self.coordinator = Coordinator()
         self.receipts = [{"operation": "switch", "status": "failed", "updated_at": "2"}]
         self.plane = {"phase": "idle", "active": None, "retiring": []}
+        self.dead = False
+        self.muted = False
+        self.env = self.soren / ".env"
+        self.env.write_text("SOREN_GAME_BGM_VOLUME_PCT=30\n")
         self.worker = ar.AutoRecovery(
             self.state_dir, ROOT, self.soren, self.coordinator,
             rotation_enabled=lambda: self.enabled, clock=lambda: self.now,
             run_script=self._script,
-            release_pause=lambda: self.released.append(1) or "completed:released")
+            release_pause=lambda: self.released.append(1) or "completed:released",
+            runtime_dead=lambda active: self.dead, bgm_muted=lambda: self.muted)
         self.worker.detect = lambda: (
             self.worker._classify(self.plane, self.receipts), self.plane)
 
@@ -57,6 +63,11 @@ class Harness:
     def tick(self, advance=0.0):
         self.now += advance
         return self.worker.tick()
+
+    def board(self, state, age):
+        path = self.soren / "game_state.json"
+        path.write_text(json.dumps({"state": state}))
+        os.utime(path, (self.now - age, self.now - age))
 
     def rotation(self, **state):
         (self.state_dir / "corner_rotation.json").write_text(json.dumps(state))
@@ -150,8 +161,8 @@ def test_in_flight_or_corrupt_plane_is_never_touched(h, phase):
     assert h.coordinator.calls == [] and h.scripts == []
 
 
-def test_ready_plane_is_never_recovered(h):
-    # ready での recover は生存判定を誤ると進行中の試合を落とす。
+def test_healthy_ready_plane_is_never_recovered(h):
+    # 死亡を証明できない ready に recover を掛けると、進行中の試合を落とし得る。
     h.plane = {"phase": "ready", "active": {"game": "sorengame"},
                "retiring": [{"runtime_id": "g1-aaaaaaaa"}]}
     h.tick()
@@ -169,6 +180,110 @@ def test_yield_unpark_stops_at_a_not_applicable_corner(h):
     assert h.tick(300)["last_result"] == "exit:81"
     assert h.tick(5000)["status"] == "exhausted"
     assert h.scripts == ["recover_soren_yield.sh"]
+
+
+@pytest.mark.parametrize("phase", ["ready", "draining"])
+@pytest.mark.parametrize("state,limit", [("MOVE", 1800), ("STOP", 600), ("GAMEOVER", 600)])
+def test_frozen_soren_board_is_restarted(h, phase, state, limit):
+    h.plane = {"phase": phase, "active": {"game": "sorengame"}, "retiring": []}
+    h.board(state, limit - 1)
+    assert h.tick()["status"] == "healthy"
+    h.board(state, limit)
+    h.tick()
+    assert h.tick(60)["rule"] == "soren-round"
+    assert h.scripts == ["recover_soren_round.sh"]
+
+
+def test_old_board_is_ignored_while_another_corner_is_on_air(h):
+    h.plane = {"phase": "ready", "active": {"game": "robots", "runtime_id": "g3-cccccccc"},
+               "retiring": []}
+    h.board("GAMEOVER", 100000)
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.scripts == []
+
+
+@pytest.mark.parametrize("game,expected", [
+    ("hanjuku-hero", ([], ["recover_hanjuku_runtime.sh"])),
+    ("robots", ([("recover", "ready")], [])),
+])
+def test_provably_dead_runtime_is_recovered(h, game, expected):
+    h.plane = {"phase": "ready", "active": {"game": game, "runtime_id": "g3-cccccccc"},
+               "retiring": []}
+    h.dead = True
+    h.tick()
+    assert h.tick(299)["status"] == "waiting"
+    h.tick(1)
+    assert (h.coordinator.calls, h.scripts) == expected
+
+
+DEAD_ACTIVE = {
+    "game": "robots", "adapter": "cli", "generation": 3,
+    "runtime_id": "g3-cccccccc", "lease_id": "x",
+    "game_window": "game-g3", "agent_window": "agent-g3",
+    "adapter_session": "docich-game-g3", "started_at": "2026-12-24T00:00:00Z"}
+
+
+def _proving_worker(h, adapter, alive):
+    worker = ar.AutoRecovery(h.state_dir, ROOT, h.soren, h.coordinator,
+                             rotation_enabled=lambda: True)
+    h.coordinator.step_timeouts = SimpleNamespace(probe_s=5.0)
+    h.coordinator._make_adapter = lambda spec, deadline: adapter
+    h.coordinator._call_adapter = lambda call, deadline, step_s, name: call(None)
+    h.coordinator._probe_alive = lambda adapter, deadline: alive
+    return worker
+
+
+@pytest.mark.parametrize("alive,gone,dead", [
+    (False, True, True), (False, None, False), (False, False, False),
+    (None, True, False), (True, True, False),
+])
+def test_runtime_death_needs_both_proofs(h, alive, gone, dead):
+    worker = _proving_worker(h, object(), alive)
+    h.coordinator._probe_processes_gone = lambda adapter, deadline: gone
+    assert worker._runtime_dead(DEAD_ACTIVE) is dead
+
+
+@pytest.mark.parametrize("alive,proof,dead", [
+    (False, True, True), (False, False, False), (None, True, False), (True, True, False),
+])
+def test_retroarch_death_uses_its_own_proof(h, alive, proof, dead):
+    adapter = SimpleNamespace(runtime_provably_dead=lambda deadline, cancel: proof)
+    worker = _proving_worker(h, adapter, alive)
+    # RetroArch には無い証明なので、参照されても成立しない。
+    h.coordinator._probe_processes_gone = lambda adapter, deadline: None
+    assert worker._runtime_dead(DEAD_ACTIVE) is dead
+
+
+def test_retroarch_adapter_still_exposes_the_death_proof():
+    from docich.adapters.retroarch import RetroArchCoordinatorAdapter
+    assert callable(RetroArchCoordinatorAdapter.runtime_provably_dead)
+
+
+def _on_air(h):
+    h.plane = {"phase": "ready", "active": {"game": "sorengame"}, "retiring": []}
+    h.muted = True
+
+
+def test_unintended_bgm_mute_is_released(h):
+    _on_air(h)
+    h.tick()
+    assert h.tick(120)["rule"] == "bgm-mute"
+    assert h.scripts == ["recover_bgm_mute.sh"]
+
+
+@pytest.mark.parametrize("intent", ["volume", "flag", "unreadable"])
+def test_configured_silence_is_kept(h, intent):
+    _on_air(h)
+    if intent == "volume":
+        h.env.write_text("SOREN_GAME_BGM_VOLUME_PCT=30\nSOREN_GAME_BGM_VOLUME_PCT='0'\n")
+    elif intent == "flag":
+        (h.soren / "tmp/mute_local_bgm").touch()
+    else:
+        h.env.unlink()
+    h.tick()
+    assert h.tick(100000)["status"] == "healthy"
+    assert h.scripts == []
 
 
 def test_crash_during_an_attempt_keeps_the_count(h):
@@ -202,5 +317,6 @@ def test_units_wrapper_and_deploy_wiring():
     for name in ("vm-operations.yml", "vm-operations-ci.yml"):
         assert "ops/vm_actions/ensure_auto_recovery_timer.sh" in (
             ROOT / ".github/workflows" / name).read_text()
-    for name in ("recover_corner_rotation.sh", "recover_soren_yield.sh"):
+    for name in ("recover_corner_rotation.sh", "recover_soren_yield.sh", "recover_soren_round.sh",
+                 "recover_hanjuku_runtime.sh", "recover_bgm_mute.sh"):
         assert (ROOT / "ops/vm_actions" / name).is_file()

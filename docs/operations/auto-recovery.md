@@ -15,18 +15,27 @@ owner-only のまま残る。
 | `base-game` | 失敗の結果として稼働ゲームが無い | 2分 | `start sorengame` |
 | `rotation-latch` | ローテーションが `recovery_required` | 10分 | `recover_corner_rotation.sh`（operator の `recover-failed` と同じ） |
 | `yield-unpark` | 譲渡コーナー中に裏のソ連ゲームが停止したまま | 5分 | `recover_soren_yield.sh` |
+| `soren-round` | ソ連ゲームの盤面が固まっている（MOVE は30分、STOP / GAMEOVER は10分更新なし。切替待ち中も含む） | 1分 | `recover_soren_round.sh`（盤面を退避して試合を作り直す） |
+| `hanjuku-dead` | 半熟英雄が稼働中の記録なのに、死亡を証明できる（生存確認が偽、window 消滅、command port が2回無応答） | 5分 | `recover_hanjuku_runtime.sh` |
+| `dead-runtime` | ほかのゲームで死亡を証明できる（CLI ゲームは生存確認が偽で所有プロセスも無い） | 5分 | `recover`（検知時の state と一致する場合だけ） |
+| `bgm-mute` | BGM の再生がミュートされ、設定上は無音の意図が無い | 2分 | `recover_bgm_mute.sh` |
 
-- 1 tick の操作は最大1つ。上から順に判定する。
+- 固まった試合・死んだ runtime の復旧では、その試合の進行を捨てる（2026-12-24 owner 決定）。
+  実行する script も同じ条件を自分で再検証し、証明できなければ何も変えない。
+- 意図した無音は `SOREN_GAME_BGM_VOLUME_PCT=0` か `tmp/mute_local_bgm` で表す。どちらかが
+  あるとき、または `.env` を読めないときは、ミュートを外さない。
+- `recover_soren_round.sh` は復旧に成功しても終了コード1を返す（子プロセス全体の終了を
+  証明できないため）。成否は盤面が再び進んだこと（`healthy` へ戻ること）で判断する。
+- 1 tick の操作は最大1つ。切替・盤面・runtime・ローテーション・音の順に判定する。
 - 同じ異常への試行は5回まで（間隔は5分・15分・30分・60分）。健全な状態が30分続くと回数を戻す。
 - 期限切れの `draining` と中断した切替は、従来どおり `docich-game-switch-fifo.timer` が復旧する。
 - メリケンAIの停止マーカーの取り残しは soviet_now の `_soren91_stop_in_progress` が15分で外す。
 
 ## 自動では行わないこと
 
-- 進行中の試合を終わらせる操作（`recover_soren_round`、`recover_soren_game`、`ready` での `recover`、半熟の `recover-runtime`）
+- 正常に進んでいる試合の中断、生死を確認できない runtime の停止
 - 証拠の足りないラッチの強制解除、予約の破棄、台帳の編集
 - owner が `stop` で止めた状態や、手動で置いた pause の解除
-- BGM のミュート解除（意図したミュートと区別する証拠が無い）
 - VM・ネットワーク・外部サービス自体の停止
 
 これらは corner monitor などの Issue に残るので、人が判断する。

@@ -6,8 +6,9 @@
 
 - 同じ異常が ``grace`` 秒続いたときだけ動く(通常の切替途中には触れない)。
 - 同じ異常への試行は ``BACKOFF`` の回数まで。使い切ったら人の判断に残す。
-- 進行中の試合を終わらせる操作(round recovery、``ready`` での recover、半熟の
-  runtime 復旧)は対象外。証拠が足りないラッチを強制解除しない。
+- 固まった盤面や死んだ runtime は、試合を捨ててでも復旧する(2026-12-24 owner 決定)。
+  ただし「止まっている」「プロセスが全て無い」を証明できたときだけ。
+- 証拠が足りないラッチは強制解除しない。
 - owner が ``stop`` で止めた状態と、lifecycle 以外が置いた pause は尊重する。
 - ``<state_dir>/auto_recovery.disabled`` があれば何もしない(緊急停止)。
 """
@@ -22,7 +23,8 @@ import sys
 import time
 from typing import Callable
 
-from .game_switch import GameSwitchStore, atomic_write_json
+from .game_switch import GameSwitchStore, RuntimeSpec, atomic_write_json
+from .hanjuku_family import is_hanjuku
 
 BASE_GAME = "sorengame"
 STATE_FILE = "auto_recovery.json"
@@ -34,6 +36,8 @@ ATTEMPT_LIMIT = len(BACKOFF) + 1
 # これだけ健全が続くまで試行の記録を捨てない。
 HEALTHY_RESET_S = 1800.0
 SCRIPT_TIMEOUT_S = 900.0
+# recover_soren_round.sh の preflight と同じ閾値。script 側でも同じ条件を再検証する。
+FROZEN_BOARD_S = {"STOP": 600.0, "GAMEOVER": 600.0, "MOVE": 1800.0}
 # recover_soren_yield.py の「この corner は対象外」。再試行しても変わらない。
 YIELD_NOT_APPLICABLE = frozenset({81, 82, 83})
 
@@ -57,7 +61,8 @@ class AutoRecovery:
     def __init__(self, state_dir, repo_root, soren_root, coordinator, *,
                  rotation_enabled: Callable[[], bool],
                  clock: Callable[[], float] = time.time,
-                 run_script=None, release_pause=None):
+                 run_script=None, release_pause=None,
+                 runtime_dead=None, bgm_muted=None):
         self.state_dir = Path(state_dir)
         self.repo_root = Path(repo_root)
         self.soren_root = Path(soren_root)
@@ -67,6 +72,8 @@ class AutoRecovery:
         self.store = GameSwitchStore(self.state_dir)
         self._run_script = run_script or self._bash
         self._release_pause = release_pause or self._release_orphan_pause
+        self._runtime_dead = runtime_dead or self._prove_runtime_dead
+        self._bgm_muted = bgm_muted or self._owned_bgm_muted
 
     # -- 検知(読み取りのみ) ------------------------------------------------
 
@@ -91,19 +98,87 @@ class AutoRecovery:
                 return Fault("loop-pause", owner, 180.0)
             if self._base_game_lost(receipts):
                 return Fault("base-game", "idle", 120.0)
+        active = plane.get("active") or {}
+        # draining も含める: 固まった試合は境界へ到達できず、切替ごと時間切れになる。
+        if phase in {"ready", "draining"} and active.get("game") == BASE_GAME:
+            if self._board_frozen():
+                return Fault("soren-round", "frozen", 60.0)
         if phase not in {"idle", "ready"}:
             return None  # 切替中は maintain-fifo が担当する。
+        if phase == "ready" and active and active.get("game") != BASE_GAME:
+            if self._runtime_dead(active):
+                rule = "hanjuku-dead" if is_hanjuku(active.get("game")) else "dead-runtime"
+                # コーナー側の manager が自分で終わらせる時間を先に与える。
+                return Fault(rule, str(active.get("runtime_id")), 300.0)
         rotation = _read(self.state_dir / "corner_rotation.json") or {}
         if rotation.get("status") == "recovery_required" and self.rotation_enabled():
             slot = rotation.get("pending") or rotation.get("manual_pending") or {}
             return Fault("rotation-latch", str(slot.get("request_id")), 600.0)
-        active = plane.get("active") or {}
         if phase == "ready" and active.get("game") != BASE_GAME:
             ack = _read(self.soren_root / "tmp/state/game_lifecycle/ack.json") or {}
             if ack.get("status") == "stopped":
                 return Fault("yield-unpark",
                              f"{active.get('runtime_id')}:{ack.get('request_id')}", 300.0)
+        if not self._mute_intended() and self._bgm_muted():
+            return Fault("bgm-mute", "muted", 120.0)
         return None
+
+    def _board_frozen(self) -> bool:
+        path = self.soren_root / "game_state.json"
+        limit = FROZEN_BOARD_S.get(str((_read(path) or {}).get("state")))
+        try:
+            return limit is not None and self.clock() - path.stat().st_mtime >= limit
+        except OSError:
+            return False
+
+    def _prove_runtime_dead(self, active) -> bool:
+        """生存確認が偽で、かつ所有プロセスが1つも無いと証明できたときだけ真。"""
+        coordinator = self.coordinator
+        try:
+            deadline = time.monotonic() + 20.0
+            adapter = coordinator._make_adapter(
+                RuntimeSpec.from_runtime(self.state_dir, active), deadline)
+            if coordinator._probe_alive(adapter, deadline) is not False:
+                return False
+            # RetroArch はこちらの証明を持つ(window 消滅 + command port が2回無応答)。
+            provably_dead = getattr(adapter, "runtime_provably_dead", None)
+            if callable(provably_dead):
+                return coordinator._call_adapter(
+                    lambda cancel: provably_dead(deadline, cancel), deadline,
+                    coordinator.step_timeouts.probe_s, "runtime_provably_dead") is True
+            return coordinator._probe_processes_gone(adapter, deadline) is True
+        except Exception:
+            return False
+
+    def _mute_intended(self) -> bool:
+        """意図した無音は設定だけで表される: 音量0、またはミュートの所有権フラグ。"""
+        if (self.soren_root / "tmp/mute_local_bgm").exists():
+            return True
+        volume = None
+        try:
+            for line in (self.soren_root / ".env").read_text(encoding="utf-8").splitlines():
+                key, sep, value = line.strip().removeprefix("export ").partition("=")
+                if sep and key.strip() == "SOREN_GAME_BGM_VOLUME_PCT":
+                    volume = value.split("#", 1)[0].strip().strip("\"'")
+        except (OSError, UnicodeError):
+            return True  # 設定が読めなければ意図を判断できないので触らない。
+        try:
+            return volume is not None and float(volume) <= 0
+        except ValueError:
+            return True
+
+    def _owned_bgm_muted(self) -> bool:
+        """復旧 script と同じ読み取り専用の判定で、所有する BGM のミュートを探す。"""
+        import importlib.util
+        try:
+            spec = importlib.util.spec_from_file_location(
+                "docich_recover_bgm_mute", self.repo_root / "ops/vm_actions/recover_bgm_mute.py")
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            items, names = module.relist(module._pactl, module._server_argv())
+            return module.select_target(items, names, Path("/proc"))[0] is not None
+        except Exception:
+            return False
 
     def _pause_text(self) -> str | None:
         path = self.soren_root / "tmp/state/soren_loop.paused"
@@ -156,8 +231,15 @@ class AutoRecovery:
             return f"{result.status}:{result.error_code or 'ok'}", False
         if fault.rule == "loop-pause":
             return self._release_pause(), False
-        if fault.rule == "rotation-latch":
-            return f"exit:{self._run_script('recover_corner_rotation.sh')}", False
+        if fault.rule == "dead-runtime":
+            result = self.coordinator.recover(timeout_s=150.0, expected_snapshot=plane)
+            return f"{result.status}:{result.error_code or 'ok'}", False
+        script = {"rotation-latch": "recover_corner_rotation.sh",
+                  "soren-round": "recover_soren_round.sh",
+                  "hanjuku-dead": "recover_hanjuku_runtime.sh",
+                  "bgm-mute": "recover_bgm_mute.sh"}.get(fault.rule)
+        if script:
+            return f"exit:{self._run_script(script)}", False
         code = self._run_script("recover_soren_yield.sh")
         return f"exit:{code}", code in YIELD_NOT_APPLICABLE
 
