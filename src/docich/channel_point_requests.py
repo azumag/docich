@@ -17,6 +17,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.error
@@ -116,6 +117,9 @@ def _load_secret_scan():
     if spec is None or spec.loader is None:
         raise ChannelPointError("secret_scanner_unavailable", EXIT_CONFIG)
     module = importlib.util.module_from_spec(spec)
+    # dataclass decorators resolve their module through sys.modules; merely
+    # executing the spec is not enough on all supported Python versions.
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
