@@ -215,8 +215,11 @@ def _kit(mem, cards, general):
 
 def _pick(mem, wish, names, used):
     from docich.hanjuku_speedrun.hanjuku.strategy.replan import _strongest_first, _too_hurt_to_attack
-    free = [g for g in names if g != chart.HERO and g not in used and g not in marches(mem)
+    free = [g for g in names if g not in used and g not in marches(mem)
             and g != chart_adjust.PROBE_GENERAL and not _too_hurt_to_attack(mem, g)]
+    if wish == chart.HERO:
+        return chart.HERO if chart.HERO in free else None
+    free = [g for g in free if g != chart.HERO]
     if wish != ANY:
         return wish if wish in free else None
     return next(iter(_strongest_first(mem, free)), None)

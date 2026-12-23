@@ -39,7 +39,7 @@ def test_every_rule_names_things_that_exist(chapter):
         for wish in rule.get('send', ()):
             assert wish['target'] in cells
             assert wish['source'] == '*' or wish['source'] in cells
-            assert wish['general'] != chart.HERO
+            assert wish['general'] != chart.HERO or rule['id'] == '1-open'
             assert flat(wish['cards']) <= set(economy.KNOWN_PRICES)
 
 
@@ -139,6 +139,16 @@ def test_the_chapter_two_boss_waits_for_the_month_and_uses_the_kit():
     assert ids(mem)[0] == '2-boss'
 
 
+def test_the_hero_can_attack_only_in_the_early_chapters():
+    from docich.hanjuku_speedrun import hanjuku_chart_adjust as adjust
+    order = {'source': chart.home_castle(1), 'general': chart.HERO,
+             'target': 'ジョンリギ', 'purpose': 'attack'}
+    garrison = {chart.home_castle(1): [chart.HERO, 'ゼウス']}
+    assert adjust.startable(order, {'chapter': 1, 'garrison': garrison}) is None
+    assert adjust.startable(order, {'chapter': 2, 'garrison': garrison}) is None
+    assert adjust.startable(order, {'chapter': 8, 'garrison': garrison}) == 'hero_not_dispatchable'
+
+
 def test_chart_only_drops_mechanical_attacks_but_keeps_moves(monkeypatch):
     monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
     from docich.hanjuku_speedrun.hanjuku.strategy import routes
@@ -187,9 +197,9 @@ def test_sends_come_first_and_drop_the_mechanical_copy(monkeypatch):
     out = list(rta_chart.arrange(
         memory(), mechanical, request({home: ['どうし', 'ゼウス', 'ヴィーナス', 'ココット', 'チコリ']})).values())
     assert [(o['general'], o['target']) for o in out] == [
-        ('ゼウス', 'キカンドン'), ('ヴィーナス', 'ナキューメラ'), ('ココット', 'ジョンリギ'),
+        ('どうし', 'ジョンリギ'), ('ゼウス', 'キカンドン'), ('ヴィーナス', 'ナキューメラ'),
         ('チコリ', 'ジョンリギ')]
-    assert not any(o['general'] == chart.HERO for o in out)
+    assert any(o['general'] == chart.HERO for o in out)
 
 
 def test_no_army_goes_to_the_boss_before_the_kit_is_bought(monkeypatch):

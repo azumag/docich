@@ -131,9 +131,9 @@ RULES = {
          'set': {'hold_checks': True, 'hold_moves': True, 'boss_marches': 2, 'boss_only': True}},
         {'id': '1-open', 'when': {'not_captured': ('ゴーメン', 'カストーラ', 'スペンソニア')},
          'send': (
+             {'general': 'どうし', 'source': 'アルマムーン', 'target': 'ジョンリギ', 'cards': ()},
              {'general': 'ゼウス', 'source': 'アルマムーン', 'target': 'キカンドン', 'cards': ()},
              {'general': 'ヴィーナス', 'source': 'アルマムーン', 'target': 'ナキューメラ', 'cards': ()},
-             {'general': 'ココット', 'source': 'アルマムーン', 'target': 'ジョンリギ', 'cards': ()},
          )},
         {'id': '1-advance', 'when': {'any_lost': False, 'boss_open': False},
          'send': (
