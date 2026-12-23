@@ -213,7 +213,7 @@ def _stamp_seconds(stamp: str):
         return None
 
 
-def _stamp_matches(stamp, candidates, tolerance=2):
+def _stamp_matches(stamp, candidates, tolerance=5):
     seconds = _stamp_seconds(stamp)
     if seconds is None:
         return False
@@ -496,52 +496,22 @@ def _plan(root: Path):
         report["reason"] = "rolling_mismatch"
         return report, None
     remove_count = max(0, rolling_duplicate_count - 1)
-    scores_tail = report["rolling_scores_tail_target_count"]
+    if remove_count and len(scores) != len(archives):
+        report["reason"] = "rolling_mismatch"
+        return report, None
     if remove_count:
-        if scores_tail >= EXPECTED_DUPLICATES:
-            score_remove = EXPECTED_DUPLICATES - 1
-        elif scores_tail == 1:
-            score_remove = 0
-        else:
+        duplicate_scores = [scores[idx] for idx in rolling_group_indices]
+        if any(value != duplicate_scores[0] for value in duplicate_scores[1:]):
             report["reason"] = "rolling_mismatch"
             return report, None
-    else:
-        score_remove = 0
-    progress_values = entry.get("progress")
-    progress_tail = _tail_count(
-        progress_values,
-        lambda row: isinstance(row, dict) and row.get("s") == TARGET_SCORE,
-    ) if isinstance(progress_values, list) else 0
-    if remove_count and isinstance(progress_values, list):
-        if progress_tail >= EXPECTED_DUPLICATES:
-            progress_remove = EXPECTED_DUPLICATES - 1
-        elif progress_tail in (0, 1):
-            progress_remove = 0
-        else:
-            report["reason"] = "rolling_mismatch"
-            return report, None
-    else:
-        progress_remove = 0
-
-    derived_remove = {}
-    for key in DERIVED_KEYS:
+        report["rolling_scores_tail_target_count"] = sum(
+            1 for value in duplicate_scores if value == duplicate_scores[0]
+        )
+    for key in ("progress",) + DERIVED_KEYS:
         values = entry.get(key)
-        if not isinstance(values, list) or not values:
-            derived_remove[key] = 0
-            continue
-        if remove_count:
-            if len(values) >= EXPECTED_DUPLICATES and all(
-                values[-EXPECTED_DUPLICATES + i] == values[-1]
-                for i in range(EXPECTED_DUPLICATES)
-            ):
-                derived_remove[key] = EXPECTED_DUPLICATES - 1
-            elif len(values) < EXPECTED_DUPLICATES:
-                derived_remove[key] = 0
-            else:
-                report["reason"] = "rolling_mismatch"
-                return report, None
-        else:
-            derived_remove[key] = 0
+        if remove_count and isinstance(values, list) and values and len(values) != len(archives):
+            report["reason"] = "rolling_mismatch"
+            return report, None
 
     new_archives = list(archives)
     if remove_count:
@@ -563,16 +533,25 @@ def _plan(root: Path):
                 continue
             rebuilt.append(rel)
         new_archives = rebuilt
-    new_scores = _remove_tail(scores, score_remove)
+    drop_indices = set(rolling_group_indices[1:]) if remove_count else set()
+
+    def _drop_duplicate_indices(values):
+        if not isinstance(values, list):
+            return values
+        if not drop_indices:
+            return list(values)
+        return [value for idx, value in enumerate(values) if idx not in drop_indices]
+
+    new_scores = _drop_duplicate_indices(scores)
     new_entry = dict(entry)
     new_entry["_recent_archives"] = new_archives
     new_entry["scores"] = new_scores
     new_entry["games_total"] = max(0, int(entry.get("games_total", len(scores)) or 0) - remove_count)
-    if progress_remove:
-        new_entry["progress"] = _remove_tail(progress_values, progress_remove)
-    for key, count in derived_remove.items():
-        if count and isinstance(entry.get(key), list):
-            new_entry[key] = _remove_tail(entry[key], count)
+    if isinstance(entry.get("progress"), list):
+        new_entry["progress"] = _drop_duplicate_indices(entry["progress"])
+    for key in DERIVED_KEYS:
+        if isinstance(entry.get(key), list):
+            new_entry[key] = _drop_duplicate_indices(entry[key])
     if remove_count:
         # The duplicated game 63308 is the Soviet founding game, so every
         # duplicate contributed both russia and soviet to these counters.
@@ -606,7 +585,7 @@ def _plan(root: Path):
         if score != TARGET_SCORE or stamp is None:
             continue
         all_score_indices.append(idx)
-    if len(all_score_indices) == 1:
+    if len(all_score_indices) in (1, EXPECTED_DUPLICATES):
         score_indices = list(all_score_indices)
     else:
         score_indices = []
