@@ -37,17 +37,10 @@ def situation(mem) -> dict:
     chapter = mem.get('chapter') or 0
     normal = {c for c in chart.castles(chapter) if not chart.is_boss_castle(c)}
     captured = set(mem.get('captured') or ())
-    all_normal = (bool(normal) and normal <= captured | {chart.home_castle(chapter)}
-                  and not mem.get('home_lost'))
-    # Owner 2026-12-23: once every normal castle has been ours, the barrier
-    # stays down even if a side castle is retaken while the boss march runs.
-    # The chapter-2 barrier message is not always observed, so latch the state
-    # from the ownership evidence itself instead of only barrier_removed.
-    if all_normal and rules(chapter):
-        mem['rta_boss_open'] = chapter
     total = mem.get('country_general_count')
     return {'captured': captured, 'lost': set(mem.get('lost') or ()),
-            'all_normal': all_normal,
+            'all_normal': bool(normal) and normal <= captured | {chart.home_castle(chapter)}
+            and not mem.get('home_lost'),
             'boss_open': mem.get('rta_boss_open') == chapter,
             'stock': _stock(mem), 'shopped': mem.get('rta_shopped') == chapter,
             'marching': len(marches(mem)),
