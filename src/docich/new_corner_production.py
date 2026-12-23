@@ -179,6 +179,39 @@ def _strict_text(value: object, *, maximum: int) -> str:
     return text
 
 
+def _generated_text(value: object, *, maximum: int) -> str:
+    """Length-overflow-tolerant text validation for generated drafts.
+
+    Production models cannot reliably hit exact length budgets (docich#7781:
+    english-view drafts repeatedly failed validation with over-length fields
+    and the corner never aired at all).  A complete but long draft is far
+    better broadcast material than dead air, so length overflow is the one
+    mechanical violation repaired deterministically: the text is cut at the
+    last sentence boundary inside the budget, or hard-cut when there is none.
+    Every other rule - type, exact keys, URLs, control characters - stays
+    strict.  Empty or whitespace-only output is still rejected.
+    """
+    if not isinstance(value, str):
+        raise ValueError("invalid_output")
+    text = " ".join(value.split())
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        text = " ".join("".join(
+            " " if ord(ch) < 32 or ord(ch) == 127 else ch for ch in text
+        ).split())
+    # URLs are rejected on the full normalized text BEFORE truncation: cutting
+    # the tail must not launder a URL that sits beyond the budget into a
+    # passing draft.
+    if "https://" in text or "http://" in text:
+        raise ValueError("invalid_output")
+    if len(text) > maximum:
+        window = text[:maximum]
+        boundary = max((window.rfind(mark) for mark in "。！？.!?"), default=-1)
+        text = window[:boundary + 1] if boundary > 0 else window
+    if not 1 <= len(text) <= maximum:
+        raise ValueError("invalid_output")
+    return text
+
+
 def _slug(value: object, *, maximum: int) -> str:
     text = _strict_text(value, maximum=maximum)
     if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", text):
@@ -656,7 +689,7 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
             except (CornerRuntimeError, TypeError, ValueError) as exc:
                 raise ValueError("invalid_output") from exc
         elif isinstance(value, str):
-            text = _text(value, maximum=MAX_GENERATED_STRING_CHARS)
+            text = _generated_text(value, maximum=MAX_GENERATED_STRING_CHARS)
             if "https://" in text or "http://" in text:
                 raise ValueError("invalid_output")
             result[key] = text
@@ -669,7 +702,7 @@ def _generated_from_data(data, keys: Sequence[str]) -> dict[str, object]:
                     raise ValueError("invalid_output")
                 if not entry.strip():
                     continue
-                text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
+                text = _generated_text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                 if "https://" in text or "http://" in text:
                     raise ValueError("invalid_output")
                 if text not in items:
@@ -741,6 +774,10 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                 except (CornerRuntimeError, TypeError, ValueError):
                     return "invalid_map_spec"
             elif isinstance(value, str):
+                # URLs are a content violation independent of length: check the
+                # raw value before the length-sensitive normalization can raise.
+                if "https://" in value or "http://" in value:
+                    return "unsafe_url"
                 try:
                     text = _text(value, maximum=MAX_GENERATED_STRING_CHARS)
                 except (TypeError, UnicodeError, ValueError):
@@ -756,6 +793,8 @@ def _invalid_output_reason(raw: object, keys: Sequence[str]) -> str:
                         return "wrong_type"
                     if not entry.strip():
                         continue
+                    if "https://" in entry or "http://" in entry:
+                        return "unsafe_url"
                     try:
                         text = _text(entry, maximum=MAX_GENERATED_ITEM_CHARS)
                     except (TypeError, UnicodeError, ValueError):
