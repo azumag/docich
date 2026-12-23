@@ -267,6 +267,9 @@ def _auto_carry_safe_cards(mem, order, limit=None):
     """
     if order.get('corridor') is True and order.get('purpose') == 'move':
         return []
+    from docich.hanjuku_speedrun.hanjuku.strategy import rta_chart
+    if rta_chart.fixed_kit(mem, order):
+        return []
     if limit is None:
         limit = CARRY_SLOTS
     if order.get('kit_policy') == NORMAL_SORTIE_KIT_POLICY:

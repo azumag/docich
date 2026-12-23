@@ -123,7 +123,7 @@ def month_plan(mem, key, gold):
     if want is None or type(gold) is not int:
         return None
     from docich.hanjuku_speedrun.hanjuku.strategy.economy import KNOWN_PRICES, SOLDIER_CAP
-    stock, items, left = mem.get('card_stock') or {}, [], gold
+    stock, items, left = _stock(mem), [], gold
     for card, count in want['cards']:
         have = stock.get(card)
         need = (count - (have if type(have) is int and have > 0 else 0)
@@ -283,6 +283,8 @@ def arrange(mem, candidates, request) -> dict:
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))
             and not (o.get('purpose') != 'move' and chart.is_boss_castle(o.get('target'))
                      and not room(o.get('target')))]
+    if param(mem, 'chart_only', False):
+        rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
         rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
     ids = [rule['id'] for rule in found]

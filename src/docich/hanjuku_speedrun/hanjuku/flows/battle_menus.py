@@ -2844,7 +2844,8 @@ def battle_menu_step(screen: Screen, mem):
     if screen.kind != 'battle_menu':
         return []
     from docich.hanjuku_speedrun.hanjuku.flows import rta_battle
-    if not flow and rta_battle.entry(mem, cur) is not None:
+    charted = rta_battle.entry(mem, cur)
+    if not flow and charted is not None:
         return [pad('b')]       # the chart's fight never opens an egg of its own
     _labels = {word for _, _, word in _options(screen)}
     # A measured five-item scroll owns this box even before the B fallback:
@@ -3011,7 +3012,7 @@ def battle_menu_step(screen: Screen, mem):
     retreat = _hero_retreat_menu(screen, mem, cur)
     if retreat is not None:
         return retreat
-    if (flow and not _egg_lethal_flow(cur)
+    if (flow and charted is None and not _egg_lethal_flow(cur)
             and _white_egg_available(screen) and _dying_with_egg(mem, cur)):
         rescue = _survival_state(mem, cur)
         if (not cur.get('egg_selected') and not cur.get('egg_battle') and not mem.get('egg_battle')
@@ -3098,7 +3099,7 @@ def battle_menu_step(screen: Screen, mem):
                             if card == 'キャトルミュー' else
                             '召喚獣戦で実際に携行している切り札を開いて使う'))
             return [pad('a')] if move == 'here' else _emit_moves(move)
-    if cur.get('survival') or _survival_needed(cur):
+    if charted is None and (cur.get('survival') or _survival_needed(cur)):
         res = _survival_menu(screen, mem, cur)
         if res is not None or not _plain_attack_box:
             return res

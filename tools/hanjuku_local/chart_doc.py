@@ -46,6 +46,7 @@ SET = {
     'month': lambda v: '月一の買い物は下の表のとおり',
     'month_scan': lambda v: '月一の後に全将軍を読み直す' if v else '月一の後に全将軍を読み直さない',
     'house_scan': lambda v: '卵の修理先を探す' if v else '卵の修理先を探さない',
+    'chart_only': lambda v: '規則に無い出撃はせず、城の間の移動だけする' if v else '規則に無い出撃も機械計画に任せる',
 }
 SHORT = {'idle': '放置', 'mash': '連打'}
 STYLE = {'idle': '何も押さない（放置で白兵）', 'mash': 'Aを途切れずに連打'}
@@ -86,14 +87,31 @@ def route_diagram(chapter):
     fights = {row['enemy']: row for row in data.FIGHTS.get(chapter, ())}
     defenders, ids, lines, edges = data.DEFENDERS.get(chapter, {}), {}, [], []
     drawn = set()
-    for rule in data.RULES[chapter]:
+    last = {}
+    rules = data.RULES[chapter]
+    ordered_rules = [r for r in rules if not any(
+        chart.is_boss_castle(w['target']) for w in r.get('send', ()))] + [
+        r for r in rules if any(chart.is_boss_castle(w['target']) for w in r.get('send', ()))]
+    for rule in ordered_rules:
+        if 'retake' in rule['id'] or rule['id'].endswith('-rest'):
+            continue
         for wish in rule.get('send', ()):
-            key = (wish['general'], wish['source'], wish['target'])
-            if wish['source'] == '*' or key in drawn:
+            if wish['general'] == '*' and wish['source'] == '*':
+                continue
+            source = wish['source']
+            if source == '*':
+                source = last.get(wish['general'], chart.home_castle(chapter))
+            key = (wish['general'], source, wish['target'])
+            last[wish['general']] = wish['target']
+            if key in drawn:
                 continue
             drawn.add(key)
-            edges.append(wish)
+            edges.append({**wish, 'source': source, '_last': rule['id'] == '2-domino',
+                          '_boss': chart.is_boss_castle(wish['target'])})
     edges = _playing_order(chapter, edges)
+    edges = ([w for w in edges if not w.get('_last') and not w.get('_boss')] +
+             [w for w in edges if w.get('_last') and not w.get('_boss')] +
+             [w for w in edges if w.get('_boss')])
     for wish in edges:
         for name in (wish['source'], wish['target']):
             ids.setdefault(name, f'C{len(ids)}')
@@ -132,7 +150,7 @@ def fight_table(chapter):
         return ['この話の戦い方はまだ決めていません（従来の判断のまま）。']
     out = ['| 敵 | 使う札（順番どおり） | 白兵 | ねらい |', '|---|---|---|---|']
     for row in rows:
-        enemy = 'そのほか（こちらが強いとき）' if row['enemy'] == '*' else row['enemy']
+        enemy = 'そのほか（表に無い敵）' if row['enemy'] == '*' else row['enemy']
         out.append(f"| {enemy} | {cards(row['cards'], ' → ')} | {STYLE[row['style']]} | {row['note']} |")
     return out
 

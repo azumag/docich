@@ -100,3 +100,10 @@ def test_the_limit_bounds_the_choice():
     mem = _mem({'ノリウツール': 2, 'クースカン': 5})
     assert kit._auto_carry_safe_cards(mem, {'step': 's1'}, limit=2) == [
         'クースカン', 'ノリウツール']
+
+def test_a_chart_order_keeps_its_written_kit_and_never_auto_carries(monkeypatch):
+    monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '1')
+    mem = _mem({'クースカン': 1, 'ノリウツール': 1}, chapter=2)
+    order = {'step': 's1', 'target': 'ハドリバーグ',
+             'note': 'チャート2-east: ヴィーナスでハドリバーグへ', 'cards': []}
+    assert kit._auto_carry_safe_cards(mem, order) == []

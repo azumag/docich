@@ -3,7 +3,7 @@ import pytest
 
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.strategy import economy, orders, rta_chart
-from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import KIT_1, PARAMS, RULES
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import KIT_1, KIT_2, PARAMS, RULES
 
 NORMAL_1 = [c for c in chart.castles(1) if not chart.is_boss_castle(c)]
 BOSS_1 = next(c for c in chart.castles(1) if chart.is_boss_castle(c))
@@ -95,9 +95,9 @@ def test_the_switch_turns_the_whole_chart_off(monkeypatch):
 # -- the money plan ----------------------------------------------------------
 
 @pytest.mark.parametrize('gold, cards, soldiers', [
-    (214, [['ブラッキー', 1], ['クースカン', 2], ['ゼンマイン', 2]], 60),
-    (100, [['ブラッキー', 1], ['クースカン', 2], ['ゼンマイン', 1]], 17),
-    (30, [['ブラッキー', 1], ['クースカン', 1]], 3),
+    (214, [['ブラッキー', 2], ['クースカン', 3], ['ゼンマイン', 2], ['イッテツーン', 24]], 45),
+    (100, [['ブラッキー', 2], ['クースカン', 2], ['ゼンマイン', 1], ['イッテツーン', 14]], 0),
+    (30, [['ブラッキー', 2], ['クースカン', 1]], 0),
     (0, [], 0),
 ])
 def test_the_month_buys_a_full_kit_before_a_spare_one(gold, cards, soldiers):
@@ -120,6 +120,40 @@ def test_recovery_and_hiring_cannot_take_the_kit_money():
     economy._prioritise_recruit(mem, shop, 214)
     assert shop == before
     assert economy._plan(mem, header) is shop
+
+
+def test_the_month_does_not_buy_again_what_is_already_bought():
+    # A purchase is booked as bought-unseen until the next inventory read; the
+    # plan must count those copies or the next month buys ミックミー twice.
+    mem = memory(chapter=2, card_stock={'グリンボー': 11, 'ノリウツール': 1},
+                 card_bought_unseen={'ミックミー': 2})
+    shop = rta_chart.month_plan(mem, '1-6', 200)
+    assert shop['items'] == [] and shop['soldiers'] == 60
+
+
+def test_the_chapter_two_boss_waits_for_the_month_and_uses_the_kit():
+    mem = memory(chapter=2, captured=[c for c in chart.castles(2) if not chart.is_boss_castle(c)])
+    rta_chart.note_boss_open(mem)
+    assert ids(mem)[0] == '2-boss-wait'
+    mem['card_stock'] = {card: 1 for card in KIT_2}
+    assert ids(mem)[0] == '2-boss'
+
+
+def test_chart_only_drops_mechanical_attacks_but_keeps_moves(monkeypatch):
+    monkeypatch.setattr(rta_chart.chart_adjust, 'startable', lambda order, request: None)
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    monkeypatch.setattr(routes, 'order_allowed', lambda *a: True)
+    mem = memory(chapter=2, captured=['フーリック'])
+    mechanical = {
+        'attack_1': {'general': 'ゼウス', 'source': 'フーリック', 'target': 'グロン', 'purpose': 'attack'},
+        'move_1': {'general': 'チコリ', 'source': 'フーリック', 'target': 'アルマムーン', 'purpose': 'move'},
+    }
+    req = {'owned': ['フーリック'], 'garrison': {'フーリック': ['ヴィーナス', 'ゼウス']},
+           'lost': [], 'chapter': 2}
+    out = list(rta_chart.arrange(mem, mechanical, req).values())
+    assert ('ヴィーナス', 'ハドリバーグ') in [(o['general'], o['target']) for o in out]
+    assert not any(o['general'] == 'ゼウス' and o['purpose'] == 'attack' for o in out)
+    assert any(o['general'] == 'チコリ' and o['purpose'] == 'move' for o in out)
 
 
 # -- marches -----------------------------------------------------------------

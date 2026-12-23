@@ -44,6 +44,9 @@ PARAMS = {
     # Read every general again after the month / look for damaged eggs.
     'month_scan': bool,
     'house_scan': bool,
+    # Only the chart's own sorties attack: the mechanical planner may still
+    # move armies between our castles, but never starts an attack itself.
+    'chart_only': bool,
 }
 
 # クイーン and her six soldiers are a pool of 130; the soldiers absorb first.
@@ -52,11 +55,17 @@ PARAMS = {
 # in 31 s without an egg (real ROM, 2026-12-23); as the second card it did not,
 # and a single clash instead of it is only sometimes enough.
 KIT_1 = ('クースカン', 'ゼンマイン')
+KIT_2 = ('クースカン', 'イッテツーン', 'ノリウツール')
 # Without the kit the first army always meets ヒュドラ (396 HP; 5 of 18 won), but
 # it never comes back and クイーン's lost HP stays: the next army won 17 of 18.
 BOSS_CARDS_1 = (('ブラッキー', 'イッテツーン'), 'クースカン', 'ゼンマイン')
 BOSS_SEND_1 = tuple({'general': '*', 'source': source, 'target': 'けっかい', 'cards': BOSS_CARDS_1}
                     for source in ('スペンソニア', 'ゴーメン', 'カストーラ', '*'))
+BOSS_SEND_2 = (
+    {'general': 'ゼウス', 'source': '*', 'target': 'ボス', 'cards': KIT_2},
+    {'general': 'ヴィーナス', 'source': '*', 'target': 'ボス', 'cards': KIT_2},
+    {'general': '*', 'source': '*', 'target': 'ボス', 'cards': KIT_2},
+)
 
 # Who holds each castle at first: the same in every seed (2026-12-23). Only the
 # chart's documentation reads this (tools/hanjuku_local/chart_doc.py).
@@ -64,6 +73,9 @@ DEFENDERS = {
     1: {'キカンドン': 'ミント', 'ナキューメラ': 'コリアンダー', 'ジョンリギ': 'ラズベリー',
         'カストーラ': 'カシュー', 'ゴーメン': 'クミンかガルバンゾー', 'スペンソニア': '毎回変わる',
         'けっかい': 'クイーン'},
+    2: {'フーリック': 'ミュスカデ', 'ハドリバーグ': 'ポワソン', 'スペランザ': 'デーメーテール',
+        'ドミノーラ': 'エピィ', 'ウラノポリス': 'ヘパイストス（先にヘラの場合あり）',
+        'グロン': 'セミヨン', 'アウスパジア': 'ユイートル', 'ボス': 'にせヒーロー'},
 }
 
 # How each fight is won: ``cards`` in order (a tuple is "whichever is carried"),
@@ -83,6 +95,31 @@ FIGHTS = {
         {'enemy': 'ラズベリー', 'cards': (), 'style': 'mash', 'note': '卵を持たない。ココットでも連打し続ければ勝てる'},
         {'enemy': '*', 'cards': 'drop_egg', 'style': 'idle',
          'note': '最大HPの合計から必ず卵が落ちる札だけを先に使い、白兵で倒す'},
+    ),
+    2: (
+        {'enemy': 'にせヒーロー', 'cards': KIT_2, 'style': 'mash',
+         'note': 'クースカン→イッテツーン→ノリウツールを続けて使い、卵を使う前に倒す'},
+
+        {'enemy': 'エピィ', 'cards': (('グリンボー', 'イッテツーン'), 'イッテツーン'), 'style': 'mash',
+         'note': 'グリンボーとイッテツーンで卵を落として削り、連打で白兵'},
+        {'enemy': 'ヘパイストス', 'cards': ('イッテツーン',), 'style': 'idle',
+         'note': 'イッテツーンで卵を落とし、白兵で倒す'},
+        {'enemy': 'ヘラ', 'cards': ('フットバース',), 'style': 'mash',
+         'note': 'フットバースで兵士を減らしてから連打で白兵'},
+        {'enemy': 'セミヨン', 'cards': ('イッテツーン',), 'style': 'idle',
+         'note': 'イッテツーンで卵を落として白兵'},
+        {'enemy': 'ミュスカデ', 'cards': (), 'style': 'idle', 'note': '白兵だけで倒せる'},
+        {'enemy': 'ポワソン', 'cards': (), 'style': 'idle', 'note': '白兵だけで倒せる'},
+        {'enemy': 'デーメーテール', 'cards': ('イッテツーン', 'ブラッキー'), 'style': 'mash',
+         'note': 'イッテツーンとブラッキーで削ってから連打で白兵'},
+        {'enemy': 'ユイートル', 'cards': ('グリンボー',), 'style': 'mash',
+         'note': 'グリンボーで削ってから連打で白兵'},
+        {'enemy': 'ピオーネ', 'cards': ('イッテツーン',), 'style': 'mash',
+         'note': '開幕イッテツーンで卵を落とし、連打で白兵'},
+        {'enemy': 'キャンディー', 'cards': (('ミックミー', 'グリンボー'), 'イッテツーン'),
+         'style': 'mash', 'note': 'ミックミー（無ければグリンボー）とイッテツーンで先に倒す'},
+        {'enemy': '*', 'cards': (('グリンボー', 'イッテツーン'), 'イッテツーン'), 'style': 'mash',
+         'note': 'グリンボーとイッテツーンで先に削り、連打で白兵'},
     ),
 }
 
@@ -117,7 +154,56 @@ RULES = {
                                       'スペンソニア', 'ゴーメン', 'カストーラ'))},
         {'id': '1-hands-off', 'when': {},
          'set': {'hold_checks': True, 'bare': True, 'month_scan': False, 'house_scan': False,
-                 'month': {'cards': (('ブラッキー', 1), ('クースカン', 1), ('ゼンマイン', 1),
-                                     ('クースカン', 2), ('ゼンマイン', 2)), 'soldiers': 60}}},
+                 'month': {'cards': (('ブラッキー', 2), ('クースカン', 1), ('ゼンマイン', 1),
+                                     ('クースカン', 3), ('ゼンマイン', 2), ('イッテツーン', 24)),
+                           'soldiers': 45}}},
+    ),
+    2: (
+        {'id': '2-boss-wait', 'when': {'boss_open': True, 'shopped': False, 'stock_short': KIT_2},
+         'set': {'hold_checks': True, 'hold_moves': True, 'boss_marches': 0, 'boss_only': True}},
+        {'id': '2-boss', 'when': {'boss_open': True}, 'send': BOSS_SEND_2,
+         'set': {'hold_checks': True, 'hold_moves': True, 'boss_marches': 1, 'boss_only': True}},
+        *(
+            {'id': f'2-retake-{number}', 'when': {'lost': (castle,), 'boss_open': False},
+             'send': (
+                 {'general': 'ヴィーナス', 'source': '*', 'target': castle,
+                  'cards': ('グリンボー', 'フットバース', 'イッテツーン')},
+             )}
+            for number, castle in enumerate(('フーリック', 'ハドリバーグ', 'ドミノーラ', 'スペランザ',
+                                             'ウラノポリス', 'グロン', 'アウスパジア'), 1)
+        ),
+        {'id': '2-open', 'when': {'not_captured': ('フーリック',), 'boss_open': False},
+         'send': (
+             {'general': 'ゼウス', 'source': 'アルマムーン', 'target': 'フーリック',
+              'cards': ('イッテツーン',)},
+         )},
+        {'id': '2-east', 'when': {'boss_open': False},
+         'send': (
+             {'general': 'ヴィーナス', 'source': '*', 'target': 'ハドリバーグ',
+              'cards': ('イッテツーン',)},
+             {'general': 'ヴィーナス', 'source': '*', 'target': 'グロン',
+              'cards': ('イッテツーン', 'イッテツーン')},
+             {'general': 'ヴィーナス', 'source': '*', 'target': 'スペランザ',
+              'cards': ('イッテツーン', 'イッテツーン', 'ブラッキー')},
+         )},
+        {'id': '2-west', 'when': {'shopped': True, 'boss_open': False},
+         'send': (
+             {'general': 'ゼウス', 'source': '*', 'target': 'ウラノポリス',
+              'cards': ('グリンボー', 'ミックミー', 'イッテツーン')},
+             {'general': 'ゼウス', 'source': '*', 'target': 'アウスパジア',
+              'cards': ('グリンボー', 'ミックミー', 'イッテツーン')},
+         )},
+        {'id': '2-domino', 'when': {'captured': ('フーリック', 'ハドリバーグ', 'スペランザ', 'グロン',
+                                                 'ウラノポリス', 'アウスパジア'),
+                                    'not_captured': ('ドミノーラ',), 'boss_open': False},
+         'send': (
+             {'general': 'ココット', 'source': '*', 'target': 'ドミノーラ',
+              'cards': ('グリンボー', 'イッテツーン', 'イッテツーン')},
+         )},
+        {'id': '2-hands-off', 'when': {},
+         'set': {'hold_checks': True, 'hold_moves': True, 'bare': True, 'chart_only': True,
+                 'month_scan': False, 'house_scan': False,
+                 'month': {'cards': (('ノリウツール', 1), ('グリンボー', 11), ('ミックミー', 2)),
+                           'soldiers': 60}}},
     ),
 }
