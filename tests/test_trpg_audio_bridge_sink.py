@@ -25,8 +25,7 @@ SOURCE = Path(os.environ.get("SOREN_TRPG_SINK_SOURCE", REPO / "games/soviet_now"
 
 def _bridge_root(tmp_path, monkeypatch):
     queue_helper = SOURCE / 'lib' / 'outbound_queue.sh'
-    fence_helper = SOURCE / 'lib' / 'runtime_audio_fence.py'
-    if not queue_helper.is_file() or not fence_helper.is_file():
+    if not queue_helper.is_file():
         pytest.skip(
             f"native sink helpers が不在のため読み飛ばし: {SOURCE} "
             "(git submodule 未取得の hermetic checkout では正常。取得時は "
@@ -35,7 +34,8 @@ def _bridge_root(tmp_path, monkeypatch):
     sink = tmp_path / 'sink'
     (sink / 'lib').mkdir(parents=True)
     shutil.copyfile(queue_helper, sink / 'lib' / 'outbound_queue.sh')
-    shutil.copyfile(fence_helper, sink / 'lib' / 'runtime_audio_fence.py')
+    # The native helper only delegates to the docich implementation.
+    monkeypatch.setenv('DOCICH_ROOT', str(REPO))
     queue = tmp_path / 'queue'
     queue.mkdir()
     monkeypatch.setenv('COMMENT_QUEUE_DIR', str(queue))

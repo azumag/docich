@@ -901,7 +901,8 @@ _enqueue_audio_text_unlocked() {
 	# its source is rejected rather than silently ignored.
 	local source_game="" fence_game=""
 	case "$source" in
-	hanjuku_commentary|hanjuku:commentary) source_game="hanjuku-hero" ;;
+	# The speedrun corner is a fork of the same narrator and shares its source.
+	hanjuku_commentary|hanjuku:commentary) source_game="hanjuku-hero hanjuku-speedrun" ;;
 	trpg:*) source_game="trpg-view" ;;
 	# Retired chart-659 namespace: keep it bound so old producers stay fail-closed.
 	chart:chart-659) source_game="chart-659" ;;
@@ -911,7 +912,9 @@ _enqueue_audio_text_unlocked() {
 		encoded_fence=$(python3 "$OUTBOUND_CHAT_RUNTIME_FENCE_PY" encode "$runtime_fence") || return 1
 		fence_game=$(printf '%s' "$encoded_fence" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("game",""))' 2>/dev/null) || return 1
 		[ -n "$source_game" ] || return 1
-		[ "$fence_game" = "$source_game" ] || return 1
+		[ -n "$fence_game" ] || return 1
+		# source_game may list several games that share one source namespace.
+		case " $source_game " in *" $fence_game "*) ;; *) return 1 ;; esac
 	elif [ -n "$source_game" ]; then
 		# Runtime-bound narration without a fence would play unbounded, so a
 		# stopped or superseded run could still be heard.

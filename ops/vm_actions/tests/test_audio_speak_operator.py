@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[3]
 AUTH = ROOT / "ops/vm_actions/authorize_audio_speak.py"
 SCRIPT = ROOT / "ops/vm_actions/speak_audio_worker.sh"
 WF = ROOT / ".github/workflows/audio-worker-speak.yml"
-QUEUE_LIB = ROOT / "games/soviet_now/lib/outbound_queue.sh"
+QUEUE_LIB = ROOT / "lib/outbound_queue.sh"
 REF = "azumag/docich/.github/workflows/audio-worker-speak.yml@refs/heads/main"
 
 
@@ -170,10 +170,8 @@ class AudioSpeakScriptRuntimeTests(unittest.TestCase):
         (self.soren / "lib").mkdir(parents=True)
         (self.soren / "workers").mkdir()
         (self.soren / "tmp/state").mkdir(parents=True)
-        if QUEUE_LIB.exists():  # real function when the submodule is checked out
-            shutil.copy(QUEUE_LIB, self.soren / "lib/outbound_queue.sh")
-        else:  # CI checks out without submodules: same file contract, no dedup
-            (self.soren / "lib/outbound_queue.sh").write_text(STUB_QUEUE_LIB)
+        # soviet_now only delegates to this implementation, so test it directly.
+        shutil.copy(QUEUE_LIB, self.soren / "lib/outbound_queue.sh")
         (self.soren / "workers/audio_worker.sh").write_text("#!/bin/bash\nsleep 120\n")
         self.script = self.tmp / "speak.sh"
         self.script.write_text(

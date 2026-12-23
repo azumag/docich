@@ -30,6 +30,8 @@ def test_repeated_end_passages_keep_run_part_identity_and_full_text(tmp_path, mo
     (sink / 'lib').mkdir(parents=True)
     shutil.copyfile(queue_helper, sink / 'lib/outbound_queue.sh')
     queue = sink / 'queue'
+    # The native helper only delegates to the docich implementation.
+    monkeypatch.setenv('DOCICH_ROOT', str(REPO))
     monkeypatch.setenv('OUTBOUND_CHAT_QUEUE_DIR', str(queue))
     monkeypatch.setenv('OUTBOUND_CHAT_ENQUEUE_DEDUP_TTL_SEC', '300')
     monkeypatch.setenv('OUTBOUND_CHAT_PAUSE_MARKER', str(sink / 'not-paused'))
