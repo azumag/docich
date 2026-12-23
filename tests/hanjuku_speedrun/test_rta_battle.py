@@ -105,3 +105,38 @@ def test_two_generals_leave_when_nobody_else_is_listed():
     assert not starter._everyone_selected(episode, ['ゼウス'])
     assert not starter._everyone_selected({**episode, 'scan_done': False}, ['ヴィーナス', 'ゼウス'])
     assert not starter._everyone_selected(episode, [])
+
+
+def test_a_bare_defender_is_not_rushed_into_an_unmeasured_mash(carry):
+    # docich#7841: ココット defended アルマムーン against シェーブル with no
+    # cards. The ch2 wildcard mash was measured with グリンボー/イッテツーン
+    # spent first; rushing without them lost the defence at HP 0:1.
+    carry()
+    mem = {**memory(), 'chapter': 2}
+    assert rta_battle.entry(mem, fight('ココット', 24, 'シェーブル', 27)) is None
+
+
+def test_a_carried_chain_card_keeps_the_chart(carry):
+    carry('グリンボー')
+    mem = {**memory(), 'chapter': 2}
+    assert rta_battle.entry(mem, fight('ココット', 24, 'シェーブル', 27)) is not None
+
+
+def test_a_spent_chain_card_keeps_the_chart_after_it_is_consumed(carry):
+    # Consumed cards leave the carried list; the spent damage is the measurement.
+    carry()
+    mem = {**memory(), 'chapter': 2}
+    cur = fight('ココット', 24, 'シェーブル', 27, cards_selected=['グリンボー'])
+    assert rta_battle.entry(mem, cur) is not None
+    cur = fight('ココット', 24, 'シェーブル', 27, rta_tries={'グリンボー': 1})
+    assert rta_battle.entry(mem, cur) is not None
+
+
+def test_a_cardless_attack_never_starts_the_measured_chain(carry):
+    # The stronger side still falls back when the chain cannot fire at all:
+    # the measurement weakened the enemy first, so pure mash is unmeasured.
+    carry()
+    mem = {**memory(), 'chapter': 2}
+    assert rta_battle.entry(mem, fight('ゼウス', 85, 'デーメーテール', 60)) is None
+    carry('イッテツーン')
+    assert rta_battle.entry(mem, fight('ゼウス', 85, 'デーメーテール', 60)) is not None

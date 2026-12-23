@@ -30,6 +30,19 @@ def _force(name, hp):
     return strength[1] * hp if strength and type(hp) is int else None
 
 
+def _carried(mem, cur):
+    from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _carried_cards_with_reconcile
+    return list(_confirmed_carried_kit(mem, cur) or _carried_cards_with_reconcile(mem, cur) or ())
+
+
+def _chain_for(row, cur, carried):
+    """The row's card chain resolved against what the side actually carries."""
+    if row['cards'] == 'drop_egg':
+        return _egg_dropper(cur, carried)
+    return [next((c for c in (step if isinstance(step, tuple) else (step,)) if c in carried), None)
+            for step in row['cards']]
+
+
 def entry(mem, cur):
     """The chart's entry for this fight, or None for the usual flow."""
     if not rta_chart.enabled() or not isinstance(cur, dict) or cur.get('egg_battle') or cur.get('event_duel'):
@@ -41,6 +54,21 @@ def entry(mem, cur):
             ours = _force(cur.get('ally'), cur.get('start_ally_hp'))
             theirs = _force(cur.get('enemy'), cur.get('start_enemy_hp'))
             if ours is None or theirs is None or ours < theirs:
+                return None
+        if row['cards']:
+            # Every measurement behind a card row spent those cards first. A
+            # side that cannot play any of them - a bare defender above all -
+            # is an unmeasured fight, and a futile rush cost ココット a castle
+            # defence at HP 0:1 (docich#7841). Used or tried cards keep the
+            # entry: their damage is the measurement. Consumed cards leave the
+            # carried list, so the spent evidence must not be re-read as bare.
+            chain = cur.get('rta_chain') or _chain_for(row, cur, _carried(mem, cur))
+            tries = cur.get('rta_tries') or {}
+            selected = cur.get('cards_selected') or ()
+            spec = {c for step in ((chain,) if row['cards'] == 'drop_egg' else row['cards'])
+                    for c in (step if isinstance(step, (tuple, list)) else (step,)) if c}
+            spent = any(c in selected or tries.get(c) for c in spec)
+            if not spent and not any(chain):
                 return None
         return row
     return None
@@ -80,15 +108,8 @@ def _egg_dropper(cur, carried):
 
 
 def _next_card(mem, cur, row):
-    from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _carried_cards_with_reconcile
     # The usual list only holds cards the static chart has a tactic for.
-    carried = list(_confirmed_carried_kit(mem, cur) or _carried_cards_with_reconcile(mem, cur) or ())
-    if row['cards'] == 'drop_egg':
-        chain = cur.setdefault('rta_chain', _egg_dropper(cur, carried))
-    else:
-        chain = cur.setdefault('rta_chain', [
-            next((c for c in (step if isinstance(step, tuple) else (step,)) if c in carried), None)
-            for step in row['cards']])
+    chain = cur.setdefault('rta_chain', _chain_for(row, cur, _carried(mem, cur)))
     tries = cur.setdefault('rta_tries', {})
     for index, card in enumerate(chain):
         if card is None:
