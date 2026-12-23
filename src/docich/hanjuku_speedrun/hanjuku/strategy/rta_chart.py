@@ -49,19 +49,29 @@ def situation(mem) -> dict:
 
 
 def _missing(mem, general) -> bool:
-    """Whether ``general`` is gone: lost sight of, or never in this chapter's lists.
+    """Whether ``general`` is gone, with partial rosters never proving absence.
 
-    Every army starts the chapter at home, so a list that was read without the
-    name, and no sortie by him since, means an earlier chapter lost him.
+    Every advance party starts the chapter at home. Only the complete home
+    roster can carry over proof that an earlier chapter left him behind: a
+    partial page is just the lower bound of a castle list, another castle's
+    complete list does not say where this general is once the army has started
+    moving, and a transient location-unknown mark is not proof of departure.
     """
     world = mem.get('world') or {}
-    lists = [names for key in ('garrison', 'garrison_partial')
-             for names in (world.get(key) or {}).values() if names]
-    if not lists or any(general in names for names in lists):
+    complete = world.get('garrison') or {}
+    partial = world.get('garrison_partial') or {}
+    if any(isinstance(names, (list, tuple)) and general in names
+           for names in (*complete.values(), *partial.values())):
         return False
-    return (general in (world.get('general_location_unknown') or ())
-            or not any(isinstance(row, dict) and row.get('general') == general
-                       for row in (world.get('sorties') or {}).values()))
+    if general in (mem.get('generals_lost') or ()):
+        return True
+    if general in (world.get('general_location_unknown') or ()):
+        return False
+    if any(isinstance(row, dict) and row.get('general') == general
+           for row in (world.get('sorties') or {}).values()):
+        return False
+    home = complete.get(chart.home_castle(mem.get('chapter') or 0))
+    return isinstance(home, (list, tuple)) and general not in home
 
 
 def _stock(mem) -> dict:

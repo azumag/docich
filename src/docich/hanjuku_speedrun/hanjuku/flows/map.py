@@ -22,7 +22,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.bargains import forget_picked
 from docich.hanjuku_speedrun.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku_speedrun.hanjuku.flows.recall import MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall, is_awaiting_dispatch, RELAY_MENU_WAIT, _relay_target, _y_route_step, rebind_recall_goal_from_view, relay_from_picker, camp_recall_step
 from docich.hanjuku_speedrun.hanjuku.os_layer.commands import VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to, move_actions, pad, roster_list_batch
-from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, y_jump_unreachable
+from docich.hanjuku_speedrun.hanjuku.os_layer.navigation import ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump, _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell, forget_target_placement, nav_step, target_roof_walk_evidence, y_jump_unreachable
 from docich.hanjuku_speedrun.hanjuku.os_layer.readers import STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options, _roof_under_cursor, season_sites, world_cursor, world_flags, world_markers
 from docich.hanjuku_speedrun.hanjuku.os_layer.world import CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags, _hero_castle, _note_attack_successor_capture, _owned, observed_cursor_cell, update_world
 from docich.hanjuku_speedrun.hanjuku.strategy import goals
@@ -3698,12 +3698,39 @@ def target_step(screen: Screen, mem, frame):
                 _record(mem, 'align_failed', chart_step=order['step'], target=order['target'],
                         screen=screen.kind, observed_metric=_align_metric(mem, order),
                         reason='全体マップで選んだ出撃先の近くに屋根が無いため全体マップを開き直す')
-    if (result is None and screen.marker and not y_jump_unreachable(mem, order['target'])
-            and _want_y_jump(mem, order, order['target'], 'target')):
+    wants_jump = (result is None and screen.marker and not y_jump_unreachable(mem, order['target'])
+                  and _want_y_jump(mem, order, order['target'], 'target'))
+    walk_evidence = None
+    if wants_jump and not chart.is_boss_castle(order['target']):
+        # Owner 2026-12-24: 無駄なYマップ切り替えが多い。出撃先の屋根が幾何学的に
+        # 目的城と同定できるときは全体マップを開かず、nav_step の dead reckoning と
+        # 既存の到着時視覚補正（target_roof_align 系）に任せる。証拠は観測ごとに
+        # 再評価し、崩れれば従来どおりのジャンプへ落ちる（fail-closed）。屋根走査は
+        # ジャンプが要ると分かった観測だけに限定し、普段の経路へ読み取り負荷を足さない。
+        kinds = ('own',) if reinforce or order['target'] in _owned(mem) else ('enemy',)
+        walk_evidence = target_roof_walk_evidence(screen, mem, frame, order, goal, kinds,
+                                                  castle_roofs(frame) if frame is not None else [])
+    if wants_jump and walk_evidence is not None:
+        seen = mem.get('_roof_walk')
+        if not (isinstance(seen, dict) and seen.get('step') == order['step']
+                and seen.get('target') == order['target']):
+            mem['_roof_walk'] = {'step': order['step'], 'target': order['target'],
+                                 'tick': mem.get('tick')}
+            _record(mem, 'target_roof_walk', chart_step=order['step'], target=order['target'],
+                    screen=screen.kind,
+                    observed_metric={'cursor': mem.get('cursor'), 'goal': list(goal),
+                                     'roof': list(walk_evidence['target'])},
+                    reason='出撃先の屋根が幾何学的に同定できるため全体マップを開かず徒歩で向かう')
+    if wants_jump and walk_evidence is None:
         # Carry the same measured cell the walking path uses (route offsets
         # included) into the Y view. A fresh jump after a battle must not
         # silently fall back to the bare castle cell.
+        mem.pop('_roof_walk', None)   # a later veto of a retry is recorded again
         return _start_y_jump(mem, order, order['target'], 'target', goal_cell=goal)
+    if not wants_jump:
+        # The veto episode is over — walked into short range or the order moved
+        # on — so a later approach of the same target is recorded again.
+        mem.pop('_roof_walk', None)
     if result is None:
         if (chart.is_boss_castle(order['target'])
                 and (mem.get('y_jumped') or {}).get(order['step']) == order['target']):

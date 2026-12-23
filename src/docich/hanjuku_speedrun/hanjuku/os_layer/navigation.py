@@ -650,6 +650,75 @@ def _want_y_jump(mem, order, name, mode) -> bool:
     return not world or abs(world[0] - goal[0]) + abs(world[1] - goal[1]) > Y_JUMP_FAR
 
 
+ROOF_WALK_SCREEN_PX = 64    # per-axis screen px cursor→roof worth walking instead of jumping
+ROOF_WALK_IDENT_PX = 20     # Manhattan px the geometrically projected roof may sit off the goal cell
+
+
+def target_roof_walk_evidence(screen, mem, frame, order, goal, kinds, roofs):
+    """Positive evidence that the target roof is visible, so walk instead of jumping.
+
+    Owner 2026-12-24: 無駄なYマップ切り替えが多い（必要がないのにYマップに移動する）。
+    The whole-map jump is worth its open/read/close cost only when walking is
+    blind. When the target castle's own roof is verifiably on screen, the jump
+    is vetoed and the ordinary ``nav_step`` walk plus the existing visual
+    arrival correction (``target_roof_align``) finish the approach instead —
+    the same path a sub-``Y_JUMP_FAR`` walk already uses. This restores the
+    corridor-adjacent walk the 2026-11-16 change removed, but keyed on
+    geometrically identified roofs rather than on the estimate that drifted
+    then (g1190: clipped roofs and stale cells sent generals onto open
+    ground).
+
+    The identification is geometric, not by colour. An anchored cursor fixes
+    the camera transform ``world - screen`` (``update_world`` integrates
+    screen displacement into the world estimate 1:1, so both share the pixel
+    scale), and projecting a roof through it gives its world position. Only a
+    roof landing within ``ROOF_WALK_IDENT_PX`` of the goal cell is the target
+    castle — a same-colour neighbour 160+ px away cannot pass, however close
+    on screen, and a lone roof of the wrong castle cannot pass either.
+
+    All of these must hold — any doubt returns ``None`` and the jump logic
+    decides exactly as before (fail-closed):
+
+    - not a boss castle: its identity is confirmed only by a jump
+    - the picker marker and the dead-reckoned cursor are both readable, and
+      the cursor is not uncertain
+    - exactly one roof of the target's owner kind is visible within
+      ``ROOF_WALK_SCREEN_PX`` per axis of the marker — zero leaves nothing to
+      aim for, and two or more same-colour roofs cannot be told apart even
+      when one of them identifies
+    - that roof is explicitly unclipped: a clipped roof is no proof
+    - the roof projects geometrically onto the goal cell, as above
+
+    ``roofs`` is the caller's own ``castle_roofs(frame)`` read, so tests and
+    the frame cache share one scan of the picker frame.
+    """
+    if frame is None or not screen.marker:
+        return None
+    if chart.is_boss_castle(order.get('target') or ''):
+        return None
+    if not isinstance(goal, (list, tuple)) or len(goal) != 2:
+        return None
+    world = mem.get('cursor')
+    if mem.get('uncertain') or not (isinstance(world, (list, tuple)) and len(world) == 2):
+        return None
+    s = _cursor(screen)
+    if not s:
+        return None
+    near = [r for r in (roofs or [])
+            if r.get('kind') in kinds
+            and abs(r['target'][0] - s[0]) <= ROOF_WALK_SCREEN_PX
+            and abs(r['target'][1] - s[1]) <= ROOF_WALK_SCREEN_PX]
+    if len(near) != 1:
+        return None
+    roof = near[0]
+    if roof.get('clipped') is not False:
+        return None
+    if (abs(roof['target'][0] + world[0] - s[0] - goal[0])
+            + abs(roof['target'][1] + world[1] - s[1] - goal[1])) > ROOF_WALK_IDENT_PX:
+        return None
+    return roof
+
+
 Y_JUMP_UNREACHABLE_TICKS = 1800   # a goal the view cannot align is skipped this long
 Y_JUMP_UNREACHABLE_PX = 6         # landings within this per-axis distance are the same spot
 

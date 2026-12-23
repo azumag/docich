@@ -288,7 +288,22 @@ def test_chapter_two_without_venus_lets_the_mechanical_plan_attack():
     assert rta_chart.param(mem, 'chart_only') is False
     mem['world']['sorties'] = {'a': {'general': venus, 'status': 'arrived'}}
     assert rta_chart.param(mem, 'chart_only')                 # in her battle
-    mem['world']['general_location_unknown'] = [venus]
-    assert rta_chart.param(mem, 'chart_only') is False        # defeated
+    mem['generals_lost'] = [venus]
+    assert rta_chart.param(mem, 'chart_only') is False        # confirmed gone
     mem['world']['garrison']['ハドリバーグ'] = [venus]
     assert rta_chart.param(mem, 'chart_only')
+
+
+def test_chapter_two_partial_or_away_rosters_do_not_prove_venus_missing():
+    home, venus = chart.home_castle(2), 'ヴィーナス'
+    mem = memory(chapter=2)
+    mem['world'] = {'garrison_partial': {home: ['どうし', 'ココット']}}
+    assert rta_chart.param(mem, 'chart_only')                 # she may be on another page
+    mem['world'] = {'garrison': {'ハドリバーグ': ['どうし', 'ココット']}}
+    assert rta_chart.param(mem, 'chart_only')                 # away castle says nothing about home
+    mem['world'] = {'garrison': {home: ['どうし', 'ココット']},
+                    'garrison_partial': {'ハドリバーグ': [venus]}}
+    assert rta_chart.param(mem, 'chart_only')                 # partial presence still proves life
+    mem['world'] = {'garrison': {home: ['どうし', 'ココット']},
+                    'general_location_unknown': [venus]}
+    assert rta_chart.param(mem, 'chart_only')                 # unlocated is not gone
