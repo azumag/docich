@@ -7598,6 +7598,7 @@ CORNER_STATE_FILES = {
     "soren91_corner_manual": "soren91_corner_manual.json",
     "retro_corner_manual": "retro_corner_manual.json",
     "new_corner": "new_corner.json",
+    "trpg_corner": "trpg_corner_state.json",
 }
 
 NEW_CORNER_PREPARE_STATE_FILE = "new_corner_prepare.json"
@@ -8864,6 +8865,40 @@ def _project_hotload(value):
             value.get("grace_exceeded") if isinstance(value.get("grace_exceeded"), bool) else None
         ),
     }
+
+
+TRPG_CORNER_STATUSES = frozenset({
+    "idle", "starting", "active", "restoring", "completed", "interrupted", "failed",
+})
+TRPG_CORNER_END_REASONS = frozenset({
+    "duration", "manual", "game-completed", "session-unavailable",
+    "operator-stopped-before-start", "operator-moved-after-start",
+    "operator-moved-during-", "operator-moved-before-restore",
+})
+TRPG_CORNER_ERROR_CODES = SWITCH_ERROR_CODES | frozenset({
+    "switch_failed", "scenario_generation_failed", "trpg-session-unavailable",
+})
+
+
+def _project_trpg_corner(data):
+    """Fixed TRPG lifecycle projection; never runtime identity or free-text errors."""
+    status = data.get("status")
+    end_reason = data.get("end_reason")
+    error_code = data.get("last_error_code")
+    out = {
+        "status": status if status in TRPG_CORNER_STATUSES else "unknown",
+        "game": _prepare_safe_id(data.get("game")),
+        "previous_game": _prepare_safe_id(data.get("previous_game")),
+        "requested_at": _bounded_time(data.get("requested_at")),
+        "started_at": _bounded_time(data.get("started_at")),
+        "ends_at": _bounded_time(data.get("ends_at")),
+        "completed_at": _bounded_time(data.get("completed_at")),
+        "end_reason": end_reason if end_reason in TRPG_CORNER_END_REASONS else None,
+        "last_error_code": error_code if error_code in TRPG_CORNER_ERROR_CODES else None,
+    }
+    if type(data.get("recovery_required")) is bool:
+        out["recovery_required"] = data["recovery_required"]
+    return out
 
 
 def _project_corner_state(data):
@@ -12711,6 +12746,7 @@ def _collect_corner_files(state_dir, payload, now):
         "soren91_corner",
         "soren91_corner_manual",
         "new_corner",
+        "trpg_corner",
     ):
         present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES[name])
         entry = {"present": present, "readable": readable}
@@ -12719,6 +12755,8 @@ def _collect_corner_files(state_dir, payload, now):
                 entry.update(_project_soren91_corner(data, state_dir=state_dir))
             elif name == "tsuitate_corner":
                 entry.update(_project_tsuitate_corner(data))
+            elif name == "trpg_corner":
+                entry.update(_project_trpg_corner(data))
             else:
                 entry.update(_project_corner_state(data))
             if name == "lawsim_corner":
@@ -21245,6 +21283,7 @@ CORNER_HEALTH_STATE_NAMES = (
     "soren91_corner_manual",
     "weather_corner",
     "new_corner",
+    "trpg_corner",
 )
 
 _CORNER_MONITOR_KEYS = (
