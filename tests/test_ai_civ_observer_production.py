@@ -140,7 +140,7 @@ def test_production_catalog_registers_ai_civ_observer_for_auto_rotation():
     assert (row.adapter, row.game) == ("ai_civ_observer", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False
     assert row.live_eligible is False and row.paused is False
-    assert row.duration_minutes == 5 and row.audio_enabled is False
+    assert row.duration_minutes == 5 and row.audio_enabled is True
     assert row.fetch_on_start is False and row.target_matches is None
 
 
@@ -310,6 +310,20 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert loaded["isSynthetic"] is False
     assert loaded["citationUrls"]
     assert loaded["statusEntry"]["totalFrames"] == len(loaded["frames"])
+    world_visual = record["observation"]["worldMapVisual"]
+    assert world_visual["width"] == 4 and world_visual["height"] == 4
+    assert world_visual["terrain"] == ["~~~~", "~..~", "~.T^", "~~~~"]
+    assert world_visual["structures"] == [[2, 2, "C"]]
+    assert world_visual["agents"] == [[1, 1, "A"], [2, 1, "A"], [1, 2, "A"]]
+    assert record["observation"]["worldMapNarration"].startswith("garden-1 の簡易地図です。")
+    assert record["observation"]["haloWorldMapVisual"] is None
+    assert "公開座標がない" in record["observation"]["haloWorldMapNarration"]
+    assert loaded["observerMaps"]["world"] == world_visual
+    assert loaded["observerMaps"]["halo"] is None
+    world_frame = next(frame for frame in loaded["frames"] if frame["key"] == "worldMap")
+    assert world_frame["narration"] == record["observation"]["worldMapNarration"]
+    halo_frame = next(frame for frame in loaded["frames"] if frame["key"] == "haloWorldMap")
+    assert halo_frame["narration"] == record["observation"]["haloWorldMapNarration"]
     assert pending_path(g.state_dir).is_file()
     pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
     assert pending["schemaVersion"] == 2
@@ -1850,6 +1864,16 @@ def test_neighbor_halo_census_uses_only_passive_snapshots(tmp_path, monkeypatch)
     assert halo_map.startswith("周辺合成地図(概略):")
     assert "公開座標がない" not in halo_map
     assert "A" in halo_map
+    halo_visual = payload["record"]["observation"]["haloWorldMapVisual"]
+    assert halo_visual is not None and halo_visual["schemaVersion"] == 1
+    assert halo_visual["width"] >= 1 and halo_visual["height"] >= 1
+    assert any(agent[2] == "A" for agent in halo_visual["agents"])
+    assert any(agent[2] == "a" for agent in halo_visual["agents"])
+    assert payload["record"]["observation"]["haloWorldMapNarration"].startswith(
+        "周辺を含む合成地図です。"
+    )
+    loaded = load_payload(adapter.payload_path)
+    assert loaded["observerMaps"]["halo"] == halo_visual
     assert any("region=garden-2" in url for url in payload["record"]["observation"]["primarySources"])
     assert "完全な集合一致がそろった場合だけ移住示唆" in payload["record"]["observation"]["limitations"]
 

@@ -1,5 +1,19 @@
 # AI文明観察日記 — MoYoGarden定点観察（企画・bounded入力契約段階）
 
+## 2026-12-23 画像地図と音声解説つきシミュレーション表示
+
+`worldMap` / `haloWorldMap` は従来のASCII文字列を互換用に残しつつ、同じ検証済みレイヤーから
+bounded な構造化データ `worldMapVisual` / `haloWorldMapVisual`（最大64x32、地形・構造物・個体・
+トピック位置）を生成する。ビューはこのデータを canvas 上の画像として描画し、地形・構造物・
+生存個体・トピックを色分けして、観測スナップショットのシミュレーションとして常時表示する
+（非リアルタイムの可視化である旨を地図上に明記する）。合成地図が利用できない場合は
+`haloWorldMapVisual = null` とし、従来の説明へフォールバックする。
+
+`audio_enabled = true` でフレームごとの音声解説を有効化した。地図フレームはASCII文字列を
+読み上げず、日本語の `worldMapNarration` / `haloWorldMapNarration` を読み上げる。音声は
+`new_corner_manager` の共通ナレーション経路で active frame と同期し、全フレームの読み上げ
+完了時点（または既存の上限時間5分）でコーナーを終了して元の画面へ復帰する。
+
 ## 2026-12-15 実装状況（#1705 bounded production slice）
 
 runtime だけでなく、GameSwitch/newcorner へ乗る bounded production slice を実装した。

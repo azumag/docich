@@ -34,7 +34,7 @@
 | 共産主義法律シミュレーター | 決定論セッションを1回転。上限4分 | short | 自動 | あり（`audio_enabled = true`） | `docs/features/communist-law-simulator.md` |
 | 見聞コーナー | 10分野の話題から1つを決定論抽選して表示。上限6分 | short | 自動（`production_enabled = true`） | あり（`audio_enabled = true`） | `docs/corner-rotation.md`、`src/docich/new_corner_runtime.py` |
 | 研究論文紹介 | 論文候補の探索・一次確認・原稿生成を行う。上限6分 | short | 自動（現行カタログでは`manual_only`未指定） | なし（`audio_enabled = false`、未配線） | `docs/superpowers/specs/2026-10-14-research-paper-corner-design.md` |
-| AI文明観察日記 | MoYoGardenをpassive取得し、前回差分から観察日記。上限5分 | short | 自動（現行カタログでは`manual_only`未指定） | なし（`audio_enabled = false`、未配線） | `docs/features/ai-civ-observer-corner.md` |
+| AI文明観察日記 | MoYoGardenをpassive取得し、前回差分から観察日記。地図を画像表示し、シミュレーション可視化を見せながら音声解説。上限5分 | short | 自動（現行カタログでは`manual_only`未指定） | あり（`audio_enabled = true`） | `docs/features/ai-civ-observer-corner.md` |
 | 特別コーナー（external video） | OBSからSRTで受けたゲーム映像を表示 | 任意（WebUI予約は上限24時間・CLI既定15分） | 手動のみ（自動ローテーション外） | あり（終了後の感想） | `docs/operations/external-video-corner.md` |
 
 - テキストベースゲームの内訳は `config/games/` のCLIゲーム17本

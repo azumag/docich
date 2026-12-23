@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 from unittest import TestCase
 
+import pytest
+
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ai_civilization_observer" / "observation_v1.json"
 MAX_BYTES = 524288
 MAX_EVENTS_PER_RUN = 1000
@@ -196,3 +198,34 @@ def test_generic_runtime_fixture_passes_the_broadcast_contract():
     assert any("直近7日の観測" in item for item in frames[7]["text"])
     assert frames[8]["key"] == "longTermChronicle"
     assert any("2026-W51" in item for item in frames[8]["text"])
+
+
+def test_observer_map_visual_contract_is_bounded_and_fail_closed():
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from docich.new_corner_runtime import CornerRuntimeError, validate_observer_map_visual
+
+    valid = {
+        "schemaVersion": 1,
+        "width": 2,
+        "height": 1,
+        "terrain": ["~."],
+        "structures": [[1, 0, "C"]],
+        "agents": [[0, 0, "A"]],
+        "markers": [[0, 0, "1"]],
+    }
+    assert validate_observer_map_visual(valid) == valid
+    for mutate in (
+        lambda value: value.__setitem__("width", 0),
+        lambda value: value.__setitem__("height", 33),
+        lambda value: value.__setitem__("terrain", ["~.~"]),
+        lambda value: value.__setitem__("terrain", ["~x"]),
+        lambda value: value.__setitem__("agents", [[2, 0, "A"]]),
+        lambda value: value.__setitem__("agents", [[0, 0, "Z"]]),
+        lambda value: value.__setitem__("markers", [[0, 0, "4"]]),
+        lambda value: value.__setitem__("extra", True),
+    ):
+        value = json.loads(json.dumps(valid))
+        mutate(value)
+        with pytest.raises(CornerRuntimeError):
+            validate_observer_map_visual(value)

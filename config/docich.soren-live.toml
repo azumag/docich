@@ -154,7 +154,9 @@ corners = [
   # 前回保存スナップショットとの差分から bounded な観察日記を作る。
   # /api/events は upstream が activity を記録するため使わず、passive snapshot の
   # events を local filter する。2026-12-19 のオーナー指示で自動抽選へ入れる。
-  { id = "ai-civilization-observer", adapter = "ai_civ_observer", duration_class = "short", game = "ai-civilization-observer-view", enabled = true, duration_minutes = 5, audio_enabled = false },
+  # 2026-12-23 オーナー依頼: 地図を画像表示し、シミュレーション可視化を
+  # 見せながらフレーム音声解説を読み上げる。
+  { id = "ai-civilization-observer", adapter = "ai_civ_observer", duration_class = "short", game = "ai-civilization-observer-view", enabled = true, duration_minutes = 5, audio_enabled = true },
 ]
 
 # new_corner_runtime 共通 production adapter の生成チェーン (#5584)。

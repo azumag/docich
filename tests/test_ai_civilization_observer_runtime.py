@@ -1629,6 +1629,30 @@ def test_runtime_world_map_rejects_uncovered_or_out_of_bounds_coordinates():
         mod.render_world_map(data["snapshot"], [topic])
 
 
+def test_runtime_world_map_visual_matches_the_text_map_layers():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    visual = mod.render_world_map_visual(data["snapshot"])
+    assert visual["schemaVersion"] == 1
+    assert (visual["width"], visual["height"]) == (4, 4)
+    assert visual["terrain"] == ["~~~~", "~..~", "~.T^", "~~~~"]
+    assert visual["structures"] == [[2, 2, "C"]]
+    assert visual["agents"] == [[1, 1, "A"], [2, 1, "A"], [1, 2, "A"]]
+    assert visual["markers"] == []
+
+    diff = mod.diff_observation(data, data["previous"])
+    topics = mod.select_topics(diff)
+    draft = mod.build_diary_draft(data, diff, topics, ())
+    assert draft["worldMapVisual"]["markers"] == [[3, 2, "3"]]
+    assert draft["worldMapNarration"].startswith("garden-1 の簡易地図です。")
+    assert "生存個体 3 体" in draft["worldMapNarration"]
+    assert draft["haloWorldMapVisual"] is None
+    assert "公開座標がない" in draft["haloWorldMapNarration"]
+    overlay = mod.render_overlay(draft)
+    assert overlay["worldMapVisual"] == draft["worldMapVisual"]
+    assert overlay["worldMapNarration"] == draft["worldMapNarration"]
+
+
 def test_runtime_prediction_seeds_are_persisted_and_reviewed_on_next_observation():
     mod = runtime()
     data = mod.load_observation(FIXTURE)
@@ -2766,6 +2790,20 @@ def test_halo_world_layout_validates_and_renders_combined_overview():
     assert len(lines) <= mod.OBSERVER_MAP_MAX_HEIGHT + 1
     assert all(len(line) <= mod.OBSERVER_MAP_MAX_WIDTH for line in lines[1:])
     assert "A" in rendered
+
+    visual = mod.render_halo_world_map_visual(data)
+    assert visual is not None
+    assert visual["schemaVersion"] == 1
+    assert visual["height"] == len(lines) - 1
+    assert 1 <= visual["width"] <= mod.OBSERVER_MAP_MAX_WIDTH
+    assert len(visual["terrain"]) == visual["height"]
+    assert all(len(row) == visual["width"] for row in visual["terrain"])
+    assert any(agent[2] == "A" for agent in visual["agents"])
+    assert any(agent[2] == "a" for agent in visual["agents"])
+    diff = mod.diff_observation(data, data["previous"])
+    draft = mod.build_diary_draft(data, diff, ())
+    assert draft["haloWorldMapVisual"] == visual
+    assert draft["haloWorldMapNarration"].startswith("周辺を含む合成地図です。")
 
 
 def test_halo_world_layout_requires_exact_observed_region_set():

@@ -911,6 +911,14 @@ MAP_ZONE_KINDS = {"mountain", "climate", "resource", "border"}
 MAX_MAP_MARKERS = 8
 MAX_MAP_ROUTES = 5
 MAX_MAP_ZONES = 4
+OBSERVER_MAP_VISUAL_MAX_WIDTH = 64
+OBSERVER_MAP_VISUAL_MAX_HEIGHT = 32
+OBSERVER_MAP_VISUAL_TERRAIN = frozenset("~.T^?")
+OBSERVER_MAP_VISUAL_STRUCTURES = frozenset("CSMW#")
+OBSERVER_MAP_VISUAL_AGENTS = frozenset("Aa")
+OBSERVER_MAP_VISUAL_MARKERS = frozenset("123")
+MAX_OBSERVER_MAP_VISUAL_MARKERS = 8
+MAX_OBSERVER_MAP_VISUAL_NARRATION = 500
 
 
 def _map_number(value, minimum: float, maximum: float) -> float:
@@ -1041,6 +1049,66 @@ def validate_map_spec(value) -> dict:
     }
 
 
+def validate_observer_map_visual(value) -> dict:
+    """Validate the bounded grid layers rendered by the AI-civ observer view."""
+
+    if not isinstance(value, dict):
+        raise CornerRuntimeError("observer map visual must be an object")
+    required = {
+        "schemaVersion", "width", "height", "terrain",
+        "structures", "agents", "markers",
+    }
+    if set(value) != required:
+        raise CornerRuntimeError("observer map visual keys do not match the fixed schema")
+    if value["schemaVersion"] != 1:
+        raise CornerRuntimeError("observer map visual schemaVersion is invalid")
+    width = value["width"]
+    height = value["height"]
+    if (type(width) is not int or isinstance(width, bool)
+            or not 1 <= width <= OBSERVER_MAP_VISUAL_MAX_WIDTH):
+        raise CornerRuntimeError("observer map visual width is invalid")
+    if (type(height) is not int or isinstance(height, bool)
+            or not 1 <= height <= OBSERVER_MAP_VISUAL_MAX_HEIGHT):
+        raise CornerRuntimeError("observer map visual height is invalid")
+    terrain = value["terrain"]
+    if not isinstance(terrain, list) or len(terrain) != height:
+        raise CornerRuntimeError("observer map visual terrain rows are invalid")
+    terrain_out = []
+    for row in terrain:
+        if (not isinstance(row, str) or len(row) != width
+                or any(ch not in OBSERVER_MAP_VISUAL_TERRAIN for ch in row)):
+            raise CornerRuntimeError("observer map visual terrain row is invalid")
+        terrain_out.append(row)
+
+    def point_rows(key, symbols, *, limit):
+        rows = value[key]
+        if not isinstance(rows, list) or len(rows) > limit:
+            raise CornerRuntimeError(f"observer map visual {key} are invalid")
+        out = []
+        for row in rows:
+            if not isinstance(row, (list, tuple)) or len(row) != 3:
+                raise CornerRuntimeError(f"observer map visual {key} entry is invalid")
+            x, y, symbol = row
+            if (type(x) is not int or isinstance(x, bool) or not 0 <= x < width
+                    or type(y) is not int or isinstance(y, bool) or not 0 <= y < height):
+                raise CornerRuntimeError(f"observer map visual {key} position is invalid")
+            if not isinstance(symbol, str) or symbol not in symbols:
+                raise CornerRuntimeError(f"observer map visual {key} symbol is invalid")
+            out.append([x, y, symbol])
+        return out
+
+    cells = width * height
+    return {
+        "schemaVersion": 1,
+        "width": width,
+        "height": height,
+        "terrain": terrain_out,
+        "structures": point_rows("structures", OBSERVER_MAP_VISUAL_STRUCTURES, limit=cells),
+        "agents": point_rows("agents", OBSERVER_MAP_VISUAL_AGENTS, limit=cells),
+        "markers": point_rows("markers", OBSERVER_MAP_VISUAL_MARKERS, limit=MAX_OBSERVER_MAP_VISUAL_MARKERS),
+    }
+
+
 def repo_root() -> Path:
     return Path(__file__).resolve().parents[2]
 
@@ -1079,6 +1147,16 @@ def _container(data: dict, spec: CornerRuntimeSpec) -> dict:
         )
     if spec.corner_id == "geography-world":
         validate_map_spec(value.get("mapSpec"))
+    if spec.corner_id == "ai-civilization-observer":
+        for key in ("worldMapVisual", "haloWorldMapVisual"):
+            if value.get(key) is not None:
+                validate_observer_map_visual(value.get(key))
+        for key in ("worldMapNarration", "haloWorldMapNarration"):
+            narration = value.get(key)
+            if narration is not None and (
+                    not isinstance(narration, str) or not narration.strip()
+                    or len(narration) > MAX_OBSERVER_MAP_VISUAL_NARRATION):
+                raise CornerRuntimeError("observer map narration is invalid")
     return value
 
 
@@ -1234,6 +1312,7 @@ def progress_frames(data: dict, corner_id: str | None = None) -> tuple:
     """The bounded start -> section -> end frame sequence for one corner."""
 
     spec = _resolve_spec(data, corner_id)
+    container = _container(data, spec)
     overlay = render_overlay(data, spec.corner_id)
     draft = overlay["sections"]
     total = len(draft) + 2
@@ -1255,17 +1334,19 @@ def progress_frames(data: dict, corner_id: str | None = None) -> tuple:
         }
     ]
     for record in draft:
-        frames.append(
-            {
-                "index": record["order"],
-                "total": total,
-                "kind": "section",
-                "key": record["key"],
-                "label": record["label"],
-                "heading": record["heading"],
-                "text": record["text"],
-            }
-        )
+        frame = {
+            "index": record["order"],
+            "total": total,
+            "kind": "section",
+            "key": record["key"],
+            "label": record["label"],
+            "heading": record["heading"],
+            "text": record["text"],
+        }
+        narration = container.get(f"{record['key']}Narration")
+        if isinstance(narration, str) and narration.strip():
+            frame["narration"] = narration
+        frames.append(frame)
     frames.append(
         {
             "index": total - 1,

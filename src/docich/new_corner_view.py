@@ -28,6 +28,7 @@ from .new_corner_runtime import (
     spec_for,
     status_overlay_entry,
     validate_map_spec,
+    validate_observer_map_visual,
     validate_status,
 )
 
@@ -86,10 +87,10 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 #status-line{height:24px;display:flex;align-items:center;justify-content:space-between;color:#9db4c6;font-size:11px;white-space:nowrap;overflow:hidden}
 .dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#7fc9d4;margin-right:6px}
 #content{height:calc(100% - 128px);display:block}
-#stage.map-mode #content{display:grid;grid-template-columns:52% 48%;gap:10px}
+#stage.map-mode #content,#stage.observer-mode #content{display:grid;grid-template-columns:52% 48%;gap:10px}
 #board{height:100%;border:1px solid #243747;border-radius:10px;background:linear-gradient(150deg,#12202b99,#0d141ecc);padding:14px 20px 10px;overflow:hidden}
 #map-panel{display:none;height:100%;min-width:0;border:1px solid #243747;border-radius:10px;background:#0c1720;padding:8px;flex-direction:column;overflow:hidden}
-#stage.map-mode #map-panel{display:flex}
+#stage.map-mode #map-panel,#stage.observer-mode #map-panel{display:flex}
 #map-canvas{width:100%;height:330px;border-radius:6px;background:#07111a;flex:none}
 #map-legend{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;color:#9db4c6;font-size:9px;line-height:14px}
 .legend-item{display:flex;align-items:center;gap:3px;white-space:nowrap}.swatch{width:8px;height:8px;border-radius:50%;display:inline-block}.swatch.line{border-radius:0;height:2px;width:14px}.swatch.zone{background:transparent;border:1px solid currentColor}
@@ -102,6 +103,9 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 #heading{font-size:21px;font-weight:800;line-height:1.25;color:#eaf3fb;margin-bottom:8px}
 #text{font-size:15px;line-height:1.65;color:#d5e4f0;white-space:pre-line}
 #stage.map-mode #heading{font-size:18px}#stage.map-mode #text{font-size:12px;line-height:1.55}
+#stage.observer-mode #heading{font-size:18px}#stage.observer-mode #text{font-size:12px;line-height:1.55}
+#speech-state{display:inline-block;margin-left:8px;padding:1px 7px;border:1px solid #3a6b4a;border-radius:99px;color:#8fd4a8;font-size:10px}
+#speech-state[hidden]{display:none}
 #footer{position:absolute;left:24px;right:24px;bottom:6px;display:flex;justify-content:space-between;color:#6f8aa0;font-size:9px;line-height:12px;white-space:nowrap;overflow:hidden}
 #page-dots{display:flex;gap:6px;align-items:center}.page-dot{width:7px;height:7px;border-radius:50%;background:#243747}.page-dot.on{background:#7fa8c9}
 #unavailable{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:#0a0d12ee;color:#cfe3f4;text-align:center;font-size:20px;line-height:1.7;padding:40px}
@@ -112,7 +116,7 @@ h1{font-size:24px;line-height:1.1;letter-spacing:.03em;margin:0;font-weight:800;
 <div><span class="eyebrow" id="eyebrow">DOCICH CORNER</span><h1 id="title"></h1><div class="sub" id="question"></div></div>
 <div class="tags"><span class="tag" id="segment-tag" hidden></span><span class="tag src" id="source-tag"></span></div>
 </header>
-<div id="status-line"><span><i class="dot"></i><span id="frame-kind">読み込み中</span></span><span id="citations"></span></div>
+<div id="status-line"><span><i class="dot"></i><span id="frame-kind">読み込み中</span><span id="speech-state" hidden>音声解説中</span></span><span id="citations"></span></div>
 <div id="content">
 <section id="map-panel" aria-label="offline thematic map">
 <canvas id="map-canvas" width="470" height="330"></canvas>
@@ -222,6 +226,64 @@ function drawMap(spec,frame){
  });
  document.getElementById('map-attribution').textContent=(baseMap.attribution||'Natural Earth')+' / 概略図・航海測量用ではありません';
 }
+const OBS_TERRAIN={'~':'#1b4f6b','.':'#2f5d3f','T':'#1e4a2f','^':'#6b5a3a','?':'#1a2632'};
+const OBS_STRUCT={'C':'#f0c86a','S':'#9fd48f','M':'#e89fd4','W':'#b99fe8','#':'#a9cbe4'};
+function observerLegend(halo){
+ const legend=document.getElementById('map-legend');legend.replaceChildren();
+ const rows=[['水','#1b4f6b','dot'],['平地','#2f5d3f','dot'],['森','#1e4a2f','dot'],['丘','#6b5a3a','dot'],['個体','#f4e06a','dot'],['構造物','#9fd48f','dot'],['トピック','#ff9e7a','dot']];
+ if(halo)rows.push(['周辺個体','#6fcbd4','dot']);
+ rows.forEach(row=>{
+  const item=document.createElement('span');item.className='legend-item';
+  const sw=document.createElement('i');sw.className='swatch';sw.style.background=row[1];
+  item.append(sw,document.createTextNode(row[0]));legend.append(item);
+ });
+}
+function drawObserverMap(visual,frame,t){
+ const canvas=document.getElementById('map-canvas'),ctx=canvas.getContext('2d');
+ if(!ctx||!visual)return;
+ const w=canvas.width,h=canvas.height;
+ const cell=Math.max(2,Math.min(w/visual.width,h/visual.height));
+ const ox=(w-visual.width*cell)/2,oy=(h-visual.height*cell)/2;
+ ctx.clearRect(0,0,w,h);ctx.fillStyle='#07111a';ctx.fillRect(0,0,w,h);
+ for(let y=0;y<visual.height;y++){
+  const row=visual.terrain[y]||'';
+  for(let x=0;x<visual.width;x++){
+   const ch=row[x]||'?';
+   ctx.fillStyle=OBS_TERRAIN[ch]||'#1a2632';
+   ctx.fillRect(ox+x*cell,oy+y*cell,Math.max(1,cell-0.5),Math.max(1,cell-0.5));
+  }
+ }
+ for(const s of visual.structures||[]){
+  const cx=ox+(s[0]+0.5)*cell,cy=oy+(s[1]+0.5)*cell;
+  ctx.fillStyle=OBS_STRUCT[s[2]]||'#a9cbe4';ctx.strokeStyle='#07111a';ctx.lineWidth=1;
+  ctx.beginPath();
+  if(s[2]==='C'){ctx.moveTo(cx,cy-cell*0.45);ctx.lineTo(cx+cell*0.45,cy+cell*0.35);ctx.lineTo(cx-cell*0.45,cy+cell*0.35);ctx.closePath();}
+  else if(s[2]==='M'){ctx.moveTo(cx,cy-cell*0.45);ctx.lineTo(cx+cell*0.45,cy);ctx.lineTo(cx,cy+cell*0.45);ctx.lineTo(cx-cell*0.45,cy);ctx.closePath();}
+  else{ctx.rect(cx-cell*0.32,cy-cell*0.32,cell*0.64,cell*0.64);}
+  ctx.fill();ctx.stroke();
+ }
+ const pulse=0.5+0.5*Math.sin((t||0)/450);
+ for(const a of visual.agents||[]){
+  const cx=ox+(a[0]+0.5)*cell,cy=oy+(a[1]+0.5)*cell;
+  const halo=a[2]==='a',color=halo?'#6fcbd4':'#f4e06a';
+  ctx.fillStyle=color;ctx.globalAlpha=0.3+0.25*pulse;
+  ctx.beginPath();ctx.arc(cx,cy,Math.max(2.5,cell*0.55)*(1+0.18*pulse),0,Math.PI*2);ctx.fill();
+  ctx.globalAlpha=1;ctx.beginPath();ctx.arc(cx,cy,Math.max(1.5,cell*0.28),0,Math.PI*2);ctx.fill();
+ }
+ for(const m of visual.markers||[]){
+  const cx=ox+(m[0]+0.5)*cell,cy=oy+(m[1]+0.5)*cell;
+  const r=Math.max(6,cell*0.7);
+  ctx.fillStyle='#ff9e7a';ctx.strokeStyle='#07111a';ctx.lineWidth=1.5;
+  ctx.beginPath();ctx.arc(cx,cy,r,0,Math.PI*2);ctx.fill();ctx.stroke();
+  ctx.fillStyle='#07111a';ctx.font='bold 10px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(m[2],cx,cy);ctx.textAlign='start';ctx.textBaseline='alphabetic';
+ }
+ const sy=oy+((t||0)/30)%Math.max(1,visual.height*cell);
+ ctx.strokeStyle='rgba(127,201,212,.25)';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(ox,sy);ctx.lineTo(ox+visual.width*cell,sy);ctx.stroke();
+ const halo=frame.key==='haloWorldMap';
+ observerLegend(halo);
+ document.getElementById('map-attribution').textContent=(halo?'周辺を含む合成地図':'世界の簡易地図')+' / 観測スナップショットの可視化（非リアルタイム）';
+}
 function activeIndex(payload){
  const frame=payload&&payload.activeFrame;
  if(!frame||!Number.isInteger(frame.index)||frame.index<0||frame.index>=payload.frames.length)return null;
@@ -236,20 +298,47 @@ function render(data,index){
  else{tag.hidden=true;}
  document.getElementById('heading').textContent=frame.heading||'';
  const textEl=document.getElementById('text');
- textEl.textContent=lines(frame.text);
  const isMap=frame.key==='worldMap'||frame.key==='haloWorldMap';
- textEl.style.fontFamily=isMap?'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace':'';
- textEl.style.fontSize=isMap?'11px':'';
- textEl.style.lineHeight=isMap?'1.2':'';
- const useMap=data.mapSpec&&baseMap;
- document.getElementById('stage').classList.toggle('map-mode',!!useMap);
+ const observerMaps=data.corner==='ai-civilization-observer'?data.observerMaps:null;
+ const useObserverMap=!!(observerMaps&&(observerMaps.world||observerMaps.halo));
+ const useMap=!!(data.mapSpec&&baseMap);
+ const mono=isMap&&!useObserverMap;
+ if(useObserverMap&&isMap){textEl.textContent=frame.narration||lines(frame.text);}
+ else{textEl.textContent=lines(frame.text);}
+ textEl.style.fontFamily=mono?'ui-monospace,SFMono-Regular,Menlo,Consolas,monospace':'';
+ textEl.style.fontSize=mono?'11px':'';
+ textEl.style.lineHeight=mono?'1.2':'';
+ const stage=document.getElementById('stage');
+ stage.classList.toggle('map-mode',useMap);
+ stage.classList.toggle('observer-mode',useObserverMap);
  if(useMap)drawMap(data.mapSpec,frame);
+ if(useObserverMap){
+  const visual=frame.key==='haloWorldMap'?(observerMaps.halo||observerMaps.world):(observerMaps.world||observerMaps.halo);
+  if(visual)drawObserverMap(visual,frame,0);
+ }
  const dots=document.getElementById('page-dots');dots.replaceChildren();
  for(let i=0;i<data.frames.length;i++){const d=document.createElement('i');d.className='page-dot'+(i===index?' on':'');dots.append(d);}
  document.getElementById('counter').textContent=`${index+1} / ${data.frames.length}`;
  showUnavailable(false);
 }
+function updateSpeech(active){
+ const el=document.getElementById('speech-state');
+ if(active&&active.speaking){el.hidden=false;el.textContent='音声解説中';}
+ else{el.hidden=true;}
+}
 let data=null;let baseMap=null;let page=0;let timer=null;let activeOwned=false;let polling=false;
+let observerFrame=0;let observerLastDraw=0;
+function tickObserver(ts){
+ if(data&&data.corner==='ai-civilization-observer'&&data.observerMaps&&(data.observerMaps.world||data.observerMaps.halo)&&ts-observerLastDraw>=120){
+  observerLastDraw=ts;observerFrame++;
+  const frame=data.frames[page]||{};
+  const maps=data.observerMaps;
+  const visual=frame.key==='haloWorldMap'?(maps.halo||maps.world):(maps.world||maps.halo);
+  if(visual)drawObserverMap(visual,frame,ts);
+ }
+ requestAnimationFrame(tickObserver);
+}
+requestAnimationFrame(tickObserver);
 async function load(){
  try{
   const response=await fetch('/api/new-corner',{cache:'no-store',signal:AbortSignal.timeout(2500)});
@@ -273,6 +362,7 @@ async function load(){
   if(Array.isArray(data.segmentLabels)&&data.segmentLabels.length){seg.textContent='labels: '+data.segmentLabels.join('/');seg.hidden=false;}
   document.getElementById('citations').textContent=`出典 ${data.citationUrls.length} 件を保持`;
   document.getElementById('caveat').textContent=data.caveatFooter||'';
+  updateSpeech(data.activeFrame);
   showUnavailable(false);render(data,page);
  }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='内容を再確認中';}
 }
@@ -282,6 +372,8 @@ async function pollActive(){
   const response=await fetch('/api/new-corner',{cache:'no-store',signal:AbortSignal.timeout(1500)});
   if(!response.ok)throw new Error('unavailable');
   const payload=await response.json();
+  data.activeFrame=payload.activeFrame;
+  updateSpeech(payload.activeFrame);
   const synced=activeIndex(payload);
   if(synced!==null){
    activeOwned=true;
@@ -381,6 +473,31 @@ def load_payload(payload_file) -> dict:
     map_spec = None
     if corner_id == "geography-world" and isinstance(container, dict):
         map_spec = validate_map_spec(container.get("mapSpec"))
+    observer_maps = None
+    if corner_id == "ai-civilization-observer" and isinstance(container, dict):
+        world_visual = container.get("worldMapVisual")
+        halo_visual = container.get("haloWorldMapVisual")
+        if world_visual is not None or halo_visual is not None:
+            observer_maps = {
+                "world": (validate_observer_map_visual(world_visual)
+                          if world_visual is not None else None),
+                "halo": (validate_observer_map_visual(halo_visual)
+                         if halo_visual is not None else None),
+            }
+    frames_payload = []
+    for frame in frames:
+        item = {
+            "index": frame["index"],
+            "kind": frame["kind"],
+            "label": frame.get("label"),
+            "key": frame.get("key"),
+            "heading": frame.get("heading"),
+            "text": frame.get("text"),
+        }
+        narration = frame.get("narration")
+        if isinstance(narration, str) and narration.strip():
+            item["narration"] = narration
+        frames_payload.append(item)
     return {
         "ok": True,
         "corner": corner_id,
@@ -390,19 +507,10 @@ def load_payload(payload_file) -> dict:
         "summary": overlay.get("summary"),
         "isSynthetic": synthetic,
         "mapSpec": map_spec,
+        "observerMaps": observer_maps,
         "segmentLabels": list(overlay.get("segmentLabels") or []),
         "citationUrls": list(urls),
-        "frames": [
-            {
-                "index": frame["index"],
-                "kind": frame["kind"],
-                "label": frame.get("label"),
-                "key": frame.get("key"),
-                "heading": frame.get("heading"),
-                "text": frame.get("text"),
-            }
-            for frame in frames
-        ],
+        "frames": frames_payload,
         "statusEntry": entry,
         "caveatFooter": " / ".join(str(v) for v in caveat_values.values())[:300],
         "pageSeconds": PAGE_SECONDS,
