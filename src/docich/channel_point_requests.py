@@ -270,7 +270,7 @@ def issue_body(spec: RewardSpec, redemption: dict, viewer_text: str) -> str:
 
 - 引き換え時刻: `{redeemed_at}`
 - 報酬コスト: `{cost}`
-- 秘密情報スキャン: strict mode で検出部を `[REDACTED:<rule>]` に置換済み
+- 秘密情報スキャン: strict mode。検出部は `[REDACTED:<rule>]` に置換
 - 照合キー: `{marker}`
 
 <!-- channel-point-request marker={marker} kind={spec.kind} -->
