@@ -9,18 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "ops/vm_actions/report_pr_merge_audio.sh"
-QUEUE_LIB = ROOT / "games/soviet_now/lib/outbound_queue.sh"
-
-STUB_QUEUE_LIB = """
-enqueue_audio_text() {
-	local text="${1:-}" source="${2:-unknown}"
-	local queue_dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}"
-	[ -n "$text" ] || return 1
-	mkdir -p "$queue_dir"
-	local f="${queue_dir}/comment_announce_$(date +%s%N)_${source}.txt"
-	printf '%s\\n' "$text" > "${f}.tmp" && mv "${f}.tmp" "${f}"
-}
-"""
+QUEUE_LIB = ROOT / "lib/outbound_queue.sh"
 
 
 @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc and GNU userland")
@@ -32,10 +21,8 @@ class ReportScriptRuntimeTests(unittest.TestCase):
         (self.soren / "lib").mkdir(parents=True)
         (self.soren / "workers").mkdir()
         (self.soren / "tmp/state").mkdir(parents=True)
-        if QUEUE_LIB.exists():  # real function when the submodule is checked out
-            shutil.copy(QUEUE_LIB, self.soren / "lib/outbound_queue.sh")
-        else:  # CI checks out without submodules: same file contract, no dedup
-            (self.soren / "lib/outbound_queue.sh").write_text(STUB_QUEUE_LIB)
+        # soviet_now only delegates to this implementation, so test it directly.
+        shutil.copy(QUEUE_LIB, self.soren / "lib/outbound_queue.sh")
         (self.soren / "workers/audio_worker.sh").write_text("#!/bin/bash\nsleep 120\n")
         self.script = self.tmp / "report.sh"
         self.script.write_text(
