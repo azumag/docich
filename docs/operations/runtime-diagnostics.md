@@ -1526,7 +1526,7 @@ SHA・request/lease/runtime識別子・自由文を出力しない。worker/queu
 
 半熟の投影採用は `HANJUKU_PROJECTION_RECOVERY` に登録する既存game windowに属するguard paneです。共有19worker表やAI queueを増やしません。`hanjuku_projection_recovery` は同active identityのreceiptとguard/playerのkernel起動時刻を照合し、固定status・presence・identity一致・生存booleanだけを返します。PID・argv・native source・runtime/lease識別子・自由文は出力しません。`healthy` はready receiptとlive process birth/投影stateの一致であり、公開映像・音声の視聴証明ではありません。別epoch・欠落・symlink・PID再利用・state不同はunavailable/unverifiedです。
 
-### 半熟英雄スピードラン RTA 記録（hanjuku_speedrun）
+### 半熟英雄 スピードランチャレンジ RTA 記録（hanjuku_speedrun）
 
 `hanjuku_speedrun` は `run-soren-live/speedrun/hanjuku-speedrun/` にある
 speedrun RTA の保存記録を、読み取り専用で固定語彙へ投影する。collector は

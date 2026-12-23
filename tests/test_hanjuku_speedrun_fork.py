@@ -395,7 +395,7 @@ def test_config_diff_keeps_comments_and_rom(tmp_path, fixture_repo):
 
     parsed = tomllib.loads(text)
     assert parsed['game']['name'] == 'hanjuku-speedrun'
-    assert parsed['game']['title'] == '半熟英雄 スピードラン (SFC)'
+    assert parsed['game']['title'] == '半熟英雄 スピードランチャレンジ'
     assert parsed['agent']['command'] == ['python3', 'brains/hanjuku_speedrun/bot.py']
     assert parsed['hanjuku']['chart_edition'] == 'speedrun'
     assert parsed['hanjuku']['predictions']['enabled'] is False

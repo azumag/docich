@@ -35,7 +35,7 @@ SCHEMA = 1
 HANJUKU = "hanjuku-hero"
 HANJUKU_BLURB = "半熟英雄(SFCエミュレータ)"
 SPEEDRUN = hanjuku_family.SPEEDRUN
-SPEEDRUN_BLURB = "半熟英雄スピードラン(SFCエミュレータ、BOTがクリアタイムの短縮に挑戦中)"
+SPEEDRUN_BLURB = "半熟英雄 スピードランチャレンジ(SFCエミュレータ、BOTがクリアタイムの短縮に挑戦中)"
 PAPER = paper_corner_profile.PAPER_VIEW
 TSUITATE_VIEW = tsuitate_corner_profile.TSUITATE_VIEW
 DOUSHI_VIEW = "doushi-view"
@@ -104,7 +104,7 @@ HANJUKU_LLM_OFF = "  ・いまの状態: LLMの動的判断は一時的に止め
 # measured rule of the timer or the game flow; nothing about the screen layout
 # is claimed.
 SPEEDRUN_RULES_EN = (
-    "【Current Game Rules (半熟英雄スピードラン)】\n"
+    "【Current Game Rules (半熟英雄 スピードランチャレンジ)】\n"
     "This is a 12-chapter speedrun of 半熟英雄. Each chapter ends at the chapter-end save "
     "confirmation, and the run ends when the clear ending 「めでたし」 is read.\n"
     "PB is the fastest finished run. A segment best is the fastest measured time for one "
@@ -121,7 +121,7 @@ SPEEDRUN_RULES_EN = (
     "not volunteer system-style uncertainty disclaimers when exact details were not requested."
 )
 SPEEDRUN_RULES_JA = (
-    "\t【現在のゲームの基本ルール（半熟英雄スピードラン）】\n"
+    "\t【現在のゲームの基本ルール（半熟英雄 スピードランチャレンジ）】\n"
     "\t- 全12話のタイムを競うスピードラン。各話の終わりの章末セーブ確認で区切り、最後は「めでたし」を読んだ時点で計測終了\n"
     "\t- PBは完走した試走のうち最速の合計タイム。区間ベストは1話ごとの最速タイム。Sum of Bestは12話の区間ベストを合計した理論値で、実際に出たタイムではない\n"
     "\t- 色の意味: 黄=区間ベスト更新(PB更新も黄)、青=区間ベストではないがPB時の区間より速い、赤=PB時の区間より遅い、白=PB時と同じか比較なし\n"
@@ -136,7 +136,7 @@ SPEEDRUN_OPS_LINE = (
 # Same liveness bound as the overlay's ``speedrunTimerState``: a running timer
 # whose heartbeat is older than this is not presented as current.
 SPEEDRUN_STALE_MS = 30_000
-SPEEDRUN_NO_INFO = "いまは半熟英雄スピードランのコーナー中。計測情報なし"
+SPEEDRUN_NO_INFO = "いまは半熟英雄 スピードランチャレンジのコーナー中。計測情報なし"
 HANJUKU_GLOSSARY_SUFFIX = "メモにない細かい仕様は推測せず、分かる範囲で自然に答えること。"
 _SPEEDRUN_VERDICTS = {
     "gold": "区間ベスト更新",
@@ -405,7 +405,7 @@ def speedrun_state(state_dir: Path | None, now: float | None = None) -> str:
         pb_cumulative = values if isinstance(values, list) else None
         sum_of_best = _non_negative_int(comparison.get("sum_of_best_ms"))
 
-    parts = ["いまは半熟英雄スピードランのコーナー中。"]
+    parts = ["いまは半熟英雄 スピードランチャレンジのコーナー中。"]
     attempt_no = _non_negative_int(raw.get("attempt_no"))
     attempt = f"第{attempt_no}試走" if attempt_no else "試走"
     if status == "pending":

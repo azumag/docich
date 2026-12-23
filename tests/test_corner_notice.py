@@ -25,6 +25,10 @@ def test_geography_world_has_a_reviewed_broadcast_label():
     assert corner_notice.corner_label("ai-civilization-observer") == "AI文明観察日記"
 
 
+def test_speedrun_uses_the_challenge_title():
+    assert corner_notice.corner_label("hanjuku-speedrun") == "半熟英雄 スピードランチャレンジ"
+
+
 class Adapter:
     def __init__(self, g, corner):
         self.corner = corner

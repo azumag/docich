@@ -459,6 +459,8 @@ def test_speedrun_blurb_and_per_game_config_selection(tmp_path):
     )
 
     assert GAME_BLURBS[SPEEDRUN] == game_profile.SPEEDRUN_BLURB
+    assert "半熟英雄 スピードランチャレンジ" in game_profile.SPEEDRUN_BLURB
+    assert "半熟英雄 スピードランチャレンジ" in game_profile.SPEEDRUN_NO_INFO
     original = _config(tmp_path, "original.toml", ENABLED)
     speedrun = _config(tmp_path, "speedrun.toml", DISABLED)
     provider = SorenGameContextProvider(tmp_path, {

@@ -961,11 +961,11 @@ queued_manualをpendingへ移す。現在の枠・試合を中断せず、progra
 追加workerはなく、既存timerが消費する1件の運用queueである。diagnosticsは予約有無のみを
 固定booleanで出し、UUIDや任意payloadは公開しない。配備でtimerを強制再起動しない。
 
-半熟英雄スピードラン（`hanjuku-speedrun`）は、同じ `hanjuku_corner` に `--game hanjuku-speedrun` を渡す固定operator `start-hanjuku-speedrun` で手動予約する。2026-12-23 のオーナー指示で catalog の `manual_only` を外し、自動抽選にも入る（試走が終わるまで枠を占有する）。WebUI の開始予約も共通 coordinator の同じ queue を使う。最新セーブからの再開（`--resume-latest`）と第1話からの新規開始は元コーナー専用で、スピードランでは `invalid_value`（終了コード85）として拒否する。
+半熟英雄 スピードランチャレンジ（`hanjuku-speedrun`）は、同じ `hanjuku_corner` に `--game hanjuku-speedrun` を渡す固定operator `start-hanjuku-speedrun` で手動予約する。2026-12-23 のオーナー指示で catalog の `manual_only` を外し、自動抽選にも入る（試走が終わるまで枠を占有する）。WebUI の開始予約も共通 coordinator の同じ queue を使う。最新セーブからの再開（`--resume-latest`）と第1話からの新規開始は元コーナー専用で、半熟英雄 スピードランチャレンジでは `invalid_value`（終了コード85）として拒否する。
 
 WebUI の半熟英雄には3つの起動方法がある。
 
-- **開始予約**: 従来の境界判定に従う。直前が画面停滞・入力停滞なら検証済みセーブから自動再開する。スピードランは停滞の後も必ず最初から始める。
+- **開始予約**: 従来の境界判定に従う。直前が画面停滞・入力停滞なら検証済みセーブから自動再開する。半熟英雄 スピードランチャレンジは停滞の後も必ず最初から始める。
 - **最新セーブから再開**: 明示的に検証済みのセーブを引き継ぐ。未精算の再開要求は既存の復旧検証を通す。
 - **第1話から新規開始**: 確認ダイアログ後、`POST /api/corners` の `action=new-game`,
   `corner=hanjuku-hero`, `confirm=true` で予約する。現在の枠の終了・資源解放を待ち、

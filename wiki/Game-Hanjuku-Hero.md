@@ -75,7 +75,7 @@ ROM・core・実行環境が揃ったVMだけがコーナー抽選の適格に�
 - 記録は `hanjuku_progress.json` と runtime の `hanjuku_prediction_result.json` に、
   runtime/generation/leaseとフレームハッシュ付きで保存する。通信はゲーム入力lockの外で行い、
   応答を失ったPOSTは同じ内容のremoteを照合してIDを回復し、盲目的に再送しない。
-- 半熟スピードランは `[hanjuku.predictions] enabled = false` で予想を行わない。
+- 半熟英雄 スピードランチャレンジは `[hanjuku.predictions] enabled = false` で予想を行わない。
 - 詳細は `docs/operations/hanjuku-predictions.md`。
 
 ## コーナーと改善
@@ -84,9 +84,9 @@ ROM・core・実行環境が揃ったVMだけがコーナー抽選の適格に�
   コーナー終了後の自動改善はなく、`[hanjuku.chart_adjust]` のチャート調整と
   実況・予想が現行の改善・運用機能である。`hanjuku_improve.py` は運用者専用で、
   自動実行の経路には接続されていない。
-- 半熟英雄スピードランは別コーナー（`manual_only = true`）で、同じ `hanjuku_corner` に
+- 半熟英雄 スピードランチャレンジは別コーナー（`manual_only = true`）で、同じ `hanjuku_corner` に
   `--game hanjuku-speedrun` を渡す専用operatorとWebUIから手動予約する。
-  最新セーブからの再開・第1話からの新規開始は元コーナー専用で、スピードランでは拒否される。
+  最新セーブからの再開・第1話からの新規開始は元コーナー専用で、半熟英雄 スピードランチャレンジでは拒否される。
   詳細は `docs/features/hanjuku-speedrun-corner.md`。
 
 ## 操作確認とトラブル

@@ -65,7 +65,7 @@ CORNER_LABELS = {
     "pacman4console": "パックマン",
     "nethack": "NetHack",
     ORIGINAL: "半熟英雄",
-    SPEEDRUN: "半熟英雄 スピードラン",
+    SPEEDRUN: "半熟英雄 スピードランチャレンジ",
     "paper": "暗号通貨",
     "meriken": "ソ連ゲーム91",
     "tsuitate": "ついたて将棋",

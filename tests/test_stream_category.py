@@ -364,6 +364,7 @@ class TestRunningView(StreamCategoryTestBase):
         for path in catalog.glob("*.toml"):
             self.assertIn(path.stem, VIEWER_GAME_NAMES)
         self.assertEqual(viewer_title_args("hanjuku-hero")[1], "半熟英雄")
+        self.assertEqual(viewer_title_args("hanjuku-speedrun")[1], "半熟英雄 スピードランチャレンジ")
         self.assertEqual(viewer_title_args("sorengame")[1], "ソ連ゲーム")
 
     def test_unknown_safe_id_is_explicit_and_bad_ids_are_rejected(self) -> None:
