@@ -342,7 +342,7 @@ def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: di
     return ProviderResult(0, output=output)
 
 
-_LOW_REASONING_LABELS = frozenset({"CORNER:jiji-news-briefing"})
+_LOW_REASONING_LABELS = frozenset({"CORNER:jiji-news-briefing", "CORNER:trpg-scenario"})
 
 
 def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
@@ -369,7 +369,8 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
             spec.provider.removesuffix("-api"), spec.model or "", _direct_env(spec, env))
         content = user_content(request.prompt, request.images)
         # Lane generation uses the "generation" ceilings, not the Discord chat ones.
-        # Only the slide-JSON corner opts in; other lanes keep their models' defaults.
+        # JSON-output corners that must not spend the ceiling on reasoning opt in;
+        # other lanes keep their models' defaults.
         extra = {"low_reasoning": True} if request.label in _LOW_REASONING_LABELS else {}
         output = _direct_http.complete_chat_once(
             settings, [{"role": "user", "content": content}],
