@@ -42,6 +42,25 @@ def test_deterministic_fallback_is_reproducible_and_bounded():
     assert gen.validate_generated_scenario(first) == first
 
 
+def test_deterministic_fallback_cases_explain_the_contradiction_concretely():
+    assert len(gen._FALLBACK_CASES) == 4
+    for case in gen._FALLBACK_CASES:
+        opening = case["opening"]
+        assert "複数の説明が食い違う記録" not in opening
+        assert "『" in opening and "』" in opening
+        assert any(ch.isdigit() for ch in opening)
+        assert "食い違" in opening or "ように見える" in opening
+        assert len(case["middle"]) > 40
+        assert "両立しない" in case["final"] or "記録と違う" in case["final"]
+
+
+def test_generation_prompt_requires_concrete_contradiction_details():
+    prompt = gen._prompt("seed", 8)
+    assert "どの記録や証言が・どう食い違うか" in prompt
+    assert "抽象句だけで済ませない" in prompt
+    assert "残っている矛盾を具体的に整理" in prompt
+
+
 def test_generated_graph_rejects_cycles_and_unreachable_scenes():
     cycle = _story(next1="s2")
     cycle["scenes"][1]["next"] = {"1": "s1", "2": None}
