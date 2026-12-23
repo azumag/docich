@@ -31,7 +31,7 @@ from .corner_catalog import (
     rotation_enabled,
     schedule_mode,
 )
-from . import corner_notice, corner_timetable
+from . import corner_notice, corner_timetable, corner_tuning
 from .corner_adapters import (
     make_corner_adapter,
     CornerExecutionCoordinator,
@@ -365,8 +365,19 @@ class CornerRotationManager:
         self.cooldown_seconds = cooldown_seconds(g)
         # Fixed interval-mode cadence, or None for the 24h/N target.
         self.configured_interval = configured_interval_seconds(g)
-        self.explicit_post_corner_gap_seconds = {
+        base_gaps = {
             duration_class: configured_post_corner_gap_seconds(g, duration_class)
+            for duration_class in DURATION_CLASSES
+        }
+        self._tuning = corner_tuning.read(g)
+        gap_overrides = {
+            duration_class: minutes * 60.0
+            for duration_class, minutes in self._tuning["gaps"].items()
+        }
+        self.explicit_post_corner_gap_seconds = {
+            duration_class: (gap_overrides[duration_class]
+                             if duration_class in gap_overrides
+                             else base_gaps[duration_class])
             for duration_class in DURATION_CLASSES
         }
         self.prediction_hold_wait_seconds = prediction_hold_wait_seconds(g)
@@ -389,6 +400,23 @@ class CornerRotationManager:
         # it to keep ``reason_since`` at the moment the reason first appeared.
         self._saved_reason = None
         self._occupancy_logged = set()
+
+    def _boost_for(self, corner_id, at):
+        boost = self._tuning.get("boosts", {}).get(corner_id)
+        if isinstance(boost, dict) and boost.get("until", 0) > at:
+            return boost
+        return None
+
+    def _cooldown_for(self, corner_id, at):
+        boost = self._boost_for(corner_id, at)
+        factor = float(boost.get("cooldown_factor", 1.0)) if boost else 1.0
+        return max(0.0, self.cooldown_seconds * factor)
+
+    def _active_boost_ids(self, at):
+        return [
+            corner for corner in self._tuning.get("boosts", {})
+            if self._boost_for(corner, at) is not None
+        ]
 
     @contextmanager
     def locked(self):
@@ -1845,20 +1873,26 @@ class CornerRotationManager:
         duration_class = getattr(corner, "duration_class", "medium")
         explicit = self.explicit_post_corner_gap_seconds.get(duration_class)
         if explicit is not None:
-            return explicit
-        if eligible is None:
-            eligible, _ = self._eligible()
-        if state is not None:
-            interval = self._fixed_round_interval(state, eligible)
+            gap = explicit
         else:
-            interval = self._target_interval(eligible)
-        if interval is None:
-            # No currently eligible corner means no automatic dispatch either;
-            # keep the dormant ledger inert rather than making it immediately due.
-            return DAY
-        if duration_class == "very_short":
-            return interval / 4.0
-        return interval / 2.0 if duration_class == "short" else interval
+            if eligible is None:
+                eligible, _ = self._eligible()
+            if state is not None:
+                interval = self._fixed_round_interval(state, eligible)
+            else:
+                interval = self._target_interval(eligible)
+            if interval is None:
+                # No currently eligible corner means no automatic dispatch either;
+                # keep the dormant ledger inert rather than making it immediately due.
+                return DAY
+            if duration_class == "very_short":
+                gap = interval / 4.0
+            else:
+                gap = interval / 2.0 if duration_class == "short" else interval
+        boost = self._boost_for(corner_id, timestamp(self.clock()))
+        if boost is not None:
+            gap = max(60.0, gap * float(boost.get("gap_factor", 1.0)))
+        return gap
 
     def _completion_due_at(self, corner_id, finished, eligible=None, state=None):
         """Next due time after one corner completed normally.
@@ -1931,7 +1965,7 @@ class CornerRotationManager:
                 excluded[corner.id] = "adapter-unavailable"
         return result, excluded
 
-    def _least_cooled_corner(self, history, eligible, reserved_corner=None):
+    def _least_cooled_corner(self, history, eligible, reserved_corner=None, *, at=None):
         """The eligible corner with the shortest remaining cooldown.
 
         The rolling cooldown is the basic rule, but it must not leave the
@@ -1955,7 +1989,11 @@ class CornerRotationManager:
                 latest[corner] = at
         if not latest:
             return None
-        return min(latest, key=lambda corner: (latest[corner], corner))
+        at = timestamp(self.clock()) if at is None else at
+        return min(
+            latest,
+            key=lambda corner: (latest[corner] + self._cooldown_for(corner, at), corner),
+        )
 
     # --- advance notice for the next corner ---------------------------------
     # The next corner is decided before it is due (the same seeded ranking the
@@ -1964,10 +2002,13 @@ class CornerRotationManager:
     # request UUIDs never leave this ledger.
     def _auto_candidates(self, state, eligible, at, reserved_corner):
         """Eligible auto corners whose rolling cooldown is clear at ``at``."""
-        recent = {
-            row["corner"] for row in state["history"]
-            if row["at"] > at - self.cooldown_seconds
-        }
+        recent = set()
+        eligible_set = set(eligible)
+        for row in state["history"]:
+            corner = row.get("corner")
+            if (corner in eligible_set
+                    and row["at"] > at - self._cooldown_for(corner, at)):
+                recent.add(corner)
         return [c for c in eligible if c not in recent and c != reserved_corner]
 
     def _rank(self, state, corner):
@@ -2017,6 +2058,7 @@ class CornerRotationManager:
             least_cooled = self._least_cooled_corner(
                 state["history"],
                 _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
+                at=max(due_at, now) if due_at is not None else now,
             )
             if least_cooled is not None:
                 candidates = [least_cooled]
@@ -2033,6 +2075,11 @@ class CornerRotationManager:
         an immediate/due manual takes the slot first, so generation waits.
         """
         if self.schedule_mode != "interval" or not eligible:
+            return None
+        if self._active_boost_ids(now):
+            # A temporary popular-corner boost needs the cooldown shortening
+            # to affect selection, which the fixed once-per-round timetable
+            # cannot express; fall back to rolling cooldown selection.
             return None
         if state.get("pending") is not None or state.get("manual_pending") is not None:
             return None
@@ -2211,7 +2258,8 @@ class CornerRotationManager:
         else:
             state.pop("timetable", None)
         cooling = any(
-            row.get("corner") == chosen and row["at"] > now - self.cooldown_seconds
+            row.get("corner") == chosen
+            and row["at"] > now - self._cooldown_for(chosen, now)
             for row in state["history"]
         )
         return chosen, False, cooling
@@ -2237,7 +2285,7 @@ class CornerRotationManager:
             return current["corner"], due_at, "auto"
         least_pool = _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible))
         if not candidates and self._least_cooled_corner(
-                state["history"], least_pool) == current["corner"]:
+                state["history"], least_pool, at=at) == current["corner"]:
             # The exhausted rotation promised the least-cooled corner; keep
             # that promise until another corner becomes the least cooled.
             return current["corner"], due_at, "auto"
@@ -3369,7 +3417,7 @@ class CornerRotationManager:
                 return {"status": "waiting", "reason": "already-running"}
             now = timestamp(self.clock())
             state = self.load(now)
-            if self.schedule_mode != "interval":
+            if self.schedule_mode != "interval" or self._active_boost_ids(now):
                 state.pop("timetable", None)
             self._remember_catalog(state)
             # Terminal corner state invalidates the durable records a dead run
@@ -3511,6 +3559,11 @@ class CornerRotationManager:
                     return outcome
                 eligible, excluded = self._eligible()
                 manual_eligible, _ = self._eligible(include_manual_only=True)
+                try:
+                    from . import corner_poll
+                    corner_poll.tick(self.g, now=now, eligible=eligible)
+                except Exception:
+                    pass
                 interval = self._fixed_round_interval(state, eligible)
                 state.update(
                     eligible=eligible, excluded=excluded,
@@ -3606,6 +3659,7 @@ class CornerRotationManager:
                         least_cooled = self._least_cooled_corner(
                             state["history"],
                             _without_corners(eligible, reserved_corner, failure_retry_exclusion(state, eligible)),
+                            at=now,
                         )
                         if least_cooled is not None:
                             candidates = [least_cooled]
@@ -3672,11 +3726,12 @@ class CornerRotationManager:
                         reused_while_cooling = any(
                             r["corner"] == pending["corner"]
                             and r["at"] > selected_at
-                            and r["at"] > now - self.cooldown_seconds
+                            and r["at"] > now - self._cooldown_for(pending["corner"], now)
                             for r in state["history"]
                         )
                         cooling = any(
-                            r["corner"] == pending["corner"] and r["at"] > now - self.cooldown_seconds
+                            r["corner"] == pending["corner"]
+                            and r["at"] > now - self._cooldown_for(pending["corner"], now)
                             for r in state["history"]
                         )
                         if reused_while_cooling or (cooling and not pending.get("cooldown_exempt")):

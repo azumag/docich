@@ -108,6 +108,23 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
   `started_at` / `ends_at` をepoch秒でjobへ明示する（`--started-at` / `--ends-at`）。
   次コーナーが先にstateを書き換えても、jobは自分のコーナー期間だけを評価する。
 
+## 視聴者アンケートによる自動調整（2026-12-24 オーナー決定）
+
+12時間ごとのTwitchアンケート（`games/soviet_now/workers/poll_worker.sh`）は、
+`tmp/state/corner_poll_plan.json` があればその計画に従って種類を切り替える。
+計画の生成と結果の適用は docich の `corner_poll.py` が担当し、既定の巡回は
+`casual → popular → casual → interval`（`DOCICH_CORNER_POLL_KINDS` で変更可）。
+
+- `casual`: 従来どおりAIが雑談アンケートを生成。ローテーションへの影響なし。
+- `popular`: 「また見たいコーナーは？」を自動抽選対象から最大4件で尋ねる。
+  0票・同票・不明時は変更なし。単独1位が出たら、そのコーナーを24時間だけ
+  ブーストする（cooldownと終了後ギャップをそれぞれ0.5倍）。ブースト中は固定一巡の
+  タイムテーブルを使わず、rolling cooldown選択に戻して短縮を効かせる。
+- `interval`: 「コーナーの間隔は？」（5分短く / 今のまま / 5分長く）を尋ねる。
+  過半数のときだけ、既知の `*_gap_minutes` をまとめて±5分（5〜60分の範囲）調整する。
+- 調整値は `state_dir/corner_tuning.json` に保存し、削除すればTOMLの値に戻る。
+  緊急停止は `DOCICH_CORNER_POLL=0`。
+
 ## 時間と重複排除（interval mode）
 
 - 通常終了後の待ち時間は、終えたcornerの `duration_class` に対応する
