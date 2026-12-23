@@ -385,7 +385,8 @@ SOREN_DUPLICATE_REPAIR_REASONS = frozenset({
     "score_history_mismatch", "eval_history_mismatch",
     "archive_referenced_elsewhere", "current_run_target",
     "accumulated_target", "concurrent_update", "write_failed",
-    "unexpected_failure",
+    "unexpected_failure", "plan_exception_index", "plan_exception_type",
+    "plan_exception_value",
 })
 SOREN_DUPLICATE_REPAIR_INT_KEYS = (
     "duplicate_count", "rolling_games_total_before", "rolling_games_total_after",

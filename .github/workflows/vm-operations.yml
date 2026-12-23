@@ -1528,7 +1528,8 @@ jobs:
               "score_history_mismatch", "eval_history_mismatch",
               "archive_referenced_elsewhere", "current_run_target",
               "accumulated_target", "concurrent_update", "write_failed",
-              "unexpected_failure", "missing",
+              "unexpected_failure", "plan_exception_index",
+              "plan_exception_type", "plan_exception_value", "missing",
           }
           if status not in allowed_status:
               status = "invalid"
