@@ -197,6 +197,38 @@ def test_rotation_last_result_projection_is_fixed_and_bounded(tmp_path):
     assert "free-text" not in json.dumps(output)
 
 
+def test_trpg_corner_projection_is_fixed_and_includes_session_end_reason(tmp_path):
+    module = load_collector()
+    (tmp_path / "trpg_corner_state.json").write_text(json.dumps({
+        "schema_version": 1,
+        "game": "trpg-view",
+        "status": "completed",
+        "end_reason": "session-unavailable",
+        "requested_at": 10,
+        "started_at": 20,
+        "completed_at": 80,
+        "rotation_request_id": "DO-NOT-PUBLISH-REQUEST",
+        "previous_runtime_identity": {"lease_id": "DO-NOT-PUBLISH-LEASE"},
+        "restored_runtime_identity": {"lease_id": "DO-NOT-PUBLISH-LEASE"},
+        "last_error": "DO-NOT-PUBLISH-ERROR",
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["trpg_corner"]
+    assert projection["present"] is True
+    assert projection["readable"] is True
+    assert projection["status"] == "completed"
+    assert projection["game"] == "trpg-view"
+    assert projection["end_reason"] == "session-unavailable"
+    assert projection["completed_at"] == 80
+    serialized = json.dumps(output)
+    assert "DO-NOT-PUBLISH" not in serialized
+    assert "rotation_request_id" not in serialized
+    assert "runtime_identity" not in serialized
+    assert "last_error" not in projection
+    assert "DO-NOT-PUBLISH-ERROR" not in serialized
+
+
 def test_trpg_ledger_projection_is_fixed_and_never_emits_ledger_text(tmp_path):
     module = load_collector()
     directory = tmp_path / "trpg"
