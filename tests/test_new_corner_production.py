@@ -75,6 +75,7 @@ from docich.adapters.new_corner_program import (  # noqa: E402
     NewCornerProgramViewAdapter,
     new_corner_view_game_config,
 )
+from docich.adapters import make_coordinator_adapter  # noqa: E402
 from docich.naming import runtime_names  # noqa: E402
 from docich.web_material import VerifiedWebBundle, VerifiedWebMaterial  # noqa: E402
 
@@ -1446,6 +1447,66 @@ def _program_adapter(tmp_path, *, generation=4, config_text='[new_corner]\ndraft
         ),
     )
     return NewCornerProgramViewAdapter(g, _spec(tmp_path, generation=generation))
+
+
+def _viewer_arg(command, flag):
+    return command[command.index(flag) + 1]
+
+
+def test_kenbun_topic_viewer_owns_the_full_broadcast_frame(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    base = _program_adapter(tmp_path)
+    base.g.display.viewport_x = 0
+    base.g.display.viewport_y = 90
+    base.g.display.viewport_width = 960
+    base.g.display.viewport_height = 540
+    adapter = make_coordinator_adapter(base.g, _spec(tmp_path, generation=5))
+
+    viewer = adapter._viewer_command()
+
+    assert (_viewer_arg(viewer, "--x"), _viewer_arg(viewer, "--y")) == ("0", "0")
+    assert (_viewer_arg(viewer, "--width"), _viewer_arg(viewer, "--height")) == ("1280", "720")
+    assert "--window-size=1280,720" in viewer
+    assert f"--app=http://127.0.0.1:{port_for(CORNER_ID)}/broadcast" in viewer
+
+
+def test_kenbun_topic_viewer_falls_back_to_viewport_without_display_size(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    base = _program_adapter(tmp_path)
+    base.g.display.width = 0
+    base.g.display.height = 0
+    base.g.display.viewport_x = 0
+    base.g.display.viewport_y = 90
+    base.g.display.viewport_width = 960
+    base.g.display.viewport_height = 540
+    adapter = make_coordinator_adapter(base.g, _spec(tmp_path, generation=5))
+
+    viewer = adapter._viewer_command()
+
+    assert (_viewer_arg(viewer, "--x"), _viewer_arg(viewer, "--y")) == ("0", "90")
+    assert (_viewer_arg(viewer, "--width"), _viewer_arg(viewer, "--height")) == ("960", "540")
+    assert "--window-size=960,540" in viewer
+
+
+def test_default_new_corner_view_keeps_the_game_viewport(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    adapter = _program_adapter(tmp_path)
+    adapter.g.display.viewport_x = 0
+    adapter.g.display.viewport_y = 90
+    adapter.g.display.viewport_width = 960
+    adapter.g.display.viewport_height = 540
+
+    viewer = adapter._viewer_command()
+
+    assert (_viewer_arg(viewer, "--x"), _viewer_arg(viewer, "--y")) == ("0", "90")
+    assert (_viewer_arg(viewer, "--width"), _viewer_arg(viewer, "--height")) == ("960", "540")
+    assert "--window-size=960,540" in viewer
 
 
 def test_program_adapter_declares_bounded_generation_preflight_outside_lock():

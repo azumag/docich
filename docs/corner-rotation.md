@@ -62,6 +62,13 @@ lockを使い、毎分lockを先に取った方がdispatchして、そのプロ�
 消化でそのentryが黙って捨てられる。rotation tickを回すunitは同じゲート環境を持たせる
 （`docs/operations/paper-corner-environment.md`）。
 
+見聞（kenbun）の各トピックは配信ネイティブの情報画面として、`display.width/height`
+（本番 1280×720）が既知なら `(0, 0, width, height)` の全画面に提示し、コーナー中だけ
+ステータス枠・通知枠を覆う（2026-12-23 オーナー依頼）。ビューHTMLは960×540を基準に
+縦横比維持で拡大し、`display.width/height` が無い環境では従来の `viewport` へ fallback
+する。枠の位置・サイズは変更せず、終了は既存 GameSwitch の復帰経路で元画面へ戻す。
+見聞以外の新規コーナー（research-paper・ai-civilization-observer）は従来の viewport のまま。
+
 ## dispatch policy（`schedule_mode`）
 
 - `interval`: 通常終了したcornerの `duration_class` ごとの終了後ギャップで次を待つ。

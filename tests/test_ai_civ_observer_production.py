@@ -207,6 +207,25 @@ def test_coordinator_routes_ai_civ_view_to_custom_adapter_before_generic(tmp_pat
     assert len(set(PORTS.values())) == len(PORTS)
 
 
+def test_ai_civ_viewer_keeps_the_game_viewport(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    g = _global(tmp_path)
+    g.display.viewport_x = 0
+    g.display.viewport_y = 90
+    g.display.viewport_width = 960
+    g.display.viewport_height = 540
+
+    viewer = make_coordinator_adapter(g, _spec(tmp_path))._viewer_command()
+
+    assert viewer[viewer.index("--x") + 1] == "0"
+    assert viewer[viewer.index("--y") + 1] == "90"
+    assert viewer[viewer.index("--width") + 1] == "960"
+    assert viewer[viewer.index("--height") + 1] == "540"
+    assert "--window-size=960,540" in viewer
+
+
 def test_base_url_allowlist_is_fail_closed():
     assert validate_base_url(BASE_URL) == BASE_URL
     for bad in (
