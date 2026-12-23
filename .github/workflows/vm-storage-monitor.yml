@@ -125,19 +125,19 @@ jobs:
             if extracted="$(grep -Eoxm1 'VM operation rejected: [a-z][a-z0-9_]{0,63}' "$error_file")"; then
               reason="${extracted#VM operation rejected: }"
             fi
-            busy=0
-            if [[ "$reason" == 'gateway_busy' ]]; then
-              busy=1
+            deploy_race=0
+            if [[ "$reason" == 'gateway_busy' || "$reason" == 'checkout_source_unavailable' ]]; then
+              deploy_race=1
             fi
             echo 'severity=warn' >> "$GITHUB_OUTPUT"
             echo 'summary=diagnostics_unavailable=1' >> "$GITHUB_OUTPUT"
             echo 'worker_context=unavailable=1' >> "$GITHUB_OUTPUT"
             echo "diagnostics_reason=$reason" >> "$GITHUB_OUTPUT"
-            echo "gateway_busy=$busy" >> "$GITHUB_OUTPUT"
+            echo "deploy_race=$deploy_race" >> "$GITHUB_OUTPUT"
             echo "::warning::Production diagnostics probe is unavailable (reason=${reason})."
             exit 0
           fi
-          echo 'gateway_busy=0' >> "$GITHUB_OUTPUT"
+          echo 'deploy_race=0' >> "$GITHUB_OUTPUT"
           echo 'diagnostics_reason=none' >> "$GITHUB_OUTPUT"
           printf '%s\n' "$diagnostics_json" > "$RUNNER_TEMP/runtime-diagnostics.json"
           python3 ops/vm_actions/summarize_runtime_queue_attribution.py "$RUNNER_TEMP/runtime-diagnostics.json" >> "$GITHUB_OUTPUT"
@@ -375,11 +375,11 @@ jobs:
           SUMMARY: ${{ steps.runtime.outputs.summary }}
           WORKER_CONTEXT: ${{ steps.runtime.outputs.worker_context }}
           DIAGNOSTICS_REASON: ${{ steps.runtime.outputs.diagnostics_reason }}
-          GATEWAY_BUSY: ${{ steps.runtime.outputs.gateway_busy }}
+          DEPLOY_RACE: ${{ steps.runtime.outputs.deploy_race }}
         run: |
           set -euo pipefail
-          if [[ "$GATEWAY_BUSY" == '1' ]]; then
-            echo "VM gateway stayed busy during the bounded retry; existing runtime alerts are left unchanged."
+          if [[ "$DEPLOY_RACE" == '1' ]]; then
+            echo "A deploy operation is in flight or the requested checkout is not staged yet; existing runtime alerts are left unchanged."
             exit 0
           fi
           prefix='[VM runtime]'

@@ -31,20 +31,22 @@ class DiagnosticsMonitorBusyRetryContractTest(unittest.TestCase):
             self.assertNotIn('cat "$err"', text)
             self.assertNotIn('cat "$error_file"', text)
 
-    def test_busy_storage_probe_leaves_runtime_alert_state_unchanged(self):
+    def test_deploy_race_storage_probe_leaves_runtime_alert_state_unchanged(self):
         self.assertIn("diagnostics_reason=$reason", self.storage)
-        self.assertIn("gateway_busy=$busy", self.storage)
-        self.assertIn('if [[ "$GATEWAY_BUSY" == \'1\' ]]; then', self.storage)
+        self.assertIn("\"$reason\" == 'checkout_source_unavailable'", self.storage)
+        self.assertIn("deploy_race=$deploy_race", self.storage)
+        self.assertIn('if [[ "$DEPLOY_RACE" == \'1\' ]]; then', self.storage)
         self.assertIn("existing runtime alerts are left unchanged", self.storage)
         self.assertLess(
             self.storage.index("existing runtime alerts are left unchanged"),
             self.storage.index("prefix='[VM runtime]'"),
         )
 
-    def test_busy_headroom_probe_leaves_diagnostics_alert_state_unchanged(self):
+    def test_deploy_race_headroom_probe_leaves_diagnostics_alert_state_unchanged(self):
         self.assertIn("diagnostics_reason=$reason", self.headroom)
-        self.assertIn("gateway_busy=$busy", self.headroom)
-        self.assertIn('if [[ "$GATEWAY_BUSY" == \'1\' ]]; then', self.headroom)
+        self.assertIn("\"$reason\" == 'checkout_source_unavailable'", self.headroom)
+        self.assertIn("deploy_race=$deploy_race", self.headroom)
+        self.assertIn('if [[ "$DEPLOY_RACE" == \'1\' ]]; then', self.headroom)
         self.assertIn("existing diagnostics alerts are left unchanged", self.headroom)
         self.assertLess(
             self.headroom.index("existing diagnostics alerts are left unchanged"),
