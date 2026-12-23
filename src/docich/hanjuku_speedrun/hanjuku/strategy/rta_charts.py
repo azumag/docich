@@ -16,6 +16,7 @@ recorded with each decision; the chart grows where no rule matched.
   marching_max                     sorties still on the road
   generals_min / generals_max      generals known to be ours
   gold_min / gold_max              the last gold read
+  missing                          generals no longer in the army, all of them
 ``send``: sorties wanted now, best first. One that cannot start (general away,
   castle not ours, target taken or already being marched at) is skipped.
   ``general`` '*' is the strongest known non-hero general at the source;
@@ -169,6 +170,11 @@ RULES = {
          'set': {'hold_checks': True, 'hold_moves': True, 'boss_marches': 0, 'boss_only': True}},
         {'id': '2-boss', 'when': {'boss_open': True}, 'send': BOSS_SEND_2,
          'set': {'hold_checks': True, 'hold_moves': True, 'boss_marches': 1, 'boss_only': True}},
+        # The rules below give the whole east to ヴィーナス and forbid other
+        # attacks. Production lost her to クイーン (g1841, 2026-12-24): without
+        # her only ゼウス's first sortie matched and nobody attacked again.
+        {'id': '2-no-venus', 'when': {'missing': ('ヴィーナス',), 'boss_open': False},
+         'set': {'chart_only': False, 'hold_moves': False, 'bare': False}},
         *(
             {'id': f'2-retake-{number}', 'when': {'lost': (castle,), 'boss_open': False},
              'send': (

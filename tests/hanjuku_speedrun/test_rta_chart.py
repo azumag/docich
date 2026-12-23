@@ -278,3 +278,17 @@ def test_with_nobody_to_send_the_marched_on_castle_is_read_first():
     assert [(o['source'], o['target'], o['roster_probe']) for o in out] == [('スペンソニア', BOSS_1, True)]
     mem['arrival_probe_tick'] = {'スペンソニア': 60}
     assert rta_chart.arrange(mem, {}, request({c: [] for c in NORMAL_1})) == {}
+
+
+def test_chapter_two_without_venus_lets_the_mechanical_plan_attack():
+    home, venus = chart.home_castle(2), 'ヴィーナス'
+    mem = memory(chapter=2)
+    assert rta_chart.param(mem, 'chart_only')                 # no list read yet
+    mem['world'] = {'garrison': {home: ['どうし', 'ココット']}}
+    assert rta_chart.param(mem, 'chart_only') is False
+    mem['world']['sorties'] = {'a': {'general': venus, 'status': 'arrived'}}
+    assert rta_chart.param(mem, 'chart_only')                 # in her battle
+    mem['world']['general_location_unknown'] = [venus]
+    assert rta_chart.param(mem, 'chart_only') is False        # defeated
+    mem['world']['garrison']['ハドリバーグ'] = [venus]
+    assert rta_chart.param(mem, 'chart_only')

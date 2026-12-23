@@ -34,6 +34,7 @@ WHEN = {
     'shopped': lambda v: 'この話で月一を終えた' if v else 'この話でまだ月一を迎えていない',
     'marching_max': lambda v: f'行軍中が{v}隊以下',
     'generals_min': lambda v: f'将軍が{v}人以上', 'generals_max': lambda v: f'将軍が{v}人以下',
+    'missing': lambda v: f"{'・'.join(v)}を失っている",
     'gold_min': lambda v: f'所持金が{v}G以上', 'gold_max': lambda v: f'所持金が{v}G以下',
 }
 SET = {

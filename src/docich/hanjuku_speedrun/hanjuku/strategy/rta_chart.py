@@ -18,7 +18,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import PARAMS, RULES
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
 WHEN = frozenset({'captured', 'not_captured', 'lost', 'any_lost', 'all_normal', 'boss_open', 'stock', 'stock_short', 'shopped', 'marching_max',
-                  'generals_min', 'generals_max', 'gold_min', 'gold_max'})
+                  'generals_min', 'generals_max', 'gold_min', 'gold_max', 'missing'})
 # Measured 2026-12-23: アルマムーン→キカンドン, 182 cells, 2060 frames (34 s).
 # A free map is read about every 0.6-1.5 s; the margin covers the detours.
 OBSERVATIONS_PER_CELL = 0.27
@@ -45,7 +45,23 @@ def situation(mem) -> dict:
             'stock': _stock(mem), 'shopped': mem.get('rta_shopped') == chapter,
             'marching': len(marches(mem)),
             'generals': total.get('count') if isinstance(total, dict) else None,
-            'gold': mem.get('gold')}
+            'gold': mem.get('gold'), 'missing': lambda name: _missing(mem, name)}
+
+
+def _missing(mem, general) -> bool:
+    """Whether ``general`` is gone: lost sight of, or never in this chapter's lists.
+
+    Every army starts the chapter at home, so a list that was read without the
+    name, and no sortie by him since, means an earlier chapter lost him.
+    """
+    world = mem.get('world') or {}
+    lists = [names for key in ('garrison', 'garrison_partial')
+             for names in (world.get(key) or {}).values() if names]
+    if not lists or any(general in names for names in lists):
+        return False
+    return (general in (world.get('general_location_unknown') or ())
+            or not any(isinstance(row, dict) and row.get('general') == general
+                       for row in (world.get('sorties') or {}).values()))
 
 
 def _stock(mem) -> dict:
@@ -72,6 +88,8 @@ def matches(when, now) -> bool:
                      for card in want) is (key == 'stock')
         elif key == 'shopped':
             ok = now['shopped'] is want
+        elif key == 'missing':
+            ok = all(now['missing'](name) for name in want)
         elif key == 'marching_max':
             ok = now['marching'] <= want
         else:
