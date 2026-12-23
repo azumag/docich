@@ -67,6 +67,27 @@ _REWRITES = [
     (r'https?://\S+', ''),
 ]
 
+# ラジオはゲームをプレイしながら流しているため、ゲームの手を止める前提の
+# 言い回し（「ゲームの手を止めて聞いてください」等）は読み上げない。
+# 該当する文は文ごと落とし、前後の本文は残す。
+_GAME_STOP_SENTENCE = re.compile(
+    r'(?:^|(?<=[。！？\n]))[^。！？\n]*'
+    r'(?:'
+    r'(?:ゲーム|プレイ|操作|対戦)(?:の)?(?:手|進行)を(?:止め|とめ|休め)(?:て|た|る|ます|ました|、)'
+    r'|(?:ゲーム|プレイ)(?:を|は)(?:一旦|いったん|少し|ちょっと|今)?(?:止め|とめ|中断し|離れ|一時停止し|停止し|ポーズし)(?:て|た|る|ます|ました)'
+    r'|手を(?:止め|とめ|休め)(?:て|た)(?:聞いて|聞い|お聞き|ご覧|ください)'
+    r')'
+    r'[^。！？\n]*[。！？]?'
+)
+
+
+def strip_game_stop_phrases(text: str) -> str:
+    """ゲームを止める前提の文を落とす（ラジオはプレイしながら放送している）。"""
+    if not isinstance(text, str) or not text:
+        return text
+    out = _GAME_STOP_SENTENCE.sub('', text)
+    return re.sub(r'[ \t\u3000]+(?=[。！？])', '', out)
+
 
 def _is_chinese_line(s: str) -> bool:
     """No kana and many CJK ideographs -> Chinese."""
@@ -129,5 +150,6 @@ def sanitize_onair_text(text: str) -> str:
     for pat, repl in _REWRITES:
         out = re.sub(pat, repl, out, flags=re.IGNORECASE)
     out = re.sub(r'[#＃]', '', out)
+    out = strip_game_stop_phrases(out)
     out = _remove_chinese_sentences(out)
     return re.sub(r'\n{3,}', '\n\n', out).strip()
