@@ -733,13 +733,26 @@ def test_move_frozen_with_gameover_observation_is_allowed(topo):
     assert not topo.sent
 
 
-def test_move_frozen_without_gameover_observation_is_refused(topo):
+@pytest.mark.parametrize("age", [1200, 1799])
+def test_move_frozen_without_gameover_observation_waits_for_operator_threshold(topo, age):
     import json
     state = topo.root / "game_state.json"
     state.write_text(json.dumps({"state": "MOVE", "score": 42, "makeSorenCount": 1, "pieces": [1]}))
-    os.utime(state, (CLOCK - 1200, CLOCK - 1200))
+    os.utime(state, (CLOCK - age, CLOCK - age))
     with pytest.raises(RecoveryRefused):
         topo.effects.preflight()
+    assert not topo.sent
+
+
+def test_move_frozen_without_gameover_observation_is_allowed_after_thirty_minutes(topo):
+    import json
+    state = topo.root / "game_state.json"
+    state.write_text(json.dumps({"state": "MOVE", "score": 42, "makeSorenCount": 1, "pieces": [1]}))
+    os.utime(state, (CLOCK - 1800, CLOCK - 1800))
+    inventory = topo.effects.preflight()
+    assert inventory["board"]["state"] == "MOVE"
+    topo.effects._verify_stopped_board(
+        {"inventory": {"board": inventory["board"]}}, state)
     assert not topo.sent
 
 

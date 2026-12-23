@@ -26,6 +26,13 @@ FILES = ("game_state.json", "game_history/latest.jsonl", "commands.txt",
          "tmp/markers/.soviet_created", "tmp/markers/.russia_created")
 PAUSES = ("soren_loop", "soviet_watchdog")
 OUTPUT = "runner_output.txt"
+STOPPED_BOARD_STATIC_S = 600
+# A MOVE board normally advances within seconds once the runner keeps sending
+# input.  Ten minutes already proves that the state file is not live enough
+# for the terminal-board paths, but abandoning a visibly mid-game round needs
+# a stronger operator gate; use thirty minutes unless fresh screen evidence
+# independently reports GAMEOVER (#3152/#7784).
+FROZEN_MOVE_RECOVERY_S = 1800
 
 
 class LinuxRecoveryEffects:
@@ -172,6 +179,15 @@ class LinuxRecoveryEffects:
             return False
         return True
 
+    @staticmethod
+    def _board_static_requirement(state, observation_gameover):
+        if state in {"STOP", "GAMEOVER"}:
+            return STOPPED_BOARD_STATIC_S
+        if state == "MOVE":
+            return (STOPPED_BOARD_STATIC_S if observation_gameover
+                    else FROZEN_MOVE_RECOVERY_S)
+        return None
+
     def preflight(self):
         if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
             raise RecoveryRefused("Linux pidfd containment unavailable")
@@ -188,15 +204,13 @@ class LinuxRecoveryEffects:
         state_path = self.root / "game_state.json"
         state = read_object(state_path)
         observation_gameover = self._screen_observation_gameover()
-        stopped_states = {"STOP", "GAMEOVER"}
-        if state.get("state") == "MOVE" and observation_gameover:
-            # Divergence: the board file is frozen at MOVE while the screen
-            # observation already reports GAMEOVER.  Treat the stale MOVE
-            # board as a stopped board for recovery (#3152).
-            stopped_states = {"MOVE", "STOP", "GAMEOVER"}
-        if state.get("state") not in stopped_states:
+        required_static = self._board_static_requirement(
+            state.get("state"), observation_gameover)
+        if required_static is None:
             raise RecoveryRefused("round is not a stopped board")
-        if self.clock() - state_path.stat().st_mtime < 600:
+        if self.clock() - state_path.stat().st_mtime < required_static:
+            if state.get("state") == "MOVE" and not observation_gameover:
+                raise RecoveryRefused("MOVE board has not been static for thirty minutes")
             raise RecoveryRefused("stopped board has not been static for ten minutes")
         return dict(roots={name: self._identity(v[0]) for name, v in by_name.items()},
                     processes=[self._identity(rows[p]) for p in sorted(owned)], board=state,
@@ -293,11 +307,11 @@ class LinuxRecoveryEffects:
 
     def _verify_stopped_board(self, recovery, path):
         board = read_object(path)
-        allowed = {"STOP", "GAMEOVER"}
-        if board.get("state") == "MOVE" and self._screen_observation_gameover():
-            allowed.add("MOVE")
-        if (board != recovery["inventory"]["board"] or board.get("state") not in allowed
-                or self.clock() - path.stat().st_mtime < 600):
+        observation_gameover = self._screen_observation_gameover()
+        required_static = self._board_static_requirement(
+            board.get("state"), observation_gameover)
+        if (board != recovery["inventory"]["board"] or required_static is None
+                or self.clock() - path.stat().st_mtime < required_static):
             raise RecoveryRefused("live board changed before termination")
 
     def stop(self, recovery):

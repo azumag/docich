@@ -284,9 +284,11 @@ public guard を弱めたり、任意 command/argument を受けたりしませ�
 
 - canonical が sole active `sorengame`/`soren` の `ready` または `draining` でない、stop 操作中、
   または coordinator lock が使用中。
-- `game_state.json` が `STOP`/`GAMEOVER` でない、最終盤面変更から600秒未満、または未来のmtime。
-  保存後と最初のSIGKILL直前にも盤面・root・本人gateを再照合し、盤面/対象が変化したら
-  killせず拒否する。退避中の再書込/盤面再作成も検出し、退避した名前を空いている元の場所へ戻す。
+- `game_state.json` が `STOP`/`GAMEOVER`/回復可能な `MOVE` のいずれでもない、最終盤面変更からの静止時間不足、または未来のmtime。
+  `MOVE` は、schema 1 の新鮮な画面観測が `GAMEOVER` を示す場合は600秒、
+  その観測がない場合は1800秒以上の静止で対象にする。保存後と最初のSIGKILL直前にも
+  盤面・root・本人gateを再照合し、盤面/対象が変化したらkillせず拒否する。
+  退避中の再書込/盤面再作成も検出し、退避した名前を空いている元の場所へ戻す。
 - ゲーム root（`bash soren_loop.sh`、`bash soviet_watchdog.sh`、`node soviet_local.mjs`、
   `python3 -u strategy_runner.py`）をcwdとargvで各1つに特定できない。
   同じroleの祖先を持つbash forkは子孫扱い。tmuxのbridgeは独立root扱い。
