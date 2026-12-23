@@ -51,6 +51,30 @@ class TestTwitchGameConfig(unittest.TestCase):
                     str(tw.get("title_prefix") or "").strip(),
                     "title_prefix が必要",
                 )
+                tags = tw.get("tags")
+                if tags is not None:
+                    self.assertIsInstance(tags, list, "tags は配列")
+                    self.assertLessEqual(len(tags), 10, "tags は10件以内")
+                    self.assertEqual(len(tags), len(set(tags)), "tags に重複がある")
+                    for tag in tags:
+                        self.assertIsInstance(tag, str, "tags の要素は文字列")
+                        self.assertTrue(tag.strip(), "tags に空文字がある")
+                        self.assertEqual(tag, tag.strip(), "tags の前後に空白がある")
+                        self.assertLessEqual(len(tag), 25, "tags の各要素は25文字以内")
+                        self.assertFalse(
+                            any(c in tag for c in "\t\r\n"),
+                            "tags に制御文字がある",
+                        )
+
+    def test_speedrun_twitch_tags(self):
+        path = GAMES_DIR / "hanjuku-speedrun.toml"
+        with path.open("rb") as fh:
+            tw = tomllib.load(fh).get("twitch", {})
+        self.assertEqual(tw.get("tags"), ["RTA", "Speedrun", "スピードラン"])
+        original = GAMES_DIR / "hanjuku-hero.toml"
+        with original.open("rb") as fh:
+            original_tw = tomllib.load(fh).get("twitch", {})
+        self.assertFalse(original_tw.get("tags"))
 
     def test_known_category_ids(self):
         # IGDB 照合済みの対応表 (変更時は Twitch 実登録と再照合すること)。
