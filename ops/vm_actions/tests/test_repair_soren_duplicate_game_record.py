@@ -216,6 +216,10 @@ class RepairSorenDuplicateGameRecordTests(unittest.TestCase):
 
 
 class CollectorProjectionTests(unittest.TestCase):
+    def test_wrapper_exports_apply_to_python(self):
+        text = (ROOT / "ops" / "vm_actions" / "repair_soren_duplicate_game_record.sh").read_text()
+        self.assertIn('export APPLY="${APPLY:-0}"', text)
+
     def test_projects_only_fixed_fields(self):
         with tempfile.TemporaryDirectory(prefix="soren-dup-report-") as td:
             path = Path(td) / "report.json"
