@@ -602,6 +602,57 @@ def _collect_kick_oauth(now):
     return _collect_oauth_status(now, "kick_oauth", KICK_OAUTH_STATUSES, KICK_OAUTH_SCOPES)
 
 
+CHANNEL_POINT_REQUEST_STATUSES = frozenset({
+    "ok", "partial_error", "invalid_cost", "missing_channel_redemption_scope",
+    "reward_title_conflict", "twitch_not_configured", "twitch_token_invalid",
+    "token_validate_unavailable", "network_error", "twitch_unauthorized",
+    "twitch_rate_limited", "twitch_api_error", "reward_response_invalid",
+    "github_issue_create_failed", "github_issue_response_invalid",
+    "github_issue_search_failed",
+    "secret_scan_unclean", "secret_scanner_unavailable", "env_unreadable", "io_error",
+    "internal_error", "unknown",
+})
+CHANNEL_POINT_REQUEST_KINDS = frozenset({"game", "corner", "feature"})
+
+
+def _collect_channel_point_requests(now):
+    """Fixed health projection of the redemption-to-issue poller.
+
+    The producer record intentionally contains only enums, counts and a timestamp;
+    this collector still revalidates every field so issue URLs, reward IDs,
+    viewer names and viewer input can never escape through diagnostics.
+    """
+    path = _program_state_dir() / "channel_point_requests" / "status.json"
+    present, readable, data = _load_state_file(path, limit=4096)
+    result = {"present": present, "readable": readable, "status": "unknown",
+              "checked_at": None, "age_sec": None, "checked_at_future": None,
+              "created_issues": None, "fulfilled": None, "rate_limited": None,
+              "pending_fulfillment": None, "errors": [], "reward_kinds": []}
+    if not readable:
+        return result
+    status = data.get("status")
+    if isinstance(status, str) and status in CHANNEL_POINT_REQUEST_STATUSES:
+        result["status"] = status
+    result["checked_at"], checked = _twitch_oauth_timestamp(data.get("checked_at"))
+    if checked is not None:
+        result["checked_at_future"] = checked > now
+        if checked <= now:
+            result["age_sec"] = min(int(now - checked), 2**31 - 1)
+    for key in ("created_issues", "fulfilled", "rate_limited", "pending_fulfillment"):
+        value = data.get(key)
+        if type(value) is int and 0 <= value <= 100000:
+            result[key] = value
+    errors = data.get("errors")
+    if isinstance(errors, list) and len(errors) <= 10:
+        result["errors"] = sorted({item for item in errors
+                                   if isinstance(item, str) and item in CHANNEL_POINT_REQUEST_STATUSES})
+    kinds = data.get("reward_kinds")
+    if isinstance(kinds, list) and len(kinds) <= len(CHANNEL_POINT_REQUEST_KINDS):
+        result["reward_kinds"] = sorted({item for item in kinds
+                                         if isinstance(item, str) and item in CHANNEL_POINT_REQUEST_KINDS})
+    return result
+
+
 def _collect_soren_deadline_audit(soren, now):
     """Tiny liveness projection for the #5725 scanner; no paths or event text."""
     path = (Path(soren) / "tmp" / "state" / "soren_deadline_audit"
@@ -22515,6 +22566,7 @@ def main(argv):
         "twitch_oauth": _collect_twitch_oauth(now),
         "kick_oauth": _collect_kick_oauth(now),
         "auto_recovery": _collect_auto_recovery(),
+        "channel_point_requests": _collect_channel_point_requests(now),
         "stream_title_attempts": _collect_stream_title_attempts(
             soren, _program_state_dir(), now, title_sync
         ),
