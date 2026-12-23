@@ -23,6 +23,7 @@ import stat
 import sys
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 
 ROOT = Path("/home/ubuntu/soren")
@@ -194,6 +195,24 @@ def _score_line_stamp(line: str):
         return None, None
     stamp = ts[:19].replace("-", "").replace(":", "").replace("T", "_")
     return stamp, score
+
+
+def _stamp_seconds(stamp: str):
+    try:
+        return int(datetime.strptime(stamp, "%Y%m%d_%H%M%S").timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def _stamp_matches(stamp, candidates, tolerance=2):
+    seconds = _stamp_seconds(stamp)
+    if seconds is None:
+        return False
+    for candidate in candidates:
+        other = _stamp_seconds(candidate)
+        if other is not None and abs(seconds - other) <= tolerance:
+            return True
+    return False
 
 
 def _scan_archives(root: Path):
@@ -564,7 +583,7 @@ def _plan(root: Path):
         score_indices = []
         for idx in all_score_indices:
             stamp, _ = _score_line_stamp(score_lines[idx])
-            if not target_stamps or stamp in target_stamps:
+            if not target_stamps or _stamp_matches(stamp, target_stamps):
                 score_indices.append(idx)
     report["score_history_score_count_before"] = len(score_indices)
     if k == 0 and not target_stamps:
@@ -587,10 +606,8 @@ def _plan(root: Path):
         stamp, _ = _score_line_stamp(line)
         if stamp is None:
             continue
-        for candidate in score_dup_stamps:
-            if stamp == candidate:
-                eval_indices.append(idx)
-                break
+        if _stamp_matches(stamp, score_dup_stamps):
+            eval_indices.append(idx)
     report["eval_history_dup_count_before"] = len(eval_indices)
     if len(eval_indices) not in (1, EXPECTED_DUPLICATES):
         report["reason"] = "eval_history_mismatch"
