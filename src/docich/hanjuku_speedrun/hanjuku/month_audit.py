@@ -286,6 +286,8 @@ SIGNAL_LABELS = {
     'card_inventory_ignored': '切り札在庫を携行していない',
     'semantic_stall': '同一画面が停滞',
     'no_input_fallback': '無入力のフォールバック',
+    # owner 2026-12-23: 戦況が膠着して試走を打ち切ったら Issue 化する。
+    'battle_stalemate': '戦況の膠着で打ち切り',
     'unknown': '原因未分類',
 }
 SIGNAL_ORDER = tuple(SIGNAL_LABELS)
@@ -366,6 +368,7 @@ PRIMARY_LABELS = {
     'battle_menu_no_resource': '卵・切り札・退却・奥の手を実行せず閉じた',
     'sortie_without_cards': '切り札在庫があるのに非携行で出撃',
     'card_inventory_ignored': '切り札在庫を携行していない',
+    'battle_stalemate': '戦況の膠着で打ち切り',
     'unknown': '原因未分類',
 }
 PRIMARY_SIGNALS = (
@@ -7763,6 +7766,156 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
     return record
 
 
+STALEMATE_WINDOW_S = 1800.
+
+
+def _bounded_stalemate(value):
+    """Bounded stalemate facts (``rta.stalemate.summary``) for an incident record."""
+    value = value if isinstance(value, dict) else {}
+    bosses = value.get('bosses') if isinstance(value.get('bosses'), dict) else {}
+    kinds = value.get('last_kinds') if isinstance(value.get('last_kinds'), list) else []
+    at = value.get('last_at_ms')
+    named = {}
+    for name, step in list(bosses.items())[:6]:
+        name, step = _bounded_text(name, 48), _bounded_int(step, 0, 99)
+        if name and step is not None:
+            named[name] = step
+    out = {
+        'stages': _bounded_int(value.get('stages'), 0, 10 ** 6),
+        'chapter': _bounded_int(value.get('chapter'), 0, 99),
+        'seconds': _bounded_seconds(value.get('seconds')),
+        'limit': _bounded_int(value.get('limit'), 0, 10 ** 7),
+        'castles_best': _bounded_int(value.get('castles_best'), 0, 999),
+        'barrier_open': _bounded_bool(value.get('barrier_open')),
+        'season_kings': _bounded_int(value.get('season_kings'), 0, 99),
+        'boss_defeated': _bounded_bool(value.get('boss_defeated')),
+        'bosses': named or None,
+        'last_kinds': [text for text in (_bounded_text(kind, 24) for kind in kinds[:8])
+                       if text] or None,
+        'last_at_ms': at if type(at) in (int, float) and 0 <= at <= 10 ** 14 else None,
+    }
+    return {key: item for key, item in out.items() if item is not None}
+
+
+def record_stalemate(runtime, *, run, identity, rotation_request_id=None,
+                     terminal_evidence=None, now=None, spawn=True):
+    """Append one stalemate cut-off incident and file it as an issue.
+
+    The speedrun ends an attempt whose war reached no new stage for hours
+    (``rta/stalemate.py``). Owner 2026-12-23: an attempt that ends that way is
+    filed, so the war that went nowhere gets fixed. The corner owner calls this
+    after the terminal evidence is proved and before the runtime is torn down;
+    it does not depend on the open-month state, which is over by then. The id
+    is deterministic for the terminal frame, so a repeated corner tick cannot
+    append duplicates. One issue stays open per chapter; a recurrence there is
+    a comment on it.
+    """
+    from docich.hanjuku_speedrun.rta import stalemate
+    now = time.time() if now is None else float(now)
+    runtime = Path(runtime)
+    run = run if isinstance(run, dict) else {}
+    identity = identity if isinstance(identity, dict) else {}
+    evidence = terminal_evidence if isinstance(terminal_evidence, dict) else run
+    if (evidence.get('terminal_reason') or run.get('terminal_reason')) != stalemate.REASON:
+        return None
+    bot_state = _terminal_bot_state(runtime)
+    context_state = bot_state if isinstance(bot_state.get('policy'), dict) else run
+    context = _context(context_state)
+    mem = context_state.get('policy') if isinstance(context_state.get('policy'), dict) else {}
+    clock = evidence.get('stalemate')
+    clock = clock if isinstance(clock, dict) else run.get('stalemate')
+    progress = _bounded_stalemate(stalemate.summary(runtime, identity, clock))
+    chapter = (context or {}).get('chapter')
+    if type(chapter) is not int:
+        chapter = mem.get('chapter') if type(mem.get('chapter')) is int else progress.get('chapter')
+    month = (context or {}).get('month')
+    if not isinstance(month, str) or not month:
+        month = mem.get('month') if isinstance(mem.get('month'), str) else None
+    frame = evidence.get('frame_sha256') or run.get('frame_sha256')
+    frame = frame if isinstance(frame, str) else ''
+    observed_at = evidence.get('observed_at') if type(evidence.get('observed_at')) in (int, float) else now
+    runtime_id = identity.get('runtime_id') or run.get('runtime_id') or runtime.name
+    generation = identity.get('generation') if type(identity.get('generation')) is int else run.get('generation')
+    raw_id = f"{runtime_id}|{generation}|{stalemate.REASON}|{frame or observed_at}"
+    incident_id = hashlib.sha256(raw_id.encode('utf-8')).hexdigest()[:20]
+    for existing in load_incidents(runtime):
+        if existing.get('incident_id') == incident_id:
+            return existing
+    # The war's last minutes: what was lost and retaken, not the hours before.
+    rows = _read_decisions(runtime, max(0.0, now - STALEMATE_WINDOW_S), now, identity)
+    counts = _decision_counts(rows)
+    departures, launch_events = _departures(rows)
+    battle_count = sum(counts.get(name, 0) for name in counts
+                       if name.startswith('battle_') or name == 'monster_menu_choice')
+    signals = [stalemate.REASON]
+    for name in _signals(context, counts, None, departures, battle_count):
+        if name not in signals:
+            signals.append(name)
+    signals = signals[:8]
+    bot_version = bot_state.get('bot_version') or run.get('bot_version')
+    record = {
+        'schema': SCHEMA,
+        'event': stalemate.REASON,
+        'kind': stalemate.REASON,
+        'confidence': 'high',
+        'confidence_reasons': [
+            '新しい段階に上限時間まで到達せず、terminal_reason=battle_stalemate が永続化された',
+        ],
+        'chapter': chapter,
+        'month': month,
+        'stalemate': {
+            **progress,
+            'runtime_id': _bounded_text(runtime_id, 64),
+            'generation': _bounded_int(generation, 0, 10 ** 9),
+            'phase': _bounded_text(evidence.get('phase') or run.get('phase'), 32),
+            'tick': (context or {}).get('tick'),
+            'actions_sent': _bounded_int(evidence.get('actions_sent', run.get('actions_sent')), 0, 10 ** 9),
+            'bot_version': _bounded_text(bot_version, 80),
+            'rotation_request_id': _bounded_text(rotation_request_id, 64),
+            'captured': _names(mem.get('captured')),
+            'lost': _names(mem.get('lost')),
+            'terminal_evidence': {
+                'reason': _bounded_text(evidence.get('terminal_reason') or run.get('terminal_reason'), 32),
+                'evidence': _bounded_text(evidence.get('terminal_evidence'), 64),
+                'frame_sha256': _bounded_text(frame, 64),
+                'observations': _bounded_int(evidence.get('observations'), 0, 10 ** 9),
+            },
+        },
+        'plan': copy.deepcopy((context or {}).get('plan') or {}),
+        'world': copy.deepcopy((context or {}).get('world') or {}),
+        'flow': copy.deepcopy((context or {}).get('flow') or {}),
+        'stats': copy.deepcopy((context or {}).get('stats') or {}),
+        'battles': {'decisions': battle_count},
+        'signals': signals,
+        'decisions': {
+            'total': len(rows),
+            'counts': counts,
+            'coverage': None,
+            'before': _decision_rows(rows, 30),
+            'after': None,
+        },
+        'sorties': {'departures': departures, 'launch_events': launch_events},
+        'evidence': {
+            'runtime_dir': str(runtime.name),
+            'decisions': 'hanjuku_decisions.jsonl',
+            'events': 'hanjuku_events.jsonl',
+            'frames': 'hanjuku_frames/',
+            'bot_version': bot_version,
+            'identity': identity,
+        },
+        'created_at': now,
+    }
+    record['incident_id'] = incident_id
+    record['signature'] = stalemate.REASON
+    record['fingerprint'] = _fingerprint(chapter, stalemate.REASON, [])
+    record['auto_file'] = True
+    record = _shrink(record)
+    _append_incident(runtime, record)
+    if spawn:
+        spawn_issue_filer(runtime, record)
+    return record
+
+
 def load_incidents(runtime):
     """Sealed incidents, oldest first; never raises on a malformed line."""
     runtime = Path(runtime)
@@ -7796,6 +7949,10 @@ def _clock(value):
     if type(value) not in (int, float):
         return ''
     return dt.datetime.fromtimestamp(value, dt.timezone.utc).strftime('%H:%M:%SZ')
+
+
+def _known(value):
+    return '不明' if value is None else value
 
 
 _JST = dt.timezone(dt.timedelta(hours=9))
@@ -8289,6 +8446,7 @@ def render(record):
     boss_entry = boss.get('boss_entry') if isinstance(boss.get('boss_entry'), dict) else None
     recall = record.get('recall_event') or {}
     stall = record.get('corner_stall') or {}
+    stalemate = record.get('stalemate') or {}
     progress_row = record.get('progress') or {}
     progress = {**progress_row, 'month_start': month.get('month'), 'month_end': month.get('month_end')}
     battles = progress_row.get('battles') or {}
@@ -8301,7 +8459,9 @@ def render(record):
         f"- 判定: **{kind}** (confidence: {BT}{confidence}{BT})",
         f"- シグネチャ: {labels_text}",
         f"- ラン: {BT}{identity.get('runtime_id')}{BT} / generation {BT}{identity.get('generation')}{BT} / {BT}{(record.get('evidence') or {}).get('bot_version')}{BT}",
-        f"- 月: ch{month.get('chapter')} {_month_span(month)}（観測 {month.get('observations')}回 / {round(float(month.get('duration_s') or 0), 1)}秒 / max gap {round(float(month.get('max_gap_s') or 0), 1)}秒）",
+        (f"- 月: ch{record.get('chapter')} {record.get('month') or '不明'}"
+         if kind == 'battle_stalemate' else
+         f"- 月: ch{month.get('chapter')} {_month_span(month)}（観測 {month.get('observations')}回 / {round(float(month.get('duration_s') or 0), 1)}秒 / max gap {round(float(month.get('max_gap_s') or 0), 1)}秒）"),
         f"- 判定理由: {', '.join(record.get('confidence_reasons') or []) or 'なし'}",
     ]
     previous = record.get('previous_month_summary')
@@ -8314,7 +8474,9 @@ def render(record):
                         f"（観測 {previous.get('observations')}回 / {round(float(previous.get('duration_s') or 0), 1)}秒"
                         f" / max gap {round(float(previous.get('max_gap_s') or 0), 1)}秒）"
                         "——月初検出の証拠月はこちら")
-    if not camp:
+    if kind == 'battle_stalemate':
+        body.append(f"- 出撃: 直近{int(STALEMATE_WINDOW_S // 60)}分に発射 {sorties.get('departures')}")
+    elif not camp:
         body.append(f"- 出撃: 確定 {sorties.get('confirmed')} / 発射 {sorties.get('departures')} / order_start {sorties.get('order_start')} / order_launched {sorties.get('order_launched')}")
     body.append('')
     fault = record.get('fault') or {}
@@ -8373,6 +8535,36 @@ def render(record):
                f" / owners {silence.get('owners')}"
                f" / plan {silence.get('active_plan') or 'なし'}"]
               if (silence := stall.get('input_silence')) else []),
+            '',
+        ]
+    if stalemate:
+        bosses = stalemate.get('bosses') or {}
+        last_at = stalemate.get('last_at_ms')
+        evidence_row = stalemate.get('terminal_evidence') or {}
+        body += [
+            '### 膠着の打ち切り',
+            '',
+            f"- 前進なし: {_known(stalemate.get('seconds'))}秒（上限 {_known(stalemate.get('limit'))}秒）"
+            f" / 到達した段階の数 {_known(stalemate.get('stages'))}",
+            f"- 最後の前進: {' / '.join(stalemate.get('last_kinds') or []) or 'なし'}"
+            + (f"（{_clock(last_at / 1000)}）" if type(last_at) in (int, float) else ''),
+            f"- この章の到達: 城の同時保有 最高 {_known(stalemate.get('castles_best'))}"
+            f" / 封印 {'解除' if stalemate.get('barrier_open') else '未解除'}"
+            f" / 四季王 {_known(stalemate.get('season_kings'))}人"
+            f" / ボス撃破 {'済' if stalemate.get('boss_defeated') else 'なし'}",
+            *(["- ボス: " + ' / '.join(f"{name}（HPを{step}/4以上減）" for name, step in bosses.items())]
+              if bosses else []),
+            f"- ラン: {stalemate.get('runtime_id')} / generation {stalemate.get('generation')}"
+            f" / bot {stalemate.get('bot_version') or '不明'} / phase {stalemate.get('phase') or '不明'}"
+            f" / actions {_known(stalemate.get('actions_sent'))}",
+            f"- 奪取: {', '.join(stalemate.get('captured') or []) or 'なし'}"
+            f" / 失城: {', '.join(stalemate.get('lost') or []) or 'なし'}",
+            f"- 章/月: ch{record.get('chapter')} {record.get('month') or '不明'}"
+            f" / rotation_request_id {stalemate.get('rotation_request_id') or 'なし'}",
+            f"- terminal evidence: {evidence_row.get('evidence') or '不明'}"
+            f" / frame {(evidence_row.get('frame_sha256') or '不明')[:12]}",
+            "- 期待する動作: 戦況が膠着する前に、新しい段階（城の同時保有数の更新・封印の解除・"
+            "ボスとの接触・ボスHPの減少・四季王やボスの撃破）へ進めること。",
             '',
         ]
     if recall:
@@ -8665,7 +8857,7 @@ def render(record):
             '',
         ]
     body.append('### 直前の決定' if (camp or sortie or battle or stay or chikujou or recall
-                                     or stall or battle_menu or sortie_cards) else
+                                     or stall or stalemate or battle_menu or sortie_cards) else
                 ('### ボスフェーズの決定' if kind in ('boss_month_zero_sortie',
                                                      'boss_month_zero_unverified')
                  else '### フェーズ中の決定' if kind == 'boss_phase_no_battle'
@@ -8682,7 +8874,7 @@ def render(record):
     for row in rows:
         body.append(f"| {_clock(row.get('at'))} | {_cell(row.get('decision'))} | {_cell(row.get('chart_step'))} | {_md(row.get('general'))} | {_md(row.get('target'))} | {_md(row.get('reason'))} |")
     body += ['', '### 現在の計画' if (camp or sortie or battle or stay or chikujou or recall
-                                     or stall or battle_menu or sortie_cards or boss_month
+                                     or stall or stalemate or battle_menu or sortie_cards or boss_month
                                      or kind == 'boss_phase_no_battle')
              else '### 前月の計画', '',
              '| step | 状態 | 目的 | 出撃元 | 対象 | 将軍 |',
@@ -8728,6 +8920,22 @@ def render(record):
 
 def render_comment(record):
     """Compact recurrence comment for an existing open issue."""
+    if record.get('kind') == 'battle_stalemate':
+        stalemate = record.get('stalemate') or {}
+        last_at = stalemate.get('last_at_ms')
+        return '\n'.join([
+            *_issue_markers(record),
+            f"### 再発: ch{record.get('chapter')} {record.get('month') or ''}",
+            '',
+            f"- 前進なし: {_known(stalemate.get('seconds'))}秒（上限 {_known(stalemate.get('limit'))}秒）"
+            f" / 到達した段階の数 {_known(stalemate.get('stages'))}",
+            f"- 最後の前進: {' / '.join(stalemate.get('last_kinds') or []) or 'なし'}"
+            + (f"（{_clock(last_at / 1000)}）" if type(last_at) in (int, float) else ''),
+            f"- ラン: {stalemate.get('runtime_id')} / g{stalemate.get('generation')}"
+            f" / bot {stalemate.get('bot_version') or '不明'}",
+            f"- 発生: {_occurred_at(record.get('created_at')) or '不明'}",
+            f"- incident_id: {BT}{record.get('incident_id')}{BT}",
+        ])
     if record.get('kind') == 'soren_deadline_misplacement':
         event = record.get('soren_event') or {}
         actual = event.get('actual_new_piece') or {}
@@ -8932,6 +9140,11 @@ def _issue_title(record):
         label = ('画面停滞' if stall.get('reason') == 'screen_stalled' else '入力停滞')
         return (f"[半熟英雄] {label}でコーナー停止: ch{record.get('chapter')} "
                 f"g{stall.get('generation')}")[:100]
+    if kind == 'battle_stalemate':
+        # The speedrun cut-off (rta/stalemate.py). One rolling issue per chapter.
+        stalemate = record.get('stalemate') or {}
+        return (f"[半熟英雄] 戦況の膠着で打ち切り: ch{record.get('chapter')} "
+                f"g{stalemate.get('generation')}")[:100]
     if kind == 'recall_kikan_selected':
         recall = record.get('recall_event') or {}
         who = recall.get('general') or recall.get('goal') or '将軍不明'

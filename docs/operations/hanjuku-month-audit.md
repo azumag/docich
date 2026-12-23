@@ -427,6 +427,18 @@ pending 命令ごとに `order_start_blocker` の最初の阻止条件を
 - 記録・issue発行の失敗はteardownを止めず、stderrへ固定コードを出す。
 - 既存の「ボス戦闘ゼロ」「月内出撃ゼロ」などとは別シグネチャ。
 
+## 戦況の膠着で打ち切り（スピードラン, 2026-12-23）
+
+スピードランが前進なし2時間（第4・9・10・12話は4時間）で試走を打ち切った（`terminal_reason=battle_stalemate`、[`hanjuku-speedrun-corner.md`](../features/hanjuku-speedrun-corner.md) の「膠着の打ち切り」）とき、ローテーションへ戻る直前に、`battle_stalemate` のrecordを1件保存してIssueにする。
+
+- コーナーownerの `retro_corner` が terminal evidence を検証した後、`_finish_locked` の直前に `month_audit.record_stalemate` を呼ぶ（スピードラン側のモジュールだけが持つ。通常版は膠着で終わらない）。
+- `corner_stalled` の画面・入力停滞とは別のkind・題名・シグネチャ。画面も入力も動いているため、無変化秒は持たない。
+- 保存する内容: 前進なしの秒数・上限・到達した段階の数（`hanjuku_rta_progress.json` と終端の時計）・最後の前進の種類と時刻・この章の城の同時保有の最高・封印・四季王・ボスのHP段階・ボス撃破・奪取と失城・runtime/generation/bot_version/phase/actions・terminal evidence（frameのハッシュと観測数）・直近30分の決定（最後の30件と内訳）・flow/計画/在城/統計を1件32KB以内。
+- 題名は `[半熟英雄] 戦況の膠着で打ち切り: ch<章> g<generation>`（スピードランは `[半熟英雄スピードラン]`）。同じruntime/generation/frameは1回だけ。fingerprintは章単位なので、同じ章の再発は開いているIssueへのコメントになる。
+- 記録・Issue発行の失敗はteardownを止めず、stderrへ `[hanjuku-stalemate-audit] status=failed` を出す。
+- 起票の入/切は `corner_issue_setting` の `--game hanjuku-speedrun`（既定は入）。
+- 反映: 呼び出し側の `retro_corner` と `month_audit` は hotload の対象外（[`hanjuku-hotload-boundary.md`](hanjuku-hotload-boundary.md)）。deploy は稼働中のコーナーのプロセスを入れ替えないので、deploy 前から動いているコーナーは旧コードのままで、その試走が膠着で終わっても起票されない。deploy 後に始まるコーナーから効く（新しいプロセスが新コードを読む）。
+
 ## 戦闘Bメニューの無駄な開閉（v1410）
 
 戦闘中に `battle_menu` が開いた後、`卵`・`切り札`・`退却`・`奥の手` を

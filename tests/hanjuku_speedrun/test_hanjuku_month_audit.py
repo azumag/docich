@@ -4056,6 +4056,158 @@ def test_retro_corner_records_screen_stall_before_teardown():
     assert 'from .hanjuku import month_audit' in text
 
 
+# -- a stalemate cut-off is filed like a game over (owner 2026-12-23) ---------
+
+def _stalemate_run(frame='f', **extra):
+    return {
+        'terminal_reason': 'battle_stalemate',
+        'terminal_evidence': 'no_new_stage_within_limit',
+        'frame_sha256': frame * 64, 'observed_at': 1000.0, 'observations': 5000,
+        'actions_sent': 4200, 'phase': 'field',
+        'stalemate': {'stages': 7, 'chapter': 2, 'seconds': 7300.0, 'limit': 7200},
+        **extra}
+
+
+def _write_stage_file(runtime):
+    from docich.hanjuku_speedrun.rta import stalemate
+    (runtime / stalemate.FILE).write_text(json.dumps({
+        'schema': 1, **{key: IDENTITY[key] for key in stalemate.IDENTITY},
+        'stages': 7, 'chapter': 2,
+        'chapters': {'2': {'castles': 5, 'held': [0, 0], 'open': True, 'kings': 1,
+                           'beaten': False, 'bosses': {'クイーン': [90, 2]}, 'boss_tick': 3}},
+        'last': {'kinds': ['castles'], 'at': 990000}}), encoding='utf-8')
+
+
+def _record_stalemate(runtime, **kwargs):
+    run = kwargs.pop('run', None) or _stalemate_run()
+    return audit.record_stalemate(
+        runtime, run=run, identity=IDENTITY, rotation_request_id='req-stalemate',
+        terminal_evidence=run, now=1000, spawn=False, **kwargs)
+
+
+def test_stalemate_is_recorded_titled_and_rendered(runtime_dir):
+    final_state = state(2, '3-4', 900)
+    final_state['policy']['captured'] = ['アルマムーン']
+    final_state['policy']['lost'] = ['スタート']
+    (runtime_dir / 'hanjuku_bot.json').write_text(
+        json.dumps(final_state, ensure_ascii=False), encoding='utf-8')
+    _write_stage_file(runtime_dir)
+    record = _record_stalemate(runtime_dir)
+    assert record['kind'] == 'battle_stalemate'
+    assert record['auto_file'] is True
+    assert record['confidence'] == 'high'
+    assert (record['chapter'], record['month']) == (2, '3-4')
+    facts = record['stalemate']
+    assert (facts['stages'], facts['seconds'], facts['limit']) == (7, 7300.0, 7200)
+    assert (facts['castles_best'], facts['barrier_open'], facts['season_kings']) == (5, True, 1)
+    assert facts['bosses'] == {'クイーン': 2}
+    assert facts['last_kinds'] == ['castles']
+    assert facts['captured'] == ['アルマムーン'] and facts['lost'] == ['スタート']
+    assert facts['rotation_request_id'] == 'req-stalemate'
+    assert facts['generation'] == 1
+    title = audit._issue_title(record)
+    assert title == '[半熟英雄] 戦況の膠着で打ち切り: ch2 g1'
+    assert '停滞' not in title                   # not read as a screen or input stall
+    body = audit.render(record)
+    assert '### 膠着の打ち切り' in body
+    assert '前進なし: 7300.0秒（上限 7200秒） / 到達した段階の数 7' in body
+    assert '最後の前進: castles' in body
+    assert 'クイーン（HPを2/4以上減）' in body
+    assert '封印 解除' in body
+    assert '期待する動作' in body
+    assert 'None' not in body.split('### 直前の決定')[0]
+    comment = audit.render_comment(record)
+    assert comment.startswith('<!-- hanjuku-month-audit fingerprint=')
+    assert '### 再発: ch2 3-4' in comment
+    assert record['incident_id'] in comment
+    assert len(audit.load_incidents(runtime_dir)) == 1
+
+
+def test_stalemate_is_recorded_once(runtime_dir):
+    first = _record_stalemate(runtime_dir)
+    second = audit.record_stalemate(
+        runtime_dir, run=_stalemate_run(), identity=IDENTITY, now=1100, spawn=False)
+    assert first['incident_id'] == second['incident_id']
+    assert len(audit.load_incidents(runtime_dir)) == 1
+
+
+def test_other_terminal_reasons_are_not_filed_as_a_stalemate(runtime_dir):
+    run = _stalemate_run(terminal_reason='screen_stalled')
+    assert audit.record_stalemate(
+        runtime_dir, run=run, identity=IDENTITY, terminal_evidence=run,
+        now=1000, spawn=False) is None
+    assert audit.load_incidents(runtime_dir) == []
+
+
+def test_stalemate_without_stage_file_or_bot_state_is_still_filed(runtime_dir):
+    run = _stalemate_run()
+    del run['stalemate']
+    record = _record_stalemate(runtime_dir, run=run)
+    assert record['kind'] == 'battle_stalemate'
+    assert record['chapter'] is None
+    body = audit.render(record)
+    assert '### 膠着の打ち切り' in body
+    assert '前進なし: 不明秒（上限 不明秒）' in body
+    assert audit.render_comment(record)
+
+
+def test_stalemate_is_handed_to_the_issue_filer(runtime_dir):
+    run = _stalemate_run()
+    with patch.object(audit, 'spawn_issue_filer') as spawn:
+        record = audit.record_stalemate(
+            runtime_dir, run=run, identity=IDENTITY, terminal_evidence=run, now=1000)
+    spawn.assert_called_once_with(runtime_dir, record)
+    assert record['auto_file'] is True
+
+
+def test_stalemate_files_one_issue_per_chapter_and_comments_on_a_recurrence(runtime_dir):
+    from docich.corner_issue_setting import issue_title_for
+    final_state = state(2, '3-4', 900)
+    (runtime_dir / 'hanjuku_bot.json').write_text(
+        json.dumps(final_state, ensure_ascii=False), encoding='utf-8')
+    first = _record_stalemate(runtime_dir)
+    gh = FakeGh()
+    created = audit.file_issue(runtime_dir, gh=gh, scanner=lambda path: True, now=time.time())
+    assert created['status'] == 'created'
+    create = [call for call in gh.calls if call[:2] == ['issue', 'create']][0]
+    title = create[create.index('--title') + 1]
+    assert title.startswith(issue_title_for('hanjuku-speedrun', '[半熟英雄] 戦況の膠着で打ち切り:'))
+    assert title.startswith('[半熟英雄スピードラン] ')
+    assert '--label' in create and 'auto-generated' in create
+    # The same chapter again: a comment on the open issue, not a second issue.
+    second = _record_stalemate(runtime_dir, run=_stalemate_run(frame='a'))
+    assert second['fingerprint'] == first['fingerprint']
+    assert second['incident_id'] != first['incident_id']
+    gh = FakeGh(issues=[{'number': 7, 'title': title, 'body':
+                         f"<!-- hanjuku-month-audit fingerprint={first['fingerprint']} -->"}])
+    commented = audit.file_issue(runtime_dir, gh=gh, incident_id=second['incident_id'],
+                                 scanner=lambda path: True, now=time.time())
+    assert commented['status'] == 'commented' and commented['issue'] == 7
+    assert not [call for call in gh.calls if call[:2] == ['issue', 'create']]
+    assert '### 再発: ch2 3-4' in gh.comment_body
+
+
+def test_another_chapter_gets_its_own_stalemate_issue(runtime_dir, tmp_path):
+    other = tmp_path / 'runtimes' / 'g2-abcd5678'
+    other.mkdir(parents=True)
+    ch2 = _record_stalemate(runtime_dir)
+    run = _stalemate_run(stalemate={'stages': 3, 'chapter': 5, 'seconds': 7300.0, 'limit': 7200})
+    ch5 = audit.record_stalemate(other, run=run, identity=IDENTITY, terminal_evidence=run,
+                                 now=1000, spawn=False)
+    assert (ch2['chapter'], ch5['chapter']) == (2, 5)
+    assert ch2['fingerprint'] != ch5['fingerprint']
+
+
+def test_retro_corner_files_a_stalemate_before_teardown():
+    text = (Path(__file__).resolve().parents[2] / 'src/docich/retro_corner.py').read_text(
+        encoding='utf-8')
+    assert "'battle_stalemate'" in text
+    block = text[text.index("run.get('terminal_reason') == 'battle_stalemate'"):]
+    assert block.index('record_stalemate') < block.index(
+        'return self._finish_locked(latest, self._local_now())')
+    assert 'hanjuku-stalemate-audit' in block        # a filing failure is logged, never raised
+
+
 def _menu_state(menu=True):
     value = state(10, '1-1', 0)
     value['screen_kind'] = 'battle_menu' if menu else 'battle'

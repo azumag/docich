@@ -103,6 +103,20 @@ def test_another_runs_stages_are_ignored(tmp_path):
     assert stalemate.clock(tmp_path, {**IDENTITY, 'lease_id': 'other'}, None, 5) is None
 
 
+def test_the_summary_tells_how_far_the_chapter_got(tmp_path):
+    clock = {'stages': 3, 'chapter': 2, 'seconds': 7300., 'limit': stalemate.LIMIT_S}
+    assert stalemate.summary(tmp_path, IDENTITY, None) == {}            # no file, no clock
+    assert stalemate.summary(tmp_path, IDENTITY, clock) == clock        # the clock alone
+    note(tmp_path, {'chapter': 2, 'boss_defeated': 2})
+    note(tmp_path, {'chapter': 2, 'captured': NORMAL[:3]}, times=stalemate.CASTLE_CONFIRMATIONS)
+    out = stalemate.summary(tmp_path, IDENTITY, clock)
+    assert {key: out[key] for key in clock} == clock
+    assert (out['castles_best'], out['boss_defeated'], out['barrier_open']) == (3, True, False)
+    assert (out['last_kinds'], out['last_at_ms']) == (['castles'], 1)
+    # Another run's file is not this run's.
+    assert stalemate.summary(tmp_path, {**IDENTITY, 'lease_id': 'other'}, None) == {}
+
+
 def test_chapters_with_long_measured_clears_get_more_time():
     assert [c for c in range(1, 13) if stalemate.limit(c) > stalemate.LIMIT_S] == [4, 9, 10, 12]
 
