@@ -235,3 +235,31 @@ def test_the_payload_file_never_carries_the_endpoint(tmp_path):
     body.write_bytes(stored_body())
 
     assert "http" not in body.read_text(encoding="utf-8")
+
+
+def test_voice_markers_are_scoped_to_the_doushi_ranking_context(tmp_path, monkeypatch):
+    queue = tmp_path / "queue"
+    queue.mkdir()
+    monkeypatch.setattr(dn, "voice_queue_dir", lambda _g: queue)
+    for name in (
+        "comment_announce_1_doushi:ranking.txt",
+        "comment_announce_2_doushi:ranking.playing",
+        "comment_announce_3_other.txt",
+    ):
+        (queue / name).write_text("x", encoding="utf-8")
+    (queue / "comment_announce_1_doushi:ranking.meta.json").write_text(
+        "x", encoding="utf-8")
+
+    assert dn.voice_queue_observable(None) is True
+    assert dn.voice_items_in_flight(None) == 2
+    assert dn.cancel_pending(None, queue_dir=queue) == 1
+    assert not (queue / "comment_announce_1_doushi:ranking.txt").exists()
+    assert not (queue / "comment_announce_1_doushi:ranking.meta.json").exists()
+    assert (queue / "comment_announce_2_doushi:ranking.playing").exists()
+    assert (queue / "comment_announce_3_other.txt").exists()
+
+
+def test_estimated_speech_seconds_is_bounded():
+    assert dn.estimated_speech_seconds("") == 0.0
+    assert dn.estimated_speech_seconds("あ" * 100) > 0
+    assert dn.estimated_speech_seconds("あ" * 10000) == dn.ESTIMATED_SPEECH_MAX_S

@@ -116,6 +116,7 @@ corners = [
   # （docs/features/doushi-card-corner.md §5）。表示は 15 秒 × 4 ページ、上限は
   # doushi_corner.DEFAULT_DURATION_MINUTES（2分。duration_minutes 未指定時）。
   # 2026-11-23 オーナー承認: 読み上げを出す（doushi_narration.SPEECH_ENABLED）。
+  # 読み上げが再生待ち・再生中の間は最大14分まで延長して完了を待つ。
   # overlay の重複カードは出さない（画面は ranking view が表示する）。
   { id = "doushi-card", adapter = "doushi", duration_class = "very_short", game = "doushi-view", enabled = true, audio_enabled = true },
   # 連鎖パズル対戦 (#698): チャット参加 (!rensa join) つきの読み取り専用ビュー。

@@ -9,8 +9,10 @@ committed), never talks to Twitch and never writes rankings into state.
 
 The catalog entry is enabled for the 24h rotation since 2026-10-15 (owner
 approval) and can also be reserved from the WebUI manual queue
-(docs/features/doushi-card-corner.md). It always ends on the reviewed duration
-bound or an explicit stop.
+(docs/features/doushi-card-corner.md). It ends on the reviewed duration bound
+or an explicit stop, but while its queued narration is still playing it may
+extend up to ``MAX_DURATION_MINUTES`` (the same bounded ceiling used by other
+narrated corners) so the reading is not cut off into the next game.
 """
 from __future__ import annotations
 
@@ -206,12 +208,21 @@ class DoushiCornerManager:
         }
 
     def _mark_interrupted(self, state, reason):
+        self._cancel_narration()
         state.update(status="interrupted", completed_at=self.clock(), end_reason=reason)
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
         self._save(state)
         self._clear_stop_request()
         return "completed"
+
+    def _cancel_narration(self):
+        try:
+            from .doushi_narration import cancel_pending
+
+            return cancel_pending(self.g)
+        except Exception:
+            return 0
 
     def _clear_stop_request(self):
         from .corner_rotation import clear_rotation_stop_request
@@ -303,6 +314,7 @@ class DoushiCornerManager:
             doushi_runtime_identity=identity,
             started_at=started,
             ends_at=started + self.duration_minutes * 60,
+            hard_ends_at=started + MAX_DURATION_MINUTES * 60,
         )
         self._save(state)
         self._announce_once(state)
@@ -346,6 +358,8 @@ class DoushiCornerManager:
                 "delivery_failed": 1 if speech == "failed" else 0,
                 "skipped": 1 if speech == "skipped" else 0,
             }
+            if speech == "sent":
+                state["narration_started_at"] = self.clock()
         self._save(state)
 
     @staticmethod
@@ -357,6 +371,34 @@ class DoushiCornerManager:
         except DoushiCornerError:
             return False
         return actual == identity
+
+    def _narration_pending(self, state):
+        """Whether this corner's queued narration has not finished playing."""
+        if not self.audio_enabled:
+            return False
+        narr = state.get("narration")
+        if not isinstance(narr, dict) or narr.get("enqueued") != 1:
+            return False
+        try:
+            from .doushi_narration import (
+                MAX_SPEECH,
+                estimated_speech_seconds,
+                voice_items_in_flight,
+                voice_queue_observable,
+            )
+        except Exception:
+            return False
+        try:
+            if voice_queue_observable(self.g):
+                return voice_items_in_flight(self.g) > 0
+        except Exception:
+            return False
+        started = state.get("narration_started_at")
+        if type(started) not in (int, float) or isinstance(started, bool):
+            return False
+        # Unobservable queue (offline/tests): bound by the maximum speech length
+        # instead of assuming the worker is always fast enough.
+        return self.clock() < started + estimated_speech_seconds("x" * MAX_SPEECH)
 
     def _wait_and_restore(self, state):
         identity = state.get("doushi_runtime_identity")
@@ -396,9 +438,28 @@ class DoushiCornerManager:
             ends_at = state.get("ends_at")
             if type(ends_at) not in (int, float) or isinstance(ends_at, bool) or ends_at < 0:
                 raise DoushiCornerError("doushi end time is invalid")
-            remaining = ends_at - self.clock()
+            now = self.clock()
+            remaining = ends_at - now
             if remaining <= 0:
-                return self._restore(state, end_reason="duration")
+                hard_ends_at = state.get("hard_ends_at")
+                started_at = state.get("started_at")
+                if (type(hard_ends_at) not in (int, float)
+                        and type(started_at) in (int, float)):
+                    hard_ends_at = started_at + MAX_DURATION_MINUTES * 60
+                    state["hard_ends_at"] = hard_ends_at
+                    self._save(state)
+                if self._narration_pending(state):
+                    if (type(hard_ends_at) in (int, float)
+                            and now < hard_ends_at):
+                        if state.get("narration_extended") is not True:
+                            state["narration_extended"] = True
+                            self._save(state)
+                        self.sleep(min(self.poll_s, hard_ends_at - now))
+                        continue
+                    return self._restore(state, end_reason="max-duration")
+                reason = ("audio-completed"
+                          if state.get("narration_extended") is True else "duration")
+                return self._restore(state, end_reason=reason)
             self.sleep(min(self.poll_s, remaining))
 
     def _restored_owner_matches(self, state, canonical, result):
@@ -444,6 +505,7 @@ class DoushiCornerManager:
         return self._restored_owner_matches(state, canonical, result)
 
     def _restore(self, state, *, end_reason="duration"):
+        self._cancel_narration()
         identity = state.get("doushi_runtime_identity")
         if (not isinstance(identity, dict)
                 or set(identity) != set(RUNTIME_IDENTITY_KEYS)
