@@ -3144,6 +3144,22 @@ class RetroCornerManager:
                             print(
                                 f"[hanjuku-stall-audit] status=failed error={type(exc).__name__}",
                                 file=sys.stderr)
+                    if run.get('terminal_reason') == 'battle_stalemate':
+                        # Owner 2026-12-23: an attempt cut off for want of
+                        # progress is filed as an issue, like a game over. The
+                        # same rule: record before teardown, and a filing
+                        # failure never blocks it.
+                        try:
+                            _month_audit(game).record_stalemate(
+                                runtime_dir,
+                                run=run,
+                                identity=owned_identity,
+                                rotation_request_id=latest.get('rotation_request_id'),
+                                terminal_evidence=evidence)
+                        except Exception as exc:
+                            print(
+                                f"[hanjuku-stalemate-audit] status=failed error={type(exc).__name__}",
+                                file=sys.stderr)
                     return self._finish_locked(latest, self._local_now())
                 if time.monotonic() >= next_repair:
                     self._repair_active_agent(latest)

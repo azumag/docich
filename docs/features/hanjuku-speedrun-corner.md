@@ -207,6 +207,7 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 - 実際に動いている時間だけ数える。戦闘中、タイトル、エンディングでは打ち切らない。
 - 第4・9・10・12話は4時間。通常版の本番記録で、クリアできた話でも新しい城が2時間以上増えない例があったため。その他の話で見つかった最長は1.5時間。
 - 緊急停止は `DOCICH_HANJUKU_RTA_STALEMATE=0`。
+- 打ち切りで終わったら Issue を起票する（2026-12-23 オーナー決定）。ゲームオーバー・画面停滞と同じく、コーナーが終端の証拠を確かめた後、ローテーションへ戻す前に `month_audit.record_stalemate` が記録し、`auto-generated` のIssue にする。題名は `[半熟英雄スピードラン] 戦況の膠着で打ち切り: ch<章> g<generation>`。同じ章の Issue が開いている間は、再発をそのコメントにする（1時間に1件まで）。本文は前進なしの秒数・上限・到達した段階の数・最後の前進・この章で到達した範囲（城の同時保有の最高・封印・四季王・ボスHP）・奪取と失城・直近30分の決定。起票だけを止める設定は`python3 -m docich.corner_issue_setting --state-dir run-soren-live issues off --game hanjuku-speedrun`（不具合の記録は残る）。
 
 ### 3.2 区間の定義（12話）
 

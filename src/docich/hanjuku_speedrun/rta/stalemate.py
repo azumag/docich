@@ -161,6 +161,40 @@ def clock(runtime, identity, old, elapsed) -> dict | None:
             'limit': limit(chapter)}
 
 
+def summary(runtime, identity, clock) -> dict:
+    """Bounded facts about a stalemate, for the issue filed when it ends an attempt.
+
+    ``clock`` is the corner side's count (what ``due`` proved); the stage file
+    adds how far the run got in that chapter. A missing or foreign file only
+    leaves those fields out: the issue never depends on it.
+    """
+    clock = clock if isinstance(clock, dict) else {}
+    data = _read(runtime, identity)
+    chapter = clock.get('chapter', data.get('chapter'))
+    row = data.get('chapters', {}).get(str(chapter)) if type(chapter) is int else None
+    row = row if isinstance(row, dict) else {}
+    last = data.get('last') if isinstance(data.get('last'), dict) else {}
+    kinds = last.get('kinds')
+    bosses = row.get('bosses')
+    out = {
+        'stages': clock.get('stages', data.get('stages')),
+        'chapter': chapter,
+        'seconds': clock.get('seconds'),
+        'limit': clock.get('limit'),
+        'castles_best': row.get('castles'),
+        'barrier_open': row.get('open'),
+        'season_kings': row.get('kings'),
+        'boss_defeated': row.get('beaten'),
+        # name -> how far its HP stage got (0: met ... 3: three quarters gone)
+        'bosses': {str(name)[:48]: step[1] for name, step in list(bosses.items())[:6]
+                   if isinstance(step, (list, tuple)) and len(step) == 2
+                   and type(step[1]) is int} if isinstance(bosses, dict) else None,
+        'last_kinds': [str(kind)[:24] for kind in kinds[:8]] if isinstance(kinds, list) else None,
+        'last_at_ms': last.get('at'),
+    }
+    return {key: value for key, value in out.items() if value is not None}
+
+
 def due(state) -> bool:
     """Whether this clock proves a stalemate (also re-checked before teardown)."""
     return (isinstance(state, dict) and type(state.get('stages')) is int
