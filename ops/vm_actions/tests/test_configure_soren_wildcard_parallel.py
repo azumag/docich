@@ -88,6 +88,16 @@ class ConfigureWildcardParallelTests(unittest.TestCase):
         self.assertEqual(report["reason"], "effective_mismatch")
         self.assertFalse(report["effective_max_workers_matches"])
 
+    def test_enables_wildcard_flag_when_absent(self):
+        self.env_path.write_text("WILDCARD_PARALLEL_ENABLED=1\n", encoding="utf-8")
+        self.assertEqual(MODULE.main([]), 0)
+        report = json.loads(self.report_path.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "applied")
+        self.assertEqual(report["changed_keys"], 4)
+        self.assertTrue(report["wildcard_enabled"])
+        text = self.env_path.read_text(encoding="utf-8")
+        self.assertIn("WILDCARD_ENABLED=1\n", text)
+
     def test_collector_projects_fixed_fields(self):
         with tempfile.TemporaryDirectory(prefix="soren-wildcard-report-") as td:
             path = Path(td) / "report.json"
