@@ -170,12 +170,22 @@ class XKit:
             argv.extend(["keyup", "--delay", "0", *reversed(keys)])
             if gap_ms:
                 argv.extend(["sleep", f"{gap_ms / 1000:.3f}"])
-        result = procs.run(argv, env_extra=self._env())
+        timeout = (count * (hold_ms + gap_ms)) / 1000.0 + 2.0
+        try:
+            result = procs.run(argv, env_extra=self._env(), timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self._release_after_failed_seq(keys)
+            return
         if getattr(result, "returncode", 1) != 0:
-            for index in range(count):
-                self.tap(keys, hold_ms)
-                if gap_ms:
-                    time.sleep(gap_ms / 1000)
+            self._release_after_failed_seq(keys)
+
+    def _release_after_failed_seq(self, keys: list[str]) -> None:
+        # Do not replay a partially delivered burst: a second run would double
+        # taps. Release the keys and let the next observation decide.
+        try:
+            self.keyup(list(reversed(keys)))
+        except (OSError, subprocess.SubprocessError):
+            pass
 
     def type_text(self, text: str) -> None:
         procs.run(["xdotool", "type", "--delay", "50", text], env_extra=self._env())

@@ -490,6 +490,10 @@ class HanjukuStatusTest(unittest.TestCase):
         plan(3, 'battle_menu', ['a'])
         decision(3, 'battle_card', '敵の卵使用前に切り札で攻める')
         plan(4, 'general_list', ['down'])  # No separate decision emitted
+        rows.append(dict(self.identity, event='action_plan', at=now, decision_id=prefix+'7',
+                         screen_kind='battle',
+                         planned_actions=[dict(type='tap_seq', buttons=['a'], hold_ms=50,
+                                               gap_ms=50, count=12)]))
         plan(5, 'battle_menu', [])
         decision(5, 'situation_held', '選択肢が不明なので入力を保留する')
         wrong = dict(self.identity, lease_id='different')
@@ -499,18 +503,19 @@ class HanjukuStatusTest(unittest.TestCase):
                            encoding='utf-8')
         snapshot = self.snapshot()['hanjuku']
         decisions = snapshot['gap']['decisions']
-        self.assertEqual(len(decisions), 5)
+        self.assertEqual(len(decisions), 6)
         self.assertEqual([row['actions'] for row in decisions],
-                         [['down', 'a'], ['r', 'down'], ['a'], ['down'], []])
+                         [['down', 'a'], ['r', 'down'], ['a'], ['down'], ['a×12'], []])
         self.assertIn('兵士が不足', decisions[0]['reasons'][0])
         self.assertIn('次のページ', decisions[1]['reasons'][0])
         self.assertIn('敵の卵使用前', decisions[2]['reasons'][0])
         self.assertEqual(decisions[3]['reasons'], [])
-        self.assertIn('保留', decisions[4]['reasons'][0])
+        self.assertEqual(decisions[4]['reasons'], [])
+        self.assertIn('保留', decisions[5]['reasons'][0])
         feed = '\n'.join(sd.fit_dashboard_lines(sd.render_hanjuku_status(snapshot), width=20))
         displayed = [json.loads(line.split('余白判断: ',1)[1])
                      for line in feed.splitlines() if '余白判断: ' in line]
-        self.assertEqual(len(displayed), 5)
+        self.assertEqual(len(displayed), 6)
         self.assertEqual(displayed[1]['id'], prefix+'2')
         self.assertNotIn('…', displayed[2]['reasons'][0])
 

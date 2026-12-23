@@ -1403,13 +1403,17 @@ def _hanjuku_decision_history(runtime, identity, limit=48):
                 actions = []
                 planned = row.get('planned_actions')
                 for action in (planned[:16] if isinstance(planned, list) else []):
-                    if not isinstance(action, dict) or action.get('type') != 'pad':
+                    if not isinstance(action, dict) or action.get('type') not in ('pad', 'tap_seq'):
                         continue
                     buttons = action.get('buttons')
                     if isinstance(buttons, list):
                         cleaned = [_hanjuku_text(b, 20) for b in buttons[:8]]
                         if cleaned and all(cleaned):
-                            actions.append('+'.join(cleaned))
+                            label = '+'.join(cleaned)
+                            count = action.get('count')
+                            if action.get('type') == 'tap_seq' and type(count) is int and count > 1:
+                                label = f'{label}×{min(count, 1000)}'
+                            actions.append(label)
                 if decision_id not in entries:
                     order.append(decision_id)
                 entries[decision_id] = {

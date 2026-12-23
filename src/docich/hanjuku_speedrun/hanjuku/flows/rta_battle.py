@@ -57,10 +57,16 @@ def finish(mem):
     return _taps(END_TAPS) if rta_chart.enabled() else []
 
 
+TAP_SEQ_CHUNK = 10
+
+
 def _taps(count):
     tap = pad('a', TAP_FRAMES)
+    count = max(1, int(count))
     return [{'type': 'tap_seq', 'buttons': ['a'], 'hold_ms': tap['hold_ms'],
-             'gap_ms': WAIT_MS, 'count': max(1, int(count))}]
+             'gap_ms': WAIT_MS, 'count': chunk}
+            for chunk in (min(TAP_SEQ_CHUNK, count - start)
+                          for start in range(0, count, TAP_SEQ_CHUNK))]
 
 
 def _egg_dropper(cur, carried):

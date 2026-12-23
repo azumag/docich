@@ -37,14 +37,12 @@ def test_every_fight_has_an_input_without_any_card(row, carry):
     assert rta_battle.step(memory(), fight('ゼウス', 85, row['enemy'], 40), row)
 
 
-def test_mash_is_one_batched_tap_sequence():
+def test_mash_is_batched_into_bounded_tap_sequences():
     actions = rta_battle._taps(50)
-    assert len(actions) == 1
-    assert actions[0]['type'] == 'tap_seq'
-    assert actions[0]['buttons'] == ['a']
-    assert actions[0]['count'] == 50
-    assert actions[0]['hold_ms'] == 50
-    assert actions[0]['gap_ms'] == rta_battle.WAIT_MS
+    assert [a['count'] for a in actions] == [10, 10, 10, 10, 10]
+    assert all(a['type'] == 'tap_seq' and a['buttons'] == ['a'] for a in actions)
+    assert all(a['hold_ms'] == 50 and a['gap_ms'] == rta_battle.WAIT_MS for a in actions)
+    assert [a['count'] for a in rta_battle._taps(6)] == [6]
 
 
 def test_the_queen_falls_to_three_cards_in_order(carry):
