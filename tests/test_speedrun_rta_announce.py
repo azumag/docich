@@ -475,7 +475,7 @@ def test_default_config_follows_the_runtime_owner_state_dir():
     # The production corner is started with an explicit profile; the bot
     # process does not inherit that argument, so resolve by state dir.
     runtime = ROOT / 'run-soren-live' / 'runtimes' / 'g1-abc123'
-    g = announce._default_config(runtime)
+    g = announce.config_for_runtime(runtime)
     assert g is not None
     assert Path(g.state_dir).resolve() == (ROOT / 'run-soren-live').resolve()
 

@@ -25,6 +25,7 @@ from docich.hanjuku_speedrun import hanjuku_scene as scene
 from docich.config import load_global, load_game
 from docich.game_switch import atomic_write_json
 from docich.hanjuku_speedrun.hanjuku_run import append_log
+from docich.hanjuku_speedrun.rta.announce import config_for_runtime
 from docich.llm.providers import _amd_env
 from docich.retroarch_boundary import read_record
 from docich.hanjuku_speedrun.hanjuku_scene_process import enable_subreaper, OwnedSceneProcess, SceneProcessUnavailable
@@ -418,8 +419,11 @@ def main(argv=None):
     repo = Path(__file__).resolve().parents[3]
     fd = args.lock_fd
     try:
-        g = load_global(repo)
         runtime = args.runtime
+        # Production runs the corner with --config, which this worker does not
+        # inherit: the default profile's state dir never matched the runtime,
+        # so every launch ended here without a word (g1841, 2026-12-24).
+        g = config_for_runtime(runtime) or load_global(repo)
         if runtime.is_symlink() or runtime.parent.is_symlink() or runtime.resolve().parent != (g.state_dir / 'runtimes').resolve():
             return 2
         expected = (runtime / scene.LOCK_FILE).stat(follow_symlinks=False)

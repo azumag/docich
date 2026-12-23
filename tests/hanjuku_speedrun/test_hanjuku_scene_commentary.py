@@ -658,3 +658,11 @@ def test_cooldown_gate_is_recorded_not_silent(live):
     assert worker.consume(live.g, live.runtime) == 'cooldown'
     rows = [json.loads(line) for line in (live.runtime / f'{scene.LOG_NAME}.jsonl').read_text().splitlines()]
     assert rows[-1]['event'] == 'skipped' and rows[-1]['reason'] == 'cooldown'
+
+
+def test_the_worker_uses_the_config_that_owns_the_runtime():
+    # The corner runs with --config in production; the default profile's state
+    # dir never matched, so every launch ended silently (g1841, 2026-12-24).
+    root = Path(worker.__file__).resolve().parents[3]
+    runtime = root / 'run-soren-live' / 'runtimes' / 'g1-abcdef12'
+    assert Path(worker.config_for_runtime(runtime).state_dir).name == 'run-soren-live'
