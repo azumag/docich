@@ -26,6 +26,7 @@ ENV_PATH = ROOT / ".env"
 REPORT = Path("/tmp/docich-soren-wildcard-parallel.json")
 
 KEYS = (
+    ("WILDCARD_ENABLED", "1"),
     ("WILDCARD_PARALLEL_MAX_WORKERS", "6"),
     ("WILDCARD_PARALLEL_JOBS", "6"),
     ("IMPROVE_KEEP_MAIN_GAME_RUNNING", "0"),
@@ -213,7 +214,8 @@ def main(argv=None) -> int:
         report["keep_main_matches"] = env.get("IMPROVE_KEEP_MAIN_GAME_RUNNING") == "0"
         report["wildcard_enabled"] = env.get("WILDCARD_ENABLED", "0") == "1"
         report["wildcard_parallel_enabled"] = env.get("WILDCARD_PARALLEL_ENABLED", "1") == "1"
-        if not (report["max_workers_matches"] and report["jobs_matches"] and report["keep_main_matches"]):
+        if not (report["wildcard_enabled"] and report["max_workers_matches"]
+                and report["jobs_matches"] and report["keep_main_matches"]):
             report["status"] = "refused"
             report["reason"] = "invalid_state"
         else:

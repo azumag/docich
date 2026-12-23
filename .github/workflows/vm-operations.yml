@@ -1664,6 +1664,7 @@ jobs:
           ok = (
               repair_rc == 0
               and status in {"applied", "already_configured"}
+              and boolean("wildcard_enabled")
               and boolean("max_workers_matches")
               and boolean("jobs_matches")
               and boolean("keep_main_matches")
