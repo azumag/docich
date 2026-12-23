@@ -233,3 +233,48 @@ def test_the_spawned_boss_check_uses_the_measured_barrier():
     mem = memory()
     rta_chart.note_boss_open(mem)
     assert orders._spawned_boss_open(mem)
+
+
+def test_a_card_bought_but_not_yet_read_is_carried():
+    # g1841: a defence stopped the inventory read after the month, and the
+    # first boss army left with ブラッキー alone while クースカン x3 was held.
+    mem = memory(card_stock={'ブラッキー': 2}, card_bought_unseen={'クースカン': 3})
+    assert rta_chart._kit(mem, ('ブラッキー', *KIT_1), 'ヴィーナス') == ['ブラッキー', 'クースカン']
+    assert rta_chart._kit(mem, ('ブラッキー',) * 3, 'ヴィーナス') == ['ブラッキー'] * 2
+
+
+def test_a_small_army_does_not_take_the_kit_money():
+    header = {'year': 1, 'month': 5, 'gold': 117}
+    mem = memory(month='1-5', gold=117, soldiers_seen=11, soldiers_seen_key='1-5',
+                 card_stock={'ブラッキー': 2})
+    shop = economy._plan(mem, header)
+    before = dict(shop)
+    economy._low_army_refill(mem, shop, header)
+    assert shop == before and shop['rta'] and ['ゼンマイン', 1] in shop['items']
+
+
+def marching(target, **extra):
+    return {'general': 'ゼウス', 'source': 'ゴーメン', 'target': target, 'purpose': 'attack',
+            'status': 'en_route', 'tick': 10, **extra}
+
+
+def test_a_general_listed_at_his_target_is_no_longer_marching():
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import _en_route
+    mem = memory(tick=60, captured=['スペンソニア', 'ゴーメン'], rta_marches={'ゼウス': {'target': 'スペンソニア', 'due': 9}},
+                 world={'sorties': {'a': marching('スペンソニア')}},
+                 plan={'orders': {'a': 'launched'}})
+    assert _en_route(mem)[0] == {'ゼウス'}
+    assert orders._settle_listed_arrivals(mem, 'ゴーメン', ['ゼウス']) == []
+    assert orders._settle_listed_arrivals(mem, 'スペンソニア', ['ヴィーナス']) == []
+    assert orders._settle_listed_arrivals(mem, 'スペンソニア', ['ゼウス']) == ['a']
+    assert _en_route(mem)[0] == set() and not rta_chart.marches(mem)
+
+
+def test_with_nobody_to_send_the_marched_on_castle_is_read_first():
+    mem = memory(tick=60, captured=NORMAL_1, world={'sorties': {'a': marching('スペンソニア')}})
+    rta_chart.note_boss_open(mem)
+    rta_chart.note_shopped(mem)
+    out = list(rta_chart.arrange(mem, {}, request({c: [] for c in NORMAL_1})).values())
+    assert [(o['source'], o['target'], o['roster_probe']) for o in out] == [('スペンソニア', BOSS_1, True)]
+    mem['arrival_probe_tick'] = {'スペンソニア': 60}
+    assert rta_chart.arrange(mem, {}, request({c: [] for c in NORMAL_1})) == {}

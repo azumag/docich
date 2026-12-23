@@ -5078,6 +5078,40 @@ def _continue_transit_sorties(mem, castle, names):
     return changed
 
 
+def _settle_listed_arrivals(mem, castle, names):
+    """End the marches into our own ``castle`` whose general is listed there.
+
+    An entry into our own castle prints no message, so only its list shows it.
+    g1841 2026-12-24: ゼウス marched on スペンソニア while ヴィーナス took it, was
+    read there at 07:16 and still counted as marching until 07:25. The boss
+    army waited those nine minutes for a general who was already in place.
+    """
+    if castle not in _owned(mem):
+        return []
+    listed, settled = set(names or ()), []
+    for step, sortie in _sorties(mem).items():
+        if (not isinstance(sortie, dict)
+                or sortie.get('status') not in ('en_route', 'launched_unconfirmed')
+                or sortie.get('general') not in listed
+                or sortie.get('purpose') == 'house'
+                or routes._reserved_move_target(mem, step, sortie) != castle
+                or sortie.get('source') in (None, castle)):
+            continue
+        transition_sortie_status(sortie, SortieStatus.ARRIVED,
+                                 reason='listed_at_target', strict=True)
+        status = _plan_region(mem).setdefault('orders', {})
+        if status.get(step) in ('launched', 'launched_unconfirmed'):
+            status[step] = 'done'
+        if isinstance(mem.get('rta_marches'), dict):
+            mem['rta_marches'].pop(sortie['general'], None)
+        (_flow(mem).get('launch_probe') or {}).pop(step, None)
+        _record(mem, 'sortie_listed_arrival', chart_step=step, general=sortie['general'],
+                castle=castle, observed_metric=sorted(listed)[:8],
+                reason='行先の自城の一覧で本人を確認したため、行軍を到着として終える')
+        settled.append(step)
+    return settled
+
+
 def _sortie_step_for(mem, general, castle):
     """The newest sortie of this general already bound to this castle.
 

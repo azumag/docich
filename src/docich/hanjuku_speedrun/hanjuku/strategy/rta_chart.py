@@ -205,12 +205,19 @@ def fixed_kit(mem, order) -> bool:
 
 def _kit(mem, cards, general):
     """The held cards of a wish; a tuple inside it means the first one held."""
-    from docich.hanjuku_speedrun.hanjuku.strategy.replan import _stock_cards
+    from docich.hanjuku_speedrun import hanjuku_reference as reference
+    # The month's purchases count at once: they stay ``bought_unseen`` until an
+    # inventory read, and a defence can put that read off for a month (g1841:
+    # クースカン x3 bought, ヴィーナス met クイーン with ブラッキー alone).
     held = _stock(mem)
     wanted = [next((c for c in card if held.get(c)), None) if isinstance(card, tuple) else card
               for card in cards]
-    wanted = [card for card in wanted if card is not None and (not held or held.get(card))]
-    return _stock_cards(mem, wanted, general=general) if wanted else []
+    kit = []
+    for card in wanted:
+        if (card is not None and (not held or held.get(card, 0) > kit.count(card))
+                and reference.card_carry_allowed(card, general)):
+            kit.append(card)
+    return kit
 
 
 def _pick(mem, wish, names, used):
@@ -223,6 +230,29 @@ def _pick(mem, wish, names, used):
     if wish != ANY:
         return wish if wish in free else None
     return next(iter(_strongest_first(mem, free)), None)
+
+
+def _arrival_probe(mem, owned):
+    """Read the list of a castle an army marched on before it became ours.
+
+    Nothing announces that arrival, and the stale-list rereads try every other
+    castle first (g1841: six lists before スペンソニア, where ゼウス stood).
+    """
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import _sorties
+    from docich.hanjuku_speedrun.hanjuku.strategy import routes
+    asked, now = mem.get('arrival_probe_tick') or {}, int(mem.get('tick') or 0)
+    for sortie in _sorties(mem).values():
+        castle = sortie.get('target') if isinstance(sortie, dict) else None
+        if (castle not in owned or sortie.get('status') != 'en_route'
+                or sortie.get('purpose') == 'house'
+                or sortie.get('general') in marches(mem)
+                or type(asked.get(castle)) is int and 0 <= now - asked[castle] < routes.PROBE_INTERVAL):
+            continue
+        return {'general': chart_adjust.PROBE_GENERAL, 'source': castle,
+                'target': chart.boss_castle(mem.get('chapter') or 0), 'cards': [], 'after': None,
+                'purpose': 'attack', 'source_probe': True, 'roster_probe': True,
+                'note': f'暫定: {castle}の将軍一覧を読んで到着を確認する'}
+    return None
 
 
 def arrange(mem, candidates, request) -> dict:
@@ -290,6 +320,11 @@ def arrange(mem, candidates, request) -> dict:
         rest = [o for o in rest if o.get('purpose') == 'move']
     if param(mem, 'bare', False):
         rest = [o if chart.is_boss_castle(o.get('target')) else {**o, 'cards': []} for o in rest]
+    if boss_only and not sends:
+        probe = _arrival_probe(mem, owned)
+        if probe is not None:
+            rest = [probe, *(o for o in rest if o.get('source') != probe['source']
+                             or o.get('roster_probe') is not True)]
     ids = [rule['id'] for rule in found]
     key = [ids, [[o['general'], o['source'], o['target']] for o in sends]]
     if mem.get('rta_chart_seen') != key:
