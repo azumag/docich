@@ -72,6 +72,13 @@ FROZEN_FRACTION = 0.0005            # a live game area never moves this little
 REQUIRED_STREAK = 2                 # consecutive frozen comparisons before filing
 REQUIRED_MINUTES = 40.0             # ... and the streak must span at least this
 MAX_GAP_MINUTES = 120.0             # older baselines are stale: reset instead
+# The CDN caches each thumbnail for max-age=300, so two samples inside one
+# five-minute window are the same object: byte-identical even when the game
+# is live, measuring a spurious frozen 0.0.  Comparisons closer than this
+# are meaningless, so they are skipped entirely - streak and baseline both
+# untouched - instead of feeding the frozen streak.  (docich#7785: the
+# chain-triggered probe can fire minutes apart during merge activity.)
+MIN_GAP_MINUTES = 6.0               # one full CDN cache window plus margin
 THUMBNAIL = "https://static-cdn.jtvnw.net/previews-ttv/live_user_{channel}-1280x720.jpg"
 
 EXIT_OK = 0
@@ -313,6 +320,10 @@ def run(argv=None, *, runner: Runner | None = None, urlopen=None,
             gap = (now - parse_time(previous_at)).total_seconds() / 60.0
         except ValueError:
             gap = MAX_GAP_MINUTES + 1
+        if 0 <= gap < MIN_GAP_MINUTES:
+            log(f"gap {gap:.1f}m is inside one CDN cache window; "
+                "comparison skipped, streak and baseline untouched")
+            return EXIT_UNAVAILABLE
         if 0 <= gap <= MAX_GAP_MINUTES:
             fraction = changed_fraction(base64.b64decode(previous), sample_bytes(sample))
             if fraction is not None:
