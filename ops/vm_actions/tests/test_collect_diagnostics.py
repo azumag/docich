@@ -1922,6 +1922,25 @@ def test_corners_fat_entry_stubs_before_whole_section_drop():
     assert len(json.dumps(decoded).encode('utf-8'))<=module.HARD_JSON_BYTES
 
 
+def test_corner_stub_keeps_tsuitate_recovery_evidence():
+    module = load_collector()
+    entry = {
+        'present': True,
+        'readable': True,
+        'status': 'failed',
+        'switch_error_code': 'source_fence_lost',
+        'settle_refused_reason': 'canonical-unstable',
+        'last_error': 'DO-NOT-PUBLISH',
+    }
+    stub = module._corner_stub(entry, 'tsuitate_corner')
+    assert stub['switch_error_code'] == 'source_fence_lost'
+    assert stub['settle_refused_reason'] == 'canonical-unstable'
+    assert 'last_error' not in stub
+    other = module._corner_stub(entry, 'soren91_corner')
+    assert 'switch_error_code' not in other
+    assert 'settle_refused_reason' not in other
+
+
 def test_corners_hard_keep_entries_never_stub():
     # #2884: ``game_switch`` (what is actually on screen) and
     # ``corner_rotation`` (the ledger read when the rotation wedges) keep
@@ -1982,6 +2001,9 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
                       'age_sec':5400,'runner_alive':True},
         'retro_corner':{'present':True,'readable':True,'status':'active',
                         'game':'hanjuku-hero','evidence':'x'*8000},
+        'tsuitate_corner':{'present':True,'readable':True,'status':'failed',
+                           'game':'tsuitate-view','switch_error_code':'source_fence_lost',
+                           'settle_refused_reason':'canonical-unstable'},
         'yoso_corner':{'present':True,'readable':True,'status':'completed',
                        'game':'yosou-view','end_reason':'audio-complete'},
     }
@@ -2015,6 +2037,9 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert rows[0]['error_kind']=='execution-error'
     assert rows[0]['reason_code']=='failed-corner-slot-released'
     states=dec['corner_rotation']['corner_states']
+    assert states['tsuitate_corner']['status']=='failed'
+    assert states['tsuitate_corner']['switch_error_code']=='source_fence_lost'
+    assert states['tsuitate_corner']['settle_refused_reason']=='canonical-unstable'
     assert states['yoso_corner']['status']=='completed'
     assert states['yoso_corner']['end_reason']=='audio-complete'
     assert states['yoso_corner']['readable'] is True
