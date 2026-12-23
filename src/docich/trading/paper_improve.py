@@ -762,6 +762,20 @@ def _run_paper_improve(
                 changed=False, reason_code="pending-exists")
         return {"status": "skipped", "reason": "pending-exists", "changed": False}
 
+    from .paper_improve_slots import common_slot_is_empty
+    if common_slot_is_empty(target):
+        detail = "全銘柄に専用スロットがあり、共通スロットの対象銘柄がありません"
+        if activated_before_generation is not None:
+            publish("improved", "done", 100,
+                    "保存済み候補を開始。共通スロットの対象銘柄がないため次候補は生成しません",
+                    changed=True, decision="pending-activated", reason_code="common-slot-empty")
+            return {"status": "improved", "kind": "strategy-experiment", "changed": True,
+                    "activated": True, "activated_from": "pending", "pending_queued": False,
+                    "experiment": activated_before_generation, "generation_status": "skipped",
+                    "generation_reason": "common-slot-empty", "reason_code": "common-slot-empty"}
+        publish("skipped", "done", 100, detail, changed=False, reason_code="common-slot-empty")
+        return {"status": "skipped", "reason": "common-slot-empty", "changed": False}
+
     cleaned_agents = (agents or "").strip()
     if not cleaned_agents:
         if activated_before_generation is not None:
