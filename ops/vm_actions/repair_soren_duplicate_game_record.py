@@ -619,12 +619,27 @@ def _plan(root: Path):
         ]
     else:
         # Already-repaired rolling has no duplicate refs. Find any eval value
-        # that still appears the full duplicate count; otherwise it is clean.
+        # that still appears the full duplicate count near this game's
+        # score_history timestamp; otherwise it is clean. Do not scan the
+        # entire multi-year eval history: ordinary repeated eval values can
+        # legitimately occur dozens of times across unrelated games.
         by_value = {}
+        window_seconds = []
+        for idx in score_indices:
+            stamp, _ = _score_line_stamp(score_lines[idx])
+            seconds = _stamp_seconds(stamp) if stamp else None
+            if seconds is not None:
+                window_seconds.append(seconds)
         for idx, line in enumerate(eval_lines):
-            _, value = _score_line_stamp(line)
-            if value is not None:
-                by_value.setdefault(value, []).append(idx)
+            stamp, value = _score_line_stamp(line)
+            if value is None or stamp is None:
+                continue
+            seconds = _stamp_seconds(stamp)
+            if seconds is None:
+                continue
+            if window_seconds and not any(abs(seconds - target) <= 900 for target in window_seconds):
+                continue
+            by_value.setdefault(value, []).append(idx)
         duplicate_values = [
             indices for indices in by_value.values()
             if len(indices) >= EXPECTED_DUPLICATES

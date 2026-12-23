@@ -154,6 +154,12 @@ class RepairSorenDuplicateGameRecordTests(unittest.TestCase):
         self.assertTrue((backups[0] / "score_history.txt").is_file())
         self.assertTrue((backups[0] / "eval_score_history.txt").is_file())
 
+        # Unrelated eval values repeated 12 times elsewhere must not confuse
+        # the already-clean check.
+        with (self.root / "eval_score_history.txt").open("a", encoding="utf-8") as fh:
+            for i in range(12):
+                fh.write(f"2026-12-23T11:00:{i:02d}+0900\t99999\n")
+
         # A second run is a no-op.
         os.environ["APPLY"] = "1"
         self.assertEqual(MODULE.main([]), 0)
