@@ -18,7 +18,7 @@ from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, PARAMS, RU
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
 WHEN = frozenset({'captured', 'not_captured', 'lost', 'any_lost', 'all_normal', 'boss_open', 'stock', 'stock_short', 'shopped', 'marching_max',
-                  'generals_min', 'generals_max', 'gold_min', 'gold_max'})
+                  'generals_min', 'generals_max', 'gold_min', 'gold_max', 'guarded'})
 # Measured 2026-12-23: アルマムーン→キカンドン, 182 cells, 2060 frames (34 s).
 # A free map is read about every 0.6-1.5 s; the margin covers the detours.
 OBSERVATIONS_PER_CELL = 0.27
@@ -85,6 +85,13 @@ def situation(mem) -> dict:
     normal = {c for c in chart.castles(chapter) if not chart.is_boss_castle(c)}
     captured = set(mem.get('captured') or ())
     total = mem.get('country_general_count')
+    from docich.hanjuku_speedrun.hanjuku.state.regions import world as _world
+    from docich.hanjuku_speedrun.hanjuku.os_layer.world import NAME
+    garrison = _world(mem).get('garrison') or {}
+    trio = {'ゼウス', 'ヴィーナス', 'ココット', chart.HERO, NAME}
+    guarded = {castle for castle, names in garrison.items()
+               if isinstance(names, (list, tuple))
+               and any(isinstance(n, str) and n not in trio for n in names)}
     return {'captured': captured, 'lost': set(mem.get('lost') or ()),
             'all_normal': bool(normal) and normal <= captured | {chart.home_castle(chapter)}
             and not mem.get('home_lost'),
@@ -92,7 +99,7 @@ def situation(mem) -> dict:
             'stock': _stock(mem), 'shopped': mem.get('rta_shopped') == chapter,
             'marching': len(marches(mem)),
             'generals': total.get('count') if isinstance(total, dict) else None,
-            'gold': mem.get('gold')}
+            'gold': mem.get('gold'), 'guarded': guarded}
 
 
 def _stock(mem) -> dict:
@@ -108,6 +115,8 @@ def matches(when, now) -> bool:
             ok = not set(want) & now['captured']
         elif key == 'lost':
             ok = set(want) <= now['lost']
+        elif key == 'guarded':
+            ok = set(want) <= now['guarded']
         elif key == 'any_lost':
             ok = bool(now['lost']) is want
         elif key == 'all_normal':
@@ -376,9 +385,15 @@ def arrange(mem, candidates, request) -> dict:
     chapter = mem.get('chapter') or 0
     cells = chart.castles(chapter)
     unread = {c for c in owned if garrison.get(c) in (None, [], ()) and (_world(mem).get('garrison') or {}).get(c) is None}
+    now_guarded = situation(mem).get('guarded') or set()
     for wish, rule, source in ((w, r, s) for r in found for w in r.get('send', ()) for s in sources(w)):
         target = wish['target']
-        if target in owned or not room(target):
+        purpose = wish.get('purpose') or ('retake' if target in (request.get('lost') or ()) else 'attack')
+        if purpose != 'move' and target in owned:
+            continue
+        if not room(target):
+            continue
+        if wish.get('guard') is True and (target not in owned or target in now_guarded or target in heading):
             continue
         # The starting party stands at home before any list was read; the
         # deploy flow still checks the named general on the live list.
@@ -392,7 +407,7 @@ def arrange(mem, candidates, request) -> dict:
         order = {'general': general, 'source': source, 'target': target,
                  'cards': _kit(mem, wish['cards'], general),
                  'after': None,
-                 'purpose': 'retake' if target in (request.get('lost') or ()) else 'attack',
+                 'purpose': purpose,
                  'note': f"チャート{rule['id']}: {general}で{target}へ"}
         refusal = chart_adjust.startable(order, request)
         if (refusal is not None and not (blind and refusal == 'general_unconfirmed_at_source')
@@ -403,7 +418,7 @@ def arrange(mem, candidates, request) -> dict:
         sends.append(order)
     rest = [o for o in candidates.values()
             if o.get('general') not in used
-            and not (o.get('general') in stay and o.get('purpose') != 'move'
+            and not (o.get('general') in stay
                      and not chart.is_boss_castle(o.get('target')))
             and (o.get('purpose') == 'move' or o.get('target') not in aimed)
             and (o.get('purpose') == 'move' or not boss_only or chart.is_boss_castle(o.get('target')))

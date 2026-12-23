@@ -5,6 +5,9 @@ from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun.hanjuku.strategy import economy, orders, rta_chart
 from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import KIT_1, KIT_2, PARAMS, RULES
 
+# Rules whose chart sends the hero himself (1話の開幕と3話の主人公担当).
+HERO_RULES = {'1-open', '3-boss', '3-hero-pata'}
+
 NORMAL_1 = [c for c in chart.castles(1) if not chart.is_boss_castle(c)]
 BOSS_1 = next(c for c in chart.castles(1) if chart.is_boss_castle(c))
 
@@ -39,7 +42,7 @@ def test_every_rule_names_things_that_exist(chapter):
         for wish in rule.get('send', ()):
             assert wish['target'] in cells
             assert wish['source'] == '*' or wish['source'] in cells
-            assert wish['general'] != chart.HERO or rule['id'] == '1-open'
+            assert wish['general'] != chart.HERO or rule['id'] in HERO_RULES
             assert flat(wish['cards']) <= set(economy.KNOWN_PRICES)
 
 
