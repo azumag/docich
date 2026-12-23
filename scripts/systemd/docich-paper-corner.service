@@ -7,6 +7,12 @@ Type=oneshot
 # The common rotation tick spawns follow-up jobs with systemd-run --user; a
 # timer-launched service does not reliably inherit XDG_RUNTIME_DIR (#947).
 Environment=XDG_RUNTIME_DIR=%t
+# This service runs the same rolling-rotation tick as docich-corner-rotation.service
+# and whichever timer wins the per-minute lock dispatches the corner, so it must
+# carry the same new-corner gate. Without it kenbun is ineligible in this process
+# and is silently dropped from the frozen round. Keep in sync with the rotation
+# service (guarded by test_paper_corner_environment).
+Environment=DOCICH_NEW_CORNER_ENABLED=1
 # Optional PAPER AI capability file. Missing means the existing legacy
 # RSS/OpenCode path; only the owner-only paper_ai_enable operation creates it.
 EnvironmentFile=-%h/.config/docich/paper-ai.env
