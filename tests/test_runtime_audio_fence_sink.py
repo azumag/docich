@@ -5,7 +5,6 @@ Moved from soviet_now, which now only delegates here (ADR 0006).
 import importlib.util
 import json
 import os
-import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -362,31 +361,6 @@ class TrpgRuntimeAudioFenceTests(unittest.TestCase):
         self.assertEqual(other.returncode, 0, other.stderr)
         self.assertEqual(len(list((self.root / 'queue').glob('*.txt'))), 2)
 
-
-    def consume_queue(self, after_claim=''):
-        # Real consumer (broadcast/comment_lib.sh::_play_comment_queue) with a
-        # recording player stub; unrelated TTS/mode/metadata boundaries stay
-        # inert, exactly like the Hanjuku suite's harness.
-        (self.root / 'tmp/.say_queue').mkdir(parents=True, exist_ok=True)
-        say = self.root / 'say_enqueue.sh'
-        say.write_text('#!/bin/bash\nprintf \'%s\\n\' "$*" >> played.log\n')
-        say.chmod(0o755)
-        return self.shell('''source "$1/broadcast/comment_lib.sh"
-COMMENT_PLAYED_HASHES_FILE=hashes
-RADIO_SAY_RATE=120
-_cp_my_pid=$$
-_broadcast_read_expected_mode() { :; }
-_broadcast_host_mode() { echo main; }
-_broadcast_clear_expected_mode() { :; }
-_comment_clear_generation_meta() { :; }
-_comment_meta_sidecar_path() { echo nonexistent; }
-_comment_has_bilingual_speech() { return 1; }
-_comment_declares_bilingual_speech() { return 1; }
-_comment_generation_debug_summary() { %s :; }
-_remember_spoken_comment() { :; }
-_play_deferred_radio_queue_once() { :; }
-_play_comment_queue
-''' % after_claim, ROOT)
 
     # --- Run-record size boundaries (#2548 review 2 P2) -----------------------
 
