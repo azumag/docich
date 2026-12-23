@@ -120,11 +120,20 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
             with self.subTest(corner=corner):
                 decision = decide_corner_yield(corner, config, adapter=adapter)
                 if adapter in OVERLAY_VISIBLE_ADAPTERS:
+                    expected_rect = ("144x81@(808,635)" if corner == "nethack"
+                                     else "256x144@(992,560)")
                     self.assertEqual(decision.mode, "yield")
                     self.assertEqual(decision.pip_mode, "show")
-                    self.assertEqual(decision.pip_rect, "256x144@(992,560)")
+                    self.assertEqual(decision.pip_rect, expected_rect)
                 else:
                     self.assertEqual(decision.mode, "legacy")
+
+    def test_nethack_default_pip_uses_live_status_bottom_rail(self):
+        config = YieldConfig.from_env({"SOREN_YIELD_MODE_ENABLED": "1"})
+        decision = decide_corner_yield("nethack", config, adapter="nethack")
+        self.assertEqual(decision.mode, "yield")
+        self.assertEqual(decision.pip_mode, "show")
+        self.assertEqual(decision.pip_rect, "144x81@(808,635)")
 
     def test_existing_hanjuku_only_env_keeps_other_overlay_corners_show(self):
         # 本番 .env は hanjuku-hero のみ明示している。既定 allowlist が
@@ -143,10 +152,12 @@ class TestDefaultOverlayAllowlist(unittest.TestCase):
             ("hanjuku-speedrun", "game"),
         ):
             with self.subTest(corner=corner):
+                expected_rect = ("144x81@(808,635)" if corner == "nethack"
+                                 else "256x144@(992,560)")
                 decision = decide_corner_yield(corner, config, adapter=adapter)
                 self.assertEqual(decision.mode, "yield")
                 self.assertEqual(decision.pip_mode, "show")
-                self.assertEqual(decision.pip_rect, "256x144@(992,560)")
+                self.assertEqual(decision.pip_rect, expected_rect)
         for corner, adapter in (
             ("weather", "weather"),
             ("jiji-news", "jiji_news"),
