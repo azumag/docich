@@ -172,6 +172,10 @@ def test_invalid_head_is_skipped_only_at_dispatch_and_tail_order_is_kept(tmp_pat
     assert tail == [remaining]
     assert skipped not in tail
     assert corner_timetable.read_projection(g.state_dir)["corners"] == tail
+    skip_rows = _ledger(manager)["timetable_skips"]
+    assert skip_rows[-1]["corner"] == skipped
+    assert skip_rows[-1]["reason"] == "not-eligible"
+    assert type(skip_rows[-1]["at"]) in (int, float)
 
 
 def test_notice_keeps_the_fixed_head_until_dispatch_even_if_temporarily_ineligible(tmp_path):
@@ -378,6 +382,44 @@ def test_post_freeze_use_invalidates_only_that_entry(tmp_path):
     assert (chosen, exhausted, exempt) == ("paper", False, True)
     assert state["timetable"]["entries"] == ["meriken"]
     assert corner_timetable.validate_ledger(state["timetable"])
+    assert state["timetable_skips"] == [
+        {"corner": "retro", "reason": "reused-after-freeze", "at": 1_000_000.0}
+    ]
+
+
+def test_reserved_manual_skip_is_recorded_without_using_cooldown_history(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    entries = ["retro", "paper", "meriken"]
+    markers = {corner: 999_000.0 for corner in entries}
+    history = [{"corner": corner, "at": 999_000.0} for corner in entries]
+    state = _frozen_state(entries, markers, history)
+
+    chosen, exhausted, exempt = manager._consume_timetable_choice(
+        state, entries, "retro", 1_000_000.0,
+    )
+
+    assert (chosen, exhausted, exempt) == ("paper", False, True)
+    assert state["timetable_skips"] == [
+        {"corner": "retro", "reason": "reserved-manual", "at": 1_000_000.0}
+    ]
+    assert all(row["corner"] != "retro" or row["at"] < 1_000_000.0 for row in state["history"])
+
+
+def test_timetable_skip_ledger_is_bounded_and_observability_never_latches(tmp_path):
+    _g, _clock, _executor, _sent, _spoken, make = _manager(tmp_path)
+    manager = make()
+    state = {"timetable_skips": "corrupt"}
+
+    manager._record_timetable_skip(state, "retro", "not-a-fixed-reason", 1_000_000.0)
+    assert state["timetable_skips"] == "corrupt"
+
+    state = {}
+    for index in range(40):
+        manager._record_timetable_skip(state, f"corner-{index}", "not-eligible", 1_000_000.0 + index)
+    assert len(state["timetable_skips"]) == 32
+    assert state["timetable_skips"][0]["corner"] == "corner-8"
+    assert state["timetable_skips"][-1]["corner"] == "corner-39"
 
 
 def test_notice_skips_a_post_freeze_use_without_consuming_the_entry(tmp_path):

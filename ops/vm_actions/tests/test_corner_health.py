@@ -97,12 +97,14 @@ class FakeGh:
 class AssessTests(unittest.TestCase):
     def test_fixed_enums_stay_in_sync_with_the_rotation_ledger(self):
         sys.path.insert(0, str(ROOT / "src"))
-        from docich.corner_rotation import ERROR_KINDS, FAILED_CORNER_REASONS
+        from docich.corner_rotation import ERROR_KINDS, FAILED_CORNER_REASONS, TIMETABLE_SKIP_REASONS
         from docich.adapters.new_corner_program import PREPARE_STAGES, PREPARE_STATUSES
         from ops.vm_actions import collect_diagnostics as collector
 
         self.assertEqual(health.ERROR_KINDS, ERROR_KINDS)
         self.assertEqual(health.FAILED_CORNER_REASONS, FAILED_CORNER_REASONS)
+        self.assertEqual(health.TIMETABLE_SKIP_REASONS, TIMETABLE_SKIP_REASONS)
+        self.assertEqual(collector.ROTATION_TIMETABLE_SKIP_REASONS, TIMETABLE_SKIP_REASONS)
         self.assertEqual(health.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(health.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
         self.assertEqual(health.LAST_RESULT_STATUSES, collector.ROTATION_LAST_RESULT_STATUSES)
@@ -1299,6 +1301,24 @@ class RunTests(unittest.TestCase):
         snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
         self.assertIn(
             "prepare=geography-world-view:invalid_output/draft/json_parse_error/42s",
+            snapshot,
+        )
+
+    def test_snapshot_log_includes_fixed_timetable_skip_summary(self):
+        path = self._write(base_document(rotation={
+            "timetable_skips": [
+                {"corner": "kenbun", "reason": "not-eligible", "at": NOW - 42},
+                {"corner": "research-paper", "reason": "reserved-manual", "at": NOW - 7},
+            ],
+        }))
+        logs = []
+        self.assertEqual(
+            health.run(FakeGh(), repo="azumag/docich", diagnostics_path=path, log=logs.append),
+            health.EXIT_OK,
+        )
+        snapshot = next(line for line in logs if line.startswith("corner health snapshot: "))
+        self.assertIn(
+            "timetable_skips=kenbun:not-eligible/42s,research-paper:reserved-manual/7s",
             snapshot,
         )
 

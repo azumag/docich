@@ -7769,6 +7769,12 @@ ROTATION_EXCLUDED_REASONS = frozenset({
     "released-owner-unretired",
 })
 ROTATION_EXCLUDED_LIMIT = 32
+# Fixed reason vocabulary of timetable entries consumed without running.
+# Keep in sync with docich.corner_rotation.TIMETABLE_SKIP_REASONS.
+ROTATION_TIMETABLE_SKIP_REASONS = frozenset({
+    "not-eligible", "reserved-manual", "reused-after-freeze",
+})
+ROTATION_TIMETABLE_SKIP_MAX = 8
 # Fixed resolutions of the `failed_corners` ledger rows (#2187). `released`
 # means the scheduler settled the failed corner and kept rotating; the other
 # value means the shared slot could not be proven free, so the fail-closed
@@ -11960,6 +11966,31 @@ def _rotation_failed_corners_projection(data):
     return {"failed_corners": projected}
 
 
+def _rotation_timetable_skips_projection(data):
+    """Bounded fixed-shape rows for fixed-round entries consumed as skips.
+
+    The corner id, fixed invalidation reason and clock are enough to explain
+    why a published timetable entry disappeared. This never emits the shared
+    seed, request identity, chat text or free-form catalog data.
+    """
+    rows = data.get("timetable_skips")
+    projected = []
+    if isinstance(rows, list):
+        for row in rows[-ROTATION_TIMETABLE_SKIP_MAX:]:
+            if not isinstance(row, dict):
+                continue
+            reason = row.get("reason")
+            projected.append({
+                "corner": _bounded_str(row.get("corner"), 64),
+                "reason": (
+                    reason if reason in ROTATION_TIMETABLE_SKIP_REASONS
+                    else ("unknown" if reason is not None else None)
+                ),
+                "at": _bounded_time(row.get("at")),
+            })
+    return {"timetable_skips": projected}
+
+
 def _rotation_auto_restore_projection(data):
     """Bounded view of the timer's restore replay budget (#2187).
 
@@ -12571,6 +12602,7 @@ def _collect_corner_files(state_dir, payload, now):
         rotation.update(_rotation_next_notice_projection(state_dir, now))
         rotation.update(_rotation_manual_pending_projection(state_dir, data, now))
         rotation.update(_rotation_failed_corners_projection(data))
+        rotation.update(_rotation_timetable_skips_projection(data))
         rotation.update(_rotation_auto_restore_projection(data))
         rotation.update(_rotation_released_settles_projection(data))
         rotation.update(_rotation_auto_plane_recovery_projection(data))
