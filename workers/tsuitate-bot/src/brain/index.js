@@ -1,7 +1,7 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
 // Keep src/docich/tsuitate_brain_changelog.json contiguous: the broadcast
 // corner speaks only complete reviewed version-to-version strategy summaries.
-export const BRAIN_VERSION = "tsuitate-brain-v43";
+export const BRAIN_VERSION = "tsuitate-brain-v44";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -46,6 +46,7 @@ const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 2;
 const LOW_RISK_KING_PROBE_LIMIT = 15;
 const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 100;
 const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
+const DISTANT_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT = 0.2;
 const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
 const FRESH_EVIDENCE_ESCAPE_WEIGHT = 5;
 const RECENT_EVIDENCE_ESCAPE_WEIGHT = 8;
@@ -505,18 +506,20 @@ function hypCrosses(from, to, obstacle) {
   return false;
 }
 
-function hypWeight(piece, king, context) {
+function hypWeight(piece, king, context, useDistantAge2Evidence = false) {
   const evidenceAge = context?.evidenceAge?.get(piece.square);
   const evidenceWeight = evidenceAge === 0
     ? FRESH_EVIDENCE_HYPOTHESIS_WEIGHT : evidenceAge === 2 ? CHECK_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT : 1;
   const distance = Math.max(Math.abs(hf(piece.square) - hf(king)), Math.abs(hr(piece.square) - hr(king)));
   const feedbackWeight = context?.hypothesisFeedback?.get(piece) ?? 1;
   const freshEvidence = evidenceAge === 0;
-  return evidenceWeight * (distance === 1 ? 1 : freshEvidence ? FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT : DISTANT_CHECK_HYPOTHESIS_WEIGHT)
+  const distantEvidenceWeight = useDistantAge2Evidence && evidenceAge === 2
+    ? DISTANT_AGE2_EVIDENCE_HYPOTHESIS_WEIGHT : DISTANT_CHECK_HYPOTHESIS_WEIGHT;
+  return evidenceWeight * (distance === 1 ? 1 : freshEvidence ? FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT : distantEvidenceWeight)
     * feedbackWeight;
 }
 
-function hypCoverage(candidate, context, hypotheses) {
+function hypCoverage(candidate, context, hypotheses, useDistantAge2Evidence = false) {
   if (!context.king || !hypotheses.length) return { covered: 0, total: 0, fraction: null, uncovered: null };
   const drop = candidate.usi[1] === "*";
   const from = candidate.usi.slice(0, 2); const to = candidate.usi.slice(2, 4);
@@ -527,7 +530,7 @@ function hypCoverage(candidate, context, hypotheses) {
   let covered = 0;
   let total = 0;
   for (const checker of hypotheses) {
-    const weight = hypWeight(checker, context.king, context);
+    const weight = hypWeight(checker, context.king, context, useDistantAge2Evidence);
     total += weight;
     if (drop && checker.square === to) continue;
     if (!drop && hypCrosses(from, to, checker.square)) continue;
@@ -852,7 +855,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   // orders it; an unknown budget stays on the conservative escape-first ordering.
   const minimumKingRisk = observation.inCheck === true && prioritizeEscapes && checkedKing
     ? Math.min(...escapes.map((candidate) => escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4))
-      + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * (hypCoverage(candidate, checkContext, activeCheckHypotheses).uncovered ?? 1)))
+      + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * (hypCoverage(candidate, checkContext, activeCheckHypotheses, pathRisk(observation, candidate) === 0).uncovered ?? 1)))
     : Infinity;
   const hypothesisProbe = observation.inCheck === true && prioritizeEscapes && checkContext
     && Number.isInteger(observation.attemptBudget)
@@ -862,7 +865,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const strongResponses = hypothesisProbe
     ? responses.filter((candidate) => {
       if (candidate.role === "K" || candidate.usi[1] === "*") return false;
-      const coverage = hypCoverage(candidate, checkContext, activeCheckHypotheses);
+      const coverage = hypCoverage(candidate, checkContext, activeCheckHypotheses, pathRisk(observation, candidate) === 0);
       const kingPiece = observation.pieces.find((piece) => piece.role === "K");
       const destination = candidate.usi.slice(2, 4);
       const close = kingPiece && Math.max(Math.abs(file(destination) - file(kingPiece.square)),
@@ -899,7 +902,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
           && (pastFoulCounts.get(candidate.usi) ?? 0) >= 1) ? 1 : 0)
         - vacatedPenalty
         - VACATED_KING_RAY_EVIDENCE_SCORE_WEIGHT * vacatedEvidenceRisk;
-    const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses) : { fraction: null, uncovered: null };
+    const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses, pathRisk(observation, candidate) === 0) : { fraction: null, uncovered: null };
     const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
       ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
     return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0, coverage, vacatedEvidenceRisk };
@@ -946,7 +949,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const kingEvidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
     scored.filter((candidate) => candidate.role === "K")
       .map((candidate) => ({ candidate, exposure: escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4)),
-        hypothesisRisk: hypCoverage(candidate, checkContext, activeCheckHypotheses).uncovered ?? 1,
+        hypothesisRisk: hypCoverage(candidate, checkContext, activeCheckHypotheses, pathRisk(observation, candidate) === 0).uncovered ?? 1,
         evidenceCapture: (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT ? 1 : 0 }))
       .sort((a, b) => b.evidenceCapture - a.evidenceCapture
         || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
@@ -1055,7 +1058,22 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
           || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
             - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
           || b.candidate.score - a.candidate.score);
-        selected = rankedFallback[0].candidate;
+        const firstFallback = rankedFallback[0];
+        if (firstFallback.evidenceCapture && firstFallback.exposure >= ESCAPE_EXPOSURE_LIMIT) {
+          const shelteredFallback = fallbackRisk.filter((entry) => !entry.evidenceCapture
+            && entry.hypothesisRisk <= firstFallback.hypothesisRisk
+            && entry.exposure < firstFallback.exposure);
+          if (shelteredFallback.length) {
+            selected = shelteredFallback.sort((a, b) =>
+              ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
+                - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
+              || b.candidate.score - a.candidate.score)[0].candidate;
+          } else {
+            selected = firstFallback.candidate;
+          }
+        } else {
+          selected = firstFallback.candidate;
+        }
       } else if (!keepOriginalResponse) {
         selected = selectFrom(fallbackPool);
       }
