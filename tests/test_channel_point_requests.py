@@ -243,6 +243,7 @@ def test_units_wrapper_and_deploy_wiring():
     timer = (ROOT / "scripts/systemd/docich-channel-point-requests.timer").read_text()
     ensure = (ROOT / "ops/vm_actions/ensure_channel_point_requests_timer.sh").read_text()
     workflow = (ROOT / ".github/workflows/vm-operations.yml").read_text()
+    ci_workflow = (ROOT / ".github/workflows/vm-operations-ci.yml").read_text()
     assert "__DOCICH_ROOT__/bin/docich-channel-point-requests --config" in service
     assert service.count(" poll\n") == 1
     assert "UMask=0077" in service
@@ -250,6 +251,7 @@ def test_units_wrapper_and_deploy_wiring():
     assert "docich-channel-point-requests.service docich-channel-point-requests.timer" in ensure
     assert "enable --now docich-channel-point-requests.timer" in ensure
     assert "ensure_channel_point_requests_timer.sh" in workflow
+    assert "ops/vm_actions/ensure_channel_point_requests_timer.sh" in ci_workflow
     wrapper = ROOT / "bin/docich-channel-point-requests"
     assert wrapper.stat().st_mode & 0o111
 
