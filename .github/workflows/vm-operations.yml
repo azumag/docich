@@ -1668,8 +1668,8 @@ jobs:
               return value if type(value) is int and 0 <= value < 10**9 else 0
           lines = [
               f"- status={status} reason={reason} rc={repair_rc} changed_keys={num('changed_keys')} backup={boolean('backup_created')}",
-              f"- env max_workers={boolean('max_workers_matches')} jobs={boolean('jobs_matches')} keep_main_off={boolean('keep_main_matches')}",
-              f"- effective max_workers={boolean('effective_max_workers_matches')} jobs={boolean('effective_jobs_matches')} keep_main_off={boolean('effective_keep_main_matches')}",
+              f"- env max_workers={boolean('max_workers_matches')} jobs={boolean('jobs_matches')} keep_main_off={boolean('keep_main_matches')} headless={boolean('headless_matches')} fps={boolean('render_fps_matches')}",
+              f"- effective max_workers={boolean('effective_max_workers_matches')} jobs={boolean('effective_jobs_matches')} keep_main_off={boolean('effective_keep_main_matches')} headless={boolean('effective_headless_matches')} fps={boolean('effective_render_fps_matches')}",
               f"- wildcard_enabled={boolean('wildcard_enabled')} parallel_enabled={boolean('wildcard_parallel_enabled')}",
           ]
           for line in lines:
@@ -1681,9 +1681,13 @@ jobs:
               and boolean("max_workers_matches")
               and boolean("jobs_matches")
               and boolean("keep_main_matches")
+              and boolean("headless_matches")
+              and boolean("render_fps_matches")
               and boolean("effective_max_workers_matches")
               and boolean("effective_jobs_matches")
               and boolean("effective_keep_main_matches")
+              and boolean("effective_headless_matches")
+              and boolean("effective_render_fps_matches")
           )
           if not ok:
               raise SystemExit(1)

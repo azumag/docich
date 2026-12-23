@@ -434,8 +434,10 @@ SOREN_WILDCARD_PARALLEL_REASONS = frozenset({
 SOREN_WILDCARD_PARALLEL_INT_KEYS = ("changed_keys",)
 SOREN_WILDCARD_PARALLEL_BOOL_KEYS = (
     "apply", "backup_created", "max_workers_matches", "jobs_matches",
-    "keep_main_matches", "effective_max_workers_matches",
+    "keep_main_matches", "headless_matches", "render_fps_matches",
+    "effective_max_workers_matches",
     "effective_jobs_matches", "effective_keep_main_matches",
+    "effective_headless_matches", "effective_render_fps_matches",
     "wildcard_enabled", "wildcard_parallel_enabled",
 )
 # Fixed on-disk formats of the strategy permanent archive (by_hash). "plain" is
