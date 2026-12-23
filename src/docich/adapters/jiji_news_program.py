@@ -12,7 +12,7 @@ from urllib.request import urlopen
 
 from ..config import GameAgentConfig, GameConfig, GameLifecycleConfig
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, RuntimeSpec, atomic_write_json
-from ..jiji_news_briefing import generate_briefing, web_material_collector
+from ..jiji_news_briefing import MAX_SLIDES, MIN_SLIDES_LOOSE, generate_briefing, web_material_collector
 from ..jiji_news_corner import BRIEFING_DIRNAME, PAYLOAD_FILENAME
 from ..jiji_news_view import DEFAULT_PORT, VIEW_NAME
 from ..llm.policy import resolve_toml_chain
@@ -177,7 +177,7 @@ class JijiNewsProgramViewAdapter(ProgramViewAdapter):
                     and data.get("generation") == self.spec.generation
                     and data.get("lease_id") == self.spec.lease_id
                     and type(data.get("slide_count")) is int
-                    and 5 <= data["slide_count"] <= 7
+                    and MIN_SLIDES_LOOSE <= data["slide_count"] <= MAX_SLIDES
                 ):
                     return
             except (OSError, ValueError, URLError):

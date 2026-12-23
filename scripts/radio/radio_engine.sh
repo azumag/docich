@@ -2144,6 +2144,11 @@ PREPASS_APPEND
 	local play_rc=0
 	talk_file=$(mktemp /tmp/eloop_radio_talk_XXXXXXXX)
 	echo "$talk_body" >"$talk_file"
+	# 再生キューへ積む最終本文（fact-check・コーナーアナウンス・口調正規化後）を呼び出し側へ渡す。
+	# jiji は速報アーカイブへ残し、時事ニュースコーナーのスライドの中身に使う。
+	if [ -n "${RADIO_GEN_RESULT_DIR:-}" ] && [ -d "${RADIO_GEN_RESULT_DIR}" ]; then
+		printf '%s\n' "$talk_body" >"${RADIO_GEN_RESULT_DIR}/body.txt" 2>/dev/null || true
+	fi
 	_radio_store_generation_meta \
 		"$talk_file" \
 		"$corner_name" \

@@ -7,7 +7,22 @@ import pytest
 from docich import jiji_news_briefing as briefing
 
 
-def _record(idx, *, ts="2026-12-10T03:00:00Z", headline=None, summary=None, mode="headline"):
+# 放送で読み上げた本文（アーカイブの body）。スライドの中身はこれから組まれる。
+_BODY = (
+    "時事ニュースです。政府は重要政策を新たに発表しました。"
+    "対象は全国の事業者で、来年度から段階的に始まります。"
+    "予算規模は数千億円とされ、申請は春から受け付けが始まります。"
+    "背景には、物価高で家計や事業者の負担が増えていることがあります。"
+    "一方で、支援が一部の地域や業種に偏るという指摘も出ています。"
+    "専門家は、制度の効果は手続きがどれだけ簡単になるかで変わると見ています。"
+    "また、自治体ごとの上乗せ支援との重なりをどう整理するかも課題です。"
+    "今後は、対象の範囲と申請の締め切りが正式に示される見通しです。"
+    "国会の予算審議で、規模が維持されるかどうかも注目点になります。"
+    "以上、時事ニュースでした。"
+)
+
+
+def _record(idx, *, ts="2026-12-10T03:00:00Z", headline=None, summary=None, mode="headline", body=_BODY):
     return {
         "id": f"id{idx}",
         "ts": ts,
@@ -16,6 +31,7 @@ def _record(idx, *, ts="2026-12-10T03:00:00Z", headline=None, summary=None, mode
         "grounding_excerpt": f"第一報の事実{idx}。制度背景{idx}。今後の発表が焦点。",
         "urls": [f"https://example.com/news/{idx}", "https://example.com/news/shared"] if idx == 1 else [f"https://example.com/news/{idx}"],
         "source_mode": mode,
+        "body": body,
     }
 
 
@@ -300,8 +316,9 @@ def test_validate_slides_sanitizes_markup_and_urls_before_speech():
 
 
 def test_archive_excerpt_urls_and_markup_do_not_reach_fallback_speech():
-    record = _record(1)
-    record["grounding_excerpt"] = "第一報 https://example.com/raw **強調** [1]。制度背景。今後の発表が焦点。"
+    # 読み上げ本文の無い古い記録は調査メモの文を使う。その経路でも装飾・URLは出さない。
+    record = _record(1, body="")
+    record["grounding_excerpt"] = "第一報 https://example.com/raw **強調** [1]。制度背景を整理します。今後の発表が焦点です。"
 
     slides = briefing.build_fallback_slides([record])
 
@@ -373,6 +390,7 @@ def test_media_names_urls_and_attribution_are_removed_from_all_slide_text(tmp_pa
         "NHKが報じました。政府が重要政策を発表",
         "【共同通信】制度背景を整理",
         "Yahoo!ニュース https://example.com/raw example.com",
+        "今後の見通しを整理",
     ]
     slides[0]["highlight"] = "（朝日新聞）今後のスケジュールが焦点"
     slides[0]["speech_text"] = "読売新聞によると、政府が重要政策を発表しました。https://example.com/source"
@@ -579,3 +597,246 @@ def test_run_prompt_receives_shrunken_budget_and_cancel_predicate(tmp_path, monk
     assert captured["cancelled"]() is False
     cancel.set()
     assert captured["cancelled"]() is True
+
+
+# ---- 日本語表示・中身のあるフォールバック（時事ニュースコーナー改善） -------------------
+
+_ENGLISH_WORD = __import__("re").compile(r"[A-Za-z]{4,}")
+_FILLER = (
+    "（検索結果なし）", "速報時点の公開情報を優先して整理します", "未確認の憶測は除外し",
+    "速報値は暫定情報として扱い", "公開情報の確認できた範囲で整理します", "関係機関や当事者の次の発表",
+    "Query:", "URL:",
+)
+
+
+def _visible(slide):
+    return "\n".join([slide["badge"], slide["title"], slide["topic"], slide["highlight"],
+                      slide["speech_text"], *slide["bullets"]])
+
+
+def _english_record(idx, **kwargs):
+    return _record(
+        idx,
+        headline="US consumer confidence falls in December as midterm elections euphoria fizzles - Reuters",
+        summary="アメリカ,消費者信頼感指数,中間選挙,ロイター,景気 / 選挙の熱が冷めた米国の消費者心理が12月に低下",
+        **kwargs,
+    )
+
+
+def test_english_headline_is_replaced_by_the_japanese_gist_everywhere():
+    slides = briefing.build_fallback_slides([_english_record(1), _english_record(2)])
+
+    for slide in slides:
+        assert not _ENGLISH_WORD.search(_visible(slide)), slide
+        assert "Reuters" not in _visible(slide)
+    assert any("選挙の熱が冷めた米国の消費者心理が12月に低下" in slide["title"] for slide in slides)
+    assert slides[0]["bullets"][0].startswith("選挙の熱が冷めた米国の消費者心理が12月に低下")
+
+
+def test_japanese_title_drops_outlet_suffix_and_leftover_separators():
+    record = _record(
+        1, headline="スペースX、スターシップ完全回収で構想が前進 - 日本経済新聞",
+        summary="スペースエックス,スターシップ,日本経済新聞 / スターシップ回収と宇宙AI構想の前進",
+    )
+    tbs = _record(
+        2, headline="トランプ大統領 赤十字社の本部施設を売却（TBS NEWS DIG Powered by JNN） - Yahoo!ニュース",
+        summary="トランプ大統領,アメリカ赤十字社 / 赤十字本部の売却と手続きの透明性を論じました",
+    )
+
+    slides = briefing.build_fallback_slides([record, tbs])
+    visible = "\n".join(_visible(slide) for slide in slides)
+
+    assert "スペースX、スターシップ完全回収で構想が前進" in visible
+    assert "トランプ大統領 赤十字社の本部施設を売却" in visible
+    for leftover in ("日本経済新聞", "Yahoo", "TBS", "JNN", "前進 -", "前進 ー"):
+        assert leftover not in visible
+    assert briefing.sanitize_news_text("スターシップ完全回収で構想が前進 - 日本経済新聞") == "スターシップ完全回収で構想が前進"
+
+
+def test_untranslatable_headline_without_gist_never_shows_the_english_text():
+    record = _record(1, headline="Kyiv strikes Russia with first locally made ballistic missile - The Guardian",
+                     summary="ウクライナ,ロシア,弾道ミサイル", body="")
+
+    slides = briefing.build_fallback_slides([record])
+
+    assert any("ウクライナ・ロシア・弾道ミサイルをめぐる動き" in slide["title"] for slide in slides)
+    assert not any(_ENGLISH_WORD.search(_visible(slide)) for slide in slides)
+
+
+def test_fallback_uses_the_played_narration_not_filler():
+    slides = briefing.build_fallback_slides([_record(1)])
+
+    deep = [slide for slide in slides if slide["kind"] == "deep_dive"]
+    assert [slide["badge"] for slide in deep] == ["事実の整理", "背景・構造", "今後の注目点"]
+    assert "政府は重要政策を新たに発表しました" in deep[0]["bullets"][0]
+    assert any("物価高で家計や事業者の負担が増えている" in bullet for bullet in deep[1]["bullets"])
+    assert any("申請の締め切りが正式に示される見通し" in bullet for bullet in deep[2]["bullets"])
+    # 読み上げは本文の文をそのまま使い、番組の定型の挨拶・締めは載せない。
+    assert "予算規模は数千億円とされ" in deep[0]["speech_text"]
+    assert all("時事ニュースです" not in slide["bullets"][0] for slide in deep)
+    assert all("以上、時事ニュースでした" not in slide["speech_text"].replace("以上、時事ニュースコーナーでした", "")
+               for slide in slides)
+    for slide in slides:
+        assert not any(term in _visible(slide) for term in _FILLER), slide
+
+
+def test_thin_record_without_narration_is_honest_and_short_not_padded():
+    record = _record(
+        1, body="", summary="政府,重要政策,制度,事業者,補助金,自治体 / 重要政策の新制度が来年度に始まる",
+    )
+    record["grounding_excerpt"] = "（検索結果なし）"
+
+    slides = briefing.build_fallback_slides([record])
+    visible = "\n".join(_visible(slide) for slide in slides)
+
+    assert 3 <= len(slides) <= 7
+    assert not any(term in visible for term in _FILLER)
+    assert "重要政策の新制度が来年度に始まる" in visible
+    assert "関連する主な語：政府・重要政策・制度" in visible
+    # 素材が薄いデッキは LLM 向けの 5〜7 枚契約を満たさないが、公開ペイロードとしては有効。
+    with pytest.raises(briefing.JijiNewsBriefingError):
+        briefing.validate_slides(slides)
+    briefing.validate_slides(slides, min_slides=briefing.MIN_SLIDES_LOOSE, min_bullets=briefing.MIN_BULLETS_LOOSE)
+
+
+def test_retrieval_dumps_and_english_research_are_not_used_as_slide_facts():
+    record = _record(1, body="", summary="政府,制度 / 制度の見直しが始まる")
+    record["grounding_excerpt"] = (
+        "Query: 見出し\n\n[Wikipedia JA] 2026年\nURL: https://ja.wikipedia.org/wiki/2026\n"
+        "Summary: 2026年は、西暦による、木曜日から始まる平年。"
+    )
+    material = {"topics": [{"topic_index": 0, "items": [
+        {"source": "S1", "excerpt": "The government announced a new support program for households."},
+        {"source": "S2", "excerpt": "対象は全国の世帯で、申請は来年の春から始まります。"},
+    ]}]}
+
+    slides = briefing.build_fallback_slides([record], material=material)
+    visible = "\n".join(_visible(slide) for slide in slides)
+
+    assert "2026年は" not in visible and "Wikipedia" not in visible
+    assert "government announced" not in visible
+    assert "対象は全国の世帯で、申請は来年の春から始まります" in visible
+
+
+def test_old_archive_rows_without_body_stay_valid_and_bad_body_is_ignored():
+    base = json.dumps({k: v for k, v in _record(1).items() if k != "body"}, ensure_ascii=False)
+    assert briefing.parse_archive_line(base)["body"] == ""
+    with_body = json.dumps(_record(1), ensure_ascii=False)
+    assert briefing.parse_archive_line(with_body)["body"] == _BODY
+    row = json.loads(with_body)
+    row["body"] = ["not", "text"]
+    assert briefing.parse_archive_line(json.dumps(row, ensure_ascii=False))["body"] == ""
+
+
+def test_validate_slides_rejects_english_text_so_the_next_stage_is_tried():
+    good = briefing.build_fallback_slides([_record(1)])
+    for field, value in (
+        ("title", "US consumer confidence falls in December"),
+        ("topic", "Ukraine war briefing: Kyiv strikes Russia"),
+        ("highlight", "Consumer confidence fell sharply in December"),
+    ):
+        slides = json.loads(json.dumps(good, ensure_ascii=False))
+        slides[1][field] = value
+        with pytest.raises(briefing.JijiNewsBriefingError):
+            briefing.validate_slides(slides)
+        assert briefing.llm_output_valid(json.dumps({"slides": slides}, ensure_ascii=False)) is False
+    slides = json.loads(json.dumps(good, ensure_ascii=False))
+    slides[1]["bullets"][0] = "Consumer confidence fell sharply in December"
+    with pytest.raises(briefing.JijiNewsBriefingError):
+        briefing.validate_slides(slides)
+    # 英語だけの読み上げ文は VOICEVOX へ渡さず、検証済みの日本語の見出し・要点から作り直す。
+    slides = json.loads(json.dumps(good, ensure_ascii=False))
+    slides[1]["speech_text"] = "US consumer confidence falls in December as midterm elections euphoria fizzles today."
+    speech = briefing.validate_slides(slides)[1]["speech_text"]
+    assert not _ENGLISH_WORD.search(speech) and "事実の整理" in speech
+    # 固有名詞・略称が混ざった日本語は通す。
+    slides = json.loads(json.dumps(good, ensure_ascii=False))
+    slides[1]["bullets"][0] = "NVIDIA の格下げで半導体株が下落"
+    assert briefing.validate_slides(slides)[1]["bullets"][0].startswith("NVIDIA")
+
+
+def test_junk_only_bullets_are_not_padded_with_filler():
+    slides = json.loads(json.dumps(briefing.build_fallback_slides([_record(1)]), ensure_ascii=False))
+    slides[1]["bullets"] = ["Yahoo!ニュース https://example.com/raw example.com", "対象は全国です", "申請は春からです"]
+
+    with pytest.raises(briefing.JijiNewsBriefingError):
+        briefing.validate_slides(slides)
+
+
+def test_prompt_asks_for_japanese_translation_and_bounded_length_and_carries_the_narration():
+    records = [_english_record(1), _record(2)]
+
+    prompt = briefing.build_llm_prompt(records)
+
+    assert "すべて自然な日本語" in prompt and "英語でも原文のまま写さず" in prompt
+    assert "1点60字以内" in prompt and "250〜400字" in prompt
+    payload = json.loads(prompt.split("速報メモJSON: ", 1)[1].split("\n複数ソース", 1)[0])
+    items = {item["id"]: item for item in payload["items"]}
+    assert items["id1"]["title"] == "選挙の熱が冷めた米国の消費者心理が12月に低下"
+    assert items["id1"]["original_headline"].startswith("US consumer confidence")
+    assert "Reuters" not in items["id1"]["original_headline"]
+    assert "政府は重要政策を新たに発表しました" in items["id1"]["narration"]
+    assert "時事ニュースです" not in items["id1"]["narration"]
+    assert set(payload["deep_topic_ids"]) == {"id1", "id2"}
+    assert "計7枚" in prompt
+
+
+def test_prompt_plans_five_slides_for_a_single_deep_topic():
+    prompt = briefing.build_llm_prompt([_record(1)])
+
+    assert "計5枚" in prompt
+    assert "2番目のdeep_dive" not in prompt
+
+
+def test_research_targets_the_newest_digest_records_not_older_uncovered_ones(tmp_path):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    records = [
+        _record(i, ts=f"2026-12-10T03:{i:02d}:00Z", headline=f"古い話題{i}を政府が発表") for i in range(1, 5)
+    ]
+    # 古い（新しい順で6番目以降の）記録は影響語が多くても調査対象に選ばれない。
+    old = _record(
+        9, ts="2026-12-10T01:00:00Z", headline="首相が外交と安保と制裁で合意",
+        summary="政府,首相,外交,安保 / 外交と安保で合意",
+    )
+    old["urls"] = [f"https://example.com/old/{n}" for n in range(4)]
+    newer = [_record(i, ts=f"2026-12-10T03:{i:02d}:00Z") for i in range(10, 15)]
+    _write_archive(root, [old, *records, *newer])
+    seen = []
+
+    def collector(queries, **_kwargs):
+        seen.extend(queries)
+        return {"status": "ok", "queries_used": list(queries), "items": []}
+
+    briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture", llm_runner=lambda *_args: "not json",
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, material_collector=collector, mark_covered=False,
+    )
+
+    assert seen
+    assert all("首相が外交と安保と制裁で合意" not in query for query in seen)
+    assert all("古い話題" not in query for query in seen)
+
+
+def test_research_queries_drop_the_outlet_suffix():
+    queries = briefing.research_queries_for({"headline": "政府が重要政策を発表 - 日本経済新聞"})
+
+    assert queries and all("日本経済新聞" not in query for query in queries)
+    assert queries[0].startswith("政府が重要政策を発表 事実")
+
+
+def test_generate_briefing_with_english_archive_publishes_only_japanese_text(tmp_path):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_archive(root, [_english_record(1), _english_record(2, body="")])
+
+    payload = briefing.generate_briefing(soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+                                         mark_covered=False)
+
+    assert payload["generation_source"] == "fallback"
+    for slide in payload["slides"]:
+        assert not _ENGLISH_WORD.search(_visible(slide)), slide
+        assert not any(term in _visible(slide) for term in _FILLER)

@@ -38,9 +38,15 @@ soviet_now 側の同名スクリプトは docich の実装へ委譲するラッ�
   `scripts/radio/fetch_radio_grounding.py` にフォールバックする。既読は見出し・URLハッシュ・
   実際に扱った話題で重複を避ける。
 - 生成成功時は `tmp/history/jiji_breaking_archive.jsonl` に速報アーカイブを追記する。
+  見出し・キーワード列+一行要約・調査メモに加え、実際に再生へ積んだ読み上げ本文を `body`
+  （任意・最大2400字）として残す（`radio_engine.sh` が `RADIO_GEN_RESULT_DIR/body.txt` へ渡し、
+  `radio_corners.sh` が `--body-file` で書き込み側へ渡す。書き込み側が未対応の版では付けずに再実行する）。
   このアーカイブを材料にするのがコーナー `jiji-news`（上限9分、スライド解説）である。
-  スライド原稿は `[jiji_news_corner].script_agents`（本番 `@direct_default`）で生成し、
-  失敗時は決定論的な速報アーカイブのスライドへ fail-closed で落ちる。
+  スライド原稿は `[jiji_news_corner].script_agents`（本番 `@direct_default`）で生成する。
+  表示・読み上げは日本語のみで、英語の見出しは放送が付けた日本語の一行要約へ置き換え、
+  日本語でない出力は不採用にして次の段へ回す。LLM が全段失敗したときは、`body` の文
+  （無い古い記録は一行要約・調査メモ・キーワード）から決定論的に組むスライドへ落ちる。
+  素材が薄いときは定型文で水増しせず、短いデッキ（最小3枚）になる。
 - コーナーの詳細は `config/docich.soren-live.toml` と `src/docich/jiji_news_corner.py`、
   `src/docich/jiji_news_briefing.py` を参照する。
 - 別系統の `news-paper` worker は `config/news-paper.toml` の `enabled = false` が既定で、

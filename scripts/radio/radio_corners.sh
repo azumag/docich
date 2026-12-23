@@ -1987,12 +1987,21 @@ ${jiji_recent_topics}"
 			jiji_archive_file="${TMP_HISTORY_DIR:-tmp/history}/jiji_breaking_archive.jsonl"
 			jiji_grounding_file=$(mktemp /tmp/eloop_jiji_grounding_XXXXXXXX)
 			printf '%s' "$grounding_context" >"$jiji_grounding_file"
-			if python3 "$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py" \
+			# 読み上げ本文(body.txt)も記録して、時事ニュースコーナーのスライドの中身にする。
+			# 書き込み側が --body-file 未対応の版でも記録自体は止めない（付けずに再実行する）。
+			if { [ -s "$jiji_result_dir/body.txt" ] && python3 "$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py" \
 				--archive "$jiji_archive_file" \
 				--headline "$jiji_archive_headline" \
 				--summary-file "$jiji_result_dir/summary.txt" \
 				--grounding-file "$jiji_grounding_file" \
-				--source-mode "$jiji_source_mode"; then
+				--body-file "$jiji_result_dir/body.txt" \
+				--source-mode "$jiji_source_mode" 2>/dev/null; } ||
+				python3 "$ELOOP_LIB_DIR/lib/jiji_breaking_archive.py" \
+					--archive "$jiji_archive_file" \
+					--headline "$jiji_archive_headline" \
+					--summary-file "$jiji_result_dir/summary.txt" \
+					--grounding-file "$jiji_grounding_file" \
+					--source-mode "$jiji_source_mode"; then
 				log "[JIJI] 速報アーカイブを記録: ${jiji_archive_headline}"
 			else
 				log "[JIJI] 速報アーカイブの記録に失敗（放送は継続）"

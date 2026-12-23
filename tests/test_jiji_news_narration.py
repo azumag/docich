@@ -10,13 +10,28 @@ from docich import jiji_news_briefing as briefing
 from docich import jiji_news_narration as narration
 
 
+# 放送で読み上げた本文（アーカイブの body）。スライドの中身はこれから組まれる。
+_BODY = (
+    "時事ニュースです。政府は重要政策を新たに発表しました。"
+    "対象は全国の事業者で、来年度から段階的に始まります。"
+    "予算規模は数千億円とされ、申請は春から受け付けが始まります。"
+    "背景には、物価高で家計や事業者の負担が増えていることがあります。"
+    "一方で、支援が一部の地域や業種に偏るという指摘も出ています。"
+    "専門家は、制度の効果は手続きがどれだけ簡単になるかで変わると見ています。"
+    "また、自治体ごとの上乗せ支援との重なりをどう整理するかも課題です。"
+    "今後は、対象の範囲と申請の締め切りが正式に示される見通しです。"
+    "国会の予算審議で、規模が維持されるかどうかも注目点になります。"
+    "以上、時事ニュースでした。"
+)
+
+
 def _payload():
     records = [
         {
             "id": "id1", "ts": "2026-12-10T03:00:00Z", "ts_epoch": 1796871600.0,
             "headline": "政府が重要政策を発表", "summary": "政策の要点。影響は確認中。",
             "grounding_excerpt": "第一報の事実。制度背景。今後の発表が焦点。",
-            "urls": ["https://example.com/news/1"], "source_mode": "headline",
+            "urls": ["https://example.com/news/1"], "source_mode": "headline", "body": _BODY,
         }
     ]
     slides = briefing.build_fallback_slides(records)
