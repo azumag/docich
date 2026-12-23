@@ -503,11 +503,10 @@ def process_redemptions(env: dict[str, str], state_path: Path, *, repo: str,
     state = read_state(state_path)
     check_scope(env, http=http)
     rewards = state.setdefault("rewards", {})
-    expected_kinds = {spec.kind for spec in SPECS}
-    if set(rewards) != expected_kinds:
-        rewards.clear()
-    if not all(str(rewards.get(spec.kind) or "") for spec in SPECS):
-        rewards.update(ensure_rewards(env, cost=cost, http=http))
+    # Reconcile every poll: rewards can be deleted, paused or edited in the
+    # Twitch dashboard, and only the app-owned copy is usable through Helix.
+    rewards.clear()
+    rewards.update(ensure_rewards(env, cost=cost, http=http))
 
     created = fulfilled = skipped_rate = pending = 0
     errors: list[str] = []
