@@ -389,6 +389,181 @@ def test_primary_failure_is_recorded_at_the_primary_stage(tmp_path, monkeypatch)
     assert evidence["status"] == "material_unavailable" and evidence["stage"] == "primary"
 
 
+@pytest.fixture(autouse=True)
+def _record_discovery_pauses(monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    pauses = []
+    monkeypatch.setattr(program, "sleep", pauses.append)
+    return pauses
+
+
+def _prepare_entry(adapter):
+    evidence = json.loads(adapter.prepare_state_path.read_text(encoding="utf-8"))
+    return evidence["entries"][VIEW_NAME]
+
+
+def test_discovery_without_a_supported_source_is_retried_after_a_pause(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
+    """2026-12-23 15:30 JST: every candidate was openreview/biorxiv, so primary
+    could only answer unsupported_source, while the very next search round
+    returned arXiv URLs. A round with nothing fetchable is searched again."""
+    import docich.adapters.research_paper_program as program
+
+    unsupported = SimpleNamespace(url="https://openreview.net/forum?id=unsupported")
+    supported = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
+    rounds = [(unsupported,), (supported,)]
+    discovered = []
+
+    def discovery(*args, **kwargs):
+        discovered.append(kwargs.get("timeout_sec"))
+        return SimpleNamespace(ok=True, candidates=rounds[len(discovered) - 1], queries_used=("q",))
+
+    seen = []
+
+    def primary(candidate, **kwargs):
+        seen.append(candidate)
+        if candidate is unsupported:
+            return SimpleNamespace(ok=False, status="unsupported_source", metadata=None, bundle=None)
+        return SimpleNamespace(ok=True, status="ok", metadata={"trusted": True}, bundle=object())
+
+    monkeypatch.setattr(program, "discover_candidates", discovery)
+    monkeypatch.setattr(program, "fetch_primary_paper", primary)
+    monkeypatch.setattr(
+        program,
+        "generate_record",
+        lambda *args, **kwargs: SimpleNamespace(ok=True, record=_fixture_record()),
+    )
+
+    payload = ResearchPaperProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path)
+    ).build_session_payload()
+    assert seen == [unsupported, supported]
+    assert len(discovered) == 2
+    assert _record_discovery_pauses == [program.DISCOVERY_RETRY_DELAY_S]
+    assert payload["record"]["corner"] == CORNER_ID
+
+
+def test_failed_discovery_round_is_retried_before_giving_up(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    supported = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
+    results = [
+        SimpleNamespace(ok=False, status="unavailable", candidates=(), queries_used=()),
+        SimpleNamespace(ok=True, status="ok", candidates=(supported,), queries_used=("q",)),
+    ]
+    calls = []
+
+    def discovery(*args, **kwargs):
+        calls.append(1)
+        return results[len(calls) - 1]
+
+    monkeypatch.setattr(program, "discover_candidates", discovery)
+    monkeypatch.setattr(
+        program,
+        "fetch_primary_paper",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=True, status="ok", metadata={"trusted": True}, bundle=object()
+        ),
+    )
+    monkeypatch.setattr(
+        program,
+        "generate_record",
+        lambda *args, **kwargs: SimpleNamespace(ok=True, record=_fixture_record()),
+    )
+
+    payload = ResearchPaperProgramViewAdapter(
+        _global(tmp_path), _spec(tmp_path)
+    ).build_session_payload()
+    assert len(calls) == 2
+    assert payload["record"]["corner"] == CORNER_ID
+
+
+def test_persistent_lack_of_supported_sources_is_a_primary_stage_failure(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
+    import docich.adapters.research_paper_program as program
+
+    unsupported = SimpleNamespace(url="https://www.biorxiv.org/lookup/doi/10.64898/2026.08.14.744826")
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: calls.append(1) or SimpleNamespace(
+            ok=True, candidates=(unsupported,), queries_used=("q",)
+        ),
+    )
+    monkeypatch.setattr(
+        program,
+        "fetch_primary_paper",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="unsupported_source", metadata=None, bundle=None
+        ),
+    )
+
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError) as raised:
+        adapter.build_session_payload()
+    message = str(raised.value)
+    assert "primary source unavailable (unsupported_source" in message
+    assert "discovery_rounds=3" in message and "fetch_attempts=0" in message
+    assert len(calls) == program.DISCOVERY_ROUNDS == 3
+    assert _record_discovery_pauses == [program.DISCOVERY_RETRY_DELAY_S] * 2
+    entry = _prepare_entry(adapter)
+    assert entry["status"] == "material_unavailable" and entry["stage"] == "primary"
+
+
+def test_real_fetch_failure_does_not_repeat_discovery(
+    tmp_path, monkeypatch, _record_discovery_pauses
+):
+    import docich.adapters.research_paper_program as program
+
+    supported = SimpleNamespace(url="https://arxiv.org/abs/2610.12345")
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: calls.append(1) or SimpleNamespace(
+            ok=True, candidates=(supported,), queries_used=("q",)
+        ),
+    )
+    monkeypatch.setattr(
+        program,
+        "fetch_primary_paper",
+        lambda *args, **kwargs: SimpleNamespace(
+            ok=False, status="unavailable", metadata=None, bundle=None
+        ),
+    )
+
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError) as raised:
+        adapter.build_session_payload()
+    assert "discovery_rounds=1" in str(raised.value) and "fetch_attempts=1" in str(raised.value)
+    assert len(calls) == 1
+    assert _record_discovery_pauses == []
+    assert _prepare_entry(adapter)["stage"] == "primary"
+
+
+def test_discovery_that_fails_every_round_is_a_discovery_stage_failure(tmp_path, monkeypatch):
+    import docich.adapters.research_paper_program as program
+
+    calls = []
+    monkeypatch.setattr(
+        program,
+        "discover_candidates",
+        lambda *args, **kwargs: calls.append(1) or SimpleNamespace(
+            ok=False, status="unavailable", candidates=(), queries_used=()
+        ),
+    )
+    adapter = ResearchPaperProgramViewAdapter(_global(tmp_path), _spec(tmp_path))
+    with pytest.raises(AdapterError, match=r"discovery unavailable \(unavailable; discovery_rounds=3\)"):
+        adapter.build_session_payload()
+    assert len(calls) == 3
+    entry = _prepare_entry(adapter)
+    assert entry["status"] == "material_unavailable" and entry["stage"] == "discovery"
+
+
 def test_draft_failure_is_not_written_as_a_view_payload(tmp_path, monkeypatch):
     import docich.adapters.research_paper_program as program
 

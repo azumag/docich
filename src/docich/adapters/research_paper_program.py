@@ -11,7 +11,7 @@ environment, and every missing input fails the switch closed.
 from __future__ import annotations
 
 import os
-from time import monotonic
+from time import monotonic, sleep
 
 from ..new_corner_production import validate_record
 from ..new_corner_runtime import CornerRuntimeError
@@ -39,6 +39,19 @@ VIEW_NAME = "research-paper-view"
 DISCOVERY_TIMEOUT_S = 12.0
 PRIMARY_TIMEOUT_S = 12.0
 DRAFT_TIMEOUT_S = 30.0
+# Discovery is a few searches against the credential-free Exa endpoint, which
+# intermittently answers ``transport_failure`` within 0.3 s, in streaks of
+# several seconds (measured on the VM 2026-12-23: 5 of 16 spaced calls, four in
+# a row). The primary-source stage can only fetch arXiv abstracts, so a round
+# whose arXiv query failed (only openreview/biorxiv/publisher hosts remain), or
+# whose three queries all failed, can never succeed. 2026-12-23 15:30 JST: every
+# candidate was ``unsupported_source``; 12-22 23:21Z: ``discovery unavailable``.
+# A further round is made only when nothing was fetched (unsupported candidates
+# return at once), after a pause longer than the observed streaks. Worst case:
+# 3 x 12 s discovery + 2 x 6 s pause + 12 s primary + 30 s draft = 90 s, inside
+# the 120 s ``NewCornerProgramViewAdapter.PREFLIGHT_TIMEOUT_S``.
+DISCOVERY_ROUNDS = 3
+DISCOVERY_RETRY_DELAY_S = 6.0
 
 
 def _pipeline_env() -> dict[str, str]:
@@ -83,36 +96,59 @@ class ResearchPaperProgramViewAdapter(NewCornerProgramViewAdapter):
         env = _pipeline_env()
         queries = list(config["discovery_queries"])
         agents = str(config["script_agents"]).strip()
-        discovery = discover_candidates(
-            queries,
-            env=env,
-            timeout_sec=DISCOVERY_TIMEOUT_S,
-        )
-        if not discovery.ok or not discovery.candidates:
-            self._write_prepare_evidence("material_unavailable", "discovery")
-            raise AdapterError(f"research-paper discovery unavailable ({discovery.status})")
-
+        discovery = None
         primary = None
         primary_status = "unavailable"
-        primary_deadline = monotonic() + PRIMARY_TIMEOUT_S
-        for candidate in discovery.candidates:
-            remaining = primary_deadline - monotonic()
-            if remaining <= 0:
-                primary_status = "timeout"
-                break
-            attempt = fetch_primary_paper(
-                candidate,
-                queries_used=discovery.queries_used,
+        fetch_attempts = 0
+        rounds = 0
+        for round_index in range(DISCOVERY_ROUNDS):
+            if round_index:
+                sleep(DISCOVERY_RETRY_DELAY_S)
+            rounds += 1
+            discovery = discover_candidates(
+                queries,
                 env=env,
-                timeout_sec=remaining,
+                timeout_sec=DISCOVERY_TIMEOUT_S,
             )
-            primary_status = attempt.status
-            if attempt.ok and attempt.metadata is not None and attempt.bundle is not None:
-                primary = attempt
+            if not discovery.ok or not discovery.candidates:
+                continue
+            fetched_this_round = 0
+            primary_deadline = monotonic() + PRIMARY_TIMEOUT_S
+            for candidate in discovery.candidates:
+                remaining = primary_deadline - monotonic()
+                if remaining <= 0:
+                    primary_status = "timeout"
+                    break
+                attempt = fetch_primary_paper(
+                    candidate,
+                    queries_used=discovery.queries_used,
+                    env=env,
+                    timeout_sec=remaining,
+                )
+                primary_status = attempt.status
+                if attempt.status != "unsupported_source":
+                    fetched_this_round += 1
+                if attempt.ok and attempt.metadata is not None and attempt.bundle is not None:
+                    primary = attempt
+                    break
+            fetch_attempts += fetched_this_round
+            # Another discovery round only helps when no candidate even reached
+            # a fetch (nothing the primary stage supports was found). A real
+            # fetch failure on supported candidates is not a search problem.
+            if primary is not None or fetched_this_round > 0:
                 break
         if primary is None:
+            if discovery is None or not discovery.ok or not discovery.candidates:
+                self._write_prepare_evidence("material_unavailable", "discovery")
+                status = "unavailable" if discovery is None else discovery.status
+                raise AdapterError(
+                    f"research-paper discovery unavailable ({status}; discovery_rounds={rounds})"
+                )
             self._write_prepare_evidence("material_unavailable", "primary")
-            raise AdapterError(f"research-paper primary source unavailable ({primary_status})")
+            raise AdapterError(
+                f"research-paper primary source unavailable ({primary_status}; "
+                f"discovery_rounds={rounds}; fetch_attempts={fetch_attempts})"
+            )
 
         draft = generate_record(
             primary.metadata,
