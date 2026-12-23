@@ -896,3 +896,31 @@ def test_gist_meta_phrasing_is_not_shown_as_a_title():
         record = _record(1, headline="An English headline that is not Japanese at all - Example Wire",
                          summary=f"関連語,別の語 / {gist}", body="")
         assert briefing.build_fallback_slides([record])[0]["bullets"][0] == title, gist
+
+
+def test_narration_housekeeping_sentences_are_not_slide_content():
+    body = (
+        "ゲームの合間ですので、簡潔に整理していきます。確認できる事実から並べます。"
+        "ここからは数字を順番に見ていきます。政府は来年度の予算案を閣議で決定する見通しです。"
+    )
+    assert briefing._body_sentences(body) == ["政府は来年度の予算案を閣議で決定する見通しです"]
+
+
+def test_japanese_title_drops_leading_section_tag():
+    assert briefing._japanese_title("【社説】臨時国会が閉幕しました", "", []) == "臨時国会が閉幕しました"
+
+
+def test_fallback_digest_lists_one_headline_per_line():
+    records = [_record(index, headline=f"政府が新しい制度の第{index}案を公表しました") for index in range(1, 6)]
+    digest = briefing.build_fallback_slides(records)[0]
+    assert len(digest["bullets"]) == 4
+    assert not any("／" in bullet for bullet in digest["bullets"])
+
+
+def test_low_reasoning_options_only_cover_measured_thinking_models():
+    from docich.llm import direct_http
+
+    assert direct_http.low_reasoning_options("opencode-go", "muse-ember-1.1") == {"reasoning_effort": "low"}
+    assert direct_http.low_reasoning_options("opencode-go", "deepseek-v4.1-flash") == {
+        "thinking": {"type": "disabled"}}
+    assert direct_http.low_reasoning_options("amd", "DeepSeek-V4.1-Flash") == {}

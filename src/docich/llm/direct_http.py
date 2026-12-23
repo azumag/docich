@@ -437,6 +437,22 @@ def direct_chat_options(settings) -> dict:
     return {"providerOptions": {"gateway": {"only": [upstream]}}} if upstream else {}
 
 
+def low_reasoning_options(provider: str, model: str) -> dict:
+    """Request options that keep a thinking model from spending the whole output ceiling.
+
+    Measured on the OpenCode Go endpoint with one 5-7 slide JSON prompt: by default
+    both models used (almost) all 8192 tokens on reasoning and returned a cut-off or
+    empty reply. Each option below produced a finished reply on the same prompt.
+    """
+    if provider != "opencode-go":
+        return {}
+    if model.startswith("muse-"):
+        return {"reasoning_effort": "low"}
+    if model.startswith("deepseek-"):
+        return {"thinking": {"type": "disabled"}}
+    return {}
+
+
 def direct_settings_from_env(profile: str, model: str, env: Mapping[str, str]) -> DirectChatSettings:
     """Build one operator profile from env and validate it before anything is sent."""
     upstream = billing = ""
@@ -472,7 +488,7 @@ def direct_settings_from_env(profile: str, model: str, env: Mapping[str, str]) -
 
 def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45, proxy_url=None,
                          strict_proposal=False, session_id=None, raw_reply=False,
-                         limits="chat") -> str:
+                         limits="chat", low_reasoning=False) -> str:
     """Exactly one POST with no retry, redirect or ambient proxy.
 
     ``limits`` selects :data:`DIRECT_LIMITS`; ``max_tokens=None`` uses its ceiling.
@@ -492,6 +508,8 @@ def post_chat_completion(settings, messages, *, max_tokens=None, timeout_sec=45,
     if session_id is not None and (not isinstance(session_id, str) or not re.fullmatch(r"[a-f0-9]{32}", session_id)):
         raise DirectChatError("LLM request failed", reason="invalid_request")
     options = direct_chat_options(s)
+    if low_reasoning is True:
+        options = {**options, **low_reasoning_options(s.provider, s.model)}
     # Research-only transport features never combine with a named paid profile,
     # including the profiles whose request options are empty.
     if s.provider != "compatible" and (proxy_url is not None or strict_proposal or session_id is not None):
@@ -741,7 +759,7 @@ def _run_isolated(argv, payload: bytes, env: dict[str, str], timeout: float,
 
 
 def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_tokens=None,
-                       limits="chat") -> str:
+                       limits="chat", low_reasoning=False) -> str:
     """One persona API request in a child process, forcibly bounded by its caller.
 
     ``limits`` selects :data:`DIRECT_LIMITS` (default ``"chat"``, the original
@@ -766,7 +784,9 @@ def complete_chat_once(settings, messages, remaining, *, raw_reply=False, max_to
                               "messages": messages, "timeout": remaining,
                               "provider": profile.provider, "upstream": profile.upstream,
                               "billing_mode": profile.billing_mode, "raw_reply": raw_reply,
-                              "max_tokens": max_tokens, "limits": limits}, ensure_ascii=False).encode()
+                              "max_tokens": max_tokens, "limits": limits,
+                              **({"low_reasoning": True} if low_reasoning is True else {})},
+                             ensure_ascii=False).encode()
     except (ValueError, TypeError):
         raise DirectChatError("LLM request failed", reason="invalid_request") from None
     payload_limit = MAX_IMAGE_WORKER_INPUT_BYTES if has_images else MAX_WORKER_INPUT_BYTES
@@ -822,6 +842,10 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
         payload = strict_json(raw)
         if type(payload) is dict and set(payload) == _LEGACY_REQUEST_FIELDS:
             payload = {**payload, "limits": "chat"}
+        low_reasoning = False
+        if type(payload) is dict and "low_reasoning" in payload:
+            payload = dict(payload)
+            low_reasoning = payload.pop("low_reasoning") is True
         if (type(payload) is not dict or set(payload) != _REQUEST_FIELDS
                 or type(payload["raw_reply"]) is not bool
                 or type(payload["limits"]) is not str or payload["limits"] not in DIRECT_LIMITS
@@ -844,7 +868,8 @@ def _worker_main(argv, stdin, stdout, environ) -> int:
             result = {"reply": post_chat_completion(
                 settings, payload["messages"], max_tokens=payload["max_tokens"],
                 timeout_sec=payload["timeout"], raw_reply=payload["raw_reply"],
-                limits=payload["limits"])}
+                limits=payload["limits"],
+                **({"low_reasoning": True} if low_reasoning else {}))}
         except DirectChatRateLimit:
             result = {"error": "rate_limit"}
         except DirectChatTruncated:
