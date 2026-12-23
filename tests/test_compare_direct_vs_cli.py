@@ -17,12 +17,27 @@ from docich.llm.contracts import DispatchResult  # noqa: E402
 ISOLATION_KEYS = ("DOCICH_LLM_STATE_DIR", "AI_BACKOFF_DIR", "AI_FAIL_STREAK_DIR", "DOCICH_LLM_STATS_DIR")
 
 
+# 放送で読み上げた本文（アーカイブの body）。スライドの中身はこれから組まれる。
+_BODY = (
+    "時事ニュースです。政府は重要政策を新たに発表しました。"
+    "対象は全国の事業者で、来年度から段階的に始まります。"
+    "予算規模は数千億円とされ、申請は春から受け付けが始まります。"
+    "背景には、物価高で家計や事業者の負担が増えていることがあります。"
+    "一方で、支援が一部の地域や業種に偏るという指摘も出ています。"
+    "専門家は、制度の効果は手続きがどれだけ簡単になるかで変わると見ています。"
+    "また、自治体ごとの上乗せ支援との重なりをどう整理するかも課題です。"
+    "今後は、対象の範囲と申請の締め切りが正式に示される見通しです。"
+    "国会の予算審議で、規模が維持されるかどうかも注目点になります。"
+    "以上、時事ニュースでした。"
+)
+
+
 def _record(idx, minutes_ago):
     ts = (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
     return {
         "id": f"id{idx}", "ts": ts, "headline": f"政府が重要政策{idx}を発表",
         "summary": f"政策{idx}の要点。", "grounding_excerpt": f"第一報の事実{idx}。制度背景{idx}。",
-        "urls": [f"https://example.com/news/{idx}"], "source_mode": "headline",
+        "urls": [f"https://example.com/news/{idx}"], "source_mode": "headline", "body": _BODY,
     }
 
 

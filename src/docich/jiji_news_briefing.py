@@ -33,6 +33,13 @@ MAX_DEEP_TOPICS = 2
 MAX_SLIDE_BULLETS = 4
 MAX_URLS_PER_SLIDE = 3
 MAX_SLIDES = 7
+MIN_SLIDES = 5
+MIN_BULLETS = 3
+# 決定論フォールバックだけは、素材が乏しい速報でも「中身のない定型文」で水増しせず、
+# 確認できた範囲の短いデッキ（最小3枚・各2点）まで許す。LLM 出力は従来どおり 5〜7 枚・各3〜4 点。
+MIN_SLIDES_LOOSE = 3
+MIN_BULLETS_LOOSE = 2
+MAX_BODY_CHARS = 4000
 # LLM budget (measured 2026-12-17 on production: one Direct stage takes ~57-91 s
 # for this 5-7 slide JSON). Each stage may use the generation ceiling and the
 # chain gets an explicit shared budget so a stage that fails validation can
@@ -115,6 +122,9 @@ def parse_archive_line(line: str) -> dict | None:
     summary = _bounded_text(raw.get("summary"), 600)
     excerpt = _bounded_text(raw.get("grounding_excerpt"), 1600)
     urls = _urls(raw.get("urls"))
+    # ``body`` は放送で実際に読み上げた時事ニュース速報の本文（任意）。古い記録には無く、
+    # 型が不正でも記録全体は捨てずに本文なし扱いにする。
+    body = _bounded_text(raw.get("body"), MAX_BODY_CHARS) or ""
     source_mode = raw.get("source_mode")
     ts_epoch = _parse_ts(ts_text)
     if (record_id is None or ts_text is None or ts_epoch is None or headline is None
@@ -130,6 +140,7 @@ def parse_archive_line(line: str) -> dict | None:
         "grounding_excerpt": excerpt,
         "urls": urls,
         "source_mode": source_mode,
+        "body": body,
     }
 
 
@@ -290,6 +301,10 @@ def sanitize_news_text(text: str) -> str:
     text = re.sub(r"\s+([。、！？!?,.])", r"\1", text)
     text = re.sub(r"([。、]){2,}", r"\1", text)
     text = re.sub(r"と(?=\s*$)", "", text)
+    # 媒体名を消した後に「構想が前進 -」「（ ）」のような残骸が出る。
+    text = re.sub(r"[（(]\s*[）)]", "", text)
+    text = re.sub(r"\s*[-–—|｜]+\s*$", "", text)
+    text = re.sub(r"^\s*[-–—|｜]+\s*", "", text)
     return text.strip(" 　\r\n\t")
 
 
@@ -367,8 +382,194 @@ def _safe_slide_speech(speech: object, title: object, bullets: object) -> str:
     return clean
 
 
+# --- 日本語表示（英語の見出し・本文をそのまま載せない） -------------------------
+
+_JA_CHARS = re.compile(r"[\u3040-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]")
+_OUTLET_SEPARATOR = re.compile(r"\s+[-–—|｜]\s+")
+# 放送ペルソナの味付けとして要約キーワードに混ざる語。記事の話題でない限り表示しない。
+_PERSONA_KEYWORDS = frozenset({"ソ連", "ソビエト連邦", "ソビエト", "五カ年計画"})
+# 放送の挨拶・締め（現在時刻の挨拶、「では、この辺で戻ります」「続きを進めます」等）。
+_BODY_SKIP = re.compile(
+    r"^(?:時事ニュース(?:です|をお伝え|のお時間)|こんにちは|こんばんは|おはよう|現在時刻|みなさん|皆さん|"
+    r"それでは|以上(?:です|、|で)|ではまた|またお会い|次回|では、.{0,14}(?:戻り|進め|続き|お別れ))"
+)
+# 放送ペルソナの小話・一人称の感想は、画面の要点にも読み上げにも使わない（記事の話題でない限り）。
+_PERSONA_ASIDE = re.compile(r"ソ連|ソビエト|資本主義|五カ年計画|同志|旧ソ")
+_FIRST_PERSON = re.compile(r"私|僕|わたし|俺")
+# 媒体名や出典帰属を含む文は、媒体名だけ消すと文が壊れる（「…は、…と報じています」）ので文ごと外す。
+_ATTRIBUTION_SENTENCE = re.compile(r"によると|によれば|と報じ|が報じ|報道によ|報じて|伝えて(?:いる|います)")
+_KEYWORD_LEADS = ("関連する主な語：", "あわせて注目される語：", "論点の手がかり：", "ほかに挙がった語：")
+# 位置で割り当てるため、事実/背景/展望の意味づけはしない（後ろの三分の一は感想や締めになりやすい）。
+_FALLBACK_LABELS = ("ニュースの要点", "詳細と背景", "見方・論点")
+_GIST_META_TAIL = (
+    re.compile(r"(?:を|について|に関して)?(?:解説|整理|展望|概観|紹介|検討|分析)(?:します|しました|しています|する|した)?$"),
+    re.compile(r"(?:を|について)?論じ(?:ます|ました|ている)?$"),
+    re.compile(r"(?:を|について)?(?:見ていきます|見ていく|見ます|考えます|考える)$"),
+    re.compile(r"(?:という)?(?:お話|話題|話|ニュース)(?:です|でした)?$"),
+)
+
+
+def _japanese_ratio(text: object) -> float:
+    letters = [ch for ch in str(text or "") if ch.isalpha()]
+    if not letters:
+        return 0.0
+    return sum(1 for ch in letters if _JA_CHARS.match(ch)) / len(letters)
+
+
+def _not_foreign(text: object, minimum: float) -> bool:
+    """False when ``text`` is substantially non-Japanese prose (an English headline etc.)."""
+    letters = sum(1 for ch in str(text or "") if ch.isalpha())
+    return letters < 4 or _japanese_ratio(text) >= minimum
+
+
+def _strip_outlet(headline: object) -> str:
+    """Google News 見出し末尾の「 - 媒体名」「（番組名）」を落とす。"""
+    text = " ".join(str(headline or "").split())
+    separators = list(_OUTLET_SEPARATOR.finditer(text))
+    if separators:
+        last = separators[-1]
+        tail = text[last.end():]
+        if 1 <= len(tail) <= 60 and last.start() >= 6:
+            text = text[:last.start()]
+    text = re.sub(
+        r"\s*[（(]([^（）()]{1,60})[）)]\s*$",
+        lambda match: match.group(0) if _JA_CHARS.search(match.group(1)) else "",
+        text,
+    )
+    return text.strip()
+
+
+def _split_summary(summary: object) -> tuple[list[str], str]:
+    """Split the radio ``summary`` (``キーワード,… / 一行要約``) into keywords and gist."""
+    text = " ".join(str(summary or "").split())
+    if " / " in text:
+        keyword_text, gist = text.split(" / ", 1)
+    elif "。" not in text and len(re.findall(r"[,，]", text)) >= 2:
+        keyword_text, gist = text, ""  # 一行要約が無くキーワード列だけの記録
+    else:
+        keyword_text, gist = "", text
+    keywords: list[str] = []
+    for item in re.split(r"[,、，]", keyword_text):
+        item = sanitize_news_text(item).strip()
+        if not item or len(item) > 24 or item in keywords or _MEDIA_ENTITY.search(item):
+            continue
+        keywords.append(item)
+    gist = sanitize_news_text(gist).strip(" 。")
+    if "要約なし" in gist or _japanese_ratio(gist) < 0.4:
+        gist = ""
+    return keywords, _strip_gist_meta(gist)
+
+
+def _strip_gist_meta(gist: str) -> str:
+    """「〜を解説」「〜という話です」のような要約文の語尾を外して、見出しとして使える形にする。"""
+    for pattern in _GIST_META_TAIL:
+        shorter = pattern.sub("", gist).strip(" 、。")
+        if shorter != gist and len(shorter) >= 6:
+            gist = shorter
+    return gist
+
+
+def _japanese_title(headline: object, gist: str, keywords: Sequence[str]) -> str:
+    cleaned = sanitize_news_text(_strip_outlet(headline)).strip(" -–—|｜・")
+    if cleaned and _japanese_ratio(cleaned) >= 0.4:
+        return cleaned
+    if gist:
+        return gist
+    if keywords:
+        return "・".join(keywords[:3]) + "をめぐる動き"
+    return "海外の時事ニュース"
+
+
+def _fit(text: str, limit: int) -> str:
+    """Shorten at a clause boundary instead of cutting a word in half."""
+    text = " ".join(str(text or "").split()).strip(" 。")
+    if len(text) <= limit:
+        return text
+    cut = text.rfind("、", 0, limit)
+    if cut >= limit // 2:
+        return text[:cut]
+    return _short(text, limit)
+
+
+def _join_sentences(parts: Sequence[str], limit: int) -> str:
+    """Join whole sentences with 「。」 up to ``limit`` chars (never cut mid-sentence)."""
+    result = ""
+    for part in parts:
+        clean = " ".join(str(part or "").split()).strip(" 。")
+        if not clean:
+            continue
+        candidate = f"{result}{clean}。"
+        if len(candidate) > limit:
+            if not result:
+                return _short(clean, max(1, limit - 1)) + "。"
+            break
+        result = candidate
+    return result
+
+
+def _japanese_sentences(text: object, *, minimum_chars: int = 8, ratio: float = 0.5) -> list[str]:
+    result: list[str] = []
+    for part in _sentences(sanitize_speech_text(str(text or ""))):
+        if len(part) >= minimum_chars and _japanese_ratio(part) >= ratio and part not in result:
+            result.append(part)
+    return result
+
+
+def _body_sentences(body: object, title: str = "") -> list[str]:
+    """Spoken-narration sentences usable as slide content.
+
+    Greeting/closer chatter, first-person asides, the persona's Soviet quips and any
+    sentence that names a publisher are dropped as whole sentences (scrubbing only the
+    publisher name would leave a broken clause).
+    """
+    result: list[str] = []
+    for raw in _sentences(str(body or "")):
+        if (len(raw) < 12 or _BODY_SKIP.match(raw) or _FIRST_PERSON.search(raw)
+                or _ATTRIBUTION_SENTENCE.search(raw) or _MEDIA_ENTITY.search(raw)
+                or (_PERSONA_ASIDE.search(raw) and not _PERSONA_ASIDE.search(title))):
+            continue
+        part = sanitize_speech_text(raw).strip(" 。")
+        if len(part) >= 12 and _japanese_ratio(part) >= 0.4 and part not in result:
+            result.append(part)
+    return result
+
+
+def _grounding_sentences(text: object) -> list[str]:
+    """Free-text research memo sentences only; retrieval dumps are noise for a slide."""
+    raw = str(text or "")
+    if not raw.strip() or re.search(r"検索結果なし|Query\s*[:：]|URL\s*[:：]|\[Wikipedia", raw, re.I):
+        return []
+    return _japanese_sentences(raw)
+
+
+def _presentation(record: Mapping) -> dict:
+    """Japanese presentation fields derived from one archive record."""
+    keywords, gist = _split_summary(record.get("summary"))
+    title = _japanese_title(record.get("headline"), gist, keywords)
+    return {
+        "title": title,
+        "gist": gist,
+        "keywords": keywords,
+        "body": _body_sentences(record.get("body"), title),
+        "memo": _grounding_sentences(record.get("grounding_excerpt")),
+    }
+
+
+def _keyword_lines(view: Mapping) -> list[str]:
+    visible = f"{view.get('title', '')} {' '.join(view.get('body') or [])}"
+    keywords = [item for item in view.get("keywords") or [] if item not in _PERSONA_KEYWORDS or item in visible]
+    lines: list[str] = []
+    for start in range(0, len(keywords), 3):
+        chunk = keywords[start:start + 3]
+        if len(chunk) == 1 and lines:
+            lines[-1] += "・" + chunk[0]
+        else:
+            lines.append(_KEYWORD_LEADS[min(len(lines), len(_KEYWORD_LEADS) - 1)] + "・".join(chunk))
+    return lines[:len(_KEYWORD_LEADS)]
+
+
 def _impact_score(record: dict) -> tuple[int, float]:
-    text = f"{record.get('headline', '')} {record.get('summary', '')} {record.get('grounding_excerpt', '')}"
+    text = " ".join(str(record.get(key) or "") for key in ("headline", "summary", "grounding_excerpt", "body"))
     score = sum(2 for term in _IMPACT_TERMS if term in text)
     score += min(4, len(record.get("urls") or []))
     if record.get("source_mode") == "headline":
@@ -376,17 +577,15 @@ def _impact_score(record: dict) -> tuple[int, float]:
     return score, float(record.get("ts_epoch") or 0)
 
 
+def select_deep_topics(records: Sequence[dict]) -> list[dict]:
+    """The records that get a deep-dive (same choice for research, prompt and fallback)."""
+    topics = sorted(records, key=_impact_score, reverse=True)[:MAX_DEEP_TOPICS]
+    return topics or list(records[:1])
+
+
 def _sources(record: dict) -> list[str]:
     urls = list(record.get("urls") or [])[:MAX_URLS_PER_SLIDE]
     return urls or ["速報アーカイブ"]
-
-
-def _bullet_lines(items: list[str]) -> list[str]:
-    clean = [_short(item, 70) for item in items if str(item or "").strip()]
-    if len(clean) <= MAX_SLIDE_BULLETS:
-        return clean
-    # digest は最大5件の一覧要求と bullets 3〜4点を両立させるため先頭2件だけを併記する。
-    return [clean[0] + "／" + clean[1], *clean[2:MAX_SLIDE_BULLETS + 1]]
 
 
 def _slide(slide_index: int, kind: str, badge: str, title: str, topic: str,
@@ -397,107 +596,168 @@ def _slide(slide_index: int, kind: str, badge: str, title: str, topic: str,
         "badge": _short(badge, 24),
         "title": _short(title, 80),
         "topic": _short(topic, 80),
-        "bullets": [_short(item, 76) for item in bullets[:MAX_SLIDE_BULLETS]],
-        "highlight": _short(highlight, 110),
+        "bullets": [_fit(item, 76) for item in bullets[:MAX_SLIDE_BULLETS]],
+        "highlight": _fit(highlight, 108),
         "sources": [str(item)[:240] for item in sources[:MAX_URLS_PER_SLIDE]],
         "speech_text": _short(speech_text, 700),
     }
 
 
-def _deep_bullets(record: dict, phase: str) -> tuple[list[str], str]:
-    summary_parts = _sentences(record.get("summary", ""))
-    excerpt_parts = _sentences(record.get("grounding_excerpt", ""))
-    headline = record.get("headline", "")
-    if phase == "facts":
-        bullets = [
-            summary_parts[0] if summary_parts else headline,
-            excerpt_parts[0] if excerpt_parts else "速報時点の公開情報を優先して整理します",
-            excerpt_parts[1] if len(excerpt_parts) > 1 else "未確認の憶測は除外し、確認できた事実に限定します",
-        ]
-        return bullets, _short(summary_parts[0] if summary_parts else headline, 100)
-    if phase == "background":
-        bullets = [
-            excerpt_parts[1] if len(excerpt_parts) > 1 else (excerpt_parts[0] if excerpt_parts else headline),
-            "政策・制度や広域の影響が確認できる部分を速報と分けて見ます",
-            "速報値は暫定情報として扱い、確定情報との差を注視します",
-        ]
-        return bullets, "影響範囲と制度上の位置づけが焦点です"
-    bullets = [
-        "関係機関や当事者の次の発表",
-        "数値・対象範囲・実施時期の更新",
-        "速報段階で未確認だった論点の確定状況",
-    ]
-    return bullets, "次の公式発表と確定値が注目点です"
+def _material_sentences(material: object, topic_index: int) -> list[str]:
+    if not isinstance(material, Mapping):
+        return []
+    for row in material.get("topics") or []:
+        if not isinstance(row, Mapping) or row.get("topic_index") != topic_index:
+            continue
+        result: list[str] = []
+        for item in row.get("items") or []:
+            if isinstance(item, Mapping):
+                for sentence in _japanese_sentences(item.get("excerpt")):
+                    if sentence not in result:
+                        result.append(sentence)
+        return result
+    return []
 
 
-def build_fallback_slides(records: Sequence[dict]) -> list[dict]:
-    """Build the deterministic 5–7 slide deck from archive facts only."""
+def _topic_units(view: Mapping, research: Sequence[str]) -> tuple[list[str], int]:
+    """Content lines for one deep-dive and how many lines one slide needs.
+
+    A radio narration body is real prose, so three sentences fill a slide. Without
+    it (old archive records) the deck is assembled only from what was confirmed:
+    the Japanese gist, free-text research and keyword lines — no filler sentences.
+    """
+    body = list(view.get("body") or [])
+    if len(body) >= 3:
+        return body, 3
+    units: list[str] = []
+    for sentence in [*_sentences(str(view.get("gist") or "")), *(view.get("memo") or []), *research,
+                     *_keyword_lines(view)]:
+        sentence = sentence.strip(" 。")
+        if sentence and sentence not in units:
+            units.append(sentence)
+    return units, 2
+
+
+def _split_groups(units: Sequence[str], count: int) -> list[list[str]]:
+    base, extra = divmod(len(units), count)
+    groups: list[list[str]] = []
+    start = 0
+    for index in range(count):
+        size = base + (1 if index < extra else 0)
+        groups.append(list(units[start:start + size]))
+        start += size
+    return groups
+
+
+def _fallback_deep_slides(record: dict, view: Mapping, research: Sequence[str],
+                          slots: int) -> list[tuple[str, list[str], str, str]]:
+    units, per_slide = _topic_units(view, research)
+    if len(units) < MIN_BULLETS_LOOSE:
+        units = [*units, "続報があれば改めて整理します"][:MIN_BULLETS_LOOSE] if units else []
+    if not units:
+        return []
+    count = min(slots, max(1, len(units) // per_slide))
+    result = []
+    gist = str(view.get("gist") or "")
+    for index, group in enumerate(_split_groups(units, count)):
+        shown = group[:MAX_SLIDE_BULLETS]
+        bullets = [_fit(item, 76) for item in shown]
+        extra = [item for item in group[MAX_SLIDE_BULLETS:] if _fit(item, 108) not in bullets]
+        if extra:
+            highlight = extra[0]
+        elif index == 0 and gist and _fit(gist, 76) not in bullets:
+            highlight = gist
+        else:
+            highlight = group[-1]
+        label = _FALLBACK_LABELS[index]
+        lead = f"{view['title']}について、{label}です。"
+        speech = lead + _join_sentences(group, max(80, 690 - len(lead)))
+        result.append((label, bullets, highlight, speech))
+    return result
+
+
+def _pad_bullets(bullets: list[str], extras: Sequence[str], target: int = MIN_BULLETS) -> list[str]:
+    """Top up a summary slide with further real lines (never with generic filler)."""
+    for item in extras:
+        if len(bullets) >= target:
+            break
+        clean = _fit(item, 76)
+        if clean and clean not in bullets:
+            bullets.append(clean)
+    return bullets
+
+
+def build_fallback_slides(records: Sequence[dict], *, material: Mapping | None = None) -> list[dict]:
+    """Build the deterministic Japanese deck from archive facts only (no model call).
+
+    Titles are always Japanese (an English headline is replaced by the radio's
+    Japanese one-line gist). Slide text comes from the narration the radio actually
+    played when the archive has it, otherwise only from confirmed Japanese facts.
+    """
     valid = [record for record in records if isinstance(record, dict) and record.get("headline")]
     if not valid:
         raise JijiNewsBriefingError("no briefing records")
     newest = sorted(valid, key=lambda item: (float(item.get("ts_epoch") or 0), str(item.get("id") or "")), reverse=True)
     digest_records = newest[:MAX_DIGEST_ITEMS]
-    digest_items = []
-    for record in digest_records:
-        one_line = record.get("summary") or record.get("grounding_excerpt") or record.get("headline")
-        digest_items.append(f"{record['headline']} — {_short(_sentences(one_line)[0] if _sentences(one_line) else one_line, 44)}")
-    digest_bullets = _bullet_lines(digest_items)
-    while len(digest_bullets) < 3:
-        digest_bullets.append("直近24時間の未解説速報を対象にしています")
-    digest_sources = []
+    views = {id(record): _presentation(record) for record in digest_records}
+    titles = [views[id(record)]["title"] for record in digest_records]
+
+    digest_bullets = [_fit(title, 36) for title in titles]
+    if len(digest_bullets) > MAX_SLIDE_BULLETS:
+        digest_bullets = [f"{digest_bullets[0]}／{digest_bullets[1]}", *digest_bullets[2:MAX_SLIDE_BULLETS + 1]]
+    _pad_bullets(digest_bullets, [
+        *(views[id(record)]["gist"] for record in digest_records),
+        *_keyword_lines(views[id(digest_records[0])]),
+        f"未解説の速報{len(valid)}件を対象にしています",
+    ])
+    digest_sources: list[str] = []
     for record in digest_records:
         for source in _sources(record):
             if source not in digest_sources:
                 digest_sources.append(source)
+    spoken_items = [views[id(record)]["title"] for record in digest_records]
+    digest_speech = (
+        f"時事ニュースまとめです。直近の未解説の速報{len(valid)}件のうち、新しい{len(digest_records)}件を整理し、"
+        "続いて影響の大きい話題を深掘りします。"
+        + _join_sentences(spoken_items, 520)
+    )
     slides = [
         _slide(
             0, "digest", "速報まとめ", "時事ニュースまとめ", "直近の速報",
             digest_bullets,
             f"未解説の速報 {len(valid)}件から最大5件を整理します",
-            digest_sources,
-            "時事ニュースまとめです。直近の速報から重要な項目を整理し、続いて影響の大きいトピックを深掘りします。"
-            + "。".join(item.split(" — ", 1)[0] for item in digest_items[:3]) + "。",
+            digest_sources, digest_speech,
         )
     ]
 
-    topics = sorted(digest_records, key=_impact_score, reverse=True)[:MAX_DEEP_TOPICS]
-    if not topics:
-        topics = digest_records[:1]
+    topics = select_deep_topics(digest_records)
     for topic_index, record in enumerate(topics):
-        phases = ["facts", "background", "outlook"] if topic_index == 0 else ["facts", "background"]
-        labels = {"facts": "事実の整理", "background": "背景・構造", "outlook": "今後の注目点"}
-        for phase in phases:
-            bullets, highlight = _deep_bullets(record, phase)
-            while len(bullets) < 3:
-                bullets.append("公開速報の確認できた範囲で整理します")
-            title = f"{labels[phase]}：{_short(record['headline'], 34)}"
-            speech = (
-                f"{record['headline']}について、{labels[phase]}です。"
-                + "。".join(bullets[:3]) + "。"
-            )
-            slides.append(_slide(
-                len(slides), "deep_dive", labels[phase], title, record["headline"],
-                bullets, highlight, _sources(record), speech,
-            ))
+        view = views[id(record)]
+        research = _material_sentences(material, topic_index)
+        for label, bullets, highlight, speech in _fallback_deep_slides(record, view, research, 3 if topic_index == 0 else 2):
             if len(slides) >= MAX_SLIDES - 1:
                 break
-        if len(slides) >= MAX_SLIDES - 1:
-            break
+            slides.append(_slide(
+                len(slides), "deep_dive", label, f"{label}：{_fit(view['title'], 34)}", view["title"],
+                bullets, highlight, _sources(record), speech,
+            ))
 
-    topic_names = "と".join(_short(record["headline"], 28) for record in topics[:2])
-    closing_bullets = [
-        f"今回は{topic_names}を中心に確認しました",
-        "次は公式発表・確定値・関係各方の反応を追います",
-        "速報と確定情報の差分を次回の整理に反映します",
+    # 締めのまとめは、各話題の核になる一文（放送本文の先頭の事実文。無ければ一行要約・見出し）。
+    recap = [
+        _fit((views[id(record)]["body"] or [views[id(record)]["gist"] or views[id(record)]["title"]])[0], 76)
+        for record in topics
     ]
+    closing_bullets = [f"今回の対象は未解説の速報{len(valid)}件のうち新しい{len(digest_records)}件です", *recap]
+    top = views[id(topics[0])]
+    _pad_bullets(closing_bullets, [*(views[id(record)]["title"] for record in topics), *_keyword_lines(top)])
     slides.append(_slide(
-        len(slides), "closing", "まとめ", "全体のまとめ", "次の注目点",
-        closing_bullets, "続報では事実関係の更新を優先して確認します", digest_sources[:MAX_URLS_PER_SLIDE],
-        "全体のまとめです。" + "。".join(closing_bullets) + "。以上、時事ニュースコーナーでした。",
+        len(slides), "closing", "まとめ", "全体のまとめ", "今回の話題",
+        closing_bullets[:MAX_SLIDE_BULLETS], top["gist"] or top["title"], digest_sources[:MAX_URLS_PER_SLIDE],
+        "全体のまとめです。" + _join_sentences(closing_bullets, 560) + "以上、時事ニュースコーナーでした。",
     ))
     for index, slide in enumerate(slides):
         slide["slide_index"] = index
-    return validate_slides(slides)
+    return validate_slides(slides, min_slides=MIN_SLIDES_LOOSE, min_bullets=MIN_BULLETS_LOOSE)
 
 
 
@@ -512,8 +772,15 @@ def _valid_slide_source(item: object) -> bool:
         return False
     return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
 
-def validate_slides(slides: object) -> list[dict]:
-    if not isinstance(slides, list) or not 5 <= len(slides) <= MAX_SLIDES:
+def validate_slides(slides: object, *, min_slides: int = MIN_SLIDES,
+                    min_bullets: int = MIN_BULLETS) -> list[dict]:
+    """Validate and sanitize a deck.
+
+    The defaults are the contract for model output (5–7 slides, 3–4 bullets). The
+    deterministic fallback and the published payload use the looser lower bounds so a
+    thin archive record yields a short honest deck instead of padded filler.
+    """
+    if not isinstance(slides, list) or not min_slides <= len(slides) <= MAX_SLIDES:
         raise JijiNewsBriefingError("invalid slide count")
     result = []
     kinds = []
@@ -530,7 +797,7 @@ def validate_slides(slides: object) -> list[dict]:
                 or not isinstance(raw.get("badge"), str) or not raw["badge"]
                 or not isinstance(raw.get("title"), str) or not raw["title"]
                 or not isinstance(raw.get("topic"), str)
-                or not isinstance(bullets, list) or not 3 <= len(bullets) <= MAX_SLIDE_BULLETS
+                or not isinstance(bullets, list) or not min_bullets <= len(bullets) <= MAX_SLIDE_BULLETS
                 or any(not isinstance(item, str) or not item or len(item) > 90 for item in bullets)
                 or not isinstance(raw.get("highlight"), str) or not raw["highlight"]
                 or not isinstance(sources, list) or len(sources) > MAX_URLS_PER_SLIDE
@@ -545,13 +812,19 @@ def validate_slides(slides: object) -> list[dict]:
             clean = sanitize_news_text(item)
             if clean:
                 clean_bullets.append(clean)
-        while len(clean_bullets) < 3:
-            clean_bullets.append("公開情報の確認できた範囲で整理します")
-        highlight = sanitize_news_text(raw["highlight"]) or "公開情報の確認できた範囲で整理します"
+        highlight = sanitize_news_text(raw["highlight"])
+        if len(clean_bullets) < min_bullets or not highlight:
+            # 媒体名・URLだけの点を落とした結果、中身が足りなくなったデッキは水増ししない。
+            raise JijiNewsBriefingError("invalid slide fields")
         speech = _safe_slide_speech(speech, title, clean_bullets)
         if (not speech or len(speech) > 800 or len(clean_bullets) > MAX_SLIDE_BULLETS
                 or any(len(item) > 90 for item in clean_bullets)):
             raise JijiNewsBriefingError("invalid slide speech")
+        # 英語の見出し・本文を表示/VOICEVOX読み上げへ通さない（外国語は日本語へ訳させる）。
+        if (not _not_foreign(title, 0.3) or not _not_foreign(topic, 0.3)
+                or not _not_foreign(highlight, 0.2) or not _not_foreign(speech, 0.4)
+                or any(not _not_foreign(item, 0.2) for item in clean_bullets)):
+            raise JijiNewsBriefingError("invalid slide language")
         kinds.append(kind)
         result.append(dict(
             raw,
@@ -573,7 +846,7 @@ def validate_briefing_payload(payload: object) -> dict:
             or payload.get("corner") != CORNER_ID or payload.get("ok") is not True
             or _parse_ts(payload.get("generated_at")) is None):
         raise JijiNewsBriefingError("invalid payload")
-    slides = validate_slides(payload.get("slides"))
+    slides = validate_slides(payload.get("slides"), min_slides=MIN_SLIDES_LOOSE, min_bullets=MIN_BULLETS_LOOSE)
     archive_ids = payload.get("archive_ids", [])
     active_index = payload.get("active_slide_index", 0)
     if (not isinstance(archive_ids, list) or len(archive_ids) > MAX_COVERED_IDS
@@ -589,13 +862,27 @@ def validate_briefing_payload(payload: object) -> dict:
 
 
 def build_llm_prompt(records: Sequence[dict], *, material: Mapping | None = None) -> str:
+    digest = list(records[:MAX_DIGEST_ITEMS])
+    topics = select_deep_topics(digest)
+    topic_ids = [record.get("id") for record in topics]
     facts = []
-    for record in records[:MAX_DIGEST_ITEMS]:
-        facts.append({
-            "id": record.get("id"), "ts": record.get("ts"), "headline": record.get("headline"),
-            "summary": record.get("summary", ""), "grounding_excerpt": record.get("grounding_excerpt", "")[:500],
-            "urls": record.get("urls", [])[:3], "source_mode": record.get("source_mode"),
-        })
+    for record in digest:
+        view = _presentation(record)
+        row = {
+            "id": record.get("id"), "ts": record.get("ts"), "title": view["title"], "gist": view["gist"],
+            "keywords": view["keywords"][:8], "urls": record.get("urls", [])[:3],
+        }
+        original = _short(sanitize_news_text(_strip_outlet(record.get("headline"))), 120)
+        if original and original != view["title"]:
+            row["original_headline"] = original
+        if record.get("id") in topic_ids:
+            narration = _join_sentences(view["body"], 1000)
+            memo = _join_sentences(view["memo"], 400)
+            if narration:
+                row["narration"] = narration
+            if memo:
+                row["memo"] = memo
+        facts.append(row)
     material_text = ""
     if isinstance(material, Mapping) and material.get("topics"):
         material_text = (
@@ -606,20 +893,35 @@ def build_llm_prompt(records: Sequence[dict], *, material: Mapping | None = None
                 "domain_count": material.get("domain_count", 0),
             }, ensure_ascii=False, separators=(",", ":"))
         )
+    if len(topics) >= 2:
+        plan = ("構成は、先頭のdigest 1枚、deep_topic_idsの1番目のdeep_dive 3枚（事実の整理／背景・構造／今後の注目点）、"
+                "2番目のdeep_dive 2枚（事実の整理／背景・構造）、最後のclosing 1枚の計7枚。")
+    else:
+        plan = ("構成は、先頭のdigest 1枚、deep_topic_idsのdeep_dive 3枚（事実の整理／背景・構造／今後の注目点）、"
+                "最後のclosing 1枚の計5枚。")
     return (
-        "あなたは報道番組の編集者です。以下の速報JSONと複数ソース統合リサーチを突き合わせ、"
+        "あなたは報道番組の編集者です。以下の速報メモと複数ソース統合リサーチを突き合わせ、"
         "時事ニュースコーナーの5〜7枚のスライドをJSONで作ってください。憶測や出典にない固有名詞・数値を足さないこと。\n"
-        "単一記事の要約や言い換えは禁止し、複数ソースから確認できる事実関係、背景・構造"
-        "（なぜ今問題になっているか）、複数の立場・論点、今後の注目点を統合して自分の言葉で解説すること。\n"
+        "【言語】badge / title / topic / bullets / highlight / speech_text はすべて自然な日本語で書くこと。"
+        "見出しやリサーチが英語でも原文のまま写さず、意味の通る日本語に訳して使う"
+        "（外国の人名・組織名は一般的な日本語表記か略称にする）。英語の見出しや文章をそのまま載せた出力は不採用になる。\n"
+        "【中身】narration（放送で実際に読み上げた本文）・memo・リサーチにある具体的な事実・数字・人名・日付を拾い、"
+        "『何が起きたか』『なぜ今問題か（背景・構造）』『複数の立場・論点』『今後の注目点』を自分の言葉で解説すること。"
+        "見出しの言い換えや定型句で埋めない。素材に無いことは書かず、その場合は短く切り上げる。"
+        "単一記事の要約や言い換えは禁止し、複数ソースから確認できる事実関係を統合すること。\n"
         "特定の報道機関名・新聞社名・テレビ局名・通信社名・ニュースサイト名・URL・ドメイン"
         "（例: 読売新聞、朝日新聞、毎日新聞、日本経済新聞、日経、産経新聞、NHK、共同通信、時事通信、"
         "Yahoo!ニュース等）や、『〜の報道によると』『〜が報じた』などの出典帰属表現は、"
         "title / bullets / highlight / speech_text のいずれにも一切書かないこと。\n"
+        "【分量】出力が長いと途中で切れて不採用になるため、bulletsは各スライド3〜4点で1点60字以内、"
+        "highlightは80字以内、speech_textはdigestとclosingが150〜250字、deep_diveが250〜400字に収めること。\n"
         "必須形式: {\"slides\":[{\"slide_index\":0,\"kind\":\"digest\",\"badge\":\"...\",\"title\":\"...\",\"topic\":\"...\",\"bullets\":[\"...\"],\"highlight\":\"...\",\"sources\":[\"...\"],\"speech_text\":\"...\"}]}\n"
-        "slidesは必ず5〜7枚（4枚以下は不可）。"
-        "先頭はdigest、最後はclosing、中間は1〜2トピックのdeep_dive。bulletsは各3〜4点の短文。"
+        "slidesは必ず5〜7枚（4枚以下は不可）。" + plan +
+        "kindは先頭がdigest、最後がclosing、中間がdeep_dive。bulletsは各3〜4点の短文。"
+        "topicはdeep_diveでは対象の日本語の話題名。"
         "speech_textはそのスライドを自然に読み上げる日本語。sourcesは入力URLだけを使う。\n"
-        "速報JSON: " + json.dumps(facts, ensure_ascii=False, separators=(",", ":")) + material_text
+        "速報メモJSON: " + json.dumps({"items": facts, "deep_topic_ids": topic_ids}, ensure_ascii=False, separators=(",", ":"))
+        + material_text
     )
 
 
@@ -673,7 +975,7 @@ def web_material_collector(queries: Sequence[str], *, env: Mapping[str, str],
 
 def research_queries_for(record: Mapping) -> list[str]:
     """Bounded fact/background/outlook query set for one deep-dive topic."""
-    headline = _short(str(record.get("headline") or ""), 56).strip()
+    headline = _short(_strip_outlet(record.get("headline")), 56).strip()
     if not headline:
         return []
     return [
@@ -718,7 +1020,7 @@ def collect_topic_material(records: Sequence[dict], *, env: Mapping[str, str] | 
     retained separately so operations can tell multi-source synthesis from a
     single-source or archive-only fallback.
     """
-    topics = sorted(records, key=_impact_score, reverse=True)[:MAX_DEEP_TOPICS]
+    topics = select_deep_topics(records) if records else []
     result = {
         "status": "unavailable",
         "topics": [],
@@ -833,7 +1135,9 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
     newest_first = sorted(uncovered, key=lambda item: (float(item.get("ts_epoch") or 0), str(item.get("id") or "")), reverse=True)
     dispatch_env = dict(os.environ if env is None else env)
     llm_allowed = bool(script_agents) and dispatch_env.get("DOCICH_ALLOW_REAL_AI") == "1"
-    material = (collect_topic_material(newest_first, env=dispatch_env, collector=material_collector)
+    # 調査対象は、スライドに載る新しい最大5件の中から選ぶ（未解説が多いと古い話題を調べてしまう）。
+    material = (collect_topic_material(newest_first[:MAX_DIGEST_ITEMS], env=dispatch_env,
+                                       collector=material_collector)
                 if llm_allowed else None)
     slides = None
     generation_source = "fallback"
@@ -878,7 +1182,7 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
         except Exception:
             slides = None
     if slides is None:
-        slides = build_fallback_slides(newest_first)
+        slides = build_fallback_slides(newest_first, material=material)
 
     if isinstance(material, Mapping):
         research_summary = {
