@@ -3023,7 +3023,7 @@ class RetroCornerManager:
             except Exception:
                 print('[hanjuku-narration] status=consider_failed', file=sys.stderr)
             try:
-                from . import hanjuku_periodic
+                hanjuku_periodic = module(game, 'hanjuku_periodic')
                 # The corner owns the 15-minute progress recap. The input bot
                 # never generates or waits for it; this only publishes a
                 # request and starts one detached, bounded worker.
