@@ -11,6 +11,8 @@ No planned key press creates a garrison/arrival receipt.
 """
 from __future__ import annotations
 
+import time
+
 from docich.hanjuku_speedrun import hanjuku_reference as reference
 # The party-screen readers live in the OS layer; re-exported for existing callers.
 from docich.hanjuku_speedrun.hanjuku.os_layer.starter_view import NAME_LEFT, NAME_RIGHT, UPPER_ROW_Y, kind, rows  # noqa: F401
@@ -22,6 +24,11 @@ NAV_WAIT = 6
 NAV_PRESS_LIMIT = 9
 STARTER_SCAN_MAX_STEPS = 48
 STARTER_SEEK_MAX_STEPS = 48
+# docich#7776: an unreadable/empty candidate list otherwise holds forever with
+# no input that changes the screen, and at 300 unchanged seconds the corner
+# stops the whole trial run.  Departing understaffed is always faster than a
+# dead run, so bound the hold well under that budget.
+FORCED_DEPART_HOLD_SECONDS = 75
 # The chapter-end save and the advance party were 2-3 observations apart in
 # both measured transitions; 600 observations (~15 min at 1.5 s) bounds a
 # marker that never gets its party screen.
@@ -241,7 +248,8 @@ def step(screen, mem, frame):
         episode['selected'] = selected
     if seen == 'starter_confirm':
         full = selected is not None and (len(selected) == MAX_PICKS
-                                         or _everyone_selected(episode, selected))
+                                         or _everyone_selected(episode, selected)
+                                         or bool(selected and episode.get('depart_forced')))
         label = 'うむッ!' if full else 'いかんッ!'
         positions = [(x, line.y) for line in screen.lines for x, w in line.spans()
                      if w in ('うむッ!', 'いかんッ!') and line.y >= 176]
@@ -329,9 +337,23 @@ def step(screen, mem, frame):
                 reason='一覧の全員を選び終え3人目がいないため、Bで出発の確認へ進む')
         return [pad('b')]
     if not choices:
+        # docich#7776: 候補を読めない保留には出口がなく、画面が無変化のまま
+        # 300秒でコーナー停止＝試走終了になる。保留が長引いたら選択済みが
+        # 1人でも居れば不足人数のまま出発する。最少人数で章を進める方が
+        # 試走を殺すより常に速い。
+        now = time.monotonic()
+        since = episode.setdefault('unread_since', now)
+        if selected and now - since >= FORCED_DEPART_HOLD_SECONDS:
+            episode['depart_forced'] = True
+            episode.pop('unread_since', None)
+            episode['waits'] = 0
+            _record(mem, 'starter_forced_depart', observed_metric={'selected': selected},
+                    reason='候補が読めない保留が長引いたため、選択済みの将軍だけで出発して試走の停滞死を防ぐ')
+            return [pad('b')]
         _record(mem, 'starter_unread', observed_metric={'selected': selected},
                 reason='選択可能な実将軍を確認できないため0人・不足人数での出発を保留する')
         return []
+    episode.pop('unread_since', None)
     target_name = min(choices, key=lambda name: _sortie_key(name, ordered.index(name)))
     target = next((r for r in upper if r[2] == target_name), None)
     if target is None:
