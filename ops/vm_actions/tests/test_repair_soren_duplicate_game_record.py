@@ -188,6 +188,32 @@ class RepairSorenDuplicateGameRecordTests(unittest.TestCase):
         self.assertEqual(report["reason"], "archive_referenced_elsewhere")
         os.environ.pop("APPLY", None)
 
+    def test_pruned_archive_files_still_dedupe_rolling_and_history(self):
+        preferred = self._build_duplicate_state()
+        for path in (self.root / "game_history").glob("*_score7469.jsonl"):
+            path.unlink()
+        os.environ["APPLY"] = "1"
+        self.assertEqual(MODULE.main([]), 0)
+        report = json.loads(self.report_path.read_text(encoding="utf-8"))
+        self.assertEqual(report["status"], "applied")
+        self.assertEqual(report["duplicate_count"], 12)
+        self.assertEqual(report["archive_files_before"], 0)
+        self.assertEqual(report["archives_removed"], 0)
+        rolling = json.loads((self.root / "tmp" / "state" / "rolling_scores.json").read_text())
+        entry = rolling["33b5a07cadaa"]
+        self.assertEqual(entry["games_total"], 40)
+        self.assertEqual(entry["soviet_count"], 1)
+        self.assertEqual(entry["russia_count"], 4)
+        self.assertEqual(len(entry["scores"]), 40)
+        self.assertEqual(len(entry["_recent_archives"]), 40)
+        self.assertEqual(Path(entry["_recent_archives"][-1]).name, preferred)
+        self.assertEqual(
+            sum(1 for line in (self.root / "score_history.txt").read_text().splitlines()
+                if line.endswith("\t7469")),
+            1,
+        )
+        os.environ.pop("APPLY", None)
+
 
 class CollectorProjectionTests(unittest.TestCase):
     def test_projects_only_fixed_fields(self):

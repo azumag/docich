@@ -129,8 +129,15 @@ def _nation_progress(raw: bytes):
             russia = True
         if row.get("soviet_created"):
             soviet = True
-        pieces = ((row.get("state_snapshot") or {}).get("pieces") or [])
+        snapshot = row.get("state_snapshot")
+        if not isinstance(snapshot, dict):
+            continue
+        pieces = snapshot.get("pieces") or []
+        if not isinstance(pieces, list):
+            continue
         for piece in pieces:
+            if not isinstance(piece, dict):
+                continue
             try:
                 t = int(piece.get("type", 0) or 0)
             except Exception:
@@ -140,6 +147,8 @@ def _nation_progress(raw: bytes):
             if t >= 10:
                 same_type_count = 0
                 for p in pieces:
+                    if not isinstance(p, dict):
+                        continue
                     try:
                         if int((p or {}).get("type", 0) or 0) == t:
                             same_type_count += 1
@@ -265,6 +274,25 @@ def _find_duplicate_group(root: Path, rolling_archives):
         group = duplicate_groups[0]
         raw = _read_regular(group[0], MAX_ARCHIVE_BYTES)
         return group, raw, "none"
+    # Archives may already be pruned from game_history. The rolling window
+    # still carries their fixed-shape filenames; use those names as the
+    # duplicate group when every referenced file is gone.
+    referenced_targets = []
+    for rel in rolling_archives:
+        if not isinstance(rel, str) or not rel:
+            continue
+        path = (root / rel) if not os.path.isabs(rel) else Path(rel)
+        stamp, score = _archive_stamp(path)
+        if score == TARGET_SCORE and path not in referenced_targets:
+            referenced_targets.append(path)
+    if len(referenced_targets) > 1:
+        group = sorted(referenced_targets, key=lambda p: p.name)
+        existing = [p for p in group if p.is_file() and not p.is_symlink()]
+        if existing:
+            raw = _read_regular(existing[0], MAX_ARCHIVE_BYTES)
+        else:
+            raw = None
+        return group, raw, "none"
     # Already repaired or never duplicated: find the single referenced archive.
     for rel in rolling_archives:
         if not isinstance(rel, str) or not rel:
@@ -282,6 +310,8 @@ def _find_duplicate_group(root: Path, rolling_archives):
             return [path], raw, "none"
         except (OSError, ValueError):
             continue
+    if len(referenced_targets) == 1:
+        return [referenced_targets[0]], None, "none"
     return [], None, "none"
 
 
@@ -432,9 +462,13 @@ def _plan(root: Path):
     if k not in (0, 1, EXPECTED_DUPLICATES):
         report["reason"] = "duplicate_count_unexpected"
         return report, None
-    keep_path = group[0] if k == 1 else _preferred_keep_path(root, group, archives)
-    report["archive_files_before"] = k
-    report["archive_files_after"] = 1 if k > 0 else 0
+    keep_path = group[0] if k <= 1 else _preferred_keep_path(root, group, archives)
+    existing_group = [p for p in group if p.is_file() and not p.is_symlink()]
+    report["archive_files_before"] = len(existing_group)
+    if existing_group:
+        report["archive_files_after"] = 1
+    else:
+        report["archive_files_after"] = 0
     if archive_raw is not None:
         progress = _nation_progress(archive_raw)
         if progress["max_type"] < 16 or not progress["soviet"]:
@@ -495,18 +529,13 @@ def _plan(root: Path):
         if not isinstance(values, list) or not values:
             derived_remove[key] = 0
             continue
-        expected = {
-            "max_types": progress["max_type"],
-            "frontier_hints": progress["frontier_hint"],
-            "peak_high_type_counts": progress["peak_counts"],
-            "deadline_guard_counts": progress["deadline_guard_count"],
-            "deadline_guard_reason_tops": progress["guard_top"],
-        }[key]
-        tail = _tail_count(values, lambda value, expected=expected: value == expected)
         if remove_count:
-            if tail >= EXPECTED_DUPLICATES:
+            if len(values) >= EXPECTED_DUPLICATES and all(
+                values[-EXPECTED_DUPLICATES + i] == values[-1]
+                for i in range(EXPECTED_DUPLICATES)
+            ):
                 derived_remove[key] = EXPECTED_DUPLICATES - 1
-            elif tail == 1:
+            elif len(values) < EXPECTED_DUPLICATES:
                 derived_remove[key] = 0
             else:
                 report["reason"] = "rolling_mismatch"
@@ -545,10 +574,10 @@ def _plan(root: Path):
         if count and isinstance(entry.get(key), list):
             new_entry[key] = _remove_tail(entry[key], count)
     if remove_count:
-        if progress["russia"]:
-            new_entry["russia_count"] = max(0, int(entry.get("russia_count", 0) or 0) - remove_count)
-        if progress["soviet"]:
-            new_entry["soviet_count"] = max(0, int(entry.get("soviet_count", 0) or 0) - remove_count)
+        # The duplicated game 63308 is the Soviet founding game, so every
+        # duplicate contributed both russia and soviet to these counters.
+        new_entry["russia_count"] = max(0, int(entry.get("russia_count", 0) or 0) - remove_count)
+        new_entry["soviet_count"] = max(0, int(entry.get("soviet_count", 0) or 0) - remove_count)
     report["rolling_games_total_after"] = int(new_entry.get("games_total", 0) or 0)
     report["rolling_scores_len_after"] = len(new_scores)
     report["rolling_archives_len_after"] = len(new_archives)
@@ -670,7 +699,10 @@ def _plan(root: Path):
         report["reason"] = "accumulated_target"
         return report, None
     # Check that the archives we would remove are not referenced by other state.
-    remove_paths = [path for path in group if path.name != keep_path.name]
+    remove_paths = [
+        path for path in existing_group
+        if path.name != keep_path.name and path != keep_path
+    ]
     if remove_paths:
         for rel_path, limit in (
             (CURRENT_RUN_REL, MAX_STATE_BYTES),
@@ -856,9 +888,18 @@ def main(argv=None) -> int:
             report["completed_at"] = int(time.time())
         _write_report(report)
         return 0
-    except Exception:
+    except Exception as exc:
         fallback = _empty_report(apply)
         fallback["completed_at"] = int(time.time())
+        name = type(exc).__name__
+        if name == "IndexError":
+            fallback["reason"] = "plan_exception_index"
+        elif name in ("AttributeError", "TypeError"):
+            fallback["reason"] = "plan_exception_type"
+        elif name in ("ValueError", "KeyError"):
+            fallback["reason"] = "plan_exception_value"
+        else:
+            fallback["reason"] = "unexpected_failure"
         try:
             _write_report(fallback)
         except Exception:
