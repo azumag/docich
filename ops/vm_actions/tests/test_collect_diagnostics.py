@@ -1986,6 +1986,9 @@ def test_corners_hard_keep_entries_never_stub():
                            'pad':'c'*8000},
         'soren_game':{'present':True,'readable':True,'state':'MOVE',
                       'age_sec':5400,'runner_alive':True},
+        'trpg_ledger':{'present':True,'readable':True,'entries_count':1,
+                       'latest_outcome':'completed','latest_vote_source':'twitch-poll',
+                       'latest_poll_votes_total':4,'latest_age_sec':33},
         'retro_corner':{'present':True,'readable':True,'status':'active',
                         'game':'hanjuku-hero','evidence':'x'*6000},
     }
@@ -2005,6 +2008,8 @@ def test_corners_hard_keep_entries_never_stub():
     assert dec['corner_rotation']['pad']=='c'*8000
     assert dec['soren_game']['state']=='MOVE'
     assert dec['soren_game']['age_sec']==5400
+    assert dec['trpg_ledger']['entries_count']==1
+    assert dec['trpg_ledger']['latest_vote_source']=='twitch-poll'
     assert dec['retro_corner']['output_omitted']=='hard_ceiling'
 
 
@@ -2031,6 +2036,9 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
                                 'error_kind':'execution-error'}]},
         'soren_game':{'present':True,'readable':True,'state':'MOVE',
                       'age_sec':5400,'runner_alive':True},
+        'trpg_ledger':{'present':True,'readable':True,'entries_count':1,
+                       'latest_outcome':'completed','latest_vote_source':'twitch-poll',
+                       'latest_poll_votes_total':4,'latest_age_sec':33},
         'retro_corner':{'present':True,'readable':True,'status':'active',
                         'game':'hanjuku-hero','evidence':'x'*8000},
         'tsuitate_corner':{'present':True,'readable':True,'status':'failed',
@@ -2064,6 +2072,8 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert dec['soren_game']['state']=='MOVE'
     assert dec['soren_game']['age_sec']==5400
     assert dec['soren_game']['runner_alive'] is True
+    assert dec['trpg_ledger']['entries_count']==1
+    assert dec['trpg_ledger']['latest_vote_source']=='twitch-poll'
     rows=dec['corner_rotation']['failed_corners']
     assert [row['corner'] for row in rows]==['hanjuku-hero','nsnake']
     assert rows[0]['error_kind']=='execution-error'
