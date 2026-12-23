@@ -14,10 +14,23 @@ name: VM stream visual probe
 # `stream-visual-state-` entry and saves a new one under its own run id.
 
 on:
+  push:
+    # Same house pattern as the corner monitor: the cron scheduler drops most
+    # scheduled triggers in this repository (storage/silence monitors fire
+    # hours apart despite minute-level crons), so a protected-main merge is
+    # what actually paces the probe.  Every merge gives one immediate sample.
+    branches: [main]
   schedule:
     # Offset from the storage monitor's :17/:47 and the silence alert's :29.
+    # Kept as a fallback for quiet hours; expect sporadic delivery.
     - cron: '11,31,51 * * * *'
   workflow_dispatch:
+  workflow_run:
+    # Re-probe after the reviewed production deploy completes, mirroring the
+    # corner monitor's anchor, so quiet stretches with no merges still get
+    # samples whenever the deploy pipeline runs.
+    workflows: ["VM operations"]
+    types: [completed]
 
 permissions:
   contents: read
@@ -31,8 +44,11 @@ jobs:
   probe:
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected == true &&
-      (github.event_name == 'schedule' ||
-       (github.actor_id == 9018513 && github.triggering_actor == 'azumag'))
+      (github.event_name == 'schedule' || github.event_name == 'push' ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.conclusion == 'success') ||
+       (github.event_name == 'workflow_dispatch' &&
+        github.actor_id == 9018513 && github.triggering_actor == 'azumag'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
