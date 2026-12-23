@@ -283,6 +283,30 @@ class TestAnnounceStreamGame(StreamCategoryTestBase):
 class TestRunningView(StreamCategoryTestBase):
     """A committed switch announces whichever view it put on screen."""
 
+    def test_every_adapter_view_has_its_own_category_and_title(self) -> None:
+        """未登録の画面は前のゲームのタイトルを配信に残すため、登録漏れを落とす。"""
+        import inspect
+        import re
+
+        from docich import adapters
+        from docich.stream_category import SPECIAL_VIEW_NAME, VIEW_CATEGORIES
+        from docich.stream_title_context import CHALLENGES
+
+        views = set(re.findall(r'"([a-z0-9-]+-view)"', inspect.getsource(adapters)))
+        self.assertIn("tsuitate-view", views)
+        self.assertEqual(views - {SPECIAL_VIEW_NAME}, set(VIEW_CATEGORIES))
+
+        self._install_script()
+        for view, (category_id, _name) in VIEW_CATEGORIES.items():
+            with self.subTest(view=view):
+                self.assertTrue(announce_running_view(self.g, view, spawn=self._recorder))
+                argv = self.spawned[-1]["argv"]
+                self.assertEqual(argv[1:3], ["--category-id", category_id])
+                self.assertIn(VIEWER_GAME_NAMES[view], argv)
+                self.assertIn(CHALLENGES[view], argv)
+                self.assertLessEqual(len(CHALLENGES[view]), 40)
+                self.assertEqual(last_announced_game(self.g), view)
+
     def test_a_committed_game_uses_its_twitch_category(self) -> None:
         script = self._install_script()
         self.assertTrue(announce_running_view(self.g, "nethack", spawn=self._recorder))
@@ -719,6 +743,17 @@ class TestReconcileStreamMetadata(StreamCategoryTestBase):
 
         argv = self.spawned[0]["argv"]
         self.assertEqual(argv[1:3], ["--game", "nethack"])
+
+    def test_ready_plane_follows_a_synthetic_view_once(self) -> None:
+        self._install_script()
+        self._write_plane("ready", game="tsuitate-view")
+
+        self.assertTrue(reconcile_stream_metadata(self.g, spawn=self._recorder))
+        self.assertFalse(reconcile_stream_metadata(self.g, spawn=self._recorder))
+
+        self.assertEqual(len(self.spawned), 1)
+        self.assertIn("ついたて将棋", self.spawned[0]["argv"])
+        self.assertEqual(last_announced_game(self.g), "tsuitate-view")
 
     def test_transition_phases_are_left_alone(self) -> None:
         self._write_sorengame()

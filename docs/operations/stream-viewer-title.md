@@ -24,6 +24,11 @@
 チャート版、環境に残った戦略名を自動タイトルへ流さない。未知の追加ゲームは
 検証済みgame IDだけを使う。カタログ追加時は公開表示名の回帰も更新する。
 
+`config/games` に無いコーナー画面（`*-view`）は、`stream_category.VIEW_CATEGORIES`
+（カテゴリ）、`VIEWER_GAME_NAMES`（公開名）、`stream_title_context.CHALLENGES`（文面）
+の3つに登録する。登録が無いと更新がskipされ、前のゲームのタイトルがコーナー中
+残る。画面を追加したときの登録漏れは `tests/test_stream_category.py` が検出する。
+
 カテゴリ未設定ゲームのskip、ゲーム名検証、private log、独立transient unit、
 既存lockによる非同時実行、API失敗でゲーム切替を巻き戻さない方針は維持する。
 資格情報、配信エンコーダ、ゲーム入力、タイマー設定は変更しない。

@@ -117,19 +117,10 @@ class JijiNewsCornerManager:
             from .adapters import make_coordinator_adapter
             from .stream_category import commit_hook
 
-            announce_running_game = commit_hook(g)
-
-            def announce_after_commit(game):
-                # The synthetic view has no reviewed category/title mapping.
-                # Keep the displaced game's metadata while it is on screen; the
-                # normal hook runs again after restoration.
-                if game != VIEW_NAME:
-                    announce_running_game(game)
-
             coordinator = GameSwitchCoordinator(
                 self.store,
                 lambda spec: make_coordinator_adapter(g, spec),
-                post_commit=announce_after_commit,
+                post_commit=commit_hook(g),
             )
         self.coordinator = coordinator
 

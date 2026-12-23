@@ -73,6 +73,32 @@ MYSTERY_CATEGORY_NAME = "Just Chatting"
 # backward-compatible defaults used until settings are saved.
 SPECIAL_VIEW_NAME = FLYHOME_VIEW_NAME = "external-video-view"
 
+# Every other synthetic corner view.  A view missing from this table is skipped
+# as ``category_not_configured`` and leaves the displaced game's title on air
+# for the whole corner (2026-12-23: ついたて将棋 aired as ソ連ゲーム), so each view
+# in ``adapters.make_coordinator_adapter`` needs a row here, a label in
+# ``VIEWER_GAME_NAMES`` and a phrase in ``stream_title_context.CHALLENGES``.
+_JUST_CHATTING = (MYSTERY_CATEGORY_ID, MYSTERY_CATEGORY_NAME)
+_SCIENCE = (PAPER_CATEGORY_ID, PAPER_CATEGORY_NAME)
+_BOARD_GAMES = ("490413", "Board Games")
+VIEW_CATEGORIES = {
+    "paper-view": _SCIENCE,
+    MYSTERY_VIEW_NAME: _JUST_CHATTING,
+    "stock-paper-view": _SCIENCE,
+    "fx-paper-view": _SCIENCE,
+    "research-paper-view": _SCIENCE,
+    "ai-civilization-observer-view": _SCIENCE,
+    "tsuitate-view": ("368914", "Shogi"),
+    "othello-view": _BOARD_GAMES,
+    "puyo-view": ("66082", "Games + Demos"),
+    "trpg-view": ("509664", "Tabletop RPGs"),
+    "weather-view": _JUST_CHATTING,
+    "yosou-view": _JUST_CHATTING,
+    "doushi-view": _JUST_CHATTING,
+    "lawsim-view": _JUST_CHATTING,
+    "jiji-news-view": _JUST_CHATTING,
+}
+
 # Public viewer labels only: never use operational briefs, chart versions,
 # paths or generated/private text to compose an automatic broadcast title.
 VIEWER_GAME_NAMES = {
@@ -92,6 +118,19 @@ VIEWER_GAME_NAMES = {
     "astra": "Astra 3D",
     "paper-view": "暗号通貨",
     MYSTERY_VIEW_NAME: "AI探偵ミステリー",
+    "stock-paper-view": "株ペーパートレード",
+    "fx-paper-view": "FXペーパートレード",
+    "research-paper-view": "研究論文紹介",
+    "ai-civilization-observer-view": "AI文明観察日記",
+    "tsuitate-view": "ついたて将棋",
+    "othello-view": "参加型オセロ",
+    "puyo-view": "連鎖パズル対戦",
+    "trpg-view": "参加型TRPG",
+    "weather-view": "天気予報",
+    "yosou-view": "予想王",
+    "doushi-view": "同志カード大賞",
+    "lawsim-view": "共産主義法律シミュレーター",
+    "jiji-news-view": "時事ニュース",
     FLYHOME_VIEW_NAME: "Fly Me To The Home!",
 }
 
@@ -516,14 +555,20 @@ def reconcile_stream_metadata(g: GlobalConfig, *, spawn=None) -> bool:
                     return False
             elif marker is None or record.get("marker") == marker:
                 return False
-        if twitch_category(g, intended) is None:
+        # The special corner's title is a per-session snapshot owned by its own
+        # manager, so it is deliberately not reconciled from saved settings.
+        view = intended in VIEW_CATEGORIES
+        if not view and twitch_category(g, intended) is None:
             return False
         try:
-            announced = announce_stream_game(
-                g, intended, spawn=spawn,
-                title_only=bool(same_game and record.get("status") != "failed"
-                                and marker is not None),
-            )
+            if view:
+                announced = announce_running_view(g, intended, spawn=spawn)
+            else:
+                announced = announce_stream_game(
+                    g, intended, spawn=spawn,
+                    title_only=bool(same_game and record.get("status") != "failed"
+                                    and marker is not None),
+                )
         except Exception:
             _record_dispatch_failure(g, intended)
             return False
@@ -559,6 +604,14 @@ def announce_stream_mystery(g: GlobalConfig, *, spawn=None) -> bool:
     )
 
 
+def _announce_view(g: GlobalConfig, view: str, *, spawn=None) -> bool:
+    """Announce a synthetic view listed in ``VIEW_CATEGORIES``."""
+    category_id, category_name = VIEW_CATEGORIES[view]
+    return _announce_explicit_category(
+        g, category_id=category_id, category_name=category_name, view=view, spawn=spawn,
+    )
+
+
 def announce_stream_special(g: GlobalConfig, *, spawn=None, settings=None) -> bool:
     """Move the stream to the special corner's configured category and title.
 
@@ -589,15 +642,11 @@ def announce_running_view(g: GlobalConfig, game: str, *, spawn=None) -> bool:
     coordinator own the *when* and keeps the category from being left on the
     game a killed corner displaced.
     """
-    from .adapters.program import PAPER_VIEW_NAME
-
-    view = game in (PAPER_VIEW_NAME, MYSTERY_VIEW_NAME, SPECIAL_VIEW_NAME)
-    if game == PAPER_VIEW_NAME:
-        announced = announce_stream_paper(g, spawn=spawn)
-    elif game == MYSTERY_VIEW_NAME:
-        announced = announce_stream_mystery(g, spawn=spawn)
-    elif game == SPECIAL_VIEW_NAME:
+    view = game == SPECIAL_VIEW_NAME or game in VIEW_CATEGORIES
+    if game == SPECIAL_VIEW_NAME:
         announced = announce_stream_special(g, spawn=spawn)
+    elif view:
+        announced = _announce_view(g, game, spawn=spawn)
     else:
         announced = announce_stream_game(g, game, spawn=spawn)
     if announced and view:
