@@ -195,7 +195,9 @@ CLIの `status` / `narration` は有効なsnapshotがなければ固定理由と
 ## Production rotation登録（2026-10-03）
 
 `config/docich.soren-live.toml`の既存queue rotationへweatherを追加する。
-`duration_minutes=4`, `fetch_on_start=true`, `audio_enabled=true`。4分は安全上限で、13項目の音声が完了すればその時点で復帰する。
+`duration_minutes=4`, `fetch_on_start=true`, `audio_enabled=true`。4分は目標枠で、13項目の音声が完了すればその時点で復帰する。
+読み上げが4分を超えて進行中の場合に途中で打ち切らないよう、`duration_minutes`とは別に最大14分のハード上限
+（`hard_ends_at`、forecast expiryが先ならそちら）まで延長する。ハード上限でも未完了なら`end_reason="max-duration"`で復帰する。
 他cornerと同じrolling 24時間cooldown、共通program slot、GameSwitchのラウンド境界待ち・復帰を使う。
 独立timer、他ゲームの強制終了、配信基盤の再起動は追加しない。
 
@@ -219,9 +221,10 @@ viewerの`GET /api/weather-cue`は固定の`weather_corner.json`だけをbounded
 レスポンスは`status`と0〜12のitem ordinalだけで、runtime/lease id、音声本文、request payloadは返さない。
 viewerは250ms間隔でこのcueを確認するが、地点進行そのものはtimerではなくownerの`next_index`に従う。
 
-現行11都市の13項目原稿は長いためproduction枠の上限を4分へ広げる。
+現行11都市の13項目原稿は長いためproduction枠の目標値を4分へ広げる。TTS・共有queueの進行遅延で
+読み上げが4分を超える場合も、最大14分（またはforecast expiry）まで音声完了を待つ。
 13項目すべてが`played`なら`audio-completed`で即復帰し、確認済みのterminal audio failureなら
-`audio-unavailable`で復帰する。manual stop、forecast expiry、GameSwitch ownership transitionと4分上限は従来どおり安全境界として残す。
+`audio-unavailable`で復帰する。manual stop、forecast expiry、GameSwitch ownership transitionと14分ハード上限は従来どおり安全境界として残す。
 実VMでのTTS所要、配信frame上のフォーカス切替、最後の音声から元画面へ戻る実測は別途受入確認する。
 
 出典・編集表記は[気象庁利用規約](https://www.jma.go.jp/jma/kishou/info/coment.html)に従う既存表記を維持。

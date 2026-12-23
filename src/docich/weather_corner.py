@@ -38,6 +38,7 @@ from .weather_view import read_view
 
 WEATHER_VIEW_NAME = "weather-view"
 STATE_FILENAME = "weather_corner.json"
+MAX_DURATION_MINUTES = 14
 FORECAST_START_MARGIN_S = 30
 # Keep the already-started national forecast visible briefly when shared audio
 # fails. This is a fallback only: manual stop, operator moves and forecast
@@ -97,7 +98,8 @@ class WeatherCornerManager:
                  audio_enabled=False, audio_port=None, forecast_refresh=None,
                  clock=time.time, sleep=time.sleep, poll_s=1.0):
         if duration_minutes is not None and (
-                type(duration_minutes) is not int or not 1 <= duration_minutes <= 14):
+                type(duration_minutes) is not int
+                or not 1 <= duration_minutes <= MAX_DURATION_MINUTES):
             raise WeatherCornerError("weather duration must be an integer from 1 to 14 minutes")
         if type(poll_s) not in (int, float) or poll_s <= 0:
             raise WeatherCornerError("weather poll interval must be positive")
@@ -350,14 +352,18 @@ class WeatherCornerManager:
             expires_at = forecast.get("expires_at")
         except (OSError, WeatherError):
             expires_at = started
+        expires_cap = expires_at if type(expires_at) in (int, float) else started
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
         state.update(
             status="active",
             weather_runtime_identity=identity,
             started_at=started,
-            ends_at=min(started + self.duration_minutes * 60,
-                        expires_at if type(expires_at) in (int, float) else started),
+            ends_at=min(started + self.duration_minutes * 60, expires_cap),
+            # The catalog duration is the target slot, but a weather readout
+            # that is still making progress must not be cut off mid-sentence.
+            # Keep the same bounded ceiling used by other narrated corners.
+            hard_ends_at=min(started + MAX_DURATION_MINUTES * 60, expires_cap),
             forecast_expires_at=expires_at,
         )
         state.pop("starting_runtime_identity", None)
@@ -588,9 +594,6 @@ class WeatherCornerManager:
             remaining = state.get("ends_at")
             if type(remaining) not in (int, float) or remaining < 0:
                 raise WeatherCornerError("weather end time is invalid")
-            remaining = remaining - self.clock()
-            if remaining <= 0:
-                return self._restore(state)
             self._advance_audio_delivery(state)
             if self.audio_enabled:
                 delivery = self._validate_audio_delivery(state)
@@ -606,9 +609,34 @@ class WeatherCornerManager:
                         )
                     now = self.clock()
                     if now < fallback_until:
-                        self.sleep(min(self.poll_s, remaining, fallback_until - now))
+                        self.sleep(min(self.poll_s, max(0.0, remaining - now),
+                                       fallback_until - now))
                         continue
                     return self._restore(state, end_reason="audio-unavailable")
+            now = self.clock()
+            remaining = remaining - now
+            if remaining <= 0:
+                hard_ends_at = state.get("hard_ends_at")
+                started_at = state.get("started_at")
+                if type(hard_ends_at) not in (int, float) and type(started_at) in (int, float):
+                    hard_ends_at = started_at + MAX_DURATION_MINUTES * 60
+                    forecast_expires_at = state.get("forecast_expires_at")
+                    if type(forecast_expires_at) in (int, float):
+                        hard_ends_at = min(hard_ends_at, forecast_expires_at)
+                    state["hard_ends_at"] = hard_ends_at
+                    self._save(state)
+                delivery = (self._validate_audio_delivery(state)
+                            if self.audio_enabled else None)
+                narration_incomplete = (
+                    delivery is not None and delivery["status"] == "running"
+                )
+                if (self.audio_enabled and narration_incomplete
+                        and type(hard_ends_at) in (int, float) and now < hard_ends_at):
+                    self.sleep(min(self.poll_s, hard_ends_at - now))
+                    continue
+                reason = ("max-duration"
+                          if self.audio_enabled and narration_incomplete else "duration")
+                return self._restore(state, end_reason=reason)
             self.sleep(min(self.poll_s, remaining))
 
     def _restore_receipt_finished(self, state, canonical):
