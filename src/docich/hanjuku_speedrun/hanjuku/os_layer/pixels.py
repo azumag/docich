@@ -134,8 +134,25 @@ class Frame:
         # raises TypeError (g1190 ch9 edge camp -> invalid observation).
         x0,y0 = max(0, x0), max(0, y0)
         x1,y1 = min(self.width, x1), min(self.height, y1)
-        samples = [self.pixel(x,y) for y in range(y0,y1,2) for x in range(x0,x1,2)]
-        return sum(predicate(*p) for p in samples)/max(1,len(samples))
+        if x0 >= x1 or y0 >= y1:
+            return 0.0
+        rgb, stride, hits = self.rgb, self.width*3, 0
+        for y in range(y0, y1, 2):
+            start, stop = y*stride + x0*3, y*stride + x1*3
+            hits += sum(map(predicate, rgb[start:stop:6], rgb[start+1:stop:6], rgb[start+2:stop:6]))
+        return hits/(len(range(y0, y1, 2))*len(range(x0, x1, 2)))
+
+    def dark_fraction(self, limit: int) -> float:
+        """``fraction((0, 0, 256, 224), max(r, g, b) < limit)``, in C."""
+        stride, width = self.width*3, min(self.width, 256)
+        rows = [self.rgb[y*stride:y*stride + width*3]
+                for y in range(0, min(self.height, 224), 2)]
+        table = _band_table(0, limit-1)
+        r, g, b = (int.from_bytes(b''.join(row[c::6] for row in rows).translate(table), 'big')
+                   for c in range(3))
+        count = len(rows)*len(range(0, width, 2))
+        # '0' and '1' share the 0x30 bits: AND keeps bit 0 only where all three are set.
+        return (r & g & b).to_bytes(count, 'big').count(0x31)/max(1, count)
 
     def png_bytes(self) -> bytes:
         def chunk(kind,payload):
@@ -207,89 +224,97 @@ def _same_height_resize_plan(x_spans):
     return tuple(runs), tuple(blends)
 
 
-@lru_cache(maxsize=32)
-def _mul_table(weight: int):
-    return tuple(value * weight for value in range(256))
+#: Results of ``_blend_pixel`` per (weights, source bytes). It is a pure function
+#: of those bytes, so this holds arithmetic, never an observation.
+_BLEND_MEMO: dict = {}
+_BLEND_MEMO_MAX = 4096          # per weight tuple
 
 
-@lru_cache(maxsize=16)
-def _rounded_div_table(total: int):
+def _blend_pixel(weights, source: bytes) -> bytes:
+    """One output pixel of ``Frame.resized`` from 2 or 3 adjacent source pixels."""
+    pixels = [source[i:i + 3] for i in range(0, len(source), 3)]
+    lums = [sum(pixel) for pixel in pixels]
+    total = sum(weights)
+    mean = sum(lum * weight for lum, weight in zip(lums, weights))
+    high = [lum * total >= mean for lum in lums]
+    heavy = sum(weight for weight, up in zip(weights, high) if up)
+    use_high = heavy >= total - heavy
+    kept = [(pixel, weight) for pixel, weight, up in zip(pixels, weights, high) if up == use_high]
+    total = sum(weight for _, weight in kept)
     half = total // 2
-    return bytes((value + half) // total for value in range(255 * total + 1))
+    return bytes((sum(pixel[c] * weight for pixel, weight in kept) + half) // total
+                 for c in range(3))
+
+
+#: Resized rows per (source width, output width): most rows of a screen are the
+#: rows of the previous capture. Also pure arithmetic of the row's own bytes.
+_ROW_MEMO: dict = {}
+_ROW_MEMO_MAX = 2048            # per geometry; a frame has 224 rows
 
 
 def _resize_same_height(frame: Frame, width: int, runs, blends):
-    """Byte-exact fast path for the native 299x224 -> 256x224 normalization."""
-    src_row = frame.width * 3
-    dst_row = width * 3
-    data = bytearray(width * frame.height * 3)
-    rgb = frame.rgb
-    for y in range(frame.height):
-        src_base = y * src_row
-        dst_base = y * dst_row
-        for src_x, count, out_x in runs:
-            size = count * 3
-            src_i = src_base + src_x * 3
-            dst_i = dst_base + out_x * 3
-            data[dst_i:dst_i + size] = rgb[src_i:src_i + size]
-        for blend in blends:
-            out_x, s0, w0, s1, w1 = blend[:5]
-            i0 = src_base + s0 * 3
-            i1 = src_base + s1 * 3
-            r0, g0, b0 = rgb[i0], rgb[i0 + 1], rgb[i0 + 2]
-            r1, g1, b1 = rgb[i1], rgb[i1 + 1], rgb[i1 + 2]
-            if len(blend) == 5 and r0 == r1 and g0 == g1 and b0 == b1:
+    """Byte-exact fast path for the native 299x224 -> 256x224 normalization.
+
+    It runs up to four times per observation and was the largest share of the
+    production observation cost (2026-12-23).
+    """
+    stride = frame.width * 3
+    memo = _ROW_MEMO.setdefault((frame.width, width), {})
+    rows = [bytes(frame.rgb[y * stride:(y + 1) * stride]) for y in range(frame.height)]
+    missing = [row for row in dict.fromkeys(rows) if row not in memo]
+    if missing:
+        if len(memo) + len(missing) > _ROW_MEMO_MAX:
+            memo.clear()
+            missing = list(dict.fromkeys(rows))
+        resized = _resize_rows(b''.join(missing), frame.width, len(missing), width, runs, blends)
+        for k, row in enumerate(missing):
+            memo[row] = resized[k * width * 3:(k + 1) * width * 3]
+    return Frame(width, frame.height, b''.join([memo[row] for row in rows]))
+
+
+def _resize_rows(rgb: bytes, src_width: int, height: int, width: int, runs, blends) -> bytes:
+    """Horizontal resize of ``height`` rows.
+
+    Every output column first copies its heaviest source column with C slices.
+    Only pixels whose source neighbours differ can need another value, so the
+    Python loop visits those alone.
+    """
+    src_row, dst_row = src_width * 3, width * 3
+    size = src_row * height
+    data = bytearray(dst_row * height)
+    for src_x, count, out_x in runs:
+        for k in range(count * 3):
+            data[out_x * 3 + k::dst_row] = rgb[src_x * 3 + k::src_row]
+    # differs[y * src_width + x] is nonzero when pixel x is not pixel x + 1.
+    delta = (int.from_bytes(rgb, 'big')
+             ^ int.from_bytes(rgb[3:] + rgb[-3:], 'big')).to_bytes(size, 'big')
+    merged = 0
+    for channel in range(3):
+        merged |= int.from_bytes(delta[channel::3], 'big')
+    differs = merged.to_bytes(size // 3, 'big')
+    for blend in blends:
+        out_x, first = blend[0], blend[1]
+        weights = blend[2::2]
+        span = len(weights) * 3
+        changed = differs[first::src_width]
+        if len(weights) == 3:
+            changed = (int.from_bytes(changed, 'big')
+                       | int.from_bytes(differs[first + 1::src_width], 'big')
+                       ).to_bytes(height, 'big')
+        memo = _BLEND_MEMO.setdefault(weights, {})
+        for y, value in enumerate(changed):
+            if not value:
                 continue
-            l0 = r0 + g0 + b0
-            l1 = r1 + g1 + b1
-            dst_i = dst_base + out_x * 3
-            if len(blend) == 5:
-                if l0 == l1:
-                    total = w0 + w1
-                    m0 = _mul_table(w0)
-                    m1 = _mul_table(w1)
-                    divide = _rounded_div_table(total)
-                    data[dst_i] = divide[m0[r0] + m1[r1]]
-                    data[dst_i + 1] = divide[m0[g0] + m1[g1]]
-                    data[dst_i + 2] = divide[m0[b0] + m1[b1]]
-                elif w0 == w1:
-                    chosen = i0 if l0 > l1 else i1
-                    data[dst_i:dst_i + 3] = rgb[chosen:chosen + 3]
-                continue
-            s2, w2 = blend[5:7]
-            i2 = src_base + s2 * 3
-            r2, g2, b2 = rgb[i2], rgb[i2 + 1], rgb[i2 + 2]
-            if r0 == r1 == r2 and g0 == g1 == g2 and b0 == b1 == b2:
-                continue
-            l2 = r2 + g2 + b2
-            total_weight = w0 + w1 + w2
-            mean_lum = l0 * w0 + l1 * w1 + l2 * w2
-            h0 = l0 * total_weight >= mean_lum
-            h1 = l1 * total_weight >= mean_lum
-            h2 = l2 * total_weight >= mean_lum
-            if h0 != h1 and h2 != h1:
-                continue
-            # The centre sample outweighs both edges together, so its side of
-            # the luminance split is always the majority cluster.
-            r = r1 * w1
-            g = g1 * w1
-            b = b1 * w1
-            total = w1
-            if h0 == h1:
-                r += r0 * w0
-                g += g0 * w0
-                b += b0 * w0
-                total += w0
-            if h2 == h1:
-                r += r2 * w2
-                g += g2 * w2
-                b += b2 * w2
-                total += w2
-            half = total // 2
-            data[dst_i] = (r + half) // total
-            data[dst_i + 1] = (g + half) // total
-            data[dst_i + 2] = (b + half) // total
-    return Frame(width, frame.height, bytes(data))
+            i = y * src_row + first * 3
+            source = rgb[i:i + span]
+            pixel = memo.get(source)
+            if pixel is None:
+                if len(memo) >= _BLEND_MEMO_MAX:
+                    memo.clear()
+                pixel = memo[source] = _blend_pixel(weights, source)
+            o = y * dst_row + out_x * 3
+            data[o:o + 3] = pixel
+    return bytes(data)
 
 
 @lru_cache(maxsize=128)

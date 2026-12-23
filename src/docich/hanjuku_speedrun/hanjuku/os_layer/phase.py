@@ -101,7 +101,7 @@ def classify(frame: Frame) -> str:
     f=frame
     if is_title(f):
         return 'title'
-    dark=f.fraction((0,0,256,224),lambda r,g,b:max(r,g,b)<25)
+    dark=f.dark_fraction(25)
     if dark > .97:
         return 'transition'
     if is_squaresoft_splash(f):

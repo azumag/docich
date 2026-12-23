@@ -212,8 +212,9 @@ def atomic_write_json(
     try:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            json.dump(payload, stream, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-            stream.write("\n")
+            # Same bytes as json.dump, which never uses the C encoder.
+            stream.write(json.dumps(payload, ensure_ascii=False, sort_keys=True,
+                                    separators=(",", ":")) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
         if crash_hook is not None:

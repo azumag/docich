@@ -147,20 +147,27 @@ def _free_cursor(masks_white, frame: Frame):
         row = masks_white[y]
         if not row:
             continue
-        for x in range(0, width - 16):
-            if not (_bits(row, width, x + 2, 3) and _bits(row, width, x + 11, 3)):
-                continue
-            bottom = masks_white[y + 13]
-            if not (_bits(bottom, width, x + 2, 3) and _bits(bottom, width, x + 11, 3)):
-                continue
-            if not all(_bits(masks_white[y + d], width, x + 1, 1) for d in (1, 2, 3)):
-                continue
-            # Each corner bar is exactly 3 px with a dark pixel on both sides.
-            # Snow (winter maps) is solid white and matched everywhere, so the
-            # single real cursor was never unique (g419 09:26: 220 unread frames).
-            if any(_bits(line, width, x + k, 1) for line in (row, bottom) for k in (1, 5, 10, 14)):
-                continue
-            found.append((x, y - 1))
+        bottom = masks_white[y + 13]
+        # One bit per x, tested for the whole row at once: shifting a mask left
+        # by k puts pixel x + k on the bit of x.
+        hits = ~0
+        for line in (row, bottom):
+            for k in (2, 3, 4, 11, 12, 13):
+                hits &= line << k
+        if not hits:
+            continue
+        for d in (1, 2, 3):
+            hits &= masks_white[y + d] << 1
+        # Each corner bar is exactly 3 px with a dark pixel on both sides.
+        # Snow (winter maps) is solid white and matched everywhere, so the
+        # single real cursor was never unique (g419 09:26: 220 unread frames).
+        for line in (row, bottom):
+            for k in (1, 5, 10, 14):
+                hits &= ~(line << k)
+        hits &= (1 << width) - (1 << 16)
+        for x in range(0, width - 16) if hits else ():
+            if (hits >> (width - 1 - x)) & 1:
+                found.append((x, y - 1))
     return found[0] if len(found) == 1 else None
 
 

@@ -388,6 +388,22 @@ ACTIVE_INPUT_KINDS = frozenset({'text', 'battle', 'battle_menu', 'month_menu', '
 EGG_BATTLE_INPUT_KINDS = frozenset({'battle', 'battle_menu', 'text'})
 
 
+# Speedrun: 1,026 of the 2,443 idle 1500 ms waits in nine production runs were
+# the first or second observation without input, and about half of those were
+# followed by an input. Re-read only these two sooner. Many give-up bounds count
+# observations, so a long hold must keep advancing at 1500 ms.
+IDLE_FAST_POLLS = 2
+IDLE_FAST_INTERVAL_MS = 500
+
+
+def note_idle_poll(state, actions, previous):
+    """Count consecutive observations that planned no input at all."""
+    if actions:
+        state.pop('idle_polls', None)
+    else:
+        state['idle_polls'] = (previous if type(previous) is int and previous > 0 else 0) + 1
+
+
 def observation_interval_ms(state, actions=None):
     """Short feedback for living melee and its in-flight rescue commands.
 
@@ -500,6 +516,8 @@ def observation_interval_ms(state, actions=None):
                      and state.get('screen_kind') in
                      {'unknown', 'text', 'battle_menu', 'battle_menu_pending', 'okunote_menu'}))):
         return 250
+    if not actions and state.get('idle_polls') in range(1, IDLE_FAST_POLLS + 1):
+        return IDLE_FAST_INTERVAL_MS
     return 1500
 
 
@@ -862,14 +880,11 @@ def _decode_frame(path):
         return primary
     width, height, source = primary.width, primary.height, raw
     out = bytearray(width * height * 3)
-    for y in range(height):
-        base_src = y * source.width
-        base_dst = y * width
-        for x in range(width):
-            sx = min(source.width - 1, int(x * source.width / width + 0.5))
-            si = (base_src + sx) * 3
-            di = (base_dst + x) * 3
-            out[di:di + 3] = source.rgb[si:si + 3]
+    rows = source.rgb[:source.width * height * 3]
+    for x in range(width):
+        sx = min(source.width - 1, int(x * source.width / width + 0.5))
+        for channel in range(3):
+            out[x * 3 + channel::width * 3] = rows[sx * 3 + channel::source.width * 3]
     alternate = Frame(width, height, bytes(out))
     try:
         better = text_len(alternate) > primary_text_len
@@ -915,6 +930,7 @@ def decide_observation(obs):
             # The previous observation is the closed month's last complete
             # state when this observation crosses the month boundary.
             audit_before=month_audit.capture(state)
+            idle_polls=state.get('idle_polls')
             experience_path=ROOT/'run'/hanjuku_experience.EXPERIENCE_FILE
             experience=hanjuku_experience.load(experience_path)
             actions,state=decide(frame,state,adjusted=hanjuku_chart_adjust.load(runtime),
@@ -938,6 +954,7 @@ def decide_observation(obs):
                     observed_metric={'decided_phase':classify(frame),'fresh_phase':'event',
                                      'fresh_frame_sha256':fresh.digest()},
                     reason='文字画面で決めたAの送信前に最新の画面がコマンド表示へ変わったため、未読の最上段を確定しないよう送らず次の観測で決め直す'))
+            note_idle_poll(state, actions, idle_polls)
             interval_ms=observation_interval_ms(state, actions)
             records=state.pop('_records',[])
             decisions={row.get('decision') for row in records if isinstance(row,dict)}
