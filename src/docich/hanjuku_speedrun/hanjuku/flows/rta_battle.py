@@ -58,8 +58,9 @@ def finish(mem):
 
 
 def _taps(count):
-    return [action for _ in range(count)
-            for action in (pad('a', TAP_FRAMES), {'type': 'wait', 'ms': WAIT_MS})]
+    tap = pad('a', TAP_FRAMES)
+    return [{'type': 'tap_seq', 'buttons': ['a'], 'hold_ms': tap['hold_ms'],
+             'gap_ms': WAIT_MS, 'count': max(1, int(count))}]
 
 
 def _egg_dropper(cur, carried):

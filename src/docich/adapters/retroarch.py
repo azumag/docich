@@ -499,6 +499,16 @@ class RetroArchAdapter(Adapter):
                 return
             self.ctx.xkit.tap(keys, action.hold_ms)
             return
+        if action.type == "tap_seq":
+            buttons = self._resolved_buttons()
+            keys = []
+            for button_name in action.buttons:
+                if button_name not in buttons:
+                    raise AdapterError(f"未知の pad ボタンです: {button_name}")
+                keys.append(buttons[button_name][1])
+            self._ensure_focus()
+            self.ctx.xkit.tap_seq(keys, action.hold_ms, action.gap_ms, action.count)
+            return
         if action.type == "key":
             self._ensure_focus()
             self.ctx.xkit.tap(action.keys, action.hold_ms)

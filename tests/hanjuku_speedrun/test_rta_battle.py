@@ -26,7 +26,8 @@ def carry(monkeypatch):
 
 
 def presses(actions, button='a'):
-    return sum(a.get('buttons') == [button] for a in actions)
+    return sum(a.get('count', 1) for a in actions
+               if a.get('buttons') == [button] and a.get('type') in (None, 'pad', 'tap_seq'))
 
 
 @pytest.mark.parametrize('row', [row for rows in FIGHTS.values() for row in rows])
@@ -34,6 +35,16 @@ def test_every_fight_has_an_input_without_any_card(row, carry):
     assert row['style'] in ('idle', 'mash')
     # An empty chain once raised here and ココット stood still in all six trials.
     assert rta_battle.step(memory(), fight('ゼウス', 85, row['enemy'], 40), row)
+
+
+def test_mash_is_one_batched_tap_sequence():
+    actions = rta_battle._taps(50)
+    assert len(actions) == 1
+    assert actions[0]['type'] == 'tap_seq'
+    assert actions[0]['buttons'] == ['a']
+    assert actions[0]['count'] == 50
+    assert actions[0]['hold_ms'] == 50
+    assert actions[0]['gap_ms'] == rta_battle.WAIT_MS
 
 
 def test_the_queen_falls_to_three_cards_in_order(carry):

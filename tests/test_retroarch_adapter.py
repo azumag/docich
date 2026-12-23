@@ -27,6 +27,9 @@ class FakeXKit:
     def tap(self, keys, hold_ms):
         self.calls.append(("tap", list(keys), hold_ms))
 
+    def tap_seq(self, keys, hold_ms, gap_ms, count):
+        self.calls.append(("tap_seq", list(keys), hold_ms, gap_ms, count))
+
     def screenshot(self, out_path, width, height):
         out_path = Path(out_path)
         out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -392,6 +395,15 @@ class TestAct(RetroArchTestBase):
         adapter.act(Action(type="pad", buttons=["a"], hold_ms=100))  # should not raise
         self.assertFalse(any(c[0] == "focus" for c in xkit.calls))
         self.assertTrue(any(c[0] == "tap" for c in xkit.calls))
+
+    def test_tap_seq_action_batches_taps_in_one_adapter_call(self):
+        xkit = FakeXKit()
+        ctx = self._make_ctx(retroarch_raw={"rom": "games/roms/hanjuku-hero.sfc",
+                                            "core": str(self.core_path)}, xkit=xkit)
+        adapter = retroarch.RetroArchAdapter(ctx)
+        adapter._window_id = "0xabc"
+        adapter.act(Action(type="tap_seq", buttons=["a"], hold_ms=50, gap_ms=40, count=12))
+        self.assertEqual(xkit.calls, [("focus", "0xabc"), ("tap_seq", ["x"], 50, 40, 12)])
 
     def test_key_action_taps_raw_keys(self):
         xkit = FakeXKit(find_window_return="0x1")

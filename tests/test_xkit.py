@@ -33,6 +33,28 @@ class TestFindWindow(TestCase):
             self.assertIsNone(XKit(":99").find_window("docich-present", timeout=0.25))
 
 
+class TestTapSeq(TestCase):
+    def test_tap_seq_is_one_xdotool_invocation(self):
+        result = SimpleNamespace(returncode=0, stdout="", stderr="")
+        with mock.patch("docich.xkit.procs.run", return_value=result) as run:
+            XKit(":98").tap_seq(["a"], hold_ms=50, gap_ms=50, count=3)
+        self.assertEqual(run.call_count, 1)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[:2], ["xdotool", "keydown"])
+        self.assertEqual(argv.count("keydown"), 3)
+        self.assertEqual(argv.count("keyup"), 3)
+        self.assertEqual(argv.count("sleep"), 6)
+        self.assertIn("0.050", argv)
+
+    def test_tap_seq_falls_back_to_individual_taps_on_error(self):
+        result = SimpleNamespace(returncode=1, stdout="", stderr="")
+        with mock.patch("docich.xkit.procs.run", return_value=result):
+            kit = XKit(":98")
+            kit.tap = mock.Mock()
+            kit.tap_seq(["a"], hold_ms=50, gap_ms=50, count=2)
+        self.assertEqual(kit.tap.call_count, 2)
+
+
 if __name__ == "__main__":
     import unittest
 
