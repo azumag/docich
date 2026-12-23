@@ -60,6 +60,21 @@ def test_shared_hanjuku_family_test_changes_run_normal_and_speedrun_targets(seam
     assert plan['speedrun'] is True
 
 
+@pytest.mark.parametrize('changed', [
+    # docich#7755: shipped JSON data contracts are read by pytest directly.
+    # #7736 changed only tsuitate_brain_changelog.json plus workers/ JavaScript,
+    # matched no test-relevant path, ran zero pytest, and turned main red when
+    # the v44 summary exceeded the 120 character reader limit.
+    ['src/docich/tsuitate_brain_changelog.json'],
+    ['src/docich/webui_resources/manifest.json'],
+    ['src/docich/webui_resources/defaults.json'],
+])
+def test_shipped_json_data_changes_never_skip_the_suite(changed, seams):
+    plan = scope.choose_plan(changed, seams)
+    assert plan['suite'] == 'full'
+
+
+
 @pytest.mark.parametrize('outside', [
     'src/docich/retro_corner.py',
     'src/docich/adapters/retroarch.py',

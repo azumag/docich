@@ -54,6 +54,13 @@ HANJUKU_MODULES = [
 TEST_RELEVANT = [
     '.node-version',
     'src/**/*.py',
+    # pytest validates shipped JSON data contracts directly (for example
+    # tests/test_tsuitate_brain_notes.py reads tsuitate_brain_changelog.json and
+    # rejects summaries over 120 characters, and the webui_resources manifest /
+    # defaults pair has sync tests).  #7736 changed only such a JSON file plus
+    # workers/ JavaScript, matched nothing in this list, ran no pytest at all,
+    # and turned main red.  Every shipped JSON is therefore test-relevant.
+    'src/**/*.json',
     'tests/**/*.py',
     'tests/**/*.mjs',
     'lib/**',
