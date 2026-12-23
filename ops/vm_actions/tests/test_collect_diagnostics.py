@@ -4526,6 +4526,26 @@ def test_rotation_latch_projects_fixed_identity_without_request_id(tmp_path):
     assert "SECRET" not in json.dumps(output)
 
 
+def test_rotation_pending_owner_includes_trpg_corner_state(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "status": "running",
+        "pending": {"corner": "trpg-corner", "phase": "dispatched", "selected_at": 40.0,
+                    "request_id": "DO-NOT-PUBLISH-REQUEST"},
+    }))
+    (tmp_path / "trpg_corner.json").write_text(json.dumps({
+        "game": "trpg-view", "status": "active",
+        "rotation_request_id": "DO-NOT-PUBLISH-REQUEST",
+        "scenario": "DO-NOT-PUBLISH-SCENARIO",
+    }))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    projection = output["corner_rotation"]
+    assert projection["pending_owner"] == "trpg_corner"
+    assert projection["pending_owner_status"] == "active"
+    assert "DO-NOT-PUBLISH" not in json.dumps(output)
+
+
 def test_rotation_pending_owner_never_claims_none_from_unreadable_state(tmp_path):
     module = load_collector()
     (tmp_path / "corner_rotation.json").write_text(json.dumps({

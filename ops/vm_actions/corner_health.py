@@ -88,7 +88,7 @@ FAILED_CORNER_REASONS = frozenset({
     "stale-owner-admin-released",
 })
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
-PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
+PENDING_OWNERS = frozenset({"absent", "none", "unknown", "trpg_corner", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
 LAST_RESULT_STATUSES = frozenset({"completed", "interrupted", "expired", "unverified", "failed"})
 TRPG_RUN_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})

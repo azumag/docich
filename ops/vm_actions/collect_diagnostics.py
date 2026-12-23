@@ -7716,7 +7716,7 @@ ROTATION_MANUAL_CORNERS = (
 # inferred from catalog input.
 ROTATION_PENDING_OWNER_FILES = (
     *ROTATION_CORNER_FILES, "weather_corner", "tsuitate_corner", "yoso_corner",
-    "doushi_corner", "mystery_corner", "lawsim_corner", "new_corner",
+    "doushi_corner", "mystery_corner", "lawsim_corner", "new_corner", "trpg_corner",
 )
 ROTATION_IMPROVE_GAMES = (
     "gnurobots", "robots", "ninvaders", "nsnake", "bastet", "moon-buggy",
