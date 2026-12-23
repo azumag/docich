@@ -918,7 +918,26 @@ OBSERVER_MAP_VISUAL_STRUCTURES = frozenset("CSMW#")
 OBSERVER_MAP_VISUAL_AGENTS = frozenset("Aa")
 OBSERVER_MAP_VISUAL_MARKERS = frozenset("123")
 MAX_OBSERVER_MAP_VISUAL_MARKERS = 8
-MAX_OBSERVER_MAP_VISUAL_NARRATION = 500
+MAX_OBSERVER_NARRATION_CHARS = 500
+MAX_OBSERVER_MAP_VISUAL_NARRATION = MAX_OBSERVER_NARRATION_CHARS
+OBSERVER_NARRATION_KEYS = (
+    "summaryNarration",
+    "currentMetricsNarration",
+    "resourceCensusNarration",
+    "individualSpotlightsNarration",
+    "worldMapNarration",
+    "haloWorldMapNarration",
+    "predictionReviewNarration",
+    "weeklySummaryNarration",
+    "longTermChronicleNarration",
+    "whatChangedNarration",
+    "topicsNarration",
+    "whyItMattersNarration",
+    "nextFocusNarration",
+    "limitationsNarration",
+    "uncertaintyNarration",
+    "endNarration",
+)
 
 
 def _map_number(value, minimum: float, maximum: float) -> float:
@@ -1151,12 +1170,12 @@ def _container(data: dict, spec: CornerRuntimeSpec) -> dict:
         for key in ("worldMapVisual", "haloWorldMapVisual"):
             if value.get(key) is not None:
                 validate_observer_map_visual(value.get(key))
-        for key in ("worldMapNarration", "haloWorldMapNarration"):
+        for key in OBSERVER_NARRATION_KEYS:
             narration = value.get(key)
             if narration is not None and (
                     not isinstance(narration, str) or not narration.strip()
-                    or len(narration) > MAX_OBSERVER_MAP_VISUAL_NARRATION):
-                raise CornerRuntimeError("observer map narration is invalid")
+                    or len(narration) > MAX_OBSERVER_NARRATION_CHARS):
+                raise CornerRuntimeError(f"observer narration is invalid: {key}")
     return value
 
 
@@ -1320,19 +1339,21 @@ def progress_frames(data: dict, corner_id: str | None = None) -> tuple:
         raise CornerRuntimeError("corner progression exceeds the bounded frame budget")
     caveat_text = " / ".join(str(value) for value in overlay["caveats"].values())
 
-    frames = [
-        {
-            "index": 0,
-            "total": total,
-            "kind": "start",
-            "key": "start",
-            "label": "start",
-            "heading": overlay["title"],
-            "text": overlay["summary"],
-            "citationUrls": list(overlay["citationUrls"]),
-            "caveats": dict(overlay["caveats"]),
-        }
-    ]
+    start_frame = {
+        "index": 0,
+        "total": total,
+        "kind": "start",
+        "key": "start",
+        "label": "start",
+        "heading": overlay["title"],
+        "text": overlay["summary"],
+        "citationUrls": list(overlay["citationUrls"]),
+        "caveats": dict(overlay["caveats"]),
+    }
+    summary_narration = container.get("summaryNarration")
+    if isinstance(summary_narration, str) and summary_narration.strip():
+        start_frame["narration"] = summary_narration
+    frames = [start_frame]
     for record in draft:
         frame = {
             "index": record["order"],
@@ -1347,19 +1368,21 @@ def progress_frames(data: dict, corner_id: str | None = None) -> tuple:
         if isinstance(narration, str) and narration.strip():
             frame["narration"] = narration
         frames.append(frame)
-    frames.append(
-        {
-            "index": total - 1,
-            "total": total,
-            "kind": "end",
-            "key": "end",
-            "label": "end",
-            "heading": overlay["title"],
-            "text": caveat_text,
-            "citationUrls": list(overlay["citationUrls"]),
-            "caveats": dict(overlay["caveats"]),
-        }
-    )
+    end_frame = {
+        "index": total - 1,
+        "total": total,
+        "kind": "end",
+        "key": "end",
+        "label": "end",
+        "heading": overlay["title"],
+        "text": caveat_text,
+        "citationUrls": list(overlay["citationUrls"]),
+        "caveats": dict(overlay["caveats"]),
+    }
+    end_narration = container.get("endNarration")
+    if isinstance(end_narration, str) and end_narration.strip():
+        end_frame["narration"] = end_narration
+    frames.append(end_frame)
     return tuple(frames)
 
 

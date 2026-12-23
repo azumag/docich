@@ -1644,8 +1644,8 @@ def test_runtime_world_map_visual_matches_the_text_map_layers():
     topics = mod.select_topics(diff)
     draft = mod.build_diary_draft(data, diff, topics, ())
     assert draft["worldMapVisual"]["markers"] == [[3, 2, "3"]]
-    assert draft["worldMapNarration"].startswith("garden-1 の簡易地図です。")
-    assert "生存個体 3 体" in draft["worldMapNarration"]
+    assert draft["worldMapNarration"].startswith("中心地域の簡易地図です。")
+    assert "生存個体は3体" in draft["worldMapNarration"]
     assert draft["haloWorldMapVisual"] is None
     assert "公開座標がない" in draft["haloWorldMapNarration"]
     overlay = mod.render_overlay(draft)
@@ -2803,7 +2803,7 @@ def test_halo_world_layout_validates_and_renders_combined_overview():
     diff = mod.diff_observation(data, data["previous"])
     draft = mod.build_diary_draft(data, diff, ())
     assert draft["haloWorldMapVisual"] == visual
-    assert draft["haloWorldMapNarration"].startswith("周辺を含む合成地図です。")
+    assert draft["haloWorldMapNarration"].startswith("周辺地域を含む合成地図です。")
 
 
 def test_halo_world_layout_requires_exact_observed_region_set():

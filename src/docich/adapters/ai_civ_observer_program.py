@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import uuid
 
 from ..ai_civ_observer_config import (
@@ -29,6 +30,7 @@ from ..ai_civ_observer_narration import (
 )
 from ..ai_civ_viewer_focus import load_focus_request, resolve_focus_request
 from ..ai_civilization_observer_runtime import (
+    COMBINED_MAP_UNAVAILABLE,
     CORNER_ID,
     OBSERVATION_MAX_BYTES,
     OBSERVATION_MAX_TOTAL_BYTES,
@@ -2137,6 +2139,349 @@ def _focus_spotlight_lines(agent_tracks, family_tracks, viewer_focus=None) -> li
     return _list(rows, fallback="注目個体・家系はまだ選ばれていない。")
 
 
+_SPEECH_URL_RE = re.compile(r"https?://\S+", re.IGNORECASE)
+_SPARKLINE_RE = re.compile(r"[▁▂▃▄▅▆▇█]+")
+_TICK_RE = re.compile(r"\btick\s*(\d+)", re.IGNORECASE)
+_PLUS_PAREN_RE = re.compile(r"[（(]\+(\d+)[）)]")
+_MINUS_PAREN_RE = re.compile(r"[（(]-(\d+)[）)]")
+_ASCII_PAREN_RE = re.compile(r"[（(][A-Za-z0-9_./ +\-]+[）)]")
+_SNAKE_EVENT_RE = re.compile(r"(?<![A-Za-z0-9_])([a-z][a-z0-9]*(?:_[a-z0-9]+)+)(?![A-Za-z0-9_])")
+_EVENT_KIND_SPEECH = {
+    "agent_conversation": "会話",
+    "trade_completed": "交易成立",
+    "trade_failed": "交易失敗",
+    "resource_gathered": "資源採取",
+    "resource_depleted": "資源枯渇",
+    "resources_deposited": "資源保管",
+    "construction_started": "建設開始",
+    "construction_progress": "建設進行",
+    "construction_completed": "建設完了",
+    "agent_died": "個体の死亡",
+    "pregnancy_lost": "妊娠喪失",
+    "autonomy_changed": "自律設定の変更",
+    "goal_changed": "目標の変更",
+    "faction_growth": "勢力の拡大",
+    "faction_decline": "勢力の縮小",
+    "cross_region_migration": "地域間の移動",
+    "halo_population_shift": "周辺人口の変化",
+    "resource_pressure": "資源の不足",
+    "health_pressure": "健康状態の変化",
+    "role_shift": "役割構成の変化",
+    "structure_shift": "構造物の変化",
+    "population_delta": "人口の変化",
+}
+
+
+def _speech_int(value):
+    return value if type(value) is int and not isinstance(value, bool) else None
+
+
+def _speech_clean(value, *, region_id=None) -> str:
+    """Turn one display-oriented fragment into speakable Japanese."""
+    if not isinstance(value, str):
+        return ""
+    text = value
+    if isinstance(region_id, str) and region_id:
+        text = text.replace(region_id, "この地域")
+    text = _SPEECH_URL_RE.sub("", text)
+    text = _TICK_RE.sub(lambda match: f"観測{match.group(1)}", text)
+    text = _PLUS_PAREN_RE.sub(lambda match: f"、プラス{match.group(1)}", text)
+    text = _MINUS_PAREN_RE.sub(lambda match: f"、マイナス{match.group(1)}", text)
+    text = _ASCII_PAREN_RE.sub("", text)
+    text = _SPARKLINE_RE.sub("", text)
+    text = text.replace("→", "から")
+    text = text.replace(":", "、").replace("：", "、")
+    text = text.replace(" / ", "、")
+    text = _SNAKE_EVENT_RE.sub(
+        lambda match: _EVENT_KIND_SPEECH.get(match.group(1), "イベント"), text
+    )
+    for particle in ("の", "を", "が", "は", "に", "で", "と", "へ", "も"):
+        text = text.replace(f" {particle}", particle)
+    return " ".join(text.split()).strip()
+
+
+def _speech_clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    if limit <= 1:
+        return ""
+    cut = text[:limit]
+    sentence = max(cut.rfind("。"), cut.rfind("！"), cut.rfind("？"))
+    if sentence >= limit // 2:
+        return cut[:sentence + 1]
+    return cut.rstrip("、。 ")
+
+
+def _speech_join(parts, *, limit: int = 170, region_id=None) -> str:
+    out = ""
+    for part in parts:
+        text = _speech_clean(part, region_id=region_id).strip()
+        if not text:
+            continue
+        if not text.endswith(("。", "！", "？")):
+            text += "。"
+        remaining = limit - len(out)
+        if remaining <= 0:
+            break
+        if len(text) > remaining:
+            text = _speech_clip(text, remaining)
+        out += text
+        if len(out) >= limit:
+            break
+    return out
+
+
+def _observer_population_speech(draft: dict) -> str:
+    metrics = draft.get("metrics") if isinstance(draft.get("metrics"), dict) else {}
+    population = _speech_int(metrics.get("populationLiving"))
+    population_text = f"人口は{population}体" if population is not None else "人口は不明"
+    if draft.get("previousTick") is None:
+        return f"初回の観測です。{population_text}です。"
+    delta = _speech_int(draft.get("populationDelta"))
+    births = _speech_int(draft.get("births"))
+    deaths = _speech_int(draft.get("deaths"))
+    if delta is None:
+        text = f"{population_text}です。"
+    elif delta > 0:
+        text = f"{population_text}で、前回から{delta}体増えました。"
+    elif delta < 0:
+        text = f"{population_text}で、前回から{-delta}体減りました。"
+    else:
+        text = f"{population_text}で、前回と同じです。"
+    if births is not None and deaths is not None:
+        text += f"新たに観測された個体が{births}体、観測から消えた個体が{deaths}体です。"
+    return text
+
+
+def _observer_resource_speech(draft: dict) -> str:
+    metrics = draft.get("metrics") if isinstance(draft.get("metrics"), dict) else {}
+    resources = metrics.get("resources") if isinstance(metrics.get("resources"), dict) else None
+    parts = ["資源と食料の観測です"]
+    said = False
+    if isinstance(resources, dict):
+        tile = resources.get("tile") if isinstance(resources.get("tile"), dict) else None
+        if tile is not None:
+            values = [_speech_int(tile.get(kind)) for kind in ("food", "wood", "stone")]
+            if all(value is not None for value in values):
+                parts.append(
+                    f"地表には食料{values[0]}、木材{values[1]}、石材{values[2]}があります"
+                )
+                said = True
+        if resources.get("factionResourcesPresent") is True:
+            stored = resources.get("stored") if isinstance(resources.get("stored"), dict) else None
+            if stored is not None:
+                values = [_speech_int(stored.get(kind)) for kind in ("food", "wood", "stone")]
+                if all(value is not None for value in values):
+                    parts.append(
+                        f"備蓄は食料{values[0]}、木材{values[1]}、石材{values[2]}です"
+                    )
+                    said = True
+        if resources.get("agentFieldsPresent") is True:
+            carried = resources.get("carried") if isinstance(resources.get("carried"), dict) else None
+            if carried is not None:
+                values = [_speech_int(carried.get(kind)) for kind in ("food", "wood", "stone")]
+                if all(value is not None for value in values):
+                    parts.append(
+                        f"個体が携帯しているのは食料{values[0]}、木材{values[1]}、石材{values[2]}です"
+                    )
+                    said = True
+            energy_zero = _speech_int(resources.get("energyZeroAgents"))
+            if energy_zero is not None and energy_zero > 0:
+                parts.append(f"エネルギーが0の個体が{energy_zero}体います")
+                said = True
+    structures = metrics.get("structures") if isinstance(metrics.get("structures"), dict) else None
+    if isinstance(structures, dict):
+        total = _speech_int(structures.get("observedStructures"))
+        building = _speech_int(structures.get("building"))
+        if total is not None:
+            if building is not None and building > 0:
+                parts.append(f"構造物は{total}件で、そのうち{building}件が建設中です")
+            else:
+                parts.append(f"構造物は{total}件です")
+            said = True
+    if not said:
+        parts.append("詳しい数値はこの観測ではまだ得られていません")
+    return _speech_join(parts, region_id=draft.get("regionId"))
+
+
+def _observer_spotlight_speech(draft: dict) -> str:
+    parts = ["注目している個体と家系です"]
+    viewer = draft.get("viewerFocus") if isinstance(draft.get("viewerFocus"), dict) else None
+    if isinstance(viewer, dict):
+        status = viewer.get("status")
+        if status == "matched":
+            parts.append("視聴者が指定した注目対象を反映しています")
+        elif status in {"ambiguous", "not_found"}:
+            parts.append("視聴者指定の注目対象は今回の観測では未適用です")
+    agents = draft.get("focusAgentTracks") if isinstance(draft.get("focusAgentTracks"), list) else []
+    families = draft.get("focusFamilyTracks") if isinstance(draft.get("focusFamilyTracks"), list) else []
+    agent_count = sum(1 for track in agents if isinstance(track, dict))
+    family_count = sum(1 for track in families if isinstance(track, dict))
+    if agent_count or family_count:
+        bits = []
+        if agent_count:
+            bits.append(f"注目個体が{agent_count}体")
+        if family_count:
+            bits.append(f"注目家系が{family_count}件")
+        parts.append("、".join(bits) + "です")
+    else:
+        parts.append("今回追跡している個体や家系はありません")
+    return _speech_join(parts, region_id=draft.get("regionId"))
+
+
+def _observer_prediction_speech(draft: dict) -> str:
+    reviews = draft.get("predictionReviews") if isinstance(draft.get("predictionReviews"), list) else []
+    texts = [
+        review.get("text")
+        for review in reviews
+        if isinstance(review, dict) and isinstance(review.get("text"), str)
+    ]
+    parts = ["前回の観測条件の答え合わせです"]
+    if texts:
+        parts.extend(texts[:3])
+    else:
+        parts.append("対応する結果はまだありません")
+    return _speech_join(parts, region_id=draft.get("regionId"))
+
+
+def _observer_weekly_speech(draft: dict) -> str:
+    lines = draft.get("weeklySummary") if isinstance(draft.get("weeklySummary"), list) else []
+    if not lines:
+        return "直近7日の観測まとめです。まだ観測履歴がありません。"
+    return _speech_join(
+        ["直近7日の観測まとめです"] + list(lines[:3]), region_id=draft.get("regionId")
+    )
+
+
+def _observer_chronicle_speech(draft: dict) -> str:
+    chronicle = draft.get("chronicle") if isinstance(draft.get("chronicle"), list) else []
+    entries = [entry for entry in chronicle if isinstance(entry, dict)]
+    if not entries:
+        return "長期の文明史です。まだ週ごとの記録はありません。"
+    entry = entries[-1]
+    parts = ["長期の文明史です"]
+    start = _speech_int(entry.get("populationStart"))
+    end = _speech_int(entry.get("populationEnd"))
+    if start is not None and end is not None:
+        if end > start:
+            parts.append(f"直近の週は、人口が{start}体から{end}体に増えました")
+        elif end < start:
+            parts.append(f"直近の週は、人口が{start}体から{end}体に減りました")
+        else:
+            parts.append(f"直近の週は、人口が{start}体のままでした")
+    observations = _speech_int(entry.get("observations"))
+    if observations is not None:
+        parts.append(f"観測は{observations}件でした")
+    topics = entry.get("topics") if isinstance(entry.get("topics"), list) else []
+    titles = [
+        topic.get("title")
+        for topic in topics
+        if isinstance(topic, dict) and isinstance(topic.get("title"), str)
+    ]
+    if titles:
+        parts.append("主な出来事は、" + "、".join(titles[:2]) + "です")
+    return _speech_join(parts, region_id=draft.get("regionId"))
+
+
+def _observer_topic_speech(draft: dict) -> str:
+    topics = draft.get("topics") if isinstance(draft.get("topics"), list) else []
+    titles = [
+        topic.get("title")
+        for topic in topics
+        if isinstance(topic, dict) and isinstance(topic.get("title"), str)
+    ]
+    if not titles:
+        return "今回のトピックです。今回は紹介すべき変化はありません。"
+    return _speech_join(
+        ["今回のトピックです"] + titles[:3], region_id=draft.get("regionId")
+    )
+
+
+def _observer_frame_narrations(
+    draft: dict,
+    *,
+    why_source,
+    focus_source,
+    world_map_narration: str,
+    halo_map_narration: str,
+) -> dict:
+    region_id = draft.get("regionId")
+    narration = draft.get("narration") if isinstance(draft.get("narration"), dict) else {}
+    llm_summary = narration.get("summary")
+    if isinstance(llm_summary, str) and llm_summary.strip():
+        summary_narration = _speech_join([llm_summary], region_id=region_id)
+    else:
+        summary_narration = _speech_join([_observer_population_speech(draft)], region_id=region_id)
+
+    llm_changed = narration.get("whatChanged")
+    if isinstance(llm_changed, list) and llm_changed:
+        what_changed_narration = _speech_join(
+            ["前回からの変化です"] + list(llm_changed[:4]), region_id=region_id
+        )
+    elif draft.get("previousTick") is None:
+        what_changed_narration = _speech_join(
+            [
+                "初回の観測です",
+                "前回の記録がないため、増減の内訳はまだ計算できません",
+                "今回の観測を次回の比較の基準として保存します",
+            ],
+            region_id=region_id,
+        )
+    else:
+        parts = ["前回からの変化です", _observer_population_speech(draft)]
+        topics = draft.get("topics") if isinstance(draft.get("topics"), list) else []
+        if topics:
+            parts.append(f"今回紹介する変化は{len(topics)}件です")
+        else:
+            parts.append("今回は紹介すべき変化はありません")
+        what_changed_narration = _speech_join(parts, region_id=region_id)
+
+    why_narration = _speech_join(["なぜ重要なのか", why_source], region_id=region_id)
+    focus_items = [
+        str(item) for item in focus_source
+    ] if isinstance(focus_source, list) and focus_source else []
+    if focus_items:
+        next_focus_narration = _speech_join(
+            ["次回の注目点です"] + focus_items[:3], region_id=region_id
+        )
+    else:
+        next_focus_narration = "次回の注目点です。次回も同じ指標を定点観測します。"
+    health = draft.get("health") if isinstance(draft.get("health"), dict) else {}
+    paused = health.get("paused")
+    current_parts = ["世界の主要指標です", _observer_population_speech(draft)]
+    if paused is True:
+        current_parts.append("シミュレーションは停止中です")
+    elif paused is False:
+        current_parts.append("シミュレーションは進行中です")
+
+    return {
+        "summaryNarration": summary_narration,
+        "currentMetricsNarration": _speech_join(current_parts, region_id=region_id),
+        "resourceCensusNarration": _observer_resource_speech(draft),
+        "individualSpotlightsNarration": _observer_spotlight_speech(draft),
+        "worldMapNarration": _speech_join([world_map_narration], region_id=region_id),
+        "haloWorldMapNarration": _speech_join([halo_map_narration], region_id=region_id),
+        "predictionReviewNarration": _observer_prediction_speech(draft),
+        "weeklySummaryNarration": _observer_weekly_speech(draft),
+        "longTermChronicleNarration": _observer_chronicle_speech(draft),
+        "whatChangedNarration": what_changed_narration,
+        "topicsNarration": _observer_topic_speech(draft),
+        "whyItMattersNarration": why_narration,
+        "nextFocusNarration": next_focus_narration,
+        "limitationsNarration": (
+            "この観測は、公開されたスナップショットとイベントの範囲だけに基づいています。"
+            "出生と移入、死亡と移出は区別できません。"
+        ),
+        "uncertaintyNarration": (
+            "公開イベントは世界の全部ではないため、観測窓の外やイベントにならない変化は残ります。"
+            "原因は断定せず、追跡対象として扱います。"
+        ),
+        "endNarration": (
+            "AI文明観察日記を終わります。次回もこの世界の変化を定点観測します。"
+        ),
+    }
+
+
 def observer_record_payload(draft: dict, responses, *, narration_status="deterministic") -> dict:
     """Convert the observer draft into the generic bounded corner record."""
 
@@ -2278,6 +2623,15 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         fallback="資源・食料 census はまだ観測できない。",
         limit=10,
     )
+    world_map_narration = draft.get("worldMapNarration") or "世界の簡易地図です。"
+    halo_map_narration = draft.get("haloWorldMapNarration") or COMBINED_MAP_UNAVAILABLE
+    frame_narrations = _observer_frame_narrations(
+        draft,
+        why_source=why_source,
+        focus_source=focus_source,
+        world_map_narration=world_map_narration,
+        halo_map_narration=halo_map_narration,
+    )
 
     urls = []
     for response in responses:
@@ -2294,13 +2648,11 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "resourceCensus": resource_lines,
         "individualSpotlights": focus_lines,
         "worldMap": draft["worldMap"],
-        "haloWorldMap": draft.get("haloWorldMap", "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。"),
+        "haloWorldMap": draft.get("haloWorldMap", COMBINED_MAP_UNAVAILABLE),
         "worldMapVisual": draft.get("worldMapVisual"),
         "haloWorldMapVisual": draft.get("haloWorldMapVisual"),
-        "worldMapNarration": draft.get("worldMapNarration") or "世界の簡易地図です。",
-        "haloWorldMapNarration": draft.get(
-            "haloWorldMapNarration",
-        ) or "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。",
+        "worldMapNarration": world_map_narration,
+        "haloWorldMapNarration": halo_map_narration,
         "predictionReview": prediction_reviews,
         "weeklySummary": weekly_lines,
         "longTermChronicle": chronicle_lines,
@@ -2338,6 +2690,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "materialContract": dict(MATERIAL_CONTRACT),
         "sourceAccessNote": SOURCE_ACCESS_NOTE,
     }
+    observation.update(frame_narrations)
     return {
         "schemaVersion": 1,
         "corner": CORNER_ID,

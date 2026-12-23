@@ -1,5 +1,16 @@
 # AI文明観察日記 — MoYoGarden定点観察（企画・bounded入力契約段階）
 
+## 2026-12-24 全フレームの読み上げを自然な日本語解説へ変更
+
+フレーム読み上げが画面表示用の生テキスト（sparkline のブロック文字、`tick` / `→` / `+2` などの記号、
+`resource_depleted` 等のイベント種別、英語の技術用語、長い limitations）をそのまま読んでおり、
+音声の内容が分かりにくかった。AI文明観察の全フレーム（start / 各セクション / end）に、
+表示テキストとは独立した読み上げ用の自然な日本語 `*Narration` を用意し、
+`progress_frames` が `summaryNarration` / `endNarration` も含めて `frame.narration` に載せる。
+LLM narration がある場合は summary / whatChanged / whyItMatters / nextFocus の文章を優先し、
+それ以外は決定論的な日本語要約を使う。表示用の metrics・sparkline・技術テキストは変更しない。
+地図の読み上げも地域ID・tick・記号の説明を避け、中心と周辺の生存個体、注目イベントの位置を日本語で説明する。
+
 ## 2026-12-23 画像地図と音声解説つきシミュレーション表示
 
 `worldMap` / `haloWorldMap` は従来のASCII文字列を互換用に残しつつ、同じ検証済みレイヤーから

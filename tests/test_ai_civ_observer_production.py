@@ -38,6 +38,11 @@ from docich.game_switch import (  # noqa: E402
 )
 from docich.naming import runtime_names  # noqa: E402
 from docich.new_corner_manager import NewCornerManager  # noqa: E402
+from docich.new_corner_narration import frame_narration_text  # noqa: E402
+from docich.new_corner_runtime import (  # noqa: E402
+    OBSERVER_NARRATION_KEYS,
+    progress_frames,
+)
 from docich.new_corner_view import PORTS, load_payload, port_for  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -334,7 +339,7 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert world_visual["terrain"] == ["~~~~", "~..~", "~.T^", "~~~~"]
     assert world_visual["structures"] == [[2, 2, "C"]]
     assert world_visual["agents"] == [[1, 1, "A"], [2, 1, "A"], [1, 2, "A"]]
-    assert record["observation"]["worldMapNarration"].startswith("garden-1 の簡易地図です。")
+    assert record["observation"]["worldMapNarration"].startswith("中心地域の簡易地図です。")
     assert record["observation"]["haloWorldMapVisual"] is None
     assert "公開座標がない" in record["observation"]["haloWorldMapNarration"]
     assert loaded["observerMaps"]["world"] == world_visual
@@ -1889,7 +1894,7 @@ def test_neighbor_halo_census_uses_only_passive_snapshots(tmp_path, monkeypatch)
     assert any(agent[2] == "A" for agent in halo_visual["agents"])
     assert any(agent[2] == "a" for agent in halo_visual["agents"])
     assert payload["record"]["observation"]["haloWorldMapNarration"].startswith(
-        "周辺を含む合成地図です。"
+        "周辺地域を含む合成地図です。"
     )
     loaded = load_payload(adapter.payload_path)
     assert loaded["observerMaps"]["halo"] == halo_visual
@@ -2512,3 +2517,130 @@ def test_observer_config_with_an_unknown_preset_fails_closed(tmp_path):
     with pytest.raises(AiCivObserverConfigError):
         load_ai_civ_observer_config(g)
     assert ai_civ_observer_enabled(g) is False
+
+
+def _speech_draft():
+    return {
+        "regionId": "garden-1",
+        "tick": 42,
+        "previousTick": 40,
+        "populationDelta": 2,
+        "births": 2,
+        "deaths": 0,
+        "metrics": {
+            "populationLiving": 12,
+            "resources": {
+                "agentFieldsPresent": True,
+                "factionResourcesPresent": True,
+                "tile": {"food": 4, "wood": 8, "stone": 6},
+                "stored": {"food": 5, "wood": 10, "stone": 20},
+                "carried": {"food": 7, "wood": 3, "stone": 4},
+                "energyZeroAgents": 1,
+            },
+            "structures": {"observedStructures": 4, "building": 1},
+        },
+        "topics": [
+            {
+                "kind": "resource_depleted",
+                "title": "北側の採集地点で資源が枯渇した",
+                "tick": 42,
+                "eventId": "evt-1",
+            },
+            {
+                "kind": "construction_completed",
+                "title": "新しい住居の建設が完了した",
+                "tick": 41,
+                "eventId": "evt-2",
+            },
+        ],
+        "focusAgentTracks": [
+            {"id": "agent-1", "status": "living", "observations": 2, "displayName": "Azure 35"},
+        ],
+        "focusFamilyTracks": [
+            {"key": "a" * 16, "status": "active", "observations": 2, "childCount": 3, "label": "Azure 35"},
+        ],
+        "viewerFocus": {"kind": "agent", "status": "matched", "line": "視聴者注目個体: Azure 35"},
+        "predictionReviews": [
+            {"kind": "population", "text": "人口は前回注目時の10体から12体（+2）。"},
+        ],
+        "weeklySummary": [
+            "直近7日の観測2件（tick 40→42）。人口は10体から12体（+2）。",
+            "主な出来事: 新しい住居の建設が完了した。",
+        ],
+        "chronicle": [
+            {
+                "week": "2026-W51",
+                "observations": 2,
+                "populationStart": 10,
+                "populationEnd": 12,
+                "topics": [{"kind": "construction_completed", "title": "新しい住居の建設が完了した", "count": 1}],
+            },
+        ],
+        "worldMap": "地図: ~=水\n~~~~\n~AA~",
+        "worldMapNarration": "中心地域の簡易地図です。生存個体は12体、構造物は4件です。",
+        "haloWorldMapNarration": "周辺地域を含む合成地図は、隣接地域の公開座標がないため表示できません。",
+        "lines": ["tick 40 から 42 までの観測窓。人口は 12 体（前回比 +2）。"],
+        "nextFocus": ["garden-1 の人口推移", "resource_depleted の続報"],
+        "health": {"tickMode": "active", "paused": False},
+    }
+
+
+def test_observer_frame_narrations_are_speakable_japanese(tmp_path):
+    class Response:
+        url = f"{BASE_URL}/api/world/snapshot?region=garden-1"
+        text = "{}"
+
+    record = observer_record_payload(_speech_draft(), [Response()])
+    observation = record["observation"]
+    for key in OBSERVER_NARRATION_KEYS:
+        assert isinstance(observation.get(key), str) and observation[key].strip(), key
+        assert len(observation[key]) <= 500
+
+    frames = progress_frames(record, CORNER_ID)
+    assert len(frames) == 16
+    for frame in frames:
+        speech = frame_narration_text(frame)
+        assert speech, frame["key"]
+        assert len(speech) <= 180
+        for raw in ("▁", "▂", "▃", "→", "tick ", "census", "positive", "depleted",
+                    "resource_depleted", "construction_completed",
+                    "garden-1", "agent id", "simulation:"):
+            assert raw not in speech, (frame["key"], raw, speech)
+
+    speech_by_key = {frame["key"]: frame_narration_text(frame) for frame in frames}
+    assert "人口は12体" in speech_by_key["start"]
+    assert "前回から2体増えました" in speech_by_key["start"]
+    assert "地表には食料4、木材8、石材6があります" in speech_by_key["resourceCensus"]
+    assert "北側の採集地点で資源が枯渇した" in speech_by_key["topics"]
+    assert "resource_depleted" not in speech_by_key["topics"]
+    assert "観測条件の答え合わせ" in speech_by_key["predictionReview"]
+    assert "プラス2" in speech_by_key["weeklySummary"]
+    assert "この地域の人口推移" in speech_by_key["nextFocus"]
+    assert speech_by_key["end"] == "AI文明観察日記を終わります。次回もこの世界の変化を定点観測します"
+
+    payload_path = tmp_path / "new-corner.json"
+    payload_path.write_text(
+        json.dumps({"corner": CORNER_ID, "record": record}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    loaded = load_payload(payload_path)
+    assert all(frame.get("narration") for frame in loaded["frames"])
+
+
+def test_observer_frame_narrations_prefer_llm_text_for_narrative_sections():
+    class Response:
+        url = f"{BASE_URL}/api/world/snapshot?region=garden-1"
+        text = "{}"
+
+    draft = _speech_draft()
+    draft["narration"] = {
+        "summary": "LLMが書いた概要です。",
+        "whatChanged": ["LLMが書いた変化です。"],
+        "whyItMatters": "LLMが書いた重要性です。",
+        "nextFocus": ["LLMが書いた注目点です。"],
+    }
+    observation = observer_record_payload(draft, [Response()])["observation"]
+    assert observation["summaryNarration"] == "LLMが書いた概要です。"
+    assert observation["whatChangedNarration"] == "前回からの変化です。LLMが書いた変化です。"
+    assert observation["whyItMattersNarration"] == "なぜ重要なのか。LLMが書いた重要性です。"
+    assert observation["nextFocusNarration"] == "次回の注目点です。LLMが書いた注目点です。"
