@@ -82,6 +82,7 @@ NEW_CORNER_IDS = (
 # game -> (run record file name, liveness predicate)
 GAMES = {
     'hanjuku-hero': ('hanjuku_run.json', _hanjuku_live),  # family: original-only
+    'hanjuku-speedrun': ('hanjuku_run.json', _hanjuku_live),
     'trpg-view': ('trpg_session.json', _trpg_live),
 }
 GAMES.update({
@@ -117,6 +118,7 @@ def validate(value, *, enforce_expiry=True):
 # valid session can exceed the generic 64 KiB budget (docich caps it at 2 MiB).
 MAX_RECORD_BYTES = {
     'hanjuku-hero': 65536,  # family: original-only
+    'hanjuku-speedrun': 65536,
     'trpg-view': 2 * 1024 * 1024,
 }
 

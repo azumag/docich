@@ -215,6 +215,19 @@ class RuntimeAudioFenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fence.validate(identity)
 
+    def test_the_speedrun_run_may_speak_until_it_ends(self):
+        # g1841 (2026-12-24): the split time of chapter 1 was refused five times.
+        identity = {**self.identity, "game": "hanjuku-speedrun"}
+        active = {key: identity[key] for key in fence.KEYS}
+        run = self.state / "runtimes" / identity["runtime_id"] / "hanjuku_run.json"
+        run.parent.mkdir(parents=True, exist_ok=True)
+        self.canonical.write_text(json.dumps({"phase": "ready", "active": active}), encoding="utf-8")
+        run.write_text(json.dumps({**active, "playing": True}), encoding="utf-8")
+        fence.active(self.canonical, identity)
+        run.write_text(json.dumps({**active, "playing": True, "terminal_reason": "game_over"}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            fence.active(self.canonical, identity)
+
     def test_a_new_corner_source_requires_its_sidecar_even_when_missing(self):
         target = self.root / "comment_announce_1_new-corner:geography-world-view.playing"
         target.write_text("地図を見ています。", encoding="utf-8")
