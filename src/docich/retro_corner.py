@@ -191,7 +191,7 @@ def load_retro_corner_config(g: GlobalConfig) -> RetroCornerConfig:
     rotation_has_nethack = False
     if rotation_enabled(g):
         raw = dict(raw)
-        # manual_only rows (hanjuku-speedrun) are started per corner by GameCornerAdapter,
+        # manual_only rows (hanjuku-hero) are started per corner by GameCornerAdapter,
         # which narrows ``games`` to the corner's own game; they must not join the
         # shared lottery list or change its slot interval.
         rotation_games = []

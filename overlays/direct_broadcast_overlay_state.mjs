@@ -290,6 +290,12 @@ function timerSplits(value) {
 }
 
 
+/** Whether the speedrun is on air, with or without a readable timer yet. */
+export function speedrunCornerActive(gameSwitchFile) {
+  const active = normalizeActiveGameContext(readJson(gameSwitchFile));
+  return Boolean(active.active) && active.game === SPEEDRUN_TIMER_GAME;
+}
+
 /**
  * A bounded view of docich's speedrun ``timer.json``.
  *
@@ -926,6 +932,7 @@ export function buildDirectBroadcastOverlayState(config, nowMs = Date.now()) {
     nextCorner: nextCornerNotice(nextCornerFile, nowSec),
     yieldPip: yieldPipState(broadcastYieldFile, nowSec),
     speedrunTimer: speedrunTimerState(speedrunTimerFile, gameSwitchFile, nowMs),
+    speedrunActive: speedrunCornerActive(gameSwitchFile),
     feeds: {
       showStatusG,
       showStatus: feed('SHOW-STATUS', sources.opsHtmlFile),

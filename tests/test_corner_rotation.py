@@ -140,9 +140,10 @@ def test_flat_live_catalog_and_financial_boundary():
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
     assert lawsim.enabled and not lawsim.manual_only and lawsim.audio_enabled is True
     assert next(c for c in catalog if c.id == "hanjuku-hero").enabled
-    # スピードランは当面手動のみ（自動抽選には入らない）。
+    # 2026-12-23 オーナー指示: スピードランを自動抽選へ組み入れる。
     speedrun = next(c for c in catalog if c.id == "hanjuku-speedrun")
-    assert speedrun.enabled and speedrun.manual_only
+    assert speedrun.enabled and not speedrun.manual_only
+    assert speedrun.duration_class == "long"
     assert (speedrun.adapter, speedrun.game) == ("game", "hanjuku-speedrun")
     assert not any(c.id == "retro" for c in catalog)
     text_game = next(c for c in catalog if c.id == "text-game")
@@ -424,8 +425,9 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
     eligible, excluded = manager._eligible()
     # 2026-12-19 オーナー指示: trpg/research/ai-civ は自動抽選対象、
     # 連鎖パズル対戦は設計やり直しまで停止。
-    assert len(eligible) == 13
-    assert {"paper", "meriken", "text-game", "nethack", "tsuitate",
+    # 2026-12-23: hanjuku-speedrun を自動抽選へ追加。
+    assert len(eligible) == 14
+    assert {"hanjuku-speedrun", "paper", "meriken", "text-game", "nethack", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
     assert excluded == {
                         # docich#5584/#1716/#1717/#1707: the new corner adapters are ineligible
@@ -435,21 +437,19 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         # 速報アーカイブが無い検証環境では fail-closed で不適格。
                         "jiji-news": "adapter-unavailable",
                         "puyo-corner": "disabled-or-paused",
-                        "hanjuku-hero": "manual-only",
-                        "hanjuku-speedrun": "manual-only"}
+                        "hanjuku-hero": "manual-only"}
     monkeypatch.setattr(manager.adapters["tsuitate"].manager, "control", lambda *_: {
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 12 and "tsuitate" not in eligible
+    assert len(eligible) == 13 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
                         # docich#5584/#1716/#1717/#1707: flag OFF keeps the new corner rows
                         # adapter-unavailable (see the first assertion above).
                         "kenbun": "adapter-unavailable",
                         "jiji-news": "adapter-unavailable",
                         "puyo-corner": "disabled-or-paused",
-                        "hanjuku-hero": "manual-only",
-                        "hanjuku-speedrun": "manual-only"}
+                        "hanjuku-hero": "manual-only"}
 
 
 def test_text_game_manual_queue_can_pin_one_subgame(tmp_path, monkeypatch):
@@ -497,7 +497,7 @@ def test_text_game_parent_or_exact_subgame_can_review_and_cancel_pin(tmp_path, m
     assert manager.cancel_scheduled_manual("text-game")["corner"] == "text-game"
 
 
-def test_production_speedrun_is_manual_only_but_bookable(tmp_path, monkeypatch):
+def test_production_speedrun_is_in_the_lottery_and_bookable(tmp_path, monkeypatch):
     from docich.retro_corner import RetroCornerManager
     g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
     monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
@@ -505,8 +505,9 @@ def test_production_speedrun_is_manual_only_but_bookable(tmp_path, monkeypatch):
     monkeypatch.setattr("docich.adapters.retroarch.resolve_core", lambda *_: "/vm-only/core.so")
     manager = CornerRotationManager(g)
     eligible, excluded = manager._eligible()
-    assert "hanjuku-speedrun" not in eligible
-    assert excluded["hanjuku-speedrun"] == "manual-only"
+    assert "hanjuku-speedrun" in eligible
+    # The frozen original corner stays manual-only.
+    assert excluded["hanjuku-hero"] == "manual-only"
     queued = manager.queue_manual("hanjuku-speedrun")
     assert queued["corner"] == "hanjuku-speedrun"
     assert json.loads((tmp_path / "corner_manual_queue.json").read_text())["corner"] == "hanjuku-speedrun"

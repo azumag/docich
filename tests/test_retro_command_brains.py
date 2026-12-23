@@ -34,13 +34,14 @@ def test_live_rolling_games():
         "wumpus",
         "awkaster",
         "astra",
+        "hanjuku-speedrun",
     ]
     assert cfg.daily_each_game and cfg.randomize_start  # mode="daily" へ戻すとき用に残す
     assert cfg.target_matches == 3
     # 24時間を登録ゲーム数で割った間隔。毎時の確率抽選ではない。
     assert cfg.mode == "rotation"
     assert cfg.rotation_period_hours == 24.0
-    assert cfg.rotation_period_hours * 3600 / len(cfg.games) == 24 * 3600 / 17
+    assert cfg.rotation_period_hours * 3600 / len(cfg.games) == 24 * 3600 / 18
     assert cfg.rotation_wait_minutes == 10
     for name in [
         *BRAIN_GAMES, "nethack", "robots", "gnurobots",

@@ -167,12 +167,22 @@ def read_lines(frame: Frame, *, predicate=light, rect=(0, 0, 256, 224),
         region = (x0 - x0 % 8, max(0, y0 - 8), x1, y1)
         masks = row_masks(frame, predicate, rect=region)
     best = (-1, 0, [])
+    columns = range(x0 - x0 % 8, min(x1, width) - 7, 8)
     for dy in offsets:
         lines, score = [], 0
         start = y0 + ((dy - y0) % 8)
         for y in range(start, min(y1, frame.height) - 7, 8):
+            # A tile with no lit pixel is never a cell: test all of the row's
+            # tiles with one OR instead of building each empty tile code.
+            lit = 0
+            for mask in masks[y:y + 8]:
+                lit |= mask
+            if not lit:
+                continue
             cells = []
-            for x in range(x0 - x0 % 8, min(x1, width) - 7, 8):
+            for x in columns:
+                if not (lit >> (width - 8 - x)) & 0xFF:
+                    continue
                 ch = _char(masks, width, x, y)
                 if ch is not None:
                     cells.append((x, ch))

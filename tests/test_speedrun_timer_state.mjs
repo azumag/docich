@@ -324,6 +324,18 @@ test('buildDirectBroadcastOverlayState adds the timer without changing existing 
     assert.equal(built.version, 1);
     assert.ok(built.feeds);
     assert.ok(built.notifications);
+    assert.equal(built.speedrunActive, true);
+    // On air before (or without) a readable timer; never for another game.
+    write(timerFile, {});
+    const early = buildDirectBroadcastOverlayState({
+      sources: {speedrunTimerFile: timerFile, gameSwitchFile},
+    }, NOW);
+    assert.equal(early.speedrunTimer, null);
+    assert.equal(early.speedrunActive, true);
+    write(gameSwitchFile, {active: {game: 'hanjuku-hero', runtime_id: 'g1-x'}});
+    assert.equal(buildDirectBroadcastOverlayState({
+      sources: {speedrunTimerFile: timerFile, gameSwitchFile},
+    }, NOW).speedrunActive, false);
     assert.equal(built.speedrunTimer.status, 'running');
     assert.deepEqual(Object.keys(built.speedrunTimer).sort(), [...PUBLIC_KEYS].sort());
   });

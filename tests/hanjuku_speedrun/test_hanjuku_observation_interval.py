@@ -54,3 +54,26 @@ def test_departure_request_does_not_wait_for_the_idle_cycle():
 
 def test_completely_idle_map_keeps_the_slow_cycle():
     assert interval('map') == 1500
+
+
+@pytest.mark.parametrize('kind', ['text', 'unknown', 'battle', 'map'])
+def test_only_the_first_two_idle_observations_are_read_again_sooner(kind):
+    state, seen = {'screen_kind': kind, 'policy': {}}, []
+    for _ in range(4):
+        entry.note_idle_poll(state, [], state.get('idle_polls'))
+        seen.append(entry.observation_interval_ms(state, []))
+    assert seen == [500, 500, 1500, 1500]
+
+
+def test_an_input_restarts_the_fast_idle_polls():
+    state = {'screen_kind': 'text', 'policy': {}, 'idle_polls': 7}
+    entry.note_idle_poll(state, [pad('a')], 7)
+    assert 'idle_polls' not in state
+    entry.note_idle_poll(state, [], None)
+    assert entry.observation_interval_ms(state, []) == 500
+
+
+def test_a_broken_idle_count_does_not_stop_the_observation():
+    state = {'screen_kind': 'text', 'policy': {}}
+    entry.note_idle_poll(state, [], 'broken')
+    assert state['idle_polls'] == 1

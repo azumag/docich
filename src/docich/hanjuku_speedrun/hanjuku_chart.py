@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+import json
 import os
 import re
 
@@ -812,6 +813,15 @@ def _mentions_legacy(value) -> bool:
     """Pre-check so an already-migrated document never gets rebuilt."""
     if isinstance(value, str):
         return any(old in value for old in LEGACY_CASTLE_LABELS)
+    if isinstance(value, dict):
+        # The whole policy memory is scanned on every observation: search its
+        # serialised text in C. The labels hold no character JSON escapes.
+        try:
+            text = json.dumps(value, ensure_ascii=False)
+        except (TypeError, ValueError):
+            pass
+        else:
+            return any(old in text for old in LEGACY_CASTLE_LABELS)
     if isinstance(value, (list, tuple)):
         return any(_mentions_legacy(item) for item in value)
     if isinstance(value, dict):
