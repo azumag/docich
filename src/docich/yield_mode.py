@@ -72,7 +72,7 @@ OVERLAY_VISIBLE_ADAPTERS = frozenset({"game", "text_game", "nethack"})
 # 既存の hanjuku-hero 設定はカタログの default プリセットで明示的に維持する。
 DEFAULT_CORNER_ALLOWLIST: Mapping[str, object] = {
     "text-game": "show",
-    "nethack": "show",
+    "nethack": {"pip_mode": "show", "pip_rect": "live_status"},
     "hanjuku-hero": {"pip_mode": "show", "pip_rect": "default"},  # family: original-only
     "hanjuku-speedrun": "show",
 }
