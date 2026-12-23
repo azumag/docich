@@ -32,7 +32,7 @@ from . import twitch_oauth
 HELIX_URL = "https://api.twitch.tv/helix"
 REQUIRED_SCOPE = "channel:manage:redemptions"
 DEFAULT_REPO = "azumag/docich"
-DEFAULT_COST = 100
+DEFAULT_COST = 10000
 MAX_INPUT_CHARS = 2000
 MAX_TITLE_FRAGMENT = 56
 MAX_PER_HOUR = 6

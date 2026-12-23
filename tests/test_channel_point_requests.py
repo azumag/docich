@@ -139,6 +139,10 @@ def test_sanitizer_and_strict_redaction():
     assert "AKIA1234567890ABCDEF" not in secret_title
 
 
+def test_default_reward_cost_is_owner_requested_10000():
+    assert cpr.DEFAULT_COST == 10000
+
+
 def test_setup_creates_input_required_non_queue_skipping_rewards(tmp_path):
     twitch = FakeTwitch()
     ids = cpr.ensure_rewards(env(), cost=100, http=twitch)
