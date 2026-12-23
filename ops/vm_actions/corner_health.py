@@ -142,6 +142,30 @@ SWITCH_ERROR_CODES = frozenset({
     "source_fence_lost",
 })
 
+# Mirror of collect_diagnostics._TSUITATE_SWITCH_ERROR_CODES /
+# _TSUITATE_SETTLE_REFUSALS. These are already fixed producer vocabularies;
+# unknown or malformed values never leave the public monitor log.
+TSUITATE_STATUSES = frozenset({
+    "idle", "starting", "active", "restoring", "completed", "interrupted", "failed",
+})
+TSUITATE_SWITCH_ERROR_CODES = frozenset({
+    "busy", "queued", "request_conflict", "invalid_game", "already_active",
+    "no_active_game", "invalid_rotation", "prepare_failed", "quiesce_failed",
+    "round_boundary_unsupported", "start_failed", "readiness_timeout",
+    "agent_start_failed", "rollback_failed", "state_corrupt",
+    "recovery_required", "probe_failed", "timeout", "internal",
+    "source_fence_lost", "switch_failed", "control_unavailable",
+    "control_not_configured", "invalid_beta_operation",
+    "token_not_configured", "run_locked", "run_mismatch",
+    "control_authentication_failed", "control_timeout", "terminal_unconfirmed",
+    "recovery_not_available", "recovery_checkpoint_invalid",
+    "terminal_result_unavailable", "terminal_storage_failure",
+})
+TSUITATE_SETTLE_REFUSALS = frozenset({
+    "not-failed", "other-owner", "became-active", "canonical-unstable",
+    "canonical-busy", "canonical-owns-view", "receipt-open",
+})
+
 WEATHER_END_REASONS = frozenset({
     "forecast-unavailable-before-start", "forecast-expires-before-start",
     "forecast-fetch-failed-before-start", "operator-stopped-before-start",
@@ -239,6 +263,12 @@ def _age(seconds):
 
 
 def _fixed(value, allowed):
+    return value if isinstance(value, str) and value in allowed else "unknown"
+
+
+def _optional_fixed(value, allowed):
+    if value is None:
+        return "none"
     return value if isinstance(value, str) and value in allowed else "unknown"
 
 
@@ -488,6 +518,14 @@ def _snapshot(corners, rotation, audio_priority=None, now=None,
             anomaly if isinstance(anomaly, str) and anomaly in SOREN_BRIDGE_ANOMALIES
             else "none" if anomaly is None else "unknown"
         )
+    tsuitate = corners.get("tsuitate_corner")
+    if isinstance(tsuitate, dict) and tsuitate.get("readable") is True:
+        result["tsuitate_status"] = _optional_fixed(
+            tsuitate.get("status"), TSUITATE_STATUSES)
+        result["tsuitate_switch_error"] = _optional_fixed(
+            tsuitate.get("switch_error_code"), TSUITATE_SWITCH_ERROR_CODES)
+        result["tsuitate_settle_refusal"] = _optional_fixed(
+            tsuitate.get("settle_refused_reason"), TSUITATE_SETTLE_REFUSALS)
     prepare = _prepare_details(corners.get("new_corner_prepare"))
     if prepare:
         result["prepare_summary"] = ",".join(
@@ -1217,6 +1255,12 @@ def run(
             )
         if "soren_bridge_anomaly" in snapshot:
             line += f" bridge_anomaly={snapshot['soren_bridge_anomaly']}"
+        if "tsuitate_status" in snapshot:
+            line += (
+                f" tsuitate={snapshot['tsuitate_status']}"
+                f" switch_error={snapshot['tsuitate_switch_error']}"
+                f" settle_refusal={snapshot['tsuitate_settle_refusal']}"
+            )
         if "prepare_summary" in snapshot:
             line += f" prepare={snapshot['prepare_summary']}"
         if "timetable_skips" in snapshot:

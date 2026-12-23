@@ -21224,12 +21224,23 @@ _CORNER_MONITOR_KEYS = (
     "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
 )
 
+# Tsuitate recovery needs only these fixed producer vocabularies to tell
+# whether the reviewed operator recovery can reconcile the failed start. They
+# are retained only for that corner: the same key names are not universally
+# fixed-vocabulary on other adapters.
+_TSUITATE_RECOVERY_MONITOR_KEYS = (
+    "switch_error_code", "settle_refused_reason",
+)
 
-def _corner_monitor_projection(entry):
+
+def _corner_monitor_projection(entry, corner_name=None):
     """Minimum corner-health lifecycle evidence retained at the hard ceiling."""
     if not isinstance(entry, dict) or entry.get("readable") is not True:
         return None
-    row = {key: entry[key] for key in _CORNER_MONITOR_KEYS if key in entry}
+    keys = _CORNER_MONITOR_KEYS
+    if corner_name == "tsuitate_corner":
+        keys += _TSUITATE_RECOVERY_MONITOR_KEYS
+    row = {key: entry[key] for key in keys if key in entry}
     return row or None
 
 
@@ -21269,7 +21280,7 @@ def _section_omission_stub(key, value):
                     entry = dict(entry)
                     corner_states = {}
                     for name in CORNER_HEALTH_STATE_NAMES:
-                        row = _corner_monitor_projection(value.get(name))
+                        row = _corner_monitor_projection(value.get(name), name)
                         if row is not None:
                             corner_states[name] = row
                     if corner_states:
@@ -21291,9 +21302,12 @@ def _section_omission_stub(key, value):
     return stub
 
 
-def _corner_stub(entry):
+def _corner_stub(entry, corner_name=None):
     """Minimal lifecycle skeleton of one corners entry (#2884)."""
-    stub = {key: entry[key] for key in _CORNER_STUB_KEYS if key in entry}
+    keys = _CORNER_STUB_KEYS
+    if corner_name == "tsuitate_corner":
+        keys += _TSUITATE_RECOVERY_MONITOR_KEYS
+    stub = {key: entry[key] for key in keys if key in entry}
     stub["output_omitted"] = "hard_ceiling"
     return stub
 
@@ -21321,7 +21335,7 @@ def _corners_hard_trim(payload, text):
                 or value.get("output_omitted") == "hard_ceiling"):
             stubbed[key] = value
             continue
-        stub = _corner_stub(value)
+        stub = _corner_stub(value, key)
         stub["omitted_bytes"] = len(
             json.dumps(value, sort_keys=True, ensure_ascii=False))
         stubbed[key] = stub
@@ -21344,7 +21358,7 @@ def _corners_hard_trim(payload, text):
         if not candidates:
             break
         size, key = max(candidates)
-        stub = _corner_stub(corners[key])
+        stub = _corner_stub(corners[key], key)
         stub["omitted_bytes"] = size
         corners[key] = stub
         text = json.dumps(payload, sort_keys=True, ensure_ascii=False)

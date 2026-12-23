@@ -110,6 +110,10 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(health.LAST_RESULT_STATUSES, collector.ROTATION_LAST_RESULT_STATUSES)
         self.assertEqual(health.TRPG_RUN_OUTCOMES, collector.TRPG_RUN_OUTCOMES)
         self.assertEqual(health.TRPG_VOTE_SOURCES, collector.TRPG_VOTE_SOURCES)
+        self.assertEqual(health.TSUITATE_SWITCH_ERROR_CODES,
+                         collector._TSUITATE_SWITCH_ERROR_CODES)
+        self.assertEqual(health.TSUITATE_SETTLE_REFUSALS,
+                         collector._TSUITATE_SETTLE_REFUSALS)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STAGES, PREPARE_STAGES)
         self.assertEqual(collector.NEW_CORNER_PREPARE_STATUSES, PREPARE_STATUSES)
 
@@ -245,6 +249,33 @@ class AssessTests(unittest.TestCase):
         self.assertEqual(snapshot["encoder_progress_age_sec"], -1)
         self.assertEqual(snapshot["encoder_fps"], -1)
         self.assertEqual(snapshot["soren_bridge_anomaly"], "unknown")
+        self.assertNotIn("PRIVATE", json.dumps(snapshot))
+
+    def test_snapshot_projects_tsuitate_recovery_evidence_without_private_detail(self):
+        document = base_document(states={
+            "tsuitate_corner": {
+                "readable": True,
+                "status": "failed",
+                "switch_error_code": "source_fence_lost",
+                "settle_refused_reason": "canonical-unstable",
+                "last_error": "DO-NOT-PUBLISH",
+            },
+        })
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["tsuitate_status"], "failed")
+        self.assertEqual(snapshot["tsuitate_switch_error"], "source_fence_lost")
+        self.assertEqual(snapshot["tsuitate_settle_refusal"], "canonical-unstable")
+        self.assertNotIn("DO-NOT-PUBLISH", json.dumps(snapshot))
+
+        document["diagnostics"]["corners"]["tsuitate_corner"].update(
+            status="PRIVATE/free text",
+            switch_error_code="PRIVATE-CODE",
+            settle_refused_reason="PRIVATE-REFUSAL",
+        )
+        snapshot = health.assess(document)["snapshot"]
+        self.assertEqual(snapshot["tsuitate_status"], "unknown")
+        self.assertEqual(snapshot["tsuitate_switch_error"], "unknown")
+        self.assertEqual(snapshot["tsuitate_settle_refusal"], "unknown")
         self.assertNotIn("PRIVATE", json.dumps(snapshot))
 
     def test_snapshot_projects_only_the_bounded_hanjuku_mirror_framerate(self):
@@ -1358,9 +1389,15 @@ class RunTests(unittest.TestCase):
             snapshot,
         )
 
-    def test_snapshot_log_includes_soren_and_encoder_health(self):
+    def test_snapshot_log_includes_soren_encoder_and_tsuitate_health(self):
         document = base_document(states={
             "soren_game": {"state": "MOVE", "age_sec": 5400, "runner_alive": True},
+            "tsuitate_corner": {
+                "readable": True,
+                "status": "interrupted",
+                "switch_error_code": "source_fence_lost",
+                "settle_refused_reason": None,
+            },
         })
         document["diagnostics"]["encoder"] = {
             "state": "stopped", "progress_age_sec": 4000, "fps": 29.97,
@@ -1378,6 +1415,10 @@ class RunTests(unittest.TestCase):
         self.assertIn("soren=MOVE/5400s runner_alive=yes", snapshot)
         self.assertIn("encoder=stopped progress_age_sec=4000 fps=29.97", snapshot)
         self.assertIn("bridge_anomaly=move_frozen_bridge_alive", snapshot)
+        self.assertIn(
+            "tsuitate=interrupted switch_error=source_fence_lost settle_refusal=none",
+            snapshot,
+        )
 
     def test_malformed_diagnostics_leaves_state_untouched(self):
         directory = tempfile.TemporaryDirectory()
