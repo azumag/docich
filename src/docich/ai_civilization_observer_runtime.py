@@ -607,7 +607,7 @@ COMBINED_MAP_LEGEND = (
     "周辺合成地図(概略): ~=水 .=平地 T=森 ^=丘 A=中心agent a=周辺agent "
     "C=キャンプ S=倉庫 M=市場 W=作業場 1-3=topic"
 )
-COMBINED_MAP_UNAVAILABLE = "周辺合成地図: 隣接リージョンの公開座標がないため表示できない。"
+COMBINED_MAP_UNAVAILABLE = "周辺地域を含む合成地図は、隣接地域の公開座標がないため表示できません。"
 OBSERVER_WORLD_LAYOUT_COORDINATE_LIMIT = 10000
 
 
@@ -7020,9 +7020,10 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
     structures = metrics.get("structures") if isinstance(metrics.get("structures"), dict) else {}
     observed_structures = structures.get("observedStructures", 0)
     world_map_narration = (
-        f"{current['regionId']} の簡易地図です。tick {current['tick']}、"
-        f"生存個体 {metrics.get('populationLiving', 0)} 体、"
-        f"構造物 {observed_structures} 件。数字は今回の注目イベントの位置です。"
+        "中心地域の簡易地図です。"
+        f"生存個体は{metrics.get('populationLiving', 0)}体、"
+        f"構造物は{observed_structures}件です。"
+        "数字は今回の注目イベントの位置です。"
     )
     if halo_map_visual is None:
         halo_map_narration = COMBINED_MAP_UNAVAILABLE
@@ -7030,8 +7031,10 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
         halo = metrics.get("halo") if isinstance(metrics.get("halo"), dict) else {}
         halo_regions = halo.get("regions") if isinstance(halo.get("regions"), list) else []
         halo_map_narration = (
-            f"周辺を含む合成地図です。中心 {current['regionId']} と周辺{len(halo_regions)}地域を表示しています。"
-            "A は中心、a は周辺の生存個体、数字は中心の注目イベント位置です。"
+            "周辺地域を含む合成地図です。"
+            f"中心地域と周辺{len(halo_regions)}地域を表示しています。"
+            "黄色い点が中心の生存個体、青い点が周辺の生存個体、"
+            "数字は中心の注目イベントの位置です。"
         )
 
     return {
