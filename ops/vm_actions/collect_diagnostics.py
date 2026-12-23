@@ -423,6 +423,21 @@ SOREN_IMPROVE_CHAIN_BOOL_KEYS = (
     "peak_enabled", "effective_peak_matches", "effective_offpeak_matches",
     "deepseek_model_present", "deepseek_1214_observed",
 )
+SOREN_WILDCARD_PARALLEL_REPORT = Path("/tmp/docich-soren-wildcard-parallel.json")
+SOREN_WILDCARD_PARALLEL_MAX_BYTES = 4096
+SOREN_WILDCARD_PARALLEL_STALE_SEC = 24 * 60 * 60
+SOREN_WILDCARD_PARALLEL_STATUSES = frozenset({"applied", "already_configured", "refused"})
+SOREN_WILDCARD_PARALLEL_REASONS = frozenset({
+    "applied", "already_configured", "env_contract", "invalid_state",
+    "effective_check_failed", "effective_mismatch", "unexpected_failure",
+})
+SOREN_WILDCARD_PARALLEL_INT_KEYS = ("changed_keys",)
+SOREN_WILDCARD_PARALLEL_BOOL_KEYS = (
+    "apply", "backup_created", "max_workers_matches", "jobs_matches",
+    "keep_main_matches", "effective_max_workers_matches",
+    "effective_jobs_matches", "effective_keep_main_matches",
+    "wildcard_enabled", "wildcard_parallel_enabled",
+)
 # Fixed on-disk formats of the strategy permanent archive (by_hash). "plain" is
 # what the soviet_now readers open today; "compressed" is what a reviewed
 # reclaim step may produce once every reader can fall back to it. Bounded
@@ -2298,6 +2313,70 @@ def _collect_soren_improve_chain(now, path=SOREN_IMPROVE_CHAIN_REPORT):
         return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
     projected["age_sec"] = max(0, age_sec)
     projected["stale"] = age_sec > SOREN_IMPROVE_CHAIN_STALE_SEC
+    return projected
+
+
+def _collect_soren_wildcard_parallel(now, path=SOREN_WILDCARD_PARALLEL_REPORT):
+    """Project the bounded WILDCARD parallel configuration evidence."""
+    result = {
+        "schema_version": 1,
+        "status": "missing",
+        "reason": "missing",
+        "present": False,
+        "readable": False,
+    }
+    fd = None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= SOREN_WILDCARD_PARALLEL_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        raw = os.read(fd, SOREN_WILDCARD_PARALLEL_MAX_BYTES + 1)
+        if len(raw) > SOREN_WILDCARD_PARALLEL_MAX_BYTES:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        data = json.loads(raw.decode("utf-8"))
+    except FileNotFoundError:
+        return result
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    finally:
+        if fd is not None:
+            os.close(fd)
+    if (not isinstance(data, dict) or data.get("schema") != 1
+            or data.get("operation") != "soren_wildcard_parallel"
+            or type(data.get("apply")) is not bool
+            or type(data.get("completed_at")) is not int):
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    completed_at = data["completed_at"]
+    if not 0 <= completed_at <= 253402300799:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    status = data.get("status")
+    reason = data.get("reason")
+    if status not in SOREN_WILDCARD_PARALLEL_STATUSES or reason not in SOREN_WILDCARD_PARALLEL_REASONS:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    projected = {
+        **result,
+        "status": status,
+        "reason": reason,
+        "present": True,
+        "readable": True,
+        "completed_at": completed_at,
+    }
+    for key in SOREN_WILDCARD_PARALLEL_INT_KEYS:
+        value = data.get(key, 0)
+        if type(value) is not int or not 0 <= value < 10**9:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        projected[key] = value
+    for key in SOREN_WILDCARD_PARALLEL_BOOL_KEYS:
+        value = data.get(key, False)
+        if type(value) is not bool:
+            return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+        projected[key] = value
+    age_sec = int(now - completed_at)
+    if age_sec < -5:
+        return {**result, "present": True, "status": "invalid", "reason": "invalid_state"}
+    projected["age_sec"] = max(0, age_sec)
+    projected["stale"] = age_sec > SOREN_WILDCARD_PARALLEL_STALE_SEC
     return projected
 
 
@@ -22383,6 +22462,7 @@ def main(argv):
         "storage_reclaim_staged": _collect_storage_reclaim_staged(now),
         "soren_duplicate_repair": _collect_soren_duplicate_repair(now),
         "soren_improve_chain": _collect_soren_improve_chain(now),
+        "soren_wildcard_parallel": _collect_soren_wildcard_parallel(now),
         "opencode_session_attribution": _collect_opencode_session_attribution(
             Path(soren).parent / ".local" / "share" / "opencode" / "opencode.db",
             now,
