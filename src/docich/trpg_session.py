@@ -31,7 +31,15 @@ def settings(g):
     section = raw.get("trpg_corner", {})
     if not isinstance(section, dict):
         raise core.TrpgCornerError("invalid trpg settings")
-    return section
+    resolved = dict(section)
+    if "generation_agents" in resolved:
+        from .llm.policy import resolve_toml_chain
+
+        try:
+            resolved["generation_agents"] = resolve_toml_chain(raw, resolved["generation_agents"])
+        except ValueError as exc:
+            raise core.TrpgCornerError("invalid trpg generation_agents") from exc
+    return resolved
 
 
 def scenario(g):

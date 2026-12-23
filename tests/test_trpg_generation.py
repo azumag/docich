@@ -61,6 +61,12 @@ def test_generation_prompt_requires_concrete_contradiction_details():
     assert "残っている矛盾を具体的に整理" in prompt
 
 
+def test_trpg_scenario_generation_uses_the_low_reasoning_direct_lane():
+    from docich.llm import providers
+
+    assert gen.GENERATION_LABEL in providers._LOW_REASONING_LABELS
+
+
 def test_generated_graph_rejects_cycles_and_unreachable_scenes():
     cycle = _story(next1="s2")
     cycle["scenes"][1]["next"] = {"1": "s1", "2": None}
@@ -164,6 +170,24 @@ def test_invalid_ai_output_fails_closed_to_seeded_fallback(tmp_path):
     assert meta["source"] == "procedural-fallback"
     assert meta["failure"] == "JSONDecodeError"
     assert gen.validate_generated_scenario(story) == story
+
+
+def test_trpg_settings_resolve_generation_chain_preset(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text(
+        '[llm.chains]\ndirect_default = "amd-api:DeepSeek-V4.1-Flash"\n'
+        '[trpg_corner]\ngeneration_agents = "@direct_default"\n'
+    )
+    g = SimpleNamespace(config_path=config)
+    assert trpg_session.settings(g)["generation_agents"] == "amd-api:DeepSeek-V4.1-Flash"
+
+
+def test_trpg_settings_reject_a_broken_generation_chain_preset(tmp_path):
+    config = tmp_path / "config.toml"
+    config.write_text('[trpg_corner]\ngeneration_agents = "@missing"\n')
+    g = SimpleNamespace(config_path=config)
+    with pytest.raises(TrpgCornerError, match="generation_agents"):
+        trpg_session.settings(g)
 
 
 def test_missing_scenario_file_now_means_auto_generation_preview_not_ineligible(tmp_path):

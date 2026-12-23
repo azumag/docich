@@ -293,6 +293,15 @@ narration_agents = "@direct_default"
 [jiji_news_corner]
 script_agents = "@direct_default"
 
+# TRPG / マーダーミステリーのシナリオ生成chain。timer起動のrotation serviceには
+# RADIO_AGENTS / AI_COMMON_AGENTS が入らないため、ここで明示しないと常に
+# procedural fallback になる。非空のchainが課金LLM実行の合意（生成側が
+# DOCICH_ALLOW_REAL_AI=1 を付与する）。入力は生成用seedだけで、LLM出力は
+# validate_generated_scenario を通らなければ deterministic fallback へ落ちる。
+# "@direct_default" は [llm.chains] の Direct HTTP chainを参照する。
+[trpg_corner]
+generation_agents = "@direct_default"
+
 # AI探偵ミステリーのナレーション。空（既定）なら決定論テンプレートだけを読む
 # （課金LLM実行なし）。非空のchainは課金LLM実行の合意（DOCICH_ALLOW_REAL_AI=1）。
 # 入力は決定論エンジンが確定させた事件の事実だけで、LLM出力は読み上げにしか
