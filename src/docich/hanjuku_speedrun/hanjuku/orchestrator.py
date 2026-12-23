@@ -3722,6 +3722,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     turn = story.step(screen, mem, phase, kind, actions,
                       guarded=named_hold or menu_open_wait)
     actions = actions if turn is None else turn
+    from docich.hanjuku_speedrun.hanjuku.flows import fast_forward
+    actions = fast_forward.step(mem, kind, state.get('screen_kind'), actions)
     updated['_records']=mem.pop('_records')
     updated['_experience']=mem.pop('_experience',None)
     updated['policy']=mem

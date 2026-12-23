@@ -126,7 +126,7 @@ def test_recovery_and_hiring_cannot_take_a_full_armys_kit_money():
 
 def test_a_short_army_hires_before_the_cards():
     # g1841 (2026-12-24): three generals left, 153G went to cards and soldiers.
-    mem = memory(chapter=2, month='1-8', gold=153, world={
+    mem = memory(month='1-8', gold=153, world={
         'garrison': {'アルマムーン': ['どうし', 'ココット']},
         'sorties': {'A': {'general': 'ゼウス', 'status': 'en_route'}}})
     shop = economy._plan(mem, {'year': 1, 'month': 8, 'gold': 153})
@@ -302,3 +302,27 @@ def test_with_nobody_to_send_the_marched_on_castle_is_read_first():
     assert [(o['source'], o['target'], o['roster_probe']) for o in out] == [('スペンソニア', BOSS_1, True)]
     mem['arrival_probe_tick'] = {'スペンソニア': 60}
     assert rta_chart.arrange(mem, {}, request({c: [] for c in NORMAL_1})) == {}
+
+
+def test_the_chart_steps_aside_when_its_general_is_gone():
+    # g1841 (2026-12-24): ヴィーナス fell in chapter 1. The rules gave her the
+    # whole east, forbade other attacks, hired nobody and repaired no egg.
+    world = {'garrison': {'アルマムーン': ['どうし', 'ココット', 'ゼウス']}}
+    whole = {'garrison': {'アルマムーン': ['どうし', 'ココット', 'ゼウス', 'ヴィーナス']}}
+    mem = memory(chapter=2, world=world)
+    assert rta_chart.stood_down(mem) and not ids(mem)
+    assert rta_chart.month_plan(mem, '1-8', 153) is None
+    assert rta_chart.param(mem, 'chart_only') is None
+    assert ids(memory(chapter=2, world=whole)) and ids(memory(chapter=2))
+    mem['world'] = whole        # found again
+    assert ids(mem)
+    assert [r['decision'] for r in mem['_records']] == ['rta_chart_stood_down', 'rta_chart_resumed']
+
+
+def test_a_march_is_shorter_while_the_clock_is_doubled():
+    mem = memory(rta_marches={'ゼウス': {'target': 'キカンドン', 'due': 10}})
+    rta_chart.tick(mem)
+    assert mem['rta_marches']['ゼウス']['due'] == 9
+    mem['_input_silence_count'] = 5
+    rta_chart.tick(mem)
+    assert mem['rta_marches']['ゼウス']['due'] == 7

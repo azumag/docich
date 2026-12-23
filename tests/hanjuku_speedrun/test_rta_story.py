@@ -45,3 +45,14 @@ def test_anything_that_could_be_a_question_keeps_its_own_pacing(screen, mem, act
 def test_the_switch_returns_the_single_press(monkeypatch):
     monkeypatch.setenv('DOCICH_HANJUKU_RTA_CHART', '0')
     assert story.step(PAGE, {}, 'dialogue', 'text', A) is None
+
+
+def test_the_opening_ends_at_the_first_map_even_after_a_chapter_transition():
+    # g1841 2026-12-24: the mark survived into chapter 2, so the unread frame
+    # after every Y press got eight A presses that closed the map again.
+    mem = {'chapter': 2, 'chapter_transition_pending': True, 'story_scene': 'opening'}
+    assert story.step(PAGE, mem, 'dialogue', 'text', A)
+    assert story.step(PAGE, mem, 'field', 'map', []) is None
+    assert story.step(PAGE, mem, 'event', 'unknown', []) is None
+    mem['chapter_transition_pending'] = True        # the next chapter's end
+    assert story.step(PAGE, mem, 'dialogue', 'text', A)

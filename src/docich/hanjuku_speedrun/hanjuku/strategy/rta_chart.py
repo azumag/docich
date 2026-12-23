@@ -13,7 +13,7 @@ import re
 from docich.hanjuku_speedrun import hanjuku_chart as chart
 from docich.hanjuku_speedrun import hanjuku_chart_adjust as chart_adjust
 from docich.hanjuku_speedrun.hanjuku.decision_log import _record
-from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import PARAMS, RULES
+from docich.hanjuku_speedrun.hanjuku.strategy.rta_charts import CORE, PARAMS, RULES
 
 ENV = 'DOCICH_HANJUKU_RTA_CHART'
 ANY = '*'
@@ -27,6 +27,41 @@ MARCH_MARGIN = 20
 
 def enabled() -> bool:
     return os.environ.get(ENV, '1') != '0'
+
+
+def missing(mem, general) -> bool:
+    """Whether ``general`` is gone: lost sight of, or never in this chapter's lists.
+
+    Every army starts the chapter at home, so a list that was read without the
+    name, and no sortie by him since, means an earlier chapter lost him.
+    """
+    world = mem.get('world') or {}
+    lists = [names for key in ('garrison', 'garrison_partial')
+             for names in (world.get(key) or {}).values() if names]
+    if any(general in names for names in lists):
+        return False
+    if mem.get('rta_stood_down') is True:
+        return True         # until he is seen again; a dropped list proves nothing
+    if not lists:
+        return False
+    return (general in (world.get('general_location_unknown') or ())
+            or not any(isinstance(row, dict) and row.get('general') == general
+                       for row in (world.get('sorties') or {}).values()))
+
+
+def stood_down(mem) -> bool:
+    """Whether this chapter's plan lost a general it is written around.
+
+    The chart is a list of what each named general does. Without one of them it
+    held the rest of the army back, hired nobody and repaired no egg (g1841,
+    2026-12-24). The usual flow then runs the chapter: from that state it held
+    or took castles on three of four seeds, the chart lost them all.
+    """
+    return any(missing(mem, general) for general in CORE.get(mem.get('chapter'), ()))
+
+
+def active(mem) -> bool:
+    return enabled() and not stood_down(mem)
 
 
 def rules(chapter):
@@ -86,6 +121,15 @@ def matches(when, now) -> bool:
 def matched(mem) -> list:
     table = rules(mem.get('chapter'))
     if not table:
+        return []
+    down = stood_down(mem)
+    if down != (mem.get('rta_stood_down') is True):
+        mem['rta_stood_down'] = down
+        _record(mem, 'rta_chart_stood_down' if down else 'rta_chart_resumed',
+                observed_metric={'chapter': mem.get('chapter'), 'core': list(CORE.get(mem.get('chapter'), ()))},
+                reason='チャートが前提とする将軍がいないため、募集・卵の回復・出撃・戦闘を通常の判断に戻す' if down
+                else 'チャートの将軍がそろったため、スピードランの規則に戻る')
+    if down:
         return []
     now = situation(mem)
     return [rule for rule in table if matches(rule['when'], now)]
@@ -200,8 +244,10 @@ def note_departure(mem, general, source, target):
 def tick(mem):
     """One free-map observation: menus stop the field clock, so only these count."""
     if marches(mem):
-        mem['rta_marches'] = {g: {**row, 'due': row['due'] - 1}
-                              for g, row in marches(mem).items() if row['due'] > 1}
+        from docich.hanjuku_speedrun.hanjuku.flows import fast_forward
+        passed = 2 if fast_forward.waiting(mem) else 1      # L+R doubles the field clock
+        mem['rta_marches'] = {g: {**row, 'due': row['due'] - passed}
+                              for g, row in marches(mem).items() if row['due'] > passed}
 
 
 def hands_off(mem, order) -> bool:
@@ -224,7 +270,7 @@ def fixed_kit(mem, order) -> bool:
     A chart rule's own order always does. ``bare`` extends that to the
     mechanical side sorties, which would otherwise take the boss's cards along.
     """
-    if not enabled():
+    if not active(mem):
         return False
     return (re.match(r'チャート\d+-', str(order.get('note') or '')) is not None
             or bool(param(mem, 'bare', False)) and not chart.is_boss_castle(order.get('target')))
