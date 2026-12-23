@@ -3051,6 +3051,14 @@ class RetroCornerManager:
                     rta_prediction = rta_predictions.tick(self.g)
                 except Exception:
                     rta_prediction = {'mode': 'error', 'error': 'unexpected'}
+                # Stalemate cutoff poll. The bot only reads the durable
+                # decision file; the network poll stays on this side.
+                try:
+                    from .hanjuku_speedrun.rta import stalemate_poll
+                    stalemate_poll_result = stalemate_poll.tick(
+                        self.g, runtime_dir, owned_identity, run)
+                except Exception:
+                    stalemate_poll_result = {'action': 'error'}
             with self._locked():
                 latest = self._read_state()
                 if latest.get('status') != 'active':
@@ -3058,6 +3066,7 @@ class RetroCornerManager:
                 latest['prediction'] = prediction
                 if name_of(game) == SPEEDRUN:
                     latest['rta_prediction'] = rta_prediction
+                    latest['stalemate_poll'] = stalemate_poll_result
                 latest['ends_at'] = None
                 latest['end_reason'] = run.get('terminal_reason')
                 latest['bot_phase'] = run.get('phase')

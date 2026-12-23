@@ -118,8 +118,9 @@ def test_the_policy_facade_does_not_turn_all_of_hanjuku_into_seams(seams):
     assert STRATEGY not in seams
     # hanjuku_reference is also a seam because comment prompts import its static
     # monster/card catalog, and hanjuku_finale because they must know a cleared
-    # game; keep the guard bounded without hiding those dependencies.
-    assert len(seams) < 32
+    # game, and stalemate_poll because the corner loop owns the viewer poll;
+    # keep the guard bounded without hiding those dependencies.
+    assert len(seams) < 33
 
 
 @pytest.mark.parametrize('changed', [
