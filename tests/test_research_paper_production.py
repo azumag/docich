@@ -284,7 +284,7 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
         assert agents == AGENTS
         assert env["DOCICH_RESEARCH_PAPER_DIRECT_ENABLED"] == "1"
         assert env["DOCICH_ALLOW_REAL_AI"] == "1"
-        assert 0 < timeout_sec <= 45
+        assert timeout_sec == program.DRAFT_TIMEOUT_S == 45.0
         return SimpleNamespace(ok=True, record=_fixture_record())
 
     monkeypatch.setattr(program, "discover_candidates", discovery)
@@ -318,6 +318,21 @@ def test_preflight_pipeline_order_gates_and_payload_contract(tmp_path, monkeypat
     assert evidence["corner"] == CORNER_ID
     assert evidence["game"] == VIEW_NAME
     assert evidence["status"] == "ok" and evidence["stage"] == "production"
+
+
+def test_draft_budget_uses_generator_ceiling_inside_preflight_budget():
+    import docich.adapters.research_paper_program as program
+    from docich.adapters.new_corner_program import PREFLIGHT_TIMEOUT_S
+
+    worst_case = (
+        program.DISCOVERY_ROUNDS * program.DISCOVERY_TIMEOUT_S
+        + (program.DISCOVERY_ROUNDS - 1) * program.DISCOVERY_RETRY_DELAY_S
+        + program.PRIMARY_TIMEOUT_S
+        + program.DRAFT_TIMEOUT_S
+    )
+    assert program.DRAFT_TIMEOUT_S == 45.0
+    assert worst_case == 105.0
+    assert worst_case < PREFLIGHT_TIMEOUT_S
 
 
 def test_primary_fallback_uses_the_next_ranked_candidate(tmp_path, monkeypatch):

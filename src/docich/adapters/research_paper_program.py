@@ -38,7 +38,7 @@ CORNER_ID = "research-paper"
 VIEW_NAME = "research-paper-view"
 DISCOVERY_TIMEOUT_S = 12.0
 PRIMARY_TIMEOUT_S = 12.0
-DRAFT_TIMEOUT_S = 30.0
+DRAFT_TIMEOUT_S = 45.0
 # Discovery is a few searches against the credential-free Exa endpoint, which
 # intermittently answers ``transport_failure`` within 0.3 s, in streaks of
 # several seconds (measured on the VM 2026-12-23: 5 of 16 spaced calls, four in
@@ -48,8 +48,11 @@ DRAFT_TIMEOUT_S = 30.0
 # candidate was ``unsupported_source``; 12-22 23:21Z: ``discovery unavailable``.
 # A further round is made only when nothing was fetched (unsupported candidates
 # return at once), after a pause longer than the observed streaks. Worst case:
-# 3 x 12 s discovery + 2 x 6 s pause + 12 s primary + 30 s draft = 90 s, inside
-# the 120 s ``NewCornerProgramViewAdapter.PREFLIGHT_TIMEOUT_S``.
+# 3 x 12 s discovery + 2 x 6 s pause + 12 s primary + 45 s draft = 105 s, inside
+# the 120 s ``NewCornerProgramViewAdapter.PREFLIGHT_TIMEOUT_S``. The draft
+# stage uses the generator module's existing 45 s ceiling because the 2026-12-23
+# production run reached the draft stage and exhausted the adapter's smaller
+# 30 s budget without a usable draft.
 DISCOVERY_ROUNDS = 3
 DISCOVERY_RETRY_DELAY_S = 6.0
 
